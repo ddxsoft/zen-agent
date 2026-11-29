@@ -514,6 +514,83 @@ async fn skill_package_commands_run_against_unified_skill_control() -> anyhow::R
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn skill_governance_runs_against_unified_skill_control() -> anyhow::Result<()> {
+    use zen_agent_client::*;
+    let (endpoint, shutdown, task) = support::spawn_unified_skill_test_server().await?;
+    let name = "migration-notes";
+    for (args, expected_text) in [
+        (
+            vec![
+                "create",
+                name,
+                "--description",
+                "Organize documentation notes",
+            ],
+            "check_counts:",
+        ),
+        (vec!["check", name], "check_counts:"),
+        (
+            vec!["dry-run", name, "--prompt", "Review this guide"],
+            "side_effects: skill.authoring.side_effects_none",
+        ),
+        (vec!["feedback", "skill.cli-e2e", "--helpful"], "helpful"),
+        (vec!["feedback-summary", "skill.cli-e2e"], "helpful"),
+    ] {
+        let output = support::command::zen_command(&endpoint)
+            .args(["skill", "catalog"])
+            .args(&args)
+            .arg("--json")
+            .output()?;
+        let stdout = String::from_utf8(output.stdout)?;
+        assert!(
+            output.status.success(),
+            "{args:?}: {stdout} {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let reply = support::assert_ok_json(&stdout);
+        assert!(
+            reply["data"].to_string().contains(expected_text),
+            "{args:?}: {reply}"
+        );
+    }
+
+    assert!(list_skill_candidates(endpoint.clone(), None, 20)
+        .await?
+        .is_empty());
+    let imported = import_skill_package(
+        endpoint.clone(),
+        "skill.cli-e2e".into(),
+        "migration fixture".into(),
+    )
+    .await?
+    .expect("imported registry entry");
+    let entry_id = imported.skill_registry_entry_id;
+    let entries = list_skill_registry_entries(endpoint.clone(), None, 20).await?;
+    assert!(entries
+        .iter()
+        .any(|entry| entry.skill_registry_entry_id == entry_id));
+    let version_id = imported
+        .versions
+        .first()
+        .expect("imported version")
+        .skill_version_id
+        .clone();
+    let activated = activate_skill_version(endpoint.clone(), entry_id.clone(), version_id.clone())
+        .await?
+        .expect("activated registry entry");
+    assert_eq!(
+        activated.active_version_id.as_deref(),
+        Some(version_id.as_str())
+    );
+    let disabled = disable_skill_registry_entry(endpoint, entry_id)
+        .await?
+        .expect("disabled registry entry");
+    assert_eq!(disabled.state, "DISABLED");
+    support::shutdown_test_server(shutdown, task).await?;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn daily_skill_actual_pty_requires_one_y_or_n() -> anyhow::Result<()> {
     let (endpoint, shutdown, task) = support::spawn_daily_skill_test_server().await?;
     for (answer, revision) in [(b"y\r\n".as_slice(), 1), (b"n\r\n".as_slice(), 0)] {

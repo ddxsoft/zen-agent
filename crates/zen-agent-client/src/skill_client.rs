@@ -1,3 +1,5 @@
+mod governance;
+
 use crate::auth::AuthenticatedChannel;
 use crate::error::ClientError;
 use crate::mapping::{

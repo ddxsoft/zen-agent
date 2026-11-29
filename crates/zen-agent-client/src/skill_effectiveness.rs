@@ -1,9 +1,4 @@
-use crate::{connect::map_status, error::ClientError};
-use zen_agent_proto::control::{
-    extension_control_client::ExtensionControlClient,
-    GetSkillEffectivenessFeedbackRequest as ProtoGetSkillEffectivenessFeedbackRequest,
-    RecordExplicitSkillFeedbackRequest as ProtoRecordExplicitSkillFeedbackRequest,
-};
+use crate::error::ClientError;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 pub enum ExplicitSkillFeedbackChoice {
@@ -13,7 +8,7 @@ pub enum ExplicitSkillFeedbackChoice {
 }
 
 impl ExplicitSkillFeedbackChoice {
-    fn as_wire(self) -> &'static str {
+    pub(crate) fn as_wire(self) -> &'static str {
         match self {
             Self::Helpful => "skill.feedback.operator_helpful",
             Self::Unhelpful => "skill.feedback.operator_unhelpful",
@@ -89,63 +84,20 @@ pub async fn record_explicit_skill_feedback(
     endpoint: String,
     request: RecordExplicitSkillFeedbackRequest,
 ) -> Result<RecordExplicitSkillFeedbackSnapshot, ClientError> {
-    let channel = crate::connect::connect_channel(&endpoint).await?;
-    let mut client = ExtensionControlClient::new(channel);
-    let reply = client
-        .record_explicit_skill_feedback(ProtoRecordExplicitSkillFeedbackRequest {
-            workspace_id: request.workspace_id,
-            request_id: request.request_id,
-            stable_skill_name: request.stable_skill_name,
-            lifecycle_version_id: request.lifecycle_version_id,
-            session_id: request.session_id,
-            task_id: request.task_id,
-            choice: request.choice.as_wire().to_owned(),
-            occurred_at: request.occurred_at,
-        })
+    crate::SkillClient::connect(&endpoint)
+        .await?
+        .record_explicit_skill_feedback(request)
         .await
-        .map_err(map_status)?
-        .into_inner();
-    Ok(RecordExplicitSkillFeedbackSnapshot {
-        status: reply.status,
-        stable_snapshot: map_skill_effectiveness_feedback_snapshot(
-            reply.stable_snapshot.ok_or_else(|| {
-                missing_skill_effectiveness_field("record_explicit_skill_feedback.stable_snapshot")
-            })?,
-            "record_explicit_skill_feedback.stable_snapshot",
-        )?,
-        version_snapshot: reply
-            .version_snapshot
-            .map(|snapshot| {
-                map_skill_effectiveness_feedback_snapshot(
-                    snapshot,
-                    "record_explicit_skill_feedback.version_snapshot",
-                )
-            })
-            .transpose()?,
-    })
 }
 
 pub async fn get_skill_effectiveness_feedback(
     endpoint: String,
     request: GetSkillEffectivenessFeedbackRequest,
 ) -> Result<SkillEffectivenessFeedbackSnapshot, ClientError> {
-    let channel = crate::connect::connect_channel(&endpoint).await?;
-    let mut client = ExtensionControlClient::new(channel);
-    let reply = client
-        .get_skill_effectiveness_feedback(ProtoGetSkillEffectivenessFeedbackRequest {
-            workspace_id: request.workspace_id,
-            stable_skill_name: request.stable_skill_name,
-            lifecycle_version_id: request.lifecycle_version_id,
-        })
+    crate::SkillClient::connect(&endpoint)
+        .await?
+        .get_skill_effectiveness_feedback(request)
         .await
-        .map_err(map_status)?
-        .into_inner();
-    map_skill_effectiveness_feedback_snapshot(
-        reply.snapshot.ok_or_else(|| {
-            missing_skill_effectiveness_field("get_skill_effectiveness_feedback.snapshot")
-        })?,
-        "get_skill_effectiveness_feedback.snapshot",
-    )
 }
 
 pub(crate) fn map_skill_effectiveness_feedback_snapshot(

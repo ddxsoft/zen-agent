@@ -1,14 +1,6 @@
 use crate::error::ClientError;
 use crate::mapping::{
-    map_learning_intent_snapshot, map_session_skill_mutation_snapshot,
-    map_session_skill_state_snapshot, map_skill_candidate_snapshot,
-    map_skill_catalog_explain_snapshot, map_skill_catalog_projection_snapshot,
-    map_skill_daily_plan_snapshot, map_skill_package_explanation_snapshot,
-    map_skill_package_export_snapshot, map_skill_package_file_view_snapshot,
-    map_skill_package_inspect_snapshot, map_skill_package_state_snapshot,
-    map_skill_package_summary_snapshot, map_skill_preview_snapshot,
-    map_skill_recommendation_snapshot, map_skill_registry_entry_snapshot,
-    missing_skill_daily_plan_field,
+    map_learning_intent_snapshot, map_skill_daily_plan_snapshot, missing_skill_daily_plan_field,
 };
 use crate::snapshots::{
     LearningIntentSnapshot, SessionSkillMutationSnapshot, SessionSkillStateSnapshot,
@@ -20,45 +12,19 @@ use crate::snapshots::{
 };
 use zen_agent_proto::control::{
     extension_control_client::ExtensionControlClient,
-    learning_intent_control_client::LearningIntentControlClient,
-    skill_candidate_control_client::SkillCandidateControlClient,
-    skill_lifecycle_control_client::SkillLifecycleControlClient, ActivateSkillVersionRequest,
-    AttachSessionSkillRequest as ProtoAttachSessionSkillRequest,
-    DetachSessionSkillRequest as ProtoDetachSessionSkillRequest, DisableSkillRegistryEntryRequest,
-    ExplainSkillCatalogRequest, ExplainSkillPackageRequest, ExportSkillPackageRequest,
-    GetSessionSkillStateRequest as ProtoGetSessionSkillStateRequest, GetSkillCandidateRequest,
-    ImportSkillCandidateRequest, ImportSkillPackageRequest, InspectSkillPackageRequest,
-    ListLearningIntentsRequest, ListSkillCandidatesRequest, ListSkillCatalogRequest,
-    ListSkillPackagesRequest, ListSkillRegistryEntriesRequest,
-    PreviewSkillDailyPlanRequest as ProtoPreviewSkillDailyPlanRequest,
-    PreviewSkillForSessionRequest as ProtoPreviewSkillForSessionRequest,
-    RecommendSkillsRequest as ProtoRecommendSkillsRequest,
-    ResolveSkillAttachmentProposalRequest as ProtoResolveSkillAttachmentProposalRequest,
-    RetireSkillRegistryEntryRequest, ReviewLearningIntentRequest, ReviewSkillCandidateRequest,
-    RollbackSkillRegistryEntryRequest, RouteLearningIntentRequest, SetSkillPackageStateRequest,
-    ViewSkillPackageFileRequest,
+    learning_intent_control_client::LearningIntentControlClient, ListLearningIntentsRequest,
+    PreviewSkillDailyPlanRequest as ProtoPreviewSkillDailyPlanRequest, ReviewLearningIntentRequest,
+    RouteLearningIntentRequest,
 };
 
 pub async fn list_skill_catalog(
     endpoint: String,
     refresh: bool,
 ) -> Result<SkillCatalogProjectionSnapshot, ClientError> {
-    let channel = crate::connect::connect_channel(endpoint.as_str()).await?;
-    let mut extensions = ExtensionControlClient::new(channel);
-    let reply = extensions
-        .list_skill_catalog(ListSkillCatalogRequest {
-            refresh,
-            workspace_id: None,
-        })
+    crate::SkillClient::connect(&endpoint)
+        .await?
+        .list_skill_catalog(refresh, None)
         .await
-        .map_err(crate::connect::map_status)?
-        .into_inner();
-    map_skill_catalog_projection_snapshot(reply.projection.ok_or_else(|| {
-        ClientError::RpcFailed {
-            code: "MISSING_FIELD".to_owned(),
-            message: "projection missing from skill catalog response".to_owned(),
-        }
-    })?)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -90,84 +56,40 @@ pub async fn resolve_skill_attachment_proposal(
     endpoint: String,
     request: ResolveSkillAttachmentProposalRequest,
 ) -> Result<SessionSkillMutationSnapshot, ClientError> {
-    let channel = crate::connect::connect_channel(endpoint.as_str()).await?;
-    let mut extensions = ExtensionControlClient::new(channel);
-    let reply = extensions
-        .resolve_skill_attachment_proposal(ProtoResolveSkillAttachmentProposalRequest {
-            session_id: request.session_id,
-            proposal_id: request.proposal_id,
-            decision: request.decision,
-            expected_revision: request.expected_revision,
-            operator_source: request.operator_source,
-        })
+    crate::SkillClient::connect(&endpoint)
+        .await?
+        .resolve_skill_attachment_proposal(request)
         .await
-        .map_err(crate::connect::map_status)?
-        .into_inner();
-    map_session_skill_mutation_snapshot(reply.snapshot.ok_or_else(|| ClientError::RpcFailed {
-        code: "MISSING_FIELD".to_owned(),
-        message: "snapshot missing from session skill mutation response".to_owned(),
-    })?)
 }
 
 pub async fn attach_session_skill(
     endpoint: String,
     request: AttachSessionSkillRequest,
 ) -> Result<SessionSkillMutationSnapshot, ClientError> {
-    let channel = crate::connect::connect_channel(endpoint.as_str()).await?;
-    let mut extensions = ExtensionControlClient::new(channel);
-    let reply = extensions
-        .attach_session_skill(ProtoAttachSessionSkillRequest {
-            session_id: request.session_id,
-            skill_name: request.skill_name,
-            expected_revision: request.expected_revision,
-            operator_source: request.operator_source,
-        })
+    crate::SkillClient::connect(&endpoint)
+        .await?
+        .attach_session_skill(request)
         .await
-        .map_err(crate::connect::map_status)?
-        .into_inner();
-    map_session_skill_mutation_snapshot(reply.snapshot.ok_or_else(|| ClientError::RpcFailed {
-        code: "MISSING_FIELD".to_owned(),
-        message: "snapshot missing from session skill attach response".to_owned(),
-    })?)
 }
 
 pub async fn detach_session_skill(
     endpoint: String,
     request: DetachSessionSkillRequest,
 ) -> Result<SessionSkillMutationSnapshot, ClientError> {
-    let channel = crate::connect::connect_channel(endpoint.as_str()).await?;
-    let mut extensions = ExtensionControlClient::new(channel);
-    let reply = extensions
-        .detach_session_skill(ProtoDetachSessionSkillRequest {
-            session_id: request.session_id,
-            skill_name: request.skill_name,
-            expected_revision: request.expected_revision,
-            operator_source: request.operator_source,
-        })
+    crate::SkillClient::connect(&endpoint)
+        .await?
+        .detach_session_skill(request)
         .await
-        .map_err(crate::connect::map_status)?
-        .into_inner();
-    map_session_skill_mutation_snapshot(reply.snapshot.ok_or_else(|| ClientError::RpcFailed {
-        code: "MISSING_FIELD".to_owned(),
-        message: "snapshot missing from session skill detach response".to_owned(),
-    })?)
 }
 
 pub async fn get_session_skill_state(
     endpoint: String,
     session_id: String,
 ) -> Result<SessionSkillStateSnapshot, ClientError> {
-    let channel = crate::connect::connect_channel(endpoint.as_str()).await?;
-    let mut extensions = ExtensionControlClient::new(channel);
-    let reply = extensions
-        .get_session_skill_state(ProtoGetSessionSkillStateRequest { session_id })
+    crate::SkillClient::connect(&endpoint)
+        .await?
+        .get_session_skill_state(session_id)
         .await
-        .map_err(crate::connect::map_status)?
-        .into_inner();
-    map_session_skill_state_snapshot(reply.snapshot.ok_or_else(|| ClientError::RpcFailed {
-        code: "MISSING_FIELD".to_owned(),
-        message: "snapshot missing from session skill state response".to_owned(),
-    })?)
 }
 
 pub async fn explain_skill_catalog(
@@ -175,18 +97,10 @@ pub async fn explain_skill_catalog(
     skill_name: String,
     refresh: bool,
 ) -> Result<SkillCatalogExplainSnapshot, ClientError> {
-    let channel = crate::connect::connect_channel(endpoint.as_str()).await?;
-    let mut extensions = ExtensionControlClient::new(channel);
-    let reply = extensions
-        .explain_skill_catalog(ExplainSkillCatalogRequest {
-            skill_name,
-            refresh,
-            workspace_id: None,
-        })
+    crate::SkillClient::connect(&endpoint)
+        .await?
+        .explain_skill_catalog(skill_name, refresh, None)
         .await
-        .map_err(crate::connect::map_status)?
-        .into_inner();
-    map_skill_catalog_explain_snapshot(reply)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -201,23 +115,10 @@ pub async fn recommend_skills(
     endpoint: String,
     request: RecommendSkillsRequest,
 ) -> Result<SkillRecommendationSnapshot, ClientError> {
-    let channel = crate::connect::connect_channel(endpoint.as_str()).await?;
-    let mut extensions = ExtensionControlClient::new(channel);
-    let reply = extensions
-        .recommend_skills(ProtoRecommendSkillsRequest {
-            prompt_preview: request.prompt_preview,
-            session_id: request.session_id,
-            active_skill_names: request.active_skill_names,
-            limit: request.limit,
-            workspace_id: None,
-        })
+    crate::SkillClient::connect(&endpoint)
+        .await?
+        .recommend_skills(request, None)
         .await
-        .map_err(crate::connect::map_status)?
-        .into_inner();
-    map_skill_recommendation_snapshot(reply.snapshot.ok_or_else(|| ClientError::RpcFailed {
-        code: "MISSING_FIELD".to_owned(),
-        message: "snapshot missing from skill recommendation response".to_owned(),
-    })?)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -231,21 +132,10 @@ pub async fn preview_skill_for_session(
     endpoint: String,
     request: PreviewSkillForSessionRequest,
 ) -> Result<SkillPreviewSnapshot, ClientError> {
-    let channel = crate::connect::connect_channel(endpoint.as_str()).await?;
-    let mut extensions = ExtensionControlClient::new(channel);
-    let reply = extensions
-        .preview_skill_for_session(ProtoPreviewSkillForSessionRequest {
-            session_id: request.session_id,
-            skill_name: request.skill_name,
-            intent_summary: request.intent_summary,
-        })
+    crate::SkillClient::connect(&endpoint)
+        .await?
+        .preview_skill_for_session(request)
         .await
-        .map_err(crate::connect::map_status)?
-        .into_inner();
-    map_skill_preview_snapshot(reply.snapshot.ok_or_else(|| ClientError::RpcFailed {
-        code: "MISSING_FIELD".to_owned(),
-        message: "snapshot missing from skill preview response".to_owned(),
-    })?)
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PreviewSkillDailyPlanRequest {
@@ -282,38 +172,20 @@ pub async fn preview_skill_daily_plan(
 pub async fn list_skill_packages(
     endpoint: String,
 ) -> Result<Vec<SkillPackageSummarySnapshot>, ClientError> {
-    let channel = crate::connect::connect_channel(endpoint.as_str()).await?;
-    let mut extensions = ExtensionControlClient::new(channel);
-    let reply = extensions
-        .list_skill_packages(ListSkillPackagesRequest { workspace_id: None })
+    crate::SkillClient::connect(&endpoint)
+        .await?
+        .list_skill_packages(None)
         .await
-        .map_err(crate::connect::map_status)?
-        .into_inner();
-    Ok(reply
-        .packages
-        .into_iter()
-        .map(map_skill_package_summary_snapshot)
-        .collect())
 }
 
 pub async fn inspect_skill_package(
     endpoint: String,
     skill_name: String,
 ) -> Result<SkillPackageInspectSnapshot, ClientError> {
-    let channel = crate::connect::connect_channel(endpoint.as_str()).await?;
-    let mut extensions = ExtensionControlClient::new(channel);
-    let reply = extensions
-        .inspect_skill_package(InspectSkillPackageRequest { skill_name })
+    crate::SkillClient::connect(&endpoint)
+        .await?
+        .inspect_skill_package(skill_name)
         .await
-        .map_err(crate::connect::map_status)?
-        .into_inner();
-    reply
-        .package
-        .map(map_skill_package_inspect_snapshot)
-        .ok_or_else(|| ClientError::RpcFailed {
-            code: "MISSING_FIELD".to_owned(),
-            message: "skill package not found".to_owned(),
-        })
 }
 
 pub async fn view_skill_package_file(
@@ -321,17 +193,10 @@ pub async fn view_skill_package_file(
     skill_name: String,
     relative_path: String,
 ) -> Result<SkillPackageFileViewSnapshot, ClientError> {
-    let channel = crate::connect::connect_channel(endpoint.as_str()).await?;
-    let mut extensions = ExtensionControlClient::new(channel);
-    let reply = extensions
-        .view_skill_package_file(ViewSkillPackageFileRequest {
-            skill_name,
-            relative_path,
-        })
+    crate::SkillClient::connect(&endpoint)
+        .await?
+        .view_skill_package_file(skill_name, relative_path)
         .await
-        .map_err(crate::connect::map_status)?
-        .into_inner();
-    Ok(map_skill_package_file_view_snapshot(reply))
 }
 
 pub async fn set_skill_package_state(
@@ -340,33 +205,20 @@ pub async fn set_skill_package_state(
     runtime_state: String,
     disabled_reason: String,
 ) -> Result<SkillPackageStateSnapshot, ClientError> {
-    let channel = crate::connect::connect_channel(endpoint.as_str()).await?;
-    let mut extensions = ExtensionControlClient::new(channel);
-    let reply = extensions
-        .set_skill_package_state(SetSkillPackageStateRequest {
-            skill_name,
-            runtime_state,
-            disabled_reason,
-            workspace_id: None,
-        })
+    crate::SkillClient::connect(&endpoint)
+        .await?
+        .set_skill_package_state(skill_name, runtime_state, disabled_reason, None)
         .await
-        .map_err(crate::connect::map_status)?
-        .into_inner();
-    Ok(map_skill_package_state_snapshot(reply))
 }
 
 pub async fn explain_skill_package(
     endpoint: String,
     skill_name: String,
 ) -> Result<SkillPackageExplanationSnapshot, ClientError> {
-    let channel = crate::connect::connect_channel(endpoint.as_str()).await?;
-    let mut extensions = ExtensionControlClient::new(channel);
-    let reply = extensions
-        .explain_skill_package(ExplainSkillPackageRequest { skill_name })
+    crate::SkillClient::connect(&endpoint)
+        .await?
+        .explain_skill_package(skill_name)
         .await
-        .map_err(crate::connect::map_status)?
-        .into_inner();
-    Ok(map_skill_package_explanation_snapshot(reply))
 }
 
 pub async fn list_skill_candidates(
@@ -374,35 +226,20 @@ pub async fn list_skill_candidates(
     state: Option<String>,
     limit: usize,
 ) -> Result<Vec<SkillCandidateSnapshot>, ClientError> {
-    let channel = crate::connect::connect_channel(endpoint.as_str()).await?;
-    let mut skill_candidates = SkillCandidateControlClient::new(channel);
-    let reply = skill_candidates
-        .list_skill_candidates(ListSkillCandidatesRequest {
-            state: state.unwrap_or_default(),
-            limit: limit as u32,
-        })
+    crate::SkillClient::connect(&endpoint)
+        .await?
+        .list_skill_candidates(state, limit)
         .await
-        .map_err(crate::connect::map_status)?
-        .into_inner();
-    Ok(reply
-        .candidates
-        .into_iter()
-        .map(map_skill_candidate_snapshot)
-        .collect())
 }
 
 pub async fn get_skill_candidate(
     endpoint: String,
     skill_candidate_id: String,
 ) -> Result<Option<SkillCandidateSnapshot>, ClientError> {
-    let channel = crate::connect::connect_channel(endpoint.as_str()).await?;
-    let mut skill_candidates = SkillCandidateControlClient::new(channel);
-    let reply = skill_candidates
-        .get_skill_candidate(GetSkillCandidateRequest { skill_candidate_id })
+    crate::SkillClient::connect(&endpoint)
+        .await?
+        .get_skill_candidate(skill_candidate_id)
         .await
-        .map_err(crate::connect::map_status)?
-        .into_inner();
-    Ok(reply.candidate.map(map_skill_candidate_snapshot))
 }
 
 pub async fn review_skill_candidate(
@@ -411,18 +248,10 @@ pub async fn review_skill_candidate(
     decision: String,
     operator_note: String,
 ) -> Result<Option<SkillCandidateSnapshot>, ClientError> {
-    let channel = crate::connect::connect_channel(endpoint.as_str()).await?;
-    let mut skill_candidates = SkillCandidateControlClient::new(channel);
-    let reply = skill_candidates
-        .review_skill_candidate(ReviewSkillCandidateRequest {
-            skill_candidate_id,
-            decision,
-            operator_note,
-        })
+    crate::SkillClient::connect(&endpoint)
+        .await?
+        .review_skill_candidate(skill_candidate_id, decision, operator_note)
         .await
-        .map_err(crate::connect::map_status)?
-        .into_inner();
-    Ok(reply.candidate.map(map_skill_candidate_snapshot))
 }
 
 pub async fn list_learning_intents(
@@ -495,17 +324,10 @@ pub async fn import_skill_candidate(
     skill_candidate_id: String,
     operator_note: String,
 ) -> Result<Option<SkillRegistryEntrySnapshot>, ClientError> {
-    let channel = crate::connect::connect_channel(endpoint.as_str()).await?;
-    let mut lifecycle = SkillLifecycleControlClient::new(channel);
-    let reply = lifecycle
-        .import_skill_candidate(ImportSkillCandidateRequest {
-            skill_candidate_id,
-            operator_note,
-        })
+    crate::SkillClient::connect(&endpoint)
+        .await?
+        .import_skill_candidate(skill_candidate_id, operator_note)
         .await
-        .map_err(crate::connect::map_status)?
-        .into_inner();
-    Ok(reply.entry.map(map_skill_registry_entry_snapshot))
 }
 
 pub async fn import_skill_package(
@@ -513,17 +335,10 @@ pub async fn import_skill_package(
     skill_name: String,
     operator_note: String,
 ) -> Result<Option<SkillRegistryEntrySnapshot>, ClientError> {
-    let channel = crate::connect::connect_channel(endpoint.as_str()).await?;
-    let mut lifecycle = SkillLifecycleControlClient::new(channel);
-    let reply = lifecycle
-        .import_skill_package(ImportSkillPackageRequest {
-            skill_name,
-            operator_note,
-        })
+    crate::SkillClient::connect(&endpoint)
+        .await?
+        .import_skill_package(skill_name, operator_note)
         .await
-        .map_err(crate::connect::map_status)?
-        .into_inner();
-    Ok(reply.entry.map(map_skill_registry_entry_snapshot))
 }
 
 pub async fn export_skill_package(
@@ -533,19 +348,15 @@ pub async fn export_skill_package(
     overwrite: bool,
     operator_note: String,
 ) -> Result<Option<SkillPackageExportSnapshot>, ClientError> {
-    let channel = crate::connect::connect_channel(endpoint.as_str()).await?;
-    let mut lifecycle = SkillLifecycleControlClient::new(channel);
-    let reply = lifecycle
-        .export_skill_package(ExportSkillPackageRequest {
+    crate::SkillClient::connect(&endpoint)
+        .await?
+        .export_skill_package(
             skill_registry_entry_id,
-            target_package_dir: target_package_dir.unwrap_or_default(),
+            target_package_dir,
             overwrite,
             operator_note,
-        })
+        )
         .await
-        .map_err(crate::connect::map_status)?
-        .into_inner();
-    Ok(reply.export.map(map_skill_package_export_snapshot))
 }
 
 pub async fn list_skill_registry_entries(
@@ -553,21 +364,10 @@ pub async fn list_skill_registry_entries(
     state: Option<String>,
     limit: usize,
 ) -> Result<Vec<SkillRegistryEntrySnapshot>, ClientError> {
-    let channel = crate::connect::connect_channel(endpoint.as_str()).await?;
-    let mut lifecycle = SkillLifecycleControlClient::new(channel);
-    let reply = lifecycle
-        .list_skill_registry_entries(ListSkillRegistryEntriesRequest {
-            state: state.unwrap_or_default(),
-            limit: limit as u32,
-        })
+    crate::SkillClient::connect(&endpoint)
+        .await?
+        .list_skill_registry_entries(state.unwrap_or_default(), limit as u32)
         .await
-        .map_err(crate::connect::map_status)?
-        .into_inner();
-    Ok(reply
-        .entries
-        .into_iter()
-        .map(map_skill_registry_entry_snapshot)
-        .collect())
 }
 
 pub async fn activate_skill_version(
@@ -575,49 +375,30 @@ pub async fn activate_skill_version(
     skill_registry_entry_id: String,
     skill_version_id: String,
 ) -> Result<Option<SkillRegistryEntrySnapshot>, ClientError> {
-    let channel = crate::connect::connect_channel(endpoint.as_str()).await?;
-    let mut lifecycle = SkillLifecycleControlClient::new(channel);
-    let reply = lifecycle
-        .activate_skill_version(ActivateSkillVersionRequest {
-            skill_registry_entry_id,
-            skill_version_id,
-        })
+    crate::SkillClient::connect(&endpoint)
+        .await?
+        .activate_skill_version(skill_registry_entry_id, skill_version_id)
         .await
-        .map_err(crate::connect::map_status)?
-        .into_inner();
-    Ok(reply.entry.map(map_skill_registry_entry_snapshot))
 }
 
 pub async fn disable_skill_registry_entry(
     endpoint: String,
     skill_registry_entry_id: String,
 ) -> Result<Option<SkillRegistryEntrySnapshot>, ClientError> {
-    let channel = crate::connect::connect_channel(endpoint.as_str()).await?;
-    let mut lifecycle = SkillLifecycleControlClient::new(channel);
-    let reply = lifecycle
-        .disable_skill_registry_entry(DisableSkillRegistryEntryRequest {
-            skill_registry_entry_id,
-        })
+    crate::SkillClient::connect(&endpoint)
+        .await?
+        .disable_skill_registry_entry(skill_registry_entry_id)
         .await
-        .map_err(crate::connect::map_status)?
-        .into_inner();
-    Ok(reply.entry.map(map_skill_registry_entry_snapshot))
 }
 
 pub async fn retire_skill_registry_entry(
     endpoint: String,
     skill_registry_entry_id: String,
 ) -> Result<Option<SkillRegistryEntrySnapshot>, ClientError> {
-    let channel = crate::connect::connect_channel(endpoint.as_str()).await?;
-    let mut lifecycle = SkillLifecycleControlClient::new(channel);
-    let reply = lifecycle
-        .retire_skill_registry_entry(RetireSkillRegistryEntryRequest {
-            skill_registry_entry_id,
-        })
+    crate::SkillClient::connect(&endpoint)
+        .await?
+        .retire_skill_registry_entry(skill_registry_entry_id)
         .await
-        .map_err(crate::connect::map_status)?
-        .into_inner();
-    Ok(reply.entry.map(map_skill_registry_entry_snapshot))
 }
 
 pub async fn rollback_skill_registry_entry(
@@ -625,17 +406,10 @@ pub async fn rollback_skill_registry_entry(
     skill_registry_entry_id: String,
     target_skill_version_id: String,
 ) -> Result<Option<SkillRegistryEntrySnapshot>, ClientError> {
-    let channel = crate::connect::connect_channel(endpoint.as_str()).await?;
-    let mut lifecycle = SkillLifecycleControlClient::new(channel);
-    let reply = lifecycle
-        .rollback_skill_registry_entry(RollbackSkillRegistryEntryRequest {
-            skill_registry_entry_id,
-            target_skill_version_id,
-        })
+    crate::SkillClient::connect(&endpoint)
+        .await?
+        .rollback_skill_registry_entry(skill_registry_entry_id, target_skill_version_id)
         .await
-        .map_err(crate::connect::map_status)?
-        .into_inner();
-    Ok(reply.entry.map(map_skill_registry_entry_snapshot))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -664,65 +438,28 @@ pub async fn create_skill_package(
     endpoint: String,
     request: CreateSkillPackageRequest,
 ) -> Result<crate::snapshots::SkillAuthoringCreateSnapshot, ClientError> {
-    let channel = crate::connect::connect_channel(endpoint.as_str()).await?;
-    let mut extensions = ExtensionControlClient::new(channel);
-    let reply = extensions
-        .create_skill_package(zen_agent_proto::control::CreateSkillPackageRequest {
-            workspace_id: request.workspace_id,
-            name: request.name,
-            description: request.description,
-            category: request.category,
-            tags: request.tags,
-        })
+    crate::SkillClient::connect(&endpoint)
+        .await?
+        .create_skill_package(request)
         .await
-        .map_err(crate::connect::map_status)?
-        .into_inner();
-    crate::mapping::map_skill_authoring_create_snapshot(
-        reply
-            .snapshot
-            .ok_or_else(|| crate::mapping::missing_skill_authoring_field("create.snapshot"))?,
-    )
 }
 
 pub async fn check_skill_package(
     endpoint: String,
     request: CheckSkillPackageRequest,
 ) -> Result<crate::snapshots::SkillAuthoringCheckSnapshot, ClientError> {
-    let channel = crate::connect::connect_channel(endpoint.as_str()).await?;
-    let mut extensions = ExtensionControlClient::new(channel);
-    let reply = extensions
-        .check_skill_package(zen_agent_proto::control::CheckSkillPackageRequest {
-            workspace_id: request.workspace_id,
-            name: request.name,
-        })
+    crate::SkillClient::connect(&endpoint)
+        .await?
+        .check_skill_package(request)
         .await
-        .map_err(crate::connect::map_status)?
-        .into_inner();
-    crate::mapping::map_skill_authoring_check_snapshot(
-        reply
-            .snapshot
-            .ok_or_else(|| crate::mapping::missing_skill_authoring_field("check.snapshot"))?,
-    )
 }
 
 pub async fn dry_run_skill_package(
     endpoint: String,
     request: DryRunSkillPackageRequest,
 ) -> Result<crate::snapshots::SkillAuthoringDryRunSnapshot, ClientError> {
-    let channel = crate::connect::connect_channel(endpoint.as_str()).await?;
-    let mut extensions = ExtensionControlClient::new(channel);
-    let reply = extensions
-        .dry_run_skill_package(zen_agent_proto::control::DryRunSkillPackageRequest {
-            workspace_id: request.workspace_id,
-            name: request.name,
-            fixture_prompt: request.fixture_prompt,
-        })
+    crate::SkillClient::connect(&endpoint)
+        .await?
+        .dry_run_skill_package(request)
         .await
-        .map_err(crate::connect::map_status)?
-        .into_inner();
-    crate::mapping::map_skill_authoring_dry_run_snapshot(
-        reply
-            .snapshot
-            .ok_or_else(|| crate::mapping::missing_skill_authoring_field("dry_run.snapshot"))?,
-    )
 }

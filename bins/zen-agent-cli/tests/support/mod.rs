@@ -1,6 +1,6 @@
 #![allow(dead_code)]
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use std::net::SocketAddr;
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
@@ -70,7 +70,7 @@ async fn spawn_skill_test_server(
     )?;
     config.skill_daily_use_ui_enabled = daily_use_enabled;
     let (shutdown_tx, shutdown_rx) = oneshot::channel();
-    let server_task = tokio::spawn(async move {
+    let mut server_task = tokio::spawn(async move {
         let shutdown = async move {
             let _ = shutdown_rx.await;
         };
@@ -99,15 +99,21 @@ async fn spawn_skill_test_server(
     });
     let endpoint = profile_endpoint(&layout)?;
     if unified_only {
-        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        let readiness = tokio::time::timeout(std::time::Duration::from_secs(15), async {
             while zen_agent_client::probe_service(&endpoint, std::time::Duration::from_millis(100))
                 .await
                 .is_err()
             {
                 tokio::time::sleep(std::time::Duration::from_millis(20)).await;
             }
-        })
-        .await?;
+        });
+        tokio::select! {
+            result = &mut server_task => {
+                result??;
+                anyhow::bail!("unified skill test server stopped before readiness");
+            }
+            ready = readiness => ready.context("waiting for unified skill test server")?,
+        }
     } else {
         wait_for_service(endpoint.clone()).await?;
     }

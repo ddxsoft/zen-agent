@@ -597,11 +597,3 @@ impl SkillUseReviewSnapshot {
             && self.proposal_id.as_ref().is_some_and(|id| !id.is_empty())
     }
 }
-
-/// Direct call to unified `SkillControl::GetSkillUsage` (no legacy 6-RPC fallback).
-pub async fn get_session_skill_usage_compatible(
-    endpoint: String,
-    request: GetSessionSkillUsageRequest,
-) -> Result<SessionSkillUsageSnapshot, ClientError> {
-    get_session_skill_usage(endpoint, request).await
-}
