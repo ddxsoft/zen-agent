@@ -180,7 +180,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--bin-dir", type=Path, required=True)
     parser.add_argument("--out-dir", type=Path, required=True)
-    parser.add_argument("--version", default="0.25.0-alpha.1")
+    parser.add_argument("--version", default="0.26.0-rc.1")
     parser.add_argument("--target-os", default=normalize_os_name())
     parser.add_argument("--arch", default=platform.machine().lower() or "x86_64")
     parser.add_argument(

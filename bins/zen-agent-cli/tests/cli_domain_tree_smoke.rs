@@ -5,8 +5,8 @@ use zen_agent_cli::args::{
     DependencyCommand, DiagnosticsCommand, ExecutableSourceCommand, ExternalSourceTrustCommand,
     KnowledgeCommand, LearningIntentCommand, McpCommand, OperatorMemoryCommand, OpsCommand,
     ProfileCommand, ProviderCommand, RegistryCommand, RuntimeCommand, SchedulerCommand,
-    SessionCommand, SessionSkillsCommand, SkillCandidateCommand, SkillCommand,
-    SkillLifecycleCommand, SkillPackageCommand, SkillsCommand, TaskCommand,
+    SessionCommand, SkillCandidateCommand, SkillCommand, SkillLifecycleCommand,
+    SkillPackageCommand, SkillsCommand, TaskCommand,
 };
 
 #[derive(Debug)]
@@ -141,23 +141,24 @@ fn canonical_conversation_and_work_domains() {
             }
         } if session_id == "session-1"
     ));
+    let retired = parse_cli(["zen", "session", "skills", "status"]).unwrap_err();
+    assert_eq!(retired.kind(), ErrorKind::InvalidSubcommand);
+
+    let status = Cli::try_parse_from([
+        "zen",
+        "skill",
+        "status",
+        "--session-id",
+        "session-1",
+        "--json",
+    ])
+    .unwrap();
+    assert!(status.json);
     assert!(matches!(
-        parse_cli([
-            "zen",
-            "session",
-            "skills",
-            "status",
-            "--session-id",
-            "session-1",
-            "--json"
-        ])
-        .unwrap()
-        .command,
-        Command::Session {
-            command: SessionCommand::Skills {
-                command: SessionSkillsCommand::Status { session_id, json: true }
-            }
-        } if session_id == "session-1"
+        status.command,
+        Some(Command::Skill {
+            command: SkillCommand::Status { session_id: Some(session_id), .. }
+        }) if session_id == "session-1"
     ));
 
     assert!(matches!(
@@ -267,7 +268,7 @@ fn canonical_resource_domains() {
                     prompt,
                     active_skills,
                     limit: 4,
-                    json: true,
+                    workspace_id: None,
                 }
             }
         } if prompt == "safe refactor" && active_skills == ["rust"]
@@ -280,7 +281,11 @@ fn canonical_resource_domains() {
         .command,
         Command::Skill {
             command: SkillCommand::Packages {
-                command: SkillPackageCommand::Disable { skill_name, reason }
+                command: SkillPackageCommand::Disable {
+                    skill_name,
+                    reason,
+                    workspace_id: None,
+                }
             }
         } if skill_name == "demo" && reason == "hold"
     ));

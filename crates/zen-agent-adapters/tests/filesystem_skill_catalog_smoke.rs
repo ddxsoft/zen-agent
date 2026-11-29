@@ -2508,19 +2508,27 @@ async fn scan_budget_combines_source_candidate_limits() -> Result<()> {
 }
 
 #[tokio::test]
-async fn scan_budget_fingerprint_rejects_root_depth_overflow() -> Result<()> {
+async fn scan_budget_rejects_catalog_root_depth_overflow() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let mut deep = temp.path().join("skills");
-    for _ in 0..33 {
+    for _ in 0..32 {
         deep = deep.join("d");
     }
     std::fs::create_dir_all(&deep)?;
     let catalog =
         FilesystemSkillCatalog::new(temp.path().join("profile"), temp.path().join("skills"));
-    assert!(catalog
-        .skill_package_catalog_source_revisions()
-        .await
-        .is_err());
+    catalog.load_skill_evaluation_snapshot().await?;
+    let revisions = catalog.skill_package_catalog_source_revisions().await?;
+
+    std::fs::create_dir(deep.join("overflow"))?;
+    // The package depth limit stops the content fingerprint before this directory.
+    assert_eq!(
+        catalog.skill_package_catalog_source_revisions().await?,
+        revisions
+    );
+    // The metadata scan also enforces the catalog-wide depth limit.
+    let error = catalog.load_skill_evaluation_snapshot().await.unwrap_err();
+    assert_eq!(error.to_string(), "skill.io.catalog_budget_exceeded:depth");
     Ok(())
 }
 

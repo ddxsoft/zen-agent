@@ -31,8 +31,9 @@ bash packaging/editions/build-zen-personal.sh --profile release
 - **`zen-team` 组装边界**：`bins/zen-team` 经 `cargo metadata` 依赖红线测试确保零桌面/CLI/TUI 生产依赖。
 - **`zen-personal` 组装边界**：`bins/zen-personal` 负责单用户本地运行时，`zen`（`zen-agent-cli`）与 `zen-agent-acp` 仅依赖轻量 `zen-agent-client`/`zen-agent-proto`。
 
-## 当前状态（v0.25.0）
+## 当前状态（v0.26.0-rc.1）
 
+- **技能架构发布候选**：33 个旧技能 gRPC 路由已退役，技能请求统一由 `SkillControl` 提供。CLI、TUI、Personal 和 Team HTTP、ACP 已接入相应技能能力。候选范围与待完成的正式版门禁见 [v0.26.0-rc.1 收尾记录](docs/architecture/v0.26/v0.26.0/2026-11-30-zen-agent-v0.26.0-rc.1-release-closure.md)。
 - **公共基线已落地**：`v0.25.0-m0-baseline`（`112a6229`）已完成无飞书 Team HTTP/Web 闭环、`profile_facts` 跨用户隔离、无头 Linux 加密凭据后端、`RUST_LOG`/JSON 日志、Dockerfile 与 CI 补盲。 [M0 验收报告](docs/plans/v0.25.0/evidence/m0/m0-acceptance-report.md)
 - **双发行版架构与路线**：[Monorepo 共享内核与双发行版设计方案](docs/architecture/v0.25/v0.25.0/2026-11-24-zen-agent-monorepo-dual-edition-design.md) · [分阶段实施计划](docs/plans/v0.25.0/2026-11-24-monorepo-dual-edition-implementation-plan.md)
 - **历史台账**：[v0.24 开发台账](docs/plans/v0.24.0/README.md) · [v0.24 架构收敛设计](docs/architecture/v0.24/v0.24.0/2026-11-17-zen-agent-v0.24.0-architecture-convergence-design.md)

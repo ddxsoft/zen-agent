@@ -1,7 +1,7 @@
 use std::process::Command;
 
-const ALPHA_VERSION: &str = "0.25.0-alpha.1";
-const WORKSPACE_PACKAGE_COUNT: usize = 23;
+const RELEASE_VERSION: &str = "0.26.0-rc.1";
+const WORKSPACE_PACKAGE_COUNT: usize = 25;
 
 fn workspace_root() -> std::path::PathBuf {
     std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -12,10 +12,17 @@ fn workspace_root() -> std::path::PathBuf {
 }
 
 #[test]
-fn workspace_packages_and_lockfile_share_v0200_alpha1_identity() {
+fn workspace_packages_and_lockfile_share_release_identity() {
     let workspace = workspace_root();
     let output = Command::new(env!("CARGO"))
-        .args(["metadata", "--no-deps", "--format-version", "1"])
+        .args([
+            "metadata",
+            "--locked",
+            "--offline",
+            "--no-deps",
+            "--format-version",
+            "1",
+        ])
         .current_dir(&workspace)
         .output()
         .expect("cargo metadata");
@@ -31,15 +38,17 @@ fn workspace_packages_and_lockfile_share_v0200_alpha1_identity() {
         let name = package["name"].as_str().expect("package name");
         assert_eq!(
             package["version"].as_str(),
-            Some(ALPHA_VERSION),
+            Some(RELEASE_VERSION),
             "metadata identity drift for {name}"
         );
         assert!(
-            lockfile.contains(&format!("name = \"{name}\"\nversion = \"{ALPHA_VERSION}\"")),
+            lockfile.contains(&format!(
+                "name = \"{name}\"\nversion = \"{RELEASE_VERSION}\""
+            )),
             "Cargo.lock identity drift for {name}"
         );
     }
-    assert_eq!(env!("CARGO_PKG_VERSION"), ALPHA_VERSION);
+    assert_eq!(env!("CARGO_PKG_VERSION"), RELEASE_VERSION);
 }
 
 #[test]
