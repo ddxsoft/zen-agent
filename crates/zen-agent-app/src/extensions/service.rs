@@ -306,6 +306,12 @@ impl<'a> ExtensionsAppService<'a> {
     ) -> std::result::Result<crate::SessionSkillUsageSnapshot, crate::SkillUsageError> {
         self.service.get_session_skill_usage(request).await
     }
+    pub async fn get_workspace_skill_usage(
+        &self,
+        request: crate::GetWorkspaceSkillUsageRequest,
+    ) -> std::result::Result<crate::SessionSkillUsageSnapshot, crate::SkillUsageError> {
+        self.service.get_workspace_skill_usage(request).await
+    }
     pub async fn prepare_skill_use(
         &self,
         request: crate::PrepareSkillUseRequest,

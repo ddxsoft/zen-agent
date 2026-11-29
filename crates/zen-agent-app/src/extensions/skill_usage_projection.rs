@@ -95,6 +95,88 @@ pub(crate) fn usage_primary_action(
     }
 }
 
+pub(crate) fn describe_reason_codes(codes: &[String]) -> Vec<SkillReasonDescriptor> {
+    codes
+        .iter()
+        .map(|code| {
+            let severity = if code.contains("blocked")
+                || code.contains("unavailable")
+                || code.contains("conflict")
+                || code.contains("disabled")
+                || code.contains("invalid")
+                || code.contains("error")
+            {
+                SkillReasonSeverity::Error
+            } else if code.contains("warn")
+                || code.contains("setup")
+                || code.contains("missing")
+                || code.contains("stale")
+                || code.contains("expired")
+                || code.contains("fallback")
+            {
+                SkillReasonSeverity::Warning
+            } else {
+                SkillReasonSeverity::Info
+            };
+            SkillReasonDescriptor {
+                code: code.clone(),
+                severity,
+                safe_message: zen_agent_domain::skill_safety::sanitize_skill_metadata_text(
+                    &code.replace(['.', '_'], " "),
+                    256,
+                ),
+            }
+        })
+        .collect()
+}
+
+pub(crate) fn derive_item_capabilities(item: &SkillUsageItemSnapshot) -> SkillActionCapabilities {
+    let blocked_summary_code = if matches!(
+        item.admission,
+        SkillUsageAdmission::Blocked
+            | SkillUsageAdmission::Disabled
+            | SkillUsageAdmission::SetupRequired
+            | SkillUsageAdmission::Unavailable
+    ) {
+        item.reason_codes.first().cloned()
+    } else {
+        None
+    };
+    SkillActionCapabilities {
+        can_use: item.primary_action == SkillUsageAction::Use,
+        can_confirm: item.primary_action == SkillUsageAction::Confirm,
+        can_remove: item.removal_available,
+        can_inspect: true,
+        primary_action: item.primary_action,
+        blocked_summary_code,
+    }
+}
+
+pub(crate) fn derive_review_capabilities(
+    review: &SkillUseReviewSnapshot,
+) -> SkillActionCapabilities {
+    let can_confirm = review.outcome == SkillUseOutcome::ConfirmationRequired
+        && review.primary_action == SkillUsageAction::Confirm
+        && review
+            .proposal_id
+            .as_ref()
+            .is_some_and(|id| !id.is_empty());
+    let can_remove = review.outcome == SkillUseOutcome::AlreadyAttached;
+    let blocked_summary_code = if !can_confirm && !can_remove {
+        review.reason_codes.first().cloned()
+    } else {
+        None
+    };
+    SkillActionCapabilities {
+        can_use: false,
+        can_confirm,
+        can_remove,
+        can_inspect: true,
+        primary_action: review.primary_action,
+        blocked_summary_code,
+    }
+}
+
 pub(crate) fn bound_usage_item(item: &mut SkillUsageItemSnapshot) {
     for value in [&mut item.display_name, &mut item.purpose] {
         let (bounded, truncated) = truncate_utf8(value, 1024);
@@ -129,6 +211,8 @@ pub(crate) fn bound_usage_item(item: &mut SkillUsageItemSnapshot) {
             && source.version_id.as_ref().is_none_or(|id| id.len() <= 128)
     });
     item.omitted_count += (source_count - item.sources.len()) as u32;
+    item.capabilities = derive_item_capabilities(item);
+    item.reasons = describe_reason_codes(&item.reason_codes);
     item.truncated |= item.omitted_count > 0;
 }
 
@@ -234,14 +318,8 @@ pub(crate) fn project_usage_turn_evidence(
 }
 
 pub(crate) fn truncate_utf8(value: &str, max_bytes: usize) -> (&str, bool) {
-    if value.len() <= max_bytes {
-        return (value, false);
-    }
-    let mut end = max_bytes;
-    while !value.is_char_boundary(end) {
-        end -= 1;
-    }
-    (&value[..end], true)
+    let bounded = zen_agent_domain::skill_safety::truncate_utf8_bytes(value, max_bytes);
+    (bounded, bounded.len() < value.len())
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -421,6 +499,8 @@ mod tests {
                 missing_requirement_names: vec!["m".repeat(1025); 17],
                 primary_action: SkillUsageAction::Use,
                 removal_available: false,
+                capabilities: SkillActionCapabilities::default(),
+                reasons: vec![],
                 truncated: false,
                 omitted_count: 0,
             };

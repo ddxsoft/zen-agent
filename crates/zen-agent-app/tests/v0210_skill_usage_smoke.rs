@@ -1181,3 +1181,40 @@ async fn usage_page_token_cannot_be_reused_in_another_session() -> Result<()> {
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn workspace_skill_usage_and_prepare_project_server_capabilities_and_budget_admission(
+) -> Result<()> {
+    let app = zen_agent_app::RuntimeBuilder::sqlite_defaults()
+        .with_skill_daily_use_ui_enabled(true)
+        .build()
+        .await?;
+    let workspace_usage = app
+        .extensions()
+        .get_workspace_skill_usage(zen_agent_app::GetWorkspaceSkillUsageRequest {
+            workspace_id: None,
+            page_size: 20,
+            page_token: None,
+            refresh: true,
+        })
+        .await?;
+    assert!(workspace_usage.session_id.is_empty());
+    assert!(workspace_usage.catalog_available);
+    assert!(!workspace_usage.items.is_empty());
+    assert!(workspace_usage
+        .items
+        .iter()
+        .all(|item| item.capabilities.can_inspect && !item.capabilities.can_remove));
+
+    let session = app.session().start_session().await?;
+    let review = app
+        .prepare_skill_use_for_test(daily_prepare(&session.session_id, "skill.safe-execution"))
+        .await?;
+    assert!(review.capabilities.can_confirm);
+    assert_eq!(
+        review.capabilities.primary_action,
+        zen_agent_app::SkillUsageAction::Confirm
+    );
+    assert!(!review.reasons.is_empty());
+    Ok(())
+}

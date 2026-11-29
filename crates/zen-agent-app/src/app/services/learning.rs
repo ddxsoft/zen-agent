@@ -46,10 +46,10 @@ use crate::{
             skill_registry::{
                 build_imported_skill_version, build_skill_registry_entry_snapshot,
                 content_hash_for_filesystem_package, derive_skill_registry_stable_name,
-                derive_skill_version_content_hash, render_exported_skill_md,
-                skill_md_body_from_package_file, stable_name_for_filesystem_package,
+                derive_skill_version_content_hash, ensure_skill_entry_can_activate,
+                render_exported_skill_md, skill_md_body_from_package_file,
+                stable_name_for_filesystem_package,
             },
-            skill_rollout::ensure_skill_entry_can_activate,
             terminal_projection::{latest_assistant_text, latest_provider_error_payload},
         },
     },

@@ -31,22 +31,7 @@ pub fn evaluate_skill_admission(
     env: &SkillRuntimeEnvironmentSnapshot,
     policy: &SkillAttachmentPolicy,
 ) -> SkillAdmissionSnapshot {
-    let mut decision = evaluate_skill_package_attachment(package.clone(), env, policy);
-    if let SkillAttachmentDecision::Attach(attachment) = &decision {
-        if super::skill_preview::project_skill_preview_budget(package).posture
-            == zen_agent_domain::SkillAttachmentBudgetPosture::Blocked
-        {
-            decision = SkillAttachmentDecision::Skip(
-                super::skill_attachment_evaluator::SkippedSkillAttachment {
-                    skill_name: attachment.skill_name.clone(),
-                    skill_version_id: attachment.skill_version_id.clone(),
-                    source: attachment.source.clone(),
-                    reason_code: "budget_blocked".to_owned(),
-                    reason: "skill package exceeds its fixed context budget".to_owned(),
-                },
-            );
-        }
-    }
+    let decision = evaluate_skill_package_attachment(package.clone(), env, policy);
     let (posture, reason_codes) = match &decision {
         SkillAttachmentDecision::Attach(_)
             if package.scan.verdict == SkillPackageScanVerdict::Warn =>
@@ -153,11 +138,6 @@ pub(crate) fn current_skill_environment(tools: &[ToolSpec]) -> SkillRuntimeEnvir
 }
 
 pub(crate) fn truncate_utf8(value: &mut String, limit: usize) {
-    if value.len() > limit {
-        let mut end = limit;
-        while !value.is_char_boundary(end) {
-            end -= 1;
-        }
-        value.truncate(end);
-    }
+    let bounded_len = zen_agent_domain::skill_safety::truncate_utf8_bytes(value, limit).len();
+    value.truncate(bounded_len);
 }

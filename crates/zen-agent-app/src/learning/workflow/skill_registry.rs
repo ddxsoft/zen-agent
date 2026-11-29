@@ -15,6 +15,15 @@ use crate::learning::snapshot::{
     SkillRegistryEntrySnapshot, SkillVersionSnapshot,
 };
 
+pub(crate) fn ensure_skill_entry_can_activate(entry: &SkillRegistryEntry) -> anyhow::Result<()> {
+    if entry.state == zen_agent_domain::SkillRegistryEntryState::Retired {
+        return Err(anyhow::anyhow!(
+            "retired skill registry entry cannot activate new versions"
+        ));
+    }
+    Ok(())
+}
+
 pub(crate) fn build_skill_registry_entry_snapshot(
     entry: SkillRegistryEntry,
     versions: Vec<SkillVersion>,

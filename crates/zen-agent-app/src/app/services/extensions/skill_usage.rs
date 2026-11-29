@@ -293,6 +293,106 @@ impl ExtensionService {
         )
     }
 
+    pub(crate) async fn get_workspace_skill_usage(
+        &self,
+        request: GetWorkspaceSkillUsageRequest,
+    ) -> Result<SessionSkillUsageSnapshot, SkillUsageError> {
+        let now = OffsetDateTime::now_utc();
+        let workspace_id = request
+            .workspace_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+            .map(|id| zen_agent_domain::WorkspaceId(id.to_owned()))
+            .unwrap_or_else(super::operator_workspace_id);
+        let packages = self.deps.catalog.load_skill_evaluation_snapshot().await.ok();
+        let tools = self.skill_visible_tools().await.ok();
+        let catalog = match (packages.as_ref(), tools.as_ref()) {
+            (Some(packages), Some(tools)) => self
+                .list_skill_catalog_with_evaluation_for_workspace(
+                    &workspace_id,
+                    ListSkillCatalogRequest {
+                        refresh: request.refresh,
+                    },
+                    Some(packages),
+                    Some(tools),
+                )
+                .await
+                .ok(),
+            _ => None,
+        };
+        let disabled_names = self
+            .deps
+            .package_state
+            .list_disabled_skill_names(&workspace_id)
+            .await
+            .unwrap_or_default();
+        let mut items = BTreeMap::<String, SkillUsageItemSnapshot>::new();
+        let mut catalog_scope = format!("workspace:{}", workspace_id.0);
+        if let (Some(catalog), Some(packages), Some(tools)) =
+            (catalog.as_ref(), packages.as_ref(), tools.as_ref())
+        {
+            catalog_scope = catalog.scope().opaque_fingerprint();
+            let env = crate::extensions::skill_admission::current_skill_environment(tools);
+            let policy = SkillAttachmentPolicy {
+                disabled_skill_names: disabled_names,
+            };
+            for entry in catalog.entries() {
+                let name = entry.identity().stable_name().to_owned();
+                let item = items
+                    .entry(name.clone())
+                    .or_insert_with(|| empty_usage_item(&name, false, SkillUsageLastTurn::NoTurn));
+                item.display_name = entry.display_name().to_owned();
+                item.purpose = entry.description().to_owned();
+                item.selection = SkillUsageSelection::None;
+                if let Some(package) = packages
+                    .packages
+                    .iter()
+                    .find(|package| package.metadata.name == name)
+                {
+                    let admission = crate::extensions::skill_admission::evaluate_skill_admission(
+                        package, &env, &policy,
+                    );
+                    item.admission = admission.posture.into();
+                    item.reason_codes.extend(admission.reason_codes);
+                    item.missing_requirement_names
+                        .extend(admission.missing_names);
+                } else {
+                    item.admission = SkillUsageAdmission::Unavailable;
+                    item.reason_codes
+                        .push("skill.usage.catalog_unavailable".into());
+                }
+            }
+        }
+        let catalog_available = catalog.is_some();
+        for item in items.values_mut() {
+            item.primary_action = usage_primary_action(item, catalog_available, false, true);
+            item.removal_available = false;
+            bound_usage_item(item);
+        }
+        paginate_usage(
+            SessionSkillUsageSnapshot {
+                session_id: String::new(),
+                revision: None,
+                daily_use_ui_enabled: self.deps.skill_daily_use_ui_enabled,
+                catalog_available,
+                selection_available: false,
+                sources_available: catalog_available,
+                evidence_available: true,
+                last_turn_id: None,
+                items: items.into_values().collect(),
+                next_page_token: None,
+                generated_at_unix_secs: now.unix_timestamp(),
+                truncated: false,
+                omitted_count: 0,
+            },
+            request.page_size,
+            request.page_token.as_deref(),
+            &catalog_scope,
+            None,
+        )
+    }
+
     async fn usage_turn_evidence(&self, session: &SessionRecord) -> SkillUsageTurnEvidence {
         let latest = match self
             .deps
@@ -392,6 +492,8 @@ impl ExtensionService {
             missing_requirement_names: vec![],
             reason_codes: vec![],
             primary_action: SkillUsageAction::None,
+            capabilities: SkillActionCapabilities::default(),
+            reasons: vec![],
             truncated: false,
             omitted_count: 0,
         };
@@ -746,6 +848,10 @@ fn bound_review(review: &mut SkillUseReviewSnapshot) {
             }
         }
     }
+    review.capabilities =
+        crate::extensions::skill_usage_projection::derive_review_capabilities(review);
+    review.reasons =
+        crate::extensions::skill_usage_projection::describe_reason_codes(&review.reason_codes);
     review.truncated |= review.omitted_count > 0;
     while serde_json::to_vec(review).is_ok_and(|bytes| bytes.len() > 16 * 1024) {
         if review.warnings.pop().is_none()
@@ -754,6 +860,8 @@ fn bound_review(review: &mut SkillUseReviewSnapshot) {
         {
             break;
         }
+        review.reasons =
+            crate::extensions::skill_usage_projection::describe_reason_codes(&review.reason_codes);
         review.omitted_count += 1;
         review.truncated = true;
     }
@@ -811,6 +919,8 @@ fn empty_usage_item(
         missing_requirement_names: vec![],
         primary_action: SkillUsageAction::None,
         removal_available: false,
+        capabilities: SkillActionCapabilities::default(),
+        reasons: vec![],
         truncated: false,
         omitted_count: 0,
     }

@@ -227,6 +227,15 @@ pub fn evaluate_skill_package_attachment(
         return skip("setup_needed", format!("setup needed: {}", parts.join(" ")));
     }
 
+    if super::skill_preview::project_skill_preview_budget(&package).posture
+        == zen_agent_domain::SkillAttachmentBudgetPosture::Blocked
+    {
+        return skip(
+            "budget_blocked",
+            "skill package exceeds its fixed context budget".to_owned(),
+        );
+    }
+
     SkillAttachmentDecision::Attach(ResolvedSkillAttachment {
         skill_name,
         blocks: package.context_blocks,

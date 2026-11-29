@@ -46,6 +46,45 @@ usage_enum!(SkillUsageLastTurn {
 });
 usage_enum!(SkillUsageSourceKind { Session => "session", Legacy => "legacy", Lifecycle => "lifecycle" });
 usage_enum!(SkillUsageSourceScope { Session => "session", LastTurn => "last_turn", Global => "global" });
+usage_enum!(SkillReasonSeverity { Info => "info", Warning => "warning", Error => "error" });
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SkillReasonDescriptor {
+    pub code: String,
+    pub severity: SkillReasonSeverity,
+    pub safe_message: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SkillActionCapabilities {
+    pub can_use: bool,
+    pub can_confirm: bool,
+    pub can_remove: bool,
+    pub can_inspect: bool,
+    pub primary_action: SkillUsageAction,
+    pub blocked_summary_code: Option<String>,
+}
+
+impl Default for SkillActionCapabilities {
+    fn default() -> Self {
+        Self {
+            can_use: false,
+            can_confirm: false,
+            can_remove: false,
+            can_inspect: true,
+            primary_action: SkillUsageAction::None,
+            blocked_summary_code: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GetWorkspaceSkillUsageRequest {
+    pub workspace_id: Option<String>,
+    pub page_size: u32,
+    pub page_token: Option<String>,
+    pub refresh: bool,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GetSessionSkillUsageRequest {
@@ -79,6 +118,10 @@ pub struct SkillUsageItemSnapshot {
     pub primary_action: SkillUsageAction,
     #[serde(default)]
     pub removal_available: bool,
+    #[serde(default)]
+    pub capabilities: SkillActionCapabilities,
+    #[serde(default)]
+    pub reasons: Vec<SkillReasonDescriptor>,
     pub truncated: bool,
     pub omitted_count: u32,
 }
@@ -116,6 +159,10 @@ pub struct SkillUseReviewSnapshot {
     pub missing_requirement_names: Vec<String>,
     pub reason_codes: Vec<String>,
     pub primary_action: SkillUsageAction,
+    #[serde(default)]
+    pub capabilities: SkillActionCapabilities,
+    #[serde(default)]
+    pub reasons: Vec<SkillReasonDescriptor>,
     pub truncated: bool,
     pub omitted_count: u32,
 }

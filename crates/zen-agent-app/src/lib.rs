@@ -838,8 +838,10 @@ pub async fn build_compatibility_snapshot_for_p5_m4() -> anyhow::Result<Compatib
 }
 
 pub use extensions::skill_usage::{
-    ConfirmSkillUseRequest, PrepareSkillUseRequest, SkillUsageAction, SkillUsageError,
-    SkillUsageErrorKind, SkillUseMutationSnapshot, SkillUseOutcome, SkillUseReviewSnapshot,
+    ConfirmSkillUseRequest, GetWorkspaceSkillUsageRequest, PrepareSkillUseRequest,
+    SkillActionCapabilities, SkillReasonDescriptor, SkillReasonSeverity, SkillUsageAction,
+    SkillUsageError, SkillUsageErrorKind, SkillUseMutationSnapshot, SkillUseOutcome,
+    SkillUseReviewSnapshot,
 };
 
 pub use extensions::skill_usage::{
