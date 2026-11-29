@@ -140,6 +140,89 @@ fn collect_skill_root_entries(
     Ok(())
 }
 
+fn metadata_fingerprint_skill_root(root: &Path) -> Result<String> {
+    let mut hasher = Sha256::new();
+    match std::fs::symlink_metadata(root) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            hasher.update(b"missing");
+            return Ok(format!("sha256:{:x}", hasher.finalize()));
+        }
+        Err(error) => return Err(error.into()),
+        Ok(meta) if !meta.is_dir() => {
+            hasher.update(b"not_dir");
+            return Ok(format!("sha256:{:x}", hasher.finalize()));
+        }
+        Ok(_) => {}
+    }
+    let mut entries = Vec::<(String, u8, u64, u128, u64)>::new();
+    let mut budget = SkillScanBudget::default();
+    collect_metadata_entries(root, root, &mut budget, &mut entries)?;
+    entries.sort();
+    for (relative, kind, len, modified_nanos, ino) in entries {
+        hasher.update(relative.as_bytes());
+        hasher.update([kind]);
+        hasher.update(len.to_le_bytes());
+        hasher.update(modified_nanos.to_le_bytes());
+        hasher.update(ino.to_le_bytes());
+    }
+    Ok(format!("sha256:{:x}", hasher.finalize()))
+}
+
+fn collect_metadata_entries(
+    root: &Path,
+    current: &Path,
+    budget: &mut SkillScanBudget,
+    entries: &mut Vec<(String, u8, u64, u128, u64)>,
+) -> Result<()> {
+    let mut children = Vec::new();
+    for entry in std::fs::read_dir(current)? {
+        let entry = entry?;
+        if current == root
+            && entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with(".zen-agent-authoring-")
+        {
+            continue;
+        }
+        let path = entry.path();
+        let depth = path.strip_prefix(root)?.components().count();
+        budget.visit_entry(depth)?;
+        children.push(entry);
+    }
+    children.sort_by_key(|entry| entry.file_name());
+    for entry in children {
+        let path = entry.path();
+        let metadata = std::fs::symlink_metadata(&path)?;
+        let relative = FilesystemSkillCatalog::relative_path(root, &path)?;
+        let modified_nanos = metadata
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        #[cfg(unix)]
+        let ino = std::os::unix::fs::MetadataExt::ino(&metadata);
+        #[cfg(not(unix))]
+        let ino = 0u64;
+        if metadata.file_type().is_symlink() {
+            entries.push((relative, 3, metadata.len(), modified_nanos, ino));
+        } else if metadata.is_dir() {
+            entries.push((relative, 0, 0, modified_nanos, ino));
+            collect_metadata_entries(root, &path, budget, entries)?;
+        } else {
+            entries.push((relative, 1, metadata.len(), modified_nanos, ino));
+        }
+    }
+    Ok(())
+}
+
+#[derive(Clone)]
+struct CachedEvaluationSnapshot {
+    metadata_key: (String, String),
+    snapshot: zen_agent_ports::SkillPackageEvaluationSnapshot,
+}
+
 #[derive(Clone)]
 pub struct FilesystemSkillCatalog {
     profile_skills_dir: PathBuf,
@@ -147,6 +230,7 @@ pub struct FilesystemSkillCatalog {
     static_catalog: StaticExtensionCatalog,
     runtime_resolver: Option<Arc<dyn RuntimeResolverPort>>,
     runtime_config: Option<zen_agent_domain::ManagedRuntimeConfig>,
+    snapshot_cache: Arc<std::sync::RwLock<Option<CachedEvaluationSnapshot>>>,
 }
 
 impl std::fmt::Debug for FilesystemSkillCatalog {
@@ -324,11 +408,15 @@ impl FilesystemSkillCatalog {
             static_catalog: StaticExtensionCatalog::for_p5_m1(),
             runtime_resolver: None,
             runtime_config: None,
+            snapshot_cache: Arc::new(std::sync::RwLock::new(None)),
         }
     }
 
     pub fn with_static_catalog(mut self, static_catalog: StaticExtensionCatalog) -> Self {
         self.static_catalog = static_catalog;
+        if let Ok(mut guard) = self.snapshot_cache.write() {
+            *guard = None;
+        }
         self
     }
 
@@ -1693,49 +1781,6 @@ impl FilesystemSkillCatalog {
         incomplete
     }
 
-    fn load_packages_from_dir(
-        path: &Path,
-        source_kind: SkillPackageSourceKind,
-        root_label: &str,
-        merged: &mut BTreeMap<String, SkillPackageDescriptor>,
-        budget: &mut SkillScanBudget,
-    ) -> Result<()> {
-        for package in Self::packages_from_dir(path, source_kind, root_label, budget)? {
-            merged.insert(package.metadata.name.clone(), package);
-        }
-        Ok(())
-    }
-    fn merged_packages(&self) -> Result<Vec<SkillPackageDescriptor>> {
-        self.merged_packages_with_budget(&mut SkillScanBudget::default())
-    }
-
-    fn merged_packages_with_budget(
-        &self,
-        budget: &mut SkillScanBudget,
-    ) -> Result<Vec<SkillPackageDescriptor>> {
-        let mut merged = BTreeMap::new();
-        for package in self.static_catalog.skill_packages() {
-            merged.insert(package.metadata.name.clone(), package);
-        }
-        Self::load_packages_from_dir(
-            &self.profile_skills_dir,
-            SkillPackageSourceKind::Profile,
-            "profile",
-            &mut merged,
-            budget,
-        )?;
-        Self::load_packages_from_dir(
-            &self.workspace_skills_dir,
-            SkillPackageSourceKind::Workspace,
-            "workspace",
-            &mut merged,
-            budget,
-        )?;
-        let mut packages: Vec<_> = merged.into_values().collect();
-        Self::apply_source_coverage(&mut packages);
-        Ok(packages)
-    }
-
     fn package_dir_for_view(&self, package: &SkillPackageDescriptor) -> Result<Option<PathBuf>> {
         if package.format != SkillPackageFormat::DirectorySkillPackage {
             return Ok(None);
@@ -2127,7 +2172,27 @@ impl ExtensionCatalogPort for FilesystemSkillCatalog {
         &self,
     ) -> Result<zen_agent_ports::SkillPackageEvaluationSnapshot> {
         let catalog = self.clone();
+        let static_fingerprint = self
+            .static_catalog
+            .skill_package_catalog_source_revisions()
+            .await?
+            .into_iter()
+            .map(|revision| revision.source_fingerprint)
+            .collect::<Vec<_>>()
+            .join("|");
         tokio::task::spawn_blocking(move || {
+            let meta_key = (
+                metadata_fingerprint_skill_root(&catalog.workspace_skills_dir)?,
+                metadata_fingerprint_skill_root(&catalog.profile_skills_dir)?,
+            );
+            if let Ok(guard) = catalog.snapshot_cache.read() {
+                if let Some(cached) = guard.as_ref() {
+                    if cached.metadata_key == meta_key {
+                        return Ok(cached.snapshot.clone());
+                    }
+                }
+            }
+
             let budget = &mut SkillScanBudget::default();
             let mut candidates = catalog.static_catalog.skill_packages();
             candidates.extend(Self::packages_from_dir(
@@ -2197,18 +2262,37 @@ impl ExtensionCatalogPort for FilesystemSkillCatalog {
             }
             diagnostics.sort_by(|left, right| left.skill_name.cmp(&right.skill_name));
             diagnostics.dedup_by(|left, right| left.skill_name == right.skill_name);
-            let mut source_revisions = Vec::new();
+            let fp_budget = &mut SkillScanBudget::default();
+            let workspace_fingerprint =
+                fingerprint_skill_root(&catalog.workspace_skills_dir, fp_budget)?;
+            let profile_fingerprint =
+                fingerprint_skill_root(&catalog.profile_skills_dir, fp_budget)?;
+            let source_revisions = vec![
+                SkillPackageCatalogSourceRevision {
+                    source_kind: SkillPackageSourceKind::Workspace,
+                    root_label: "workspace".to_owned(),
+                    source_fingerprint: workspace_fingerprint,
+                },
+                SkillPackageCatalogSourceRevision {
+                    source_kind: SkillPackageSourceKind::Profile,
+                    root_label: "profile".to_owned(),
+                    source_fingerprint: profile_fingerprint,
+                },
+                SkillPackageCatalogSourceRevision {
+                    source_kind: SkillPackageSourceKind::Static,
+                    root_label: "static".to_owned(),
+                    source_fingerprint: static_fingerprint,
+                },
+            ];
             let mut source_identities = Vec::new();
-            for (kind, label, root) in [
-                (SkillPackageSourceKind::Static, "static", None),
+            for (kind, root) in [
+                (SkillPackageSourceKind::Static, None),
                 (
                     SkillPackageSourceKind::Profile,
-                    "profile",
                     Some(&catalog.profile_skills_dir),
                 ),
                 (
                     SkillPackageSourceKind::Workspace,
-                    "workspace",
                     Some(&catalog.workspace_skills_dir),
                 ),
             ] {
@@ -2228,54 +2312,46 @@ impl ExtensionCatalogPort for FilesystemSkillCatalog {
                         Sha256::digest(b"zen.skill.static-source:Static")
                     )
                 };
-                let mut hash = Sha256::new();
-                hash.update(b"zen.skill.loaded-source.v2");
-                for package in candidates
-                    .iter()
-                    .filter(|package| package.source.kind == kind)
-                {
-                    let encoded = serde_json::to_vec(package)?;
-                    hash.update((encoded.len() as u64).to_be_bytes());
-                    hash.update(encoded);
-                }
-                // Diagnostics include invalid package directories that do not yield a
-                // descriptor (for example, a directory without SKILL.md). Include
-                // them in the loaded observation revision so the projection cache
-                // cannot hide a newly discovered authoring error.
-                let encoded_diagnostics = serde_json::to_vec(&diagnostics)?;
-                hash.update((encoded_diagnostics.len() as u64).to_be_bytes());
-                hash.update(encoded_diagnostics);
-                source_revisions.push(SkillPackageCatalogSourceRevision {
-                    source_kind: kind.clone(),
-                    root_label: label.to_owned(),
-                    source_fingerprint: format!("sha256:{:x}", hash.finalize()),
-                });
                 source_identities.push((kind, root_identity));
             }
-            Ok(zen_agent_ports::SkillPackageEvaluationSnapshot {
+            let snapshot = zen_agent_ports::SkillPackageEvaluationSnapshot {
                 packages,
                 candidates,
                 diagnostics,
                 source_revisions,
                 source_identities,
                 incomplete_source_kinds,
-            })
+            };
+            if let Ok(mut guard) = catalog.snapshot_cache.write() {
+                *guard = Some(CachedEvaluationSnapshot {
+                    metadata_key: meta_key,
+                    snapshot: snapshot.clone(),
+                });
+            }
+            Ok(snapshot)
         })
         .await?
     }
     async fn skill_source_root_identity(&self, source: &SkillPackageSourceKind) -> Result<String> {
         let path = match source {
-            SkillPackageSourceKind::Workspace => &self.workspace_skills_dir,
-            SkillPackageSourceKind::Profile => &self.profile_skills_dir,
+            SkillPackageSourceKind::Workspace => self.workspace_skills_dir.clone(),
+            SkillPackageSourceKind::Profile => self.profile_skills_dir.clone(),
             SkillPackageSourceKind::Static => {
                 return self.static_catalog.skill_source_root_identity(source).await
             }
         };
-        let canonical = path.canonicalize()?;
-        let mut hash = Sha256::new();
-        hash.update(b"zen.skill.source-root.v2");
-        hash.update(canonical.to_string_lossy().as_bytes());
-        Ok(format!("sha256:{:x}", hash.finalize()))
+        tokio::task::spawn_blocking(move || {
+            let resolved = if path.exists() {
+                path.canonicalize()?
+            } else {
+                std::path::absolute(&path)?
+            };
+            let mut hash = Sha256::new();
+            hash.update(b"zen.skill.source-root.v2");
+            hash.update(resolved.to_string_lossy().as_bytes());
+            Ok(format!("sha256:{:x}", hash.finalize()))
+        })
+        .await?
     }
     async fn list_gateways(&self) -> Result<Vec<GatewayDescriptor>> {
         self.static_catalog.list_gateways().await
@@ -2291,24 +2367,39 @@ impl ExtensionCatalogPort for FilesystemSkillCatalog {
 
     async fn list_local_executable_sources(&self) -> Result<Vec<LocalExecutableSourceSnapshot>> {
         let mut sources = self.static_catalog.list_local_executable_sources().await?;
-        let budget = &mut SkillScanBudget::default();
-        for package in self.merged_packages_with_budget(budget)? {
-            if let Some(source) = self.executable_source_for_package(&package, budget)? {
-                sources.push(self.resolve_runtime_for_source(source).await?);
+        let catalog = self.clone();
+        let packages = self.list_skill_packages().await?;
+        let discovered = tokio::task::spawn_blocking(move || {
+            let budget = &mut SkillScanBudget::default();
+            let mut found = Vec::new();
+            for package in packages {
+                if let Some(source) = catalog.executable_source_for_package(&package, budget)? {
+                    found.push(source);
+                }
             }
+            Ok::<_, anyhow::Error>(found)
+        })
+        .await??;
+        for source in discovered {
+            sources.push(self.resolve_runtime_for_source(source).await?);
         }
         Ok(sources)
     }
 
     async fn list_remote_registry_sources(&self) -> Result<Vec<RemoteRegistrySourceConfig>> {
         let mut sources = self.static_catalog.list_remote_registry_sources().await?;
-        sources.extend(self.filesystem_remote_registry_sources()?);
+        let catalog = self.clone();
+        let fs_sources =
+            tokio::task::spawn_blocking(move || catalog.filesystem_remote_registry_sources())
+                .await??;
+        sources.extend(fs_sources);
         Ok(sources)
     }
 
     async fn list_skills(&self) -> Result<Vec<SkillDescriptor>> {
         Ok(self
-            .merged_packages()?
+            .list_skill_packages()
+            .await?
             .into_iter()
             .filter(|package| package.is_attachable)
             .map(Self::package_to_skill)
@@ -2324,28 +2415,13 @@ impl ExtensionCatalogPort for FilesystemSkillCatalog {
     }
 
     async fn list_skill_packages(&self) -> Result<Vec<SkillPackageDescriptor>> {
-        self.merged_packages()
+        Ok(self.load_skill_evaluation_snapshot().await?.packages)
     }
 
     async fn list_skill_package_projection_candidates(
         &self,
     ) -> Result<Vec<SkillPackageDescriptor>> {
-        let budget = &mut SkillScanBudget::default();
-        let mut packages = self.static_catalog.skill_packages();
-        packages.extend(Self::packages_from_dir(
-            &self.profile_skills_dir,
-            SkillPackageSourceKind::Profile,
-            "profile",
-            budget,
-        )?);
-        packages.extend(Self::packages_from_dir(
-            &self.workspace_skills_dir,
-            SkillPackageSourceKind::Workspace,
-            "workspace",
-            budget,
-        )?);
-        Self::apply_source_coverage(&mut packages);
-        Ok(packages)
+        Ok(self.load_skill_evaluation_snapshot().await?.candidates)
     }
 
     async fn skill_package_catalog_source_revisions(
@@ -2391,7 +2467,8 @@ impl ExtensionCatalogPort for FilesystemSkillCatalog {
 
     async fn get_skill_package(&self, skill_name: &str) -> Result<Option<SkillPackageDescriptor>> {
         Ok(self
-            .merged_packages()?
+            .list_skill_packages()
+            .await?
             .into_iter()
             .find(|package| package.metadata.name == skill_name))
     }
@@ -2447,6 +2524,7 @@ impl ExtensionCatalogPort for FilesystemSkillCatalog {
         request: SkillPackageExportRequest,
     ) -> Result<SkillPackageExportDescriptor> {
         let workspace_skills_dir = self.workspace_skills_dir.clone();
+        let snapshot_cache = self.snapshot_cache.clone();
         tokio::task::spawn_blocking(move || {
             use std::io::Write;
 
@@ -2520,6 +2598,9 @@ impl ExtensionCatalogPort for FilesystemSkillCatalog {
                 return Err(error);
             }
 
+            if let Ok(mut guard) = snapshot_cache.write() {
+                *guard = None;
+            }
             let package_dir = Self::slash_path(&relative_dir);
             Ok(SkillPackageExportDescriptor {
                 skill_md_relative_path: format!("{package_dir}/SKILL.md"),

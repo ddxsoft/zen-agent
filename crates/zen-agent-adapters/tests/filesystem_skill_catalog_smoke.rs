@@ -2913,3 +2913,40 @@ async fn view_skill_package_file_caps_max_bytes_at_max_skill_file_bytes() -> Res
     assert_eq!(view.content.len(), 64 * 1024);
     Ok(())
 }
+
+#[tokio::test]
+async fn evaluation_snapshot_and_source_revisions_share_unified_fingerprints_and_cache() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let profile_dir = temp.path().join(".zen-agent").join("skills");
+    let workspace_dir = temp.path().join("skills");
+    let pkg_dir = workspace_dir.join("cached-skill");
+    std::fs::create_dir_all(&profile_dir)?;
+    std::fs::create_dir_all(&pkg_dir)?;
+    std::fs::write(
+        pkg_dir.join("SKILL.md"),
+        "---\nname: skill.cached\ndescription: Cached v1\nversion: 1.0.0\ncategory: test\n---\nBody v1.\n",
+    )?;
+
+    let catalog = FilesystemSkillCatalog::new(profile_dir, workspace_dir);
+    let revisions = catalog.skill_package_catalog_source_revisions().await?;
+    let snapshot = catalog.load_skill_evaluation_snapshot().await?;
+    assert_eq!(revisions, snapshot.source_revisions);
+
+    // Second call hits cache with identical content; editing invalidates immediately.
+    let cached_pkg = catalog
+        .get_skill_package("skill.cached")
+        .await?
+        .expect("cached package");
+    assert_eq!(cached_pkg.metadata.description, "Cached v1");
+
+    std::fs::write(
+        pkg_dir.join("SKILL.md"),
+        "---\nname: skill.cached\ndescription: Cached v2 updated\nversion: 1.0.1\ncategory: test\n---\nBody v2.\n",
+    )?;
+    let updated_pkg = catalog
+        .get_skill_package("skill.cached")
+        .await?
+        .expect("updated package");
+    assert_eq!(updated_pkg.metadata.description, "Cached v2 updated");
+    Ok(())
+}
