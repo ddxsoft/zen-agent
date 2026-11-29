@@ -328,9 +328,12 @@ mod channel_stewardship_control;
 mod chat_model;
 mod diagnostics_ecosystem_mappers;
 mod ecosystem_event_mappers;
-mod ingress_skill_mappers;
+mod mappers;
+mod memory_evidence_control;
+mod provider_approval_profile_control;
 mod runtime_extension_control;
-mod session_skill_control;
+mod session_control;
+mod skill_lifecycle_candidate_control;
 mod task_knowledge_diagnostics_control;
 
 pub(crate) use chat_model::sqlite_database_path;
@@ -345,7 +348,7 @@ use diagnostics_ecosystem_mappers::*;
 #[allow(unused_imports)]
 use ecosystem_event_mappers::*;
 #[allow(unused_imports)]
-use ingress_skill_mappers::*;
+use mappers::*;
 #[allow(unused_imports)]
 use task_knowledge_diagnostics_control::*;
 
