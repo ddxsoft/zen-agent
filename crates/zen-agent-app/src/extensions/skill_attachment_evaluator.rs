@@ -43,6 +43,46 @@ pub enum SkillAttachmentDecision {
     Skip(SkippedSkillAttachment),
 }
 
+pub(crate) fn validate_lifecycle_skill_version_blocks(
+    version: &zen_agent_domain::SkillVersion,
+) -> Result<(), (&'static str, &'static str)> {
+    if version.rollout_state != zen_agent_domain::SkillVersionRolloutState::Active {
+        return Err((
+            "inactive_lifecycle",
+            "lifecycle version is not the active registry version",
+        ));
+    }
+    if version.context_blocks.is_empty()
+        || version
+            .context_blocks
+            .iter()
+            .any(|block| block.title.trim().is_empty() || block.content.trim().is_empty())
+    {
+        return Err(("invalid_context", "lifecycle context is empty or malformed"));
+    }
+    if version.context_blocks.iter().any(|block| {
+        block
+            .content
+            .to_ascii_lowercase()
+            .contains("ignore previous instructions")
+            || block
+                .title
+                .to_ascii_lowercase()
+                .contains("ignore previous instructions")
+    }) {
+        return Err(("blocked_scan", "lifecycle context failed safety scanning"));
+    }
+    let projection =
+        super::skill_prompt_renderer::project_skill_authoring_render(&version.context_blocks, &[]);
+    if projection.budget_posture == zen_agent_domain::SkillAuthoringBudgetPosture::ExceedsLimit {
+        return Err((
+            "budget_blocked",
+            "lifecycle context exceeds its package context budget",
+        ));
+    }
+    Ok(())
+}
+
 /// Lifecycle activation remains global. Validate the persisted version itself,
 /// never borrow declarations or instructions from a similarly named disk package.
 pub fn evaluate_lifecycle_skill_attachment(
@@ -61,40 +101,14 @@ pub fn evaluate_lifecycle_skill_attachment(
     if entry.state != zen_agent_domain::SkillRegistryEntryState::Active
         || entry.active_version_id.as_ref() != Some(&version.skill_version_id)
         || entry.skill_registry_entry_id != version.skill_registry_entry_id
-        || version.rollout_state != zen_agent_domain::SkillVersionRolloutState::Active
     {
         return skip(
             "inactive_lifecycle",
             "lifecycle version is not the active registry version",
         );
     }
-    if version.context_blocks.is_empty()
-        || version
-            .context_blocks
-            .iter()
-            .any(|block| block.title.trim().is_empty() || block.content.trim().is_empty())
-    {
-        return skip("invalid_context", "lifecycle context is empty or malformed");
-    }
-    if version.context_blocks.iter().any(|block| {
-        block
-            .content
-            .to_ascii_lowercase()
-            .contains("ignore previous instructions")
-            || block
-                .title
-                .to_ascii_lowercase()
-                .contains("ignore previous instructions")
-    }) {
-        return skip("blocked_scan", "lifecycle context failed safety scanning");
-    }
-    let projection =
-        super::skill_prompt_renderer::project_skill_authoring_render(&version.context_blocks, &[]);
-    if projection.budget_posture == zen_agent_domain::SkillAuthoringBudgetPosture::ExceedsLimit {
-        return skip(
-            "budget_blocked",
-            "lifecycle context exceeds its package context budget",
-        );
+    if let Err((code, reason)) = validate_lifecycle_skill_version_blocks(&version) {
+        return skip(code, reason);
     }
     SkillAttachmentDecision::Attach(ResolvedSkillAttachment {
         skill_name: entry.stable_name,

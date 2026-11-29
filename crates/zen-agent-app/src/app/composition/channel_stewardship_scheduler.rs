@@ -260,7 +260,7 @@ impl RuntimeArchitecture {
             &session,
             prompt_context,
             prompt_text,
-            Vec::new(),
+            None,
             None,
             pressure_input,
             time::OffsetDateTime::now_utc()

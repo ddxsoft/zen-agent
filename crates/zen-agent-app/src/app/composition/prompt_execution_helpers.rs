@@ -120,7 +120,7 @@ impl RuntimeArchitecture {
             session,
             prompt_context,
             prompt_text,
-            skill_blocks,
+            Some(skill_blocks),
             channel_evidence,
             pressure_input,
             knowledge_deadline,
@@ -134,7 +134,7 @@ impl RuntimeArchitecture {
         session: &SessionRecord,
         mut prompt_context: SessionPromptContext,
         prompt_text: &str,
-        skill_blocks: Vec<SkillContextBlock>,
+        skill_blocks: Option<Vec<SkillContextBlock>>,
         channel_evidence: Option<ChannelPromptEvidenceSnapshot>,
         pressure_input: PromptPressureInput,
         knowledge_deadline: time::OffsetDateTime,
@@ -233,11 +233,7 @@ impl RuntimeArchitecture {
             prompt_context_sources.memory_recall_hybrid_selected_count;
         let memory_recall_index_state = prompt_context_sources.memory_recall_index_state;
         let profile_facts = prompt_context_sources.profile_facts;
-        let skill_blocks = if skill_blocks.is_empty() {
-            prompt_context_sources.skill_blocks
-        } else {
-            skill_blocks
-        };
+        let skill_blocks = skill_blocks.unwrap_or(prompt_context_sources.skill_blocks);
         let visible_tools = self.services.tool.list_visible_tools_for_model().await?;
         let skill_index = self
             .services
