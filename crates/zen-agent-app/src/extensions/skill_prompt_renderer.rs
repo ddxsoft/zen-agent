@@ -118,6 +118,25 @@ pub struct SkillAuthoringRenderProjection {
     pub budget_posture: SkillAuthoringBudgetPosture,
 }
 
+/// CJK-aware prompt token estimator: keeps ASCII at ~4 chars/token (exact legacy parity)
+/// while pricing non-ASCII / CJK characters at ~1.25 tokens/char instead of 0.25 tokens/char.
+pub fn estimate_prompt_tokens_cjk_aware(text: &str) -> u32 {
+    let mut ascii_chars: u64 = 0;
+    let mut non_ascii_chars: u64 = 0;
+    for ch in text.chars() {
+        if ch.is_ascii() {
+            ascii_chars += 1;
+        } else {
+            non_ascii_chars += 1;
+        }
+    }
+    let ascii_tokens = ascii_chars.div_ceil(4);
+    let non_ascii_tokens = non_ascii_chars.saturating_mul(5).div_ceil(4);
+    ascii_tokens
+        .saturating_add(non_ascii_tokens)
+        .min(u64::from(u32::MAX)) as u32
+}
+
 pub fn project_skill_authoring_render(
     blocks: &[SkillContextBlock],
     index: &[SkillIndexEntry],
@@ -128,12 +147,13 @@ pub fn project_skill_authoring_render(
         render_available_skill_index(index)
     );
     let estimated_bytes = rendered.len() as u32;
+    let estimated_tokens = estimate_prompt_tokens_cjk_aware(&rendered);
     let digest = format!("sha256:{:x}", Sha256::digest(rendered.as_bytes()));
     SkillAuthoringRenderProjection {
         rendered,
         digest,
         estimated_bytes,
-        estimated_tokens: estimated_bytes.div_ceil(4),
+        estimated_tokens,
         limit_bytes: MAX_SKILL_DRY_RUN_RENDERED_BYTES as u32,
         budget_posture: if estimated_bytes as usize > MAX_SKILL_DRY_RUN_RENDERED_BYTES {
             SkillAuthoringBudgetPosture::ExceedsLimit

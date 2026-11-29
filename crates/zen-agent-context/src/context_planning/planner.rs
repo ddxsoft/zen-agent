@@ -390,6 +390,24 @@ fn trim_candidate(
 }
 
 fn smaller_complete_representations(content: &str, strategy: ContextTrimStrategy) -> Vec<String> {
+    if let Some((header, blocks)) = crate::prompt_sections::split_skill_section_blocks(content) {
+        if blocks.len() < 2 {
+            return Vec::new();
+        }
+        return match strategy {
+            ContextTrimStrategy::StructuredTrim
+            | ContextTrimStrategy::TailOrItemTrim
+            | ContextTrimStrategy::LowestValueFirst => (1..blocks.len())
+                .rev()
+                .map(|end| format!("{header}{}", blocks[..end].concat()))
+                .collect(),
+            ContextTrimStrategy::OldestFrameFirst => (1..blocks.len())
+                .map(|start| format!("{header}{}", blocks[start..].concat()))
+                .collect(),
+            ContextTrimStrategy::RejectIfOversized
+            | ContextTrimStrategy::DropUnusedToolsThenReject => Vec::new(),
+        };
+    }
     let items = content.split_inclusive('\n').collect::<Vec<_>>();
     if items.len() < 2 {
         return Vec::new();

@@ -120,6 +120,8 @@ impl PromptSectionKind {
             Self::Memory => Some(policy.memory_recall_char_budget),
             Self::MemoryEvidence => Some(2_048),
             Self::Profile => Some(1_024),
+            Self::Skill => Some(32 * 1024),
+            Self::SkillIndex => Some(4 * 1024),
             _ => None,
         }
     }
@@ -127,7 +129,7 @@ impl PromptSectionKind {
     pub fn m1_has_flat_policy_budget(self) -> bool {
         matches!(
             self,
-            Self::ToolRules | Self::Memory | Self::MemoryEvidence | Self::Profile
+            Self::ToolRules | Self::Memory | Self::MemoryEvidence | Self::Profile | Self::Skill
         )
     }
 }
@@ -141,6 +143,60 @@ impl PromptSectionEvidenceClass {
             Self::AuditEvidence => "audit_evidence",
         }
     }
+}
+
+pub const LOADED_SKILL_BLOCKS_HEADER: &str = "\n\nLoaded skill blocks:\n";
+
+/// Split rendered skill section text into `(header, Vec<whole_skill_block>)` so trimming
+/// always drops whole trailing skills instead of slicing mid-instruction on raw newlines.
+pub fn split_skill_section_blocks(content: &str) -> Option<(&str, Vec<&str>)> {
+    let body = content.strip_prefix(LOADED_SKILL_BLOCKS_HEADER)?;
+    if body.is_empty() {
+        return None;
+    }
+    let mut starts = Vec::new();
+    let mut offset = 0;
+    for line in body.split_inclusive('\n') {
+        if line.starts_with("- ") {
+            starts.push(offset);
+        }
+        offset += line.len();
+    }
+    if starts.is_empty() {
+        return None;
+    }
+    let mut blocks = Vec::with_capacity(starts.len());
+    for (idx, start) in starts.iter().copied().enumerate() {
+        let end = starts.get(idx + 1).copied().unwrap_or(body.len());
+        blocks.push(&body[start..end]);
+    }
+    Some((LOADED_SKILL_BLOCKS_HEADER, blocks))
+}
+
+/// Truncate a rendered skill section on whole skill-block boundaries within `limit` bytes.
+pub fn truncate_skill_section_to_bytes(content: &str, limit: usize) -> String {
+    if content.len() <= limit {
+        return content.to_owned();
+    }
+    let Some((header, blocks)) = split_skill_section_blocks(content) else {
+        return bounded_prompt_block(content.to_owned(), limit);
+    };
+    let mut out = String::new();
+    for block in blocks {
+        let next_len = if out.is_empty() {
+            header.len() + block.len()
+        } else {
+            out.len() + block.len()
+        };
+        if next_len > limit {
+            break;
+        }
+        if out.is_empty() {
+            out.push_str(header);
+        }
+        out.push_str(block);
+    }
+    out
 }
 
 fn bounded_prompt_block(block: String, max_bytes: usize) -> String {
@@ -172,5 +228,30 @@ pub fn prompt_section_kind_for_test(kind: &str) -> PromptSectionKind {
         "self_improvement_policy" => PromptSectionKind::SelfImprovementPolicy,
         "recovery" => PromptSectionKind::Recovery,
         other => panic!("unknown prompt section kind `{other}`"),
+    }
+}
+
+#[cfg(test)]
+mod skill_budget_tests {
+    use super::*;
+
+    #[test]
+    fn skill_section_budget_metadata_is_consistent_and_trims_whole_blocks() {
+        let policy = ContextBudgetPolicy::legacy_default();
+        assert!(PromptSectionKind::Skill.m1_has_flat_policy_budget());
+        assert_eq!(
+            PromptSectionKind::Skill.m1_budget_rendered_bytes(&policy),
+            Some(32 * 1024)
+        );
+        assert_eq!(
+            PromptSectionKind::SkillIndex.m1_budget_rendered_bytes(&policy),
+            Some(4 * 1024)
+        );
+
+        let rendered = "\n\nLoaded skill blocks:\n- SkillOne: line1\nline2\n- SkillTwo: second body\n";
+        let trimmed = truncate_skill_section_to_bytes(rendered, 52);
+        assert_eq!(trimmed, "\n\nLoaded skill blocks:\n- SkillOne: line1\nline2\n");
+        assert!(!trimmed.contains("SkillTwo"));
+        assert_eq!(truncate_skill_section_to_bytes(rendered, 10), "");
     }
 }

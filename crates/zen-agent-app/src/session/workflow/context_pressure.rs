@@ -277,7 +277,14 @@ fn apply_section_budgets(
 
         if let Some(limit) = max_rendered_bytes {
             if section.content.len() > limit {
-                section.content = truncate_to_bytes(&section.content, limit);
+                section.content = if section.kind == PromptSectionKind::Skill {
+                    zen_agent_context::prompt_sections::truncate_skill_section_to_bytes(
+                        &section.content,
+                        limit,
+                    )
+                } else {
+                    truncate_to_bytes(&section.content, limit)
+                };
                 snapshot.rendered_bytes = section.content.len();
                 snapshot.state =
                     context_section_plan_state_as_str(ContextSectionPlanState::Truncated)
@@ -391,7 +398,7 @@ fn estimated_used_units_from_sections(sections: &[PromptSection]) -> u32 {
 }
 
 fn estimated_section_units(section: &PromptSection) -> u32 {
-    section.content.chars().count().div_ceil(4) as u32
+    crate::extensions::skill_prompt_renderer::estimate_prompt_tokens_cjk_aware(&section.content)
 }
 
 fn snapshot_from_section(

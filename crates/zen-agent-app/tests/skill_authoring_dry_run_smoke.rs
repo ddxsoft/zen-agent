@@ -175,6 +175,16 @@ fn dry_run_render_projection_reports_bytes_tokens_digest_and_budget_posture() {
         over.budget_posture,
         SkillAuthoringBudgetPosture::ExceedsLimit
     );
+
+    let cjk = project_skill_authoring_render(
+        &[SkillContextBlock::new("中文技能", "整理每日会议纪要并输出重点行动项。".repeat(20))],
+        &[],
+    );
+    assert!(
+        cjk.estimated_tokens >= 320,
+        "CJK token estimation must not underestimate by 4-6x: got {}",
+        cjk.estimated_tokens
+    );
 }
 
 #[test]
