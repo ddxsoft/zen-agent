@@ -1,5 +1,4 @@
 use sha2::{Digest, Sha256};
-use std::path::Path;
 use time::OffsetDateTime;
 use zen_agent_domain::{
     evaluate_skill_availability, SkillActionReasonCode, SkillAvailability,
@@ -691,103 +690,9 @@ fn sanitize_scope_metadata_text(value: &str) -> String {
     }
 }
 fn contains_forbidden_snapshot_content(value: &str) -> bool {
-    let lower = value.to_ascii_lowercase();
-    let normalized: String = lower
-        .bytes()
-        .filter(|byte| byte.is_ascii_alphanumeric())
-        .map(char::from)
-        .collect();
-    is_absolute_path_lexically(value)
-        || contains_embedded_absolute_path(value)
-        || looks_like_evidence_or_diagnostic_payload(value)
-        || looks_like_secret_assignment_or_literal(&lower)
-        || ["linkedfile", "rawprompt", "tooloutput", "cachekey"]
-            .iter()
-            .any(|marker| normalized.contains(marker))
+    zen_agent_domain::skill_safety::contains_forbidden_skill_metadata_content(value)
 }
 
-fn looks_like_secret_assignment_or_literal(lower: &str) -> bool {
-    if [
-        "bearer ",
-        "sk-",
-        "ghp_",
-        "github_pat_",
-        "akia",
-        "-----begin ",
-    ]
-    .iter()
-    .any(|prefix| lower.contains(prefix))
-    {
-        return true;
-    }
-    for key in [
-        "token",
-        "secret",
-        "password",
-        "credential",
-        "api_key",
-        "apikey",
-    ] {
-        let mut rest = lower;
-        while let Some(pos) = rest.find(key) {
-            let after = &rest[pos + key.len()..];
-            let trimmed = after.trim_start_matches([' ', '\t']);
-            if let Some(val_part) = trimmed.strip_prefix('=').or_else(|| trimmed.strip_prefix(':'))
-            {
-                if !val_part.trim().is_empty() {
-                    return true;
-                }
-            }
-            rest = after;
-        }
-    }
-    false
-}
-
-fn contains_embedded_absolute_path(value: &str) -> bool {
-    value.contains("\\\\")
-        || value.to_ascii_lowercase().contains("file:///")
-        || value.as_bytes().windows(3).any(|window| {
-            matches!(window, [drive, b':', separator] if drive.is_ascii_alphabetic() && matches!(separator, b'\\' | b'/'))
-        })
-        || value.as_bytes().windows(2).enumerate().any(|(index, window)| {
-            if !matches!(window, [b'/', next] if next.is_ascii_alphanumeric()) {
-                return false;
-            }
-            let at_boundary = index == 0
-                || matches!(
-                    value.as_bytes()[index - 1],
-                    b' ' | b'\t' | b'\n' | b'\r' | b':' | b'=' | b'(' | b'[' | b'{' | b'\'' | b'"'
-                );
-            if !at_boundary {
-                return false;
-            }
-            // Require at least two path segments (e.g. /var/log, /etc/passwd) so single-segment
-            // slash commands like `/skill` or `/help` are not misclassified as filesystem paths.
-            let token_end = value[index..]
-                .find(|c: char| c.is_whitespace() || matches!(c, ')' | ']' | '}' | '\'' | '"' | ',' | ';'))
-                .map(|offset| index + offset)
-                .unwrap_or(value.len());
-            let token = &value[index..token_end];
-            token[1..].contains('/')
-        })
-}
-fn looks_like_evidence_or_diagnostic_payload(value: &str) -> bool {
-    let trimmed = value.trim();
-    let lower = trimmed.to_ascii_lowercase();
-    (trimmed.starts_with('{')
-        && trimmed.ends_with('}')
-        && ["\"diagnostic\"", "\"evidence\"", "\"payload\""]
-            .iter()
-            .any(|marker| lower.contains(marker)))
-        || lower.contains("raw evidence")
-        || lower.contains("authorization: bearer ")
-}
-fn is_absolute_path_lexically(value: &str) -> bool {
-    Path::new(value).is_absolute()
-        || value.starts_with("\\\\")
-        || matches!(value.as_bytes(), [drive, b':', separator, ..] if drive.is_ascii_alphabetic() && matches!(separator, b'\\' | b'/'))
-}
 fn opaque_revision(fingerprint: &str) -> String {
     let digest = Sha256::digest(fingerprint.as_bytes());
     format!("sha256:{digest:x}")

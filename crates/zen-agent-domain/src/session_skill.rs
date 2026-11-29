@@ -25,19 +25,9 @@ pub struct SessionSkillName(String);
 
 impl SessionSkillName {
     pub fn new(value: impl Into<String>) -> Result<Self> {
-        let value = value.into();
-        let normalized = value.trim().to_ascii_lowercase();
-        if normalized.is_empty()
-            || normalized.len() > MAX_SESSION_SKILL_NAME_BYTES
-            || !normalized
-                .chars()
-                .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_' | '-'))
-        {
-            return Err(anyhow!(
-                "session skill name must be 1-{MAX_SESSION_SKILL_NAME_BYTES} ASCII alnum, dash, underscore, or dot characters"
-            ));
-        }
-        Ok(Self(normalized))
+        let parsed = crate::SkillName::parse(value.into())
+            .map_err(|error| anyhow!("session {error}"))?;
+        Ok(Self(parsed.into_inner()))
     }
 
     pub fn as_str(&self) -> &str {

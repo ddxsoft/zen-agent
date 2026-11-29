@@ -210,3 +210,54 @@ fn readiness_codes_map_to_catalog_reason_codes() {
         SkillReasonCode::RollbackAvailable
     );
 }
+
+#[test]
+fn skill_name_validates_and_derives_safe_directory_slugs() {
+    let parsed = zen_agent_domain::SkillName::parse("  Skill.Git-Commit_V2 ").expect("valid name");
+    assert_eq!(parsed.as_str(), "skill.git-commit_v2");
+    assert_eq!(parsed.directory_slug(), "git-commit_v2");
+
+    for invalid in [
+        "",
+        "   ",
+        "../escape",
+        "skill..bad",
+        ".leading-dot",
+        "trailing-dot.",
+        "with space",
+        "slash/name",
+        &"a".repeat(zen_agent_domain::MAX_SKILL_NAME_BYTES + 1),
+    ] {
+        assert!(
+            zen_agent_domain::SkillName::parse(invalid).is_err(),
+            "expected invalid skill name: {invalid:?}"
+        );
+        assert!(
+            zen_agent_domain::SessionSkillName::new(invalid).is_err(),
+            "SessionSkillName must share SkillName rules for: {invalid:?}"
+        );
+    }
+}
+
+#[test]
+fn skill_safety_detects_secrets_and_host_paths_while_allowing_prose_and_cjk_truncation() {
+    use zen_agent_domain::skill_safety::*;
+
+    assert!(!contains_forbidden_skill_metadata_content(
+        "Count LLM tokens and inspect OAuth credential docs using /skill"
+    ));
+    assert!(contains_forbidden_skill_metadata_content(
+        "Authorization: Bearer super-secret"
+    ));
+    assert!(contains_forbidden_skill_metadata_content("token=abc123"));
+    assert!(contains_forbidden_skill_metadata_content("Read /etc/passwd"));
+    assert!(contains_forbidden_skill_metadata_content(
+        "Open C:\\Users\\alice\\secret.txt"
+    ));
+    assert_eq!(
+        sanitize_skill_metadata_text("sk-live-secret-key", 64),
+        "[redacted]"
+    );
+    assert_eq!(truncate_utf8_bytes("你好世界", 7), "你好");
+    assert_eq!(truncate_utf8_chars("你好世界", 3), "你好世");
+}

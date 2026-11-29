@@ -1,3 +1,5 @@
+#[macro_use]
+mod macros;
 mod web_retrieval;
 pub use web_retrieval::*;
 mod approval;
@@ -68,6 +70,9 @@ mod skill_candidate;
 mod skill_catalog;
 mod skill_effectiveness;
 mod skill_lifecycle;
+mod skill_name;
+pub mod skill_safety;
+pub use skill_name::{SkillName, SkillNameError, MAX_SKILL_NAME_BYTES};
 mod stewardship;
 mod task;
 mod task_event;
