@@ -27,6 +27,8 @@ mod outputs;
 #[cfg(feature = "personal-http")]
 mod sessions;
 #[cfg(feature = "personal-http")]
+mod skills;
+#[cfg(feature = "personal-http")]
 mod state;
 #[cfg(feature = "personal-http")]
 mod tools;
@@ -73,6 +75,16 @@ pub fn router(state: HttpState) -> axum::Router {
             post(sessions::cancel),
         )
         .route("/api/v1/sessions/:id/outputs", post(outputs::create))
+        .route("/api/v1/skills/catalog", get(skills::catalog))
+        .route("/api/v1/skills/usage", get(skills::workspace_usage))
+        .route("/api/v1/skills/recommendations", post(skills::recommend))
+        .route("/api/v1/sessions/:id/skills", get(skills::session_usage))
+        .route("/api/v1/sessions/:id/skills/prepare", post(skills::prepare))
+        .route("/api/v1/sessions/:id/skills/confirm", post(skills::confirm))
+        .route(
+            "/api/v1/sessions/:id/skills/:skill_name",
+            axum::routing::delete(skills::detach),
+        )
         .route("/api/v1/outputs", get(outputs::list))
         .route("/api/v1/outputs/:id", get(outputs::get))
         .route("/api/v1/outputs/:id/cancel", post(outputs::cancel))
