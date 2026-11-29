@@ -1,0 +1,105 @@
+syntax = "proto3";
+
+package zenagent.control.v1;
+
+import "zen_agent/control_plane.proto";
+
+enum SkillSourceKind {
+  SKILL_SOURCE_KIND_UNSPECIFIED = 0;
+  SKILL_SOURCE_KIND_WORKSPACE = 1;
+  SKILL_SOURCE_KIND_PROFILE = 2;
+  SKILL_SOURCE_KIND_STATIC = 3;
+}
+
+enum SkillRuntimeStateKind {
+  SKILL_RUNTIME_STATE_KIND_UNSPECIFIED = 0;
+  SKILL_RUNTIME_STATE_KIND_ENABLED = 1;
+  SKILL_RUNTIME_STATE_KIND_DISABLED = 2;
+}
+
+enum SkillScanVerdictKind {
+  SKILL_SCAN_VERDICT_KIND_UNSPECIFIED = 0;
+  SKILL_SCAN_VERDICT_KIND_ALLOW = 1;
+  SKILL_SCAN_VERDICT_KIND_WARN = 2;
+  SKILL_SCAN_VERDICT_KIND_BLOCK = 3;
+}
+
+enum SkillEffectivenessPostureKind {
+  SKILL_EFFECTIVENESS_POSTURE_KIND_UNSPECIFIED = 0;
+  SKILL_EFFECTIVENESS_POSTURE_KIND_INSUFFICIENT_DATA = 1;
+  SKILL_EFFECTIVENESS_POSTURE_KIND_HEALTHY = 2;
+  SKILL_EFFECTIVENESS_POSTURE_KIND_NEEDS_REVIEW = 3;
+  SKILL_EFFECTIVENESS_POSTURE_KIND_CONSIDER_DISABLE = 4;
+  SKILL_EFFECTIVENESS_POSTURE_KIND_UNAVAILABLE = 5;
+}
+
+enum SkillProposalDecisionKind {
+  SKILL_PROPOSAL_DECISION_KIND_UNSPECIFIED = 0;
+  SKILL_PROPOSAL_DECISION_KIND_ACCEPT = 1;
+  SKILL_PROPOSAL_DECISION_KIND_REJECT = 2;
+}
+
+enum SkillFeedbackPolarityKind {
+  SKILL_FEEDBACK_POLARITY_KIND_UNSPECIFIED = 0;
+  SKILL_FEEDBACK_POLARITY_KIND_HELPFUL = 1;
+  SKILL_FEEDBACK_POLARITY_KIND_UNHELPFUL = 2;
+  SKILL_FEEDBACK_POLARITY_KIND_NEEDS_REVIEW = 3;
+}
+
+message GetSkillUsageRequest {
+  optional string session_id = 1;
+  optional string workspace_id = 2;
+  uint32 page_size = 3;
+  optional string page_token = 4;
+  bool refresh = 5;
+}
+
+message GetSkillUsageReply {
+  SessionSkillUsageSnapshot snapshot = 1;
+}
+
+// Unified v0.26.0 Skill Control Plane service consolidating catalog, packages,
+// session/workspace usage, authoring, feedback/candidates, and lifecycle registry.
+service SkillControl {
+  // Discovery, Catalog & Packages
+  rpc ListSkillCatalog(ListSkillCatalogRequest) returns (ListSkillCatalogReply);
+  rpc ExplainSkillCatalog(ExplainSkillCatalogRequest) returns (ExplainSkillCatalogReply);
+  rpc RecommendSkills(RecommendSkillsRequest) returns (RecommendSkillsReply);
+  rpc ListSkillPackages(ListSkillPackagesRequest) returns (ListSkillPackagesReply);
+  rpc InspectSkillPackage(InspectSkillPackageRequest) returns (InspectSkillPackageReply);
+  rpc ViewSkillPackageFile(ViewSkillPackageFileRequest) returns (ViewSkillPackageFileReply);
+  rpc SetSkillPackageState(SetSkillPackageStateRequest) returns (SetSkillPackageStateReply);
+  rpc ExplainSkillPackage(ExplainSkillPackageRequest) returns (ExplainSkillPackageReply);
+
+  // Unified Usage & Human-in-the-Loop Session Attachments
+  rpc GetSkillUsage(GetSkillUsageRequest) returns (GetSkillUsageReply);
+  rpc PrepareSkillUse(PrepareSkillUseRequest) returns (PrepareSkillUseReply);
+  rpc ConfirmSkillUse(ConfirmSkillUseRequest) returns (ConfirmSkillUseReply);
+  rpc PreviewSkillForSession(PreviewSkillForSessionRequest) returns (PreviewSkillForSessionReply);
+  rpc ResolveSkillAttachmentProposal(ResolveSkillAttachmentProposalRequest) returns (ResolveSkillAttachmentProposalReply);
+  rpc AttachSessionSkill(AttachSessionSkillRequest) returns (AttachSessionSkillReply);
+  rpc DetachSessionSkill(DetachSessionSkillRequest) returns (DetachSessionSkillReply);
+  rpc GetSessionSkillState(GetSessionSkillStateRequest) returns (GetSessionSkillStateReply);
+
+  // Authoring
+  rpc CreateSkillPackage(CreateSkillPackageRequest) returns (CreateSkillPackageReply);
+  rpc CheckSkillPackage(CheckSkillPackageRequest) returns (CheckSkillPackageReply);
+  rpc DryRunSkillPackage(DryRunSkillPackageRequest) returns (DryRunSkillPackageReply);
+
+  // Effectiveness Feedback & Candidates
+  rpc RecordExplicitSkillFeedback(RecordExplicitSkillFeedbackRequest) returns (RecordExplicitSkillFeedbackReply);
+  rpc GetSkillEffectivenessFeedback(GetSkillEffectivenessFeedbackRequest) returns (GetSkillEffectivenessFeedbackReply);
+  rpc ListSkillCandidates(ListSkillCandidatesRequest) returns (ListSkillCandidatesReply);
+  rpc GetSkillCandidate(GetSkillCandidateRequest) returns (GetSkillCandidateReply);
+  rpc ReviewSkillCandidate(ReviewSkillCandidateRequest) returns (ReviewSkillCandidateReply);
+
+  // Lifecycle Registry
+  rpc ImportSkillCandidate(ImportSkillCandidateRequest) returns (ImportSkillCandidateReply);
+  rpc ImportSkillPackage(ImportSkillPackageRequest) returns (ImportSkillPackageReply);
+  rpc ExportSkillPackage(ExportSkillPackageRequest) returns (ExportSkillPackageReply);
+  rpc ListSkillRegistryEntries(ListSkillRegistryEntriesRequest) returns (ListSkillRegistryEntriesReply);
+  rpc ActivateSkillVersion(ActivateSkillVersionRequest) returns (SkillRegistryEntryReply);
+  rpc DisableSkillRegistryEntry(DisableSkillRegistryEntryRequest) returns (SkillRegistryEntryReply);
+  rpc RetireSkillRegistryEntry(RetireSkillRegistryEntryRequest) returns (SkillRegistryEntryReply);
+  rpc RollbackSkillRegistryEntry(RollbackSkillRegistryEntryRequest) returns (SkillRegistryEntryReply);
+}

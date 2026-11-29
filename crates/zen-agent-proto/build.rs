@@ -7,8 +7,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     tonic_build::configure()
         .file_descriptor_set_path(descriptor_path)
-        .compile_protos(&["proto/zen_agent/control_plane.proto"], &["proto"])?;
+        .compile_protos(
+            &[
+                "proto/zen_agent/control_plane.proto",
+                "proto/zen_agent/skill_control.proto",
+            ],
+            &["proto"],
+        )?;
 
     println!("cargo:rerun-if-changed=proto/zen_agent/control_plane.proto");
+    println!("cargo:rerun-if-changed=proto/zen_agent/skill_control.proto");
     Ok(())
 }

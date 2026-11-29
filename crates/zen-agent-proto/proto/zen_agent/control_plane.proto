@@ -536,7 +536,9 @@ message SkillPackageInspectSnapshot {
   SkillAuthoringDiagnostics authoring_diagnostics = 30;
 }
 
-message ListSkillPackagesRequest {}
+message ListSkillPackagesRequest {
+  optional string workspace_id = 1;
+}
 
 message ListSkillPackagesReply {
   repeated SkillPackageSummary packages = 1;
@@ -567,6 +569,7 @@ message SetSkillPackageStateRequest {
   string skill_name = 1;
   string runtime_state = 2;
   string disabled_reason = 3;
+  optional string workspace_id = 4;
 }
 
 message SetSkillPackageStateReply {
@@ -738,6 +741,7 @@ message SkillCatalogProjectionSnapshot {
 
 message ListSkillCatalogRequest {
   bool refresh = 1;
+  optional string workspace_id = 2;
 }
 
 message ListSkillCatalogReply {
@@ -747,6 +751,7 @@ message ListSkillCatalogReply {
 message ExplainSkillCatalogRequest {
   string skill_name = 1;
   bool refresh = 2;
+  optional string workspace_id = 3;
 }
 
 message ExplainSkillCatalogReply {
@@ -759,6 +764,7 @@ message RecommendSkillsRequest {
   optional string session_id = 2;
   repeated string active_skill_names = 3;
   uint32 limit = 4;
+  optional string workspace_id = 5;
 }
 
 message SkillRecommendationEntry {
@@ -1028,6 +1034,28 @@ message SkillUsageSourceSnapshot {
   bool effective = 5;
 }
 
+enum SkillReasonSeverity {
+  SKILL_REASON_SEVERITY_UNSPECIFIED = 0;
+  SKILL_REASON_SEVERITY_INFO = 1;
+  SKILL_REASON_SEVERITY_WARNING = 2;
+  SKILL_REASON_SEVERITY_ERROR = 3;
+}
+
+message SkillReasonDescriptor {
+  string code = 1;
+  SkillReasonSeverity severity = 2;
+  string safe_message = 3;
+}
+
+message SkillActionCapabilities {
+  bool can_use = 1;
+  bool can_confirm = 2;
+  bool can_remove = 3;
+  bool can_inspect = 4;
+  string primary_action = 5;
+  optional string blocked_summary_code = 6;
+}
+
 message SkillUsageItemSnapshot {
   string skill_name = 1;
   string display_name = 2;
@@ -1043,6 +1071,8 @@ message SkillUsageItemSnapshot {
   bool truncated = 12;
   uint32 omitted_count = 13;
   bool removal_available = 14;
+  SkillActionCapabilities capabilities = 15;
+  repeated SkillReasonDescriptor reasons = 16;
 }
 
 message SessionSkillUsageSnapshot {
@@ -1078,6 +1108,8 @@ message SkillUseReviewSnapshot {
   string primary_action = 14;
   bool truncated = 15;
   uint32 omitted_count = 16;
+  SkillActionCapabilities capabilities = 17;
+  repeated SkillReasonDescriptor reasons = 18;
 }
 
 message SkillUseMutationSnapshot {
