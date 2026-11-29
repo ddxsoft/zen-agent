@@ -270,7 +270,50 @@ pub struct RemoteRegistrySourceConfig {
     pub allow_localhost: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteRegistrySourceSpec {
+    pub registry_id: String,
+    pub display_name: String,
+    pub enabled: bool,
+    pub transport: RemoteRegistryTransport,
+    pub index_url: String,
+    pub trust_policy_ref: Option<String>,
+    pub credential_ref: Option<String>,
+    pub allowed_publishers: Vec<String>,
+    pub allowed_entry_kinds: Vec<RemoteCatalogEntryKind>,
+    pub allowed_license_ids: Vec<String>,
+    pub required_digest_algorithm: String,
+    pub max_index_bytes: u64,
+    pub request_timeout_secs: u64,
+    pub cache_ttl_secs: u64,
+    pub network_egress_allowed: bool,
+    pub allow_localhost: bool,
+}
+
 impl RemoteRegistrySourceConfig {
+    pub fn from_spec(spec: RemoteRegistrySourceSpec) -> anyhow::Result<Self> {
+        let config = Self {
+            registry_id: spec.registry_id,
+            display_name: spec.display_name,
+            enabled: spec.enabled,
+            transport: spec.transport,
+            index_url: spec.index_url,
+            trust_policy_ref: spec.trust_policy_ref,
+            credential_ref: spec.credential_ref,
+            allowed_publishers: spec.allowed_publishers,
+            allowed_entry_kinds: spec.allowed_entry_kinds,
+            allowed_license_ids: spec.allowed_license_ids,
+            required_digest_algorithm: spec.required_digest_algorithm,
+            max_index_bytes: spec.max_index_bytes,
+            request_timeout_secs: spec.request_timeout_secs,
+            cache_ttl_secs: spec.cache_ttl_secs,
+            network_egress_allowed: spec.network_egress_allowed,
+            allow_localhost: spec.allow_localhost,
+        };
+        config.validate()?;
+        Ok(config)
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         registry_id: impl Into<String>,
@@ -290,7 +333,7 @@ impl RemoteRegistrySourceConfig {
         network_egress_allowed: bool,
         allow_localhost: bool,
     ) -> anyhow::Result<Self> {
-        let config = Self {
+        Self::from_spec(RemoteRegistrySourceSpec {
             registry_id: registry_id.into(),
             display_name: display_name.into(),
             enabled,
@@ -307,9 +350,7 @@ impl RemoteRegistrySourceConfig {
             cache_ttl_secs,
             network_egress_allowed,
             allow_localhost,
-        };
-        config.validate()?;
-        Ok(config)
+        })
     }
 
     pub fn validate(&self) -> anyhow::Result<()> {
@@ -388,30 +429,96 @@ impl RemoteRegistrySourceConfig {
                 }
             }
             RemoteRegistryTransport::File => {
-                if !(self.index_url.starts_with("file://") || self.index_url.ends_with(".json")) {
-                    return Err(anyhow::anyhow!(
-                        "remote registry file source requires file URL or JSON path"
-                    ));
-                }
+                validate_registry_file_url(&self.index_url)?;
             }
         }
         Ok(())
     }
 }
 
+fn validate_registry_file_url(index_url: &str) -> anyhow::Result<()> {
+    let raw_path = if let Some(rest) = index_url.strip_prefix("file://") {
+        // Accept `file:///abs/path` or `file://localhost/abs/path`; reject remote hosts.
+        if let Some(after_localhost) = rest.strip_prefix("localhost/") {
+            format!("/{after_localhost}")
+        } else if rest.starts_with('/') {
+            rest.to_owned()
+        } else {
+            return Err(anyhow::anyhow!(
+                "remote registry file source URL path is invalid"
+            ));
+        }
+    } else {
+        if index_url.contains("://") || !index_url.ends_with(".json") {
+            return Err(anyhow::anyhow!(
+                "remote registry file source requires file URL or JSON path"
+            ));
+        }
+        index_url.to_owned()
+    };
+    if raw_path.contains('\0')
+        || std::path::Path::new(&raw_path)
+            .components()
+            .any(|component| matches!(component, std::path::Component::ParentDir))
+    {
+        return Err(anyhow::anyhow!(
+            "remote registry file source path must not contain parent traversal"
+        ));
+    }
+    Ok(())
+}
+
 fn validate_registry_http_url(index_url: &str, allow_localhost: bool) -> anyhow::Result<()> {
-    if index_url.starts_with("https://") {
+    let (is_https, rest) = if let Some(rest) = index_url.strip_prefix("https://") {
+        (true, rest)
+    } else if let Some(rest) = index_url.strip_prefix("http://") {
+        (false, rest)
+    } else {
+        return Err(anyhow::anyhow!("remote registry index_url is invalid"));
+    };
+    let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let authority = &rest[..authority_end];
+    if authority.is_empty() || authority.contains('@') || authority.chars().any(char::is_whitespace)
+    {
+        return Err(anyhow::anyhow!("remote registry index_url is invalid"));
+    }
+    let host = if let Some(after_bracket) = authority.strip_prefix('[') {
+        let close = after_bracket
+            .find(']')
+            .ok_or_else(|| anyhow::anyhow!("remote registry index_url is invalid"))?;
+        let remainder = &after_bracket[close + 1..];
+        if !remainder.is_empty() {
+            let port = remainder
+                .strip_prefix(':')
+                .ok_or_else(|| anyhow::anyhow!("remote registry index_url is invalid"))?;
+            if port.is_empty() || !port.bytes().all(|b| b.is_ascii_digit()) {
+                return Err(anyhow::anyhow!("remote registry index_url is invalid"));
+            }
+        }
+        &authority[..=close + 1]
+    } else if let Some((h, port)) = authority.rsplit_once(':') {
+        if h.is_empty() || port.is_empty() || !port.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(anyhow::anyhow!("remote registry index_url is invalid"));
+        }
+        h
+    } else {
+        authority
+    };
+    if host.is_empty() {
+        return Err(anyhow::anyhow!("remote registry index_url is invalid"));
+    }
+    if is_https {
         return Ok(());
     }
     if allow_localhost
-        && (index_url.starts_with("http://localhost") || index_url.starts_with("http://127.0.0.1"))
+        && matches!(
+            host.to_ascii_lowercase().as_str(),
+            "localhost" | "127.0.0.1" | "[::1]"
+        )
     {
         return Ok(());
     }
-    if index_url.starts_with("http://") {
-        return Err(anyhow::anyhow!("remote registry public HTTP requires TLS"));
-    }
-    Err(anyhow::anyhow!("remote registry index_url is invalid"))
+    Err(anyhow::anyhow!("remote registry public HTTP requires TLS"))
 }
 
 fn looks_like_secret_value(value: &str) -> bool {

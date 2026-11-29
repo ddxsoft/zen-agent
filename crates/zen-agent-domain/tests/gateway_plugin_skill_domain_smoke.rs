@@ -533,6 +533,92 @@ fn remote_registry_source_config_rejects_unsafe_or_unbounded_values() {
         .unwrap_err()
         .to_string()
         .contains("credential refs must be names only"));
+
+    let localhost_prefix_bypass = RemoteRegistrySourceConfig::new(
+        "registry.docs",
+        "Docs Registry",
+        true,
+        RemoteRegistryTransport::Http,
+        "http://localhost.evil.com/index.json",
+        Some("trust.registry.docs".to_owned()),
+        None,
+        vec!["docs-team".to_owned()],
+        vec![RemoteCatalogEntryKind::SkillPackage],
+        vec!["MIT".to_owned()],
+        "sha256",
+        512 * 1024,
+        10,
+        3600,
+        true,
+        true,
+    );
+    assert!(localhost_prefix_bypass
+        .unwrap_err()
+        .to_string()
+        .contains("TLS"));
+
+    let loopback_prefix_bypass = RemoteRegistrySourceConfig::new(
+        "registry.docs",
+        "Docs Registry",
+        true,
+        RemoteRegistryTransport::Http,
+        "http://127.0.0.1.evil.com/index.json",
+        Some("trust.registry.docs".to_owned()),
+        None,
+        vec!["docs-team".to_owned()],
+        vec![RemoteCatalogEntryKind::SkillPackage],
+        vec!["MIT".to_owned()],
+        "sha256",
+        512 * 1024,
+        10,
+        3600,
+        true,
+        true,
+    );
+    assert!(loopback_prefix_bypass
+        .unwrap_err()
+        .to_string()
+        .contains("TLS"));
+
+    let file_traversal = RemoteRegistrySourceConfig::new(
+        "registry.docs",
+        "Docs Registry",
+        true,
+        RemoteRegistryTransport::File,
+        "../../secret.json",
+        Some("trust.registry.docs".to_owned()),
+        None,
+        vec!["docs-team".to_owned()],
+        vec![RemoteCatalogEntryKind::SkillPackage],
+        vec!["MIT".to_owned()],
+        "sha256",
+        512 * 1024,
+        10,
+        3600,
+        false,
+        false,
+    );
+    assert!(file_traversal.is_err());
+
+    let file_http_scheme = RemoteRegistrySourceConfig::new(
+        "registry.docs",
+        "Docs Registry",
+        true,
+        RemoteRegistryTransport::File,
+        "http://evil.com/index.json",
+        Some("trust.registry.docs".to_owned()),
+        None,
+        vec!["docs-team".to_owned()],
+        vec![RemoteCatalogEntryKind::SkillPackage],
+        vec!["MIT".to_owned()],
+        "sha256",
+        512 * 1024,
+        10,
+        3600,
+        false,
+        false,
+    );
+    assert!(file_http_scheme.is_err());
 }
 
 #[test]

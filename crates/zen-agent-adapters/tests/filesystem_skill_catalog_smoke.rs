@@ -2762,3 +2762,39 @@ async fn invalid_utf8_descriptor_is_isolated_and_root_non_directory_fails() -> R
     assert!(catalog.load_skill_evaluation_snapshot().await.is_err());
     Ok(())
 }
+
+#[tokio::test]
+async fn filesystem_remote_registry_source_uses_named_fields_without_arg_swapping() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let profile_dir = temp.path().join("profile");
+    let workspace_dir = temp.path().join("workspace");
+    let registry_dir = profile_dir.join("remote-registries");
+    std::fs::create_dir_all(&registry_dir)?;
+    std::fs::write(
+        registry_dir.join("docs.json"),
+        r#"{
+  "registry_id": "registry.docs",
+  "display_name": "Docs Registry",
+  "enabled": true,
+  "transport": "http",
+  "index_url": "https://registry.example.test/index.json",
+  "trust_policy_ref": "trust.registry.docs",
+  "allowed_publishers": ["docs-team"],
+  "allowed_entry_kinds": ["skill_package"],
+  "allowed_licenses": ["MIT"],
+  "max_entries": 100,
+  "request_timeout_secs": 10,
+  "require_https": true,
+  "review_required": true
+}"#,
+    )?;
+
+    let catalog = FilesystemSkillCatalog::new(profile_dir.join("skills"), workspace_dir);
+    let sources = catalog.list_remote_registry_sources().await?;
+    assert_eq!(sources.len(), 1);
+    assert_eq!(sources[0].request_timeout_secs, 10);
+    assert_eq!(sources[0].cache_ttl_secs, 3600);
+    assert!(sources[0].network_egress_allowed);
+    assert!(!sources[0].allow_localhost);
+    Ok(())
+}

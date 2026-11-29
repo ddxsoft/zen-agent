@@ -239,13 +239,21 @@ struct RemoteRegistrySourceFile {
     #[serde(default = "default_max_index_bytes")]
     max_index_bytes: u64,
     #[serde(default = "default_max_entries")]
+    #[allow(dead_code)]
     max_entries: u64,
     #[serde(default = "default_request_timeout_secs")]
     request_timeout_secs: u64,
+    #[serde(default = "default_cache_ttl_secs")]
+    cache_ttl_secs: u64,
     #[serde(default = "default_true")]
     require_https: bool,
     #[serde(default = "default_true")]
+    #[allow(dead_code)]
     review_required: bool,
+    #[serde(default)]
+    network_egress_allowed: Option<bool>,
+    #[serde(default)]
+    allow_localhost: Option<bool>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -275,6 +283,10 @@ fn default_max_entries() -> u64 {
 
 fn default_request_timeout_secs() -> u64 {
     10
+}
+
+fn default_cache_ttl_secs() -> u64 {
+    3600
 }
 
 impl FilesystemSkillCatalog {
@@ -359,23 +371,30 @@ impl FilesystemSkillCatalog {
                 .iter()
                 .map(|kind| RemoteCatalogEntryKind::parse(kind))
                 .collect::<Result<Vec<_>>>()?;
-            sources.push(RemoteRegistrySourceConfig::new(
-                source.registry_id,
-                source.display_name,
-                source.enabled,
-                RemoteRegistryTransport::parse(&source.transport)?,
-                source.index_url,
-                source.trust_policy_ref,
-                source.credential_ref,
-                source.allowed_publishers,
-                allowed_entry_kinds,
-                source.allowed_licenses,
-                source.required_digest_algorithm,
-                source.max_index_bytes,
-                source.max_entries,
-                source.request_timeout_secs,
-                source.require_https,
-                source.review_required,
+            let transport = RemoteRegistryTransport::parse(&source.transport)?;
+            let network_egress_allowed = source
+                .network_egress_allowed
+                .unwrap_or(matches!(transport, RemoteRegistryTransport::Http));
+            let allow_localhost = source.allow_localhost.unwrap_or(!source.require_https);
+            sources.push(RemoteRegistrySourceConfig::from_spec(
+                zen_agent_domain::RemoteRegistrySourceSpec {
+                    registry_id: source.registry_id,
+                    display_name: source.display_name,
+                    enabled: source.enabled,
+                    transport,
+                    index_url: source.index_url,
+                    trust_policy_ref: source.trust_policy_ref,
+                    credential_ref: source.credential_ref,
+                    allowed_publishers: source.allowed_publishers,
+                    allowed_entry_kinds,
+                    allowed_license_ids: source.allowed_licenses,
+                    required_digest_algorithm: source.required_digest_algorithm,
+                    max_index_bytes: source.max_index_bytes,
+                    request_timeout_secs: source.request_timeout_secs,
+                    cache_ttl_secs: source.cache_ttl_secs,
+                    network_egress_allowed,
+                    allow_localhost,
+                },
             )?);
         }
         Ok(sources)
