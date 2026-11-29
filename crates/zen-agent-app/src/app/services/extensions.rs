@@ -591,6 +591,10 @@ impl ExtensionService {
                 .await
             {
                 Ok(feedback) => entry.set_effectiveness_feedback(feedback),
+                Err(crate::SkillEffectivenessFeedbackReadError::NotFound { .. }) => {
+                    // Cold-start skill with no signals in the new feedback store: preserve
+                    // legacy/catalog effectiveness summary instead of wiping it out.
+                }
                 Err(_) => entry.set_effectiveness_unavailable(),
             }
         }
@@ -668,10 +672,9 @@ impl ExtensionService {
             .await?;
         let snapshot = evaluate_skill_recommendations(&request, &catalog);
         let recommendation_id = format!(
-            "{}:{}:{}",
+            "{}:{}:service",
             snapshot.catalog_scope().workspace_id(),
-            snapshot.catalog_generated_at().unix_timestamp_nanos(),
-            "service"
+            Uuid::new_v4()
         );
         for entry in snapshot
             .entries()

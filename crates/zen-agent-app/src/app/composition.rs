@@ -66,11 +66,7 @@ use crate::{
             },
             prompt_execution::PromptExecutionWorkflow,
             replay::SessionPromptContext,
-            skill_attachment::{
-                build_skill_runtime_environment_from_tools,
-                resolve_skill_attachments_with_environment, SkillAttachmentPolicySource,
-                SkillAttachmentResolution,
-            },
+            skill_attachment::{SkillAttachmentPolicySource, SkillAttachmentResolution},
             submit_prompt::{
                 llm_compaction_pressure_gate_allows, resolve_llm_compaction_pressure_state,
                 PromptAssemblyTrace, PromptPressureInput,
@@ -130,14 +126,6 @@ use composition_helpers::{
     mcp_server_id_from_normalized_tool_name, nonnegative_sequence_no,
 };
 
-#[derive(Debug, Clone)]
-#[allow(dead_code)] // retained for skill-feedback wiring / architecture smoke surface
-pub(crate) struct AttachmentFeedbackContext {
-    pub decision_id: String,
-    pub session_id: String,
-    pub task_id: Option<String>,
-    pub occurred_at: time::OffsetDateTime,
-}
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct McpPkceAuthorizationSecretMaterial {
     pub server_id: String,

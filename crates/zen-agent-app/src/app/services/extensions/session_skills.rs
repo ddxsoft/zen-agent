@@ -193,6 +193,51 @@ impl ExtensionService {
         resolution
             .skipped
             .sort_by(|left, right| left.skill_name.cmp(&right.skill_name));
+
+        let decision_prefix = uuid::Uuid::new_v4();
+        let occurred_at = OffsetDateTime::now_utc();
+        let session_id_str = session.session_id.0.to_string();
+        for attachment in &resolution.attached {
+            let _ = self
+                .deps
+                .skill_effectiveness
+                .record_attachment_decision(crate::AttachmentDecisionFact::Attached {
+                    workspace_id: session.workspace_id.clone(),
+                    decision_id: format!("{decision_prefix}:{}", attachment.skill_name),
+                    stable_skill_name: attachment.skill_name.clone(),
+                    lifecycle_version_id: attachment.skill_version_id.clone(),
+                    session_id: session_id_str.clone(),
+                    task_id: None,
+                    occurred_at,
+                })
+                .await;
+        }
+        for skipped in &resolution.skipped {
+            let reason_code = match skipped.reason_code.as_str() {
+                "disabled" => zen_agent_domain::SkillReasonCode::PackageDisabled,
+                "blocked_scan" => zen_agent_domain::SkillReasonCode::ScanBlocked,
+                "budget_blocked" => zen_agent_domain::SkillReasonCode::BudgetBlocked,
+                "setup_needed" => zen_agent_domain::SkillReasonCode::SetupRequired,
+                "missing_required_tool" | "missing_required_toolset" => {
+                    zen_agent_domain::SkillReasonCode::RequiredToolMissing
+                }
+                _ => zen_agent_domain::SkillReasonCode::RequiredRuntimeMissing,
+            };
+            let _ = self
+                .deps
+                .skill_effectiveness
+                .record_attachment_decision(crate::AttachmentDecisionFact::Skipped {
+                    workspace_id: session.workspace_id.clone(),
+                    decision_id: format!("{decision_prefix}:{}", skipped.skill_name),
+                    stable_skill_name: skipped.skill_name.clone(),
+                    lifecycle_version_id: skipped.skill_version_id.clone(),
+                    session_id: session_id_str.clone(),
+                    task_id: None,
+                    reason_code,
+                    occurred_at,
+                })
+                .await;
+        }
         Ok(resolution)
     }
 
@@ -421,6 +466,25 @@ impl ExtensionService {
         let state_snapshot = self.state_snapshot_from(state.clone()).await?;
         let mut evidence = Vec::new();
         if emit {
+            let _ = self
+                .deps
+                .skill_effectiveness
+                .record_selection(crate::SelectionSucceededFact {
+                    workspace_id: current.session.workspace_id.clone(),
+                    mutation_id: format!("session-proposal-accept:{}", proposal.proposal_id.0),
+                    stable_skill_name: attachment
+                        .skill_identity
+                        .stable_skill_name
+                        .as_str()
+                        .to_owned(),
+                    lifecycle_version_id: attachment
+                        .skill_identity
+                        .lifecycle_version_id
+                        .as_ref()
+                        .map(|id| id.as_str().to_owned()),
+                    occurred_at: now,
+                })
+                .await;
             evidence.push(skill_evidence(
                 RuntimeEventKind::SkillAttachmentConfirmed,
                 &SkillProposalEventPayload::from_proposal(&proposal),
@@ -551,6 +615,28 @@ impl ExtensionService {
             }
         };
         let evidence = if emit {
+            let _ = self
+                .deps
+                .skill_effectiveness
+                .record_selection(crate::SelectionSucceededFact {
+                    workspace_id: current.session.workspace_id.clone(),
+                    mutation_id: format!(
+                        "session-direct-attach:{}:{}",
+                        state.session_id.0, state.revision
+                    ),
+                    stable_skill_name: attachment
+                        .skill_identity
+                        .stable_skill_name
+                        .as_str()
+                        .to_owned(),
+                    lifecycle_version_id: attachment
+                        .skill_identity
+                        .lifecycle_version_id
+                        .as_ref()
+                        .map(|id| id.as_str().to_owned()),
+                    occurred_at: now,
+                })
+                .await;
             vec![skill_evidence(
                 RuntimeEventKind::SessionSkillAttached,
                 &SessionSkillMutationEventPayload::from_state(

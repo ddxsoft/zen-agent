@@ -50,14 +50,10 @@ fn owning_boundary_recommendation_and_selection_record_after_primary_success() {
 
 #[test]
 fn owning_boundary_attachment_and_terminal_use_factual_context() {
-    let composition = format!(
-        "{}\n{}",
-        app_source("app/composition.rs"),
-        app_source("app/composition/replay_compaction_helpers.rs")
-    );
+    let session_skills = app_source("app/services/extensions/session_skills.rs");
     let learning = app_source("app/services/learning.rs");
-    assert!(composition.contains("AttachmentFeedbackContext"));
-    assert!(composition.contains("record_attachment_decision"));
+    assert!(session_skills.contains("record_attachment_decision"));
+    assert!(session_skills.contains("record_selection"));
     assert!(learning.contains("record_terminal_outcome"));
     assert!(learning.contains("RuntimeEventKind::SkillContextAttached"));
 }
@@ -640,4 +636,56 @@ async fn feedback_summary_distinguishes_not_found_validation_and_storage() {
             .await,
         Err(SkillEffectivenessFeedbackReadError::Storage(_))
     ));
+}
+
+#[tokio::test]
+async fn live_runtime_records_repeated_recommendations_selection_and_turn_attachment() -> anyhow::Result<()>
+{
+    let app = zen_agent_app::RuntimeBuilder::sqlite_defaults()
+        .build()
+        .await?;
+    let rec_req = zen_agent_app::RecommendSkillsRequest {
+        prompt_preview: "policy approval sandbox".to_owned(),
+        session_id: None,
+        active_skill_names: vec![],
+        limit: 5,
+    };
+    let _ = app.extensions().recommend_skills(rec_req.clone()).await?;
+    let _ = app.extensions().recommend_skills(rec_req).await?;
+
+    let session = app.session().start_session().await?;
+    app.attach_session_skill_direct_for_test(zen_agent_app::AttachSessionSkillDirectRequest {
+        session_id: session.session_id.clone(),
+        skill_name: "skill.safe-execution".to_owned(),
+        expected_revision: 0,
+        operator_source: zen_agent_app::SessionSkillOperatorSource::Api,
+    })
+    .await?;
+    app.session()
+        .submit_prompt(session.session_id, "check policy".to_owned())
+        .await?;
+
+    let feedback = app
+        .learning()
+        .get_skill_effectiveness_feedback(zen_agent_app::GetSkillEffectivenessFeedbackRequest {
+            workspace_id: "default".to_owned(),
+            stable_skill_name: "skill.safe-execution".to_owned(),
+            lifecycle_version_id: None,
+            generated_at: time::OffsetDateTime::now_utc(),
+        })
+        .await
+        .expect("live feedback snapshot");
+    assert!(
+        feedback.recommended_count >= 2,
+        "repeated recommendations during cache TTL must not collide: {feedback:?}"
+    );
+    assert!(
+        feedback.selected_count >= 1,
+        "direct session attach must record selection: {feedback:?}"
+    );
+    assert!(
+        feedback.attached_count >= 1,
+        "live turn execution must record attachment decision: {feedback:?}"
+    );
+    Ok(())
 }
