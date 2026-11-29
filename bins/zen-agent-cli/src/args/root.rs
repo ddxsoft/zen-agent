@@ -5,7 +5,7 @@ use clap::Subcommand;
 use super::{
     chat::{AskArgs, ChatArgs},
     AuthCommand, CallArgs, ChannelCommand, CompletionShell, ConfigCommand, KnowledgeCommand,
-    McpCommand, OpsCommand, SchedulerCommand, SessionSkillsCommand, SkillCommand, TaskGraphCommand,
+    McpCommand, OpsCommand, SchedulerCommand, SkillCommand, TaskGraphCommand,
 };
 
 #[derive(Debug)]
@@ -76,10 +76,6 @@ pub enum SessionCommand {
         replay_limit: u32,
         #[arg(long, default_value_t = 2)]
         limit: usize,
-    },
-    Skills {
-        #[command(subcommand)]
-        command: SessionSkillsCommand,
     },
 }
 

@@ -20,7 +20,34 @@ fn daily_skill_cli_parses_simple_use_remove_and_status() {
             "--session-id",
             "session",
             "--confirm",
+            "proposal@0",
+        ],
+        vec![
+            "zen",
+            "skill",
+            "use",
+            "skill.safe-execution",
+            "--session-id",
+            "session",
+            "--confirm",
             "proposal",
+            "--expected-revision",
+            "0",
+        ],
+        vec![
+            "zen",
+            "skill",
+            "catalog",
+            "list",
+            "--workspace-id",
+            "ws-custom",
+        ],
+        vec![
+            "zen",
+            "skill",
+            "status",
+            "--workspace-id",
+            "ws-custom",
         ],
         vec![
             "zen",
@@ -87,6 +114,7 @@ async fn daily_skill_binary_conflict_returns_rejected_json_and_exit() -> anyhow:
         },
     )
     .await?;
+    let confirm_token = format!("{proposal}@{}", review.expected_revision);
     let output = support::command::zen_command(&endpoint)
         .args([
             "skill",
@@ -95,7 +123,7 @@ async fn daily_skill_binary_conflict_returns_rejected_json_and_exit() -> anyhow:
             "--session-id",
             &session,
             "--confirm",
-            &proposal,
+            &confirm_token,
             "--json",
         ])
         .stdin(std::process::Stdio::null())
@@ -163,7 +191,17 @@ fn daily_skill_machine_output_and_explicit_proposal_never_prompt() {
         "--session-id",
         "session"
     ])
-    .is_ok());
+    .is_err());
+    assert!(parse_confirm_binding("proposal-without-revision", None).is_err());
+    assert_eq!(
+        parse_confirm_binding("proposal-1@7", None).unwrap(),
+        ("proposal-1".to_owned(), 7)
+    );
+    assert_eq!(
+        parse_confirm_binding("proposal-1", Some(7)).unwrap(),
+        ("proposal-1".to_owned(), 7)
+    );
+    assert!(parse_confirm_binding("proposal-1@7", Some(8)).is_err());
 }
 
 #[tokio::test]
@@ -217,11 +255,12 @@ async fn daily_skill_noninteractive_never_reads_input_and_explicit_id_does_not_p
     assert_eq!(state.revision, 0);
     assert_eq!(state.pending.len(), 1);
     let proposal = review.proposal_id.unwrap();
+    let confirm_token = format!("{proposal}@{}", review.expected_revision);
     let wrong = request_skill_use_with_confirmation(
         endpoint.clone(),
         session.clone(),
         "skill.cli-second".into(),
-        Some(proposal.clone()),
+        Some(confirm_token.clone()),
         true,
         |_| async { panic!("explicit confirm must not read input") },
     )
@@ -235,7 +274,7 @@ async fn daily_skill_noninteractive_never_reads_input_and_explicit_id_does_not_p
         endpoint.clone(),
         session.clone(),
         "skill.safe-execution".into(),
-        Some(proposal),
+        Some(confirm_token),
         true,
         |_| async { panic!("explicit confirm must not read input") },
     )

@@ -17,6 +17,8 @@ pub enum SkillCommand {
         session_id: String,
         #[arg(long, value_parser = super::parse_non_blank)]
         confirm: Option<String>,
+        #[arg(long)]
+        expected_revision: Option<u64>,
     },
     /// Stop the session attachment and explain any remaining sources.
     Remove {
@@ -25,10 +27,12 @@ pub enum SkillCommand {
         #[arg(long, value_parser = super::parse_non_blank)]
         session_id: String,
     },
-    /// Read selection, last-turn usage and source scopes.
+    /// Read selection, last-turn usage and source scopes (or workspace usage if session_id is omitted).
     Status {
         #[arg(long, value_parser = super::parse_non_blank)]
-        session_id: String,
+        session_id: Option<String>,
+        #[arg(long, value_parser = super::parse_non_blank)]
+        workspace_id: Option<String>,
         #[arg(long, default_value_t = 100)]
         page_size: u32,
         #[arg(long)]

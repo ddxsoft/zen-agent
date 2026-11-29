@@ -33,6 +33,53 @@ where
         if value.trim().eq_ignore_ascii_case("y") || value.trim().eq_ignore_ascii_case("yes"))
 }
 
+pub fn parse_confirm_binding(
+    confirm: &str,
+    expected_revision: Option<u64>,
+) -> Result<(String, u64), ClientError> {
+    let trimmed = confirm.trim();
+    if let Some((proposal_part, rev_part)) = trimmed.rsplit_once('@') {
+        let proposal_id = proposal_part.trim();
+        let parsed_rev = rev_part.trim().parse::<u64>().map_err(|_| {
+            ClientError::RpcFailed {
+                code: "INVALID_ARGUMENT".to_owned(),
+                message: "invalid --confirm revision token; expected <proposal_id>@<revision>"
+                    .to_owned(),
+            }
+        })?;
+        if proposal_id.is_empty() {
+            return Err(ClientError::RpcFailed {
+                code: "INVALID_ARGUMENT".to_owned(),
+                message: "proposal id must not be empty".to_owned(),
+            });
+        }
+        if let Some(explicit) = expected_revision {
+            if explicit != parsed_rev {
+                return Err(ClientError::RpcFailed {
+                    code: "INVALID_ARGUMENT".to_owned(),
+                    message: "conflicting revisions between --confirm token and --expected-revision"
+                        .to_owned(),
+                });
+            }
+        }
+        return Ok((proposal_id.to_owned(), parsed_rev));
+    }
+    let Some(revision) = expected_revision else {
+        return Err(ClientError::RpcFailed {
+            code: "INVALID_ARGUMENT".to_owned(),
+            message: "missing expected revision: pass --expected-revision <rev> or --confirm <proposal_id>@<rev>"
+                .to_owned(),
+        });
+    };
+    if trimmed.is_empty() {
+        return Err(ClientError::RpcFailed {
+            code: "INVALID_ARGUMENT".to_owned(),
+            message: "proposal id must not be empty".to_owned(),
+        });
+    }
+    Ok((trimmed.to_owned(), revision))
+}
+
 /// The input callback is never called for machine output, pipes, explicit IDs,
 /// or a review which does not permit confirmation.
 pub async fn request_skill_use_with_confirmation<F, Fut>(
@@ -47,15 +94,40 @@ where
     F: FnOnce(SkillUseReviewSnapshot) -> Fut,
     Fut: Future<Output = Option<String>>,
 {
-    if let Some(proposal_id) = confirm {
-        let state = get_session_skill_state(endpoint.clone(), session_id.clone()).await?;
+    request_skill_use_with_confirmation_revision(
+        endpoint,
+        session_id,
+        skill_name,
+        confirm,
+        None,
+        interactive,
+        input,
+    )
+    .await
+}
+
+pub async fn request_skill_use_with_confirmation_revision<F, Fut>(
+    endpoint: String,
+    session_id: String,
+    skill_name: String,
+    confirm: Option<String>,
+    expected_revision: Option<u64>,
+    interactive: bool,
+    input: F,
+) -> Result<SkillUseCommandSnapshot, ClientError>
+where
+    F: FnOnce(SkillUseReviewSnapshot) -> Fut,
+    Fut: Future<Output = Option<String>>,
+{
+    if let Some(confirm_token) = confirm {
+        let (proposal_id, revision) = parse_confirm_binding(&confirm_token, expected_revision)?;
         return confirm_skill_use(
             endpoint,
             ConfirmSkillUseRequest {
                 session_id,
                 skill_name,
                 proposal_id,
-                expected_revision: state.revision,
+                expected_revision: revision,
                 operator_source: "operator_cli".into(),
             },
         )
@@ -164,10 +236,11 @@ pub fn format_skill_use_review(review: &SkillUseReviewSnapshot) -> String {
     let mut text = zen_agent_presentation::format_skill_operator_document(&document);
     if review.confirmation_available() {
         text.push_str(&format!(
-            "\nWaiting for confirmation: zen skill use {} --session-id {} --confirm {}",
+            "\nWaiting for confirmation: zen skill use {} --session-id {} --confirm {}@{}",
             review.skill_name,
             review.session_id,
-            review.proposal_id.as_deref().unwrap()
+            review.proposal_id.as_deref().unwrap(),
+            review.expected_revision
         ));
     }
     text
@@ -216,6 +289,7 @@ pub(crate) async fn dispatch_skill_use(
     session_id: String,
     skill_name: String,
     confirm: Option<String>,
+    expected_revision: Option<u64>,
 ) -> crate::dispatch::CommandResult {
     let interactive = should_prompt_skill_use(
         std::io::stdin().is_terminal(),
@@ -223,11 +297,12 @@ pub(crate) async fn dispatch_skill_use(
         !matches!(context.output, crate::output::OutputMode::Human),
         confirm.is_some(),
     );
-    let mut result = request_skill_use_with_confirmation(
+    let mut result = request_skill_use_with_confirmation_revision(
         context.client.endpoint().into(),
         session_id,
         skill_name,
         confirm,
+        expected_revision,
         interactive,
         terminal_skill_confirmation,
     )

@@ -31,9 +31,14 @@ pub(crate) async fn dispatch_typed(
             session_id,
             skill_name,
             confirm,
+            expected_revision,
         } => {
             crate::commands::skill_usage::dispatch_skill_use(
-                context, session_id, skill_name, confirm,
+                context,
+                session_id,
+                skill_name,
+                confirm,
+                expected_revision,
             )
             .await
         }
@@ -57,21 +62,23 @@ pub(crate) async fn dispatch_typed(
         }
         SkillCommand::Status {
             session_id,
+            workspace_id,
             page_size,
             page_token,
             refresh,
         } => {
-            let snapshot = crate::client::get_session_skill_usage_compatible(
-                context.client.endpoint().into(),
-                crate::client::GetSessionSkillUsageRequest {
+            let snapshot = context
+                .client
+                .skills()
+                .get_skill_usage(crate::client::GetSkillUsageRequest {
                     session_id,
+                    workspace_id,
                     page_size,
                     page_token,
                     refresh,
-                },
-            )
-            .await
-            .map_err(|error| crate::output::CliError::from_client(&error))?;
+                })
+                .await
+                .map_err(|error| crate::output::CliError::from_client(&error))?;
             let snapshot = zen_agent_presentation::operator_safe_skill_usage(&snapshot);
             let rendered = crate::commands::skill_usage::format_skill_usage_status(&snapshot);
             let data = serde_json::to_value(snapshot)
@@ -80,26 +87,8 @@ pub(crate) async fn dispatch_typed(
                 data, rendered,
             )))
         }
-        SkillCommand::Catalog {
-            command: SkillsCommand::List { refresh, .. },
-        } => {
-            let snapshot =
-                crate::client::list_skill_catalog(context.client.endpoint().to_owned(), refresh)
-                    .await
-                    .map_err(|error| crate::output::CliError::from_client(&error))?;
-            let rendered = crate::format_skill_catalog_list(&snapshot);
-            let data = serde_json::to_value(&snapshot)
-                .map_err(|_| crate::output::CliError::output_write_failed())?;
-            Ok(CommandOutcome::success(CommandPayload::text(
-                data, rendered,
-            )))
-        }
-        SkillCommand::Catalog { command } => {
-            dispatch_catalog(context.client.endpoint().to_owned(), command).await
-        }
-        SkillCommand::Packages { command } => {
-            dispatch_packages(context.client.endpoint().to_owned(), command).await
-        }
+        SkillCommand::Catalog { command } => dispatch_catalog(context, command).await,
+        SkillCommand::Packages { command } => dispatch_packages(context, command).await,
         SkillCommand::Candidates { command } => {
             dispatch_candidates(context.client.endpoint().to_owned(), command).await
         }
@@ -122,108 +111,220 @@ pub(crate) async fn dispatch(context: &CommandContext, command: SkillCommand) ->
         .map_err(anyhow::Error::new)
 }
 
-async fn dispatch_catalog(endpoint: String, command: SkillsCommand) -> CommandResult {
-    let result = match command {
-        SkillsCommand::List { refresh, json } => {
-            if json {
-                crate::run_skills_list_json_command(endpoint, refresh).await
-            } else {
-                crate::run_skills_list_command(endpoint, refresh).await
-            }
+async fn dispatch_catalog(context: &CommandContext, command: SkillsCommand) -> CommandResult {
+    let endpoint = context.client.endpoint().to_owned();
+    let skills = context.client.skills();
+    match command {
+        SkillsCommand::List {
+            refresh,
+            workspace_id,
+        } => {
+            let snapshot = skills
+                .list_skill_catalog(refresh, workspace_id)
+                .await
+                .map_err(|error| crate::output::CliError::from_client(&error))?;
+            let rendered = crate::format_skill_catalog_list(&snapshot);
+            let data = serde_json::to_value(&snapshot)
+                .map_err(|_| crate::output::CliError::output_write_failed())?;
+            Ok(CommandOutcome::success(CommandPayload::text(
+                data, rendered,
+            )))
         }
         SkillsCommand::Explain {
             skill_name,
             refresh,
-            json,
+            workspace_id,
         } => {
-            if json {
-                crate::run_skills_explain_json_command(endpoint, skill_name, refresh).await
-            } else {
-                crate::run_skills_explain_command(endpoint, skill_name, refresh).await
-            }
+            let snapshot = skills
+                .explain_skill_catalog(skill_name, refresh, workspace_id)
+                .await
+                .map_err(|error| crate::output::CliError::from_client(&error))?;
+            let rendered = crate::format_skill_catalog_explain(&snapshot);
+            let data = serde_json::to_value(&snapshot)
+                .map_err(|_| crate::output::CliError::output_write_failed())?;
+            Ok(CommandOutcome::success(CommandPayload::text(
+                data, rendered,
+            )))
         }
         SkillsCommand::Recommend {
             prompt,
             active_skills,
             limit,
-            json,
+            workspace_id,
         } => {
-            if json {
-                crate::run_skills_recommend_json_command(endpoint, prompt, active_skills, limit)
-                    .await
-            } else {
-                crate::run_skills_recommend_command(endpoint, prompt, active_skills, limit).await
-            }
+            let snapshot = skills
+                .recommend_skills(
+                    crate::client::RecommendSkillsRequest {
+                        prompt_preview: prompt,
+                        session_id: None,
+                        active_skill_names: active_skills,
+                        limit,
+                    },
+                    workspace_id,
+                )
+                .await
+                .map_err(|error| crate::output::CliError::from_client(&error))?;
+            let rendered = format_skill_recommendation_summary(&snapshot);
+            let data = serde_json::to_value(&snapshot)
+                .map_err(|_| crate::output::CliError::output_write_failed())?;
+            Ok(CommandOutcome::success(CommandPayload::text(
+                data, rendered,
+            )))
         }
         SkillsCommand::Create {
             name,
             description,
             category,
             tags,
-            json,
-        } => {
-            if json {
-                crate::run_skills_create_json_command(endpoint, name, description, category, tags)
-                    .await
-            } else {
-                crate::run_skills_create_command(endpoint, name, description, category, tags).await
-            }
+        } => super::rendered_outcome(
+            crate::run_skills_create_command(endpoint, name, description, category, tags).await,
+        ),
+        SkillsCommand::Check { name } => {
+            super::rendered_outcome(crate::run_skills_check_command(endpoint, name).await)
         }
-        SkillsCommand::Check { name, json } => {
-            if json {
-                crate::run_skills_check_json_command(endpoint, name).await
-            } else {
-                crate::run_skills_check_command(endpoint, name).await
-            }
+        SkillsCommand::DryRun { name, prompt } => {
+            super::rendered_outcome(crate::run_skills_dry_run_command(endpoint, name, prompt).await)
         }
-        SkillsCommand::DryRun { name, prompt, json } => {
-            if json {
-                crate::run_skills_dry_run_json_command(endpoint, name, prompt).await
-            } else {
-                crate::run_skills_dry_run_command(endpoint, name, prompt).await
-            }
+        SkillsCommand::FeedbackSummary { name } => {
+            super::rendered_outcome(crate::run_skill_feedback_summary_command(endpoint, name).await)
         }
-        SkillsCommand::FeedbackSummary { name, json } => {
-            if json {
-                crate::run_skill_feedback_summary_json_command(endpoint, name).await
-            } else {
-                crate::run_skill_feedback_summary_command(endpoint, name).await
-            }
-        }
-        SkillsCommand::Feedback { name, choice, json } => {
+        SkillsCommand::Feedback { name, choice } => {
             let request = crate::build_explicit_skill_feedback_request(name, None, choice.choice())
                 .map_err(super::map_anyhow_error)?;
-            if json {
-                crate::run_record_skill_feedback_json_command(endpoint, request).await
-            } else {
-                crate::run_record_skill_feedback_command(endpoint, request).await
-            }
+            super::rendered_outcome(
+                crate::run_record_skill_feedback_command(endpoint, request).await,
+            )
         }
-    };
-    super::rendered_outcome(result)
+    }
 }
 
-async fn dispatch_packages(endpoint: String, command: SkillPackageCommand) -> CommandResult {
-    let result = match command {
-        SkillPackageCommand::List => crate::run_skill_packages_list_command(endpoint).await,
-        SkillPackageCommand::Inspect { skill_name } => {
-            crate::run_skill_packages_inspect_command(endpoint, skill_name).await
+async fn dispatch_packages(context: &CommandContext, command: SkillPackageCommand) -> CommandResult {
+    let endpoint = context.client.endpoint().to_owned();
+    let skills = context.client.skills();
+    match command {
+        SkillPackageCommand::List { workspace_id } => {
+            let packages = skills
+                .list_skill_packages(workspace_id)
+                .await
+                .map_err(|error| crate::output::CliError::from_client(&error))?;
+            let rendered = format_skill_package_list(&packages);
+            let data = serde_json::json!(packages
+                .iter()
+                .map(|p| serde_json::json!({
+                    "name": p.name,
+                    "runtime_state": p.runtime_state,
+                    "source": p.source,
+                    "scan_verdict": p.scan_verdict,
+                    "readiness_state": p.readiness_state,
+                    "reason_code": p.reason_code,
+                    "attach_decision": p.attach_decision,
+                    "is_attachable": p.is_attachable,
+                }))
+                .collect::<Vec<_>>());
+            Ok(CommandOutcome::success(CommandPayload::text(
+                data, rendered,
+            )))
         }
+        SkillPackageCommand::Inspect { skill_name } => super::rendered_outcome(
+            crate::run_skill_packages_inspect_command(endpoint, skill_name).await,
+        ),
         SkillPackageCommand::View {
             skill_name,
             relative_path,
-        } => crate::run_skill_packages_view_command(endpoint, skill_name, relative_path).await,
-        SkillPackageCommand::Disable { skill_name, reason } => {
-            crate::run_skill_packages_disable_command(endpoint, skill_name, reason).await
+        } => super::rendered_outcome(
+            crate::run_skill_packages_view_command(endpoint, skill_name, relative_path).await,
+        ),
+        SkillPackageCommand::Disable {
+            skill_name,
+            reason,
+            workspace_id,
+        } => {
+            let state = skills
+                .set_skill_package_state(skill_name, "disabled".to_owned(), reason, workspace_id)
+                .await
+                .map_err(|error| crate::output::CliError::from_client(&error))?;
+            let rendered = format_skill_package_state_line(&state);
+            let data = serde_json::json!({
+                "skill_name": state.skill_name,
+                "runtime_state": state.runtime_state,
+                "disabled_reason": state.disabled_reason,
+                "updated_at": state.updated_at,
+            });
+            Ok(CommandOutcome::success(CommandPayload::text(
+                data, rendered,
+            )))
         }
-        SkillPackageCommand::Enable { skill_name } => {
-            crate::run_skill_packages_enable_command(endpoint, skill_name).await
+        SkillPackageCommand::Enable {
+            skill_name,
+            workspace_id,
+        } => {
+            let state = skills
+                .set_skill_package_state(
+                    skill_name,
+                    "enabled".to_owned(),
+                    String::new(),
+                    workspace_id,
+                )
+                .await
+                .map_err(|error| crate::output::CliError::from_client(&error))?;
+            let rendered = format_skill_package_state_line(&state);
+            let data = serde_json::json!({
+                "skill_name": state.skill_name,
+                "runtime_state": state.runtime_state,
+                "disabled_reason": state.disabled_reason,
+                "updated_at": state.updated_at,
+            });
+            Ok(CommandOutcome::success(CommandPayload::text(
+                data, rendered,
+            )))
         }
-        SkillPackageCommand::Explain { skill_name } => {
-            crate::run_skill_packages_explain_command(endpoint, skill_name).await
-        }
-    };
-    super::rendered_outcome(result)
+        SkillPackageCommand::Explain { skill_name } => super::rendered_outcome(
+            crate::run_skill_packages_explain_command(endpoint, skill_name).await,
+        ),
+    }
+}
+
+fn format_skill_recommendation_summary(
+    snapshot: &crate::client::SkillRecommendationSnapshot,
+) -> String {
+    if snapshot.entries.is_empty() {
+        return format!("recommendations: 0 ({})", snapshot.human_summary);
+    }
+    snapshot
+        .entries
+        .iter()
+        .map(|entry| {
+            format!(
+                "{} | score={} | posture={} | {}",
+                entry.identity.stable_name, entry.final_score, entry.posture.as_str(), entry.human_summary
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn format_skill_package_list(packages: &[crate::client::SkillPackageSummarySnapshot]) -> String {
+    packages
+        .iter()
+        .map(|package| {
+            format!(
+                "skill_package: {}\n  state: {}\n  source: {}\n  scan_verdict: {}\n  readiness: {}",
+                package.name,
+                package.runtime_state,
+                package.source,
+                package.scan_verdict,
+                package.readiness_state
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn format_skill_package_state_line(state: &crate::client::SkillPackageStateSnapshot) -> String {
+    format!(
+        "skill_package: {}\n  state: {}\n  disabled_reason: {}\n  updated_at: {}",
+        state.skill_name, state.runtime_state, state.disabled_reason, state.updated_at
+    )
 }
 
 async fn dispatch_candidates(endpoint: String, command: SkillCandidateCommand) -> CommandResult {

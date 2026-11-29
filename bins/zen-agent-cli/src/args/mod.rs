@@ -584,14 +584,14 @@ pub enum SkillsCommand {
         #[arg(long)]
         refresh: bool,
         #[arg(long)]
-        json: bool,
+        workspace_id: Option<String>,
     },
     Explain {
         skill_name: String,
         #[arg(long)]
         refresh: bool,
         #[arg(long)]
-        json: bool,
+        workspace_id: Option<String>,
     },
     Recommend {
         #[arg(long, value_parser = parse_non_empty_cli_value)]
@@ -601,7 +601,7 @@ pub enum SkillsCommand {
         #[arg(long, default_value_t = 5, value_parser = clap::value_parser!(u32).range(1..))]
         limit: u32,
         #[arg(long)]
-        json: bool,
+        workspace_id: Option<String>,
     },
     Create {
         name: String,
@@ -611,56 +611,22 @@ pub enum SkillsCommand {
         category: Option<String>,
         #[arg(long = "tag")]
         tags: Vec<String>,
-        #[arg(long)]
-        json: bool,
     },
     Check {
         name: String,
-        #[arg(long)]
-        json: bool,
     },
     DryRun {
         name: String,
         #[arg(long)]
         prompt: String,
-        #[arg(long)]
-        json: bool,
     },
     FeedbackSummary {
         name: String,
-        #[arg(long)]
-        json: bool,
     },
     Feedback {
         name: String,
         #[command(flatten)]
         choice: SkillFeedbackChoiceArgs,
-        #[arg(long)]
-        json: bool,
-    },
-}
-
-#[derive(Debug, Subcommand)]
-pub enum SessionSkillsCommand {
-    Attach {
-        #[arg(long)]
-        session_id: String,
-        skill_name: String,
-        #[arg(long)]
-        json: bool,
-    },
-    Detach {
-        #[arg(long)]
-        session_id: String,
-        skill_name: String,
-        #[arg(long)]
-        json: bool,
-    },
-    Status {
-        #[arg(long)]
-        session_id: String,
-        #[arg(long)]
-        json: bool,
     },
 }
 
@@ -696,7 +662,10 @@ fn parse_non_empty_cli_value(value: &str) -> Result<String, String> {
 }
 #[derive(Debug, Subcommand)]
 pub enum SkillPackageCommand {
-    List,
+    List {
+        #[arg(long)]
+        workspace_id: Option<String>,
+    },
     Inspect {
         skill_name: String,
     },
@@ -708,9 +677,13 @@ pub enum SkillPackageCommand {
         skill_name: String,
         #[arg(long, default_value = "operator disabled")]
         reason: String,
+        #[arg(long)]
+        workspace_id: Option<String>,
     },
     Enable {
         skill_name: String,
+        #[arg(long)]
+        workspace_id: Option<String>,
     },
     Explain {
         skill_name: String,

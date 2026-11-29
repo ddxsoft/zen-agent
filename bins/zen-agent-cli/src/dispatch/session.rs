@@ -1,6 +1,6 @@
 use anyhow::Result;
 
-use crate::args::{SessionCommand, SessionSkillsCommand};
+use crate::args::SessionCommand;
 
 use super::{CommandContext, CommandOutcome, CommandPayload, CommandResult, DispatchRoute};
 
@@ -15,7 +15,6 @@ pub(crate) fn route(command: &SessionCommand) -> DispatchRoute {
         SessionCommand::Interrupt { .. } => "interrupt",
         SessionCommand::Resume { .. } => "resume",
         SessionCommand::Events { .. } => "events",
-        SessionCommand::Skills { .. } => "skills",
     };
     DispatchRoute::new("session", action)
 }
@@ -156,29 +155,5 @@ pub(crate) async fn dispatch_typed(
             )
             .await,
         ),
-        SessionCommand::Skills { command } => {
-            let endpoint = context.client.endpoint().to_owned();
-            match command {
-                SessionSkillsCommand::Attach {
-                    session_id,
-                    skill_name,
-                    json,
-                } => super::rendered_outcome(
-                    crate::run_session_skill_attach_command(endpoint, session_id, skill_name, json)
-                        .await,
-                ),
-                SessionSkillsCommand::Detach {
-                    session_id,
-                    skill_name,
-                    json,
-                } => super::rendered_outcome(
-                    crate::run_session_skill_detach_command(endpoint, session_id, skill_name, json)
-                        .await,
-                ),
-                SessionSkillsCommand::Status { session_id, json } => super::rendered_outcome(
-                    crate::run_session_skill_status_command(endpoint, session_id, json).await,
-                ),
-            }
-        }
     }
 }
