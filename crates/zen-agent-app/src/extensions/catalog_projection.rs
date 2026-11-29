@@ -426,60 +426,74 @@ pub(crate) fn assemble_skill_catalog_projection_with_environment(
         } else {
             format!("{} is ready to use.", package.metadata.name)
         };
-        entries.push(
-            build_skill_catalog_entry_snapshot(SkillCatalogEntrySnapshotInput {
-                identity: SkillCatalogEntryIdentityInput {
-                    source_kind: package.source.kind.clone(),
-                    root_label: package.source.root_label.clone(),
-                    relative_package_path: package.source.relative_package_path.clone(),
-                    stable_name,
-                },
-                display_name: package.metadata.name.clone(),
-                description: package.metadata.description.clone(),
-                category: package.metadata.category.clone(),
-                tags: package.metadata.tags.clone(),
-                format: package.format.clone(),
-                runtime_state: if package_disabled {
-                    "disabled"
-                } else {
-                    "enabled"
-                }
-                .to_owned(),
-                scan_verdict: package.scan.verdict.clone(),
-                is_attachable: super::skill_admission::model_candidate_allowed(&admission.decision),
-                diagnostics: diagnostics_input,
-                readiness: readiness_input,
-                effectiveness: effectiveness_input,
-                lifecycle: lifecycle_input,
-                availability_input: SkillAvailabilityEvaluationInput {
-                    package_disabled,
-                    scan_blocked: package.scan.verdict == SkillPackageScanVerdict::Block,
-                    budget_blocked,
-                    setup_required,
-                    required_tool_missing: admission.reason_codes.iter().any(|code| {
-                        code == "missing_required_tool" || code == "missing_required_toolset"
-                    }),
-                    required_runtime_missing: matches!(
-                        admission.posture,
-                        super::skill_admission::SkillAdmissionPosture::Fallback
-                            | super::skill_admission::SkillAdmissionPosture::Unavailable
-                    ),
-                    lifecycle_review_needed: false,
-                    no_active_version: false,
-                    scan_warning: package.scan.verdict == SkillPackageScanVerdict::Warn,
-                    authoring_diagnostics_present: diagnostic
-                        .is_some_and(|item| !item.issues.is_empty()),
-                    rollback_available,
-                    effectiveness_insufficient_data,
-                    source_shadowed: !shadowed_sources.is_empty(),
-                },
-                shadowed_sources,
-                human_summary,
-            })
-            .map_err(|error| {
-                anyhow::anyhow!("invalid skill catalog projection input: {}", error.field())
-            })?,
-        );
+        let entry_input = SkillCatalogEntrySnapshotInput {
+            identity: SkillCatalogEntryIdentityInput {
+                source_kind: package.source.kind.clone(),
+                root_label: package.source.root_label.clone(),
+                relative_package_path: package.source.relative_package_path.clone(),
+                stable_name: stable_name.clone(),
+            },
+            display_name: package.metadata.name.clone(),
+            description: package.metadata.description.clone(),
+            category: package.metadata.category.clone(),
+            tags: package.metadata.tags.clone(),
+            format: package.format.clone(),
+            runtime_state: if package_disabled {
+                "disabled"
+            } else {
+                "enabled"
+            }
+            .to_owned(),
+            scan_verdict: package.scan.verdict.clone(),
+            is_attachable: super::skill_admission::model_candidate_allowed(&admission.decision),
+            diagnostics: diagnostics_input,
+            readiness: readiness_input,
+            effectiveness: effectiveness_input,
+            lifecycle: lifecycle_input,
+            availability_input: SkillAvailabilityEvaluationInput {
+                package_disabled,
+                scan_blocked: package.scan.verdict == SkillPackageScanVerdict::Block,
+                budget_blocked,
+                setup_required,
+                required_tool_missing: admission.reason_codes.iter().any(|code| {
+                    code == "missing_required_tool" || code == "missing_required_toolset"
+                }),
+                required_runtime_missing: matches!(
+                    admission.posture,
+                    super::skill_admission::SkillAdmissionPosture::Fallback
+                        | super::skill_admission::SkillAdmissionPosture::Unavailable
+                ),
+                lifecycle_review_needed: false,
+                no_active_version: false,
+                scan_warning: package.scan.verdict == SkillPackageScanVerdict::Warn,
+                authoring_diagnostics_present: diagnostic
+                    .is_some_and(|item| !item.issues.is_empty()),
+                rollback_available,
+                effectiveness_insufficient_data,
+                source_shadowed: !shadowed_sources.is_empty(),
+            },
+            shadowed_sources,
+            human_summary,
+        };
+        let built_entry = match build_skill_catalog_entry_snapshot(entry_input.clone()) {
+            Ok(entry) => entry,
+            Err(_) => {
+                // Isolate single-entry metadata validation failures so one bad skill package
+                // does not break the entire workspace catalog projection.
+                let mut fallback = entry_input;
+                fallback.display_name = stable_name.clone();
+                fallback.description = "[omitted:unsafe_metadata]".to_owned();
+                fallback.category = "uncategorized".to_owned();
+                fallback.tags = Vec::new();
+                fallback.is_attachable = false;
+                fallback.availability_input.authoring_diagnostics_present = true;
+                fallback.human_summary = format!("{stable_name} metadata was sanitized.");
+                build_skill_catalog_entry_snapshot(fallback).map_err(|error| {
+                    anyhow::anyhow!("invalid skill catalog projection input: {}", error.field())
+                })?
+            }
+        };
+        entries.push(built_entry);
     }
 
     let scope = SkillCatalogScopeSnapshot::new(

@@ -700,30 +700,76 @@ fn contains_forbidden_snapshot_content(value: &str) -> bool {
     is_absolute_path_lexically(value)
         || contains_embedded_absolute_path(value)
         || looks_like_evidence_or_diagnostic_payload(value)
-        || [
-            "secret",
-            "linkedfile",
-            "rawprompt",
-            "transcript",
-            "tooloutput",
-            "cachekey",
-            "credential",
-            "token",
-            "password",
-            "apikey",
-        ]
-        .iter()
-        .any(|marker| normalized.contains(marker))
+        || looks_like_secret_assignment_or_literal(&lower)
+        || ["linkedfile", "rawprompt", "tooloutput", "cachekey"]
+            .iter()
+            .any(|marker| normalized.contains(marker))
 }
+
+fn looks_like_secret_assignment_or_literal(lower: &str) -> bool {
+    if [
+        "bearer ",
+        "sk-",
+        "ghp_",
+        "github_pat_",
+        "akia",
+        "-----begin ",
+    ]
+    .iter()
+    .any(|prefix| lower.contains(prefix))
+    {
+        return true;
+    }
+    for key in [
+        "token",
+        "secret",
+        "password",
+        "credential",
+        "api_key",
+        "apikey",
+    ] {
+        let mut rest = lower;
+        while let Some(pos) = rest.find(key) {
+            let after = &rest[pos + key.len()..];
+            let trimmed = after.trim_start_matches([' ', '\t']);
+            if let Some(val_part) = trimmed.strip_prefix('=').or_else(|| trimmed.strip_prefix(':'))
+            {
+                if !val_part.trim().is_empty() {
+                    return true;
+                }
+            }
+            rest = after;
+        }
+    }
+    false
+}
+
 fn contains_embedded_absolute_path(value: &str) -> bool {
     value.contains("\\\\")
+        || value.to_ascii_lowercase().contains("file:///")
         || value.as_bytes().windows(3).any(|window| {
             matches!(window, [drive, b':', separator] if drive.is_ascii_alphabetic() && matches!(separator, b'\\' | b'/'))
         })
         || value.as_bytes().windows(2).enumerate().any(|(index, window)| {
-            matches!(window, [b'/', next] if next.is_ascii_alphanumeric())
-                && (index == 0
-                    || matches!(value.as_bytes()[index - 1], b' ' | b'\t' | b'\n' | b'\r' | b':' | b'=' | b'(' | b'[' | b'{' | b'\'' | b'"'))
+            if !matches!(window, [b'/', next] if next.is_ascii_alphanumeric()) {
+                return false;
+            }
+            let at_boundary = index == 0
+                || matches!(
+                    value.as_bytes()[index - 1],
+                    b' ' | b'\t' | b'\n' | b'\r' | b':' | b'=' | b'(' | b'[' | b'{' | b'\'' | b'"'
+                );
+            if !at_boundary {
+                return false;
+            }
+            // Require at least two path segments (e.g. /var/log, /etc/passwd) so single-segment
+            // slash commands like `/skill` or `/help` are not misclassified as filesystem paths.
+            let token_end = value[index..]
+                .find(|c: char| c.is_whitespace() || matches!(c, ')' | ']' | '}' | '\'' | '"' | ',' | ';'))
+                .map(|offset| index + offset)
+                .unwrap_or(value.len());
+            let token = &value[index..token_end];
+            token[1..].contains('/')
         })
 }
 fn looks_like_evidence_or_diagnostic_payload(value: &str) -> bool {

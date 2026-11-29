@@ -145,7 +145,7 @@ pub fn safe_skill_metadata(value: &str) -> String {
     let absolute = redacted.split_whitespace().any(|part| {
         let part = part.trim_matches(['\"', '\'', '(', ')', '[', ']']);
         let bytes = part.as_bytes();
-        part.starts_with('/')
+        (part.starts_with('/') && part[1..].contains('/'))
             || part.starts_with("\\\\")
             || part.starts_with("file://")
             || (bytes.len() > 2

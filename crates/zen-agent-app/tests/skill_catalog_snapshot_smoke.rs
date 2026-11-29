@@ -152,6 +152,28 @@ fn catalog_snapshot_rejects_adversarial_entry_path_display_and_summary_text() {
 }
 
 #[test]
+fn catalog_snapshot_allows_ordinary_domain_prose_and_slash_commands() {
+    for (desc, summary) in [
+        (
+            "Count LLM tokens and design token sets.",
+            "Token counter is ready to use.",
+        ),
+        (
+            "OAuth credential guide and password hygiene checklist.",
+            "Run /skill use oauth-guide to attach.",
+        ),
+    ] {
+        let mut input = representative_entry_input();
+        input.description = desc.to_owned();
+        input.human_summary = summary.to_owned();
+        let entry = build_skill_catalog_entry_snapshot(input)
+            .expect("ordinary prose must not be falsely blocked");
+        assert_eq!(entry.description(), desc);
+        assert_eq!(entry.human_summary(), summary);
+    }
+}
+
+#[test]
 fn catalog_snapshot_retains_safe_unknown_summary_reason_codes() {
     let cases = [
         ("skill.catalog.diagnostic.future", 0),
