@@ -110,6 +110,26 @@ impl ToolService {
             };
             tool.requires_approval_hint = true;
         }
+        if registry_tools
+            .iter()
+            .any(|tool| tool.source == ToolSource::SkillPackage)
+        {
+            if let Ok(dynamic_availability) = self
+                .deps
+                .skill_discovery
+                .dynamic_skill_tool_availability()
+                .await
+            {
+                for tool in registry_tools
+                    .iter_mut()
+                    .filter(|tool| tool.source == ToolSource::SkillPackage)
+                {
+                    if let Some(live_availability) = dynamic_availability.get(&tool.name) {
+                        tool.availability = live_availability.clone();
+                    }
+                }
+            }
+        }
         let conflicts = self.deps.registry.list_conflicts().await?;
         let Some(reader) = self.deps.mcp_catalog_registry.as_ref() else {
             return Ok((registry_tools, conflicts));

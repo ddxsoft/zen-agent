@@ -2038,15 +2038,19 @@ impl ExtensionService {
                 limit: 500,
             })
             .await?;
-        let latest_by_source = evidence
-            .into_iter()
-            .map(|evidence| {
-                (
-                    (evidence.source_kind.clone(), evidence.source_id.clone()),
-                    evidence,
-                )
-            })
-            .collect::<BTreeMap<_, _>>();
+        let mut latest_by_source: BTreeMap<
+            (String, String),
+            zen_agent_domain::ExecutableSourceLifecycleEvidence,
+        > = BTreeMap::new();
+        for item in evidence {
+            let key = (item.source_kind.clone(), item.source_id.clone());
+            match latest_by_source.get(&key) {
+                Some(existing) if existing.recorded_at >= item.recorded_at => {}
+                _ => {
+                    latest_by_source.insert(key, item);
+                }
+            }
+        }
         Ok(overlay_executable_lifecycle_on_sources(
             sources,
             &latest_by_source,
@@ -2368,6 +2372,42 @@ impl SkillDiscoveryToolRuntime for ExtensionService {
         input: PreviewSkillForSessionRequest,
     ) -> Result<SkillPreviewExecution, SkillPreviewServiceError> {
         ExtensionService::preview_skill_for_session(self, input).await
+    }
+
+    async fn dynamic_skill_tool_availability(
+        &self,
+    ) -> Result<BTreeMap<String, zen_agent_domain::ToolAvailability>> {
+        let sources = self
+            .local_executable_sources_with_lifecycle_overlay()
+            .await?;
+        let mut availability = BTreeMap::new();
+        for source in sources
+            .into_iter()
+            .filter(|source| {
+                source.source_kind == zen_agent_domain::ExecutableSourceKind::SkillPackageLocal
+            })
+        {
+            for tool in source.tools {
+                let state = match tool.state {
+                    zen_agent_domain::ExecutableSourceState::CatalogVisible => {
+                        zen_agent_domain::ToolAvailability::Available
+                    }
+                    zen_agent_domain::ExecutableSourceState::Disabled => {
+                        zen_agent_domain::ToolAvailability::Disabled
+                    }
+                    zen_agent_domain::ExecutableSourceState::Degraded => {
+                        zen_agent_domain::ToolAvailability::Degraded
+                    }
+                    zen_agent_domain::ExecutableSourceState::SetupNeeded
+                    | zen_agent_domain::ExecutableSourceState::ApprovalRequired => {
+                        zen_agent_domain::ToolAvailability::SetupNeeded
+                    }
+                    _ => zen_agent_domain::ToolAvailability::Unavailable,
+                };
+                availability.insert(tool.normalized_tool_name, state);
+            }
+        }
+        Ok(availability)
     }
 }
 

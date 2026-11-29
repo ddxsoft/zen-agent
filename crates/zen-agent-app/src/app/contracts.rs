@@ -189,6 +189,12 @@ pub(crate) trait SkillDiscoveryToolRuntime: Send + Sync {
         &self,
         input: crate::PreviewSkillForSessionRequest,
     ) -> Result<crate::SkillPreviewExecution, crate::SkillPreviewServiceError>;
+
+    async fn dynamic_skill_tool_availability(
+        &self,
+    ) -> anyhow::Result<std::collections::BTreeMap<String, zen_agent_domain::ToolAvailability>> {
+        Ok(std::collections::BTreeMap::new())
+    }
 }
 
 #[async_trait]

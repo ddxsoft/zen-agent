@@ -802,3 +802,77 @@ impl SkillPackageFixture {
         .await
     }
 }
+
+#[tokio::test]
+async fn disabling_and_enabling_skill_package_updates_visible_executable_tools_dynamically(
+) -> Result<()> {
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_enabled_skill_catalog()
+        .await?;
+    let before = service.list_visible_tools_for_model().await?;
+    assert!(
+        before
+            .iter()
+            .any(|tool| tool.name == "skill.safe-execution.echo"),
+        "enabled skill executable tool should be visible initially"
+    );
+
+    service
+        .extensions()
+        .disable_skill_package(
+            "skill.safe-execution".to_owned(),
+            Some("operator pause".to_owned()),
+        )
+        .await?;
+    let after_disable = service.list_visible_tools_for_model().await?;
+    assert!(
+        after_disable
+            .iter()
+            .all(|tool| tool.name != "skill.safe-execution.echo"),
+        "disabled skill executable tool must be hidden dynamically without restart"
+    );
+
+    service
+        .extensions()
+        .enable_skill_package("skill.safe-execution".to_owned())
+        .await?;
+    let after_enable = service.list_visible_tools_for_model().await?;
+    assert!(
+        after_enable
+            .iter()
+            .any(|tool| tool.name == "skill.safe-execution.echo"),
+        "re-enabled skill executable tool must become visible dynamically"
+    );
+
+    service
+        .extensions()
+        .degrade_executable_source(
+            "skill_package.local".to_owned(),
+            "skill.safe-execution".to_owned(),
+            "simulated failure".to_owned(),
+        )
+        .await?;
+    let after_degrade = service.list_visible_tools_for_model().await?;
+    assert!(
+        after_degrade
+            .iter()
+            .all(|tool| tool.name != "skill.safe-execution.echo"),
+        "degraded skill executable tool must be hidden dynamically"
+    );
+
+    service
+        .extensions()
+        .recover_executable_source(
+            "skill_package.local".to_owned(),
+            "skill.safe-execution".to_owned(),
+        )
+        .await?;
+    let after_recover = service.list_visible_tools_for_model().await?;
+    assert!(
+        after_recover
+            .iter()
+            .any(|tool| tool.name == "skill.safe-execution.echo"),
+        "recovered skill executable tool must become visible dynamically using latest lifecycle evidence"
+    );
+    Ok(())
+}

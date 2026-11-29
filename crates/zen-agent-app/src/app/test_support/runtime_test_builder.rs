@@ -605,8 +605,15 @@ Use this fixture only for runtime setup-needed smoke tests.
             }),
             ManagedRuntimeConfig::default(),
         );
-        let database_url = fixture_database_url("zen-agent-runtime-skill-executable");
-        let store = zen_agent_adapters::SqliteRuntimeStateStore::connect(&database_url).await?;
+        let database_path = std::env::temp_dir().join(format!(
+            "zen-agent-runtime-skill-executable-{}.sqlite3",
+            uuid::Uuid::new_v4()
+        ));
+        let store = zen_agent_adapters::SqliteRuntimeStateStore::connect_v0200_fenced(
+            &database_path,
+            zen_agent_domain::ApprovalTtlPolicy::new(600, 28_800, 86_400)?,
+        )
+        .await?;
         store
             .upsert_skill_package_state(zen_agent_domain::SkillPackageStateRecord {
                 workspace_id: crate::build_bootstrap_workspace(),
@@ -1329,8 +1336,15 @@ Use this fixture only for bounded local executable smoke tests.
             profile_skills_dir,
             workspace_skills_dir,
         );
-        let database_url = fixture_database_url("zen-agent-skill-executable");
-        let store = zen_agent_adapters::SqliteRuntimeStateStore::connect(&database_url).await?;
+        let database_path = std::env::temp_dir().join(format!(
+            "zen-agent-skill-executable-{}.sqlite3",
+            uuid::Uuid::new_v4()
+        ));
+        let store = zen_agent_adapters::SqliteRuntimeStateStore::connect_v0200_fenced(
+            &database_path,
+            zen_agent_domain::ApprovalTtlPolicy::new(600, 28_800, 86_400)?,
+        )
+        .await?;
         if explicitly_enabled {
             store
                 .upsert_skill_package_state(zen_agent_domain::SkillPackageStateRecord {
