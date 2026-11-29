@@ -457,7 +457,7 @@ impl SkillControl for ControlPlaneGrpc {
         request: tonic::Request<ListSkillCandidatesRequest>,
     ) -> Result<tonic::Response<ListSkillCandidatesReply>, tonic::Status> {
         let _actor = self.resource_actor(&request)?;
-        <Self as SkillCandidateControl>::list_skill_candidates(self, request).await
+        self.handle_list_skill_candidates(request).await
     }
 
     async fn get_skill_candidate(
@@ -465,7 +465,7 @@ impl SkillControl for ControlPlaneGrpc {
         request: tonic::Request<GetSkillCandidateRequest>,
     ) -> Result<tonic::Response<GetSkillCandidateReply>, tonic::Status> {
         let _actor = self.resource_actor(&request)?;
-        <Self as SkillCandidateControl>::get_skill_candidate(self, request).await
+        self.handle_get_skill_candidate(request).await
     }
 
     async fn review_skill_candidate(
@@ -474,7 +474,7 @@ impl SkillControl for ControlPlaneGrpc {
     ) -> Result<tonic::Response<ReviewSkillCandidateReply>, tonic::Status> {
         let actor = self.require_skill_admin(&request)?;
         let candidate_id = request.get_ref().skill_candidate_id.clone();
-        let reply = <Self as SkillCandidateControl>::review_skill_candidate(self, request).await?;
+        let reply = self.handle_review_skill_candidate(request).await?;
         if let Some(actor) = actor.as_ref() {
             self.record_team_skill_audit(actor, "skill.candidate.reviewed", Some(&candidate_id))
                 .await;
@@ -488,7 +488,7 @@ impl SkillControl for ControlPlaneGrpc {
     ) -> Result<tonic::Response<ImportSkillCandidateReply>, tonic::Status> {
         let actor = self.require_skill_admin(&request)?;
         let candidate_id = request.get_ref().skill_candidate_id.clone();
-        let reply = <Self as SkillLifecycleControl>::import_skill_candidate(self, request).await?;
+        let reply = self.handle_import_skill_candidate(request).await?;
         if let Some(actor) = actor.as_ref() {
             self.record_team_skill_audit(actor, "skill.lifecycle.imported", Some(&candidate_id))
                 .await;
@@ -502,7 +502,7 @@ impl SkillControl for ControlPlaneGrpc {
     ) -> Result<tonic::Response<ImportSkillPackageReply>, tonic::Status> {
         let actor = self.require_skill_admin(&request)?;
         let skill_name = request.get_ref().skill_name.clone();
-        let reply = <Self as SkillLifecycleControl>::import_skill_package(self, request).await?;
+        let reply = self.handle_import_skill_package(request).await?;
         if let Some(actor) = actor.as_ref() {
             self.record_team_skill_audit(actor, "skill.lifecycle.imported", Some(&skill_name))
                 .await;
@@ -516,7 +516,7 @@ impl SkillControl for ControlPlaneGrpc {
     ) -> Result<tonic::Response<ExportSkillPackageReply>, tonic::Status> {
         let actor = self.require_skill_admin(&request)?;
         let entry_id = request.get_ref().skill_registry_entry_id.clone();
-        let reply = <Self as SkillLifecycleControl>::export_skill_package(self, request).await?;
+        let reply = self.handle_export_skill_package(request).await?;
         if let Some(actor) = actor.as_ref() {
             self.record_team_skill_audit(actor, "skill.lifecycle.exported", Some(&entry_id))
                 .await;
@@ -529,7 +529,7 @@ impl SkillControl for ControlPlaneGrpc {
         request: tonic::Request<ListSkillRegistryEntriesRequest>,
     ) -> Result<tonic::Response<ListSkillRegistryEntriesReply>, tonic::Status> {
         let _actor = self.resource_actor(&request)?;
-        <Self as SkillLifecycleControl>::list_skill_registry_entries(self, request).await
+        self.handle_list_skill_registry_entries(request).await
     }
 
     async fn activate_skill_version(
@@ -538,7 +538,7 @@ impl SkillControl for ControlPlaneGrpc {
     ) -> Result<tonic::Response<SkillRegistryEntryReply>, tonic::Status> {
         let actor = self.require_skill_admin(&request)?;
         let entry_id = request.get_ref().skill_registry_entry_id.clone();
-        let reply = <Self as SkillLifecycleControl>::activate_skill_version(self, request).await?;
+        let reply = self.handle_activate_skill_version(request).await?;
         if let Some(actor) = actor.as_ref() {
             self.record_team_skill_audit(actor, "skill.lifecycle.activated", Some(&entry_id))
                 .await;
@@ -552,8 +552,7 @@ impl SkillControl for ControlPlaneGrpc {
     ) -> Result<tonic::Response<SkillRegistryEntryReply>, tonic::Status> {
         let actor = self.require_skill_admin(&request)?;
         let entry_id = request.get_ref().skill_registry_entry_id.clone();
-        let reply =
-            <Self as SkillLifecycleControl>::disable_skill_registry_entry(self, request).await?;
+        let reply = self.handle_disable_skill_registry_entry(request).await?;
         if let Some(actor) = actor.as_ref() {
             self.record_team_skill_audit(actor, "skill.lifecycle.disabled", Some(&entry_id))
                 .await;
@@ -567,8 +566,7 @@ impl SkillControl for ControlPlaneGrpc {
     ) -> Result<tonic::Response<SkillRegistryEntryReply>, tonic::Status> {
         let actor = self.require_skill_admin(&request)?;
         let entry_id = request.get_ref().skill_registry_entry_id.clone();
-        let reply =
-            <Self as SkillLifecycleControl>::retire_skill_registry_entry(self, request).await?;
+        let reply = self.handle_retire_skill_registry_entry(request).await?;
         if let Some(actor) = actor.as_ref() {
             self.record_team_skill_audit(actor, "skill.lifecycle.retired", Some(&entry_id))
                 .await;
@@ -582,8 +580,7 @@ impl SkillControl for ControlPlaneGrpc {
     ) -> Result<tonic::Response<SkillRegistryEntryReply>, tonic::Status> {
         let actor = self.require_skill_admin(&request)?;
         let entry_id = request.get_ref().skill_registry_entry_id.clone();
-        let reply =
-            <Self as SkillLifecycleControl>::rollback_skill_registry_entry(self, request).await?;
+        let reply = self.handle_rollback_skill_registry_entry(request).await?;
         if let Some(actor) = actor.as_ref() {
             self.record_team_skill_audit(actor, "skill.lifecycle.rolled_back", Some(&entry_id))
                 .await;

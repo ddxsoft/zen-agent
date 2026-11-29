@@ -591,6 +591,50 @@ async fn skill_governance_runs_against_unified_skill_control() -> anyhow::Result
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn service_retires_legacy_candidate_and_lifecycle_routes() -> anyhow::Result<()> {
+    use tonic::{client::Grpc, codec::ProstCodec, transport::Endpoint, Code, Request};
+    use zen_agent_proto::control::{
+        skill_control_client::SkillControlClient, ListSkillCandidatesReply,
+        ListSkillCandidatesRequest, ListSkillRegistryEntriesReply, ListSkillRegistryEntriesRequest,
+    };
+
+    let (endpoint, shutdown, task) = support::spawn_daily_skill_test_server().await?;
+    let channel = Endpoint::from_shared(endpoint)?.connect().await?;
+    let candidates = ListSkillCandidatesRequest::default();
+    let entries = ListSkillRegistryEntriesRequest::default();
+    let mut skill_control = SkillControlClient::new(channel.clone());
+    skill_control
+        .list_skill_candidates(candidates.clone())
+        .await?;
+    skill_control
+        .list_skill_registry_entries(entries.clone())
+        .await?;
+
+    let mut legacy = Grpc::new(channel);
+    legacy.ready().await?;
+    let candidate_status = legacy
+        .unary(
+            Request::new(candidates),
+            "/zenagent.control.v1.SkillCandidateControl/ListSkillCandidates".parse()?,
+            ProstCodec::<ListSkillCandidatesRequest, ListSkillCandidatesReply>::default(),
+        )
+        .await
+        .expect_err("legacy candidate service should be retired");
+    legacy.ready().await?;
+    let lifecycle_status = legacy
+        .unary(
+            Request::new(entries),
+            "/zenagent.control.v1.SkillLifecycleControl/ListSkillRegistryEntries".parse()?,
+            ProstCodec::<ListSkillRegistryEntriesRequest, ListSkillRegistryEntriesReply>::default(),
+        )
+        .await
+        .expect_err("legacy lifecycle service should be retired");
+    assert_eq!(candidate_status.code(), Code::Unimplemented);
+    assert_eq!(lifecycle_status.code(), Code::Unimplemented);
+    support::shutdown_test_server(shutdown, task).await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn daily_skill_actual_pty_requires_one_y_or_n() -> anyhow::Result<()> {
     let (endpoint, shutdown, task) = support::spawn_daily_skill_test_server().await?;
     for (answer, revision) in [(b"y\r\n".as_slice(), 1), (b"n\r\n".as_slice(), 0)] {

@@ -5044,27 +5044,10 @@ service ProfileControl {
   rpc ResetProfileFacts(ResetProfileFactsRequest) returns (ResetProfileFactsReply);
 }
 
-service SkillCandidateControl {
-  rpc ListSkillCandidates(ListSkillCandidatesRequest) returns (ListSkillCandidatesReply);
-  rpc GetSkillCandidate(GetSkillCandidateRequest) returns (GetSkillCandidateReply);
-  rpc ReviewSkillCandidate(ReviewSkillCandidateRequest) returns (ReviewSkillCandidateReply);
-}
-
 service LearningIntentControl {
   rpc ListLearningIntents(ListLearningIntentsRequest) returns (ListLearningIntentsReply);
   rpc ReviewLearningIntent(ReviewLearningIntentRequest) returns (ReviewLearningIntentReply);
   rpc RouteLearningIntent(RouteLearningIntentRequest) returns (RouteLearningIntentReply);
-}
-
-service SkillLifecycleControl {
-  rpc ImportSkillCandidate(ImportSkillCandidateRequest) returns (ImportSkillCandidateReply);
-  rpc ImportSkillPackage(ImportSkillPackageRequest) returns (ImportSkillPackageReply);
-  rpc ExportSkillPackage(ExportSkillPackageRequest) returns (ExportSkillPackageReply);
-  rpc ListSkillRegistryEntries(ListSkillRegistryEntriesRequest) returns (ListSkillRegistryEntriesReply);
-  rpc ActivateSkillVersion(ActivateSkillVersionRequest) returns (SkillRegistryEntryReply);
-  rpc DisableSkillRegistryEntry(DisableSkillRegistryEntryRequest) returns (SkillRegistryEntryReply);
-  rpc RetireSkillRegistryEntry(RetireSkillRegistryEntryRequest) returns (SkillRegistryEntryReply);
-  rpc RollbackSkillRegistryEntry(RollbackSkillRegistryEntryRequest) returns (SkillRegistryEntryReply);
 }
 
 service MemoryEvidenceControl {

@@ -99,8 +99,6 @@ use zen_agent_proto::control::{
     provider_control_server::{ProviderControl, ProviderControlServer},
     runtime_control_server::{RuntimeControl, RuntimeControlServer},
     session_control_server::{SessionControl, SessionControlServer},
-    skill_candidate_control_server::{SkillCandidateControl, SkillCandidateControlServer},
-    skill_lifecycle_control_server::{SkillLifecycleControl, SkillLifecycleControlServer},
     stewardship_control_server::{StewardshipControl, StewardshipControlServer},
     task_control_server::{TaskControl, TaskControlServer},
     ActivateScheduleIntentReply, ActivateScheduleIntentRequest, ActivateSkillVersionRequest,
@@ -1711,9 +1709,7 @@ where
             .add_service(ProviderControlServer::new(grpc.clone()))
             .add_service(ApprovalControlServer::new(grpc.clone()))
             .add_service(ProfileControlServer::new(grpc.clone()))
-            .add_service(SkillCandidateControlServer::new(grpc.clone()))
             .add_service(LearningIntentControlServer::new(grpc.clone()))
-            .add_service(SkillLifecycleControlServer::new(grpc.clone()))
             .add_service(MemoryEvidenceControlServer::new(grpc.clone()))
             .add_service(KnowledgeControlServer::new(grpc.clone()))
             .add_service(TaskControlServer::new(grpc.clone()))

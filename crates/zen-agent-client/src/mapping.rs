@@ -14,8 +14,6 @@ use zen_agent_proto::control::{
     memory_evidence_control_client::MemoryEvidenceControlClient,
     profile_control_client::ProfileControlClient, provider_control_client::ProviderControlClient,
     runtime_control_client::RuntimeControlClient, session_control_client::SessionControlClient,
-    skill_candidate_control_client::SkillCandidateControlClient,
-    skill_lifecycle_control_client::SkillLifecycleControlClient,
     stewardship_control_client::StewardshipControlClient, task_control_client::TaskControlClient,
     ActivateScheduleIntentRequest, ActivateSkillVersionRequest,
     AggregatedDiagnosticsSnapshot as ProtoAggregatedDiagnosticsSnapshot,

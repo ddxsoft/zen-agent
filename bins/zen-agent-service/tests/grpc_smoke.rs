@@ -37,9 +37,7 @@ use zen_agent_proto::control::{
     memory_evidence_control_client::MemoryEvidenceControlClient,
     profile_control_client::ProfileControlClient, provider_control_client::ProviderControlClient,
     runtime_control_client::RuntimeControlClient, scheduler_control_client::SchedulerControlClient,
-    session_control_client::SessionControlClient,
-    skill_candidate_control_client::SkillCandidateControlClient,
-    skill_lifecycle_control_client::SkillLifecycleControlClient,
+    session_control_client::SessionControlClient, skill_control_client::SkillControlClient,
     task_control_client::TaskControlClient, ActivateSkillVersionRequest,
     ApplyMcpRegistryDraftRequest, ApplyRecoverStaleSchedulerWorkRequest, ApprovalScopeValue,
     BootstrapManagedRuntimeRequest, CancelChildTaskRequest, CancelTaskRequest,
@@ -1511,7 +1509,7 @@ Use scripts carefully.
     let mut client = ExtensionControlClient::connect(endpoint).await?;
 
     let listed = client
-        .list_skill_packages(ListSkillPackagesRequest {})
+        .list_skill_packages(ListSkillPackagesRequest::default())
         .await?
         .into_inner();
     let viewable = listed
@@ -1581,6 +1579,7 @@ Use scripts carefully.
             skill_name: "skill.viewable".to_owned(),
             runtime_state: "disabled".to_owned(),
             disabled_reason: "operator test".to_owned(),
+            workspace_id: None,
         })
         .await?
         .into_inner();
@@ -1598,6 +1597,7 @@ Use scripts carefully.
             skill_name: "skill.viewable".to_owned(),
             runtime_state: "enabled".to_owned(),
             disabled_reason: String::new(),
+            workspace_id: None,
         })
         .await?
         .into_inner();
@@ -1631,7 +1631,10 @@ Use workspace evidence before guessing.
     let mut client = ExtensionControlClient::connect(endpoint).await?;
 
     let catalog = client
-        .list_skill_catalog(ListSkillCatalogRequest { refresh: true })
+        .list_skill_catalog(ListSkillCatalogRequest {
+            refresh: true,
+            workspace_id: None,
+        })
         .await?
         .into_inner()
         .projection
@@ -1663,6 +1666,7 @@ Use workspace evidence before guessing.
         .explain_skill_catalog(ExplainSkillCatalogRequest {
             skill_name: "skill.viewable".to_owned(),
             refresh: false,
+            workspace_id: None,
         })
         .await?
         .into_inner();
@@ -1680,6 +1684,7 @@ Use workspace evidence before guessing.
         .explain_skill_catalog(ExplainSkillCatalogRequest {
             skill_name: "skill.catalog.missing".to_owned(),
             refresh: false,
+            workspace_id: None,
         })
         .await
         .expect_err("missing skill should be not found");
@@ -1711,6 +1716,7 @@ async fn grpc_skill_recommendation_maps_snapshot_and_validation_status() -> Resu
             session_id: Some("opaque-session".to_owned()),
             active_skill_names: vec!["skill.unknown".to_owned()],
             limit: 5,
+            workspace_id: None,
         })
         .await?
         .into_inner()
@@ -1738,6 +1744,7 @@ async fn grpc_skill_recommendation_maps_snapshot_and_validation_status() -> Resu
             session_id: None,
             active_skill_names: vec![],
             limit: 5,
+            workspace_id: None,
         })
         .await
         .expect_err("blank prompt must be invalid");
@@ -2025,14 +2032,14 @@ async fn grpc_skill_daily_plan_maps_validation_and_not_found_statuses() -> Resul
 }
 #[test]
 fn grpc_skill_daily_plan_is_mapping_only() {
-    let source = include_str!("../src/grpc/runtime_extension_control.rs");
+    let source = include_str!("../src/grpc/skill_control.rs");
     let method = source
-        .split("async fn preview_skill_daily_plan")
-        .nth(1)
-        .expect("preview_skill_daily_plan method")
-        .split("async fn create_skill_package")
-        .next()
-        .expect("preview_skill_daily_plan method body");
+        .split_once("async fn project_skill_daily_plan(")
+        .expect("project_skill_daily_plan method")
+        .1
+        .split_once("async fn record_team_skill_audit(")
+        .expect("project_skill_daily_plan method body")
+        .0;
 
     assert_eq!(method.matches(".preview_skill_daily_plan(").count(), 1);
     assert!(method.contains("zen_agent_app::PreviewSkillDailyPlanRequest"));
@@ -4490,7 +4497,7 @@ async fn memory_importance_review_round_trip_is_metadata_only() -> Result<()> {
 async fn grpc_skill_candidate_control_lists_inspects_and_reviews_candidates() -> Result<()> {
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
     let mut session_client = SessionControlClient::connect(endpoint.clone()).await?;
-    let mut candidate_client = SkillCandidateControlClient::connect(endpoint.clone()).await?;
+    let mut candidate_client = SkillControlClient::connect(endpoint.clone()).await?;
 
     let started = session_client
         .start_session(StartSessionRequest {
@@ -4544,8 +4551,7 @@ async fn grpc_skill_candidate_control_lists_inspects_and_reviews_candidates() ->
 async fn grpc_skill_lifecycle_imports_activates_and_rolls_back_versions() -> Result<()> {
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
     let mut session_client = SessionControlClient::connect(endpoint.clone()).await?;
-    let mut candidate_client = SkillCandidateControlClient::connect(endpoint.clone()).await?;
-    let mut lifecycle_client = SkillLifecycleControlClient::connect(endpoint.clone()).await?;
+    let mut skill_client = SkillControlClient::connect(endpoint.clone()).await?;
 
     let started = session_client
         .start_session(StartSessionRequest {
@@ -4567,7 +4573,7 @@ async fn grpc_skill_lifecycle_imports_activates_and_rolls_back_versions() -> Res
             .await?;
     }
 
-    let candidate = candidate_client
+    let candidate = skill_client
         .list_skill_candidates(ListSkillCandidatesRequest {
             state: "NEEDS_REVIEW".to_owned(),
             limit: 20,
@@ -4576,7 +4582,7 @@ async fn grpc_skill_lifecycle_imports_activates_and_rolls_back_versions() -> Res
         .into_inner()
         .candidates
         .remove(0);
-    let accepted = candidate_client
+    let accepted = skill_client
         .review_skill_candidate(ReviewSkillCandidateRequest {
             skill_candidate_id: candidate.skill_candidate_id,
             decision: "ACCEPTED".to_owned(),
@@ -4587,7 +4593,7 @@ async fn grpc_skill_lifecycle_imports_activates_and_rolls_back_versions() -> Res
         .candidate
         .expect("accepted");
 
-    let imported = lifecycle_client
+    let imported = skill_client
         .import_skill_candidate(ImportSkillCandidateRequest {
             skill_candidate_id: accepted.skill_candidate_id,
             operator_note: "import".to_owned(),
@@ -4598,7 +4604,7 @@ async fn grpc_skill_lifecycle_imports_activates_and_rolls_back_versions() -> Res
         .expect("entry");
     assert_eq!(imported.versions[0].rollout_state, "INACTIVE");
 
-    let activated = lifecycle_client
+    let activated = skill_client
         .activate_skill_version(ActivateSkillVersionRequest {
             skill_registry_entry_id: imported.skill_registry_entry_id.clone(),
             skill_version_id: imported.versions[0].skill_version_id.clone(),
@@ -4612,7 +4618,7 @@ async fn grpc_skill_lifecycle_imports_activates_and_rolls_back_versions() -> Res
         activated.versions[0].skill_version_id
     );
 
-    let listed = lifecycle_client
+    let listed = skill_client
         .list_skill_registry_entries(ListSkillRegistryEntriesRequest {
             state: "ACTIVE".to_owned(),
             limit: 20,
@@ -4621,7 +4627,7 @@ async fn grpc_skill_lifecycle_imports_activates_and_rolls_back_versions() -> Res
         .into_inner();
     assert_eq!(listed.entries.len(), 1);
 
-    let rolled_back = lifecycle_client
+    let rolled_back = skill_client
         .rollback_skill_registry_entry(RollbackSkillRegistryEntryRequest {
             skill_registry_entry_id: imported.skill_registry_entry_id,
             target_skill_version_id: imported.versions[0].skill_version_id.clone(),
@@ -4656,7 +4662,7 @@ Prefer concise implementation plans.
 "#,
     )?;
     let (endpoint, shutdown_tx, server_task) = spawn_profile_service(&layout.profile_dir).await?;
-    let mut lifecycle_client = SkillLifecycleControlClient::connect(endpoint.clone()).await?;
+    let mut lifecycle_client = SkillControlClient::connect(endpoint.clone()).await?;
 
     let imported = lifecycle_client
         .import_skill_package(ImportSkillPackageRequest {
@@ -9761,7 +9767,10 @@ fn v0231_s1_grpc_modules_stay_under_line_ceiling() {
         .map(|entry| entry.path())
         .filter(|path| path.extension().and_then(|e| e.to_str()) == Some("rs"))
         .collect();
-    assert!(entries.len() >= 8, "expected split submodules under src/grpc/");
+    assert!(
+        entries.len() >= 8,
+        "expected split submodules under src/grpc/"
+    );
     for path in entries {
         let lines = std::fs::read_to_string(&path).unwrap().lines().count();
         assert!(

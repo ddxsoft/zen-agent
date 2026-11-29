@@ -1,9 +1,8 @@
 #[allow(unused_imports)]
 use super::*;
 
-#[tonic::async_trait]
-impl SkillLifecycleControl for ControlPlaneGrpc {
-    async fn import_skill_candidate(
+impl ControlPlaneGrpc {
+    pub(super) async fn handle_import_skill_candidate(
         &self,
         request: tonic::Request<ImportSkillCandidateRequest>,
     ) -> Result<tonic::Response<ImportSkillCandidateReply>, tonic::Status> {
@@ -19,7 +18,7 @@ impl SkillLifecycleControl for ControlPlaneGrpc {
         }))
     }
 
-    async fn import_skill_package(
+    pub(super) async fn handle_import_skill_package(
         &self,
         request: tonic::Request<ImportSkillPackageRequest>,
     ) -> Result<tonic::Response<ImportSkillPackageReply>, tonic::Status> {
@@ -35,7 +34,7 @@ impl SkillLifecycleControl for ControlPlaneGrpc {
         }))
     }
 
-    async fn export_skill_package(
+    pub(super) async fn handle_export_skill_package(
         &self,
         request: tonic::Request<ExportSkillPackageRequest>,
     ) -> Result<tonic::Response<ExportSkillPackageReply>, tonic::Status> {
@@ -61,7 +60,7 @@ impl SkillLifecycleControl for ControlPlaneGrpc {
         }))
     }
 
-    async fn list_skill_registry_entries(
+    pub(super) async fn handle_list_skill_registry_entries(
         &self,
         request: tonic::Request<ListSkillRegistryEntriesRequest>,
     ) -> Result<tonic::Response<ListSkillRegistryEntriesReply>, tonic::Status> {
@@ -85,7 +84,7 @@ impl SkillLifecycleControl for ControlPlaneGrpc {
         }))
     }
 
-    async fn activate_skill_version(
+    pub(super) async fn handle_activate_skill_version(
         &self,
         request: tonic::Request<ActivateSkillVersionRequest>,
     ) -> Result<tonic::Response<SkillRegistryEntryReply>, tonic::Status> {
@@ -101,7 +100,7 @@ impl SkillLifecycleControl for ControlPlaneGrpc {
         }))
     }
 
-    async fn disable_skill_registry_entry(
+    pub(super) async fn handle_disable_skill_registry_entry(
         &self,
         request: tonic::Request<DisableSkillRegistryEntryRequest>,
     ) -> Result<tonic::Response<SkillRegistryEntryReply>, tonic::Status> {
@@ -116,7 +115,7 @@ impl SkillLifecycleControl for ControlPlaneGrpc {
         }))
     }
 
-    async fn retire_skill_registry_entry(
+    pub(super) async fn handle_retire_skill_registry_entry(
         &self,
         request: tonic::Request<RetireSkillRegistryEntryRequest>,
     ) -> Result<tonic::Response<SkillRegistryEntryReply>, tonic::Status> {
@@ -131,7 +130,7 @@ impl SkillLifecycleControl for ControlPlaneGrpc {
         }))
     }
 
-    async fn rollback_skill_registry_entry(
+    pub(super) async fn handle_rollback_skill_registry_entry(
         &self,
         request: tonic::Request<RollbackSkillRegistryEntryRequest>,
     ) -> Result<tonic::Response<SkillRegistryEntryReply>, tonic::Status> {
@@ -149,11 +148,8 @@ impl SkillLifecycleControl for ControlPlaneGrpc {
             entry: entry.map(map_skill_registry_entry_snapshot),
         }))
     }
-}
 
-#[tonic::async_trait]
-impl SkillCandidateControl for ControlPlaneGrpc {
-    async fn list_skill_candidates(
+    pub(super) async fn handle_list_skill_candidates(
         &self,
         request: tonic::Request<ListSkillCandidatesRequest>,
     ) -> Result<tonic::Response<ListSkillCandidatesReply>, tonic::Status> {
@@ -177,7 +173,7 @@ impl SkillCandidateControl for ControlPlaneGrpc {
         }))
     }
 
-    async fn get_skill_candidate(
+    pub(super) async fn handle_get_skill_candidate(
         &self,
         request: tonic::Request<GetSkillCandidateRequest>,
     ) -> Result<tonic::Response<GetSkillCandidateReply>, tonic::Status> {
@@ -192,7 +188,7 @@ impl SkillCandidateControl for ControlPlaneGrpc {
         }))
     }
 
-    async fn review_skill_candidate(
+    pub(super) async fn handle_review_skill_candidate(
         &self,
         request: tonic::Request<ReviewSkillCandidateRequest>,
     ) -> Result<tonic::Response<ReviewSkillCandidateReply>, tonic::Status> {
