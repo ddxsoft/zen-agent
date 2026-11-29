@@ -92,13 +92,15 @@ async fn spawn_skill_service_with_count(
     oneshot::Sender<()>,
     tokio::task::JoinHandle<anyhow::Result<()>>,
 ) {
-    let (endpoint, shutdown, server, _) = spawn_skill_service_with_root(daily, package_count).await;
+    let (endpoint, shutdown, server, _) =
+        spawn_skill_service_with_root(daily, package_count, false).await;
     (endpoint, shutdown, server)
 }
 
 async fn spawn_skill_service_with_root(
     daily: bool,
     package_count: usize,
+    unified_skills_only: bool,
 ) -> (
     String,
     oneshot::Sender<()>,
@@ -119,7 +121,13 @@ async fn spawn_skill_service_with_root(
         "zen-agent-m5-status-{}-{suffix}",
         std::process::id()
     ));
-    std::fs::create_dir_all(&workspace).expect("create test workspace");
+    let profile = workspace.join("profile");
+    std::fs::create_dir_all(&profile).expect("create test profile");
+    std::fs::write(
+        profile.join("service.json"),
+        r#"{"bind_address":"127.0.0.1:0","auth":{"mode":"local_dev_single_user"},"chat_model":{"provider":"stub"}}"#,
+    )
+    .expect("write loopback test service configuration");
     for index in 0..package_count {
         let package = workspace
             .join("profile/skills")
@@ -131,17 +139,36 @@ async fn spawn_skill_service_with_root(
     let mut config = zen_agent_service::config::resolve_service_config(
         Some(listener.local_addr().unwrap()),
         Some(database_url),
-        Some(workspace.join("profile")),
+        Some(profile),
     )
     .expect("isolated config");
     config.workspace_root = workspace.clone();
     config.skill_daily_use_ui_enabled = daily;
     config.chat_model = zen_agent_service::config::ResolvedChatModelConfig::stub_default();
     let task = tokio::spawn(async move {
-        zen_agent_service::run_with_listener_config_shutdown(listener, config, async move {
+        let shutdown = async move {
             let _ = shutdown_rx.await;
-        })
-        .await
+        };
+        if unified_skills_only {
+            use zen_agent_proto::control::{
+                health_control_server::HealthControlServer,
+                session_control_server::SessionControlServer,
+                skill_control_server::SkillControlServer,
+            };
+            let service = zen_agent_service::grpc::ControlPlaneGrpc::new(&config).await?;
+            tonic::transport::Server::builder()
+                .add_service(HealthControlServer::new(service.clone()))
+                .add_service(SessionControlServer::new(service.clone()))
+                .add_service(SkillControlServer::new(service))
+                .serve_with_incoming_shutdown(
+                    tokio_stream::wrappers::TcpListenerStream::new(listener),
+                    shutdown,
+                )
+                .await?;
+            Ok(())
+        } else {
+            zen_agent_service::run_with_listener_config_shutdown(listener, config, shutdown).await
+        }
     });
     // Wait on a read-only RPC before exercising mutations; socket binding is not service readiness.
     tokio::time::timeout(std::time::Duration::from_secs(3), async {
@@ -168,7 +195,8 @@ fn sqlite_url(path: PathBuf) -> String {
 async fn daily_skill_tui_stale_selection_can_remove_without_losing_reconfirmation() {
     use zen_agent_tui_app::app::*;
     for missing in [false, true] {
-        let (endpoint, shutdown, server, root) = spawn_skill_service_with_root(true, 1).await;
+        let (endpoint, shutdown, server, root) =
+            spawn_skill_service_with_root(true, 1, false).await;
         let session = zen_agent_client::start_session(endpoint.clone())
             .await
             .unwrap();
@@ -381,9 +409,13 @@ async fn skills_effect_uses_real_typed_grpc_and_returns_safe_rows() {
         zen_agent_client::get_session_skill_state(endpoint.clone(), session.session_id.clone())
             .await
             .unwrap();
+    // An unpersisted empty state is timestamped anew on each read.
+    assert_eq!(before.session_id, after.session_id);
+    assert_eq!(before.revision, after.revision);
+    assert_eq!(before.active, after.active);
     assert_eq!(
-        before, after,
-        "opening the list must not create any proposal"
+        before.pending, after.pending,
+        "opening the list created a proposal"
     );
     let _ = shutdown.send(());
     server
@@ -498,12 +530,32 @@ async fn diagnostics_effect_uses_real_typed_grpc_and_e1_safe_projection() {
 #[tokio::test]
 async fn daily_skill_tui_inline_review_confirms_once_and_cancel_is_local() {
     use zen_agent_tui_app::app::*;
-    let (endpoint, shutdown, server) = spawn_skill_service(true).await;
+    let (endpoint, shutdown, server, _) = spawn_skill_service_with_root(true, 0, true).await;
     let session = zen_agent_client::start_session(endpoint.clone())
+        .await
+        .unwrap();
+    let skills = zen_agent_client::SkillClient::connect(&endpoint)
         .await
         .unwrap();
     let handler = TypedClientEffectHandler::new(endpoint.clone());
     let (tx, _rx) = mpsc::channel(1);
+    let catalog = handler
+        .run(
+            Effect::new(
+                EffectId(1),
+                EffectScope::root(),
+                EffectKind::FetchStatusSkillCatalog,
+            ),
+            tx.clone(),
+            None,
+        )
+        .await
+        .unwrap();
+    assert!(
+        matches!(catalog.result, EffectResult::StatusSkillCatalogFetched(ref blocks) if !blocks.is_empty()),
+        "{:?}",
+        catalog.result
+    );
     let mut state = AppState::default();
     state.session.selected_session_id = Some(session.session_id.clone());
     state.connection = ConnectionState::Connected;
@@ -515,10 +567,10 @@ async fn daily_skill_tui_inline_review_confirms_once_and_cancel_is_local() {
     .remove(0);
     let completion = handler.run(fetch, tx.clone(), None).await.unwrap();
     reduce(&mut state, Action::EffectCompleted(completion));
-    let initial =
-        zen_agent_client::get_session_skill_state(endpoint.clone(), session.session_id.clone())
-            .await
-            .unwrap();
+    let initial = skills
+        .get_session_skill_state(session.session_id.clone())
+        .await
+        .unwrap();
     assert!(initial.pending.is_empty());
     assert_eq!(initial.revision, 0);
     let LoadState::Ready(data) = &state.skills_view.data else {
@@ -545,10 +597,10 @@ async fn daily_skill_tui_inline_review_confirms_once_and_cancel_is_local() {
         .confirmation_available());
     let cancel = reduce(&mut state, Action::SkillReview(SkillReviewAction::Cancel));
     assert!(cancel.effects.is_empty());
-    let cancelled =
-        zen_agent_client::get_session_skill_state(endpoint.clone(), session.session_id.clone())
-            .await
-            .unwrap();
+    let cancelled = skills
+        .get_session_skill_state(session.session_id.clone())
+        .await
+        .unwrap();
     assert_eq!(cancelled.revision, 0);
     assert_eq!(cancelled.pending.len(), 1);
     let prepare = reduce(
@@ -577,10 +629,10 @@ async fn daily_skill_tui_inline_review_confirms_once_and_cancel_is_local() {
         .unwrap();
     let refresh = reduce(&mut state, Action::EffectCompleted(completion));
     assert!(state.skill_review.is_none());
-    let current =
-        zen_agent_client::get_session_skill_state(endpoint.clone(), session.session_id.clone())
-            .await
-            .unwrap();
+    let current = skills
+        .get_session_skill_state(session.session_id.clone())
+        .await
+        .unwrap();
     assert_eq!(current.revision, 1);
     assert_eq!(current.active.len(), 1);
     assert!(current.pending.is_empty());
@@ -619,10 +671,10 @@ async fn daily_skill_tui_inline_review_confirms_once_and_cancel_is_local() {
         .await
         .unwrap();
     reduce(&mut state, Action::EffectCompleted(completion));
-    let removed =
-        zen_agent_client::get_session_skill_state(endpoint.clone(), session.session_id.clone())
-            .await
-            .unwrap();
+    let removed = skills
+        .get_session_skill_state(session.session_id.clone())
+        .await
+        .unwrap();
     assert_eq!(removed.revision, 2);
     assert!(removed.active.is_empty());
     let _ = shutdown.send(());

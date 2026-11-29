@@ -2,12 +2,12 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{mpsc, watch, OnceCell};
 use tokio::task::JoinHandle;
 use zen_agent_client::{
     fetch_session_transcript, get_session_diagnostics, interrupt_session, list_sessions,
     start_session, ApprovalScopeSnapshot, ChatEventLoopConfig, ChatEventMode, ChatSessionDriver,
-    ScopedApprovalResponseRequest, ZenAgentClient,
+    ClientError, GetSkillUsageRequest, ScopedApprovalResponseRequest, SkillClient, ZenAgentClient,
 };
 use zen_agent_presentation::{
     project_approval, project_control_plane_status, project_operator_channels,
@@ -387,6 +387,7 @@ pub fn reconnect_delay(attempt: u32) -> Duration {
 #[derive(Debug, Clone)]
 pub struct TypedClientEffectHandler {
     endpoint: String,
+    skill_client: Arc<OnceCell<SkillClient>>,
     watch_config: ChatEventLoopConfig,
 }
 
@@ -394,8 +395,15 @@ impl TypedClientEffectHandler {
     pub fn new(endpoint: impl Into<String>) -> Self {
         Self {
             endpoint: endpoint.into(),
+            skill_client: Arc::new(OnceCell::new()),
             watch_config: ChatEventLoopConfig::default(),
         }
+    }
+
+    async fn skills(&self) -> Result<&SkillClient, ClientError> {
+        self.skill_client
+            .get_or_try_init(|| SkillClient::connect(&self.endpoint))
+            .await
     }
 
     pub fn with_watch_config(mut self, config: ChatEventLoopConfig) -> Self {
@@ -518,7 +526,9 @@ fn reusable_approval_is_safe(protocol: &zen_agent_client::SandboxApprovalProtoco
         || (protocol.requested_scope == ApprovalScopeSnapshot::Session
             && protocol.legal_scopes.len() == 2
             && protocol.legal_scopes.contains(&ApprovalScopeSnapshot::Once)
-            && protocol.legal_scopes.contains(&ApprovalScopeSnapshot::Session)
+            && protocol
+                .legal_scopes
+                .contains(&ApprovalScopeSnapshot::Session)
             && execution.backend == "docker"
             && reusable.operation_family == "session_container_program"
             && execution.policy_revision.starts_with("sha256:")
@@ -863,7 +873,7 @@ impl EffectHandler for TypedClientEffectHandler {
                     })
             }
             EffectKind::FetchStatusSkillCatalog => {
-                zen_agent_client::skill::list_skill_catalog(self.endpoint.clone(), false)
+                async { self.skills().await?.list_skill_catalog(false, None).await }
                     .await
                     .map(|catalog| {
                         let mut projection =
@@ -890,103 +900,83 @@ impl EffectHandler for TypedClientEffectHandler {
                     })
             }
             EffectKind::FetchSkills { refresh_catalog } => {
-                let usage = match scope.session_id.as_ref() {
-                    Some(session_id) => match zen_agent_client::get_session_skill_usage_compatible(
+                async {
+                    let skills = self.skills().await?;
+                    let usage = match scope.session_id.as_ref() {
+                        Some(session_id) => Some(
+                            skills
+                                .get_skill_usage(GetSkillUsageRequest {
+                                    session_id: Some(session_id.clone()),
+                                    workspace_id: None,
+                                    page_size: 100,
+                                    page_token: None,
+                                    refresh: refresh_catalog,
+                                })
+                                .await?,
+                        ),
+                        None => None,
+                    };
+                    if let Some(usage) = usage.as_ref().filter(|usage| usage.daily_use_ui_enabled) {
+                        return Ok(EffectResult::SkillsFetched(skill_usage_view_data(
+                            usage, &scope,
+                        )));
+                    }
+
+                    let catalog = skills.list_skill_catalog(refresh_catalog, None).await?;
+                    let session_state = match scope.session_id.as_ref() {
+                        Some(session_id) => skills
+                            .get_session_skill_state(session_id.clone())
+                            .await
+                            .ok(),
+                        None => None,
+                    };
+                    let active_skill_names = session_state
+                        .as_ref()
+                        .map(|value| {
+                            value
+                                .active
+                                .iter()
+                                .map(|item| item.stable_skill_name.clone())
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    let daily = zen_agent_client::skill::preview_skill_daily_plan(
                         self.endpoint.clone(),
-                        zen_agent_client::GetSessionSkillUsageRequest {
-                            session_id: session_id.clone(),
-                            page_size: 100,
-                            page_token: None,
-                            refresh: refresh_catalog,
+                        zen_agent_client::skill::PreviewSkillDailyPlanRequest {
+                            workspace_id: catalog.scope.workspace_id.clone(),
+                            focus_skill_name: None,
+                            prompt_preview: None,
+                            active_skill_names,
+                            limit: 100,
                         },
                     )
                     .await
-                    {
-                        Ok(usage) => Some(usage),
-                        Err(error) => {
-                            return Some(EffectCompletion {
-                                id,
-                                scope,
-                                result: EffectResult::Failed(
-                                    authentication_failure(&error)
-                                        .unwrap_or(EffectFailureCode::OperatorFetchFailed),
-                                ),
-                            })
-                        }
-                    },
-                    None => None,
-                };
-                if let Some(usage) = usage.as_ref().filter(|usage| usage.daily_use_ui_enabled) {
-                    return Some(EffectCompletion {
-                        id,
-                        scope: scope.clone(),
-                        result: EffectResult::SkillsFetched(skill_usage_view_data(usage, &scope)),
-                    });
+                    .ok();
+                    // Opening a page must never prepare a persistent proposal.
+                    let preview: Option<zen_agent_client::SkillPreviewSnapshot> = None;
+                    let mut projection = ProjectionSession::new("operator:skills");
+                    let document = project_operator_skills(
+                        &catalog,
+                        session_state.as_ref(),
+                        daily.as_ref(),
+                        preview.as_ref(),
+                        &mut projection,
+                    );
+                    let mut statuses = status_blocks(document).into_iter();
+                    let summary = statuses.next().into_iter().collect();
+                    let rows = statuses
+                        .map(|block| OperatorRow {
+                            block,
+                            intents: Vec::new(),
+                        })
+                        .collect();
+                    Ok(EffectResult::SkillsFetched(SkillsViewData {
+                        usage,
+                        summary,
+                        rows,
+                    }))
                 }
-                match zen_agent_client::skill::list_skill_catalog(
-                    self.endpoint.clone(),
-                    refresh_catalog,
-                )
                 .await
-                {
-                    Ok(catalog) => {
-                        let session_state = match scope.session_id.as_ref() {
-                            Some(session_id) => zen_agent_client::skill::get_session_skill_state(
-                                self.endpoint.clone(),
-                                session_id.clone(),
-                            )
-                            .await
-                            .ok(),
-                            None => None,
-                        };
-                        let active_skill_names = session_state
-                            .as_ref()
-                            .map(|value| {
-                                value
-                                    .active
-                                    .iter()
-                                    .map(|item| item.stable_skill_name.clone())
-                                    .collect()
-                            })
-                            .unwrap_or_default();
-                        let daily = zen_agent_client::skill::preview_skill_daily_plan(
-                            self.endpoint.clone(),
-                            zen_agent_client::skill::PreviewSkillDailyPlanRequest {
-                                workspace_id: catalog.scope.workspace_id.clone(),
-                                focus_skill_name: None,
-                                prompt_preview: None,
-                                active_skill_names,
-                                limit: 100,
-                            },
-                        )
-                        .await
-                        .ok();
-                        // Opening a page must never prepare a persistent proposal.
-                        let preview: Option<zen_agent_client::SkillPreviewSnapshot> = None;
-                        let mut projection = ProjectionSession::new("operator:skills");
-                        let document = project_operator_skills(
-                            &catalog,
-                            session_state.as_ref(),
-                            daily.as_ref(),
-                            preview.as_ref(),
-                            &mut projection,
-                        );
-                        let mut statuses = status_blocks(document).into_iter();
-                        let summary = statuses.next().into_iter().collect();
-                        let rows = statuses
-                            .map(|block| OperatorRow {
-                                block,
-                                intents: Vec::new(),
-                            })
-                            .collect();
-                        Ok(EffectResult::SkillsFetched(SkillsViewData {
-                            usage,
-                            summary,
-                            rows,
-                        }))
-                    }
-                    Err(error) => Err(error),
-                }
             }
             EffectKind::FetchSkillUsagePage { page_token } => {
                 let Some(session_id) = scope.session_id.clone() else {
@@ -996,15 +986,18 @@ impl EffectHandler for TypedClientEffectHandler {
                         result: EffectResult::Failed(EffectFailureCode::OperatorFetchFailed),
                     });
                 };
-                zen_agent_client::get_session_skill_usage_compatible(
-                    self.endpoint.clone(),
-                    zen_agent_client::GetSessionSkillUsageRequest {
-                        session_id,
-                        page_size: 100,
-                        page_token: Some(page_token),
-                        refresh: false,
-                    },
-                )
+                async {
+                    self.skills()
+                        .await?
+                        .get_skill_usage(GetSkillUsageRequest {
+                            session_id: Some(session_id),
+                            workspace_id: None,
+                            page_size: 100,
+                            page_token: Some(page_token),
+                            refresh: false,
+                        })
+                        .await
+                }
                 .await
                 .map(|usage| EffectResult::SkillsFetched(skill_usage_view_data(&usage, &scope)))
             }
@@ -1016,27 +1009,32 @@ impl EffectHandler for TypedClientEffectHandler {
                         result: EffectResult::Failed(EffectFailureCode::OperatorFetchFailed),
                     });
                 };
-                zen_agent_client::prepare_skill_use(
-                    self.endpoint.clone(),
-                    zen_agent_client::PrepareSkillUseRequest {
-                        session_id,
-                        skill_name,
-                        operator_source: "operator_tui".into(),
-                    },
-                )
+                async {
+                    self.skills()
+                        .await?
+                        .prepare_skill_use(zen_agent_client::PrepareSkillUseRequest {
+                            session_id,
+                            skill_name,
+                            operator_source: "operator_tui".into(),
+                        })
+                        .await
+                }
                 .await
                 .map(EffectResult::SkillUsePrepared)
             }
             EffectKind::ConfirmSkillUse { request } => {
-                zen_agent_client::confirm_skill_use(self.endpoint.clone(), request)
+                async { self.skills().await?.confirm_skill_use(request).await }
                     .await
                     .map(EffectResult::SkillUseConfirmed)
             }
-            EffectKind::RejectSkillReview { request } => {
-                zen_agent_client::resolve_skill_attachment_proposal(self.endpoint.clone(), request)
+            EffectKind::RejectSkillReview { request } => async {
+                self.skills()
+                    .await?
+                    .resolve_skill_attachment_proposal(request)
                     .await
-                    .map(|_| EffectResult::SkillReviewRejected)
             }
+            .await
+            .map(|_| EffectResult::SkillReviewRejected),
             EffectKind::FetchMcp => {
                 match zen_agent_client::mcp::list_mcp_servers(self.endpoint.clone()).await {
                     Ok(servers) => {
@@ -1233,15 +1231,17 @@ impl EffectHandler for TypedClientEffectHandler {
                     session_id,
                     skill_name,
                     expected_revision,
-                }) => zen_agent_client::skill::detach_session_skill(
-                    self.endpoint.clone(),
-                    zen_agent_client::skill::DetachSessionSkillRequest {
-                        session_id,
-                        skill_name,
-                        expected_revision,
-                        operator_source: "operator_tui".to_owned(),
-                    },
-                )
+                }) => async {
+                    self.skills()
+                        .await?
+                        .detach_session_skill(zen_agent_client::DetachSessionSkillRequest {
+                            session_id,
+                            skill_name,
+                            expected_revision,
+                            operator_source: "operator_tui".to_owned(),
+                        })
+                        .await
+                }
                 .await
                 .map(|_| EffectResult::OperatorMutationApplied {
                     intent: pending.intent,
@@ -1411,7 +1411,9 @@ mod approval_safety_tests {
         let session = TypedClientEffectHandler::project_loaded_approval(&scope, Some(&snapshot))
             .expect("bounded Session program approval");
         assert!(session.reusable_approval_allowed);
-        assert!(crate::app::session_program_envelope_is_informed(&session.block));
+        assert!(crate::app::session_program_envelope_is_informed(
+            &session.block
+        ));
     }
 
     #[test]
@@ -1544,8 +1546,13 @@ mod approval_safety_tests {
         session.legal_scopes = vec![ApprovalScopeSnapshot::Once, ApprovalScopeSnapshot::Session];
         session.requested_scope = ApprovalScopeSnapshot::Session;
         session.execution_summary.as_mut().unwrap().backend = "docker".into();
-        session.execution_summary.as_mut().unwrap().policy_revision = format!("sha256:{}", "a".repeat(64));
-        session.reusable_scope_summary.as_mut().unwrap().operation_family = "session_container_program".into();
+        session.execution_summary.as_mut().unwrap().policy_revision =
+            format!("sha256:{}", "a".repeat(64));
+        session
+            .reusable_scope_summary
+            .as_mut()
+            .unwrap()
+            .operation_family = "session_container_program".into();
         assert!(reusable_approval_is_safe(&session));
         session.legal_scopes.push(ApprovalScopeSnapshot::ExactRule);
         assert!(!reusable_approval_is_safe(&session));
