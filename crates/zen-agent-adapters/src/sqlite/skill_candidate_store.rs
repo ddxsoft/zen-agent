@@ -83,7 +83,7 @@ impl SkillCandidateStorePort for SqliteRuntimeStateStore {
             "#,
         )
         .bind(id.0.to_string())
-        .fetch_optional(&self.pool)
+        .fetch_optional(&self.read_pool)
         .await?;
 
         row.map(map_skill_candidate_row).transpose()
@@ -103,7 +103,7 @@ impl SkillCandidateStorePort for SqliteRuntimeStateStore {
             "#,
         )
         .bind(dedupe_key)
-        .fetch_optional(&self.pool)
+        .fetch_optional(&self.read_pool)
         .await?;
 
         row.map(map_skill_candidate_row).transpose()
@@ -114,6 +114,7 @@ impl SkillCandidateStorePort for SqliteRuntimeStateStore {
         state: Option<SkillCandidateState>,
         limit: usize,
     ) -> Result<Vec<SkillCandidate>> {
+        let bounded_limit = i64::try_from(limit).unwrap_or(i64::MAX);
         let rows = if let Some(state) = state {
             sqlx::query(
                 r#"
@@ -127,8 +128,8 @@ impl SkillCandidateStorePort for SqliteRuntimeStateStore {
                 "#,
             )
             .bind(state.as_str())
-            .bind(limit as i64)
-            .fetch_all(&self.pool)
+            .bind(bounded_limit)
+            .fetch_all(&self.read_pool)
             .await?
         } else {
             sqlx::query(
@@ -141,8 +142,8 @@ impl SkillCandidateStorePort for SqliteRuntimeStateStore {
                 LIMIT ?1
                 "#,
             )
-            .bind(limit as i64)
-            .fetch_all(&self.pool)
+            .bind(bounded_limit)
+            .fetch_all(&self.read_pool)
             .await?
         };
 
@@ -166,7 +167,21 @@ impl SkillCandidateStorePort for SqliteRuntimeStateStore {
             ));
         }
 
-        let Some(mut candidate) = self.get_skill_candidate(id).await? else {
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let row = sqlx::query(
+            r#"
+            SELECT skill_candidate_id, dedupe_key, title, rationale, proposed_blocks_json,
+                   source_links_json, risk_label, state, confidence, review_decision_json,
+                   created_at, updated_at
+            FROM skill_candidates
+            WHERE skill_candidate_id = ?1
+            "#,
+        )
+        .bind(id.0.to_string())
+        .fetch_optional(&mut *tx)
+        .await?;
+        let Some(mut candidate) = row.map(map_skill_candidate_row).transpose()? else {
+            tx.rollback().await?;
             return Ok(None);
         };
         let now = OffsetDateTime::now_utc();
@@ -177,7 +192,28 @@ impl SkillCandidateStorePort for SqliteRuntimeStateStore {
             decided_at: now,
         });
         candidate.updated_at = now;
-        self.upsert_skill_candidate(candidate).await.map(Some)
+        let review_json = candidate
+            .review_decision
+            .as_ref()
+            .map(serde_json::to_string)
+            .transpose()?;
+        sqlx::query(
+            r#"
+            UPDATE skill_candidates
+            SET state = ?2,
+                review_decision_json = ?3,
+                updated_at = ?4
+            WHERE skill_candidate_id = ?1
+            "#,
+        )
+        .bind(candidate.skill_candidate_id.0.to_string())
+        .bind(candidate.state.as_str())
+        .bind(review_json)
+        .bind(format_timestamp(candidate.updated_at)?)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(Some(candidate))
     }
 }
 

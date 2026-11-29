@@ -162,7 +162,7 @@ impl SkillRegistryStorePort for SqliteRuntimeStateStore {
             "#,
         )
         .bind(id.0.to_string())
-        .fetch_optional(&self.pool)
+        .fetch_optional(&self.read_pool)
         .await?;
 
         row.map(map_skill_registry_entry_row).transpose()
@@ -181,7 +181,7 @@ impl SkillRegistryStorePort for SqliteRuntimeStateStore {
             "#,
         )
         .bind(stable_name)
-        .fetch_optional(&self.pool)
+        .fetch_optional(&self.read_pool)
         .await?;
 
         row.map(map_skill_registry_entry_row).transpose()
@@ -201,7 +201,7 @@ impl SkillRegistryStorePort for SqliteRuntimeStateStore {
             "#,
         )
         .bind(id.0.to_string())
-        .fetch_optional(&self.pool)
+        .fetch_optional(&self.read_pool)
         .await?;
 
         row.map(map_skill_version_row).transpose()
@@ -212,6 +212,7 @@ impl SkillRegistryStorePort for SqliteRuntimeStateStore {
         state: Option<SkillRegistryEntryState>,
         limit: usize,
     ) -> Result<Vec<SkillRegistryEntry>> {
+        let bounded_limit = i64::try_from(limit).unwrap_or(i64::MAX);
         let rows = if let Some(state) = state {
             sqlx::query(
                 r#"
@@ -224,8 +225,8 @@ impl SkillRegistryStorePort for SqliteRuntimeStateStore {
                 "#,
             )
             .bind(state.as_str())
-            .bind(limit as i64)
-            .fetch_all(&self.pool)
+            .bind(bounded_limit)
+            .fetch_all(&self.read_pool)
             .await?
         } else {
             sqlx::query(
@@ -237,8 +238,8 @@ impl SkillRegistryStorePort for SqliteRuntimeStateStore {
                 LIMIT ?1
                 "#,
             )
-            .bind(limit as i64)
-            .fetch_all(&self.pool)
+            .bind(bounded_limit)
+            .fetch_all(&self.read_pool)
             .await?
         };
 
@@ -263,7 +264,7 @@ impl SkillRegistryStorePort for SqliteRuntimeStateStore {
             "#,
         )
         .bind(entry_id.0.to_string())
-        .fetch_all(&self.pool)
+        .fetch_all(&self.read_pool)
         .await?;
 
         rows.into_iter().map(map_skill_version_row).collect()
@@ -285,7 +286,7 @@ impl SkillRegistryStorePort for SqliteRuntimeStateStore {
             ORDER BY e.updated_at DESC, v.version DESC, v.skill_version_id DESC
             "#,
         )
-        .fetch_all(&self.pool)
+        .fetch_all(&self.read_pool)
         .await?;
 
         rows.into_iter().map(map_skill_version_row).collect()
@@ -304,7 +305,7 @@ impl SkillRegistryStorePort for SqliteRuntimeStateStore {
         }
 
         let now = OffsetDateTime::now_utc();
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
 
         sqlx::query(
             r#"

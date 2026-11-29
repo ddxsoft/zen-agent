@@ -28,7 +28,7 @@ impl SkillEffectivenessFeedbackStorePort for SqliteRuntimeStateStore {
         &self,
         signal: ValidatedSkillFeedbackSignal,
     ) -> Result<ApplySkillFeedbackSignalResult> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let occurred_at = format_timestamp(signal.occurred_at())?;
         let inserted = sqlx::query(
             r#"
@@ -117,14 +117,17 @@ impl SkillEffectivenessFeedbackStorePort for SqliteRuntimeStateStore {
         query: SkillEffectivenessFeedbackQuery,
     ) -> Result<Option<SkillEffectivenessFeedbackSnapshot>> {
         let lifecycle_version_id = query.lifecycle_version_id.as_deref().unwrap_or_default();
-        load_snapshot_from_pool(
-            &self.pool,
+        let mut tx = self.read_pool.begin().await?;
+        let snapshot = load_snapshot_in_tx(
+            &mut tx,
             &query.workspace_id,
             &query.stable_skill_name,
             lifecycle_version_id,
             query.generated_at,
         )
-        .await
+        .await?;
+        tx.commit().await?;
+        Ok(snapshot)
     }
 }
 
@@ -438,52 +441,6 @@ fn evidence_polarity(signal_kind: &SkillFeedbackSignalKind) -> Option<&'static s
     }
 }
 
-async fn load_snapshot_from_pool(
-    pool: &sqlx::SqlitePool,
-    workspace_id: &str,
-    stable_skill_name: &str,
-    lifecycle_version_id: &str,
-    generated_at: time::OffsetDateTime,
-) -> Result<Option<SkillEffectivenessFeedbackSnapshot>> {
-    let aggregate = sqlx::query(AGGREGATE_SELECT_SQL)
-        .bind(workspace_id)
-        .bind(stable_skill_name)
-        .bind(lifecycle_version_id)
-        .fetch_optional(pool)
-        .await?;
-    let Some(aggregate) = aggregate else {
-        return Ok(None);
-    };
-    let reason_rows =
-        load_reason_rows_from_pool(pool, workspace_id, stable_skill_name, lifecycle_version_id)
-            .await?;
-    let positive_rows = load_evidence_rows_from_pool(
-        pool,
-        workspace_id,
-        stable_skill_name,
-        lifecycle_version_id,
-        "POSITIVE",
-    )
-    .await?;
-    let negative_rows = load_evidence_rows_from_pool(
-        pool,
-        workspace_id,
-        stable_skill_name,
-        lifecycle_version_id,
-        "NEGATIVE",
-    )
-    .await?;
-    build_snapshot(
-        aggregate,
-        reason_rows,
-        positive_rows,
-        negative_rows,
-        stable_skill_name,
-        lifecycle_version_id,
-        generated_at,
-    )
-}
-
 async fn load_snapshot_in_tx(
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     workspace_id: &str,
@@ -537,19 +494,6 @@ const AGGREGATE_SELECT_SQL: &str = r#"
     WHERE workspace_id = ?1 AND stable_skill_name = ?2 AND lifecycle_version_id = ?3
 "#;
 
-async fn load_reason_rows_from_pool(
-    pool: &sqlx::SqlitePool,
-    workspace_id: &str,
-    stable_skill_name: &str,
-    lifecycle_version_id: &str,
-) -> Result<Vec<SqliteRow>> {
-    Ok(
-        reason_query(workspace_id, stable_skill_name, lifecycle_version_id)
-            .fetch_all(pool)
-            .await?,
-    )
-}
-
 async fn load_reason_rows_in_tx(
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     workspace_id: &str,
@@ -579,23 +523,6 @@ fn reason_query<'q>(
     .bind(workspace_id)
     .bind(stable_skill_name)
     .bind(lifecycle_version_id)
-}
-
-async fn load_evidence_rows_from_pool(
-    pool: &sqlx::SqlitePool,
-    workspace_id: &str,
-    stable_skill_name: &str,
-    lifecycle_version_id: &str,
-    polarity: &str,
-) -> Result<Vec<SqliteRow>> {
-    Ok(evidence_query(
-        workspace_id,
-        stable_skill_name,
-        lifecycle_version_id,
-        polarity,
-    )
-    .fetch_all(pool)
-    .await?)
 }
 
 async fn load_evidence_rows_in_tx(
@@ -735,8 +662,8 @@ fn parse_json_string_code<T>(value: String) -> Result<T>
 where
     T: serde::de::DeserializeOwned,
 {
-    let escaped = value.replace('\\', "\\\\").replace('"', "\\\"");
-    serde_json::from_str(&format!("\"{escaped}\"")).map_err(Into::into)
+    let encoded = serde_json::to_string(&value)?;
+    serde_json::from_str(&encoded).map_err(Into::into)
 }
 
 fn i64_to_u64(value: i64) -> Result<u64> {

@@ -23,7 +23,7 @@ impl SkillPackageStateStorePort for SqliteRuntimeStateStore {
         )
         .bind(&workspace_id.0)
         .bind(skill_name)
-        .fetch_optional(&self.pool)
+        .fetch_optional(&self.read_pool)
         .await?;
 
         row.map(map_skill_package_state_row).transpose()
@@ -70,7 +70,7 @@ impl SkillPackageStateStorePort for SqliteRuntimeStateStore {
             "#,
         )
         .bind(&workspace_id.0)
-        .fetch_all(&self.pool)
+        .fetch_all(&self.read_pool)
         .await?;
 
         rows.into_iter().map(map_skill_package_state_row).collect()
@@ -86,7 +86,7 @@ impl SkillPackageStateStorePort for SqliteRuntimeStateStore {
             "#,
         )
         .bind(&workspace_id.0)
-        .fetch_all(&self.pool)
+        .fetch_all(&self.read_pool)
         .await?;
 
         Ok(rows

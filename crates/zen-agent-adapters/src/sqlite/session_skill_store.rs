@@ -44,7 +44,7 @@ impl SkillAttachmentProposalStorePort for SqliteRuntimeStateStore {
         )
         .bind(session_id.0.to_string())
         .bind(proposal_id.0.to_string())
-        .fetch_optional(&self.pool)
+        .fetch_optional(&self.read_pool)
         .await?;
         row.map(map_proposal_row).transpose()
     }
@@ -65,7 +65,7 @@ impl SkillAttachmentProposalStorePort for SqliteRuntimeStateStore {
             "#,
         )
         .bind(session_id.0.to_string())
-        .fetch_all(&self.pool)
+        .fetch_all(&self.read_pool)
         .await?;
         rows.into_iter().map(map_proposal_row).collect()
     }
@@ -77,7 +77,7 @@ impl SkillAttachmentProposalStorePort for SqliteRuntimeStateStore {
         if request.proposal.status != SkillAttachmentProposalStatus::Pending {
             return Err(anyhow!("proposal insert requires pending status"));
         }
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let current_pending =
             load_pending_proposals_tx(&mut tx, &request.proposal.session_id).await?;
 
@@ -143,7 +143,7 @@ impl SkillAttachmentProposalStorePort for SqliteRuntimeStateStore {
         request: ResolveSkillProposalRequest,
     ) -> Result<ResolveSkillProposalOutcome> {
         validate_resolution_request(&request)?;
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let Some(current) =
             load_proposal_tx(&mut tx, &request.session_id, &request.proposal_id).await?
         else {
@@ -178,7 +178,10 @@ impl SessionSkillStateStorePort for SqliteRuntimeStateStore {
         &self,
         session_id: &SessionId,
     ) -> Result<Option<SessionSkillState>> {
-        load_state_pool(&self.pool, session_id).await
+        let mut tx = self.read_pool.begin().await?;
+        let state = load_state_tx(&mut tx, session_id).await?;
+        tx.commit().await?;
+        Ok(state)
     }
 
     async fn compare_and_swap_session_skill_state(
@@ -186,7 +189,7 @@ impl SessionSkillStateStorePort for SqliteRuntimeStateStore {
         request: CompareAndSwapSessionSkillStateRequest,
     ) -> Result<CompareAndSwapSessionSkillStateOutcome> {
         validate_state_replacement(&request)?;
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let next_revision = i64::try_from(request.replacement.revision)?;
         let expected_revision = i64::try_from(request.expected_revision)?;
 
@@ -253,7 +256,7 @@ impl SessionSkillConfirmationStorePort for SqliteRuntimeStateStore {
         request: ConfirmSessionSkillAttachmentRequest,
     ) -> Result<ConfirmSessionSkillAttachmentOutcome> {
         validate_confirmation_request(&request)?;
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let Some(current_proposal) =
             load_proposal_tx(&mut tx, &request.session_id, &request.proposal_id).await?
         else {
@@ -349,7 +352,7 @@ impl SessionSkillOperationsStorePort for SqliteRuntimeStateStore {
             "#,
         )
         .bind(format_timestamp(now)?)
-        .fetch_one(&self.pool)
+        .fetch_one(&self.read_pool)
         .await?;
         let state = sqlx::query(
             r#"
@@ -358,7 +361,7 @@ impl SessionSkillOperationsStorePort for SqliteRuntimeStateStore {
                 (SELECT COUNT(*) FROM session_skill_attachments) AS active_attachment_count
             "#,
         )
-        .fetch_one(&self.pool)
+        .fetch_one(&self.read_pool)
         .await?;
         Ok(SessionSkillStoreCounts {
             proposal_count: checked_count(&proposal, "proposal_count")?,
@@ -378,7 +381,7 @@ impl SessionSkillOperationsStorePort for SqliteRuntimeStateStore {
         &self,
         request: CleanupSessionSkillProposalsRequest,
     ) -> Result<CleanupSessionSkillProposalsOutcome> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let rows = sqlx::query(
             r#"
             SELECT proposal_id, session_id, stable_skill_name, content_identity_json,
@@ -535,7 +538,7 @@ impl SessionSkillOperationsStorePort for SqliteRuntimeStateStore {
         .bind(format_timestamp(query.window_started_at)?)
         .bind(format_timestamp(query.generated_at)?)
         .bind(i64::from(query.event_limit) + 1)
-        .fetch_all(&self.pool)
+        .fetch_all(&self.read_pool)
         .await?;
         let truncated_by_events = rows.len() > query.event_limit as usize;
         let mut rollup = empty_metrics_rollup(&query);
@@ -827,23 +830,6 @@ fn map_proposal_row(row: sqlx::sqlite::SqliteRow) -> Result<SkillAttachmentPropo
     )
 }
 
-async fn load_state_pool(
-    pool: &sqlx::SqlitePool,
-    session_id: &SessionId,
-) -> Result<Option<SessionSkillState>> {
-    let row = sqlx::query(
-        "SELECT session_id, revision, updated_at FROM session_skill_states WHERE session_id = ?1",
-    )
-    .bind(session_id.0.to_string())
-    .fetch_optional(pool)
-    .await?;
-    let Some(row) = row else {
-        return Ok(None);
-    };
-    let attachments = load_attachments_pool(pool, session_id).await?;
-    map_state_row(row, attachments).map(Some)
-}
-
 async fn load_state_tx(
     tx: &mut Transaction<'_, Sqlite>,
     session_id: &SessionId,
@@ -875,25 +861,6 @@ fn map_state_row(
         attachments,
         parse_timestamp(row.get::<&str, _>("updated_at"))?,
     )
-}
-
-async fn load_attachments_pool(
-    pool: &sqlx::SqlitePool,
-    session_id: &SessionId,
-) -> Result<Vec<SessionSkillAttachment>> {
-    let rows = sqlx::query(
-        r#"
-        SELECT stable_skill_name, content_identity_json, content_identity_digest,
-               proposal_id, attached_by, attached_at
-        FROM session_skill_attachments
-        WHERE session_id = ?1
-        ORDER BY stable_skill_name ASC
-        "#,
-    )
-    .bind(session_id.0.to_string())
-    .fetch_all(pool)
-    .await?;
-    rows.into_iter().map(map_attachment_row).collect()
 }
 
 async fn load_attachments_tx(

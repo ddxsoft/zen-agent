@@ -89,6 +89,9 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
         r#"
         CREATE INDEX IF NOT EXISTS idx_runtime_events_session_sequence
         ON runtime_events(session_id, sequence_no);
+
+        CREATE INDEX IF NOT EXISTS idx_runtime_events_recorded_at
+        ON runtime_events(recorded_at);
         "#,
     )
     .execute(pool)
@@ -659,6 +662,12 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
         CREATE INDEX IF NOT EXISTS idx_skill_attachment_proposals_session_skill_status
         ON skill_attachment_proposals(session_id, stable_skill_name, status, created_at, proposal_id);
 
+        CREATE INDEX IF NOT EXISTS idx_skill_attachment_proposals_status_expires
+        ON skill_attachment_proposals(status, expires_at);
+
+        CREATE INDEX IF NOT EXISTS idx_skill_attachment_proposals_status_resolved
+        ON skill_attachment_proposals(status, resolved_at);
+
         CREATE UNIQUE INDEX IF NOT EXISTS idx_skill_attachment_proposals_pending_binding
         ON skill_attachment_proposals(
             session_id, stable_skill_name, content_identity_digest, attachment_decision_digest
@@ -685,6 +694,9 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
             FOREIGN KEY(proposal_id, session_id)
                 REFERENCES skill_attachment_proposals(proposal_id, session_id)
         );
+
+        CREATE INDEX IF NOT EXISTS idx_session_skill_attachments_session_proposal
+        ON session_skill_attachments(session_id, proposal_id);
         "#,
     )
     .execute(pool)
@@ -1136,6 +1148,16 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
             stable_skill_name,
             lifecycle_version_id,
             polarity,
+            evidence_sequence DESC
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_skill_effectiveness_evidence_order
+        ON skill_effectiveness_evidence(
+            workspace_id,
+            stable_skill_name,
+            lifecycle_version_id,
+            polarity,
+            occurred_at DESC,
             evidence_sequence DESC
         );
         "#,

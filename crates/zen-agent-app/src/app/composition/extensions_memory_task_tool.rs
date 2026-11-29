@@ -81,39 +81,37 @@ impl RuntimeArchitecture {
             .extensions
             .preview_skill_for_session(request)
             .await?;
-        let events = self
-            .services
-            .session
-            .list(&execution.session_id)
-            .await
-            .map_err(|_| {
-                crate::SkillPreviewServiceError::new(
-                    crate::SkillPreviewServiceErrorKind::Unavailable,
-                    "skill.preview.evidence_read_unavailable",
-                )
-            })?;
-        let mut next_sequence_no = events
-            .iter()
-            .map(|event| event.sequence_no)
-            .max()
-            .unwrap_or(0)
-            + 1;
-        for record in &execution.evidence {
-            self.services
-                .session
-                .append(
-                    &execution.session_id,
-                    &mut next_sequence_no,
-                    record.event_kind.clone(),
-                    record.payload_json.clone(),
-                )
+        if !execution.evidence.is_empty() {
+            let summary = self
+                .repos
+                .core
+                .runtime_events
+                .summarize_session_events(&execution.session_id)
                 .await
                 .map_err(|_| {
                     crate::SkillPreviewServiceError::new(
                         crate::SkillPreviewServiceErrorKind::Unavailable,
-                        "skill.preview.evidence_append_unavailable",
+                        "skill.preview.evidence_read_unavailable",
                     )
                 })?;
+            let mut next_sequence_no = summary.last_sequence_no.unwrap_or(0).saturating_add(1);
+            for record in &execution.evidence {
+                self.services
+                    .session
+                    .append(
+                        &execution.session_id,
+                        &mut next_sequence_no,
+                        record.event_kind.clone(),
+                        record.payload_json.clone(),
+                    )
+                    .await
+                    .map_err(|_| {
+                        crate::SkillPreviewServiceError::new(
+                            crate::SkillPreviewServiceErrorKind::Unavailable,
+                            "skill.preview.evidence_append_unavailable",
+                        )
+                    })?;
+            }
         }
         Ok(execution.snapshot)
     }
@@ -162,39 +160,37 @@ impl RuntimeArchitecture {
         execution: crate::extensions::session_skill_attachment::SessionSkillMutationExecution,
     ) -> Result<crate::SessionSkillMutationSnapshot, crate::SessionSkillAttachmentServiceError>
     {
-        let events = self
-            .services
-            .session
-            .list(&execution.session_id)
-            .await
-            .map_err(|_| {
-                crate::SessionSkillAttachmentServiceError::new(
-                    crate::SessionSkillAttachmentServiceErrorKind::Unavailable,
-                    "skill.session.evidence_read_unavailable",
-                )
-            })?;
-        let mut next_sequence_no = events
-            .iter()
-            .map(|event| event.sequence_no)
-            .max()
-            .unwrap_or(0)
-            + 1;
-        for record in &execution.evidence {
-            self.services
-                .session
-                .append(
-                    &execution.session_id,
-                    &mut next_sequence_no,
-                    record.event_kind.clone(),
-                    record.payload_json.clone(),
-                )
+        if !execution.evidence.is_empty() {
+            let summary = self
+                .repos
+                .core
+                .runtime_events
+                .summarize_session_events(&execution.session_id)
                 .await
                 .map_err(|_| {
                     crate::SessionSkillAttachmentServiceError::new(
                         crate::SessionSkillAttachmentServiceErrorKind::Unavailable,
-                        "skill.session.evidence_append_unavailable",
+                        "skill.session.evidence_read_unavailable",
                     )
                 })?;
+            let mut next_sequence_no = summary.last_sequence_no.unwrap_or(0).saturating_add(1);
+            for record in &execution.evidence {
+                self.services
+                    .session
+                    .append(
+                        &execution.session_id,
+                        &mut next_sequence_no,
+                        record.event_kind.clone(),
+                        record.payload_json.clone(),
+                    )
+                    .await
+                    .map_err(|_| {
+                        crate::SessionSkillAttachmentServiceError::new(
+                            crate::SessionSkillAttachmentServiceErrorKind::Unavailable,
+                            "skill.session.evidence_append_unavailable",
+                        )
+                    })?;
+            }
         }
         Ok(execution.snapshot)
     }
