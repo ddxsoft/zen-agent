@@ -504,18 +504,17 @@ pub fn evaluate_skill_effectiveness(
         )
     } else if (sample_count >= MIN_SKILL_EFFECTIVENESS_DISABLE_SAMPLES
         && u64::from(negative_ratio_basis_points) >= SKILL_EFFECTIVENESS_DISABLE_NEGATIVE_BPS)
-        || input.unhelpful_count >= SKILL_EFFECTIVENESS_UNHELPFUL_DISABLE_COUNT
-        || (input.needs_review_count >= SKILL_EFFECTIVENESS_NEEDS_REVIEW_COUNT
-            && negative_outcome_count >= SKILL_EFFECTIVENESS_NEGATIVE_OUTCOME_COUNT)
+        || (u64::from(negative_ratio_basis_points) >= SKILL_EFFECTIVENESS_REVIEW_NEGATIVE_BPS
+            && (input.unhelpful_count >= SKILL_EFFECTIVENESS_UNHELPFUL_DISABLE_COUNT
+                || (input.needs_review_count >= SKILL_EFFECTIVENESS_NEEDS_REVIEW_COUNT
+                    && negative_outcome_count >= SKILL_EFFECTIVENESS_NEGATIVE_OUTCOME_COUNT)))
     {
         (
             SkillEffectivenessPosture::ConsiderDisable,
             crate::SkillActionReasonCode::ConsiderDisableSkill,
             crate::SkillReasonCode::EffectivenessConsiderDisable,
         )
-    } else if u64::from(negative_ratio_basis_points) >= SKILL_EFFECTIVENESS_REVIEW_NEGATIVE_BPS
-        || input.needs_review_count >= SKILL_EFFECTIVENESS_NEEDS_REVIEW_COUNT
-    {
+    } else if u64::from(negative_ratio_basis_points) >= SKILL_EFFECTIVENESS_REVIEW_NEGATIVE_BPS {
         (
             SkillEffectivenessPosture::NeedsReview,
             crate::SkillActionReasonCode::ReviewSkillEffectiveness,
@@ -535,14 +534,20 @@ pub fn evaluate_skill_effectiveness(
             reason_codes.push(reason);
         }
     };
-    if u64::from(negative_ratio_basis_points) >= SKILL_EFFECTIVENESS_REVIEW_NEGATIVE_BPS {
-        append_reason(crate::SkillReasonCode::EffectivenessNegativeRatioHigh);
-    }
-    if input.unhelpful_count >= SKILL_EFFECTIVENESS_UNHELPFUL_DISABLE_COUNT {
-        append_reason(crate::SkillReasonCode::EffectivenessOperatorUnhelpful);
-    }
-    if input.needs_review_count >= SKILL_EFFECTIVENESS_NEEDS_REVIEW_COUNT {
-        append_reason(crate::SkillReasonCode::EffectivenessOperatorNeedsReview);
+    if sample_count >= MIN_SKILL_EFFECTIVENESS_SAMPLES {
+        if u64::from(negative_ratio_basis_points) >= SKILL_EFFECTIVENESS_REVIEW_NEGATIVE_BPS {
+            append_reason(crate::SkillReasonCode::EffectivenessNegativeRatioHigh);
+        }
+        if input.unhelpful_count >= SKILL_EFFECTIVENESS_UNHELPFUL_DISABLE_COUNT
+            && u64::from(negative_ratio_basis_points) >= SKILL_EFFECTIVENESS_REVIEW_NEGATIVE_BPS
+        {
+            append_reason(crate::SkillReasonCode::EffectivenessOperatorUnhelpful);
+        }
+        if input.needs_review_count >= SKILL_EFFECTIVENESS_NEEDS_REVIEW_COUNT
+            && u64::from(negative_ratio_basis_points) >= SKILL_EFFECTIVENESS_REVIEW_NEGATIVE_BPS
+        {
+            append_reason(crate::SkillReasonCode::EffectivenessOperatorNeedsReview);
+        }
     }
     if input.repeated_setup_or_blocked_skip_count >= SKILL_EFFECTIVENESS_REPEATED_SKIP_COUNT {
         append_reason(crate::SkillReasonCode::EffectivenessRepeatedSkip);

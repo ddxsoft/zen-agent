@@ -768,6 +768,7 @@ impl LearningService {
         else {
             return Ok(None);
         };
+        ensure_skill_entry_can_activate(&entry)?;
         if let Some(active_version_id) = entry.active_version_id.as_ref() {
             self.deps
                 .skill_registry

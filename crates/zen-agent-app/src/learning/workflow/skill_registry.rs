@@ -158,10 +158,10 @@ pub(crate) fn build_skill_lifecycle_readiness_snapshot_from_snapshots(
             .rev()
             .find_map(|version| version.latest_outcome.clone());
         let rollback_capable = rolled_back_version_count > 0
-            || entry
-                .versions
-                .iter()
-                .any(|version| version.rollout_state == "ROLLED_BACK");
+            || (entry.active_version_id.is_some()
+                && entry.versions.iter().any(|version| {
+                    Some(version.skill_version_id.as_str()) != entry.active_version_id.as_deref()
+                }));
 
         snapshot.active_version_count += active_version_count;
         snapshot.inactive_version_count += inactive_version_count;

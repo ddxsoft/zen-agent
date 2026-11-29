@@ -481,6 +481,35 @@ fn effectiveness_counter_overflow_is_rejected() {
 }
 
 #[test]
+fn effectiveness_recovers_from_early_negatives_and_avoids_cold_start_reason_leakage() {
+    use zen_agent_domain::{evaluate_skill_effectiveness, SkillEffectivenessEvaluationInput};
+
+    let recovered = evaluate_skill_effectiveness(SkillEffectivenessEvaluationInput {
+        succeeded_outcome_count: 200,
+        unhelpful_count: 5,
+        ..Default::default()
+    })
+    .unwrap();
+    assert_eq!(recovered.posture, SkillEffectivenessPosture::Healthy);
+    assert!(!recovered
+        .reason_codes
+        .contains(&SkillReasonCode::EffectivenessOperatorUnhelpful));
+
+    let cold_start_failure = evaluate_skill_effectiveness(SkillEffectivenessEvaluationInput {
+        failed_outcome_count: 1,
+        ..Default::default()
+    })
+    .unwrap();
+    assert_eq!(
+        cold_start_failure.posture,
+        SkillEffectivenessPosture::InsufficientData
+    );
+    assert!(!cold_start_failure
+        .reason_codes
+        .contains(&SkillReasonCode::EffectivenessNegativeRatioHigh));
+}
+
+#[test]
 fn m1_effectiveness_contract_is_pure_and_privacy_bounded() {
     let source = std::fs::read_to_string(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/skill_effectiveness.rs"),

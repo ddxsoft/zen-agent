@@ -689,3 +689,32 @@ async fn live_runtime_records_repeated_recommendations_selection_and_turn_attach
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn terminal_outcome_attributes_single_session_skill_alongside_global_lifecycle_skill() {
+    let store = CapturingFeedbackStore::working();
+    let service = SkillEffectivenessLearningService::new(store.clone());
+    let disposition = service
+        .record_terminal_outcome(TerminalOutcomeFact {
+            workspace_id: "default".to_owned(),
+            task_id: "task-multi-1".to_owned(),
+            session_id: Some("session-1".to_owned()),
+            attached_skills: vec![
+                AttributedSkill {
+                    stable_skill_name: "skill.global-lifecycle".to_owned(),
+                    lifecycle_version_id: Some("ver-1".to_owned()),
+                },
+                AttributedSkill {
+                    stable_skill_name: "skill.session-explicit".to_owned(),
+                    lifecycle_version_id: None,
+                },
+            ],
+            outcome: SkillTerminalOutcome::Succeeded,
+            occurred_at: OffsetDateTime::UNIX_EPOCH,
+        })
+        .await;
+    assert_eq!(disposition, AutomaticRecordingDisposition::Applied);
+    let captured = store.captured.lock().unwrap();
+    assert_eq!(captured.len(), 1);
+    assert_eq!(captured[0].stable_skill_name(), "skill.session-explicit");
+}

@@ -435,8 +435,21 @@ impl SkillEffectivenessLearningService {
         &self,
         fact: TerminalOutcomeFact,
     ) -> AutomaticRecordingDisposition {
-        let stable_names = fact
+        // When global lifecycle skills are auto-attached alongside a single explicit session
+        // skill, attribute the terminal outcome to that unique session skill instead of starving
+        // the effectiveness store as AmbiguousMultipleSkills.
+        let session_skills: Vec<&AttributedSkill> = fact
             .attached_skills
+            .iter()
+            .filter(|skill| skill.lifecycle_version_id.is_none())
+            .collect();
+        let effective_attached: Vec<&AttributedSkill> =
+            if fact.attached_skills.len() > 1 && session_skills.len() == 1 {
+                session_skills
+            } else {
+                fact.attached_skills.iter().collect()
+            };
+        let stable_names = effective_attached
             .iter()
             .map(|skill| skill.stable_skill_name.clone())
             .collect::<Vec<_>>();
