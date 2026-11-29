@@ -311,6 +311,8 @@ mod team_management_tests;
 #[cfg(feature = "edition-team")]
 mod team_sessions;
 #[cfg(feature = "edition-team")]
+mod team_skills;
+#[cfg(feature = "edition-team")]
 mod team_web;
 #[cfg(all(test, feature = "edition-team"))]
 mod team_web_tests;

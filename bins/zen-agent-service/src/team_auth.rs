@@ -497,6 +497,38 @@ impl TeamIngress {
                 | "/zenagent.control.v1.ProviderControl/SwitchModel"
                 | "/zenagent.control.v1.ProviderControl/SwitchProviderProfile"
                 | "/zenagent.control.v1.ChannelControl/SetChannelEnabled"
+                | "/zenagent.control.v1.SkillControl/ListSkillCatalog"
+                | "/zenagent.control.v1.SkillControl/ExplainSkillCatalog"
+                | "/zenagent.control.v1.SkillControl/RecommendSkills"
+                | "/zenagent.control.v1.SkillControl/ListSkillPackages"
+                | "/zenagent.control.v1.SkillControl/InspectSkillPackage"
+                | "/zenagent.control.v1.SkillControl/ViewSkillPackageFile"
+                | "/zenagent.control.v1.SkillControl/SetSkillPackageState"
+                | "/zenagent.control.v1.SkillControl/ExplainSkillPackage"
+                | "/zenagent.control.v1.SkillControl/GetSkillUsage"
+                | "/zenagent.control.v1.SkillControl/PrepareSkillUse"
+                | "/zenagent.control.v1.SkillControl/ConfirmSkillUse"
+                | "/zenagent.control.v1.SkillControl/PreviewSkillForSession"
+                | "/zenagent.control.v1.SkillControl/ResolveSkillAttachmentProposal"
+                | "/zenagent.control.v1.SkillControl/AttachSessionSkill"
+                | "/zenagent.control.v1.SkillControl/DetachSessionSkill"
+                | "/zenagent.control.v1.SkillControl/GetSessionSkillState"
+                | "/zenagent.control.v1.SkillControl/CreateSkillPackage"
+                | "/zenagent.control.v1.SkillControl/CheckSkillPackage"
+                | "/zenagent.control.v1.SkillControl/DryRunSkillPackage"
+                | "/zenagent.control.v1.SkillControl/RecordExplicitSkillFeedback"
+                | "/zenagent.control.v1.SkillControl/GetSkillEffectivenessFeedback"
+                | "/zenagent.control.v1.SkillControl/ListSkillCandidates"
+                | "/zenagent.control.v1.SkillControl/GetSkillCandidate"
+                | "/zenagent.control.v1.SkillControl/ReviewSkillCandidate"
+                | "/zenagent.control.v1.SkillControl/ImportSkillCandidate"
+                | "/zenagent.control.v1.SkillControl/ImportSkillPackage"
+                | "/zenagent.control.v1.SkillControl/ExportSkillPackage"
+                | "/zenagent.control.v1.SkillControl/ListSkillRegistryEntries"
+                | "/zenagent.control.v1.SkillControl/ActivateSkillVersion"
+                | "/zenagent.control.v1.SkillControl/DisableSkillRegistryEntry"
+                | "/zenagent.control.v1.SkillControl/RetireSkillRegistryEntry"
+                | "/zenagent.control.v1.SkillControl/RollbackSkillRegistryEntry"
         );
         let execution = self.is_data_ready()
             && matches!(
@@ -671,6 +703,7 @@ pub fn router(ingress: TeamIngress) -> Router {
         .merge(crate::team_sessions::router())
         .merge(crate::team_governance::router())
         .merge(crate::team_management::router())
+        .merge(crate::team_skills::router())
         .merge(crate::team_web::router())
         .merge(crate::repository::router())
         .route("/auth/device/start", post(start))

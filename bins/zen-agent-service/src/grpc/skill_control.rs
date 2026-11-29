@@ -1,17 +1,64 @@
 #[allow(unused_imports)]
 use super::*;
+use zen_agent_proto::control::skill_control_server::SkillControl;
 #[allow(unused_imports)]
 use zen_agent_proto::control::*;
-use zen_agent_proto::control::skill_control_server::SkillControl;
 
-fn parse_optional_workspace_id(
-    value: Option<String>,
-) -> Option<zen_agent_domain::WorkspaceId> {
+fn parse_optional_workspace_id(value: Option<String>) -> Option<zen_agent_domain::WorkspaceId> {
     value
         .as_deref()
         .map(str::trim)
         .filter(|id| !id.is_empty())
         .map(|id| zen_agent_domain::WorkspaceId(id.to_owned()))
+}
+
+impl ControlPlaneGrpc {
+    async fn record_team_skill_audit(
+        &self,
+        actor: &zen_agent_domain::ActorContext,
+        action: &str,
+        resource_id: Option<&str>,
+    ) {
+        #[cfg(feature = "edition-team")]
+        if let Some(store) = &self.team_ingress.team_audit {
+            if let Ok(mut event) = zen_agent_domain::TeamAuditEvent::new(Some(actor), action) {
+                event.execution_status = Some("completed".to_owned());
+                event.dedup_key = resource_id
+                    .map(|id| format!("skill:{action}:{id}:{}", event.event_id));
+                let _ = zen_agent_ports::TeamAuditPort::append_detached(store.as_ref(), &event)
+                    .await;
+            }
+        }
+        #[cfg(not(feature = "edition-team"))]
+        {
+            let _ = (actor, action, resource_id);
+        }
+    }
+
+    fn require_skill_admin<T>(
+        &self,
+        request: &tonic::Request<T>,
+    ) -> Result<Option<zen_agent_domain::ActorContext>, tonic::Status> {
+        let actor = self.resource_actor(request)?;
+        if let Some(actor) = &actor {
+            if !actor.is_admin() {
+                return Err(tonic::Status::permission_denied("team.admin_required"));
+            }
+        }
+        Ok(actor)
+    }
+
+    async fn require_skill_session_owner<T>(
+        &self,
+        request: &tonic::Request<T>,
+        session_id: &str,
+    ) -> Result<Option<zen_agent_domain::ActorContext>, tonic::Status> {
+        let actor = self.resource_actor(request)?;
+        if let Some(actor) = &actor {
+            self.require_resource_session(actor, session_id).await?;
+        }
+        Ok(actor)
+    }
 }
 
 #[tonic::async_trait]
@@ -20,6 +67,7 @@ impl SkillControl for ControlPlaneGrpc {
         &self,
         request: tonic::Request<ListSkillCatalogRequest>,
     ) -> Result<tonic::Response<ListSkillCatalogReply>, tonic::Status> {
+        let _actor = self.resource_actor(&request)?;
         let req = request.into_inner();
         let app_req = zen_agent_app::ListSkillCatalogRequest {
             refresh: req.refresh,
@@ -47,6 +95,7 @@ impl SkillControl for ControlPlaneGrpc {
         &self,
         request: tonic::Request<ExplainSkillCatalogRequest>,
     ) -> Result<tonic::Response<ExplainSkillCatalogReply>, tonic::Status> {
+        let _actor = self.resource_actor(&request)?;
         <Self as ExtensionControl>::explain_skill_catalog(self, request).await
     }
 
@@ -54,6 +103,17 @@ impl SkillControl for ControlPlaneGrpc {
         &self,
         request: tonic::Request<RecommendSkillsRequest>,
     ) -> Result<tonic::Response<RecommendSkillsReply>, tonic::Status> {
+        if let Some(session_id) = request
+            .get_ref()
+            .session_id
+            .as_deref()
+            .filter(|id| !id.trim().is_empty())
+        {
+            self.require_skill_session_owner(&request, session_id)
+                .await?;
+        } else {
+            let _actor = self.resource_actor(&request)?;
+        }
         let req = request.into_inner();
         let workspace_id = parse_optional_workspace_id(req.workspace_id);
         let app_req = zen_agent_app::RecommendSkillsRequest {
@@ -85,6 +145,7 @@ impl SkillControl for ControlPlaneGrpc {
         &self,
         request: tonic::Request<ListSkillPackagesRequest>,
     ) -> Result<tonic::Response<ListSkillPackagesReply>, tonic::Status> {
+        let _actor = self.resource_actor(&request)?;
         <Self as ExtensionControl>::list_skill_packages(self, request).await
     }
 
@@ -92,6 +153,7 @@ impl SkillControl for ControlPlaneGrpc {
         &self,
         request: tonic::Request<InspectSkillPackageRequest>,
     ) -> Result<tonic::Response<InspectSkillPackageReply>, tonic::Status> {
+        let _actor = self.resource_actor(&request)?;
         <Self as ExtensionControl>::inspect_skill_package(self, request).await
     }
 
@@ -99,6 +161,7 @@ impl SkillControl for ControlPlaneGrpc {
         &self,
         request: tonic::Request<ViewSkillPackageFileRequest>,
     ) -> Result<tonic::Response<ViewSkillPackageFileReply>, tonic::Status> {
+        let _actor = self.resource_actor(&request)?;
         <Self as ExtensionControl>::view_skill_package_file(self, request).await
     }
 
@@ -106,13 +169,21 @@ impl SkillControl for ControlPlaneGrpc {
         &self,
         request: tonic::Request<SetSkillPackageStateRequest>,
     ) -> Result<tonic::Response<SetSkillPackageStateReply>, tonic::Status> {
-        <Self as ExtensionControl>::set_skill_package_state(self, request).await
+        let actor = self.require_skill_admin(&request)?;
+        let skill_name = request.get_ref().skill_name.clone();
+        let reply = <Self as ExtensionControl>::set_skill_package_state(self, request).await?;
+        if let Some(actor) = actor.as_ref() {
+            self.record_team_skill_audit(actor, "skill.package.state_updated", Some(&skill_name))
+                .await;
+        }
+        Ok(reply)
     }
 
     async fn explain_skill_package(
         &self,
         request: tonic::Request<ExplainSkillPackageRequest>,
     ) -> Result<tonic::Response<ExplainSkillPackageReply>, tonic::Status> {
+        let _actor = self.resource_actor(&request)?;
         <Self as ExtensionControl>::explain_skill_package(self, request).await
     }
 
@@ -120,6 +191,18 @@ impl SkillControl for ControlPlaneGrpc {
         &self,
         request: tonic::Request<GetSkillUsageRequest>,
     ) -> Result<tonic::Response<GetSkillUsageReply>, tonic::Status> {
+        if let Some(session_id) = request
+            .get_ref()
+            .session_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+        {
+            self.require_skill_session_owner(&request, session_id)
+                .await?;
+        } else {
+            let _actor = self.resource_actor(&request)?;
+        }
         let req = request.into_inner();
         let snapshot = match req
             .session_id
@@ -159,6 +242,10 @@ impl SkillControl for ControlPlaneGrpc {
         &self,
         request: tonic::Request<PrepareSkillUseRequest>,
     ) -> Result<tonic::Response<PrepareSkillUseReply>, tonic::Status> {
+        let session_id = request.get_ref().session_id.clone();
+        let _actor = self
+            .require_skill_session_owner(&request, &session_id)
+            .await?;
         <Self as ExtensionControl>::prepare_skill_use(self, request).await
     }
 
@@ -166,13 +253,27 @@ impl SkillControl for ControlPlaneGrpc {
         &self,
         request: tonic::Request<ConfirmSkillUseRequest>,
     ) -> Result<tonic::Response<ConfirmSkillUseReply>, tonic::Status> {
-        <Self as ExtensionControl>::confirm_skill_use(self, request).await
+        let session_id = request.get_ref().session_id.clone();
+        let skill_name = request.get_ref().skill_name.clone();
+        let actor = self
+            .require_skill_session_owner(&request, &session_id)
+            .await?;
+        let reply = <Self as ExtensionControl>::confirm_skill_use(self, request).await?;
+        if let Some(actor) = actor.as_ref() {
+            self.record_team_skill_audit(actor, "skill.session.confirmed", Some(&skill_name))
+                .await;
+        }
+        Ok(reply)
     }
 
     async fn preview_skill_for_session(
         &self,
         request: tonic::Request<PreviewSkillForSessionRequest>,
     ) -> Result<tonic::Response<PreviewSkillForSessionReply>, tonic::Status> {
+        let session_id = request.get_ref().session_id.clone();
+        let _actor = self
+            .require_skill_session_owner(&request, &session_id)
+            .await?;
         <Self as ExtensionControl>::preview_skill_for_session(self, request).await
     }
 
@@ -180,27 +281,62 @@ impl SkillControl for ControlPlaneGrpc {
         &self,
         request: tonic::Request<ResolveSkillAttachmentProposalRequest>,
     ) -> Result<tonic::Response<ResolveSkillAttachmentProposalReply>, tonic::Status> {
-        <Self as ExtensionControl>::resolve_skill_attachment_proposal(self, request).await
+        let session_id = request.get_ref().session_id.clone();
+        let proposal_id = request.get_ref().proposal_id.clone();
+        let actor = self
+            .require_skill_session_owner(&request, &session_id)
+            .await?;
+        let reply =
+            <Self as ExtensionControl>::resolve_skill_attachment_proposal(self, request).await?;
+        if let Some(actor) = actor.as_ref() {
+            self.record_team_skill_audit(actor, "skill.proposal.resolved", Some(&proposal_id))
+                .await;
+        }
+        Ok(reply)
     }
 
     async fn attach_session_skill(
         &self,
         request: tonic::Request<AttachSessionSkillRequest>,
     ) -> Result<tonic::Response<AttachSessionSkillReply>, tonic::Status> {
-        <Self as ExtensionControl>::attach_session_skill(self, request).await
+        let session_id = request.get_ref().session_id.clone();
+        let skill_name = request.get_ref().skill_name.clone();
+        let actor = self
+            .require_skill_session_owner(&request, &session_id)
+            .await?;
+        let reply = <Self as ExtensionControl>::attach_session_skill(self, request).await?;
+        if let Some(actor) = actor.as_ref() {
+            self.record_team_skill_audit(actor, "skill.session.attached", Some(&skill_name))
+                .await;
+        }
+        Ok(reply)
     }
 
     async fn detach_session_skill(
         &self,
         request: tonic::Request<DetachSessionSkillRequest>,
     ) -> Result<tonic::Response<DetachSessionSkillReply>, tonic::Status> {
-        <Self as ExtensionControl>::detach_session_skill(self, request).await
+        let session_id = request.get_ref().session_id.clone();
+        let skill_name = request.get_ref().skill_name.clone();
+        let actor = self
+            .require_skill_session_owner(&request, &session_id)
+            .await?;
+        let reply = <Self as ExtensionControl>::detach_session_skill(self, request).await?;
+        if let Some(actor) = actor.as_ref() {
+            self.record_team_skill_audit(actor, "skill.session.detached", Some(&skill_name))
+                .await;
+        }
+        Ok(reply)
     }
 
     async fn get_session_skill_state(
         &self,
         request: tonic::Request<GetSessionSkillStateRequest>,
     ) -> Result<tonic::Response<GetSessionSkillStateReply>, tonic::Status> {
+        let session_id = request.get_ref().session_id.clone();
+        let _actor = self
+            .require_skill_session_owner(&request, &session_id)
+            .await?;
         <Self as ExtensionControl>::get_session_skill_state(self, request).await
     }
 
@@ -208,13 +344,21 @@ impl SkillControl for ControlPlaneGrpc {
         &self,
         request: tonic::Request<CreateSkillPackageRequest>,
     ) -> Result<tonic::Response<CreateSkillPackageReply>, tonic::Status> {
-        <Self as ExtensionControl>::create_skill_package(self, request).await
+        let actor = self.require_skill_admin(&request)?;
+        let skill_name = request.get_ref().name.clone();
+        let reply = <Self as ExtensionControl>::create_skill_package(self, request).await?;
+        if let Some(actor) = actor.as_ref() {
+            self.record_team_skill_audit(actor, "skill.package.created", Some(&skill_name))
+                .await;
+        }
+        Ok(reply)
     }
 
     async fn check_skill_package(
         &self,
         request: tonic::Request<CheckSkillPackageRequest>,
     ) -> Result<tonic::Response<CheckSkillPackageReply>, tonic::Status> {
+        let _actor = self.resource_actor(&request)?;
         <Self as ExtensionControl>::check_skill_package(self, request).await
     }
 
@@ -222,6 +366,7 @@ impl SkillControl for ControlPlaneGrpc {
         &self,
         request: tonic::Request<DryRunSkillPackageRequest>,
     ) -> Result<tonic::Response<DryRunSkillPackageReply>, tonic::Status> {
+        let _actor = self.resource_actor(&request)?;
         <Self as ExtensionControl>::dry_run_skill_package(self, request).await
     }
 
@@ -229,13 +374,22 @@ impl SkillControl for ControlPlaneGrpc {
         &self,
         request: tonic::Request<RecordExplicitSkillFeedbackRequest>,
     ) -> Result<tonic::Response<RecordExplicitSkillFeedbackReply>, tonic::Status> {
-        <Self as ExtensionControl>::record_explicit_skill_feedback(self, request).await
+        let actor = self.resource_actor(&request)?;
+        let skill_name = request.get_ref().stable_skill_name.clone();
+        let reply =
+            <Self as ExtensionControl>::record_explicit_skill_feedback(self, request).await?;
+        if let Some(actor) = actor.as_ref() {
+            self.record_team_skill_audit(actor, "skill.feedback.recorded", Some(&skill_name))
+                .await;
+        }
+        Ok(reply)
     }
 
     async fn get_skill_effectiveness_feedback(
         &self,
         request: tonic::Request<GetSkillEffectivenessFeedbackRequest>,
     ) -> Result<tonic::Response<GetSkillEffectivenessFeedbackReply>, tonic::Status> {
+        let _actor = self.resource_actor(&request)?;
         <Self as ExtensionControl>::get_skill_effectiveness_feedback(self, request).await
     }
 
@@ -243,6 +397,7 @@ impl SkillControl for ControlPlaneGrpc {
         &self,
         request: tonic::Request<ListSkillCandidatesRequest>,
     ) -> Result<tonic::Response<ListSkillCandidatesReply>, tonic::Status> {
+        let _actor = self.resource_actor(&request)?;
         <Self as SkillCandidateControl>::list_skill_candidates(self, request).await
     }
 
@@ -250,6 +405,7 @@ impl SkillControl for ControlPlaneGrpc {
         &self,
         request: tonic::Request<GetSkillCandidateRequest>,
     ) -> Result<tonic::Response<GetSkillCandidateReply>, tonic::Status> {
+        let _actor = self.resource_actor(&request)?;
         <Self as SkillCandidateControl>::get_skill_candidate(self, request).await
     }
 
@@ -257,34 +413,65 @@ impl SkillControl for ControlPlaneGrpc {
         &self,
         request: tonic::Request<ReviewSkillCandidateRequest>,
     ) -> Result<tonic::Response<ReviewSkillCandidateReply>, tonic::Status> {
-        <Self as SkillCandidateControl>::review_skill_candidate(self, request).await
+        let actor = self.require_skill_admin(&request)?;
+        let candidate_id = request.get_ref().skill_candidate_id.clone();
+        let reply =
+            <Self as SkillCandidateControl>::review_skill_candidate(self, request).await?;
+        if let Some(actor) = actor.as_ref() {
+            self.record_team_skill_audit(actor, "skill.candidate.reviewed", Some(&candidate_id))
+                .await;
+        }
+        Ok(reply)
     }
 
     async fn import_skill_candidate(
         &self,
         request: tonic::Request<ImportSkillCandidateRequest>,
     ) -> Result<tonic::Response<ImportSkillCandidateReply>, tonic::Status> {
-        <Self as SkillLifecycleControl>::import_skill_candidate(self, request).await
+        let actor = self.require_skill_admin(&request)?;
+        let candidate_id = request.get_ref().skill_candidate_id.clone();
+        let reply =
+            <Self as SkillLifecycleControl>::import_skill_candidate(self, request).await?;
+        if let Some(actor) = actor.as_ref() {
+            self.record_team_skill_audit(actor, "skill.lifecycle.imported", Some(&candidate_id))
+                .await;
+        }
+        Ok(reply)
     }
 
     async fn import_skill_package(
         &self,
         request: tonic::Request<ImportSkillPackageRequest>,
     ) -> Result<tonic::Response<ImportSkillPackageReply>, tonic::Status> {
-        <Self as SkillLifecycleControl>::import_skill_package(self, request).await
+        let actor = self.require_skill_admin(&request)?;
+        let skill_name = request.get_ref().skill_name.clone();
+        let reply = <Self as SkillLifecycleControl>::import_skill_package(self, request).await?;
+        if let Some(actor) = actor.as_ref() {
+            self.record_team_skill_audit(actor, "skill.lifecycle.imported", Some(&skill_name))
+                .await;
+        }
+        Ok(reply)
     }
 
     async fn export_skill_package(
         &self,
         request: tonic::Request<ExportSkillPackageRequest>,
     ) -> Result<tonic::Response<ExportSkillPackageReply>, tonic::Status> {
-        <Self as SkillLifecycleControl>::export_skill_package(self, request).await
+        let actor = self.require_skill_admin(&request)?;
+        let entry_id = request.get_ref().skill_registry_entry_id.clone();
+        let reply = <Self as SkillLifecycleControl>::export_skill_package(self, request).await?;
+        if let Some(actor) = actor.as_ref() {
+            self.record_team_skill_audit(actor, "skill.lifecycle.exported", Some(&entry_id))
+                .await;
+        }
+        Ok(reply)
     }
 
     async fn list_skill_registry_entries(
         &self,
         request: tonic::Request<ListSkillRegistryEntriesRequest>,
     ) -> Result<tonic::Response<ListSkillRegistryEntriesReply>, tonic::Status> {
+        let _actor = self.resource_actor(&request)?;
         <Self as SkillLifecycleControl>::list_skill_registry_entries(self, request).await
     }
 
@@ -292,27 +479,58 @@ impl SkillControl for ControlPlaneGrpc {
         &self,
         request: tonic::Request<ActivateSkillVersionRequest>,
     ) -> Result<tonic::Response<SkillRegistryEntryReply>, tonic::Status> {
-        <Self as SkillLifecycleControl>::activate_skill_version(self, request).await
+        let actor = self.require_skill_admin(&request)?;
+        let entry_id = request.get_ref().skill_registry_entry_id.clone();
+        let reply = <Self as SkillLifecycleControl>::activate_skill_version(self, request).await?;
+        if let Some(actor) = actor.as_ref() {
+            self.record_team_skill_audit(actor, "skill.lifecycle.activated", Some(&entry_id))
+                .await;
+        }
+        Ok(reply)
     }
 
     async fn disable_skill_registry_entry(
         &self,
         request: tonic::Request<DisableSkillRegistryEntryRequest>,
     ) -> Result<tonic::Response<SkillRegistryEntryReply>, tonic::Status> {
-        <Self as SkillLifecycleControl>::disable_skill_registry_entry(self, request).await
+        let actor = self.require_skill_admin(&request)?;
+        let entry_id = request.get_ref().skill_registry_entry_id.clone();
+        let reply =
+            <Self as SkillLifecycleControl>::disable_skill_registry_entry(self, request).await?;
+        if let Some(actor) = actor.as_ref() {
+            self.record_team_skill_audit(actor, "skill.lifecycle.disabled", Some(&entry_id))
+                .await;
+        }
+        Ok(reply)
     }
 
     async fn retire_skill_registry_entry(
         &self,
         request: tonic::Request<RetireSkillRegistryEntryRequest>,
     ) -> Result<tonic::Response<SkillRegistryEntryReply>, tonic::Status> {
-        <Self as SkillLifecycleControl>::retire_skill_registry_entry(self, request).await
+        let actor = self.require_skill_admin(&request)?;
+        let entry_id = request.get_ref().skill_registry_entry_id.clone();
+        let reply =
+            <Self as SkillLifecycleControl>::retire_skill_registry_entry(self, request).await?;
+        if let Some(actor) = actor.as_ref() {
+            self.record_team_skill_audit(actor, "skill.lifecycle.retired", Some(&entry_id))
+                .await;
+        }
+        Ok(reply)
     }
 
     async fn rollback_skill_registry_entry(
         &self,
         request: tonic::Request<RollbackSkillRegistryEntryRequest>,
     ) -> Result<tonic::Response<SkillRegistryEntryReply>, tonic::Status> {
-        <Self as SkillLifecycleControl>::rollback_skill_registry_entry(self, request).await
+        let actor = self.require_skill_admin(&request)?;
+        let entry_id = request.get_ref().skill_registry_entry_id.clone();
+        let reply =
+            <Self as SkillLifecycleControl>::rollback_skill_registry_entry(self, request).await?;
+        if let Some(actor) = actor.as_ref() {
+            self.record_team_skill_audit(actor, "skill.lifecycle.rolled_back", Some(&entry_id))
+                .await;
+        }
+        Ok(reply)
     }
 }
