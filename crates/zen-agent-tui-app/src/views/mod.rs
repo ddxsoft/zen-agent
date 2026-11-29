@@ -1,7 +1,7 @@
 pub(crate) mod channels;
 mod diagnostics;
 mod mcp;
-mod skills;
+pub(crate) mod skills;
 mod status;
 pub(crate) mod tasks;
 

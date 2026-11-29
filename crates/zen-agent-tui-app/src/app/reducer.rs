@@ -1362,6 +1362,15 @@ fn reduce_composer(state: &mut AppState, action: ComposerAction) -> Reduction {
         state.dirty.work_view = true;
         return Reduction::changed(vec![]);
     }
+    if state.route == Route::WorkView(WorkViewKind::Skills) && state.skills_view.detail_open {
+        if let ComposerAction::InsertText(text) = &action {
+            match text.as_str() {
+                "J" => return scroll_skill_details(state, true),
+                "K" => return scroll_skill_details(state, false),
+                _ => {}
+            }
+        }
+    }
     if matches!(state.route, Route::WorkView(_)) {
         return match action {
             ComposerAction::InsertText(text) if text == "r" => {
@@ -2438,6 +2447,25 @@ fn move_skill_selection(state: &mut AppState, delta: i32) -> Reduction {
     }
     state.skills_view.selected = next;
     state.skills_view.detail_open = false;
+    state.skill_detail_scroll = 0;
+    state.dirty.work_view = true;
+    Reduction::changed(vec![])
+}
+
+fn scroll_skill_details(state: &mut AppState, down: bool) -> Reduction {
+    let max = skill_data(state).map_or(0, |data| {
+        crate::views::skills::detail_scroll_limit(data, state)
+    });
+    let offset = state.skill_detail_scroll.min(max);
+    let next = if down {
+        offset.saturating_add(1).min(max)
+    } else {
+        offset.saturating_sub(1)
+    };
+    if next == state.skill_detail_scroll {
+        return Reduction::unchanged();
+    }
+    state.skill_detail_scroll = next;
     state.dirty.work_view = true;
     Reduction::changed(vec![])
 }
@@ -2471,6 +2499,7 @@ fn activate_skill(state: &mut AppState) -> Reduction {
     }
     if !state.skills_view.detail_open {
         state.skills_view.detail_open = true;
+        state.skill_detail_scroll = 0;
         state.dirty.work_view = true;
         return Reduction::changed(vec![]);
     }
@@ -3708,12 +3737,18 @@ fn reduce_skill_review_input(state: &mut AppState, action: &Action) -> Option<Re
             Some(reduce_skill_review(state, SkillReviewAction::Reject))
         }
         Action::Navigation(NavigationAction::MoveNext | NavigationAction::MovePrevious) => {
+            let max = crate::views::skills::skill_review_scroll_limit(state);
             let review = state.skill_review.as_mut().expect("checked");
-            if matches!(action, Action::Navigation(NavigationAction::MoveNext)) {
-                review.scroll = review.scroll.saturating_add(1);
+            let offset = review.scroll.min(max);
+            let next = if matches!(action, Action::Navigation(NavigationAction::MoveNext)) {
+                offset.saturating_add(1).min(max)
             } else {
-                review.scroll = review.scroll.saturating_sub(1);
+                offset.saturating_sub(1)
+            };
+            if next == review.scroll {
+                return Some(Reduction::unchanged());
             }
+            review.scroll = next;
             state.dirty.work_view = true;
             Some(Reduction::changed(vec![]))
         }

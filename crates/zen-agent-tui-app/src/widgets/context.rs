@@ -2,14 +2,12 @@ use ratatui::layout::Rect;
 use ratatui::text::Line;
 use ratatui::widgets::Paragraph;
 use ratatui::Frame;
-use unicode_segmentation::UnicodeSegmentation;
-use unicode_width::UnicodeWidthStr;
 use zen_agent_presentation::redact_operator_text;
 
 use crate::app::AppState;
 use crate::theme::ThemeRole;
 
-use super::{inner_width, panel, RenderContext};
+use super::{inner_width, panel, wrap_panel_line, RenderContext};
 
 pub(crate) fn render(
     frame: &mut Frame<'_>,
@@ -56,7 +54,7 @@ fn wrapped_context_lines(state: &AppState, width: usize) -> Vec<(String, ThemeRo
     context_lines(state)
         .into_iter()
         .flat_map(|(line, role)| {
-            wrap_context_line(&line, width)
+            wrap_panel_line(&line, width)
                 .into_iter()
                 .map(move |row| (row, role))
         })
@@ -144,30 +142,4 @@ fn context_lines(state: &AppState) -> Vec<(String, ThemeRole)> {
         lines.push(("No active context".to_owned(), ThemeRole::Muted));
     }
     lines
-}
-
-fn wrap_context_line(text: &str, width: usize) -> Vec<String> {
-    let mut rows = Vec::new();
-    for logical_line in text.split('\n') {
-        let mut row = String::new();
-        let mut row_width = 0;
-        for word in logical_line.split_inclusive(' ') {
-            let word_width = UnicodeWidthStr::width(word);
-            if row_width > 0 && row_width + word_width > width {
-                rows.push(std::mem::take(&mut row));
-                row_width = 0;
-            }
-            for grapheme in word.graphemes(true) {
-                let grapheme_width = UnicodeWidthStr::width(grapheme);
-                if row_width > 0 && row_width + grapheme_width > width {
-                    rows.push(std::mem::take(&mut row));
-                    row_width = 0;
-                }
-                row.push_str(grapheme);
-                row_width += grapheme_width;
-            }
-        }
-        rows.push(row);
-    }
-    rows
 }

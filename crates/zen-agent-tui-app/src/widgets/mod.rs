@@ -178,3 +178,32 @@ const ASCII_BORDER: border::Set = border::Set {
     horizontal_top: "-",
     horizontal_bottom: "-",
 };
+
+pub(crate) fn wrap_panel_line(text: &str, width: usize) -> Vec<String> {
+    use unicode_segmentation::UnicodeSegmentation;
+    use unicode_width::UnicodeWidthStr;
+
+    let mut rows = Vec::new();
+    for logical_line in text.split('\n') {
+        let mut row = String::new();
+        let mut row_width = 0;
+        for word in logical_line.split_inclusive(' ') {
+            let word_width = UnicodeWidthStr::width(word);
+            if row_width > 0 && row_width + word_width > width {
+                rows.push(std::mem::take(&mut row));
+                row_width = 0;
+            }
+            for grapheme in word.graphemes(true) {
+                let grapheme_width = UnicodeWidthStr::width(grapheme);
+                if row_width > 0 && row_width + grapheme_width > width {
+                    rows.push(std::mem::take(&mut row));
+                    row_width = 0;
+                }
+                row.push_str(grapheme);
+                row_width += grapheme_width;
+            }
+        }
+        rows.push(row);
+    }
+    rows
+}

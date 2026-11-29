@@ -1,14 +1,9 @@
-use ratatui::{
-    layout::Rect,
-    text::Line,
-    widgets::{Paragraph, Wrap},
-    Frame,
-};
+use ratatui::{layout::Rect, text::Line, widgets::Paragraph, Frame};
 
-use crate::app::{AppState, LoadState, SkillsViewData};
+use crate::app::{AppState, LoadState, SkillReviewState, SkillsViewData};
 use crate::theme::ThemeRole;
 use crate::viewport::ensure_selected_visible;
-use crate::widgets::{inner_width, panel, truncate_line, RenderContext};
+use crate::widgets::{inner_width, panel, truncate_line, wrap_panel_line, RenderContext};
 
 pub(super) fn render(
     frame: &mut Frame<'_>,
@@ -17,43 +12,10 @@ pub(super) fn render(
     context: &RenderContext<'_>,
 ) {
     if let Some(review) = state.skill_review.as_ref() {
-        let can_confirm = review
-            .snapshot
-            .as_ref()
-            .is_some_and(|snapshot| snapshot.confirmation_available())
-            && review.in_flight.is_none();
-        let mut lines = vec![Line::from(if can_confirm {
-            "Skill Review | Enter/y confirm | Esc/n close | x reject | arrows scroll"
-        } else {
-            "Skill Review | Esc/n close | arrows scroll | confirmation unavailable"
-        })];
-        lines.push(Line::from(format!(
-            "{} | this session, from the next submitted turn",
-            zen_agent_presentation::redact_operator_text(&review.skill_name).0
-        )));
-        if let Some(snapshot) = review.snapshot.as_ref() {
-            let mut projection = zen_agent_presentation::ProjectionSession::new("tui:review");
-            let document =
-                zen_agent_presentation::project_skill_use_review(snapshot, &mut projection);
-            lines.extend(
-                zen_agent_presentation::format_skill_operator_document(&document)
-                    .lines()
-                    .map(|line| Line::from(line.to_owned())),
-            );
-        } else {
-            lines.push(Line::from("preparing review"));
-        }
-        if review.in_flight.is_some() {
-            lines.push(Line::from("request in progress; confirmation disabled"));
-        }
-        let max_scroll = lines
-            .len()
-            .saturating_sub(usize::from(area.height.saturating_sub(2)))
-            .min(u16::MAX as usize) as u16;
-        let clamped_scroll = review.scroll.min(max_scroll);
+        let lines = review_lines(review, inner_width(area).max(1));
+        let clamped_scroll = review.scroll.min(review_scroll_limit(lines.len(), area));
         frame.render_widget(
             Paragraph::new(lines)
-                .wrap(Wrap { trim: false })
                 .scroll((clamped_scroll, 0))
                 .block(panel("Skills", context)),
             area,
@@ -61,7 +23,8 @@ pub(super) fn render(
         return;
     }
     let width = inner_width(area);
-    let capacity = usize::from(area.height.saturating_sub(2));
+    let capacity = usize::from(area.height.saturating_sub(2))
+        .saturating_sub(usize::from(state.skill_use_result.is_some()));
     let mut lines = match &state.skills_view.data {
         LoadState::Idle => vec![Line::from("not loaded")],
         LoadState::Loading { .. } => vec![Line::from("loading")],
@@ -100,12 +63,7 @@ pub(super) fn render(
     );
 }
 
-fn skill_lines(
-    data: &SkillsViewData,
-    state: &AppState,
-    width: usize,
-    capacity: usize,
-) -> Vec<Line<'static>> {
+fn skill_header_lines(data: &SkillsViewData, state: &AppState, width: usize) -> Vec<Line<'static>> {
     let mut lines = data
         .summary
         .iter()
@@ -121,13 +79,19 @@ fn skill_lines(
         .as_ref()
         .is_some_and(|usage| usage.daily_use_ui_enabled)
     {
-        lines.push(Line::from(
-            "Read-only compatibility: update or enable the service skills UI to use/remove skills.",
-        ));
+        lines.push(Line::from(if state.skills_view.detail_open {
+            "Read-only compatibility | J/K: scroll details"
+        } else {
+            "Read-only compatibility: update or enable the service skills UI to use/remove skills."
+        }));
     }
     if let Some(usage) = &data.usage {
         lines.push(Line::from(if usage.daily_use_ui_enabled {
-            "Enter: use/remove | x: remove session attachment | d: details | r: refresh"
+            if state.skills_view.detail_open {
+                "Enter: use/remove | x: remove | d: close details | J/K: scroll | r: refresh"
+            } else {
+                "Enter: use/remove | x: remove session attachment | d: details | r: refresh"
+            }
         } else if usage.catalog_available {
             "Enter: details | d: read-only details | r: refresh first page"
         } else {
@@ -155,6 +119,16 @@ fn skill_lines(
             )));
         }
     }
+    lines
+}
+
+fn skill_lines(
+    data: &SkillsViewData,
+    state: &AppState,
+    width: usize,
+    capacity: usize,
+) -> Vec<Line<'static>> {
+    let mut lines = skill_header_lines(data, state, width);
     if data.rows.is_empty() {
         lines.push(Line::from("no skills reported by service"));
         return lines;
@@ -179,16 +153,10 @@ fn skill_lines(
     } else {
         None
     };
-    let (row_capacity, detail_capacity) = if let Some(ref detail) = detail_lines {
-        if remaining <= 2 {
-            (remaining.min(1), remaining.saturating_sub(1))
-        } else {
-            let desired_detail = detail.len().min((remaining / 2).max(3)).min(remaining - 1);
-            (remaining.saturating_sub(desired_detail), desired_detail)
-        }
-    } else {
-        (remaining, 0)
-    };
+    let detail_capacity = detail_lines
+        .as_ref()
+        .map_or(0, |detail| skill_detail_capacity(remaining, detail.len()));
+    let row_capacity = remaining.saturating_sub(detail_capacity);
     let window = ensure_selected_visible(
         data.rows.len(),
         Some(state.skills_view.selected),
@@ -220,4 +188,103 @@ fn skill_lines(
         }
     }
     lines
+}
+
+fn skill_detail_capacity(remaining: usize, line_count: usize) -> usize {
+    if remaining <= 2 {
+        remaining.saturating_sub(1)
+    } else {
+        line_count.min((remaining / 2).max(3)).min(remaining - 1)
+    }
+}
+
+pub(crate) fn detail_scroll_limit(data: &SkillsViewData, state: &AppState) -> u16 {
+    let Some(row) = data.rows.get(state.skills_view.selected) else {
+        return 0;
+    };
+    let Some(area) = work_area(state) else {
+        return 0;
+    };
+    let header = skill_header_lines(data, state, inner_width(area)).len();
+    let remaining = usize::from(area.height.saturating_sub(2))
+        .saturating_sub(header)
+        .saturating_sub(usize::from(state.skill_use_result.is_some()))
+        .saturating_sub(usize::from(matches!(
+            state.skills_view.data,
+            LoadState::Degraded { .. }
+        )));
+    let line_count = 1 + row.block.fields.len() + row.intents.len();
+    let capacity = skill_detail_capacity(remaining, line_count);
+    if capacity == 0 {
+        return 0;
+    }
+    line_count
+        .saturating_sub(capacity)
+        .min(usize::from(u16::MAX)) as u16
+}
+
+fn work_area(state: &AppState) -> Option<Rect> {
+    crate::layout::WorkLayout::compute(
+        Rect::new(0, 0, state.terminal_columns, state.terminal_rows),
+        &crate::layout::LayoutContext {
+            overlay: state.overlay.map(|overlay| overlay.kind),
+        },
+    )
+    .work_view
+}
+
+fn review_lines(review: &SkillReviewState, width: usize) -> Vec<Line<'static>> {
+    let can_confirm = review
+        .snapshot
+        .as_ref()
+        .is_some_and(|snapshot| snapshot.confirmation_available())
+        && review.in_flight.is_none();
+    let mut lines = vec![if can_confirm {
+        "Skill Review | Enter/y confirm | Esc/n close | x reject | arrows scroll"
+    } else {
+        "Skill Review | Esc/n close | arrows scroll | confirmation unavailable"
+    }
+    .to_owned()];
+    lines.push(format!(
+        "{} | this session, from the next submitted turn",
+        zen_agent_presentation::redact_operator_text(&review.skill_name).0
+    ));
+    if let Some(snapshot) = review.snapshot.as_ref() {
+        let mut projection = zen_agent_presentation::ProjectionSession::new("tui:review");
+        let document = zen_agent_presentation::project_skill_use_review(snapshot, &mut projection);
+        lines.extend(
+            zen_agent_presentation::format_skill_operator_document(&document)
+                .lines()
+                .map(str::to_owned),
+        );
+    } else {
+        lines.push("preparing review".to_owned());
+    }
+    if review.in_flight.is_some() {
+        lines.push("request in progress; confirmation disabled".to_owned());
+    }
+    lines
+        .into_iter()
+        .flat_map(|line| wrap_panel_line(&line, width))
+        .map(Line::from)
+        .collect()
+}
+
+fn review_scroll_limit(row_count: usize, area: Rect) -> u16 {
+    let visible = area.height.saturating_sub(2);
+    if visible == 0 {
+        return 0;
+    }
+    row_count
+        .saturating_sub(usize::from(visible))
+        .min(usize::from(u16::MAX.saturating_sub(visible))) as u16
+}
+
+pub(crate) fn skill_review_scroll_limit(state: &AppState) -> u16 {
+    match (state.skill_review.as_ref(), work_area(state)) {
+        (Some(review), Some(area)) => {
+            review_scroll_limit(review_lines(review, inner_width(area).max(1)).len(), area)
+        }
+        _ => 0,
+    }
 }

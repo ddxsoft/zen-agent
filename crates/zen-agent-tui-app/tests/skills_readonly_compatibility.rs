@@ -213,3 +213,103 @@ fn skills_view_supports_bidirectional_pagination() {
     ));
     assert_eq!(state.skill_current_page_token.as_deref(), Some("page-2"));
 }
+
+#[test]
+fn skills_detail_scrolls_independently_and_clamps_to_visible_height() {
+    let mut state = compatibility_state();
+    let LoadState::Ready(data) = &mut state.skills_view.data else {
+        panic!("skill fixture must be ready");
+    };
+    data.rows[0].block.fields = (0..20)
+        .map(|index| zen_agent_presentation::PresentationField {
+            key: "detail",
+            value: format!("detail {index}"),
+        })
+        .collect();
+    data.rows = vec![data.rows[0].clone(); 24];
+    reduce(
+        &mut state,
+        Action::Terminal(TerminalAction::Resized {
+            width: 80,
+            height: 12,
+        }),
+    );
+
+    let down = Action::Composer(ComposerAction::InsertText("J".into()));
+    let up = Action::Composer(ComposerAction::InsertText("K".into()));
+    assert!(reduce(&mut state, down.clone()).effects.is_empty());
+    assert_eq!(state.skill_detail_scroll, 0);
+
+    reduce(&mut state, Action::Operator(OperatorAction::Activate));
+    for _ in 0..40 {
+        assert!(reduce(&mut state, down.clone()).effects.is_empty());
+    }
+    assert_eq!(state.skill_detail_scroll, 19);
+    assert_eq!(state.skills_view.selected, 0);
+
+    let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 12)).unwrap();
+    terminal
+        .draw(|frame| {
+            zen_agent_tui_app::preview::render_runtime_preview(
+                frame,
+                &state,
+                zen_agent_tui_app::terminal::TerminalCapabilities {
+                    stdout_is_terminal: true,
+                    unicode: false,
+                    border_set: zen_agent_tui_app::terminal::BorderSet::Ascii,
+                    color_depth: zen_agent_tui_app::theme::ColorDepth::NoColor,
+                },
+                "localhost",
+            )
+        })
+        .unwrap();
+    let rendered = terminal
+        .backend()
+        .buffer()
+        .content()
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect::<String>();
+    assert!(rendered.contains("> attached | demo"));
+    assert!(rendered.contains("detail: detail 19"));
+
+    reduce(&mut state, up);
+    assert_eq!(state.skill_detail_scroll, 18);
+
+    reduce(&mut state, Action::Operator(OperatorAction::MoveNext));
+    assert_eq!(state.skills_view.selected, 1);
+    assert_eq!(state.skill_detail_scroll, 0);
+}
+
+#[test]
+fn skill_review_scroll_clamps_to_wrapped_rows() {
+    let mut state = compatibility_state();
+    reduce(
+        &mut state,
+        Action::Terminal(TerminalAction::Resized {
+            width: 32,
+            height: 8,
+        }),
+    );
+    state.skill_review = Some(SkillReviewState {
+        scope: state.effect_scope(),
+        skill_name: "skill.long-name.".repeat(10),
+        snapshot: None,
+        in_flight: None,
+        submitting: false,
+        scroll: 0,
+    });
+    let down = Action::Navigation(NavigationAction::MoveNext);
+    for _ in 0..50 {
+        reduce(&mut state, down.clone());
+    }
+    let bottom = state.skill_review.as_ref().unwrap().scroll;
+    assert!(bottom > 0 && bottom < 50);
+    reduce(&mut state, down);
+    assert_eq!(state.skill_review.as_ref().unwrap().scroll, bottom);
+    reduce(
+        &mut state,
+        Action::Navigation(NavigationAction::MovePrevious),
+    );
+    assert_eq!(state.skill_review.as_ref().unwrap().scroll, bottom - 1);
+}

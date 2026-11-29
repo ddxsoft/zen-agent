@@ -432,7 +432,9 @@ fn diagnostics_view_renders_only_e1_safe_blocks() {
 
 #[test]
 fn daily_skill_review_omits_absolute_paths_and_credentials() {
-    use zen_agent_client::{SkillUsageAction, SkillUseOutcome, SkillUseReviewSnapshot};
+    use zen_agent_client::{
+        SkillActionCapabilities, SkillUsageAction, SkillUseOutcome, SkillUseReviewSnapshot,
+    };
     use zen_agent_tui_app::app::SkillReviewState;
     let mut state = AppState::default();
     state.route = Route::WorkView(WorkViewKind::Skills);
@@ -454,6 +456,12 @@ fn daily_skill_review_omits_absolute_paths_and_credentials() {
             missing_requirement_names: vec![],
             reason_codes: vec![],
             primary_action: SkillUsageAction::Confirm,
+            capabilities: SkillActionCapabilities {
+                can_confirm: true,
+                primary_action: SkillUsageAction::Confirm,
+                ..SkillActionCapabilities::default()
+            },
+            reasons: vec![],
             truncated: false,
             omitted_count: 0,
         }),
