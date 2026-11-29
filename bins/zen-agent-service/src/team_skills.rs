@@ -374,11 +374,13 @@ async fn detach_skill(
         .await
     {
         Ok(mutation) => {
-            append_audit(&state, &actor, "skill.session.detached", Some(&skill_name)).await;
-            let status = if mutation.posture() == "conflict" {
-                StatusCode::CONFLICT
-            } else {
-                StatusCode::OK
+            let status = match mutation.posture() {
+                "revision_conflict" => StatusCode::CONFLICT,
+                "detached" => {
+                    append_audit(&state, &actor, "skill.session.detached", Some(&skill_name)).await;
+                    StatusCode::OK
+                }
+                _ => StatusCode::OK,
             };
             (
                 status,

@@ -138,18 +138,26 @@ pub struct Fixture {
 }
 impl Fixture {
     pub async fn new() -> Result<Self> {
-        Self::with_mode("http", false, None).await
+        Self::with_mode("http", false, None, false).await
     }
     pub async fn with_transport(transport: &str) -> Result<Self> {
-        Self::with_mode(transport, false, None).await
+        Self::with_mode(transport, false, None, false).await
     }
     pub async fn with_flat_payload() -> Result<Self> {
-        Self::with_mode("http", true, None).await
+        Self::with_mode("http", true, None, false).await
     }
     pub async fn with_boolean_output_schema(value: bool) -> Result<Self> {
-        Self::with_mode("http", false, Some(value)).await
+        Self::with_mode("http", false, Some(value), false).await
     }
-    async fn with_mode(transport: &str, flat: bool, boolean_output: Option<bool>) -> Result<Self> {
+    pub async fn with_daily_skill_use() -> Result<Self> {
+        Self::with_mode("http", false, None, true).await
+    }
+    async fn with_mode(
+        transport: &str,
+        flat: bool,
+        boolean_output: Option<bool>,
+        daily_skill_use: bool,
+    ) -> Result<Self> {
         let dir = tempfile::tempdir()?;
         let control = Arc::new(Control::default());
         control.flat.store(flat, Ordering::SeqCst);
@@ -192,15 +200,28 @@ impl Fixture {
             resources: vec![],
         })?
         .source;
-        let app = RuntimeTestBuilder::sqlite()
-            .with_workspace_root(dir.path().to_owned())
-            .with_result_admission(registry.clone(), admission.clone())
-            .build_app_with_tooling_for_test(
-                StaticToolRegistry::for_v0_6_2_m2_with_mcp_sources(vec![source]),
-                Executor(control.clone()),
-                Model(control.clone()),
-            )
-            .await?;
+        let app = if daily_skill_use {
+            zen_agent_app::RuntimeBuilder::sqlite_defaults()
+                .with_database_url(format!(
+                    "sqlite://{}",
+                    dir.path().join("runtime.sqlite3").display()
+                ))
+                .with_workspace_root(dir.path().to_owned())
+                .with_skill_daily_use_ui_enabled(true)
+                .with_result_admission(registry.clone(), admission.clone())
+                .build()
+                .await?
+        } else {
+            RuntimeTestBuilder::sqlite()
+                .with_workspace_root(dir.path().to_owned())
+                .with_result_admission(registry.clone(), admission.clone())
+                .build_app_with_tooling_for_test(
+                    StaticToolRegistry::for_v0_6_2_m2_with_mcp_sources(vec![source]),
+                    Executor(control.clone()),
+                    Model(control.clone()),
+                )
+                .await?
+        };
         let store = Arc::new(SqliteAccessStore::connect(&dir.path().join("access.sqlite3")).await?);
         let identity = Arc::new(AccessIdentity::new(Arc::new(Verifier), control.clone()));
         let service = Arc::new(MobileAccessService::new(

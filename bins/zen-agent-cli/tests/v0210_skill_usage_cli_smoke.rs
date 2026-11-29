@@ -42,13 +42,7 @@ fn daily_skill_cli_parses_simple_use_remove_and_status() {
             "--workspace-id",
             "ws-custom",
         ],
-        vec![
-            "zen",
-            "skill",
-            "status",
-            "--workspace-id",
-            "ws-custom",
-        ],
+        vec!["zen", "skill", "status", "--workspace-id", "ws-custom"],
         vec![
             "zen",
             "skill",
@@ -380,10 +374,41 @@ async fn daily_skill_binary_json_and_closed_stdin_only_prepare() -> anyhow::Resu
     let value = support::assert_ok_json(&String::from_utf8(output.stdout)?);
     assert_eq!(value["data"]["outcome"], "confirmation_required");
     let proposal = value["data"]["proposal_id"].as_str().unwrap();
+    let revision = value["data"]["expected_revision"]
+        .as_u64()
+        .unwrap()
+        .to_string();
     let state =
         zen_agent_client::get_session_skill_state(endpoint.clone(), session.clone()).await?;
     assert!(state.active.is_empty());
     assert_eq!(state.pending.len(), 1);
+    let rejected = support::command::zen_command(&endpoint)
+        .args([
+            "skill",
+            "use",
+            "skill.safe-execution",
+            "--session-id",
+            &session,
+            "--confirm",
+            proposal,
+            "--json",
+        ])
+        .stdin(std::process::Stdio::null())
+        .output()?;
+    assert!(!rejected.status.success());
+    let rejected: serde_json::Value = serde_json::from_slice(&rejected.stdout)?;
+    assert_eq!(rejected["ok"], false);
+    assert!(
+        rejected["error"]["message"]
+            .as_str()
+            .is_some_and(|message| message.contains("missing expected revision")),
+        "{rejected}"
+    );
+    let unchanged =
+        zen_agent_client::get_session_skill_state(endpoint.clone(), session.clone()).await?;
+    assert_eq!(unchanged.revision, state.revision);
+    assert!(unchanged.active.is_empty());
+    assert_eq!(unchanged.pending.len(), 1);
     let accepted = support::command::zen_command(&endpoint)
         .args([
             "skill",
@@ -393,6 +418,8 @@ async fn daily_skill_binary_json_and_closed_stdin_only_prepare() -> anyhow::Resu
             &session,
             "--confirm",
             proposal,
+            "--expected-revision",
+            &revision,
             "--output",
             "jsonl",
         ])

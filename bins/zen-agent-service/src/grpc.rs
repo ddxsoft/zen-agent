@@ -1594,16 +1594,11 @@ where
                             {
                                 zen_agent_app::TrustedIngressContext::scheduler()
                             } else {
-                                let user = store_exec
-                                    .get_user(&session.owner_id)
-                                    .await?
-                                    .ok_or_else(|| {
-                                        anyhow::anyhow!("delegated.subtask.owner_not_found")
-                                    })?;
-                                anyhow::ensure!(
-                                    user.enabled,
-                                    "delegated.subtask.owner_disabled"
-                                );
+                                let user =
+                                    store_exec.get_user(&session.owner_id).await?.ok_or_else(
+                                        || anyhow::anyhow!("delegated.subtask.owner_not_found"),
+                                    )?;
+                                anyhow::ensure!(user.enabled, "delegated.subtask.owner_disabled");
                                 let actor = zen_agent_domain::ActorContext::from_verified(
                                     &user,
                                     zen_agent_domain::ExecutionOrigin::RemoteHttp,
@@ -1752,8 +1747,7 @@ where
             }
         }
     };
-    let cancel_active_team_turns = |ingress: &crate::team_auth::TeamIngress,
-                                    app: &ZenAgentApp| {
+    let cancel_active_team_turns = |ingress: &crate::team_auth::TeamIngress, app: &ZenAgentApp| {
         let active_tasks = ingress.active_prompt_tasks.clone();
         let app = app.clone();
         async move {

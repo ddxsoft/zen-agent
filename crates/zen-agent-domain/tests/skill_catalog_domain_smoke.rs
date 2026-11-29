@@ -250,7 +250,9 @@ fn skill_safety_detects_secrets_and_host_paths_while_allowing_prose_and_cjk_trun
         "Authorization: Bearer super-secret"
     ));
     assert!(contains_forbidden_skill_metadata_content("token=abc123"));
-    assert!(contains_forbidden_skill_metadata_content("Read /etc/passwd"));
+    assert!(contains_forbidden_skill_metadata_content(
+        "Read /etc/passwd"
+    ));
     assert!(contains_forbidden_skill_metadata_content(
         "Open C:\\Users\\alice\\secret.txt"
     ));

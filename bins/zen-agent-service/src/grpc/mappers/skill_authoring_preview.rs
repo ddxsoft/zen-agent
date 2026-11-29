@@ -302,7 +302,6 @@ pub(crate) fn map_skill_preview_snapshot(
     })
 }
 
-
 pub(crate) fn map_skill_authoring_error(error: anyhow::Error) -> tonic::Status {
     if let Some(error) = error.downcast_ref::<zen_agent_app::SkillAuthoringCreateError>() {
         return match error {
@@ -370,7 +369,9 @@ pub(crate) fn map_skill_recommendation_error(error: anyhow::Error) -> tonic::Sta
     }
     internal_error(error)
 }
-pub(crate) fn map_skill_preview_error(error: zen_agent_app::SkillPreviewServiceError) -> tonic::Status {
+pub(crate) fn map_skill_preview_error(
+    error: zen_agent_app::SkillPreviewServiceError,
+) -> tonic::Status {
     use zen_agent_app::SkillPreviewServiceErrorKind;
 
     match error.kind() {
@@ -389,4 +390,3 @@ pub(crate) fn map_skill_preview_error(error: zen_agent_app::SkillPreviewServiceE
         }
     }
 }
-

@@ -198,7 +198,10 @@ async fn dispatch_catalog(context: &CommandContext, command: SkillsCommand) -> C
     }
 }
 
-async fn dispatch_packages(context: &CommandContext, command: SkillPackageCommand) -> CommandResult {
+async fn dispatch_packages(
+    context: &CommandContext,
+    command: SkillPackageCommand,
+) -> CommandResult {
     let endpoint = context.client.endpoint().to_owned();
     let skills = context.client.skills();
     match command {
@@ -296,7 +299,10 @@ fn format_skill_recommendation_summary(
         .map(|entry| {
             format!(
                 "{} | score={} | posture={} | {}",
-                entry.identity.stable_name, entry.final_score, entry.posture.as_str(), entry.human_summary
+                entry.identity.stable_name,
+                entry.final_score,
+                entry.posture.as_str(),
+                entry.human_summary
             )
         })
         .collect::<Vec<_>>()

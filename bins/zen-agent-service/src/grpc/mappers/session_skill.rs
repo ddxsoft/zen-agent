@@ -157,4 +157,3 @@ pub(crate) fn map_skill_lifecycle_error(error: anyhow::Error) -> tonic::Status {
     }
     internal_error(error)
 }
-

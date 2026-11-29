@@ -9,15 +9,12 @@ use zen_agent_ports::{
 };
 
 use crate::{
-    app::{
-        core_types::PromptExecutionMode,
-        sandbox_process_bridge::McpProcessSessionContext,
-    },
+    app::{core_types::PromptExecutionMode, sandbox_process_bridge::McpProcessSessionContext},
     session::cancellation::TurnExecutionContext,
     task::workflow::visible_tools::{
-                resolve_visible_tools, runtime_visible_tool_sandbox_capabilities,
-                VisibleToolPromptMode, VisibleToolResolution, VisibleToolResolverContext,
-            },
+        resolve_visible_tools, runtime_visible_tool_sandbox_capabilities, VisibleToolPromptMode,
+        VisibleToolResolution, VisibleToolResolverContext,
+    },
 };
 
 use super::ToolService;
@@ -41,17 +38,28 @@ impl ToolService {
     pub(crate) async fn list_registry_tools_merged(
         &self,
     ) -> Result<Vec<zen_agent_domain::ToolSpec>> {
-        self.annotate_registered_risks(self.merged_registry_tools_and_conflicts().await?.0).await
+        self.annotate_registered_risks(self.merged_registry_tools_and_conflicts().await?.0)
+            .await
     }
 
     async fn annotate_registered_risks(&self, mut tools: Vec<ToolSpec>) -> Result<Vec<ToolSpec>> {
         for tool in &mut tools {
-            if tool.source == ToolSource::Mcp && tool.permission_level != ToolPermissionLevel::Read {
+            if tool.source == ToolSource::Mcp && tool.permission_level != ToolPermissionLevel::Read
+            {
                 if let Some(store) = &self.deps.mcp_tool_grants {
-                    let (server, _) = super::admission_gate::parse_normalized_mcp_tool_name(&tool.name)?;
-                    if let Some(grant) = store.get_mcp_tool_grant(&McpServerId::new(server)?, &tool.name).await? {
-                        if matches!(grant.risk_class(), McpToolRiskClass::VcsMutation | McpToolRiskClass::WriteExternal) {
-                            tool.risk_class = tool.risk_class.map(|risk| risk.max(zen_agent_domain::ToolRiskClass::ExternalMutation));
+                    let (server, _) =
+                        super::admission_gate::parse_normalized_mcp_tool_name(&tool.name)?;
+                    if let Some(grant) = store
+                        .get_mcp_tool_grant(&McpServerId::new(server)?, &tool.name)
+                        .await?
+                    {
+                        if matches!(
+                            grant.risk_class(),
+                            McpToolRiskClass::VcsMutation | McpToolRiskClass::WriteExternal
+                        ) {
+                            tool.risk_class = tool.risk_class.map(|risk| {
+                                risk.max(zen_agent_domain::ToolRiskClass::ExternalMutation)
+                            });
                         }
                     }
                 }

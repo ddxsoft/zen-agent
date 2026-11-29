@@ -483,4 +483,3 @@ impl ProfileControl for ControlPlaneGrpc {
         Ok(tonic::Response::new(ResetProfileFactsReply { reset_count }))
     }
 }
-

@@ -38,7 +38,6 @@ pub(super) struct SkillExecutableToolDeclaration {
     pub(super) redaction_marker: Option<String>,
 }
 
-
 #[derive(Debug, Deserialize)]
 pub(super) struct RuntimeCacheManifestFile {
     pub(super) executable_relative_path: String,
@@ -68,7 +67,10 @@ impl FilesystemSkillCatalog {
         }
     }
 
-    pub(super) fn validate_executable_command_path(package_dir: &Path, command: &str) -> Result<String> {
+    pub(super) fn validate_executable_command_path(
+        package_dir: &Path,
+        command: &str,
+    ) -> Result<String> {
         let relative = Self::validate_view_relative_path(command)?;
         let package_root = package_dir.canonicalize()?;
         let command_path = package_dir.join(&relative);
@@ -439,5 +441,4 @@ impl FilesystemSkillCatalog {
             _ => Ok(None),
         }
     }
-
 }

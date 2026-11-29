@@ -40,7 +40,6 @@ pub(crate) fn map_skill_catalog_scope_metadata(
     }
 }
 
-
 pub(crate) fn map_skill_recommendation_entry(
     entry: &zen_agent_app::SkillRecommendationEntrySnapshot,
 ) -> zen_agent_proto::control::SkillRecommendationEntry {
@@ -256,7 +255,9 @@ pub(crate) fn map_skill_catalog_lifecycle(
     }
 }
 
-pub(crate) fn skill_source_kind_wire(kind: &zen_agent_domain::SkillPackageSourceKind) -> &'static str {
+pub(crate) fn skill_source_kind_wire(
+    kind: &zen_agent_domain::SkillPackageSourceKind,
+) -> &'static str {
     match kind {
         zen_agent_domain::SkillPackageSourceKind::Workspace => "workspace",
         zen_agent_domain::SkillPackageSourceKind::Profile => "profile",
@@ -272,7 +273,9 @@ pub(crate) fn skill_format_wire(format: &zen_agent_domain::SkillPackageFormat) -
     }
 }
 
-pub(crate) fn skill_scan_verdict_wire(verdict: &zen_agent_domain::SkillPackageScanVerdict) -> &'static str {
+pub(crate) fn skill_scan_verdict_wire(
+    verdict: &zen_agent_domain::SkillPackageScanVerdict,
+) -> &'static str {
     match verdict {
         zen_agent_domain::SkillPackageScanVerdict::Allow => "allow",
         zen_agent_domain::SkillPackageScanVerdict::Warn => "warn",
@@ -321,4 +324,3 @@ pub(crate) fn map_skill_catalog_error(error: anyhow::Error) -> tonic::Status {
     }
     internal_error(error)
 }
-

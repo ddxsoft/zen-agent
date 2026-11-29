@@ -191,7 +191,6 @@ pub(super) struct CachedEvaluationSnapshot {
     pub(super) snapshot: zen_agent_ports::SkillPackageEvaluationSnapshot,
 }
 
-
 #[cfg(test)]
 mod budget_tests {
     use super::*;

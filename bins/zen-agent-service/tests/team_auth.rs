@@ -455,8 +455,26 @@ async fn http_login_routes_are_bound_and_default_deny() -> Result<()> {
             "{method} {path}"
         );
     }
-    // Inventory comes from the real legacy router, with fallback also covered
-    // (excluding `/api/v1/me` and owner-scoped session endpoints mounted on TeamIngress).
+    let catalog = "/api/v1/skills/catalog";
+    assert_eq!(
+        http_request(app.clone(), "GET", catalog, "", &[])
+            .await
+            .status(),
+        http::StatusCode::UNAUTHORIZED
+    );
+    let catalog = http_request(
+        app.clone(),
+        "GET",
+        catalog,
+        "",
+        &[("authorization", &bearer)],
+    )
+    .await;
+    assert_eq!(catalog.status(), http::StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(json_response(catalog).await["error"], "service_unavailable");
+
+    // These routes are shared by both routers. The remaining Personal paths
+    // must still fall back to the Team migration response.
     for literal in include_str!("../../../crates/zen-agent-http/src/lib.rs")
         .split('"')
         .filter(|s| {
@@ -467,6 +485,13 @@ async fn http_login_routes_are_bound_and_default_deny() -> Result<()> {
                         | "/api/v1/sessions"
                         | "/api/v1/sessions/:id"
                         | "/api/v1/sessions/:id/events"
+                        | "/api/v1/skills/catalog"
+                        | "/api/v1/skills/usage"
+                        | "/api/v1/skills/recommendations"
+                        | "/api/v1/sessions/:id/skills"
+                        | "/api/v1/sessions/:id/skills/prepare"
+                        | "/api/v1/sessions/:id/skills/confirm"
+                        | "/api/v1/sessions/:id/skills/:skill_name"
                 )
         })
     {
@@ -1186,6 +1211,149 @@ async fn grpc_server_authenticates_all_descriptor_entries() -> Result<()> {
         .into_inner();
     assert!(events.message().await?.is_some());
     drop(events);
+
+    use zen_agent_proto::control::{
+        skill_control_client::SkillControlClient, DetachSessionSkillRequest, GetSkillUsageRequest,
+        SetSkillPackageStateRequest,
+    };
+    let mut skills = SkillControlClient::new(channel.clone());
+    let usage = GetSkillUsageRequest {
+        session_id: Some(own.session_id.clone()),
+        ..Default::default()
+    };
+    assert!(skills
+        .get_skill_usage(authenticated(usage.clone(), &token))
+        .await?
+        .into_inner()
+        .snapshot
+        .is_some());
+    assert_eq!(
+        skills
+            .get_skill_usage(authenticated(usage, &admin_token))
+            .await
+            .unwrap_err()
+            .code(),
+        tonic::Code::NotFound
+    );
+    let skill_name = "skill.safe-execution";
+    let stale_grpc_detach = skills
+        .detach_session_skill(authenticated(
+            DetachSessionSkillRequest {
+                session_id: own.session_id.clone(),
+                skill_name: skill_name.into(),
+                expected_revision: 1,
+                operator_source: "operator_api".into(),
+            },
+            &token,
+        ))
+        .await?
+        .into_inner()
+        .snapshot
+        .expect("detach mutation snapshot");
+    assert_eq!(stale_grpc_detach.posture, "revision_conflict");
+    let stale_detach = http_client
+        .delete(format!(
+            "{http_base}/api/v1/sessions/{}/skills/{skill_name}?expected_revision=1",
+            own.session_id
+        ))
+        .header("host", "zen.example")
+        .bearer_auth(&token)
+        .send()
+        .await?;
+    assert_eq!(stale_detach.status(), http::StatusCode::CONFLICT);
+    let conflict: serde_json::Value = stale_detach.json().await?;
+    assert_eq!(conflict["posture"], "revision_conflict");
+    assert_eq!(conflict["revision"], 0);
+    let detach_events: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM team_audit_events
+         WHERE actor_user_id = ? AND reason_code = 'skill.session.detached'",
+    )
+    .bind(user.user_id.0.to_string())
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(detach_events, 0);
+
+    let disable = SetSkillPackageStateRequest {
+        skill_name: skill_name.into(),
+        runtime_state: "disabled".into(),
+        disabled_reason: "integration test".into(),
+        ..Default::default()
+    };
+    assert_eq!(
+        skills
+            .set_skill_package_state(authenticated(disable.clone(), &token))
+            .await
+            .unwrap_err()
+            .code(),
+        tonic::Code::PermissionDenied
+    );
+    let disabled = skills
+        .set_skill_package_state(authenticated(disable, &admin_token))
+        .await?
+        .into_inner();
+    assert_eq!(disabled.runtime_state, "disabled");
+    let audit_count = || {
+        sqlx::query_scalar::<_, i64>(
+            "SELECT count(*) FROM team_audit_events
+             WHERE actor_user_id = ? AND reason_code = 'skill.package.state_updated'
+             AND execution_status = 'completed'",
+        )
+        .bind(admin.user_id.0.to_string())
+        .fetch_one(&pool)
+    };
+    assert_eq!(audit_count().await?, 1);
+
+    let package_state = format!("{http_base}/api/v1/team/skills/packages/{skill_name}/state");
+    let enable = serde_json::json!({"enabled": true});
+    let session_cookie = zen_agent_http::team::TEAM_SESSION_COOKIE;
+    let browser_request = || {
+        http_client
+            .post(&package_state)
+            .header("host", "zen.example")
+            .header("origin", "https://zen.example")
+            .header("cookie", format!("{session_cookie}={admin_token}"))
+            .json(&enable)
+    };
+    let denied = browser_request().send().await?;
+    assert_eq!(denied.status(), http::StatusCode::FORBIDDEN);
+    assert_eq!(
+        denied.json::<serde_json::Value>().await?["error"],
+        "request_not_permitted"
+    );
+    let denied = http_client
+        .post(&package_state)
+        .header("host", "zen.example")
+        .bearer_auth(&token)
+        .json(&enable)
+        .send()
+        .await?;
+    assert_eq!(denied.status(), http::StatusCode::FORBIDDEN);
+    assert_eq!(
+        denied.json::<serde_json::Value>().await?["error"],
+        "team_admin_required"
+    );
+    let denied = http_client
+        .post(format!(
+            "{http_base}/api/v1/sessions/{}/skills/prepare",
+            own.session_id
+        ))
+        .header("host", "zen.example")
+        .bearer_auth(&admin_token)
+        .json(&serde_json::json!({"skill_name": skill_name}))
+        .send()
+        .await?;
+    assert_eq!(denied.status(), http::StatusCode::NOT_FOUND);
+    assert_eq!(audit_count().await?, 1);
+
+    let enabled: serde_json::Value = browser_request()
+        .header(zen_agent_http::team::TEAM_WEB_CSRF_HEADER, "web")
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    assert_eq!(enabled["runtime_state"], "enabled");
+    assert_eq!(audit_count().await?, 2);
 
     let mut bridged = make_request();
     bridged.metadata_mut().remove("authorization");

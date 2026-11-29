@@ -40,13 +40,14 @@ pub fn parse_confirm_binding(
     let trimmed = confirm.trim();
     if let Some((proposal_part, rev_part)) = trimmed.rsplit_once('@') {
         let proposal_id = proposal_part.trim();
-        let parsed_rev = rev_part.trim().parse::<u64>().map_err(|_| {
-            ClientError::RpcFailed {
+        let parsed_rev = rev_part
+            .trim()
+            .parse::<u64>()
+            .map_err(|_| ClientError::RpcFailed {
                 code: "INVALID_ARGUMENT".to_owned(),
                 message: "invalid --confirm revision token; expected <proposal_id>@<revision>"
                     .to_owned(),
-            }
-        })?;
+            })?;
         if proposal_id.is_empty() {
             return Err(ClientError::RpcFailed {
                 code: "INVALID_ARGUMENT".to_owned(),
@@ -57,8 +58,9 @@ pub fn parse_confirm_binding(
             if explicit != parsed_rev {
                 return Err(ClientError::RpcFailed {
                     code: "INVALID_ARGUMENT".to_owned(),
-                    message: "conflicting revisions between --confirm token and --expected-revision"
-                        .to_owned(),
+                    message:
+                        "conflicting revisions between --confirm token and --expected-revision"
+                            .to_owned(),
                 });
             }
         }

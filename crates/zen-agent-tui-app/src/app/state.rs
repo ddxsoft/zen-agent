@@ -399,13 +399,21 @@ pub(crate) fn approval_block_is_informed(block: &ApprovalBlock) -> bool {
 }
 
 pub(crate) fn session_program_envelope_is_informed(block: &ApprovalBlock) -> bool {
-    let has = |key, value| block.fields.iter().any(|field| field.key == key && field.value == value);
+    let has = |key, value| {
+        block
+            .fields
+            .iter()
+            .any(|field| field.key == key && field.value == value)
+    };
     block.meta.sensitivity == zen_agent_presentation::Sensitivity::OperatorSafe
         && has("operation_family", "session_container_program")
         && has("backend", "docker")
         && has("risks", "process_execute")
         && has("requested_scope", "session")
-        && block.fields.iter().any(|field| field.key == "reusable_scope")
+        && block
+            .fields
+            .iter()
+            .any(|field| field.key == "reusable_scope")
 }
 
 impl ApprovalUiState {

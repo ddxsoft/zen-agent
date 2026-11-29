@@ -18,10 +18,9 @@ use crate::skill_usage::{
 };
 use crate::snapshots::{
     SessionSkillMutationSnapshot, SessionSkillStateSnapshot, SkillCatalogExplainSnapshot,
-    SkillCatalogProjectionSnapshot, SkillPackageExplanationSnapshot,
-    SkillPackageFileViewSnapshot, SkillPackageInspectSnapshot, SkillPackageStateSnapshot,
-    SkillPackageSummarySnapshot, SkillPreviewSnapshot, SkillRecommendationSnapshot,
-    SkillRegistryEntrySnapshot,
+    SkillCatalogProjectionSnapshot, SkillPackageExplanationSnapshot, SkillPackageFileViewSnapshot,
+    SkillPackageInspectSnapshot, SkillPackageStateSnapshot, SkillPackageSummarySnapshot,
+    SkillPreviewSnapshot, SkillRecommendationSnapshot, SkillRegistryEntrySnapshot,
 };
 use zen_agent_proto::control as wire;
 use zen_agent_proto::control::skill_control_client::SkillControlClient;
@@ -235,9 +234,12 @@ impl SkillClient {
             .await
             .map_err(crate::map_status)?
             .into_inner();
-        map_session_skill_mutation_snapshot(reply.snapshot.ok_or_else(|| ClientError::RpcFailed {
-            code: "MISSING_FIELD".to_owned(),
-            message: "snapshot missing from session skill proposal resolution response".to_owned(),
+        map_session_skill_mutation_snapshot(reply.snapshot.ok_or_else(|| {
+            ClientError::RpcFailed {
+                code: "MISSING_FIELD".to_owned(),
+                message: "snapshot missing from session skill proposal resolution response"
+                    .to_owned(),
+            }
         })?)
     }
 
@@ -256,9 +258,11 @@ impl SkillClient {
             .await
             .map_err(crate::map_status)?
             .into_inner();
-        map_session_skill_mutation_snapshot(reply.snapshot.ok_or_else(|| ClientError::RpcFailed {
-            code: "MISSING_FIELD".to_owned(),
-            message: "snapshot missing from attach session skill response".to_owned(),
+        map_session_skill_mutation_snapshot(reply.snapshot.ok_or_else(|| {
+            ClientError::RpcFailed {
+                code: "MISSING_FIELD".to_owned(),
+                message: "snapshot missing from attach session skill response".to_owned(),
+            }
         })?)
     }
 
@@ -277,9 +281,11 @@ impl SkillClient {
             .await
             .map_err(crate::map_status)?
             .into_inner();
-        map_session_skill_mutation_snapshot(reply.snapshot.ok_or_else(|| ClientError::RpcFailed {
-            code: "MISSING_FIELD".to_owned(),
-            message: "snapshot missing from detach session skill response".to_owned(),
+        map_session_skill_mutation_snapshot(reply.snapshot.ok_or_else(|| {
+            ClientError::RpcFailed {
+                code: "MISSING_FIELD".to_owned(),
+                message: "snapshot missing from detach session skill response".to_owned(),
+            }
         })?)
     }
 

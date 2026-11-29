@@ -639,8 +639,8 @@ async fn feedback_summary_distinguishes_not_found_validation_and_storage() {
 }
 
 #[tokio::test]
-async fn live_runtime_records_repeated_recommendations_selection_and_turn_attachment() -> anyhow::Result<()>
-{
+async fn live_runtime_records_repeated_recommendations_selection_and_turn_attachment(
+) -> anyhow::Result<()> {
     let app = zen_agent_app::RuntimeBuilder::sqlite_defaults()
         .build()
         .await?;

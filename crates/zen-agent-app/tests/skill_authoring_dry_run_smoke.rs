@@ -177,7 +177,10 @@ fn dry_run_render_projection_reports_bytes_tokens_digest_and_budget_posture() {
     );
 
     let cjk = project_skill_authoring_render(
-        &[SkillContextBlock::new("中文技能", "整理每日会议纪要并输出重点行动项。".repeat(20))],
+        &[SkillContextBlock::new(
+            "中文技能",
+            "整理每日会议纪要并输出重点行动项。".repeat(20),
+        )],
         &[],
     );
     assert!(
@@ -400,7 +403,10 @@ async fn dry_run_uses_one_fresh_truth_read_and_never_calls_writer() {
     )
     .await
     .unwrap();
-    assert_ne!(snapshot.rendered_digest(), matching_snapshot.rendered_digest());
+    assert_ne!(
+        snapshot.rendered_digest(),
+        matching_snapshot.rendered_digest()
+    );
     assert!(matching_snapshot
         .attachment_reasons()
         .iter()

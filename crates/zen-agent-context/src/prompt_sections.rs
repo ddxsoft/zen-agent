@@ -248,9 +248,13 @@ mod skill_budget_tests {
             Some(4 * 1024)
         );
 
-        let rendered = "\n\nLoaded skill blocks:\n- SkillOne: line1\nline2\n- SkillTwo: second body\n";
+        let rendered =
+            "\n\nLoaded skill blocks:\n- SkillOne: line1\nline2\n- SkillTwo: second body\n";
         let trimmed = truncate_skill_section_to_bytes(rendered, 52);
-        assert_eq!(trimmed, "\n\nLoaded skill blocks:\n- SkillOne: line1\nline2\n");
+        assert_eq!(
+            trimmed,
+            "\n\nLoaded skill blocks:\n- SkillOne: line1\nline2\n"
+        );
         assert!(!trimmed.contains("SkillTwo"));
         assert_eq!(truncate_skill_section_to_bytes(rendered, 10), "");
     }

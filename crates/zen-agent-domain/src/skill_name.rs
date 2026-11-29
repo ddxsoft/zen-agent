@@ -7,7 +7,10 @@ pub const MAX_SKILL_NAME_BYTES: usize = 128;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SkillNameError {
     Empty,
-    TooLong { max_bytes: usize, actual_bytes: usize },
+    TooLong {
+        max_bytes: usize,
+        actual_bytes: usize,
+    },
     InvalidCharacters,
     InvalidDotPlacement,
 }

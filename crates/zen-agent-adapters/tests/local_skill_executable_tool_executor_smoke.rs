@@ -244,13 +244,7 @@ fn write_runtime_command(path: &std::path::Path, body: &str) -> Result<()> {
 fn truncated_sandbox_output_reports_output_truncated_and_greater_original_bytes() -> Result<()> {
     let source = runtime_skill_source(std::path::Path::new("/usr/bin/node"));
     let manifest = &source.tools[0];
-    let exec = zen_agent_domain::SandboxExecResult::new(
-        0,
-        b"abcd".to_vec(),
-        Vec::new(),
-        true,
-        4,
-    )?;
+    let exec = zen_agent_domain::SandboxExecResult::new(0, b"abcd".to_vec(), Vec::new(), true, 4)?;
     let result =
         zen_agent_adapters::LocalSkillExecutableToolExecutor::map_session_output(manifest, &exec);
     let payload: serde_json::Value = serde_json::from_str(&result.output_json)?;

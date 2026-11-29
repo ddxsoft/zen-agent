@@ -294,7 +294,7 @@ pub(crate) async fn detach(
         })
         .await
         .map_err(|_| AccessError::invalid_input())?;
-    let status = if mutation.posture() == "conflict" {
+    let status = if mutation.posture() == "revision_conflict" {
         StatusCode::CONFLICT
     } else {
         StatusCode::OK

@@ -1,7 +1,10 @@
 use super::*;
 
 impl FilesystemSkillCatalog {
-    pub(super) fn package_dir_for_view(&self, package: &SkillPackageDescriptor) -> Result<Option<PathBuf>> {
+    pub(super) fn package_dir_for_view(
+        &self,
+        package: &SkillPackageDescriptor,
+    ) -> Result<Option<PathBuf>> {
         if package.format != SkillPackageFormat::DirectorySkillPackage {
             return Ok(None);
         }
@@ -75,7 +78,10 @@ impl FilesystemSkillCatalog {
         Ok(safe)
     }
 
-    pub(super) fn ensure_existing_ancestors_stay_under_root(root: &Path, relative: &Path) -> Result<()> {
+    pub(super) fn ensure_existing_ancestors_stay_under_root(
+        root: &Path,
+        relative: &Path,
+    ) -> Result<()> {
         let root_canonical = root.canonicalize()?;
         let mut current = root.to_path_buf();
         for component in relative.components() {
@@ -128,5 +134,4 @@ impl FilesystemSkillCatalog {
             truncated,
         })
     }
-
 }

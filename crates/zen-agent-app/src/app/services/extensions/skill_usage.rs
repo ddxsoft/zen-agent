@@ -305,7 +305,12 @@ impl ExtensionService {
             .filter(|id| !id.is_empty())
             .map(|id| zen_agent_domain::WorkspaceId(id.to_owned()))
             .unwrap_or_else(super::operator_workspace_id);
-        let packages = self.deps.catalog.load_skill_evaluation_snapshot().await.ok();
+        let packages = self
+            .deps
+            .catalog
+            .load_skill_evaluation_snapshot()
+            .await
+            .ok();
         let tools = self.skill_visible_tools().await.ok();
         let catalog = match (packages.as_ref(), tools.as_ref()) {
             (Some(packages), Some(tools)) => self

@@ -157,10 +157,7 @@ pub(crate) fn derive_review_capabilities(
 ) -> SkillActionCapabilities {
     let can_confirm = review.outcome == SkillUseOutcome::ConfirmationRequired
         && review.primary_action == SkillUsageAction::Confirm
-        && review
-            .proposal_id
-            .as_ref()
-            .is_some_and(|id| !id.is_empty());
+        && review.proposal_id.as_ref().is_some_and(|id| !id.is_empty());
     let can_remove = review.outcome == SkillUseOutcome::AlreadyAttached;
     let blocked_summary_code = if !can_confirm && !can_remove {
         review.reason_codes.first().cloned()

@@ -219,7 +219,6 @@ pub(crate) fn map_mcp_authorization_error(error: anyhow::Error) -> tonic::Status
     internal_error(anyhow::anyhow!("mcp.authorization.failed"))
 }
 
-
 pub(crate) fn map_stewardship_error(error: anyhow::Error) -> tonic::Status {
     match error.to_string().as_str() {
         "stewardship goal not found" => tonic::Status::not_found("stewardship goal not found"),
@@ -252,7 +251,6 @@ pub(crate) fn optional_non_blank(value: String) -> Option<String> {
     (!value.trim().is_empty()).then_some(value)
 }
 
-
 pub(crate) fn parse_rfc3339(value: &str) -> anyhow::Result<OffsetDateTime> {
     Ok(OffsetDateTime::parse(
         value,
@@ -262,8 +260,10 @@ pub(crate) fn parse_rfc3339(value: &str) -> anyhow::Result<OffsetDateTime> {
 
 pub(crate) fn map_approval_error(error: anyhow::Error) -> tonic::Status {
     match error.to_string().as_str() {
-        "team.approval.denied" | "team.approval.self_forbidden"
-        | "team.approval.maintainer_required" | "team.approval.actor_required"
+        "team.approval.denied"
+        | "team.approval.self_forbidden"
+        | "team.approval.maintainer_required"
+        | "team.approval.actor_required"
         | "team.execution.denied" => tonic::Status::permission_denied("approval decision denied"),
         "approval request not found" => tonic::Status::not_found("approval request not found"),
         "approval request already resolved" => {
@@ -287,4 +287,3 @@ pub(crate) fn map_approval_error(error: anyhow::Error) -> tonic::Status {
         _ => internal_error(error),
     }
 }
-

@@ -301,4 +301,3 @@ impl LearningIntentControl for ControlPlaneGrpc {
         }))
     }
 }
-

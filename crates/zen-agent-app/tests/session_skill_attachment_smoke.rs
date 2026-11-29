@@ -359,10 +359,7 @@ async fn blocked_lifecycle_skill_does_not_leak_via_prompt_context_fallback() -> 
     #[async_trait::async_trait]
     impl ChatModelPort for CapturingModel {
         async fn complete(&self, request: ChatCompletionRequest) -> Result<ChatCompletionResult> {
-            self.requests
-                .lock()
-                .expect("capture lock")
-                .push(request);
+            self.requests.lock().expect("capture lock").push(request);
             Ok(ChatCompletionResult {
                 outcome: ChatCompletionOutcome::FinalAssistantMessage {
                     assistant_message: ModelMessage::assistant("ok"),
@@ -371,10 +368,8 @@ async fn blocked_lifecycle_skill_does_not_leak_via_prompt_context_fallback() -> 
         }
     }
 
-    let temp_dir = std::env::temp_dir().join(format!(
-        "zen-agent-w1-t1-fallback-{}",
-        uuid::Uuid::new_v4()
-    ));
+    let temp_dir =
+        std::env::temp_dir().join(format!("zen-agent-w1-t1-fallback-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&temp_dir)?;
     let db_path = temp_dir.join("runtime.db");
     let db_url = format!("sqlite://{}", db_path.display());
@@ -429,7 +424,10 @@ async fn blocked_lifecycle_skill_does_not_leak_via_prompt_context_fallback() -> 
         .await?;
 
     let requests = model.requests.lock().expect("capture lock");
-    assert!(!requests.is_empty(), "model should receive a prompt request");
+    assert!(
+        !requests.is_empty(),
+        "model should receive a prompt request"
+    );
     let combined_prompt = requests[0]
         .messages
         .iter()

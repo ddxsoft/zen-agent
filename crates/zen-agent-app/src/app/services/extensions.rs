@@ -2381,12 +2381,9 @@ impl SkillDiscoveryToolRuntime for ExtensionService {
             .local_executable_sources_with_lifecycle_overlay()
             .await?;
         let mut availability = BTreeMap::new();
-        for source in sources
-            .into_iter()
-            .filter(|source| {
-                source.source_kind == zen_agent_domain::ExecutableSourceKind::SkillPackageLocal
-            })
-        {
+        for source in sources.into_iter().filter(|source| {
+            source.source_kind == zen_agent_domain::ExecutableSourceKind::SkillPackageLocal
+        }) {
             for tool in source.tools {
                 let state = match tool.state {
                     zen_agent_domain::ExecutableSourceState::CatalogVisible => {
@@ -2458,8 +2455,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn extensions_recommend_skills_rejects_empty_query_and_inspect_missing_mcp_fails_closed()
-    -> Result<()> {
+    fn extensions_recommend_skills_rejects_empty_query_and_inspect_missing_mcp_fails_closed(
+    ) -> Result<()> {
         std::thread::Builder::new()
             .stack_size(16 * 1024 * 1024)
             .spawn(|| -> Result<()> {
@@ -2504,8 +2501,8 @@ mod tests {
     }
 
     #[test]
-    fn extensions_domain_eliminates_runtime_architecture_pass_throughs_and_splits_submodules()
-    -> Result<()> {
+    fn extensions_domain_eliminates_runtime_architecture_pass_throughs_and_splits_submodules(
+    ) -> Result<()> {
         let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let comp = std::fs::read_to_string(
             manifest_dir.join("src/app/composition/extensions_memory_task_tool.rs"),

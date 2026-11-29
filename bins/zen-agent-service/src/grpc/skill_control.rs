@@ -23,10 +23,10 @@ impl ControlPlaneGrpc {
         if let Some(store) = &self.team_ingress.team_audit {
             if let Ok(mut event) = zen_agent_domain::TeamAuditEvent::new(Some(actor), action) {
                 event.execution_status = Some("completed".to_owned());
-                event.dedup_key = resource_id
-                    .map(|id| format!("skill:{action}:{id}:{}", event.event_id));
-                let _ = zen_agent_ports::TeamAuditPort::append_detached(store.as_ref(), &event)
-                    .await;
+                event.dedup_key =
+                    resource_id.map(|id| format!("skill:{action}:{id}:{}", event.event_id));
+                let _ =
+                    zen_agent_ports::TeamAuditPort::append_detached(store.as_ref(), &event).await;
             }
         }
         #[cfg(not(feature = "edition-team"))]
@@ -215,7 +215,11 @@ impl SkillControl for ControlPlaneGrpc {
                 .extensions()
                 .get_session_skill_usage(zen_agent_app::GetSessionSkillUsageRequest {
                     session_id: session_id.to_owned(),
-                    page_size: if req.page_size == 0 { 20 } else { req.page_size },
+                    page_size: if req.page_size == 0 {
+                        20
+                    } else {
+                        req.page_size
+                    },
                     page_token: req.page_token,
                     refresh: req.refresh,
                 })
@@ -226,7 +230,11 @@ impl SkillControl for ControlPlaneGrpc {
                 .extensions()
                 .get_workspace_skill_usage(zen_agent_app::GetWorkspaceSkillUsageRequest {
                     workspace_id: req.workspace_id,
-                    page_size: if req.page_size == 0 { 20 } else { req.page_size },
+                    page_size: if req.page_size == 0 {
+                        20
+                    } else {
+                        req.page_size
+                    },
                     page_token: req.page_token,
                     refresh: req.refresh,
                 })
@@ -322,7 +330,12 @@ impl SkillControl for ControlPlaneGrpc {
             .require_skill_session_owner(&request, &session_id)
             .await?;
         let reply = <Self as ExtensionControl>::detach_session_skill(self, request).await?;
-        if let Some(actor) = actor.as_ref() {
+        let detached = reply
+            .get_ref()
+            .snapshot
+            .as_ref()
+            .is_some_and(|snapshot| snapshot.posture == "detached");
+        if let Some(actor) = actor.as_ref().filter(|_| detached) {
             self.record_team_skill_audit(actor, "skill.session.detached", Some(&skill_name))
                 .await;
         }
@@ -415,8 +428,7 @@ impl SkillControl for ControlPlaneGrpc {
     ) -> Result<tonic::Response<ReviewSkillCandidateReply>, tonic::Status> {
         let actor = self.require_skill_admin(&request)?;
         let candidate_id = request.get_ref().skill_candidate_id.clone();
-        let reply =
-            <Self as SkillCandidateControl>::review_skill_candidate(self, request).await?;
+        let reply = <Self as SkillCandidateControl>::review_skill_candidate(self, request).await?;
         if let Some(actor) = actor.as_ref() {
             self.record_team_skill_audit(actor, "skill.candidate.reviewed", Some(&candidate_id))
                 .await;
@@ -430,8 +442,7 @@ impl SkillControl for ControlPlaneGrpc {
     ) -> Result<tonic::Response<ImportSkillCandidateReply>, tonic::Status> {
         let actor = self.require_skill_admin(&request)?;
         let candidate_id = request.get_ref().skill_candidate_id.clone();
-        let reply =
-            <Self as SkillLifecycleControl>::import_skill_candidate(self, request).await?;
+        let reply = <Self as SkillLifecycleControl>::import_skill_candidate(self, request).await?;
         if let Some(actor) = actor.as_ref() {
             self.record_team_skill_audit(actor, "skill.lifecycle.imported", Some(&candidate_id))
                 .await;

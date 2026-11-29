@@ -31,7 +31,6 @@ impl FilesystemSkillCatalog {
         }
     }
 
-
     pub(super) fn linked_file_kind(relative_path: &str) -> SkillLinkedFileKind {
         if relative_path.starts_with("references/") {
             SkillLinkedFileKind::Reference
@@ -390,7 +389,6 @@ impl FilesystemSkillCatalog {
         })
     }
 
-
     pub(super) fn packages_from_dir(
         path: &Path,
         source_kind: SkillPackageSourceKind,
@@ -584,5 +582,4 @@ impl FilesystemSkillCatalog {
         }
         incomplete
     }
-
 }

@@ -51,7 +51,8 @@ fn v0134_skill_effectiveness_application_boundary_is_narrow_and_privacy_safe() {
             "M3 learning retains forbidden field: {forbidden}"
         );
     }
-    let session_skills = fs::read_to_string(root.join("app/services/extensions/session_skills.rs")).unwrap();
+    let session_skills =
+        fs::read_to_string(root.join("app/services/extensions/session_skills.rs")).unwrap();
     assert!(extensions.contains("record_recommendation"));
     assert!(service.contains("record_selection"));
     assert!(session_skills.contains("record_attachment_decision"));

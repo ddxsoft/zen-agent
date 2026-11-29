@@ -326,4 +326,3 @@ pub(crate) fn map_dependency_preparation_proposal(
             .map(|decision| decision.as_str().to_owned()),
     }
 }
-

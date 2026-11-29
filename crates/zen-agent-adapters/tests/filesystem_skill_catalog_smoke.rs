@@ -2825,7 +2825,10 @@ async fn filesystem_skill_catalog_export_rejects_skill_md_symlink_overwrite() ->
             overwrite: true,
         })
         .await;
-    assert!(err.is_err(), "export must reject symlink SKILL.md overwrite");
+    assert!(
+        err.is_err(),
+        "export must reject symlink SKILL.md overwrite"
+    );
     assert_eq!(std::fs::read_to_string(&outside_file)?, "DO_NOT_OVERWRITE");
     Ok(())
 }
@@ -2884,10 +2887,8 @@ async fn skill_md_prompt_injection_diagnostic_is_not_dropped_when_linked_files_e
         zen_agent_domain::SkillAuthoringDiagnosticStatus::Blocked,
         "SKILL.md prompt injection must not be dropped when linked files exist: {diag:?}"
     );
-    assert!(diag
-        .issues
-        .iter()
-        .any(|issue| issue.reason_code == zen_agent_domain::SkillAuthoringDiagnosticReasonCode::LinkedFileUnsafe));
+    assert!(diag.issues.iter().any(|issue| issue.reason_code
+        == zen_agent_domain::SkillAuthoringDiagnosticReasonCode::LinkedFileUnsafe));
     Ok(())
 }
 
@@ -2915,7 +2916,8 @@ async fn view_skill_package_file_caps_max_bytes_at_max_skill_file_bytes() -> Res
 }
 
 #[tokio::test]
-async fn evaluation_snapshot_and_source_revisions_share_unified_fingerprints_and_cache() -> Result<()> {
+async fn evaluation_snapshot_and_source_revisions_share_unified_fingerprints_and_cache(
+) -> Result<()> {
     let temp = tempfile::tempdir()?;
     let profile_dir = temp.path().join(".zen-agent").join("skills");
     let workspace_dir = temp.path().join("skills");

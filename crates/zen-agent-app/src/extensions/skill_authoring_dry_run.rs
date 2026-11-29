@@ -225,9 +225,7 @@ pub async fn dry_run_skill_package_fresh(
             if !tool.required_sandbox_capabilities.is_empty() {
                 would_require.push(SkillAuthoringWouldRequireInput {
                     kind: SkillAuthoringWouldRequireKind::Sandbox,
-                    reason: SkillReasonCode::Unknown(
-                        "skill.authoring.sandbox_required".to_owned(),
-                    ),
+                    reason: SkillReasonCode::Unknown("skill.authoring.sandbox_required".to_owned()),
                 });
             }
             if tool.max_result_bytes.is_some() {
@@ -287,7 +285,9 @@ fn fixture_prompt_matches_package(
     for tag in &package.metadata.tags {
         skill_tokens.extend(normalize(tag));
     }
-    prompt_tokens.iter().any(|token| skill_tokens.contains(token))
+    prompt_tokens
+        .iter()
+        .any(|token| skill_tokens.contains(token))
 }
 
 fn map_check_error(error: SkillAuthoringCheckError) -> SkillAuthoringDryRunError {

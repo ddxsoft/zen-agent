@@ -328,7 +328,6 @@ impl FilesystemSkillCatalog {
         Ok(())
     }
 
-
     pub(super) fn legacy_json_package(
         skill: SkillDescriptor,
         source_kind: SkillPackageSourceKind,
@@ -369,5 +368,4 @@ impl FilesystemSkillCatalog {
             package.context_blocks,
         )
     }
-
 }

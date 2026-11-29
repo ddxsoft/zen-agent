@@ -911,15 +911,22 @@ fn reduce_completion(state: &mut AppState, completion: EffectCompletion) -> Redu
                     );
                 } else if let Some(approval) = state.approval.as_mut() {
                     if approval.posture == ApprovalPosture::AwaitingDecision {
-                        let first_session_scope = !approval.legal_scopes.contains(&zen_agent_client::ApprovalScopeSnapshot::Session);
+                        let first_session_scope = !approval
+                            .legal_scopes
+                            .contains(&zen_agent_client::ApprovalScopeSnapshot::Session);
                         approval.legal_scopes = normalized_approval_scopes(
                             pending.legal_scopes,
                             pending.reusable_approval_allowed,
                         );
-                        if first_session_scope && approval.legal_scopes.contains(&zen_agent_client::ApprovalScopeSnapshot::Session)
-                            && session_program_envelope_is_informed(&pending.block) {
+                        if first_session_scope
+                            && approval
+                                .legal_scopes
+                                .contains(&zen_agent_client::ApprovalScopeSnapshot::Session)
+                            && session_program_envelope_is_informed(&pending.block)
+                        {
                             approval.block = pending.block.clone();
-                            approval.selected_scope = zen_agent_client::ApprovalScopeSnapshot::Session;
+                            approval.selected_scope =
+                                zen_agent_client::ApprovalScopeSnapshot::Session;
                         }
                         if !approval.legal_scopes.contains(&approval.selected_scope) {
                             approval.selected_scope = zen_agent_client::ApprovalScopeSnapshot::Once;
@@ -2993,11 +3000,22 @@ fn install_pending_approval(
     };
     let legal_scopes = normalized_approval_scopes(legal_scopes, reusable_approval_allowed);
     let selected_scope = if legal_scopes.contains(&zen_agent_client::ApprovalScopeSnapshot::Session)
-        && block.fields.iter().any(|field| field.key == "requested_scope" && field.value == "session") {
+        && block
+            .fields
+            .iter()
+            .any(|field| field.key == "requested_scope" && field.value == "session")
+    {
         zen_agent_client::ApprovalScopeSnapshot::Session
-    } else { zen_agent_client::ApprovalScopeSnapshot::Once };
+    } else {
+        zen_agent_client::ApprovalScopeSnapshot::Once
+    };
     let selected = if selected_scope == zen_agent_client::ApprovalScopeSnapshot::Session
-        && session_program_envelope_is_informed(&block) { ApprovalChoice::Approve } else { selected };
+        && session_program_envelope_is_informed(&block)
+    {
+        ApprovalChoice::Approve
+    } else {
+        selected
+    };
     state.approval = Some(ApprovalUiState {
         block,
         selected,

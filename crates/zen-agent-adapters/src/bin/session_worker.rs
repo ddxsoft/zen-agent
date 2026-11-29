@@ -118,7 +118,13 @@ async fn process(
                 // execution stops and removes the container.
                 std::process::exit(75);
             }
-            Ok(SandboxExecResult::new(code, out, err, truncated, limit as u64)?)
+            Ok(SandboxExecResult::new(
+                code,
+                out,
+                err,
+                truncated,
+                limit as u64,
+            )?)
         }
         _ => {
             #[cfg(unix)]

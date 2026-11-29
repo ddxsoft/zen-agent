@@ -32,7 +32,6 @@ use crate::StaticExtensionCatalog;
 
 const MAX_SKILL_FILE_BYTES: u64 = 65_536;
 
-
 mod cache;
 mod diagnostics;
 mod executable_manifest;
@@ -68,7 +67,6 @@ impl std::fmt::Debug for FilesystemSkillCatalog {
     }
 }
 
-
 impl FilesystemSkillCatalog {
     pub fn new(profile_skills_dir: PathBuf, workspace_skills_dir: PathBuf) -> Self {
         Self {
@@ -98,7 +96,6 @@ impl FilesystemSkillCatalog {
         self.runtime_config = Some(config);
         self
     }
-
 }
 
 #[async_trait]
@@ -513,10 +510,8 @@ impl ExtensionCatalogPort for FilesystemSkillCatalog {
                 Err(error) => return Err(error.into()),
             }
 
-            let temp_path = target_canonical.join(format!(
-                ".zen-agent-export-{}.tmp",
-                uuid::Uuid::new_v4()
-            ));
+            let temp_path =
+                target_canonical.join(format!(".zen-agent-export-{}.tmp", uuid::Uuid::new_v4()));
             let write_result = (|| -> Result<()> {
                 let mut file = std::fs::OpenOptions::new()
                     .write(true)

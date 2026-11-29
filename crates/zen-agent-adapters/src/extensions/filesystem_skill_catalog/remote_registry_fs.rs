@@ -38,8 +38,6 @@ pub(super) struct RemoteRegistrySourceFile {
     allow_localhost: Option<bool>,
 }
 
-
-
 pub(super) fn default_true() -> bool {
     true
 }
@@ -64,7 +62,6 @@ pub(super) fn default_cache_ttl_secs() -> u64 {
     3600
 }
 
-
 impl FilesystemSkillCatalog {
     pub(super) fn remote_registry_sources_dir(&self) -> Option<PathBuf> {
         self.profile_skills_dir
@@ -72,7 +69,9 @@ impl FilesystemSkillCatalog {
             .map(|profile_dir| profile_dir.join("remote-registries"))
     }
 
-    pub(super) fn filesystem_remote_registry_sources(&self) -> Result<Vec<RemoteRegistrySourceConfig>> {
+    pub(super) fn filesystem_remote_registry_sources(
+        &self,
+    ) -> Result<Vec<RemoteRegistrySourceConfig>> {
         let Some(dir) = self.remote_registry_sources_dir() else {
             return Ok(Vec::new());
         };
@@ -121,5 +120,4 @@ impl FilesystemSkillCatalog {
         }
         Ok(sources)
     }
-
 }

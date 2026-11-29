@@ -63,7 +63,11 @@ pub(super) fn map_skill_usage_item_snapshot(
         truncated: value.truncated,
         omitted_count: value.omitted_count,
         capabilities: Some(map_skill_action_capabilities(&value.capabilities)),
-        reasons: value.reasons.iter().map(map_skill_reason_descriptor).collect(),
+        reasons: value
+            .reasons
+            .iter()
+            .map(map_skill_reason_descriptor)
+            .collect(),
     }
 }
 
@@ -112,7 +116,11 @@ pub(super) fn map_skill_use_review_snapshot(
         truncated: value.truncated,
         omitted_count: value.omitted_count,
         capabilities: Some(map_skill_action_capabilities(&value.capabilities)),
-        reasons: value.reasons.iter().map(map_skill_reason_descriptor).collect(),
+        reasons: value
+            .reasons
+            .iter()
+            .map(map_skill_reason_descriptor)
+            .collect(),
     }
 }
 

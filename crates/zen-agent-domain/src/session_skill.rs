@@ -25,8 +25,8 @@ pub struct SessionSkillName(String);
 
 impl SessionSkillName {
     pub fn new(value: impl Into<String>) -> Result<Self> {
-        let parsed = crate::SkillName::parse(value.into())
-            .map_err(|error| anyhow!("session {error}"))?;
+        let parsed =
+            crate::SkillName::parse(value.into()).map_err(|error| anyhow!("session {error}"))?;
         Ok(Self(parsed.into_inner()))
     }
 
