@@ -45,6 +45,18 @@ fn official_v1_role_builder_stdio_and_schema_types_compile() {
 }
 
 #[test]
+fn skill_capability_round_trips_as_optional_v1_metadata() {
+    let response = zen_agent_acp::methods::initialize::handle_initialize(InitializeRequest::new(
+        ProtocolVersion::V1,
+    ))
+    .unwrap();
+    let wire = serde_json::to_value(response).unwrap();
+    assert_eq!(wire["_meta"]["zen.skills.readonly"], true);
+    let response: InitializeResponse = serde_json::from_value(wire).unwrap();
+    assert_eq!(response.protocol_version, ProtocolVersion::V1);
+}
+
+#[test]
 fn official_v1_permission_request_and_response_shapes_are_locked() {
     use agent_client_protocol::schema::v1::{
         PermissionOption, PermissionOptionKind, RequestPermissionOutcome, RequestPermissionRequest,

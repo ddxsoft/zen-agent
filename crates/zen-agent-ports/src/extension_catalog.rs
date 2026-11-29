@@ -2,8 +2,8 @@ use anyhow::Result;
 use async_trait::async_trait;
 use zen_agent_domain::{
     GatewayDescriptor, LocalExecutableSourceSnapshot, PluginDescriptor, RemoteRegistrySourceConfig,
-    SkillAuthoringDiagnostics, SkillDescriptor, SkillPackageDescriptor,
-    SkillPackageFileViewDescriptor, SkillPackageSourceKind,
+    SkillAuthoringDiagnostics, SkillDescriptor, SkillName, SkillPackageDescriptor,
+    SkillPackageFileViewDescriptor, SkillPackageSourceKind, WorkspaceId,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -35,6 +35,18 @@ pub struct SkillPackageExportDescriptor {
     pub package_dir: String,
     pub skill_md_relative_path: String,
     pub overwritten: bool,
+}
+
+/// Optional ranking for the candidate names in a workspace's visible skill catalog.
+/// Scores represent similarity on a 0–1 scale.
+#[async_trait]
+pub trait SkillSemanticRetrieverPort: Send + Sync {
+    async fn rank_skills(
+        &self,
+        workspace_id: &WorkspaceId,
+        query: &str,
+        candidates: &[SkillName],
+    ) -> Result<Vec<(SkillName, f32)>>;
 }
 
 #[async_trait]

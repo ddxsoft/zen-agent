@@ -16,9 +16,8 @@ use crate::{
         tool_calls::map_projection_action,
     },
     permission::{
-        effective_permission_deadline,
-        AcpPermissionPort, PendingPermissionSnapshot, PermissionDecision, PermissionIdentity,
-        PermissionLifecycle, PermissionSelection,
+        effective_permission_deadline, AcpPermissionPort, PendingPermissionSnapshot,
+        PermissionDecision, PermissionIdentity, PermissionLifecycle, PermissionSelection,
     },
     session_runtime::{AcpSessionRegistry, TerminalClaim, TerminalClaimOutcome},
     tool_projection::ToolProjectionLedger,
@@ -192,7 +191,10 @@ async fn run_started_turn(
             match timeout_at(approval.confirm_deadline(), watcher.next_batch()).await {
                 Ok(events) => events?,
                 Err(_) => {
-                    let code = if matches!(approval.decision(), PermissionDecision::ApproveOnce | PermissionDecision::ApproveSession) {
+                    let code = if matches!(
+                        approval.decision(),
+                        PermissionDecision::ApproveOnce | PermissionDecision::ApproveSession
+                    ) {
                         "acp.permission.approve_event_timeout"
                     } else {
                         "acp.permission.deny_event_timeout"
@@ -419,10 +421,21 @@ async fn process_event(
             // legal scopes are exactly Once + Session. It grants no authority;
             // the deciding/consuming service validates scope and actor again.
             let session_allowed = serde_json::from_str::<serde_json::Value>(&event.payload_json)
-                .ok().is_some_and(|payload|
-                    payload.get("reason").and_then(serde_json::Value::as_str)
-                        .is_some_and(|reason| reason.split(',').any(|code| code == "policy_tool_session_program"))
-                    && payload.get("sandbox_profile_name").and_then(serde_json::Value::as_str) == Some("docker"));
+                .ok()
+                .is_some_and(|payload| {
+                    payload
+                        .get("reason")
+                        .and_then(serde_json::Value::as_str)
+                        .is_some_and(|reason| {
+                            reason
+                                .split(',')
+                                .any(|code| code == "policy_tool_session_program")
+                        })
+                        && payload
+                            .get("sandbox_profile_name")
+                            .and_then(serde_json::Value::as_str)
+                            == Some("docker")
+                });
             let session = registry
                 .get_by_acp(acp_session_id)
                 .await
@@ -468,7 +481,12 @@ async fn process_event(
                 .await?;
             let decision = match async {
                 let waiter = permissions
-                    .send_permission_request(crate::permission::build_permission_request_with_session(&identity, session_allowed)?)
+                    .send_permission_request(
+                        crate::permission::build_permission_request_with_session(
+                            &identity,
+                            session_allowed,
+                        )?,
+                    )
                     .await?;
                 registry
                     .mark_permission_request_written(acp_session_id)
@@ -479,7 +497,10 @@ async fn process_event(
                 else {
                     return Ok(None);
                 };
-                let decision = crate::permission::decode_permission_response_with_session(response, session_allowed)?;
+                let decision = crate::permission::decode_permission_response_with_session(
+                    response,
+                    session_allowed,
+                )?;
                 match registry
                     .select_permission_decision(acp_session_id, decision)
                     .await?
@@ -675,6 +696,20 @@ async fn process_event(
             }
             Ok(None)
         }
+        MappedZenEvent::Skill { projection, .. } => {
+            let content = ContentBlock::Text(TextContent::new(projection.safe_summary));
+            let meta = serde_json::Map::from_iter([(
+                "zen.skills.event".to_owned(),
+                serde_json::json!(projection),
+            )]);
+            updates
+                .send_update_acked(
+                    acp_session_id,
+                    SessionUpdate::AgentThoughtChunk(ContentChunk::new(content).meta(meta)),
+                )
+                .await?;
+            Ok(None)
+        }
         MappedZenEvent::Ignored { reason, .. } => {
             if reason == crate::map::events::EventIgnoreReason::WrongTurn {
                 registry.record_wrong_turn().await;
@@ -812,9 +847,21 @@ fn decision_input(
     decision: PermissionDecision,
 ) -> ApprovalDecisionInput {
     let (decision, note, approval_scope) = match decision {
-        PermissionDecision::ApproveOnce => ("approve", "acp_allow_once", zen_agent_client::ApprovalScopeSnapshot::Once),
-        PermissionDecision::ApproveSession => ("approve", "acp_allow_session_configuration", zen_agent_client::ApprovalScopeSnapshot::Session),
-        PermissionDecision::RejectOnce => ("deny", "acp_reject_once", zen_agent_client::ApprovalScopeSnapshot::Once),
+        PermissionDecision::ApproveOnce => (
+            "approve",
+            "acp_allow_once",
+            zen_agent_client::ApprovalScopeSnapshot::Once,
+        ),
+        PermissionDecision::ApproveSession => (
+            "approve",
+            "acp_allow_session_configuration",
+            zen_agent_client::ApprovalScopeSnapshot::Session,
+        ),
+        PermissionDecision::RejectOnce => (
+            "deny",
+            "acp_reject_once",
+            zen_agent_client::ApprovalScopeSnapshot::Once,
+        ),
     };
     ApprovalDecisionInput {
         approval_scope,
@@ -834,7 +881,10 @@ fn validate_decision_reply(
 ) -> Result<(), BridgeError> {
     if input.approval_scope == zen_agent_client::ApprovalScopeSnapshot::Session {
         if input.decision != "approve" || reply.effective_scope != input.approval_scope {
-            return Err(BridgeError::new(BridgeErrorKind::Internal, "acp.permission.scope_mismatch"));
+            return Err(BridgeError::new(
+                BridgeErrorKind::Internal,
+                "acp.permission.scope_mismatch",
+            ));
         }
     } else {
         crate::permission::validate_acp_effective_scope(reply.effective_scope)?;

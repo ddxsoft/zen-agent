@@ -206,6 +206,7 @@ pub(crate) struct RuntimeOptions {
     pub frontier_kill_switch: bool,
     pub semantic_fold_runtime_config: SemanticFoldRuntimeConfig,
     pub semantic_renderer: Option<Arc<dyn SemanticRendererPort>>,
+    pub skill_semantic_retriever: Option<Arc<dyn zen_agent_ports::SkillSemanticRetrieverPort>>,
     pub recall_rollout_policy: zen_agent_domain::RecallRolloutPolicy,
     pub calibration_rollout_policy: zen_agent_domain::CalibrationRolloutPolicy,
     pub frontier_runtime_policy_store: Option<Arc<dyn WorkspaceFrontierRuntimePolicyStorePort>>,

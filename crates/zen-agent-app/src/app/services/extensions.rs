@@ -98,7 +98,7 @@ use crate::{
             ValidatedPreviewSkillForSessionRequest,
         },
         skill_recommendation::{
-            evaluate_skill_recommendations, validate_recommend_skills_request,
+            recommend_skills_with_semantic_retriever, validate_recommend_skills_request,
             RecommendSkillsRequest, SkillRecommendationSnapshot,
         },
         snapshot::{
@@ -221,6 +221,7 @@ pub(crate) struct ExtensionServiceDeps {
     pub package_state: Arc<dyn SkillPackageStateStorePort>,
     pub skill_registry: Arc<dyn SkillRegistryStorePort>,
     pub skill_catalog_cache: Arc<SkillCatalogProjectionCache>,
+    pub skill_semantic_retriever: Option<Arc<dyn zen_agent_ports::SkillSemanticRetrieverPort>>,
     pub authoring: Arc<crate::SkillAuthoringService>,
     pub tools: Arc<dyn ToolRegistryPort>,
     pub model_supports_tools: bool,
@@ -670,7 +671,13 @@ impl ExtensionService {
                 ListSkillCatalogRequest { refresh: false },
             )
             .await?;
-        let snapshot = evaluate_skill_recommendations(&request, &catalog);
+        let snapshot = recommend_skills_with_semantic_retriever(
+            &request,
+            &catalog,
+            workspace_id,
+            self.deps.skill_semantic_retriever.as_deref(),
+        )
+        .await;
         let recommendation_id = format!(
             "{}:{}:service",
             snapshot.catalog_scope().workspace_id(),

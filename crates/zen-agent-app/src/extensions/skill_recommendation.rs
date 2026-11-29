@@ -1,11 +1,17 @@
-use std::{cmp::Ordering, collections::BTreeSet};
+use std::{
+    cmp::Ordering,
+    collections::{BTreeMap, BTreeSet},
+    time::Duration,
+};
 
 use super::catalog_snapshot::{
     SkillCatalogEntryIdentitySnapshot, SkillCatalogProjection, SkillCatalogScopeMetadata,
 };
 use zen_agent_domain::{
-    SkillActionReasonCode, SkillAvailability, SkillReasonCode, SkillRecommendationPosture,
+    SkillActionReasonCode, SkillAvailability, SkillName, SkillReasonCode,
+    SkillRecommendationPosture, WorkspaceId,
 };
+use zen_agent_ports::SkillSemanticRetrieverPort;
 
 pub const DEFAULT_SKILL_RECOMMENDATION_LIMIT: u32 = 5;
 pub const MAX_SKILL_RECOMMENDATION_LIMIT: u32 = 20;
@@ -547,6 +553,50 @@ pub fn evaluate_skill_recommendations(
     request: &ValidatedRecommendSkillsRequest,
     catalog: &SkillCatalogProjection,
 ) -> SkillRecommendationSnapshot {
+    evaluate_recommendations(request, catalog, &BTreeMap::new())
+}
+
+pub(crate) async fn recommend_skills_with_semantic_retriever(
+    request: &ValidatedRecommendSkillsRequest,
+    catalog: &SkillCatalogProjection,
+    workspace_id: &WorkspaceId,
+    retriever: Option<&dyn SkillSemanticRetrieverPort>,
+) -> SkillRecommendationSnapshot {
+    let mut scores: BTreeMap<SkillName, f32> = BTreeMap::new();
+    if let Some(retriever) = retriever {
+        let candidates: BTreeSet<_> = catalog
+            .entries()
+            .iter()
+            .filter_map(|entry| SkillName::parse(entry.identity().stable_name()).ok())
+            .collect();
+        if !candidates.is_empty() {
+            let names: Vec<_> = candidates.iter().cloned().collect();
+            if let Ok(Ok(ranking)) = tokio::time::timeout(
+                Duration::from_millis(500),
+                retriever.rank_skills(workspace_id, request.prompt_preview(), &names),
+            )
+            .await
+            {
+                for (name, score) in ranking {
+                    if score.is_finite() && score > 0.0 && candidates.contains(&name) {
+                        let score = score.min(1.0);
+                        scores
+                            .entry(name)
+                            .and_modify(|best| *best = best.max(score))
+                            .or_insert(score);
+                    }
+                }
+            }
+        }
+    }
+    evaluate_recommendations(request, catalog, &scores)
+}
+
+fn evaluate_recommendations(
+    request: &ValidatedRecommendSkillsRequest,
+    catalog: &SkillCatalogProjection,
+    semantic_scores: &BTreeMap<SkillName, f32>,
+) -> SkillRecommendationSnapshot {
     let catalog_stable_names = catalog
         .entries()
         .iter()
@@ -588,7 +638,20 @@ pub fn evaluate_skill_recommendations(
                 entry.tags(),
                 entry.description(),
             );
-            if text_score.relevance_score == 0 {
+            let semantic_score = if semantic_scores.is_empty() {
+                0.0
+            } else {
+                SkillName::parse(entry.identity().stable_name())
+                    .ok()
+                    .and_then(|name| semantic_scores.get(&name).copied())
+                    .unwrap_or_default()
+            };
+            let relevance_score = if semantic_scores.is_empty() {
+                text_score.relevance_score
+            } else {
+                (0.65 * text_score.relevance_score as f32 + 35.0 * semantic_score).round() as u32
+            };
+            if relevance_score == 0 {
                 return None;
             }
             let is_active =
@@ -608,8 +671,11 @@ pub fn evaluate_skill_recommendations(
                 .map(skill_effectiveness_adjustment)
                 .unwrap_or(0);
             let final_score =
-                (text_score.relevance_score as i32 + effectiveness_adjustment).clamp(0, 100) as u32;
+                (relevance_score as i32 + effectiveness_adjustment).clamp(0, 100) as u32;
             let mut entry_reasons = matched_reason_codes(&text_score);
+            if semantic_score > 0.0 {
+                entry_reasons.push(SkillReasonCode::RecommendationSemanticMatched);
+            }
             if effectiveness_adjustment > 0 {
                 push_unique(
                     &mut entry_reasons,
@@ -646,7 +712,7 @@ pub fn evaluate_skill_recommendations(
                 description: entry.description().to_owned(),
                 category: entry.category().to_owned(),
                 tags: entry.tags().to_vec(),
-                relevance_score: text_score.relevance_score,
+                relevance_score,
                 effectiveness_adjustment,
                 effectiveness: entry.effectiveness().feedback().cloned(),
                 final_score,
@@ -825,7 +891,9 @@ fn entry_summary(
     text_score: &SkillRecommendationTextScore,
     first_reason: Option<&SkillReasonCode>,
 ) -> String {
-    let match_label = if text_score.name_matched {
+    let match_label = if text_score.relevance_score == 0 {
+        "semantic similarity"
+    } else if text_score.name_matched {
         "name"
     } else if text_score.matched_tags > 0 {
         "tag"

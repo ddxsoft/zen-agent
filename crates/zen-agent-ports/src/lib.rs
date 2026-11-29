@@ -175,7 +175,7 @@ pub use executable_lifecycle_store::{
 };
 pub use extension_catalog::{
     ExtensionCatalogPort, SkillPackageCatalogSourceRevision, SkillPackageEvaluationSnapshot,
-    SkillPackageExportDescriptor, SkillPackageExportRequest,
+    SkillPackageExportDescriptor, SkillPackageExportRequest, SkillSemanticRetrieverPort,
 };
 pub use external_source_trust_store::{
     ExternalSourceTrustPolicyQuery, ExternalSourceTrustPolicyStorePort,

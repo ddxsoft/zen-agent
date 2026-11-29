@@ -3014,6 +3014,7 @@ skill_catalog_wire_enum!(SkillCatalogReasonCode {
     RecommendationTagMatched => "skill.recommendation.tag_matched",
     RecommendationCategoryMatched => "skill.recommendation.category_matched",
     RecommendationDescriptionMatched => "skill.recommendation.description_matched",
+    RecommendationSemanticMatched => "skill.recommendation.semantic_matched",
     RecommendationEffectivenessPositive => "skill.recommendation.effectiveness_positive",
     RecommendationEffectivenessNegative => "skill.recommendation.effectiveness_negative",
     RecommendationAlreadyActive => "skill.recommendation.already_active",

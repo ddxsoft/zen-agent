@@ -15,6 +15,10 @@ pub fn handle_initialize(request: InitializeRequest) -> Result<InitializeRespons
 
     Ok(InitializeResponse::new(ProtocolVersion::V1)
         .agent_capabilities(AgentCapabilities::new())
+        .meta(serde_json::Map::from_iter([(
+            "zen.skills.readonly".to_owned(),
+            serde_json::Value::Bool(true),
+        )]))
         .agent_info(Implementation::new(
             "zen-agent-acp",
             env!("CARGO_PKG_VERSION"),

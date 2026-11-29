@@ -295,6 +295,7 @@ pub struct RuntimeDependencyConfig {
     frontier_kill_switch: Option<bool>,
     semantic_fold_runtime_config: Option<SemanticFoldRuntimeConfig>,
     semantic_renderer: Option<Arc<dyn SemanticRendererPort>>,
+    skill_semantic_retriever: Option<Arc<dyn zen_agent_ports::SkillSemanticRetrieverPort>>,
     recall_rollout_policy: Option<RecallRolloutPolicy>,
     calibration_rollout_policy: Option<CalibrationRolloutPolicy>,
     frontier_runtime_policy_store: Option<Arc<dyn WorkspaceFrontierRuntimePolicyStorePort>>,
@@ -821,6 +822,14 @@ impl RuntimeBuilder {
         self
     }
 
+    pub fn with_skill_semantic_retriever(
+        mut self,
+        retriever: Arc<dyn zen_agent_ports::SkillSemanticRetrieverPort>,
+    ) -> Self {
+        self.config.skill_semantic_retriever = Some(retriever);
+        self
+    }
+
     pub fn with_semantic_renderer(mut self, renderer: Arc<dyn SemanticRendererPort>) -> Self {
         self.config.semantic_renderer = Some(renderer);
         self
@@ -1287,6 +1296,7 @@ impl RuntimeBuilder {
                 .semantic_fold_runtime_config
                 .unwrap_or_default(),
             semantic_renderer: self.config.semantic_renderer,
+            skill_semantic_retriever: self.config.skill_semantic_retriever,
             recall_rollout_policy: self
                 .config
                 .recall_rollout_policy

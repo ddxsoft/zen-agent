@@ -15,6 +15,7 @@ use crate::{
         initialize::handle_initialize,
         session_new::handle_session_new,
         session_prompt::{cleanup_permission, run_prompt_turn, AcpUpdatePort, WriteToken},
+        skills::{handle_skill_method, is_skill_method},
     },
     permission::{AcpPermissionPort, PermissionResponseWaiter},
     session_runtime::AcpSessionRegistry,
@@ -24,7 +25,9 @@ use crate::{
         TransportSignal,
     },
     turn::{TurnRuntimeConfig, TurnState},
-    zen_client::{ZenGrpcSessionClient, ZenGrpcTurnClient, ZenSessionPort, ZenTurnPort},
+    zen_client::{
+        ZenGrpcSessionClient, ZenGrpcSkillClient, ZenGrpcTurnClient, ZenSessionPort, ZenTurnPort,
+    },
 };
 use agent_client_protocol::{
     schema::v1::{
@@ -486,8 +489,46 @@ async fn run_connection_inner(
             agent_client_protocol::on_receive_notification!(),
         )
         .on_receive_dispatch(
-            async move |message: Dispatch, connection: ConnectionTo<Client>| {
-                message.respond_with_error(method_not_found_error(), connection)
+            {
+                let registry = registry.clone();
+                let supervisor = supervisor.clone();
+                let grpc = Arc::new(ZenGrpcSkillClient::new(config.endpoint.clone()));
+                let rpc_timeout = config.prompt_timeout;
+                async move |message: Dispatch, connection: ConnectionTo<Client>| {
+                    let (request, responder) = match message {
+                        Dispatch::Request(request, responder)
+                            if is_skill_method(request.method()) =>
+                        {
+                            (request, responder)
+                        }
+                        other => {
+                            return other.respond_with_error(method_not_found_error(), connection)
+                        }
+                    };
+                    let permit = match supervisor.try_admit_prompt() {
+                        Ok(permit) => permit,
+                        Err(error) => return responder.respond_with_error(error.into_rpc_error()),
+                    };
+                    let registry = registry.clone();
+                    let grpc = grpc.clone();
+                    connection.spawn(async move {
+                        let (method, params) = request.into_parts();
+                        let result = timeout(
+                            rpc_timeout,
+                            handle_skill_method(&method, params, &registry, &grpc),
+                        )
+                        .await
+                        .unwrap_or_else(|_| {
+                            Err(BridgeError::new(
+                                BridgeErrorKind::ServiceUnavailable,
+                                "acp.skills.timeout",
+                            ))
+                        });
+                        drop(permit);
+                        responder.respond_with_result(result.map_err(BridgeError::into_rpc_error))
+                    })?;
+                    Ok(())
+                }
             },
             agent_client_protocol::on_receive_dispatch!(),
         )

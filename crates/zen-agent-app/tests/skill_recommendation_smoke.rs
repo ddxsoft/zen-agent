@@ -1054,3 +1054,103 @@ impl ExtensionCatalogPort for RecommendationCountingSkillCatalog {
         ))
     }
 }
+
+struct SemanticSkillFixture {
+    fail: bool,
+}
+
+#[async_trait]
+impl zen_agent_ports::SkillSemanticRetrieverPort for SemanticSkillFixture {
+    async fn rank_skills(
+        &self,
+        workspace_id: &zen_agent_domain::WorkspaceId,
+        query: &str,
+        candidates: &[zen_agent_domain::SkillName],
+    ) -> Result<Vec<(zen_agent_domain::SkillName, f32)>> {
+        assert_eq!(workspace_id.0, "semantic-fixture");
+        assert_eq!(query, "archive");
+        assert_eq!(candidates.len(), 3);
+        if self.fail {
+            return Err(anyhow!("fixture unavailable"));
+        }
+        Ok([
+            ("skill.bundle", 1.0),
+            ("skill.unsafe", 9.0),
+            ("skill.packaging", f32::NAN),
+            ("skill.outside-workspace", 1.0),
+        ]
+        .into_iter()
+        .map(|(name, score)| (zen_agent_domain::SkillName::parse(name).unwrap(), score))
+        .collect())
+    }
+}
+
+async fn recommend_with_semantic_fixture(
+    retriever: Option<SemanticSkillFixture>,
+) -> Result<zen_agent_app::SkillRecommendationSnapshot> {
+    let root = tempfile::tempdir()?;
+    let mut blocked = recommendation_package("skill.unsafe", "Compress files", "files", vec![]);
+    blocked.scan.verdict = SkillPackageScanVerdict::Block;
+    blocked.is_attachable = false;
+    let catalog = RecommendationCountingSkillCatalog::with_packages(
+        "semantic-revision",
+        vec![
+            recommendation_package("skill.packaging", "Keep an archive", "files", vec![]),
+            recommendation_package("skill.bundle", "Compress files", "files", vec![]),
+            blocked,
+        ],
+    );
+    let mut builder = zen_agent_app::RuntimeBuilder::sqlite_defaults()
+        .with_database_url(format!(
+            "sqlite://{}",
+            root.path().join("state.sqlite3").display()
+        ))
+        .with_workspace_root(root.path().to_owned());
+    if let Some(retriever) = retriever {
+        builder = builder.with_skill_semantic_retriever(Arc::new(retriever));
+    }
+    let app = builder
+        .build_with_chat_model_and_extension_catalog(zen_agent_adapters::StubChatModel, catalog)
+        .await?;
+    app.extensions()
+        .recommend_skills_for_workspace(
+            &zen_agent_domain::WorkspaceId("semantic-fixture".into()),
+            RecommendSkillsRequest {
+                prompt_preview: "archive".into(),
+                session_id: None,
+                active_skill_names: vec![],
+                limit: 5,
+            },
+        )
+        .await
+}
+
+#[tokio::test]
+async fn semantic_skill_retrieval_ranks_synonyms_without_bypassing_posture() -> Result<()> {
+    let snapshot =
+        recommend_with_semantic_fixture(Some(SemanticSkillFixture { fail: false })).await?;
+    let entries = snapshot.entries();
+    assert_eq!(entries.len(), 3);
+    assert_eq!(entries[0].identity().stable_name(), "skill.bundle");
+    assert_eq!(entries[0].relevance_score(), 35);
+    assert!(entries[0]
+        .reason_codes()
+        .iter()
+        .any(|reason| { reason.as_str() == "skill.recommendation.semantic_matched" }));
+    assert_eq!(entries[2].identity().stable_name(), "skill.unsafe");
+    assert_eq!(entries[2].posture(), &SkillRecommendationPosture::Blocked);
+    Ok(())
+}
+
+#[tokio::test]
+async fn unavailable_semantic_skill_retrieval_preserves_lexical_ranking() -> Result<()> {
+    let baseline = recommend_with_semantic_fixture(None).await?;
+    let fallback =
+        recommend_with_semantic_fixture(Some(SemanticSkillFixture { fail: true })).await?;
+    assert_eq!(fallback.entries(), baseline.entries());
+    assert_eq!(
+        fallback.entries()[0].identity().stable_name(),
+        "skill.packaging"
+    );
+    Ok(())
+}

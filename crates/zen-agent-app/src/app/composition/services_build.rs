@@ -172,6 +172,7 @@ impl RuntimeServices {
         let extensions = Arc::new(ExtensionService::new(ExtensionServiceDeps {
             catalog: adapters.extensions.clone(),
             package_state: repos.learning_and_skills.skill_package_state.clone(),
+            skill_semantic_retriever: options.skill_semantic_retriever.clone(),
             skill_registry: repos.learning_and_skills.skill_registry.clone(),
             skill_catalog_cache: skill_catalog_cache.clone(),
             authoring: Arc::new(crate::SkillAuthoringService::new_with_tools(

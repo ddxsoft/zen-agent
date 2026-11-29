@@ -1,4 +1,4 @@
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use zen_agent_client::RuntimeEventSnapshot;
 
 use crate::{
@@ -63,10 +63,33 @@ pub enum MappedZenEvent {
         cancel_request_id: String,
     },
     ToolCall(ToolProjectionEvent),
+    Skill {
+        sequence: u64,
+        projection: SkillEventProjection,
+    },
     Ignored {
         sequence: u64,
         reason: EventIgnoreReason,
     },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SkillEventProjection {
+    pub skill_name: String,
+    pub status: &'static str,
+    pub reason_codes: Vec<String>,
+    pub safe_summary: &'static str,
+}
+
+#[derive(Deserialize)]
+struct SkillEventWire {
+    turn_id: Option<String>,
+    skill_name: Option<String>,
+    stable_skill_name: Option<String>,
+    reason_code: Option<String>,
+    #[serde(default)]
+    reason_codes: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -179,6 +202,24 @@ pub fn map_zen_event(
     expected_turn_id: &str,
 ) -> Result<MappedZenEvent, BridgeError> {
     match event.event_type.as_str() {
+        "SkillContextAttached" => Ok(map_skill_event(
+            event,
+            expected_turn_id,
+            "attached",
+            "Skill context attached.",
+        )),
+        "SkillContextSkipped" => Ok(map_skill_event(
+            event,
+            expected_turn_id,
+            "skipped",
+            "Skill context skipped.",
+        )),
+        "SkillAttachmentStale" | "SkillAttachmentProposalStale" => Ok(map_skill_event(
+            event,
+            expected_turn_id,
+            "stale",
+            "Skill attachment is stale.",
+        )),
         "AssistantDelta" => {
             let payload: AssistantDeltaWire = decode(&event.payload_json)?;
             correlate(&payload.turn_id, expected_turn_id, event.sequence_no)?;
@@ -361,6 +402,76 @@ pub fn map_zen_event(
         }
         _ => Ok(ignored(event, EventIgnoreReason::UnknownEvent)),
     }
+}
+
+fn map_skill_event(
+    event: &RuntimeEventSnapshot,
+    expected_turn_id: &str,
+    status: &'static str,
+    safe_summary: &'static str,
+) -> MappedZenEvent {
+    let Ok(wire) = serde_json::from_str::<SkillEventWire>(&event.payload_json) else {
+        return ignored(event, EventIgnoreReason::UnsupportedProjection);
+    };
+    if wire
+        .turn_id
+        .as_deref()
+        .is_some_and(|id| !id.is_empty() && id != expected_turn_id)
+    {
+        return ignored(event, EventIgnoreReason::WrongTurn);
+    }
+    let Some(skill_name) = wire
+        .stable_skill_name
+        .or(wire.skill_name)
+        .filter(|name| is_safe_skill_code(name))
+    else {
+        return ignored(event, EventIgnoreReason::UnsupportedProjection);
+    };
+    let reason_codes = wire
+        .reason_code
+        .into_iter()
+        .chain(wire.reason_codes)
+        .filter(|code| {
+            (code.starts_with("skill.") && is_safe_skill_code(code))
+                || matches!(
+                    code.as_str(),
+                    "missing"
+                        | "disabled"
+                        | "blocked_scan"
+                        | "inactive_lifecycle"
+                        | "invalid_context"
+                        | "platform_mismatch"
+                        | "missing_required_toolset"
+                        | "missing_required_tool"
+                        | "fallback_toolset_available"
+                        | "fallback_tool_available"
+                        | "setup_needed"
+                        | "budget_blocked"
+                        | "context_budget"
+                )
+        })
+        .take(16)
+        .collect();
+    MappedZenEvent::Skill {
+        sequence: event.sequence_no,
+        projection: SkillEventProjection {
+            skill_name,
+            status,
+            reason_codes,
+            safe_summary,
+        },
+    }
+}
+
+fn is_safe_skill_code(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 128
+        && !value.starts_with('.')
+        && !value.ends_with('.')
+        && !value.contains("..")
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
 }
 
 fn bounded_partial_text(text: &str) -> String {

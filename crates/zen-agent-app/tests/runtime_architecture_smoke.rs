@@ -9488,12 +9488,13 @@ fn extensions_service_owns_catalog_backed_skill_recommendation_use_case() {
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/app/services/extensions.rs"),
     )
     .expect("extensions service source");
-    let body = method_body(&source, "recommend_skills");
+    let body = method_body(&source, "recommend_skills_for_workspace");
 
     assert!(body.contains("validate_recommend_skills_request(request)"));
     assert!(body.contains("ListSkillCatalogRequest { refresh: false }"));
-    assert!(body.contains(".list_skill_catalog("));
-    assert!(body.contains("evaluate_skill_recommendations(&request, &catalog)"));
+    assert!(body.contains(".list_skill_catalog_for_workspace("));
+    assert!(body.contains("recommend_skills_with_semantic_retriever("));
+    assert!(body.contains("self.deps.skill_semantic_retriever.as_deref()"));
 
     for forbidden in [
         "skill_package_catalog_source_revisions",

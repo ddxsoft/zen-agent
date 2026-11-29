@@ -97,6 +97,54 @@ impl ZenGrpcTurnClient {
     }
 }
 
+pub(crate) struct ZenGrpcSkillClient {
+    endpoint: String,
+    client: tokio::sync::OnceCell<zen_agent_client::SkillClient>,
+}
+
+impl ZenGrpcSkillClient {
+    pub(crate) fn new(endpoint: String) -> Self {
+        Self {
+            endpoint,
+            client: tokio::sync::OnceCell::new(),
+        }
+    }
+
+    pub(crate) async fn client(&self) -> Result<&zen_agent_client::SkillClient, BridgeError> {
+        self.client
+            .get_or_try_init(|| async {
+                zen_agent_client::SkillClient::connect(&self.endpoint)
+                    .await
+                    .map_err(map_skill_client_error)
+            })
+            .await
+    }
+}
+
+pub(crate) fn map_skill_client_error(error: ClientError) -> BridgeError {
+    match &error {
+        ClientError::RpcFailed { code, .. } if code == "ABORTED" => BridgeError::new(
+            BridgeErrorKind::SessionConflict,
+            "acp.skills.revision_conflict",
+        ),
+        ClientError::RpcFailed { code, .. }
+            if matches!(
+                code.as_str(),
+                "INVALID_ARGUMENT" | "NOT_FOUND" | "FAILED_PRECONDITION"
+            ) =>
+        {
+            BridgeError::new(
+                BridgeErrorKind::InvalidParams,
+                "acp.skills.request_rejected",
+            )
+        }
+        ClientError::RpcFailed { code, .. } if code == "PERMISSION_DENIED" => {
+            BridgeError::new(BridgeErrorKind::Unsupported, "acp.skills.permission_denied")
+        }
+        _ => map_turn_client_error(error),
+    }
+}
+
 struct GrpcEventWatcher {
     inner: ChatEventWatcher,
 }
