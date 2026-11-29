@@ -793,21 +793,9 @@ impl ExtensionControl for ControlPlaneGrpc {
     ) -> Result<tonic::Response<zen_agent_proto::control::PreviewSkillDailyPlanReply>, tonic::Status>
     {
         let request = request.into_inner();
-        let snapshot = self
-            .app
-            .extensions()
-            .preview_skill_daily_plan(zen_agent_app::PreviewSkillDailyPlanRequest {
-                workspace_id: request.workspace_id,
-                focus_skill_name: request.focus_skill_name,
-                prompt_preview: request.prompt_preview,
-                active_skill_names: request.active_skill_names,
-                limit: request.limit,
-            })
-            .await
-            .map_err(map_skill_daily_plan_error)?;
         Ok(tonic::Response::new(
             zen_agent_proto::control::PreviewSkillDailyPlanReply {
-                snapshot: Some(map_skill_daily_plan_snapshot(&snapshot)?),
+                snapshot: Some(self.project_skill_daily_plan(request).await?),
             },
         ))
     }
@@ -1443,4 +1431,3 @@ impl ExtensionControl for ControlPlaneGrpc {
         ))
     }
 }
-

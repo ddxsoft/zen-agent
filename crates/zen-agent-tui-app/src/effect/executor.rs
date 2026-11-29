@@ -930,35 +930,13 @@ impl EffectHandler for TypedClientEffectHandler {
                             .ok(),
                         None => None,
                     };
-                    let active_skill_names = session_state
-                        .as_ref()
-                        .map(|value| {
-                            value
-                                .active
-                                .iter()
-                                .map(|item| item.stable_skill_name.clone())
-                                .collect()
-                        })
-                        .unwrap_or_default();
-                    let daily = zen_agent_client::skill::preview_skill_daily_plan(
-                        self.endpoint.clone(),
-                        zen_agent_client::skill::PreviewSkillDailyPlanRequest {
-                            workspace_id: catalog.scope.workspace_id.clone(),
-                            focus_skill_name: None,
-                            prompt_preview: None,
-                            active_skill_names,
-                            limit: 100,
-                        },
-                    )
-                    .await
-                    .ok();
                     // Opening a page must never prepare a persistent proposal.
                     let preview: Option<zen_agent_client::SkillPreviewSnapshot> = None;
                     let mut projection = ProjectionSession::new("operator:skills");
                     let document = project_operator_skills(
                         &catalog,
                         session_state.as_ref(),
-                        daily.as_ref(),
+                        None,
                         preview.as_ref(),
                         &mut projection,
                     );

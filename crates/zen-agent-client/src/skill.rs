@@ -1,7 +1,5 @@
 use crate::error::ClientError;
-use crate::mapping::{
-    map_learning_intent_snapshot, map_skill_daily_plan_snapshot, missing_skill_daily_plan_field,
-};
+use crate::mapping::map_learning_intent_snapshot;
 use crate::snapshots::{
     LearningIntentSnapshot, SessionSkillMutationSnapshot, SessionSkillStateSnapshot,
     SkillCandidateSnapshot, SkillCatalogExplainSnapshot, SkillCatalogProjectionSnapshot,
@@ -11,10 +9,8 @@ use crate::snapshots::{
     SkillRegistryEntrySnapshot,
 };
 use zen_agent_proto::control::{
-    extension_control_client::ExtensionControlClient,
     learning_intent_control_client::LearningIntentControlClient, ListLearningIntentsRequest,
-    PreviewSkillDailyPlanRequest as ProtoPreviewSkillDailyPlanRequest, ReviewLearningIntentRequest,
-    RouteLearningIntentRequest,
+    ReviewLearningIntentRequest, RouteLearningIntentRequest,
 };
 
 pub async fn list_skill_catalog(
@@ -150,24 +146,10 @@ pub async fn preview_skill_daily_plan(
     endpoint: String,
     request: PreviewSkillDailyPlanRequest,
 ) -> Result<SkillDailyPlanSnapshot, ClientError> {
-    let channel = crate::connect::connect_channel(endpoint.as_str()).await?;
-    let mut extensions = ExtensionControlClient::new(channel);
-    let reply = extensions
-        .preview_skill_daily_plan(ProtoPreviewSkillDailyPlanRequest {
-            workspace_id: request.workspace_id,
-            focus_skill_name: request.focus_skill_name,
-            prompt_preview: request.prompt_preview,
-            active_skill_names: request.active_skill_names,
-            limit: request.limit,
-        })
+    crate::SkillClient::connect(&endpoint)
+        .await?
+        .preview_skill_daily_plan(request)
         .await
-        .map_err(crate::connect::map_status)?
-        .into_inner();
-    map_skill_daily_plan_snapshot(
-        reply
-            .snapshot
-            .ok_or_else(|| missing_skill_daily_plan_field("snapshot"))?,
-    )
 }
 pub async fn list_skill_packages(
     endpoint: String,

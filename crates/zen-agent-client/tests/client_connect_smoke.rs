@@ -973,6 +973,35 @@ macro_rules! recording_skill_control {
      unsupported { $( $other:ident($other_request:ident) -> $other_reply:ident; )* }) => {
         #[tonic::async_trait]
         impl SkillControl for RecordingExtensionControl {
+            async fn get_skill_usage(
+                &self,
+                request: tonic::Request<wire::GetSkillUsageRequest>,
+            ) -> Result<tonic::Response<wire::GetSkillUsageReply>, tonic::Status> {
+                let request = request.into_inner();
+                let plan = request.daily_plan.ok_or_else(|| {
+                    tonic::Status::unimplemented("outside fixture coverage")
+                })?;
+                assert!(request.session_id.is_none());
+                assert_eq!(request.page_size, 0);
+                assert!(request.page_token.is_none());
+                assert!(!request.refresh);
+                let reply = ExtensionControl::preview_skill_daily_plan(
+                    self,
+                    tonic::Request::new(wire::PreviewSkillDailyPlanRequest {
+                        workspace_id: request.workspace_id.unwrap_or_default(),
+                        focus_skill_name: plan.focus_skill_name,
+                        prompt_preview: plan.prompt_preview,
+                        active_skill_names: plan.active_skill_names,
+                        limit: plan.limit,
+                    }),
+                )
+                .await?
+                .into_inner();
+                Ok(tonic::Response::new(wire::GetSkillUsageReply {
+                    snapshot: None,
+                    daily_plan: reply.snapshot,
+                }))
+            }
             $(
                 async fn $name(
                     &self,
@@ -1010,7 +1039,6 @@ recording_skill_control! {
         view_skill_package_file(ViewSkillPackageFileRequest) -> ViewSkillPackageFileReply;
         set_skill_package_state(SetSkillPackageStateRequest) -> SetSkillPackageStateReply;
         explain_skill_package(ExplainSkillPackageRequest) -> ExplainSkillPackageReply;
-        get_skill_usage(GetSkillUsageRequest) -> GetSkillUsageReply;
         prepare_skill_use(PrepareSkillUseRequest) -> PrepareSkillUseReply;
         confirm_skill_use(ConfirmSkillUseRequest) -> ConfirmSkillUseReply;
         preview_skill_for_session(PreviewSkillForSessionRequest) -> PreviewSkillForSessionReply;

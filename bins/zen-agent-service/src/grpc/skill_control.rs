@@ -13,6 +13,25 @@ fn parse_optional_workspace_id(value: Option<String>) -> Option<zen_agent_domain
 }
 
 impl ControlPlaneGrpc {
+    pub(super) async fn project_skill_daily_plan(
+        &self,
+        request: PreviewSkillDailyPlanRequest,
+    ) -> Result<SkillDailyPlanSnapshot, tonic::Status> {
+        let snapshot = self
+            .app
+            .extensions()
+            .preview_skill_daily_plan(zen_agent_app::PreviewSkillDailyPlanRequest {
+                workspace_id: request.workspace_id,
+                focus_skill_name: request.focus_skill_name,
+                prompt_preview: request.prompt_preview,
+                active_skill_names: request.active_skill_names,
+                limit: request.limit,
+            })
+            .await
+            .map_err(mappers::map_skill_daily_plan_error)?;
+        mappers::map_skill_daily_plan_snapshot(&snapshot)
+    }
+
     async fn record_team_skill_audit(
         &self,
         actor: &zen_agent_domain::ActorContext,
@@ -189,8 +208,34 @@ impl SkillControl for ControlPlaneGrpc {
 
     async fn get_skill_usage(
         &self,
-        request: tonic::Request<GetSkillUsageRequest>,
+        mut request: tonic::Request<GetSkillUsageRequest>,
     ) -> Result<tonic::Response<GetSkillUsageReply>, tonic::Status> {
+        if let Some(plan) = request.get_mut().daily_plan.take() {
+            self.resource_actor(&request)?;
+            let req = request.into_inner();
+            if req.session_id.is_some()
+                || req.page_size != 0
+                || req.page_token.is_some()
+                || req.refresh
+            {
+                return Err(tonic::Status::invalid_argument(
+                    "daily plan cannot be combined with session, pagination or refresh options",
+                ));
+            }
+            let snapshot = self
+                .project_skill_daily_plan(PreviewSkillDailyPlanRequest {
+                    workspace_id: req.workspace_id.unwrap_or_else(|| "default".to_owned()),
+                    focus_skill_name: plan.focus_skill_name,
+                    prompt_preview: plan.prompt_preview,
+                    active_skill_names: plan.active_skill_names,
+                    limit: plan.limit,
+                })
+                .await?;
+            return Ok(tonic::Response::new(GetSkillUsageReply {
+                snapshot: None,
+                daily_plan: Some(snapshot),
+            }));
+        }
         if let Some(session_id) = request
             .get_ref()
             .session_id
@@ -243,6 +288,7 @@ impl SkillControl for ControlPlaneGrpc {
         };
         Ok(tonic::Response::new(GetSkillUsageReply {
             snapshot: Some(skill_usage::map_session_skill_usage_snapshot(&snapshot)),
+            daily_plan: None,
         }))
     }
 

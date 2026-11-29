@@ -46,16 +46,26 @@ enum SkillFeedbackPolarityKind {
   SKILL_FEEDBACK_POLARITY_KIND_NEEDS_REVIEW = 3;
 }
 
+message SkillDailyPlanQuery {
+  optional string focus_skill_name = 1;
+  optional string prompt_preview = 2;
+  repeated string active_skill_names = 3;
+  uint32 limit = 4;
+}
+
 message GetSkillUsageRequest {
   optional string session_id = 1;
   optional string workspace_id = 2;
   uint32 page_size = 3;
   optional string page_token = 4;
   bool refresh = 5;
+  // Workspace plan preview. Leave session_id, page_size, page_token and refresh unset.
+  SkillDailyPlanQuery daily_plan = 6;
 }
 
 message GetSkillUsageReply {
   SessionSkillUsageSnapshot snapshot = 1;
+  SkillDailyPlanSnapshot daily_plan = 2;
 }
 
 // Unified v0.26.0 Skill Control Plane service consolidating catalog, packages,

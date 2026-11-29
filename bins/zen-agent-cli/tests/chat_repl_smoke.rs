@@ -525,7 +525,7 @@ async fn skill_daily_recommend_chat_recent_prompt_and_no_prompt_paths() -> anyho
 
 #[tokio::test]
 async fn skill_daily_chat_skills_and_explain_render_daily_plan() -> anyhow::Result<()> {
-    let (endpoint, shutdown_tx, server_task) = support::spawn_test_server().await?;
+    let (endpoint, shutdown_tx, server_task) = support::spawn_unified_skill_test_server().await?;
     let mut reader = VecChatLineReader::from_lines([
         "review rust code",
         "/skills",
@@ -568,6 +568,51 @@ async fn skill_daily_chat_skills_and_explain_render_daily_plan() -> anyhow::Resu
     assert_eq!(requests[1].prompt_preview, None);
 
     support::shutdown_test_server(shutdown_tx, server_task).await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn skill_usage_rejects_mixed_daily_plan_and_usage_queries() -> anyhow::Result<()> {
+    use zen_agent_proto::control::{
+        skill_control_client::SkillControlClient, GetSkillUsageRequest, SkillDailyPlanQuery,
+    };
+    let (endpoint, shutdown, task) = support::spawn_unified_skill_test_server().await?;
+    let session = support::start_session(endpoint.clone()).await?;
+    let mut client = SkillControlClient::connect(endpoint).await?;
+    let plan = SkillDailyPlanQuery {
+        focus_skill_name: Some("skill.cli-e2e".into()),
+        limit: 1,
+        ..Default::default()
+    };
+    for query in [
+        GetSkillUsageRequest {
+            session_id: Some(session),
+            ..Default::default()
+        },
+        GetSkillUsageRequest {
+            page_size: 1,
+            ..Default::default()
+        },
+        GetSkillUsageRequest {
+            page_token: Some("cursor".into()),
+            ..Default::default()
+        },
+        GetSkillUsageRequest {
+            refresh: true,
+            ..Default::default()
+        },
+    ] {
+        let error = client
+            .get_skill_usage(GetSkillUsageRequest {
+                workspace_id: Some("default".into()),
+                daily_plan: Some(plan.clone()),
+                ..query
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(error.code(), tonic::Code::InvalidArgument);
+    }
+    support::shutdown_test_server(shutdown, task).await?;
     Ok(())
 }
 

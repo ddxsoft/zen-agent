@@ -5,14 +5,15 @@ use crate::error::ClientError;
 use crate::mapping::{
     map_session_skill_mutation_snapshot, map_session_skill_state_snapshot,
     map_skill_catalog_explain_snapshot, map_skill_catalog_projection_snapshot,
-    map_skill_package_explanation_snapshot, map_skill_package_file_view_snapshot,
-    map_skill_package_inspect_snapshot, map_skill_package_state_snapshot,
-    map_skill_package_summary_snapshot, map_skill_preview_snapshot,
-    map_skill_recommendation_snapshot, map_skill_registry_entry_snapshot,
+    map_skill_daily_plan_snapshot, map_skill_package_explanation_snapshot,
+    map_skill_package_file_view_snapshot, map_skill_package_inspect_snapshot,
+    map_skill_package_state_snapshot, map_skill_package_summary_snapshot,
+    map_skill_preview_snapshot, map_skill_recommendation_snapshot,
+    map_skill_registry_entry_snapshot, missing_skill_daily_plan_field,
 };
 use crate::skill::{
-    AttachSessionSkillRequest, DetachSessionSkillRequest, PreviewSkillForSessionRequest,
-    RecommendSkillsRequest, ResolveSkillAttachmentProposalRequest,
+    AttachSessionSkillRequest, DetachSessionSkillRequest, PreviewSkillDailyPlanRequest,
+    PreviewSkillForSessionRequest, RecommendSkillsRequest, ResolveSkillAttachmentProposalRequest,
 };
 use crate::skill_usage::{
     ConfirmSkillUseRequest, GetSkillUsageRequest, PrepareSkillUseRequest,
@@ -20,9 +21,10 @@ use crate::skill_usage::{
 };
 use crate::snapshots::{
     SessionSkillMutationSnapshot, SessionSkillStateSnapshot, SkillCatalogExplainSnapshot,
-    SkillCatalogProjectionSnapshot, SkillPackageExplanationSnapshot, SkillPackageFileViewSnapshot,
-    SkillPackageInspectSnapshot, SkillPackageStateSnapshot, SkillPackageSummarySnapshot,
-    SkillPreviewSnapshot, SkillRecommendationSnapshot, SkillRegistryEntrySnapshot,
+    SkillCatalogProjectionSnapshot, SkillDailyPlanSnapshot, SkillPackageExplanationSnapshot,
+    SkillPackageFileViewSnapshot, SkillPackageInspectSnapshot, SkillPackageStateSnapshot,
+    SkillPackageSummarySnapshot, SkillPreviewSnapshot, SkillRecommendationSnapshot,
+    SkillRegistryEntrySnapshot,
 };
 use zen_agent_proto::control as wire;
 use zen_agent_proto::control::skill_control_client::SkillControlClient;
@@ -130,6 +132,7 @@ impl SkillClient {
                 page_size: request.page_size,
                 page_token: request.page_token,
                 refresh: request.refresh,
+                daily_plan: None,
             })
             .await
             .map_err(crate::map_status)?
@@ -144,6 +147,32 @@ impl SkillClient {
             }
         }
         Ok(snapshot)
+    }
+
+    pub async fn preview_skill_daily_plan(
+        &self,
+        request: PreviewSkillDailyPlanRequest,
+    ) -> Result<SkillDailyPlanSnapshot, ClientError> {
+        let reply = self
+            .rpc()
+            .get_skill_usage(wire::GetSkillUsageRequest {
+                workspace_id: Some(request.workspace_id),
+                daily_plan: Some(wire::SkillDailyPlanQuery {
+                    focus_skill_name: request.focus_skill_name,
+                    prompt_preview: request.prompt_preview,
+                    active_skill_names: request.active_skill_names,
+                    limit: request.limit,
+                }),
+                ..Default::default()
+            })
+            .await
+            .map_err(crate::map_status)?
+            .into_inner();
+        map_skill_daily_plan_snapshot(
+            reply
+                .daily_plan
+                .ok_or_else(|| missing_skill_daily_plan_field("snapshot"))?,
+        )
     }
 
     pub async fn prepare_skill_use(
