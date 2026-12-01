@@ -44,6 +44,7 @@ mod memory_recall;
 mod model_reliability;
 mod policy;
 mod policy_tool_approval;
+mod policy_tool_workspace;
 mod profile;
 mod provider_error;
 mod provider_profile;
@@ -424,6 +425,9 @@ pub use policy_tool_approval::{
     StructuredApprovalContinuation, MAX_POLICY_TOOL_BINDING_BYTES, MAX_POLICY_TOOL_INPUT_BYTES,
     MAX_SCOPED_CONTINUATION_BYTES, POLICY_TOOL_ONCE_REASON_CODE, POLICY_TOOL_SESSION_REASON_CODE,
     RESERVED_APPROVAL_INPUT_KEYS,
+};
+pub use policy_tool_workspace::{
+    POLICY_TOOL_WORKSPACE_SESSION_POLICY_REVISION, POLICY_TOOL_WORKSPACE_SESSION_REASON_CODE,
 };
 pub use profile::{
     ProfileFact, ProfileFactId, ProfileFactKind, ProfileFactScope, ProfileFactState,

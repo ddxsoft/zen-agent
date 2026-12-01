@@ -165,15 +165,22 @@ impl ApprovalAuthorityStorePort for SqliteApprovalAuthorityStore {
         &self,
         request: ScopedApprovalRequestRecord,
     ) -> Result<CreateScopedApprovalOutcome> {
-        anyhow::ensure!(request.approver_route == zen_agent_domain::ApproverRoute::SelfApproval,
-            "approval.route_requires_sealed_policy_input");
+        anyhow::ensure!(
+            request.approver_route == zen_agent_domain::ApproverRoute::SelfApproval,
+            "approval.route_requires_sealed_policy_input"
+        );
         if request.tool_name == "brokered.output.apply" {
             bail!("brokered output request requires an atomic candidate binding");
         }
         if request
             .reason_codes
             .contains(zen_agent_domain::POLICY_TOOL_ONCE_REASON_CODE)
-            || request.reason_codes.contains(zen_agent_domain::POLICY_TOOL_SESSION_REASON_CODE)
+            || request
+                .reason_codes
+                .contains(zen_agent_domain::POLICY_TOOL_SESSION_REASON_CODE)
+            || request
+                .reason_codes
+                .contains(zen_agent_domain::POLICY_TOOL_WORKSPACE_SESSION_REASON_CODE)
         {
             bail!("policy tool request requires an atomic replay-input binding");
         }
@@ -242,6 +249,9 @@ impl ApprovalAuthorityStorePort for SqliteApprovalAuthorityStore {
             || request
                 .reason_codes
                 .contains(zen_agent_domain::POLICY_TOOL_SESSION_REASON_CODE)
+            || request
+                .reason_codes
+                .contains(zen_agent_domain::POLICY_TOOL_WORKSPACE_SESSION_REASON_CODE)
         {
             bail!("policy tool request requires an atomic replay-input binding");
         }
@@ -333,12 +343,11 @@ impl ApprovalAuthorityStorePort for SqliteApprovalAuthorityStore {
         &self,
         request_id: &ScopedApprovalRequestId,
     ) -> Result<bool> {
-        let changed = sqlx::query(
-            "DELETE FROM scoped_process_continuations_v1 WHERE request_id = ?",
-        )
-        .bind(request_id.to_string())
-        .execute(&self.pool)
-        .await?;
+        let changed =
+            sqlx::query("DELETE FROM scoped_process_continuations_v1 WHERE request_id = ?")
+                .bind(request_id.to_string())
+                .execute(&self.pool)
+                .await?;
         Ok(changed.rows_affected() > 0)
     }
 
@@ -362,8 +371,10 @@ impl ApprovalAuthorityStorePort for SqliteApprovalAuthorityStore {
         request: ScopedApprovalRequestRecord,
         binding: PendingBrokeredOutputBinding,
     ) -> Result<CreateScopedApprovalOutcome> {
-        anyhow::ensure!(request.approver_route == zen_agent_domain::ApproverRoute::SelfApproval,
-            "approval.route_requires_sealed_policy_input");
+        anyhow::ensure!(
+            request.approver_route == zen_agent_domain::ApproverRoute::SelfApproval,
+            "approval.route_requires_sealed_policy_input"
+        );
         request.validate(&self.ttl_policy)?;
         binding.validate_request(&request)?;
         if request.state != ApprovalRequestLifecycle::Pending
@@ -562,6 +573,17 @@ impl ApprovalAuthorityStorePort for SqliteApprovalAuthorityStore {
         super::policy_tool_approval_store::get_policy_tool_binding(self, request_id).await
     }
 
+    async fn create_policy_tool_workspace_session_request(
+        &self,
+        request: ScopedApprovalRequestRecord,
+        binding: zen_agent_domain::PolicyToolReplayInput,
+    ) -> Result<CreateScopedApprovalOutcome> {
+        super::policy_tool_approval_store::create_policy_tool_workspace_session_request(
+            self, request, binding,
+        )
+        .await
+    }
+
     async fn consume_policy_tool_request(
         &self,
         command: zen_agent_domain::ConsumePolicyToolCommand,
@@ -569,12 +591,34 @@ impl ApprovalAuthorityStorePort for SqliteApprovalAuthorityStore {
         super::policy_tool_approval_store::consume_policy_tool_request(self, command).await
     }
 
+    async fn authorize_policy_tool_workspace_session_from_grant(
+        &self,
+        request_id: &ScopedApprovalRequestId,
+        now: OffsetDateTime,
+    ) -> Result<Option<zen_agent_domain::PolicyToolReplayInput>> {
+        super::policy_tool_approval_store::authorize_policy_tool_workspace_session_from_grant(
+            self, request_id, now,
+        )
+        .await
+    }
+
+    async fn consume_policy_tool_workspace_session_request(
+        &self,
+        command: zen_agent_domain::ConsumePolicyToolCommand,
+    ) -> Result<ConsumePolicyToolOutcome> {
+        super::policy_tool_approval_store::consume_policy_tool_workspace_session_request(
+            self, command,
+        )
+        .await
+    }
+
     async fn consume_session_program_request(
         &self,
         command: zen_agent_domain::ConsumePolicyToolCommand,
         coverage: zen_agent_domain::GrantCoverageRequest,
     ) -> Result<ConsumePolicyToolOutcome> {
-        super::policy_tool_approval_store::consume_session_program_request(self, command, coverage).await
+        super::policy_tool_approval_store::consume_session_program_request(self, command, coverage)
+            .await
     }
 
     async fn consume_prompt_request(
@@ -1572,6 +1616,31 @@ pub(super) async fn consume_scoped_once(
     require_policy_binding: bool,
     trusted_actor: Option<&zen_agent_domain::ActorContext>,
 ) -> Result<ScopedOnceConsumeOutcome> {
+    consume_scoped_once_for_scope(
+        connection,
+        request_id,
+        expected_updated_at,
+        expected_breaker_epoch,
+        now,
+        ttl_policy,
+        require_policy_binding,
+        trusted_actor,
+        ApprovalScope::Once,
+    )
+    .await
+}
+
+pub(super) async fn consume_scoped_once_for_scope(
+    connection: &mut sqlx::pool::PoolConnection<sqlx::Sqlite>,
+    request_id: &ScopedApprovalRequestId,
+    expected_updated_at: OffsetDateTime,
+    expected_breaker_epoch: u64,
+    now: OffsetDateTime,
+    ttl_policy: &ApprovalTtlPolicy,
+    require_policy_binding: bool,
+    trusted_actor: Option<&zen_agent_domain::ActorContext>,
+    expected_scope: ApprovalScope,
+) -> Result<ScopedOnceConsumeOutcome> {
     super::team_execution::authorize_approval(&mut **connection, request_id, trusted_actor).await?;
     let Some(row) = sqlx::query("SELECT * FROM scoped_approval_requests_v1 WHERE request_id = ?")
         .bind(request_id.to_string())
@@ -1591,7 +1660,7 @@ pub(super) async fn consume_scoped_once(
             reason_code: "approval.consume.not_approved",
         });
     }
-    if current.effective_scope != Some(ApprovalScope::Once) {
+    if current.effective_scope != Some(expected_scope) {
         return Ok(ScopedOnceConsumeOutcome::Rejected {
             reason_code: "approval.consume.once_required",
         });
@@ -2116,7 +2185,7 @@ pub(super) async fn load_request_row(
         .map_err(Into::into)
 }
 
-async fn update_request_decision(
+pub(super) async fn update_request_decision(
     connection: &mut sqlx::pool::PoolConnection<sqlx::Sqlite>,
     request_id: &ScopedApprovalRequestId,
     state: ApprovalRequestLifecycle,
@@ -2291,9 +2360,14 @@ pub(crate) fn map_scoped_request_row(
         tool_call_id: row.try_get("tool_call_id")?,
         origin: parse_origin(row.try_get::<&str, _>("origin")?)?,
         operator_routing_identity: row.try_get("operator_routing_identity")?,
-        approver_route: zen_agent_domain::ApproverRoute::from_persistence(row.try_get("approver_route")?)?,
-        target_project_id: row.try_get::<Option<&str>, _>("target_project_id")?
-            .map(|value| parse_uuid(value, "target project identity").map(zen_agent_domain::ProjectId))
+        approver_route: zen_agent_domain::ApproverRoute::from_persistence(
+            row.try_get("approver_route")?,
+        )?,
+        target_project_id: row
+            .try_get::<Option<&str>, _>("target_project_id")?
+            .map(|value| {
+                parse_uuid(value, "target project identity").map(zen_agent_domain::ProjectId)
+            })
             .transpose()?,
         tool_name: row.try_get("tool_name")?,
         tool_descriptor_digest: parse_digest(&row, "tool_descriptor_digest")?,

@@ -13,19 +13,22 @@ use zen_agent_adapters::{
     migrate_approval_authority_v0200, SqliteApprovalAuthorityStore, SqliteRuntimeStateStore,
 };
 use zen_agent_domain::{
-    ApprovalMode, ApprovalRequestLifecycle, ApprovalScope, ApprovalTtlPolicy, BackendGeneration,
-    BackendKind, BrokeredOutputCandidateEvidence, ConsumePolicyToolCommand, EnvironmentPolicy,
-    ExecutionEffectKind, ExecutionIdentity, ExecutionOrigin, GrantScope, GrantScopeInput,
-    LeaseNonce, LeaseOwnerToken, MountAccess, MountRule, NetworkMode, PolicyToolReplayInput,
-    ResourceBinding, ResourceIdentity, ResourceLimits, RiskClass, SandboxArtifactIdentity,
-    ScopedApprovalRequestId, ScopedApprovalRequestRecord, SecurityDigest, SessionId, TaskId,
-    ToolCallId, POLICY_TOOL_ONCE_REASON_CODE,
+    ApprovalMode, ApprovalPresentationV1, ApprovalRequestLifecycle, ApprovalScope,
+    ApprovalTtlPolicy, BackendGeneration, BackendKind, BrokeredOutputCandidateEvidence,
+    ConsumePolicyToolCommand, EnvironmentPolicy, ExecutionEffectKind, ExecutionIdentity,
+    ExecutionOrigin, GrantCoverageRequest, GrantScope, GrantScopeInput, LeaseNonce,
+    LeaseOwnerToken, MountAccess, MountRule, NetworkMode, PolicyToolReplayInput, ResourceBinding,
+    ResourceIdentity, ResourceLimits, RiskClass, SandboxArtifactIdentity, ScopedApprovalRequestId,
+    ScopedApprovalRequestRecord, SecurityDigest, SessionId, TaskId, ToolCallId,
+    POLICY_TOOL_ONCE_REASON_CODE, POLICY_TOOL_WORKSPACE_SESSION_POLICY_REVISION,
+    POLICY_TOOL_WORKSPACE_SESSION_REASON_CODE,
 };
 use zen_agent_ports::{
     ApprovalAuthorityStorePort, ApprovalDecision, BeginExecutionIntentCommand,
     BeginExecutionIntentOutcome, ConsumePolicyToolOutcome, ConsumePromptOutcome,
     CreateScopedApprovalOutcome, DecideScopedApprovalCommand, DecideScopedApprovalOutcome,
-    ExecutionAuthority, PendingBrokeredOutputBinding, TransitionScopedRequestCommand,
+    ExecutionAuthority, GrantRevocationOutcome, PendingBrokeredOutputBinding, ReusableGrantOutcome,
+    ReusableGrantQuery, RevokeGrantCommand, TransitionScopedRequestCommand,
     TransitionScopedRequestOutcome,
 };
 
@@ -184,6 +187,130 @@ fn policy_fixture(
         continuation: None,
     };
     (request, binding)
+}
+
+fn workspace_session_fixture(
+    now: OffsetDateTime,
+    root: &Path,
+) -> Result<(
+    ScopedApprovalRequestRecord,
+    PolicyToolReplayInput,
+    GrantScope,
+    GrantCoverageRequest,
+)> {
+    workspace_session_fixture_for_session(now, root, SessionId(uuid::Uuid::new_v4()))
+}
+
+fn workspace_session_fixture_for_session(
+    now: OffsetDateTime,
+    root: &Path,
+    session_id: SessionId,
+) -> Result<(
+    ScopedApprovalRequestRecord,
+    PolicyToolReplayInput,
+    GrantScope,
+    GrantCoverageRequest,
+)> {
+    workspace_session_fixture_with_grant_ttl(now, root, session_id, Duration::hours(1))
+}
+
+fn workspace_session_fixture_with_grant_ttl(
+    now: OffsetDateTime,
+    root: &Path,
+    session_id: SessionId,
+    grant_ttl: Duration,
+) -> Result<(
+    ScopedApprovalRequestRecord,
+    PolicyToolReplayInput,
+    GrantScope,
+    GrantCoverageRequest,
+)> {
+    let (mut request, binding) = policy_fixture(now, root);
+    request.session_id = session_id;
+    let authorization_root = ResourceBinding::new(
+        root.to_string_lossy().into_owned(),
+        ResourceIdentity::linux(1, 1, 1, 1, None)?,
+    )?;
+    let resources = ResourceLimits::new(
+        2000,
+        4 * 1024 * 1024 * 1024,
+        256,
+        512 * 1024 * 1024,
+        1024 * 1024,
+        1024 * 1024,
+        1024 * 1024,
+        60_000,
+        1024 * 1024,
+        1024 * 1024,
+    )?;
+    request.policy_revision = POLICY_TOOL_WORKSPACE_SESSION_POLICY_REVISION.to_owned();
+    let grant = GrantScope::new(
+        GrantScopeInput {
+            schema_revision: 1,
+            policy_revision: request.policy_revision.clone(),
+            scope: ApprovalScope::Session,
+            session_id: Some(request.session_id.0.to_string()),
+            workspace_id: "workspace-1".to_owned(),
+            allowed_tool_family: request.tool_name.clone(),
+            allowed_tool_family_digest: request.tool_descriptor_digest.clone(),
+            process_operation: None,
+            process_executable: None,
+            process_contract_digest: None,
+            allowed_risk_classes: request.risk_classes.clone(),
+            approval_ceiling: ApprovalMode::Approve,
+            backend: request.backend,
+            backend_trust_revision: "personal-workspace-v1".to_owned(),
+            authorization_root: authorization_root.clone(),
+            mount_ceiling: vec![],
+            network_ceiling: NetworkMode::None,
+            environment_ceiling: EnvironmentPolicy::empty(),
+            resource_ceiling: resources.clone(),
+            brokered_writeback: false,
+            normalized_action_digest: None,
+            expires_at: now + grant_ttl,
+        },
+        now,
+        &ttl_policy(),
+    )?;
+    request.candidate_grant_scope_json = Some(grant.to_persistence_json()?);
+    request.candidate_grant_scope_digest = Some(grant.grant_scope_digest().clone());
+    request.requested_scope = ApprovalScope::Session;
+    request.legal_scopes = [ApprovalScope::Once, ApprovalScope::Session]
+        .into_iter()
+        .collect();
+    request.reason_codes = [POLICY_TOOL_WORKSPACE_SESSION_REASON_CODE.to_owned()]
+        .into_iter()
+        .collect();
+    request.summary = ApprovalPresentationV1::from_exact_binding(
+        &request.tool_name,
+        &request.execution_plan_digest,
+        Some(&grant),
+    )?;
+    let coverage = GrantCoverageRequest {
+        presented_grant_scope_digest: grant.grant_scope_digest().clone(),
+        schema_revision: 1,
+        policy_revision: request.policy_revision.clone(),
+        scope: ApprovalScope::Session,
+        session_id: Some(request.session_id.0.to_string()),
+        workspace_id: "workspace-1".to_owned(),
+        allowed_tool_family: request.tool_name.clone(),
+        allowed_tool_family_digest: request.tool_descriptor_digest.clone(),
+        process_operation: None,
+        process_executable: None,
+        process_contract_digest: None,
+        risk_classes: request.risk_classes.clone(),
+        resolved_decision: ApprovalMode::Approve,
+        backend: request.backend,
+        backend_trust_revision: "personal-workspace-v1".to_owned(),
+        authorization_root,
+        requested_mounts: vec![],
+        network: NetworkMode::None,
+        environment: EnvironmentPolicy::empty(),
+        resources,
+        brokered_writeback: false,
+        normalized_action_digest: None,
+    };
+    Ok((request, binding, grant, coverage))
 }
 
 fn output_fixture(
@@ -1040,5 +1167,325 @@ async fn prompt_consume_refuses_binding_backed_or_expired_or_open_gate_requests(
             if reason_code == "approval.consume.audit_unavailable"
     ));
     assert_approved_unchanged(&harness.store, &approved_live).await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn policy_tool_store_accepts_workspace_session_candidate_and_finds_grant() -> Result<()> {
+    let store = TestStore::new().await?;
+    let now = OffsetDateTime::now_utc();
+    let (request, binding, grant, coverage) = workspace_session_fixture(now, store.root())?;
+
+    let created = store
+        .store
+        .create_policy_tool_workspace_session_request(request, binding)
+        .await?;
+    let request = match created {
+        CreateScopedApprovalOutcome::Created(record)
+        | CreateScopedApprovalOutcome::Duplicate(record) => record,
+        CreateScopedApprovalOutcome::Conflict => bail!("workspace session request conflict"),
+    };
+
+    let decided = store
+        .store
+        .decide_scoped_request(DecideScopedApprovalCommand {
+            trusted_actor: None,
+            request_id: request.request_id.clone(),
+            expected_updated_at: request.updated_at,
+            decision: ApprovalDecision::Approve,
+            selected_scope: ApprovalScope::Session,
+            actor: "phase1".to_owned(),
+            note: "phase1 workspace session grant".to_owned(),
+            ttl_policy: ttl_policy(),
+            now: now + Duration::seconds(1),
+        })
+        .await?;
+    assert!(
+        matches!(decided, DecideScopedApprovalOutcome::Resolved(_)),
+        "unexpected decision outcome: {decided:?}"
+    );
+
+    let found = store
+        .store
+        .find_reusable_grant(ReusableGrantQuery {
+            grant_scope_digest: grant.grant_scope_digest().clone(),
+            coverage,
+            ttl_policy: ttl_policy(),
+            now: now + Duration::seconds(2),
+        })
+        .await?;
+    assert!(
+        matches!(found, ReusableGrantOutcome::Covered(_)),
+        "unexpected reusable grant outcome: {found:?}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn policy_tool_store_once_path_rejects_workspace_session_candidate() -> Result<()> {
+    let store = TestStore::new().await?;
+    let now = OffsetDateTime::now_utc();
+    let (request, binding, _grant, _coverage) = workspace_session_fixture(now, store.root())?;
+
+    let error = store
+        .store
+        .create_policy_tool_request(request, binding)
+        .await
+        .expect_err("the once path must reject a reusable candidate");
+    assert!(
+        error
+            .to_string()
+            .contains("requires the policy_tool_once reason code"),
+        "unexpected error: {error}"
+    );
+
+    // The generic scoped-request path still requires a process/replay binding, so
+    // it cannot be reused as-is for an in-process filesystem write.
+    let (request, _binding, _grant, _coverage) = workspace_session_fixture(now, store.root())?;
+    let error = store
+        .store
+        .create_scoped_request(request)
+        .await
+        .expect_err("generic scoped request must require a replay binding");
+    assert!(
+        error.to_string().contains("atomic replay-input binding"),
+        "unexpected error: {error}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn workspace_session_grant_authorizes_second_request_without_approval() -> Result<()> {
+    let store = TestStore::new().await?;
+    let now = OffsetDateTime::now_utc();
+    let (first_request, first_binding, _grant, _coverage) =
+        workspace_session_fixture(now, store.root())?;
+    let first = match store
+        .store
+        .create_policy_tool_workspace_session_request(first_request, first_binding)
+        .await?
+    {
+        CreateScopedApprovalOutcome::Created(record)
+        | CreateScopedApprovalOutcome::Duplicate(record) => record,
+        CreateScopedApprovalOutcome::Conflict => bail!("first workspace request conflict"),
+    };
+    let decided = store
+        .store
+        .decide_scoped_request(DecideScopedApprovalCommand {
+            trusted_actor: None,
+            request_id: first.request_id.clone(),
+            expected_updated_at: first.updated_at,
+            decision: ApprovalDecision::Approve,
+            selected_scope: ApprovalScope::Session,
+            actor: "phase2".to_owned(),
+            note: "phase2 workspace session grant".to_owned(),
+            ttl_policy: ttl_policy(),
+            now: now + Duration::seconds(1),
+        })
+        .await?;
+    assert!(matches!(decided, DecideScopedApprovalOutcome::Resolved(_)));
+
+    let (second_request, second_binding, grant, coverage) = workspace_session_fixture_for_session(
+        now + Duration::seconds(2),
+        store.root(),
+        first.session_id.clone(),
+    )?;
+    let second = match store
+        .store
+        .create_policy_tool_workspace_session_request(second_request, second_binding)
+        .await?
+    {
+        CreateScopedApprovalOutcome::Created(record)
+        | CreateScopedApprovalOutcome::Duplicate(record) => record,
+        CreateScopedApprovalOutcome::Conflict => bail!("second workspace request conflict"),
+    };
+
+    let authorized = store
+        .store
+        .authorize_policy_tool_workspace_session_from_grant(
+            &second.request_id,
+            now + Duration::seconds(3),
+        )
+        .await?;
+    assert!(
+        authorized.is_some(),
+        "second request should reuse the grant"
+    );
+    let consumed = store
+        .store
+        .get_scoped_request(&second.request_id)
+        .await?
+        .expect("second request");
+    assert_eq!(consumed.state, ApprovalRequestLifecycle::Consumed);
+    assert_eq!(consumed.effective_scope, Some(ApprovalScope::Session));
+
+    let found = store
+        .store
+        .find_reusable_grant(ReusableGrantQuery {
+            grant_scope_digest: grant.grant_scope_digest().clone(),
+            coverage,
+            ttl_policy: ttl_policy(),
+            now: now + Duration::seconds(4),
+        })
+        .await?;
+    match found {
+        ReusableGrantOutcome::Covered(grant) => assert_eq!(grant.use_count, 1),
+        other => bail!("unexpected reusable grant outcome: {other:?}"),
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn revoked_workspace_session_grant_requires_new_approval() -> Result<()> {
+    let store = TestStore::new().await?;
+    let now = OffsetDateTime::now_utc();
+    let (first_request, first_binding, grant, coverage) =
+        workspace_session_fixture(now, store.root())?;
+    let first = match store
+        .store
+        .create_policy_tool_workspace_session_request(first_request, first_binding)
+        .await?
+    {
+        CreateScopedApprovalOutcome::Created(record)
+        | CreateScopedApprovalOutcome::Duplicate(record) => record,
+        CreateScopedApprovalOutcome::Conflict => bail!("first workspace request conflict"),
+    };
+    store
+        .store
+        .decide_scoped_request(DecideScopedApprovalCommand {
+            trusted_actor: None,
+            request_id: first.request_id.clone(),
+            expected_updated_at: first.updated_at,
+            decision: ApprovalDecision::Approve,
+            selected_scope: ApprovalScope::Session,
+            actor: "phase2".to_owned(),
+            note: "phase2 workspace session grant".to_owned(),
+            ttl_policy: ttl_policy(),
+            now: now + Duration::seconds(1),
+        })
+        .await?;
+
+    let live = store
+        .store
+        .find_reusable_grant(ReusableGrantQuery {
+            grant_scope_digest: grant.grant_scope_digest().clone(),
+            coverage,
+            ttl_policy: ttl_policy(),
+            now: now + Duration::seconds(2),
+        })
+        .await?;
+    let live_grant = match live {
+        ReusableGrantOutcome::Covered(grant) => grant,
+        other => bail!("unexpected reusable grant outcome: {other:?}"),
+    };
+    let revoked = store
+        .store
+        .revoke_grant(RevokeGrantCommand {
+            grant_id: live_grant.grant_id,
+            expected_updated_at: live_grant.updated_at,
+            actor: "phase2".to_owned(),
+            note: "phase2 revoke".to_owned(),
+            now: now + Duration::seconds(3),
+        })
+        .await?;
+    assert!(matches!(revoked, GrantRevocationOutcome::Revoked(_)));
+
+    let (third_request, third_binding, _grant, _coverage) = workspace_session_fixture_for_session(
+        now + Duration::seconds(4),
+        store.root(),
+        first.session_id.clone(),
+    )?;
+    let third = match store
+        .store
+        .create_policy_tool_workspace_session_request(third_request, third_binding)
+        .await?
+    {
+        CreateScopedApprovalOutcome::Created(record)
+        | CreateScopedApprovalOutcome::Duplicate(record) => record,
+        CreateScopedApprovalOutcome::Conflict => bail!("third workspace request conflict"),
+    };
+    let authorized = store
+        .store
+        .authorize_policy_tool_workspace_session_from_grant(
+            &third.request_id,
+            now + Duration::seconds(5),
+        )
+        .await?;
+    assert!(authorized.is_none(), "revoked grant must not authorize");
+    let pending = store
+        .store
+        .get_scoped_request(&third.request_id)
+        .await?
+        .expect("third request");
+    assert_eq!(pending.state, ApprovalRequestLifecycle::Pending);
+    Ok(())
+}
+
+#[tokio::test]
+async fn expired_workspace_session_grant_requires_new_approval() -> Result<()> {
+    let store = TestStore::new().await?;
+    let now = OffsetDateTime::now_utc();
+    let session_id = SessionId(uuid::Uuid::new_v4());
+    let (first_request, first_binding, _grant, _coverage) =
+        workspace_session_fixture_with_grant_ttl(
+            now,
+            store.root(),
+            session_id.clone(),
+            Duration::seconds(2),
+        )?;
+    let first = match store
+        .store
+        .create_policy_tool_workspace_session_request(first_request, first_binding)
+        .await?
+    {
+        CreateScopedApprovalOutcome::Created(record)
+        | CreateScopedApprovalOutcome::Duplicate(record) => record,
+        CreateScopedApprovalOutcome::Conflict => bail!("first workspace request conflict"),
+    };
+    store
+        .store
+        .decide_scoped_request(DecideScopedApprovalCommand {
+            trusted_actor: None,
+            request_id: first.request_id.clone(),
+            expected_updated_at: first.updated_at,
+            decision: ApprovalDecision::Approve,
+            selected_scope: ApprovalScope::Session,
+            actor: "phase4".to_owned(),
+            note: "phase4 short grant".to_owned(),
+            ttl_policy: ttl_policy(),
+            now: now + Duration::seconds(1),
+        })
+        .await?;
+
+    let (second_request, second_binding, _grant, _coverage) =
+        workspace_session_fixture_with_grant_ttl(
+            now + Duration::seconds(3),
+            store.root(),
+            session_id,
+            Duration::hours(1),
+        )?;
+    let second = match store
+        .store
+        .create_policy_tool_workspace_session_request(second_request, second_binding)
+        .await?
+    {
+        CreateScopedApprovalOutcome::Created(record)
+        | CreateScopedApprovalOutcome::Duplicate(record) => record,
+        CreateScopedApprovalOutcome::Conflict => bail!("second workspace request conflict"),
+    };
+    let authorized = store
+        .store
+        .authorize_policy_tool_workspace_session_from_grant(
+            &second.request_id,
+            now + Duration::seconds(3),
+        )
+        .await?;
+    assert!(authorized.is_none(), "expired grant must not authorize");
+    let pending = store
+        .store
+        .get_scoped_request(&second.request_id)
+        .await?
+        .expect("second request");
+    assert_eq!(pending.state, ApprovalRequestLifecycle::Pending);
     Ok(())
 }

@@ -6,6 +6,7 @@ use zen_agent_app::{
     ActivateScheduleIntentRequest, CreateScheduleIntentRequest, CreateStewardshipGoalRequest,
     ExecuteScheduledAutomationRunsRequest, GrantDelegationScopeRequest,
 };
+use zen_agent_domain::ApprovalScope;
 use zen_agent_ports::{
     ApprovalRequestStorePort, McpClientPort, McpToolDescriptor, StewardshipStorePort,
 };
@@ -29,7 +30,10 @@ fn assert_scoped_policy_approval(
     assert!(approval.safety_context.is_none());
     assert!(approval.sandbox_approval.is_some());
     assert_eq!(approval.approval_pattern_key, None);
-    assert!(approval.reason.contains("policy_tool_once"));
+    assert!(
+        approval.reason.contains("policy_tool_once")
+            || approval.reason.contains("policy_tool_workspace_session")
+    );
 }
 
 #[tokio::test]
@@ -412,6 +416,389 @@ async fn native_write_approval_contains_safety_context() -> Result<()> {
         .as_deref()
         .unwrap_or("")
         .contains("private test content"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn native_fs_write_approval_offers_session_scope() -> Result<()> {
+    let workspace = unique_workspace("approval-fs-write-session-scope")?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_workspace_root(workspace.clone())
+        .build_app()
+        .await?;
+    let started = service.session().start_session().await?;
+    let waiting = service
+        .session()
+        .submit_prompt(
+            started.session_id.clone(),
+            r#"tool:native.fs.write {"path":"session-note.txt","content":"session scope"}"#
+                .to_owned(),
+        )
+        .await?;
+
+    let approval = service
+        .task()
+        .get_approval_request(waiting.approval_request_id.expect("approval id"))
+        .await?
+        .expect("approval");
+    let sandbox = approval
+        .sandbox_approval
+        .expect("native.fs.write should use a scoped approval");
+    assert_eq!(sandbox.requested_scope, ApprovalScope::Session);
+    assert!(sandbox.legal_scopes.contains(&ApprovalScope::Once));
+    assert!(sandbox.legal_scopes.contains(&ApprovalScope::Session));
+    assert!(!sandbox.legal_scopes.contains(&ApprovalScope::ExactRule));
+    Ok(())
+}
+
+#[tokio::test]
+async fn native_fs_write_session_scope_rejects_exact_rule() -> Result<()> {
+    let workspace = unique_workspace("approval-fs-write-exact-rule")?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_workspace_root(workspace.clone())
+        .build_app()
+        .await?;
+    let session = service.session().start_session().await?;
+    let waiting = service
+        .session()
+        .submit_prompt(
+            session.session_id,
+            r#"tool:native.fs.write {"path":"exact-rule.txt","content":"x"}"#.to_owned(),
+        )
+        .await?;
+    let error = service
+        .task()
+        .respond_approval_with_options(
+            waiting.approval_request_id.expect("approval id"),
+            "approve".to_owned(),
+            "exact rule is not offered".to_owned(),
+            zen_agent_app::RespondApprovalOptions {
+                requested_scope: Some(ApprovalScope::ExactRule),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect_err("exact-rule must not be legal for workspace write");
+    assert!(
+        error.to_string().contains("scope"),
+        "unexpected error: {error}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn native_fs_write_session_scope_approval_is_accepted() -> Result<()> {
+    let workspace = unique_workspace("approval-fs-write-session-approve")?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_workspace_root(workspace.clone())
+        .build_app()
+        .await?;
+    let started = service.session().start_session().await?;
+    let waiting = service
+        .session()
+        .submit_prompt(
+            started.session_id.clone(),
+            r#"tool:native.fs.write {"path":"approved-session.txt","content":"approved"}"#
+                .to_owned(),
+        )
+        .await?;
+    // The request advertises Session as its default reusable scope, so the
+    // no-option path (chat/TUI default) must select it.
+    let approved = service
+        .task()
+        .respond_approval(
+            waiting.approval_request_id.expect("approval id"),
+            "approve".to_owned(),
+            "session grant".to_owned(),
+        )
+        .await?;
+    assert_eq!(approved.effective_scope, ApprovalScope::Session);
+    assert_eq!(approved.task_lifecycle_state, "COMPLETED");
+    assert_eq!(
+        std::fs::read_to_string(workspace.join("approved-session.txt"))?,
+        "approved"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn native_fs_write_session_scope_reuses_without_second_prompt() -> Result<()> {
+    let workspace = unique_workspace("approval-fs-write-session-reuse")?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_workspace_root(workspace.clone())
+        .build_app()
+        .await?;
+    let started = service.session().start_session().await?;
+    let first = service
+        .session()
+        .submit_prompt(
+            started.session_id.clone(),
+            r#"tool:native.fs.write {"path":"first.txt","content":"first"}"#.to_owned(),
+        )
+        .await?;
+    assert_eq!(first.task_lifecycle_state, "WAITING_APPROVAL");
+
+    let approved = service
+        .task()
+        .respond_approval_with_options(
+            first.approval_request_id.expect("first approval"),
+            "approve".to_owned(),
+            "session grant".to_owned(),
+            zen_agent_app::RespondApprovalOptions {
+                requested_scope: Some(ApprovalScope::Session),
+                ..Default::default()
+            },
+        )
+        .await?;
+    assert_eq!(approved.effective_scope, ApprovalScope::Session);
+
+    let second = service
+        .session()
+        .submit_prompt(
+            started.session_id.clone(),
+            r#"tool:native.fs.write {"path":"second.txt","content":"second"}"#.to_owned(),
+        )
+        .await?;
+    assert_ne!(second.task_lifecycle_state, "WAITING_APPROVAL");
+    assert_eq!(
+        std::fs::read_to_string(workspace.join("second.txt"))?,
+        "second"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn native_fs_write_session_scope_is_not_reused_in_a_new_session() -> Result<()> {
+    let workspace = unique_workspace("approval-fs-write-session-new-session")?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_workspace_root(workspace.clone())
+        .build_app()
+        .await?;
+    let first_session = service.session().start_session().await?;
+    let first = service
+        .session()
+        .submit_prompt(
+            first_session.session_id.clone(),
+            r#"tool:native.fs.write {"path":"first.txt","content":"first"}"#.to_owned(),
+        )
+        .await?;
+    service
+        .task()
+        .respond_approval_with_options(
+            first.approval_request_id.expect("first approval"),
+            "approve".to_owned(),
+            "session grant".to_owned(),
+            zen_agent_app::RespondApprovalOptions {
+                requested_scope: Some(ApprovalScope::Session),
+                ..Default::default()
+            },
+        )
+        .await?;
+
+    let second_session = service.session().start_session().await?;
+    let second = service
+        .session()
+        .submit_prompt(
+            second_session.session_id,
+            r#"tool:native.fs.write {"path":"second.txt","content":"second"}"#.to_owned(),
+        )
+        .await?;
+    assert_eq!(second.task_lifecycle_state, "WAITING_APPROVAL");
+    Ok(())
+}
+
+#[tokio::test]
+async fn native_fs_write_session_grant_does_not_bypass_path_escape_policy() -> Result<()> {
+    let workspace = unique_workspace("approval-fs-write-session-escape")?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_workspace_root(workspace.clone())
+        .build_app()
+        .await?;
+    let session = service.session().start_session().await?;
+    let first = service
+        .session()
+        .submit_prompt(
+            session.session_id.clone(),
+            r#"tool:native.fs.write {"path":"inside.txt","content":"inside"}"#.to_owned(),
+        )
+        .await?;
+    service
+        .task()
+        .respond_approval_with_options(
+            first.approval_request_id.expect("first approval"),
+            "approve".to_owned(),
+            "session grant".to_owned(),
+            zen_agent_app::RespondApprovalOptions {
+                requested_scope: Some(ApprovalScope::Session),
+                ..Default::default()
+            },
+        )
+        .await?;
+
+    let escaped_name = format!("escaped-{}.txt", uuid::Uuid::new_v4());
+    let escaped = workspace
+        .parent()
+        .expect("workspace parent")
+        .join(&escaped_name);
+    let result = service
+        .session()
+        .submit_prompt(
+            session.session_id,
+            format!(
+                "tool:native.fs.write {{\"path\":\"../{escaped_name}\",\"content\":\"escaped\"}}"
+            ),
+        )
+        .await;
+    assert!(
+        !escaped.exists(),
+        "path escape must never write outside workspace"
+    );
+    if let Ok(task) = result {
+        assert_ne!(
+            task.task_lifecycle_state, "COMPLETED",
+            "path escape must not silently complete"
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn native_fs_write_session_grant_does_not_bypass_sensitive_path_policy() -> Result<()> {
+    let workspace = unique_workspace("approval-fs-write-session-sensitive")?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_workspace_root(workspace.clone())
+        .build_app()
+        .await?;
+    let session = service.session().start_session().await?;
+    let first = service
+        .session()
+        .submit_prompt(
+            session.session_id.clone(),
+            r#"tool:native.fs.write {"path":"inside.txt","content":"inside"}"#.to_owned(),
+        )
+        .await?;
+    service
+        .task()
+        .respond_approval_with_options(
+            first.approval_request_id.expect("first approval"),
+            "approve".to_owned(),
+            "session grant".to_owned(),
+            zen_agent_app::RespondApprovalOptions {
+                requested_scope: Some(ApprovalScope::Session),
+                ..Default::default()
+            },
+        )
+        .await?;
+
+    let result = service
+        .session()
+        .submit_prompt(
+            session.session_id,
+            r#"tool:native.fs.write {"path":".env","content":"SECRET=leaked"}"#.to_owned(),
+        )
+        .await;
+    assert!(
+        !workspace.join(".env").exists(),
+        "sensitive path must not be written by reusing a workspace grant"
+    );
+    if let Ok(task) = result {
+        assert_ne!(
+            task.task_lifecycle_state, "COMPLETED",
+            "sensitive path must not silently complete"
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn acp_fs_write_approval_remains_once_only() -> Result<()> {
+    let workspace = unique_workspace("approval-fs-write-acp-once")?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_workspace_root(workspace)
+        .build_app()
+        .await?;
+    let session = service.session().start_session().await?;
+    let waiting = service
+        .session()
+        .submit_prompt_from_ingress(
+            zen_agent_app::SubmitPromptInput {
+                session_id: session.session_id,
+                turn_id: None,
+                prompt_text: r#"tool:native.fs.write {"path":"acp.txt","content":"acp"}"#
+                    .to_owned(),
+                skill_names: vec![],
+            },
+            zen_agent_app::TrustedIngressContext::acp_bridge(),
+        )
+        .await?;
+    let task_id = waiting.task_id.clone();
+    let approval_id = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        loop {
+            let snapshot = service
+                .task()
+                .get_task(task_id.clone())
+                .await?
+                .expect("acp task");
+            if snapshot.lifecycle_state == "WAITING_APPROVAL" {
+                return Ok::<_, anyhow::Error>(
+                    snapshot
+                        .latest_approval_request_id
+                        .expect("acp approval id"),
+                );
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("acp approval timeout")?;
+    let approval = service
+        .task()
+        .get_approval_request(approval_id)
+        .await?
+        .expect("approval");
+    let sandbox = approval.sandbox_approval.expect("scoped fs write approval");
+    assert_eq!(sandbox.requested_scope, ApprovalScope::Once);
+    assert!(!sandbox.legal_scopes.contains(&ApprovalScope::Session));
+    Ok(())
+}
+
+#[tokio::test]
+async fn native_fs_write_once_approval_does_not_create_reusable_grant() -> Result<()> {
+    let workspace = unique_workspace("approval-fs-write-once-no-grant")?;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_workspace_root(workspace.clone())
+        .build_app()
+        .await?;
+    let session = service.session().start_session().await?;
+    let first = service
+        .session()
+        .submit_prompt(
+            session.session_id.clone(),
+            r#"tool:native.fs.write {"path":"first-once.txt","content":"first"}"#.to_owned(),
+        )
+        .await?;
+    let approved = service
+        .task()
+        .respond_approval_with_options(
+            first.approval_request_id.expect("first approval"),
+            "approve".to_owned(),
+            "once only".to_owned(),
+            zen_agent_app::RespondApprovalOptions {
+                requested_scope: Some(ApprovalScope::Once),
+                ..Default::default()
+            },
+        )
+        .await?;
+    assert_eq!(approved.effective_scope, ApprovalScope::Once);
+
+    let second = service
+        .session()
+        .submit_prompt(
+            session.session_id,
+            r#"tool:native.fs.write {"path":"second-once.txt","content":"second"}"#.to_owned(),
+        )
+        .await?;
+    assert_eq!(second.task_lifecycle_state, "WAITING_APPROVAL");
     Ok(())
 }
 

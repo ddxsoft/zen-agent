@@ -227,23 +227,43 @@ impl TaskService {
         approval_request_id: String,
         actor: zen_agent_domain::ActorContext,
     ) -> Result<crate::ApprovalDecisionSummary> {
-        let policy = self.deps.policy_tool_approvals.as_ref()
+        let policy = self
+            .deps
+            .policy_tool_approvals
+            .as_ref()
             .ok_or_else(|| anyhow::anyhow!("approval.route_authorization_unsupported"))?;
         let id = zen_agent_domain::ScopedApprovalRequestId::parse(&approval_request_id)?;
-        policy.authority().authorize_approval_decision(
-            &id, Some(&actor), zen_agent_ports::ApprovalDecision::Approve,
-        ).await?;
-        let record = policy.get_request(&id).await?
+        policy
+            .authority()
+            .authorize_approval_decision(
+                &id,
+                Some(&actor),
+                zen_agent_ports::ApprovalDecision::Approve,
+            )
+            .await?;
+        let record = policy
+            .get_request(&id)
+            .await?
             .ok_or_else(|| anyhow::anyhow!("approval request not found"))?;
         Ok(crate::ApprovalDecisionSummary {
             approval_request_id: record.request_id.to_string(),
-            approval_state: serde_json::to_value(record.state)?.as_str().unwrap_or("unknown").to_ascii_uppercase(),
+            approval_state: serde_json::to_value(record.state)?
+                .as_str()
+                .unwrap_or("unknown")
+                .to_ascii_uppercase(),
             approver_route: record.approver_route.as_str().to_owned(),
-            target_project_id: record.target_project_id.map(|id| id.0.to_string()).unwrap_or_default(),
+            target_project_id: record
+                .target_project_id
+                .map(|id| id.0.to_string())
+                .unwrap_or_default(),
             safe_action: record.summary.execution_summary.safe_action,
             argument_shape_json: record.summary.execution_summary.argument_shape_json,
-            expires_at: record.expires_at.format(&time::format_description::well_known::Rfc3339)?,
-            updated_at: record.updated_at.format(&time::format_description::well_known::Rfc3339)?,
+            expires_at: record
+                .expires_at
+                .format(&time::format_description::well_known::Rfc3339)?,
+            updated_at: record
+                .updated_at
+                .format(&time::format_description::well_known::Rfc3339)?,
         })
     }
 
@@ -385,8 +405,12 @@ impl TaskService {
         turn_context: Option<crate::session::cancellation::TurnExecutionContext>,
     ) -> Result<ApprovalResponseResolution> {
         let trusted_actor = input.ingress.actor().cloned();
-        anyhow::ensure!(input.expected_updated_at.is_none_or(|expected| expected == record.updated_at),
-            "approval.request.conflict");
+        anyhow::ensure!(
+            input
+                .expected_updated_at
+                .is_none_or(|expected| expected == record.updated_at),
+            "approval.request.conflict"
+        );
         let decision = match input.decision.to_ascii_lowercase().as_str() {
             "approve" => ApprovalDecision::Approve,
             "deny" => ApprovalDecision::Deny,
@@ -408,17 +432,30 @@ impl TaskService {
             .ok_or_else(|| anyhow!("task not found for approval request"))?;
 
         let execution_actor = if routed {
-            self.deps.policy_tool_approvals.as_ref()
+            self.deps
+                .policy_tool_approvals
+                .as_ref()
                 .ok_or_else(|| anyhow!("approval.policy_tool.authority_unavailable"))?
-                .authority().authorize_approval_decision(
-                &record.request_id, trusted_actor.as_ref(), decision,
-            ).await?;
-            Some(self.deps.sessions.restore_execution_actor(&task.task_id).await?
-                .ok_or_else(|| anyhow!("team.execution.denied"))?)
-        } else { trusted_actor.clone() };
-        self.deps.sessions.authorize_execution(&task, execution_actor.as_ref()).await?;
-        let decision_only = routed && trusted_actor.as_ref().map(|actor| actor.user_id())
-            != execution_actor.as_ref().map(|actor| actor.user_id());
+                .authority()
+                .authorize_approval_decision(&record.request_id, trusted_actor.as_ref(), decision)
+                .await?;
+            Some(
+                self.deps
+                    .sessions
+                    .restore_execution_actor(&task.task_id)
+                    .await?
+                    .ok_or_else(|| anyhow!("team.execution.denied"))?,
+            )
+        } else {
+            trusted_actor.clone()
+        };
+        self.deps
+            .sessions
+            .authorize_execution(&task, execution_actor.as_ref())
+            .await?;
+        let decision_only = routed
+            && trusted_actor.as_ref().map(|actor| actor.user_id())
+                != execution_actor.as_ref().map(|actor| actor.user_id());
         if let Some(context) = turn_context.as_ref() {
             let session = self
                 .deps
@@ -428,7 +465,9 @@ impl TaskService {
                 .ok_or_else(|| anyhow!("session.not_found"))?;
             let mut execution_ingress = if routed {
                 crate::TrustedIngressContext::unclassified_control_plane()
-            } else { input.ingress.clone() };
+            } else {
+                input.ingress.clone()
+            };
             if let Some(owner) = &execution_actor {
                 execution_ingress = execution_ingress.with_actor(owner.clone())?;
             }
@@ -505,9 +544,17 @@ impl TaskService {
                 || decision != ApprovalDecision::Approve,
             "approval.output.path_retired"
         );
+        let default_reusable_scope = record
+            .reason_codes
+            .contains(zen_agent_domain::POLICY_TOOL_SESSION_REASON_CODE)
+            || record
+                .reason_codes
+                .contains(zen_agent_domain::POLICY_TOOL_WORKSPACE_SESSION_REASON_CODE);
         let selected_scope = select_approval_scope(
-            input.requested_scope.or_else(|| (record.reason_codes.contains(zen_agent_domain::POLICY_TOOL_SESSION_REASON_CODE)
-                && !input.remember_for_profile).then_some(record.requested_scope)),
+            input.requested_scope.or_else(|| {
+                (default_reusable_scope && !input.remember_for_profile)
+                    .then_some(record.requested_scope)
+            }),
             input.remember_for_profile,
             &record.legal_scopes,
         )?;
@@ -586,7 +633,9 @@ impl TaskService {
                 }
             }
             DecideScopedApprovalOutcome::Expired(record) => {
-                scoped.discard_registered(&record.request_id.to_string()).await?;
+                scoped
+                    .discard_registered(&record.request_id.to_string())
+                    .await?;
                 bail!("approval.request.conflict")
             }
             DecideScopedApprovalOutcome::AlreadyResolved(_)
@@ -625,10 +674,16 @@ impl TaskService {
                     now,
                 )?;
             }
+            let session_scope_allowed = resolved
+                .reason_codes
+                .contains(zen_agent_domain::POLICY_TOOL_SESSION_REASON_CODE)
+                || resolved
+                    .reason_codes
+                    .contains(zen_agent_domain::POLICY_TOOL_WORKSPACE_SESSION_REASON_CODE);
             anyhow::ensure!(
                 selected_scope == zen_agent_domain::ApprovalScope::Once
                     || (selected_scope == zen_agent_domain::ApprovalScope::Session
-                        && resolved.reason_codes.contains(zen_agent_domain::POLICY_TOOL_SESSION_REASON_CODE)),
+                        && session_scope_allowed),
                 "approval.policy_tool.once_required"
             );
             if resolved.state == zen_agent_domain::ApprovalRequestLifecycle::Approved {
@@ -717,7 +772,9 @@ impl TaskService {
                         .await?,
                 )
             } else {
-                scoped.discard_registered(&resolved.request_id.to_string()).await?;
+                scoped
+                    .discard_registered(&resolved.request_id.to_string())
+                    .await?;
                 None
             };
         let requested_action = if is_prompt {
@@ -1626,9 +1683,34 @@ impl ApprovalCommands for TaskService {
                 })?,
             )
             .await?;
-        if admission.record.reason_codes.contains(zen_agent_domain::POLICY_TOOL_SESSION_REASON_CODE) {
-            match handoff.consume_for_actor(input.ingress.actor().cloned(), &admission.record.request_id,
-                admission.record.updated_at, OffsetDateTime::now_utc()).await? {
+        if admission
+            .record
+            .reason_codes
+            .contains(zen_agent_domain::POLICY_TOOL_WORKSPACE_SESSION_REASON_CODE)
+        {
+            if let Some(binding) = handoff.reuse_workspace_session(&admission.record).await? {
+                return Ok(PolicyToolApprovalOutcome::Authorized {
+                    binding: Box::new(binding),
+                    request_id: admission.record.request_id.to_string(),
+                    tool_call_id: admission.record.tool_call_id,
+                    next_sequence_no,
+                });
+            }
+        }
+        if admission
+            .record
+            .reason_codes
+            .contains(zen_agent_domain::POLICY_TOOL_SESSION_REASON_CODE)
+        {
+            match handoff
+                .consume_for_actor(
+                    input.ingress.actor().cloned(),
+                    &admission.record.request_id,
+                    admission.record.updated_at,
+                    OffsetDateTime::now_utc(),
+                )
+                .await?
+            {
                 ConsumePolicyToolOutcome::Consumed(binding) => {
                     return Ok(PolicyToolApprovalOutcome::Authorized {
                         binding: Box::new(binding),

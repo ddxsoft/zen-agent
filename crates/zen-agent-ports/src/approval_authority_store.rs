@@ -8,8 +8,8 @@ use zen_agent_domain::{
     ApprovalGrantId, ApprovalGrantRecord, ApprovalRequestLifecycle, ApprovalScope,
     ApprovalTtlPolicy, AuditBreakerHealth, BrokeredOutputCandidateEvidence, ExecutionAuditState,
     ExecutionIdentity, ExecutionIntentRecord, GrantCoverageRequest, LeaseNonce, LeaseOwnerToken,
-    PreparedEvidenceRecord, ScopedApprovalRequestId, ScopedApprovalRequestRecord, SecurityDigest,
-    SessionId, TaskId, ToolCallId,
+    PolicyToolReplayInput, PreparedEvidenceRecord, ScopedApprovalRequestId,
+    ScopedApprovalRequestRecord, SecurityDigest, SessionId, TaskId, ToolCallId,
 };
 
 pub const MAX_RECOVERY_CANDIDATE_LIMIT: usize = 256;
@@ -452,6 +452,16 @@ pub trait ApprovalAuthorityStorePort: Send + Sync {
     ) -> Result<CreateScopedApprovalOutcome> {
         bail!("policy tool approval requires the fenced approval authority store")
     }
+    /// Create a policy-tool approval whose candidate is a reusable
+    /// workspace-write Session grant. The existing Once path remains unchanged.
+    async fn create_policy_tool_workspace_session_request(
+        &self,
+        _request: ScopedApprovalRequestRecord,
+        _binding: PolicyToolReplayInput,
+    ) -> Result<CreateScopedApprovalOutcome> {
+        bail!("workspace session policy tool approval requires the fenced approval authority store")
+    }
+
     async fn get_policy_tool_binding(
         &self,
         _request_id: &ScopedApprovalRequestId,
@@ -466,6 +476,29 @@ pub trait ApprovalAuthorityStorePort: Send + Sync {
             reason_code: "approval.policy_tool.unsupported".to_owned(),
         })
     }
+    /// Atomically approve and consume a pending workspace-session policy-tool
+    /// request from an existing, still-covering reusable grant. Returns `None`
+    /// when no active grant covers the request, so the caller can fall back to
+    /// asking the operator.
+    async fn authorize_policy_tool_workspace_session_from_grant(
+        &self,
+        _request_id: &ScopedApprovalRequestId,
+        _now: OffsetDateTime,
+    ) -> Result<Option<PolicyToolReplayInput>> {
+        Ok(None)
+    }
+
+    /// Consume the first execution of an approved workspace-write Session
+    /// request. The request itself is consumed once; later executions reuse its grant.
+    async fn consume_policy_tool_workspace_session_request(
+        &self,
+        _command: zen_agent_domain::ConsumePolicyToolCommand,
+    ) -> Result<ConsumePolicyToolOutcome> {
+        Ok(ConsumePolicyToolOutcome::Rejected {
+            reason_code: "approval.workspace_session.unsupported".to_owned(),
+        })
+    }
+
     /// Consume one sealed R2 call with trusted owner and Session-config coverage.
     async fn consume_session_program_request(
         &self,

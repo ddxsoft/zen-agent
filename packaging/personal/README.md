@@ -33,6 +33,27 @@ python3 packaging/personal/init-personal-workspace.py --root-dir .
 - 可通过 `zen daemon status` / `zen daemon start` / `zen daemon stop` 管理本地守护进程生命周期；设置 `ZEN_AGENT_NO_AUTO_LAUNCH=1` 可关闭自动拉起。
 - 在交互式 `zen chat --plain` 中可使用 `/model [name]` 与 `/profile [id]` 快捷切换模型与 Provider Profile。
 
+## 文件写入的审批复用
+
+个人版对 `native.fs.write` / `native.fs.edit` / `native.fs.patch` 支持 Session 级复用审批：
+
+- 第一次写文件时，审批请求默认选择 `session`；也可显式选 `once`。
+- 批准 `session` 后，同一 session、同一 workspace 内的后续文件写入不再逐次弹审批；
+  grant 受 `session_grant_ttl_seconds` 限制，默认 1 小时，可在 `service.json`
+  的 `approval` 块中调整（上限 8 小时）。
+- 新 session、换 workspace、grant 过期/撤销、policy revision 变化后会重新审批。
+- CLI 可显式批准：
+
+  ```bash
+  zen ops approval approve <approval-id> --scope session --note "session grant"
+  zen ops approval approve <approval-id> --scope once --note "once only"
+  ```
+
+  `--scope exact-rule` 目前不对文件写入开放；`--remember` 已废弃。
+- `native.shell.run`、网络、安装、破坏性操作仍然逐次审批；凭据/宿主提权始终拒绝。
+- ACP 保持单次 allow/reject，不进入 Session 复用。
+- team 模式不启用该复用。
+
 ## 跨平台发行包打包
 
 使用纯标准库 Python 脚本打包 Linux / macOS（`.tar.gz`）或 Windows（`.zip`）发行归档（含 `manifest.json` 与 `SHA256SUMS.txt`）：
