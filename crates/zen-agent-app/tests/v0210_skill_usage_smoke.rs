@@ -10,6 +10,24 @@ use zen_agent_ports::{
     RuntimeEventStorePort, SessionStorePort, SkillTurnEvidenceQuery, TaskStorePort,
 };
 
+fn skill_usage_ttl() -> Result<zen_agent_domain::ApprovalTtlPolicy> {
+    Ok(zen_agent_domain::ApprovalTtlPolicy::new(
+        600, 28_800, 86_400,
+    )?)
+}
+
+async fn skill_usage_file_fixture(
+    path: &std::path::Path,
+) -> Result<(SqliteRuntimeStateStore, String)> {
+    let layout = zen_agent_adapters::migrate_approval_authority_v0200(path).await?;
+    let store = SqliteRuntimeStateStore::connect_v0200_fenced(path, skill_usage_ttl()?).await?;
+    let database_url = format!(
+        "sqlite://{}",
+        layout.database_path.to_string_lossy().replace('\\', "/")
+    );
+    Ok((store, database_url))
+}
+
 #[tokio::test]
 async fn usage_latest_turn_does_not_inherit_older_attachment_evidence() -> Result<()> {
     use zen_agent_app::{
@@ -349,14 +367,7 @@ async fn daily_use_expiry_requires_new_review_and_confirmed_state_survives_recon
 {
     use zen_agent_app::{GetSessionSkillStateRequest, RuntimeBuilder, SkillUseOutcome};
     let temp = tempfile::tempdir()?;
-    let db_url = format!(
-        "sqlite://{}",
-        temp.path()
-            .join("daily.sqlite3")
-            .to_string_lossy()
-            .replace('\\', "/")
-    );
-    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let (store, db_url) = skill_usage_file_fixture(&temp.path().join("daily.sqlite3")).await?;
     let app = RuntimeBuilder::sqlite_defaults()
         .with_sqlite_runtime_state_store(store.clone())
         .with_skill_daily_use_ui_enabled(true)
@@ -772,7 +783,8 @@ async fn usage_evidence_failure_does_not_erase_current_selection() -> Result<()>
         AttachSessionSkillDirectRequest, RuntimeBuilder, SessionSkillOperatorSource,
         SkillUsageLastTurn, SkillUsageSelection,
     };
-    let store = SqliteRuntimeStateStore::connect("sqlite::memory:").await?;
+    let store =
+        SqliteRuntimeStateStore::connect_in_memory_with_authority(skill_usage_ttl()?).await?;
     let app = RuntimeBuilder::sqlite_defaults()
         .with_sqlite_runtime_state_store(store.clone())
         .build()
@@ -812,7 +824,8 @@ async fn usage_evidence_failure_does_not_erase_current_selection() -> Result<()>
 
 #[tokio::test]
 async fn usage_running_root_ignores_child_skill_evidence_then_reports_no_record() -> Result<()> {
-    let store = SqliteRuntimeStateStore::connect("sqlite::memory:").await?;
+    let store =
+        SqliteRuntimeStateStore::connect_in_memory_with_authority(skill_usage_ttl()?).await?;
     let app = zen_agent_app::RuntimeBuilder::sqlite_defaults()
         .with_sqlite_runtime_state_store(store.clone())
         .build()
@@ -883,7 +896,8 @@ async fn usage_running_root_ignores_child_skill_evidence_then_reports_no_record(
 
 #[tokio::test]
 async fn usage_legacy_source_is_only_last_turn_and_never_persistent_selection() -> Result<()> {
-    let store = SqliteRuntimeStateStore::connect("sqlite::memory:").await?;
+    let store =
+        SqliteRuntimeStateStore::connect_in_memory_with_authority(skill_usage_ttl()?).await?;
     let app = zen_agent_app::RuntimeBuilder::sqlite_defaults()
         .with_sqlite_runtime_state_store(store.clone())
         .build()
@@ -952,14 +966,7 @@ async fn usage_state_failure_disables_actions_and_status_never_creates_proposals
     };
     use zen_agent_ports::SessionSkillOperationsStorePort;
     let temp = tempfile::tempdir()?;
-    let db_url = format!(
-        "sqlite://{}",
-        temp.path()
-            .join("usage.sqlite3")
-            .to_string_lossy()
-            .replace('\\', "/")
-    );
-    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let (store, db_url) = skill_usage_file_fixture(&temp.path().join("usage.sqlite3")).await?;
     let app = RuntimeBuilder::sqlite_defaults()
         .with_sqlite_runtime_state_store(store.clone())
         .with_skill_daily_use_ui_enabled(true)

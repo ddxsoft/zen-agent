@@ -11,7 +11,7 @@ use crate::SessionId;
 pub const MAX_ACTIVE_SESSION_SKILLS: usize = 8;
 pub const MAX_PENDING_SKILL_PROPOSALS_PER_SESSION: usize = 5;
 pub const DEFAULT_SKILL_ATTACHMENT_PROPOSAL_TTL_SECONDS: i64 = 300;
-pub const MAX_SESSION_SKILL_NAME_BYTES: usize = 128;
+pub const MAX_SESSION_SKILL_NAME_BYTES: usize = crate::MAX_SKILL_NAME_BYTES;
 pub const MAX_SESSION_SKILL_IDENTITY_BYTES: usize = 128;
 pub const MAX_SESSION_SKILL_REASON_CODES: usize = 16;
 pub const MAX_SESSION_SKILL_REASON_CODE_BYTES: usize = 128;
@@ -28,6 +28,19 @@ impl SessionSkillName {
         let parsed =
             crate::SkillName::parse(value.into()).map_err(|error| anyhow!("session {error}"))?;
         Ok(Self(parsed.into_inner()))
+    }
+
+    /// Read or address a previously stored identity using its original spelling.
+    ///
+    /// Older sessions permitted more dot placements. Stored names were already
+    /// normalized, and renaming them would change their binding digests.
+    pub fn from_stored_name(value: String) -> Result<Self> {
+        crate::SkillName::validate_name_characters(&value)
+            .map_err(|error| anyhow!("session {error}"))?;
+        if value.bytes().any(|byte| byte.is_ascii_uppercase()) {
+            return Err(anyhow!("stored session skill name must be lowercase"));
+        }
+        Ok(Self(value))
     }
 
     pub fn as_str(&self) -> &str {
@@ -55,7 +68,10 @@ impl<'de> Deserialize<'de> for SessionSkillName {
     where
         D: Deserializer<'de>,
     {
-        Self::new(String::deserialize(deserializer)?).map_err(D::Error::custom)
+        let value = String::deserialize(deserializer)?;
+        Self::new(value.as_str())
+            .or_else(|_| Self::from_stored_name(value))
+            .map_err(D::Error::custom)
     }
 }
 

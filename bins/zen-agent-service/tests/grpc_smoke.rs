@@ -1517,8 +1517,14 @@ Use scripts carefully.
         .iter()
         .find(|package| package.name == "skill.viewable")
         .expect("viewable package");
-    assert_eq!(viewable.runtime_state, "enabled");
-    assert_eq!(viewable.scan_verdict, "Allow");
+    assert_eq!(
+        viewable.runtime_state(),
+        zen_agent_proto::control::SkillRuntimeStateKind::Enabled
+    );
+    assert_eq!(
+        viewable.scan_verdict(),
+        zen_agent_proto::control::SkillScanVerdictKind::Allow
+    );
     let scripted = listed
         .packages
         .iter()
@@ -1577,13 +1583,16 @@ Use scripts carefully.
     let disabled = client
         .set_skill_package_state(SetSkillPackageStateRequest {
             skill_name: "skill.viewable".to_owned(),
-            runtime_state: "disabled".to_owned(),
+            runtime_state: zen_agent_proto::control::SkillRuntimeStateKind::Disabled as i32,
             disabled_reason: "operator test".to_owned(),
             workspace_id: None,
         })
         .await?
         .into_inner();
-    assert_eq!(disabled.runtime_state, "disabled");
+    assert_eq!(
+        disabled.runtime_state(),
+        zen_agent_proto::control::SkillRuntimeStateKind::Disabled
+    );
     let explained = client
         .explain_skill_package(ExplainSkillPackageRequest {
             skill_name: "skill.viewable".to_owned(),
@@ -1595,13 +1604,16 @@ Use scripts carefully.
     let enabled = client
         .set_skill_package_state(SetSkillPackageStateRequest {
             skill_name: "skill.viewable".to_owned(),
-            runtime_state: "enabled".to_owned(),
+            runtime_state: zen_agent_proto::control::SkillRuntimeStateKind::Enabled as i32,
             disabled_reason: String::new(),
             workspace_id: None,
         })
         .await?
         .into_inner();
-    assert_eq!(enabled.runtime_state, "enabled");
+    assert_eq!(
+        enabled.runtime_state(),
+        zen_agent_proto::control::SkillRuntimeStateKind::Enabled
+    );
 
     let _ = shutdown_tx.send(());
     server_task.await??;
@@ -1830,7 +1842,10 @@ async fn grpc_session_skill_attach_get_and_detach_use_service_owned_revision() -
     let temp = tempfile::tempdir()?;
     let layout = zen_agent_core::initialize_workspace_local_profile(temp.path())?;
     seed_default_skill_descriptors(&layout)?;
-    let (endpoint, shutdown_tx, server_task) = spawn_profile_service(&layout.profile_dir).await?;
+    let mut config =
+        zen_agent_service::config::resolve_service_config(None, None, Some(layout.profile_dir))?;
+    config.skill_daily_use_ui_enabled = true;
+    let (endpoint, shutdown_tx, server_task) = spawn_service_with_resolved_config(config).await?;
     let mut sessions = SessionControlClient::connect(endpoint.clone()).await?;
     let session = sessions
         .start_session(StartSessionRequest {
@@ -1840,18 +1855,50 @@ async fn grpc_session_skill_attach_get_and_detach_use_service_owned_revision() -
         .into_inner();
     let mut skills = SkillControlClient::connect(endpoint).await?;
 
-    let attached = skills
+    let direct = skills
         .attach_session_skill(zen_agent_proto::control::AttachSessionSkillRequest {
             session_id: session.session_id.clone(),
             skill_name: "skill.safe-execution".to_owned(),
             expected_revision: 0,
             operator_source: "operator_api".to_owned(),
         })
+        .await
+        .expect_err("direct attachment must require a reviewed proposal");
+    assert_eq!(direct.code(), tonic::Code::FailedPrecondition);
+    let untouched = skills
+        .get_session_skill_state(zen_agent_proto::control::GetSessionSkillStateRequest {
+            session_id: session.session_id.clone(),
+        })
+        .await?
+        .into_inner()
+        .snapshot
+        .expect("session skill state");
+    assert_eq!(untouched.revision, 0);
+    assert!(untouched.active.is_empty() && untouched.pending.is_empty());
+
+    let review = skills
+        .prepare_skill_use(zen_agent_proto::control::PrepareSkillUseRequest {
+            session_id: session.session_id.clone(),
+            skill_name: "skill.safe-execution".into(),
+            operator_source: "operator_api".into(),
+        })
+        .await?
+        .into_inner()
+        .snapshot
+        .expect("review snapshot");
+    let attached = skills
+        .confirm_skill_use(zen_agent_proto::control::ConfirmSkillUseRequest {
+            session_id: session.session_id.clone(),
+            skill_name: review.skill_name,
+            proposal_id: review.proposal_id.expect("review proposal"),
+            expected_revision: review.expected_revision.expect("review revision"),
+            operator_source: "operator_api".into(),
+        })
         .await?
         .into_inner()
         .snapshot
         .expect("attach snapshot");
-    assert_eq!(attached.posture, "attached");
+    assert_eq!(attached.outcome, "attached");
     assert_eq!(attached.state.as_ref().expect("state").revision, 1);
 
     let state = skills
@@ -1880,10 +1927,9 @@ async fn grpc_session_skill_attach_get_and_detach_use_service_owned_revision() -
     assert!(detached.state.expect("state").active.is_empty());
 
     let invalid = skills
-        .attach_session_skill(zen_agent_proto::control::AttachSessionSkillRequest {
+        .prepare_skill_use(zen_agent_proto::control::PrepareSkillUseRequest {
             session_id: "not-a-session".to_owned(),
             skill_name: "skill.safe-execution".to_owned(),
-            expected_revision: 0,
             operator_source: "operator_api".to_owned(),
         })
         .await
@@ -2091,7 +2137,7 @@ async fn grpc_skill_effectiveness_records_reads_and_deduplicates_typed_feedback(
         lifecycle_version_id: None,
         session_id: None,
         task_id: None,
-        choice: "skill.feedback.operator_helpful".into(),
+        choice: zen_agent_proto::control::SkillFeedbackPolarityKind::Helpful as i32,
         occurred_at: "2026-07-13T00:00:00Z".into(),
     };
 
@@ -2126,7 +2172,7 @@ async fn grpc_skill_effectiveness_records_reads_and_deduplicates_typed_feedback(
     let invalid = client
         .record_explicit_skill_feedback(
             zen_agent_proto::control::RecordExplicitSkillFeedbackRequest {
-                choice: "skill.feedback.attached".into(),
+                choice: zen_agent_proto::control::SkillFeedbackPolarityKind::Unspecified as i32,
                 ..Default::default()
             },
         )
@@ -9539,7 +9585,7 @@ fn grpc_skill_authoring_mapping_does_not_recompute_business_decisions() {
 }
 
 #[tokio::test]
-async fn grpc_daily_skill_prepare_confirm_status_preserves_binding_and_legacy_api() -> Result<()> {
+async fn grpc_daily_skill_prepare_confirm_status_preserves_binding() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let layout = zen_agent_core::initialize_workspace_local_profile(temp.path())?;
     seed_default_skill_descriptors(&layout)?;
@@ -9746,19 +9792,6 @@ async fn grpc_daily_skill_flags_are_read_only_and_operator_source_is_validated()
             .await
             .unwrap_err();
         assert_eq!(invalid.code(), tonic::Code::InvalidArgument);
-        if !daily {
-            let legacy = zen_agent_client::attach_session_skill(
-                endpoint,
-                zen_agent_client::AttachSessionSkillRequest {
-                    session_id: session.session_id,
-                    skill_name: "skill.safe-execution".into(),
-                    expected_revision: 0,
-                    operator_source: "operator_api".into(),
-                },
-            )
-            .await?;
-            assert_eq!(legacy.posture.as_str(), "attached");
-        }
         shutdown_tx.send(()).ok();
         server_task.await??;
     }

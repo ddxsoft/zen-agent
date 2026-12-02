@@ -51,9 +51,9 @@ fn typed_projection_is_authoritative_and_contains_no_raw_payload_or_host_path() 
 #[test]
 fn generic_and_acp_prompt_routes_have_distinct_server_owned_ingress() {
     let source = concat!(
-        include_str!("../src/grpc/session_skill_control.rs"),
+        include_str!("../src/grpc/session_control.rs"),
         "\n",
-        include_str!("../src/grpc/ingress_skill_mappers.rs"),
+        include_str!("../src/grpc/mappers/ingress.rs"),
     );
     assert!(source.contains("async fn submit_acp_prompt"));
     assert!(source.contains("TrustedIngressContext::acp_bridge()"));

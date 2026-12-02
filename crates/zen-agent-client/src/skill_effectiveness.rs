@@ -8,11 +8,12 @@ pub enum ExplicitSkillFeedbackChoice {
 }
 
 impl ExplicitSkillFeedbackChoice {
-    pub(crate) fn as_wire(self) -> &'static str {
+    pub(crate) fn as_wire(self) -> zen_agent_proto::control::SkillFeedbackPolarityKind {
+        use zen_agent_proto::control::SkillFeedbackPolarityKind;
         match self {
-            Self::Helpful => "skill.feedback.operator_helpful",
-            Self::Unhelpful => "skill.feedback.operator_unhelpful",
-            Self::NeedsReview => "skill.feedback.operator_needs_review",
+            Self::Helpful => SkillFeedbackPolarityKind::Helpful,
+            Self::Unhelpful => SkillFeedbackPolarityKind::Unhelpful,
+            Self::NeedsReview => SkillFeedbackPolarityKind::NeedsReview,
         }
     }
 }
@@ -156,7 +157,12 @@ pub(crate) fn map_skill_effectiveness_feedback_snapshot(
         helpful_count: snapshot.helpful_count,
         unhelpful_count: snapshot.unhelpful_count,
         needs_review_count: snapshot.needs_review_count,
-        posture: snapshot.posture,
+        posture: format!(
+            "skill.effectiveness.{}",
+            zen_agent_proto::control::SkillEffectivenessPostureKind::try_from(snapshot.posture)
+                .unwrap_or_default()
+                .code()
+        ),
         reason_codes: snapshot.reason_codes,
         next_action: snapshot.next_action,
         latest_positive_evidence: snapshot
@@ -217,7 +223,7 @@ mod tests {
             helpful_count: 2,
             unhelpful_count: 1,
             needs_review_count: 1,
-            posture: "skill.feedback.future_posture".to_owned(),
+            posture: i32::MAX,
             reason_codes: vec!["skill.feedback.future_reason".to_owned()],
             next_action: "skill.feedback.future_action".to_owned(),
             latest_positive_evidence: vec![SkillFeedbackEvidence {
@@ -242,7 +248,7 @@ mod tests {
         assert_eq!(mapped.stable_skill_name, "skill.demo");
         assert_eq!(mapped.sample_count, 9);
         assert_eq!(mapped.skipped_reason_histogram[0].count, 5);
-        assert_eq!(mapped.posture, "skill.feedback.future_posture");
+        assert_eq!(mapped.posture, "skill.effectiveness.unspecified");
         assert_eq!(mapped.reason_codes, ["skill.feedback.future_reason"]);
         assert_eq!(
             mapped.latest_positive_evidence[0].signal_kind,

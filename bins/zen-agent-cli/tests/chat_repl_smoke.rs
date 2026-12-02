@@ -358,11 +358,12 @@ async fn repl_submits_two_turns_integration() -> anyhow::Result<()> {
 
 #[tokio::test]
 async fn repl_slash_commands_write_status_to_stderr() -> anyhow::Result<()> {
-    let (endpoint, shutdown_tx, server_task) = support::spawn_test_server().await?;
+    let (endpoint, shutdown_tx, server_task) = support::spawn_daily_skill_test_server().await?;
     let mut reader = VecChatLineReader::from_lines([
         "/status",
         "/session",
         "/skill skill.safe-execution",
+        "/skill confirm",
         "/status",
         "/skill -skill.safe-execution",
         "/approve",
@@ -416,6 +417,7 @@ async fn skill_daily_recommend_chat_explicit_prompt_does_not_select_until_legacy
         "/skill recommend review rust code",
         "/status",
         "/skill skill.cli-e2e",
+        "/skill confirm",
         "/status",
         "/skill -skill.cli-e2e",
         "/status",

@@ -35,7 +35,8 @@ pub(super) fn map_skill_action_capabilities(
         can_confirm: value.can_confirm,
         can_remove: value.can_remove,
         can_inspect: value.can_inspect,
-        primary_action: value.primary_action.as_str().to_owned(),
+        primary_action: wire::SkillUsageAction::from_code(value.primary_action.as_str())
+            .unwrap_or_default() as i32,
         blocked_summary_code: value.blocked_summary_code.clone(),
     }
 }
@@ -58,7 +59,8 @@ pub(super) fn map_skill_usage_item_snapshot(
             .collect(),
         reason_codes: value.reason_codes.clone(),
         missing_requirement_names: value.missing_requirement_names.clone(),
-        primary_action: value.primary_action.as_str().to_owned(),
+        primary_action: wire::SkillUsageAction::from_code(value.primary_action.as_str())
+            .unwrap_or_default() as i32,
         removal_available: value.removal_available,
         truncated: value.truncated,
         omitted_count: value.omitted_count,
@@ -112,7 +114,8 @@ pub(super) fn map_skill_use_review_snapshot(
         warnings: value.warnings.clone(),
         missing_requirement_names: value.missing_requirement_names.clone(),
         reason_codes: value.reason_codes.clone(),
-        primary_action: value.primary_action.as_str().to_owned(),
+        primary_action: wire::SkillUsageAction::from_code(value.primary_action.as_str())
+            .unwrap_or_default() as i32,
         truncated: value.truncated,
         omitted_count: value.omitted_count,
         capabilities: Some(map_skill_action_capabilities(&value.capabilities)),
@@ -133,7 +136,8 @@ pub(super) fn map_skill_use_mutation_snapshot(
         outcome: value.outcome.as_str().to_owned(),
         state: Some(super::map_session_skill_state_snapshot(&value.state)),
         reason_codes: value.reason_codes.clone(),
-        primary_action: value.primary_action.as_str().to_owned(),
+        primary_action: wire::SkillUsageAction::from_code(value.primary_action.as_str())
+            .unwrap_or_default() as i32,
         human_summary: value.human_summary.clone(),
     }
 }

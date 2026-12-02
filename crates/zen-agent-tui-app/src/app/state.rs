@@ -37,6 +37,7 @@ pub struct AppState {
     pub skills_view: WorkViewState<SkillsViewData>,
     pub skill_page_history: Vec<Option<String>>,
     pub skill_current_page_token: Option<String>,
+    pub(crate) pending_skill_page: Option<PendingSkillPage>,
     pub skill_detail_scroll: u16,
     pub mcp_view: WorkViewState<McpViewData>,
     pub channels_view: WorkViewState<ChannelsViewData>,
@@ -523,6 +524,18 @@ pub struct SkillsViewData {
     pub rows: Vec<OperatorRow<StatusBlock>>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum SkillPageNavigation {
+    Forward(String),
+    Backward(Option<String>),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PendingSkillPage {
+    pub navigation: SkillPageNavigation,
+    pub previous_data: LoadState<SkillsViewData>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct McpViewData {
     pub rows: Vec<OperatorRow<StatusBlock>>,
@@ -655,6 +668,7 @@ impl Default for AppState {
             skills_view: WorkViewState::default(),
             skill_page_history: Vec::new(),
             skill_current_page_token: None,
+            pending_skill_page: None,
             skill_detail_scroll: 0,
             mcp_view: WorkViewState::default(),
             channels_view: WorkViewState::default(),

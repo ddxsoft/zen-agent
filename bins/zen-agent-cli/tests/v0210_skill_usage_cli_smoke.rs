@@ -475,19 +475,25 @@ async fn daily_skill_binary_json_and_closed_stdin_only_prepare() -> anyhow::Resu
 async fn skill_package_commands_run_against_unified_skill_control() -> anyhow::Result<()> {
     let (endpoint, shutdown, task) = support::spawn_unified_skill_test_server().await?;
     let package = "skill.cli-e2e";
-    for (args, expected_text) in [
-        (vec!["list"], package),
-        (vec!["inspect", package], "description: Review rust code"),
+    for (args, field, expected) in [
+        (vec!["list"], "/name", package),
+        (
+            vec!["inspect", package],
+            "/description",
+            "Review rust code with CLI catalog integration fixture.",
+        ),
         (
             vec!["view", package, "SKILL.md"],
-            "Use this fixture for CLI integration coverage.",
+            "/relative_path",
+            "SKILL.md",
         ),
         (
             vec!["disable", package, "--reason", "migration fixture"],
+            "/disabled_reason",
             "migration fixture",
         ),
-        (vec!["explain", package], "reason_code: disabled"),
-        (vec!["enable", package], "enabled"),
+        (vec!["explain", package], "/reason_code", "disabled"),
+        (vec!["enable", package], "/runtime_state", "enabled"),
     ] {
         let output = support::command::zen_command(&endpoint)
             .args(["skill", "packages"])
@@ -501,12 +507,20 @@ async fn skill_package_commands_run_against_unified_skill_control() -> anyhow::R
             String::from_utf8_lossy(&output.stderr)
         );
         let reply = support::assert_ok_json(&stdout);
+        let matches = |data: &serde_json::Value| {
+            data.pointer(field).and_then(|value| value.as_str()) == Some(expected)
+        };
+        let data = &reply["data"];
         assert!(
-            reply["data"].to_string().contains(expected_text),
+            data.as_array()
+                .map_or_else(|| matches(data), |rows| rows.iter().any(matches)),
             "{args:?}: {reply}"
         );
-        if matches!(args[0], "inspect" | "view" | "explain") {
-            assert!(reply["data"]["text"].is_string(), "{args:?}: {reply}");
+        assert!(data.get("text").is_none(), "{args:?}: {reply}");
+        if args[0] == "view" {
+            assert!(data["content"].as_str().is_some_and(
+                |text| text.contains("Use this fixture for CLI integration coverage.")
+            ));
         }
     }
     support::shutdown_test_server(shutdown, task).await?;
@@ -518,7 +532,7 @@ async fn skill_governance_runs_against_unified_skill_control() -> anyhow::Result
     use zen_agent_client::*;
     let (endpoint, shutdown, task) = support::spawn_unified_skill_test_server().await?;
     let name = "migration-notes";
-    for (args, expected_text) in [
+    for (args, field, expected) in [
         (
             vec![
                 "create",
@@ -526,15 +540,25 @@ async fn skill_governance_runs_against_unified_skill_control() -> anyhow::Result
                 "--description",
                 "Organize documentation notes",
             ],
-            "check_counts:",
+            "/check/counts/errors",
+            serde_json::json!(0),
         ),
-        (vec!["check", name], "check_counts:"),
+        (vec!["check", name], "/counts/errors", serde_json::json!(0)),
         (
             vec!["dry-run", name, "--prompt", "Review this guide"],
-            "side_effects: skill.authoring.side_effects_none",
+            "/simulation_posture",
+            serde_json::json!("skill.authoring.simulation.attachable"),
         ),
-        (vec!["feedback", "skill.cli-e2e", "--helpful"], "helpful"),
-        (vec!["feedback-summary", "skill.cli-e2e"], "helpful"),
+        (
+            vec!["feedback", "skill.cli-e2e", "--helpful"],
+            "/stable_snapshot/helpful_count",
+            serde_json::json!(1),
+        ),
+        (
+            vec!["feedback-summary", "skill.cli-e2e"],
+            "/helpful_count",
+            serde_json::json!(1),
+        ),
     ] {
         let output = support::command::zen_command(&endpoint)
             .args(["skill", "catalog"])
@@ -548,10 +572,12 @@ async fn skill_governance_runs_against_unified_skill_control() -> anyhow::Result
             String::from_utf8_lossy(&output.stderr)
         );
         let reply = support::assert_ok_json(&stdout);
-        assert!(
-            reply["data"].to_string().contains(expected_text),
+        assert_eq!(
+            reply["data"].pointer(field),
+            Some(&expected),
             "{args:?}: {reply}"
         );
+        assert!(reply["data"].get("text").is_none(), "{args:?}: {reply}");
     }
 
     assert!(list_skill_candidates(endpoint.clone(), None, 20)

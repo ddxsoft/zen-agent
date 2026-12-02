@@ -13,15 +13,24 @@ impl FilesystemSkillCatalog {
             .unwrap_or_else(|| package.source.root_label.clone());
         let mut issues = Vec::new();
 
-        if !Self::is_valid_skill_stable_name(&package.metadata.name)
-            && !package.metadata.name.starts_with("invalid:")
+        if (!Self::is_valid_skill_stable_name(&package.metadata.name)
+            && !package.metadata.name.starts_with("invalid:"))
+            || package
+                .scan
+                .reasons
+                .iter()
+                .any(|reason| reason == INVALID_STABLE_NAME_REASON)
         {
+            let source = match package.format {
+                SkillPackageFormat::DirectorySkillPackage => "SKILL.md".to_owned(),
+                _ => package_path.clone(),
+            };
             issues.push(Self::skill_authoring_issue(
                 SkillAuthoringDiagnosticSeverity::Error,
                 SkillAuthoringDiagnosticReasonCode::SkillStableNameInvalid,
-                Some("SKILL.md".to_owned()),
+                Some(source),
                 "Skill package name is not a valid stable local skill name.",
-                "Use lowercase ASCII letters, digits, hyphen, underscore, or dot, starting with a letter or digit.",
+                "Use up to 128 lowercase ASCII letters, digits, hyphens, underscores, or dots. Start with a letter or digit and avoid consecutive dots. The name cannot end with a dot.",
             ));
         }
 
@@ -51,9 +60,6 @@ impl FilesystemSkillCatalog {
                 }
                 "skill.io.non_regular_file" | "SKILL.md is not a regular file" => {
                     Some(SkillAuthoringDiagnosticReasonCode::NonRegularFile)
-                }
-                "skill.authoring.metadata.stable_name_invalid" => {
-                    Some(SkillAuthoringDiagnosticReasonCode::SkillStableNameInvalid)
                 }
                 _ => None,
             };

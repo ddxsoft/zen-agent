@@ -72,6 +72,43 @@ impl ControlPlaneGrpc {
         }
         Ok(actor)
     }
+
+    async fn require_skill_feedback_resources(
+        &self,
+        actor: &zen_agent_domain::ActorContext,
+        request: &RecordExplicitSkillFeedbackRequest,
+    ) -> Result<(), tonic::Status> {
+        let not_found = || tonic::Status::not_found("resource not found");
+        let parse_id = |value: &str| uuid::Uuid::parse_str(value.trim()).map_err(|_| not_found());
+        let resources = self.team_resources();
+        let workspace = request.workspace_id.trim().to_ascii_lowercase();
+        let session_id = request
+            .session_id
+            .as_deref()
+            .map(parse_id)
+            .transpose()?
+            .map(zen_agent_domain::SessionId);
+        if let Some(id) = &session_id {
+            resources
+                .get_session(actor, id)
+                .await
+                .map_err(team_resource_error)?
+                .filter(|session| session.workspace_id == workspace)
+                .ok_or_else(not_found)?;
+        }
+        if let Some(id) = request.task_id.as_deref() {
+            resources
+                .get_task(actor, &zen_agent_domain::TaskId(parse_id(id)?))
+                .await
+                .map_err(team_resource_error)?
+                .filter(|task| {
+                    task.workspace_id == workspace
+                        && session_id.as_ref().is_none_or(|id| id == &task.session_id)
+                })
+                .ok_or_else(not_found)?;
+        }
+        Ok(())
+    }
 }
 
 #[tonic::async_trait]
@@ -307,7 +344,10 @@ impl SkillControl for ControlPlaneGrpc {
             .require_skill_session_owner(&request, &session_id)
             .await?;
         let reply = self.handle_confirm_skill_use(request).await?;
-        if let Some(actor) = actor.as_ref() {
+        let attached = reply.get_ref().snapshot.as_ref().is_some_and(|snapshot| {
+            snapshot.outcome == zen_agent_app::SkillUseOutcome::Attached.as_str()
+        });
+        if let Some(actor) = actor.as_ref().filter(|_| attached) {
             self.record_team_skill_audit(actor, "skill.session.confirmed", Some(&skill_name))
                 .await;
         }
@@ -348,17 +388,10 @@ impl SkillControl for ControlPlaneGrpc {
         &self,
         request: tonic::Request<AttachSessionSkillRequest>,
     ) -> Result<tonic::Response<AttachSessionSkillReply>, tonic::Status> {
-        let session_id = request.get_ref().session_id.clone();
-        let skill_name = request.get_ref().skill_name.clone();
-        let actor = self
-            .require_skill_session_owner(&request, &session_id)
-            .await?;
-        let reply = self.handle_attach_session_skill(request).await?;
-        if let Some(actor) = actor.as_ref() {
-            self.record_team_skill_audit(actor, "skill.session.attached", Some(&skill_name))
-                .await;
-        }
-        Ok(reply)
+        self.resource_actor(&request)?;
+        Err(tonic::Status::failed_precondition(
+            "review a proposal with PrepareSkillUse and confirm it with ConfirmSkillUse",
+        ))
     }
 
     async fn detach_session_skill(
@@ -429,6 +462,10 @@ impl SkillControl for ControlPlaneGrpc {
         request: tonic::Request<RecordExplicitSkillFeedbackRequest>,
     ) -> Result<tonic::Response<RecordExplicitSkillFeedbackReply>, tonic::Status> {
         let actor = self.resource_actor(&request)?;
+        if let Some(actor) = &actor {
+            self.require_skill_feedback_resources(actor, request.get_ref())
+                .await?;
+        }
         let skill_name = request.get_ref().stable_skill_name.clone();
         let reply = self.handle_record_explicit_skill_feedback(request).await?;
         if let Some(actor) = actor.as_ref() {

@@ -3769,7 +3769,12 @@ mod tests {
             RecallRolloutPolicy::default(),
         );
 
-        let projection = service.load_tool_rule_projection("workspace-1").await;
+        let projection = service
+            .load_tool_rule_projection(
+                &zen_agent_domain::UserId::local_single_user(),
+                "workspace-1",
+            )
+            .await;
         assert_eq!(
             projection.state,
             zen_agent_domain::MemoryRuntimeState::Ok.as_note_str()
@@ -3804,7 +3809,10 @@ mod tests {
             RecallRolloutPolicy::default(),
         );
         let degraded = failing_service
-            .load_tool_rule_projection("workspace-1")
+            .load_tool_rule_projection(
+                &zen_agent_domain::UserId::local_single_user(),
+                "workspace-1",
+            )
             .await;
         assert_eq!(
             degraded.state,
@@ -3884,7 +3892,11 @@ mod tests {
         );
 
         let data = service
-            .load_working_memory_partition("workspace-1", &session_id)
+            .load_working_memory_partition(
+                &zen_agent_domain::UserId::local_single_user(),
+                "workspace-1",
+                &session_id,
+            )
             .await;
         assert_eq!(
             data.state,

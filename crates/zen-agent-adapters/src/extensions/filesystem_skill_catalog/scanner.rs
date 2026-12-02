@@ -285,7 +285,7 @@ impl FilesystemSkillCatalog {
             );
             if let Some(name) = frontmatter
                 .name
-                .filter(|name| Self::is_valid_skill_stable_name(name))
+                .filter(|name| Self::is_known_skill_stable_name(name))
             {
                 invalid.metadata.name = name;
             }
@@ -294,7 +294,7 @@ impl FilesystemSkillCatalog {
 
         let name = frontmatter.name.expect("validated name");
         if name.len() > zen_agent_domain::MAX_SESSION_SKILL_NAME_BYTES {
-            return Ok(invalid_main("skill.authoring.metadata.stable_name_invalid"));
+            return Ok(invalid_main(INVALID_STABLE_NAME_REASON));
         }
         let (linked_files, mut scan) = match Self::collect_linked_files(entry_path, budget) {
             Ok(value) => value,
@@ -322,8 +322,7 @@ impl FilesystemSkillCatalog {
         };
         if !Self::is_valid_skill_stable_name(&name) {
             scan.verdict = SkillPackageScanVerdict::Block;
-            scan.reasons
-                .push("skill.authoring.metadata.stable_name_invalid".to_owned());
+            scan.reasons.push(INVALID_STABLE_NAME_REASON.to_owned());
         }
         if main_blocked {
             scan.verdict = SkillPackageScanVerdict::Block;
@@ -481,6 +480,7 @@ impl FilesystemSkillCatalog {
             }
             budget.start_package(&entry_path)?;
             let mut known_name = None;
+            let mut invalid_stable_name = false;
             let result: Result<SkillPackageDescriptor> = (|| {
                 let bytes = read_budgeted_skill_file(
                     &entry_path,
@@ -492,13 +492,14 @@ impl FilesystemSkillCatalog {
                     known_name = value
                         .get("name")
                         .and_then(|v| v.as_str())
-                        .filter(|name| Self::is_valid_skill_stable_name(name))
+                        .filter(|name| Self::is_known_skill_stable_name(name))
                         .map(str::to_owned);
                 }
                 let skill: SkillDescriptor = serde_json::from_slice(&bytes)?;
+                invalid_stable_name = !Self::is_valid_skill_stable_name(&skill.name);
                 if skill.access_mode != ExtensionAccessMode::PromptContext
                     || skill.may_be_runtime_owner
-                    || !Self::is_valid_skill_stable_name(&skill.name)
+                    || invalid_stable_name
                 {
                     return Err(anyhow!("skill.io.invalid_descriptor"));
                 }
@@ -520,6 +521,7 @@ impl FilesystemSkillCatalog {
                             "skill.io.package_budget_exceeded:read_bytes"
                         }
                         Some(_) => "skill.io.package_unreadable",
+                        None if invalid_stable_name => INVALID_STABLE_NAME_REASON,
                         None => "skill.io.invalid_descriptor",
                     };
                     let mut package = Self::invalid_package(
@@ -551,7 +553,7 @@ impl FilesystemSkillCatalog {
     ) -> Vec<SkillPackageSourceKind> {
         let mut incomplete = Vec::new();
         for package in packages.iter() {
-            if !Self::is_valid_skill_stable_name(&package.metadata.name)
+            if !Self::is_known_skill_stable_name(&package.metadata.name)
                 && !incomplete.contains(&package.source.kind)
             {
                 incomplete.push(package.source.kind.clone());

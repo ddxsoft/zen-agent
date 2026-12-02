@@ -267,7 +267,7 @@ impl SkillClient {
                 lifecycle_version_id: request.lifecycle_version_id,
                 session_id: request.session_id,
                 task_id: request.task_id,
-                choice: request.choice.as_wire().to_owned(),
+                choice: request.choice.as_wire() as i32,
                 occurred_at: request.occurred_at,
             })
             .await

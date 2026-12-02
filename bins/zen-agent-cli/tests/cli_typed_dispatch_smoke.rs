@@ -66,7 +66,7 @@ async fn resource_domains_return_typed_outcomes() -> anyhow::Result<()> {
         CanonicalCommand::Skill(SkillCommand::Catalog {
             command: SkillsCommand::List {
                 refresh: false,
-                json: true,
+                workspace_id: None,
             },
         }),
         CanonicalCommand::Knowledge(KnowledgeCommand::List { json: true }),

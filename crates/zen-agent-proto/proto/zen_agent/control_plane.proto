@@ -450,6 +450,61 @@ message ListRemoteRegistryStagedProposalsReply {
   repeated RemoteRegistryStagedProposalSnapshot proposals = 1;
 }
 
+enum SkillSourceKind {
+  SKILL_SOURCE_KIND_UNSPECIFIED = 0;
+  SKILL_SOURCE_KIND_WORKSPACE = 1;
+  SKILL_SOURCE_KIND_PROFILE = 2;
+  SKILL_SOURCE_KIND_STATIC = 3;
+}
+
+enum SkillRuntimeStateKind {
+  SKILL_RUNTIME_STATE_KIND_UNSPECIFIED = 0;
+  SKILL_RUNTIME_STATE_KIND_ENABLED = 1;
+  SKILL_RUNTIME_STATE_KIND_DISABLED = 2;
+}
+
+enum SkillScanVerdictKind {
+  SKILL_SCAN_VERDICT_KIND_UNSPECIFIED = 0;
+  SKILL_SCAN_VERDICT_KIND_ALLOW = 1;
+  SKILL_SCAN_VERDICT_KIND_WARN = 2;
+  SKILL_SCAN_VERDICT_KIND_BLOCK = 3;
+}
+
+enum SkillEffectivenessPostureKind {
+  SKILL_EFFECTIVENESS_POSTURE_KIND_UNSPECIFIED = 0;
+  SKILL_EFFECTIVENESS_POSTURE_KIND_INSUFFICIENT_DATA = 1;
+  SKILL_EFFECTIVENESS_POSTURE_KIND_HEALTHY = 2;
+  SKILL_EFFECTIVENESS_POSTURE_KIND_NEEDS_REVIEW = 3;
+  SKILL_EFFECTIVENESS_POSTURE_KIND_CONSIDER_DISABLE = 4;
+  SKILL_EFFECTIVENESS_POSTURE_KIND_UNAVAILABLE = 5;
+  SKILL_EFFECTIVENESS_POSTURE_KIND_OBSERVED = 6;
+}
+
+enum SkillProposalDecisionKind {
+  SKILL_PROPOSAL_DECISION_KIND_UNSPECIFIED = 0;
+  SKILL_PROPOSAL_DECISION_KIND_ACCEPT = 1;
+  SKILL_PROPOSAL_DECISION_KIND_REJECT = 2;
+}
+
+enum SkillFeedbackPolarityKind {
+  SKILL_FEEDBACK_POLARITY_KIND_UNSPECIFIED = 0;
+  SKILL_FEEDBACK_POLARITY_KIND_HELPFUL = 1;
+  SKILL_FEEDBACK_POLARITY_KIND_UNHELPFUL = 2;
+  SKILL_FEEDBACK_POLARITY_KIND_NEEDS_REVIEW = 3;
+}
+
+enum SkillUsageAction {
+  SKILL_USAGE_ACTION_UNSPECIFIED = 0;
+  SKILL_USAGE_ACTION_USE = 1;
+  SKILL_USAGE_ACTION_CONFIRM = 2;
+  SKILL_USAGE_ACTION_REMOVE = 3;
+  SKILL_USAGE_ACTION_SETUP = 4;
+  SKILL_USAGE_ACTION_INSPECT = 5;
+  SKILL_USAGE_ACTION_MANAGE_LIFECYCLE = 6;
+  SKILL_USAGE_ACTION_REFRESH = 7;
+  SKILL_USAGE_ACTION_NONE = 8;
+}
+
 message SkillPackageSummary {
   string name = 1;
   string description = 2;
@@ -458,9 +513,9 @@ message SkillPackageSummary {
   repeated string tags = 5;
   string source = 6;
   string format = 7;
-  string runtime_state = 8;
+  SkillRuntimeStateKind runtime_state = 8;
   string disabled_reason = 9;
-  string scan_verdict = 10;
+  SkillScanVerdictKind scan_verdict = 10;
   bool is_attachable = 11;
   string readiness_state = 12;
   uint32 linked_file_count = 13;
@@ -511,7 +566,7 @@ message SkillPackageInspectSnapshot {
   repeated string tags = 5;
   string source = 6;
   string format = 7;
-  string runtime_state = 8;
+  SkillRuntimeStateKind runtime_state = 8;
   string disabled_reason = 9;
   repeated string platforms = 10;
   repeated string requires_toolsets = 11;
@@ -520,7 +575,7 @@ message SkillPackageInspectSnapshot {
   repeated string fallback_for_tools = 14;
   repeated string required_environment_variables = 15;
   repeated string required_config_keys = 16;
-  string scan_verdict = 17;
+  SkillScanVerdictKind scan_verdict = 17;
   repeated string scan_reasons = 18;
   bool is_attachable = 19;
   repeated SkillPackageLinkedFile linked_files = 20;
@@ -567,14 +622,14 @@ message ViewSkillPackageFileReply {
 
 message SetSkillPackageStateRequest {
   string skill_name = 1;
-  string runtime_state = 2;
+  SkillRuntimeStateKind runtime_state = 2;
   string disabled_reason = 3;
   optional string workspace_id = 4;
 }
 
 message SetSkillPackageStateReply {
   string skill_name = 1;
-  string runtime_state = 2;
+  SkillRuntimeStateKind runtime_state = 2;
   string disabled_reason = 3;
   string updated_at = 4;
 }
@@ -585,11 +640,11 @@ message ExplainSkillPackageRequest {
 
 message ExplainSkillPackageReply {
   string skill_name = 1;
-  string runtime_state = 2;
+  SkillRuntimeStateKind runtime_state = 2;
   string attach_decision = 3;
   string reason_code = 4;
   string reason = 5;
-  string scan_verdict = 6;
+  SkillScanVerdictKind scan_verdict = 6;
   string disabled_reason = 7;
   string latest_evidence_kind = 8;
   string latest_evidence_reason_code = 9;
@@ -597,7 +652,7 @@ message ExplainSkillPackageReply {
 }
 
 message SkillCatalogSourceRootMetadata {
-  string source_kind = 1;
+  SkillSourceKind source_kind = 1;
   string root_label = 2;
 }
 
@@ -608,13 +663,13 @@ message SkillCatalogScopeMetadata {
 }
 
 message SkillCatalogSourceIdentity {
-  string source_kind = 1;
+  SkillSourceKind source_kind = 1;
   string root_label = 2;
   string relative_package_path = 3;
 }
 
 message SkillCatalogEntryIdentity {
-  string source_kind = 1;
+  SkillSourceKind source_kind = 1;
   string root_label = 2;
   string relative_package_path = 3;
   string stable_name = 4;
@@ -662,7 +717,7 @@ message SkillEffectivenessFeedbackSnapshot {
   uint64 helpful_count = 11;
   uint64 unhelpful_count = 12;
   uint64 needs_review_count = 13;
-  string posture = 14;
+  SkillEffectivenessPostureKind posture = 14;
   repeated string reason_codes = 15;
   string next_action = 16;
   repeated SkillFeedbackEvidence latest_positive_evidence = 17;
@@ -676,7 +731,7 @@ message RecordExplicitSkillFeedbackRequest {
   optional string lifecycle_version_id = 4;
   optional string session_id = 5;
   optional string task_id = 6;
-  string choice = 7;
+  SkillFeedbackPolarityKind choice = 7;
   string occurred_at = 8;
 }
 
@@ -697,7 +752,7 @@ message GetSkillEffectivenessFeedbackReply {
 }
 
 message SkillCatalogEffectivenessSummary {
-  string posture = 1;
+  SkillEffectivenessPostureKind posture = 1;
   uint32 usage_count = 2;
   uint32 success_count = 3;
   uint32 failure_count = 4;
@@ -719,8 +774,8 @@ message SkillCatalogEntry {
   string category = 4;
   repeated string tags = 5;
   string format = 6;
-  string runtime_state = 7;
-  string scan_verdict = 8;
+  SkillRuntimeStateKind runtime_state = 7;
+  SkillScanVerdictKind scan_verdict = 8;
   bool is_attachable = 9;
   SkillCatalogDiagnosticsSummary diagnostics = 10;
   SkillCatalogReadinessSummary readiness = 11;
@@ -844,7 +899,7 @@ message PreviewSkillForSessionRequest {
 message SkillPreviewContentIdentity {
   uint32 identity_version = 9;
   string stable_skill_name = 1;
-  string source_kind = 2;
+  SkillSourceKind source_kind = 2;
   string source_root_identity = 3;
   optional string package_version = 4;
   optional string lifecycle_version_id = 5;
@@ -861,7 +916,7 @@ message SkillPreviewMetadata {
 }
 
 message SkillPreviewDiagnostics {
-  string scan_verdict = 1;
+  SkillScanVerdictKind scan_verdict = 1;
   repeated string reason_codes = 2;
   uint32 issue_count = 3;
   repeated string missing_requirement_names = 4;
@@ -932,7 +987,7 @@ message PreviewSkillForSessionReply {
 message ResolveSkillAttachmentProposalRequest {
   string session_id = 1;
   string proposal_id = 2;
-  string decision = 3;
+  SkillProposalDecisionKind decision = 3;
   uint64 expected_revision = 4;
   string operator_source = 5;
 }
@@ -1033,7 +1088,7 @@ message SkillActionCapabilities {
   bool can_confirm = 2;
   bool can_remove = 3;
   bool can_inspect = 4;
-  string primary_action = 5;
+  SkillUsageAction primary_action = 5;
   optional string blocked_summary_code = 6;
 }
 
@@ -1048,7 +1103,7 @@ message SkillUsageItemSnapshot {
   repeated SkillUsageSourceSnapshot sources = 8;
   repeated string reason_codes = 9;
   repeated string missing_requirement_names = 10;
-  string primary_action = 11;
+  SkillUsageAction primary_action = 11;
   bool truncated = 12;
   uint32 omitted_count = 13;
   bool removal_available = 14;
@@ -1086,7 +1141,7 @@ message SkillUseReviewSnapshot {
   repeated string warnings = 11;
   repeated string missing_requirement_names = 12;
   repeated string reason_codes = 13;
-  string primary_action = 14;
+  SkillUsageAction primary_action = 14;
   bool truncated = 15;
   uint32 omitted_count = 16;
   SkillActionCapabilities capabilities = 17;
@@ -1099,7 +1154,7 @@ message SkillUseMutationSnapshot {
   string outcome = 3;
   SessionSkillStateSnapshot state = 4;
   repeated string reason_codes = 5;
-  string primary_action = 6;
+  SkillUsageAction primary_action = 6;
   string human_summary = 7;
 }
 

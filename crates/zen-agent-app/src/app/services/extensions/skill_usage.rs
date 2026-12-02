@@ -1,4 +1,68 @@
 use super::*;
+
+#[cfg(test)]
+mod workspace_tests {
+    use super::*;
+    use zen_agent_domain::SkillPackageStateRecord;
+
+    #[derive(Debug)]
+    struct DisabledPackageState;
+
+    #[async_trait::async_trait]
+    impl SkillPackageStateStorePort for DisabledPackageState {
+        async fn get_skill_package_state(
+            &self,
+            _: &WorkspaceId,
+            _: &str,
+        ) -> Result<Option<SkillPackageStateRecord>> {
+            anyhow::bail!("unexpected individual state lookup")
+        }
+
+        async fn upsert_skill_package_state(&self, _: SkillPackageStateRecord) -> Result<()> {
+            anyhow::bail!("unexpected state write")
+        }
+
+        async fn list_skill_package_states(
+            &self,
+            workspace_id: &WorkspaceId,
+        ) -> Result<Vec<SkillPackageStateRecord>> {
+            Ok(vec![SkillPackageStateRecord {
+                workspace_id: workspace_id.clone(),
+                skill_name: "skill.safe-execution".into(),
+                runtime_state: SkillPackageRuntimeState::Disabled,
+                disabled_reason: None,
+                updated_at: OffsetDateTime::UNIX_EPOCH,
+            }])
+        }
+
+        async fn list_disabled_skill_names(&self, _: &WorkspaceId) -> Result<Vec<String>> {
+            anyhow::bail!("separate disabled-name query failed")
+        }
+    }
+
+    #[tokio::test]
+    async fn workspace_usage_uses_the_disabled_state_in_its_catalog_snapshot() -> Result<()> {
+        let app = crate::RuntimeBuilder::sqlite_defaults().build().await?;
+        let mut service = app.architecture().extensions_service().clone();
+        service.deps.package_state = Arc::new(DisabledPackageState);
+        let usage = service
+            .get_workspace_skill_usage(GetWorkspaceSkillUsageRequest {
+                workspace_id: None,
+                page_size: 100,
+                page_token: None,
+                refresh: true,
+            })
+            .await?;
+        assert!(usage.catalog_available);
+        let item = usage
+            .items
+            .iter()
+            .find(|item| item.skill_name == "skill.safe-execution")
+            .expect("catalog skill in usage");
+        assert_eq!(item.admission, SkillUsageAdmission::Disabled);
+        Ok(())
+    }
+}
 use crate::extensions::skill_usage::*;
 use crate::extensions::skill_usage_projection::*;
 
@@ -95,7 +159,7 @@ impl ExtensionService {
                                 }
                                 Err(_) => SkillUsageSelection::Unavailable,
                             },
-                            Err(_) => SkillUsageSelection::Unavailable,
+                            Err(_) => SkillUsageSelection::Stale,
                         }
                     }
                 };
@@ -265,8 +329,11 @@ impl ExtensionService {
                     SkillUsageSelection::Current | SkillUsageSelection::Stale
                 );
             if zen_agent_domain::SessionSkillName::new(item.skill_name.clone()).is_err() {
-                item.primary_action = SkillUsageAction::Inspect;
-                item.removal_available = false;
+                item.primary_action = if item.removal_available {
+                    SkillUsageAction::Remove
+                } else {
+                    SkillUsageAction::Inspect
+                };
             }
             bound_usage_item(item);
         }
@@ -305,42 +372,20 @@ impl ExtensionService {
             .filter(|id| !id.is_empty())
             .map(|id| zen_agent_domain::WorkspaceId(id.to_owned()))
             .unwrap_or_else(super::operator_workspace_id);
-        let packages = self
-            .deps
-            .catalog
-            .load_skill_evaluation_snapshot()
+        let evaluation = self
+            .load_workspace_skill_evaluation(&workspace_id, request.refresh)
             .await
             .ok();
-        let tools = self.skill_visible_tools().await.ok();
-        let catalog = match (packages.as_ref(), tools.as_ref()) {
-            (Some(packages), Some(tools)) => self
-                .list_skill_catalog_with_evaluation_for_workspace(
-                    &workspace_id,
-                    ListSkillCatalogRequest {
-                        refresh: request.refresh,
-                    },
-                    Some(packages),
-                    Some(tools),
-                )
-                .await
-                .ok(),
-            _ => None,
-        };
-        let disabled_names = self
-            .deps
-            .package_state
-            .list_disabled_skill_names(&workspace_id)
-            .await
-            .unwrap_or_default();
         let mut items = BTreeMap::<String, SkillUsageItemSnapshot>::new();
         let mut catalog_scope = format!("workspace:{}", workspace_id.0);
-        if let (Some(catalog), Some(packages), Some(tools)) =
-            (catalog.as_ref(), packages.as_ref(), tools.as_ref())
-        {
+        if let Some(evaluation) = &evaluation {
+            let catalog = &evaluation.catalog;
+            let packages = &evaluation.packages;
             catalog_scope = catalog.scope().opaque_fingerprint();
-            let env = crate::extensions::skill_admission::current_skill_environment(tools);
+            let env =
+                crate::extensions::skill_admission::current_skill_environment(&evaluation.tools);
             let policy = SkillAttachmentPolicy {
-                disabled_skill_names: disabled_names,
+                disabled_skill_names: evaluation.disabled_names.clone(),
             };
             for entry in catalog.entries() {
                 let name = entry.identity().stable_name().to_owned();
@@ -369,7 +414,7 @@ impl ExtensionService {
                 }
             }
         }
-        let catalog_available = catalog.is_some();
+        let catalog_available = evaluation.is_some();
         for item in items.values_mut() {
             item.primary_action = usage_primary_action(item, catalog_available, false, true);
             item.removal_available = false;

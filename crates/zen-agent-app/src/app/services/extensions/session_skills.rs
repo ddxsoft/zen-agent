@@ -54,13 +54,25 @@ impl ExtensionService {
                 EffectiveSkillRequest::Confirmed(_) => "session_confirmed",
                 EffectiveSkillRequest::Legacy => "legacy_explicit",
             };
-            let validated = PreviewSkillForSessionRequest {
+            let Ok(validated) = (PreviewSkillForSessionRequest {
                 session_id: session.session_id.0.to_string(),
                 skill_name: skill_name.clone(),
                 intent_summary: None,
-            }
-            .validate()
-            .map_err(|_| anyhow!("skill.session.invalid_effective_name"))?;
+            })
+            .validate() else {
+                resolution.skipped.push(
+                    crate::session::workflow::skill_attachment::SkippedSkillAttachment {
+                        skill_name: skill_name.clone(),
+                        skill_version_id: None,
+                        source: source.to_owned(),
+                        reason_code: SessionSkillReasonCode::SessionAttachmentStale.as_str().to_owned(),
+                        reason: "stored skill name needs repair; detach and preview the repaired package"
+                            .to_owned(),
+                    },
+                );
+                seen.insert(skill_name);
+                continue;
+            };
             let identity_version = match &effective {
                 EffectiveSkillRequest::Confirmed(identity) => identity.identity_version,
                 EffectiveSkillRequest::Legacy => 2,
@@ -341,7 +353,7 @@ impl ExtensionService {
                 "skill.proposal.terminal_conflict",
             ));
         }
-        let validation_request = PreviewSkillForSessionRequest {
+        let Ok(validation_request) = (PreviewSkillForSessionRequest {
             session_id: request.session_id.0.to_string(),
             skill_name: proposal
                 .skill_identity
@@ -349,9 +361,12 @@ impl ExtensionService {
                 .as_str()
                 .to_owned(),
             intent_summary: None,
-        }
-        .validate()
-        .map_err(|_| session_skill_internal())?;
+        })
+        .validate() else {
+            return self
+                .mark_skill_attachment_proposal_stale(request, now)
+                .await;
+        };
         let current = self
             .evaluate_current_skill_for_session_version(
                 &validation_request,
@@ -377,28 +392,8 @@ impl ExtensionService {
             || !digest_matches
             || !attachable
         {
-            let stale = self
-                .deps
-                .session_skill_state
-                .resolve_proposal_for_m1(ResolveProposalForM1Input {
-                    session_id: request.session_id.clone(),
-                    proposal_id: request.proposal_id,
-                    decision: ResolveProposalForM1Decision::Stale,
-                    source: zen_agent_domain::SkillAttachmentResolutionSource::ServiceRevalidation,
-                    now,
-                })
-                .await
-                .map_err(map_session_skill_state_error)?;
             return self
-                .proposal_only_mutation(
-                    request.session_id,
-                    stale,
-                    "stale",
-                    "skill.proposal.stale",
-                    "preview",
-                    RuntimeEventKind::SkillAttachmentProposalStale,
-                    now,
-                )
+                .mark_skill_attachment_proposal_stale(request, now)
                 .await;
         }
 
@@ -511,6 +506,35 @@ impl ExtensionService {
             )?,
             evidence,
         })
+    }
+
+    async fn mark_skill_attachment_proposal_stale(
+        &self,
+        request: ValidatedResolveSkillAttachmentProposalRequest,
+        now: OffsetDateTime,
+    ) -> Result<SessionSkillMutationExecution, SessionSkillAttachmentServiceError> {
+        let stale = self
+            .deps
+            .session_skill_state
+            .resolve_proposal_for_m1(ResolveProposalForM1Input {
+                session_id: request.session_id.clone(),
+                proposal_id: request.proposal_id,
+                decision: ResolveProposalForM1Decision::Stale,
+                source: zen_agent_domain::SkillAttachmentResolutionSource::ServiceRevalidation,
+                now,
+            })
+            .await
+            .map_err(map_session_skill_state_error)?;
+        self.proposal_only_mutation(
+            request.session_id,
+            stale,
+            "stale",
+            "skill.proposal.stale",
+            "preview",
+            RuntimeEventKind::SkillAttachmentProposalStale,
+            now,
+        )
+        .await
     }
 
     pub(crate) async fn attach_session_skill_direct(

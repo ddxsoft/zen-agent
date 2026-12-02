@@ -403,6 +403,7 @@ impl ExtensionService {
             request,
             None,
             None,
+            None,
         )
         .await
     }
@@ -412,8 +413,14 @@ impl ExtensionService {
         workspace_id: &WorkspaceId,
         request: ListSkillCatalogRequest,
     ) -> Result<SkillCatalogProjection> {
-        self.list_skill_catalog_with_evaluation_for_workspace(workspace_id, request, None, None)
-            .await
+        self.list_skill_catalog_with_evaluation_for_workspace(
+            workspace_id,
+            request,
+            None,
+            None,
+            None,
+        )
+        .await
     }
 
     async fn list_skill_catalog_with_evaluation_for_workspace(
@@ -422,6 +429,7 @@ impl ExtensionService {
         request: ListSkillCatalogRequest,
         evaluation: Option<&zen_agent_ports::SkillPackageEvaluationSnapshot>,
         preloaded_tools: Option<&[ToolSpec]>,
+        preloaded_package_states: Option<Vec<zen_agent_domain::SkillPackageStateRecord>>,
     ) -> Result<SkillCatalogProjection> {
         let workspace_id = workspace_id.clone();
         let source_revisions = match evaluation {
@@ -433,11 +441,15 @@ impl ExtensionService {
                     .await?
             }
         };
-        let package_states = self
-            .deps
-            .package_state
-            .list_skill_package_states(&workspace_id)
-            .await?;
+        let package_states = match preloaded_package_states {
+            Some(states) => states,
+            None => {
+                self.deps
+                    .package_state
+                    .list_skill_package_states(&workspace_id)
+                    .await?
+            }
+        };
         let registry_entries = self
             .deps
             .skill_registry
@@ -926,38 +938,56 @@ impl ExtensionService {
         session: &SessionRecord,
         refresh: bool,
     ) -> Result<SkillEvaluationSnapshot, SkillPreviewServiceError> {
-        let session_workspace_id = WorkspaceId(session.workspace_id.clone());
-        let packages = self
-            .deps
-            .catalog
-            .load_skill_evaluation_snapshot()
-            .await
-            .map_err(|_| preview_unavailable("skill.preview.catalog_unavailable"))?;
-        let tools = self
-            .skill_visible_tools()
-            .await
-            .map_err(|_| preview_unavailable("skill.preview.readiness_unavailable"))?;
-        let catalog = self
-            .list_skill_catalog_with_evaluation_for_workspace(
-                &session_workspace_id,
-                ListSkillCatalogRequest { refresh },
-                Some(&packages),
-                Some(&tools),
-            )
-            .await
-            .map_err(|_| preview_unavailable("skill.preview.catalog_unavailable"))?;
-        if catalog.scope().to_metadata().workspace_id() != session.workspace_id {
+        let workspace_id = WorkspaceId(session.workspace_id.clone());
+        let evaluation = self
+            .load_workspace_skill_evaluation(&workspace_id, refresh)
+            .await?;
+        if evaluation.catalog.scope().to_metadata().workspace_id() != session.workspace_id {
             return Err(SkillPreviewServiceError::new(
                 SkillPreviewServiceErrorKind::ScopeMismatch,
                 "skill.preview.scope_mismatch",
             ));
         }
-        let disabled_names = self
+        Ok(evaluation)
+    }
+
+    async fn load_workspace_skill_evaluation(
+        &self,
+        workspace_id: &WorkspaceId,
+        refresh: bool,
+    ) -> Result<SkillEvaluationSnapshot, SkillPreviewServiceError> {
+        let unavailable = |_| preview_unavailable("skill.preview.catalog_unavailable");
+        let packages = self
+            .deps
+            .catalog
+            .load_skill_evaluation_snapshot()
+            .await
+            .map_err(unavailable)?;
+        let tools = self
+            .skill_visible_tools()
+            .await
+            .map_err(|_| preview_unavailable("skill.preview.readiness_unavailable"))?;
+        let package_states = self
             .deps
             .package_state
-            .list_disabled_skill_names(&session_workspace_id)
+            .list_skill_package_states(workspace_id)
             .await
-            .map_err(|_| preview_unavailable("skill.preview.catalog_unavailable"))?;
+            .map_err(unavailable)?;
+        let disabled_names = package_states
+            .iter()
+            .filter(|state| state.runtime_state == SkillPackageRuntimeState::Disabled)
+            .map(|state| state.skill_name.clone())
+            .collect();
+        let catalog = self
+            .list_skill_catalog_with_evaluation_for_workspace(
+                workspace_id,
+                ListSkillCatalogRequest { refresh },
+                Some(&packages),
+                Some(&tools),
+                Some(package_states),
+            )
+            .await
+            .map_err(unavailable)?;
         Ok(SkillEvaluationSnapshot {
             catalog,
             packages,

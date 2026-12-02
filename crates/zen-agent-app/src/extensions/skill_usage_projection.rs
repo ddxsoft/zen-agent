@@ -251,7 +251,11 @@ pub(crate) fn project_usage_turn_evidence(
             match event.event_kind {
                 RuntimeEventKind::SkillContextAttached | RuntimeEventKind::SkillContextSkipped => {
                     let name = payload.get("skill_name")?.as_str()?;
-                    zen_agent_domain::SessionSkillName::new(name.to_owned()).ok()?;
+                    zen_agent_domain::SessionSkillName::new(name)
+                        .or_else(|_| {
+                            zen_agent_domain::SessionSkillName::from_stored_name(name.to_owned())
+                        })
+                        .ok()?;
                     let skipped = event.event_kind == RuntimeEventKind::SkillContextSkipped;
                     let reason_codes = if skipped {
                         let reason = payload.get("reason_code")?.as_str()?;

@@ -455,6 +455,78 @@ async fn session_state_cas_restarts_and_rejects_stale_revision() -> Result<()> {
 }
 
 #[tokio::test]
+async fn persisted_proposals_and_attachments_retain_pre_validation_skill_names() -> Result<()> {
+    const LEGACY_NAME: &str = "docs.";
+    const LEGACY_DIGEST: &str =
+        "sha256:4b08a3161b63a2c7bc8d69d57c7b6628fd77eff0cefb44f82efb42d838530462";
+
+    let db_url = temp_sqlite_database_url("legacy-session-skill-name");
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let session = create_session(&store).await?;
+    let now = OffsetDateTime::now_utc();
+    let proposal = proposal(session.session_id.clone(), "docs", "sha256:aaaa", now)?;
+    store
+        .insert_pending_proposal(InsertPendingSkillProposalRequest {
+            proposal: proposal.clone(),
+            expected_pending_ids: BTreeSet::new(),
+            supersede_pending_ids: BTreeSet::new(),
+        })
+        .await?;
+    let replacement = state(
+        session.session_id.clone(),
+        1,
+        vec![attachment("docs", "sha256:aaaa", now, None)?],
+        now,
+    )?;
+    store
+        .compare_and_swap_session_skill_state(CompareAndSwapSessionSkillStateRequest {
+            session_id: session.session_id.clone(),
+            expected_revision: 0,
+            replacement,
+        })
+        .await?;
+    drop(store);
+
+    let pool = sqlx::SqlitePool::connect(&db_url).await?;
+    let mut old_identity = serde_json::to_value(&proposal.skill_identity)?;
+    old_identity["stable_skill_name"] = serde_json::Value::from(LEGACY_NAME);
+    let old_identity = old_identity.to_string();
+    for table in ["skill_attachment_proposals", "session_skill_attachments"] {
+        let updated = sqlx::query(&format!(
+            "UPDATE {table} SET stable_skill_name = ?1, content_identity_json = ?2, content_identity_digest = ?3"
+        ))
+        .bind(LEGACY_NAME)
+        .bind(&old_identity)
+        .bind(LEGACY_DIGEST)
+        .execute(&pool)
+        .await?;
+        assert_eq!(updated.rows_affected(), 1);
+    }
+    pool.close().await;
+
+    assert!(SessionSkillName::new(LEGACY_NAME).is_err());
+    let reopened = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let pending = reopened.list_pending_proposals(&session.session_id).await?;
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].proposal_id, proposal.proposal_id);
+    assert_eq!(
+        pending[0].skill_identity.stable_skill_name.as_str(),
+        LEGACY_NAME
+    );
+    assert_eq!(pending[0].skill_identity.binding_digest(), LEGACY_DIGEST);
+    let restored = reopened
+        .get_session_skill_state(&session.session_id)
+        .await?
+        .expect("persisted skill state");
+    assert_eq!(restored.revision, 1);
+    assert_eq!(restored.active_attachments.len(), 1);
+    let identity = &restored.active_attachments[0].skill_identity;
+    assert_eq!(identity.stable_skill_name.as_str(), LEGACY_NAME);
+    assert_eq!(identity.binding_digest(), LEGACY_DIGEST);
+    Ok(())
+}
+
+#[tokio::test]
 async fn concurrent_session_state_cas_has_one_winner() -> Result<()> {
     let db_url = temp_sqlite_database_url("session-skill-concurrent");
     let store = SqliteRuntimeStateStore::connect(&db_url).await?;

@@ -1,4 +1,7 @@
 use super::*;
+use zen_agent_proto::control::{
+    SkillFeedbackPolarityKind, SkillRuntimeStateKind, SkillScanVerdictKind,
+};
 
 impl ControlPlaneGrpc {
     pub(super) async fn handle_prepare_skill_use(
@@ -70,9 +73,13 @@ impl ControlPlaneGrpc {
                     tags: package.tags,
                     source: package.source,
                     format: package.format,
-                    runtime_state: package.runtime_state,
+                    runtime_state: SkillRuntimeStateKind::from_code(&package.runtime_state)
+                        .unwrap_or_default() as i32,
                     disabled_reason: package.disabled_reason.unwrap_or_default(),
-                    scan_verdict: package.scan_verdict,
+                    scan_verdict: SkillScanVerdictKind::from_code(
+                        &package.scan_verdict.to_ascii_lowercase(),
+                    )
+                    .unwrap_or_default() as i32,
                     is_attachable: package.is_attachable,
                     readiness_state: package.readiness_state,
                     linked_file_count: package.linked_file_count,
@@ -115,7 +122,8 @@ impl ControlPlaneGrpc {
                 tags: package.tags,
                 source: package.source,
                 format: package.format,
-                runtime_state: package.runtime_state,
+                runtime_state: SkillRuntimeStateKind::from_code(&package.runtime_state)
+                    .unwrap_or_default() as i32,
                 disabled_reason: package.disabled_reason.unwrap_or_default(),
                 platforms: package.platforms,
                 requires_toolsets: package.requires_toolsets,
@@ -124,7 +132,10 @@ impl ControlPlaneGrpc {
                 fallback_for_tools: package.fallback_for_tools,
                 required_environment_variables: package.required_environment_variables,
                 required_config_keys: package.required_config_keys,
-                scan_verdict: package.scan_verdict,
+                scan_verdict: SkillScanVerdictKind::from_code(
+                    &package.scan_verdict.to_ascii_lowercase(),
+                )
+                .unwrap_or_default() as i32,
                 scan_reasons: package.scan_reasons,
                 is_attachable: package.is_attachable,
                 linked_files: package
@@ -197,14 +208,14 @@ impl ControlPlaneGrpc {
         request: tonic::Request<SetSkillPackageStateRequest>,
     ) -> Result<tonic::Response<SetSkillPackageStateReply>, tonic::Status> {
         let request = request.into_inner();
-        let state = match request.runtime_state.as_str() {
-            "enabled" | "ENABLED" => {
+        let state = match request.runtime_state() {
+            SkillRuntimeStateKind::Enabled => {
                 self.app
                     .extensions()
                     .enable_skill_package(request.skill_name)
                     .await
             }
-            "disabled" | "DISABLED" => {
+            SkillRuntimeStateKind::Disabled => {
                 self.app
                     .extensions()
                     .disable_skill_package(
@@ -223,7 +234,8 @@ impl ControlPlaneGrpc {
 
         Ok(tonic::Response::new(SetSkillPackageStateReply {
             skill_name: state.skill_name,
-            runtime_state: state.runtime_state,
+            runtime_state: SkillRuntimeStateKind::from_code(&state.runtime_state)
+                .unwrap_or_default() as i32,
             disabled_reason: state.disabled_reason.unwrap_or_default(),
             updated_at: state.updated_at.unwrap_or_default(),
         }))
@@ -241,11 +253,15 @@ impl ControlPlaneGrpc {
             .map_err(map_skill_package_error)?;
         Ok(tonic::Response::new(ExplainSkillPackageReply {
             skill_name: explanation.skill_name,
-            runtime_state: explanation.runtime_state,
+            runtime_state: SkillRuntimeStateKind::from_code(&explanation.runtime_state)
+                .unwrap_or_default() as i32,
             attach_decision: explanation.attach_decision,
             reason_code: explanation.reason_code,
             reason: explanation.reason,
-            scan_verdict: explanation.scan_verdict,
+            scan_verdict: SkillScanVerdictKind::from_code(
+                &explanation.scan_verdict.to_ascii_lowercase(),
+            )
+            .unwrap_or_default() as i32,
             disabled_reason: explanation.disabled_reason.unwrap_or_default(),
             latest_evidence_kind: explanation.latest_evidence_kind.unwrap_or_default(),
             latest_evidence_reason_code: explanation
@@ -317,6 +333,7 @@ impl ControlPlaneGrpc {
         tonic::Status,
     > {
         let request = request.into_inner();
+        let decision = request.decision();
         let snapshot = self
             .app
             .extensions()
@@ -324,7 +341,7 @@ impl ControlPlaneGrpc {
                 zen_agent_app::ResolveSkillAttachmentProposalRequest {
                     session_id: request.session_id,
                     proposal_id: request.proposal_id,
-                    decision: parse_session_skill_decision(&request.decision)?,
+                    decision: parse_session_skill_decision(decision)?,
                     expected_revision: request.expected_revision,
                     operator_source: parse_session_skill_operator_source(&request.operator_source)?,
                 },
@@ -333,30 +350,6 @@ impl ControlPlaneGrpc {
             .map_err(map_session_skill_attachment_error)?;
         Ok(tonic::Response::new(
             zen_agent_proto::control::ResolveSkillAttachmentProposalReply {
-                snapshot: Some(map_session_skill_mutation_snapshot(&snapshot)),
-            },
-        ))
-    }
-
-    pub(super) async fn handle_attach_session_skill(
-        &self,
-        request: tonic::Request<zen_agent_proto::control::AttachSessionSkillRequest>,
-    ) -> Result<tonic::Response<zen_agent_proto::control::AttachSessionSkillReply>, tonic::Status>
-    {
-        let request = request.into_inner();
-        let snapshot = self
-            .app
-            .extensions()
-            .attach_session_skill_direct(zen_agent_app::AttachSessionSkillDirectRequest {
-                session_id: request.session_id,
-                skill_name: request.skill_name,
-                expected_revision: request.expected_revision,
-                operator_source: parse_session_skill_operator_source(&request.operator_source)?,
-            })
-            .await
-            .map_err(map_session_skill_attachment_error)?;
-        Ok(tonic::Response::new(
-            zen_agent_proto::control::AttachSessionSkillReply {
                 snapshot: Some(map_session_skill_mutation_snapshot(&snapshot)),
             },
         ))
@@ -415,14 +408,14 @@ impl ControlPlaneGrpc {
         tonic::Status,
     > {
         let request = request.into_inner();
-        let choice = match request.choice.as_str() {
-            "skill.feedback.operator_helpful" => {
+        let choice = match request.choice() {
+            SkillFeedbackPolarityKind::Helpful => {
                 zen_agent_app::ExplicitSkillFeedbackChoice::Helpful
             }
-            "skill.feedback.operator_unhelpful" => {
+            SkillFeedbackPolarityKind::Unhelpful => {
                 zen_agent_app::ExplicitSkillFeedbackChoice::Unhelpful
             }
-            "skill.feedback.operator_needs_review" => {
+            SkillFeedbackPolarityKind::NeedsReview => {
                 zen_agent_app::ExplicitSkillFeedbackChoice::NeedsReview
             }
             _ => {

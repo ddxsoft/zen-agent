@@ -45,6 +45,14 @@ pub struct SkillName(String);
 impl SkillName {
     pub fn parse(value: impl AsRef<str>) -> Result<Self, SkillNameError> {
         let normalized = value.as_ref().trim().to_ascii_lowercase();
+        Self::validate_name_characters(&normalized)?;
+        if normalized.starts_with('.') || normalized.ends_with('.') || normalized.contains("..") {
+            return Err(SkillNameError::InvalidDotPlacement);
+        }
+        Ok(Self(normalized))
+    }
+
+    pub(crate) fn validate_name_characters(normalized: &str) -> Result<(), SkillNameError> {
         if normalized.is_empty() {
             return Err(SkillNameError::Empty);
         }
@@ -60,10 +68,7 @@ impl SkillName {
         {
             return Err(SkillNameError::InvalidCharacters);
         }
-        if normalized.starts_with('.') || normalized.ends_with('.') || normalized.contains("..") {
-            return Err(SkillNameError::InvalidDotPlacement);
-        }
-        Ok(Self(normalized))
+        Ok(())
     }
 
     pub fn as_str(&self) -> &str {

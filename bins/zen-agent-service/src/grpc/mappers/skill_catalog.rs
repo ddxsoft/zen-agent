@@ -31,7 +31,7 @@ pub(crate) fn map_skill_catalog_scope_metadata(
             .iter()
             .map(
                 |root| zen_agent_proto::control::SkillCatalogSourceRootMetadata {
-                    source_kind: skill_source_kind_wire(root.source_kind()).to_owned(),
+                    source_kind: skill_source_kind_wire(root.source_kind()),
                     root_label: root.root_label().to_owned(),
                 },
             )
@@ -76,8 +76,14 @@ pub(crate) fn map_skill_catalog_entry(
         category: entry.category().to_owned(),
         tags: entry.tags().to_vec(),
         format: skill_format_wire(entry.format()).to_owned(),
-        runtime_state: entry.runtime_state().to_owned(),
-        scan_verdict: skill_scan_verdict_wire(entry.scan_verdict()).to_owned(),
+        runtime_state: zen_agent_proto::control::SkillRuntimeStateKind::from_code(
+            entry.runtime_state(),
+        )
+        .unwrap_or_default() as i32,
+        scan_verdict: zen_agent_proto::control::SkillScanVerdictKind::from_code(
+            skill_scan_verdict_wire(entry.scan_verdict()),
+        )
+        .unwrap_or_default() as i32,
         is_attachable: entry.is_attachable(),
         diagnostics: Some(map_skill_catalog_diagnostics(entry.diagnostics())),
         readiness: Some(map_skill_catalog_readiness(entry.readiness())),
@@ -103,7 +109,7 @@ pub(crate) fn map_skill_catalog_entry_identity(
     identity: &zen_agent_app::SkillCatalogEntryIdentitySnapshot,
 ) -> zen_agent_proto::control::SkillCatalogEntryIdentity {
     zen_agent_proto::control::SkillCatalogEntryIdentity {
-        source_kind: skill_source_kind_wire(identity.source_kind()).to_owned(),
+        source_kind: skill_source_kind_wire(identity.source_kind()),
         root_label: identity.root_label().to_owned(),
         relative_package_path: identity
             .relative_package_path()
@@ -117,7 +123,7 @@ pub(crate) fn map_skill_catalog_source_identity(
     identity: &zen_agent_app::SkillCatalogSourceIdentitySnapshot,
 ) -> zen_agent_proto::control::SkillCatalogSourceIdentity {
     zen_agent_proto::control::SkillCatalogSourceIdentity {
-        source_kind: skill_source_kind_wire(identity.source_kind()).to_owned(),
+        source_kind: skill_source_kind_wire(identity.source_kind()),
         root_label: identity.root_label().to_owned(),
         relative_package_path: identity
             .relative_package_path()
@@ -164,7 +170,12 @@ pub(crate) fn map_skill_catalog_effectiveness(
     effectiveness: &zen_agent_app::SkillCatalogEffectivenessSummarySnapshot,
 ) -> zen_agent_proto::control::SkillCatalogEffectivenessSummary {
     zen_agent_proto::control::SkillCatalogEffectivenessSummary {
-        posture: effectiveness.posture().to_owned(),
+        posture: zen_agent_proto::control::SkillEffectivenessPostureKind::from_code(
+            effectiveness
+                .posture()
+                .trim_start_matches("skill.effectiveness."),
+        )
+        .unwrap_or_default() as i32,
         usage_count: effectiveness.usage_count(),
         success_count: effectiveness.success_count(),
         failure_count: effectiveness.failure_count(),
@@ -206,7 +217,13 @@ pub(crate) fn map_skill_effectiveness_feedback_snapshot(
         helpful_count: snapshot.helpful_count,
         unhelpful_count: snapshot.unhelpful_count,
         needs_review_count: snapshot.needs_review_count,
-        posture: snapshot.posture.as_str().to_owned(),
+        posture: zen_agent_proto::control::SkillEffectivenessPostureKind::from_code(
+            snapshot
+                .posture
+                .as_str()
+                .trim_start_matches("skill.effectiveness."),
+        )
+        .unwrap_or_default() as i32,
         reason_codes: snapshot
             .reason_codes
             .iter()
@@ -255,13 +272,17 @@ pub(crate) fn map_skill_catalog_lifecycle(
     }
 }
 
-pub(crate) fn skill_source_kind_wire(
-    kind: &zen_agent_domain::SkillPackageSourceKind,
-) -> &'static str {
+pub(crate) fn skill_source_kind_wire(kind: &zen_agent_domain::SkillPackageSourceKind) -> i32 {
     match kind {
-        zen_agent_domain::SkillPackageSourceKind::Workspace => "workspace",
-        zen_agent_domain::SkillPackageSourceKind::Profile => "profile",
-        zen_agent_domain::SkillPackageSourceKind::Static => "static",
+        zen_agent_domain::SkillPackageSourceKind::Workspace => {
+            zen_agent_proto::control::SkillSourceKind::Workspace as i32
+        }
+        zen_agent_domain::SkillPackageSourceKind::Profile => {
+            zen_agent_proto::control::SkillSourceKind::Profile as i32
+        }
+        zen_agent_domain::SkillPackageSourceKind::Static => {
+            zen_agent_proto::control::SkillSourceKind::Static as i32
+        }
     }
 }
 

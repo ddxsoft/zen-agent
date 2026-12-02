@@ -58,7 +58,7 @@ fn daily_review_wire() -> zen_agent_proto::control::SkillUseReviewSnapshot {
         warnings: vec![],
         missing_requirement_names: vec![],
         reason_codes: vec![],
-        primary_action: "confirm".into(),
+        primary_action: zen_agent_proto::control::SkillUsageAction::Confirm as i32,
         truncated: false,
         omitted_count: 0,
         capabilities: None,
@@ -77,7 +77,7 @@ fn daily_skill_wire_review_rejects_missing_and_unknown_critical_fields() {
         let mut bad = good.clone();
         match field {
             "outcome" => bad.outcome = "future".into(),
-            "action" => bad.primary_action = "future".into(),
+            "action" => bad.primary_action = i32::MAX,
             "proposal" => bad.proposal_id = None,
             "session" => bad.session_id.clear(),
             "skill" => bad.skill_name.clear(),
@@ -110,7 +110,7 @@ fn daily_skill_wire_usage_rejects_unknown_states_and_excessive_text() {
         sources: vec![],
         reason_codes: vec![],
         missing_requirement_names: vec![],
-        primary_action: "use".into(),
+        primary_action: zen_agent_proto::control::SkillUsageAction::Use as i32,
         removal_available: false,
         truncated: false,
         omitted_count: 0,
@@ -156,7 +156,7 @@ fn daily_skill_wire_usage_rejects_unknown_states_and_excessive_text() {
             "admission" => bad.items[0].admission = "future".into(),
             "selection" => bad.items[0].selection = "future".into(),
             "last_turn" => bad.items[0].last_turn = "future".into(),
-            "action" => bad.items[0].primary_action = "future".into(),
+            "action" => bad.items[0].primary_action = i32::MAX,
             "purpose" => bad.items[0].purpose = "x".repeat(1025),
             "reasons" => bad.items[0].reason_codes = vec!["reason".into(); 17],
             "revision" => bad.revision = None,
@@ -181,7 +181,7 @@ fn daily_skill_mutation_requires_state_bound_to_the_same_session() {
             updated_at_unix_secs: 0,
         }),
         reason_codes: vec!["skill.usage.feature_disabled".into()],
-        primary_action: "none".into(),
+        primary_action: zen_agent_proto::control::SkillUsageAction::None as i32,
         human_summary: "Disabled".into(),
     };
     assert!(SkillUseMutationSnapshot::try_from(good.clone()).is_ok());
@@ -231,7 +231,7 @@ async fn daily_skill_unknown_review_reason_preserves_server_projected_capabiliti
         can_confirm: true,
         can_remove: false,
         can_inspect: true,
-        primary_action: "confirm".into(),
+        primary_action: zen_agent_proto::control::SkillUsageAction::Confirm as i32,
         blocked_summary_code: None,
     });
     wire.reasons = vec![zen_agent_proto::control::SkillReasonDescriptor {
@@ -283,7 +283,7 @@ fn daily_skill_removal_capability_requires_known_persistent_selection_and_state(
         admission: "ready".into(),
         selection: "stale".into(),
         last_turn: "no_turn".into(),
-        primary_action: "use".into(),
+        primary_action: zen_agent_proto::control::SkillUsageAction::Use as i32,
         removal_available: true,
         ..Default::default()
     };

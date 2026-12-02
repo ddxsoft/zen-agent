@@ -2,12 +2,17 @@
 use super::super::*;
 
 pub(crate) fn parse_session_skill_decision(
-    value: &str,
+    value: zen_agent_proto::control::SkillProposalDecisionKind,
 ) -> Result<zen_agent_app::ResolveSkillAttachmentProposalDecision, tonic::Status> {
+    use zen_agent_proto::control::SkillProposalDecisionKind;
     match value {
-        "accept" => Ok(zen_agent_app::ResolveSkillAttachmentProposalDecision::Accept),
-        "reject" => Ok(zen_agent_app::ResolveSkillAttachmentProposalDecision::Reject),
-        _ => Err(tonic::Status::invalid_argument(
+        SkillProposalDecisionKind::Accept => {
+            Ok(zen_agent_app::ResolveSkillAttachmentProposalDecision::Accept)
+        }
+        SkillProposalDecisionKind::Reject => {
+            Ok(zen_agent_app::ResolveSkillAttachmentProposalDecision::Reject)
+        }
+        SkillProposalDecisionKind::Unspecified => Err(tonic::Status::invalid_argument(
             "invalid session skill decision",
         )),
     }

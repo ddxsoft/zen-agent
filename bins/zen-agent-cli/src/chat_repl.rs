@@ -917,45 +917,7 @@ where
             stderr.flush().await?;
             Ok(false)
         }
-        ChatSlashCommand::SkillUse(name) => {
-            state.pending_skill_feedback = None;
-            if !check_skill_review_tool_approval(state, stderr).await? {
-                return Ok(false);
-            }
-            match state
-                .skills
-                .prepare_skill_use(zen_agent_client::PrepareSkillUseRequest {
-                    session_id: state.session_id.clone(),
-                    skill_name: name,
-                    operator_source: "operator_cli".into(),
-                })
-                .await
-            {
-                Ok(review) => {
-                    // Recheck after prepare so an approval arriving during the request
-                    // cannot open a confirmable local review.
-                    if !check_skill_review_tool_approval(state, stderr).await? {
-                        return Ok(false);
-                    }
-                    stderr
-                        .write_all(
-                            crate::commands::skill_usage::format_skill_use_review(&review)
-                                .as_bytes(),
-                        )
-                        .await?;
-                    state.pending_skill_review =
-                        crate::skill_review::PendingSkillReview::from_review(&review);
-                    if state.pending_skill_review.is_some() {
-                        stderr.write_all(b"/skill confirm to use from the next turn; /cancel to close; /skill reject to reject.\n").await?;
-                    }
-                }
-                Err(error) => {
-                    stderr.write_all(format!("skill review unavailable: {error}; use the explicit legacy commands if needed.\n").as_bytes()).await?;
-                }
-            }
-            stderr.flush().await?;
-            Ok(false)
-        }
+        ChatSlashCommand::SkillUse(name) => review_skill_for_chat(state, stderr, name).await,
         command
         @ (ChatSlashCommand::SkillConfirmCurrent | ChatSlashCommand::SkillRejectCurrent) => {
             // Consume before any await: duplicate input can never reuse the cursor.
@@ -1225,15 +1187,7 @@ where
                     };
                     let result = match directive.action {
                         zen_agent_client::SkillDirectiveAction::Add => {
-                            state
-                                .skills
-                                .attach_session_skill(zen_agent_client::AttachSessionSkillRequest {
-                                    session_id: state.session_id.clone(),
-                                    skill_name: name,
-                                    expected_revision: state.confirmed_state.revision,
-                                    operator_source: "operator_cli".to_owned(),
-                                })
-                                .await
+                            return review_skill_for_chat(state, stderr, name).await;
                         }
                         zen_agent_client::SkillDirectiveAction::Remove => {
                             state
@@ -1273,6 +1227,51 @@ where
             Ok(false)
         }
     }
+}
+
+async fn review_skill_for_chat(
+    state: &mut ChatRuntimeState,
+    stderr: &mut (impl AsyncWrite + Unpin),
+    name: String,
+) -> Result<bool> {
+    state.pending_skill_feedback = None;
+    if !check_skill_review_tool_approval(state, stderr).await? {
+        return Ok(false);
+    }
+    match state
+        .skills
+        .prepare_skill_use(zen_agent_client::PrepareSkillUseRequest {
+            session_id: state.session_id.clone(),
+            skill_name: name,
+            operator_source: "operator_cli".into(),
+        })
+        .await
+    {
+        Ok(review) => {
+            // Recheck after prepare so an approval arriving during the request
+            // cannot open a confirmable local review.
+            if !check_skill_review_tool_approval(state, stderr).await? {
+                return Ok(false);
+            }
+            stderr
+                .write_all(
+                    crate::commands::skill_usage::format_skill_use_review(&review).as_bytes(),
+                )
+                .await?;
+            state.pending_skill_review =
+                crate::skill_review::PendingSkillReview::from_review(&review);
+            if state.pending_skill_review.is_some() {
+                stderr.write_all(b"/skill confirm to use from the next turn; /cancel to close; /skill reject to reject.\n").await?;
+            }
+        }
+        Err(error) => {
+            stderr
+                .write_all(format!("skill review unavailable: {error}.\n").as_bytes())
+                .await?;
+        }
+    }
+    stderr.flush().await?;
+    Ok(false)
 }
 
 async fn respond_to_latest_approval<E>(

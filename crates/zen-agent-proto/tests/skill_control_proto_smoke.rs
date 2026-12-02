@@ -26,7 +26,7 @@ fn skill_control_proto_exposes_typed_capabilities_workspace_id_and_enums() {
         can_confirm: false,
         can_remove: false,
         can_inspect: true,
-        primary_action: "use".to_owned(),
+        primary_action: zen_agent_proto::control::SkillUsageAction::Use as i32,
         blocked_summary_code: None,
     };
     assert!(caps.can_use);
@@ -56,5 +56,44 @@ fn skill_usage_supports_workspace_daily_plan_wire_fields() {
     assert_eq!(
         GetSkillUsageRequest::decode(request.encode_to_vec().as_slice()).unwrap(),
         request
+    );
+}
+
+#[test]
+fn skill_rpc_fields_use_declared_enums() {
+    use zen_agent_proto::control::*;
+
+    let package = SkillPackageSummary::default();
+    assert_eq!(package.runtime_state(), SkillRuntimeStateKind::Unspecified);
+    assert_eq!(package.scan_verdict(), SkillScanVerdictKind::Unspecified);
+    assert_eq!(
+        SkillCatalogEntryIdentity::default().source_kind(),
+        SkillSourceKind::Unspecified
+    );
+    assert_eq!(
+        SkillEffectivenessFeedbackSnapshot::default().posture(),
+        SkillEffectivenessPostureKind::Unspecified
+    );
+    assert_eq!(
+        ResolveSkillAttachmentProposalRequest::default().decision(),
+        SkillProposalDecisionKind::Unspecified
+    );
+    assert_eq!(
+        RecordExplicitSkillFeedbackRequest::default().choice(),
+        SkillFeedbackPolarityKind::Unspecified
+    );
+    assert_eq!(
+        SkillActionCapabilities::default().primary_action(),
+        SkillUsageAction::Unspecified
+    );
+    let observed = SkillCatalogEffectivenessSummary {
+        posture: SkillEffectivenessPostureKind::Observed as i32,
+        usage_count: 1,
+        ..Default::default()
+    };
+    assert_eq!(observed.posture().code(), "observed");
+    assert_eq!(
+        SkillEffectivenessPostureKind::from_code("observed"),
+        Some(SkillEffectivenessPostureKind::Observed)
     );
 }

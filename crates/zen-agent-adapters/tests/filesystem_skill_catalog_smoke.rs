@@ -121,6 +121,59 @@ fn main_file_fixture(body: &str) -> String {
 }
 
 #[tokio::test]
+async fn previously_accepted_trailing_dot_packages_are_blocked_under_their_original_names(
+) -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let profile = temp.path().join("profile/safe");
+    let workspace = temp.path().join("skills");
+    let directory = workspace.join("old-directory");
+    std::fs::create_dir_all(&profile)?;
+    std::fs::create_dir_all(&directory)?;
+    std::fs::write(profile.join("SKILL.md"), main_file_fixture("Safe profile."))?;
+    std::fs::write(
+        directory.join("SKILL.md"),
+        main_file_fixture("Old instructions.").replace("skill.main-file", "skill.old-directory."),
+    )?;
+    std::fs::write(
+        workspace.join("old.json"),
+        r#"{"name":"skill.old-json.","description":"Old JSON","access_mode":"PromptContext","context_blocks":[],"may_be_runtime_owner":false}"#,
+    )?;
+
+    let catalog = FilesystemSkillCatalog::new(temp.path().join("profile"), workspace);
+    let snapshot = catalog.load_skill_evaluation_snapshot().await?;
+    assert!(snapshot.incomplete_source_kinds.is_empty());
+    assert!(snapshot
+        .packages
+        .iter()
+        .any(|package| { package.metadata.name == "skill.main-file" && package.is_attachable }));
+
+    for (name, source) in [
+        ("skill.old-directory.", "SKILL.md"),
+        ("skill.old-json.", "skills/old.json"),
+    ] {
+        let package = snapshot
+            .packages
+            .iter()
+            .find(|package| package.metadata.name == name)
+            .expect("blocked package keeps its original identity");
+        assert_eq!(package.scan.verdict, SkillPackageScanVerdict::Block);
+        assert!(!package.is_attachable);
+        assert!(package.context_blocks.is_empty());
+        let diagnostic = snapshot
+            .diagnostics
+            .iter()
+            .find(|item| item.skill_name == name)
+            .expect("diagnostic for original identity");
+        assert!(diagnostic.issues.iter().any(|issue| {
+            issue.reason_code == SkillAuthoringDiagnosticReasonCode::SkillStableNameInvalid
+                && issue.source.as_deref() == Some(source)
+                && issue.next_action.contains("end with a dot")
+        }));
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn main_file_rejects_non_regular_and_invalid_utf8_as_blocked_packages() -> Result<()> {
     let temp = tempfile::tempdir()?;
     for name in ["directory", "invalid-utf8"] {

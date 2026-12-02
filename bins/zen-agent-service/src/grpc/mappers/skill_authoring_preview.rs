@@ -225,7 +225,10 @@ pub(crate) fn map_skill_preview_snapshot(
         content_identity: Some(zen_agent_proto::control::SkillPreviewContentIdentity {
             identity_version: identity.identity_version(),
             stable_skill_name: identity.stable_skill_name().to_owned(),
-            source_kind: identity.source_kind().to_owned(),
+            source_kind: zen_agent_proto::control::SkillSourceKind::from_code(
+                identity.source_kind(),
+            )
+            .unwrap_or_default() as i32,
             source_root_identity: identity.source_root_identity().to_owned(),
             package_version: identity.package_version().map(str::to_owned),
             lifecycle_version_id: identity.lifecycle_version_id().map(str::to_owned),
@@ -243,7 +246,10 @@ pub(crate) fn map_skill_preview_snapshot(
         posture: snapshot.posture().as_str().to_owned(),
         match_reason_codes: snapshot.match_reason_codes().to_vec(),
         diagnostics: Some(zen_agent_proto::control::SkillPreviewDiagnostics {
-            scan_verdict: diagnostics.scan_verdict().to_owned(),
+            scan_verdict: zen_agent_proto::control::SkillScanVerdictKind::from_code(
+                &diagnostics.scan_verdict().to_ascii_lowercase(),
+            )
+            .unwrap_or_default() as i32,
             reason_codes: diagnostics.reason_codes().to_vec(),
             issue_count: diagnostics.issue_count(),
             missing_requirement_names: diagnostics.missing_requirement_names().to_vec(),

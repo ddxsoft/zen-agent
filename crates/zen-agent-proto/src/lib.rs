@@ -1,3 +1,5 @@
+mod skill_codes;
+
 pub const PROTO_BOUNDARY_PHASE: &str = "p5-m1-extension-ingress";
 
 pub mod control {

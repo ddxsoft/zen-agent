@@ -336,7 +336,9 @@ async fn confirm_use(
         .await
     {
         Ok(mutation) => {
-            append_audit(&state, &actor, "skill.session.confirmed", Some(&skill_name)).await;
+            if mutation.outcome == SkillUseOutcome::Attached {
+                append_audit(&state, &actor, "skill.session.confirmed", Some(&skill_name)).await;
+            }
             let status = if matches!(
                 mutation.outcome,
                 SkillUseOutcome::Conflict | SkillUseOutcome::Expired | SkillUseOutcome::Stale

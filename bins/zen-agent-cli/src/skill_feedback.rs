@@ -211,13 +211,17 @@ pub async fn run_record_skill_feedback_command(
     request: RecordExplicitSkillFeedbackRequest,
 ) -> Result<String> {
     let reply = run_record_skill_feedback(endpoint, request).await?;
+    Ok(format_record_skill_feedback(&reply))
+}
+
+pub(crate) fn format_record_skill_feedback(reply: &RecordExplicitSkillFeedbackSnapshot) -> String {
     let mut out = format!("status: {}\nstable_snapshot:\n", reply.status);
     out.push_str(&format_skill_effectiveness_feedback(&reply.stable_snapshot));
     if let Some(version) = &reply.version_snapshot {
         out.push_str("version_snapshot:\n");
         out.push_str(&format_skill_effectiveness_feedback(version));
     }
-    Ok(out)
+    out
 }
 
 pub async fn run_record_skill_feedback_json_command(
@@ -225,7 +229,13 @@ pub async fn run_record_skill_feedback_json_command(
     request: RecordExplicitSkillFeedbackRequest,
 ) -> Result<String> {
     let reply = run_record_skill_feedback(endpoint, request).await?;
-    crate::json_output::success_envelope(serde_json::json!({
+    crate::json_output::success_envelope(record_skill_feedback_json(&reply)?)
+}
+
+pub(crate) fn record_skill_feedback_json(
+    reply: &RecordExplicitSkillFeedbackSnapshot,
+) -> Result<serde_json::Value> {
+    Ok(serde_json::json!({
         "status": reply.status,
         "stable_snapshot": format_skill_effectiveness_feedback_json(&reply.stable_snapshot)?,
         "version_snapshot": reply

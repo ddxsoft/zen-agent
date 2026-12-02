@@ -2282,6 +2282,12 @@ fn daily_skill_state() -> AppState {
                     missing_requirement_names: vec![],
                     primary_action: SkillUsageAction::Use,
                     removal_available: false,
+                    capabilities: SkillActionCapabilities {
+                        can_use: true,
+                        primary_action: SkillUsageAction::Use,
+                        ..SkillActionCapabilities::default()
+                    },
+                    reasons: vec![],
                     truncated: false,
                     omitted_count: 0,
                 }],
@@ -2312,9 +2318,155 @@ fn daily_skill_review() -> zen_agent_client::SkillUseReviewSnapshot {
         missing_requirement_names: vec![],
         reason_codes: vec![],
         primary_action: SkillUsageAction::Confirm,
+        capabilities: SkillActionCapabilities {
+            can_confirm: true,
+            primary_action: SkillUsageAction::Confirm,
+            ..SkillActionCapabilities::default()
+        },
+        reasons: vec![],
         truncated: false,
         omitted_count: 0,
     }
+}
+
+fn skill_page(next_page_token: Option<&str>) -> zen_agent_tui_app::app::SkillsViewData {
+    let zen_agent_tui_app::app::LoadState::Ready(mut data) = daily_skill_state().skills_view.data
+    else {
+        panic!("expected ready skill page");
+    };
+    data.usage.as_mut().unwrap().next_page_token = next_page_token.map(str::to_owned);
+    data
+}
+
+fn complete_skill_page(state: &mut AppState, effect: Effect, result: EffectResult) {
+    reduce(
+        state,
+        Action::EffectCompleted(EffectCompletion {
+            id: effect.id,
+            scope: effect.scope,
+            result,
+        }),
+    );
+}
+
+fn skill_page_key(state: &mut AppState, key: &str) -> Reduction {
+    reduce(
+        state,
+        Action::Composer(ComposerAction::InsertText(key.to_owned())),
+    )
+}
+
+#[test]
+fn skill_pagination_starts_fresh_after_refresh_reopen_or_session_switch() {
+    use zen_agent_tui_app::app::{LoadState, OperatorAction, WorkViewKind};
+
+    for action in [
+        Action::Operator(OperatorAction::Refresh),
+        Action::Operator(OperatorAction::Open(WorkViewKind::Skills)),
+        Action::Session(SessionAction::Select("session-2".to_owned())),
+    ] {
+        let mut state = daily_skill_state();
+        state.skills_view.data = LoadState::Ready(skill_page(Some("next")));
+        let next = skill_page_key(&mut state, "]").effects.remove(0);
+        complete_skill_page(
+            &mut state,
+            next,
+            EffectResult::SkillsFetched(skill_page(None)),
+        );
+        assert_eq!(state.skill_current_page_token.as_deref(), Some("next"));
+
+        let reset = reduce(&mut state, action);
+        assert!(!reset.effects.is_empty());
+        assert!(state.skill_page_history.is_empty());
+        assert_eq!(state.skill_current_page_token, None);
+        assert!(skill_page_key(&mut state, "[").effects.is_empty());
+    }
+}
+
+#[test]
+fn skill_pagination_keeps_the_displayed_page_when_navigation_fails() {
+    use zen_agent_tui_app::app::LoadState;
+
+    let mut state = daily_skill_state();
+    state.skills_view.data = LoadState::Ready(skill_page(Some("next")));
+    let next = skill_page_key(&mut state, "]").effects.remove(0);
+    assert!(state.skill_page_history.is_empty());
+    assert_eq!(state.skill_current_page_token, None);
+    assert!(skill_page_key(&mut state, "[").effects.is_empty());
+    complete_skill_page(
+        &mut state,
+        next,
+        EffectResult::SkillsFetched(skill_page(None)),
+    );
+    assert_eq!(state.skill_current_page_token.as_deref(), Some("next"));
+    assert_eq!(state.skill_page_history, vec![None]);
+
+    let previous = skill_page_key(&mut state, "[").effects.remove(0);
+    assert_eq!(
+        previous.kind,
+        EffectKind::FetchSkills {
+            refresh_catalog: false
+        }
+    );
+    complete_skill_page(
+        &mut state,
+        previous,
+        EffectResult::Failed(EffectFailureCode::OperatorFetchFailed),
+    );
+    assert_eq!(state.skills_view.data, LoadState::Ready(skill_page(None)));
+    assert_eq!(state.skill_current_page_token.as_deref(), Some("next"));
+    assert_eq!(state.skill_page_history, vec![None]);
+
+    let retry = skill_page_key(&mut state, "[").effects.remove(0);
+    complete_skill_page(
+        &mut state,
+        retry,
+        EffectResult::SkillsFetched(skill_page(Some("next"))),
+    );
+    assert_eq!(state.skill_current_page_token, None);
+    assert!(state.skill_page_history.is_empty());
+}
+
+#[test]
+fn skill_refresh_discards_an_in_flight_page() {
+    use zen_agent_tui_app::app::{LoadState, OperatorAction};
+
+    let mut state = daily_skill_state();
+    state.skills_view.data = LoadState::Ready(skill_page(Some("old-next")));
+    let next = skill_page_key(&mut state, "]").effects.remove(0);
+    let refresh = reduce(&mut state, Action::Operator(OperatorAction::Refresh))
+        .effects
+        .remove(0);
+    assert_eq!(
+        refresh.kind,
+        EffectKind::FetchSkills {
+            refresh_catalog: true,
+        }
+    );
+    complete_skill_page(
+        &mut state,
+        next,
+        EffectResult::SkillsFetched(skill_page(None)),
+    );
+    assert_eq!(
+        state.skills_view.data,
+        LoadState::Loading {
+            effect_id: refresh.id,
+        }
+    );
+    complete_skill_page(
+        &mut state,
+        refresh,
+        EffectResult::SkillsFetched(skill_page(Some("new-next"))),
+    );
+    assert_eq!(state.skill_current_page_token, None);
+    assert!(state.skill_page_history.is_empty());
+    assert_eq!(
+        skill_page_key(&mut state, "]").effects.remove(0).kind,
+        EffectKind::FetchSkillUsagePage {
+            page_token: "new-next".into(),
+        }
+    );
 }
 #[test]
 fn daily_skill_cancel_and_session_switch_ignore_late_prepare() {

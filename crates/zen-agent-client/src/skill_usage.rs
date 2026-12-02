@@ -271,7 +271,11 @@ fn map_capabilities(
         can_confirm: value.can_confirm,
         can_remove: value.can_remove,
         can_inspect: value.can_inspect,
-        primary_action: SkillUsageAction::from_wire(&value.primary_action)?,
+        primary_action: SkillUsageAction::from_wire(
+            zen_agent_proto::control::SkillUsageAction::try_from(value.primary_action)
+                .unwrap_or_default()
+                .code(),
+        )?,
         blocked_summary_code: value.blocked_summary_code,
     })
 }
@@ -288,7 +292,11 @@ impl TryFrom<wire::SkillUsageItemSnapshot> for SkillUsageItemSnapshot {
         if value.sources.len() > 16 || value.reasons.len() > 16 {
             return Err(invalid("too many skill sources or reasons"));
         }
-        let primary_action = SkillUsageAction::from_wire(&value.primary_action)?;
+        let primary_action = SkillUsageAction::from_wire(
+            zen_agent_proto::control::SkillUsageAction::try_from(value.primary_action)
+                .unwrap_or_default()
+                .code(),
+        )?;
         let capabilities = match value.capabilities {
             Some(caps) => map_capabilities(caps)?,
             None => SkillActionCapabilities {
@@ -409,7 +417,11 @@ impl TryFrom<wire::SkillUseReviewSnapshot> for SkillUseReviewSnapshot {
             text(digest)?;
         }
         let outcome = SkillUseOutcome::from_wire(&value.outcome)?;
-        let primary_action = SkillUsageAction::from_wire(&value.primary_action)?;
+        let primary_action = SkillUsageAction::from_wire(
+            zen_agent_proto::control::SkillUsageAction::try_from(value.primary_action)
+                .unwrap_or_default()
+                .code(),
+        )?;
         let capabilities = match value.capabilities {
             Some(caps) => map_capabilities(caps)?,
             None => SkillActionCapabilities {
@@ -489,7 +501,11 @@ impl TryFrom<wire::SkillUseMutationSnapshot> for SkillUseMutationSnapshot {
                     .ok_or_else(|| invalid("missing skill mutation state"))?,
             )?,
             reason_codes: value.reason_codes,
-            primary_action: SkillUsageAction::from_wire(&value.primary_action)?,
+            primary_action: SkillUsageAction::from_wire(
+                zen_agent_proto::control::SkillUsageAction::try_from(value.primary_action)
+                    .unwrap_or_default()
+                    .code(),
+            )?,
             human_summary: value.human_summary,
         };
         if snapshot.state.session_id != snapshot.session_id {

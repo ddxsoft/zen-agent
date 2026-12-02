@@ -134,7 +134,9 @@ impl DetachSessionSkillRequest {
     ) -> Result<ValidatedDetachSessionSkillRequest, SessionSkillAttachmentServiceError> {
         Ok(ValidatedDetachSessionSkillRequest {
             session_id: parse_session_id(&self.session_id)?,
-            skill_name: parse_skill_name(self.skill_name)?,
+            skill_name: SessionSkillName::new(self.skill_name.as_str())
+                .or_else(|_| SessionSkillName::from_stored_name(self.skill_name))
+                .map_err(|_| invalid("skill.session.invalid_skill_name"))?,
             expected_revision: self.expected_revision,
             operator_source: self.operator_source,
         })

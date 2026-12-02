@@ -586,6 +586,7 @@ async fn grpc_server_authenticates_all_descriptor_entries() -> Result<()> {
         Some(layout.profile_dir.clone()),
     )?;
     config.auth.as_mut().unwrap().mode = zen_agent_core::AuthMode::TeamEnforced;
+    config.skill_daily_use_ui_enabled = true;
     config.scheduler.enabled = false;
     config.channel_delivery_ticker_enabled = false;
     static ENV: std::sync::Once = std::sync::Once::new();
@@ -1236,6 +1237,174 @@ async fn grpc_server_authenticates_all_descriptor_entries() -> Result<()> {
         tonic::Code::NotFound
     );
     let skill_name = "skill.safe-execution";
+    use zen_agent_domain::{ActorContext, SessionId, TaskId, TaskLifecycleState, TaskRecord};
+    use zen_agent_ports::TaskStorePort;
+    use zen_agent_proto::control::{
+        ConfirmSkillUseRequest, PrepareSkillUseRequest, RecordExplicitSkillFeedbackRequest,
+        SkillFeedbackPolarityKind,
+    };
+    let owner = ActorContext::from_verified(&user, ExecutionOrigin::RemoteHttp);
+    let workspaces = zen_agent_app::workspace::WorkspaceService::new(
+        Arc::new(store.clone()),
+        config.workspace_root.clone(),
+    )?;
+    let other = workspaces.create_session(&owner, None, None).await?;
+    let now = time::OffsetDateTime::now_utc();
+    let owned_task = store
+        .create_task(TaskRecord {
+            task_id: TaskId(uuid::Uuid::new_v4()),
+            session_id: SessionId(uuid::Uuid::parse_str(&own.session_id)?),
+            turn_id: uuid::Uuid::new_v4().to_string(),
+            workspace_id: own.workspace_id.clone(),
+            input_text: "Fixture task".into(),
+            lifecycle_state: TaskLifecycleState::Completed,
+            created_at: now,
+            updated_at: now,
+        })
+        .await?;
+    let feedback = RecordExplicitSkillFeedbackRequest {
+        workspace_id: own.workspace_id.clone(),
+        request_id: "team-skill-feedback".into(),
+        stable_skill_name: skill_name.into(),
+        lifecycle_version_id: None,
+        session_id: None,
+        task_id: None,
+        choice: SkillFeedbackPolarityKind::Helpful as i32,
+        occurred_at: "2026-07-13T00:00:00Z".into(),
+    };
+    let session_feedback = RecordExplicitSkillFeedbackRequest {
+        session_id: Some(own.session_id.clone()),
+        ..feedback.clone()
+    };
+    let task_feedback = RecordExplicitSkillFeedbackRequest {
+        task_id: Some(owned_task.task_id.0.to_string()),
+        ..feedback.clone()
+    };
+    for (request, bearer) in [
+        (session_feedback.clone(), &admin_token),
+        (task_feedback.clone(), &admin_token),
+        (
+            RecordExplicitSkillFeedbackRequest {
+                session_id: Some(other.session_id.0.to_string()),
+                ..task_feedback.clone()
+            },
+            &token,
+        ),
+        (
+            RecordExplicitSkillFeedbackRequest {
+                workspace_id: "workspace.unrelated".into(),
+                ..session_feedback.clone()
+            },
+            &token,
+        ),
+        (
+            RecordExplicitSkillFeedbackRequest {
+                workspace_id: "workspace.unrelated".into(),
+                ..task_feedback.clone()
+            },
+            &token,
+        ),
+    ] {
+        let denied = skills
+            .record_explicit_skill_feedback(authenticated(request, bearer))
+            .await
+            .expect_err("feedback resource must be owned and match its context");
+        assert_eq!(denied.code(), tonic::Code::NotFound);
+    }
+    for (index, request) in [
+        feedback,
+        session_feedback,
+        task_feedback.clone(),
+        RecordExplicitSkillFeedbackRequest {
+            session_id: Some(own.session_id.clone()),
+            ..task_feedback
+        },
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let reply = skills
+            .record_explicit_skill_feedback(authenticated(
+                RecordExplicitSkillFeedbackRequest {
+                    request_id: format!("team-skill-feedback-{index}"),
+                    ..request
+                },
+                &token,
+            ))
+            .await?
+            .into_inner();
+        assert_eq!(reply.status, "skill.feedback.applied");
+        assert_eq!(
+            reply.stable_snapshot.unwrap().helpful_count,
+            index as u64 + 1
+        );
+    }
+
+    let review = skills
+        .prepare_skill_use(authenticated(
+            PrepareSkillUseRequest {
+                session_id: own.session_id.clone(),
+                skill_name: skill_name.into(),
+                operator_source: "operator_api".into(),
+            },
+            &token,
+        ))
+        .await?
+        .into_inner()
+        .snapshot
+        .expect("skill review");
+    let proposal_id = review.proposal_id.expect("review proposal");
+    let expected_revision = review.expected_revision.expect("review revision");
+    let confirm = ConfirmSkillUseRequest {
+        session_id: own.session_id.clone(),
+        skill_name: skill_name.into(),
+        proposal_id,
+        expected_revision,
+        operator_source: "operator_api".into(),
+    };
+    let confirm_audits = || {
+        sqlx::query_scalar::<_, i64>(
+            "SELECT count(*) FROM team_audit_events
+             WHERE actor_user_id = ? AND reason_code = 'skill.session.confirmed'
+             AND execution_status = 'completed'",
+        )
+        .bind(user.user_id.0.to_string())
+        .fetch_one(&pool)
+    };
+    let grpc_confirm = |expected_revision| {
+        authenticated(
+            ConfirmSkillUseRequest {
+                expected_revision,
+                ..confirm.clone()
+            },
+            &token,
+        )
+    };
+    let http_confirm = |confirmation: &ConfirmSkillUseRequest, expected_revision| {
+        http_client
+            .post(format!(
+                "{http_base}/api/v1/sessions/{}/skills/confirm",
+                confirmation.session_id
+            ))
+            .header("host", "zen.example")
+            .bearer_auth(&token)
+            .json(&serde_json::json!({
+                "skill_name": confirmation.skill_name,
+                "proposal_id": confirmation.proposal_id,
+                "expected_revision": expected_revision,
+            }))
+    };
+    let conflict = skills
+        .confirm_skill_use(grpc_confirm(expected_revision + 1))
+        .await?
+        .into_inner()
+        .snapshot
+        .expect("conflict response");
+    assert_eq!(conflict.outcome, "conflict");
+    let conflict = http_confirm(&confirm, expected_revision + 1).send().await?;
+    assert_eq!(conflict.status(), http::StatusCode::CONFLICT);
+    assert_eq!(confirm_audits().await?, 0);
+
     let stale_grpc_detach = skills
         .detach_session_skill(authenticated(
             DetachSessionSkillRequest {
@@ -1273,9 +1442,56 @@ async fn grpc_server_authenticates_all_descriptor_entries() -> Result<()> {
     .await?;
     assert_eq!(detach_events, 0);
 
+    let attached = skills
+        .confirm_skill_use(grpc_confirm(expected_revision))
+        .await?
+        .into_inner()
+        .snapshot
+        .expect("attachment response");
+    assert_eq!(attached.outcome, "attached");
+    let replayed: serde_json::Value = http_confirm(&confirm, expected_revision)
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    assert_eq!(replayed["outcome"], "already_attached");
+    assert_eq!(confirm_audits().await?, 1);
+
+    let other_review = skills
+        .prepare_skill_use(authenticated(
+            PrepareSkillUseRequest {
+                session_id: other.session_id.0.to_string(),
+                skill_name: skill_name.into(),
+                operator_source: "operator_api".into(),
+            },
+            &token,
+        ))
+        .await?
+        .into_inner()
+        .snapshot
+        .expect("second skill review");
+    let http_attached: serde_json::Value = http_confirm(
+        &ConfirmSkillUseRequest {
+            session_id: other.session_id.0.to_string(),
+            proposal_id: other_review.proposal_id.expect("second review proposal"),
+            ..confirm.clone()
+        },
+        other_review
+            .expected_revision
+            .expect("second review revision"),
+    )
+    .send()
+    .await?
+    .error_for_status()?
+    .json()
+    .await?;
+    assert_eq!(http_attached["outcome"], "attached");
+    assert_eq!(confirm_audits().await?, 2);
+
     let disable = SetSkillPackageStateRequest {
         skill_name: skill_name.into(),
-        runtime_state: "disabled".into(),
+        runtime_state: zen_agent_proto::control::SkillRuntimeStateKind::Disabled as i32,
         disabled_reason: "integration test".into(),
         ..Default::default()
     };
@@ -1291,7 +1507,10 @@ async fn grpc_server_authenticates_all_descriptor_entries() -> Result<()> {
         .set_skill_package_state(authenticated(disable, &admin_token))
         .await?
         .into_inner();
-    assert_eq!(disabled.runtime_state, "disabled");
+    assert_eq!(
+        disabled.runtime_state(),
+        zen_agent_proto::control::SkillRuntimeStateKind::Disabled
+    );
     let audit_count = || {
         sqlx::query_scalar::<_, i64>(
             "SELECT count(*) FROM team_audit_events

@@ -31,6 +31,7 @@ use super::skill_catalog_io::{
 use crate::StaticExtensionCatalog;
 
 const MAX_SKILL_FILE_BYTES: u64 = 65_536;
+const INVALID_STABLE_NAME_REASON: &str = "skill.authoring.metadata.stable_name_invalid";
 
 mod cache;
 mod diagnostics;

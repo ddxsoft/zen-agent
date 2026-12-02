@@ -5,7 +5,10 @@ use crate::args::{
     SkillPackageCommand, SkillsCommand,
 };
 
-use super::{CommandContext, CommandOutcome, CommandPayload, CommandResult, DispatchRoute};
+use super::{
+    snapshot_outcome, CommandContext, CommandOutcome, CommandPayload, CommandResult, DispatchRoute,
+};
+use crate::{client, output::CliError};
 
 pub(crate) fn route(command: &SkillCommand) -> DispatchRoute {
     let action = match command {
@@ -112,7 +115,6 @@ pub(crate) async fn dispatch(context: &CommandContext, command: SkillCommand) ->
 }
 
 async fn dispatch_catalog(context: &CommandContext, command: SkillsCommand) -> CommandResult {
-    let endpoint = context.client.endpoint().to_owned();
     let skills = context.client.skills();
     match command {
         SkillsCommand::List {
@@ -176,24 +178,80 @@ async fn dispatch_catalog(context: &CommandContext, command: SkillsCommand) -> C
             description,
             category,
             tags,
-        } => super::rendered_outcome(
-            crate::run_skills_create_command(endpoint, name, description, category, tags).await,
-        ),
+        } => {
+            let snapshot = skills
+                .create_skill_package(client::CreateSkillPackageRequest {
+                    workspace_id: "default".into(),
+                    name,
+                    description,
+                    category,
+                    tags,
+                })
+                .await
+                .map_err(|error| CliError::from_client(&error))?;
+            snapshot_outcome(
+                &snapshot,
+                crate::format_skill_authoring_create(&snapshot),
+                None,
+            )
+        }
         SkillsCommand::Check { name } => {
-            super::rendered_outcome(crate::run_skills_check_command(endpoint, name).await)
+            let snapshot = skills
+                .check_skill_package(client::CheckSkillPackageRequest {
+                    workspace_id: "default".into(),
+                    name,
+                })
+                .await
+                .map_err(|error| CliError::from_client(&error))?;
+            snapshot_outcome(
+                &snapshot,
+                crate::format_skill_authoring_check(&snapshot),
+                None,
+            )
         }
         SkillsCommand::DryRun { name, prompt } => {
-            super::rendered_outcome(crate::run_skills_dry_run_command(endpoint, name, prompt).await)
+            let snapshot = skills
+                .dry_run_skill_package(client::DryRunSkillPackageRequest {
+                    workspace_id: "default".into(),
+                    name,
+                    fixture_prompt: prompt,
+                })
+                .await
+                .map_err(|error| CliError::from_client(&error))?;
+            snapshot_outcome(
+                &crate::output::skill_authoring_dry_run_data(&snapshot),
+                crate::format_skill_authoring_dry_run(&snapshot),
+                None,
+            )
         }
         SkillsCommand::FeedbackSummary { name } => {
-            super::rendered_outcome(crate::run_skill_feedback_summary_command(endpoint, name).await)
+            let snapshot = skills
+                .get_skill_effectiveness_feedback(client::GetSkillEffectivenessFeedbackRequest {
+                    workspace_id: "default".into(),
+                    stable_skill_name: name,
+                    lifecycle_version_id: None,
+                })
+                .await
+                .map_err(|error| CliError::from_client(&error))?;
+            snapshot_outcome(
+                &crate::SkillEffectivenessFeedbackView::from(&snapshot),
+                crate::format_skill_effectiveness_feedback(&snapshot),
+                None,
+            )
         }
         SkillsCommand::Feedback { name, choice } => {
             let request = crate::build_explicit_skill_feedback_request(name, None, choice.choice())
                 .map_err(super::map_anyhow_error)?;
-            super::rendered_outcome(
-                crate::run_record_skill_feedback_command(endpoint, request).await,
-            )
+            let snapshot = skills
+                .record_explicit_skill_feedback(request)
+                .await
+                .map_err(|error| CliError::from_client(&error))?;
+            let data = crate::skill_feedback::record_skill_feedback_json(&snapshot)
+                .map_err(super::map_anyhow_error)?;
+            Ok(CommandOutcome::success(CommandPayload::text(
+                data,
+                crate::skill_feedback::format_record_skill_feedback(&snapshot),
+            )))
         }
     }
 }
@@ -227,15 +285,37 @@ async fn dispatch_packages(
                 data, rendered,
             )))
         }
-        SkillPackageCommand::Inspect { skill_name } => super::rendered_outcome(
-            crate::commands::render_skill_package_inspect(&skills, skill_name).await,
-        ),
+        SkillPackageCommand::Inspect { skill_name } => {
+            let package = skills
+                .inspect_skill_package(skill_name)
+                .await
+                .map_err(|error| CliError::from_client(&error))?;
+            let rendered = crate::commands::format_skill_package_inspect(&package);
+            let data = skill_package_inspect_data(&package);
+            Ok(CommandOutcome::success(CommandPayload::text(
+                data, rendered,
+            )))
+        }
         SkillPackageCommand::View {
             skill_name,
             relative_path,
-        } => super::rendered_outcome(
-            crate::commands::render_skill_package_view(&skills, skill_name, relative_path).await,
-        ),
+        } => {
+            let view = skills
+                .view_skill_package_file(skill_name, relative_path)
+                .await
+                .map_err(|error| CliError::from_client(&error))?;
+            let rendered = crate::commands::format_skill_package_view(&view);
+            let data = serde_json::json!({
+                "skill_name": view.skill_name,
+                "relative_path": view.relative_path,
+                "size_bytes": view.size_bytes,
+                "truncated": view.truncated,
+                "content": view.content,
+            });
+            Ok(CommandOutcome::success(CommandPayload::text(
+                data, rendered,
+            )))
+        }
         SkillPackageCommand::Disable {
             skill_name,
             reason,
@@ -280,10 +360,83 @@ async fn dispatch_packages(
                 data, rendered,
             )))
         }
-        SkillPackageCommand::Explain { skill_name } => super::rendered_outcome(
-            crate::commands::render_skill_package_explain(&skills, skill_name).await,
-        ),
+        SkillPackageCommand::Explain { skill_name } => {
+            let explanation = skills
+                .explain_skill_package(skill_name)
+                .await
+                .map_err(|error| CliError::from_client(&error))?;
+            let rendered = crate::commands::format_skill_package_explain(&explanation);
+            let data = serde_json::json!({
+                "skill_name": explanation.skill_name,
+                "runtime_state": explanation.runtime_state,
+                "attach_decision": explanation.attach_decision,
+                "reason_code": explanation.reason_code,
+                "reason": explanation.reason,
+                "scan_verdict": explanation.scan_verdict,
+                "disabled_reason": explanation.disabled_reason,
+            });
+            Ok(CommandOutcome::success(CommandPayload::text(
+                data, rendered,
+            )))
+        }
     }
+}
+
+fn skill_package_inspect_data(package: &client::SkillPackageInspectSnapshot) -> serde_json::Value {
+    let linked_files = package
+        .linked_files
+        .iter()
+        .map(|file| {
+            serde_json::json!({
+                "relative_path": file.relative_path,
+                "kind": file.kind,
+                "size_bytes": file.size_bytes,
+            })
+        })
+        .collect::<Vec<_>>();
+    let authoring_diagnostics = package.authoring_diagnostics.as_ref().map(|diagnostics| {
+        let issues = diagnostics
+            .issues
+            .iter()
+            .map(|issue| {
+                serde_json::json!({
+                    "reason_code": issue.reason_code,
+                    "severity": issue.severity,
+                    "source": issue.source,
+                    "next_action": issue.next_action,
+                })
+            })
+            .collect::<Vec<_>>();
+        serde_json::json!({
+            "status": diagnostics.status,
+            "issue_count": diagnostics.issue_count,
+            "issues": issues,
+        })
+    });
+    serde_json::json!({
+        "name": package.name,
+        "description": package.description,
+        "version": package.version,
+        "category": package.category,
+        "runtime_state": package.runtime_state,
+        "source": package.source,
+        "format": package.format,
+        "scan_verdict": package.scan_verdict,
+        "reason_code": package.reason_code,
+        "attach_decision": package.attach_decision,
+        "is_attachable": package.is_attachable,
+        "script_warning_count": package.script_warning_count,
+        "unsafe_linked_file_count": package.unsafe_linked_file_count,
+        "oversized_linked_file_count": package.oversized_linked_file_count,
+        "redaction_marker": package.redaction_marker,
+        "scan_reasons": package.scan_reasons,
+        "requires_toolsets": package.requires_toolsets,
+        "required_environment_variables": package.required_environment_variables,
+        "required_config_keys": package.required_config_keys,
+        "linked_files": linked_files,
+        "disabled_reason": package.disabled_reason,
+        "authoring_diagnostics": authoring_diagnostics,
+    })
 }
 
 fn format_skill_recommendation_summary(

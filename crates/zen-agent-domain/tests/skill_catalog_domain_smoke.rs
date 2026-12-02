@@ -240,6 +240,22 @@ fn skill_name_validates_and_derives_safe_directory_slugs() {
 }
 
 #[test]
+fn historical_session_skill_names_deserialize_without_renaming() {
+    for historical in [".leading", "trailing.", "repeated..dot", ".", ".."] {
+        let stored = serde_json::to_string(historical).unwrap();
+        let restored = serde_json::from_str::<zen_agent_domain::SessionSkillName>(&stored).unwrap();
+        assert_eq!(restored.as_str(), historical);
+        assert_eq!(serde_json::to_string(&restored).unwrap(), stored);
+        assert!(zen_agent_domain::SessionSkillName::new(historical).is_err());
+    }
+
+    for corrupt in ["space name", "../escape", "UPPERCASE.", " trailing. ", ""] {
+        let stored = serde_json::to_string(corrupt).unwrap();
+        assert!(serde_json::from_str::<zen_agent_domain::SessionSkillName>(&stored).is_err());
+    }
+}
+
+#[test]
 fn skill_safety_detects_secrets_and_host_paths_while_allowing_prose_and_cjk_truncation() {
     use zen_agent_domain::skill_safety::*;
 

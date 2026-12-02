@@ -103,6 +103,20 @@ async fn real_http_discovery_and_grpc_observe_the_same_session() -> Result<()> {
 }
 
 #[tokio::test]
+async fn real_mobile_http_serves_the_skill_catalog() -> Result<()> {
+    let f = Fixture::new(true, false).await?;
+    let mut child = f.child()?;
+    f.ready(&mut child).await?;
+    let (status, catalog) = f
+        .request("GET", "/api/v1/skills/catalog", json!(null))
+        .await?;
+    assert_eq!(status, 200, "{catalog}");
+    assert!(catalog["entries"].is_array());
+    Fixture::stop(&mut child).await?;
+    Ok(())
+}
+
+#[tokio::test]
 async fn running_mcp_outage_does_not_block_owned_history_reads() -> Result<()> {
     let f = Fixture::new(true, false).await?;
     let mut child = f.child()?;

@@ -258,7 +258,10 @@ impl SkillClient {
             .resolve_skill_attachment_proposal(wire::ResolveSkillAttachmentProposalRequest {
                 session_id: request.session_id,
                 proposal_id: request.proposal_id,
-                decision: request.decision,
+                decision: wire::SkillProposalDecisionKind::from_code(
+                    &request.decision.to_ascii_lowercase(),
+                )
+                .unwrap_or_default() as i32,
                 expected_revision: request.expected_revision,
                 operator_source: request.operator_source,
             })
@@ -400,7 +403,10 @@ impl SkillClient {
             .rpc()
             .set_skill_package_state(wire::SetSkillPackageStateRequest {
                 skill_name,
-                runtime_state,
+                runtime_state: wire::SkillRuntimeStateKind::from_code(
+                    &runtime_state.to_ascii_lowercase(),
+                )
+                .unwrap_or_default() as i32,
                 disabled_reason,
                 workspace_id,
             })

@@ -200,17 +200,32 @@ async fn daily_skill_tui_stale_selection_can_remove_without_losing_reconfirmatio
         let session = zen_agent_client::start_session(endpoint.clone())
             .await
             .unwrap();
-        zen_agent_client::attach_session_skill(
+        let review = zen_agent_client::prepare_skill_use(
             endpoint.clone(),
-            zen_agent_client::AttachSessionSkillRequest {
+            zen_agent_client::PrepareSkillUseRequest {
                 session_id: session.session_id.clone(),
                 skill_name: "skill.page-000".into(),
-                expected_revision: 0,
                 operator_source: "operator_tui".into(),
             },
         )
         .await
         .unwrap();
+        let attached = zen_agent_client::confirm_skill_use(
+            endpoint.clone(),
+            zen_agent_client::ConfirmSkillUseRequest {
+                session_id: session.session_id.clone(),
+                skill_name: review.skill_name,
+                proposal_id: review.proposal_id.expect("review proposal"),
+                expected_revision: review.expected_revision,
+                operator_source: "operator_tui".into(),
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            attached.outcome,
+            zen_agent_client::SkillUseOutcome::Attached
+        );
         let manifest = root.join("profile/skills/page-000/SKILL.md");
         if missing {
             std::fs::remove_file(&manifest).unwrap();

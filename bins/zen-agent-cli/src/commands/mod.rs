@@ -654,15 +654,16 @@ pub async fn run_skill_packages_inspect_command(
     endpoint: String,
     skill_name: String,
 ) -> Result<String> {
-    let skills = SkillClient::connect(&endpoint).await?;
-    render_skill_package_inspect(&skills, skill_name).await
+    let package = SkillClient::connect(&endpoint)
+        .await?
+        .inspect_skill_package(skill_name)
+        .await?;
+    Ok(format_skill_package_inspect(&package))
 }
 
-pub(crate) async fn render_skill_package_inspect(
-    skills: &SkillClient,
-    skill_name: String,
-) -> Result<String> {
-    let package = skills.inspect_skill_package(skill_name).await?;
+pub(crate) fn format_skill_package_inspect(
+    package: &client::SkillPackageInspectSnapshot,
+) -> String {
     let linked_files = package
         .linked_files
         .iter()
@@ -691,7 +692,7 @@ pub(crate) async fn render_skill_package_inspect(
             lines.join("\n")
         })
         .unwrap_or_else(|| "  authoring: clean issues=0".to_owned());
-    Ok(format!(
+    format!(
         concat!(
             "skill_package: {}\n",
             "  description: {}\n",
@@ -736,7 +737,7 @@ pub(crate) async fn render_skill_package_inspect(
         linked_files,
         package.disabled_reason,
         authoring,
-    ))
+    )
 }
 
 pub async fn run_skill_packages_view_command(
@@ -744,22 +745,18 @@ pub async fn run_skill_packages_view_command(
     skill_name: String,
     relative_path: String,
 ) -> Result<String> {
-    let skills = SkillClient::connect(&endpoint).await?;
-    render_skill_package_view(&skills, skill_name, relative_path).await
-}
-
-pub(crate) async fn render_skill_package_view(
-    skills: &SkillClient,
-    skill_name: String,
-    relative_path: String,
-) -> Result<String> {
-    let view = skills
+    let view = SkillClient::connect(&endpoint)
+        .await?
         .view_skill_package_file(skill_name, relative_path)
         .await?;
-    Ok(format!(
+    Ok(format_skill_package_view(&view))
+}
+
+pub(crate) fn format_skill_package_view(view: &client::SkillPackageFileViewSnapshot) -> String {
+    format!(
         "skill_package: {}\npath: {}\nsize_bytes: {}\ntruncated: {}\n{}",
         view.skill_name, view.relative_path, view.size_bytes, view.truncated, view.content
-    ))
+    )
 }
 
 pub async fn run_skill_packages_disable_command(
@@ -795,16 +792,17 @@ pub async fn run_skill_packages_explain_command(
     endpoint: String,
     skill_name: String,
 ) -> Result<String> {
-    let skills = SkillClient::connect(&endpoint).await?;
-    render_skill_package_explain(&skills, skill_name).await
+    let explanation = SkillClient::connect(&endpoint)
+        .await?
+        .explain_skill_package(skill_name)
+        .await?;
+    Ok(format_skill_package_explain(&explanation))
 }
 
-pub(crate) async fn render_skill_package_explain(
-    skills: &SkillClient,
-    skill_name: String,
-) -> Result<String> {
-    let explanation = skills.explain_skill_package(skill_name).await?;
-    Ok(format!(
+pub(crate) fn format_skill_package_explain(
+    explanation: &client::SkillPackageExplanationSnapshot,
+) -> String {
+    format!(
         concat!(
             "skill_package: {}\n",
             "state: {}\n",
@@ -821,7 +819,7 @@ pub(crate) async fn render_skill_package_explain(
         explanation.reason,
         explanation.scan_verdict,
         explanation.disabled_reason,
-    ))
+    )
 }
 
 pub async fn run_compatibility_command(endpoint: String) -> Result<String> {
@@ -3011,26 +3009,18 @@ pub async fn run_session_skill_attach_command(
     skill_name: String,
     json: bool,
 ) -> Result<String> {
-    let state =
-        zen_agent_client::get_session_skill_state(endpoint.clone(), session_id.clone()).await?;
-    let snapshot = zen_agent_client::attach_session_skill(
-        endpoint,
-        zen_agent_client::AttachSessionSkillRequest {
+    let client = zen_agent_client::SkillClient::connect(&endpoint).await?;
+    let review = client
+        .prepare_skill_use(zen_agent_client::PrepareSkillUseRequest {
             session_id,
             skill_name,
-            expected_revision: state.revision,
             operator_source: "operator_cli".to_owned(),
-        },
-    )
-    .await?;
+        })
+        .await?;
     if json {
-        Ok(format!("{}\n", serde_json::to_string_pretty(&snapshot)?))
+        Ok(format!("{}\n", serde_json::to_string_pretty(&review)?))
     } else {
-        Ok(format!(
-            "{}\n{}",
-            snapshot.human_summary,
-            crate::format_session_skill_state_text(&snapshot.state)
-        ))
+        Ok(skill_usage::format_skill_use_review(&review))
     }
 }
 

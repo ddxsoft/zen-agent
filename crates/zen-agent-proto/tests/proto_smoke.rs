@@ -112,7 +112,7 @@ fn skill_preview_proto_reply_round_trips_structured_projection() {
             content_identity: Some(zen_agent_proto::control::SkillPreviewContentIdentity {
                 identity_version: 2,
                 stable_skill_name: "skill.pdf".to_owned(),
-                source_kind: "workspace".to_owned(),
+                source_kind: zen_agent_proto::control::SkillSourceKind::Workspace as i32,
                 source_root_identity: "workspace".to_owned(),
                 package_version: None,
                 lifecycle_version_id: None,
@@ -632,7 +632,7 @@ fn skill_catalog_proto_constructs_read_only_projection() {
 
     let entry = SkillCatalogEntry {
         identity: Some(SkillCatalogEntryIdentity {
-            source_kind: "workspace".to_owned(),
+            source_kind: zen_agent_proto::control::SkillSourceKind::Workspace as i32,
             root_label: "workspace".to_owned(),
             relative_package_path: "skills/demo".to_owned(),
             stable_name: "skill.demo".to_owned(),
@@ -642,8 +642,8 @@ fn skill_catalog_proto_constructs_read_only_projection() {
         category: "test".to_owned(),
         tags: vec!["daily".to_owned()],
         format: "markdown".to_owned(),
-        runtime_state: "enabled".to_owned(),
-        scan_verdict: "allow".to_owned(),
+        runtime_state: zen_agent_proto::control::SkillRuntimeStateKind::Enabled as i32,
+        scan_verdict: zen_agent_proto::control::SkillScanVerdictKind::Allow as i32,
         is_attachable: true,
         diagnostics: Some(SkillCatalogDiagnosticsSummary {
             posture: "clean".to_owned(),
@@ -660,7 +660,8 @@ fn skill_catalog_proto_constructs_read_only_projection() {
         }),
         effectiveness: Some(SkillCatalogEffectivenessSummary {
             feedback: None,
-            posture: "insufficient_data".to_owned(),
+            posture: zen_agent_proto::control::SkillEffectivenessPostureKind::InsufficientData
+                as i32,
             usage_count: 0,
             success_count: 0,
             failure_count: 0,
@@ -676,7 +677,7 @@ fn skill_catalog_proto_constructs_read_only_projection() {
         reason_codes: vec!["skill.catalog.active_version_ready".to_owned()],
         next_action: "skill.catalog.use_active_version".to_owned(),
         shadowed_sources: vec![SkillCatalogSourceIdentity {
-            source_kind: "profile".to_owned(),
+            source_kind: zen_agent_proto::control::SkillSourceKind::Profile as i32,
             root_label: "profile".to_owned(),
             relative_package_path: "skills/demo".to_owned(),
         }],
@@ -687,7 +688,7 @@ fn skill_catalog_proto_constructs_read_only_projection() {
         scope: Some(SkillCatalogScopeMetadata {
             workspace_id: "workspace".to_owned(),
             source_roots: vec![SkillCatalogSourceRootMetadata {
-                source_kind: "workspace".to_owned(),
+                source_kind: zen_agent_proto::control::SkillSourceKind::Workspace as i32,
                 root_label: "workspace".to_owned(),
             }],
             readiness_revision: "rev:opaque".to_owned(),
@@ -731,7 +732,7 @@ fn skill_recommendation_proto_constructs_dedicated_request_and_snapshot() {
         entries: vec![SkillRecommendationEntry {
             effectiveness: None,
             identity: Some(SkillCatalogEntryIdentity {
-                source_kind: "workspace".to_owned(),
+                source_kind: zen_agent_proto::control::SkillSourceKind::Workspace as i32,
                 root_label: "workspace".to_owned(),
                 relative_package_path: "skills/pdf".to_owned(),
                 stable_name: "skill.pdf-reader".to_owned(),
@@ -1733,9 +1734,9 @@ fn proto_exposes_v054_m3_skill_package_management_contract() {
         tags: vec!["workspace".to_owned()],
         source: "Workspace".to_owned(),
         format: "DirectorySkillPackage".to_owned(),
-        runtime_state: "enabled".to_owned(),
+        runtime_state: zen_agent_proto::control::SkillRuntimeStateKind::Enabled as i32,
         disabled_reason: String::new(),
-        scan_verdict: "Allow".to_owned(),
+        scan_verdict: zen_agent_proto::control::SkillScanVerdictKind::Allow as i32,
         is_attachable: true,
         readiness_state: "ready".to_owned(),
         linked_file_count: 1,
@@ -1766,24 +1767,27 @@ fn proto_exposes_v054_m3_skill_package_management_contract() {
     };
     let updated = SetSkillPackageStateReply {
         skill_name: "skill.workspace-research".to_owned(),
-        runtime_state: "disabled".to_owned(),
+        runtime_state: zen_agent_proto::control::SkillRuntimeStateKind::Disabled as i32,
         disabled_reason: "operator".to_owned(),
         updated_at: "2026-05-18T00:00:00Z".to_owned(),
     };
     let explained = ExplainSkillPackageReply {
         skill_name: "skill.workspace-research".to_owned(),
-        runtime_state: "disabled".to_owned(),
+        runtime_state: zen_agent_proto::control::SkillRuntimeStateKind::Disabled as i32,
         attach_decision: "skipped".to_owned(),
         reason_code: "disabled".to_owned(),
         reason: "skill package is disabled".to_owned(),
-        scan_verdict: "Allow".to_owned(),
+        scan_verdict: zen_agent_proto::control::SkillScanVerdictKind::Allow as i32,
         disabled_reason: "operator".to_owned(),
         latest_evidence_kind: String::new(),
         latest_evidence_reason_code: String::new(),
         latest_evidence_reason: String::new(),
     };
 
-    assert_eq!(listed.packages[0].runtime_state, "enabled");
+    assert_eq!(
+        listed.packages[0].runtime_state(),
+        zen_agent_proto::control::SkillRuntimeStateKind::Enabled
+    );
     assert_eq!(listed.packages[0].reason_code, "skill.package.ready");
     assert_eq!(listed.packages[0].attach_decision, "attachable");
     assert_eq!(listed.packages[0].script_warning_count, 0);
@@ -1792,7 +1796,10 @@ fn proto_exposes_v054_m3_skill_package_management_contract() {
     assert_eq!(listed.packages[0].authoring_warning_count, 1);
     assert!(inspected.package.is_none());
     assert_eq!(viewed.relative_path, "SKILL.md");
-    assert_eq!(updated.runtime_state, "disabled");
+    assert_eq!(
+        updated.runtime_state(),
+        zen_agent_proto::control::SkillRuntimeStateKind::Disabled
+    );
     assert_eq!(explained.reason_code, "disabled");
 }
 

@@ -1842,9 +1842,14 @@ pub(crate) fn map_skill_package_summary_snapshot(
         tags: package.tags,
         source: package.source,
         format: package.format,
-        runtime_state: package.runtime_state,
+        runtime_state: zen_agent_proto::control::SkillRuntimeStateKind::try_from(
+            package.runtime_state,
+        )
+        .unwrap_or_default()
+        .code()
+        .to_owned(),
         disabled_reason: package.disabled_reason,
-        scan_verdict: package.scan_verdict,
+        scan_verdict: package_scan_verdict_label(package.scan_verdict).to_owned(),
         is_attachable: package.is_attachable,
         readiness_state: package.readiness_state,
         linked_file_count: package.linked_file_count,
@@ -1899,13 +1904,18 @@ pub(crate) fn map_skill_package_inspect_snapshot(
         tags: package.tags,
         source: package.source,
         format: package.format,
-        runtime_state: package.runtime_state,
+        runtime_state: zen_agent_proto::control::SkillRuntimeStateKind::try_from(
+            package.runtime_state,
+        )
+        .unwrap_or_default()
+        .code()
+        .to_owned(),
         disabled_reason: package.disabled_reason,
         platforms: package.platforms,
         requires_toolsets: package.requires_toolsets,
         required_environment_variables: package.required_environment_variables,
         required_config_keys: package.required_config_keys,
-        scan_verdict: package.scan_verdict,
+        scan_verdict: package_scan_verdict_label(package.scan_verdict).to_owned(),
         scan_reasons: package.scan_reasons,
         is_attachable: package.is_attachable,
         linked_files: package
@@ -1929,14 +1939,40 @@ lossless_struct_mapper!(pub(crate) fn map_skill_package_file_view_snapshot(view:
     skill_name, relative_path, content, size_bytes, truncated,
 });
 
-lossless_struct_mapper!(pub(crate) fn map_skill_package_state_snapshot(state: ProtoSetSkillPackageStateReply) -> SkillPackageStateSnapshot {
-    skill_name, runtime_state, disabled_reason, updated_at,
-});
+pub(crate) fn map_skill_package_state_snapshot(
+    state: ProtoSetSkillPackageStateReply,
+) -> SkillPackageStateSnapshot {
+    SkillPackageStateSnapshot {
+        skill_name: state.skill_name,
+        runtime_state: zen_agent_proto::control::SkillRuntimeStateKind::try_from(
+            state.runtime_state,
+        )
+        .unwrap_or_default()
+        .code()
+        .to_owned(),
+        disabled_reason: state.disabled_reason,
+        updated_at: state.updated_at,
+    }
+}
 
-lossless_struct_mapper!(pub(crate) fn map_skill_package_explanation_snapshot(explanation: ProtoExplainSkillPackageReply) -> SkillPackageExplanationSnapshot {
-    skill_name, runtime_state, attach_decision, reason_code, reason, scan_verdict,
-    disabled_reason,
-});
+pub(crate) fn map_skill_package_explanation_snapshot(
+    explanation: ProtoExplainSkillPackageReply,
+) -> SkillPackageExplanationSnapshot {
+    SkillPackageExplanationSnapshot {
+        skill_name: explanation.skill_name,
+        runtime_state: zen_agent_proto::control::SkillRuntimeStateKind::try_from(
+            explanation.runtime_state,
+        )
+        .unwrap_or_default()
+        .code()
+        .to_owned(),
+        attach_decision: explanation.attach_decision,
+        reason_code: explanation.reason_code,
+        reason: explanation.reason,
+        scan_verdict: package_scan_verdict_label(explanation.scan_verdict).to_owned(),
+        disabled_reason: explanation.disabled_reason,
+    }
+}
 
 lossless_struct_mapper!(pub(crate) fn map_profile_explanation_snapshot(reply: ProtoExplainProfileFactReply) -> ProfileExplanationSnapshot {
     profile_fact_id, explanation, source_experience_ids,
@@ -1946,6 +1982,16 @@ lossless_struct_mapper!(pub(crate) fn map_skill_package_export_snapshot(export: 
     skill_registry_entry_id, skill_version_id, stable_name, package_dir,
     skill_md_relative_path, content_hash, operator_note, overwritten,
 });
+
+fn package_scan_verdict_label(verdict: i32) -> &'static str {
+    use zen_agent_proto::control::SkillScanVerdictKind;
+    match SkillScanVerdictKind::try_from(verdict).unwrap_or_default() {
+        SkillScanVerdictKind::Allow => "Allow",
+        SkillScanVerdictKind::Warn => "Warn",
+        SkillScanVerdictKind::Block => "Block",
+        SkillScanVerdictKind::Unspecified => "unspecified",
+    }
+}
 
 fn missing_skill_catalog_field(field: &str) -> ClientError {
     ClientError::RpcFailed {
@@ -2069,7 +2115,10 @@ pub(crate) fn map_skill_preview_snapshot(
                 identity.identity_version
             },
             stable_skill_name: identity.stable_skill_name,
-            source_kind: identity.source_kind,
+            source_kind: zen_agent_proto::control::SkillSourceKind::try_from(identity.source_kind)
+                .unwrap_or_default()
+                .code()
+                .to_owned(),
             source_root_identity: identity.source_root_identity,
             package_version: identity.package_version,
             lifecycle_version_id: identity.lifecycle_version_id,
@@ -2087,7 +2136,12 @@ pub(crate) fn map_skill_preview_snapshot(
         posture: SkillPreviewPostureSnapshot::from_wire(snapshot.posture),
         match_reason_codes: snapshot.match_reason_codes,
         diagnostics: SkillPreviewDiagnosticsSnapshot {
-            scan_verdict: diagnostics.scan_verdict,
+            scan_verdict: zen_agent_proto::control::SkillScanVerdictKind::try_from(
+                diagnostics.scan_verdict,
+            )
+            .unwrap_or_default()
+            .code()
+            .to_owned(),
             reason_codes: diagnostics.reason_codes,
             issue_count: diagnostics.issue_count,
             missing_requirement_names: diagnostics.missing_requirement_names,
@@ -2306,7 +2360,12 @@ fn map_skill_catalog_scope_metadata(
             .source_roots
             .into_iter()
             .map(|root| SkillCatalogSourceRootMetadataSnapshot {
-                source_kind: SkillCatalogSourceKind::from_wire(root.source_kind),
+                source_kind: SkillCatalogSourceKind::from_wire(
+                    zen_agent_proto::control::SkillSourceKind::try_from(root.source_kind)
+                        .unwrap_or_default()
+                        .code()
+                        .to_owned(),
+                ),
                 root_label: root.root_label,
             })
             .collect(),
@@ -2328,8 +2387,18 @@ pub(crate) fn map_skill_catalog_entry_snapshot(
         category: entry.category,
         tags: entry.tags,
         format: SkillCatalogPackageFormat::from_wire(entry.format),
-        runtime_state: entry.runtime_state,
-        scan_verdict: SkillCatalogScanVerdict::from_wire(entry.scan_verdict),
+        runtime_state: zen_agent_proto::control::SkillRuntimeStateKind::try_from(
+            entry.runtime_state,
+        )
+        .unwrap_or_default()
+        .code()
+        .to_owned(),
+        scan_verdict: SkillCatalogScanVerdict::from_wire(
+            zen_agent_proto::control::SkillScanVerdictKind::try_from(entry.scan_verdict)
+                .unwrap_or_default()
+                .code()
+                .to_owned(),
+        ),
         is_attachable: entry.is_attachable,
         diagnostics: map_skill_catalog_diagnostics(
             entry
@@ -2371,7 +2440,12 @@ fn map_skill_catalog_entry_identity(
     identity: zen_agent_proto::control::SkillCatalogEntryIdentity,
 ) -> SkillCatalogEntryIdentitySnapshot {
     SkillCatalogEntryIdentitySnapshot {
-        source_kind: SkillCatalogSourceKind::from_wire(identity.source_kind),
+        source_kind: SkillCatalogSourceKind::from_wire(
+            zen_agent_proto::control::SkillSourceKind::try_from(identity.source_kind)
+                .unwrap_or_default()
+                .code()
+                .to_owned(),
+        ),
         root_label: identity.root_label,
         relative_package_path: non_empty(identity.relative_package_path),
         stable_name: identity.stable_name,
@@ -2382,7 +2456,12 @@ fn map_skill_catalog_source_identity(
     identity: zen_agent_proto::control::SkillCatalogSourceIdentity,
 ) -> SkillCatalogSourceIdentitySnapshot {
     SkillCatalogSourceIdentitySnapshot {
-        source_kind: SkillCatalogSourceKind::from_wire(identity.source_kind),
+        source_kind: SkillCatalogSourceKind::from_wire(
+            zen_agent_proto::control::SkillSourceKind::try_from(identity.source_kind)
+                .unwrap_or_default()
+                .code()
+                .to_owned(),
+        ),
         root_label: identity.root_label,
         relative_package_path: non_empty(identity.relative_package_path),
     }
@@ -2432,7 +2511,12 @@ fn map_skill_catalog_effectiveness(
                 )
             })
             .transpose()?,
-        posture: effectiveness.posture,
+        posture: zen_agent_proto::control::SkillEffectivenessPostureKind::try_from(
+            effectiveness.posture,
+        )
+        .unwrap_or_default()
+        .code()
+        .to_owned(),
         usage_count: effectiveness.usage_count,
         success_count: effectiveness.success_count,
         failure_count: effectiveness.failure_count,
@@ -2455,7 +2539,7 @@ mod tests {
             content_identity: Some(zen_agent_proto::control::SkillPreviewContentIdentity {
                 identity_version: 2,
                 stable_skill_name: "skill.pdf".to_owned(),
-                source_kind: "workspace".to_owned(),
+                source_kind: zen_agent_proto::control::SkillSourceKind::Workspace as i32,
                 source_root_identity: "workspace".to_owned(),
                 package_version: Some("1.0.0".to_owned()),
                 lifecycle_version_id: None,
@@ -2473,7 +2557,7 @@ mod tests {
             posture: "future_posture".to_owned(),
             match_reason_codes: vec!["first".to_owned(), "second".to_owned()],
             diagnostics: Some(zen_agent_proto::control::SkillPreviewDiagnostics {
-                scan_verdict: "allow".to_owned(),
+                scan_verdict: zen_agent_proto::control::SkillScanVerdictKind::Allow as i32,
                 reason_codes: vec![],
                 issue_count: 0,
                 missing_requirement_names: vec![],
@@ -2619,7 +2703,7 @@ mod tests {
     fn skill_catalog_entry_fixture() -> zen_agent_proto::control::SkillCatalogEntry {
         zen_agent_proto::control::SkillCatalogEntry {
             identity: Some(zen_agent_proto::control::SkillCatalogEntryIdentity {
-                source_kind: "workspace".to_owned(),
+                source_kind: zen_agent_proto::control::SkillSourceKind::Workspace as i32,
                 root_label: "workspace".to_owned(),
                 relative_package_path: "skills/demo".to_owned(),
                 stable_name: "skill.demo".to_owned(),
@@ -2629,8 +2713,8 @@ mod tests {
             category: "test".to_owned(),
             tags: vec!["daily".to_owned()],
             format: "directory_skill_package".to_owned(),
-            runtime_state: "enabled".to_owned(),
-            scan_verdict: "allow".to_owned(),
+            runtime_state: zen_agent_proto::control::SkillRuntimeStateKind::Enabled as i32,
+            scan_verdict: zen_agent_proto::control::SkillScanVerdictKind::Allow as i32,
             is_attachable: true,
             diagnostics: Some(zen_agent_proto::control::SkillCatalogDiagnosticsSummary {
                 posture: "clean".to_owned(),
@@ -2646,7 +2730,8 @@ mod tests {
                 reason_codes: vec![],
             }),
             effectiveness: Some(zen_agent_proto::control::SkillCatalogEffectivenessSummary {
-                posture: "insufficient_data".to_owned(),
+                posture: zen_agent_proto::control::SkillEffectivenessPostureKind::InsufficientData
+                    as i32,
                 usage_count: 0,
                 success_count: 0,
                 failure_count: 0,
@@ -2673,7 +2758,7 @@ mod tests {
             catalog_scope: Some(zen_agent_proto::control::SkillCatalogScopeMetadata {
                 workspace_id: "workspace".to_owned(),
                 source_roots: vec![zen_agent_proto::control::SkillCatalogSourceRootMetadata {
-                    source_kind: "workspace".to_owned(),
+                    source_kind: zen_agent_proto::control::SkillSourceKind::Workspace as i32,
                     root_label: "workspace".to_owned(),
                 }],
                 readiness_revision: "revision".to_owned(),
@@ -2682,7 +2767,7 @@ mod tests {
             entries: vec![
                 zen_agent_proto::control::SkillRecommendationEntry {
                     identity: Some(zen_agent_proto::control::SkillCatalogEntryIdentity {
-                        source_kind: "workspace".to_owned(),
+                        source_kind: zen_agent_proto::control::SkillSourceKind::Workspace as i32,
                         root_label: "workspace".to_owned(),
                         relative_package_path: "skills/pdf".to_owned(),
                         stable_name: "skill.pdf-reader".to_owned(),
@@ -2706,7 +2791,7 @@ mod tests {
                 },
                 zen_agent_proto::control::SkillRecommendationEntry {
                     identity: Some(zen_agent_proto::control::SkillCatalogEntryIdentity {
-                        source_kind: "profile".to_owned(),
+                        source_kind: zen_agent_proto::control::SkillSourceKind::Profile as i32,
                         root_label: "profile".to_owned(),
                         relative_package_path: "skills/future".to_owned(),
                         stable_name: "skill.future".to_owned(),

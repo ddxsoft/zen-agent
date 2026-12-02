@@ -797,6 +797,22 @@ fn reduce_completion(state: &mut AppState, completion: EffectCompletion) -> Redu
             }
         }
         EffectResult::SkillsFetched(skills) => {
+            if let Some(page) = state.pending_skill_page.take() {
+                match page.navigation {
+                    SkillPageNavigation::Forward(page_token) => {
+                        state
+                            .skill_page_history
+                            .push(state.skill_current_page_token.replace(page_token));
+                    }
+                    SkillPageNavigation::Backward(page_token) => {
+                        let _ = state.skill_page_history.pop();
+                        state.skill_current_page_token = page_token;
+                    }
+                }
+                state.skills_view.selected = 0;
+                state.skills_view.detail_open = false;
+                state.skill_detail_scroll = 0;
+            }
             state.skills_view.data = LoadState::Ready(skills);
             clamp_skills_selection(state);
             state.dirty.work_view = true;
@@ -839,14 +855,7 @@ fn reduce_completion(state: &mut AppState, completion: EffectCompletion) -> Redu
             } else if state.route == Route::WorkView(WorkViewKind::Skills)
                 && state.can_issue_effects(1)
             {
-                let refresh = state.issue_effect(EffectKind::FetchSkills {
-                    refresh_catalog: false,
-                });
-                state.skills_view.data = LoadState::Loading {
-                    effect_id: refresh.id,
-                };
-                state.dirty.work_view = true;
-                effects.push(refresh);
+                effects.push(fetch_first_skill_page(state, false));
             } else if state.route == Route::WorkView(WorkViewKind::Channels)
                 && state.can_issue_effects(1)
             {
@@ -1035,7 +1044,10 @@ fn reduce_completion(state: &mut AppState, completion: EffectCompletion) -> Redu
                 state.tasks_view.data = LoadState::Failed(EffectFailureCode::OperatorFetchFailed);
                 state.dirty.work_view = true;
             } else if state.skills_view.data.is_loading_effect(completion.id) {
-                state.skills_view.data = LoadState::Failed(EffectFailureCode::OperatorFetchFailed);
+                state.skills_view.data = state.pending_skill_page.take().map_or(
+                    LoadState::Failed(EffectFailureCode::OperatorFetchFailed),
+                    |page| page.previous_data,
+                );
                 state.dirty.work_view = true;
             } else if state.mcp_view.data.is_loading_effect(completion.id) {
                 state.mcp_view.data = LoadState::Failed(EffectFailureCode::OperatorFetchFailed);
@@ -1312,19 +1324,7 @@ fn reduce_composer(state: &mut AppState, action: ComposerAction) -> Reduction {
             .and_then(|usage| usage.next_page_token.clone());
         if let Some(page_token) = token {
             if state.skill_review.is_none() && state.can_issue_effects(1) {
-                state
-                    .skill_page_history
-                    .push(state.skill_current_page_token.clone());
-                state.skill_current_page_token = Some(page_token.clone());
-                let effect = state.issue_effect(EffectKind::FetchSkillUsagePage { page_token });
-                state.skills_view.data = LoadState::Loading {
-                    effect_id: effect.id,
-                };
-                state.skills_view.selected = 0;
-                state.skills_view.detail_open = false;
-                state.skill_detail_scroll = 0;
-                state.dirty.work_view = true;
-                return Reduction::changed(vec![effect]);
+                return fetch_skill_page(state, SkillPageNavigation::Forward(page_token));
             }
         }
         return Reduction::unchanged();
@@ -1332,24 +1332,10 @@ fn reduce_composer(state: &mut AppState, action: ComposerAction) -> Reduction {
     if state.route == Route::WorkView(WorkViewKind::Skills)
         && matches!(&action, ComposerAction::InsertText(text) if text == "P" || text == "[")
     {
-        if state.skill_review.is_none() && state.can_issue_effects(1) {
-            if let Some(previous_token) = state.skill_page_history.pop() {
-                state.skill_current_page_token = previous_token.clone();
-                state.skills_view.selected = 0;
-                state.skills_view.detail_open = false;
-                state.skill_detail_scroll = 0;
-                state.dirty.work_view = true;
-                return match previous_token {
-                    Some(page_token) => {
-                        let effect =
-                            state.issue_effect(EffectKind::FetchSkillUsagePage { page_token });
-                        state.skills_view.data = LoadState::Loading {
-                            effect_id: effect.id,
-                        };
-                        Reduction::changed(vec![effect])
-                    }
-                    None => reduce_operator(state, OperatorAction::Refresh),
-                };
+        if state.skill_review.is_none() && state.can_issue_effects(1) && skill_data(state).is_some()
+        {
+            if let Some(previous_token) = state.skill_page_history.last().cloned() {
+                return fetch_skill_page(state, SkillPageNavigation::Backward(previous_token));
             }
         }
         return Reduction::unchanged();
@@ -1797,6 +1783,8 @@ fn prepare_session_switch(state: &mut AppState, session_id: String) -> EffectSco
     }
     state.approval = None;
     state.skill_review = None;
+    clear_skill_pagination(state);
+    state.skills_view = WorkViewState::default();
     state.confirmation = None;
     state.approval_correlation = None;
     state.context.task = None;
@@ -2154,12 +2142,7 @@ fn reduce_operator(state: &mut AppState, action: OperatorAction) -> Reduction {
             state.route = Route::WorkView(WorkViewKind::Skills);
             state.skills_view.selected = 0;
             state.skills_view.detail_open = false;
-            let effect = state.issue_effect(EffectKind::FetchSkills {
-                refresh_catalog: false,
-            });
-            state.skills_view.data = LoadState::Loading {
-                effect_id: effect.id,
-            };
+            let effect = fetch_first_skill_page(state, false);
             state.dirty = DirtyRegions::ALL;
             Reduction::changed(vec![effect])
         }
@@ -2393,16 +2376,58 @@ fn issue_tasks_fetch(state: &mut AppState) -> Reduction {
 }
 
 fn issue_skills_fetch(state: &mut AppState, refresh_catalog: bool) -> Reduction {
-    if matches!(state.skills_view.data, LoadState::Loading { .. }) {
+    if matches!(state.skills_view.data, LoadState::Loading { .. })
+        && state.pending_skill_page.is_none()
+    {
         return Reduction::unchanged();
     }
     if !state.can_issue_effects(1) {
         return invalid_action(state);
     }
+    Reduction::changed(vec![fetch_first_skill_page(state, refresh_catalog)])
+}
+
+fn clear_skill_pagination(state: &mut AppState) {
+    state.skill_page_history.clear();
+    state.skill_current_page_token = None;
+    state.pending_skill_page = None;
+    state.skill_detail_scroll = 0;
+}
+
+fn fetch_first_skill_page(state: &mut AppState, refresh_catalog: bool) -> Effect {
+    if let LoadState::Loading { effect_id } = state.skills_view.data {
+        state.retire_effect(effect_id);
+    }
+    clear_skill_pagination(state);
     let effect = state.issue_effect(EffectKind::FetchSkills { refresh_catalog });
     state.skills_view.data = LoadState::Loading {
         effect_id: effect.id,
     };
+    state.dirty.work_view = true;
+    effect
+}
+
+fn fetch_skill_page(state: &mut AppState, navigation: SkillPageNavigation) -> Reduction {
+    let kind = match &navigation {
+        SkillPageNavigation::Forward(page_token)
+        | SkillPageNavigation::Backward(Some(page_token)) => EffectKind::FetchSkillUsagePage {
+            page_token: page_token.clone(),
+        },
+        SkillPageNavigation::Backward(None) => EffectKind::FetchSkills {
+            refresh_catalog: false,
+        },
+    };
+    let effect = state.issue_effect(kind);
+    let previous_data = std::mem::replace(
+        &mut state.skills_view.data,
+        LoadState::Loading {
+            effect_id: effect.id,
+        },
+    );
+    state.pending_skill_page = Some(PendingSkillPage {
+        navigation,
+        previous_data,
+    });
     state.dirty.work_view = true;
     Reduction::changed(vec![effect])
 }
@@ -3360,6 +3385,8 @@ fn abandon_and_create_session(state: &mut AppState) -> Reduction {
     clear_interrupt_posture(state);
     state.approval = None;
     state.skill_review = None;
+    clear_skill_pagination(state);
+    state.skills_view = WorkViewState::default();
     state.approval_correlation = None;
     state.context.approval = None;
     state.operator_mutation = OperatorMutationState::Idle;

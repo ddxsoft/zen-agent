@@ -4702,13 +4702,19 @@ pub fn format_skill_authoring_dry_run(snapshot: &client::SkillAuthoringDryRunSna
 pub fn format_skill_authoring_dry_run_json(
     snapshot: &client::SkillAuthoringDryRunSnapshot,
 ) -> anyhow::Result<String> {
-    crate::output::success_envelope(serde_json::json!({
+    crate::output::success_envelope(skill_authoring_dry_run_data(snapshot))
+}
+
+pub(crate) fn skill_authoring_dry_run_data(
+    snapshot: &client::SkillAuthoringDryRunSnapshot,
+) -> serde_json::Value {
+    serde_json::json!({
         "simulation_posture": snapshot.simulation_posture.as_str(),
         "would_require": snapshot.would_require.iter().map(|r| serde_json::json!({
             "kind": r.kind.as_str(),
             "reason": r.reason.as_str(),
         })).collect::<Vec<_>>(),
-    }))
+    })
 }
 
 pub(crate) fn format_session_skill_state_command(

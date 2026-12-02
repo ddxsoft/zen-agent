@@ -259,7 +259,8 @@ async fn skill_effectiveness_client_round_trips_typed_record_and_get_calls() {
 
     assert_eq!(recorded.status, "recorded");
     assert_eq!(recorded.stable_snapshot.helpful_count, 2);
-    assert_eq!(fetched.posture, "skill.feedback.future_posture");
+    assert_eq!(fetched.posture, "skill.effectiveness.healthy");
+    assert_eq!(fetched.reason_codes, ["skill.feedback.future_reason"]);
     assert_eq!(
         fetched.latest_positive_evidence[0].task_id.as_deref(),
         Some("task-1")
@@ -1186,7 +1187,7 @@ fn skill_effectiveness_feedback_fixture(
         helpful_count: 2,
         unhelpful_count: 0,
         needs_review_count: 0,
-        posture: "skill.feedback.future_posture".to_owned(),
+        posture: zen_agent_proto::control::SkillEffectivenessPostureKind::Healthy as i32,
         reason_codes: vec!["skill.feedback.future_reason".to_owned()],
         next_action: "skill.feedback.future_action".to_owned(),
         latest_positive_evidence: vec![zen_agent_proto::control::SkillFeedbackEvidence {
@@ -1203,7 +1204,7 @@ fn skill_effectiveness_feedback_fixture(
 fn skill_catalog_entry_fixture() -> SkillCatalogEntry {
     SkillCatalogEntry {
         identity: Some(SkillCatalogEntryIdentity {
-            source_kind: "workspace".to_owned(),
+            source_kind: zen_agent_proto::control::SkillSourceKind::Workspace as i32,
             root_label: "workspace".to_owned(),
             relative_package_path: "skills/demo".to_owned(),
             stable_name: "skill.demo".to_owned(),
@@ -1213,8 +1214,8 @@ fn skill_catalog_entry_fixture() -> SkillCatalogEntry {
         category: "test".to_owned(),
         tags: Vec::new(),
         format: "markdown".to_owned(),
-        runtime_state: "enabled".to_owned(),
-        scan_verdict: "allow".to_owned(),
+        runtime_state: zen_agent_proto::control::SkillRuntimeStateKind::Enabled as i32,
+        scan_verdict: zen_agent_proto::control::SkillScanVerdictKind::Allow as i32,
         is_attachable: true,
         diagnostics: Some(SkillCatalogDiagnosticsSummary {
             posture: "clean".to_owned(),
@@ -1230,7 +1231,8 @@ fn skill_catalog_entry_fixture() -> SkillCatalogEntry {
             reason_codes: Vec::new(),
         }),
         effectiveness: Some(SkillCatalogEffectivenessSummary {
-            posture: "insufficient_data".to_owned(),
+            posture: zen_agent_proto::control::SkillEffectivenessPostureKind::InsufficientData
+                as i32,
             usage_count: 0,
             success_count: 0,
             failure_count: 0,
@@ -1309,7 +1311,7 @@ fn skill_recommendation_snapshot_fixture() -> SkillRecommendationSnapshot {
         catalog_generated_at: "2026-07-11T00:00:00Z".to_owned(),
         entries: vec![SkillRecommendationEntry {
             identity: Some(SkillCatalogEntryIdentity {
-                source_kind: "workspace".to_owned(),
+                source_kind: zen_agent_proto::control::SkillSourceKind::Workspace as i32,
                 root_label: "workspace".to_owned(),
                 relative_package_path: "skills/demo".to_owned(),
                 stable_name: "skill.demo".to_owned(),

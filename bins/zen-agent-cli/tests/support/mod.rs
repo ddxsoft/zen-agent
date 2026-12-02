@@ -127,7 +127,7 @@ pub async fn spawn_test_server_with_active_skill(
     oneshot::Sender<()>,
     tokio::task::JoinHandle<Result<()>>,
 )> {
-    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+    let (endpoint, shutdown_tx, server_task) = spawn_daily_skill_test_server().await?;
     let entry = zen_agent_client::import_skill_package(
         endpoint.clone(),
         skill_name.to_owned(),

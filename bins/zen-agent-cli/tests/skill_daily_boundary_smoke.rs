@@ -23,8 +23,13 @@ fn daily_plan_helpers_use_typed_client_only() {
 
 #[test]
 fn cli_and_chat_daily_discovery_do_not_gain_local_truth_or_execution() {
-    let cli_skills = between(
+    let catalog = between(
         SKILLS_DISPATCH_RS,
+        "async fn dispatch_catalog",
+        "async fn dispatch_packages",
+    );
+    let cli_skills = between(
+        catalog,
         "SkillsCommand::Explain {",
         "SkillsCommand::Create {",
     );
@@ -34,16 +39,17 @@ fn cli_and_chat_daily_discovery_do_not_gain_local_truth_or_execution() {
         "async fn respond_to_latest_approval",
     );
 
-    assert!(cli_skills.contains("run_skills_recommend_command"));
-    assert!(cli_skills.contains("run_skills_recommend_json_command"));
+    assert!(cli_skills.contains(".recommend_skills("));
+    assert!(cli_skills.contains("serde_json::to_value(&snapshot)"));
     assert!(chat_slash.contains("run_skills_recommend_plan_command"));
     assert!(chat_slash.contains("run_skills_focus_plan_command"));
     assert_no_forbidden_daily_capability(cli_skills);
     assert_no_forbidden_daily_capability(chat_slash);
+    assert!(!chat_slash.contains(".recommend_skills("));
 }
 
 #[test]
-fn chat_active_skill_mutation_stays_in_legacy_skill_arm() {
+fn chat_skill_usage_requires_review_and_confirmation() {
     let chat_slash = between(
         CHAT_REPL_RS,
         "async fn handle_slash_command",
@@ -65,8 +71,9 @@ fn chat_active_skill_mutation_stays_in_legacy_skill_arm() {
         "ChatSlashCommand::Skill(raw_directive)",
     );
 
-    // Mutation stays on the legacy directive arm via typed session skill RPCs.
-    assert!(legacy_skill_arm.contains("attach_session_skill"));
+    assert!(!chat_slash.contains("attach_session_skill"));
+    assert!(chat_slash.contains(".prepare_skill_use("));
+    assert!(chat_slash.contains(".confirm_skill_use("));
     assert!(legacy_skill_arm.contains("detach_session_skill"));
     assert!(!recommend_arm.contains("attach_session_skill"));
     assert!(!recommend_arm.contains("detach_session_skill"));
@@ -76,7 +83,6 @@ fn chat_active_skill_mutation_stays_in_legacy_skill_arm() {
 
 fn assert_no_forbidden_daily_capability(source: &str) {
     for forbidden in [
-        "recommend_skills(",
         "list_skill_catalog(",
         "std::fs",
         "tokio::fs",

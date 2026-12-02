@@ -259,7 +259,7 @@ impl ServiceComposition {
             let mobile = Arc::new(mobile.with_documents(documents));
             #[cfg(feature = "edition-personal")]
             let state = {
-                let state = HttpState::new(mobile.clone());
+                let state = HttpState::new(mobile.clone()).with_app(result.grpc.shared_app());
                 state.set_ready(false);
                 state
             };

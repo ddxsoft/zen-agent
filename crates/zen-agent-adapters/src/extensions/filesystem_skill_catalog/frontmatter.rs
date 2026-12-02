@@ -124,22 +124,20 @@ impl FilesystemSkillCatalog {
     }
 
     pub(super) fn is_valid_skill_stable_name(name: &str) -> bool {
-        if name.len() > zen_agent_domain::MAX_SESSION_SKILL_NAME_BYTES {
-            return false;
-        }
-        let mut chars = name.chars();
-        let Some(first) = chars.next() else {
-            return false;
-        };
-        if !(first.is_ascii_lowercase() || first.is_ascii_digit()) {
-            return false;
-        }
-        if name.contains("..") {
-            return false;
-        }
-        name.chars().all(|ch| {
-            ch.is_ascii_lowercase() || ch.is_ascii_digit() || matches!(ch, '-' | '_' | '.')
-        })
+        name.as_bytes()
+            .first()
+            .is_some_and(|first| first.is_ascii_lowercase() || first.is_ascii_digit())
+            && zen_agent_domain::SkillName::parse(name).is_ok_and(|parsed| parsed.as_str() == name)
+    }
+
+    pub(super) fn is_known_skill_stable_name(name: &str) -> bool {
+        // Older package scanners admitted a single trailing dot. This remains a
+        // known identity for diagnostics and source coverage.
+        Self::is_valid_skill_stable_name(name)
+            || (name.len() <= zen_agent_domain::MAX_SKILL_NAME_BYTES
+                && name
+                    .strip_suffix('.')
+                    .is_some_and(Self::is_valid_skill_stable_name))
     }
 
     pub(super) fn contains_secret_like_value(value: &str) -> bool {
