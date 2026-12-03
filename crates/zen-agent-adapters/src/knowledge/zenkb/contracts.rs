@@ -234,6 +234,7 @@ impl ZenKbRerankerIdentity {
                     (self.protocol.as_str(), self.score_kind.as_str()),
                     ("qwen_native", "qwen_logit_margin")
                         | ("cohere_rerank", "cohere_relevance_score")
+                        | ("openai_rerank", "openai_relevance_score")
                 )
                 && self.model_revision != Some(0)
                 && self.connection_revision != Some(0)

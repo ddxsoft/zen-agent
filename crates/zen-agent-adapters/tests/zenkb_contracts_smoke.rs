@@ -227,3 +227,38 @@ fn contract_three_rrf_and_model_identity_are_validated() -> anyhow::Result<()> {
     serde_json::from_value::<ZenKbSearchResponse>(vision)?.validate()?;
     Ok(())
 }
+
+
+#[test]
+fn contract_3_1_accepts_openai_rerank_and_optional_search_timings() -> anyhow::Result<()> {
+    validate_zenkb_contract_version("3.1")?;
+    let mut wire = support::search_fixture();
+    let identity = json!({
+        "source": "catalog",
+        "model_name": "test-openai-reranker",
+        "protocol": "openai_rerank",
+        "adapter_version": "openai-rerank-v1-1",
+        "score_kind": "openai_relevance_score",
+        "model_id": support::DOCUMENT,
+        "model_revision_id": support::REVISION,
+        "model_revision": 1,
+        "mutable_remote": true
+    });
+    wire["stage_timings_ms"] = json!({
+        "encode_ms": 1.0, "recall_ms": 2.0, "passage_read_ms": 0.5,
+        "rerank_ms": 3.0, "finalize_ms": 1.0
+    });
+    wire["ranking_method"] = json!("model_rerank");
+    wire["reranker"] = identity.clone();
+    wire["hits"][0]["ranking_method"] = json!("model_rerank");
+    wire["hits"][0]["reranker"] = identity;
+    wire["hits"][0]["rerank_score"] = json!(0.7);
+    serde_json::from_value::<ZenKbSearchResponse>(wire.clone())?.validate()?;
+
+    wire["reranker"]["score_kind"] = json!("cohere_relevance_score");
+    wire["hits"][0]["reranker"]["score_kind"] = json!("cohere_relevance_score");
+    assert!(serde_json::from_value::<ZenKbSearchResponse>(wire)?
+        .validate()
+        .is_err());
+    Ok(())
+}
