@@ -29,6 +29,7 @@ struct DelayedStreamService {
     events: Arc<Mutex<Vec<WatchSessionEventsReply>>>,
     notify: Arc<tokio::sync::Notify>,
     pub submit_done: Arc<AtomicBool>,
+    turn: Option<(Vec<(&'static str, serde_json::Value)>, &'static str)>,
 }
 
 #[tonic::async_trait]
@@ -42,13 +43,21 @@ impl SessionControl for DelayedStreamService {
     ) -> Result<Response<SubmitPromptReply>, Status> {
         let request = request.into_inner();
         self.turns.lock().unwrap().push(request.turn_id.clone());
-        for n in 1..=21 {
+        let (events, final_text) = self.turn.clone().unwrap_or_else(|| {
+            (
+                vec![("AssistantDelta", serde_json::json!({"delta_text":"x"})); 21],
+                "delayed final",
+            )
+        });
+        let final_sequence = events.len() as u64 + 1;
+        for (index, (event_type, payload)) in events.into_iter().enumerate() {
+            let sequence_no = index as u64 + 1;
             self.events.lock().unwrap().push(WatchSessionEventsReply {
                 session_id: request.session_id.clone(),
-                sequence_no: n,
-                event_type: "AssistantDelta".into(),
-                payload_json: serde_json::json!({"delta_text":"x"}).to_string(),
-                latest_sequence_no: n,
+                sequence_no,
+                event_type: event_type.into(),
+                payload_json: payload.to_string(),
+                latest_sequence_no: sequence_no,
                 ..Default::default()
             });
         }
@@ -56,10 +65,10 @@ impl SessionControl for DelayedStreamService {
         tokio::time::sleep(Duration::from_millis(700)).await;
         self.events.lock().unwrap().push(WatchSessionEventsReply {
             session_id: request.session_id.clone(),
-            sequence_no: 22,
+            sequence_no: final_sequence,
             event_type: "AssistantTurnCompleted".into(),
-            payload_json: serde_json::json!({"assistant_text":"delayed final"}).to_string(),
-            latest_sequence_no: 22,
+            payload_json: serde_json::json!({"assistant_text":final_text}).to_string(),
+            latest_sequence_no: final_sequence,
             ..Default::default()
         });
         self.notify.notify_waiters();
@@ -68,8 +77,8 @@ impl SessionControl for DelayedStreamService {
             session_id: request.session_id,
             turn_id: request.turn_id,
             task_id: "task".into(),
-            assistant_text: "delayed final".into(),
-            runtime_event_count: 22,
+            assistant_text: final_text.into(),
+            runtime_event_count: final_sequence,
             ..Default::default()
         }))
     }
@@ -185,9 +194,14 @@ impl SessionControl for DelayedStreamService {
 }
 
 pub async fn server() -> (String, Arc<AtomicBool>, tokio::task::JoinHandle<()>) {
+    start_server(DelayedStreamService::default()).await
+}
+
+async fn start_server(
+    service: DelayedStreamService,
+) -> (String, Arc<AtomicBool>, tokio::task::JoinHandle<()>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let endpoint = format!("http://{}", listener.local_addr().unwrap());
-    let service = DelayedStreamService::default();
     let done = service.submit_done.clone();
     let task = tokio::spawn(async move {
         Server::builder()
@@ -197,4 +211,17 @@ pub async fn server() -> (String, Arc<AtomicBool>, tokio::task::JoinHandle<()>) 
             .unwrap();
     });
     (endpoint, done, task)
+}
+
+#[allow(dead_code)]
+pub async fn server_with_turn(
+    events: Vec<(&'static str, serde_json::Value)>,
+    final_text: &'static str,
+) -> (String, tokio::task::JoinHandle<()>) {
+    let (endpoint, _, task) = start_server(DelayedStreamService {
+        turn: Some((events, final_text)),
+        ..Default::default()
+    })
+    .await;
+    (endpoint, task)
 }

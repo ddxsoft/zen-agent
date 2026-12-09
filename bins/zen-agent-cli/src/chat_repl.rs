@@ -533,17 +533,27 @@ where
         for event in batch.events {
             highest_sequence_no = highest_sequence_no.max(event.sequence_no);
 
+            if event.event_type == "ModelCallStarted" {
+                // A previous model call may have streamed a preface before using tools.
+                if !visible.is_empty() && !visible.ends_with('\n') {
+                    stdout.write_all(b"\n").await?;
+                }
+                accumulated.clear();
+                visible.clear();
+                saw_delta = false;
+            }
+
             if let Some(delta_text) = assistant_delta_text(&event) {
                 if let Some(full) = json_field(&event.payload_json, "accumulated_text") {
                     accumulated = full;
                 } else {
                     accumulated.push_str(&delta_text);
                 }
-                let safe = zen_agent_presentation::redact_conversation_stream_text(&accumulated).0;
-                stdout
-                    .write_all(safe.strip_prefix(&visible).unwrap_or(&safe).as_bytes())
-                    .await?;
-                visible = safe;
+                let safe = zen_agent_presentation::redact_conversation_stream_prefix(&accumulated);
+                if let Some(suffix) = safe.strip_prefix(&visible) {
+                    stdout.write_all(suffix.as_bytes()).await?;
+                    visible = safe;
+                }
                 saw_delta = true;
                 wrote_output = true;
             }
@@ -1524,10 +1534,98 @@ fn json_field(payload_json: &str, field: &str) -> Option<String> {
 }
 
 #[cfg(test)]
+#[path = "../tests/support/stream_service.rs"]
+#[allow(dead_code)]
+mod stream_service;
+
+#[cfg(test)]
 mod tests {
     use super::{
         apply_approval_refresh_after_respond, format_oneshot_approval_hint, refresh_approval_cursor,
     };
+
+    async fn render_streamed_turn(
+        events: Vec<(&'static str, serde_json::Value)>,
+        final_text: &'static str,
+    ) -> anyhow::Result<String> {
+        let (endpoint, server) = super::stream_service::server_with_turn(events, final_text).await;
+        let mut state = super::ChatRuntimeState {
+            skills: zen_agent_client::SkillClient::connect(&endpoint).await?,
+            endpoint,
+            session_id: "s".to_owned(),
+            legacy_turn_overrides: super::ActiveSkillSet::from_names(Vec::<String>::new()),
+            confirmed_state: zen_agent_client::SessionSkillStateSnapshot {
+                session_id: "s".to_owned(),
+                revision: 0,
+                active: Vec::new(),
+                pending: Vec::new(),
+                updated_at_unix_secs: 0,
+            },
+            event_mode: super::ChatEventMode::Stream,
+            latest_approval_request_id: None,
+            latest_user_prompt: None,
+            pending_skill_feedback: None,
+            pending_skill_review: None,
+        };
+        let mut stdout = Vec::new();
+        let mut stderr = Vec::new();
+        let result =
+            super::submit_and_stream_once(&mut state, "test", &mut stdout, &mut stderr).await;
+        server.abort();
+        result?;
+        Ok(String::from_utf8(stdout)?)
+    }
+
+    #[tokio::test]
+    async fn streamed_reply_after_tool_preface_appears_once() -> anyhow::Result<()> {
+        use serde_json::json;
+
+        let output = render_streamed_turn(
+            vec![
+                ("ModelCallStarted", json!({})),
+                ("AssistantDelta", json!({"delta_text": "I'll check."})),
+                ("ModelCallCompleted", json!({})),
+                ("ToolCallCompleted", json!({})),
+                ("ModelCallStarted", json!({})),
+                ("AssistantDelta", json!({"delta_text": "The wiki "})),
+                ("AssistantDelta", json!({"delta_text": "is ready."})),
+            ],
+            "The wiki is ready.",
+        )
+        .await?;
+        assert_eq!(output, "I'll check.\nThe wiki is ready.");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn streamed_reply_with_split_urls_never_reprints_its_prefix() -> anyhow::Result<()> {
+        use serde_json::json;
+
+        let output = render_streamed_turn(
+            vec![
+                ("ModelCallStarted", json!({})),
+                (
+                    "AssistantDelta",
+                    json!({"delta_text": "See https://wiki.example"}),
+                ),
+                (
+                    "AssistantDelta",
+                    json!({"delta_text": "/guide and https://user:fake"}),
+                ),
+                (
+                    "AssistantDelta",
+                    json!({"delta_text": "@wiki.example/private."}),
+                ),
+            ],
+            "See https://wiki.example/guide and https://user:fake@wiki.example/private.",
+        )
+        .await?;
+        assert_eq!(
+            output,
+            "See https://wiki.example/guide and https://REDACTED@wiki.example/private."
+        );
+        Ok(())
+    }
 
     #[test]
     fn refresh_approval_cursor_keeps_next_pending() {

@@ -244,6 +244,15 @@ pub fn redact_conversation_json(value: &serde_json::Value) -> serde_json::Value 
 
 /// An unfinished URL authority may still be userinfo, so defer showing it until it ends.
 pub fn redact_conversation_stream_text(value: &str) -> (String, bool) {
+    redact_conversation_stream(value, "${1}REDACTED")
+}
+
+/// Withhold an unfinished URL authority from output that cannot rewrite earlier text.
+pub fn redact_conversation_stream_prefix(value: &str) -> String {
+    redact_conversation_stream(value, "${1}").0
+}
+
+fn redact_conversation_stream(value: &str, pending_authority_replacement: &str) -> (String, bool) {
     use std::sync::OnceLock;
     static PENDING_URL: OnceLock<regex::Regex> = OnceLock::new();
     let (text, changed) = redact_conversation_text(value);
@@ -251,7 +260,9 @@ pub fn redact_conversation_stream_text(value: &str) -> (String, bool) {
         regex::Regex::new(r"(?i)((?-u:\b)[a-z][a-z0-9+.-]*://)[^/\s]*$")
             .expect("pending URL authority pattern")
     });
-    let safe = pending.replace_all(&text, "${1}REDACTED").into_owned();
+    let safe = pending
+        .replace_all(&text, pending_authority_replacement)
+        .into_owned();
     let restricted = changed || safe != text;
     (safe, restricted)
 }
