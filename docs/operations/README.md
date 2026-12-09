@@ -1,262 +1,203 @@
 # Zen Agent 操作指南
 
-> Cargo 工作区版本为 **0.20.0-alpha.1**，当前开发基线为 **v0.24.0**。`formal_release: false`，`release_ready: false`。
-> [项目定位](../../README.md#开发定位) · [v0.24 阶段验收与平台边界](../plans/v0.24.0/README.md)
->
-> 基础终端操作沿用 **[v0.19.2 操作指南](2026-09-06-zen-agent-v0.19.2-operator-guide.md)**；新增能力按下列专题文档核对实际配置与验收状态。功能计划编号不代表发行版本。
+本指南适用于当前 `master` 源码的 `0.26.0-rc.1`。仓库已有同名 RC 标签，主干在标签之后增加了个人版写入审批复用、技能评审修正和 ZenKB 契约 3.1 重排兼容。正式版仍有待验收项；需要复现候选包时，从同一个标签构建服务端和客户端。[发布候选收尾记录](../architecture/v0.26/v0.26.0/2026-11-30-zen-agent-v0.26.0-rc.1-release-closure.md)
 
-v0.19.2 已实现：Chat-first Next TUI、13 根规范 CLI、全局上下文规划、有界 frontier、identity-first 混合召回、provider 校准、typed Context Evidence V2，以及 **default-off** 的 semantic fold canary。正式发布、tag、签名与 serialized controller G0–G5 资格均未声明。
-
----
-
-## 1. 文档导航
-
-| 类型 | 文档 | 说明 |
+| 使用场景 | 运行入口 | 配置 |
 | --- | --- | --- |
-| v0.22.3 检索、历史与反馈 | [操作指南](2026-10-29-zen-agent-v0.22.3-retrieval-guide.md) / [M3-T5实测](../plans/v0.22.3/2026-10-31-zen-agent-v0.22.3-m3-t5-validation-notes.md) | 新profile演练与运维文档已交付；三个独立开关、工作区门禁、重建、回读、反馈保留及备份回退；整版仍未验收通过 |
-| v0.22.2 文档交付 | [操作指南](2026-10-28-zen-agent-v0.22.2-document-delivery-guide.md) / [版本入口](../plans/v0.22.2/README.md) | 默认关闭；固定引擎/一次审批/PDF 全页预览/本人下载/恢复已验收，12/12 完成 |
-| 通用手机接入与输出 | [R3 交接](../acceptance/yunqi-v1.0-r3-handoff.md) / [v0.22.2 当前源码基线](../architecture/v0.22/v0.22.2/2026-10-28-zen-agent-v0.22.2-document-delivery-design.md#2-实际起点与复用边界) | R3 后已有认证/受校验输出增量；真实 IdP/设备/付费模型资格仍独立核验 |
-| v0.22.1 网络/知识工具 | [web and knowledge guide](2026-10-10-zen-agent-v0.22.1-web-and-knowledge-guide.md) | 四工具配置/审批/预算/停用；核心/产品/真实Tavily三项通过，18/18开发结项；原Windows符号链接断言权限缺口单列 |
-| **当前操作手册** | [v0.19.2 operator guide](2026-09-06-zen-agent-v0.19.2-operator-guide.md) | 按已实现代码整理的完整操作说明 |
-| 快速上手 | [local-self-host-quickstart](2026-05-05-zen-agent-local-self-host-quickstart.md) | 最短安装启动；命令面以 v0.19.2 指南为准 |
-| 安装与配置原理 | [install-configuration-and-usage-guide](2026-05-05-zen-agent-install-configuration-and-usage-guide.md) | Profile、`service.json`、优先级 |
-| 终端分屏 | [wezterm-split-pane-tui-guide](2026-06-22-zen-agent-wezterm-split-pane-tui-guide.md) | WezTerm 分屏跑 TUI + CLI |
-| CLI 迁移 | [v0.18.4 command migration](2026-08-11-zen-agent-v0.18.4-command-migration-guide.md) | 历史根命令 → 现行 13 根规范面 |
-| TUI 迁移 | [v0.18.4 M2 TUI migration](2026-08-11-zen-agent-v0.18.4-m2-tui-migration-guide.md) | 退休命令、四二进制集合 |
-| Skills | [v0.17.0 governed skills](2026-07-31-zen-agent-v0.17.0-governed-skills-operator-guide.md) | 预览 / 确认 / attach；把旧 `zen skills` 换成 `zen skill catalog` |
-| Knowledge | [v0.16.0 Knowledge](2026-07-27-zen-agent-v0.16.0-knowledge-operator-guide.md) | filesystem Retriever、list/inspect/check/search |
-| ACP | [v0.15 ACP](2026-07-20-zen-agent-v0.15-acp-operator-guide.md) | Zed 本地 custom agent |
-| ACP early-ack | [v0.17.1 note](2026-08-07-zen-agent-v0.17.1-acp-early-ack-operator-note.md) | `prebuffer_overflow` |
-| 本地集成 | [integrations/acp](../../integrations/acp/README.md) | 可复制 Zed 示例 |
-| Scheduler | [v0.14.0](2026-07-15-zen-agent-v0.14.0-scheduler-operator-guide.md) | service-owned 无人值守队列 |
-| 兼容矩阵 | [hermes-compatibility-matrix](2026-05-05-zen-agent-hermes-compatibility-matrix.md) | 历史入口退休边界 |
+| 自己在 Windows、macOS 或 Linux 上运行 | `zen-personal` 本地服务 + `zen` CLI/TUI，可加 `zen-agent-acp` | 工作区下的 `.zen-agent/`，`auth.mode = "local_dev_single_user"` |
+| 小团队在 Linux 服务器上共享 | `zen-team` + Session、文档等容器辅助程序 + HTTPS Web 入口 | 独立团队 profile 和工作区卷，`auth.mode = "team_enforced"` |
 
-### 按版本查阅
+## 1. 个人版安装和启动
 
-| 版本 | 主题 | 文档 |
-| --- | --- | --- |
-| v0.22.3 | 记忆检索、历史原文与知识反馈；M3-T5文档/演练完成，回答质量与剩余检索缺口未验收 | [操作指南](2026-10-29-zen-agent-v0.22.3-retrieval-guide.md) / [开发状态](../plans/v0.22.3/README.md) |
-| v0.22.2 | 文档写作与 PDF 交付，12/12 完成；Windows 实机三项验收通过 | [操作指南](2026-10-28-zen-agent-v0.22.2-document-delivery-guide.md) / [验收入口](../plans/v0.22.2/README.md) |
-| v0.22.1 | 网络检索与知识调用，18/18完成，Tavily公网资格通过 | [使用指南](2026-10-10-zen-agent-v0.22.1-web-and-knowledge-guide.md) / [进度与验证](../plans/v0.22.1/README.md) |
-| **v0.19.2** | 召回合并、校准、Evidence V2、semantic fold canary、操作手册 | [operator guide](2026-09-06-zen-agent-v0.19.2-operator-guide.md) / [semantic fold canary](2026-09-03-zen-agent-v0.19.2-semantic-fold-canary-guide.md) / [context evidence v2](2026-09-02-zen-agent-v0.19.2-context-evidence-v2-reference.md) / [M6 evidence](../plans/v0.19.2/2026-09-04-zen-agent-v0.19.2-m6-implementation-evidence.md) / [milestones](../architecture/v0.19/v0.19.2/2026-08-30-zen-agent-v0.19.2-development-milestones.md) |
-| v0.19.1 | 确定性有界 frontier（开发默认 bounded） | [operator guide](2026-08-29-zen-agent-v0.19.1-frontier-operator-guide.md) / [known limitations](2026-08-29-zen-agent-v0.19.1-known-limitations.md) / [rollback](2026-08-29-zen-agent-v0.19.1-rollback-boundary.md) |
-| v0.19.0 | 全局上下文规划（Planned 开发默认） | [operator guide](2026-08-25-zen-agent-v0.19.0-context-planning-operator-guide.md) / [known limitations](2026-08-25-zen-agent-v0.19.0-known-limitations.md) / [rollback](2026-08-25-zen-agent-v0.19.0-rollback-boundary.md) |
-| v0.18.4 | Qualification-closed；Chat-first omitted-ui；13 根 CLI | [operator guide](2026-08-12-zen-agent-v0.18.4-operator-guide.md) / [migration](2026-08-12-zen-agent-v0.18.4-migration-guide.md) / [command migration](2026-08-11-zen-agent-v0.18.4-command-migration-guide.md) / [known limitations](2026-08-12-zen-agent-v0.18.4-known-limitations.md) / [rollback](2026-08-12-zen-agent-v0.18.4-rollback-boundary.md) |
-| v0.18.3 | Unified CLI + Chat-first TTY default | [operator guide](2026-08-11-zen-agent-v0.18.3-operator-guide.md) / [release closure](../architecture/v0.18/v0.18.3/2026-08-11-zen-agent-v0.18.3-release-closure.md) |
-| v0.18.2 / v0.18.1 | Next TUI preview | [v0.18.2 preview](2026-08-09-zen-agent-v0.18.2-tui-preview-guide.md) / [v0.18.1 preview](2026-08-08-zen-agent-v0.18.1-tui-preview-guide.md) |
-| v0.17.1 | ACP SubmitPrompt early-ack | [operator note](2026-08-07-zen-agent-v0.17.1-acp-early-ack-operator-note.md) |
-| v0.17.0 | 受治理 Skill 发现与 session attachment | [operator guide](2026-07-31-zen-agent-v0.17.0-governed-skills-operator-guide.md) |
-| v0.16.0 | 可插拔只读 Knowledge | [operator guide](2026-07-27-zen-agent-v0.16.0-knowledge-operator-guide.md) |
-| v0.15.x | ACP 桥、权限、取消、可靠性 | [v0.15 ACP](2026-07-20-zen-agent-v0.15-acp-operator-guide.md) |
-| v0.14.0 | Scheduler 运行时 | [operator guide](2026-07-15-zen-agent-v0.14.0-scheduler-operator-guide.md) |
-| v0.13.4 / v0.13.3 | Skills 有效性与 Daily 推荐 | [v0.13.4](2026-07-13-zen-agent-v0.13.4-effectiveness-operator-guide.md) / [v0.13.3](2026-07-12-zen-agent-v0.13.3-daily-skills-operator-guide.md) |
-| v0.12.x | Chat、Doctor、Completions、`zen call` | [v0.12](2026-07-07-zen-agent-v0.12-operator-guide.md)（根命令已迁到 v0.18.4 规范面） |
-| v0.11.x | channeld、流式 egress、飞书 | [v0.11.1](2026-07-07-zen-agent-v0.11.1-channeld-operator-guide.md) / [v0.11.2](2026-07-07-zen-agent-v0.11.2-streaming-egress-operator-guide.md) |
-| v0.10.x | 上下文缩减、Canary、SLO | [v0.10.0](2026-06-27-zen-agent-v0.10.0-operator-guide.md) |
-| v0.9.x | MCP SSE / PKCE / 受控扩展 | [v0.9.3](2026-06-26-zen-agent-v0.9.3-operator-guide.md) / [v0.9.2](2026-06-24-zen-agent-v0.9.2-operator-guide.md) |
-| v0.8.x | 内存召回、压缩、校准前身 | [v0.8.5](2026-06-23-zen-agent-v0.8.5-operator-guide.md) |
-| v0.7.x | 本地生态、Runtime、飞书试点 | 见 `docs/operations/*v0.7*-operator-guide.md` |
-| 更早 | v0.6 / v0.5 / v0.3 | 见同目录历史 operator guide |
+安装 Rust stable（仓库通过 `rust-toolchain.toml` 指定）及平台链接工具。Windows 使用默认的 MSVC 工具链时，准备 Visual Studio C++ Build Tools。在仓库根目录构建。已有同一版本的发行包时，可以将三个程序解压到同一目录并加入 `PATH`。
 
-阅读 v0.17 及更早文档时，把 `zen status`、`zen doctor`、`zen skills`、`zen memory` 等根命令替换为现行规范面，见下一节。
-
----
-
-## 2. 最短启动路径
-
-### 前置
-
-- 已安装 Rust toolchain（`rust-toolchain.toml`）
-- 在 workspace 根目录执行
-- 基础终端使用为单用户 workspace-local self-host；固定文档导出另需受信 Docker 配置，见本版专题指南；不声明 systemd / 多租户资格
-
-### 构建与初始化
+**Windows PowerShell**
 
 ```powershell
-Remove-Item Env:\CARGO_TARGET_DIR -ErrorAction SilentlyContinue
-$env:CARGO_TARGET_DIR = 'E:\taiyi-soft\zen-agent\target'
-cargo build --release
-
-.\target\release\zen-agent-service.exe init-profile
-.\target\release\zen-agent-service.exe serve
+cargo build --locked --release -p zen-personal -p zen-agent-cli -p zen-agent-acp
+$env:Path = "$((Resolve-Path .\target\release).Path);$env:Path"
 ```
 
-需要飞书 / Email 时再启动 `.\target\release\zen-agent-channeld.exe serve`。
+**macOS / Linux**
 
-四二进制允许名单：`zen-agent-service`、`zen`、`zen-agent-acp`、`zen-agent-channeld`。不要发布 `zen-agent-cli` 或独立 TUI 二进制。
-
-默认 profile：`.zen-agent/service.json`、`client.json`、`state.sqlite3`、`skills/`。配置只写 `api_key_env` 这类凭据引用，不写密钥。
-
-### 配置优先级
-
-- Service：命令行 → 环境变量 → `service.json` → 默认值
-- `zen`：`--endpoint` → `ZEN_AGENT_ENDPOINT` → `client.json` → `http://127.0.0.1:50051`
-- ACP：**只**接受显式 `--endpoint`，不消费 `ZEN_AGENT_ENDPOINT`
-
-### 验证
-
-```powershell
-zen ops status
-zen ops doctor
-zen ops doctor --continue --json
-zen
+```bash
+bash packaging/editions/build-zen-personal.sh --profile release
+export PATH="$PWD/target/release:$PATH"
 ```
 
-Doctor 只读。退出码：`0` 健康/仅警告，`1` 普通失败，`2` 服务不可达或超时。
-
----
-
-## 3. 日常交互
-
-TTY 下 `zen` 与 `zen chat` 进入 Next TUI。`zen chat --plain` 进入纯文本 REPL。Ask / 管道走 `zen ask`。
-
-```powershell
-zen
-zen chat
-zen chat --plain
-zen ask --message "summarize the current task"
-Get-Content .\prompt.txt | zen ask
-Get-Content .\lines.txt | zen ask --each-line
-```
-
-TUI：`Ctrl+K` 命令面板，`F1` 帮助，`Ctrl+C` 取消/清空，`Ctrl+Q` 退出。Work views：Status、Tasks、Skills、MCP、Channels、Diagnostics。
-
-REPL slash：`/quit` `/status` `/session` `/new` `/cancel` `/approve` `/deny` `/skills`，以及 `/skill preview|confirm|reject|explain|recommend|feedback`。**预览不是挂载**；`--skill` 仅本轮。
-
-输出：`--output human|plain|json|jsonl|quiet`。隐藏 `--json` 等价 `--output json`。调试：`zen call --method HealthControl.Check --params '{}'`。补全：`zen completions powershell`。
-
-完整入口矩阵、键位与 slash 列表见 [v0.19.2 操作指南 §4](2026-09-06-zen-agent-v0.19.2-operator-guide.md#4-默认入口与交互)。
-
----
-
-## 4. 规范命令速查
-
-现行 13 根：`chat` `ask` `session` `task` `skill` `mcp` `channel` `knowledge` `scheduler` `ops` `config` `call` `completions`。
-
-```powershell
-zen session create
-zen session resume <session_id>
-zen session skills status --session-id <uuid>
-
-zen task list --json
-zen task inspect <task_id>
-
-zen skill catalog recommend --prompt "review this Rust workspace"
-zen skill catalog feedback <name> --helpful
-
-zen knowledge list
-zen knowledge check workspace-docs
-zen knowledge search "rollback" --backend workspace-docs
-
-zen mcp list
-zen mcp check <server-id>
-zen config provider status
-zen config provider check
-
-zen scheduler status
-zen ops stewardship schedule list
-
-zen channel list
-zen channel delivery-tick
-
-zen ops memory recall --workspace-id <id> --query "..." --verbose-breakdown
-zen ops diagnostics reduction-metrics --workspace-id <id>
-zen ops approval approve <id>
-```
-
-| 已移除根命令 | 现行 |
-| --- | --- |
-| `zen status` / `doctor` / `readiness` | `zen ops status` / `ops doctor` / `ops readiness` |
-| `zen tasks` / `inspect-task` | `zen task list` / `task inspect` |
-| `zen start-session` / `prompt` | `zen session create` / `zen ask` |
-| `zen skills` / `session-skills` | `zen skill catalog` / `zen session skills` |
-| `zen memory` / `diagnostics` | `zen ops memory` / `zen ops diagnostics` |
-| `zen provider-check` / `runtime` | `zen config provider check` / `zen config runtime` |
-| `zen stewardship` | `zen ops stewardship` |
-
-完整对照：[command migration](2026-08-11-zen-agent-v0.18.4-command-migration-guide.md)。功能域细节：[v0.19.2 §6](2026-09-06-zen-agent-v0.19.2-operator-guide.md#6-功能域操作)。
-
----
-
-## 5. v0.19 运行时控制（摘要）
-
-| 能力 | 默认 | 回滚 |
-| --- | --- | --- |
-| 上下文规划 | Planned（planner + pipeline） | 两个 workspace override 设为 false → Legacy |
-| Frontier | 开发默认 bounded | kill-switch → 全 runtime legacy；不关 final guard |
-| 校准 | release-default；不可降低 raw estimate | `calibration_rollout.kill_switch` |
-| Semantic fold | **关闭** | `semantic_fold.kill_switch=true` 或移出 allowlist |
-| Final guard | 每个 provider 尝试一次，强制 | **无关闭开关** |
-
-Evidence V2 为加法投影；畸形时回落旧平面字段。诊断不得包含 prompt、密钥、工具参数或 provider body。专题：
-
-- [v0.19.0 planning](2026-08-25-zen-agent-v0.19.0-context-planning-operator-guide.md)
-- [v0.19.1 frontier](2026-08-29-zen-agent-v0.19.1-frontier-operator-guide.md)
-- [evidence v2](2026-09-02-zen-agent-v0.19.2-context-evidence-v2-reference.md)
-- [semantic fold canary](2026-09-03-zen-agent-v0.19.2-semantic-fold-canary-guide.md)
-
----
-
-## 6. ACP / Zed 最短路径
-
-1. 启动并验证 `zen-agent-service`。
-2. 把 `zen-agent-acp` 放到 Zed 继承的 PATH。
-3. 复制 [`integrations/acp/zed.external-agent.example.json`](../../integrations/acp/zed.external-agent.example.json) 的 `agent_servers.zen-agent`。
-4. 在已授权绝对路径 workspace 开 thread；关闭该 agent 的 MCP forwarding。
+进入要授权给 Agent 的工作区。首次运行先初始化，再启动服务。初始化会保留已有配置。从旧的 `zen-agent-service` 切换时，先核对 profile 和数据库路径，并停止占用同一端口的服务。
 
 ```text
-zen-agent-acp --endpoint http://127.0.0.1:50051
+zen-personal init-profile --root-dir .
+zen-personal serve --profile-dir ./.zen-agent
 ```
 
-Zed custom agent 是配置目标，不是认证。不支持 `session/list|load|resume`、跨进程恢复、非空 `mcpServers`。
+保持服务所在终端运行，在同一工作区的另一终端验证。新终端也需要能从 `PATH` 找到刚构建的二进制。用显式端点固定要验证的服务地址。
 
----
+```text
+zen --endpoint http://127.0.0.1:50051 ops status
+zen --endpoint http://127.0.0.1:50051 ops doctor --continue --output json
+zen --endpoint http://127.0.0.1:50051 chat --plain
+```
 
-## 7. 操作原则
+如果 `zen` 能找到相邻目录或 `PATH` 中的 `zen-personal`，且未显式指定端点，`zen` 或 `zen chat` 可以按需启动本地服务。用 `zen daemon status`、`zen daemon start`、`zen daemon stop` 管理其启动的进程。设置 `ZEN_AGENT_NO_AUTO_LAUNCH=1` 可关闭自动启动。手动在前台启动的服务用其终端的 `Ctrl+C` 停止。[个人版打包与初始化](../../packaging/personal/README.md)
 
-| 组件 | 可以 | 不可以 |
-| --- | --- | --- |
-| `zen-agent-service` | SQLite 真相、工具、调度、Provider | — |
-| `zen` | 读快照、提交 intent | 扫 PATH、读密钥、直连 Provider / 飞书 |
-| `zen-agent-acp` | ACP↔gRPC 桥 | 自动启停 service、消费 `ZEN_AGENT_ENDPOINT` |
+## 2. 配置模型和连接
 
-只读：`ops readiness` / `ops doctor`。有副作用：`mcp check`、`config provider check`、`channel feishu-check`、`knowledge check`。
+| 路径 | 用途 |
+| --- | --- |
+| `.zen-agent/service.json` | 服务监听、授权工作区、`chat_model`、沙箱和审批 |
+| `.zen-agent/client.json` | `zen` 的 `service_endpoint` |
+| `.zen-agent/state.sqlite3/` | 默认 SQLite 状态根，包含 `runtime-v0200.sqlite3` 和 `epoch-v0200.json`，自定义路径以服务配置为准 |
+| `.zen-agent/skills/`、`mcp/`、`knowledge/` | 技能、MCP Server 和知识源的配置位置，按功能添加 |
 
----
+`zen` 的端点优先级为显式 `--endpoint`、`ZEN_AGENT_ENDPOINT`、所选 profile 的 `client.json`、默认 `http://127.0.0.1:50051`。从别的目录运行时，可用 `zen --profile-dir <绝对路径> …` 读取指定 profile；多个服务实例还需要使用各自的端口。
 
-## 8. 开发验证
+新 profile 的默认模型是 `stub`，可用于启动验收。接入真实模型时，按供应商提供的 API 地址和模型 ID 修改 `service.json` 的 `chat_model`。例如 OpenAI 兼容适配器使用以下字段，`base_url` 填 API 基础地址，适配器会追加 `/chat/completions`。
+
+```json
+{
+  "provider": "openai_compatible",
+  "base_url": "https://api.example.com/v1",
+  "model": "your-model-id",
+  "api_key_env": "ZEN_CHAT_API_KEY"
+}
+```
+
+把密钥交给启动服务的终端或服务管理器，配置只写环境变量名。改动服务配置后重启，再在客户端核对当前模型及 Provider Profile。
+
+```text
+zen config provider status
+zen config provider profiles
+zen config provider check
+zen ask "请回复 OK"
+```
+
+`config provider check` 会主动检查配置的供应商。切换已配置的 Provider Profile 用 `zen config provider switch-profile <profile-name>`；纯文本会话中用 `/profile` 或 `/model` 查看对应入口。这里的 Provider Profile 是模型连接配置，`--profile-dir` 选择的是本地运行配置目录。
+
+## 3. 对话、会话和任务
+
+以下命令中的尖括号是占位符，请填入实际 ID 或名称。
+
+```text
+zen
+zen chat --plain
+zen ask "请总结当前工作区的 README"
+zen chat --plain --session-id <session-id>
+zen session inspect <session-id>
+zen session transcript <session-id>
+zen task list
+zen task inspect <task-id>
+```
+
+在支持的交互终端中，`zen` 或 `zen chat` 打开 TUI；`--plain` 打开文本交互。启动纯文本会话后记下 `session` 行中的 ID，用它续聊或查询记录。REPL 常用命令有 `/session`、`/new`、`/cancel`、`/approve`、`/deny` 和 `/quit`。
+
+自动化场景用 `zen ask`。例如 PowerShell 可运行 `Get-Content -Raw .\prompt.txt | zen ask --output json`。脚本需要逐行处理输入时，使用 `--each-line`；需要持续输出事件时，查看 `zen ask --help` 的 `--stream` 选项。
+
+## 4. 技能与审批
+
+v0.26 的技能入口集中在 `zen skill`。旧文档中的 `zen session skills …` 请迁移到对应的 `zen skill use`、`status` 或 `remove`。CLI、TUI、Personal / Team HTTP 和 ACP 使用本版技能能力；跨版本客户端遇到技能 RPC 不可用时，先核对与服务端的版本是否一致。
+
+```text
+zen skill catalog list
+zen skill catalog recommend --prompt "检查这个 Rust 工作区"
+zen skill use <skill-name> --session-id <session-id>
+zen skill status --session-id <session-id>
+zen skill remove <skill-name> --session-id <session-id>
+```
+
+`skill use` 先生成审查结果，交互终端可在审查后确认。脚本应从准备结果读取 `proposal_id` 和 `expected_revision`，随后运行 `zen skill use <skill-name> --session-id <session-id> --confirm <proposal-id> --expected-revision <revision>`。提案过期或修订号变化时，重新审查。临时给一轮请求指定技能可用 `zen ask "…" --skill <skill-name>`。目录、包、候选和生命周期的参数见 `zen skill --help`。
+
+收到工具审批时，依据实际操作选择范围。当前主干的个人版支持在同一会话和工作区内复用 `native.fs.write`、`native.fs.edit`、`native.fs.patch` 的会话审批，默认有效期 1 小时，配置项为 `approval.session_grant_ttl_seconds`，上限 8 小时。需逐次确认时显式使用 `once`。
+
+```text
+zen ops approval approve <approval-id> --scope once
+zen ops approval approve <approval-id> --scope session
+zen ops approval deny <approval-id>
+```
+
+该写入复用只适用于个人版符合策略的工作区文件操作。团队版、ACP、Shell 及网络操作按对应审批策略处理。[个人版审批说明](../../packaging/personal/README.md#文件写入的审批复用)
+
+## 5. MCP 与知识检索
+
+**MCP。** 在当前服务的 profile 下新增 `mcp/<server-id>.toml`，配置 transport、地址或进程、凭据引用及精确的工具允许名单。以下是本机只读 HTTP Server 的配置示例，端口和工具名按实际 Server 修改。
+
+```toml
+server_id = "local-docs"
+display_name = "Local Docs"
+enabled = true
+transport = "http"
+endpoint_url = "http://127.0.0.1:8765/mcp"
+allow_localhost = true
+startup_policy = "manual"
+read_only = true
+allowed_tool_names = ["search"]
+```
+
+新增或修改配置后重启服务。确认工具行为，登记该来源的信任，再主动检查。
+
+```text
+zen config external-source-trust list
+zen config external-source-trust upsert --source-kind mcp --source-id mcp.<server-id> --transport http --allow-network-egress --credential-scope mcp --permission read
+zen mcp list
+zen mcp check <server-id>
+zen mcp inspect <server-id>
+```
+
+`mcp check` 会实际连接配置的 Server 并记录探测结果。检查结果显示 `ready` 后，到 `mcp inspect` 核对当前工具和权限。按会话显式连接或断开时，可用 `zen mcp connect <server-id> --session-id <session-id>` 或相同参数的 `zen mcp disconnect`。[MCP 专题](2026-06-23-zen-agent-mcp-operator-guide.md)
+
+**本机 SAG Wiki。** 以下命令在已有此集成的 Windows 仓库根目录运行。
 
 ```powershell
-Remove-Item Env:\CARGO_TARGET_DIR -ErrorAction SilentlyContinue
-$env:CARGO_TARGET_DIR = 'E:\taiyi-soft\zen-agent\target'
-
-cargo test -p zen-agent-app -q
-zen --help
-zen ops --help
-zen skill catalog --help
+.\.zen-agent\start-zen-with-sag.ps1 -VerifyOnly
+zen --endpoint http://127.0.0.1:50051 --profile-dir ./.zen-agent mcp inspect sag_wiki
 ```
 
-全量 `cargo test -q -j 1` 由 release owner 决定，不构成本文档的发布声明。
+脚本启动 SAG API、按需启动兼容服务、登记信任并检查 MCP。它复用已在 `50051` 监听的服务，因此该进程须加载当前 profile 并具备所需凭据。SAG CLI 位于 `.zen-agent/sag-wiki/sag-cli/`，数据位于 `.zen-agent/sag-wiki/data/`；MCP 使用 `http://127.0.0.1:24685/mcp`，允许 `search`、`folders`、`match`。脚本、数据和凭据属于本机配置，新检出的仓库需要另行安装和配置。
 
----
+**Knowledge。** 本地文件源通过 `knowledge/*.toml` 声明；可参考文件源配置或 ZenKB HTTP 示例。以下用已配置的 `workspace-docs` 为例，实例的实际 ID 以 `list` 输出为准。
 
-## 9. 当前不支持 / 未声明
+```text
+zen knowledge list
+zen knowledge inspect workspace-docs
+zen knowledge check workspace-docs
+zen knowledge search "升级与回退" --backend workspace-docs
+```
 
-- 正式发布、tag、签名、上传；serialized controller 资格 PASS
-- 实际 provider tokenization 安全证明
-- 生产全开 semantic fold
-- Knowledge 写入 / 远程 / 向量管理面
-- ACP Registry 提交、多模态、跨进程 session 恢复
-- 任意 Docker 工作负载的全面产品资格（本版只验收固定文档引擎）、远程 Marketplace、浏览器 / 语音 / 视觉
-- 自动化 Rollback 执行
+ZenKB 要单独运行和授权，按接入文档配置实例、知识库范围与消费密钥。[文件知识源配置](2026-07-27-zen-agent-v0.16.0-knowledge-operator-guide.md#2-配置位置与优先级) · [ZenKB 接入](../zenkb-integration.md) · [ZenKB 配置示例](../../examples/knowledge/zenkb.toml)
 
-排障步骤见 [v0.19.2 操作指南 §8](2026-09-06-zen-agent-v0.19.2-operator-guide.md#8-故障排查)。
+## 6. 团队版部署和登录
 
----
+1. 在 Linux 上运行 `bash packaging/editions/build-zen-team.sh --profile release`，构建 `zen-team` 和三个容器辅助程序。准备 Docker、固定摘要的 Session 镜像、独立数据和工作区卷、服务账号、TLS 反代与无头凭据后端。按团队模板写入 `service.json`。服务在环回地址监听，成员经配置的 HTTPS origin 访问。[团队部署套件](../../packaging/team/README.md)
+2. 以实际服务账号运行以下预检和首次初始化命令。预检输出须显示 `ready` 为 `true`。用第一条 `team-admin` 命令返回的 ID 替换 `<admin-user-id>`，自定义部署需调整目录和数据库 URL。
 
-## 10. 推荐学习路径
+   ```bash
+   zen-team check-team-deployment --profile-dir /var/lib/zen-agent/team
+   team_db_url='sqlite:///var/lib/zen-agent/team/runtime-v0200.sqlite3'
+   zen-team team-admin --database-url "$team_db_url" create-user --display-name "团队管理员" --org-role admin
+   zen-team team-admin --database-url "$team_db_url" issue-pairing-code --user-id '<admin-user-id>' --device-kind web
+   zen-team check-team-open-gate --database-url "$team_db_url"
+   ```
 
-1. [v0.19.2 操作指南](2026-09-06-zen-agent-v0.19.2-operator-guide.md) §3–§5
-2. Knowledge → Skills → ACP
-3. 上下文规划 → Frontier → Evidence V2（不要默认打开 fold）
-4. Scheduler / MCP / 通道按需阅读对应版本专题
+3. 运行 `zen-team serve --profile-dir /var/lib/zen-agent/team`，或使用部署套件的 systemd unit。检查 `/health/live`、`/health/ready` 和 `/health/execution`，分别确认进程、数据和执行后端。
+4. 管理员通过 HTTPS 入口 `/team/` 使用配对码登录，并在 Web 后台管理成员。已开通设备登录的 CLI 用户以 `zen --endpoint <team-endpoint> auth login` 发起登录，按命令输出打开浏览器完成确认，再执行 `zen --endpoint <team-endpoint> auth status`。飞书渠道按需部署。[团队维护手册](../../packaging/team/maintenance.md)
+
+## 7. IDE、排障与升级
+
+- **ACP / Zed**。先启动服务并验证状态，确保 Zed 能找到同版本的 `zen-agent-acp`。复制示例中的 `agent_servers.zen-agent`，显式指定 `--endpoint http://127.0.0.1:50051`，关闭 Zed 对该 Agent 的 MCP forwarding。[Zed 示例与设置](../../integrations/acp/README.md)
+- **连不上服务或连到旧实例**。先用 `Get-Command zen -All`（Windows）或 `command -v zen`（macOS / Linux）确认 CLI 路径，再核对监听进程、`--profile-dir` 和端点。出现 `credential.setup_needed` 时，检查启动用户是否能访问系统保护的凭据存储。诊断用 `zen ops doctor --continue --output json`，就绪情况用 `zen ops readiness`。
+- **纯文本对话重复显示**。先确认终端正在使用预期的 `zen` 二进制，再用 `zen session transcript <session-id>` 检查服务保存的消息。记录 CLI 路径、会话 ID 和重复发生在哪一轮，以便区分终端渲染问题和重复提交。
+- **模型、MCP 或知识源不可用**。先查看各自的 `status` 或 `inspect`，核对服务进程的凭据引用、端点和信任配置，再运行对应的主动 `check`。调度问题可先查 `zen scheduler status` 和 `zen scheduler queue`。
+- **需要升级或回退**。从同一源码版本构建各组件。停写后备份个人 profile、SQLite 状态根及其 epoch 文件、工作区和本机集成数据，并记录外部凭据的恢复方式。先在独立副本运行新版本，再核对启动、会话和依赖。团队环境依部署手册建立一致恢复点并演练切换。[Team 备份、升级与回退](../../packaging/team/maintenance.md)
+
+## 8. 专题与历史版本
+
+历史指南中的命令和默认值对应其标注版本。日常操作以本页和当前二进制的 `--help` 为准。
+
+| 主题 | 参考 |
+| --- | --- |
+| 历史命令、TUI、上下文 | [命令迁移表](2026-08-11-zen-agent-v0.18.4-command-migration-guide.md) · [v0.19.2 操作手册](2026-09-06-zen-agent-v0.19.2-operator-guide.md) · [Context Evidence V2](2026-09-02-zen-agent-v0.19.2-context-evidence-v2-reference.md) · [Semantic fold](2026-09-03-zen-agent-v0.19.2-semantic-fold-canary-guide.md) |
+| 技能 | [v0.26 设计](../superpowers/specs/2026-11-29-v0.26.0-skill-architecture-convergence-design.md) · [v0.21 日常使用](2026-10-05-zen-agent-v0.21.0-skill-daily-use-guide.md) |
+| 内置工具、Web、文档交付和检索 | [内置工具](2026-10-09-zen-agent-v0.22.0-builtin-tools-guide.md) · [Web 与知识](2026-10-10-zen-agent-v0.22.1-web-and-knowledge-guide.md) · [文档交付](2026-10-28-zen-agent-v0.22.2-document-delivery-guide.md) · [记忆检索与反馈](2026-10-29-zen-agent-v0.22.3-retrieval-guide.md) |
+| 渠道、调度和终端 | [channeld](2026-07-07-zen-agent-v0.11.1-channeld-operator-guide.md) · [调度](2026-07-15-zen-agent-v0.14.0-scheduler-operator-guide.md) · [WezTerm](2026-06-22-zen-agent-wezterm-split-pane-tui-guide.md) |
+| 架构和发布 | [双发行版构建](../../packaging/editions/README.md) · [v0.24 阶段验收](../plans/v0.24.0/README.md) · [项目首页](../../README.md) |
