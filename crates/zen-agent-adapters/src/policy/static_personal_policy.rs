@@ -48,6 +48,9 @@ impl PolicyEvaluatorPort for StaticPersonalPolicyEvaluator {
             "native.echo" => {
                 PolicyDecision::allow(&request.tool_name, "native high-frequency tool")
             }
+            "ask_user_question" | "plan.submit" | "todo.write" => {
+                PolicyDecision::allow(&request.tool_name, "session user interaction")
+            }
             "workspace.deliver_artifact"
             | "repository.prepare_publish"
             | "native.fs.read"

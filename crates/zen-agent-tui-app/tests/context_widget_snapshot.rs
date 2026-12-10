@@ -72,6 +72,7 @@ fn safe_batch(scope: EffectScope, sequence: u64) -> ProjectedServiceBatch {
             fields: Vec::new(),
         }),
         error: Some(error),
+        execution_todo: None,
         approval_event: None,
     }
 }

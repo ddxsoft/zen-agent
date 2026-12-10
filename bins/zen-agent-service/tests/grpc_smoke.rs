@@ -224,6 +224,7 @@ async fn grpc_cancel_turn_resolves_waiting_approval_and_maps_typed_outcomes() ->
     let turn_id = Uuid::new_v4().to_string();
     let submitted = client
         .submit_acp_prompt(SubmitPromptRequest {
+            interaction_capabilities: Vec::new(),
             session_id: started.session_id.clone(),
             prompt_text: "approval:deploy prod".to_owned(),
             skill_names: Vec::new(),
@@ -3976,6 +3977,7 @@ async fn grpc_profile_control_lists_explains_disables_and_resets_profile_facts()
     ] {
         session_client
             .submit_prompt(SubmitPromptRequest {
+                interaction_capabilities: Vec::new(),
                 session_id: started.session_id.clone(),
                 prompt_text: prompt_text.to_owned(),
                 skill_names: vec![],
@@ -4573,6 +4575,7 @@ async fn grpc_skill_candidate_control_lists_inspects_and_reviews_candidates() ->
     ] {
         session_client
             .submit_prompt(SubmitPromptRequest {
+                interaction_capabilities: Vec::new(),
                 session_id: started.session_id.clone(),
                 prompt_text: prompt_text.to_owned(),
                 skill_names: vec![],
@@ -4626,6 +4629,7 @@ async fn grpc_skill_lifecycle_imports_activates_and_rolls_back_versions() -> Res
     ] {
         session_client
             .submit_prompt(SubmitPromptRequest {
+                interaction_capabilities: Vec::new(),
                 session_id: started.session_id.clone(),
                 prompt_text: prompt_text.to_owned(),
                 skill_names: vec![],
@@ -4838,6 +4842,7 @@ async fn grpc_submit_prompt_returns_completed_task_snapshot() -> Result<()> {
         .into_inner();
     let reply = client
         .submit_prompt(SubmitPromptRequest {
+            interaction_capabilities: Vec::new(),
             session_id: started.session_id.clone(),
             prompt_text: "hello world".to_owned(),
             skill_names: vec![],
@@ -4883,6 +4888,7 @@ async fn grpc_submit_acp_prompt_explicit_turn_id_acks_before_completion() -> Res
     let reply = timeout(
         Duration::from_secs(3),
         client.submit_acp_prompt(SubmitPromptRequest {
+            interaction_capabilities: Vec::new(),
             session_id: started.session_id.clone(),
             prompt_text: "hello early grpc".to_owned(),
             skill_names: vec![],
@@ -4956,6 +4962,7 @@ async fn grpc_submit_prompt_turn_correlation_validates_echoes_and_conflicts() ->
 
     let legacy = client
         .submit_prompt(SubmitPromptRequest {
+            interaction_capabilities: Vec::new(),
             session_id: started.session_id.clone(),
             prompt_text: "legacy turn".to_owned(),
             skill_names: Vec::new(),
@@ -4971,6 +4978,7 @@ async fn grpc_submit_prompt_turn_correlation_validates_echoes_and_conflicts() ->
     let requested = Uuid::new_v4().to_string();
     let explicit = client
         .submit_prompt(SubmitPromptRequest {
+            interaction_capabilities: Vec::new(),
             session_id: started.session_id.clone(),
             prompt_text: "explicit turn".to_owned(),
             skill_names: Vec::new(),
@@ -5028,6 +5036,7 @@ async fn grpc_submit_prompt_turn_correlation_validates_echoes_and_conflicts() ->
 
     let duplicate = client
         .submit_prompt(SubmitPromptRequest {
+            interaction_capabilities: Vec::new(),
             session_id: started.session_id.clone(),
             prompt_text: "duplicate".to_owned(),
             skill_names: Vec::new(),
@@ -5038,6 +5047,7 @@ async fn grpc_submit_prompt_turn_correlation_validates_echoes_and_conflicts() ->
     assert_eq!(duplicate.code(), tonic::Code::AlreadyExists);
     let malformed = client
         .submit_prompt(SubmitPromptRequest {
+            interaction_capabilities: Vec::new(),
             session_id: started.session_id.clone(),
             prompt_text: "malformed".to_owned(),
             skill_names: Vec::new(),
@@ -5096,6 +5106,7 @@ async fn grpc_approval_expiry_reconciles_on_restart_and_late_approve_conflicts()
     // Second approval uses another session because the parked turn stays busy.
     let waiting_ack = sessions
         .submit_acp_prompt(SubmitPromptRequest {
+            interaction_capabilities: Vec::new(),
             session_id: started.session_id.clone(),
             prompt_text: "approval:deploy prod".to_owned(),
             skill_names: Vec::new(),
@@ -5113,6 +5124,7 @@ async fn grpc_approval_expiry_reconciles_on_restart_and_late_approve_conflicts()
         .into_inner();
     let crash_ack = sessions
         .submit_acp_prompt(SubmitPromptRequest {
+            interaction_capabilities: Vec::new(),
             session_id: crash_session.session_id.clone(),
             prompt_text: "approval:restart recovery".to_owned(),
             skill_names: Vec::new(),
@@ -5201,6 +5213,7 @@ async fn grpc_submit_prompt_applies_selected_skill_context() -> Result<()> {
         .into_inner();
     let reply = client
         .submit_prompt(SubmitPromptRequest {
+            interaction_capabilities: Vec::new(),
             session_id: started.session_id.clone(),
             prompt_text: "summarize".to_owned(),
             skill_names: vec!["skill.safe-execution".to_owned()],
@@ -5246,6 +5259,7 @@ async fn grpc_approval_correlation_rejects_partial_and_mismatch_then_accepts_mat
         .into_inner();
     let waiting = session_client
         .submit_prompt(SubmitPromptRequest {
+            interaction_capabilities: Vec::new(),
             session_id: started.session_id.clone(),
             prompt_text: "approval:deploy prod".to_owned(),
             skill_names: vec![],
@@ -5383,6 +5397,7 @@ async fn grpc_get_session_transcript_returns_backend_projected_messages() -> Res
         .into_inner();
     client
         .submit_prompt(SubmitPromptRequest {
+            interaction_capabilities: Vec::new(),
             session_id: started.session_id.clone(),
             prompt_text: "hello world".to_owned(),
             skill_names: vec![],
@@ -5419,6 +5434,7 @@ async fn grpc_denied_tool_approval_returns_contract_visible_transcript() -> Resu
         .into_inner();
     let waiting = session_client
         .submit_prompt(SubmitPromptRequest {
+            interaction_capabilities: Vec::new(),
             session_id: started.session_id.clone(),
             prompt_text: "tool:native.fs.write {\"path\":\"note.txt\",\"content\":\"blocked\"}"
                 .to_owned(),
@@ -5487,6 +5503,7 @@ async fn grpc_watch_session_events_streams_new_persisted_runtime_events() -> Res
 
     submitter
         .submit_prompt(SubmitPromptRequest {
+            interaction_capabilities: Vec::new(),
             session_id: started.session_id.clone(),
             prompt_text: "hello world".to_owned(),
             skill_names: vec![],
@@ -5548,6 +5565,7 @@ async fn grpc_submit_prompt_streams_tool_activity_for_tool_prompt() -> Result<()
 
     submitter
         .submit_prompt(SubmitPromptRequest {
+            interaction_capabilities: Vec::new(),
             session_id: started.session_id.clone(),
             prompt_text: "tool:native.echo {\"text\":\"hello world\"}".to_owned(),
             skill_names: vec![],
@@ -5596,6 +5614,7 @@ async fn grpc_legacy_tool_requires_policy_approval_then_executes_after_approval(
         .into_inner();
     let submitted = session_client
         .submit_prompt(SubmitPromptRequest {
+            interaction_capabilities: Vec::new(),
             session_id: started.session_id.clone(),
             prompt_text: "tool:legacy.echo hello".to_owned(),
             skill_names: vec![],
@@ -5647,6 +5666,7 @@ async fn grpc_interrupt_session_blocks_submit_until_resume() -> Result<()> {
 
     let err = client
         .submit_prompt(SubmitPromptRequest {
+            interaction_capabilities: Vec::new(),
             session_id: started.session_id.clone(),
             prompt_text: "hello world".to_owned(),
             skill_names: vec![],
@@ -5746,6 +5766,7 @@ async fn grpc_reconnect_after_resume_preserves_pending_approval_snapshot() -> Re
         .into_inner();
     let submitted = operator
         .submit_prompt(SubmitPromptRequest {
+            interaction_capabilities: Vec::new(),
             session_id: started.session_id.clone(),
             prompt_text: "approval:deploy prod".to_owned(),
             skill_names: vec![],
@@ -5824,6 +5845,7 @@ async fn grpc_cancel_pending_approval_while_interrupted_converges_after_resume()
         .into_inner();
     let submitted = session
         .submit_prompt(SubmitPromptRequest {
+            interaction_capabilities: Vec::new(),
             session_id: started.session_id.clone(),
             prompt_text: "approval:deploy prod".to_owned(),
             skill_names: vec![],
@@ -5884,6 +5906,7 @@ async fn task_graph_grpc_create_review_inspect_cancel_and_resume_projection() ->
         .into_inner();
     let parent = session
         .submit_prompt(SubmitPromptRequest {
+            interaction_capabilities: Vec::new(),
             session_id: started.session_id,
             prompt_text: "parent graph task".to_owned(),
             skill_names: vec![],
@@ -5995,6 +6018,7 @@ async fn grpc_background_prompt_completes_after_scheduler_tick_without_client_co
         .into_inner();
     let submitted = client
         .submit_prompt(SubmitPromptRequest {
+            interaction_capabilities: Vec::new(),
             session_id: started.session_id.clone(),
             prompt_text: "background:echo hello world".to_owned(),
             skill_names: vec![],
@@ -6061,6 +6085,7 @@ async fn grpc_watch_session_events_streams_background_job_progress() -> Result<(
 
     submitter
         .submit_prompt(SubmitPromptRequest {
+            interaction_capabilities: Vec::new(),
             session_id: started.session_id.clone(),
             prompt_text: "background:echo hello world".to_owned(),
             skill_names: vec![],
@@ -6111,6 +6136,7 @@ async fn grpc_list_tasks_returns_cross_session_task_snapshots() -> Result<()> {
         .into_inner();
     let older = session
         .submit_prompt(SubmitPromptRequest {
+            interaction_capabilities: Vec::new(),
             session_id: first.session_id.clone(),
             prompt_text: "hello world".to_owned(),
             skill_names: vec![],
@@ -6120,6 +6146,7 @@ async fn grpc_list_tasks_returns_cross_session_task_snapshots() -> Result<()> {
         .into_inner();
     let newer = session
         .submit_prompt(SubmitPromptRequest {
+            interaction_capabilities: Vec::new(),
             session_id: second.session_id.clone(),
             prompt_text: "approval:deploy prod".to_owned(),
             skill_names: vec![],
@@ -6222,6 +6249,7 @@ async fn grpc_approval_safety_and_remembered_approvals_smoke() -> Result<()> {
         .into_inner();
     let waiting = session_client
         .submit_prompt(SubmitPromptRequest {
+            interaction_capabilities: Vec::new(),
             session_id: started.session_id.clone(),
             prompt_text: "tool:native.shell.run {\"command\":\"echo hello\"}".to_owned(),
             skill_names: vec![],
@@ -6304,6 +6332,7 @@ async fn grpc_watch_session_events_replays_with_limit_and_cursor_metadata() -> R
         .into_inner();
     session
         .submit_prompt(SubmitPromptRequest {
+            interaction_capabilities: Vec::new(),
             session_id: started.session_id.clone(),
             prompt_text: "hello bounded replay".to_owned(),
             skill_names: vec![],
@@ -6405,6 +6434,7 @@ async fn grpc_watch_session_events_marks_bounded_replay_then_live_without_duplic
 
     operator
         .submit_prompt(SubmitPromptRequest {
+            interaction_capabilities: Vec::new(),
             session_id: started.session_id.clone(),
             prompt_text: "hello replay metadata".to_owned(),
             skill_names: vec![],
@@ -7029,6 +7059,7 @@ async fn grpc_session_diagnostics_returns_latest_tool_outcome_contract() -> Resu
         .into_inner();
     let err = session_client
         .submit_prompt(SubmitPromptRequest {
+            interaction_capabilities: Vec::new(),
             session_id: started.session_id.clone(),
             prompt_text: "tool:unknown.tool {\"value\":\"hello\"}".to_owned(),
             skill_names: vec![],
@@ -7075,6 +7106,7 @@ async fn grpc_reconnect_replays_failed_tool_degradation_and_diagnostics() -> Res
         .into_inner();
     let _ = session_client
         .submit_prompt(SubmitPromptRequest {
+            interaction_capabilities: Vec::new(),
             session_id: started.session_id.clone(),
             prompt_text: "please call a failing tool".to_owned(),
             skill_names: vec![],
@@ -7158,6 +7190,7 @@ async fn assert_grpc_streaming_runtime_contract_smoke() -> Result<()> {
 
     submitter
         .submit_prompt(SubmitPromptRequest {
+            interaction_capabilities: Vec::new(),
             session_id: started.session_id.clone(),
             prompt_text: "hello streaming contract".to_owned(),
             skill_names: vec![],
@@ -7451,6 +7484,7 @@ async fn grpc_workspace_reduction_metrics_returns_sanitized_rollups() -> Result<
         .into_inner();
     session
         .submit_prompt(SubmitPromptRequest {
+            interaction_capabilities: Vec::new(),
             session_id: started.session_id,
             prompt_text: "M3_REDUCTION_METRICS_RAW_PROMPT_SENTINEL".to_owned(),
             skill_names: vec![],
@@ -7716,6 +7750,7 @@ async fn grpc_get_task_returns_task_centric_snapshot() -> Result<()> {
         .into_inner();
     let submitted = session
         .submit_prompt(SubmitPromptRequest {
+            interaction_capabilities: Vec::new(),
             session_id: started.session_id,
             prompt_text: "approval:deploy prod".to_owned(),
             skill_names: vec![],
@@ -7757,6 +7792,7 @@ async fn grpc_cancel_task_cancels_pending_background_job() -> Result<()> {
         .into_inner();
     let submitted = session
         .submit_prompt(SubmitPromptRequest {
+            interaction_capabilities: Vec::new(),
             session_id: started.session_id,
             prompt_text: "background:echo do-not-run".to_owned(),
             skill_names: vec![],
@@ -7799,6 +7835,7 @@ async fn grpc_watch_task_events_streams_incremental_task_deltas() -> Result<()> 
         .into_inner();
     let submitted = session
         .submit_prompt(SubmitPromptRequest {
+            interaction_capabilities: Vec::new(),
             session_id: started.session_id,
             prompt_text: "hello world".to_owned(),
             skill_names: vec![],
@@ -7851,6 +7888,7 @@ async fn grpc_disconnect_then_reconnect_recovers_task_and_background_progress() 
         .into_inner();
     let submitted = session
         .submit_prompt(SubmitPromptRequest {
+            interaction_capabilities: Vec::new(),
             session_id: started.session_id,
             prompt_text: "background:echo hello world".to_owned(),
             skill_names: vec![],
@@ -7937,6 +7975,7 @@ async fn grpc_session_diagnostics_reports_latest_experience_extraction_status() 
         .into_inner();
     session_client
         .submit_prompt(SubmitPromptRequest {
+            interaction_capabilities: Vec::new(),
             session_id: started.session_id.clone(),
             prompt_text: "hello learning diagnostics".to_owned(),
             skill_names: Vec::new(),
@@ -8062,6 +8101,7 @@ async fn grpc_session_diagnostics_surfaces_profile_context_state() -> Result<()>
     ] {
         session_client
             .submit_prompt(SubmitPromptRequest {
+                interaction_capabilities: Vec::new(),
                 session_id: started.session_id.clone(),
                 prompt_text: prompt_text.to_owned(),
                 skill_names: vec![],
@@ -8099,6 +8139,7 @@ async fn grpc_learning_intent_control_lists_reviews_and_routes() -> Result<()> {
         .into_inner();
     sessions
         .submit_prompt(SubmitPromptRequest {
+            interaction_capabilities: Vec::new(),
             session_id: started.session_id.clone(),
             prompt_text: "\nLEARNING_INTENT: kind=PROFILE_FACT_UPDATE; confidence=88; risk=LOW; dedupe=profile:preference.output.concise_plans; content=Prefer concise implementation plans.".to_owned(),
             skill_names: vec![],
@@ -9098,6 +9139,7 @@ async fn submit_prompt(endpoint: String, session_id: String, prompt_text: &str) 
     let mut client = SessionControlClient::connect(endpoint).await?;
     client
         .submit_prompt(SubmitPromptRequest {
+            interaction_capabilities: Vec::new(),
             session_id,
             prompt_text: prompt_text.to_owned(),
             skill_names: vec![],
@@ -9115,6 +9157,7 @@ async fn submit_prompt_and_return_task(
     let mut client = SessionControlClient::connect(endpoint).await?;
     let reply = client
         .submit_prompt(SubmitPromptRequest {
+            interaction_capabilities: Vec::new(),
             session_id,
             prompt_text: prompt_text.to_owned(),
             skill_names: vec![],

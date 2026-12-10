@@ -19,6 +19,24 @@ use super::RuntimeArchitecture;
 
 #[async_trait]
 impl ModelToolCallRuntimePort for RuntimeArchitecture {
+    async fn handle_interaction_batch(
+        &self,
+        turn: &crate::session::cancellation::TurnExecutionContext,
+        session: &SessionRecord,
+        task: &TaskRecord,
+        batch: &zen_agent_domain::InteractionBatch,
+        messages: &[zen_agent_domain::ModelMessage],
+        next_sequence_no: i64,
+        approval_source: zen_agent_domain::ApprovalSource,
+        remaining_model_steps: usize,
+        unknown_or_invisible_reject_count: u32,
+    ) -> anyhow::Result<std::result::Result<crate::session::api::SubmitPromptResult, zen_agent_domain::ModelMessage>> {
+        crate::session::workflow::turn_interaction::park(
+            self, self.repos.core.interactions.as_ref(), turn, session, task, batch.interactive_call(),
+            messages, next_sequence_no, approval_source, remaining_model_steps, unknown_or_invisible_reject_count,
+        ).await
+    }
+
     async fn fail_model_tool_calls_task(
         &self,
         turn_context: &crate::session::cancellation::TurnExecutionContext,

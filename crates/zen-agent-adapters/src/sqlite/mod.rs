@@ -89,6 +89,7 @@ mod team_management;
 mod team_schema;
 mod team_store;
 mod tool_call_store;
+mod turn_interaction_store;
 mod workspace_files;
 mod workspace_reduction_policy_store;
 

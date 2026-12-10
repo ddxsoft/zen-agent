@@ -201,6 +201,10 @@ impl PlanModeRegistry {
         self.default_enabled.store(enabled, Ordering::Release);
     }
 
+    pub(crate) fn default_enabled(&self) -> bool {
+        self.default_enabled.load(Ordering::Acquire)
+    }
+
     pub fn set_session_plan_mode(&self, session_id: &str, enabled: bool) {
         let mut guard = self.sessions.write().unwrap_or_else(|e| e.into_inner());
         guard.insert(session_id.to_owned(), enabled);
@@ -211,7 +215,7 @@ impl PlanModeRegistry {
         if let Some(&explicit) = guard.get(session_id) {
             return explicit;
         }
-        self.default_enabled.load(Ordering::Acquire)
+        self.default_enabled()
     }
 
     pub fn active_sessions(&self) -> Vec<String> {

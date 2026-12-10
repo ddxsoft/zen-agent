@@ -68,6 +68,18 @@ message GetSessionReply {
   string latest_background_job_state = 11;
   string authorization_root = 12;
   string working_directory = 13;
+  ExecutionTodo execution_todo = 14;
+}
+
+message ExecutionTodo {
+  uint64 revision = 1;
+  repeated ExecutionTodoItem items = 2;
+}
+
+message ExecutionTodoItem {
+  string id = 1;
+  string text = 2;
+  string status = 3;
 }
 
 message ListSessionsRequest {
@@ -147,7 +159,81 @@ message SubmitPromptRequest {
   string prompt_text = 2;
   repeated string skill_names = 3;
   string turn_id = 4;
+  repeated InteractionCapability interaction_capabilities = 5;
 }
+
+enum InteractionCapability {
+  INTERACTION_CAPABILITY_UNSPECIFIED = 0;
+  INTERACTION_CAPABILITY_QUESTION = 1;
+  INTERACTION_CAPABILITY_PLAN_REVIEW = 2;
+}
+
+message PendingTurnInteraction {
+  string interaction_id = 1;
+  string session_id = 2;
+  string task_id = 3;
+  string turn_id = 4;
+  string tool_call_id = 5;
+  InteractionCapability kind = 6;
+  uint64 revision = 7;
+  string expires_at = 8;
+  string payload_json = 9;
+}
+
+message GetPendingTurnInteractionRequest {
+  string session_id = 1;
+}
+
+message SetSessionPlanModeRequest {
+  string session_id = 1;
+  bool enabled = 2;
+}
+
+message SetSessionPlanModeReply {
+  bool enabled = 1;
+}
+
+message GetPendingTurnInteractionReply {
+  PendingTurnInteraction interaction = 1;
+}
+
+message ChooseInteractionOption {
+  string option_id = 1;
+}
+
+message AnswerInteractionText {
+  string text = 1;
+}
+
+message ApproveInteractionPlan {
+  string plan_id = 1;
+  uint64 plan_revision = 2;
+  string digest = 3;
+}
+
+message ReturnInteractionPlan {
+  string plan_id = 1;
+  uint64 plan_revision = 2;
+  string digest = 3;
+  string feedback = 4;
+}
+
+message CancelInteraction {}
+
+message ResolveTurnInteractionRequest {
+  string session_id = 1;
+  string interaction_id = 2;
+  uint64 expected_revision = 3;
+  oneof decision {
+    ChooseInteractionOption choose_option = 4;
+    AnswerInteractionText answer_text = 5;
+    ApproveInteractionPlan approve_plan = 6;
+    ReturnInteractionPlan return_plan = 7;
+    CancelInteraction cancel_interaction = 8;
+  }
+}
+
+message ResolveTurnInteractionReply {}
 
 message SubmitPromptReply {
   string session_id = 1;
@@ -5036,6 +5122,9 @@ service SessionControl {
   rpc CancelTurn(CancelTurnRequest) returns (CancelTurnReply);
   rpc ResumeSession(ResumeSessionRequest) returns (ResumeSessionReply);
   rpc SubmitPrompt(SubmitPromptRequest) returns (SubmitPromptReply);
+  rpc GetPendingTurnInteraction(GetPendingTurnInteractionRequest) returns (GetPendingTurnInteractionReply);
+  rpc SetSessionPlanMode(SetSessionPlanModeRequest) returns (SetSessionPlanModeReply);
+  rpc ResolveTurnInteraction(ResolveTurnInteractionRequest) returns (ResolveTurnInteractionReply);
   rpc SubmitAcpPrompt(SubmitPromptRequest) returns (SubmitPromptReply);
   rpc GetSessionTranscript(GetSessionTranscriptRequest) returns (GetSessionTranscriptReply);
   rpc WatchSessionEvents(WatchSessionEventsRequest) returns (stream WatchSessionEventsReply);

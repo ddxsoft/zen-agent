@@ -299,6 +299,10 @@ pub trait ChatModelPort: Send + Sync {
         ModelReliabilityPolicy::default()
     }
 
+    async fn validate_resume_route(&self) -> Result<()> {
+        Ok(())
+    }
+
     fn primary_route(&self) -> ModelRouteDescriptor {
         ModelRouteDescriptor::from_metadata(self.capability_metadata())
     }

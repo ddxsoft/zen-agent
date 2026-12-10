@@ -15,7 +15,8 @@ use zen_agent_app::{
     project_transcript, RespondApprovalOptions, SubmitPromptInput, TrustedIngressContext,
 };
 use zen_agent_domain::{
-    ActorContext, ApprovalScope, ApprovalTtlPolicy, ApproverRoute, ScopedApprovalRequestId,
+    ActorContext, ApprovalScope, ApprovalTtlPolicy, ApproverRoute, InteractionDecision,
+    InteractionId, InteractionKind, ScopedApprovalRequestId,
     ScopedApprovalRequestRecord, SessionId, SessionLifecycleState, SessionRecord, TaskRecord,
     WorkspaceArtifact, WorkspaceSaveInput, DEFAULT_APPROVAL_REQUEST_TTL_SECONDS,
     MAX_EXACT_RULE_GRANT_TTL_SECONDS, MAX_SESSION_GRANT_TTL_SECONDS,
@@ -32,6 +33,9 @@ pub(crate) fn router() -> Router<TeamIngress> {
         .route("/api/v1/sessions/:id/events", get(session_events_sse))
         .route("/api/v1/sessions/:id/cancel", post(cancel_session_turn))
         .route("/api/v1/sessions/:id/plan-mode", post(set_session_plan_mode))
+        .route("/api/v1/sessions/:id/interactions/pending", get(get_pending_interaction))
+        .route("/api/v1/sessions/:id/interactions/:interaction_id/resolve",
+            post(resolve_interaction).layer(DefaultBodyLimit::max(64 * 1024)))
         .route(
             "/api/v1/sessions/:id/prompts",
             post(submit_prompt).layer(DefaultBodyLimit::max(64 * 1024)),
@@ -133,6 +137,8 @@ struct PendingApprovalView {
 struct SessionDetailView {
     session: SessionMetaView,
     plan_mode: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    execution_todo: Option<zen_agent_domain::ExecutionTodo>,
     #[serde(skip_serializing_if = "Option::is_none")]
     next_before_seq: Option<i64>,
     messages: Vec<SessionMessageView>,
@@ -266,6 +272,9 @@ fn error_response(error: anyhow::Error) -> Response {
         | "team.approval.actor_required" => StatusCode::FORBIDDEN,
         "session.interrupted"
         | "session interrupted"
+        | "interaction.revision_conflict"
+        | "interaction.plan_review_pending"
+        | "turn.session_busy"
         | "prompt.turn_id.conflict"
         | "workspace.version_conflict"
         | "approval.request.conflict"
@@ -278,6 +287,7 @@ fn error_response(error: anyhow::Error) -> Response {
         "session.invalid_status"
         | "session.invalid_cursor"
         | "session.invalid_prompt"
+        | "interaction.invalid_decision"
         | "session.unknown_model_profile"
         | "prompt.turn_id.invalid"
         | "workspace.invalid_logical_path"
@@ -487,14 +497,16 @@ async fn session_detail(
             .list_session_artifacts_for_owner(&actor.user_id(), &session_id)
             .await?;
 
-        let plan_mode = ingress
-            .governance_app
-            .as_ref()
-            .is_some_and(|app| app.is_session_plan_mode(&session_id));
+        let plan_mode = match ingress.governance_app.as_ref() {
+            Some(app) => app.is_session_plan_mode(&session_id).await?,
+            None => false,
+        };
+        let execution_todo = zen_agent_ports::TurnInteractionStorePort::execution_todo(store, &session_id).await?;
 
         Ok::<_, anyhow::Error>(SessionDetailView {
             session: session_meta(&record)?,
             plan_mode,
+            execution_todo,
             next_before_seq,
             messages,
             tasks,
@@ -649,7 +661,7 @@ async fn session_events_sse(
             };
 
         if let Ok(initial) = store
-            .list_session_transcript_events_for_owner(&owner_id, &session_id, 200)
+            .list_team_session_live_events(&owner_id, &session_id, 200)
             .await
         {
             for sse_event in flush_new(&mut last_seq, &tx, initial) {
@@ -699,7 +711,7 @@ async fn session_events_sse(
                         Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
                     };
                     if relevant {
-                        if let Ok(events) = store.list_session_transcript_events_for_owner(&owner_id, &session_id, 200).await {
+                        if let Ok(events) = store.list_team_session_live_events(&owner_id, &session_id, 200).await {
                             for sse_event in flush_new(&mut last_seq, &tx, events) {
                                 if tx.send(Ok(sse_event)).await.is_err() {
                                     return;
@@ -722,7 +734,7 @@ async fn session_events_sse(
                         }
                         last_auth_recheck = tokio::time::Instant::now();
                     }
-                    if let Ok(events) = store.list_session_transcript_events_for_owner(&owner_id, &session_id, 200).await {
+                    if let Ok(events) = store.list_team_session_live_events(&owner_id, &session_id, 200).await {
                         for sse_event in flush_new(&mut last_seq, &tx, events) {
                             if tx.send(Ok(sse_event)).await.is_err() {
                                 return;
@@ -768,10 +780,10 @@ async fn set_session_plan_mode(
             .governance_app
             .as_ref()
             .ok_or_else(|| anyhow::anyhow!("session.unavailable"))?;
-        app.set_session_plan_mode(&session_id, body.enabled);
+        app.set_session_plan_mode(&session_id, body.enabled).await?;
         Ok::<_, anyhow::Error>(serde_json::json!({
             "session_id": id.to_string(),
-            "plan_mode": app.is_session_plan_mode(&session_id),
+            "plan_mode": body.enabled,
         }))
     }
     .await;
@@ -834,6 +846,18 @@ async fn cancel_session_turn(
                 .list_session_tasks_for_owner(&actor.user_id(), &session_id, 20)
                 .await?;
             for task in tasks {
+                if task.lifecycle_state == zen_agent_domain::TaskLifecycleState::WaitingInteraction {
+                    let cancelled = app.session().cancel_turn(zen_agent_app::CancelTurnInput {
+                        session_id: session_id.0.to_string(),
+                        turn_id: task.turn_id,
+                        reason: "canceled by user via team web".into(),
+                        request_id: uuid::Uuid::new_v4().to_string(),
+                    }).await?;
+                    if cancelled.outcome == zen_agent_app::CancelTurnOutcome::Accepted {
+                        canceled_tasks += 1;
+                    }
+                    continue;
+                }
                 if matches!(
                     task.lifecycle_state,
                     zen_agent_domain::TaskLifecycleState::Queued
@@ -868,6 +892,71 @@ async fn cancel_session_turn(
     }
 }
 
+async fn get_pending_interaction(
+    State(ingress): State<TeamIngress>,
+    Extension(actor): Extension<ActorContext>,
+    Path(id): Path<uuid::Uuid>,
+) -> Response {
+    let result = async {
+        let resources = TeamResourceService::new(std::sync::Arc::new(store(&ingress)?.clone()));
+        resources.check_actor(&actor).await?;
+        let app = ingress.governance_app.as_ref().ok_or_else(|| anyhow::anyhow!("session.unavailable"))?;
+        let pending = app.pending_turn_interaction(&SessionId(id), actor.user_id()).await?;
+        let interaction = pending.map(|pending| -> Result<_> {
+            Ok(serde_json::json!({
+                "interaction_id": pending.interaction_id.0,
+                "session_id": pending.binding.session_id.0,
+                "task_id": pending.binding.task_id.0,
+                "turn_id": pending.binding.turn_id,
+                "tool_call_id": pending.binding.tool_call_id,
+                "kind": pending.kind,
+                "state": pending.state,
+                "revision": pending.revision,
+                "expires_at": pending.expires_at.format(&Rfc3339)?,
+                "payload": pending.payload,
+            }))
+        }).transpose()?;
+        Ok(serde_json::json!({"interaction": interaction}))
+    }.await;
+    match result {
+        Ok(value) => Json(value).into_response(),
+        Err(error) => error_response(error),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ResolveInteractionBody {
+    expected_revision: u64,
+    decision: InteractionDecision,
+}
+
+async fn resolve_interaction(
+    State(ingress): State<TeamIngress>,
+    Extension(actor): Extension<ActorContext>,
+    Path((id, interaction_id)): Path<(uuid::Uuid, uuid::Uuid)>,
+    Json(body): Json<ResolveInteractionBody>,
+) -> Response {
+    let result = async {
+        let resources = TeamResourceService::new(std::sync::Arc::new(store(&ingress)?.clone()));
+        resources.check_actor(&actor).await?;
+        let app = ingress.governance_app.as_ref().ok_or_else(|| anyhow::anyhow!("session.unavailable"))?;
+        app.resolve_turn_interaction(&SessionId(id), actor.user_id(), &InteractionId(interaction_id),
+            body.expected_revision, body.decision).await
+    }.await;
+    match result {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(error) => error_response(error),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+enum InteractionCapability {
+    Question,
+    PlanReview,
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SubmitPromptBody {
@@ -880,6 +969,8 @@ struct SubmitPromptBody {
     model_profile_id: Option<String>,
     #[serde(default)]
     async_mode: bool,
+    #[serde(default)]
+    interaction_capabilities: Vec<InteractionCapability>,
 }
 
 async fn submit_prompt(
@@ -903,11 +994,16 @@ async fn submit_prompt(
             .await?
             .ok_or_else(|| anyhow::anyhow!("session.not_found"))?;
 
+        anyhow::ensure!(!store.interaction_reserves_session(&session_id).await?, "turn.session_busy");
         let app = ingress
             .governance_app
             .clone()
             .ok_or_else(|| anyhow::anyhow!("session.unavailable"))?;
-        let trusted = TrustedIngressContext::remote_http().with_actor(actor)?;
+        let capabilities = body.interaction_capabilities.into_iter().map(|capability| match capability {
+            InteractionCapability::Question => InteractionKind::Question,
+            InteractionCapability::PlanReview => InteractionKind::PlanReview,
+        }).collect();
+        let trusted = TrustedIngressContext::remote_http().with_actor(actor)?.with_interaction_capabilities(capabilities);
         let turn_id = body
             .turn_id
             .map(|t| t.trim().to_owned())

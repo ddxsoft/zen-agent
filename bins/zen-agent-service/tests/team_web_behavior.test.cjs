@@ -39,11 +39,12 @@ class Element {
   addEventListener(name, callback) { this.listeners[name] = callback; }
 }
 
-async function harness({ active = true, artifacts = true } = {}) {
+async function harness({ active = true, artifacts = true, pendingQuestion, useSse = false } = {}) {
   const buttons = [], fields = [], forms = [], calls = [], notices = [];
   const timers = new Map();
   const now = '2026-11-17T00:00:00Z';
   let nextTimer = 0, prompt, failNextDetail = false;
+  const streams = [];
   const detail = {
     messages: [], pending_approvals: [],
     tasks: active ? [{ input_text: 'task', lifecycle_state: 'WAITING_APPROVAL', updated_at: now }] : [],
@@ -59,6 +60,14 @@ async function harness({ active = true, artifacts = true } = {}) {
         : { items: [summary('s1')], next_cursor: 'older' };
     }
     if (url.endsWith('/repository')) return null;
+    if (url.endsWith('/interactions/pending')) {
+      if (pendingQuestion === undefined) throw Object.assign(Error('route unavailable'), { status: 404 });
+      return { interaction: structuredClone(pendingQuestion) };
+    }
+    if (url.endsWith('/interactions/q1/resolve')) {
+      pendingQuestion = null;
+      return null;
+    }
     if (url.endsWith('/prompts')) return new Promise((resolve, reject) => { prompt = { resolve, reject }; });
     if (/\/api\/v1\/sessions\/s[12]$/.test(url)) {
       if (failNextDetail) { failNextDetail = false; throw Error('temporary detail failure'); }
@@ -95,13 +104,18 @@ async function harness({ active = true, artifacts = true } = {}) {
     document: { createElement: tag => el(tag) },
     setTimeout(callback, delay) { const id = ++nextTimer; timers.set(id, { callback, delay }); return id; },
     clearTimeout: id => timers.delete(id),
+    EventSource: useSse ? class {
+      constructor() { this.listeners = {}; streams.push(this); }
+      addEventListener(name, listener) { this.listeners[name] = listener; }
+      close() { this.closed = true; }
+    } : undefined,
   };
   const workspaceFiles = Function(...Object.keys(args), `${controller}; return workspaceFiles;`)(...Object.values(args));
   const root = el('root'); root.root = true;
   await workspaceFiles(root, { workspace_id: 'w', name: 'Workspace' });
   const findButton = text => buttons.findLast(node => node.isConnected && node.textContent === text);
   return {
-    root, detail, calls, timers, notices, forms, findButton,
+    root, detail, calls, timers, notices, forms, findButton, streams,
     artifactPath: () => fields.findLast(node => node.isConnected && node.title === '保存逻辑路径'),
     async open() { await findButton('打开对话').action(); },
     async tick() {
@@ -120,6 +134,49 @@ async function harness({ active = true, artifacts = true } = {}) {
     failDetail() { failNextDetail = true; },
   };
 }
+
+test('checklist restores on SSE reconnect and ignores older full snapshots', async () => {
+  const h = await harness({ active: false, artifacts: false, useSse: true });
+  const snapshot = (revision, text) => ({revision, items: [{id:'one', text, status:'pending'}]});
+  const messages = node => [node.textContent, ...node.children.flatMap(messages)];
+  h.detail.execution_todo = snapshot(2, 'Previous item');
+  await h.open();
+  assert(messages(h.root).some(text => text?.includes('Previous item')));
+  const stream = h.streams.at(-1);
+  h.detail.execution_todo = snapshot(9, 'Recovered item');
+  stream.listeners.open();
+  await flush();
+  assert(messages(h.root).some(text => text?.includes('Recovered item')));
+  h.detail.execution_todo = snapshot(2, 'Stale item');
+  stream.listeners.runtime_event();
+  await flush();
+  assert(!messages(h.root).some(text => text?.includes('Stale item')));
+  assert(messages(h.root).some(text => text?.includes('Recovered item')));
+  h.detail.execution_todo = {revision: 10, items: []};
+  stream.listeners.runtime_event();
+  await flush();
+  assert(messages(h.root).includes('执行清单为空'));
+  assert(!messages(h.root).some(text => text?.includes('Recovered item')));
+});
+
+test('pending question survives refresh, keeps the answer draft, and submits its revision', async () => {
+  const h = await harness({ pendingQuestion: {
+    interaction_id: 'q1', revision: 3, kind: 'question', payload: {
+      question: 'Which format?', options: [{ id: 'md', label: 'Markdown' }], allow_free_text: true,
+    },
+  }});
+  await h.open();
+  const form = h.forms.findLast(item => item.title === '发送回答');
+  form.values.answer.value = 'PDF';
+  await h.tick();
+  assert.equal(h.forms.findLast(item => item.title === '发送回答'), form);
+  assert.equal(form.values.answer.value, 'PDF');
+  await h.findButton('Markdown').action();
+  assert.deepEqual(h.calls.find(call => call.url.endsWith('/q1/resolve')).body, {
+    expected_revision: 3, decision: { kind: 'choose_option', option_id: 'md' },
+  });
+  assert.equal(h.findButton('Markdown'), undefined);
+});
 
 test('polling retains the edited artifact path and its input node', async () => {
   const h = await harness(); await h.open();

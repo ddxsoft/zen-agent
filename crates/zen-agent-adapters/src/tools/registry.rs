@@ -59,10 +59,10 @@ fn builtin_risk(mut tool: ToolSpec) -> ToolSpec {
         | "native.git.diff" | "native.git.show" | "native.history.search"
         | "native.history.read" | "knowledge.search" | "knowledge.fetch"
         | "knowledge.usage_report" | "memory.recall_on_demand" | "skill.discover"
-        | "skill.recommend" | "skill.preview" => Some(Risk::ReadWorkspace),
+        | "skill.recommend" | "skill.preview" | "ask_user_question" | "plan.submit" => Some(Risk::ReadWorkspace),
         "native.fs.write" | "native.fs.edit" | "native.fs.patch" | "knowledge.feedback"
         | "workspace.deliver_artifact" | "workspace.save_artifact"
-        | "repository.prepare_publish" => Some(Risk::WriteWorkspace),
+        | "repository.prepare_publish" | "todo.write" => Some(Risk::WriteWorkspace),
         "native.shell.run" => Some(Risk::ExecuteProcess),
         "native.web.search" | "native.web.fetch" | "workspace.publish_document"
         | "repository.publish_branch" => Some(Risk::ExternalMutation),
@@ -512,7 +512,7 @@ impl StaticNativeToolRegistry {
         };
         let mut recommend = ToolSpec::native(
             "skill.recommend",
-            "Recommend bounded skill metadata for the current session without activation.",
+            "Return skill recommendation metadata only for the current session. Use skill.preview to inspect a candidate.",
             ToolInputSchema::object_with_optional(
                 vec![("query_text".to_owned(), "string".to_owned())],
                 vec![("limit".to_owned(), "integer".to_owned())],
@@ -528,7 +528,7 @@ impl StaticNativeToolRegistry {
         recommend.is_high_frequency = false;
         let mut preview = ToolSpec::native(
             "skill.preview",
-            "Preview bounded skill metadata for the current session without activation.",
+            "Return skill preview metadata only. An eligible preview may create or reuse a proposal. Check proposal, reason_codes, and next_action in the result. If a proposal is returned, ask the user to confirm it through SkillControl. Later turns that support skill inheritance can load confirmed skills after validation.",
             ToolInputSchema::object_with_optional(
                 vec![("skill_name".to_owned(), "string".to_owned())],
                 vec![("intent_summary".to_owned(), "string".to_owned())],
@@ -542,7 +542,67 @@ impl StaticNativeToolRegistry {
         .with_default_compaction_rule("skill_discovery_metadata_summary")
         .with_availability(availability);
         preview.is_high_frequency = false;
-        tools.extend([recommend, preview]);
+        let question = ToolSpec::native(
+            "ask_user_question",
+            "Ask the user one question and wait for their answer before continuing this turn.",
+            ToolInputSchema::from_json_schema(serde_json::json!({
+                "type": "object", "additionalProperties": false, "required": ["question"],
+                "properties": {
+                    "question": {"type": "string", "minLength": 1, "maxLength": 1024},
+                    "allow_free_text": {"type": "boolean"},
+                    "options": {"type": "array", "maxItems": 4, "items": {
+                        "type": "object", "additionalProperties": false, "required": ["id", "label"],
+                        "properties": {
+                            "id": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}$"},
+                            "label": {"type": "string", "minLength": 1, "maxLength": 256}
+                        }
+                    }}
+                }
+            })).expect("valid question schema"),
+        )
+        .with_category(ToolCategory::System)
+        .with_permission_level(ToolPermissionLevel::Read)
+        .with_toolset("interaction")
+        .with_required_sandbox_capabilities(Vec::new());
+        let plan = ToolSpec::native(
+            "plan.submit",
+            "Submit an immutable Markdown plan for the user's review in Plan Mode. Include the current plan revision when revising a returned plan.",
+            ToolInputSchema::from_json_schema(serde_json::json!({
+                "type": "object", "additionalProperties": false, "required": ["markdown"],
+                "properties": {
+                    "markdown": {"type": "string", "minLength": 1, "maxLength": 16384},
+                    "expected_revision": {"type": "integer", "minimum": 0}
+                }
+            })).expect("valid plan schema"),
+        )
+        .with_category(ToolCategory::System)
+        .with_permission_level(ToolPermissionLevel::Read)
+        .with_toolset("interaction")
+        .with_required_sandbox_capabilities(Vec::new());
+        let todo = ToolSpec::native(
+            "todo.write",
+            "Replace the session's execution checklist. Start with expected_revision 0, then use the latest revision. Send the full list, including completed items, with stable IDs. On revision conflict, use the returned checklist to reconcile your update.",
+            ToolInputSchema::from_json_schema(serde_json::json!({
+                "type": "object", "additionalProperties": false, "required": ["expected_revision", "items"],
+                "properties": {
+                    "expected_revision": {"type": "integer", "minimum": 0},
+                    "items": {"type": "array", "maxItems": 20, "items": {
+                        "type": "object", "additionalProperties": false, "required": ["id", "text", "status"],
+                        "properties": {
+                            "id": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}$"},
+                            "text": {"type": "string", "minLength": 1, "maxLength": 512},
+                            "status": {"type": "string", "enum": ["pending", "in_progress", "completed"]}
+                        }
+                    }}
+                }
+            })).expect("valid execution checklist schema"),
+        )
+        .with_category(ToolCategory::System)
+        .with_permission_level(ToolPermissionLevel::Write)
+        .with_toolset("interaction")
+        .with_required_sandbox_capabilities(Vec::new())
+        .with_max_result_bytes(Some(32 * 1024));
+        tools.extend([recommend, preview, question, plan, todo]);
         Self { tools }
     }
 

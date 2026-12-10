@@ -294,12 +294,23 @@ fn map_request(model: &str, request: &ChatCompletionRequest) -> Result<Value> {
         .map(|message| message.content.as_str())
         .collect::<Vec<_>>()
         .join("\n\n");
-    let messages = request
+    let mut source = request
         .messages
         .iter()
         .filter(|message| !matches!(message.role, ModelMessageRole::System))
-        .map(map_message)
-        .collect::<Result<Vec<_>>>()?;
+        .peekable();
+    let mut messages = Vec::new();
+    while let Some(message) = source.next() {
+        if message.role == ModelMessageRole::Tool {
+            let mut content = vec![map_tool_result(message)];
+            while let Some(result) = source.next_if(|message| message.role == ModelMessageRole::Tool) {
+                content.push(map_tool_result(result));
+            }
+            messages.push(json!({"role": "user", "content": content}));
+        } else {
+            messages.push(map_message(message)?);
+        }
+    }
 
     let mut body = json!({
         "model": model,
@@ -339,16 +350,17 @@ fn map_message(message: &ModelMessage) -> Result<Value> {
                 })
             }
         }
-        ModelMessageRole::Tool => json!({
-            "role": "user",
-            "content": [{
-                "type": "tool_result",
-                "tool_use_id": message.tool_call_id,
-                "content": message.content,
-            }],
-        }),
+        ModelMessageRole::Tool => json!({"role": "user", "content": [map_tool_result(message)]}),
     };
     Ok(value)
+}
+
+fn map_tool_result(message: &ModelMessage) -> Value {
+    json!({
+        "type": "tool_result",
+        "tool_use_id": message.tool_call_id,
+        "content": message.content,
+    })
 }
 
 fn map_tool_call(tool_call: &ModelToolCall) -> Result<Value> {

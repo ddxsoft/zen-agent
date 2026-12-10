@@ -320,6 +320,7 @@ pub enum TaskLifecycleState {
     Executing,
     WaitingTool,
     WaitingApproval,
+    WaitingInteraction,
     Completed,
     Failed,
     Canceled,
@@ -333,6 +334,7 @@ impl TaskLifecycleState {
             Self::Executing => "EXECUTING",
             Self::WaitingTool => "WAITING_TOOL",
             Self::WaitingApproval => "WAITING_APPROVAL",
+            Self::WaitingInteraction => "WAITING_INTERACTION",
             Self::Completed => "COMPLETED",
             Self::Failed => "FAILED",
             Self::Canceled => "CANCELED",
@@ -349,6 +351,7 @@ impl TaskLifecycleState {
                 | (Self::Planned, Self::Failed)
                 | (Self::Executing, Self::WaitingTool)
                 | (Self::Executing, Self::WaitingApproval)
+                | (Self::Executing, Self::WaitingInteraction)
                 | (Self::Executing, Self::Completed)
                 | (Self::Executing, Self::Failed)
                 | (Self::Executing, Self::Canceled)
@@ -359,6 +362,9 @@ impl TaskLifecycleState {
                 | (Self::WaitingApproval, Self::Executing)
                 | (Self::WaitingApproval, Self::Failed)
                 | (Self::WaitingApproval, Self::Canceled)
+                | (Self::WaitingInteraction, Self::Executing)
+                | (Self::WaitingInteraction, Self::Failed)
+                | (Self::WaitingInteraction, Self::Canceled)
         )
     }
 }

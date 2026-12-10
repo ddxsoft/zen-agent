@@ -452,6 +452,11 @@ impl RuntimeArchitecture {
         let mut turn_context = self
             .turn_cancellations
             .context(&session_id.0.to_string(), &turn_id)?;
+        if let Some(context) = turn_context.as_ref().filter(|turn| turn.active_interaction_claim().is_some()) {
+            context.wait_quiescent().await;
+            context.checkpoint()?;
+            anyhow::ensure!(context.active_interaction_claim().is_none(), "interaction.lease_lost");
+        }
         let mut recovered = false;
         if turn_context.is_none() {
             if let Some(task_id) = recoverable_output_task {

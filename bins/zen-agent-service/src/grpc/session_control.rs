@@ -1,5 +1,12 @@
 #[allow(unused_imports)]
 use super::*;
+use zen_agent_domain::{InteractionDecision, InteractionId, InteractionKind, SessionId, UserId};
+use zen_agent_proto::control::{
+    resolve_turn_interaction_request::Decision, GetPendingTurnInteractionReply,
+    GetPendingTurnInteractionRequest, InteractionCapability, PendingTurnInteraction,
+    ResolveTurnInteractionReply, ResolveTurnInteractionRequest,
+    SetSessionPlanModeReply, SetSessionPlanModeRequest,
+};
 
 #[tonic::async_trait]
 impl SessionControl for ControlPlaneGrpc {
@@ -122,10 +129,17 @@ impl SessionControl for ControlPlaneGrpc {
         &self,
         request: tonic::Request<GetSessionRequest>,
     ) -> Result<tonic::Response<GetSessionReply>, tonic::Status> {
-        if let Some(actor) = self.resource_actor(&request)? {
-            self.require_resource_session(&actor, &request.get_ref().session_id)
+        let actor = self.resource_actor(&request)?;
+        if let Some(actor) = actor.as_ref() {
+            self.require_resource_session(actor, &request.get_ref().session_id)
                 .await?;
         }
+        let todo_scope = if let Some(actor) = actor {
+            uuid::Uuid::parse_str(&request.get_ref().session_id).ok().map(|id| (SessionId(id), actor.user_id()))
+        } else {
+            local_interaction_session(self, &request, &request.get_ref().session_id).ok()
+                .map(|session| (session, UserId::local_single_user()))
+        };
         let snapshot = self
             .app
             .session()
@@ -134,6 +148,16 @@ impl SessionControl for ControlPlaneGrpc {
             .map_err(internal_error)?;
         let Some(snapshot) = snapshot else {
             return Err(tonic::Status::not_found("session not found"));
+        };
+        let execution_todo = match todo_scope {
+            Some((session, owner)) => self.app.execution_todo(&session, owner).await
+                .map_err(map_interaction_error)?.map(|todo| zen_agent_proto::control::ExecutionTodo {
+                    revision: todo.revision,
+                    items: todo.items.into_iter().map(|item| zen_agent_proto::control::ExecutionTodoItem {
+                        id: item.id, text: item.text, status: item.status.as_str().to_owned(),
+                    }).collect(),
+                }),
+            None => None,
         };
         Ok(tonic::Response::new(GetSessionReply {
             session_id: snapshot.session_id,
@@ -151,6 +175,7 @@ impl SessionControl for ControlPlaneGrpc {
             latest_background_job_state: snapshot.latest_background_job_state.unwrap_or_default(),
             authorization_root: snapshot.authorization_root.to_string_lossy().to_string(),
             working_directory: snapshot.working_directory.to_string_lossy().to_string(),
+            execution_todo,
         }))
     }
 
@@ -250,8 +275,67 @@ impl SessionControl for ControlPlaneGrpc {
                 observed_peer,
             )
             .unwrap_or_else(|_| zen_agent_app::TrustedIngressContext::unclassified_control_plane())
+            .with_interaction_capabilities(interaction_capabilities(&request.get_ref().interaction_capabilities)?)
         };
         submit_prompt_with_ingress(self, request.into_inner(), ingress).await
+    }
+
+    async fn get_pending_turn_interaction(
+        &self,
+        request: tonic::Request<GetPendingTurnInteractionRequest>,
+    ) -> Result<tonic::Response<GetPendingTurnInteractionReply>, tonic::Status> {
+        let session = local_interaction_session(self, &request, &request.get_ref().session_id)?;
+        let interaction = self.app.pending_turn_interaction(&session, UserId::local_single_user())
+            .await.map_err(map_interaction_error)?;
+        let interaction = interaction.map(|interaction| -> anyhow::Result<_> {
+            Ok(PendingTurnInteraction {
+                interaction_id: interaction.interaction_id.0.to_string(),
+                session_id: interaction.binding.session_id.0.to_string(),
+                task_id: interaction.binding.task_id.0.to_string(),
+                turn_id: interaction.binding.turn_id,
+                tool_call_id: interaction.binding.tool_call_id,
+                kind: match interaction.kind {
+                    InteractionKind::Question => InteractionCapability::Question,
+                    InteractionKind::PlanReview => InteractionCapability::PlanReview,
+                } as i32,
+                revision: interaction.revision,
+                expires_at: interaction.expires_at.format(&time::format_description::well_known::Rfc3339)?,
+                payload_json: interaction.payload.to_string(),
+            })
+        }).transpose().map_err(map_interaction_error)?;
+        Ok(tonic::Response::new(GetPendingTurnInteractionReply { interaction }))
+    }
+
+    async fn set_session_plan_mode(
+        &self,
+        request: tonic::Request<SetSessionPlanModeRequest>,
+    ) -> Result<tonic::Response<SetSessionPlanModeReply>, tonic::Status> {
+        let session = local_interaction_session(self, &request, &request.get_ref().session_id)?;
+        self.app.pending_turn_interaction(&session, UserId::local_single_user())
+            .await.map_err(map_interaction_error)?;
+        let enabled = request.into_inner().enabled;
+        self.app.set_session_plan_mode(&session, enabled).await.map_err(map_interaction_error)?;
+        Ok(tonic::Response::new(SetSessionPlanModeReply { enabled }))
+    }
+
+    async fn resolve_turn_interaction(
+        &self,
+        request: tonic::Request<ResolveTurnInteractionRequest>,
+    ) -> Result<tonic::Response<ResolveTurnInteractionReply>, tonic::Status> {
+        let session = local_interaction_session(self, &request, &request.get_ref().session_id)?;
+        let request = request.into_inner();
+        let id = InteractionId(uuid::Uuid::parse_str(&request.interaction_id)
+            .map_err(|_| tonic::Status::not_found("resource not found"))?);
+        let decision = match request.decision.ok_or_else(|| tonic::Status::invalid_argument("interaction.invalid_decision"))? {
+            Decision::ChooseOption(value) => InteractionDecision::ChooseOption { option_id: value.option_id },
+            Decision::AnswerText(value) => InteractionDecision::AnswerText { text: value.text },
+            Decision::ApprovePlan(value) => InteractionDecision::ApprovePlan { plan_id: value.plan_id, plan_revision: value.plan_revision, digest: value.digest },
+            Decision::ReturnPlan(value) => InteractionDecision::ReturnPlan { plan_id: value.plan_id, plan_revision: value.plan_revision, digest: value.digest, feedback: value.feedback },
+            Decision::CancelInteraction(_) => InteractionDecision::CancelInteraction,
+        };
+        self.app.resolve_turn_interaction(&session, UserId::local_single_user(), &id, request.expected_revision, decision)
+            .await.map_err(map_interaction_error)?;
+        Ok(tonic::Response::new(ResolveTurnInteractionReply {}))
     }
 
     async fn submit_acp_prompt(
@@ -618,5 +702,41 @@ impl SessionControl for ControlPlaneGrpc {
         Ok(tonic::Response::new(
             Box::pin(ReceiverStream::new(rx)) as Self::WatchSessionEventsStream
         ))
+    }
+}
+
+fn interaction_capabilities(capabilities: &[i32]) -> Result<Vec<InteractionKind>, tonic::Status> {
+    let mut granted = Vec::new();
+    for capability in capabilities {
+        let kind = match InteractionCapability::try_from(*capability) {
+            Ok(InteractionCapability::Question) => InteractionKind::Question,
+            Ok(InteractionCapability::PlanReview) => InteractionKind::PlanReview,
+            _ => return Err(tonic::Status::invalid_argument("interaction.invalid_capability")),
+        };
+        if !granted.contains(&kind) {
+            granted.push(kind);
+        }
+    }
+    Ok(granted)
+}
+
+fn local_interaction_session<T>(grpc: &ControlPlaneGrpc, request: &tonic::Request<T>, session: &str) -> Result<SessionId, tonic::Status> {
+    if grpc.resource_actor(request)?.is_some() {
+        return Err(tonic::Status::not_found("resource not found"));
+    }
+    let peer = request.extensions().get::<tonic::transport::server::TcpConnectInfo>()
+        .and_then(|info| info.remote_addr);
+    zen_agent_app::TrustedIngressContext::local_loopback_control_plane(grpc.control_plane_listener, peer)
+        .map_err(|_| tonic::Status::not_found("resource not found"))?;
+    Ok(SessionId(uuid::Uuid::parse_str(session).map_err(|_| tonic::Status::not_found("resource not found"))?))
+}
+
+fn map_interaction_error(error: anyhow::Error) -> tonic::Status {
+    match error.to_string().as_str() {
+        "team.resource.not_found" => tonic::Status::not_found("resource not found"),
+        "interaction.revision_conflict" => tonic::Status::aborted("interaction.revision_conflict"),
+        "interaction.plan_review_pending" => tonic::Status::aborted("interaction.plan_review_pending"),
+        "interaction.invalid_decision" => tonic::Status::invalid_argument("interaction.invalid_decision"),
+        _ => internal_error(error),
     }
 }

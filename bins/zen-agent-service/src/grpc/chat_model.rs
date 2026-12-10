@@ -362,6 +362,13 @@ impl ChatModelPort for SwitchableChatModel {
         self.reliability.policy.clone()
     }
 
+    async fn validate_resume_route(&self) -> Result<()> {
+        if let Some(profile) = zen_agent_ports::current_model_route_scope().and_then(|scope| scope.profile_id) {
+            anyhow::ensure!(self.has_scoped_model(&format!("profile:{profile}")), "interaction.model_profile_unavailable");
+        }
+        Ok(())
+    }
+
     fn primary_route(&self) -> ModelRouteDescriptor {
         let status = self.effective_status();
         ModelRouteDescriptor::from_provider_status(

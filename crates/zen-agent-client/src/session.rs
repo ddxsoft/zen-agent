@@ -23,9 +23,15 @@ use crate::util::{non_empty, non_zero, non_zero_i64};
 use zen_agent_proto::control::{
     diagnostics_control_client::DiagnosticsControlClient,
     session_control_client::SessionControlClient, CancelTurnOutcome, CancelTurnRequest,
-    GetSessionDiagnosticsRequest, GetSessionRequest, GetSessionTranscriptRequest,
-    InterruptSessionRequest, ListSessionsRequest, ResumeSessionRequest, StartSessionRequest,
-    SubmitPromptRequest, ValidateSessionResourcePathRequest,
+    GetPendingTurnInteractionRequest, GetSessionDiagnosticsRequest, GetSessionRequest,
+    GetSessionTranscriptRequest, InterruptSessionRequest, ListSessionsRequest,
+    ResolveTurnInteractionRequest, ResumeSessionRequest, StartSessionRequest, SubmitPromptRequest,
+    SetSessionPlanModeRequest, ValidateSessionResourcePathRequest,
+};
+pub use zen_agent_proto::control::{
+    resolve_turn_interaction_request::Decision as TurnInteractionDecision, AnswerInteractionText,
+    CancelInteraction, ChooseInteractionOption, InteractionCapability, PendingTurnInteraction,
+    ApproveInteractionPlan, ReturnInteractionPlan,
 };
 
 pub async fn cancel_turn(
@@ -153,6 +159,163 @@ pub async fn submit_prompt_with_turn(
     submit_prompt_request(endpoint, session_id, turn_id, prompt_text, skill_names).await
 }
 
+pub async fn submit_prompt_with_interactions(
+    endpoint: String,
+    session_id: String,
+    turn_id: String,
+    prompt_text: String,
+    skill_names: Vec<String>,
+    capabilities: &[InteractionCapability],
+) -> Result<SubmitPromptSnapshot, ClientError> {
+    submit_prompt_rpc(
+        endpoint,
+        session_id,
+        turn_id,
+        prompt_text,
+        skill_names,
+        false,
+        capabilities,
+    )
+    .await
+}
+
+pub async fn fetch_pending_turn_interaction(
+    endpoint: &str,
+    session_id: &str,
+) -> Result<Option<PendingTurnInteraction>, ClientError> {
+    let channel = crate::connect::connect_channel(endpoint).await?;
+    match SessionControlClient::new(channel)
+        .get_pending_turn_interaction(GetPendingTurnInteractionRequest {
+            session_id: session_id.to_owned(),
+        })
+        .await
+    {
+        Ok(reply) => Ok(reply.into_inner().interaction),
+        Err(status)
+            if matches!(
+                status.code(),
+                tonic::Code::Unimplemented | tonic::Code::NotFound
+            ) =>
+        {
+            Ok(None)
+        }
+        Err(status) => Err(crate::connect::map_status(status)),
+    }
+}
+
+pub async fn resolve_turn_interaction(
+    endpoint: &str,
+    interaction: &PendingTurnInteraction,
+    decision: TurnInteractionDecision,
+) -> Result<(), ClientError> {
+    let channel = crate::connect::connect_channel(endpoint).await?;
+    SessionControlClient::new(channel)
+        .resolve_turn_interaction(ResolveTurnInteractionRequest {
+            session_id: interaction.session_id.clone(),
+            interaction_id: interaction.interaction_id.clone(),
+            expected_revision: interaction.revision,
+            decision: Some(decision),
+        })
+        .await
+        .map_err(crate::connect::map_status)?;
+    Ok(())
+}
+
+pub async fn set_session_plan_mode(
+    endpoint: &str,
+    session_id: &str,
+    enabled: bool,
+) -> Result<bool, ClientError> {
+    let channel = crate::connect::connect_channel(endpoint).await?;
+    let reply = SessionControlClient::new(channel)
+        .set_session_plan_mode(SetSessionPlanModeRequest {
+            session_id: session_id.to_owned(),
+            enabled,
+        })
+        .await
+        .map_err(crate::connect::map_status)?;
+    Ok(reply.into_inner().enabled)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
+pub struct PlanReviewInteraction {
+    pub plan_id: String,
+    pub plan_revision: u64,
+    pub digest: String,
+    pub markdown: String,
+}
+
+impl PlanReviewInteraction {
+    pub fn parse(interaction: &PendingTurnInteraction) -> Result<Self, ClientError> {
+        if interaction.kind == InteractionCapability::PlanReview as i32 {
+            if let Ok(plan) = serde_json::from_str(&interaction.payload_json) {
+                return Ok(plan);
+            }
+        }
+        Err(ClientError::InvalidResponse { message: "invalid plan review interaction".to_owned() })
+    }
+}
+
+pub fn parse_turn_interaction_decision(
+    interaction: &PendingTurnInteraction,
+    answer: &str,
+) -> Option<TurnInteractionDecision> {
+    if answer == "/cancel" {
+        return Some(TurnInteractionDecision::CancelInteraction(CancelInteraction {}));
+    }
+    if let Ok(plan) = PlanReviewInteraction::parse(interaction) {
+        if answer == "/approve" {
+            return Some(TurnInteractionDecision::ApprovePlan(ApproveInteractionPlan {
+                plan_id: plan.plan_id, plan_revision: plan.plan_revision, digest: plan.digest,
+            }));
+        }
+        let feedback = answer.strip_prefix("/return ")?.trim();
+        return (!feedback.is_empty() && feedback.len() <= 4096).then(|| {
+            TurnInteractionDecision::ReturnPlan(ReturnInteractionPlan {
+                plan_id: plan.plan_id, plan_revision: plan.plan_revision, digest: plan.digest,
+                feedback: feedback.to_owned(),
+            })
+        });
+    }
+    let question = QuestionInteraction::parse(interaction).ok()?;
+    let option = answer.parse::<usize>().ok().and_then(|index| index.checked_sub(1))
+        .and_then(|index| question.options.get(index));
+    if let Some(option) = option {
+        return Some(TurnInteractionDecision::ChooseOption(ChooseInteractionOption { option_id: option.id.clone() }));
+    }
+    (question.allows_text() && !answer.is_empty() && answer.len() <= 4096)
+        .then(|| TurnInteractionDecision::AnswerText(AnswerInteractionText { text: answer.to_owned() }))
+}
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
+pub struct QuestionInteraction {
+    pub question: String,
+    pub options: Vec<QuestionInteractionOption>,
+    pub allow_free_text: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
+pub struct QuestionInteractionOption {
+    pub id: String,
+    pub label: String,
+}
+
+impl QuestionInteraction {
+    pub fn allows_text(&self) -> bool {
+        self.options.is_empty() || self.allow_free_text.unwrap_or(false)
+    }
+
+    pub fn parse(interaction: &PendingTurnInteraction) -> Result<Self, ClientError> {
+        if interaction.kind == InteractionCapability::Question as i32 {
+            if let Ok(question) = serde_json::from_str(&interaction.payload_json) {
+                return Ok(question);
+            }
+        }
+        Err(ClientError::InvalidResponse {
+            message: "invalid question interaction".to_owned(),
+        })
+    }
+}
+
 pub async fn submit_acp_prompt(
     endpoint: String,
     session_id: String,
@@ -167,6 +330,7 @@ pub async fn submit_acp_prompt(
         prompt_text,
         skill_names,
         true,
+        &[],
     )
     .await
 }
@@ -185,6 +349,7 @@ async fn submit_prompt_request(
         prompt_text,
         skill_names,
         false,
+        &[],
     )
     .await
 }
@@ -196,6 +361,7 @@ async fn submit_prompt_rpc(
     prompt_text: String,
     skill_names: Vec<String>,
     acp: bool,
+    capabilities: &[InteractionCapability],
 ) -> Result<SubmitPromptSnapshot, ClientError> {
     let channel = crate::connect::connect_channel(endpoint.as_str()).await?;
     let mut session = SessionControlClient::new(channel);
@@ -204,6 +370,10 @@ async fn submit_prompt_rpc(
         prompt_text,
         skill_names,
         turn_id,
+        interaction_capabilities: capabilities
+            .iter()
+            .map(|capability| *capability as i32)
+            .collect(),
     };
     let reply = if acp {
         session.submit_acp_prompt(request).await
@@ -282,6 +452,27 @@ pub async fn fetch_session_snapshot(
         authorization_root: reply.authorization_root.into(),
         working_directory: reply.working_directory.into(),
     })
+}
+
+pub(crate) async fn fetch_execution_todo(
+    endpoint: &str,
+    session_id: &str,
+) -> Result<Option<crate::snapshots::ExecutionTodoSnapshot>, ClientError> {
+    let channel = crate::connect::connect_channel(endpoint).await?;
+    let reply = SessionControlClient::new(channel)
+        .get_session(GetSessionRequest { session_id: session_id.to_owned() })
+        .await.map_err(crate::connect::map_status)?.into_inner();
+    if reply.session_id != session_id {
+        return Err(ClientError::InvalidResponse { message: "session identity mismatch".to_owned() });
+    }
+    Ok(reply.execution_todo.map(|todo| crate::snapshots::ExecutionTodoSnapshot {
+        revision: todo.revision,
+        items: todo.items.into_iter().map(|item| crate::snapshots::ExecutionTodoItemSnapshot {
+            id: item.id,
+            text: item.text,
+            status: item.status,
+        }).collect(),
+    }))
 }
 
 pub async fn list_sessions(

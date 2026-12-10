@@ -2,7 +2,8 @@ use anyhow::{anyhow, Result};
 use async_trait::async_trait;
 use futures::StreamExt;
 use zen_agent_domain::{
-    ModelMessage, ModelToolCall, SessionRecord, TaskRecord, UNKNOWN_OR_INVISIBLE_TOOL_RETRY_BUDGET,
+    InteractionBatch, ModelMessage, ModelToolCall, SessionRecord, TaskRecord,
+    UNKNOWN_OR_INVISIBLE_TOOL_RETRY_BUDGET,
 };
 
 pub const DEFAULT_READONLY_TOOL_CONCURRENCY: usize = 4;
@@ -140,6 +141,7 @@ pub(crate) struct ModelToolCallsOutcomeInput<'a> {
     pub visible_tool_names: Option<Vec<String>>,
     pub provider_callable_tool_names: Option<Vec<String>>,
     pub unknown_or_invisible_reject_count: &'a mut u32,
+    pub remaining_model_steps: usize,
 }
 
 pub(crate) struct ModelToolCallsExecutionInput<'a> {
@@ -151,6 +153,7 @@ pub(crate) struct ModelToolCallsExecutionInput<'a> {
     pub visible_tool_names: Option<Vec<String>>,
     pub provider_callable_tool_names: Option<Vec<String>>,
     pub unknown_or_invisible_reject_count: &'a mut u32,
+    pub remaining_model_steps: usize,
 }
 
 pub(crate) enum ModelToolCallsFailFastDecision {
@@ -162,6 +165,19 @@ pub(crate) struct ModelToolCallOutcomeOrchestrator;
 
 #[async_trait]
 pub(crate) trait ModelToolCallRuntimePort: Sync {
+    async fn handle_interaction_batch(
+        &self,
+        turn: &crate::session::cancellation::TurnExecutionContext,
+        session: &SessionRecord,
+        task: &TaskRecord,
+        batch: &InteractionBatch,
+        messages: &[ModelMessage],
+        next_sequence_no: i64,
+        approval_source: zen_agent_domain::ApprovalSource,
+        remaining_model_steps: usize,
+        unknown_or_invisible_reject_count: u32,
+    ) -> Result<std::result::Result<SubmitPromptResult, ModelMessage>>;
+
     async fn fail_model_tool_calls_task(
         &self,
         turn_context: &crate::session::cancellation::TurnExecutionContext,
@@ -224,6 +240,7 @@ impl ModelToolCallOutcomeService {
             visible_tool_names,
             provider_callable_tool_names,
             unknown_or_invisible_reject_count,
+            remaining_model_steps,
         } = input;
         Self::fail_fast_model_tool_calls_outcome(
             runtime,
@@ -248,6 +265,7 @@ impl ModelToolCallOutcomeService {
                 visible_tool_names,
                 provider_callable_tool_names,
                 unknown_or_invisible_reject_count,
+                remaining_model_steps,
             },
             task_events,
             messages,
@@ -275,8 +293,30 @@ impl ModelToolCallOutcomeService {
             visible_tool_names,
             provider_callable_tool_names,
             unknown_or_invisible_reject_count,
+            remaining_model_steps,
         } = input;
+        // The declared tools and incoming names are both canonical here. Select
+        // the interactive call before either the serial or read-only paths run.
+        let interaction_batch = InteractionBatch::select(&tool_calls, |call| {
+            matches!(call.tool_name.as_str(), "ask_user_question" | "plan.submit")
+                && visible_tool_names
+                    .as_ref()
+                    .is_some_and(|tools| tools.contains(&call.tool_name))
+        })?;
         messages.push(ModelMessage::assistant_tool_calls(tool_calls.clone()));
+        if let Some(batch) = interaction_batch {
+            return match runtime.handle_interaction_batch(
+                &turn_context, &session, &executing_task, &batch, messages,
+                *next_sequence_no, approval_source, remaining_model_steps,
+                *unknown_or_invisible_reject_count,
+            ).await? {
+                Ok(result) => Ok(LegacyModelToolCallsOutcome::Complete(result)),
+                Err(message) => {
+                    messages.extend(batch.complete(message)?);
+                    Ok(LegacyModelToolCallsOutcome::Continue { task: executing_task })
+                }
+            };
+        }
         for batch in partition_tool_call_batches(tool_calls) {
             let (batch_calls, prefetched) = match batch {
                 ToolCallBatch::ParallelReadOnly(calls) => {
@@ -294,6 +334,7 @@ impl ModelToolCallOutcomeService {
                 ToolCallBatch::Sequential(single) => (vec![single], vec![None]),
             };
             for (tool_call, maybe_res) in batch_calls.into_iter().zip(prefetched.into_iter()) {
+                let provider_call_id = tool_call.tool_call_id.clone();
                 let prefetched_entry = maybe_res.map(|res| {
                     (
                         tool_call.tool_name.clone(),
@@ -346,13 +387,20 @@ impl ModelToolCallOutcomeService {
                             }
                         }
                         ModelToolCallOutcomeOrchestrator::apply_executed_model_tool_call_outcome(
-                            &mut executing_task,
-                            messages,
-                            next_sequence_no,
-                            outcome,
+                            &mut executing_task, messages, next_sequence_no, outcome,
                         );
                     }
                     RegisteredToolCallAppOutcome::WaitingApproval(approval) => {
+                        if turn_context.interaction_claim().is_some() {
+                            turn_context.save_interaction_approval_replay(
+                                crate::session::cancellation::InteractionApprovalReplay {
+                                    messages: messages.clone(),
+                                    tool_call_id: provider_call_id,
+                                    remaining_model_steps,
+                                    unknown_or_invisible_reject_count: *unknown_or_invisible_reject_count,
+                                },
+                            );
+                        }
                         let turn_id = executing_task.turn_id.clone();
                         return Ok(ModelToolCallOutcomeOrchestrator::complete_waiting_approval(
                             &session,

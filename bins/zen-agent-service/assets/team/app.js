@@ -274,7 +274,10 @@
       activeSession.replaceChildren();
       const sPanel=panel(activeSession,`会话 · ${sid.slice(0,8)}`,'支持 SSE 实时流式同步与断线轮询回退、停止生成、审批工具执行与产物保存。');
       const headerRow=el('div',undefined,'actions'), approvalsBox=el('div'), msgBox=el('div'), tasksBox=el('div'), artifactsBox=el('div');
+      const interactionBox=el('div'), todoBox=el('div'), interactionPath=`/api/v1/sessions/${encodeURIComponent(sid)}/interactions`;
+      let interaction=null, renderedInteraction=null, supportsInteractions=false, planMode=false;
       let timer=null, activeGen=epoch, posting=false, pollActive=false, detailRequest=null, retryPrompt=null, sse=null;
+      let todoRevision=0, detailRefreshPending=false;
       const artifactControls=new Map(); let artifactSignature=null;
       function appendInlineMd(parent, line) {
         const parts = String(line).split(/(`[^`]+`|\*\*[^*]+\*\*)/g);
@@ -331,10 +334,13 @@
         if (sse || typeof EventSource !== 'function' || !sPanel.isConnected || activeGen !== epoch) return;
         try {
           sse = new EventSource(`/api/v1/sessions/${encodeURIComponent(sid)}/events`);
-          sse.addEventListener('runtime_event', () => {
+          const refreshOnEvent = () => {
             if (!sPanel.isConnected || activeGen !== epoch) { closeSse(); return; }
-            refreshDetail().catch(() => {});
-          });
+            if (detailRequest) detailRefreshPending=true;
+            else refreshDetail().catch(() => {});
+          };
+          sse.addEventListener('runtime_event', refreshOnEvent);
+          sse.addEventListener('open', refreshOnEvent);
           sse.onerror = () => { if (!sPanel.isConnected || activeGen !== epoch) closeSse(); };
         } catch (_) { closeSse(); }
       }
@@ -351,11 +357,94 @@
         if (!sPanel.isConnected || activeGen !== epoch) { closeSse(); return; }
         if (detailRequest) return detailRequest;
         detailRequest=loadDetail();
-        try { await detailRequest; } finally { detailRequest=null; scheduleRefresh(); }
+        try { await detailRequest; } finally {
+          detailRequest=null;
+          if (detailRefreshPending) {
+            detailRefreshPending=false;
+            refreshDetail().catch(() => {});
+          } else scheduleRefresh();
+        }
+      }
+      function renderExecutionTodo(todo) {
+        if (!Number.isSafeInteger(todo?.revision) || todo.revision<=todoRevision || !Array.isArray(todo.items)) return;
+        todoRevision=todo.revision;
+        todoBox.replaceChildren(el('h3','执行清单'));
+        if (!todo.items.length) { todoBox.append(el('p','执行清单为空','muted')); return; }
+        const list=el('ul');
+        const statuses={pending:'待办',in_progress:'进行中',completed:'已完成'};
+        for (const item of todo.items) list.append(el('li',`${statuses[item.status]} · ${item.text}`));
+        todoBox.append(list);
+      }
+      function renderInteraction(pending) {
+        interaction=pending;
+        const signature=pending && `${pending.interaction_id}:${pending.revision}`;
+        if (renderedInteraction===signature) return;
+        renderedInteraction=signature;
+        interactionBox.replaceChildren();
+        if (!pending) return;
+        const card=el('div',undefined,'approval-card');
+        const decide=async decision => {
+          try {
+            await api(`${interactionPath}/${encodeURIComponent(pending.interaction_id)}/resolve`,'POST',{
+              expected_revision:pending.revision, decision,
+            });
+          } finally {
+            if (detailRequest) await detailRequest.catch(() => {});
+            await refreshDetail();
+          }
+        };
+        if (pending.kind==='plan_review') {
+          const {plan_id,plan_revision,digest,markdown}=pending.payload;
+          const version={plan_id,plan_revision,digest};
+          card.append(el('strong',`审阅计划 · 修订 ${plan_revision}`),renderSafeMarkdown(markdown));
+          const actions=el('div',undefined,'actions');
+          actions.append(
+            button('批准计划',() => decide({kind:'approve_plan',...version}),'primary'),
+            button('取消审阅',() => decide({kind:'cancel_interaction'})),
+          );
+          card.append(actions);
+          form(card,'退回修改',f => ({feedback:textarea(f,'修改意见','')}),values => {
+            const feedback=values.feedback.value.trim();
+            if (!feedback) throw Error('请输入修改意见');
+            return decide({kind:'return_plan',...version,feedback});
+          });
+          interactionBox.append(card);
+          return;
+        }
+        if (pending.kind!=='question') return;
+        const question=pending.payload;
+        card.append(el('strong',question.question));
+        const options=question.options ?? [];
+        const actions=el('div',undefined,'actions');
+        for (const option of options) actions.append(button(option.label,() => decide({kind:'choose_option',option_id:option.id}),'primary'));
+        actions.append(button('取消问询',() => decide({kind:'cancel_interaction'})));
+        card.append(actions);
+        if (!options.length || question.allow_free_text) {
+          form(card,'发送回答',f => ({answer:textarea(f,'回答','')}),values => {
+            const text=values.answer.value.trim();
+            if (!text) throw Error('请输入回答');
+            return decide({kind:'answer_text',text});
+          });
+        }
+        interactionBox.append(card);
       }
       async function loadDetail() {
         const d=await api(`/api/v1/sessions/${encodeURIComponent(sid)}`);
         if (!sPanel.isConnected || activeGen !== epoch) return;
+        renderExecutionTodo(d.execution_todo);
+        try {
+          const pending=await api(`${interactionPath}/pending`);
+          if (!sPanel.isConnected || activeGen !== epoch) return;
+          supportsInteractions=Object.hasOwn(pending ?? {}, 'interaction');
+          renderInteraction(pending?.interaction ?? null);
+        } catch (error) {
+          if (error.status!==404 && error.status!==501) throw error;
+          supportsInteractions=false;
+        }
+        planMode=d.plan_mode===true;
+        planToggle.hidden=!Object.hasOwn(d,'plan_mode');
+        planToggle.textContent=planMode ? '退出规划模式' : '进入规划模式';
+        planToggle.disabled=interaction?.kind==='plan_review';
         approvalsBox.replaceChildren();
         for (const req of d.pending_approvals) {
           const card=el('div',undefined,'approval-card');
@@ -410,10 +499,16 @@
             return [el('span',a.artifact_id,'mono'),a.size,wrap];
           }));
         }
-        pollActive=d.tasks.some(t => ['QUEUED','PLANNED','EXECUTING','WAITING_TOOL','WAITING_APPROVAL'].includes(t.lifecycle_state));
+        pollActive=d.tasks.some(t => ['QUEUED','PLANNED','EXECUTING','WAITING_TOOL','WAITING_APPROVAL','WAITING_INTERACTION'].includes(t.lifecycle_state));
       }
+      const planToggle=button('进入规划模式',async () => {
+        await api(`/api/v1/sessions/${encodeURIComponent(sid)}/plan-mode`,'POST',{enabled:!planMode});
+        await refreshDetail();
+      });
+      planToggle.hidden=true;
       headerRow.append(
         button('刷新对话',refreshDetail),
+        planToggle,
         button('停止生成',async () => {
           const res = await api(`/api/v1/sessions/${encodeURIComponent(sid)}/cancel`, 'POST');
           notice(res.cancelled ? '已请求停止当前任务' : '当前没有可停止的运行中任务');
@@ -421,14 +516,15 @@
         },'danger'),
         el('span',`Session ID: ${sid}`,'mono')
       );
-      sPanel.append(headerRow,el('h3','待决审批'),approvalsBox,el('h3','对话记录'),msgBox);
+      sPanel.append(headerRow,interactionBox,todoBox,el('h3','待决审批'),approvalsBox,el('h3','对话记录'),msgBox);
       form(sPanel,'发送消息',f => ({prompt:textarea(f,'输入指令或消息','向助手发送工作指令…')}),async values => {
         const text=values.prompt.value.trim(); if (!text) throw Error('请输入消息内容');
+        if (interaction) throw Error('请先处理当前交互');
         if (retryPrompt?.text !== text) retryPrompt={text,turn_id:crypto.randomUUID()};
         posting=true; refreshDetail().catch(() => {});
         try {
           const useAsync = typeof EventSource === 'function';
-          const reply=await api(`/api/v1/sessions/${encodeURIComponent(sid)}/prompts`,'POST',{prompt_text:text,turn_id:retryPrompt.turn_id,...(useAsync ? {async_mode:true} : {})});
+          const reply=await api(`/api/v1/sessions/${encodeURIComponent(sid)}/prompts`,'POST',{prompt_text:text,turn_id:retryPrompt.turn_id,...(useAsync ? {async_mode:true} : {}),...(supportsInteractions ? {interaction_capabilities:['QUESTION','PLAN_REVIEW']} : {})});
           retryPrompt=null;
           if (!sPanel.isConnected || activeGen!==epoch) return; values.prompt.value='';
           notice(reply.accepted ? '消息已受理，正在实时同步输出…' : (reply.approval_request_id ? '任务已暂停等待审批，请核对上方审批卡片' : '消息已处理完成'));
@@ -456,6 +552,7 @@
         }
       });
       sPanel.append(el('h3','任务与执行状态'),tasksBox,el('h3','本会话产物（Artifacts）'),artifactsBox);
+      ensureSse();
       await refreshDetail();
     }
     async function refreshSessions(cursor=sessionCursor) {

@@ -28,6 +28,27 @@ struct TurnCaptureService {
 
 #[tonic::async_trait]
 impl SessionControl for TurnCaptureService {
+
+    async fn set_session_plan_mode(
+        &self,
+        _: tonic::Request<zen_agent_proto::control::SetSessionPlanModeRequest>,
+    ) -> Result<tonic::Response<zen_agent_proto::control::SetSessionPlanModeReply>, tonic::Status> {
+        Err(tonic::Status::unimplemented("plan mode test server"))
+    }
+
+    async fn get_pending_turn_interaction(
+        &self,
+        _: tonic::Request<zen_agent_proto::control::GetPendingTurnInteractionRequest>,
+    ) -> Result<tonic::Response<zen_agent_proto::control::GetPendingTurnInteractionReply>, tonic::Status> {
+        Err(tonic::Status::unimplemented("turn interactions"))
+    }
+
+    async fn resolve_turn_interaction(
+        &self,
+        _: tonic::Request<zen_agent_proto::control::ResolveTurnInteractionRequest>,
+    ) -> Result<tonic::Response<zen_agent_proto::control::ResolveTurnInteractionReply>, tonic::Status> {
+        Err(tonic::Status::unimplemented("turn interactions"))
+    }
     type WatchSessionEventsStream =
         Pin<Box<dyn Stream<Item = Result<WatchSessionEventsReply, Status>> + Send>>;
 

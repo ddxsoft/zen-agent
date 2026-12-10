@@ -171,6 +171,19 @@ pub struct RuntimeEventSnapshot {
     pub stream_terminal: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
+pub struct ExecutionTodoSnapshot {
+    pub revision: u64,
+    pub items: Vec<ExecutionTodoItemSnapshot>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
+pub struct ExecutionTodoItemSnapshot {
+    pub id: String,
+    pub text: String,
+    pub status: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[allow(clippy::large_enum_variant)] // Public snapshot layout is retained for API compatibility.
 pub enum RuntimeApprovalEventSnapshot {
@@ -203,6 +216,13 @@ pub enum RuntimeEventPayloadError {
 }
 
 impl RuntimeEventSnapshot {
+    pub fn parse_execution_todo(&self) -> Result<ExecutionTodoSnapshot, RuntimeEventPayloadError> {
+        if self.event_type != "ExecutionTodoChanged" {
+            return Err(RuntimeEventPayloadError::Malformed);
+        }
+        serde_json::from_str(&self.payload_json).map_err(|_| RuntimeEventPayloadError::Malformed)
+    }
+
     pub fn parse_approval_event(
         &self,
     ) -> Result<RuntimeApprovalEventSnapshot, RuntimeEventPayloadError> {

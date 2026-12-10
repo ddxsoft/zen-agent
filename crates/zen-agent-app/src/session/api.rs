@@ -7,12 +7,29 @@ pub struct TrustedIngressContext {
     origin: Option<zen_agent_domain::ExecutionOrigin>,
     local_reusable: bool,
     acp_ack: bool,
+    interaction_capabilities: Vec<zen_agent_domain::InteractionKind>,
     // Set only by observed local transport provenance; persisted restrictions
     // cannot restore current-turn history authority.
     history_local_provenance: bool,
 }
 
 impl TrustedIngressContext {
+    pub fn with_interaction_capabilities(mut self, capabilities: Vec<zen_agent_domain::InteractionKind>) -> Self {
+        self.interaction_capabilities = capabilities;
+        self
+    }
+
+    pub(crate) fn interaction_capabilities(&self, owner: zen_agent_domain::UserId) -> &[zen_agent_domain::InteractionKind] {
+        use zen_agent_domain::{ExecutionOrigin, UserId};
+        let allowed = if owner == UserId::local_single_user() {
+            self.allows_history()
+        } else {
+            self.actor.as_ref().is_some_and(|actor| actor.user_id() == owner)
+                && matches!(self.origin, Some(ExecutionOrigin::RemoteHttp | ExecutionOrigin::RemoteSse))
+        };
+        if allowed { &self.interaction_capabilities } else { &[] }
+    }
+
     pub fn with_actor(mut self, actor: zen_agent_domain::ActorContext) -> anyhow::Result<Self> {
         anyhow::ensure!(
             actor.user_id() != zen_agent_domain::UserId::local_single_user()
@@ -41,6 +58,7 @@ impl TrustedIngressContext {
             origin: Some(zen_agent_domain::ExecutionOrigin::LocalInteractive),
             local_reusable: true,
             acp_ack: false,
+            interaction_capabilities: Vec::new(),
             history_local_provenance: true,
         })
     }
@@ -67,6 +85,7 @@ impl TrustedIngressContext {
             origin: Some(origin),
             local_reusable: false,
             acp_ack: origin == zen_agent_domain::ExecutionOrigin::Acp,
+            interaction_capabilities: Vec::new(),
             history_local_provenance: false,
         }
     }
@@ -80,6 +99,7 @@ impl TrustedIngressContext {
             origin: None,
             local_reusable: false,
             acp_ack: false,
+            interaction_capabilities: Vec::new(),
             history_local_provenance: false,
         }
     }
@@ -139,6 +159,7 @@ impl TrustedIngressContext {
                 origin: Some(zen_agent_domain::ExecutionOrigin::LocalInteractive),
                 local_reusable: true,
                 acp_ack: false,
+                interaction_capabilities: Vec::new(),
                 history_local_provenance: false,
             },
             zen_agent_domain::SessionAuthorityRestriction::Unclassified => {

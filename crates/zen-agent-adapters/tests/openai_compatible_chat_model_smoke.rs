@@ -239,21 +239,28 @@ async fn openai_compatible_chat_model_maps_tool_replay_messages_and_decodes_tool
         _ => panic!("expected tool calls"),
     }
 
+    let calls = vec![
+        ModelToolCall {
+            tool_call_id: "call_1".to_owned(),
+            tool_name: "native.echo".to_owned(),
+            arguments_json: r#"{"text":"hello"}"#.to_owned(),
+        },
+        ModelToolCall {
+            tool_call_id: "call_question".to_owned(),
+            tool_name: "ask_user_question".to_owned(),
+            arguments_json: r#"{"question":"Which format?"}"#.to_owned(),
+        },
+    ];
+    let batch = zen_agent_domain::InteractionBatch::select(&calls, |call| call.tool_name == "ask_user_question")?.unwrap();
+    let mut messages = vec![ModelMessage::user("hello"), ModelMessage::assistant_tool_calls(calls)];
+    messages.extend(batch.complete(ModelMessage::tool(
+        "call_question",
+        Some("ask_user_question".to_owned()),
+        r#"{"status":"answered","text":"Markdown"}"#,
+    ))?);
     let second = model
         .complete(ChatCompletionRequest {
-            messages: vec![
-                ModelMessage::user("hello"),
-                ModelMessage::assistant_tool_calls(vec![ModelToolCall {
-                    tool_call_id: "call_1".to_owned(),
-                    tool_name: "native.echo".to_owned(),
-                    arguments_json: "{\"text\":\"hello\"}".to_owned(),
-                }]),
-                ModelMessage::tool(
-                    "call_1",
-                    Some("native.echo".to_owned()),
-                    "{\"echoed_text\":\"hello\"}",
-                ),
-            ],
+            messages,
             tools,
         })
         .await?;
@@ -303,8 +310,16 @@ async fn openai_compatible_chat_model_maps_tool_replay_messages_and_decodes_tool
     let second_body: serde_json::Value = serde_json::from_slice(&requests[1].body)?;
     assert_eq!(second_body["messages"][1]["role"], "assistant");
     assert_eq!(second_body["messages"][1]["tool_calls"][0]["id"], "call_1");
-    assert_eq!(second_body["messages"][2]["role"], "tool");
-    assert_eq!(second_body["messages"][2]["tool_call_id"], "call_1");
+    let messages = second_body["messages"].as_array().unwrap();
+    let declarations = messages[1]["tool_calls"].as_array().unwrap();
+    let results = &messages[2..];
+    assert_eq!(results.len(), 2);
+    for (declaration, result) in declarations.iter().zip(results) {
+        assert_eq!(result["role"], "tool");
+        assert_eq!(result["tool_call_id"], declaration["id"]);
+    }
+    assert_eq!(serde_json::from_str::<serde_json::Value>(results[0]["content"].as_str().unwrap())?["reason_code"], "interaction.batch_skipped");
+    assert_eq!(serde_json::from_str::<serde_json::Value>(results[1]["content"].as_str().unwrap())?["text"], "Markdown");
     Ok(())
 }
 

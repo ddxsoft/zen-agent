@@ -11,6 +11,7 @@ pub const APPROVAL_EXPIRY_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
 pub struct ApprovalExpirySupervisor {
     stop_tx: watch::Sender<bool>,
     task: JoinHandle<()>,
+    interactions: JoinHandle<()>,
 }
 
 impl ApprovalExpirySupervisor {
@@ -40,6 +41,27 @@ impl ApprovalExpirySupervisor {
         }
 
         let (stop_tx, mut stop_rx) = watch::channel(false);
+        let mut interaction_stop = stop_rx.clone();
+        let interaction_app = app.clone();
+        let interactions = tokio::spawn(async move {
+            let mut interval = tokio::time::interval(std::time::Duration::from_secs(1));
+            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            loop {
+                tokio::select! {
+                    _ = interaction_stop.changed() => break,
+                    _ = interval.tick() => {
+                        tokio::select! {
+                            _ = interaction_stop.changed() => break,
+                            result = interaction_app.resume_one_turn_interaction() => {
+                                if result.is_err() {
+                                    tracing::warn!(reason_code = "interaction.recovery.tick_failed");
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        });
         let task = tokio::spawn(async move {
             let mut interval = tokio::time::interval(APPROVAL_EXPIRY_INTERVAL);
             interval.tick().await;
@@ -76,7 +98,7 @@ impl ApprovalExpirySupervisor {
                 }
             }
         });
-        Ok(Self { stop_tx, task })
+        Ok(Self { stop_tx, task, interactions })
     }
 
     pub fn stop_signal(&self) -> watch::Sender<bool> {
@@ -93,6 +115,7 @@ impl ApprovalExpirySupervisor {
             task.abort();
             tracing::warn!(reason_code = "approval.expiry.shutdown_timeout");
         }
+        let _ = self.interactions.await;
     }
 }
 

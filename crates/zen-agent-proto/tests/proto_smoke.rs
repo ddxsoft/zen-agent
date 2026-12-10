@@ -1964,6 +1964,7 @@ fn channel_delivery_worker_status_snapshot_is_redaction_safe() {
 #[test]
 fn proto_exposes_direct_prompt_skill_injection_contract() {
     let submit = SubmitPromptRequest {
+        interaction_capabilities: Vec::new(),
         session_id: "session-1".to_owned(),
         prompt_text: "summarize".to_owned(),
         skill_names: vec!["skill.safe-execution".to_owned()],
@@ -1984,6 +1985,7 @@ fn proto_exposes_direct_prompt_skill_injection_contract() {
 #[test]
 fn submit_prompt_turn_correlation_uses_frozen_additive_fields() {
     let submit = SubmitPromptRequest {
+        interaction_capabilities: Vec::new(),
         session_id: "session-1".to_owned(),
         prompt_text: "hello".to_owned(),
         skill_names: Vec::new(),

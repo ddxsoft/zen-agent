@@ -214,6 +214,9 @@ impl TaskService {
         match task.lifecycle_state {
             TaskLifecycleState::Queued | TaskLifecycleState::Planned => {}
             TaskLifecycleState::WaitingApproval => {}
+            TaskLifecycleState::WaitingInteraction => {
+                return Err(anyhow!("interaction.cancel_turn_required"));
+            }
             TaskLifecycleState::Completed
             | TaskLifecycleState::Failed
             | TaskLifecycleState::Canceled => return Err(anyhow!("task already terminal")),

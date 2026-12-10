@@ -305,6 +305,26 @@ impl ChatSessionDriver {
         .await
     }
 
+    pub async fn submit_interactive_prompt(
+        &self,
+        prompt_text: impl Into<String>,
+        capabilities: &[crate::InteractionCapability],
+    ) -> Result<SubmitPromptSnapshot, ClientError> {
+        let command = self.submit_command(prompt_text);
+        crate::submit_prompt_with_interactions(
+            self.endpoint.clone(), command.session_id, String::new(), command.prompt_text,
+            command.skill_names, capabilities,
+        ).await
+    }
+
+    pub async fn pending_interaction(&self) -> Result<Option<crate::PendingTurnInteraction>, ClientError> {
+        crate::fetch_pending_turn_interaction(&self.endpoint, &self.session_id).await
+    }
+
+    pub async fn execution_todo(&self) -> Result<Option<crate::snapshots::ExecutionTodoSnapshot>, ClientError> {
+        crate::session::fetch_execution_todo(&self.endpoint, &self.session_id).await
+    }
+
     pub async fn watch_events(
         &self,
         after_sequence_no: u64,

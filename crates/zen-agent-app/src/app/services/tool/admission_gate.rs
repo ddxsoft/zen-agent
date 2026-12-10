@@ -38,6 +38,38 @@ use super::container_dispatcher::process::trusted_mcp_process_session_context;
 use super::ToolService;
 
 impl ToolService {
+    pub(crate) async fn admit_interaction_call(
+        &self,
+        session: &zen_agent_domain::SessionRecord,
+        task: &zen_agent_domain::TaskRecord,
+        turn: &TurnExecutionContext,
+        call: &zen_agent_domain::ModelToolCall,
+    ) -> Result<String> {
+        use crate::app::tool_hooks::{PreToolUseHookInput, PreToolUseOutcome};
+        self.authorize_execution_context(session, task, Some(turn)).await?;
+        let spec = self.resolve_registered_tool(session, &call.tool_name, Some(turn)).await?
+            .filter(|spec| spec.source == ToolSource::StaticBuiltin && spec.availability == zen_agent_domain::ToolAvailability::Available)
+            .ok_or_else(|| anyhow!("interaction.tool_unavailable"))?;
+        let outcome = self.deps.tool_hooks.run_pre_tool_use(PreToolUseHookInput {
+            session_id: session.session_id.0.to_string(),
+            task_id: task.task_id.0.to_string(),
+            tool_name: call.tool_name.clone(),
+            input_json: call.arguments_json.clone(),
+            permission_level: spec.permission_level.clone(),
+            plan_mode: self.session_plan_mode(&session.session_id).await?,
+        }).await?;
+        let PreToolUseOutcome::Proceed { input_json, .. } = outcome else {
+            anyhow::bail!("interaction.tool_blocked");
+        };
+        let request = zen_agent_domain::ToolPolicyRequest::for_tool(
+            session.workspace_id.clone(), session.session_id.0.to_string(), task.task_id.0.to_string(), call.tool_name.clone(), 1,
+        ).with_registered_tool(&spec);
+        let decision = self.deps.policy.evaluate_tool_request(request).await?;
+        anyhow::ensure!(decision.outcome == PolicyDecisionOutcome::Allow, "interaction.tool_blocked");
+        turn.checkpoint()?;
+        Ok(input_json)
+    }
+
     pub(crate) async fn stdio_config(
         &self,
         workspace: &str,
@@ -321,6 +353,10 @@ impl ToolService {
         completion_mode: String,
         approval_source: zen_agent_domain::ApprovalSource,
     ) -> Result<ToolCallExecutionOutcome> {
+        anyhow::ensure!(
+            zen_agent_domain::InteractionKind::for_tool(&tool_prompt.requested_tool_name).is_none(),
+            "interaction.model_batch_required"
+        );
         self.authorize_execution_context(&session, &executing_task, turn_context.as_ref())
             .await?;
         let registered_tool = self
@@ -370,10 +406,7 @@ impl ToolService {
                 }
             })
             .unwrap_or(ToolPermissionLevel::Write);
-        let plan_mode_active = self
-            .deps
-            .plan_mode
-            .is_plan_mode(&session.session_id.0.to_string());
+        let plan_mode_active = self.session_plan_mode(&session.session_id).await?;
         if !already_prefetched {
             match self
                 .deps

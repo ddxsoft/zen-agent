@@ -4354,6 +4354,7 @@ async fn submit_prompt(endpoint: String, session_id: String, prompt_text: &str) 
     let mut client = SessionControlClient::connect(endpoint).await?;
     client
         .submit_prompt(SubmitPromptRequest {
+            interaction_capabilities: Vec::new(),
             session_id,
             turn_id: String::new(),
             prompt_text: prompt_text.to_owned(),
@@ -4375,6 +4376,7 @@ async fn submit_prompt_and_return_task(
     let mut client = SessionControlClient::connect(endpoint).await?;
     let reply = client
         .submit_prompt(SubmitPromptRequest {
+            interaction_capabilities: Vec::new(),
             session_id,
             turn_id: String::new(),
             prompt_text: prompt_text.to_owned(),

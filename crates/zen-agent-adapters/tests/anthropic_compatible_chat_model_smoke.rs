@@ -231,17 +231,29 @@ async fn anthropic_tool_replay_maps_assistant_tool_use_and_tool_result() -> Resu
         Duration::from_secs(5),
     )?;
 
+    let mut messages = vec![ModelMessage::user("hello")];
+    let calls = vec![
+        ModelToolCall {
+            tool_call_id: "toolu_1".to_owned(),
+            tool_name: "native.echo".to_owned(),
+            arguments_json: r#"{"text":"hello"}"#.to_owned(),
+        },
+        ModelToolCall {
+            tool_call_id: "toolu_question".to_owned(),
+            tool_name: "ask_user_question".to_owned(),
+            arguments_json: r#"{"question":"Which format?"}"#.to_owned(),
+        },
+    ];
+    let batch = zen_agent_domain::InteractionBatch::select(&calls, |call| call.tool_name == "ask_user_question")?.unwrap();
+    messages.push(ModelMessage::assistant_tool_calls(calls));
+    messages.extend(batch.complete(ModelMessage::tool(
+        "toolu_question",
+        Some("ask_user_question".to_owned()),
+        r#"{"status":"answered","text":"Markdown"}"#,
+    ))?);
     let result = model
         .complete(ChatCompletionRequest {
-            messages: vec![
-                ModelMessage::user("hello"),
-                ModelMessage::assistant_tool_calls(vec![ModelToolCall {
-                    tool_call_id: "toolu_1".to_owned(),
-                    tool_name: "native.echo".to_owned(),
-                    arguments_json: r#"{"text":"hello"}"#.to_owned(),
-                }]),
-                ModelMessage::tool("toolu_1", Some("native.echo".to_owned()), "hello"),
-            ],
+            messages,
             tools: vec![echo_tool()],
         })
         .await?;
@@ -261,14 +273,15 @@ async fn anthropic_tool_replay_maps_assistant_tool_use_and_tool_result() -> Resu
         })
     );
     assert_eq!(body["messages"][2]["role"], "user");
-    assert_eq!(
-        body["messages"][2]["content"][0],
-        serde_json::json!({
-            "type": "tool_result",
-            "tool_use_id": "toolu_1",
-            "content": "hello"
-        })
-    );
+    let declarations = body["messages"][1]["content"].as_array().unwrap();
+    let results = body["messages"][2]["content"].as_array().unwrap();
+    assert_eq!(results.len(), 2);
+    for (declaration, result) in declarations.iter().zip(results) {
+        assert_eq!(result["type"], "tool_result");
+        assert_eq!(result["tool_use_id"], declaration["id"]);
+    }
+    assert_eq!(serde_json::from_str::<serde_json::Value>(results[0]["content"].as_str().unwrap())?["reason_code"], "interaction.batch_skipped");
+    assert_eq!(serde_json::from_str::<serde_json::Value>(results[1]["content"].as_str().unwrap())?["text"], "Markdown");
     Ok(())
 }
 

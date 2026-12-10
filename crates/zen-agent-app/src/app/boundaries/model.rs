@@ -722,7 +722,12 @@ impl ModelCallStartRuntimePort for RuntimeArchitecture {
     ) -> anyhow::Result<crate::task::workflow::visible_tools::VisibleToolResolution> {
         self.services
             .tool
-            .resolve_visible_tools_for_session(session, prompt_mode, Some(turn))
+            .resolve_visible_tools_for_session(
+                session,
+                prompt_mode,
+                Some(turn),
+                self.model_call_capabilities().1,
+            )
             .await
     }
 
@@ -1747,6 +1752,7 @@ impl PromptSubmitExecutor for RuntimeArchitecture {
                     .options()
                     .max_model_tool_turns
                     .unwrap_or(MAX_MODEL_TOOL_TURNS),
+                unknown_or_invisible_reject_count: 0,
                 context_planning_seed: input.context_planning_seed,
                 context_evidence_base: input.context_evidence_base,
             },

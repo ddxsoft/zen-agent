@@ -143,6 +143,7 @@ fn resync_and_incremental_merge_keep_the_complete_store() {
             tool: None,
             approval: None,
             error: None,
+            execution_todo: None,
             approval_event: None,
         })),
     );
@@ -173,6 +174,7 @@ fn resync_and_incremental_merge_keep_the_complete_store() {
             tool: None,
             approval: None,
             error: None,
+            execution_todo: None,
             approval_event: None,
         })),
     );

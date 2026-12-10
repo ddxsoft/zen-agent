@@ -70,7 +70,18 @@ impl SessionAppRuntimeBoundary for RuntimeArchitecture {
 
     async fn cancel_turn(&self, input: CancelTurnInput) -> anyhow::Result<CancelTurnResult> {
         use crate::session::cancellation::{CancelRegistration, TURN_CANCELLATION_DEADLINE};
-        match self.turn_cancellations.request_cancel(input)? {
+        match self.turn_cancellations.request_cancel(input.clone())? {
+            CancelRegistration::Immediate(mut result) if result.outcome == crate::CancelTurnOutcome::NotFound => {
+                let session_id = SessionId(Uuid::parse_str(&input.session_id)?);
+                if let Some(session) = self.repos.core.sessions.get_session(&session_id).await? {
+                    if let Some(sequence) = self.repos.core.interactions.cancel_interaction_turn(&session_id, session.owner_id, &input.turn_id, &input.request_id, &input.reason, OffsetDateTime::now_utc()).await? {
+                        result.outcome = crate::CancelTurnOutcome::Accepted;
+                        result.terminal_state = Some("CANCELLED".to_owned());
+                        result.last_event_sequence = sequence;
+                    }
+                }
+                Ok(result)
+            }
             CancelRegistration::Immediate(result) => Ok(result),
             CancelRegistration::Accepted {
                 context,
@@ -84,6 +95,11 @@ impl SessionAppRuntimeBoundary for RuntimeArchitecture {
                     Ok(()) => {
                         let finalization = async {
                             let session_id = SessionId(Uuid::parse_str(context.session_id())?);
+                            if let Some(session) = self.repos.core.sessions.get_session(&session_id).await? {
+                                if let Some(sequence) = self.repos.core.interactions.cancel_interaction_turn(&session_id, session.owner_id, context.turn_id(), &request_id, &reason, OffsetDateTime::now_utc()).await? {
+                                    return self.turn_cancellations.complete_cancel(&context, &request_id, sequence);
+                                }
+                            }
                             let mut convergence = self
                                 .services
                                 .task

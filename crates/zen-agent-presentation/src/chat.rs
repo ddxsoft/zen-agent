@@ -65,6 +65,7 @@ pub enum ChatEventPayload {
         to_state: String,
         reason: String,
     },
+    ExecutionTodoChanged(zen_agent_client::snapshots::ExecutionTodoSnapshot),
     Unknown {
         event_type: String,
     },
@@ -102,6 +103,7 @@ impl ChatEventPayload {
             }
             Self::ToolCall { .. } => "ToolCallCompleted",
             Self::TaskStateChanged { .. } => "TaskStateChanged",
+            Self::ExecutionTodoChanged(_) => "ExecutionTodoChanged",
             Self::Unknown { event_type }
             | Self::Malformed { event_type }
             | Self::MissingField { event_type, .. } => event_type,
@@ -281,6 +283,11 @@ pub fn project_chat_event(
             to_state,
             reason,
         } => project_task_event(event, task_id, from_state, to_state, reason, session),
+        ChatEventPayload::ExecutionTodoChanged(_) => PresentationDocument {
+            schema_version: PRESENTATION_SCHEMA_VERSION,
+            blocks: Vec::new(),
+            warnings: Vec::new(),
+        },
         ChatEventPayload::Unknown { event_type } => {
             unknown_document(project_unknown_runtime_event(event_type, event.sequence_no))
         }

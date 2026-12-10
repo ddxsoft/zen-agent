@@ -152,6 +152,7 @@ fn state_with_correlated_approval() -> AppState {
             tool: None,
             approval: Some(approval_block()),
             error: None,
+            execution_todo: None,
             approval_event: Some(ApprovalEventUpdate {
                 request_id: "request-1".to_owned(),
                 kind: ApprovalEventKind::Required,
@@ -311,6 +312,7 @@ fn applied_batches_never_reduce_the_sequence_cursor() {
             tool: None,
             approval: None,
             error: None,
+            execution_todo: None,
             approval_event: None,
         })),
     );

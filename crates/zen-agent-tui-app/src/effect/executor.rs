@@ -36,6 +36,9 @@ pub fn submit_prompt_disposition(
     task_lifecycle_state: &str,
     approval_request_id: &str,
 ) -> Option<SubmitDisposition> {
+    if eq_ignore_ascii(task_lifecycle_state, "WAITING_INTERACTION") {
+        return Some(SubmitDisposition::WaitingInteraction);
+    }
     if !approval_request_id.is_empty()
         || eq_ignore_ascii(lifecycle_state, "WAITING_APPROVAL")
         || eq_ignore_ascii(task_lifecycle_state, "WAITING_APPROVAL")
@@ -352,6 +355,9 @@ pub fn effect_failure_code(kind: &EffectKind) -> EffectFailureCode {
         EffectKind::CreateSession => EffectFailureCode::CreateSessionFailed,
         EffectKind::ListSessions => EffectFailureCode::ListSessionsFailed,
         EffectKind::LoadSession { .. } => EffectFailureCode::LoadSessionFailed,
+        EffectKind::LoadPendingInteraction { .. } => EffectFailureCode::OperatorFetchFailed,
+        EffectKind::LoadExecutionTodo { .. } => EffectFailureCode::OperatorFetchFailed,
+        EffectKind::ResolveInteraction { .. } | EffectKind::SetSessionPlanMode { .. } => EffectFailureCode::OperatorMutationFailed,
         EffectKind::WatchEvents { .. } => EffectFailureCode::WatchFailed,
         EffectKind::SubmitPrompt { .. } => EffectFailureCode::SubmitFailed,
         EffectKind::InterruptSession { .. } => EffectFailureCode::InterruptFailed,
@@ -637,6 +643,26 @@ impl EffectHandler for TypedClientEffectHandler {
                     Err(error) => Err(error),
                 }
             }
+            EffectKind::LoadPendingInteraction { session_id } => {
+                zen_agent_client::fetch_pending_turn_interaction(&self.endpoint, &session_id)
+                    .await.map(EffectResult::PendingInteractionLoaded)
+            }
+            EffectKind::LoadExecutionTodo { session_id } => {
+                ChatSessionDriver::new(&self.endpoint, session_id).execution_todo().await
+                    .map(EffectResult::ExecutionTodoLoaded)
+            }
+            EffectKind::ResolveInteraction { interaction, answer } => {
+                let decision = zen_agent_client::parse_turn_interaction_decision(&interaction, &answer);
+                let succeeded = match decision {
+                    Some(decision) => zen_agent_client::resolve_turn_interaction(&self.endpoint, &interaction, decision).await.is_ok(),
+                    None => false,
+                };
+                Ok(EffectResult::InteractionResolved { interaction_id: interaction.interaction_id, succeeded })
+            }
+            EffectKind::SetSessionPlanMode { session_id, enabled } => {
+                zen_agent_client::set_session_plan_mode(&self.endpoint, &session_id, enabled)
+                    .await.map(|enabled| EffectResult::SessionPlanModeChanged { enabled })
+            }
             EffectKind::ResyncSession { session_id } => {
                 match fetch_session_transcript(self.endpoint.clone(), session_id.clone()).await {
                     Ok(snapshot) => {
@@ -728,7 +754,10 @@ impl EffectHandler for TypedClientEffectHandler {
             } => {
                 let driver = ChatSessionDriver::new(self.endpoint.clone(), session_id.clone())
                     .with_active_skills(skills);
-                match driver.submit_prompt(text).await {
+                match driver.submit_interactive_prompt(text, &[
+                    zen_agent_client::InteractionCapability::Question,
+                    zen_agent_client::InteractionCapability::PlanReview,
+                ]).await {
                     Ok(submitted) => {
                         let Some(disposition) = submit_prompt_disposition(
                             submitted.lifecycle_state.as_str(),

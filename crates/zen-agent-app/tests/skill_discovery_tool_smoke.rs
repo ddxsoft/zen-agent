@@ -1,5 +1,6 @@
 use anyhow::Result;
 use async_trait::async_trait;
+use std::sync::{Arc, Mutex};
 use zen_agent_domain::{
     ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult, ModelMessage,
     ModelMessageRole, ModelToolCall,
@@ -8,6 +9,52 @@ use zen_agent_ports::ChatModelPort;
 
 #[derive(Clone)]
 struct DiscoveryChatModel;
+
+#[derive(Clone, Default)]
+struct DiscoveryDescriptions(Arc<Mutex<Vec<zen_agent_domain::ToolSpec>>>);
+
+#[async_trait]
+impl ChatModelPort for DiscoveryDescriptions {
+    async fn complete(&self, request: ChatCompletionRequest) -> Result<ChatCompletionResult> {
+        *self.0.lock().unwrap() = request.tools;
+        Ok(ChatCompletionResult { outcome: ChatCompletionOutcome::FinalAssistantMessage {
+            assistant_message: ModelMessage::assistant("Descriptions captured"),
+        }})
+    }
+}
+
+#[tokio::test]
+async fn model_descriptions_explain_metadata_proposals_and_later_inheritance() -> Result<()> {
+    let model = DiscoveryDescriptions::default();
+    let app = discovery_builder().with_skill_discovery_tools_enabled(true)
+        .build_with_chat_model(model.clone()).await?;
+    let session = app.session().start_session().await?;
+    app.session().submit_prompt(session.session_id, "Check skill guidance".to_owned()).await?;
+    let tools = model.0.lock().unwrap();
+    let description = |name| tools.iter().find(|tool| tool.name == name).unwrap().description.as_str();
+    let recommend = description("skill.recommend");
+    assert!(recommend.contains("metadata only") && recommend.contains("skill.preview"));
+    let preview = description("skill.preview").to_ascii_lowercase();
+    for text in ["metadata only", "create or reuse", "proposal", "reason_codes", "next_action", "skillcontrol", "later turns", "skill inheritance"] {
+        assert!(preview.contains(text), "preview description lacks {text}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn preview_disabled_proposals_keep_the_metadata_and_reason() -> Result<()> {
+    let app = discovery_builder().with_skill_proposal_creation_enabled(false).build().await?;
+    let session = app.session().start_session().await?;
+    let preview = app.preview_skill_for_session_for_test(zen_agent_app::PreviewSkillForSessionRequest {
+        session_id: session.session_id,
+        skill_name: "skill.safe-execution".to_owned(),
+        intent_summary: None,
+    }).await?;
+    assert!(preview.proposal().is_none());
+    assert_eq!(preview.next_action(), &zen_agent_app::SkillPreviewNextAction::None);
+    assert!(preview.reason_codes().contains(&zen_agent_domain::SessionSkillReasonCode::ProposalCreationDisabled));
+    Ok(())
+}
 
 fn discovery_builder() -> zen_agent_app::RuntimeBuilder {
     let fixture_id = uuid::Uuid::new_v4();
@@ -143,6 +190,7 @@ async fn skill_discovery_tools_route_through_app_capability_without_activation()
         .expect("recommendation output");
     assert!(recommendation_output.contains(r#""contract_kind":"skill_recommendation""#));
     assert!(recommendation_output.contains("skill.safe-execution"));
+    assert!(serde_json::from_str::<serde_json::Value>(recommendation_output)?["proposal"].is_null());
 
     for sentinel in [
         "SKILL_BODY_SENTINEL_017_M2",

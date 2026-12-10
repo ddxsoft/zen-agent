@@ -117,6 +117,11 @@ impl SequenceProcessor {
                     | ChatEventPayload::TurnCompletedWithText { .. }
             );
             match &event.payload {
+                ChatEventPayload::ExecutionTodoChanged(todo) if event.session_id == batch.session_id => {
+                    if frame.execution_todo.as_ref().is_none_or(|current| todo.revision > current.revision) {
+                        frame.execution_todo = Some(todo.clone());
+                    }
+                }
                 ChatEventPayload::ApprovalSnapshot(snapshot) => {
                     frame.approval_event = Some(ApprovalEventUpdate {
                         request_id: snapshot.approval_request_id.clone(),
@@ -206,6 +211,9 @@ pub fn classify_safe_runtime_event(event: &RuntimeEventSnapshot) -> ChatEventInp
     }
 
     let payload = match event.event_type.as_str() {
+        "ExecutionTodoChanged" => event.parse_execution_todo()
+            .map(ChatEventPayload::ExecutionTodoChanged)
+            .unwrap_or_else(|_| ChatEventPayload::Malformed { event_type: event.event_type.clone() }),
         "ApprovalRequired" | "ApprovalResolved" => match event.parse_approval_event() {
             Ok(RuntimeApprovalEventSnapshot::Required(snapshot)) => {
                 ChatEventPayload::ApprovalSnapshot(snapshot)
@@ -341,6 +349,7 @@ pub fn classify_safe_runtime_event(event: &RuntimeEventSnapshot) -> ChatEventInp
 
 #[derive(Default)]
 struct ProjectionFrame {
+    execution_todo: Option<zen_agent_client::snapshots::ExecutionTodoSnapshot>,
     conversation: Vec<ConversationBlock>,
     stream_postures: Vec<StreamPostureUpdate>,
     task: Option<TaskStatusBlock>,
@@ -437,6 +446,7 @@ impl ProjectionFrame {
             approval: self.approval,
             error: self.error,
             approval_event: self.approval_event,
+            execution_todo: self.execution_todo,
         }
     }
 }

@@ -63,6 +63,18 @@ fn wrapped_context_lines(state: &AppState, width: usize) -> Vec<(String, ThemeRo
 
 fn context_lines(state: &AppState) -> Vec<(String, ThemeRole)> {
     let mut lines = Vec::new();
+    if let Some(todo) = &state.context.execution_todo {
+        lines.push((format!("Execution checklist (revision {})", todo.revision), ThemeRole::Task));
+        lines.extend(todo.items.iter().map(|item| {
+            let marker = match item.status.as_str() {
+                "completed" => "[x]",
+                "in_progress" => "[~]",
+                _ => "[ ]",
+            };
+            let (text, _) = zen_agent_presentation::redact_conversation_text(&item.text);
+            (format!("{marker} {}", text.split_whitespace().collect::<Vec<_>>().join(" ")), ThemeRole::Text)
+        }));
+    }
     if let Some(task) = &state.context.task {
         lines.push((
             format!("task: {} [{}]", task.task_id, task.state),

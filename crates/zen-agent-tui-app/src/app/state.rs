@@ -29,6 +29,9 @@ pub struct AppState {
     pub composer: ComposerState,
     pub context: ContextState,
     pub approval: Option<ApprovalUiState>,
+    pub pending_interaction: Option<zen_agent_client::PendingTurnInteraction>,
+    pub(crate) interaction_load: Option<EffectId>,
+    pub(crate) interaction_resolution: Option<EffectId>,
     pub confirmation: Option<Confirmation>,
     pub skill_review: Option<super::SkillReviewState>,
     pub skill_use_result: Option<zen_agent_client::SkillUseMutationSnapshot>,
@@ -104,6 +107,7 @@ pub enum RecoveryState {
 pub enum SubmitDisposition {
     Completed,
     WaitingApproval,
+    WaitingInteraction,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -294,6 +298,7 @@ pub struct ProjectedServiceBatch {
     pub approval: Option<ApprovalBlock>,
     pub error: Option<ErrorBlock>,
     pub approval_event: Option<ApprovalEventUpdate>,
+    pub execution_todo: Option<zen_agent_client::snapshots::ExecutionTodoSnapshot>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -350,6 +355,7 @@ pub enum SubmissionState {
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ContextState {
+    pub execution_todo: Option<zen_agent_client::snapshots::ExecutionTodoSnapshot>,
     pub task: Option<TaskStatusBlock>,
     pub tool: Option<ToolCallBlock>,
     pub approval: Option<ApprovalBlock>,
@@ -660,6 +666,9 @@ impl Default for AppState {
             composer: ComposerState::default(),
             context: ContextState::default(),
             approval: None,
+            pending_interaction: None,
+            interaction_load: None,
+            interaction_resolution: None,
             confirmation: None,
             skill_review: None,
             skill_use_result: None,

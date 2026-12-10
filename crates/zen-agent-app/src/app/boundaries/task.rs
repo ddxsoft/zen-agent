@@ -231,12 +231,13 @@ impl ApprovedToolContinuationRuntimePort for RuntimeArchitecture {
                 prompt_mode: crate::app::core_types::PromptExecutionMode::Normal,
                 initial_completion: None,
                 approval_source: replay.approval_source,
-                max_model_tool_turns: self
+                max_model_tool_turns: replay.remaining_model_steps.or(self
                     .options()
-                    .max_model_tool_turns
+                    .max_model_tool_turns)
                     .unwrap_or(crate::app::services::model_loop_control::MAX_MODEL_TOOL_TURNS),
                 context_planning_seed,
                 context_evidence_base,
+                unknown_or_invisible_reject_count: replay.unknown_or_invisible_reject_count,
             },
             task_events,
         )
@@ -400,6 +401,17 @@ impl ApprovedToolContinuationRunner for RuntimeArchitecture {
         &self,
         resolution: ApprovalResponseResolution,
     ) -> anyhow::Result<ApprovalResponseResult> {
+        if let Some(claim) = resolution.turn_context.as_ref().and_then(|turn| turn.interaction_claim()) {
+            let scope = zen_agent_ports::ModelRouteScope {
+                session_id: Some(resolution.session_id.0.to_string()),
+                project_id: claim.checkpoint.project_id.map(|project| project.0.to_string()),
+                profile_id: claim.checkpoint.route.profile_id.clone(),
+            };
+            return zen_agent_ports::with_model_route_scope(
+                scope,
+                ApprovedToolContinuationService::continue_after_approved_tool(self, resolution),
+            ).await;
+        }
         ApprovedToolContinuationService::continue_after_approved_tool(self, resolution).await
     }
 }

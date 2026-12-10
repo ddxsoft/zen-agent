@@ -32,6 +32,18 @@ pub enum EffectKind {
     LoadSession {
         session_id: String,
     },
+    LoadPendingInteraction {
+        session_id: String,
+    },
+    LoadExecutionTodo { session_id: String },
+    ResolveInteraction {
+        interaction: zen_agent_client::PendingTurnInteraction,
+        answer: String,
+    },
+    SetSessionPlanMode {
+        session_id: String,
+        enabled: bool,
+    },
     WatchEvents {
         session_id: String,
         after_sequence: u64,
@@ -108,6 +120,13 @@ pub enum EffectResult {
         session_id: String,
     },
     SessionsListed(Vec<SessionSummary>),
+    PendingInteractionLoaded(Option<zen_agent_client::PendingTurnInteraction>),
+    ExecutionTodoLoaded(Option<zen_agent_client::snapshots::ExecutionTodoSnapshot>),
+    SessionPlanModeChanged { enabled: bool },
+    InteractionResolved {
+        interaction_id: String,
+        succeeded: bool,
+    },
     SessionLoaded {
         session_id: String,
         blocks: Vec<ConversationBlock>,

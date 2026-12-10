@@ -330,7 +330,8 @@ impl ToolService {
         &self,
         mode: PromptExecutionMode,
     ) -> Result<VisibleToolResolution> {
-        let registered_tools = self.list_registry_tools_merged().await?;
+        let mut registered_tools = self.list_registry_tools_merged().await?;
+        registered_tools.retain(|tool| zen_agent_domain::InteractionKind::for_tool(&tool.name).is_none());
         Ok(resolve_visible_tools(
             registered_tools,
             VisibleToolResolverContext {
@@ -352,9 +353,17 @@ impl ToolService {
         session: &zen_agent_domain::SessionRecord,
         mode: PromptExecutionMode,
         turn: Option<&TurnExecutionContext>,
+        model_supports_tools: bool,
     ) -> Result<VisibleToolResolution> {
+        let mut tools = self.registered_tools_for_session(session, turn).await?;
+        let plan_mode = self.session_plan_mode(&session.session_id).await?;
+        tools.retain(|tool| !plan_mode || tool.name != "todo.write");
+        tools.retain(|tool| zen_agent_domain::InteractionKind::for_tool(&tool.name).is_none_or(|kind| {
+            (kind != zen_agent_domain::InteractionKind::PlanReview || plan_mode)
+                && turn.and_then(TurnExecutionContext::interactions).is_some_and(|(_, capabilities)| capabilities.contains(&kind))
+        }));
         Ok(resolve_visible_tools(
-            self.registered_tools_for_session(session, turn).await?,
+            tools,
             VisibleToolResolverContext {
                 prompt_mode: match mode {
                     PromptExecutionMode::Normal => VisibleToolPromptMode::Normal,
@@ -362,7 +371,7 @@ impl ToolService {
                         VisibleToolPromptMode::DraftOnlyNoTools
                     }
                 },
-                model_supports_tools: self.deps.model_supports_tools,
+                model_supports_tools,
                 sandbox_capabilities: self.retrieval_visible_capabilities().await,
                 ..VisibleToolResolverContext::default()
             },

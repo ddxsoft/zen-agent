@@ -52,6 +52,7 @@ pub(crate) struct ModelTurnLoopInput {
     pub initial_completion: Option<ModelTurnLoopInitialCompletion>,
     pub approval_source: zen_agent_domain::ApprovalSource,
     pub max_model_tool_turns: usize,
+    pub unknown_or_invisible_reject_count: u32,
     pub context_planning_seed: ContextPlanningSeed,
     pub context_evidence_base: Option<zen_agent_domain::ContextControlEvidenceV2>,
 }
@@ -101,10 +102,10 @@ impl ModelTurnLoopService {
             mut initial_completion,
             approval_source,
             max_model_tool_turns,
+            mut unknown_or_invisible_reject_count,
             mut context_planning_seed,
             context_evidence_base,
         } = input;
-        let mut unknown_or_invisible_reject_count = 0u32;
         let mut reduction_request_tools = Vec::new();
         let max_model_tool_turns = max_model_tool_turns.max(1);
 
@@ -284,6 +285,7 @@ impl ModelTurnLoopService {
                             provider_callable_tool_names,
                             unknown_or_invisible_reject_count:
                                 &mut unknown_or_invisible_reject_count,
+                            remaining_model_steps: max_model_tool_turns - turn_index - 1,
                         },
                         task_events,
                         &mut messages,

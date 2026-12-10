@@ -22,7 +22,10 @@ pub struct FakeContainer {
 #[async_trait]
 impl SessionContainerPort for FakeContainer {
     async fn measure_workspace(&self, spec: &SessionContainerSpec) -> Result<u64> {
-        anyhow::ensure!(!self.unknown_identity.load(Ordering::SeqCst), "session.container_identity_unknown");
+        anyhow::ensure!(
+            !self.unknown_identity.load(Ordering::SeqCst),
+            "session.container_identity_unknown"
+        );
         fixture_storage_bytes(&spec.workspace_path)
     }
     async fn ensure_running(&self, spec: &SessionContainerSpec) -> Result<()> {
@@ -93,9 +96,13 @@ pub(super) fn fixture_storage_bytes(root: &std::path::Path) -> Result<u64> {
         let metadata = std::fs::symlink_metadata(&path)?;
         anyhow::ensure!(!metadata.file_type().is_symlink(), "fixture.link_denied");
         if metadata.is_dir() {
-            for entry in std::fs::read_dir(path)? { pending.push(entry?.path()); }
+            for entry in std::fs::read_dir(path)? {
+                pending.push(entry?.path());
+            }
         } else {
-            bytes = bytes.checked_add(metadata.len()).ok_or_else(|| anyhow::anyhow!("fixture.meter_limit"))?;
+            bytes = bytes
+                .checked_add(metadata.len())
+                .ok_or_else(|| anyhow::anyhow!("fixture.meter_limit"))?;
         }
     }
     Ok(bytes)
@@ -312,7 +319,10 @@ pub async fn unprepared_sessions_do_not_execute_tools() -> Result<()> {
     containers.unavailable.store(true, Ordering::SeqCst);
     let app = RuntimeBuilder::sqlite_defaults()
         .with_team_enforced(true)
-        .with_team_risk_policy_path(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packaging/policies/team-risk-policy.toml"))
+        .with_team_risk_policy_path(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../packaging/policies/team-risk-policy.toml"),
+        )
         .with_database_url(
             format!("sqlite://{}", temp.path().join("state.db").display()).replace('\\', "/"),
         )

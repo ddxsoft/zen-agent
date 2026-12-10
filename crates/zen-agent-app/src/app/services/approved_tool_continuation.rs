@@ -34,6 +34,8 @@ pub(crate) struct ApprovedToolModelLoopReplay {
     pub messages: Vec<ModelMessage>,
     pub approval_source: zen_agent_domain::ApprovalSource,
     pub context_evidence_base: Option<zen_agent_domain::ContextControlEvidenceV2>,
+    pub remaining_model_steps: Option<usize>,
+    pub unknown_or_invisible_reject_count: u32,
 }
 
 pub(crate) struct ApprovedToolMemoryContext {
@@ -288,7 +290,34 @@ impl ApprovedToolContinuationService {
             turn_context.checkpoint()?;
             let mut next_sequence_no = outcome.next_sequence_no;
             let session = runtime.load_approved_tool_session(&session_id).await?;
-            let replay = ApprovedToolContinuationService::prepare_model_loop_replay(
+            let replay = if let Some(mut saved) = turn_context.take_interaction_approval_replay() {
+                let batch_index = saved.messages.iter().rposition(|message| !message.tool_calls.is_empty())
+                    .ok_or_else(|| anyhow!("interaction.missing_batch"))?;
+                let prior_results = saved.messages.split_off(batch_index + 1);
+                let batch = saved.messages[batch_index].tool_calls.clone();
+                let result = outcome.tool_result_message.content;
+                saved.messages.extend(batch.into_iter().map(|call| {
+                    if let Some(prior) = prior_results.iter().find(|item| item.tool_call_id.as_deref() == Some(call.tool_call_id.as_str())) {
+                        return prior.clone();
+                    }
+                    let content = if call.tool_call_id == saved.tool_call_id {
+                        result.clone()
+                    } else {
+                        r#"{"status":"skipped","reason_code":"approval.batch_skipped"}"#.to_owned()
+                    };
+                    ModelMessage::tool(&call.tool_call_id, Some(call.tool_name), content)
+                }));
+                ApprovedToolModelLoopReplay {
+                    session,
+                    executing_task: outcome.task,
+                    messages: saved.messages,
+                    approval_source: resolution.approval_source,
+                    context_evidence_base: None,
+                    remaining_model_steps: Some(saved.remaining_model_steps),
+                    unknown_or_invisible_reject_count: saved.unknown_or_invisible_reject_count,
+                }
+            } else {
+                ApprovedToolContinuationService::prepare_model_loop_replay(
                 runtime,
                 ApprovedToolModelLoopReplayInput {
                     session,
@@ -297,7 +326,8 @@ impl ApprovedToolContinuationService {
                 },
                 &mut next_sequence_no,
             )
-            .await?;
+                .await?
+            };
             let task = runtime
                 .continue_approved_tool_model_loop(replay, next_sequence_no, &mut task_events)
                 .await?;
@@ -393,6 +423,8 @@ impl ApprovedToolContinuationService {
             messages,
             approval_source,
             context_evidence_base,
+            remaining_model_steps: None,
+            unknown_or_invisible_reject_count: 0,
         })
     }
 }

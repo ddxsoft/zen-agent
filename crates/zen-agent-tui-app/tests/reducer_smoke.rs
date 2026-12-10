@@ -386,6 +386,7 @@ fn contiguous_projected_batches_advance_and_upsert_by_block_id() {
             tool: None,
             approval: None,
             error: None,
+            execution_todo: None,
             approval_event: None,
         })),
     );
@@ -407,6 +408,7 @@ fn contiguous_projected_batches_advance_and_upsert_by_block_id() {
             tool: None,
             approval: None,
             error: None,
+            execution_todo: None,
             approval_event: None,
         })),
     );
@@ -436,6 +438,7 @@ fn wrong_scope_or_session_projected_batch_is_an_exact_noop() {
             tool: None,
             approval: None,
             error: None,
+            execution_todo: None,
             approval_event: None,
         },
         ProjectedServiceBatch {
@@ -452,6 +455,7 @@ fn wrong_scope_or_session_projected_batch_is_an_exact_noop() {
             tool: None,
             approval: None,
             error: None,
+            execution_todo: None,
             approval_event: None,
         },
     ];
@@ -466,6 +470,38 @@ fn wrong_scope_or_session_projected_batch_is_an_exact_noop() {
         assert!(!reduction.state_changed);
         assert!(reduction.effects.is_empty());
     }
+}
+
+#[test]
+fn checklist_projection_keeps_the_latest_revision_for_the_selected_session() {
+    use zen_agent_client::snapshots::{ExecutionTodoSnapshot, RuntimeEventSnapshot};
+    use zen_agent_tui_app::runtime::{classify_safe_runtime_event, ScopedServiceBatch, SequenceOutcome, SequenceProcessor};
+
+    let (mut state, watch) = loaded_state_and_watch_effect();
+    let mut sequence = SequenceProcessor::new(watch.scope.clone(), 0);
+    for (sequence_no, revision, session_id) in [(1, 8, "session-1"), (2, 2, "session-1"), (3, 99, "other")] {
+        let event = RuntimeEventSnapshot {
+            session_id: session_id.to_owned(), sequence_no,
+            event_type: "ExecutionTodoChanged".to_owned(),
+            payload_json: format!(r#"{{"revision":{revision},"items":[]}}"#),
+            recorded_at: String::new(), requested_after_sequence_no: 0,
+            latest_sequence_no: sequence_no, replay_kind: String::new(), stream_terminal: false,
+        };
+        let outcome = sequence.push(ScopedServiceBatch {
+            effect_id: watch.id, scope: watch.scope.clone(), session_id: "session-1".to_owned(),
+            effective_mode: WatchMode::Stream, notice_code: None,
+            events: vec![classify_safe_runtime_event(&event)],
+        });
+        if session_id == "other" {
+            assert_eq!(outcome, SequenceOutcome::Stale);
+        } else {
+            let SequenceOutcome::Applied(batch) = outcome else { panic!("event should advance the stream cursor"); };
+            reduce(&mut state, Action::Service(ServiceAction::EventsApplied(batch)));
+        }
+        assert_eq!(state.context.execution_todo, Some(ExecutionTodoSnapshot { revision: 8, items: Vec::new() }));
+    }
+    reduce(&mut state, Action::Session(SessionAction::Select("session-2".into())));
+    assert!(state.context.execution_todo.is_none());
 }
 
 #[test]
@@ -542,12 +578,12 @@ fn resync_replaces_service_truth_and_restarts_watch_from_exact_cursor() {
     assert_eq!(state.conversation.scrollback.store.blocks(), &[replacement]);
     assert_eq!(state.conversation.applied_sequence, 8);
     assert_eq!(state.session.recovery, RecoveryState::Watching);
-    assert_eq!(completed.effects.len(), 1);
-    assert!(matches!(
-        &completed.effects[0].kind,
+    assert!(completed.effects.iter().any(|effect| matches!(
+        &effect.kind,
         EffectKind::WatchEvents { session_id, after_sequence }
             if session_id == "session-1" && *after_sequence == 8
-    ));
+    )));
+    assert!(completed.effects.iter().any(|effect| matches!(&effect.kind, EffectKind::LoadExecutionTodo { session_id } if session_id == "session-1")));
 }
 
 #[test]
@@ -1201,6 +1237,7 @@ fn submit_reconcile_keeps_live_assistant_when_transcript_omits_it() {
             tool: None,
             approval: None,
             error: None,
+            execution_todo: None,
             approval_event: None,
         })),
     );
@@ -1399,7 +1436,7 @@ fn created_session_load_starts_watch_before_retained_submit() {
         }),
     );
 
-    assert_eq!(loaded.effects.len(), 2);
+    assert_eq!(loaded.effects.len(), 3);
     assert!(matches!(
         &loaded.effects[0].kind,
         EffectKind::WatchEvents { session_id, after_sequence: 0 }
@@ -1410,6 +1447,7 @@ fn created_session_load_starts_watch_before_retained_submit() {
         EffectKind::SubmitPrompt { session_id, text, skills }
             if session_id == "session-new" && text == "hello" && skills == &["review"]
     ));
+    assert!(matches!(&loaded.effects[2].kind, EffectKind::LoadExecutionTodo { session_id } if session_id == "session-new"));
     assert_eq!(state.session.creation, SessionCreationState::Idle);
     assert_eq!(state.composer.buffer, "");
     assert_eq!(

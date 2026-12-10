@@ -492,8 +492,8 @@ where
                 .continue_approved_tool_response(resolution)
                 .await;
             if let Some(reply) = decision_reply {
-                if result.is_err() {
-                    tracing::warn!(approval_request_id=%reply.approval_request_id,
+                if let Err(error) = result {
+                    tracing::warn!(approval_request_id=%reply.approval_request_id, %error,
                         "approved owner continuation failed");
                 }
                 return Ok(reply);

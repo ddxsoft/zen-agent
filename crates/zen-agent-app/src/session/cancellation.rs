@@ -20,6 +20,13 @@ pub(crate) enum TurnPhase {
     Continuation,
 }
 
+pub(crate) struct InteractionApprovalReplay {
+    pub messages: Vec<zen_agent_domain::ModelMessage>,
+    pub tool_call_id: String,
+    pub remaining_model_steps: usize,
+    pub unknown_or_invisible_reject_count: u32,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TurnTerminalOutcome {
     Completed,
@@ -74,6 +81,11 @@ struct ActiveTurnEntry {
     quarantined: AtomicBool,
     request_results: Mutex<HashMap<String, CancelTurnResult>>,
     actor: OnceLock<zen_agent_domain::ActorContext>,
+    interaction: OnceLock<(zen_agent_domain::ExecutionOrigin, Vec<zen_agent_domain::InteractionKind>)>,
+    interaction_claim: OnceLock<zen_agent_ports::InteractionClaim>,
+    interaction_claim_closed: AtomicBool,
+    interaction_approval_replay: Mutex<Option<InteractionApprovalReplay>>,
+    interaction_model_route: Mutex<Option<zen_agent_ports::ModelRouteDescriptor>>,
     project_id: OnceLock<Option<zen_agent_domain::ProjectId>>,
     history_grant: OnceLock<crate::history::access::HistoryTurnGrant>,
     history_references: Mutex<Vec<crate::history::references::HistoryReferenceStore>>,
@@ -172,6 +184,9 @@ impl TurnExecutionContext {
         if self.session_id() != session.session_id.0.to_string() {
             return;
         }
+        if let Some(origin) = ingress.origin() {
+            self.bind_interactions(origin, ingress.interaction_capabilities(session.owner_id).to_vec());
+        }
         if let Some(actor) = ingress.actor() {
             if actor.user_id() == session.owner_id {
                 let _ = self.entry.actor.set(actor.clone());
@@ -200,6 +215,50 @@ impl TurnExecutionContext {
     }
     pub(crate) fn actor(&self) -> Option<&zen_agent_domain::ActorContext> {
         self.entry.actor.get()
+    }
+
+    pub(crate) fn bind_interactions(&self, origin: zen_agent_domain::ExecutionOrigin, capabilities: Vec<zen_agent_domain::InteractionKind>) {
+        if !capabilities.is_empty() {
+            let _ = self.entry.interaction.set((origin, capabilities));
+        }
+    }
+
+    pub(crate) fn interactions(&self) -> Option<&(zen_agent_domain::ExecutionOrigin, Vec<zen_agent_domain::InteractionKind>)> {
+        self.entry.interaction.get()
+    }
+
+    pub(crate) fn bind_interaction_claim(&self, claim: zen_agent_ports::InteractionClaim) {
+        let _ = self.entry.interaction_claim.set(claim);
+    }
+
+    pub(crate) fn record_interaction_model_route(&self, route: &zen_agent_ports::ModelRouteDescriptor) {
+        if self.interactions().is_some() {
+            *self.entry.interaction_model_route.lock().unwrap() = Some(route.clone());
+        }
+    }
+
+    pub(crate) fn interaction_model_route(&self) -> Option<zen_agent_ports::ModelRouteDescriptor> {
+        self.entry.interaction_model_route.lock().unwrap().clone()
+    }
+
+    pub(crate) fn interaction_claim(&self) -> Option<&zen_agent_ports::InteractionClaim> {
+        self.entry.interaction_claim.get()
+    }
+
+    pub(crate) fn active_interaction_claim(&self) -> Option<&zen_agent_ports::InteractionClaim> {
+        self.interaction_claim().filter(|_| !self.entry.interaction_claim_closed.load(Ordering::Acquire))
+    }
+
+    pub(crate) fn close_interaction_claim(&self) {
+        self.entry.interaction_claim_closed.store(true, Ordering::Release);
+    }
+
+    pub(crate) fn save_interaction_approval_replay(&self, replay: InteractionApprovalReplay) {
+        *self.entry.interaction_approval_replay.lock().unwrap() = Some(replay);
+    }
+
+    pub(crate) fn take_interaction_approval_replay(&self) -> Option<InteractionApprovalReplay> {
+        self.entry.interaction_approval_replay.lock().unwrap().take()
     }
     pub(crate) fn history_grant(&self) -> Option<&crate::history::access::HistoryTurnGrant> {
         self.entry.history_grant.get()
@@ -433,6 +492,11 @@ impl TurnCancellationRegistry {
             quarantined: AtomicBool::new(false),
             request_results: Mutex::new(HashMap::new()),
             actor: OnceLock::new(),
+            interaction: OnceLock::new(),
+            interaction_claim: OnceLock::new(),
+            interaction_claim_closed: AtomicBool::new(false),
+            interaction_approval_replay: Mutex::new(None),
+            interaction_model_route: Mutex::new(None),
             project_id: OnceLock::new(),
             history_grant: OnceLock::new(),
             history_references: Mutex::new(Vec::new()),

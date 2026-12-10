@@ -147,6 +147,7 @@ struct ChatRuntimeState {
     legacy_turn_overrides: ActiveSkillSet,
     confirmed_state: zen_agent_client::SessionSkillStateSnapshot,
     event_mode: ChatEventMode,
+    interactive_questions: bool,
     latest_approval_request_id: Option<String>,
     latest_user_prompt: Option<String>,
     pending_skill_feedback: Option<PendingSkillFeedback>,
@@ -183,6 +184,7 @@ impl ChatRuntimeState {
             legacy_turn_overrides: ActiveSkillSet::from_names(args.skill_names.clone()),
             confirmed_state,
             event_mode: args.event_mode.into(),
+            interactive_questions: false,
             latest_approval_request_id: None,
             latest_user_prompt: None,
             pending_skill_feedback: None,
@@ -487,7 +489,17 @@ where
 
     let _ = watcher.establish().await;
     let driver = state.driver();
-    let submit = driver.submit_prompt(prompt_text.to_owned());
+    let interactive_questions = state.interactive_questions;
+    let submit = async {
+        if interactive_questions {
+            driver.submit_interactive_prompt(prompt_text, &[
+                zen_agent_client::InteractionCapability::Question,
+                zen_agent_client::InteractionCapability::PlanReview,
+            ]).await
+        } else {
+            driver.submit_prompt(prompt_text).await
+        }
+    };
     tokio::pin!(submit);
     let mut reply: Option<zen_agent_client::SubmitPromptSnapshot> = None;
     let mut catch_up_deadline = None;
@@ -715,8 +727,15 @@ where
     let mut state = ChatRuntimeState::connect(endpoint, &args, stderr).await?;
     stderr.write_all(b"zen chat REPL\n").await?;
     stderr.flush().await?;
+    state.interactive_questions = true;
 
     loop {
+        if let Some(interaction) = state.driver().pending_interaction().await? {
+            if !resolve_pending_interaction(&mut state, &interaction, reader, stdout, stderr).await? {
+                break;
+            }
+            continue;
+        }
         stderr.write_all(b"zen> ").await?;
         stderr.flush().await?;
 
@@ -729,6 +748,18 @@ where
         }
 
         reader.add_history_entry(trimmed)?;
+
+        if let "/plan on" | "/plan off" = trimmed {
+            let message = match zen_agent_client::set_session_plan_mode(
+                &state.endpoint, &state.session_id, trimmed == "/plan on",
+            ).await {
+                Ok(true) => "Plan Mode enabled".to_owned(),
+                Ok(false) => "Plan Mode disabled".to_owned(),
+                Err(error) => zen_agent_client::format_client_error(&error),
+            };
+            stderr.write_all(format!("{message}\n").as_bytes()).await?;
+            continue;
+        }
 
         if let Some(command) = parse_chat_slash_command(trimmed) {
             if handle_slash_command(&mut state, command, stderr, daily_plan_observer).await? {
@@ -744,6 +775,77 @@ where
     }
 
     Ok(())
+}
+
+async fn resolve_pending_interaction<R, W, E>(
+    state: &mut ChatRuntimeState,
+    interaction: &zen_agent_client::PendingTurnInteraction,
+    reader: &mut R,
+    stdout: &mut W,
+    stderr: &mut E,
+) -> Result<bool>
+where
+    R: ChatLineReader,
+    W: AsyncWrite + Unpin,
+    E: AsyncWrite + Unpin,
+{
+    use zen_agent_client::{parse_turn_interaction_decision, PlanReviewInteraction, QuestionInteraction};
+    let display = |text: &str| zen_agent_presentation::redact_conversation_text(text).0.chars()
+        .filter(|character| !character.is_control() || *character == '\n').collect::<String>();
+    if let Ok(plan) = PlanReviewInteraction::parse(interaction) {
+        stderr.write_all(format!("Plan revision {}\n{}\n", plan.plan_revision, display(&plan.markdown)).as_bytes()).await?;
+        stderr.write_all(b"review (/approve, /return with feedback, /cancel, /quit)> ").await?;
+    } else {
+        let question = QuestionInteraction::parse(interaction)?;
+        stderr.write_all(format!("{}\n", display(&question.question)).as_bytes()).await?;
+        for (index, option) in question.options.iter().enumerate() {
+            stderr.write_all(format!("  {}. {}\n", index + 1, display(&option.label)).as_bytes()).await?;
+        }
+        stderr.write_all(b"answer (/cancel to skip, /quit to leave)> ").await?;
+    }
+    stderr.flush().await?;
+    let Some(line) = reader.read_line("")? else { return Ok(false); };
+    let answer = line.trim();
+    if answer == "/quit" { return Ok(false); }
+    let Some(decision) = parse_turn_interaction_decision(interaction, answer) else {
+        stderr.write_all(b"Enter a valid response.\n").await?;
+        return Ok(true);
+    };
+    let before = zen_agent_client::fetch_session_snapshot(state.endpoint.clone(), state.session_id.clone()).await?;
+    let mut watcher = state.driver().watch_events(before.runtime_event_count, ChatEventLoopConfig {
+        event_mode: state.event_mode,
+        ..Default::default()
+    }).await?;
+    if let Err(error) = zen_agent_client::resolve_turn_interaction(&state.endpoint, interaction, decision).await {
+        stderr.write_all(format!("{}\n", zen_agent_client::format_client_error(&error)).as_bytes()).await?;
+        return Ok(true);
+    }
+    loop {
+        let batch = tokio::select! {
+            result = watcher.next_batch() => result?,
+            signal = tokio::signal::ctrl_c() => { signal?; return Ok(false); }
+        };
+        for event in batch.events {
+            if json_field(&event.payload_json, "turn_id").as_deref() == Some(&interaction.turn_id) {
+                if let Some(text) = completed_assistant_text(&event) {
+                    stdout.write_all(format!("{}\n", display(&text)).as_bytes()).await?;
+                    stdout.flush().await?;
+                    return Ok(true);
+                }
+                if let Some(id) = approval_request_id(&event) {
+                    state.latest_approval_request_id = Some(id.clone());
+                    stderr.write_all(format_oneshot_approval_hint(&id, &state.session_id).as_bytes()).await?;
+                    return Ok(true);
+                }
+            }
+            if event.event_type == "TaskStateChanged"
+                && json_field(&event.payload_json, "task_id").as_deref() == Some(&interaction.task_id)
+                && matches!(json_field(&event.payload_json, "to_state").as_deref(), Some("WAITING_INTERACTION" | "FAILED" | "CANCELED"))
+            {
+                return Ok(true);
+            }
+        }
+    }
 }
 
 async fn handle_slash_command<E, O>(
@@ -1562,6 +1664,7 @@ mod tests {
                 updated_at_unix_secs: 0,
             },
             event_mode: super::ChatEventMode::Stream,
+            interactive_questions: false,
             latest_approval_request_id: None,
             latest_user_prompt: None,
             pending_skill_feedback: None,

@@ -72,6 +72,7 @@ pub(crate) struct ToolServiceDeps {
     pub constrained_process_descriptor: Option<Arc<ConstrainedProcessDescriptor>>,
     pub tool_hooks: Arc<crate::app::tool_hooks::ToolHookChain>,
     pub plan_mode: Arc<crate::app::tool_hooks::PlanModeRegistry>,
+    pub interactions: Arc<dyn zen_agent_ports::TurnInteractionStorePort>,
 }
 
 #[derive(Clone)]
@@ -82,6 +83,10 @@ pub(crate) struct ToolService {
 }
 
 impl ToolService {
+    pub(crate) async fn session_plan_mode(&self, session: &zen_agent_domain::SessionId) -> Result<bool> {
+        self.deps.interactions.plan_mode(session, self.deps.plan_mode.default_enabled()).await
+    }
+
     pub(crate) fn new(deps: ToolServiceDeps) -> Self {
         let session_mcp: Arc<
             tokio::sync::Mutex<container_dispatcher::session_mcp::SessionMcpPool>,
@@ -206,10 +211,7 @@ impl ToolRuntime for ToolService {
                     }
                 })
                 .unwrap_or(zen_agent_domain::ToolPermissionLevel::Write);
-            let plan_mode_active = self
-                .deps
-                .plan_mode
-                .is_plan_mode(&input.session.session_id.0.to_string());
+            let plan_mode_active = self.session_plan_mode(&input.session.session_id).await?;
             let mut effective_input_json = input.input_json;
             match self
                 .deps

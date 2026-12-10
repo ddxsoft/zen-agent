@@ -446,6 +446,7 @@ fn scoped_approval_starts_once_navigates_only_legal_reuse_and_submits_selected_s
         tool: None,
         approval: Some(safe_approval()),
         error: None,
+        execution_todo: None,
         approval_event: Some(ApprovalEventUpdate {
             request_id: REQUEST_ID.to_owned(),
             kind: ApprovalEventKind::Required,
@@ -668,6 +669,7 @@ fn resolved_batch(state: &AppState, request_id: &str, sequence: u64) -> Projecte
         tool: None,
         approval: None,
         error: None,
+        execution_todo: None,
         approval_event: Some(ApprovalEventUpdate {
             request_id: request_id.to_owned(),
             kind: ApprovalEventKind::Resolved,

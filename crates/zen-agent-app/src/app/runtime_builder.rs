@@ -2044,6 +2044,7 @@ pub(crate) trait RuntimeArchitectureSource {
 #[derive(Clone)]
 pub(crate) struct CoreRuntimeRepos {
     pub sessions: Arc<dyn SessionStorePort>,
+    pub interactions: Arc<dyn zen_agent_ports::TurnInteractionStorePort>,
     pub runtime_events: Arc<dyn RuntimeEventStorePort>,
     pub tasks: Arc<dyn TaskStorePort>,
     pub task_graphs: Arc<dyn TaskGraphRuntimeStore>,
@@ -2111,6 +2112,7 @@ impl StorageRepos {
         Self {
             core: CoreRuntimeRepos {
                 sessions: shared.clone(),
+                interactions: shared.clone(),
                 runtime_events: shared.clone(),
                 tasks: shared.clone(),
                 task_graphs: shared.clone(),

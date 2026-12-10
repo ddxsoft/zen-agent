@@ -220,6 +220,7 @@ fn child_progress_state(child: &TaskRecord) -> &'static str {
         | zen_agent_domain::TaskLifecycleState::Executing
         | zen_agent_domain::TaskLifecycleState::WaitingTool => "children_running",
         zen_agent_domain::TaskLifecycleState::WaitingApproval => "children_waiting_approval",
+        zen_agent_domain::TaskLifecycleState::WaitingInteraction => "children_waiting_interaction",
         zen_agent_domain::TaskLifecycleState::Completed => "all_children_completed",
         zen_agent_domain::TaskLifecycleState::Failed => "child_failed",
         zen_agent_domain::TaskLifecycleState::Canceled => "child_canceled",

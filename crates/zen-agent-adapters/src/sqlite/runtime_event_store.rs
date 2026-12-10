@@ -13,6 +13,30 @@ use zen_agent_ports::{
 use super::session_store::parse_timestamp;
 use super::SqliteRuntimeStateStore;
 
+impl SqliteRuntimeStateStore {
+    pub async fn list_team_session_live_events(
+        &self,
+        owner: &zen_agent_domain::UserId,
+        session: &SessionId,
+        limit: usize,
+    ) -> Result<Vec<RuntimeEventRecord>> {
+        self.list_team_session_transcript_page(owner, session, None, limit, true).await
+    }
+
+    async fn list_team_session_transcript_page(
+        &self,
+        owner: &zen_agent_domain::UserId,
+        session: &SessionId,
+        before_seq: Option<i64>,
+        limit: usize,
+        include_checklist: bool,
+    ) -> Result<Vec<RuntimeEventRecord>> {
+        let rows = sqlx::query("SELECT * FROM (SELECT e.* FROM runtime_events e JOIN sessions s ON s.session_id=e.session_id WHERE s.owner_id=?1 AND s.governance_stop_required=0 AND EXISTS (SELECT 1 FROM team_users u WHERE u.user_id=s.owner_id AND u.enabled=1 AND u.user_id!='00000000-0000-0000-0000-000000000000') AND (s.project_id IS NULL OR EXISTS (SELECT 1 FROM team_projects p JOIN team_project_members m ON m.project_id=p.project_id WHERE p.project_id=s.project_id AND p.enabled=1 AND m.user_id=s.owner_id)) AND s.session_id=?2 AND (?3 IS NULL OR e.sequence_no<?3) AND (e.event_kind IN ('UserPromptSubmitted','AssistantTurnCompleted','AssistantTurnInterrupted','ToolCallCompleted','ToolCallFailed') OR (?5 AND e.event_kind='ExecutionTodoChanged')) ORDER BY e.sequence_no DESC LIMIT ?4) ORDER BY sequence_no ASC")
+            .bind(owner.0.to_string()).bind(session.0.to_string()).bind(before_seq).bind(limit.clamp(1,500) as i64).bind(include_checklist).fetch_all(&self.read_pool).await?;
+        rows.into_iter().map(map_event_row).collect()
+    }
+}
+
 #[async_trait]
 impl RuntimeEventStorePort for SqliteRuntimeStateStore {
     async fn list_session_events_for_owner(
@@ -42,9 +66,7 @@ impl RuntimeEventStorePort for SqliteRuntimeStateStore {
         before_seq: Option<i64>,
         limit: usize,
     ) -> Result<Vec<RuntimeEventRecord>> {
-        let rows = sqlx::query("SELECT * FROM (SELECT e.* FROM runtime_events e JOIN sessions s ON s.session_id=e.session_id WHERE s.owner_id=?1 AND s.governance_stop_required=0 AND EXISTS (SELECT 1 FROM team_users u WHERE u.user_id=s.owner_id AND u.enabled=1 AND u.user_id!='00000000-0000-0000-0000-000000000000') AND (s.project_id IS NULL OR EXISTS (SELECT 1 FROM team_projects p JOIN team_project_members m ON m.project_id=p.project_id WHERE p.project_id=s.project_id AND p.enabled=1 AND m.user_id=s.owner_id)) AND s.session_id=?2 AND (?3 IS NULL OR e.sequence_no<?3) AND e.event_kind IN ('UserPromptSubmitted','AssistantTurnCompleted','AssistantTurnInterrupted','ToolCallCompleted','ToolCallFailed') ORDER BY e.sequence_no DESC LIMIT ?4) ORDER BY sequence_no ASC")
-            .bind(owner.0.to_string()).bind(session.0.to_string()).bind(before_seq).bind(limit.clamp(1,500) as i64).fetch_all(&self.read_pool).await?;
-        rows.into_iter().map(map_event_row).collect()
+        self.list_team_session_transcript_page(owner, session, before_seq, limit, false).await
     }
 
     async fn get_latest_submitted_skill_turn(
@@ -561,6 +583,7 @@ fn parse_event_kind(value: &str) -> Result<RuntimeEventKind> {
         "ProviderUsageRecorded" => Ok(RuntimeEventKind::ProviderUsageRecorded),
         "ProviderCostEstimated" => Ok(RuntimeEventKind::ProviderCostEstimated),
         "TaskStateChanged" => Ok(RuntimeEventKind::TaskStateChanged),
+        "ExecutionTodoChanged" => Ok(RuntimeEventKind::ExecutionTodoChanged),
         "ContextSignalEmitted" => Ok(RuntimeEventKind::ContextSignalEmitted),
         "MemoryRecallShadowCompared" => Ok(RuntimeEventKind::MemoryRecallShadowCompared),
         "ContextFinalGuardEvaluated" => Ok(RuntimeEventKind::ContextFinalGuardEvaluated),

@@ -276,6 +276,7 @@ impl RuntimeServices {
                     .clone()
                     .unwrap_or_else(|| Arc::new(crate::app::tool_hooks::ToolHookChain::new())),
                 plan_mode: options.plan_mode.clone(),
+                interactions: repos.core.interactions.clone(),
             })
             .with_session_workspace(options.session_workspace.clone()),
         );

@@ -21,6 +21,25 @@ pub struct ZenAgentApp {
 }
 
 impl ZenAgentApp {
+    pub async fn execution_todo(
+        &self,
+        session: &zen_agent_domain::SessionId,
+        owner: zen_agent_domain::UserId,
+    ) -> anyhow::Result<Option<zen_agent_domain::ExecutionTodo>> {
+        self.architecture.execution_todo(session, owner).await
+    }
+
+    pub async fn pending_turn_interaction(&self, session: &zen_agent_domain::SessionId, owner: zen_agent_domain::UserId) -> anyhow::Result<Option<zen_agent_domain::TurnInteraction>> {
+        self.architecture.pending_turn_interaction(session, owner).await
+    }
+
+    pub async fn resolve_turn_interaction(&self, session: &zen_agent_domain::SessionId, owner: zen_agent_domain::UserId, id: &zen_agent_domain::InteractionId, revision: u64, decision: zen_agent_domain::InteractionDecision) -> anyhow::Result<()> {
+        self.architecture.resolve_turn_interaction(session, owner, id, revision, decision).await
+    }
+
+    pub async fn resume_one_turn_interaction(&self) -> anyhow::Result<bool> {
+        self.architecture.resume_one_turn_interaction().await
+    }
     pub fn team_policy_summary(&self) -> Option<zen_agent_domain::TeamPolicySummary> {
         self.architecture.team_policy_summary()
     }
@@ -64,19 +83,13 @@ impl ZenAgentApp {
     }
 
     /// Enables or disables read-only Plan Mode for a specific session.
-    pub fn set_session_plan_mode(&self, session_id: &zen_agent_domain::SessionId, enabled: bool) {
-        self.architecture
-            .options()
-            .plan_mode
-            .set_session_plan_mode(&session_id.0.to_string(), enabled);
+    pub async fn set_session_plan_mode(&self, session_id: &zen_agent_domain::SessionId, enabled: bool) -> anyhow::Result<()> {
+        self.architecture.set_plan_mode(session_id, enabled).await
     }
 
     /// Returns whether read-only Plan Mode is currently active for a session.
-    pub fn is_session_plan_mode(&self, session_id: &zen_agent_domain::SessionId) -> bool {
-        self.architecture
-            .options()
-            .plan_mode
-            .is_plan_mode(&session_id.0.to_string())
+    pub async fn is_session_plan_mode(&self, session_id: &zen_agent_domain::SessionId) -> anyhow::Result<bool> {
+        self.architecture.plan_mode(session_id).await
     }
 
     pub fn plan_mode_registry(&self) -> std::sync::Arc<crate::app::tool_hooks::PlanModeRegistry> {

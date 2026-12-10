@@ -244,9 +244,21 @@ impl ModelCompletionReliabilityService {
     {
         let policy = runtime.model_reliability_policy();
         let primary_route = runtime.model_primary_route();
-        let fallback_routes = runtime.model_fallback_routes();
+        let mut fallback_routes = runtime.model_fallback_routes();
         let mut route = primary_route.clone();
         let mut state = ReliabilityAttemptState::primary(&input, *next_sequence_no);
+        if let Some(claim) = input.turn_context.interaction_claim() {
+            let saved = &claim.checkpoint.route;
+            if !saved.matches(&primary_route.route_id, &primary_route.provider, &primary_route.model) {
+                let (index, fallback) = fallback_routes.iter().enumerate().find(|(_, route)| {
+                    saved.matches(&route.route_id, &route.provider, &route.model)
+                }).ok_or_else(|| anyhow!("interaction.model_route_unavailable"))?;
+                route = fallback.clone();
+                state.fallback_route_index = Some(index);
+            }
+            // The continuation is bound to the route that emitted the interaction.
+            fallback_routes.clear();
+        }
         let mut pending_compaction: Option<PreparedReactiveRetryCompaction> = None;
 
         loop {
@@ -462,6 +474,7 @@ impl ModelCompletionReliabilityService {
                         )
                         .await?;
                     }
+                    input.turn_context.record_interaction_model_route(&route);
                     return Ok(accepted);
                 }
                 Err(error) => {
@@ -518,6 +531,7 @@ impl ModelCompletionReliabilityService {
                                 tool_name_projection,
                             };
                             if accepts_result(&attempt.identity, &accepted.identity) {
+                                input.turn_context.record_interaction_model_route(&route);
                                 return Ok(accepted);
                             }
                             continue;

@@ -51,7 +51,7 @@ impl TaskStorePort for SqliteRuntimeStateStore {
     }
 
     async fn create_task(&self, task: TaskRecord) -> Result<TaskRecord> {
-        sqlx::query(
+        let inserted = sqlx::query(
             r#"
             INSERT INTO tasks (
                 task_id,
@@ -63,7 +63,10 @@ impl TaskStorePort for SqliteRuntimeStateStore {
                 created_at,
                 updated_at
             )
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+            SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8
+            WHERE NOT EXISTS (
+                SELECT 1 FROM interaction_session_reservations WHERE session_id = ?2
+            )
             "#,
         )
         .bind(task.task_id.0.to_string())
@@ -75,7 +78,9 @@ impl TaskStorePort for SqliteRuntimeStateStore {
         .bind(format_timestamp(task.created_at)?)
         .bind(format_timestamp(task.updated_at)?)
         .execute(&self.pool)
-        .await?;
+        .await?
+        .rows_affected();
+        anyhow::ensure!(inserted == 1, "turn.session_busy");
 
         Ok(task)
     }
@@ -286,6 +291,7 @@ pub(crate) fn parse_task_lifecycle_state(value: &str) -> Result<TaskLifecycleSta
         "EXECUTING" => Ok(TaskLifecycleState::Executing),
         "WAITING_TOOL" => Ok(TaskLifecycleState::WaitingTool),
         "WAITING_APPROVAL" => Ok(TaskLifecycleState::WaitingApproval),
+        "WAITING_INTERACTION" => Ok(TaskLifecycleState::WaitingInteraction),
         "COMPLETED" => Ok(TaskLifecycleState::Completed),
         "FAILED" => Ok(TaskLifecycleState::Failed),
         "CANCELED" => Ok(TaskLifecycleState::Canceled),

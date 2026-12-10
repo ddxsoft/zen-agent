@@ -203,6 +203,69 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
 
     sqlx::query(
         r#"
+        CREATE TABLE IF NOT EXISTS turn_interactions (
+            interaction_id TEXT PRIMARY KEY,
+            session_id TEXT NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE,
+            task_id TEXT NOT NULL REFERENCES tasks(task_id) ON DELETE CASCADE,
+            workspace_id TEXT NOT NULL,
+            owner_id TEXT NOT NULL,
+            turn_id TEXT NOT NULL,
+            tool_call_id TEXT NOT NULL,
+            kind TEXT NOT NULL CHECK(kind IN ('question', 'plan_review')),
+            state TEXT NOT NULL CHECK(state IN ('pending', 'resolved', 'cancelled', 'expired')),
+            revision INTEGER NOT NULL DEFAULT 0 CHECK(revision >= 0),
+            payload_json TEXT NOT NULL,
+            checkpoint_json TEXT NOT NULL,
+            expires_at_us INTEGER NOT NULL,
+            decision_json TEXT,
+            result_json TEXT,
+            model_start_generation INTEGER CHECK(model_start_generation > 0),
+            lease_generation INTEGER NOT NULL DEFAULT 0 CHECK(lease_generation >= 0),
+            lease_until_us INTEGER,
+            closed INTEGER NOT NULL DEFAULT 0 CHECK(closed IN (0,1)),
+            UNIQUE(session_id, turn_id, tool_call_id)
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_turn_interactions_reserved_session
+        ON turn_interactions(session_id) WHERE closed = 0;
+        CREATE INDEX IF NOT EXISTS idx_turn_interactions_pending_expiry
+        ON turn_interactions(expires_at_us, interaction_id) WHERE state = 'pending' AND closed = 0;
+        CREATE INDEX IF NOT EXISTS idx_turn_interactions_recovery
+        ON turn_interactions(lease_until_us, expires_at_us) WHERE decision_json IS NOT NULL AND closed = 0;
+        CREATE INDEX IF NOT EXISTS idx_turn_interactions_session_task
+        ON turn_interactions(session_id, task_id);
+        CREATE VIEW IF NOT EXISTS interaction_session_reservations AS
+        SELECT i.session_id FROM turn_interactions i JOIN tasks t ON t.task_id = i.task_id
+        WHERE i.closed = 0 OR t.lifecycle_state IN ('PLANNED','EXECUTING','WAITING_TOOL','WAITING_APPROVAL');
+
+        CREATE TABLE IF NOT EXISTS session_plan_mode (
+            session_id TEXT PRIMARY KEY REFERENCES sessions(session_id) ON DELETE CASCADE,
+            enabled INTEGER NOT NULL CHECK(enabled IN (0,1))
+        );
+        CREATE TABLE IF NOT EXISTS session_execution_todo (
+            session_id TEXT PRIMARY KEY REFERENCES sessions(session_id) ON DELETE CASCADE,
+            revision INTEGER NOT NULL CHECK(revision > 0),
+            items_json TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS interaction_plans (
+            plan_id TEXT PRIMARY KEY,
+            session_id TEXT NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE,
+            interaction_id TEXT NOT NULL UNIQUE REFERENCES turn_interactions(interaction_id) ON DELETE CASCADE,
+            plan_revision INTEGER NOT NULL CHECK(plan_revision > 0),
+            digest TEXT NOT NULL,
+            markdown TEXT NOT NULL,
+            status TEXT NOT NULL CHECK(status IN ('pending','approved','returned','cancelled','expired')),
+            feedback TEXT,
+            UNIQUE(session_id, plan_revision)
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_interaction_plans_pending_session
+        ON interaction_plans(session_id) WHERE status = 'pending';
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
         CREATE TABLE IF NOT EXISTS task_events (
             event_id TEXT PRIMARY KEY,
             task_id TEXT NOT NULL,

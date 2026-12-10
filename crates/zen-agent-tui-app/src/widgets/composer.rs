@@ -29,10 +29,23 @@ pub(crate) fn render(
     } else {
         " - "
     };
-    let title = posture.map_or_else(
+    let mut title = posture.map_or_else(
         || "Composer".to_owned(),
         |posture| format!("Composer{separator}{posture}"),
     );
+    let question = state
+        .pending_interaction
+        .as_ref()
+        .and_then(|item| zen_agent_client::QuestionInteraction::parse(item).ok());
+    let reviews_plan = state.pending_interaction.as_ref().is_some_and(|item| {
+        item.kind == zen_agent_client::InteractionCapability::PlanReview as i32
+    });
+    if let Some(question) = &question {
+        let text = zen_agent_presentation::redact_conversation_text(&question.question).0;
+        title = format!("Question{separator}{}", sanitize_line(&text));
+    } else if reviews_plan {
+        title = "Plan review".to_owned();
+    }
     let block = panel(&title, context);
     let inner = block.inner(area);
 
@@ -78,7 +91,26 @@ pub(crate) fn render(
         .collect::<Vec<_>>();
     if state.composer.buffer.is_empty() && visible_height > 0 {
         display_lines.clear();
-        display_lines.push(Line::from("Type a message"));
+        if let Some(question) = &question {
+            let mut help = question
+                .options
+                .iter()
+                .enumerate()
+                .map(|(index, option)| {
+                    let label = zen_agent_presentation::redact_conversation_text(&option.label).0;
+                    format!("{}. {}", index + 1, sanitize_line(&label))
+                })
+                .collect::<Vec<_>>();
+            if question.allows_text() {
+                help.push("Type an answer".to_owned());
+            }
+            help.push("/cancel".to_owned());
+            display_lines.push(Line::from(help.join(separator)));
+        } else if reviews_plan {
+            display_lines.push(Line::from("/approve, /return with feedback, or /cancel"));
+        } else {
+            display_lines.push(Line::from("Type a message"));
+        }
     }
     frame.render_widget(
         Paragraph::new(display_lines)

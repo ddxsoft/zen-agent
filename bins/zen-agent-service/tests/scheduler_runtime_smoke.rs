@@ -69,6 +69,7 @@ async fn enabled_service_automatically_executes_background_job() -> Result<()> {
         .into_inner();
     let submitted = client
         .submit_prompt(SubmitPromptRequest {
+            interaction_capabilities: Vec::new(),
             session_id: started.session_id,
             prompt_text: "background:echo unattended".to_owned(),
             skill_names: vec![],

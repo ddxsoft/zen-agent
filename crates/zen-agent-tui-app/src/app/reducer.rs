@@ -152,6 +152,9 @@ fn reduce_projected_batch(state: &mut AppState, batch: ProjectedServiceBatch) ->
 
     let approval_block = batch.approval.clone();
     let approval_event = batch.approval_event.clone();
+    if let Some(todo) = batch.execution_todo {
+        apply_execution_todo(state, todo);
+    }
 
     for incoming in batch.conversation {
         let change = state.conversation.scrollback.upsert(incoming);
@@ -172,8 +175,12 @@ fn reduce_projected_batch(state: &mut AppState, batch: ProjectedServiceBatch) ->
         }
     }
 
+    let mut effects = Vec::new();
     if let Some(task) = batch.task {
         if state.context.task.as_ref() != Some(&task) {
+            if task.state.eq_ignore_ascii_case("WAITING_INTERACTION") || state.pending_interaction.is_some() {
+                effects.extend(load_pending_interaction(state, &batch.session_id));
+            }
             state.context.task = Some(task);
             state.dirty.context = true;
         }
@@ -227,7 +234,23 @@ fn reduce_projected_batch(state: &mut AppState, batch: ProjectedServiceBatch) ->
     }
 
     state.conversation.applied_sequence = batch.through_sequence;
-    Reduction::changed(Vec::new())
+    Reduction::changed(effects)
+}
+
+fn load_pending_interaction(state: &mut AppState, session_id: &str) -> Option<Effect> {
+    if !state.can_issue_effects(1) {
+        return None;
+    }
+    let effect = state.issue_effect(EffectKind::LoadPendingInteraction { session_id: session_id.to_owned() });
+    state.interaction_load = Some(effect.id);
+    Some(effect)
+}
+
+fn apply_execution_todo(state: &mut AppState, todo: zen_agent_client::snapshots::ExecutionTodoSnapshot) {
+    if state.context.execution_todo.as_ref().is_none_or(|current| todo.revision > current.revision) {
+        state.context.execution_todo = Some(todo);
+        state.dirty.context = true;
+    }
 }
 
 fn upgrade_stale_approval_event(state: &mut AppState, batch: &ProjectedServiceBatch) -> Reduction {
@@ -550,12 +573,64 @@ fn reduce_completion(state: &mut AppState, completion: EffectCompletion) -> Redu
         EffectResult::SessionsListed(summaries) => {
             apply_sessions_listed(state, summaries);
         }
+        EffectResult::PendingInteractionLoaded(pending) if state.interaction_load == Some(completion.id) => {
+            state.interaction_load = None;
+            state.pending_interaction = pending.filter(|item| state.session.selected_session_id.as_deref() == Some(&item.session_id));
+            if let Some(item) = state.pending_interaction.as_ref() {
+                let presentation = if let Ok(plan) = zen_agent_client::PlanReviewInteraction::parse(item) {
+                    Some(format!("Plan revision {}\n\n{}", plan.plan_revision, plan.markdown))
+                } else if let Ok(question) = zen_agent_client::QuestionInteraction::parse(item) {
+                    let mut text = question.question;
+                    for (index, option) in question.options.iter().enumerate() {
+                        text.push_str(&format!("\n{}. {}", index + 1, option.label));
+                    }
+                    Some(text)
+                } else {
+                    None
+                };
+                if let Some(text) = presentation {
+                    insert_interaction_message(state, format!("interaction:{}", item.interaction_id), item.revision, &text);
+                }
+            }
+            state.dirty.composer = true;
+        }
+        EffectResult::SessionPlanModeChanged { enabled } => {
+            let text = if enabled { "Plan Mode enabled" } else { "Plan Mode disabled" };
+            insert_interaction_message(state, format!("plan-mode:{}", completion.id.0), 1, text);
+            state.composer.buffer.clear();
+            state.composer.cursor = 0;
+            state.dirty.composer = true;
+        }
+        EffectResult::InteractionResolved { interaction_id, succeeded } if state.interaction_resolution == Some(completion.id) => {
+            state.interaction_resolution = None;
+            if succeeded {
+                if state.pending_interaction.as_ref().is_some_and(|item| item.interaction_id == interaction_id) {
+                    state.pending_interaction = None;
+                }
+                state.composer.buffer.clear();
+                state.composer.cursor = 0;
+            } else {
+                state.notifications.push(AppNotice { code: AppNoticeCode::InvalidAction });
+            }
+            if let Some(session_id) = state.session.selected_session_id.clone() {
+                effects.extend(load_pending_interaction(state, &session_id));
+            }
+            state.dirty.composer = true;
+            state.dirty.status_bar = true;
+        }
+        EffectResult::PendingInteractionLoaded(_) | EffectResult::InteractionResolved { .. } => {}
+        EffectResult::ExecutionTodoLoaded(todo) => {
+            if let Some(todo) = todo { apply_execution_todo(state, todo); }
+        }
         EffectResult::SessionLoaded {
             session_id,
             blocks,
             applied_sequence,
             pending_approval,
         } => {
+            if blocks.iter().any(|block| matches!(block, ConversationBlock::TaskStatus(task) if task.state.eq_ignore_ascii_case("WAITING_INTERACTION"))) {
+                effects.extend(load_pending_interaction(state, &session_id));
+            }
             let pending_first = match &state.session.creation {
                 SessionCreationState::LoadingCreated {
                     session_id: created_session_id,
@@ -596,10 +671,13 @@ fn reduce_completion(state: &mut AppState, completion: EffectCompletion) -> Redu
             if let Some(pending) = pending_first {
                 effects.push(issue_prompt_submit(
                     state,
-                    session_id,
+                    session_id.clone(),
                     pending.text,
                     pending.skills,
                 ));
+            }
+            if state.can_issue_effects(1) {
+                effects.push(state.issue_effect(EffectKind::LoadExecutionTodo { session_id }));
             }
         }
         EffectResult::SessionResynced {
@@ -617,10 +695,14 @@ fn reduce_completion(state: &mut AppState, completion: EffectCompletion) -> Redu
             state.session.watch_mode = state.session.requested_watch_mode;
             state.connection = ConnectionState::Connected;
             state.dirty.header = true;
+            effects.extend(load_pending_interaction(state, &session_id));
             effects.push(state.issue_effect(EffectKind::WatchEvents {
-                session_id,
+                session_id: session_id.clone(),
                 after_sequence: applied_sequence,
             }));
+            if state.can_issue_effects(1) {
+                effects.push(state.issue_effect(EffectKind::LoadExecutionTodo { session_id }));
+            }
         }
         EffectResult::Reconnected {
             session_id,
@@ -876,6 +958,9 @@ fn reduce_completion(state: &mut AppState, completion: EffectCompletion) -> Redu
             disposition,
             pending_approval,
         } => {
+            if disposition == SubmitDisposition::WaitingInteraction {
+                effects.extend(load_pending_interaction(state, &session_id));
+            }
             let blocks =
                 merge_reconciled_blocks(state.conversation.scrollback.store.blocks(), blocks);
             let refresh_sessions = state
@@ -1507,6 +1592,30 @@ fn reduce_session(state: &mut AppState, action: SessionAction) -> Reduction {
 }
 
 fn reduce_submit(state: &mut AppState, skills: Vec<String>) -> Reduction {
+    if let Some(interaction) = state.pending_interaction.clone() {
+        let answer = state.composer.buffer.trim();
+        if state.interaction_resolution.is_some() || answer.is_empty() || !state.can_issue_effects(1) {
+            return invalid_action(state);
+        }
+        let effect = state.issue_effect(EffectKind::ResolveInteraction { interaction, answer: answer.to_owned() });
+        state.interaction_resolution = Some(effect.id);
+        state.dirty.composer = true;
+        return Reduction::changed(vec![effect]);
+    }
+    if state.interaction_resolution.is_some() {
+        return invalid_action(state);
+    }
+    if let command @ ("/plan on" | "/plan off") = state.composer.buffer.trim() {
+        let Some(session_id) = state.session.selected_session_id.clone() else {
+            return invalid_action(state);
+        };
+        if !state.can_issue_effects(1) {
+            return invalid_action(state);
+        }
+        let enabled = command == "/plan on";
+        let effect = state.issue_effect(EffectKind::SetSessionPlanMode { session_id, enabled });
+        return Reduction::changed(vec![effect]);
+    }
     if let Some(command) = matching_local_slash(&state.composer.buffer) {
         return execute_local_slash(state, command);
     }
@@ -1544,6 +1653,23 @@ fn reduce_submit(state: &mut AppState, skills: Vec<String>) -> Reduction {
     state.composer.completion = None;
     let effect = issue_prompt_submit(state, session_id, text, skills);
     Reduction::changed(vec![effect])
+}
+
+fn insert_interaction_message(state: &mut AppState, id: String, revision: u64, text: &str) {
+    use zen_agent_presentation::{BlockId, BlockMeta, CollapsePosture, MessageBlock, Sensitivity};
+    state.conversation.scrollback.upsert(ConversationBlock::Assistant(MessageBlock {
+        meta: BlockMeta {
+            id: BlockId(id),
+            revision,
+            stream_key: None,
+            sequence_no: None,
+            occurred_at: None,
+            sensitivity: Sensitivity::OperatorSafe,
+            collapse: CollapsePosture::Expanded,
+        },
+        text: zen_agent_presentation::redact_conversation_text(text).0,
+    }));
+    state.dirty.conversation = true;
 }
 
 fn issue_prompt_submit(
@@ -1782,12 +1908,19 @@ fn prepare_session_switch(state: &mut AppState, session_id: String) -> EffectSco
             .resize(conversation_width, conversation_height);
     }
     state.approval = None;
+    if state.pending_interaction.take().is_some() || state.interaction_resolution.is_some() {
+        state.composer.buffer.clear();
+        state.composer.cursor = 0;
+    }
+    state.interaction_load = None;
+    state.interaction_resolution = None;
     state.skill_review = None;
     clear_skill_pagination(state);
     state.skills_view = WorkViewState::default();
     state.confirmation = None;
     state.approval_correlation = None;
     state.context.task = None;
+    state.context.execution_todo = None;
     state.context.tool = None;
     state.context.approval = None;
     state.context.error = None;

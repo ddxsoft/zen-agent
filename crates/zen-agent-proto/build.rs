@@ -6,6 +6,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let descriptor_path = out_dir.join("zen_agent_control_plane.bin");
 
     tonic_build::configure()
+        .type_attribute(".zenagent.control.v1.PendingTurnInteraction", "#[derive(Eq)]")
         .file_descriptor_set_path(descriptor_path)
         .compile_protos(
             &[

@@ -102,10 +102,7 @@ impl ToolService {
             .resolve_registered_tool(session, &tool_call.tool_name, Some(turn_context))
             .await
             .ok()??;
-        let plan_mode_active = self
-            .deps
-            .plan_mode
-            .is_plan_mode(&session.session_id.0.to_string());
+        let plan_mode_active = self.session_plan_mode(&session.session_id).await.ok()?;
         match self
             .deps
             .tool_hooks
@@ -331,6 +328,25 @@ impl ToolService {
     ) -> Result<RegisteredToolExecutionResult> {
         self.authorize_execution_context(&session, &executing_task, turn_context.as_ref())
             .await?;
+        if self.session_plan_mode(&session.session_id).await? {
+            let permission = self
+                .resolve_registered_tool(&session, &tool_prompt.requested_tool_name, turn_context.as_ref())
+                .await?
+                .map(|spec| {
+                    if spec.risk_class == Some(zen_agent_domain::ToolRiskClass::ExecuteProcess)
+                        || spec.backend == zen_agent_domain::ToolBackend::McpStdio
+                    {
+                        zen_agent_domain::ToolPermissionLevel::Write
+                    } else {
+                        spec.permission_level
+                    }
+                })
+                .unwrap_or(zen_agent_domain::ToolPermissionLevel::Write);
+            anyhow::ensure!(
+                crate::app::tool_hooks::is_plan_mode_allowed_tool(&tool_prompt.requested_tool_name, &permission),
+                "plan_mode.mutation_blocked"
+            );
+        }
         let _tool_phase = match &turn_context {
             Some(context) => Some(context.enter_phase(TurnPhase::Tool)?),
             None => None,
@@ -513,6 +529,16 @@ impl ToolService {
             validate_session_tool_binding(&session.authorization_root, &session.working_directory);
         let (execution_result, discovery_evidence) = if let Err(error) = binding_validation {
             (Err(error), Vec::new())
+        } else if tool_call.tool_name == "todo.write" {
+            (
+                crate::session::workflow::execution_todo::write_execution_todo(
+                    self.deps.interactions.as_ref(),
+                    &session.session_id,
+                    &tool_call.input_json,
+                    self.deps.plan_mode.default_enabled(),
+                ).await,
+                Vec::new(),
+            )
         } else if tool_call.tool_name == "memory.recall_on_demand" {
             (
                 Ok(self

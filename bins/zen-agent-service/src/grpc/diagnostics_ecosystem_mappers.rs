@@ -133,6 +133,7 @@ pub(super) fn map_session_snapshot(session: zen_agent_app::SessionRuntimeSnapsho
         latest_background_job_state: session.latest_background_job_state.unwrap_or_default(),
         authorization_root: session.authorization_root.to_string_lossy().to_string(),
         working_directory: session.working_directory.to_string_lossy().to_string(),
+        execution_todo: None,
     }
 }
 
