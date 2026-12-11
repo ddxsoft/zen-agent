@@ -107,3 +107,4 @@ Personal 与 Team 的生产配置通过 `cargo check`，日志为 `target/v0272-
 - **供应商 URL 归一化**：适配器按请求 URL 记账，因此 host 大小写、默认端口等可归一化的差异不影响证据身份（有适配器用例）。若供应商返回的是重定向后的不同 URL，整批提取按 `web.provider_response_invalid` 拒绝（fail-closed，不把内容归给请求 URL）；真实供应商是否会发生这种情况未观测。
 - **清理范围**：24 小时清理覆盖证据、快照、提取来源和搜索来源四类表；`research_runs`、`research_run_calls`、`research_run_parts` 保留用于审计，未计入 24 小时上限，会随任务数增长。
 - **费用口径**：`provider_reported_credits` 依赖供应商回报；未回报时以本地保守值记账，真实账单未对账。
+- **复跑环境**：本轮复跑要求 `TEMP`/`TMP` 指向可写目录（默认临时目录在受管环境下会报拒绝访问）；研究产品路径启动时需要访问本地凭据存储，沙箱会话内会以“拒绝访问”失败，需在非沙箱会话执行。回放通过直接调用被忽略的 `replay_web_research_corpus` 用例完成（设置 `ZEN_V0272_RESEARCH_EVAL_OUTPUT` 等环境变量），输出写入 `.dsh-target` 下的本地目录。
