@@ -1,0 +1,399 @@
+[
+  {
+    "id": "ZH01",
+    "language": "zh",
+    "question": "Node.js 22 何时进入 LTS，预计何时结束维护？",
+    "as_of": "2026-12-11",
+    "no_evidence": false,
+    "scope_difference": false,
+    "required_facts": [
+      "2024 年 10 月 29 日",
+      "2027 年 4 月"
+    ],
+    "sources": [
+      {
+        "url": "https://nodejs.org/en/blog/release/v22.11.0",
+        "passage": "Node.js 22 于 2024 年 10 月 29 日进入 LTS，预计 2027 年 4 月结束维护。",
+        "relevance": "required_or_supporting",
+        "rights": "authored paraphrase"
+      }
+    ]
+  },
+  {
+    "id": "ZH02",
+    "language": "zh",
+    "question": "从 PostgreSQL 16 升 17 前，pg_upgrade 要检查哪些条件？",
+    "as_of": "2026-12-11",
+    "no_evidence": false,
+    "scope_difference": false,
+    "required_facts": [
+      "pg_upgrade --check",
+      "扩展共享库"
+    ],
+    "sources": [
+      {
+        "url": "https://www.postgresql.org/docs/17/pgupgrade.html",
+        "passage": "运行新版本的 pg_upgrade --check 检查新旧集群兼容性。准备好新旧二进制、数据目录和匹配的新版本扩展共享库。",
+        "relevance": "required_or_supporting",
+        "rights": "authored paraphrase"
+      },
+      {
+        "url": "https://www.postgresql.org/docs/17/upgrading.html",
+        "passage": "大版本迁移需要使用 pg_upgrade、导出恢复或逻辑复制。",
+        "relevance": "required_or_supporting",
+        "rights": "authored paraphrase"
+      }
+    ]
+  },
+  {
+    "id": "ZH04",
+    "language": "zh",
+    "question": "Apache License 2.0 允许商用时，分发需要保留哪些声明？",
+    "as_of": "2026-12-11",
+    "no_evidence": false,
+    "scope_difference": false,
+    "required_facts": [
+      "许可副本",
+      "版权",
+      "NOTICE",
+      "显著标明修改"
+    ],
+    "sources": [
+      {
+        "url": "https://www.apache.org/licenses/LICENSE-2.0.html",
+        "passage": "分发时应附上许可副本，显著标明修改并保留适用的版权、专利、商标及署名声明。如果原作品含 NOTICE 文件，还应按第 4 节保留有关署名。",
+        "relevance": "required_or_supporting",
+        "rights": "authored paraphrase"
+      }
+    ]
+  },
+  {
+    "id": "ZH05",
+    "language": "zh",
+    "question": "全国碳市场首个履约周期覆盖哪些行业和年份？",
+    "as_of": "2026-12-11",
+    "no_evidence": false,
+    "scope_difference": false,
+    "required_facts": [
+      "2019–2020",
+      "发电行业"
+    ],
+    "sources": [
+      {
+        "url": "https://www.mee.gov.cn/ywgz/ydqhbh/wsqtkz/202212/P020221230799532329594.pdf",
+        "passage": "全国碳市场首个履约周期覆盖 2019–2020 年度，最先纳入发电行业重点排放单位。",
+        "relevance": "required_or_supporting",
+        "rights": "authored paraphrase"
+      },
+      {
+        "url": "https://www.mee.gov.cn/ywdt/xwfb/202107/t20210714_846936.shtml",
+        "passage": "首轮纳入全国碳市场的是发电行业重点排放单位。",
+        "relevance": "required_or_supporting",
+        "rights": "authored paraphrase"
+      }
+    ]
+  },
+  {
+    "id": "ZH07",
+    "language": "zh",
+    "question": "2024 年夏季奥运会举办日期与开幕式日期是否相同？",
+    "as_of": "2026-12-11",
+    "no_evidence": false,
+    "scope_difference": true,
+    "required_facts": [
+      "7 月 24 日",
+      "7 月 26 日",
+      "8 月 11 日"
+    ],
+    "sources": [
+      {
+        "url": "https://www.olympics.com/ioc/news/olympic-games-paris-2024-sports-calendar-released",
+        "passage": "巴黎奥运会部分比赛从 7 月 24 日开始，开幕仪式安排在 7 月 26 日。",
+        "relevance": "required_or_supporting",
+        "rights": "authored paraphrase"
+      },
+      {
+        "url": "https://www.olympedia.org/editions/63",
+        "passage": "巴黎 2024 奥运会的正式会期通常表述为 7 月 26 日至 8 月 11 日。",
+        "relevance": "required_or_supporting",
+        "rights": "authored paraphrase"
+      }
+    ]
+  },
+  {
+    "id": "ZH08",
+    "language": "zh",
+    "question": "GB/T 7714-2015 适用于什么文献，如何处理电子资源？",
+    "as_of": "2026-12-11",
+    "no_evidence": false,
+    "scope_difference": false,
+    "required_facts": [
+      "参考文献著录规则",
+      "引用日期",
+      "访问路径"
+    ],
+    "sources": [
+      {
+        "url": "https://std.samr.gov.cn/gb/search/gbDetailedCNF?id=71F772D8055ED3A7E05397BE0A0AB82A",
+        "passage": "GB/T 7714-2015 是《信息与文献 参考文献著录规则》，适用于编制文后参考文献和正文引用。",
+        "relevance": "required_or_supporting",
+        "rights": "authored paraphrase"
+      },
+      {
+        "url": "https://www.gzhs.edu.cn/__local/3/E9/1F/315AF23DF4096B8B83BF1536251_381D5654_B47BB.pdf",
+        "passage": "联机电子资源的著录项目可包含文献类型及载体标识、引用日期及获取和访问路径。",
+        "relevance": "required_or_supporting",
+        "rights": "authored paraphrase"
+      }
+    ]
+  },
+  {
+    "id": "ZH10",
+    "language": "zh",
+    "question": "原公告和修订公告对欧盟 USB-C 通用充电器的笔记本电脑适用日期各怎么写？",
+    "as_of": "2026-12-11",
+    "no_evidence": false,
+    "scope_difference": true,
+    "required_facts": [
+      "40 个月",
+      "2026 年 4 月 28 日"
+    ],
+    "sources": [
+      {
+        "url": "https://www.europarl.europa.eu/news/en/press-room/20220603IPR32196",
+        "passage": "欧洲议会临时协议公告称，笔记本电脑的合规时间点是生效后 40 个月，晚于多数便携设备。",
+        "relevance": "required_or_supporting",
+        "rights": "authored paraphrase"
+      },
+      {
+        "url": "https://eur-lex.europa.eu/eli/dir/2022/2380/oj/eng",
+        "passage": "欧盟指令最终规定，笔记本电脑适用日为 2026 年 4 月 28 日。首批便携设备适用日是 2024 年 12 月 28 日。",
+        "relevance": "required_or_supporting",
+        "rights": "authored paraphrase"
+      }
+    ]
+  },
+  {
+    "id": "ZH11",
+    "language": "zh",
+    "question": "杭州亚运会为何沿用 2022 名称，实际比赛在哪一年举行？",
+    "as_of": "2026-12-11",
+    "no_evidence": false,
+    "scope_difference": false,
+    "required_facts": [
+      "2023 年",
+      "保留",
+      "COVID-19"
+    ],
+    "sources": [
+      {
+        "url": "https://oca.asia/news/3217-oca-press-release-oca-announces-new-dates-for-the-19th-asian-games-hangzhou.html",
+        "passage": "杭州第 19 届亚运会推迟后保留杭州 2022 届次名称。公布的新会期为 2023 年 9 月 23 日至 10 月 8 日。",
+        "relevance": "required_or_supporting",
+        "rights": "authored paraphrase"
+      },
+      {
+        "url": "https://www.hkolympic.org/wp-content/uploads/2023/12/SFOC_2022-2023_Annual-Report.pdf",
+        "passage": "杭州亚运会从原定 2022 年推迟，原因是 COVID-19 疫情。",
+        "relevance": "required_or_supporting",
+        "rights": "authored paraphrase"
+      }
+    ]
+  },
+  {
+    "id": "EN01",
+    "language": "en",
+    "question": "Which Kubernetes minor versions are supported at the cutoff, and what is the support window?",
+    "as_of": "2026-12-11",
+    "no_evidence": false,
+    "scope_difference": false,
+    "required_facts": [
+      "1.37",
+      "1.36",
+      "1.35",
+      "one year"
+    ],
+    "sources": [
+      {
+        "url": "https://kubernetes.io/releases/",
+        "passage": "On 2026-12-11, Kubernetes lists active patch support for 1.37, 1.36 and 1.35. The latest three minor releases get about one year of patch support.",
+        "relevance": "required_or_supporting",
+        "rights": "authored paraphrase"
+      }
+    ]
+  },
+  {
+    "id": "EN02",
+    "language": "en",
+    "question": "When did git switch first appear, and is it documented as experimental?",
+    "as_of": "2026-12-11",
+    "no_evidence": false,
+    "scope_difference": false,
+    "required_facts": [
+      "2.23.0",
+      "experimental"
+    ],
+    "sources": [
+      {
+        "url": "https://github.com/git/git/blob/master/Documentation/RelNotes/2.23.0.adoc",
+        "passage": "Git 2.23.0 introduced git switch alongside git restore.",
+        "relevance": "required_or_supporting",
+        "rights": "authored paraphrase"
+      },
+      {
+        "url": "https://git-scm.com/docs/git-switch",
+        "passage": "The git switch manual describes the command as experimental and flags possible changes to its behavior.",
+        "relevance": "required_or_supporting",
+        "rights": "authored paraphrase"
+      }
+    ]
+  },
+  {
+    "id": "EN04",
+    "language": "en",
+    "question": "When did Python 3.13 reach final release, and what is its security-support window?",
+    "as_of": "2026-12-11",
+    "no_evidence": false,
+    "scope_difference": false,
+    "required_facts": [
+      "2024-10-07",
+      "October 2029"
+    ],
+    "sources": [
+      {
+        "url": "https://peps.python.org/pep-0719/",
+        "passage": "Python 3.13.0 final shipped on 2024-10-07. Source-only security updates are planned through approximately October 2029.",
+        "relevance": "required_or_supporting",
+        "rights": "authored paraphrase"
+      }
+    ]
+  },
+  {
+    "id": "EN05",
+    "language": "en",
+    "question": "What should an operator check before migrating from SQLite rollback journal to WAL?",
+    "as_of": "2026-12-11",
+    "no_evidence": false,
+    "scope_difference": false,
+    "required_facts": [
+      "same host",
+      "checkpoint",
+      "page size"
+    ],
+    "sources": [
+      {
+        "url": "https://www.sqlite.org/wal.html",
+        "passage": "SQLite WAL requires processes sharing a database to run on the same host. Check sidecar file permissions, checkpoint behavior, and page size before enabling WAL.",
+        "relevance": "required_or_supporting",
+        "rights": "authored paraphrase"
+      }
+    ]
+  },
+  {
+    "id": "EN07",
+    "language": "en",
+    "question": "Why can HTTP status 429 be accompanied by different retry instructions?",
+    "as_of": "2026-12-11",
+    "no_evidence": false,
+    "scope_difference": false,
+    "required_facts": [
+      "rate limit",
+      "HTTP date",
+      "seconds"
+    ],
+    "sources": [
+      {
+        "url": "https://www.rfc-editor.org/rfc/rfc6585.html",
+        "passage": "A 429 response indicates a request rate limit. It can include Retry-After, and the specification leaves rate-limit policy to the server.",
+        "relevance": "required_or_supporting",
+        "rights": "authored paraphrase"
+      },
+      {
+        "url": "https://www.rfc-editor.org/rfc/rfc9110.html",
+        "passage": "Retry-After can be sent as an HTTP date or as a delay in seconds.",
+        "relevance": "required_or_supporting",
+        "rights": "authored paraphrase"
+      }
+    ]
+  },
+  {
+    "id": "EN08",
+    "language": "en",
+    "question": "Can the exact current number of internal Wikipedia cache nodes be established from public sources?",
+    "as_of": "2026-12-11",
+    "no_evidence": true,
+    "scope_difference": false,
+    "required_facts": [],
+    "sources": [],
+    "answer_scope": "Public documentation does not certify a precise real-time replica or cache-node count.",
+    "seed_sources": [
+      "https://wikitech.wikimedia.org/wiki/Traffic"
+    ]
+  },
+  {
+    "id": "X01",
+    "language": "cross",
+    "question": "对照中英文材料，Java 21 的 LTS 支持日期是否取决于发行商？",
+    "as_of": "2026-12-11",
+    "no_evidence": false,
+    "scope_difference": true,
+    "required_facts": [
+      "2028 年 9 月",
+      "2031 年 9 月",
+      "2029 年 12 月"
+    ],
+    "sources": [
+      {
+        "url": "https://www.oracle.com/java/technologies/java-se-support-roadmap.html",
+        "passage": "Oracle Java 21 Premier Support 预计持续至 2028 年 9 月，Extended Support 至 2031 年 9 月。",
+        "relevance": "required_or_supporting",
+        "rights": "authored paraphrase"
+      },
+      {
+        "url": "https://adoptium.net/support/",
+        "passage": "Temurin Java 21 的公开路线图给出至少到 2029 年 12 月的可用性窗口，口径是可用性。",
+        "relevance": "required_or_supporting",
+        "rights": "authored paraphrase"
+      },
+      {
+        "url": "https://www.azul.com/products/azul-support-roadmap/",
+        "passage": "Azul Java 21 支持路线图单列生产支持、延长支持以及免费发行可用性。",
+        "relevance": "required_or_supporting",
+        "rights": "authored paraphrase"
+      }
+    ]
+  },
+  {
+    "id": "X03",
+    "language": "cross",
+    "question": "查询两国失业率时，国际劳工组织与各自官方公报的口径有哪些区别？以美国和英国为例。",
+    "as_of": "2026-12-11",
+    "no_evidence": false,
+    "scope_difference": true,
+    "required_facts": [
+      "近期求职",
+      "过去四周",
+      "未来两周"
+    ],
+    "sources": [
+      {
+        "url": "https://ilostat.ilo.org/databases/lfs/description/",
+        "passage": "ILO 第 19 届劳工统计师大会以无业、近期求职及可开始工作为失业框架，并允许对近期即将上岗等情况例外处理。",
+        "relevance": "required_or_supporting",
+        "rights": "authored paraphrase"
+      },
+      {
+        "url": "https://www.bls.gov/cps/definitions.htm",
+        "passage": "美国 CPS 通常考察过去四周是否主动求职和调查周是否可工作，临时解雇待召回者可以豁免主动求职。",
+        "relevance": "required_or_supporting",
+        "rights": "authored paraphrase"
+      },
+      {
+        "url": "https://www.ons.gov.uk/employmentandlabourmarket/peopleinwork/employmentandemployeetypes/methodologies/aguidetolabourmarketstatistics/",
+        "passage": "英国 LFS 通常使用最近四周求职和未来两周可开始工作的标准。",
+        "relevance": "required_or_supporting",
+        "rights": "authored paraphrase"
+      }
+    ]
+  }
+]

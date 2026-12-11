@@ -81,6 +81,13 @@ impl RetrievalRuntime {
             .as_ref()
             .ok_or_else(|| RetrievalError::new("web.grant_ledger_unavailable"))?;
         let input = parse_retrieval_input(name, input)?;
+        if let RetrievalToolInput::WebSearch(search) = &input {
+            if search.search_provider.is_some()
+                || deps.config.profile().search_routing.as_ref().is_some_and(|routing| routing.uses_brave())
+            {
+                return Err(RetrievalError::new("web.approval_required"));
+            }
+        }
         self.knowledge
             .tool_scope(context)
             .await
@@ -356,6 +363,7 @@ impl RetrievalRuntime {
                         OffsetDateTime::now_utc(),
                         Some(grant_tag(prepared.grant())),
                         cache.usage(),
+                        None,
                     )?;
                     if *charged == 0 {
                         if let Err(error) = reservation.commit_publication(&*check).await {

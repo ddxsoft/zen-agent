@@ -17,6 +17,10 @@ pub(crate) fn runtime_deps(
     if !profile.enabled {
         return Ok(None);
     }
+    anyhow::ensure!(
+        !profile.search_routing.as_ref().is_some_and(|routing| routing.uses_brave()),
+        "web.provider_qualification_required"
+    );
     let port = Arc::new(zen_agent_adapters::TavilyWebRetrieval::new(
         config.clone(),
         credentials.clone(),

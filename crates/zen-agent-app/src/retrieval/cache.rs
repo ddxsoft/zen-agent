@@ -98,6 +98,18 @@ impl<'a> CacheBatch<'a> {
         batch
     }
 
+    pub(super) fn without_storage(scope: WebCacheScope, count: usize) -> Self {
+        Self {
+            store: None,
+            scope,
+            keys: Vec::new(),
+            generation: None,
+            hits: vec![None; count],
+            usage: CacheUsage::default(),
+            ttl_secs: 0,
+        }
+    }
+
     pub(super) async fn write(
         &mut self,
         entries: impl IntoIterator<Item = (usize, WebCacheValue)>,

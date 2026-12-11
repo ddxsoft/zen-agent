@@ -21,7 +21,12 @@ pub(crate) struct RetrievalAuditEvidence {
     provider: String,
     input_digest: String,
     dispatched: bool,
-    budget_charged_credits: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    budget_charged_credits: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    local_budget_units: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    provider_requests: Option<u64>,
     provider_reported_credits: Option<u32>,
     provider_request_id: Option<String>,
     returned_bytes: usize,
@@ -70,6 +75,7 @@ pub(crate) fn event_payload(
         .and_then(|s| serde_json::from_str(s).ok())
         .unwrap_or(Value::Null);
     let web = tool.tool_name.starts_with("native.web.");
+    let brave = tool.tool_name == "native.web.search" && value["provider"] == "brave";
     let charged = value["usage"]["budget_charged_credits"]
         .as_u64()
         .and_then(|n| u32::try_from(n).ok())
@@ -109,7 +115,9 @@ pub(crate) fn event_payload(
         value["provider_request_id"].as_str()
     };
     let evidence = RetrievalAuditEvidence {
-        provider: if web {
+        provider: if brave {
+            "brave"
+        } else if web {
             "tavily"
         } else if matches!(
             tool.tool_name.as_str(),
@@ -128,7 +136,9 @@ pub(crate) fn event_payload(
                 && backends
                     .iter()
                     .any(|b| b["backend_request_id"].as_str().is_some())),
-        budget_charged_credits: charged,
+        budget_charged_credits: (!brave).then_some(charged),
+        local_budget_units: value["usage"]["local_budget_units"].as_u64(),
+        provider_requests: value["usage"]["provider_requests"].as_u64(),
         provider_reported_credits: value["usage"]["provider_reported_credits"]
             .as_u64()
             .and_then(|n| u32::try_from(n).ok()),
@@ -161,14 +171,23 @@ pub(crate) fn event_payload(
                 .take(5)
                 .enumerate()
                 .map(|(index, query)| {
-                    json!({
+                    let mut evidence = json!({
                         "index": index,
                         "state": query["state"],
                         "reason_code": query["reason_code"],
                         "budget_charged_credits": query["budget_charged_credits"],
                         "provider_reported_credits": query["provider_reported_credits"],
                         "provider_request_id": query["provider_request_id"],
-                    })
+                    });
+                    if brave {
+                        let fields = evidence.as_object_mut().expect("query evidence");
+                        fields.remove("budget_charged_credits");
+                        fields.remove("provider_reported_credits");
+                        fields.insert("local_budget_units".into(), query["local_budget_units"].clone());
+                        fields.insert("provider_requests".into(), query["provider_requests"].clone());
+                        fields.insert("provider_reported_usage".into(), Value::Null);
+                    }
+                    evidence
                 })
                 .collect()
         } else {

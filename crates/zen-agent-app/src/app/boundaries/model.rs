@@ -241,6 +241,37 @@ impl ModelChatRequestRuntimePort for RuntimeArchitecture {
 
 #[async_trait]
 impl ModelCompletionRetryRuntimePort for RuntimeArchitecture {
+    async fn prepare_research_model_step(
+        &self,
+        session: &SessionRecord,
+        task: &TaskRecord,
+        tools: &mut Vec<zen_agent_domain::ToolSpec>,
+    ) -> anyhow::Result<()> {
+        use crate::retrieval::research_run::{allowed_tool, run_key, ResearchRun};
+
+        let store = self
+            .options
+            .retrieval_state
+            .as_ref()
+            .and_then(|state| state.run_store.as_ref());
+        if let Some(run) = ResearchRun::load(store, run_key(session, task)).await? {
+            let maximum = zen_agent_ports::RESEARCH_MAX_MODEL_STEPS as usize;
+            let runtime_maximum = self
+                .options
+                .max_model_tool_turns
+                .unwrap_or(MAX_MODEL_TOOL_TURNS)
+                .max(1);
+            let maximum = maximum.min(runtime_maximum);
+            anyhow::ensure!((run.usage.model_steps_used as usize) < maximum, "research.round_limit");
+            let step = run.store.advance_research_model_step(&run.key, time::OffsetDateTime::now_utc()).await?;
+            if step as usize >= maximum {
+                tools.clear();
+            } else {
+                tools.retain(|tool| allowed_tool(&tool.name));
+            }
+        }
+        Ok(())
+    }
     fn model_cancellation_safety(&self) -> zen_agent_ports::ExecutionCancellationSafety {
         self.adapters.chat_model.cancellation_safety()
     }
@@ -319,6 +350,15 @@ impl ModelCompletionRetryRuntimePort for RuntimeArchitecture {
         tool_name_projection: &ToolNameProjectionSnapshot,
         attempt: &ModelAttemptContext,
     ) -> anyhow::Result<ChatCompletionResult> {
+        use crate::retrieval::{research_evidence::collect_visible_evidence, research_run::{ResearchRun, run_key}};
+        let run_store = self.options.retrieval_state.as_ref().and_then(|state| state.run_store.as_ref());
+        let buffer_assistant_output = ResearchRun::load(run_store, run_key(session, executing_task)).await?.is_some();
+        if buffer_assistant_output {
+            let turn = self.turn_cancellations.context(&session.session_id.0.to_string(), &executing_task.turn_id)?
+                .ok_or_else(|| anyhow!("research.state_unavailable"))?;
+            turn.checkpoint()?;
+            turn.set_research_visible_evidence(collect_visible_evidence(&request))?;
+        }
         let tracked = self
             .options
             .knowledge_use_tracker
@@ -350,6 +390,7 @@ impl ModelCompletionRetryRuntimePort for RuntimeArchitecture {
                 request,
                 attempt: owned_attempt,
                 tool_name_projection: tool_name_projection.clone(),
+                buffer_assistant_output,
             },
             next_sequence_no,
         )
@@ -692,7 +733,37 @@ impl ModelAssistantCompletionRuntimePort for RuntimeArchitecture {
         Ok(())
     }
 }
-impl ModelTurnLoopRuntimePort for RuntimeArchitecture {}
+#[async_trait]
+impl ModelTurnLoopRuntimePort for RuntimeArchitecture {
+    async fn verify_research_report(
+        &self,
+        session: &SessionRecord,
+        task: &TaskRecord,
+        turn: &crate::session::cancellation::TurnExecutionContext,
+        draft: &str,
+    ) -> Option<std::result::Result<String, zen_agent_domain::RetrievalError>> {
+        use crate::retrieval::{research_evidence, research_run::{run_key, store_error, ResearchRun}};
+        let store = self.options.retrieval_state.as_ref().and_then(|state| state.run_store.as_ref());
+        let run = match ResearchRun::load(store, run_key(session, task)).await {
+            Ok(Some(run)) => run,
+            Ok(None) => return None,
+            Err(error) => return Some(Err(error)),
+        };
+        let verified = async {
+            self.tool_service().authorize_execution_context(session, task, Some(turn))
+                .await.map_err(|_| zen_agent_domain::RetrievalError::new("research.source_out_of_scope"))?;
+            turn.checkpoint().map_err(store_error)?;
+            let visible = turn.research_visible_evidence().map_err(store_error)?;
+            let report = research_evidence::verify_report(&run, self.repos.core.tool_calls.as_ref(), &visible, draft).await?;
+            turn.checkpoint().map_err(store_error)?;
+            run.store.finish_research_run(&run.key, time::OffsetDateTime::now_utc()).await.map_err(store_error)?;
+            self.tool_service().authorize_execution_context(session, task, Some(turn))
+                .await.map_err(|_| zen_agent_domain::RetrievalError::new("research.source_out_of_scope"))?;
+            Ok(report)
+        }.await;
+        Some(verified)
+    }
+}
 #[async_trait]
 impl ModelCallStartRuntimePort for RuntimeArchitecture {
     fn model_call_capabilities(&self) -> (ChatModelCapabilityMetadata, bool) {
@@ -946,6 +1017,34 @@ impl ModelLoopContextRuntimePort for RuntimeArchitecture {
 
 #[async_trait]
 impl PromptSubmitExecutor for RuntimeArchitecture {
+    fn ensure_research_workflow_available(&self) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            self.options.web_retrieval.as_ref()
+                .is_some_and(|web| web.config.profile().research_workflow_enabled),
+            "research.workflow_disabled"
+        );
+        anyhow::ensure!(
+            self.options.retrieval_state.as_ref().is_some_and(|state| state.run_store.is_some()),
+            "research.state_unavailable"
+        );
+        Ok(())
+    }
+
+    async fn start_research_run(
+        &self,
+        session: &SessionRecord,
+        task: &TaskRecord,
+    ) -> anyhow::Result<()> {
+        let store = self.options.retrieval_state
+            .as_ref()
+            .and_then(|state| state.run_store.as_ref())
+            .ok_or_else(|| anyhow!("research.state_unavailable"))?;
+        store.start_research_run(
+            &crate::retrieval::research_run::run_key(session, task),
+            time::OffsetDateTime::now_utc(),
+        ).await
+    }
+
     fn register_foreground_turn(
         &self,
         session_id: &SessionId,
@@ -975,11 +1074,7 @@ impl PromptSubmitExecutor for RuntimeArchitecture {
         ingress: &crate::session::api::TrustedIngressContext,
     ) {
         context
-            .bind_history_ingress_with_sessions(
-                session,
-                ingress,
-                self.repos.core.sessions.as_ref(),
-            )
+            .bind_history_ingress_with_sessions(session, ingress, self.repos.core.sessions.as_ref())
             .await;
     }
 

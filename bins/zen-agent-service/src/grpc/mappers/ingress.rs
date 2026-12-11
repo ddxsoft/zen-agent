@@ -82,6 +82,7 @@ pub(crate) fn map_submit_prompt_error(error: anyhow::Error) -> tonic::Status {
     match error.to_string().as_str() {
         "session not found" => tonic::Status::not_found("session not found"),
         "session interrupted" => tonic::Status::failed_precondition("session interrupted"),
+        "research.workflow_disabled" => tonic::Status::failed_precondition("research.workflow_disabled"),
         "prompt.turn_id.invalid" => tonic::Status::invalid_argument("prompt.turn_id.invalid"),
         "prompt.turn_id.conflict" => tonic::Status::already_exists("prompt.turn_id.conflict"),
         _ => internal_error(error),

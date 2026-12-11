@@ -107,6 +107,8 @@ pub struct RuntimeWebRetrievalDeps {
     pub(crate) research_snapshot_stable: bool,
     pub(crate) result_cache: Option<Arc<zen_agent_adapters::SqliteWebResultCache>>,
     pub(crate) result_cache_unavailable: bool,
+    #[cfg(feature = "web-test-fixture")]
+    pub(crate) brave_search_fixture: Option<Arc<zen_agent_adapters::BraveSearchFixture>>,
 }
 impl RuntimeWebRetrievalDeps {
     pub fn new(
@@ -121,6 +123,8 @@ impl RuntimeWebRetrievalDeps {
             research_snapshot_stable: false,
             result_cache: None,
             result_cache_unavailable: false,
+            #[cfg(feature = "web-test-fixture")]
+            brave_search_fixture: None,
         }
     }
 
@@ -186,6 +190,15 @@ impl RuntimeWebRetrievalDeps {
     #[cfg(feature = "web-test-fixture")]
     pub fn with_immutable_research_fixture(mut self) -> Self {
         self.research_snapshot_stable = true;
+        self
+    }
+
+    #[cfg(feature = "web-test-fixture")]
+    pub fn with_brave_search_fixture(
+        mut self,
+        fixture: Arc<zen_agent_adapters::BraveSearchFixture>,
+    ) -> Self {
+        self.brave_search_fixture = Some(fixture);
         self
     }
 }
@@ -1995,12 +2008,36 @@ where
         }
     }
     let repos = StorageRepos::from_sqlite_store(&store);
-    if runtime_options.web_retrieval.is_some() {
-        let retrieval_state = crate::retrieval::runtime::RetrievalState::default()
-            .with_research_store(Arc::new(store.clone()));
-        retrieval_state.recover_web_research_budget(&store).await?;
-        runtime_options.retrieval_state = Some(retrieval_state);
+    let retrieval_state = crate::retrieval::runtime::RetrievalState::default()
+        .with_run_store(Arc::new(store.clone()));
+    zen_agent_ports::ResearchRunStorePort::recover_research_runs(
+        &store,
+        time::OffsetDateTime::now_utc(),
+    )
+    .await?;
+    if let Some(run_store) = &retrieval_state.run_store {
+        run_store.clean_research_evidence(time::OffsetDateTime::now_utc()).await?;
+        let cleanup_store = Arc::downgrade(run_store);
+        tokio::spawn(async move {
+            let mut ticks = tokio::time::interval(std::time::Duration::from_secs(3600));
+            ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            ticks.tick().await;
+            loop {
+                ticks.tick().await;
+                let Some(store) = cleanup_store.upgrade() else { break };
+                if store.clean_research_evidence(time::OffsetDateTime::now_utc()).await.is_err() {
+                    tracing::warn!(reason_code = "research.state_unavailable", "research evidence cleanup failed");
+                }
+            }
+        });
     }
+    runtime_options.retrieval_state = Some(if runtime_options.web_retrieval.is_some() {
+        let retrieval_state = retrieval_state.with_research_store(Arc::new(store.clone()));
+        retrieval_state.recover_web_research_budget(&store).await?;
+        retrieval_state
+    } else {
+        retrieval_state
+    });
     let adapters = RuntimeAdapters {
         tool_registry: Arc::new(tool_registry),
         tool_executor: Arc::new(tool_executor),

@@ -1091,6 +1091,9 @@ pub(crate) trait PromptContextSources: Send + Sync {
 
 #[async_trait]
 pub(crate) trait PromptSubmitExecutor: ModelCallStartRuntimePort + Sync {
+    fn ensure_research_workflow_available(&self) -> Result<()>;
+    async fn start_research_run(&self, session: &SessionRecord, task: &TaskRecord) -> Result<()>;
+
     fn register_foreground_turn(
         &self,
         session_id: &SessionId,

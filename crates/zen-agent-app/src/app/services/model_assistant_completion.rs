@@ -25,6 +25,22 @@ pub(crate) struct FinalAssistantCompletionInput {
 }
 
 impl FinalAssistantCompletionInput {
+    pub(crate) fn verified_research(
+        turn_context: TurnExecutionContext,
+        session: SessionRecord,
+        executing_task: TaskRecord,
+        assistant_text: String,
+    ) -> Self {
+        Self {
+            turn_context,
+            session,
+            executing_task,
+            assistant_text,
+            completion_reason: "verified research report persisted",
+            write_assistant_delta: Some(true),
+        }
+    }
+
     pub(crate) fn model_assistant(
         turn_context: TurnExecutionContext,
         session: SessionRecord,

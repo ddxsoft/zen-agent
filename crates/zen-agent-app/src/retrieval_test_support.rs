@@ -184,3 +184,10 @@ pub async fn check_web_admission(
         .await
         .map(|v| v.evidence())
 }
+#[cfg(feature = "web-test-fixture")]
+pub fn verify_research_report_for_fixture(
+    draft: &str,
+    evidence: &[(&str, &str, &str)],
+) -> Result<String, zen_agent_domain::RetrievalError> {
+    crate::retrieval::research_evidence::verify_for_fixture(draft, evidence)
+}

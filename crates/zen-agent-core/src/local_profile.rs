@@ -486,6 +486,31 @@ impl WebRetrievalCacheConfig {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
+pub struct WebSearchRoutingConfig {
+    pub primary: zen_agent_domain::WebSearchProvider,
+    pub fallback: Option<zen_agent_domain::WebSearchProvider>,
+    pub brave_credential_ref: Option<String>,
+}
+
+impl Default for WebSearchRoutingConfig {
+    fn default() -> Self {
+        Self {
+            primary: zen_agent_domain::WebSearchProvider::Tavily,
+            fallback: None,
+            brave_credential_ref: None,
+        }
+    }
+}
+
+impl WebSearchRoutingConfig {
+    pub fn uses_brave(&self) -> bool {
+        let brave = zen_agent_domain::WebSearchProvider::Brave;
+        self.primary == brave || self.fallback == Some(brave)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct WebRetrievalProfileConfig {
     pub enabled: bool,
     pub provider: String,
@@ -497,6 +522,10 @@ pub struct WebRetrievalProfileConfig {
     pub connect_timeout_secs: u64,
     pub max_response_bytes: u64,
     pub cache: WebRetrievalCacheConfig,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub research_workflow_enabled: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub search_routing: Option<WebSearchRoutingConfig>,
 }
 impl Default for WebRetrievalProfileConfig {
     fn default() -> Self {
@@ -511,6 +540,8 @@ impl Default for WebRetrievalProfileConfig {
             connect_timeout_secs: 5,
             max_response_bytes: 2097152,
             cache: WebRetrievalCacheConfig::default(),
+            research_workflow_enabled: false,
+            search_routing: None,
         }
     }
 }
@@ -529,6 +560,18 @@ impl WebRetrievalProfileConfig {
         if self.enabled || !self.credential_ref.is_empty() {
             zen_agent_domain::CredentialReference::new(self.credential_ref.clone())
                 .map_err(|_| anyhow::anyhow!("web.configuration_invalid"))?;
+        }
+        if let Some(route) = &self.search_routing {
+            anyhow::ensure!(
+                route.fallback != Some(route.primary)
+                    && route.uses_brave() == route.brave_credential_ref.is_some(),
+                "web.configuration_invalid"
+            );
+            if let Some(reference) = &route.brave_credential_ref {
+                anyhow::ensure!(reference != &self.credential_ref, "web.credential_reference_conflict");
+                zen_agent_domain::CredentialReference::new(reference)
+                    .map_err(|_| anyhow::anyhow!("web.configuration_invalid"))?;
+            }
         }
         Ok(())
     }

@@ -64,6 +64,23 @@ pub enum TimeRange {
     Year,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WebSearchProvider {
+    #[default]
+    Tavily,
+    Brave,
+}
+
+impl WebSearchProvider {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Tavily => "tavily",
+            Self::Brave => "brave",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WebSearchInput {
@@ -97,6 +114,19 @@ pub struct WebSearchInput {
     pub chunks_per_source: Option<u8>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub queries: Option<Vec<String>>,
+    #[serde(
+        default,
+        deserialize_with = "present_search_provider",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub search_provider: Option<WebSearchProvider>,
+}
+
+fn present_search_provider<'de, D>(deserializer: D) -> Result<Option<WebSearchProvider>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    WebSearchProvider::deserialize(deserializer).map(Some)
 }
 
 fn present_search_query<'de, D: serde::Deserializer<'de>>(
@@ -414,6 +444,7 @@ pub fn retrieval_input_schema(name: &str) -> Result<ToolInputSchema, RetrievalEr
             json!({
                 "query":{"type":"string","minLength":1,"maxLength":4096,"description":"Single query, at most 4096 UTF-8 bytes. Provide either query or queries."},
                 "queries":{"type":"array","minItems":1,"maxItems":5,"items":query,"description":"Batch search; mutually exclusive with query."},
+                "search_provider":{"type":"string","enum":["tavily","brave"],"description":"Optional configured search route."},
                 "max_results":{"type":"integer","minimum":1,"maximum":10,"default":5},
                 "search_depth":depth,"topic":{"type":"string","enum":["general","news"],"default":"general"},
                 "country":{"type":"string","minLength":1,"maxLength":24,"description":"Tavily country name in lowercase English, e.g. united states. General topic only; boosts ranking."},

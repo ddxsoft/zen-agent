@@ -67,6 +67,12 @@ impl ToolService {
         if turn_context.checkpoint().is_err() {
             return None;
         }
+        if !matches!(
+            self.deps.retrieval.research_run(session, task).await,
+            Ok(None)
+        ) {
+            return None;
+        }
         if let Some(visible) = visible_tool_names {
             if !visible.iter().any(|name| name == &tool_call.tool_name) {
                 return None;
@@ -194,7 +200,7 @@ impl ToolService {
         Some(res)
     }
 
-    pub(super) async fn authorize_execution_context(
+    pub(crate) async fn authorize_execution_context(
         &self,
         session: &zen_agent_domain::SessionRecord,
         task: &zen_agent_domain::TaskRecord,
@@ -333,6 +339,21 @@ impl ToolService {
         );
         self.authorize_execution_context(&session, &executing_task, turn_context.as_ref())
             .await?;
+        let is_research = self
+            .deps
+            .retrieval
+            .research_run(&session, &executing_task)
+            .await?
+            .is_some();
+        if is_research {
+            anyhow::ensure!(
+                web_research.is_none()
+                    && crate::retrieval::research_run::allowed_tool(
+                        &tool_prompt.requested_tool_name
+                    ),
+                "research.tool_not_allowed"
+            );
+        }
         if self.session_plan_mode(&session.session_id).await? {
             let permission = self
                 .resolve_registered_tool(&session, &tool_prompt.requested_tool_name, turn_context.as_ref())
@@ -745,7 +766,11 @@ impl ToolService {
                         if let Some(side_effects) = &self.deps.side_effects {
                             side_effects.on_post_tool_use().await;
                         }
-                        return Err(WebResearchApprovalFallback { reason, next_sequence_no }.into());
+                        return Err(WebResearchApprovalFallback {
+                            reason,
+                            next_sequence_no,
+                        }
+                        .into());
                     }
                 }
             } else if matches!(
@@ -765,6 +790,7 @@ impl ToolService {
                         .execute_retrieval_tool(
                             request,
                             &session,
+                            &waiting_task,
                             &tool_call.tool_call_id.0.to_string(),
                             web_approval_binding.as_ref(),
                             turn_context.as_ref(),
@@ -893,7 +919,17 @@ impl ToolService {
             .await
         {
             Ok(crate::app::tool_hooks::PostToolUseOutcome::Proceed { output_json, .. }) => {
-                execution.output_json = output_json;
+                if is_research && execution.output_json != output_json {
+                    execution = ToolExecutionResult::failed_with_evidence(
+                        "research.state_unavailable",
+                        serde_json::json!({
+                            "state": "failed", "reason_code": "research.state_unavailable"
+                        })
+                        .to_string(),
+                    );
+                } else {
+                    execution.output_json = output_json;
+                }
             }
             Ok(crate::app::tool_hooks::PostToolUseOutcome::Blocked {
                 reason_code,
@@ -966,6 +1002,35 @@ impl ToolService {
                     &mut next_sequence_no,
                 )
                 .await;
+            if is_research
+                && failed_receipt.is_ok()
+                && matches!(
+                    error_message.as_str(),
+                    "research.round_limit"
+                        | "research.budget_exhausted"
+                        | "research.source_out_of_scope"
+                        | "web.budget_exhausted"
+                )
+            {
+                return Ok(RegisteredToolExecutionResult::Executed(
+                    RegisteredToolExecutionOutcome {
+                        task: waiting_task,
+                        tool_result_message: ModelMessage::tool(
+                            tool_prompt
+                                .provider_tool_call_id
+                                .unwrap_or_else(|| tool_call.tool_call_id.0.to_string()),
+                            Some(tool_call.tool_name),
+                            execution.output_json,
+                        ),
+                        next_sequence_no,
+                        pending_task_transitions,
+                        recommended_task_transition: Some(
+                            TaskTransitionRecommendation::tool_execution_finished(),
+                        ),
+                        is_unknown_or_invisible_reject: false,
+                    },
+                ));
+            }
             let failure_reason = if let Err(error) = failed_receipt {
                 if !crate::retrieval::audit::is_retrieval(&tool_call.tool_name) {
                     return Err(error);
@@ -1107,7 +1172,21 @@ impl ToolService {
             .await?;
 
         if let Some(research) = &web_research {
-            self.deps.retrieval.delivered_research_result(research, &execution.output_json);
+            self.deps
+                .retrieval
+                .delivered_research_result(research, &execution.output_json);
+        }
+        if crate::retrieval::research_run::allowed_tool(&tool_call.tool_name) {
+            self.deps
+                .retrieval
+                .delivered_research_tool(
+                    &session,
+                    &waiting_task,
+                    &tool_call.tool_name,
+                    &tool_call.tool_call_id.0.to_string(),
+                    &execution.output_json,
+                )
+                .await?;
         }
         self.deps.retrieval.delivered_knowledge_result(
             &session,

@@ -26,6 +26,7 @@ pub struct ResolvedSkillAttachment {
     pub source: String,
     pub version: Option<String>,
     pub provenance: Option<String>,
+    pub(crate) package_source_kind: Option<SkillPackageSourceKind>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -117,6 +118,7 @@ pub fn evaluate_lifecycle_skill_attachment(
         source: "lifecycle".to_owned(),
         version: None,
         provenance: Some(version.skill_registry_entry_id.0.to_string()),
+        package_source_kind: None,
     })
 }
 
@@ -243,6 +245,7 @@ pub fn evaluate_skill_package_attachment(
         source,
         version: Some(package.metadata.version),
         provenance: package.source.relative_package_path,
+        package_source_kind: Some(package.source.kind),
     })
 }
 

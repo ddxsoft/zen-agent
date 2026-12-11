@@ -19,6 +19,14 @@ pub(super) struct Transport {
     pub(super) endpoint: String,
     pub(super) retained: AtomicUsize,
 }
+
+#[derive(Clone, Copy)]
+enum Authentication {
+    Tavily,
+    #[cfg(feature = "web-test-fixture")]
+    Brave,
+}
+
 impl Transport {
     pub(super) fn new(
         config: ValidatedWebConfig,
@@ -68,10 +76,45 @@ impl Transport {
         body: Value,
         deadline: OffsetDateTime,
     ) -> Result<Value> {
-        self.retained.store(0, Ordering::SeqCst);
         if !matches!(path, "/search" | "/extract") {
             return Err(zen_agent_domain::invalid_argument().into());
         }
+        self.post(
+            path,
+            body,
+            deadline,
+            &self.config.profile().credential_ref,
+            Authentication::Tavily,
+        )
+        .await
+    }
+
+    #[cfg(feature = "web-test-fixture")]
+    pub(super) async fn brave_fixture_search(
+        &self,
+        body: Value,
+        deadline: OffsetDateTime,
+        credential_ref: &CredentialReference,
+    ) -> Result<Value> {
+        self.post(
+            "/res/v1/web/search",
+            body,
+            deadline,
+            credential_ref.as_str(),
+            Authentication::Brave,
+        )
+        .await
+    }
+
+    async fn post(
+        &self,
+        path: &str,
+        body: Value,
+        deadline: OffsetDateTime,
+        credential: &str,
+        auth: Authentication,
+    ) -> Result<Value> {
+        self.retained.store(0, Ordering::SeqCst);
         if !self.config.profile().enabled {
             return Err(RetrievalError::new("web.setup_needed").into());
         }
@@ -84,22 +127,40 @@ impl Transport {
             self.config.profile().request_timeout_secs,
         ));
         // One monotonic deadline covers secret resolution, connection and every body chunk.
-        tokio::time::timeout(remaining, self.send(path, body, remaining))
-            .await
-            .map_err(|_| failure("web.timeout"))?
+        tokio::time::timeout(
+            remaining,
+            self.send(path, body, remaining, credential, auth),
+        )
+        .await
+        .map_err(|_| failure("web.timeout"))?
     }
-    async fn send(&self, path: &str, body: Value, remaining: Duration) -> Result<Value> {
-        let credential_ref = CredentialReference::new(&self.config.profile().credential_ref)
-            .map_err(|_| failure("web.credential_rejected"))?;
+    async fn send(
+        &self,
+        path: &str,
+        body: Value,
+        remaining: Duration,
+        credential: &str,
+        auth: Authentication,
+    ) -> Result<Value> {
+        let credential_ref =
+            CredentialReference::new(credential).map_err(|_| failure("web.credential_rejected"))?;
         let secret = self
             .credentials
             .resolve_secret(CredentialLookupRequest { credential_ref })
             .await
             .map_err(|_| failure("web.credential_rejected"))?;
-        let mut response = self
-            .client
-            .post(format!("{}{path}", self.endpoint))
-            .bearer_auth(secret.expose())
+        let request = self.client.post(format!("{}{path}", self.endpoint));
+        let request = match auth {
+            Authentication::Tavily => request.bearer_auth(secret.expose()),
+            #[cfg(feature = "web-test-fixture")]
+            Authentication::Brave => {
+                let mut header = reqwest::header::HeaderValue::from_str(secret.expose())
+                    .map_err(|_| RetrievalError::new("web.credential_rejected"))?;
+                header.set_sensitive(true);
+                request.header("X-Subscription-Token", header)
+            }
+        };
+        let mut response = request
             .json(&body)
             .timeout(remaining)
             .send()

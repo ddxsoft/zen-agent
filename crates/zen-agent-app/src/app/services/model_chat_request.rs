@@ -28,6 +28,7 @@ pub(crate) struct ModelChatRequestInput {
     pub request: ChatCompletionRequest,
     pub attempt: ModelAttemptContext,
     pub tool_name_projection: ToolNameProjectionSnapshot,
+    pub buffer_assistant_output: bool,
 }
 
 #[derive(Debug)]
@@ -207,11 +208,14 @@ impl ModelChatRequestService {
             metadata: _,
             request,
             tool_name_projection,
+            buffer_assistant_output,
         } = input;
         let mut stream = runtime.stream_model_request(request, &attempt).await?;
-        let mut channel_stream_supervisor = runtime
-            .begin_channel_stream_supervisor(&session_id, &task_id)
-            .await?;
+        let mut channel_stream_supervisor = if buffer_assistant_output {
+            None
+        } else {
+            runtime.begin_channel_stream_supervisor(&session_id, &task_id).await?
+        };
         let mut assistant_text = String::new();
         let mut text_delta_index = 0_u32;
         let mut thinking_delta_index = 0_u32;
@@ -237,6 +241,15 @@ impl ModelChatRequestService {
                 match event? {
                     ChatModelStreamEvent::MessageStarted => {}
                     ChatModelStreamEvent::AssistantTextDelta { delta } => {
+                        if buffer_assistant_output {
+                            anyhow::ensure!(
+                                assistant_text.len().saturating_add(delta.len())
+                                    <= crate::retrieval::research_evidence::MAX_DRAFT_BYTES,
+                                "research.citation_invalid"
+                            );
+                            assistant_text.push_str(&delta);
+                            continue;
+                        }
                         let recorded_at = time::OffsetDateTime::now_utc();
                         runtime
                             .record_stream_assistant_delta(
@@ -255,6 +268,9 @@ impl ModelChatRequestService {
                         }
                     }
                     ChatModelStreamEvent::ThinkingDelta { delta } => {
+                        if buffer_assistant_output {
+                            continue;
+                        }
                         runtime
                             .record_stream_assistant_thinking_delta(
                                 &session_id,
@@ -344,11 +360,11 @@ impl ModelChatRequestService {
             let failure = ModelChatAttemptFailure {
                 source: error,
                 evidence: ModelOutputEvidence {
-                    visible_text_units: assistant_text.chars().count(),
+                    visible_text_units: if buffer_assistant_output { 0 } else { assistant_text.chars().count() },
                     completed_tool_calls: tool_calls.len(),
                     incomplete_tool_fragment: active_tool_call_id.is_some(),
                 },
-                partial_text: assistant_text,
+                partial_text: if buffer_assistant_output { String::new() } else { assistant_text },
                 completed_tool_calls: tool_calls,
             };
             return Err(failure.into());

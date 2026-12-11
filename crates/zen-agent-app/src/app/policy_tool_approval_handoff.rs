@@ -324,7 +324,19 @@ impl PolicyToolApprovalHandoff {
                 let mut shape: serde_json::Value =
                     serde_json::from_str(&summary.execution_summary.argument_shape_json)?;
                 shape[count_field] = serde_json::to_value(count)?;
-                shape["estimated_credits"] = serde_json::to_value(credits)?;
+                if let Some(search) = input.web_approval_binding.as_ref().and_then(|binding| binding.search_route.as_ref()) {
+                    shape["search_provider"] = serde_json::to_value(search.provider)?;
+                    shape["estimated_dispatch_units"] = serde_json::to_value(search.max_dispatch_units)?;
+                    if search.provider == zen_agent_domain::WebSearchProvider::Brave {
+                        shape["provider_destination"] = serde_json::json!("https://api.search.brave.com/res/v1/web/search");
+                        shape["provider_fields"] = serde_json::json!(["q", "count", "country", "search_lang", "result_filter", "spellcheck", "text_decorations", "freshness (when present)"]);
+                    } else {
+                        shape["provider_destination"] = serde_json::json!("https://api.tavily.com/search");
+                        shape["estimated_credits"] = serde_json::to_value(credits)?;
+                    }
+                } else {
+                    shape["estimated_credits"] = serde_json::to_value(credits)?;
+                }
                 summary.execution_summary.argument_shape_json = serde_json::to_string(&shape)?;
             }
         }

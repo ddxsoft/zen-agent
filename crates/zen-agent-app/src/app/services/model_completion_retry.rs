@@ -106,6 +106,15 @@ fn accepts_result(active: &ModelAttemptIdentity, returned: &ModelAttemptIdentity
 
 #[async_trait]
 pub(crate) trait ModelCompletionRetryRuntimePort: Sync {
+    async fn prepare_research_model_step(
+        &self,
+        _session: &SessionRecord,
+        _task: &TaskRecord,
+        _tools: &mut Vec<ToolSpec>,
+    ) -> Result<()> {
+        Ok(())
+    }
+
     fn model_cancellation_safety(&self) -> ExecutionCancellationSafety;
 
     fn model_tool_name_policy(&self) -> EffectiveToolNamePolicy;
@@ -242,6 +251,9 @@ impl ModelCompletionReliabilityService {
     where
         R: ModelCompletionRetryRuntimePort + ?Sized,
     {
+        runtime
+            .prepare_research_model_step(&input.session, &input.executing_task, &mut input.tools)
+            .await?;
         let policy = runtime.model_reliability_policy();
         let primary_route = runtime.model_primary_route();
         let mut fallback_routes = runtime.model_fallback_routes();
@@ -249,10 +261,18 @@ impl ModelCompletionReliabilityService {
         let mut state = ReliabilityAttemptState::primary(&input, *next_sequence_no);
         if let Some(claim) = input.turn_context.interaction_claim() {
             let saved = &claim.checkpoint.route;
-            if !saved.matches(&primary_route.route_id, &primary_route.provider, &primary_route.model) {
-                let (index, fallback) = fallback_routes.iter().enumerate().find(|(_, route)| {
-                    saved.matches(&route.route_id, &route.provider, &route.model)
-                }).ok_or_else(|| anyhow!("interaction.model_route_unavailable"))?;
+            if !saved.matches(
+                &primary_route.route_id,
+                &primary_route.provider,
+                &primary_route.model,
+            ) {
+                let (index, fallback) = fallback_routes
+                    .iter()
+                    .enumerate()
+                    .find(|(_, route)| {
+                        saved.matches(&route.route_id, &route.provider, &route.model)
+                    })
+                    .ok_or_else(|| anyhow!("interaction.model_route_unavailable"))?;
                 route = fallback.clone();
                 state.fallback_route_index = Some(index);
             }

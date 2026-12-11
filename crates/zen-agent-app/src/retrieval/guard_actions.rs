@@ -150,6 +150,7 @@ impl RetrievalRuntime {
             now,
             research_grant,
             &Default::default(),
+            None,
         )
     }
 
@@ -165,6 +166,7 @@ impl RetrievalRuntime {
         now: OffsetDateTime,
         research_grant: Option<(uuid::Uuid, u64)>,
         cache: &super::cache::CacheUsage,
+        evidence_id: Option<&str>,
     ) -> Result<Value, RetrievalError> {
         let scope = RetrievalScope::from_context(context)?;
         ensure_active(deadline, cancellation)?;
@@ -195,6 +197,7 @@ impl RetrievalRuntime {
             budget,
             now,
             cache,
+            evidence_id,
         )?;
         ensure_active(deadline, cancellation)?;
         prepared.commit(now)?;
@@ -209,14 +212,39 @@ impl RetrievalRuntime {
         cancellation: &CancellationToken,
         now: OffsetDateTime,
     ) -> Result<Value, RetrievalError> {
+        self.web_continue_for_run(context, token, budget, deadline, cancellation, now, None).await
+    }
+
+    pub(super) async fn web_continue_for_run(
+        &self,
+        context: &ToolExecutionContext,
+        token: &str,
+        budget: usize,
+        deadline: OffsetDateTime,
+        cancellation: &CancellationToken,
+        now: OffsetDateTime,
+        run_call: Option<(&super::research_run::ResearchRun, &str)>,
+    ) -> Result<Value, RetrievalError> {
         validate_output_bytes(budget)?;
         ensure_active(deadline, cancellation)?;
         let scope = RetrievalScope::from_context(context)?;
-        let (view, _) = self.snapshots.resolve_cursor(&scope, token, now)?;
+        let (view, position) = self.snapshots.resolve_cursor(&scope, token, now)?;
+        let evidence_id = if let Some((run, call_id)) = run_call {
+            run.reserve(
+                call_id, zen_agent_ports::ResearchRunCall::Continue { snapshot_id: view.snapshot_id().into() }, &[],
+            ).await?;
+            let page = view.result().pages.get(position.page_index)
+                .ok_or_else(|| RetrievalError::new("web.cursor_expired"))?;
+            run.store.research_extract_origin(&run.key, view.snapshot_id(), &page.url)
+                .await.map_err(super::research_run::store_error)?
+                .map(|_| super::research_evidence::evidence_id(call_id))
+        } else { None };
         self.guard(context)
             .existing_extract(view.result(), deadline, cancellation)
             .await?;
-        let v = super::projection::project_web_fetch(&self.snapshots, &scope, token, budget, now)?;
+        let v = super::projection::project_web_fetch_view(
+            &self.snapshots, &scope, &view, position, budget, now, evidence_id.as_deref(),
+        )?;
         ensure_active(deadline, cancellation)?;
         Ok(v)
     }

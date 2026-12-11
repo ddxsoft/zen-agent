@@ -33,6 +33,7 @@ fn search_value(
     charged: u32,
     blocked: usize,
     reasons: &[String],
+    provider: WebSearchProvider,
 ) -> Value {
     let count = items.len();
     let limited = count < result.items.len();
@@ -45,7 +46,21 @@ fn search_value(
         value["guard_blocked_count"] = json!(blocked);
         value["guard_reason_codes"] = json!(reasons);
     }
+    if provider == WebSearchProvider::Brave {
+        attach_candidate_usage(&mut value, charged);
+    }
     value
+}
+
+pub(super) fn attach_candidate_usage(value: &mut Value, dispatched: u32) {
+    value["provider"] = json!("brave");
+    value["usage"] = json!({
+        "local_budget_units": dispatched,
+        "provider_requests": dispatched,
+        "provider_reported_usage": null,
+        "accounting": "conservative"
+    });
+    value["dispatched"] = json!(dispatched > 0);
 }
 pub(crate) fn with_cursor_recovery_hint(mut evidence: Value) -> Value {
     if evidence["reason_code"] == "web.cursor_expired" {
@@ -87,6 +102,18 @@ pub(super) fn project_web_search_with_cache(
     reasons: &[String],
     cache: &super::cache::CacheUsage,
 ) -> Result<Value, RetrievalError> {
+    project_web_search_with_route(input, result, charged, blocked, reasons, cache, WebSearchProvider::Tavily)
+}
+
+pub(super) fn project_web_search_with_route(
+    input: &WebSearchInput,
+    result: &WebSearchResult,
+    charged: u32,
+    blocked: usize,
+    reasons: &[String],
+    cache: &super::cache::CacheUsage,
+    provider: WebSearchProvider,
+) -> Result<Value, RetrievalError> {
     input.validate()?;
     if result.items.len() > 10 {
         return Err(RetrievalError::new("web.provider_response_invalid"));
@@ -102,7 +129,7 @@ pub(super) fn project_web_search_with_cache(
         })
         .collect();
     let format = |items| {
-        let mut value = search_value(result, items, charged, blocked, reasons);
+        let mut value = search_value(result, items, charged, blocked, reasons, provider);
         cache.include_in(&mut value, charged > 0);
         value
     };
@@ -165,6 +192,16 @@ pub(super) fn project_web_search_batch_with_cache(
     queries: &[String],
     outcomes: Vec<(Result<super::guard::GuardedWebSearch, RetrievalError>, u32)>,
     cache: &super::cache::CacheUsage,
+) -> Result<Value, RetrievalError> {
+    project_web_search_batch_with_route(input, queries, outcomes, cache, WebSearchProvider::Tavily)
+}
+
+pub(super) fn project_web_search_batch_with_route(
+    input: &WebSearchInput,
+    queries: &[String],
+    outcomes: Vec<(Result<super::guard::GuardedWebSearch, RetrievalError>, u32)>,
+    cache: &super::cache::CacheUsage,
+    provider: WebSearchProvider,
 ) -> Result<Value, RetrievalError> {
     let mut sources = Vec::with_capacity(queries.len());
     let mut query_results = Vec::with_capacity(queries.len());
@@ -286,7 +323,7 @@ pub(super) fn project_web_search_batch_with_cache(
         })
         .collect();
     for count in (0..=max_results).rev() {
-        let mut value = search_value(&merged, &items[..count], charged, blocked, &reasons);
+        let mut value = search_value(&merged, &items[..count], charged, blocked, &reasons, provider);
         value["dispatched"] = json!(charged > 0);
         cache.include_in(&mut value, charged > 0);
         for outcome in &mut query_results {
@@ -296,6 +333,16 @@ pub(super) fn project_web_search_batch_with_cache(
             query_results[index].returned_count += 1;
         }
         value["query_results"] = json!(&query_results);
+        if provider == WebSearchProvider::Brave {
+            for query in value["query_results"].as_array_mut().expect("query results") {
+                let fields = query.as_object_mut().expect("serialized query outcome");
+                let dispatched = fields.remove("budget_charged_credits").unwrap_or(Value::Null);
+                fields.remove("provider_reported_credits");
+                fields.insert("local_budget_units".into(), dispatched.clone());
+                fields.insert("provider_requests".into(), dispatched);
+                fields.insert("provider_reported_usage".into(), Value::Null);
+            }
+        }
         if failed == queries.len() {
             value["state"] = json!("failed");
             value["reason_code"] =
@@ -322,7 +369,7 @@ pub fn project_initial_web_fetch(
     budget: usize,
     now: OffsetDateTime,
 ) -> Result<Value, RetrievalError> {
-    project_initial_web_fetch_with_cache(store, scope, prepared, budget, now, &Default::default())
+    project_initial_web_fetch_with_cache(store, scope, prepared, budget, now, &Default::default(), None)
 }
 pub(super) fn project_initial_web_fetch_with_cache(
     store: &WebSnapshotStore,
@@ -331,6 +378,7 @@ pub(super) fn project_initial_web_fetch_with_cache(
     budget: usize,
     now: OffsetDateTime,
     cache: &super::cache::CacheUsage,
+    evidence_id: Option<&str>,
 ) -> Result<Value, RetrievalError> {
     validate_output_bytes(budget)?;
     let view = prepared.view_for(scope, now)?;
@@ -343,6 +391,7 @@ pub(super) fn project_initial_web_fetch_with_cache(
         true,
         now,
         cache,
+        evidence_id,
     )
 }
 pub fn project_web_fetch(
@@ -354,15 +403,28 @@ pub fn project_web_fetch(
 ) -> Result<Value, RetrievalError> {
     validate_output_bytes(budget)?;
     let (view, position) = store.resolve_cursor(scope, token, now)?;
+    project_web_fetch_view(store, scope, &view, position, budget, now, None)
+}
+
+pub(super) fn project_web_fetch_view(
+    store: &WebSnapshotStore,
+    scope: &RetrievalScope,
+    view: &SnapshotView,
+    position: PagePosition,
+    budget: usize,
+    now: OffsetDateTime,
+    evidence_id: Option<&str>,
+) -> Result<Value, RetrievalError> {
     project_fetch(
         store,
         scope,
-        &view,
+        view,
         position,
         budget,
         false,
         now,
         &Default::default(),
+        evidence_id,
     )
 }
 fn prefix_end(text: &str, limit: usize) -> usize {
@@ -403,6 +465,7 @@ fn fetch_value(
     take: usize,
     initial: bool,
     cache: &super::cache::CacheUsage,
+    evidence_id: Option<&str>,
 ) -> Result<Value, RetrievalError> {
     let result = &view.result;
     let has_page = position.page_index < result.pages.len();
@@ -419,11 +482,13 @@ fn fetch_value(
     let truncated = source_limit || next.is_some();
     let pages = if let Some(page) = result.pages.get(position.page_index) {
         let end = position.offset_bytes + take;
-        vec![
-            json!({"url":page.url,"citation":page.citation,"content":&page.content[position.offset_bytes..end],
+        let mut projected = json!({"url":page.url,"citation":page.citation,"content":&page.content[position.offset_bytes..end],
             "content_digest":page.citation.reference.content_digest,"offset_bytes":position.offset_bytes,"returned_bytes":take,
-            "next_offset_bytes":end,"content_truncated":page.source_truncated||end<page.content.len()}),
-        ]
+            "next_offset_bytes":end,"content_truncated":page.source_truncated||end<page.content.len()});
+        if let Some(id) = evidence_id {
+            projected["evidence_id"] = json!(id);
+        }
+        vec![projected]
     } else {
         Vec::new()
     };
@@ -461,13 +526,14 @@ fn project_fetch(
     initial: bool,
     now: OffsetDateTime,
     cache: &super::cache::CacheUsage,
+    evidence_id: Option<&str>,
 ) -> Result<Value, RetrievalError> {
     let Some(page) = view.result.pages.get(position.page_index) else {
         // A legitimate all-failed extraction has no page; its full failure list remains.
         if !view.result.pages.is_empty() {
             return Err(RetrievalError::new("web.cursor_expired"));
         }
-        let value = fetch_value(view, position, 0, initial, cache)?;
+        let value = fetch_value(view, position, 0, initial, cache, evidence_id)?;
         return if size(&value)? <= budget {
             Ok(value)
         } else {
@@ -483,7 +549,7 @@ fn project_fetch(
     // EOF removes the cursor field's 36-byte string. Check full completion first so
     // that this envelope discontinuity does not invalidate the monotone search.
     let full = if text.len() <= budget {
-        Some(fetch_value(view, position, text.len(), initial, cache)?)
+        Some(fetch_value(view, position, text.len(), initial, cache, evidence_id)?)
     } else {
         None
     };
@@ -497,7 +563,7 @@ fn project_fetch(
         while low < high {
             let middle = low + (high - low).div_ceil(2);
             let end = prefix_end(text, middle);
-            if size(&fetch_value(view, position, end, initial, cache)?)? <= budget {
+            if size(&fetch_value(view, position, end, initial, cache, evidence_id)?)? <= budget {
                 low = middle;
             } else {
                 high = middle - 1;
@@ -509,7 +575,7 @@ fn project_fetch(
         }
         end
     };
-    let mut value = fetch_value(view, position, take, initial, cache)?;
+    let mut value = fetch_value(view, position, take, initial, cache, evidence_id)?;
     if size(&value)? > budget {
         return Err(too_small());
     }

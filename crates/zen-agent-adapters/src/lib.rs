@@ -83,6 +83,8 @@ mod web;
 pub use web::test_support as web_test_support;
 #[cfg(feature = "core-runtime")]
 pub use web::{normalize_web_url, TavilyWebRetrieval, ValidatedWebConfig};
+#[cfg(feature = "web-test-fixture")]
+pub use web::{BraveSearchFixture, BraveSearchLanguage};
 
 #[cfg(feature = "core-runtime")]
 use zen_agent_domain::WorkspaceId;

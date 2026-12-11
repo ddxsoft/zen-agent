@@ -59,6 +59,7 @@ mod remote_registry_evidence_store;
 mod remote_registry_review_store;
 mod repository;
 mod repository_publish;
+mod research_run_store;
 mod runtime_event_store;
 mod web_research_grant_store;
 mod web_result_cache;

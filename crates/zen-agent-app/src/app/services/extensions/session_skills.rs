@@ -144,6 +144,7 @@ impl ExtensionService {
                         source: source.to_owned(),
                         version: Some(current.package.metadata.version),
                         provenance: None,
+                        package_source_kind: Some(current.package.source.kind),
                     },
                 );
             } else {

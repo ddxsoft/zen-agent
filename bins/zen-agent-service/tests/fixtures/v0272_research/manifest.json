@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "as_of_utc": "2026-12-11T23:59:59Z",
+  "frozen_on": "2026-12-11",
+  "dev": 16,
+  "holdout": 8,
+  "language_counts": {
+    "zh": 12,
+    "en": 8,
+    "cross": 4
+  },
+  "projection": "Authored short passages based on public sources. No provider response is recorded.",
+  "evaluation_type": "deterministic_contract_replay"
+}

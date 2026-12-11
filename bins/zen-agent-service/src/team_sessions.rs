@@ -291,6 +291,7 @@ fn error_response(error: anyhow::Error) -> Response {
         | "approval request already resolved"
         | "approval.correlation.mismatch"
         | "web.grant_revoked"
+        | "research.workflow_disabled"
         | "web.research_interaction_unavailable" => StatusCode::CONFLICT,
         "workspace.file_too_large" | "workspace.quota_exceeded" => StatusCode::PAYLOAD_TOO_LARGE,
         "session.container_capacity" | "team.tokens.quota_exceeded" => {

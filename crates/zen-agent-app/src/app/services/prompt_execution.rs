@@ -223,6 +223,11 @@ impl PromptExecutionEngine {
                     .resolve_submit_skill_attachments(&session, &skill_names)
                     .await?
             };
+            let research = matches!(branch, PreparedTaskSubmitBranch::Model)
+                && crate::retrieval::research_run::explicitly_selected(&skill_names, &skill_resolution);
+            if research {
+                executor.ensure_research_workflow_available()?;
+            }
             let prompt_context = executor
                 .load_submit_prompt_context(PreparedSubmitPromptContextInput {
                     allow_llm_compaction: !remote,
@@ -273,6 +278,9 @@ impl PromptExecutionEngine {
                     skill_section_selected: None,
                 })
                 .await?;
+            if research {
+                executor.start_research_run(&session, &planned_task).await?;
+            }
             if let PreparedTaskSubmitBranch::Background {
                 job_type,
                 payload_json,

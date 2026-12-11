@@ -174,9 +174,20 @@ impl RetrievalContentGuard {
     }
     pub(crate) async fn web_search(
         &self,
+        result: WebSearchResult,
+        deadline: OffsetDateTime,
+        cancellation: &CancellationToken,
+    ) -> Result<GuardedWebSearch, RetrievalError> {
+        self.web_search_for_provider(result, deadline, cancellation, WebSearchProvider::Tavily)
+            .await
+    }
+
+    pub(super) async fn web_search_for_provider(
+        &self,
         mut result: WebSearchResult,
         deadline: OffsetDateTime,
         cancellation: &CancellationToken,
+        provider: WebSearchProvider,
     ) -> Result<GuardedWebSearch, RetrievalError> {
         if result.items.len() > 10
             || result
@@ -195,7 +206,7 @@ impl RetrievalContentGuard {
                 || item.excerpt.len() > 8192
                 || item.url.len() > 2048
                 || item.published_at.as_ref().is_some_and(|s| s.len() > 128)
-                || !valid_web_citation(&item.citation)
+                || !valid_web_citation(&item.citation, provider)
                 || item.citation.kind != WebCitationKind::SearchExcerpt
                 || item.title != item.citation.title.as_str()
             {
@@ -320,10 +331,10 @@ impl RetrievalContentGuard {
         Ok(GuardedDocument { document })
     }
 }
-fn valid_web_citation(c: &WebCitation) -> bool {
+fn valid_web_citation(c: &WebCitation, provider: WebSearchProvider) -> bool {
     let r = &c.reference;
     c.title.as_str().len() <= 512
-        && c.provider == "tavily"
+        && c.provider == provider.as_str()
         && [
             Some(r.backend_id.as_str()),
             Some(r.source_id.as_str()),

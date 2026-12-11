@@ -89,6 +89,7 @@ struct ActiveTurnEntry {
     project_id: OnceLock<Option<zen_agent_domain::ProjectId>>,
     history_grant: OnceLock<crate::history::access::HistoryTurnGrant>,
     web_research_turn: OnceLock<crate::retrieval::research_grant::VerifiedWebResearchTurn>,
+    research_visible_evidence: Mutex<crate::retrieval::research_evidence::VisibleEvidence>,
     history_references: Mutex<Vec<crate::history::references::HistoryReferenceStore>>,
 }
 impl ActiveTurnEntry {
@@ -158,6 +159,21 @@ impl std::fmt::Debug for TurnExecutionContext {
     }
 }
 impl TurnExecutionContext {
+    pub(crate) fn set_research_visible_evidence(
+        &self,
+        evidence: crate::retrieval::research_evidence::VisibleEvidence,
+    ) -> Result<()> {
+        *self.entry.research_visible_evidence.lock().map_err(|_| anyhow!("research.state_unavailable"))? = evidence;
+        Ok(())
+    }
+
+    pub(crate) fn research_visible_evidence(
+        &self,
+    ) -> Result<crate::retrieval::research_evidence::VisibleEvidence> {
+        Ok(self.entry.research_visible_evidence.lock()
+            .map_err(|_| anyhow!("research.state_unavailable"))?.clone())
+    }
+
     pub(crate) async fn bind_history_ingress(
         &self,
         session: &zen_agent_domain::SessionRecord,
@@ -521,6 +537,7 @@ impl TurnCancellationRegistry {
             project_id: OnceLock::new(),
             history_grant: OnceLock::new(),
             web_research_turn: OnceLock::new(),
+            research_visible_evidence: Mutex::default(),
             history_references: Mutex::new(Vec::new()),
         });
         state

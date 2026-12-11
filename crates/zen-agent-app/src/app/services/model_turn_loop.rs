@@ -70,6 +70,7 @@ pub(crate) enum ModelTurnLoopInitialCompletion {
     },
 }
 
+#[async_trait::async_trait]
 pub(crate) trait ModelTurnLoopRuntimePort:
     ModelLoopContextRuntimePort
     + ModelCallStartRuntimePort
@@ -79,6 +80,15 @@ pub(crate) trait ModelTurnLoopRuntimePort:
     + ModelLoopControlRuntimePort
     + Sync
 {
+    async fn verify_research_report(
+        &self,
+        _session: &SessionRecord,
+        _task: &TaskRecord,
+        _turn: &TurnExecutionContext,
+        _draft: &str,
+    ) -> Option<std::result::Result<String, zen_agent_domain::RetrievalError>> {
+        None
+    }
 }
 
 pub(crate) struct ModelTurnLoopService;
@@ -213,6 +223,62 @@ impl ModelTurnLoopService {
             match completion.outcome {
                 ChatCompletionOutcome::FinalAssistantMessage { assistant_message } => {
                     turn_context.checkpoint()?;
+                    if let Some(mut verified) = runtime.verify_research_report(
+                        &session, &executing_task, &turn_context, &assistant_message.content,
+                    ).await {
+                        if verified.as_ref().is_err_and(|error| error.reason_code() == "research.citation_invalid")
+                            && turn_index + 1 < max_model_tool_turns
+                        {
+                            messages.push(ModelMessage::user(
+                                "Submit the research report as JSON with claims, conflicts, and gaps. Cite only visible evidence identifiers and exact UTF-8 byte ranges. Move unsupported facts to gaps.",
+                            ));
+                            let seed = refresh_seed_for_messages(
+                                &context_planning_seed, &messages, &CharFallbackContextUnitEstimator,
+                            );
+                            if let Ok(repaired) = Self::prepare_and_execute_model_completion(
+                                runtime, &turn_context, &session, &executing_task, &messages,
+                                task_events, &mut next_sequence_no, PromptExecutionMode::DraftOnlyNoTools,
+                                &seed, &context_evidence_base,
+                            ).await {
+                                if let ChatCompletionOutcome::FinalAssistantMessage { assistant_message } = repaired.completion.outcome {
+                                    verified = runtime.verify_research_report(
+                                        &session, &executing_task, &turn_context, &assistant_message.content,
+                                    ).await.unwrap_or_else(|| Err(zen_agent_domain::RetrievalError::new("research.state_unavailable")));
+                                }
+                            }
+                        }
+                        turn_context.checkpoint()?;
+                        let assistant_text = match verified {
+                            Ok(report) => report,
+                            Err(error) => {
+                                let reason = match error.reason_code() {
+                                    "research.citation_invalid" => "research.citation_invalid",
+                                    "research.source_out_of_scope" => "research.source_out_of_scope",
+                                    "research.deadline" => "research.deadline",
+                                    _ => "research.state_unavailable",
+                                };
+                                anyhow::ensure!(
+                                    turn_context.try_claim_terminal(crate::session::cancellation::TurnTerminalOutcome::Failed),
+                                    "turn.terminal_lost"
+                                );
+                                if let Err(persist_error) = ModelLoopControlService::fail_model_loop_task(
+                                    runtime, &turn_context, executing_task, reason, task_events,
+                                ).await {
+                                    turn_context.quarantine();
+                                    return Err(persist_error);
+                                }
+                                return Err(error.into());
+                            }
+                        };
+                        return ModelAssistantCompletionService::complete_final_assistant_model_turn(
+                            runtime,
+                            FinalAssistantCompletionInput::verified_research(
+                                turn_context, session, executing_task, assistant_text,
+                            ),
+                            task_events,
+                            &mut next_sequence_no,
+                        ).await;
+                    }
                     let assistant_text = if is_unfinished_final_answer(&assistant_message.content) {
                         messages.push(assistant_message);
                         messages.push(ModelMessage::user(

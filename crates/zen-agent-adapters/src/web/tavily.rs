@@ -35,6 +35,9 @@ impl TavilyWebRetrieval {
 impl WebRetrievalPort for TavilyWebRetrieval {
     async fn search(&self, request: WebSearchRequest) -> Result<WebSearchResult> {
         let input = request.input.normalized()?;
+        if input.search_provider == Some(WebSearchProvider::Brave) {
+            return Err(RetrievalError::new("web.provider_unsupported_input").into());
+        }
         if input.queries.is_some()
             || (input.search_depth == SearchDepth::Advanced
                 && !self.transport.config.profile().allow_advanced)
@@ -45,7 +48,7 @@ impl WebRetrievalPort for TavilyWebRetrieval {
             .transport
             .post_bounded("/search", search_body(&input), request.deadline)
             .await?;
-        normalize_search_response(&input, response, OffsetDateTime::now_utc())
+        normalize_search_response(&input, response, OffsetDateTime::now_utc(), "tavily")
     }
     async fn extract(&self, request: WebExtractRequest) -> Result<WebExtractResult> {
         let mut input = request.input.normalized()?;
@@ -179,10 +182,11 @@ fn outside_date_window(input: &WebSearchInput, raw: &str, received_at: OffsetDat
     }
     false
 }
-fn normalize_search_response(
+pub(super) fn normalize_search_response(
     input: &WebSearchInput,
     response: Value,
     received_at: OffsetDateTime,
+    provider: &str,
 ) -> Result<WebSearchResult> {
     let candidates = response
         .get("results")
@@ -244,7 +248,7 @@ fn normalize_search_response(
         let text_hash = format!("{:x}", Sha256::digest(excerpt.as_bytes()));
         let citation = WebCitation {
             reference: KnowledgeReference {
-                backend_id: KnowledgeBackendId::new("web.tavily")
+                backend_id: KnowledgeBackendId::new(format!("web.{provider}"))
                     .map_err(|_| invalid_response())?,
                 source_id: KnowledgeSourceId::new(format!("web.{url_hash}"))
                     .map_err(|_| invalid_response())?,
@@ -263,7 +267,7 @@ fn normalize_search_response(
             title: KnowledgeTitle::new(&title).map_err(|_| invalid_response())?,
             kind: WebCitationKind::SearchExcerpt,
             fetched_at: received_at,
-            provider: "tavily".into(),
+            provider: provider.into(),
         };
         items.push(WebSearchItem {
             rank: u32::try_from(index + 1).map_err(|_| invalid_response())?,

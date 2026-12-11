@@ -70,6 +70,21 @@ async fn partial_and_all_failure_preserve_requested_identity_without_raw_errors(
     }
 }
 #[tokio::test]
+async fn provider_url_variants_that_normalize_identically_keep_requested_identity() {
+    // Host case and the default port normalize to the requested URL, so the page
+    // keeps the identity the caller asked for (cache keys and research evidence are
+    // all keyed by that normalized URL).
+    let f = TavilyFixture::start(vec![FixtureResponse::json(json!({
+        "results":[page("https://EXAMPLE.com:443/a","甲")],
+        "failed_results":[],
+    }))])
+    .unwrap();
+    let result = adapter(&f).extract(req(input(&[A]))).await.unwrap();
+    assert_eq!(result.pages.len(), 1);
+    assert_eq!(result.pages[0].url, A);
+}
+
+#[tokio::test]
 async fn rejects_unrequested_duplicate_conflicting_and_broken_collections() {
     let bad = [
         json!({"results":[page("https://evil.org/","evil")],"failed_results":[]}),

@@ -359,6 +359,17 @@ impl ToolService {
         );
         self.authorize_execution_context(&session, &executing_task, turn_context.as_ref())
             .await?;
+        let research = self
+            .deps
+            .retrieval
+            .research_run(&session, &executing_task)
+            .await?
+            .is_some();
+        anyhow::ensure!(
+            !research
+                || crate::retrieval::research_run::allowed_tool(&tool_prompt.requested_tool_name),
+            "research.tool_not_allowed"
+        );
         let registered_tool = self
             .resolve_registered_tool(
                 &session,
@@ -941,10 +952,12 @@ impl ToolService {
             policy_decision.outcome,
             PolicyDecisionOutcome::RequireApproval
         ) {
-            if matches!(
-                tool_prompt.requested_tool_name.as_str(),
-                "native.web.search" | "native.web.fetch"
-            ) {
+            if !research
+                && matches!(
+                    tool_prompt.requested_tool_name.as_str(),
+                    "native.web.search" | "native.web.fetch"
+                )
+            {
                 if let (Some(turn), Some(revision)) = (
                     turn_context.as_ref(),
                     self.deps.policy.web_research_policy_revision(&policy_decision),

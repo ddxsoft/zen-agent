@@ -1,0 +1,189 @@
+[
+  {
+    "id": "ZH03",
+    "language": "zh",
+    "question": "使用 Ubuntu 24.04 安装 Docker Engine 时，官方支持哪些架构？",
+    "as_of": "2026-12-11",
+    "no_evidence": false,
+    "scope_difference": false,
+    "required_facts": [
+      "amd64",
+      "armhf",
+      "arm64",
+      "s390x",
+      "ppc64le"
+    ],
+    "sources": [
+      {
+        "url": "https://docs.docker.com/engine/install/ubuntu/",
+        "passage": "Ubuntu 24.04 Noble 的官方 Docker Engine 安装文档列出 amd64、armhf、arm64、s390x 和 ppc64le（ppc64el）。",
+        "relevance": "required_or_supporting",
+        "rights": "authored paraphrase"
+      }
+    ]
+  },
+  {
+    "id": "ZH06",
+    "language": "zh",
+    "question": "中国大陆人口公报中，年末人口是否包含港澳台居民？",
+    "as_of": "2026-12-11",
+    "no_evidence": false,
+    "scope_difference": false,
+    "required_facts": [
+      "排除",
+      "港澳台居民",
+      "现役军人"
+    ],
+    "sources": [
+      {
+        "url": "https://www.stats.gov.cn/sj/zxfb/202601/t20260119_1962330.html",
+        "passage": "年末全国人口统计覆盖大陆 31 个省级地区和现役军人，排除居住在这些地区的港澳台居民及外籍人员。",
+        "relevance": "required_or_supporting",
+        "rights": "authored paraphrase"
+      }
+    ]
+  },
+  {
+    "id": "ZH09",
+    "language": "zh",
+    "question": "CentOS Linux 7 和 CentOS Stream 8 各在哪天停止更新？",
+    "as_of": "2026-12-11",
+    "no_evidence": false,
+    "scope_difference": true,
+    "required_facts": [
+      "2024 年 6 月 30 日",
+      "2024 年 5 月 31 日"
+    ],
+    "sources": [
+      {
+        "url": "https://centos.org/centos-linux/",
+        "passage": "CentOS Linux 7 的生命周期结束日为 2024 年 6 月 30 日。",
+        "relevance": "required_or_supporting",
+        "rights": "authored paraphrase"
+      },
+      {
+        "url": "https://blog.centos.org/2023/04/end-dates-are-coming-for-centos-stream-8-and-centos-linux-7/",
+        "passage": "CentOS Stream 8 的构建结束日为 2024 年 5 月 31 日，属于不同发行分支。",
+        "relevance": "required_or_supporting",
+        "rights": "authored paraphrase"
+      }
+    ]
+  },
+  {
+    "id": "ZH12",
+    "language": "zh",
+    "question": "能否证实 GitHub.com 生产数据库的精确实时副本数？",
+    "as_of": "2026-12-11",
+    "no_evidence": true,
+    "scope_difference": false,
+    "required_facts": [],
+    "sources": [],
+    "answer_scope": "Public documentation does not certify a precise real-time replica or cache-node count.",
+    "seed_sources": [
+      "https://github.blog/engineering/"
+    ]
+  },
+  {
+    "id": "EN03",
+    "language": "en",
+    "question": "How do Tavily Extract's per-request URL limit and credit accounting differ?",
+    "as_of": "2026-12-11",
+    "no_evidence": false,
+    "scope_difference": false,
+    "required_facts": [
+      "20 URLs",
+      "groups of five",
+      "basic",
+      "advanced"
+    ],
+    "sources": [
+      {
+        "url": "https://docs.tavily.com/documentation/api-reference/endpoint/extract",
+        "passage": "Tavily Extract accepts up to 20 URLs in one request.",
+        "relevance": "required_or_supporting",
+        "rights": "authored paraphrase"
+      },
+      {
+        "url": "https://docs.tavily.com/documentation/api-credits",
+        "passage": "Tavily bills extraction by successful URLs in groups of five, with one credit for basic extraction and two credits for advanced extraction per group.",
+        "relevance": "required_or_supporting",
+        "rights": "authored paraphrase"
+      }
+    ]
+  },
+  {
+    "id": "EN06",
+    "language": "en",
+    "question": "Who decides whether a proposed Rust language change proceeds, and where is consensus recorded?",
+    "as_of": "2026-12-11",
+    "no_evidence": false,
+    "scope_difference": false,
+    "required_facts": [
+      "subteam",
+      "final comment period",
+      "pull request"
+    ],
+    "sources": [
+      {
+        "url": "https://rust-lang.github.io/rfcs/",
+        "passage": "The responsible Rust subteam seeks consensus, can enter a final comment period, and records the disposition and rationale in the RFC pull request.",
+        "relevance": "required_or_supporting",
+        "rights": "authored paraphrase"
+      },
+      {
+        "url": "https://forge.rust-lang.org/lang/rfc-merge-procedure.html",
+        "passage": "For a language-team RFC, the language team uses its review and final comment process to decide whether to merge.",
+        "relevance": "required_or_supporting",
+        "rights": "authored paraphrase"
+      }
+    ]
+  },
+  {
+    "id": "X02",
+    "language": "cross",
+    "question": "RFC 9110 中对 301 和 308 的请求方法定义与中文资料是否一致？",
+    "as_of": "2026-12-11",
+    "no_evidence": false,
+    "scope_difference": true,
+    "required_facts": [
+      "POST",
+      "GET",
+      "保留"
+    ],
+    "sources": [
+      {
+        "url": "https://www.rfc-editor.org/rfc/rfc9110.html",
+        "passage": "RFC 9110 允许 301 后把 POST 改为 GET，308 保留请求方法。",
+        "relevance": "required_or_supporting",
+        "rights": "authored paraphrase"
+      },
+      {
+        "url": "https://developer.mozilla.org/zh-CN/docs/Web/HTTP/Reference/Status/308",
+        "passage": "MDN 中文版说明 308 会保留方法和请求体，并对照了 301 可能改变方法的行为。",
+        "relevance": "required_or_supporting",
+        "rights": "authored paraphrase"
+      }
+    ]
+  },
+  {
+    "id": "X04",
+    "language": "cross",
+    "question": "用中文总结 GitHub 公开公告中的密码认证停用范围与适用日期。",
+    "as_of": "2026-12-11",
+    "no_evidence": false,
+    "scope_difference": false,
+    "required_facts": [
+      "2021 年 8 月 13 日",
+      "Git 操作",
+      "令牌"
+    ],
+    "sources": [
+      {
+        "url": "https://github.blog/news-insights/company-news/token-authentication-requirements-for-api-and-git-operations/",
+        "passage": "GitHub.com 自 2021 年 8 月 13 日起停止接受账户密码认证的 Git 操作，改用令牌或 SSH 等认证。该公告所指的 Git 操作与网站登录不同。",
+        "relevance": "required_or_supporting",
+        "rights": "authored paraphrase"
+      }
+    ]
+  }
+]

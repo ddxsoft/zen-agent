@@ -5,9 +5,11 @@ use zen_agent_adapters::{normalize_web_url, ValidatedWebConfig};
 use zen_agent_core::WebRetrievalProfileConfig;
 use zen_agent_domain::{
     CredentialKind, CredentialReference, CredentialScope, CredentialState, ExtractDepth,
-    RetrievalError, SandboxCapability, SearchDepth, WebFetchInput,
+    RetrievalError, SandboxCapability, SearchDepth, WebFetchInput, WebSearchProvider,
 };
-use zen_agent_ports::{CredentialLookupRequest, CredentialPoolPort, ToolExecutionContext};
+use zen_agent_ports::{
+    CredentialLookupRequest, CredentialMetadataSnapshot, CredentialPoolPort, ToolExecutionContext,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -15,6 +17,8 @@ pub(crate) struct WebApprovalBinding {
     pub config_digest: String,
     pub input_digest: String,
     pub expires_at: time::OffsetDateTime,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub search_route: Option<super::search_routing::SearchApprovalRoute>,
 }
 
 pub(crate) struct WebAdmission {
@@ -27,6 +31,7 @@ pub(crate) struct AdmittedWebInput {
     estimated_credits: u32,
     context: ToolExecutionContext,
     input: RetrievalToolInput,
+    search_route: Option<super::search_routing::SearchApprovalRoute>,
 }
 
 /// Keep the serialization contract of the profile embedded in existing web
@@ -74,6 +79,15 @@ impl WebAdmission {
         context: &ToolExecutionContext,
         input: &RetrievalToolInput,
     ) -> Result<AdmittedWebInput, RetrievalError> {
+        self.check_route(context, input, None).await
+    }
+
+    pub(super) async fn check_route(
+        &self,
+        context: &ToolExecutionContext,
+        input: &RetrievalToolInput,
+        route: Option<super::search_routing::SelectedSearchRoute<'_>>,
+    ) -> Result<AdmittedWebInput, RetrievalError> {
         // This internal component is called after policy/approval by the M4 runtime.
         // Network capability and readiness alone do not grant approval or dispatch.
         let profile = self
@@ -85,14 +99,23 @@ impl WebAdmission {
         if !context.sandbox_profile.allows(SandboxCapability::Network) {
             return Err(RetrievalError::new("web.network_denied"));
         }
+        let provider = route.as_ref().map_or(WebSearchProvider::Tavily, |route| route.provider);
         let (input, estimated_credits) = match input {
             RetrievalToolInput::WebSearch(input) => {
                 let normalized = input.clone().normalized()?;
+                if route.is_none() && normalized.search_provider == Some(WebSearchProvider::Brave) {
+                    return Err(RetrievalError::new("web.provider_qualification_required"));
+                }
                 let advanced = normalized.search_depth == SearchDepth::Advanced;
                 if advanced && !profile.allow_advanced {
                     return Err(RetrievalError::new("web.advanced_disabled"));
                 }
-                let (_, estimated_credits) = search_preview(&normalized);
+                let (queries, tavily_credits) = search_preview(&normalized);
+                let estimated_credits = if provider == WebSearchProvider::Brave {
+                    queries as u32
+                } else {
+                    tavily_credits
+                };
                 (RetrievalToolInput::WebSearch(normalized), estimated_credits)
             }
             RetrievalToolInput::WebFetch(WebFetchInput::Initial {
@@ -126,7 +149,43 @@ impl WebAdmission {
             }
             _ => return Err(zen_agent_domain::invalid_argument()),
         };
-        let credential_ref = CredentialReference::new(profile.credential_ref.clone())
+        let reference = route.as_ref().map_or(profile.credential_ref.as_str(), |route| route.credential_ref);
+        let metadata = self.ready_credential(reference, provider).await?;
+        let config_binding = (
+            WebApprovalProfile::from(config.profile()),
+            metadata.credential_ref,
+            metadata.kind,
+            metadata.scope,
+            metadata.source,
+            metadata.state,
+            metadata.rotation_hint,
+        );
+        let search_route = route.as_ref().map(|route| super::search_routing::SearchApprovalRoute {
+            version: 2,
+            provider: route.provider,
+            max_dispatch_units: estimated_credits,
+        });
+        let config_digest = if let Some(route) = &route {
+            digest(&("search-route-v2", &config_binding, &search_route, &profile.search_routing, route.capability_revision))?
+        } else {
+            digest(&config_binding)?
+        };
+        Ok(AdmittedWebInput {
+            config_digest,
+            input_digest: digest(&input)?,
+            estimated_credits,
+            context: context.clone(),
+            input,
+            search_route,
+        })
+    }
+
+    async fn ready_credential(
+        &self,
+        reference: &str,
+        provider: WebSearchProvider,
+    ) -> Result<CredentialMetadataSnapshot, RetrievalError> {
+        let credential_ref = CredentialReference::new(reference)
             .map_err(|_| RetrievalError::new("web.credential_missing"))?;
         let metadata = self
             .credentials
@@ -143,24 +202,13 @@ impl WebAdmission {
                 metadata.kind,
                 CredentialKind::ApiKey | CredentialKind::BearerToken
             )
+            || (provider == WebSearchProvider::Brave
+                && (metadata.kind != CredentialKind::ApiKey
+                    || metadata.rotation_hint.as_deref().is_none_or(str::is_empty)))
         {
             return Err(RetrievalError::new("web.credential_missing"));
         }
-        Ok(AdmittedWebInput {
-            config_digest: digest(&(
-                WebApprovalProfile::from(config.profile()),
-                metadata.credential_ref,
-                metadata.kind,
-                metadata.scope,
-                metadata.source,
-                metadata.state,
-                metadata.rotation_hint,
-            ))?,
-            input_digest: digest(&input)?,
-            estimated_credits,
-            context: context.clone(),
-            input,
-        })
+        Ok(metadata)
     }
 }
 
@@ -217,6 +265,10 @@ pub(crate) fn verify_policy_web_binding(
     };
     let binding: WebApprovalBinding =
         serde_json::from_str(raw).map_err(|_| anyhow::anyhow!("web.approval_changed"))?;
+    anyhow::ensure!(
+        binding.search_route.as_ref().is_none_or(|route| route.version == 2 && tool_name == "native.web.search"),
+        "web.approval_changed"
+    );
     if binding.expires_at <= now || binding.expires_at > now + time::Duration::minutes(15) {
         anyhow::bail!("web.approval_expired");
     }
@@ -238,6 +290,7 @@ impl AdmittedWebInput {
             config_digest: self.config_digest.clone(),
             input_digest: self.input_digest.clone(),
             expires_at: now + time::Duration::minutes(15),
+            search_route: self.search_route.clone(),
         }
     }
     pub(crate) fn verify_binding(
@@ -250,6 +303,7 @@ impl AdmittedWebInput {
             return Err(RetrievalError::new("web.approval_expired"));
         }
         if binding.config_digest != self.config_digest || binding.input_digest != self.input_digest
+            || binding.search_route != self.search_route
         {
             return Err(RetrievalError::new("web.approval_changed"));
         }
@@ -257,6 +311,9 @@ impl AdmittedWebInput {
     }
     pub(crate) fn input(&self) -> &RetrievalToolInput {
         &self.input
+    }
+    pub(super) fn search_provider(&self) -> WebSearchProvider {
+        self.search_route.as_ref().map_or(WebSearchProvider::Tavily, |route| route.provider)
     }
     pub(crate) fn reserve_credits(
         &self,
