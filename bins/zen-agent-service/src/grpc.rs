@@ -368,6 +368,7 @@ pub struct ControlPlaneGrpc {
     compatibility: CompatibilityAppService<StaticCompatibilityCatalog>,
     provider_state: SwitchableChatModel,
     provider_profiles: SqliteRuntimeStateStore,
+    web_result_cache: Option<Arc<zen_agent_adapters::SqliteWebResultCache>>,
     provider_credential_env_keys: Arc<BTreeMap<String, String>>,
     zenkb_authorizations: zen_agent_adapters::ZenKbProfileAuthorizations,
     channel_delivery_ticker_enabled: bool,
@@ -1060,11 +1061,10 @@ impl ControlPlaneGrpc {
                     approval: approval.clone(),
                 });
         }
+        let web_retrieval = retrieval_fixture.as_ref().and_then(|(deps, _)| deps.clone()).or(web_retrieval);
+        let web_result_cache = web_retrieval.as_ref().and_then(zen_agent_app::RuntimeWebRetrievalDeps::web_result_cache);
         if let Some(deps) = web_retrieval {
             app_builder = app_builder.with_web_retrieval_deps(deps);
-        }
-        if let Some((Some(deps), _)) = &retrieval_fixture {
-            app_builder = app_builder.with_web_retrieval_deps(deps.clone());
         }
         #[cfg(feature = "test-support")]
         if let Some(registration) = constrained_descriptor {
@@ -1144,6 +1144,7 @@ impl ControlPlaneGrpc {
             compatibility: CompatibilityAppService::new(StaticCompatibilityCatalog::for_p5_m4()),
             provider_state,
             provider_profiles,
+            web_result_cache,
             zenkb_authorizations,
             channel_delivery_ticker_enabled: config.channel_delivery_ticker_enabled,
             channel_delivery_worker_holder_id: config.channel_delivery_worker_holder_id.clone(),

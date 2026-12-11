@@ -22,6 +22,12 @@ pub trait PolicyEvaluatorPort: Send + Sync {
     fn policy_revision(&self) -> Option<&str> {
         None
     }
+
+    /// Revision of the rule that explicitly permits research authorization to
+    /// cover this approval decision. The decision must come from this evaluator.
+    fn web_research_policy_revision(&self, _decision: &PolicyDecision) -> Option<&str> {
+        None
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

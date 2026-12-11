@@ -235,6 +235,41 @@ async fn valid_admission_has_stable_digests_and_conservative_cost() {
     );
     assert_eq!(pool.secrets.load(Ordering::SeqCst), 0);
 }
+
+#[tokio::test]
+async fn cache_settings_preserve_baseline_search_and_extract_digest_payloads() -> Result<()> {
+    use sha2::{Digest, Sha256};
+    let baseline_profile = r#"[{"enabled":true,"provider":"tavily","credential_ref":"tavily-main","allow_advanced":false,"session_credit_limit":20,"runtime_credit_limit":200,"request_timeout_secs":30,"connect_timeout_secs":5,"max_response_bytes":2097152},"tavily-main","ApiKey","Provider","TestStub","Configured",null]"#;
+    let cases = [
+        (
+            "native.web.search",
+            INPUT,
+            r#"{"WebSearch":{"query":"Rust 中文文档","max_results":5,"search_depth":"basic","topic":"general","include_domains":[],"exclude_domains":[],"time_range":null,"start_date":null,"end_date":null,"max_output_bytes":65536}}"#,
+        ),
+        (
+            "native.web.fetch",
+            r#"{"urls":["https://DOCS.RS:443/"]}"#,
+            r#"{"WebFetch":{"Initial":{"extract":{"urls":["https://docs.rs/"],"extract_depth":"basic","format":"markdown"},"max_output_bytes":65536}}}"#,
+        ),
+    ];
+    let hash = |payload: &str| format!("{:x}", Sha256::digest(payload.as_bytes()));
+    let pool = Arc::new(MetadataPool::ready());
+    let mut disabled = profile();
+    disabled.cache.enabled = false;
+    let mut adjusted = profile();
+    adjusted.cache.max_bytes = 2 * 1024 * 1024;
+    adjusted.cache.extract_ttl_secs = 60;
+    for cfg in [profile(), disabled, adjusted] {
+        for (name, input, baseline_input) in cases {
+            let (config_digest, input_digest, _) =
+                check_web_admission(Some(cfg.clone()), pool.clone(), context(), name, input)
+                    .await?;
+            assert_eq!(config_digest, hash(baseline_profile));
+            assert_eq!(input_digest, hash(baseline_input), "{name}");
+        }
+    }
+    Ok(())
+}
 #[tokio::test]
 async fn unsafe_urls_advanced_and_canonical_duplicates_are_rejected() {
     let pool = Arc::new(MetadataPool::ready());

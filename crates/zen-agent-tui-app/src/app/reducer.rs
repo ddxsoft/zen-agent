@@ -601,6 +601,9 @@ fn reduce_completion(state: &mut AppState, completion: EffectCompletion) -> Redu
             state.composer.cursor = 0;
             state.dirty.composer = true;
         }
+        EffectResult::WebResearchCommandCompleted(message) => {
+            insert_interaction_message(state, format!("web-research:{}", completion.id.0), 1, &message);
+        }
         EffectResult::InteractionResolved { interaction_id, succeeded } if state.interaction_resolution == Some(completion.id) => {
             state.interaction_resolution = None;
             if succeeded {
@@ -1614,6 +1617,20 @@ fn reduce_submit(state: &mut AppState, skills: Vec<String>) -> Reduction {
         }
         let enabled = command == "/plan on";
         let effect = state.issue_effect(EffectKind::SetSessionPlanMode { session_id, enabled });
+        return Reduction::changed(vec![effect]);
+    }
+    if let Some(command) = zen_agent_client::WebResearchCommand::parse(&state.composer.buffer) {
+        let Some(session_id) = state.session.selected_session_id.clone() else {
+            return invalid_action(state);
+        };
+        if !state.can_issue_effects(1) {
+            return invalid_action(state);
+        }
+        state.composer.buffer.clear();
+        state.composer.cursor = 0;
+        state.composer.completion = None;
+        state.dirty.composer = true;
+        let effect = state.issue_effect(EffectKind::WebResearchCommand { session_id, command });
         return Reduction::changed(vec![effect]);
     }
     if let Some(command) = matching_local_slash(&state.composer.buffer) {

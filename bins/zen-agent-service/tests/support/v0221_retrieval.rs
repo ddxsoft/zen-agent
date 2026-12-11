@@ -229,7 +229,7 @@ pub struct RetrievalProductFixture {
     pub http: http::TavilyFixture,
     pub pool: Arc<runtime::RuntimePool>,
     pub temp: tempfile::TempDir,
-    pub database_url: String,
+    database_path: std::path::PathBuf,
     pub store: zen_agent_adapters::SqliteRuntimeStateStore,
     pub model: ScriptModel,
     pub session: String,
@@ -244,6 +244,17 @@ impl RetrievalProductFixture {
         web: bool,
         credits: u32,
         timeout: u64,
+    ) -> Result<Self> {
+        Self::start_with_cache(script, responses, web, credits, timeout, false).await
+    }
+
+    pub async fn start_with_cache(
+        script: Script,
+        responses: Vec<http::FixtureResponse>,
+        web: bool,
+        credits: u32,
+        timeout: u64,
+        cache: bool,
     ) -> Result<Self> {
         let temp = tempfile::tempdir()?;
         let layout = zen_agent_core::initialize_workspace_local_profile(temp.path())?;
@@ -262,12 +273,10 @@ impl RetrievalProductFixture {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
         config.bind_address = listener.local_addr()?;
         config.workspace_root = temp.path().to_path_buf();
+        let configured_path = temp.path().join("runtime.sqlite3");
         config.database_url = format!(
             "sqlite://{}",
-            temp.path()
-                .join("runtime.sqlite3")
-                .to_string_lossy()
-                .replace('\\', "/")
+            configured_path.to_string_lossy().replace('\\', "/")
         );
         config.sandbox = None;
         config.approval = None;
@@ -289,10 +298,16 @@ impl RetrievalProductFixture {
             &http.endpoint(),
         )?);
         let model = ScriptModel::new(script);
+        let mut deps = RuntimeWebRetrievalDeps::new(validated, port, pool.clone());
+        if cache {
+            deps = deps
+                .with_web_result_cache_database(&temp.path().join("web-cache.sqlite3"))
+                .await;
+        }
         let mut service = product_server::OwnedProductService::start(
             &config,
             listener,
-            web.then(|| RuntimeWebRetrievalDeps::new(validated, port, pool.clone())),
+            web.then_some(deps),
             Arc::new(model.clone()),
         )
         .await?;
@@ -302,7 +317,7 @@ impl RetrievalProductFixture {
             http,
             pool,
             temp,
-            database_url: config.database_url,
+            database_path: configured_path.join("runtime-v0200.sqlite3"),
             store: service.store.clone(),
             model,
             session: service.session.clone(),
@@ -310,6 +325,15 @@ impl RetrievalProductFixture {
             shutdown: service.shutdown.take(),
             server: service.server.take(),
         })
+    }
+    pub async fn runtime_database(&self) -> Result<sqlx::SqlitePool> {
+        let options = sqlx::sqlite::SqliteConnectOptions::new()
+            .filename(&self.database_path)
+            .busy_timeout(std::time::Duration::from_secs(5));
+        Ok(sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(options)
+            .await?)
     }
     pub async fn submit(&self) -> Result<zen_agent_client::SubmitPromptSnapshot> {
         Ok(zen_agent_client::submit_prompt(

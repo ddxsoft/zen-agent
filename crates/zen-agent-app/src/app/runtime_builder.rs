@@ -104,6 +104,9 @@ pub struct RuntimeWebRetrievalDeps {
     pub(crate) config: zen_agent_adapters::ValidatedWebConfig,
     pub(crate) port: Arc<dyn zen_agent_ports::WebRetrievalPort>,
     pub(crate) credentials: Arc<dyn CredentialPoolPort>,
+    pub(crate) research_snapshot_stable: bool,
+    pub(crate) result_cache: Option<Arc<zen_agent_adapters::SqliteWebResultCache>>,
+    pub(crate) result_cache_unavailable: bool,
 }
 impl RuntimeWebRetrievalDeps {
     pub fn new(
@@ -115,7 +118,75 @@ impl RuntimeWebRetrievalDeps {
             config,
             port,
             credentials,
+            research_snapshot_stable: false,
+            result_cache: None,
+            result_cache_unavailable: false,
         }
+    }
+
+    pub async fn with_web_result_cache_database(mut self, path: &std::path::Path) -> Self {
+        let config = &self.config.profile().cache;
+        if !config.enabled {
+            return self;
+        }
+        match zen_agent_adapters::SqliteWebResultCache::open(
+            path,
+            config.max_bytes,
+            time::OffsetDateTime::now_utc(),
+        )
+        .await
+        {
+            Ok(cache) => self.attach_web_result_cache(Arc::new(cache)),
+            Err(_) => {
+                self.result_cache_unavailable = true;
+                tracing::warn!(
+                    reason_code = "web.cache_unavailable",
+                    "could not open web result cache"
+                );
+                self
+            }
+        }
+    }
+
+    pub fn web_result_cache(&self) -> Option<Arc<zen_agent_adapters::SqliteWebResultCache>> {
+        self.result_cache.clone()
+    }
+
+    fn attach_web_result_cache(
+        mut self,
+        cache: Arc<zen_agent_adapters::SqliteWebResultCache>,
+    ) -> Self {
+        let cleanup_cache = Arc::downgrade(&cache);
+        tokio::spawn(async move {
+            let mut ticks = tokio::time::interval(std::time::Duration::from_secs(60));
+            ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            ticks.tick().await;
+            loop {
+                ticks.tick().await;
+                let Some(cache) = cleanup_cache.upgrade() else {
+                    break;
+                };
+                if cache
+                    .cleanup(time::OffsetDateTime::now_utc())
+                    .await
+                    .is_err()
+                {
+                    tracing::warn!(
+                        reason_code = "web.cache_unavailable",
+                        "could not clean web result cache"
+                    );
+                }
+            }
+        });
+        self.result_cache = Some(cache);
+        self.result_cache_unavailable = false;
+        self
+    }
+
+    #[cfg(feature = "web-test-fixture")]
+    pub fn with_immutable_research_fixture(mut self) -> Self {
+        self.research_snapshot_stable = true;
+        self
     }
 }
 
@@ -1694,6 +1765,15 @@ impl PolicyEvaluatorPort for RuntimeToolPolicy {
             .as_ref()
             .and_then(|policy| policy.policy_revision())
     }
+    fn web_research_policy_revision(
+        &self,
+        decision: &zen_agent_domain::PolicyDecision,
+    ) -> Option<&str> {
+        match &self.team {
+            Some(policy) => policy.web_research_policy_revision(decision),
+            None => self.inner.web_research_policy_revision(decision),
+        }
+    }
     fn registered_risk_class(
         &self,
         tool: &zen_agent_domain::ToolSpec,
@@ -1915,6 +1995,12 @@ where
         }
     }
     let repos = StorageRepos::from_sqlite_store(&store);
+    if runtime_options.web_retrieval.is_some() {
+        let retrieval_state = crate::retrieval::runtime::RetrievalState::default()
+            .with_research_store(Arc::new(store.clone()));
+        retrieval_state.recover_web_research_budget(&store).await?;
+        runtime_options.retrieval_state = Some(retrieval_state);
+    }
     let adapters = RuntimeAdapters {
         tool_registry: Arc::new(tool_registry),
         tool_executor: Arc::new(tool_executor),

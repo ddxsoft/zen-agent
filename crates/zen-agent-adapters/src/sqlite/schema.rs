@@ -99,6 +99,7 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
 
     super::history_schema::apply(pool).await?;
     super::knowledge_feedback_schema::apply(pool).await?;
+    super::web_research_grant_store::apply_schema(pool).await?;
 
     sqlx::query(
         r#"

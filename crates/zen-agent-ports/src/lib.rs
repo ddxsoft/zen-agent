@@ -2,6 +2,8 @@ mod session_container;
 mod turn_interaction_store;
 pub use turn_interaction_store::*;
 mod web_retrieval;
+mod web_research_grant_store;
+pub use web_research_grant_store::*;
 pub use session_container::*;
 pub use web_retrieval::WebRetrievalPort;
 mod approval_authority_store;

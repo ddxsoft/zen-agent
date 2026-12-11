@@ -1,5 +1,6 @@
 //! Owner-scoped HTTP collaboration API for Team Web Workbench (S2).
 use crate::team_auth::TeamIngress;
+use crate::web_retrieval::{research_scope, unavailable_research_creation, WebResearchGrantView};
 use anyhow::Result;
 use axum::{
     extract::{DefaultBodyLimit, Path, Query, State},
@@ -19,17 +20,25 @@ use zen_agent_domain::{
     InteractionId, InteractionKind, ScopedApprovalRequestId,
     ScopedApprovalRequestRecord, SessionId, SessionLifecycleState, SessionRecord, TaskRecord,
     WorkspaceArtifact, WorkspaceSaveInput, DEFAULT_APPROVAL_REQUEST_TTL_SECONDS,
+    WebResearchGrantLimits, WebResearchScope,
     MAX_EXACT_RULE_GRANT_TTL_SECONDS, MAX_SESSION_GRANT_TTL_SECONDS,
 };
 use zen_agent_ports::{
     ApprovalAuthorityStorePort, RuntimeEventStorePort, SessionListQuery, SessionStorePort,
-    TaskStorePort, TeamIdentityStorePort, WorkspaceFileStorePort,
+    TaskStorePort, TeamIdentityStorePort, WebResearchGrantStorePort, WorkspaceFileStorePort,
 };
 
 pub(crate) fn router() -> Router<TeamIngress> {
     Router::new()
         .route("/api/v1/sessions", get(list_sessions))
         .route("/api/v1/sessions/:id", get(session_detail))
+        .route(
+            "/api/v1/sessions/:id/web-research-grant",
+            get(get_research_grant)
+                .post(create_research_grant)
+                .delete(revoke_research_grant)
+                .layer(DefaultBodyLimit::max(8 * 1024)),
+        )
         .route("/api/v1/sessions/:id/events", get(session_events_sse))
         .route("/api/v1/sessions/:id/cancel", post(cancel_session_turn))
         .route("/api/v1/sessions/:id/plan-mode", post(set_session_plan_mode))
@@ -145,6 +154,7 @@ struct SessionDetailView {
     tasks: Vec<SessionTaskView>,
     pending_approvals: Vec<PendingApprovalView>,
     artifacts: Vec<WorkspaceArtifact>,
+    web_research_grant: Option<WebResearchGrantView>,
 }
 
 fn store(ingress: &TeamIngress) -> Result<&zen_agent_adapters::SqliteRuntimeStateStore> {
@@ -279,7 +289,9 @@ fn error_response(error: anyhow::Error) -> Response {
         | "workspace.version_conflict"
         | "approval.request.conflict"
         | "approval request already resolved"
-        | "approval.correlation.mismatch" => StatusCode::CONFLICT,
+        | "approval.correlation.mismatch"
+        | "web.grant_revoked"
+        | "web.research_interaction_unavailable" => StatusCode::CONFLICT,
         "workspace.file_too_large" | "workspace.quota_exceeded" => StatusCode::PAYLOAD_TOO_LARGE,
         "session.container_capacity" | "team.tokens.quota_exceeded" => {
             StatusCode::TOO_MANY_REQUESTS
@@ -300,7 +312,8 @@ fn error_response(error: anyhow::Error) -> Response {
         | "unsupported approval decision"
         | "approval.scope.explicit_with_legacy_remember"
         | "approval.scope.unavailable"
-        | "approval.correlation.partial" => StatusCode::BAD_REQUEST,
+        | "approval.correlation.partial"
+        | "retrieval.invalid_argument" => StatusCode::BAD_REQUEST,
         _ => StatusCode::SERVICE_UNAVAILABLE,
     };
     let body_code =
@@ -316,6 +329,82 @@ fn error_response(error: anyhow::Error) -> Response {
             }
         };
     zen_agent_http::team::TeamApiError::from_code(status, body_code.to_owned()).into_response()
+}
+
+async fn owner_research_scope(
+    store: &zen_agent_adapters::SqliteRuntimeStateStore,
+    actor: &ActorContext,
+    id: uuid::Uuid,
+) -> Result<WebResearchScope> {
+    let resources = TeamResourceService::new(std::sync::Arc::new(store.clone()));
+    resources
+        .get_session(actor, &SessionId(id))
+        .await?
+        .as_ref()
+        .map(research_scope)
+        .ok_or_else(|| anyhow::anyhow!("session.not_found"))
+}
+
+async fn get_research_grant(
+    State(ingress): State<TeamIngress>,
+    Extension(actor): Extension<ActorContext>,
+    Path(id): Path<uuid::Uuid>,
+) -> Response {
+    let result = async {
+        let store = store(&ingress)?;
+        let scope = owner_research_scope(store, &actor, id).await?;
+        let now = OffsetDateTime::now_utc();
+        store.current_web_research_grant(&scope, now).await?
+            .map(|grant| WebResearchGrantView::from_grant(grant, now))
+            .transpose()
+    }.await;
+    research_grant_response(result)
+}
+
+async fn create_research_grant(
+    State(ingress): State<TeamIngress>,
+    Extension(actor): Extension<ActorContext>,
+    Path(id): Path<uuid::Uuid>,
+    Json(limits): Json<WebResearchGrantLimits>,
+) -> Response {
+    let result = async {
+        owner_research_scope(store(&ingress)?, &actor, id).await?;
+        Err(unavailable_research_creation(limits))
+    }.await;
+    research_grant_response(result)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RevokeResearchGrantBody {
+    grant_id: uuid::Uuid,
+    authorization_revision: u64,
+}
+
+async fn revoke_research_grant(
+    State(ingress): State<TeamIngress>,
+    Extension(actor): Extension<ActorContext>,
+    Path(id): Path<uuid::Uuid>,
+    Json(revoke): Json<RevokeResearchGrantBody>,
+) -> Response {
+    let result = async {
+        let store = store(&ingress)?;
+        let scope = owner_research_scope(store, &actor, id).await?;
+        let now = OffsetDateTime::now_utc();
+        let grant = store.revoke_web_research_grant(&scope, revoke.grant_id, revoke.authorization_revision, now).await
+            .map_err(|error| {
+                if error.to_string() == "web.actor_mismatch" { anyhow::anyhow!("session.not_found") } else { error }
+            })?;
+        Ok(Some(WebResearchGrantView::from_grant(grant, now)?))
+    }.await;
+    research_grant_response(result)
+}
+
+fn research_grant_response(result: Result<Option<WebResearchGrantView>>) -> Response {
+    match result {
+        Ok(grant) => Json(serde_json::json!({"grant": grant, "creation_available": false})).into_response(),
+        Err(error) => error_response(error),
+    }
 }
 
 async fn list_sessions(
@@ -502,6 +591,11 @@ async fn session_detail(
             None => false,
         };
         let execution_todo = zen_agent_ports::TurnInteractionStorePort::execution_todo(store, &session_id).await?;
+        let web_research_grant = store
+            .current_web_research_grant(&research_scope(&record), now)
+            .await?
+            .map(|grant| WebResearchGrantView::from_grant(grant, now))
+            .transpose()?;
 
         Ok::<_, anyhow::Error>(SessionDetailView {
             session: session_meta(&record)?,
@@ -512,6 +606,7 @@ async fn session_detail(
             tasks,
             pending_approvals,
             artifacts,
+            web_research_grant,
         })
     }
     .await;

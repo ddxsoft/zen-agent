@@ -121,31 +121,80 @@ impl RetrievalRuntime {
         &self,
         context: &ToolExecutionContext,
         result: WebExtractResult,
+        kind: WebCitationKind,
         budget: usize,
         charged: u32,
         deadline: OffsetDateTime,
         cancellation: &CancellationToken,
         now: OffsetDateTime,
+        research_grant: Option<(uuid::Uuid, u64)>,
     ) -> Result<Value, RetrievalError> {
         validate_output_bytes(budget)?;
         ensure_active(deadline, cancellation)?;
-        let scope = RetrievalScope::from_context(context)?;
+        if result.pages.iter().any(|page| page.citation.kind != kind) {
+            return Err(RetrievalError::new("web.provider_response_invalid"));
+        }
         let result = self
             .guard(context)
             .web_extract(result, deadline, cancellation)
             .await?
             .into_result();
+        self.project_guarded_extract(
+            context,
+            result,
+            kind,
+            budget,
+            charged,
+            deadline,
+            cancellation,
+            now,
+            research_grant,
+            &Default::default(),
+        )
+    }
+
+    pub(super) fn project_guarded_extract(
+        &self,
+        context: &ToolExecutionContext,
+        result: WebExtractResult,
+        kind: WebCitationKind,
+        budget: usize,
+        charged: u32,
+        deadline: OffsetDateTime,
+        cancellation: &CancellationToken,
+        now: OffsetDateTime,
+        research_grant: Option<(uuid::Uuid, u64)>,
+        cache: &super::cache::CacheUsage,
+    ) -> Result<Value, RetrievalError> {
+        let scope = RetrievalScope::from_context(context)?;
         ensure_active(deadline, cancellation)?;
         if result.pages.is_empty() {
-            return super::projection::project_web_failed(&result, charged, budget);
+            let mut value = super::projection::project_web_failed(
+                &result,
+                charged,
+                budget,
+                kind == WebCitationKind::ExtractedExcerpt,
+            )?;
+            cache.include_in(&mut value, charged > 0);
+            if serde_json::to_vec(&value).map_or(true, |bytes| bytes.len() > budget) {
+                return Err(RetrievalError::new("retrieval.output_budget_too_small"));
+            }
+            return Ok(value);
         }
-        let prepared = self.snapshots.prepare(&scope, result, charged, now)?;
-        let v = super::projection::project_initial_web_fetch(
+        let prepared = self.snapshots.prepare_with_research_grant(
+            &scope,
+            result,
+            charged,
+            now,
+            research_grant,
+        )?;
+        let v = super::projection::project_initial_web_fetch_with_cache(
             &self.snapshots,
             &scope,
             &prepared,
             budget,
             now,
+            cache,
         )?;
         ensure_active(deadline, cancellation)?;
         prepared.commit(now)?;

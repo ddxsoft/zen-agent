@@ -84,6 +84,12 @@ pub enum OpsCommand {
         #[command(subcommand)]
         command: ApprovalCommand,
     },
+    /// Inspect or clear the web result cache for the owner and workspace of a session.
+    WebResultCache {
+        session_id: String,
+        #[arg(long)]
+        clear: bool,
+    },
     Stewardship {
         #[command(subcommand)]
         command: StewardshipCommand,

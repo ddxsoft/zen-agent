@@ -452,6 +452,40 @@ impl SandboxProfileConfig {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
+pub struct WebRetrievalCacheConfig {
+    pub enabled: bool,
+    pub max_bytes: u64,
+    pub search_ttl_secs: u64,
+    pub extract_ttl_secs: u64,
+}
+
+impl Default for WebRetrievalCacheConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            max_bytes: 64 * 1024 * 1024,
+            search_ttl_secs: 6 * 60 * 60,
+            extract_ttl_secs: 24 * 60 * 60,
+        }
+    }
+}
+
+impl WebRetrievalCacheConfig {
+    fn validate(&self) -> Result<()> {
+        const MIB: u64 = 1024 * 1024;
+        const TTL: std::ops::RangeInclusive<u64> = 60..=7 * 24 * 60 * 60;
+        anyhow::ensure!(
+            (MIB..=1024 * MIB).contains(&self.max_bytes)
+                && TTL.contains(&self.search_ttl_secs)
+                && TTL.contains(&self.extract_ttl_secs),
+            "web.cache_configuration_invalid"
+        );
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct WebRetrievalProfileConfig {
     pub enabled: bool,
     pub provider: String,
@@ -462,6 +496,7 @@ pub struct WebRetrievalProfileConfig {
     pub request_timeout_secs: u64,
     pub connect_timeout_secs: u64,
     pub max_response_bytes: u64,
+    pub cache: WebRetrievalCacheConfig,
 }
 impl Default for WebRetrievalProfileConfig {
     fn default() -> Self {
@@ -475,11 +510,13 @@ impl Default for WebRetrievalProfileConfig {
             request_timeout_secs: 30,
             connect_timeout_secs: 5,
             max_response_bytes: 2097152,
+            cache: WebRetrievalCacheConfig::default(),
         }
     }
 }
 impl WebRetrievalProfileConfig {
     pub fn validate(&self) -> Result<()> {
+        self.cache.validate()?;
         if self.provider != "tavily"
             || !(1..=20).contains(&self.session_credit_limit)
             || !(1..=200).contains(&self.runtime_credit_limit)

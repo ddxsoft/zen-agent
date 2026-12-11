@@ -1,3 +1,6 @@
+use crate::retrieval::research_grant::VerifiedWebResearchTurn;
+use std::sync::{Arc, Mutex};
+
 /// Opaque, in-process server-composition context. Never deserialize this from a
 /// protocol request or infer it from metadata/turn ids. Loopback is deployment
 /// provenance, not user authentication.
@@ -8,12 +11,52 @@ pub struct TrustedIngressContext {
     local_reusable: bool,
     acp_ack: bool,
     interaction_capabilities: Vec<zen_agent_domain::InteractionKind>,
+    web_research_turn: Option<Arc<Mutex<Option<VerifiedWebResearchTurn>>>>,
     // Set only by observed local transport provenance; persisted restrictions
     // cannot restore current-turn history authority.
     history_local_provenance: bool,
 }
 
 impl TrustedIngressContext {
+    #[cfg(feature = "web-test-fixture")]
+    pub fn with_verified_web_research_turn_for_fixture(
+        mut self,
+        proof: VerifiedWebResearchTurn,
+    ) -> Self {
+        self.web_research_turn = Some(Arc::new(Mutex::new(Some(proof))));
+        self
+    }
+
+    pub(crate) fn take_verified_web_research_turn(
+        &self,
+        session: &zen_agent_domain::SessionRecord,
+        turn_id: &str,
+    ) -> Option<VerifiedWebResearchTurn> {
+        use zen_agent_domain::{ExecutionOrigin, UserId};
+        let origin = self.origin?;
+        let allowed_origin = if session.owner_id == UserId::local_single_user() {
+            self.allows_history()
+        } else {
+            origin == ExecutionOrigin::RemoteHttp
+                && self
+                    .actor
+                    .as_ref()
+                    .is_some_and(|actor| actor.user_id() == session.owner_id)
+        };
+        if !allowed_origin {
+            return None;
+        }
+        let mut pending = self.web_research_turn.as_ref()?.lock().ok()?;
+        if pending
+            .as_ref()?
+            .matches_session(session, turn_id, origin, time::OffsetDateTime::now_utc())
+        {
+            pending.take()
+        } else {
+            None
+        }
+    }
+
     pub fn with_interaction_capabilities(mut self, capabilities: Vec<zen_agent_domain::InteractionKind>) -> Self {
         self.interaction_capabilities = capabilities;
         self
@@ -59,6 +102,7 @@ impl TrustedIngressContext {
             local_reusable: true,
             acp_ack: false,
             interaction_capabilities: Vec::new(),
+            web_research_turn: None,
             history_local_provenance: true,
         })
     }
@@ -86,6 +130,7 @@ impl TrustedIngressContext {
             local_reusable: false,
             acp_ack: origin == zen_agent_domain::ExecutionOrigin::Acp,
             interaction_capabilities: Vec::new(),
+            web_research_turn: None,
             history_local_provenance: false,
         }
     }
@@ -100,6 +145,7 @@ impl TrustedIngressContext {
             local_reusable: false,
             acp_ack: false,
             interaction_capabilities: Vec::new(),
+            web_research_turn: None,
             history_local_provenance: false,
         }
     }
@@ -160,6 +206,7 @@ impl TrustedIngressContext {
                 local_reusable: true,
                 acp_ack: false,
                 interaction_capabilities: Vec::new(),
+                web_research_turn: None,
                 history_local_provenance: false,
             },
             zen_agent_domain::SessionAuthorityRestriction::Unclassified => {

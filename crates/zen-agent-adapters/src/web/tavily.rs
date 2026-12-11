@@ -4,10 +4,7 @@ use async_trait::async_trait;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeSet, sync::Arc};
-use time::{
-    format_description::well_known::{Rfc2822, Rfc3339},
-    Date, OffsetDateTime,
-};
+use time::OffsetDateTime;
 use zen_agent_domain::*;
 use zen_agent_ports::{CredentialPoolPort, WebRetrievalPort};
 
@@ -38,8 +35,9 @@ impl TavilyWebRetrieval {
 impl WebRetrievalPort for TavilyWebRetrieval {
     async fn search(&self, request: WebSearchRequest) -> Result<WebSearchResult> {
         let input = request.input.normalized()?;
-        if input.search_depth == SearchDepth::Advanced
-            && !self.transport.config.profile().allow_advanced
+        if input.queries.is_some()
+            || (input.search_depth == SearchDepth::Advanced
+                && !self.transport.config.profile().allow_advanced)
         {
             return Err(invalid_argument().into());
         }
@@ -50,8 +48,7 @@ impl WebRetrievalPort for TavilyWebRetrieval {
         normalize_search_response(&input, response, OffsetDateTime::now_utc())
     }
     async fn extract(&self, request: WebExtractRequest) -> Result<WebExtractResult> {
-        let mut input = request.input;
-        input.validate()?;
+        let mut input = request.input.normalized()?;
         if input.extract_depth == ExtractDepth::Advanced
             && !self.transport.config.profile().allow_advanced
         {
@@ -76,8 +73,12 @@ impl WebRetrievalPort for TavilyWebRetrieval {
             ExtractDepth::Basic => 10.0,
             ExtractDepth::Advanced => 20.0,
         });
-        let body = json!({"urls":input.urls,"extract_depth":input.extract_depth,"format":input.format,
+        let mut body = json!({"urls":input.urls,"extract_depth":input.extract_depth,"format":input.format,
             "include_images":false,"include_usage":true,"timeout":timeout});
+        if let Some(focus) = &input.focus {
+            body["query"] = json!(&focus.query);
+            body["chunks_per_source"] = json!(focus.chunks_per_source);
+        }
         let response = self
             .transport
             .post_bounded("/extract", body, request.deadline)
@@ -92,6 +93,12 @@ fn search_body(input: &WebSearchInput) -> Value {
         "auto_parameters":false,"include_answer":false,"include_raw_content":false,"include_images":false,"include_usage":true});
     if !input.include_domains.is_empty() {
         body["include_domains_mode"] = json!("restrict");
+    }
+    if let Some(country) = &input.country {
+        body["country"] = json!(country);
+    }
+    if let Some(chunks) = input.chunks_per_source {
+        body["chunks_per_source"] = json!(chunks);
     }
     if let Some(value) = input.time_range {
         body["time_range"] = json!(value);
@@ -139,35 +146,19 @@ fn optional_text(
         _ => Err(invalid_response().into()),
     }
 }
-fn parse_provider_date(raw: &str) -> Option<Date> {
-    parse_provider_timestamp(raw)
-        .map(|stamp| stamp.to_offset(time::UtcOffset::UTC).date())
-        .or_else(|| {
-            Date::parse(
-                raw,
-                time::macros::format_description!("[year]-[month]-[day]"),
-            )
-            .ok()
-        })
-}
-fn parse_provider_timestamp(raw: &str) -> Option<OffsetDateTime> {
-    OffsetDateTime::parse(raw, &Rfc3339)
-        .ok()
-        .or_else(|| OffsetDateTime::parse(raw, &Rfc2822).ok())
-}
 fn outside_date_window(input: &WebSearchInput, raw: &str, received_at: OffsetDateTime) -> bool {
-    let Some(date) = parse_provider_date(raw) else {
+    let Some(date) = parse_web_publication_date(raw) else {
         return false;
     };
     if input
         .start_date
         .as_deref()
-        .and_then(parse_provider_date)
+        .and_then(parse_web_publication_date)
         .is_some_and(|start| date < start)
         || input
             .end_date
             .as_deref()
-            .and_then(parse_provider_date)
+            .and_then(parse_web_publication_date)
             .is_some_and(|end| date > end)
     {
         return true;
@@ -180,7 +171,7 @@ fn outside_date_window(input: &WebSearchInput, raw: &str, received_at: OffsetDat
             TimeRange::Year => 365,
         };
         let oldest = received_at - time::Duration::days(days);
-        return if let Some(stamp) = parse_provider_timestamp(raw) {
+        return if let Some(stamp) = parse_web_publication_timestamp(raw) {
             stamp < oldest || stamp > received_at
         } else {
             date < oldest.date() || date > received_at.date()
@@ -393,7 +384,7 @@ fn normalize_extract_response(
                 ),
             },
             title: KnowledgeTitle::new(title).map_err(|_| invalid_response())?,
-            kind: WebCitationKind::ExtractedPage,
+            kind: input.citation_kind(),
             fetched_at: received_at,
             provider: "tavily".into(),
         };

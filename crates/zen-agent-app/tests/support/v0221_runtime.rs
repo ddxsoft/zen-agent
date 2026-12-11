@@ -89,9 +89,27 @@ pub struct RuntimeFixture {
 }
 impl RuntimeFixture {
     pub async fn start(responses: Vec<http::FixtureResponse>) -> Result<Self> {
+        Self::start_with_config(responses, http::config(2097152)).await
+    }
+
+    pub async fn start_with_config(
+        responses: Vec<http::FixtureResponse>,
+        config: zen_agent_adapters::ValidatedWebConfig,
+    ) -> Result<Self> {
+        Self::build(responses, config, None, std::future::ready).await
+    }
+
+    pub async fn build<F>(
+        responses: Vec<http::FixtureResponse>,
+        config: zen_agent_adapters::ValidatedWebConfig,
+        guard: Option<Arc<dyn PromptGuardPort>>,
+        configure: impl FnOnce(RuntimeWebRetrievalDeps) -> F,
+    ) -> Result<Self>
+    where
+        F: std::future::Future<Output = RuntimeWebRetrievalDeps>,
+    {
         let http = http::TavilyFixture::start(responses)?;
         let pool = RuntimePool::ready();
-        let config = http::config(2097152);
         let port = Arc::new(TavilyWebRetrieval::new_for_fixture(
             config.clone(),
             pool.clone(),
@@ -106,13 +124,17 @@ impl RuntimeFixture {
                 .replace('\\', "/")
         ))
         .await?;
-        let (builder, policy_authority) = RuntimeBuilder::sqlite_defaults()
+        let web = configure(RuntimeWebRetrievalDeps::new(config, port, pool.clone())).await;
+        let builder = RuntimeBuilder::sqlite_defaults()
             .with_workspace_root(temp.path().to_path_buf())
             .with_sqlite_runtime_state_store(store.clone())
             .with_credential_pool(pool.clone())
-            .with_web_retrieval_deps(RuntimeWebRetrievalDeps::new(config, port, pool.clone()))
-            .with_in_memory_policy_approval_for_test()
-            .await?;
+            .with_web_retrieval_deps(web);
+        let builder = match guard {
+            Some(guard) => builder.with_prompt_guard(guard),
+            None => builder,
+        };
+        let (builder, policy_authority) = builder.with_in_memory_policy_approval_for_test().await?;
         let app = builder.build().await?;
         let session = app.session().start_session().await?.session_id;
         Ok(Self {

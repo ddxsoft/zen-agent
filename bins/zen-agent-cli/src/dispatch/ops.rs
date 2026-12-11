@@ -12,6 +12,7 @@ pub(crate) fn route(command: &OpsCommand) -> DispatchRoute {
         OpsCommand::Readiness { .. } => "readiness",
         OpsCommand::Diagnostics { .. } => "diagnostics",
         OpsCommand::Approval { .. } => "approval",
+        OpsCommand::WebResultCache { .. } => "web-result-cache",
         OpsCommand::Stewardship { .. } => "stewardship",
         OpsCommand::MemoryEvidence { .. } => "memory-evidence",
         OpsCommand::Memory { .. } => "memory",
@@ -66,6 +67,26 @@ pub(crate) async fn dispatch_typed(context: &CommandContext, command: OpsCommand
             .await,
         ),
         OpsCommand::Approval { command } => super::approval::dispatch_typed(context, command).await,
+        OpsCommand::WebResultCache { session_id, clear } => {
+            let reply =
+                zen_agent_client::manage_web_result_cache(&context.client, session_id, clear)
+                    .await
+                    .map_err(|error| crate::output::CliError::from_client(&error))?;
+            let data = serde_json::json!(&reply);
+            let rendered = match reply.removed_entries {
+                Some(removed) => format!(
+                    "Web result cache for {}\nRemoved {removed} entries",
+                    reply.workspace_id
+                ),
+                None => format!(
+                    "Web result cache for {}\n{} entries, {} bytes",
+                    reply.workspace_id, reply.entries, reply.bytes
+                ),
+            };
+            Ok(super::CommandOutcome::success(super::CommandPayload::text(
+                data, rendered,
+            )))
+        }
         OpsCommand::Diagnostics { command } => {
             super::diagnostics::dispatch_typed(context, command).await
         }

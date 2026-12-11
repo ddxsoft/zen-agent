@@ -10,6 +10,10 @@ pub use crate::retrieval::knowledge_references::{KnowledgeReferenceStore, Refere
 pub use crate::retrieval::projection::{
     project_initial_web_fetch, project_web_fetch, project_web_search,
 };
+#[cfg(feature = "web-test-fixture")]
+pub use crate::retrieval::research_grant::{
+    VerifiedWebResearchTurn, WebResearchCoverage, WebResearchSources,
+};
 pub use crate::retrieval::snapshots::{
     PagePosition, PreparedSnapshot, RetrievalScope, SnapshotId, SnapshotUsage, SnapshotView,
     WebSnapshotStore,
@@ -73,7 +77,17 @@ impl KnowledgeToolHarness {
         now: time::OffsetDateTime,
     ) -> Result<serde_json::Value, RetrievalError> {
         self.0
-            .web_extract(c, r, budget, charged, deadline, cancel, now)
+            .web_extract(
+                c,
+                r,
+                zen_agent_domain::WebCitationKind::ExtractedPage,
+                budget,
+                charged,
+                deadline,
+                cancel,
+                now,
+                None,
+            )
             .await
     }
     pub async fn web_search(

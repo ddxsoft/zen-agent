@@ -1,6 +1,9 @@
 //! Shared, bounded retrieval contracts. Inputs never carry authority or credentials.
 use serde::{Deserialize, Serialize};
-use time::OffsetDateTime;
+use time::{
+    format_description::well_known::{Rfc2822, Rfc3339},
+    Date, OffsetDateTime, UtcOffset,
+};
 
 use crate::{KnowledgeReference, KnowledgeTitle, ToolInputSchema};
 
@@ -30,6 +33,28 @@ choice!(ExtractDepth, Basic, Advanced);
 choice!(SearchTopic, General, News);
 choice!(ExtractFormat, Markdown, Text);
 
+// Country values accepted by Tavily Search. Keep this list in sync with the provider contract.
+const TAVILY_SEARCH_COUNTRIES: &str = concat!(
+    "afghanistan,albania,algeria,andorra,angola,argentina,armenia,australia,austria,",
+    "azerbaijan,bahamas,bahrain,bangladesh,barbados,belarus,belgium,belize,benin,bhutan,",
+    "bolivia,bosnia and herzegovina,botswana,brazil,brunei,bulgaria,burkina faso,burundi,",
+    "cambodia,cameroon,canada,cape verde,central african republic,chad,chile,china,colombia,",
+    "comoros,congo,costa rica,croatia,cuba,cyprus,czech republic,denmark,djibouti,",
+    "dominican republic,ecuador,egypt,el salvador,equatorial guinea,eritrea,estonia,ethiopia,",
+    "fiji,finland,france,gabon,gambia,georgia,germany,ghana,greece,guatemala,guinea,haiti,",
+    "honduras,hungary,iceland,india,indonesia,iran,iraq,ireland,israel,italy,jamaica,japan,",
+    "jordan,kazakhstan,kenya,kuwait,kyrgyzstan,latvia,lebanon,lesotho,liberia,libya,",
+    "liechtenstein,lithuania,luxembourg,madagascar,malawi,malaysia,maldives,mali,malta,",
+    "mauritania,mauritius,mexico,moldova,monaco,mongolia,montenegro,morocco,mozambique,",
+    "myanmar,namibia,nepal,netherlands,new zealand,nicaragua,niger,nigeria,north korea,",
+    "north macedonia,norway,oman,pakistan,panama,papua new guinea,paraguay,peru,philippines,",
+    "poland,portugal,qatar,romania,russia,rwanda,saudi arabia,senegal,serbia,singapore,",
+    "slovakia,slovenia,somalia,south africa,south korea,south sudan,spain,sri lanka,sudan,",
+    "sweden,switzerland,syria,taiwan,tajikistan,tanzania,thailand,togo,trinidad and tobago,",
+    "tunisia,turkey,turkmenistan,uganda,ukraine,united arab emirates,united kingdom,",
+    "united states,uruguay,uzbekistan,venezuela,vietnam,yemen,zambia,zimbabwe",
+);
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TimeRange {
@@ -42,6 +67,11 @@ pub enum TimeRange {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WebSearchInput {
+    #[serde(
+        default,
+        deserialize_with = "present_search_query",
+        skip_serializing_if = "String::is_empty"
+    )]
     pub query: String,
     #[serde(default = "default_results")]
     pub max_results: usize,
@@ -61,12 +91,50 @@ pub struct WebSearchInput {
     pub end_date: Option<String>,
     #[serde(default = "default_output_bytes")]
     pub max_output_bytes: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub country: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chunks_per_source: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub queries: Option<Vec<String>>,
 }
+
+fn present_search_query<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<String, D::Error> {
+    let query = String::deserialize(deserializer)?;
+    if query.is_empty() {
+        return Err(serde::de::Error::custom("query must not be empty"));
+    }
+    Ok(query)
+}
+
 impl WebSearchInput {
     pub fn validate(&self) -> Result<(), RetrievalError> {
-        validate_retrieval_query(&self.query)?;
+        match &self.queries {
+            Some(queries) => {
+                if !self.query.is_empty() || !(1..=5).contains(&queries.len()) {
+                    return Err(invalid_argument());
+                }
+                for query in queries {
+                    validate_retrieval_query(query)?;
+                }
+            }
+            None => validate_retrieval_query(&self.query)?,
+        }
         validate_output_bytes(self.max_output_bytes)?;
         if !(1..=10).contains(&self.max_results) {
+            return Err(invalid_argument());
+        }
+        if self.country.as_deref().is_some_and(|country| {
+            self.topic != SearchTopic::General
+                || !TAVILY_SEARCH_COUNTRIES
+                    .split(',')
+                    .any(|allowed| allowed == country)
+        }) || self
+            .chunks_per_source
+            .is_some_and(|n| !(1..=3).contains(&n))
+        {
             return Err(invalid_argument());
         }
         let include = normalize_domains(&self.include_domains)?;
@@ -91,10 +159,31 @@ impl WebSearchInput {
     pub fn normalized(mut self) -> Result<Self, RetrievalError> {
         self.validate()?;
         self.query = self.query.trim().to_owned();
+        if let Some(queries) = &mut self.queries {
+            let mut seen = std::collections::HashSet::new();
+            for query in &mut *queries {
+                *query = query.trim().to_owned();
+            }
+            queries.retain(|query| seen.insert(query.clone()));
+        }
         self.include_domains = normalize_domains(&self.include_domains)?;
         self.exclude_domains = normalize_domains(&self.exclude_domains)?;
         Ok(self)
     }
+}
+
+pub const WEB_EXTRACT_URL_MAX: usize = 10;
+
+fn default_extract_chunks() -> u8 {
+    3
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WebExtractFocus {
+    pub query: String,
+    #[serde(default = "default_extract_chunks")]
+    pub chunks_per_source: u8,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -105,10 +194,18 @@ pub struct WebExtractInput {
     pub extract_depth: ExtractDepth,
     #[serde(default)]
     pub format: ExtractFormat,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub focus: Option<WebExtractFocus>,
 }
 impl WebExtractInput {
     pub fn validate(&self) -> Result<(), RetrievalError> {
-        if !(1..=5).contains(&self.urls.len()) {
+        if !(1..=WEB_EXTRACT_URL_MAX).contains(&self.urls.len()) {
+            return Err(invalid_argument());
+        }
+        if self.focus.as_ref().is_some_and(|focus| {
+            !(1..=512).contains(&focus.query.trim().len())
+                || !(1..=5).contains(&focus.chunks_per_source)
+        }) {
             return Err(invalid_argument());
         }
         let mut unique = std::collections::BTreeSet::new();
@@ -118,6 +215,22 @@ impl WebExtractInput {
             }
         }
         Ok(())
+    }
+
+    pub fn normalized(mut self) -> Result<Self, RetrievalError> {
+        self.validate()?;
+        if let Some(focus) = &mut self.focus {
+            focus.query = focus.query.trim().to_owned();
+        }
+        Ok(self)
+    }
+
+    pub fn citation_kind(&self) -> WebCitationKind {
+        if self.focus.is_some() {
+            WebCitationKind::ExtractedExcerpt
+        } else {
+            WebCitationKind::ExtractedPage
+        }
     }
 }
 
@@ -148,6 +261,7 @@ pub struct WebExtractRequest {
 pub enum WebCitationKind {
     SearchExcerpt,
     ExtractedPage,
+    ExtractedExcerpt,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WebCitation {
@@ -298,19 +412,27 @@ pub fn retrieval_input_schema(name: &str) -> Result<ToolInputSchema, RetrievalEr
     let (properties, required) = match name {
         "native.web.search" => (
             json!({
-                "query":query,"max_results":{"type":"integer","minimum":1,"maximum":10,"default":5},
+                "query":{"type":"string","minLength":1,"maxLength":4096,"description":"Single query, at most 4096 UTF-8 bytes. Provide either query or queries."},
+                "queries":{"type":"array","minItems":1,"maxItems":5,"items":query,"description":"Batch search; mutually exclusive with query."},
+                "max_results":{"type":"integer","minimum":1,"maximum":10,"default":5},
                 "search_depth":depth,"topic":{"type":"string","enum":["general","news"],"default":"general"},
+                "country":{"type":"string","minLength":1,"maxLength":24,"description":"Tavily country name in lowercase English, e.g. united states. General topic only; boosts ranking."},
+                "chunks_per_source":{"type":"integer","minimum":1,"maximum":3,"description":"Maximum relevant excerpts per source for basic and advanced."},
                 "include_domains":domains,"exclude_domains":domains,
                 "time_range":{"type":"string","enum":["day","week","month","year"],"description":"Mutually exclusive with start_date/end_date."},
                 "start_date":{"type":"string","format":"date","description":"Real YYYY-MM-DD calendar date, no later than end_date."},
                 "end_date":{"type":"string","format":"date","description":"Real YYYY-MM-DD calendar date."},"max_output_bytes":output
             }),
-            json!(["query"]),
+            json!([]),
         ),
         "native.web.fetch" => (
             json!({
-                "urls":{"type":"array","items":{"type":"string","minLength":1,"maxLength":2048,"description":"Public HTTP(S) URL, at most 2048 UTF-8 bytes."},"minItems":1,"maxItems":5,"uniqueItems":true,"description":"Initial extraction only; mutually exclusive with cursor."},
-                "cursor":{"type":"string","minLength":1,"maxLength":128,"description":"Continuation only; at most 128 UTF-8 bytes. Mutually exclusive with urls/extract_depth/format."},
+                "urls":{"type":"array","items":{"type":"string","minLength":1,"maxLength":2048,"description":"Public HTTP(S) URL, at most 2048 UTF-8 bytes."},"minItems":1,"maxItems":WEB_EXTRACT_URL_MAX,"uniqueItems":true,"description":"Initial extraction only; mutually exclusive with cursor."},
+                "cursor":{"type":"string","minLength":1,"maxLength":128,"description":"Continuation only; at most 128 UTF-8 bytes. Mutually exclusive with urls/extract_depth/format/focus."},
+                "focus":{"type":"object","properties":{
+                    "query":{"type":"string","minLength":1,"maxLength":512,"description":"Nonempty after trim, at most 512 UTF-8 bytes."},
+                    "chunks_per_source":{"type":"integer","minimum":1,"maximum":5,"default":3}
+                },"required":["query"],"additionalProperties":false,"description":"Return passages relevant to the question from each URL. Initial extraction only."},
                 "extract_depth":depth,"format":{"type":"string","enum":["markdown","text"],"default":"markdown"},"max_output_bytes":output
             }),
             json!([]),
@@ -382,7 +504,36 @@ pub fn domain_matches(host: &str, domain: &str) -> bool {
             .strip_suffix(domain)
             .is_some_and(|prefix| prefix.ends_with('.'))
 }
-fn normalize_domains(domains: &[String]) -> Result<Vec<String>, RetrievalError> {
+
+pub fn parse_web_publication_timestamp(raw: &str) -> Option<OffsetDateTime> {
+    OffsetDateTime::parse(raw, &Rfc3339)
+        .ok()
+        .or_else(|| OffsetDateTime::parse(raw, &Rfc2822).ok())
+}
+
+pub fn parse_web_publication_date(raw: &str) -> Option<Date> {
+    parse_web_publication_timestamp(raw)
+        .map(|stamp| stamp.to_offset(UtcOffset::UTC).date())
+        .or_else(|| {
+            Date::parse(
+                raw,
+                time::macros::format_description!("[year]-[month]-[day]"),
+            )
+            .ok()
+        })
+}
+
+pub fn web_source_age_days(published_at: Option<&str>, now: OffsetDateTime) -> Option<u32> {
+    let raw = published_at?;
+    let published = match parse_web_publication_timestamp(raw) {
+        Some(stamp) if stamp > now => return None,
+        Some(stamp) => stamp.to_offset(UtcOffset::UTC).date(),
+        None => parse_date(raw).ok()?,
+    };
+    let utc_today = now.to_offset(UtcOffset::UTC).date();
+    (utc_today - published).whole_days().try_into().ok()
+}
+pub(crate) fn normalize_domains(domains: &[String]) -> Result<Vec<String>, RetrievalError> {
     if domains.len() > 20 {
         return Err(invalid_argument());
     }

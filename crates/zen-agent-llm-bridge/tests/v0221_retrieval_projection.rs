@@ -137,6 +137,9 @@ async fn all_retrieval_fields_survive_actual_llm_projection_and_match_domain_sch
                 );
                 assert_eq!(p["max_results"]["maximum"], 10);
                 assert_eq!(p["query"]["maxLength"], 4096);
+                assert_eq!(p["country"]["type"], "string");
+                assert_eq!(p["chunks_per_source"]["minimum"], 1);
+                assert_eq!(p["chunks_per_source"]["maximum"], 3);
                 assert!(
                     p.get("start_date").is_some()
                         && p.get("end_date").is_some()
@@ -144,7 +147,9 @@ async fn all_retrieval_fields_survive_actual_llm_projection_and_match_domain_sch
                 );
             }
             "native.web.fetch" => {
-                assert_eq!(p["urls"]["maxItems"], 5);
+                assert_eq!(p["urls"]["maxItems"], 10);
+                assert_eq!(p["focus"]["required"], serde_json::json!(["query"]));
+                assert_eq!(p["focus"]["properties"]["chunks_per_source"]["default"], 3);
                 assert_eq!(p["urls"]["items"]["maxLength"], 2048);
                 assert_eq!(p["cursor"]["maxLength"], 128);
                 assert_eq!(p["format"]["enum"], serde_json::json!(["markdown", "text"]));

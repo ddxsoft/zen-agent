@@ -301,6 +301,33 @@ impl PolicyToolApprovalHandoff {
             }
             summary.execution_summary.argument_shape_json = serde_json::to_string(&shape)?;
         }
+        if matches!(
+            input.tool_name.as_str(),
+            "native.web.search" | "native.web.fetch"
+        ) {
+            use crate::retrieval::{
+                admission::{extract_credits, search_preview},
+                contract::{parse_retrieval_input, RetrievalToolInput},
+            };
+            let preview = match parse_retrieval_input(&input.tool_name, &binding.input_json) {
+                Ok(RetrievalToolInput::WebSearch(search)) => {
+                    let (count, credits) = search_preview(&search);
+                    Some(("query_count", count, credits))
+                }
+                Ok(RetrievalToolInput::WebFetch(zen_agent_domain::WebFetchInput::Initial {
+                    extract,
+                    ..
+                })) => Some(("url_count", extract.urls.len(), extract_credits(&extract))),
+                _ => None,
+            };
+            if let Some((count_field, count, credits)) = preview {
+                let mut shape: serde_json::Value =
+                    serde_json::from_str(&summary.execution_summary.argument_shape_json)?;
+                shape[count_field] = serde_json::to_value(count)?;
+                shape["estimated_credits"] = serde_json::to_value(credits)?;
+                summary.execution_summary.argument_shape_json = serde_json::to_string(&shape)?;
+            }
+        }
         let reason_code = if workspace_session {
             POLICY_TOOL_WORKSPACE_SESSION_REASON_CODE
         } else if candidate.is_some() {

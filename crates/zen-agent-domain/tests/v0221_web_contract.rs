@@ -78,7 +78,7 @@ fn extract_count_bytes_and_duplicates() {
     assert!(extract(json!({"urls":["https://docs.rs/"]})));
     for value in [
         json!({"urls":[]}),
-        json!({"urls":vec!["x"; 6]}),
+        json!({"urls":(0..11).map(|i| format!("https://docs.rs/{i}")).collect::<Vec<_>>()}),
         json!({"urls":["x","x"]}),
         json!({"urls":["x".repeat(2049)]}),
         json!({"urls":[""]}),
@@ -91,8 +91,8 @@ fn extract_count_bytes_and_duplicates() {
 #[test]
 fn schema_has_all_fields_and_bounds() {
     for (name, required, count) in [
-        ("native.web.search", "query", 10),
-        ("native.web.fetch", "", 5),
+        ("native.web.search", "", 13),
+        ("native.web.fetch", "", 6),
         ("knowledge.search", "query", 6),
         ("knowledge.fetch", "reference_id", 3),
     ] {

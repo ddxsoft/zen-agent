@@ -6,6 +6,58 @@ use tokio::time::{timeout, Duration};
 
 const SKILL_STATUS_MAX_NAMES_CHARS: usize = 80;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WebResearchCommand {
+    Status,
+    Revoke,
+    Open,
+    Invalid,
+}
+
+impl WebResearchCommand {
+    pub fn parse(line: &str) -> Option<Self> {
+        let mut words = line.split_whitespace();
+        if words.next()? != "/research" {
+            return None;
+        }
+        Some(match words.next() {
+            Some("status") | None if words.next().is_none() => Self::Status,
+            Some("off") if words.next().is_none() => Self::Revoke,
+            Some("on") => Self::Open,
+            _ => Self::Invalid,
+        })
+    }
+
+    pub async fn run(self, endpoint: &str, session_id: String) -> Result<String, ClientError> {
+        use zen_agent_proto::control::{session_control_client::SessionControlClient,
+            GetWebResearchGrantRequest, RevokeWebResearchGrantRequest};
+
+        match self {
+            Self::Open => return Ok("Creating a web research grant requires verified human confirmation. This entry point uses per-call approval.".into()),
+            Self::Invalid => return Ok("Usage /research status | /research off | /research on".into()),
+            _ => {}
+        }
+        let mut client = SessionControlClient::new(crate::connect::connect_channel(endpoint).await?);
+        let reply = client.get_web_research_grant(GetWebResearchGrantRequest {
+            session_id: session_id.clone(),
+        }).await.map_err(crate::connect::map_status)?.into_inner();
+        let Some(grant) = reply.grant else {
+            return Ok("No web research grant. Web tools use per-call approval.".into());
+        };
+        if self == Self::Revoke {
+            client.revoke_web_research_grant(RevokeWebResearchGrantRequest {
+                session_id,
+                grant_id: grant.grant_id,
+                authorization_revision: grant.authorization_revision,
+            }).await.map_err(crate::connect::map_status)?;
+            return Ok("Web research grant revoked.".into());
+        }
+        Ok(format!("Web research grant {} · credit {}/{} · calls {}/{} · expires {}",
+            grant.status, grant.credits_used, grant.credit_cap, grant.calls_used,
+            grant.call_cap, grant.expires_at))
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ActiveSkillSet {
     names: Vec<String>,

@@ -68,6 +68,7 @@ pub use profile::*;
 pub use provider::*;
 pub use scheduler::*;
 pub use session::*;
+pub use chat_session::WebResearchCommand;
 pub use skill::*;
 pub use skill_client::SkillClient;
 pub use skill_effectiveness::*;

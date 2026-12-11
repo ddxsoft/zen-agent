@@ -15,9 +15,81 @@ mod session_workspace;
 #[path = "support/workspace_delivery.rs"]
 mod workspace_delivery;
 
+#[path = "support/v0221_knowledge.rs"]
+mod knowledge_fixture;
+
 #[tokio::test]
 async fn deliver_save_and_publish_preserve_fixed_bytes() -> Result<()> {
     workspace_delivery::deliver_save_and_publish_preserve_fixed_bytes().await
+}
+
+#[tokio::test]
+async fn exported_research_note_is_searchable_from_a_configured_filesystem_source() -> Result<()> {
+    let (temp, store, actor, containers) = session_workspace::fixture().await?;
+    let workspace = WorkspaceService::new(store, temp.path().join("users"))?
+        .with_session_containers(containers);
+    let session = workspace.create_session(&actor, None, None).await?;
+    workspace
+        .prepare_session(&actor, &session.session_id, &[])
+        .await?;
+    let note = b"# Research note\nSource: https://docs.rs/guide\nFetched: 2026-12-11\nCitation: extracted excerpt\n\nOrchid telemetry summary.\n";
+    std::fs::write(
+        session
+            .authorization_root
+            .join("workspace/outputs/research-note.md"),
+        note,
+    )?;
+
+    let saved = workspace
+        .save_artifact(
+            &actor,
+            &session.session_id,
+            zen_agent_domain::WorkspaceSaveInput {
+                artifact_id: None,
+                source_path: Some("/workspace/outputs/research-note.md".into()),
+                logical_path: "research-note.md".into(),
+                expected_version: None,
+            },
+        )
+        .await?
+        .file
+        .expect("saved file version");
+    let saved_note = workspace
+        .read_file_version(
+            &actor,
+            &zen_agent_domain::WorkspaceId(session.workspace_id),
+            &saved.file_id,
+            saved.version,
+        )
+        .await?;
+    assert_eq!(saved_note, note);
+
+    let knowledge = knowledge_fixture::RetrievalFixture::filesystem().await?;
+    std::fs::write(
+        knowledge.temp.path().join("docs/research-note.md"),
+        saved_note,
+    )?;
+    let searched = knowledge
+        .app
+        .session()
+        .submit_prompt(
+            knowledge.a.session_id.clone(),
+            r#"tool:knowledge.search {"query":"Orchid telemetry","backend_ids":["docs"]}"#.into(),
+        )
+        .await?;
+    let calls = knowledge
+        .app
+        .task()
+        .list_task_tool_calls(searched.task_id)
+        .await?;
+    assert_eq!(calls[0].lifecycle_state, "SUCCEEDED");
+    let output: serde_json::Value = serde_json::from_str(calls[0].output_json.as_ref().unwrap())?;
+    assert!(output["hits"][0]["reference_id"].is_string(), "{output}");
+    assert!(
+        output["hits"][0].to_string().contains("Orchid telemetry"),
+        "{output}"
+    );
+    Ok(())
 }
 
 #[tokio::test]

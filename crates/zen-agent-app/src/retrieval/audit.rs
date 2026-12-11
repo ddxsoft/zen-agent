@@ -30,6 +30,8 @@ pub(crate) struct RetrievalAuditEvidence {
     state: Option<String>,
     elapsed_millis: u64,
     backends: Vec<Value>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    query_results: Vec<Value>,
 }
 pub(crate) fn event_payload(
     tool: &zen_agent_domain::ToolCallRecord,
@@ -151,6 +153,27 @@ pub(crate) fn event_payload(
         )
         .unwrap_or(u64::MAX),
         backends: if knowledge { backends } else { Vec::new() },
+        query_results: if tool.tool_name == "native.web.search" {
+            value["query_results"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .take(5)
+                .enumerate()
+                .map(|(index, query)| {
+                    json!({
+                        "index": index,
+                        "state": query["state"],
+                        "reason_code": query["reason_code"],
+                        "budget_charged_credits": query["budget_charged_credits"],
+                        "provider_reported_credits": query["provider_reported_credits"],
+                        "provider_request_id": query["provider_request_id"],
+                    })
+                })
+                .collect()
+        } else {
+            Vec::new()
+        },
         returned_bytes: output.map_or(0, str::len),
         truncated: value["truncated"].as_bool().unwrap_or(false)
             || value["content_truncated"].as_bool().unwrap_or(false),

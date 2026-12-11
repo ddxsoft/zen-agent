@@ -274,7 +274,9 @@
       activeSession.replaceChildren();
       const sPanel=panel(activeSession,`会话 · ${sid.slice(0,8)}`,'支持 SSE 实时流式同步与断线轮询回退、停止生成、审批工具执行与产物保存。');
       const headerRow=el('div',undefined,'actions'), approvalsBox=el('div'), msgBox=el('div'), tasksBox=el('div'), artifactsBox=el('div');
-      const interactionBox=el('div'), todoBox=el('div'), interactionPath=`/api/v1/sessions/${encodeURIComponent(sid)}/interactions`;
+      const interactionBox=el('div'), todoBox=el('div'), researchBox=el('div');
+      const sessionPath=`/api/v1/sessions/${encodeURIComponent(sid)}`;
+      const interactionPath=`${sessionPath}/interactions`, researchPath=`${sessionPath}/web-research-grant`;
       let interaction=null, renderedInteraction=null, supportsInteractions=false, planMode=false;
       let timer=null, activeGen=epoch, posting=false, pollActive=false, detailRequest=null, retryPrompt=null, sse=null;
       let todoRevision=0, detailRefreshPending=false;
@@ -375,6 +377,19 @@
         for (const item of todo.items) list.append(el('li',`${statuses[item.status]} · ${item.text}`));
         todoBox.append(list);
       }
+      function renderResearchGrant(grant) {
+        researchBox.replaceChildren();
+        if (!grant) return;
+        const labels={active:'有效', revoked:'已撤销', expired:'已过期', exhausted:'额度用尽'};
+        researchBox.append(el('p',`网页研究授权 · ${labels[grant.status] || grant.status} · credit ${grant.credits_used}/${grant.credit_cap} · 调用 ${grant.calls_used}/${grant.call_cap} · 到期 ${new Date(grant.expires_at).toLocaleString()}`));
+        if (grant.status==='active') {
+          researchBox.append(button('撤销网页研究授权',async () => {
+            try {
+              await api(researchPath,'DELETE',{grant_id:grant.grant_id,authorization_revision:grant.authorization_revision});
+            } finally { await refreshDetail(); }
+          },'danger'));
+        }
+      }
       function renderInteraction(pending) {
         interaction=pending;
         const signature=pending && `${pending.interaction_id}:${pending.revision}`;
@@ -429,9 +444,10 @@
         interactionBox.append(card);
       }
       async function loadDetail() {
-        const d=await api(`/api/v1/sessions/${encodeURIComponent(sid)}`);
+        const d=await api(sessionPath);
         if (!sPanel.isConnected || activeGen !== epoch) return;
         renderExecutionTodo(d.execution_todo);
+        renderResearchGrant(d.web_research_grant);
         try {
           const pending=await api(`${interactionPath}/pending`);
           if (!sPanel.isConnected || activeGen !== epoch) return;
@@ -516,7 +532,7 @@
         },'danger'),
         el('span',`Session ID: ${sid}`,'mono')
       );
-      sPanel.append(headerRow,interactionBox,todoBox,el('h3','待决审批'),approvalsBox,el('h3','对话记录'),msgBox);
+      sPanel.append(headerRow,interactionBox,todoBox,researchBox,el('h3','待决审批'),approvalsBox,el('h3','对话记录'),msgBox);
       form(sPanel,'发送消息',f => ({prompt:textarea(f,'输入指令或消息','向助手发送工作指令…')}),async values => {
         const text=values.prompt.value.trim(); if (!text) throw Error('请输入消息内容');
         if (interaction) throw Error('请先处理当前交互');

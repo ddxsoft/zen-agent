@@ -18,9 +18,39 @@ use zen_agent_proto::control::{
     CreateRuntimeCachePruneProposalRequest, GetSessionShellRequest, GetVersionRequest,
     HealthCheckRequest, InspectDependencyPreparationRequest, InspectRuntimeCacheEntryRequest,
     ListManagedRuntimesRequest, ListRuntimeCacheEntriesRequest, ListRuntimeSourcePoliciesRequest,
-    ReviewDependencyPreparationProposalRequest, RunDependencyPreparationProposalRequest,
-    VerifyRuntimeCacheEntryRequest,
+    ManageWebResultCacheRequest, ReviewDependencyPreparationProposalRequest,
+    RunDependencyPreparationProposalRequest, VerifyRuntimeCacheEntryRequest,
 };
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct WebResultCacheSnapshot {
+    pub workspace_id: String,
+    pub entries: u64,
+    pub bytes: u64,
+    pub oldest_at_unix: Option<i64>,
+    pub newest_at_unix: Option<i64>,
+    pub removed_entries: Option<u64>,
+}
+
+pub async fn manage_web_result_cache(
+    client: &crate::ZenAgentClient,
+    session_id: String,
+    clear: bool,
+) -> Result<WebResultCacheSnapshot, ClientError> {
+    let reply = RuntimeControlClient::new(client.channel())
+        .manage_web_result_cache(ManageWebResultCacheRequest { session_id, clear })
+        .await
+        .map_err(crate::connect::map_status)?
+        .into_inner();
+    Ok(WebResultCacheSnapshot {
+        workspace_id: reply.workspace_id,
+        entries: reply.entries,
+        bytes: reply.bytes,
+        oldest_at_unix: reply.oldest_at_unix,
+        newest_at_unix: reply.newest_at_unix,
+        removed_entries: reply.removed_entries,
+    })
+}
 
 pub async fn fetch_status_snapshot(
     endpoint: String,

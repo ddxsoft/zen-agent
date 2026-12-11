@@ -95,6 +95,7 @@ struct RawFetch {
     cursor: Option<String>,
     extract_depth: Option<ExtractDepth>,
     format: Option<ExtractFormat>,
+    focus: Option<zen_agent_domain::WebExtractFocus>,
     #[serde(default = "default_output_bytes")]
     max_output_bytes: usize,
 }
@@ -132,7 +133,11 @@ pub(crate) fn parse_retrieval_input(
             let input: RawFetch = serde_json::from_str(json).map_err(|_| invalid())?;
             zen_agent_domain::validate_output_bytes(input.max_output_bytes)?;
             if let Some(cursor) = input.cursor {
-                if input.urls.is_some() || input.extract_depth.is_some() || input.format.is_some() {
+                if input.urls.is_some()
+                    || input.extract_depth.is_some()
+                    || input.format.is_some()
+                    || input.focus.is_some()
+                {
                     return Err(invalid());
                 }
                 validate_handle(&cursor)?;
@@ -145,8 +150,9 @@ pub(crate) fn parse_retrieval_input(
                     urls: input.urls.ok_or_else(invalid)?,
                     extract_depth: input.extract_depth.unwrap_or_default(),
                     format: input.format.unwrap_or_default(),
-                };
-                extract.validate()?;
+                    focus: input.focus,
+                }
+                .normalized()?;
                 Ok(RetrievalToolInput::WebFetch(WebFetchInput::Initial {
                     extract,
                     max_output_bytes: input.max_output_bytes,
@@ -235,6 +241,8 @@ mod tests {
             json!({"urls":["https://docs.rs/"],"cursor":"forged"}),
             json!({"cursor":"forged","format":"markdown"}),
             json!({"cursor":"forged","extract_depth":"basic"}),
+            json!({"cursor":"forged","focus":{"query":"relevant excerpt"}}),
+            json!({"urls":["https://docs.rs/"],"focus":{"query":"relevant excerpt","unknown":1}}),
             json!({"cursor":""}),
             json!({"cursor":"中".repeat(43)}),
             json!({"cursor":"issued","max_output_bytes":4095}),

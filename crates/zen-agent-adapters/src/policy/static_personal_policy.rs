@@ -1,6 +1,8 @@
 use anyhow::Result;
 use async_trait::async_trait;
-use zen_agent_domain::{PolicyDecision, ToolPolicyRequest};
+use sha2::{Digest, Sha256};
+use std::sync::OnceLock;
+use zen_agent_domain::{PolicyDecision, PolicyDecisionOutcome, ToolPolicyRequest};
 use zen_agent_ports::PolicyEvaluatorPort;
 
 #[derive(Debug, Default, Clone)]
@@ -19,6 +21,23 @@ impl StaticPersonalPolicyEvaluator {
 
 #[async_trait]
 impl PolicyEvaluatorPort for StaticPersonalPolicyEvaluator {
+    fn web_research_policy_revision(&self, decision: &PolicyDecision) -> Option<&str> {
+        if decision.outcome != PolicyDecisionOutcome::RequireApproval
+            || decision.sandbox_profile_name != "WEB_RETRIEVAL"
+            || !matches!(
+                decision.tool_name.as_str(),
+                "native.web.search" | "native.web.fetch"
+            )
+        {
+            return None;
+        }
+        static REVISION: OnceLock<String> = OnceLock::new();
+        Some(REVISION.get_or_init(|| {
+            let source = include_bytes!("static_personal_policy.rs");
+            format!("sha256:{:x}", Sha256::digest(source))
+        }))
+    }
+
     async fn evaluate_tool_request(&self, request: ToolPolicyRequest) -> Result<PolicyDecision> {
         let decision = match request.tool_name.as_str() {
             "native.web.search" | "native.web.fetch" => {

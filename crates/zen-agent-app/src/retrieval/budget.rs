@@ -1,17 +1,19 @@
 //! Process-lifetime conservative credits and drop-safe concurrency reservations.
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::{Arc, Mutex},
 };
 use time::OffsetDateTime;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio_util::sync::CancellationToken;
 use zen_agent_domain::RetrievalError;
+use zen_agent_ports::{ResearchDispatchCharge, ResearchDispatchId};
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct CreditState {
     runtime_used: u32,
     sessions: HashMap<(String, String), u32>,
+    restored_dispatches: HashSet<ResearchDispatchId>,
     blocked: bool,
 }
 #[derive(Clone)]
@@ -48,12 +50,82 @@ impl WebCreditBudget {
             state: Arc::new(Mutex::new(CreditState::default())),
         }
     }
+
+    pub(crate) fn restore_research_dispatches(
+        &self,
+        charges: Vec<ResearchDispatchCharge>,
+    ) -> Result<(), RetrievalError> {
+        let invalid = || RetrievalError::new("web.grant_ledger_invalid");
+        let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+        let mut restored = state.clone();
+        for charge in charges {
+            if !restored.restored_dispatches.insert(charge.id) {
+                continue;
+            }
+            let workspace = charge.scope.workspace_id.0;
+            let session = charge.scope.session_id.0.to_string();
+            validate_key(&workspace)?;
+            if !(1..=4).contains(&charge.credits) {
+                return Err(invalid());
+            }
+            let session_used = restored.sessions.entry((workspace, session)).or_default();
+            *session_used = session_used
+                .checked_add(charge.credits)
+                .ok_or_else(invalid)?;
+            restored.runtime_used = restored
+                .runtime_used
+                .checked_add(charge.credits)
+                .ok_or_else(invalid)?;
+        }
+        *state = restored;
+        Ok(())
+    }
     pub fn try_reserve(
         &self,
         workspace: &str,
         session: &str,
         credits: u32,
     ) -> Result<WebCreditReservation, RetrievalError> {
+        let key = self.reserve_total(workspace, session, credits)?;
+        Ok(WebCreditReservation {
+            state: self.state.clone(),
+            key,
+            credits,
+            dispatched: false,
+        })
+    }
+
+    pub fn try_reserve_batch(
+        &self,
+        workspace: &str,
+        session: &str,
+        estimates: &[u32],
+    ) -> Result<Vec<WebCreditReservation>, RetrievalError> {
+        let total = estimates.iter().try_fold(0u32, |sum, &estimate| {
+            if estimate == 0 {
+                return Err(zen_agent_domain::invalid_argument());
+            }
+            sum.checked_add(estimate)
+                .ok_or_else(zen_agent_domain::invalid_argument)
+        })?;
+        let key = self.reserve_total(workspace, session, total)?;
+        Ok(estimates
+            .iter()
+            .map(|&credits| WebCreditReservation {
+                state: self.state.clone(),
+                key: key.clone(),
+                credits,
+                dispatched: false,
+            })
+            .collect())
+    }
+
+    fn reserve_total(
+        &self,
+        workspace: &str,
+        session: &str,
+        credits: u32,
+    ) -> Result<(String, String), RetrievalError> {
         validate_key(workspace)?;
         validate_key(session)?;
         if credits == 0 {
@@ -81,12 +153,7 @@ impl WebCreditBudget {
         // No rejected request creates an entry. Each retained entry costs >=1 credit.
         state.sessions.insert(key.clone(), session_next);
         state.runtime_used = runtime_next;
-        Ok(WebCreditReservation {
-            state: self.state.clone(),
-            key,
-            credits,
-            dispatched: false,
-        })
+        Ok(key)
     }
     pub fn usage(&self, workspace: &str, session: &str) -> WebCreditUsage {
         let state = self.state.lock().unwrap_or_else(|p| p.into_inner());
@@ -115,6 +182,21 @@ impl WebCreditReservation {
     /// a remote request executed. All subsequent errors/cancellation retain credits.
     pub fn mark_dispatched(&mut self) {
         self.dispatched = true;
+    }
+    pub(crate) fn commit_dispatch(&mut self) -> Result<(), RetrievalError> {
+        let state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+        if state.blocked {
+            return Err(RetrievalError::new("web.usage_contract_changed"));
+        }
+        self.dispatched = true;
+        Ok(())
+    }
+    pub(crate) fn ensure_dispatch_available(&self) -> Result<(), RetrievalError> {
+        let state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+        if state.blocked {
+            return Err(RetrievalError::new("web.usage_contract_changed"));
+        }
+        Ok(())
     }
     pub fn settle_reported(&mut self, credits: Option<u32>) -> Result<(), RetrievalError> {
         if !self.dispatched {

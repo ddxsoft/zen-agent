@@ -1,6 +1,7 @@
 //! Projection budgets include the full serialized envelope, citations and cursors.
 use super::snapshots::*;
 use serde_json::{json, Value};
+use std::collections::{BTreeMap, VecDeque};
 use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 use zen_agent_domain::*;
 
@@ -15,17 +16,29 @@ fn size(value: &Value) -> Result<usize, RetrievalError> {
 fn usage(provider: &ProviderUsage, charged: u32) -> Value {
     json!({"budget_charged_credits":charged,"provider_reported_credits":provider.provider_reported_credits,"accounting":"conservative"})
 }
+fn search_item_value(item: &WebSearchItem, now: OffsetDateTime) -> Value {
+    let class = url::Url::parse(&item.url)
+        .ok()
+        .and_then(|url| url.host_str().map(classify_web_source))
+        .unwrap_or(WebSourceClass::Other);
+    let mut value = json!(item);
+    value["source_class"] = json!(class);
+    value["age_days"] = json!(web_source_age_days(item.published_at.as_deref(), now));
+    value
+}
+
 fn search_value(
     result: &WebSearchResult,
-    count: usize,
+    items: &[Value],
     charged: u32,
     blocked: usize,
     reasons: &[String],
 ) -> Value {
+    let count = items.len();
     let limited = count < result.items.len();
     let truncated = limited || result.truncated || blocked > 0;
     let mut value = json!({"provider":"tavily","state":if result.items.is_empty(){if blocked>0 {"failed"}else{"zero_match"}}else if truncated{"degraded"}else{"ready"},
-        "dispatched":true,"reason_code":if result.items.is_empty() && blocked>0 {Some("retrieval.content_blocked")} else {None},"results":&result.items[..count],"returned_count":count,"filtered_count":result.filtered_count,"truncated":truncated,
+        "dispatched":true,"reason_code":if result.items.is_empty() && blocked>0 {Some("retrieval.content_blocked")} else {None},"results":items,"returned_count":count,"filtered_count":result.filtered_count,"truncated":truncated,
         "partial_reason":if result.truncated{Some("source_limit")}else if blocked>0 {Some("content_blocked")}else if limited{Some("output_limit")}else{None},
         "usage":usage(&result.usage,charged),"provider_request_id":result.usage.provider_request_id});
     if blocked > 0 {
@@ -34,6 +47,15 @@ fn search_value(
     }
     value
 }
+pub(crate) fn with_cursor_recovery_hint(mut evidence: Value) -> Value {
+    if evidence["reason_code"] == "web.cursor_expired" {
+        evidence["recovery_hint"] = serde_json::json!(
+            "Run native.web.fetch again with the original URLs and extraction options, then follow the current approval requirements."
+        );
+    }
+    evidence
+}
+
 pub fn project_web_search(
     input: &WebSearchInput,
     result: &WebSearchResult,
@@ -48,13 +70,45 @@ pub(crate) fn project_web_search_with_guard(
     blocked: usize,
     reasons: &[String],
 ) -> Result<Value, RetrievalError> {
+    project_web_search_with_cache(
+        input,
+        result,
+        charged,
+        blocked,
+        reasons,
+        &Default::default(),
+    )
+}
+pub(super) fn project_web_search_with_cache(
+    input: &WebSearchInput,
+    result: &WebSearchResult,
+    charged: u32,
+    blocked: usize,
+    reasons: &[String],
+    cache: &super::cache::CacheUsage,
+) -> Result<Value, RetrievalError> {
     input.validate()?;
     if result.items.len() > 10 {
         return Err(RetrievalError::new("web.provider_response_invalid"));
     }
+    let now = OffsetDateTime::now_utc();
+    let items: Vec<_> = result
+        .items
+        .iter()
+        .map(|item| {
+            let mut value = search_item_value(item, now);
+            value["matched_queries"] = json!([input.query.trim()]);
+            value
+        })
+        .collect();
+    let format = |items| {
+        let mut value = search_value(result, items, charged, blocked, reasons);
+        cache.include_in(&mut value, charged > 0);
+        value
+    };
     let mut count = 0;
     for next in 1..=result.items.len() {
-        if size(&search_value(result, next, charged, blocked, reasons))? > input.max_output_bytes {
+        if size(&format(&items[..next]))? > input.max_output_bytes {
             break;
         }
         count = next;
@@ -62,7 +116,7 @@ pub(crate) fn project_web_search_with_guard(
     if count == 0 && !result.items.is_empty() {
         return Err(too_small());
     }
-    let value = search_value(result, count, charged, blocked, reasons);
+    let value = format(&items[..count]);
     if size(&value)? > input.max_output_bytes {
         return Err(too_small());
     }
@@ -72,6 +126,7 @@ pub(crate) fn project_web_failed(
     result: &WebExtractResult,
     charged: u32,
     budget: usize,
+    focused: bool,
 ) -> Result<Value, RetrievalError> {
     validate_output_bytes(budget)?;
     let blocked = result
@@ -79,11 +134,186 @@ pub(crate) fn project_web_failed(
         .iter()
         .filter(|f| f.reason_code.starts_with("retrieval."))
         .count();
-    let value = json!({"provider":"tavily","state":"failed","reason_code":if blocked>0 {"retrieval.content_blocked"}else{"web.extract_failed"},"dispatched":true,"snapshot_id":null,"pages":[],"failures":result.failures,"failure_count":result.failures.len(),"guard_blocked_count":blocked,"returned_bytes":0,"truncated":false,"partial_reason":if blocked>0 {"content_blocked"}else{"extract_failed"},"next_cursor":null,"expires_at":null,"usage":usage(&result.usage,charged),"provider_request_id":result.usage.provider_request_id});
+    let mut value = json!({"provider":"tavily","state":"failed","reason_code":if blocked>0 {"retrieval.content_blocked"}else{"web.extract_failed"},"dispatched":true,"snapshot_id":null,"pages":[],"failures":result.failures,"failure_count":result.failures.len(),"guard_blocked_count":blocked,"returned_bytes":0,"truncated":false,"partial_reason":if blocked>0 {"content_blocked"}else{"extract_failed"},"next_cursor":null,"expires_at":null,"usage":usage(&result.usage,charged),"provider_request_id":result.usage.provider_request_id});
+    add_extract_scope(&mut value, focused);
     if size(&value)? > budget {
         return Err(too_small());
     }
     Ok(value)
+}
+
+#[derive(serde::Serialize)]
+struct SearchQueryOutcome {
+    state: &'static str,
+    reason_code: Option<String>,
+    returned_count: usize,
+    budget_charged_credits: u32,
+    provider_reported_credits: Option<u32>,
+    provider_request_id: Option<String>,
+}
+
+pub(crate) fn project_web_search_batch(
+    input: &WebSearchInput,
+    queries: &[String],
+    outcomes: Vec<(Result<super::guard::GuardedWebSearch, RetrievalError>, u32)>,
+) -> Result<Value, RetrievalError> {
+    project_web_search_batch_with_cache(input, queries, outcomes, &Default::default())
+}
+
+pub(super) fn project_web_search_batch_with_cache(
+    input: &WebSearchInput,
+    queries: &[String],
+    outcomes: Vec<(Result<super::guard::GuardedWebSearch, RetrievalError>, u32)>,
+    cache: &super::cache::CacheUsage,
+) -> Result<Value, RetrievalError> {
+    let mut sources = Vec::with_capacity(queries.len());
+    let mut query_results = Vec::with_capacity(queries.len());
+    let mut blocked = 0;
+    let mut reasons = Vec::new();
+    let mut filtered_count = 0;
+    let mut source_truncated = false;
+    for (outcome, charged) in outcomes {
+        let (state, reason, usage, items) = match outcome {
+            Ok(guarded) => {
+                blocked += guarded.blocked;
+                filtered_count += guarded.result.filtered_count;
+                source_truncated |= guarded.result.truncated;
+                for reason in guarded.reasons {
+                    if !reasons.contains(&reason) {
+                        reasons.push(reason);
+                    }
+                }
+                let (state, reason) = match (guarded.result.items.is_empty(), guarded.blocked) {
+                    (true, 0) => ("zero_match", None),
+                    (true, _) => ("failed", Some("retrieval.content_blocked")),
+                    (false, 0) if !guarded.result.truncated => ("ready", None),
+                    (false, 0) => ("degraded", Some("web.source_limit")),
+                    (false, _) => ("degraded", Some("retrieval.content_blocked")),
+                };
+                (
+                    state,
+                    reason.map(str::to_owned),
+                    guarded.result.usage,
+                    guarded.result.items,
+                )
+            }
+            Err(error) => (
+                "failed",
+                Some(error.reason_code().to_owned()),
+                ProviderUsage {
+                    provider_reported_credits: error
+                        .credit_evidence()
+                        .map(|(_, reported)| reported),
+                    provider_request_id: None,
+                },
+                Vec::new(),
+            ),
+        };
+        sources.push(VecDeque::from(items));
+        query_results.push(SearchQueryOutcome {
+            state,
+            reason_code: reason,
+            returned_count: 0,
+            budget_charged_credits: charged,
+            provider_reported_credits: usage.provider_reported_credits,
+            provider_request_id: usage.provider_request_id,
+        });
+    }
+
+    // Round-robin selection preserves provider order within each query and gives
+    // every query a turn. Construct all associations before applying output limits.
+    let mut items = Vec::<WebSearchItem>::new();
+    let mut associations = Vec::<Vec<usize>>::new();
+    let mut index_by_url = BTreeMap::new();
+    while sources.iter().any(|source| !source.is_empty()) {
+        for (query, source) in sources.iter_mut().enumerate() {
+            let Some(mut item) = source.pop_front() else {
+                continue;
+            };
+            let url = zen_agent_adapters::normalize_web_url(&item.url)?;
+            if let Some(&index) = index_by_url.get(&url) {
+                let matched: &mut Vec<usize> = &mut associations[index];
+                if !matched.contains(&query) {
+                    matched.push(query);
+                }
+            } else {
+                index_by_url.insert(url, items.len());
+                item.rank = (items.len() + 1) as u32;
+                items.push(item);
+                associations.push(vec![query]);
+            }
+        }
+    }
+    for matched in &mut associations {
+        matched.sort_unstable();
+    }
+    let charged = query_results
+        .iter()
+        .map(|query| query.budget_charged_credits)
+        .sum();
+    let reported = query_results
+        .iter()
+        .filter(|query| query.budget_charged_credits > 0)
+        .map(|query| query.provider_reported_credits)
+        .try_fold(0u32, |sum, value| sum.checked_add(value?));
+    let max_results = items.len().min(input.max_results);
+    let merged = WebSearchResult {
+        items,
+        filtered_count,
+        truncated: source_truncated || max_results < associations.len(),
+        usage: ProviderUsage {
+            provider_reported_credits: reported.filter(|_| charged > 0),
+            provider_request_id: None,
+        },
+    };
+    let failed = query_results
+        .iter()
+        .filter(|query| query.state == "failed")
+        .count();
+    let now = OffsetDateTime::now_utc();
+    let items: Vec<_> = merged
+        .items
+        .iter()
+        .zip(&associations)
+        .take(max_results)
+        .map(|(item, matched)| {
+            let mut value = search_item_value(item, now);
+            value["matched_queries"] = json!(matched
+                .iter()
+                .map(|&index| &queries[index])
+                .collect::<Vec<_>>());
+            value
+        })
+        .collect();
+    for count in (0..=max_results).rev() {
+        let mut value = search_value(&merged, &items[..count], charged, blocked, &reasons);
+        value["dispatched"] = json!(charged > 0);
+        cache.include_in(&mut value, charged > 0);
+        for outcome in &mut query_results {
+            outcome.returned_count = 0;
+        }
+        for &index in associations.iter().take(count).flatten() {
+            query_results[index].returned_count += 1;
+        }
+        value["query_results"] = json!(&query_results);
+        if failed == queries.len() {
+            value["state"] = json!("failed");
+            value["reason_code"] =
+                json!(query_results.iter().find_map(|q| q.reason_code.as_deref()));
+        } else if failed > 0 {
+            value["state"] = json!("degraded");
+            if value["partial_reason"].is_null() {
+                value["partial_reason"] = json!("query_failed");
+            }
+        }
+        if size(&value)? <= input.max_output_bytes {
+            if count == 0 && !merged.items.is_empty() {
+                return Err(too_small());
+            }
+            return Ok(value);
+        }
+    }
+    Err(too_small())
 }
 pub fn project_initial_web_fetch(
     store: &WebSnapshotStore,
@@ -91,6 +321,16 @@ pub fn project_initial_web_fetch(
     prepared: &PreparedSnapshot,
     budget: usize,
     now: OffsetDateTime,
+) -> Result<Value, RetrievalError> {
+    project_initial_web_fetch_with_cache(store, scope, prepared, budget, now, &Default::default())
+}
+pub(super) fn project_initial_web_fetch_with_cache(
+    store: &WebSnapshotStore,
+    scope: &RetrievalScope,
+    prepared: &PreparedSnapshot,
+    budget: usize,
+    now: OffsetDateTime,
+    cache: &super::cache::CacheUsage,
 ) -> Result<Value, RetrievalError> {
     validate_output_bytes(budget)?;
     let view = prepared.view_for(scope, now)?;
@@ -102,6 +342,7 @@ pub fn project_initial_web_fetch(
         budget,
         true,
         now,
+        cache,
     )
 }
 pub fn project_web_fetch(
@@ -113,7 +354,16 @@ pub fn project_web_fetch(
 ) -> Result<Value, RetrievalError> {
     validate_output_bytes(budget)?;
     let (view, position) = store.resolve_cursor(scope, token, now)?;
-    project_fetch(store, scope, &view, position, budget, false, now)
+    project_fetch(
+        store,
+        scope,
+        &view,
+        position,
+        budget,
+        false,
+        now,
+        &Default::default(),
+    )
 }
 fn prefix_end(text: &str, limit: usize) -> usize {
     let mut end = text.len().min(limit);
@@ -139,11 +389,20 @@ fn next_position(view: &SnapshotView, position: PagePosition, take: usize) -> Op
     }
 }
 const CURSOR_PLACEHOLDER: &str = "00000000-0000-4000-8000-000000000000";
+fn add_extract_scope(value: &mut Value, focused: bool) {
+    if focused {
+        value["content_scope"] = json!("focused_excerpts");
+        value["coverage_note"] =
+            json!("Contains passages selected for the query. Cite them as excerpts.");
+    }
+}
+
 fn fetch_value(
     view: &SnapshotView,
     position: PagePosition,
     take: usize,
     initial: bool,
+    cache: &super::cache::CacheUsage,
 ) -> Result<Value, RetrievalError> {
     let result = &view.result;
     let has_page = position.page_index < result.pages.len();
@@ -184,13 +443,14 @@ fn fetch_value(
     } else {
         None
     };
-    Ok(
-        json!({"provider":"tavily","snapshot_id":view.snapshot_id(),"state":state,"dispatched":initial,"pages":pages,
+    let mut value = json!({"provider":"tavily","snapshot_id":view.snapshot_id(),"state":state,"dispatched":initial,"pages":pages,
         "failures":if initial{result.failures.as_slice()}else{&[]},"failure_count":result.failures.len(),
         "returned_bytes":take,"truncated":truncated,"partial_reason":partial_reason,
         "next_cursor":next.map(|_|CURSOR_PLACEHOLDER),"expires_at":view.expires_at.format(&Rfc3339).map_err(|_|too_small())?,
-        "usage":usage(&result.usage,if initial{view.charged}else{0}),"provider_request_id":result.usage.provider_request_id}),
-    )
+        "usage":usage(&result.usage,if initial{view.charged}else{0}),"provider_request_id":result.usage.provider_request_id});
+    add_extract_scope(&mut value, view.focused);
+    cache.include_in(&mut value, initial && view.charged > 0);
+    Ok(value)
 }
 fn project_fetch(
     store: &WebSnapshotStore,
@@ -200,13 +460,14 @@ fn project_fetch(
     budget: usize,
     initial: bool,
     now: OffsetDateTime,
+    cache: &super::cache::CacheUsage,
 ) -> Result<Value, RetrievalError> {
     let Some(page) = view.result.pages.get(position.page_index) else {
         // A legitimate all-failed extraction has no page; its full failure list remains.
         if !view.result.pages.is_empty() {
             return Err(RetrievalError::new("web.cursor_expired"));
         }
-        let value = fetch_value(view, position, 0, initial)?;
+        let value = fetch_value(view, position, 0, initial, cache)?;
         return if size(&value)? <= budget {
             Ok(value)
         } else {
@@ -222,7 +483,7 @@ fn project_fetch(
     // EOF removes the cursor field's 36-byte string. Check full completion first so
     // that this envelope discontinuity does not invalidate the monotone search.
     let full = if text.len() <= budget {
-        Some(fetch_value(view, position, text.len(), initial)?)
+        Some(fetch_value(view, position, text.len(), initial, cache)?)
     } else {
         None
     };
@@ -236,7 +497,7 @@ fn project_fetch(
         while low < high {
             let middle = low + (high - low).div_ceil(2);
             let end = prefix_end(text, middle);
-            if size(&fetch_value(view, position, end, initial)?)? <= budget {
+            if size(&fetch_value(view, position, end, initial, cache)?)? <= budget {
                 low = middle;
             } else {
                 high = middle - 1;
@@ -248,7 +509,7 @@ fn project_fetch(
         }
         end
     };
-    let mut value = fetch_value(view, position, take, initial)?;
+    let mut value = fetch_value(view, position, take, initial, cache)?;
     if size(&value)? > budget {
         return Err(too_small());
     }

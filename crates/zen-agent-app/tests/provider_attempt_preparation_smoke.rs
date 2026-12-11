@@ -153,6 +153,48 @@ async fn planned_mode_drops_unused_tool_schemas_instead_of_failing_budget() {
 }
 
 #[tokio::test]
+async fn web_tools_fit_a_small_planned_context() {
+    let names = ["native.web.search", "native.web.fetch"];
+    let tools: Vec<_> = names
+        .iter()
+        .map(|name| {
+            ToolSpec::native(
+                *name,
+                "Retrieve public web sources",
+                zen_agent_domain::retrieval_input_schema(name).unwrap(),
+            )
+        })
+        .collect();
+    let mut legacy_tools = tools.clone();
+    let mut legacy_search = legacy_tools[0].input_schema.raw_json_schema.take().unwrap();
+    let fields = legacy_search["properties"].as_object_mut().unwrap();
+    fields.remove("country");
+    fields.remove("chunks_per_source");
+    legacy_tools[0].input_schema = ToolInputSchema::from_json_schema(legacy_search).unwrap();
+
+    for window in [2_048, 4_096] {
+        let prepare = |tools| {
+            let mut fixture = input(ContextPlanningRuntimeMode::Planned);
+            fixture.route = route(window);
+            fixture.messages = vec![ModelMessage::user(
+                "Search the web for current Rust documentation",
+            )];
+            fixture.tools = tools;
+            zen_agent_app::prepare_provider_attempt_for_test(fixture)
+        };
+        let legacy = prepare(legacy_tools.clone()).await.unwrap();
+        let current = prepare(tools.clone()).await.unwrap();
+        let names_for =
+            |tools: Vec<ToolSpec>| tools.into_iter().map(|spec| spec.name).collect::<Vec<_>>();
+        let selected = names_for(current.request.tools);
+        assert_eq!(selected, names_for(legacy.request.tools), "window {window}");
+        if window == 4_096 {
+            assert_eq!(selected.len(), names.len());
+        }
+    }
+}
+
+#[tokio::test]
 async fn workspace_rollback_overrides_planned_release_default() -> anyhow::Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
         .build_memory_aware_with_max_context_units(Some(2_048))

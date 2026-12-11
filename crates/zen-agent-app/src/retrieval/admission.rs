@@ -28,6 +28,37 @@ pub(crate) struct AdmittedWebInput {
     context: ToolExecutionContext,
     input: RetrievalToolInput,
 }
+
+/// Keep the serialization contract of the profile embedded in existing web
+/// approval bindings. Retrieval cache settings have their own configuration.
+#[derive(serde::Serialize)]
+struct WebApprovalProfile<'a> {
+    enabled: bool,
+    provider: &'a str,
+    credential_ref: &'a str,
+    allow_advanced: bool,
+    session_credit_limit: u32,
+    runtime_credit_limit: u32,
+    request_timeout_secs: u64,
+    connect_timeout_secs: u64,
+    max_response_bytes: u64,
+}
+
+impl<'a> From<&'a WebRetrievalProfileConfig> for WebApprovalProfile<'a> {
+    fn from(profile: &'a WebRetrievalProfileConfig) -> Self {
+        Self {
+            enabled: profile.enabled,
+            provider: &profile.provider,
+            credential_ref: &profile.credential_ref,
+            allow_advanced: profile.allow_advanced,
+            session_credit_limit: profile.session_credit_limit,
+            runtime_credit_limit: profile.runtime_credit_limit,
+            request_timeout_secs: profile.request_timeout_secs,
+            connect_timeout_secs: profile.connect_timeout_secs,
+            max_response_bytes: profile.max_response_bytes,
+        }
+    }
+}
 impl WebAdmission {
     pub(crate) fn new(
         profile: Option<WebRetrievalProfileConfig>,
@@ -61,34 +92,26 @@ impl WebAdmission {
                 if advanced && !profile.allow_advanced {
                     return Err(RetrievalError::new("web.advanced_disabled"));
                 }
-                (
-                    RetrievalToolInput::WebSearch(normalized),
-                    if advanced { 2 } else { 1 },
-                )
+                let (_, estimated_credits) = search_preview(&normalized);
+                (RetrievalToolInput::WebSearch(normalized), estimated_credits)
             }
             RetrievalToolInput::WebFetch(WebFetchInput::Initial {
                 extract,
                 max_output_bytes,
             }) => {
-                extract.validate()?;
                 zen_agent_domain::validate_output_bytes(*max_output_bytes)?;
-                let mut extract = extract.clone();
+                let extract = normalized_extract(extract)?;
                 let advanced = extract.extract_depth == ExtractDepth::Advanced;
                 if advanced && !profile.allow_advanced {
                     return Err(RetrievalError::new("web.advanced_disabled"));
                 }
-                extract.urls = extract
-                    .urls
-                    .iter()
-                    .map(|url| normalize_web_url(url))
-                    .collect::<Result<_, _>>()?;
-                extract.validate()?; // Canonical duplicates are also invalid.
+                let estimate = extract_credits(&extract);
                 (
                     RetrievalToolInput::WebFetch(WebFetchInput::Initial {
                         extract,
                         max_output_bytes: *max_output_bytes,
                     }),
-                    if advanced { 2 } else { 1 },
+                    estimate,
                 )
             }
             RetrievalToolInput::WebFetch(WebFetchInput::Continue {
@@ -125,7 +148,7 @@ impl WebAdmission {
         }
         Ok(AdmittedWebInput {
             config_digest: digest(&(
-                config.profile(),
+                WebApprovalProfile::from(config.profile()),
                 metadata.credential_ref,
                 metadata.kind,
                 metadata.scope,
@@ -140,6 +163,39 @@ impl WebAdmission {
         })
     }
 }
+
+fn normalized_extract(
+    input: &zen_agent_domain::WebExtractInput,
+) -> Result<zen_agent_domain::WebExtractInput, RetrievalError> {
+    let mut extract = input.clone().normalized()?;
+    extract.urls = extract
+        .urls
+        .iter()
+        .map(|url| normalize_web_url(url))
+        .collect::<Result<_, _>>()?;
+    extract.validate()?; // Canonical duplicates are also invalid.
+    Ok(extract)
+}
+
+pub(crate) fn search_preview(input: &zen_agent_domain::WebSearchInput) -> (usize, u32) {
+    let count = input.queries.as_ref().map_or(1, Vec::len);
+    let credits_per_query = if input.search_depth == SearchDepth::Advanced {
+        2
+    } else {
+        1
+    };
+    (count, count as u32 * credits_per_query)
+}
+
+pub(crate) fn extract_credits(input: &zen_agent_domain::WebExtractInput) -> u32 {
+    let depth_cost = if input.extract_depth == ExtractDepth::Advanced {
+        2
+    } else {
+        1
+    };
+    input.urls.len().div_ceil(5) as u32 * depth_cost
+}
+
 fn digest(value: &impl serde::Serialize) -> Result<String, RetrievalError> {
     let bytes = serde_json::to_vec(value).map_err(|_| zen_agent_domain::invalid_argument())?;
     Ok(format!("{:x}", Sha256::digest(bytes)))
@@ -154,6 +210,9 @@ pub(crate) fn verify_policy_web_binding(
     now: time::OffsetDateTime,
 ) -> anyhow::Result<()> {
     let Some(raw) = binding_json else {
+        if matches!(tool_name, "native.web.search" | "native.web.fetch") {
+            anyhow::bail!("web.approval_required");
+        }
         return Ok(());
     };
     let binding: WebApprovalBinding =
@@ -161,8 +220,11 @@ pub(crate) fn verify_policy_web_binding(
     if binding.expires_at <= now || binding.expires_at > now + time::Duration::minutes(15) {
         anyhow::bail!("web.approval_expired");
     }
-    let input = crate::retrieval::contract::parse_retrieval_input(tool_name, input_json)
+    let mut input = crate::retrieval::contract::parse_retrieval_input(tool_name, input_json)
         .map_err(|error| anyhow::anyhow!(error.to_string()))?;
+    if let RetrievalToolInput::WebFetch(WebFetchInput::Initial { extract, .. }) = &mut input {
+        *extract = normalized_extract(extract)?;
+    }
     let current = digest(&input).map_err(|error| anyhow::anyhow!(error.to_string()))?;
     if current != binding.input_digest {
         anyhow::bail!("web.approval_changed");

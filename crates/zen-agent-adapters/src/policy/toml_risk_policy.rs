@@ -5,7 +5,8 @@ use async_trait::async_trait;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use zen_agent_domain::{
-    PolicyDecision, ToolApprovalMode, ToolBackend, ToolPolicyRequest, ToolRiskClass, ToolSpec,
+    PolicyDecision, PolicyDecisionOutcome, ToolApprovalMode, ToolBackend, ToolPolicyRequest,
+    ToolRiskClass, ToolSpec,
 };
 use zen_agent_ports::PolicyEvaluatorPort;
 
@@ -18,6 +19,14 @@ struct PolicyFile {
     risk: FixedRiskDecisions,
     #[serde(default)]
     tools: BTreeMap<String, zen_agent_domain::TeamPolicyOverride>,
+    #[serde(default)]
+    web_research: WebResearchPolicy,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WebResearchPolicy {
+    allow_grants: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -36,6 +45,7 @@ struct FixedRiskDecisions {
 pub struct TomlRiskPolicyEvaluator {
     revision: String,
     tools: BTreeMap<String, zen_agent_domain::TeamPolicyOverride>,
+    allow_web_research_grants: bool,
 }
 
 impl TomlRiskPolicyEvaluator {
@@ -85,6 +95,7 @@ impl TomlRiskPolicyEvaluator {
         Ok(Self {
             revision: format!("sha256:{:x}", Sha256::digest(source.as_bytes())),
             tools: file.tools,
+            allow_web_research_grants: file.web_research.allow_grants,
         })
     }
 
@@ -124,6 +135,19 @@ impl PolicyEvaluatorPort for TomlRiskPolicyEvaluator {
     }
     fn policy_revision(&self) -> Option<&str> {
         Some(&self.revision)
+    }
+    fn web_research_policy_revision(&self, decision: &PolicyDecision) -> Option<&str> {
+        (self.allow_web_research_grants
+            && decision.outcome == PolicyDecisionOutcome::RequireApproval
+            && decision.sandbox_profile_name == "WEB_RETRIEVAL"
+            && decision.risk_class == Some(ToolRiskClass::ExternalMutation)
+            && decision.approval_mode == Some(ToolApprovalMode::ApproveOnce)
+            && decision.policy_revision.as_deref() == Some(self.revision())
+            && matches!(
+                decision.tool_name.as_str(),
+                "native.web.search" | "native.web.fetch"
+            ))
+        .then_some(self.revision())
     }
     fn registered_risk_class(&self, tool: &ToolSpec) -> Option<ToolRiskClass> {
         let risk = tool.effective_risk_class()?;

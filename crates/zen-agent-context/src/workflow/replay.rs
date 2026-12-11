@@ -308,7 +308,8 @@ pub fn project_transcript(events: &[RuntimeEventRecord]) -> Result<Vec<Transcrip
             | RuntimeEventKind::ModelFallbackSelected
             | RuntimeEventKind::AssistantTurnFailed
             | RuntimeEventKind::ReactiveRetryAttemptRecorded
-            | RuntimeEventKind::KnowledgeRetrievalCompleted => {}
+            | RuntimeEventKind::KnowledgeRetrievalCompleted
+            | RuntimeEventKind::WebResearchGrantChanged => {}
             RuntimeEventKind::UserPromptSubmitted => {
                 let payload: UserPromptSubmittedPayload =
                     serde_json::from_str(&event.payload_json)?;

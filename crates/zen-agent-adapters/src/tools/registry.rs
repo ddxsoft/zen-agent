@@ -218,8 +218,8 @@ impl StaticNativeToolRegistry {
 
     fn retrieval_tools() -> Vec<ToolSpec> {
         let mut tools: Vec<_> = [
-            ("native.web.search", "Search public web sources through the approved retrieval runtime."),
-            ("native.web.fetch", "Fetch public source content or continue an issued snapshot through the approved retrieval runtime."),
+            ("native.web.search", "Search public sources with query or up to five queries. chunks_per_source controls excerpt length. Use source_class and age_days as source and date hints."),
+            ("native.web.fetch", "Fetch public source content, select passages with focus, or continue an issued snapshot. focused_excerpts cover selected passages and should be cited as excerpts."),
             ("knowledge.search", "Search authorized filesystem knowledge in the current session."),
             ("knowledge.fetch", "Read a knowledge reference issued to the current session."),
         ].into_iter().map(|(name, description)| {

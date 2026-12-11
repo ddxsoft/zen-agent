@@ -2,6 +2,10 @@
 mod macros;
 mod web_retrieval;
 pub use web_retrieval::*;
+mod web_source_class;
+pub use web_source_class::*;
+mod web_research_grant;
+pub use web_research_grant::*;
 mod turn_interaction;
 pub use turn_interaction::*;
 mod execution_todo;

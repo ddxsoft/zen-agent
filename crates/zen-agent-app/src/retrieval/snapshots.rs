@@ -7,7 +7,7 @@ use std::{
     sync::{Arc, Mutex, MutexGuard},
 };
 use time::OffsetDateTime;
-use zen_agent_domain::{RetrievalError, WebCitationKind, WebExtractResult};
+use zen_agent_domain::{RetrievalError, WebCitationKind, WebExtractResult, WEB_EXTRACT_URL_MAX};
 use zen_agent_ports::ToolExecutionContext;
 
 const SESSION_SNAPSHOTS: usize = 8;
@@ -75,6 +75,8 @@ pub struct SnapshotView {
     pub(crate) result: Arc<WebExtractResult>,
     pub(crate) expires_at: OffsetDateTime,
     pub(crate) charged: u32,
+    pub(crate) focused: bool,
+    pub(crate) research_grant: Option<(uuid::Uuid, u64)>,
 }
 impl SnapshotView {
     pub fn snapshot_id(&self) -> &str {
@@ -217,10 +219,25 @@ impl WebSnapshotStore {
         charged: u32,
         now: OffsetDateTime,
     ) -> Result<PreparedSnapshot, RetrievalError> {
+        self.prepare_with_research_grant(scope, result, charged, now, None)
+    }
+
+    pub(crate) fn prepare_with_research_grant(
+        &self,
+        scope: &RetrievalScope,
+        result: WebExtractResult,
+        charged: u32,
+        now: OffsetDateTime,
+        research_grant: Option<(uuid::Uuid, u64)>,
+    ) -> Result<PreparedSnapshot, RetrievalError> {
         validate_result(&result)?;
         // Bounds precede round-trip, which removes caller spare capacities.
         let encoded = serde_json::to_vec(&result).map_err(|_| limit())?;
         let mut result: WebExtractResult = serde_json::from_slice(&encoded).map_err(|_| limit())?;
+        let focused = result
+            .pages
+            .first()
+            .is_some_and(|page| page.citation.kind == WebCitationKind::ExtractedExcerpt);
         result.pages.shrink_to_fit();
         result.failures.shrink_to_fit();
         let bytes = retained_charge(&result)? + scope.workspace_id.len() + scope.session_id.len();
@@ -241,6 +258,8 @@ impl WebSnapshotStore {
                         result: Arc::new(result),
                         expires_at,
                         charged,
+                        focused,
+                        research_grant,
                     },
                     positions: BTreeMap::new(),
                 },
@@ -364,7 +383,7 @@ impl WebSnapshotStore {
 }
 
 pub(crate) fn validate_result(result: &WebExtractResult) -> Result<(), RetrievalError> {
-    if result.pages.len() + result.failures.len() > 5
+    if result.pages.len() + result.failures.len() > WEB_EXTRACT_URL_MAX
         || result.pages.is_empty() && result.failures.is_empty()
         || result
             .usage
@@ -376,6 +395,7 @@ pub(crate) fn validate_result(result: &WebExtractResult) -> Result<(), Retrieval
     }
     let mut total = 0usize;
     let mut urls = BTreeSet::new();
+    let kind = result.pages.first().map(|page| page.citation.kind);
     for page in &result.pages {
         let reference = &page.citation.reference;
         if page.content.is_empty()
@@ -384,7 +404,11 @@ pub(crate) fn validate_result(result: &WebExtractResult) -> Result<(), Retrieval
             || !urls.insert(&page.url)
             || page.citation.provider != "tavily"
             || page.citation.title.as_str().len() > 512
-            || page.citation.kind != WebCitationKind::ExtractedPage
+            || !matches!(
+                page.citation.kind,
+                WebCitationKind::ExtractedPage | WebCitationKind::ExtractedExcerpt
+            )
+            || Some(page.citation.kind) != kind
             || reference.backend_id.as_str().len() > 128
             || reference.source_id.as_str().len() > 128
             || reference.document_id.as_str().len() > 128

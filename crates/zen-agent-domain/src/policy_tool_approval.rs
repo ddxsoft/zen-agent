@@ -166,6 +166,17 @@ pub struct StructuredApprovalContinuation {
 }
 
 impl StructuredApprovalContinuation {
+    fn validate_input_digest(&self, raw_input_json: &str) -> Result<()> {
+        let recomputed = canonical_json_digest(raw_input_json)?;
+        if self.canonical_input_digest != recomputed {
+            match self.tool_name.as_str() {
+                "native.web.search" | "native.web.fetch" => bail!("web.approval_changed"),
+                _ => bail!("approval.continuation.input_digest_mismatch"),
+            }
+        }
+        Ok(())
+    }
+
     pub fn validate(&self) -> Result<()> {
         ensure!(self.schema_revision == 1, "approval.continuation.schema_invalid");
         ensure!(
@@ -243,11 +254,7 @@ impl StructuredApprovalContinuation {
         raw_input_json: &str,
     ) -> Result<()> {
         self.validate()?;
-        let recomputed_input = canonical_json_digest(raw_input_json)?;
-        ensure!(
-            self.canonical_input_digest == recomputed_input,
-            "approval.continuation.input_digest_mismatch"
-        );
+        self.validate_input_digest(raw_input_json)?;
         ensure!(
             self.session_id == record.session_id
                 && self.task_id == record.task_id
@@ -357,11 +364,7 @@ impl PersistedScopedContinuation {
                 && serde_json::from_str::<serde_json::Value>(&self.input_json).is_ok(),
             "approval.continuation.input_invalid"
         );
-        let recomputed = canonical_json_digest(&self.input_json)?;
-        ensure!(
-            recomputed == self.continuation.canonical_input_digest,
-            "approval.continuation.input_digest_mismatch"
-        );
+        self.continuation.validate_input_digest(&self.input_json)?;
         ensure!(
             self.estimated_tool_units <= MAX_POLICY_TOOL_ESTIMATED_UNITS,
             "approval.continuation.estimated_units_invalid"
@@ -631,11 +634,7 @@ impl PolicyToolReplayInput {
         }
         if let Some(continuation) = &self.continuation {
             continuation.validate()?;
-            let recomputed = canonical_json_digest(&self.input_json)?;
-            ensure!(
-                continuation.canonical_input_digest == recomputed,
-                "approval.continuation.input_digest_mismatch"
-            );
+            continuation.validate_input_digest(&self.input_json)?;
             ensure!(
                 continuation.workspace_id == self.workspace_id
                     && continuation.sandbox_profile_name == self.sandbox_profile_name,

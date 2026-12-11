@@ -71,6 +71,59 @@ message GetSessionReply {
   ExecutionTodo execution_todo = 14;
 }
 
+message GetWebResearchGrantRequest {
+  string session_id = 1;
+}
+
+message CreateWebResearchGrantRequest {
+  string session_id = 1;
+  optional uint32 credit_cap = 2;
+  optional uint32 call_cap = 3;
+  optional uint32 ttl_minutes = 4;
+  repeated string include_domains = 5;
+  repeated string exclude_domains = 6;
+  bool allow_advanced = 7;
+}
+
+message RevokeWebResearchGrantRequest {
+  string session_id = 1;
+  string grant_id = 2;
+  uint64 authorization_revision = 3;
+}
+
+message WebResearchGrantSnapshot {
+  string grant_id = 1;
+  uint64 authorization_revision = 2;
+  string status = 3;
+  string expires_at = 4;
+  uint32 credit_cap = 5;
+  uint32 credits_used = 6;
+  uint32 call_cap = 7;
+  uint32 calls_used = 8;
+  repeated string include_domains = 9;
+  repeated string exclude_domains = 10;
+  bool allow_advanced = 11;
+}
+
+message WebResearchGrantReply {
+  WebResearchGrantSnapshot grant = 1;
+  bool creation_available = 2;
+}
+
+message ManageWebResultCacheRequest {
+  string session_id = 1;
+  bool clear = 2;
+}
+
+message ManageWebResultCacheReply {
+  string workspace_id = 1;
+  uint64 entries = 2;
+  uint64 bytes = 3;
+  optional int64 oldest_at_unix = 4;
+  optional int64 newest_at_unix = 5;
+  optional uint64 removed_entries = 6;
+}
+
 message ExecutionTodo {
   uint64 revision = 1;
   repeated ExecutionTodoItem items = 2;
@@ -4987,6 +5040,7 @@ service HealthControl {
 
 service RuntimeControl {
   rpc GetVersion(GetVersionRequest) returns (GetVersionReply);
+  rpc ManageWebResultCache(ManageWebResultCacheRequest) returns (ManageWebResultCacheReply);
   rpc ListManagedRuntimes(ListManagedRuntimesRequest) returns (ListManagedRuntimesReply);
   rpc BootstrapManagedRuntime(BootstrapManagedRuntimeRequest) returns (BootstrapManagedRuntimeReply);
   rpc ListRuntimeSourcePolicies(ListRuntimeSourcePoliciesRequest) returns (ListRuntimeSourcePoliciesReply);
@@ -5117,6 +5171,9 @@ service SessionControl {
   rpc StartSession(StartSessionRequest) returns (StartSessionReply);
   rpc ValidateSessionResourcePath(ValidateSessionResourcePathRequest) returns (ValidateSessionResourcePathReply);
   rpc GetSession(GetSessionRequest) returns (GetSessionReply);
+  rpc GetWebResearchGrant(GetWebResearchGrantRequest) returns (WebResearchGrantReply);
+  rpc CreateWebResearchGrant(CreateWebResearchGrantRequest) returns (WebResearchGrantReply);
+  rpc RevokeWebResearchGrant(RevokeWebResearchGrantRequest) returns (WebResearchGrantReply);
   rpc ListSessions(ListSessionsRequest) returns (ListSessionsReply);
   rpc InterruptSession(InterruptSessionRequest) returns (InterruptSessionReply);
   rpc CancelTurn(CancelTurnRequest) returns (CancelTurnReply);

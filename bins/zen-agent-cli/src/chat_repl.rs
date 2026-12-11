@@ -761,6 +761,13 @@ where
             continue;
         }
 
+        if let Some(command) = zen_agent_client::WebResearchCommand::parse(trimmed) {
+            let message = command.run(&state.endpoint, state.session_id.clone()).await
+                .unwrap_or_else(|error| zen_agent_client::format_client_error(&error));
+            stderr.write_all(format!("{message}\n").as_bytes()).await?;
+            continue;
+        }
+
         if let Some(command) = parse_chat_slash_command(trimmed) {
             if handle_slash_command(&mut state, command, stderr, daily_plan_observer).await? {
                 break;

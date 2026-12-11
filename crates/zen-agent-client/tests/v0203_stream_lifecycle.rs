@@ -130,6 +130,27 @@ struct StreamLifecycleService {
 #[tonic::async_trait]
 impl SessionControl for StreamLifecycleService {
 
+    async fn get_web_research_grant(
+        &self,
+        _: tonic::Request<zen_agent_proto::control::GetWebResearchGrantRequest>,
+    ) -> Result<tonic::Response<zen_agent_proto::control::WebResearchGrantReply>, tonic::Status> {
+        Err(tonic::Status::unimplemented("web research grants"))
+    }
+
+    async fn create_web_research_grant(
+        &self,
+        _: tonic::Request<zen_agent_proto::control::CreateWebResearchGrantRequest>,
+    ) -> Result<tonic::Response<zen_agent_proto::control::WebResearchGrantReply>, tonic::Status> {
+        Err(tonic::Status::unimplemented("web research grants"))
+    }
+
+    async fn revoke_web_research_grant(
+        &self,
+        _: tonic::Request<zen_agent_proto::control::RevokeWebResearchGrantRequest>,
+    ) -> Result<tonic::Response<zen_agent_proto::control::WebResearchGrantReply>, tonic::Status> {
+        Err(tonic::Status::unimplemented("web research grants"))
+    }
+
     async fn set_session_plan_mode(
         &self,
         _: tonic::Request<zen_agent_proto::control::SetSessionPlanModeRequest>,

@@ -250,6 +250,9 @@ impl PromptExecutionEngine {
                     next_sequence_no,
                 })
                 .await?;
+            if let Some((_, context)) = &reserved_foreground {
+                context.bind_accepted_web_research_turn(&session, &prepared_session.ingress);
+            }
             let guard = executor
                 .evaluate_prepared_submit_guard(PreparedPromptGuardInput {
                     session: session.clone(),

@@ -239,7 +239,8 @@ pub use sqlite::{
     create_v0192_deauthorized_rollback_copy, migrate_approval_authority_v0200,
     ApprovalMigrationKind, ApprovalMigrationOutcome, FtsReadinessCounters, RevocationNotice,
     RuntimeEventNotice, SessionSummaryMeta, SqliteApprovalAuthorityStore, SqliteFrontierFaultPoint,
-    SqliteRuntimeStateStore, TeamOpenGateIssue, TeamOpenGateReport,
+    SqliteRuntimeStateStore, SqliteWebResultCache, TeamOpenGateIssue, TeamOpenGateReport,
+    WebCacheScope, WebCacheStats, WebCacheValue,
 };
 #[cfg(feature = "core-runtime")]
 pub use tools::{

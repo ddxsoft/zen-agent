@@ -88,6 +88,7 @@ struct ActiveTurnEntry {
     interaction_model_route: Mutex<Option<zen_agent_ports::ModelRouteDescriptor>>,
     project_id: OnceLock<Option<zen_agent_domain::ProjectId>>,
     history_grant: OnceLock<crate::history::access::HistoryTurnGrant>,
+    web_research_turn: OnceLock<crate::retrieval::research_grant::VerifiedWebResearchTurn>,
     history_references: Mutex<Vec<crate::history::references::HistoryReferenceStore>>,
 }
 impl ActiveTurnEntry {
@@ -215,6 +216,26 @@ impl TurnExecutionContext {
     }
     pub(crate) fn actor(&self) -> Option<&zen_agent_domain::ActorContext> {
         self.entry.actor.get()
+    }
+
+    pub(crate) fn web_research_turn(
+        &self,
+    ) -> Option<&crate::retrieval::research_grant::VerifiedWebResearchTurn> {
+        self.entry.web_research_turn.get()
+    }
+
+    pub(crate) fn bind_accepted_web_research_turn(
+        &self,
+        session: &zen_agent_domain::SessionRecord,
+        ingress: &crate::session::api::TrustedIngressContext,
+    ) {
+        if self.entry.web_research_turn.get().is_none()
+            && self.session_id() == session.session_id.0.to_string()
+        {
+            if let Some(proof) = ingress.take_verified_web_research_turn(session, self.turn_id()) {
+                let _ = self.entry.web_research_turn.set(proof);
+            }
+        }
     }
 
     pub(crate) fn bind_interactions(&self, origin: zen_agent_domain::ExecutionOrigin, capabilities: Vec<zen_agent_domain::InteractionKind>) {
@@ -499,6 +520,7 @@ impl TurnCancellationRegistry {
             interaction_model_route: Mutex::new(None),
             project_id: OnceLock::new(),
             history_grant: OnceLock::new(),
+            web_research_turn: OnceLock::new(),
             history_references: Mutex::new(Vec::new()),
         });
         state

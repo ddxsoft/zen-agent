@@ -1,17 +1,23 @@
 //! Session-scoped retrieval invoked after the original tool policy and audit gates.
 use super::contract::KnowledgeToolSearchInput;
+use super::research_dispatch::{PreparedWebResearchCall, WebResearchCallOutcome};
 use crate::app::services::knowledge::{KnowledgeSearchResponse, KnowledgeService};
-use std::sync::Arc;
+use std::sync::{
+    atomic::{AtomicU32, Ordering},
+    Arc,
+};
 use time::OffsetDateTime;
 use zen_agent_domain::RetrievalError;
 use zen_agent_ports::ToolExecutionContext;
 
 pub(crate) struct RetrievalRuntime {
-    web: Option<crate::RuntimeWebRetrievalDeps>,
+    pub(super) web: Option<crate::RuntimeWebRetrievalDeps>,
     history: Option<crate::RuntimeHistoryDeps>,
     sessions: Option<Arc<dyn zen_agent_ports::SessionStorePort>>,
-    credits: super::budget::WebCreditBudget,
-    concurrency: super::budget::WebConcurrency,
+    pub(super) credits: super::budget::WebCreditBudget,
+    pub(super) concurrency: super::budget::WebConcurrency,
+    pub(super) research_store: Option<Arc<dyn zen_agent_ports::WebResearchGrantStorePort>>,
+    pub(super) research_sources: Arc<super::research_grant::WebResearchSources>,
     pub(crate) prompt_guard: Arc<dyn zen_agent_ports::PromptGuardPort>,
     pub(crate) snapshots: super::snapshots::WebSnapshotStore,
     pub(crate) knowledge: Arc<KnowledgeService>,
@@ -25,6 +31,8 @@ pub(crate) struct RetrievalState {
     concurrency: super::budget::WebConcurrency,
     snapshots: super::snapshots::WebSnapshotStore,
     references: super::knowledge_references::KnowledgeReferenceStore,
+    research_store: Option<Arc<dyn zen_agent_ports::WebResearchGrantStorePort>>,
+    research_sources: Arc<super::research_grant::WebResearchSources>,
 }
 impl Default for RetrievalState {
     fn default() -> Self {
@@ -33,10 +41,31 @@ impl Default for RetrievalState {
             concurrency: Default::default(),
             snapshots: Default::default(),
             references: Default::default(),
+            research_store: None,
+            research_sources: Default::default(),
         }
     }
 }
 impl RetrievalState {
+    pub(crate) fn with_research_store(
+        mut self,
+        store: Arc<dyn zen_agent_ports::WebResearchGrantStorePort>,
+    ) -> Self {
+        self.research_store = Some(store);
+        self
+    }
+
+    pub(crate) async fn recover_web_research_budget(
+        &self,
+        store: &dyn zen_agent_ports::WebResearchGrantStorePort,
+    ) -> anyhow::Result<()> {
+        let charges = store
+            .recover_web_research_dispatches(OffsetDateTime::now_utc())
+            .await?;
+        self.credits.restore_research_dispatches(charges)?;
+        Ok(())
+    }
+
     pub(crate) fn retained_usage(
         &self,
     ) -> (
@@ -57,6 +86,198 @@ impl RetrievalState {
     }
 }
 impl RetrievalRuntime {
+    async fn search_batch(
+        &self,
+        deps: &crate::RuntimeWebRetrievalDeps,
+        context: &ToolExecutionContext,
+        session: &zen_agent_domain::SessionRecord,
+        input: &zen_agent_domain::WebSearchInput,
+        deadline: OffsetDateTime,
+        cancel: &tokio_util::sync::CancellationToken,
+        charged: &AtomicU32,
+    ) -> Result<serde_json::Value, RetrievalError> {
+        use zen_agent_domain::{SearchDepth, WebSearchRequest};
+
+        use super::cache::{
+            cached_search, saved_search, search_children, search_key, search_ttl, CacheBatch,
+        };
+
+        let queries = input
+            .queries
+            .as_deref()
+            .unwrap_or_else(|| std::slice::from_ref(&input.query));
+        let cost = if input.search_depth == SearchDepth::Advanced {
+            2
+        } else {
+            1
+        };
+        let children = search_children(input).collect::<Vec<_>>();
+        let keys = children
+            .iter()
+            .map(|child| search_key(deps, child))
+            .collect();
+        let mut cache = CacheBatch::load(
+            deps,
+            web_cache_scope(session),
+            keys,
+            search_ttl(deps, input),
+        )
+        .await;
+        let misses = cache.hits.iter().filter(|entry| entry.is_none()).count();
+        let mut reservations = if misses == 0 {
+            Vec::new()
+        } else {
+            self.credits.try_reserve_batch(
+                &context.workspace_id,
+                &context.session_id,
+                &vec![cost; misses],
+            )?
+        }
+        .into_iter();
+        let guard =
+            super::guard::RetrievalContentGuard::new(self.prompt_guard.clone(), context.clone());
+        let work = children
+            .into_iter()
+            .zip(cache.hits.iter_mut().map(Option::take))
+            .map(|(child_input, hit)| {
+                let reservation = hit
+                    .is_none()
+                    .then(|| reservations.next().expect("reserved miss"));
+                let guard = &guard;
+                async move {
+                    let mut child_charged = 0;
+                    let result = async {
+                        let result = if let Some(hit) = hit {
+                            cached_search(hit)
+                                .ok_or_else(|| RetrievalError::new("web.cache_unavailable"))?
+                        } else {
+                            let mut reservation = reservation.expect("reserved miss");
+                            let _slot = self
+                                .concurrency
+                                .acquire(&context.session_id, deadline, cancel)
+                                .await?;
+                            super::guard::ensure_active(deadline, cancel)?;
+                            reservation.commit_dispatch()?;
+                            child_charged = cost;
+                            charged.fetch_add(cost, Ordering::Relaxed);
+                            reservation
+                                .settle_search_result(
+                                    deps.port
+                                        .search(WebSearchRequest {
+                                            input: child_input,
+                                            deadline,
+                                        })
+                                        .await,
+                                )
+                                .map_err(safe_error)?
+                        };
+                        guard.web_search(result, deadline, cancel).await
+                    }
+                    .await;
+                    (result, child_charged)
+                }
+            });
+        let mut outcomes = futures::future::join_all(work).await;
+        cache
+            .write(
+                outcomes
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(index, (outcome, charged))| {
+                        let guarded = outcome.as_ref().ok()?;
+                        (*charged > 0).then(|| (index, saved_search(&guarded.result)))
+                    }),
+            )
+            .await;
+        if input.queries.is_some() {
+            super::projection::project_web_search_batch_with_cache(
+                input,
+                queries,
+                outcomes,
+                &cache.usage,
+            )
+        } else {
+            let (result, charged) = outcomes.pop().expect("single search");
+            let guarded = result?;
+            super::projection::project_web_search_with_cache(
+                input,
+                &guarded.result,
+                charged,
+                guarded.blocked,
+                &guarded.reasons,
+                &cache.usage,
+            )
+        }
+    }
+
+    async fn extract_with_cache(
+        &self,
+        deps: &crate::RuntimeWebRetrievalDeps,
+        session: &zen_agent_domain::SessionRecord,
+        context: &ToolExecutionContext,
+        extract: &zen_agent_domain::WebExtractInput,
+        output_bytes: usize,
+        deadline: OffsetDateTime,
+        cancel: &tokio_util::sync::CancellationToken,
+        charged: &AtomicU32,
+    ) -> Result<serde_json::Value, RetrievalError> {
+        use super::cache::CachedExtract;
+        use zen_agent_domain::{WebExtractRequest, WebExtractResult};
+
+        let mut cache = CachedExtract::load(deps, web_cache_scope(session), extract).await?;
+        let mut result = WebExtractResult {
+            pages: Vec::new(),
+            failures: Vec::new(),
+            usage: Default::default(),
+        };
+        if !cache.misses.urls.is_empty() {
+            let cost = super::admission::extract_credits(&cache.misses);
+            let mut reservation =
+                self.credits
+                    .try_reserve(&context.workspace_id, &context.session_id, cost)?;
+            let _slot = self
+                .concurrency
+                .acquire(&context.session_id, deadline, cancel)
+                .await?;
+            super::guard::ensure_active(deadline, cancel)?;
+            reservation.commit_dispatch()?;
+            charged.fetch_add(cost, Ordering::Relaxed);
+            result = deps
+                .port
+                .extract(WebExtractRequest {
+                    input: cache.misses.clone(),
+                    deadline,
+                })
+                .await
+                .map_err(safe_error)?;
+            reservation.settle_reported(result.usage.provider_reported_credits)?;
+        }
+        let result = cache.merge(result);
+        let kind = extract.citation_kind();
+        if result.pages.iter().any(|page| page.citation.kind != kind) {
+            return Err(RetrievalError::new("web.provider_response_invalid"));
+        }
+        let guard =
+            super::guard::RetrievalContentGuard::new(self.prompt_guard.clone(), context.clone());
+        let result = guard
+            .web_extract(result, deadline, cancel)
+            .await?
+            .into_result();
+        cache.save(&result).await;
+        self.project_guarded_extract(
+            context,
+            result,
+            kind,
+            output_bytes,
+            charged.load(Ordering::Relaxed),
+            deadline,
+            cancel,
+            OffsetDateTime::now_utc(),
+            None,
+            cache.usage(),
+        )
+    }
+
     pub(crate) fn with_knowledge_feedback(
         mut self,
         deps: Option<crate::RuntimeKnowledgeFeedbackDeps>,
@@ -81,6 +302,8 @@ impl RetrievalRuntime {
             sessions: None,
             credits: super::budget::WebCreditBudget::new(20, 200),
             concurrency: Default::default(),
+            research_store: None,
+            research_sources: Default::default(),
             prompt_guard,
             snapshots: Default::default(),
             knowledge,
@@ -113,6 +336,8 @@ impl RetrievalRuntime {
         self.concurrency = state.concurrency;
         self.snapshots = state.snapshots;
         self.references = state.references;
+        self.research_store = state.research_store;
+        self.research_sources = state.research_sources;
         self
     }
     pub(crate) async fn search_knowledge(
@@ -184,9 +409,27 @@ pub(crate) trait RetrievalToolRuntime: Send + Sync {
         name: &str,
         input: &str,
     ) -> Result<super::admission::WebApprovalBinding, RetrievalError>;
+    async fn prepare_research_call(
+        &self,
+        context: &ToolExecutionContext,
+        owner_id: &zen_agent_domain::UserId,
+        name: &str,
+        input: &str,
+        turn: &crate::session::cancellation::TurnExecutionContext,
+        tool_call_id: zen_agent_domain::ToolCallId,
+        policy_revision: &str,
+    ) -> Result<PreparedWebResearchCall, RetrievalError>;
+    async fn execute_research_call(
+        &self,
+        request: &zen_agent_ports::ToolExecutionRequest,
+        prepared: &PreparedWebResearchCall,
+        current_policy: Arc<dyn Fn() -> Option<String> + Send + Sync>,
+    ) -> WebResearchCallOutcome;
+    fn delivered_research_result(&self, prepared: &PreparedWebResearchCall, output: &str);
     async fn execute_retrieval_tool(
         &self,
         request: zen_agent_ports::ToolExecutionRequest,
+        session: &zen_agent_domain::SessionRecord,
         tool_call_id: &str,
         web_binding: Option<&super::admission::WebApprovalBinding>,
         turn_context: Option<&crate::session::cancellation::TurnExecutionContext>,
@@ -194,10 +437,17 @@ pub(crate) trait RetrievalToolRuntime: Send + Sync {
     ) -> anyhow::Result<zen_agent_ports::ToolExecutionResult>;
 }
 
-fn safe_error(error: anyhow::Error) -> RetrievalError {
+pub(super) fn safe_error(error: anyhow::Error) -> RetrievalError {
     error
         .downcast::<RetrievalError>()
         .unwrap_or_else(|_| RetrievalError::new("retrieval.backend_unavailable"))
+}
+
+fn web_cache_scope(session: &zen_agent_domain::SessionRecord) -> zen_agent_adapters::WebCacheScope {
+    zen_agent_adapters::WebCacheScope {
+        workspace_id: zen_agent_domain::WorkspaceId(session.workspace_id.clone()),
+        owner_id: session.owner_id,
+    }
 }
 
 #[async_trait::async_trait]
@@ -344,9 +594,43 @@ impl RetrievalToolRuntime for RetrievalRuntime {
         .await?;
         Ok(admitted.binding(OffsetDateTime::now_utc()))
     }
+    async fn prepare_research_call(
+        &self,
+        context: &ToolExecutionContext,
+        owner_id: &zen_agent_domain::UserId,
+        name: &str,
+        input: &str,
+        turn: &crate::session::cancellation::TurnExecutionContext,
+        tool_call_id: zen_agent_domain::ToolCallId,
+        policy_revision: &str,
+    ) -> Result<PreparedWebResearchCall, RetrievalError> {
+        self.prepare_web_research_call(
+            context,
+            owner_id,
+            name,
+            input,
+            turn,
+            tool_call_id,
+            policy_revision,
+        )
+        .await
+    }
+    async fn execute_research_call(
+        &self,
+        request: &zen_agent_ports::ToolExecutionRequest,
+        prepared: &PreparedWebResearchCall,
+        current_policy: Arc<dyn Fn() -> Option<String> + Send + Sync>,
+    ) -> WebResearchCallOutcome {
+        self.run_web_research_call(request, prepared, current_policy)
+            .await
+    }
+    fn delivered_research_result(&self, prepared: &PreparedWebResearchCall, output: &str) {
+        self.register_research_result(prepared, output);
+    }
     async fn execute_retrieval_tool(
         &self,
         request: zen_agent_ports::ToolExecutionRequest,
+        session: &zen_agent_domain::SessionRecord,
         tool_call_id: &str,
         binding: Option<&super::admission::WebApprovalBinding>,
         turn: Option<&crate::session::cancellation::TurnExecutionContext>,
@@ -385,8 +669,7 @@ impl RetrievalToolRuntime for RetrievalRuntime {
                     .as_ref()
                     .map_or(30, |d| d.config.profile().request_timeout_secs) as i64,
             );
-        let mut dispatched = false;
-        let mut charged = 0;
+        let batch_charged = AtomicU32::new(0);
         let search_id = (request.tool_name == "knowledge.search"
             && self
                 .knowledge_use_tracker
@@ -447,6 +730,19 @@ impl RetrievalToolRuntime for RetrievalRuntime {
                     );
                     let admitted = admission.check(&request.context, &input).await?;
                     admitted.verify_binding(binding, OffsetDateTime::now_utc())?;
+                    if let RetrievalToolInput::WebSearch(input) = admitted.input() {
+                        return self
+                            .search_batch(
+                                deps,
+                                &request.context,
+                                session,
+                                input,
+                                deadline,
+                                &cancel,
+                                &batch_charged,
+                            )
+                            .await;
+                    }
                     if let RetrievalToolInput::WebFetch(WebFetchInput::Continue {
                         cursor,
                         max_output_bytes,
@@ -463,61 +759,20 @@ impl RetrievalToolRuntime for RetrievalRuntime {
                             )
                             .await;
                     }
-                    let _slot = self
-                        .concurrency
-                        .acquire(&request.context.session_id, deadline, &cancel)
-                        .await?;
-                    let mut reservation = admitted
-                        .reserve_credits(&self.credits)?
-                        .ok_or_else(invalid_argument)?;
-                    // ToolService has durably written ToolCallStarted before entering this port.
-                    super::guard::ensure_active(deadline, &cancel)?;
-                    charged = admitted.evidence().2;
-                    reservation.mark_dispatched();
-                    dispatched = true;
                     match admitted.input() {
-                        RetrievalToolInput::WebSearch(input) => {
-                            let result = reservation
-                                .settle_search_result(
-                                    deps.port
-                                        .search(WebSearchRequest {
-                                            input: input.clone(),
-                                            deadline,
-                                        })
-                                        .await,
-                                )
-                                .map_err(safe_error)?;
-                            self.web_search(
-                                &request.context,
-                                input.clone(),
-                                result,
-                                charged,
-                                deadline,
-                                &cancel,
-                            )
-                            .await
-                        }
                         RetrievalToolInput::WebFetch(WebFetchInput::Initial {
                             extract,
                             max_output_bytes,
                         }) => {
-                            let result = deps
-                                .port
-                                .extract(WebExtractRequest {
-                                    input: extract.clone(),
-                                    deadline,
-                                })
-                                .await
-                                .map_err(safe_error)?;
-                            reservation.settle_reported(result.usage.provider_reported_credits)?;
-                            self.web_extract(
+                            self.extract_with_cache(
+                                deps,
+                                session,
                                 &request.context,
-                                result,
+                                extract,
                                 *max_output_bytes,
-                                charged,
                                 deadline,
                                 &cancel,
-                                now,
+                                &batch_charged,
                             )
                             .await
                         }
@@ -528,25 +783,52 @@ impl RetrievalToolRuntime for RetrievalRuntime {
         };
         let remaining: std::time::Duration = (deadline - now).try_into().unwrap_or_default();
         let outcome = tokio::select! { biased; _=cancel.cancelled()=>Err(RetrievalError::new("retrieval.cancelled")), result=tokio::time::timeout(remaining, work)=>result.unwrap_or_else(|_|Err(RetrievalError::new("web.timeout"))) };
+        let charged = batch_charged.load(Ordering::Relaxed);
+        let dispatched = charged > 0;
         let knowledge_failure = outcome.as_ref().err().and_then(|e| e.knowledge_backend()).map(|(id, kind, request_id)|
             serde_json::json!({"backend_id":id,"adapter_kind":kind,"backend_request_id":request_id}));
-        let mut result=match outcome {
+        let mut result = match outcome {
             Ok(mut value) if value["state"] == "failed" => {
-                let code = if value["guard_blocked_count"].as_u64().unwrap_or(0)>0 {
+                let code = if value["guard_blocked_count"].as_u64().unwrap_or(0) > 0 {
                     "retrieval.content_blocked"
                 } else if request.tool_name == "knowledge.search" {
-                    let reason = value["diagnostics"]["backend_diagnostics"].as_array()
-                        .and_then(|items| items.iter().find(|item| !matches!(item["state"].as_str(),Some("Ready"|"ZeroMatch"))))
-                        .and_then(|item|serde_json::from_value(item["reason_code"].clone()).ok())
+                    let reason = value["diagnostics"]["backend_diagnostics"]
+                        .as_array()
+                        .and_then(|items| {
+                            items.iter().find(|item| {
+                                !matches!(item["state"].as_str(), Some("Ready" | "ZeroMatch"))
+                            })
+                        })
+                        .and_then(|item| serde_json::from_value(item["reason_code"].clone()).ok())
                         .unwrap_or(zen_agent_domain::KnowledgeReasonCode::BackendFailed);
                     super::contract::knowledge_failure_reason(reason)
-                } else { "web.extract_failed" };
-                value["reason_code"] = serde_json::json!(code);
+                } else if request.tool_name == "native.web.search" {
+                    value["reason_code"]
+                        .as_str()
+                        .unwrap_or("web.provider_response_invalid")
+                } else {
+                    "web.extract_failed"
+                }
+                .to_owned();
+                value["reason_code"] = serde_json::json!(&code);
                 value["dispatched"] = serde_json::json!(dispatched);
-                ToolExecutionResult::failed_with_evidence(code.to_owned(), value.to_string())
+                ToolExecutionResult::failed_with_evidence(code, value.to_string())
             }
             Ok(value) => ToolExecutionResult::succeeded(value.to_string()),
-            Err(error) => ToolExecutionResult::failed_with_evidence(error.reason_code().to_owned(), serde_json::json!({"state":"failed","reason_code":error.reason_code(),"dispatched":dispatched,"usage":{"budget_charged_credits":charged,"provider_reported_credits":error.credit_evidence().map(|c|c.1),"accounting":"conservative"},"retryable":error.retryable(),"retry_after_secs":error.retry_after_secs(),"knowledge_backend":knowledge_failure}).to_string()),
+            Err(error) => {
+                let evidence = serde_json::json!({
+                    "state": "failed", "reason_code": error.reason_code(), "dispatched": dispatched,
+                    "usage": {"budget_charged_credits": charged,
+                        "provider_reported_credits": error.credit_evidence().map(|c| c.1),
+                        "accounting": "conservative"},
+                    "retryable": error.retryable(), "retry_after_secs": error.retry_after_secs(),
+                    "knowledge_backend": knowledge_failure,
+                });
+                ToolExecutionResult::failed_with_evidence(
+                    error.reason_code(),
+                    super::projection::with_cursor_recovery_hint(evidence).to_string(),
+                )
+            }
         };
         if knowledge_dispatched {
             self.track_knowledge_outcome(

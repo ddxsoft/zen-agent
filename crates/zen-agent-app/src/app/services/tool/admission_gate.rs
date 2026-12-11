@@ -858,6 +858,7 @@ impl ToolService {
                             Some(continuation),
                             None,
                             None,
+                            None,
                         )
                         .await?;
                     Ok(self.tool_execution_result_to_call_outcome(outcome))
@@ -940,6 +941,71 @@ impl ToolService {
             policy_decision.outcome,
             PolicyDecisionOutcome::RequireApproval
         ) {
+            if matches!(
+                tool_prompt.requested_tool_name.as_str(),
+                "native.web.search" | "native.web.fetch"
+            ) {
+                if let (Some(turn), Some(revision)) = (
+                    turn_context.as_ref(),
+                    self.deps.policy.web_research_policy_revision(&policy_decision),
+                ) {
+                    let context = ToolExecutionContext {
+                        workspace_id: session.workspace_id.clone(),
+                        session_id: session.session_id.0.to_string(),
+                        task_id: executing_task.task_id.0.to_string(),
+                        authorization_root: session.authorization_root.clone(),
+                        working_directory: session.working_directory.clone(),
+                        sandbox_profile: zen_agent_domain::SandboxProfile::web_retrieval(),
+                    };
+                    let tool_call_id = zen_agent_domain::ToolCallId(
+                        tool_prompt.provider_tool_call_id.as_ref().map_or_else(
+                            uuid::Uuid::new_v4,
+                            |id| uuid::Uuid::new_v5(&executing_task.task_id.0, id.as_bytes()),
+                        ),
+                    );
+                    if let Ok(research) = self
+                        .deps
+                        .retrieval
+                        .prepare_research_call(
+                            &context,
+                            &session.owner_id,
+                            &tool_prompt.requested_tool_name,
+                            &tool_prompt.input_json,
+                            turn,
+                            tool_call_id,
+                            revision,
+                        )
+                        .await
+                    {
+                        let result = self
+                            .execute_allowed_tool_request(
+                                turn_context.clone(),
+                                session.clone(),
+                                executing_task.clone(),
+                                tool_prompt.clone(),
+                                policy_decision.clone(),
+                                next_sequence_no,
+                                None,
+                                None,
+                                None,
+                                None,
+                                Some(research),
+                            )
+                            .await;
+                        match result {
+                            Ok(outcome) => {
+                                return Ok(self.tool_execution_result_to_call_outcome(outcome));
+                            }
+                            Err(error) => {
+                                let fallback = error.downcast::<crate::retrieval::research_dispatch::WebResearchApprovalFallback>()?;
+                                next_sequence_no = fallback.next_sequence_no;
+                                self.authorize_execution_context(&session, &executing_task, Some(turn))
+                                    .await?;
+                            }
+                        }
+                    }
+                }
+            }
             let mut approval_input_json = tool_prompt.input_json.clone();
             let mut sealed_binding = None;
             if self.session_workspace.is_some()
@@ -1030,6 +1096,7 @@ impl ToolService {
                                 tool_prompt,
                                 policy_decision,
                                 next_sequence_no,
+                                None,
                                 None,
                                 None,
                                 None,
@@ -1140,6 +1207,7 @@ impl ToolService {
                 None,
                 None,
                 allowed_sealed_binding,
+                None,
             )
             .await?;
         Ok(self.tool_execution_result_to_call_outcome(outcome))

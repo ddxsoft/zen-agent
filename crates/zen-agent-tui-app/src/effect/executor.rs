@@ -357,7 +357,8 @@ pub fn effect_failure_code(kind: &EffectKind) -> EffectFailureCode {
         EffectKind::LoadSession { .. } => EffectFailureCode::LoadSessionFailed,
         EffectKind::LoadPendingInteraction { .. } => EffectFailureCode::OperatorFetchFailed,
         EffectKind::LoadExecutionTodo { .. } => EffectFailureCode::OperatorFetchFailed,
-        EffectKind::ResolveInteraction { .. } | EffectKind::SetSessionPlanMode { .. } => EffectFailureCode::OperatorMutationFailed,
+        EffectKind::ResolveInteraction { .. } | EffectKind::SetSessionPlanMode { .. }
+        | EffectKind::WebResearchCommand { .. } => EffectFailureCode::OperatorMutationFailed,
         EffectKind::WatchEvents { .. } => EffectFailureCode::WatchFailed,
         EffectKind::SubmitPrompt { .. } => EffectFailureCode::SubmitFailed,
         EffectKind::InterruptSession { .. } => EffectFailureCode::InterruptFailed,
@@ -662,6 +663,9 @@ impl EffectHandler for TypedClientEffectHandler {
             EffectKind::SetSessionPlanMode { session_id, enabled } => {
                 zen_agent_client::set_session_plan_mode(&self.endpoint, &session_id, enabled)
                     .await.map(|enabled| EffectResult::SessionPlanModeChanged { enabled })
+            }
+            EffectKind::WebResearchCommand { session_id, command } => {
+                command.run(&self.endpoint, session_id).await.map(EffectResult::WebResearchCommandCompleted)
             }
             EffectKind::ResyncSession { session_id } => {
                 match fetch_session_transcript(self.endpoint.clone(), session_id.clone()).await {

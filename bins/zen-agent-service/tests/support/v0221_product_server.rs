@@ -5,7 +5,8 @@ use zen_agent_ports::ChatModelPort;
 use zen_agent_proto::control::{
     approval_control_server::ApprovalControlServer,
     diagnostics_control_server::DiagnosticsControlServer,
-    session_control_server::SessionControlServer, task_control_server::TaskControlServer,
+    runtime_control_server::RuntimeControlServer, session_control_server::SessionControlServer,
+    task_control_server::TaskControlServer,
 };
 
 pub struct OwnedProductService {
@@ -43,6 +44,7 @@ impl OwnedProductService {
         let server = tokio::spawn(
             tonic::transport::Server::builder()
                 .add_service(SessionControlServer::new(grpc.clone()))
+                .add_service(RuntimeControlServer::new(grpc.clone()))
                 .add_service(ApprovalControlServer::new(grpc.clone()))
                 .add_service(TaskControlServer::new(grpc.clone()))
                 .add_service(

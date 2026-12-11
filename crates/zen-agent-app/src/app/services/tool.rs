@@ -252,6 +252,7 @@ impl ToolRuntime for ToolService {
                 input.scoped_process_continuation,
                 input.web_approval_binding,
                 input.sealed_binding,
+                None,
             )
             .await
         })

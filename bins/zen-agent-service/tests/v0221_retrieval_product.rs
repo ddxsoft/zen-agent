@@ -4,6 +4,48 @@ use anyhow::Result;
 use fixture::*;
 
 #[tokio::test]
+async fn web_cache_ops_require_a_session_and_clear_the_approved_results() -> Result<()> {
+    use zen_agent_client::{manage_web_result_cache, ClientError, ZenAgentClient};
+
+    let script = || {
+        once(
+            "native.web.search",
+            serde_json::json!({"query":"Rust docs"}),
+            true,
+        )
+    };
+    let f = RetrievalProductFixture::start_with_cache(
+        script(),
+        vec![search(), search()],
+        true,
+        20,
+        5,
+        true,
+    )
+    .await?;
+    let initial = f.submit().await?;
+    f.approve_all(&initial.task_id).await?;
+    let client = ZenAgentClient::connect(f.endpoint.clone()).await?;
+    let missing = manage_web_result_cache(&client, uuid::Uuid::new_v4().to_string(), true)
+        .await
+        .expect_err("no cache operations without an authorized session");
+    assert!(matches!(missing, ClientError::RpcFailed { code, .. } if code == "NOT_FOUND"));
+    let stats = manage_web_result_cache(&client, f.session.clone(), false).await?;
+    assert_eq!(stats.workspace_id, f.workspace);
+    assert_eq!(stats.entries, 1);
+    assert!(stats.bytes > 0);
+    assert!(stats.oldest_at_unix.is_some());
+    let cleared = manage_web_result_cache(&client, f.session.clone(), true).await?;
+    assert_eq!(cleared.removed_entries, Some(1));
+    assert_eq!(cleared.entries, 0);
+    f.model.reset(script());
+    let after_clear = f.submit().await?;
+    f.approve_all(&after_clear.task_id).await?;
+    assert_eq!(f.http.request_count(), 2);
+    f.shutdown().await
+}
+
+#[tokio::test]
 async fn tavily_live_script_uses_exact_official_query_and_one_actual_result_url() -> Result<()> {
     let search_response = http::FixtureResponse::json(serde_json::json!({
         "results":[
@@ -92,7 +134,7 @@ async fn failed_source_with_failed_receipt_still_has_a_terminal_audit_failure() 
     )
     .await?;
     let started = f.submit().await?;
-    let pool = sqlx::SqlitePool::connect(&f.database_url).await?;
+    let pool = f.runtime_database().await?;
     sqlx::query("CREATE TRIGGER owned_failed_receipt_fault BEFORE INSERT ON runtime_events WHEN NEW.event_kind='ToolCallCompleted' BEGIN SELECT RAISE(ABORT,'fixture.receipt_failed'); END").execute(&pool).await?;
     let error = f
         .approve(&started.approval_request_id)
@@ -129,11 +171,9 @@ async fn actual_grpc_model_web_chain_uses_result_urls_and_snapshot_cursors() -> 
         .await?
         .latest_approval
         .unwrap();
-    assert!(
-        pending.requested_action.contains("Tavily"),
-        "reviewable provider summary"
-    );
-    assert!(pending.requested_action.contains("Rust 中文文档"));
+    assert_eq!(pending.requested_action, "native.web.search");
+    let summary = pending.sandbox_approval.unwrap().execution_summary.unwrap();
+    assert_eq!(summary.safe_action, "native.web.search");
     let approvals = f.approve_all(&started.task_id).await?;
     assert!(
         approvals >= 3,
@@ -242,6 +282,11 @@ async fn assert_failed(
         .expect("terminal failed call");
     let value: serde_json::Value = serde_json::from_str(&failed.output_json)?;
     assert!(value.to_string().contains(reason), "{value}");
+    if reason == "web.cursor_expired" {
+        assert!(value["recovery_hint"]
+            .as_str()
+            .is_some_and(|hint| hint.contains("original URLs") && hint.contains("approval")));
+    }
     assert!(!value.to_string().contains(http::SECRET));
     assert_eq!(f.http.request_count(), requests);
     f.assert_usage(charged);
@@ -309,7 +354,7 @@ async fn denied_original_approval_never_resolves_secret_or_dispatches() -> Resul
 
 #[tokio::test]
 async fn expired_missing_changed_and_wrong_credential_scope_bindings_fail_closed() -> Result<()> {
-    use zen_agent_ports::ApprovalRequestStorePort;
+    use zen_agent_ports::ApprovalAuthorityStorePort;
     for case in [
         "expired",
         "missing",
@@ -339,30 +384,36 @@ async fn expired_missing_changed_and_wrong_credential_scope_bindings_fail_closed
                 .configured
                 .store(false, std::sync::atomic::Ordering::SeqCst);
         } else {
-            let id = zen_agent_domain::ApprovalRequestId(uuid::Uuid::parse_str(
-                &started.approval_request_id,
-            )?);
-            let mut record = f.store.get_approval_request(&id).await?.unwrap();
-            let mut action: serde_json::Value = serde_json::from_str(&record.requested_action)?;
+            let id =
+                zen_agent_domain::ScopedApprovalRequestId::parse(&started.approval_request_id)?;
+            let authority = f
+                .store
+                .v0200_approval_authority_store(zen_agent_domain::ApprovalTtlPolicy::new(
+                    600, 28_800, 86_400,
+                )?)
+                .await?;
+            let mut binding = authority.get_policy_tool_binding(&id).await?.unwrap();
             match case {
                 "expired" => {
-                    action["web_approval_binding"]["expires_at"] = serde_json::to_value(
+                    let mut web: serde_json::Value =
+                        serde_json::from_str(binding.web_binding_json.as_deref().unwrap())?;
+                    web["expires_at"] = serde_json::to_value(
                         time::OffsetDateTime::now_utc() - time::Duration::seconds(1),
-                    )?
+                    )?;
+                    binding.web_binding_json = Some(web.to_string());
                 }
                 "missing" => {
-                    action
-                        .as_object_mut()
-                        .unwrap()
-                        .remove("web_approval_binding");
+                    binding.web_binding_json = None;
                 }
-                "changed" => action["input_json"] = serde_json::json!(r#"{"query":"changed"}"#),
+                "changed" => binding.input_json = r#"{"query":"changed"}"#.into(),
                 _ => unreachable!(),
             }
-            record.requested_action = action.to_string();
-            f.store.update_approval_request(record).await?;
+            authority
+                .overwrite_policy_tool_binding_for_test(&id, &serde_json::to_string(&binding)?)
+                .await?;
         }
-        f.approve(&started.approval_request_id)
+        let failure = f
+            .approve(&started.approval_request_id)
             .await
             .expect_err("invalid original binding");
         let reason = match case {
@@ -372,7 +423,18 @@ async fn expired_missing_changed_and_wrong_credential_scope_bindings_fail_closed
             "scope" => "web.credential_missing",
             _ => "web.credential_missing",
         };
-        assert_failed(&f, &started.task_id, reason, 0, 0).await?;
+        if matches!(case, "expired" | "missing" | "changed") {
+            assert!(failure.to_string().contains(reason), "{case}: {failure:#}");
+            let diagnostics = f.diagnostics(&started.task_id).await?;
+            assert!(diagnostics
+                .tool_calls
+                .iter()
+                .all(|call| call.lifecycle_state != "SUCCEEDED"));
+            assert_eq!(f.http.request_count(), 0);
+            f.assert_usage(0);
+        } else {
+            assert_failed(&f, &started.task_id, reason, 0, 0).await?;
+        }
         assert_eq!(f.pool.secrets.load(std::sync::atomic::Ordering::SeqCst), 0);
         f.shutdown().await?;
     }
@@ -502,7 +564,7 @@ async fn original_audit_journal_failure_has_precise_dispatch_and_resource_eviden
         )
         .await?;
         let started = f.submit().await?;
-        let pool = sqlx::SqlitePool::connect(&f.database_url).await?;
+        let pool = f.runtime_database().await?;
         let kind = if before {
             "ToolCallStarted"
         } else {
@@ -545,7 +607,7 @@ async fn failed_knowledge_receipt_revokes_new_handles_and_preserves_prior_refere
         .handles;
     assert!(retained > 0);
     f.model.reset(Script::Knowledge);
-    let pool = sqlx::SqlitePool::connect(&f.database_url).await?;
+    let pool = f.runtime_database().await?;
     sqlx::query("CREATE TRIGGER owned_knowledge_receipt_fault BEFORE INSERT ON runtime_events WHEN NEW.event_kind='ToolCallCompleted' BEGIN SELECT RAISE(ABORT,'fixture.receipt_failed'); END").execute(&pool).await?;
     f.submit()
         .await

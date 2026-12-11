@@ -130,6 +130,30 @@ fn test_request(tool_name: &str) -> zen_agent_domain::ToolPolicyRequest {
 }
 
 #[tokio::test]
+async fn static_policy_marks_only_web_approvals_with_a_research_revision() -> Result<()> {
+    let evaluator = StaticPersonalPolicyEvaluator::new();
+    let search = evaluator
+        .evaluate_tool_request(test_request("native.web.search"))
+        .await?;
+    let fetch = evaluator
+        .evaluate_tool_request(test_request("native.web.fetch"))
+        .await?;
+    let shell = evaluator
+        .evaluate_tool_request(test_request("native.shell.run"))
+        .await?;
+    let revision = evaluator
+        .web_research_policy_revision(&search)
+        .expect("web research revision");
+    assert!(revision.starts_with("sha256:"));
+    assert_eq!(
+        evaluator.web_research_policy_revision(&fetch),
+        Some(revision)
+    );
+    assert_eq!(evaluator.web_research_policy_revision(&shell), None);
+    Ok(())
+}
+
+#[tokio::test]
 async fn builtin_prompt_guard_blocks_known_injection_phrases_and_allows_benign_input() -> Result<()>
 {
     let guard = BuiltinPromptInjectionGuard;

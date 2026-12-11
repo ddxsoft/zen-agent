@@ -487,6 +487,10 @@ impl TeamIngress {
             path,
             "/zenagent.control.v1.SessionControl/StartSession"
                 | "/zenagent.control.v1.SessionControl/GetSession"
+                | "/zenagent.control.v1.SessionControl/GetWebResearchGrant"
+                | "/zenagent.control.v1.RuntimeControl/ManageWebResultCache"
+                | "/zenagent.control.v1.SessionControl/CreateWebResearchGrant"
+                | "/zenagent.control.v1.SessionControl/RevokeWebResearchGrant"
                 | "/zenagent.control.v1.SessionControl/GetPendingTurnInteraction"
                 | "/zenagent.control.v1.SessionControl/SetSessionPlanMode"
                 | "/zenagent.control.v1.SessionControl/ResolveTurnInteraction"

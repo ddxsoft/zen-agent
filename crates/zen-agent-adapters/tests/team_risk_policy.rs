@@ -18,6 +18,42 @@ fn tool(name: &str, risk: ToolRiskClass) -> ToolSpec {
 }
 
 #[tokio::test]
+async fn research_reuse_requires_the_current_policy_opt_in_and_web_approval() -> Result<()> {
+    let web = tool("native.web.search", ToolRiskClass::ExternalMutation);
+    let changed = tool("repository.publish_branch", ToolRiskClass::ExternalMutation);
+    let tools = [
+        web.clone(),
+        changed.clone(),
+        tool(
+            "workspace.publish_document",
+            ToolRiskClass::ExternalMutation,
+        ),
+    ];
+    let standard = TomlRiskPolicyEvaluator::from_toml(POLICY, &tools)?;
+    let enabled_source = format!("{POLICY}\n[web_research]\nallow_grants = true\n");
+    let enabled = TomlRiskPolicyEvaluator::from_toml(&enabled_source, &tools)?;
+    let denied = TomlRiskPolicyEvaluator::from_toml(
+        &format!("{enabled_source}\n[tools.\"native.web.search\"]\ndecision = \"deny\"\n"),
+        &tools,
+    )?;
+    let request =
+        |tool: &ToolSpec| ToolPolicyRequest::test_tool(&tool.name).with_registered_tool(tool);
+    let original = standard.evaluate_tool_request(request(&web)).await?;
+    let reusable = enabled.evaluate_tool_request(request(&web)).await?;
+    let denied_decision = denied.evaluate_tool_request(request(&web)).await?;
+    let publishing = enabled.evaluate_tool_request(request(&changed)).await?;
+    assert_eq!(standard.web_research_policy_revision(&original), None);
+    assert_eq!(enabled.web_research_policy_revision(&original), None);
+    assert_eq!(
+        enabled.web_research_policy_revision(&reusable),
+        Some(enabled.revision())
+    );
+    assert_eq!(denied.web_research_policy_revision(&denied_decision), None);
+    assert_eq!(enabled.web_research_policy_revision(&publishing), None);
+    Ok(())
+}
+
+#[tokio::test]
 async fn table_driven_r0_r4_decisions() -> Result<()> {
     use ToolApprovalMode as Approval;
     use ToolRiskClass as Risk;

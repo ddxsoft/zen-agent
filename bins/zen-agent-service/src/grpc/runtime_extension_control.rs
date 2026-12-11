@@ -1,5 +1,6 @@
 #[allow(unused_imports)]
 use super::*;
+use zen_agent_proto::control::{ManageWebResultCacheReply, ManageWebResultCacheRequest};
 
 #[tonic::async_trait]
 impl HealthControl for ControlPlaneGrpc {
@@ -17,6 +18,41 @@ impl HealthControl for ControlPlaneGrpc {
 
 #[tonic::async_trait]
 impl RuntimeControl for ControlPlaneGrpc {
+    async fn manage_web_result_cache(
+        &self,
+        request: tonic::Request<ManageWebResultCacheRequest>,
+    ) -> Result<tonic::Response<ManageWebResultCacheReply>, tonic::Status> {
+        let scope = super::session_control::grpc_research_scope(
+            self,
+            &request,
+            &request.get_ref().session_id,
+        )
+        .await?;
+        let scope = zen_agent_adapters::WebCacheScope {
+            workspace_id: scope.workspace_id,
+            owner_id: scope.owner_id,
+        };
+        let unavailable = || tonic::Status::unavailable("web.cache_unavailable");
+        let cache = self.web_result_cache.as_ref().ok_or_else(unavailable)?;
+        let removed_entries = if request.get_ref().clear {
+            Some(cache.clear(&scope).await.map_err(|_| unavailable())?)
+        } else {
+            None
+        };
+        let stats = cache
+            .stats(&scope, time::OffsetDateTime::now_utc())
+            .await
+            .map_err(|_| unavailable())?;
+        Ok(tonic::Response::new(ManageWebResultCacheReply {
+            workspace_id: scope.workspace_id.0,
+            entries: stats.entries,
+            bytes: stats.bytes,
+            oldest_at_unix: stats.oldest_at,
+            newest_at_unix: stats.newest_at,
+            removed_entries,
+        }))
+    }
+
     async fn get_version(
         &self,
         _request: tonic::Request<GetVersionRequest>,

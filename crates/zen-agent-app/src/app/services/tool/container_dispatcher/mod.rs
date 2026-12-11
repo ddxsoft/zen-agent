@@ -325,7 +325,12 @@ impl ToolService {
         scoped_process_continuation: Option<PreparedSandboxContinuation>,
         web_approval_binding: Option<crate::retrieval::admission::WebApprovalBinding>,
         sealed_binding: Option<zen_agent_domain::SealedToolBinding>,
+        web_research: Option<crate::retrieval::research_dispatch::PreparedWebResearchCall>,
     ) -> Result<RegisteredToolExecutionResult> {
+        anyhow::ensure!(
+            web_approval_binding.is_none() || web_research.is_none(),
+            "web.approval_conflict"
+        );
         self.authorize_execution_context(&session, &executing_task, turn_context.as_ref())
             .await?;
         if self.session_plan_mode(&session.session_id).await? {
@@ -425,7 +430,10 @@ impl ToolService {
             )
             .await?;
 
-        let tool_call_id = registered_tool_call_id(tool_prompt.provider_tool_call_id.as_deref());
+        let tool_call_id = web_research.as_ref().map_or_else(
+            || registered_tool_call_id(tool_prompt.provider_tool_call_id.as_deref()),
+            |research| research.tool_call_id(),
+        );
         let now = OffsetDateTime::now_utc();
         let mut tool_call = self
             .deps
@@ -702,7 +710,45 @@ impl ToolService {
                 },
                 backend: Some(tool_spec.backend.clone()),
             };
-            if matches!(
+            if let Some(research) = &web_research {
+                use crate::retrieval::research_dispatch::{WebResearchApprovalFallback, WebResearchCallOutcome};
+                let policy = self.deps.policy.clone();
+                let decision = policy_decision.clone();
+                let revision = std::sync::Arc::new(move || {
+                    policy.web_research_policy_revision(&decision).map(str::to_owned)
+                });
+                match self.deps.retrieval.execute_research_call(&request, research, revision).await {
+                    WebResearchCallOutcome::Completed(result) => (Ok(result), Vec::new()),
+                    WebResearchCallOutcome::NeedsApproval(reason) => {
+                        if let Some(turn) = &turn_context {
+                            turn.checkpoint()?;
+                        }
+                        tool_call.lifecycle_state = ToolCallLifecycleState::Failed;
+                        tool_call.updated_at = OffsetDateTime::now_utc();
+                        tool_call.output_json = Some(serde_json::json!({
+                            "state": "waiting_approval", "reason_code": reason.reason_code(), "dispatched": false,
+                        }).to_string());
+                        self.deps.tool_calls.update_tool_call(tool_call.clone()).await?;
+                        self.deps.journal.append(
+                            &session.session_id,
+                            &mut next_sequence_no,
+                            RuntimeEventKind::WebResearchGrantChanged,
+                            serde_json::json!({
+                                "tool_call_id": tool_call.tool_call_id.0.to_string(),
+                                "turn_id": waiting_task.turn_id,
+                                "grant_id": research.grant().grant_id,
+                                "authorization_revision": research.grant().authorization_revision,
+                                "reason_code": reason.reason_code(),
+                                "dispatched": false,
+                            }).to_string(),
+                        ).await?;
+                        if let Some(side_effects) = &self.deps.side_effects {
+                            side_effects.on_post_tool_use().await;
+                        }
+                        return Err(WebResearchApprovalFallback { reason, next_sequence_no }.into());
+                    }
+                }
+            } else if matches!(
                 request.tool_name.as_str(),
                 "native.web.search"
                     | "native.web.fetch"
@@ -718,6 +764,7 @@ impl ToolService {
                         .retrieval
                         .execute_retrieval_tool(
                             request,
+                            &session,
                             &tool_call.tool_call_id.0.to_string(),
                             web_approval_binding.as_ref(),
                             turn_context.as_ref(),
@@ -1059,6 +1106,9 @@ impl ToolService {
             )
             .await?;
 
+        if let Some(research) = &web_research {
+            self.deps.retrieval.delivered_research_result(research, &execution.output_json);
+        }
         self.deps.retrieval.delivered_knowledge_result(
             &session,
             &waiting_task,

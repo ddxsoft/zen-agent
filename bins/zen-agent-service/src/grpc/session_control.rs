@@ -1,7 +1,11 @@
 #[allow(unused_imports)]
 use super::*;
-use zen_agent_domain::{InteractionDecision, InteractionId, InteractionKind, SessionId, UserId};
+use crate::web_retrieval::{research_scope, unavailable_research_creation, WebResearchGrantView};
+use zen_agent_domain::{InteractionDecision, InteractionId, InteractionKind, SessionId, UserId, WebResearchGrantLimits, WebResearchScope};
+use zen_agent_ports::{SessionStorePort, WebResearchGrantStorePort};
 use zen_agent_proto::control::{
+    CreateWebResearchGrantRequest, GetWebResearchGrantRequest, RevokeWebResearchGrantRequest,
+    WebResearchGrantReply,
     resolve_turn_interaction_request::Decision, GetPendingTurnInteractionReply,
     GetPendingTurnInteractionRequest, InteractionCapability, PendingTurnInteraction,
     ResolveTurnInteractionReply, ResolveTurnInteractionRequest,
@@ -176,6 +180,56 @@ impl SessionControl for ControlPlaneGrpc {
             authorization_root: snapshot.authorization_root.to_string_lossy().to_string(),
             working_directory: snapshot.working_directory.to_string_lossy().to_string(),
             execution_todo,
+        }))
+    }
+
+    async fn get_web_research_grant(
+        &self,
+        request: tonic::Request<GetWebResearchGrantRequest>,
+    ) -> Result<tonic::Response<WebResearchGrantReply>, tonic::Status> {
+        let scope = grpc_research_scope(self, &request, &request.get_ref().session_id).await?;
+        let now = time::OffsetDateTime::now_utc();
+        let grant = self.provider_profiles.current_web_research_grant(&scope, now).await
+            .map_err(internal_error)?;
+        Ok(tonic::Response::new(WebResearchGrantReply {
+            grant: grant.map(|grant| WebResearchGrantView::from_grant(grant, now))
+                .transpose().map_err(internal_error)?.map(Into::into),
+            creation_available: false,
+        }))
+    }
+
+    async fn create_web_research_grant(
+        &self,
+        request: tonic::Request<CreateWebResearchGrantRequest>,
+    ) -> Result<tonic::Response<WebResearchGrantReply>, tonic::Status> {
+        grpc_research_scope(self, &request, &request.get_ref().session_id).await?;
+        let request = request.into_inner();
+        let defaults = WebResearchGrantLimits::default();
+        Err(research_grpc_error(unavailable_research_creation(WebResearchGrantLimits {
+            credit_cap: request.credit_cap.unwrap_or(defaults.credit_cap),
+            call_cap: request.call_cap.unwrap_or(defaults.call_cap),
+            ttl_minutes: request.ttl_minutes.unwrap_or(defaults.ttl_minutes),
+            include_domains: request.include_domains,
+            exclude_domains: request.exclude_domains,
+            allow_advanced: request.allow_advanced,
+        })))
+    }
+
+    async fn revoke_web_research_grant(
+        &self,
+        request: tonic::Request<RevokeWebResearchGrantRequest>,
+    ) -> Result<tonic::Response<WebResearchGrantReply>, tonic::Status> {
+        let scope = grpc_research_scope(self, &request, &request.get_ref().session_id).await?;
+        let request = request.into_inner();
+        let grant_id = uuid::Uuid::parse_str(&request.grant_id)
+            .map_err(|_| tonic::Status::invalid_argument("retrieval.invalid_argument"))?;
+        let now = time::OffsetDateTime::now_utc();
+        let grant = self.provider_profiles.revoke_web_research_grant(
+            &scope, grant_id, request.authorization_revision, now,
+        ).await.map_err(research_grpc_error)?;
+        Ok(tonic::Response::new(WebResearchGrantReply {
+            grant: Some(WebResearchGrantView::from_grant(grant, now).map_err(internal_error)?.into()),
+            creation_available: false,
         }))
     }
 
@@ -702,6 +756,33 @@ impl SessionControl for ControlPlaneGrpc {
         Ok(tonic::Response::new(
             Box::pin(ReceiverStream::new(rx)) as Self::WatchSessionEventsStream
         ))
+    }
+}
+
+pub(super) async fn grpc_research_scope<T>(
+    grpc: &ControlPlaneGrpc,
+    request: &tonic::Request<T>,
+    session: &str,
+) -> Result<WebResearchScope, tonic::Status> {
+    let not_found = || tonic::Status::not_found("resource not found");
+    let record = if let Some(actor) = grpc.resource_actor(request)? {
+        let id = SessionId(uuid::Uuid::parse_str(session).map_err(|_| not_found())?);
+        grpc.team_resources().get_session(&actor, &id).await.map_err(team_resource_error)?
+    } else {
+        let id = local_interaction_session(grpc, request, session)?;
+        grpc.provider_profiles.get_session(&id).await.map_err(internal_error)?
+            .filter(|session| session.owner_id == UserId::local_single_user())
+    };
+    record.as_ref().map(research_scope).ok_or_else(not_found)
+}
+
+fn research_grpc_error(error: anyhow::Error) -> tonic::Status {
+    match error.to_string().as_str() {
+        "retrieval.invalid_argument" => tonic::Status::invalid_argument("retrieval.invalid_argument"),
+        "web.actor_mismatch" => tonic::Status::not_found("resource not found"),
+        "web.grant_revoked" => tonic::Status::aborted("web.grant_revoked"),
+        "web.research_interaction_unavailable" => tonic::Status::failed_precondition("web.research_interaction_unavailable"),
+        _ => internal_error(error),
     }
 }
 

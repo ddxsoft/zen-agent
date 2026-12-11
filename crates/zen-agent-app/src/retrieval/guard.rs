@@ -16,9 +16,9 @@ pub struct GuardedContent<'a> {
     content: &'a str,
 }
 pub(crate) struct GuardedWebSearch {
-    result: WebSearchResult,
-    blocked: usize,
-    reasons: Vec<String>,
+    pub(crate) result: WebSearchResult,
+    pub(crate) blocked: usize,
+    pub(crate) reasons: Vec<String>,
 }
 pub(crate) struct GuardedWebExtract {
     result: WebExtractResult,

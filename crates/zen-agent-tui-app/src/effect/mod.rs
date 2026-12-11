@@ -44,6 +44,10 @@ pub enum EffectKind {
         session_id: String,
         enabled: bool,
     },
+    WebResearchCommand {
+        session_id: String,
+        command: zen_agent_client::WebResearchCommand,
+    },
     WatchEvents {
         session_id: String,
         after_sequence: u64,
@@ -123,6 +127,7 @@ pub enum EffectResult {
     PendingInteractionLoaded(Option<zen_agent_client::PendingTurnInteraction>),
     ExecutionTodoLoaded(Option<zen_agent_client::snapshots::ExecutionTodoSnapshot>),
     SessionPlanModeChanged { enabled: bool },
+    WebResearchCommandCompleted(String),
     InteractionResolved {
         interaction_id: String,
         succeeded: bool,
