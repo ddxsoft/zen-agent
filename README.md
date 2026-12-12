@@ -13,6 +13,8 @@
 
 > 过渡期仍保留 `zen-agent-service` 作为共享宿主装配库与兼容二进制，直到部署模板与容器镜像在 Phase E2 全面切换至 `zen-team`。
 
+个人版目前沿用监督审批。工作区写入和结构化进程的自动信任均待验收，现有人工审批、审计与恢复流程见 [个人版审批操作指南](docs/operations/2026-12-12-personal-approval-trust-guide.md)。
+
 ## 快速构建
 
 ```bash

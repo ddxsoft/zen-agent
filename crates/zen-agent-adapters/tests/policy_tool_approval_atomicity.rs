@@ -19,7 +19,7 @@ use zen_agent_domain::{
     ExecutionOrigin, GrantCoverageRequest, GrantScope, GrantScopeInput, LeaseNonce,
     LeaseOwnerToken, MountAccess, MountRule, NetworkMode, PolicyToolReplayInput, ResourceBinding,
     ResourceIdentity, ResourceLimits, RiskClass, SandboxArtifactIdentity, ScopedApprovalRequestId,
-    ScopedApprovalRequestRecord, SecurityDigest, SessionId, TaskId, ToolCallId,
+    ScopedApprovalRequestRecord, SecurityDigest, SessionId, TaskId, ToolCallId, UserId,
     POLICY_TOOL_ONCE_REASON_CODE, POLICY_TOOL_WORKSPACE_SESSION_POLICY_REVISION,
     POLICY_TOOL_WORKSPACE_SESSION_REASON_CODE,
 };
@@ -728,9 +728,10 @@ async fn consumed_state_survives_restart() -> Result<()> {
     let pool = raw_pool(&database).await?;
     let timestamp = now.format(&Rfc3339)?;
     sqlx::query(
-        "INSERT OR IGNORE INTO sessions(session_id, workspace_id, lifecycle_state, created_at, updated_at) VALUES (?, 'workspace-1', 'ACTIVE', ?, ?)",
+        "INSERT INTO sessions(session_id, owner_id, workspace_id, lifecycle_state, created_at, updated_at) VALUES (?, ?, 'workspace-1', 'ACTIVE', ?, ?)",
     )
     .bind(request.session_id.0.to_string())
+    .bind(UserId::local_single_user().0.to_string())
     .bind(&timestamp)
     .bind(&timestamp)
     .execute(&pool)

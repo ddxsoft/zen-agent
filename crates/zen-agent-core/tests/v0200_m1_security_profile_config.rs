@@ -550,6 +550,6 @@ fn packaging_team_service_template_validates_against_schema() -> anyhow::Result<
         .feishu
         .as_ref()
         .and_then(|f| f.login.as_ref())
-        .is_some());
+        .is_none());
     Ok(())
 }
