@@ -34,23 +34,31 @@ function noteError(code, detail, location) {
 
 /**
  * 去掉笔记文件的 frontmatter，返回正文。
+ * 支持 BOM、空 frontmatter（`---\n---`）以及 EOF 处没有换行的收尾 `---`。
  * bodyStartLine 是正文首字符所在的行号（1-based），供错误定位使用。
  */
 export function stripFrontmatter(text) {
-  const normalized = String(text ?? '').replace(/\r\n?/g, '\n');
-  if (!normalized.startsWith('---\n')) {
+  const normalized = String(text ?? '')
+    .replace(/^\uFEFF/, '')
+    .replace(/\r\n?/g, '\n');
+  const lines = normalized.split('\n');
+  if (lines[0].trimEnd() !== '---') {
     return { body: normalized, hasFrontmatter: false, bodyStartLine: 1 };
   }
-  const end = normalized.indexOf('\n---\n', 4);
-  if (end === -1) {
+  let close = -1;
+  for (let index = 1; index < lines.length; index++) {
+    if (lines[index].trimEnd() === '---') {
+      close = index;
+      break;
+    }
+  }
+  if (close === -1) {
     return { body: normalized, hasFrontmatter: false, bodyStartLine: 1 };
   }
-  const cut = end + 5;
-  const newlines = normalized.slice(0, cut).split('\n').length - 1;
   return {
-    body: normalized.slice(cut),
+    body: lines.slice(close + 1).join('\n'),
     hasFrontmatter: true,
-    bodyStartLine: newlines + 1,
+    bodyStartLine: close + 2,
   };
 }
 
@@ -257,6 +265,16 @@ export async function resolveNotes({
 
     if (inline) {
       const location = inline.location ?? refLocation;
+      if (String(inline.text ?? '').trim() === '') {
+        errors.push(
+          noteError(
+            'empty_note',
+            `empty note [^${id}] in inline definition`,
+            location
+          )
+        );
+        continue;
+      }
       const parsed = parseOrRecord(inline.text, location);
       if (!parsed) continue;
       warnings.push(...parsed.warnings);
@@ -287,11 +305,76 @@ export async function resolveNotes({
 }
 
 /**
+ * 校验 mergeInlineDefinitions 的输入形状，避免把调用方的 bug 变成裸 TypeError。
+ * 形状错误是程序错误而不是书稿错误，直接抛出 ExportError。
+ */
+function assertDefinitionEntry(entry, index) {
+  const label = `inline definition entry #${index + 1}`;
+  if (!entry || typeof entry !== 'object') {
+    throw new ExportError(
+      'invalid_inline_definitions',
+      `${label} is not an object`
+    );
+  }
+  if (typeof entry.file !== 'string' || entry.file === '') {
+    throw new ExportError(
+      'invalid_inline_definitions',
+      `${label} has no file label`
+    );
+  }
+  if (!(entry.definitions instanceof Map)) {
+    throw new ExportError(
+      'invalid_inline_definitions',
+      `${label} for ${entry.file} has no definitions Map`
+    );
+  }
+  for (const [id, definition] of entry.definitions) {
+    if (typeof id !== 'string') {
+      throw new ExportError(
+        'invalid_inline_definitions',
+        `${label} for ${entry.file} has a non-string footnote id`
+      );
+    }
+    if (
+      !definition ||
+      typeof definition !== 'object' ||
+      typeof definition.text !== 'string'
+    ) {
+      throw new ExportError(
+        'invalid_inline_definitions',
+        `${label} [^${id}] in ${entry.file} has no text`
+      );
+    }
+    const { location } = definition;
+    if (
+      location !== undefined &&
+      (typeof location !== 'object' ||
+        location === null ||
+        typeof location.file !== 'string' ||
+        typeof location.line !== 'number')
+    ) {
+      throw new ExportError(
+        'invalid_inline_definitions',
+        `${label} [^${id}] in ${entry.file} has an invalid location`
+      );
+    }
+  }
+}
+
+/**
  * 合并多份内联定义（每个文件一份）。
  * 同一 id 跨文件重复时报 duplicate_inline_definition，并列出两处位置；
  * 保留首次出现的定义。解析器只在单文件内查重，跨文件查重由这里负责。
  */
 export function mergeInlineDefinitions(entries = []) {
+  if (!Array.isArray(entries)) {
+    throw new ExportError(
+      'invalid_inline_definitions',
+      'inline definitions must be an array of entries'
+    );
+  }
+  entries.forEach(assertDefinitionEntry);
+
   const definitions = new Map();
   const origins = new Map();
   const errors = [];

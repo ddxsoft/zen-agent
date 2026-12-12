@@ -369,3 +369,142 @@ test('mergeInlineDefinitions reports cross-file duplicate ids', () => {
   assert.match(merged.errors[0].message, /ch02\.md:5/);
   assert.equal(merged.definitions.get('a').text, '一。');
 });
+
+test('rejects every unsupported construct in sidecar note bodies', async () => {
+  const cases = [
+    ['> 引用一段话。', 'unsupported_blockquote'],
+    ['| a | b |', 'unsupported_table'],
+    ['![图](a.png)', 'unsupported_image'],
+    ['[链接](https://example.com)', 'unsupported_link'],
+    ['```js', 'unsupported_code_fence'],
+    ['<div>块</div>', 'unsupported_html'],
+    ['## 小标题', 'unsupported_heading'],
+    ['---', 'unsupported_thematic_break'],
+    ['见[^b]。', 'invalid_footnote_reference'],
+  ];
+  for (const [body, code] of cases) {
+    const root = await makeBook({ '40_notes/a.md': `---\nid: a\n---\n\n${body}\n` });
+    const result = await resolveNotes({
+      bookRoot: root,
+      refs: [{ id: 'a', location: { file: 'ch01.md', line: 1 } }],
+      inlineDefinitions: new Map(),
+    });
+    assert.equal(
+      result.errors.length,
+      1,
+      `${code} expected one error, got ${result.errors.map((e) => e.code).join(',')}`
+    );
+    const [error] = result.errors;
+    assert.equal(error instanceof ExportError, true);
+    assert.equal(error.code, code);
+    assert.equal(error.location.file, '40_notes/a.md');
+    assert.equal(error.location.line, 5);
+    assert.match(error.message, /40_notes\/a\.md:5/);
+    assert.equal(result.notes.has('a'), false);
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('duplicate reference message lists every location', async () => {
+  const root = await makeBook({});
+  const result = await resolveNotes({
+    bookRoot: root,
+    refs: [
+      { id: 'a', location: { file: 'ch01.md', line: 1 } },
+      { id: 'a', location: { file: 'ch02.md', line: 7 } },
+    ],
+    inlineDefinitions: new Map([
+      ['a', { text: '注。', location: { file: 'ch01.md', line: 9 } }],
+    ]),
+  });
+  const duplicate = result.errors.find((e) => e.code === 'duplicate_reference');
+  assert.equal(duplicate instanceof ExportError, true);
+  assert.match(duplicate.message, /ch01\.md:1/);
+  assert.match(duplicate.message, /ch02\.md:7/);
+  assert.equal(duplicate.location.file, 'ch02.md');
+  assert.equal(duplicate.location.line, 7);
+  await rm(root, { recursive: true, force: true });
+});
+
+test('keeps first-appearance order for repeated references', async () => {
+  const root = await makeBook({});
+  const result = await resolveNotes({
+    bookRoot: root,
+    refs: [
+      { id: 'b', location: { file: 'ch01.md', line: 1 } },
+      { id: 'a', location: { file: 'ch01.md', line: 2 } },
+      { id: 'b', location: { file: 'ch01.md', line: 3 } },
+    ],
+    inlineDefinitions: new Map([
+      ['a', { text: '甲。', location: { file: 'ch01.md', line: 10 } }],
+      ['b', { text: '乙。', location: { file: 'ch01.md', line: 11 } }],
+    ]),
+  });
+  assert.deepEqual(result.order, ['b', 'a']);
+  assert.equal(result.notes.size, 2);
+  assert.equal(result.notes.get('b').source, 'inline');
+  assert.equal(result.notes.get('a').source, 'inline');
+  assert.equal(result.errors.some((e) => e.code === 'duplicate_reference'), true);
+  await rm(root, { recursive: true, force: true });
+});
+
+test('empty inline definition is an empty_note, not an empty paragraph', async () => {
+  const root = await makeBook({});
+  for (const text of ['', '   ', '\n\n']) {
+    const result = await resolveNotes({
+      bookRoot: root,
+      refs: [{ id: 'a', location: { file: 'ch01.md', line: 1 } }],
+      inlineDefinitions: new Map([
+        ['a', { text, location: { file: 'ch01.md', line: 9 } }],
+      ]),
+    });
+    assert.equal(result.errors.some((e) => e.code === 'empty_note'), true);
+    assert.equal(result.notes.has('a'), false);
+  }
+  await rm(root, { recursive: true, force: true });
+});
+
+test('stripFrontmatter strips a leading BOM', () => {
+  const result = stripFrontmatter('\uFEFF---\nid: a\n---\n\n正文');
+  assert.equal(result.hasFrontmatter, true);
+  assert.equal(result.body, '\n正文');
+});
+
+test('stripFrontmatter handles empty frontmatter', () => {
+  const result = stripFrontmatter('---\n---\n\n正文');
+  assert.equal(result.hasFrontmatter, true);
+  assert.equal(result.body, '\n正文');
+});
+
+test('stripFrontmatter handles closing fence at EOF without newline', () => {
+  const result = stripFrontmatter('---\nid: a\n---');
+  assert.equal(result.hasFrontmatter, true);
+  assert.equal(result.body, '');
+});
+
+test('mergeInlineDefinitions throws ExportError for malformed entries', () => {
+  const malformed = [
+    null,
+    {},
+    { file: 'a.md' },
+    { file: 'a.md', definitions: null },
+    { file: 'a.md', definitions: new Map([['a', null]]) },
+    {
+      file: 'a.md',
+      definitions: new Map([['a', { location: { file: 'a.md', line: 1 } }]]),
+    },
+    {
+      file: 'a.md',
+      definitions: new Map([['a', { text: '注。', location: { line: 1 } }]]),
+    },
+  ];
+  for (const entry of malformed) {
+    assert.throws(
+      () => mergeInlineDefinitions([entry]),
+      (error) =>
+        error instanceof ExportError &&
+        error.code === 'invalid_inline_definitions',
+      `expected ExportError for ${JSON.stringify(entry)}`
+    );
+  }
+});
