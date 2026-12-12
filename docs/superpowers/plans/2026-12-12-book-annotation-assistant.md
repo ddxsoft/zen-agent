@@ -163,7 +163,7 @@ def parse_frontmatter(text: str) -> tuple[dict[str, object] | None, str]:
             continue
         if line.startswith("  - "):
             if current != "sources":
-                raise ValueError("unexpected list item")
+                continue
             key, _, value = line[4:].partition(":")
             data["sources"].append({key.strip(): value.strip().strip('"')})
         elif line.startswith("    ") and current == "sources":
