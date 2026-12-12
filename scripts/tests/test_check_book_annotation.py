@@ -160,5 +160,73 @@ class ValidateSkillTests(unittest.TestCase):
             self.assertIn("missing reference heading", result.stdout)
 
 
+FIXTURE = ROOT / "tests" / "fixtures" / "book-annotation"
+
+
+class CheckBookTests(unittest.TestCase):
+    def copy_fixture(self, tmp: str) -> Path:
+        target = Path(tmp) / "book"
+        shutil.copytree(FIXTURE, target)
+        return target
+
+    def test_valid_fixture_passes(self) -> None:
+        result = run("check-book", str(FIXTURE))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("book ok", result.stdout)
+
+    def test_missing_note_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            book = self.copy_fixture(tmp)
+            (book / "40_notes" / "ch01-002.md").unlink()
+            result = run("check-book", str(book))
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("missing note", result.stdout)
+
+    def test_orphan_note_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            book = self.copy_fixture(tmp)
+            source = (book / "40_notes" / "ch01-001.md").read_text(encoding="utf-8")
+            (book / "40_notes" / "ch01-099.md").write_text(
+                source.replace("ch01-001", "ch01-099"), encoding="utf-8"
+            )
+            result = run("check-book", str(book))
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("orphan note", result.stdout)
+
+    def test_direct_quote_mismatch_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            book = self.copy_fixture(tmp)
+            path = book / "40_notes" / "ch01-001.md"
+            text = path.read_text(encoding="utf-8").replace(
+                '    quote: "理性化在这里还不是一个完成的概念"',
+                '    quote: "不存在的引文"',
+            )
+            path.write_text(text, encoding="utf-8")
+            result = run("check-book", str(book))
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("direct quote not found", result.stdout)
+
+    def test_too_long_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            book = self.copy_fixture(tmp)
+            path = book / "40_notes" / "ch01-001.md"
+            path.write_text(
+                path.read_text(encoding="utf-8") + "延伸" * 80,
+                encoding="utf-8",
+            )
+            result = run("check-book", str(book))
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("length", result.stdout)
+
+    def test_duplicate_id_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            book = self.copy_fixture(tmp)
+            source = (book / "40_notes" / "ch01-001.md").read_text(encoding="utf-8")
+            (book / "40_notes" / "ch01-001-copy.md").write_text(source, encoding="utf-8")
+            result = run("check-book", str(book))
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("duplicate id", result.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()

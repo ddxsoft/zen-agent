@@ -23,6 +23,8 @@ REQUIRED_REFERENCES = {
     "references/note-types.md": ["## 释义", "## 考据", "## 互文"],
     "references/style-template.md": ["## 句式禁令", "## 范文"],
 }
+TYPE_LIMITS = {"释义": (60, 120), "考据": (120, 250), "互文": (80, 150)}
+ID_RE = re.compile(r"^ch\d{2}-\d{3}$")
 
 
 def normalize(text: str) -> str:
@@ -136,12 +138,106 @@ def validate_skill(root: Path) -> list[str]:
     return errors
 
 
+def check_book(root: Path) -> list[str]:
+    errors: list[str] = []
+    notes_dir = root / "40_notes"
+    draft_dir = root / "30_draft"
+    source_dir = root / "10_sources" / "txt"
+
+    notes: dict[str, tuple[dict[str, object], str, Path]] = {}
+    for path in sorted(notes_dir.glob("*.md")):
+        try:
+            data, body = parse_frontmatter(path.read_text(encoding="utf-8"))
+        except ValueError as exc:
+            errors.append(f"{path.name}: frontmatter parse error: {exc}")
+            continue
+        if data is None:
+            errors.append(f"{path.name}: missing frontmatter")
+            continue
+        note_id = str(data.get("id", ""))
+        if not ID_RE.match(note_id):
+            errors.append(f"{path.name}: bad id {note_id}")
+            continue
+        if note_id in notes:
+            errors.append(f"duplicate id {note_id}")
+            continue
+        notes[note_id] = (data, body, path)
+
+    manuscript = ""
+    refs: set[str] = set()
+    for path in sorted(draft_dir.rglob("*.md")):
+        text = normalize(path.read_text(encoding="utf-8"))
+        manuscript += text + "\n"
+        refs.update(re.findall(r"\[\^([^\]]+)\]", text))
+
+    for note_id in sorted(set(notes) - refs):
+        errors.append(f"orphan note {note_id}")
+    for note_id in sorted(refs - set(notes)):
+        errors.append(f"missing note {note_id}")
+
+    for note_id, (data, body, path) in notes.items():
+        note_type = str(data.get("type", ""))
+        if note_type not in TYPE_LIMITS:
+            errors.append(f"{note_id}: unknown type {note_type}")
+        else:
+            length = len(re.sub(r"\s+", "", body))
+            low, high = TYPE_LIMITS[note_type]
+            if not (low <= length <= high):
+                errors.append(f"{note_id}: length {length} outside {low}-{high}")
+
+        anchor = str(data.get("anchor", ""))
+        if not anchor:
+            errors.append(f"{note_id}: missing anchor")
+        elif anchor not in manuscript:
+            errors.append(f"{note_id}: anchor not found in manuscript")
+
+        status = str(data.get("status", ""))
+        sources = data.get("sources", [])
+        if not isinstance(sources, list):
+            errors.append(f"{note_id}: sources must be a list")
+            continue
+        if status == "needs-check":
+            if "待核" not in body:
+                errors.append(f"{note_id}: needs-check without 待核")
+        elif not sources:
+            errors.append(f"{note_id}: no sources and not needs-check")
+
+        for source in sources:
+            if not isinstance(source, dict):
+                errors.append(f"{note_id}: source must be an object")
+                continue
+            for key in ("source_id", "locator", "quote", "mode"):
+                if not source.get(key):
+                    errors.append(f"{note_id}: source missing {key}")
+            if source.get("mode") == "direct":
+                source_id = str(source.get("source_id", ""))
+                source_path = source_dir / f"{source_id}.txt"
+                if not source_path.exists():
+                    errors.append(f"{note_id}: missing source file {source_id}.txt")
+                elif str(source.get("quote", "")) not in normalize(
+                    source_path.read_text(encoding="utf-8")
+                ):
+                    errors.append(f"{note_id}: direct quote not found")
+    return errors
+
+
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser()
     sub = parser.add_subparsers(dest="command", required=True)
     validate = sub.add_parser("validate-skill")
     validate.add_argument("skill_dir")
+    book = sub.add_parser("check-book")
+    book.add_argument("book_root")
     args = parser.parse_args(argv)
+
+    if args.command == "check-book":
+        errors = check_book(Path(args.book_root))
+        if errors:
+            for error in errors:
+                print(error)
+            return 1
+        print("book ok")
+        return 0
 
     errors = validate_skill(Path(args.skill_dir))
     if errors:
