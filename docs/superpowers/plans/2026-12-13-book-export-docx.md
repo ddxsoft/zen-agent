@@ -1582,4 +1582,3 @@ git commit -m "docs(export): record v0.28.2 export validation"
 **Placeholder scan:** 计划中的 `<book>`、`<out>` 是 CLI 参数写法；`...` 只出现在 expected error 文本与代码注释中，不是未决需求。
 
 **Type consistency:** `ExportError`、`resolveDocx`、`parseManuscript`、`resolveNotes`、`buildDocxBuffer`、`validateDocx`、`defaultConfig`、`validateConfig` 在任务间命名一致；`notes` Map 的 value 形状在 Task 3/4/6 一致。
-

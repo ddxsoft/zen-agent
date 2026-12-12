@@ -109,7 +109,7 @@ error: config_invalid: unknown field "bogus"; invalid value for "config.lineSpac
 | 配置文件不可读/非对象 | 退出 1，`config_invalid` |
 | 找不到 docx/jszip | 退出 1，`dependency_missing`，给出 `ZEN_DOCX_MODULE` 指引 |
 | docx/jszip 模块结构不对 | 退出 1，`dependency_invalid` |
-| 输出写入失败 | 退出 1，`output_write`，不打印栈 |
+| 输出写入失败 | 退出 1，`output_write`；消息含 `mkdir`/`write`/`rename` 阶段与实际失败路径，不打印栈 |
 | `30_draft/` 无 Markdown | 退出 1，`no_markdown` |
 | 生成后 ZIP/XML 校验失败 | 退出 1，`validate: ...` |
 | 输出已存在 | 拒绝；加 `--force` 覆盖 |

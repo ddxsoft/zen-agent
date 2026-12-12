@@ -198,17 +198,6 @@ function rejectUnsupported(content, location) {
   if (HTML_TAG.test(content)) {
     throw invalid('unsupported_html', 'unsupported html', location);
   }
-  // 行中标题（`这一行## 标题`）与行中列表标记不能静默拼接进段落。
-  if (/(?:^|[^\s#])#{1,6}[ \t]/.test(content)) {
-    throw invalid(
-      'unsupported_heading_form',
-      'unsupported heading form (missing space after #)',
-      location
-    );
-  }
-  if (/(?:^|\s)(?:\d{1,9}[.)]|[*+-])[ \t]+/.test(content)) {
-    throw invalid('unsupported_list', 'unsupported list', location);
-  }
 }
 
 export function parseManuscript(text, fileLabel) {

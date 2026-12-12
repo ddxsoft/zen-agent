@@ -475,25 +475,24 @@ test('rejects every line-start construct in manuscripts with file and line', () 
   }
 });
 
-test('rejects mid-line headings and lists in manuscripts', () => {
-  // 旧行为：`1. 第一项` / `2. 第二项` 被软换行拼成同一段——必须报错而不是焊接。
+test('rejects line-start lists and keeps ordinary prose with dashes', () => {
+  // 行首列表标记必须报错，不能被软换行焊接进上一段。
   const list = captureError(() =>
     parseManuscript('# 第一章\n\n1. 第一项\n2. 第二项', 'ch01.md')
   );
   assertLineStartError(list, { code: 'unsupported_list', file: 'ch01.md', line: 3 });
 
-  const bullet = captureError(() => parseManuscript('前文\n- 甲', 'ch01.md'));
-  assertLineStartError(bullet, { code: 'unsupported_list', file: 'ch01.md', line: 2 });
-
-  const heading = captureError(() =>
-    parseManuscript('# 第一章\n\n这一行## 标题', 'ch01.md')
-  );
-  assertLineStartError(heading, { code: 'unsupported_heading_form', file: 'ch01.md', line: 3 });
-
   const blockquoted = captureError(() =>
     parseManuscript('> 引用\n> - 甲', 'ch01.md')
   );
   assertLineStartError(blockquoted, { code: 'unsupported_list', file: 'ch01.md', line: 2 });
+
+  // 行中的 `-`、`*`、`#`、下划线不是列表/标题/强调，不能误报。
+  const prose = parseManuscript(
+    '# 第一章\n\n甲 - 乙，C# 语言，snake_case 与 a * b。\n\n正文[^a][^b]。\n\n正文[^ch01_001_a]。',
+    'ch01.md'
+  );
+  assert.equal(prose.blocks.length, 4);
 });
 
 test('rejects underscore emphasis, inline code, strikethrough and reference links', () => {
@@ -511,9 +510,9 @@ test('rejects underscore emphasis, inline code, strikethrough and reference link
   }
 });
 
-test('rejects mid-line headings and lists inside note bodies', async () => {
+test('rejects line-start headings and lists inside note bodies', async () => {
   for (const [body, code] of [
-    ['这一行## 标题', 'unsupported_heading_form'],
+    ['## 标题', 'unsupported_heading'],
     ['- 项', 'unsupported_list'],
     ['1. 第一项', 'unsupported_list'],
   ]) {
@@ -961,13 +960,13 @@ test('cli rejects line-start lists and lines inside note bodies end to end', asy
   const note = path.join(root, '40_notes', 'ch01-003.md');
   await writeFile(
     note,
-    `${await readFile(note, 'utf8')}\n这一行## 标题\n`,
+    `${await readFile(note, 'utf8')}\n## 标题\n`,
     'utf8'
   );
   const out = path.join(root, 'out', 'book.docx');
   const result = runCli(['--book', root, '--out', out]);
   assert.equal(result.status, 1, result.stdout + result.stderr);
-  assert.match(result.stderr, /unsupported_heading_form/);
+  assert.match(result.stderr, /unsupported_heading/);
   assert.match(result.stderr, /40_notes\/ch01-003\.md:9/);
   await assert.rejects(readFile(out));
   await rm(root, { recursive: true, force: true });

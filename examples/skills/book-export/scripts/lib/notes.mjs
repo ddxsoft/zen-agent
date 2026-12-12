@@ -62,19 +62,9 @@ function rejectUnsupportedLine(line, location) {
   rejectUnsupportedLineStart(line, location, NOTE_CONTEXT);
   rejectUnsupportedInline(line, location, NOTE_CONTEXT);
 
-  // 行首标题（`## 标题`）在注文里不允许；行中标题（`这一行## 标题`）同样不能静默拼接。
+  // 行首标题（`## 标题`）在注文里不允许；行中 `#`（如 `C#`）按普通文本处理。
   if (/^\s*#{1,6}[ \t]+/.test(line)) {
     throw noteError('unsupported_heading', 'unsupported heading in note', location);
-  }
-  if (/(?:^|[^\s#])#{1,6}[ \t]/.test(line)) {
-    throw noteError(
-      'unsupported_heading_form',
-      'unsupported heading form in note',
-      location
-    );
-  }
-  if (/(?:^|\s)(?:\d{1,9}[.)]|[*+-])[ \t]+/.test(line)) {
-    throw noteError('unsupported_list', 'unsupported list in note', location);
   }
 }
 
