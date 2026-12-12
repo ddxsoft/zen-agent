@@ -8,15 +8,16 @@ const ASCII_CHAR = /[\x20-\x7E]/;
 const FENCE_LINE = /^\s*(?:```|~~~)/;
 const HEADING_LINE = /^(#{1,6})[ \t]+(.*)$/;
 const BLOCKQUOTE_LINE = /^ {0,3}> ?(.*)$/;
-const DEFINITION_LINE = /^ {0,3}\[\^([A-Za-z0-9_-]+)\]:[ \t]*(.*)$/;
+const DEFINITION_LINE = /^ {0,3}\[\^([A-Za-z0-9_-]+)\][:：][ \t]*(.*)$/;
 const IMAGE_INLINE = /!\[[^\]]*\]/;
 const LINK_INLINE = /\[[^\]]*\]\([^)]*\)/;
 const HTML_TAG = /<\/?[A-Za-z][A-Za-z0-9-]*(?:\s[^>]*)?>/;
 // GFM 表格分隔行，即使没有首尾竖线也算表格。
 const TABLE_DELIMITER = /^\s*\|?(?:\s*:?-{3,}:?\s*\|)+\s*:?-{3,}:?\s*\|?\s*$/;
-const THEMATIC_BREAK = /^\s*-{3,}\s*$/;
+const THEMATIC_BREAK = /^(?:(?:\*[ \t]*){3,}|(?:_[ \t]*){3,}|(?:-[ \t]*){3,})$/;
 // 形似脚注定义但 id 不合法的行，必须报错而不是降级成段落。
-const DEFINITION_SHAPE = /^ {0,3}\[\^[^\]]*\]\s*:/;
+// 冒号必须紧跟 `]`：`[^a] : 注` 是普通引用 + 文本。
+const DEFINITION_SHAPE = /^ {0,3}\[\^[^\]]*\][:：]/;
 const FOOTNOTE_FRAGMENT = /\[\^[^\]]*\]?/;
 const INLINE_TOKEN = /(\*\*\*[^*]+\*\*\*|\*\*[^*]+\*\*|\*[^*]+\*|\[\^[A-Za-z0-9_-]+\])/g;
 
@@ -64,6 +65,24 @@ function joinLines(items) {
 }
 
 /**
+ * 解析强调标记内部的文本：普通文本继承强调样式，脚注引用原样保留。
+ * 不支持嵌套强调；当前 token 正则的 [^*]+ 已排除 `*`，此处是防御性检查。
+ */
+function parseEmphasisBody(content, style, location, lineAt) {
+  if (content.includes('*')) {
+    throw invalid(
+      'unsupported_nested_emphasis',
+      'unsupported nested emphasis',
+      location
+    );
+  }
+  const inner = parseInline(content, location, lineAt);
+  return inner.runs.map((run) =>
+    run.kind === 'footnoteRef' ? run : { kind: 'text', text: run.text, ...style }
+  );
+}
+
+/**
  * 解析一段行内文本。
  * location 是段落起点；lineAt 可选，用于把脚注引用定位到具体行。
  */
@@ -100,6 +119,10 @@ export function parseInline(text, location = FALLBACK_LOCATION, lineAt = null) {
     pushText(value);
   };
 
+  // 强调内部按偏移重定位，使内部的脚注引用仍能拿到真实行号。
+  const shiftLineAt = (base) =>
+    lineAt ? (innerIndex) => lineAt(base + innerIndex) : null;
+
   let cursor = 0;
   for (const match of source.matchAll(INLINE_TOKEN)) {
     const index = match.index;
@@ -113,11 +136,32 @@ export function parseInline(text, location = FALLBACK_LOCATION, lineAt = null) {
         location: { file: location.file, line },
       });
     } else if (token.startsWith('***')) {
-      runs.push({ kind: 'text', text: token.slice(3, -3), bold: true, italic: true });
+      runs.push(
+        ...parseEmphasisBody(
+          token.slice(3, -3),
+          { bold: true, italic: true },
+          location,
+          shiftLineAt(index + 3)
+        )
+      );
     } else if (token.startsWith('**')) {
-      runs.push({ kind: 'text', text: token.slice(2, -2), bold: true });
+      runs.push(
+        ...parseEmphasisBody(
+          token.slice(2, -2),
+          { bold: true },
+          location,
+          shiftLineAt(index + 2)
+        )
+      );
     } else {
-      runs.push({ kind: 'text', text: token.slice(1, -1), italic: true });
+      runs.push(
+        ...parseEmphasisBody(
+          token.slice(1, -1),
+          { italic: true },
+          location,
+          shiftLineAt(index + 1)
+        )
+      );
     }
     cursor = index + token.length;
   }
@@ -203,7 +247,7 @@ export function parseManuscript(text, fileLabel) {
     const quoteMatch = BLOCKQUOTE_LINE.exec(line);
     const content = quoteMatch ? quoteMatch[1] : line;
 
-    if (THEMATIC_BREAK.test(content)) {
+    if (THEMATIC_BREAK.test(content.trim())) {
       throw invalid(
         'unsupported_thematic_break',
         'unsupported thematic break',
