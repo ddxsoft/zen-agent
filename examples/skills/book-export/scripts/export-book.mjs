@@ -39,13 +39,17 @@ export async function walkMarkdown(root) {
   return result.sort((a, b) => a.rel.localeCompare(b.rel));
 }
 
-/** 读取并校验版式配置；缺失配置文件时使用默认值。 */
-export async function loadConfig(configPath) {
+/** 读取并校验版式配置；默认路径缺失时使用默认值，显式 --config 缺失则报错。 */
+export async function loadConfig(configPath, { required = false } = {}) {
   let raw = {};
   try {
     raw = JSON.parse(await readFile(configPath, 'utf8'));
   } catch (error) {
-    if (error.code !== 'ENOENT') {
+    if (error.code === 'ENOENT') {
+      if (required) {
+        throw new ExportError('config_missing', `配置文件不存在：${configPath}`);
+      }
+    } else {
       throw new ExportError('config_invalid', `配置文件无法读取：${configPath}`);
     }
   }
@@ -63,6 +67,14 @@ function formatError(error) {
   return `error: ${error.code ?? 'export'}: ${error.message}${location}`;
 }
 
+/** 把落盘阶段的 I/O 错误收进 ExportError 契约，避免裸栈。 */
+function outputWriteError(target, error) {
+  const message = String(error?.message ?? error);
+  const code = error?.code;
+  const detail = code && !message.startsWith(`${code}:`) ? `${code}: ${message}` : message;
+  return new ExportError('output_write', `写入输出失败：${target}（${detail}）`);
+}
+
 function headingTexts(blocks) {
   return blocks
     .filter((block) => block.kind === 'heading')
@@ -74,8 +86,8 @@ function headingTexts(blocks) {
     );
 }
 
-async function exportBook({ bookRoot, outPath, configPath, force, env }) {
-  const config = await loadConfig(configPath);
+async function exportBook({ bookRoot, outPath, configPath, configRequired, force, env }) {
+  const config = await loadConfig(configPath, { required: configRequired });
 
   if (!force) {
     try {
@@ -177,14 +189,18 @@ async function exportBook({ bookRoot, outPath, configPath, force, env }) {
     return 1;
   }
 
-  await mkdir(path.dirname(outPath), { recursive: true });
+  try {
+    await mkdir(path.dirname(outPath), { recursive: true });
+  } catch (error) {
+    throw outputWriteError(outPath, error);
+  }
   const tempPath = `${outPath}.tmp-${process.pid}`;
   try {
     await writeFile(tempPath, buffer);
     await rename(tempPath, outPath);
   } catch (error) {
-    await rm(tempPath, { force: true });
-    throw error;
+    await rm(tempPath, { force: true }).catch(() => {});
+    throw outputWriteError(outPath, error);
   }
 
   const chapters = blocks.filter(
@@ -233,6 +249,7 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
       bookRoot,
       outPath,
       configPath,
+      configRequired: Boolean(values.config),
       force: values.force,
       env,
     });

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { cp, mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises';
+import { cp, mkdtemp, mkdir, access, readFile, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import {
@@ -692,6 +692,47 @@ test('cli reports missing docx module with ZEN_DOCX_MODULE hint', async () => {
     ZEN_DOCX_MODULE: path.join(root, 'missing-docx'),
   });
   assert.equal(result.status, 1);
-  assert.match(result.stdout + result.stderr, /ZEN_DOCX_MODULE|docx/);
+  assert.match(result.stdout + result.stderr, /ZEN_DOCX_MODULE/);
+  await rm(root, { recursive: true, force: true });
+});
+
+test('cli reports output_write without a stack trace when out cannot be created', async () => {
+  const root = await copyFixture();
+  const blocker = path.join(root, 'blocked');
+  await writeFile(blocker, 'not a directory', 'utf8');
+  const out = path.join(blocker, 'book.docx');
+  const result = runCli(['--book', root, '--out', out, '--force']);
+  assert.equal(result.status, 1);
+  assert.match(result.stdout + result.stderr, /error: output_write/);
+  assert.doesNotMatch(result.stdout + result.stderr, /^ {4}at /m);
+  await rm(root, { recursive: true, force: true });
+});
+
+test('cli usage error exits 2 with a usage line', () => {
+  const result = runCli([]);
+  assert.equal(result.status, 2);
+  assert.match(result.stdout + result.stderr, /usage: export-book\.mjs/);
+});
+
+test('cli exports to default out path and prints summary', async () => {
+  const root = await copyFixture();
+  const result = runCli(['--book', root]);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  await access(path.join(root, '60_export', 'book.docx'));
+  assert.match(result.stdout, /exported: /);
+  assert.match(result.stdout, /chapters: 2/);
+  assert.match(result.stdout, /footnotes: 4/);
+  assert.match(result.stdout, /warnings: 1/);
+  await rm(root, { recursive: true, force: true });
+});
+
+test('cli rejects an explicit missing config instead of using defaults', async () => {
+  const root = await copyFixture();
+  const config = path.join(root, '00_meta', 'missing-export.json');
+  const out = path.join(root, '60_export', 'book.docx');
+  const result = runCli(['--book', root, '--config', config]);
+  assert.equal(result.status, 1);
+  assert.match(result.stdout + result.stderr, /config_missing/);
+  await assert.rejects(readFile(out));
   await rm(root, { recursive: true, force: true });
 });
