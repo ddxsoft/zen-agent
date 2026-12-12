@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
+import { spawnSync } from 'node:child_process';
+import { cp, mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import {
@@ -591,4 +592,106 @@ test('preserves italics and bold-italic when packing docx runs', async () => {
   assert.doesNotMatch(italicRun, /<w:b\/>/);
   assert.match(boldItalicRun, /<w:b\/>/);
   assert.match(boldItalicRun, /<w:i\/>/);
+});
+
+const CLI = path.resolve('examples/skills/book-export/scripts/export-book.mjs');
+const FIXTURE = path.resolve('tests/fixtures/book-export');
+
+function runCli(args, env = process.env) {
+  return spawnSync(process.execPath, [CLI, ...args], { encoding: 'utf8', env });
+}
+
+async function copyFixture() {
+  const root = await mkdtemp(path.join(tmpdir(), 'zen-export-'));
+  await cp(FIXTURE, root, { recursive: true });
+  return root;
+}
+
+test('cli exports fixture to docx with footnotes', async () => {
+  const root = await copyFixture();
+  const out = path.join(root, 'out', 'book.docx');
+  const result = runCli(['--book', root, '--out', out]);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  const buffer = await readFile(out);
+  const errors = await validateDocx({
+    jszip: modules.jszip,
+    buffer,
+    expected: { footnoteCount: 4, headings: ['第一章', '第二章'] },
+  });
+  assert.deepEqual(errors, []);
+  await rm(root, { recursive: true, force: true });
+});
+
+test('cli reports missing note and writes nothing', async () => {
+  const root = await copyFixture();
+  await rm(path.join(root, '40_notes', 'ch01-003.md'));
+  const out = path.join(root, 'out', 'book.docx');
+  const result = runCli(['--book', root, '--out', out]);
+  assert.equal(result.status, 1);
+  assert.match(result.stdout + result.stderr, /missing note/);
+  await assert.rejects(readFile(out));
+  await rm(root, { recursive: true, force: true });
+});
+
+test('cli rejects unknown config field', async () => {
+  const root = await copyFixture();
+  await writeFile(path.join(root, '00_meta', 'export.json'), '{"nope":1}', 'utf8');
+  const result = runCli(['--book', root]);
+  assert.equal(result.status, 1);
+  assert.match(result.stdout + result.stderr, /unknown field/);
+  await rm(root, { recursive: true, force: true });
+});
+
+test('cli refuses overwrite without --force', async () => {
+  const root = await copyFixture();
+  const out = path.join(root, 'out', 'book.docx');
+  assert.equal(runCli(['--book', root, '--out', out]).status, 0);
+  const second = runCli(['--book', root, '--out', out]);
+  assert.equal(second.status, 1);
+  assert.match(second.stdout + second.stderr, /exists/);
+  assert.equal(runCli(['--book', root, '--out', out, '--force']).status, 0);
+  await rm(root, { recursive: true, force: true });
+});
+
+test('cli warns on unreferenced note', async () => {
+  const root = await copyFixture();
+  const out = path.join(root, 'out', 'book.docx');
+  const result = runCli(['--book', root, '--out', out]);
+  assert.equal(result.status, 0);
+  assert.match(result.stdout, /unreferenced note ch02-999/);
+  await rm(root, { recursive: true, force: true });
+});
+
+test('cli rejects footnote in heading, duplicate reference, empty note', async () => {
+  for (const [caseName, mutation, pattern] of [
+    ['heading', '# 标题[^x]\n', /footnote in heading/],
+    ['duplicate', '\n\n再次引用[^ch01-001]。\n', /duplicate (?:footnote )?reference/],
+    ['empty', '', /empty note/],
+  ]) {
+    const root = await copyFixture();
+    if (caseName === 'heading') {
+      const file = path.join(root, '30_draft', 'ch01', '01.md');
+      await writeFile(file, (await readFile(file, 'utf8')) + '\n' + mutation, 'utf8');
+    } else if (caseName === 'duplicate') {
+      const file = path.join(root, '30_draft', 'ch01', '01.md');
+      await writeFile(file, (await readFile(file, 'utf8')) + mutation, 'utf8');
+    } else {
+      await writeFile(path.join(root, '40_notes', 'ch01-001.md'), '---\nid: ch01-001\n---\n\n', 'utf8');
+    }
+    const result = runCli(['--book', root]);
+    assert.equal(result.status, 1);
+    assert.match(result.stdout + result.stderr, pattern);
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('cli reports missing docx module with ZEN_DOCX_MODULE hint', async () => {
+  const root = await copyFixture();
+  const result = runCli(['--book', root], {
+    ...process.env,
+    ZEN_DOCX_MODULE: path.join(root, 'missing-docx'),
+  });
+  assert.equal(result.status, 1);
+  assert.match(result.stdout + result.stderr, /ZEN_DOCX_MODULE|docx/);
+  await rm(root, { recursive: true, force: true });
 });
