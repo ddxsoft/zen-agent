@@ -14,6 +14,10 @@ const LINK_INLINE = /\[[^\]]*\]\([^)]*\)/;
 const HTML_TAG = /<\/?[A-Za-z][A-Za-z0-9-]*(?:\s[^>]*)?>/;
 // GFM 表格分隔行，即使没有首尾竖线也算表格。
 const TABLE_DELIMITER = /^\s*\|?(?:\s*:?-{3,}:?\s*\|)+\s*:?-{3,}:?\s*\|?\s*$/;
+const THEMATIC_BREAK = /^\s*-{3,}\s*$/;
+// 形似脚注定义但 id 不合法的行，必须报错而不是降级成段落。
+const DEFINITION_SHAPE = /^ {0,3}\[\^[^\]]*\]\s*:/;
+const FOOTNOTE_FRAGMENT = /\[\^[^\]]*\]?/;
 const INLINE_TOKEN = /(\*\*\*[^*]+\*\*\*|\*\*[^*]+\*\*|\*[^*]+\*|\[\^[A-Za-z0-9_-]+\])/g;
 
 const FALLBACK_LOCATION = { file: '<inline>', line: 1 };
@@ -28,6 +32,11 @@ function invalid(code, detail, location) {
     `${detail} at ${location.file}:${location.line}`,
     location
   );
+}
+
+function footnoteFragment(value) {
+  const match = FOOTNOTE_FRAGMENT.exec(value);
+  return match ? match[0] : '[^';
 }
 
 /** 软换行：两侧都是 ASCII 时才补空格，中文直接相连。 */
@@ -67,13 +76,26 @@ export function parseInline(text, location = FALLBACK_LOCATION, lineAt = null) {
     if (value !== '') runs.push({ kind: 'text', text: value });
   };
 
-  // 未配对的星号按字面保留，只告警，不阻断导出。
-  const pushLiteral = (value) => {
+  // 未配对的星号按字面保留，只告警；非法脚注引用必须报错，不能当正文文本。
+  // 行号取违规标记自身的位置，而不是所在段落的首行。
+  const pushLiteral = (value, index) => {
     if (value === '') return;
-    if (value.includes('*')) {
-      warnings.push(
-        `unmatched emphasis marker at ${location.file}:${location.line}`
+    const lineFor = (offset) => ({
+      file: location.file,
+      line: lineAt ? lineAt(index + offset) : location.line,
+    });
+    const footnoteOffset = value.indexOf('[^');
+    if (footnoteOffset >= 0) {
+      throw invalid(
+        'invalid_footnote_reference',
+        `invalid footnote reference ${footnoteFragment(value)}`,
+        lineFor(footnoteOffset)
       );
+    }
+    const starOffset = value.indexOf('*');
+    if (starOffset >= 0) {
+      const at = lineFor(starOffset);
+      warnings.push(`unmatched emphasis marker at ${at.file}:${at.line}`);
     }
     pushText(value);
   };
@@ -81,7 +103,7 @@ export function parseInline(text, location = FALLBACK_LOCATION, lineAt = null) {
   let cursor = 0;
   for (const match of source.matchAll(INLINE_TOKEN)) {
     const index = match.index;
-    pushLiteral(source.slice(cursor, index));
+    pushLiteral(source.slice(cursor, index), cursor);
     const token = match[0];
     if (token.startsWith('[^')) {
       const line = lineAt ? lineAt(index) : location.line;
@@ -99,7 +121,7 @@ export function parseInline(text, location = FALLBACK_LOCATION, lineAt = null) {
     }
     cursor = index + token.length;
   }
-  pushLiteral(source.slice(cursor));
+  pushLiteral(source.slice(cursor), cursor);
 
   return { runs, warnings };
 }
@@ -107,8 +129,8 @@ export function parseInline(text, location = FALLBACK_LOCATION, lineAt = null) {
 /** 段落/引用块内不允许的块级或行内语法。 */
 function rejectUnsupported(content, location) {
   if (!content) return;
-  const pipes = (content.match(/\|/g) ?? []).length;
-  if (/^\s*\|/.test(content) || pipes >= 2 || TABLE_DELIMITER.test(content)) {
+  // 只有行首竖线或 GFM 分隔行才是表格；正文里的 a|b|c 不误判。
+  if (/^\s*\|/.test(content) || TABLE_DELIMITER.test(content)) {
     throw invalid('unsupported_table', 'unsupported table', location);
   }
   if (IMAGE_INLINE.test(content)) {
@@ -181,6 +203,14 @@ export function parseManuscript(text, fileLabel) {
     const quoteMatch = BLOCKQUOTE_LINE.exec(line);
     const content = quoteMatch ? quoteMatch[1] : line;
 
+    if (THEMATIC_BREAK.test(content)) {
+      throw invalid(
+        'unsupported_thematic_break',
+        'unsupported thematic break',
+        location
+      );
+    }
+
     if (FENCE_LINE.test(content)) {
       throw invalid(
         'unsupported_code_fence',
@@ -195,7 +225,23 @@ export function parseManuscript(text, fileLabel) {
       if (definition) {
         flushParagraph();
         flushQuote();
-        const [, id, body] = definition;
+        const [, id, rawBody] = definition;
+        const body = rawBody.trim();
+        if (body === '') {
+          throw invalid(
+            'empty_footnote_definition',
+            `empty inline footnote definition [^${id}]`,
+            location
+          );
+        }
+        if (body.includes('[^')) {
+          throw invalid(
+            'invalid_footnote_reference',
+            `invalid footnote reference ${footnoteFragment(body)}`,
+            location
+          );
+        }
+        rejectUnsupported(body, location);
         if (inlineDefinitions.has(id)) {
           throw invalid(
             'duplicate_inline_definition',
@@ -203,8 +249,15 @@ export function parseManuscript(text, fileLabel) {
             location
           );
         }
-        inlineDefinitions.set(id, { text: body.trim(), location });
+        inlineDefinitions.set(id, { text: body, location });
         continue;
+      }
+      if (DEFINITION_SHAPE.test(line)) {
+        throw invalid(
+          'invalid_footnote_reference',
+          `invalid footnote definition ${footnoteFragment(line)}`,
+          location
+        );
       }
     }
 
