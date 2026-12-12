@@ -59,6 +59,14 @@ WebAuthn 有独立的断言 API。当前产品尚未实施操作员公钥登记�
 
 当前提交入口仅依据监听器与对端是否回环，把普通回环客户端和本地交互客户端归为同一个来源。文件审批准入还会从持久化会话限制重建 `TrustedIngressContext`，未保留能证明本次本地交互的服务端凭据。ACP、频道、调度及远程来源已有独立限制。普通脚本与 CLI/TUI 在同一回环接口上的交互区分仍没有实证。按计划阈值，自动签发和复用不得启用。自动 grant ID、配置降级后的旧 grant 拒绝与重授新 ID 未验证。
 
+### 补测 · 真实 gRPC 调用来源
+
+基线 `856b4729`，Windows 主工作区，包含 v0.27.3。`cargo test -p zen-agent-service --features test-support --test v0280_workspace_ingress_probe --test v0200_m6_ingress_transport_contract` 最终退出 `0`，新 gRPC 探针 1 项和传输回归 2 项通过。初次运行因配置缺少 `bind_address` 退出 `101`，补齐后默认测试线程出现 `STATUS_STACK_OVERFLOW`。用 `RUST_MIN_STACK=16777216` 复核通过后，给测试本身分配独立 16 MiB 线程栈，最终运行无需该环境变量。
+
+真实回环服务使用临时工作区与 fenced SQLite。正式客户端首次写入停在 `WAITING_APPROVAL`，人工批准 Session 后落盘。随后用新的原始 gRPC 连接提交同一会话的第二个写入，请求未携带交互能力、CLI 状态或本地确认凭据，仍通过现有人工 grant 完成。SQLite 只存在一条 grant，`use_count=1`，原会话的 `REQUESTED`、`APPROVED`、`CONSUMED` 各两条。用同一原始客户端提交另一会话的写入仍为 `WAITING_APPROVAL`，文件未落盘。
+
+该实测证实普通回环客户端可在原会话复用人工授权。当前路径仍缺少独立的本次交互证明，P0-3 的自动授权部分保持 **BLOCKED**。
+
 ## P0-4 撤销、自动批准和执行领取
 
 基线为 `15b12305`，包含 v0.27.3。状态 **BLOCKED**。
