@@ -1105,6 +1105,7 @@ pub(super) fn map_task_event_snapshot(
 pub(super) fn map_task_control_error(error: anyhow::Error) -> tonic::Status {
     let message = error.to_string();
     match message.as_str() {
+        "subagent.not_found_or_forbidden" => tonic::Status::not_found(message),
         "task not found" => tonic::Status::not_found("task not found"),
         "task already terminal" => tonic::Status::failed_precondition("task already terminal"),
         "task cannot be canceled while executing" => {

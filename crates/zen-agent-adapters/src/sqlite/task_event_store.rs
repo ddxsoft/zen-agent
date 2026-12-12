@@ -90,6 +90,10 @@ fn parse_task_event_kind(value: &str) -> Result<TaskEventKind> {
     match value {
         "TaskCreated" => Ok(TaskEventKind::TaskCreated),
         "TaskTransitioned" => Ok(TaskEventKind::TaskTransitioned),
+        "subagent.spawn.requested" => Ok(TaskEventKind::SubagentSpawnRequested),
+        "subagent.spawn.decided" => Ok(TaskEventKind::SubagentSpawnDecided),
+        "subagent.state_changed" => Ok(TaskEventKind::SubagentStateChanged),
+        "subagent.dispatch.committed" => Ok(TaskEventKind::SubagentDispatchCommitted),
         _ => Err(anyhow!("unknown task event_kind: {value}")),
     }
 }

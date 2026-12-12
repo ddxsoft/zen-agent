@@ -7,7 +7,7 @@ use zen_agent_domain::{
     EffectiveToolNamePolicy, ModelAttemptIdentity, ModelReliabilityPolicy,
 };
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ModelRouteScope {
     pub session_id: Option<String>,
     pub project_id: Option<String>,
@@ -29,7 +29,7 @@ pub fn current_model_route_scope() -> Option<ModelRouteScope> {
     MODEL_ROUTE_SCOPE.try_with(Clone::clone).ok()
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ModelRouteDescriptor {
     pub route_id: String,
     pub provider: String,

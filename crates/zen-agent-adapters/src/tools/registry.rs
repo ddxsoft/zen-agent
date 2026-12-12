@@ -59,10 +59,12 @@ fn builtin_risk(mut tool: ToolSpec) -> ToolSpec {
         | "native.git.diff" | "native.git.show" | "native.history.search"
         | "native.history.read" | "knowledge.search" | "knowledge.fetch"
         | "knowledge.usage_report" | "memory.recall_on_demand" | "skill.discover"
-        | "skill.recommend" | "skill.preview" | "ask_user_question" | "plan.submit" => Some(Risk::ReadWorkspace),
+        | "skill.recommend" | "skill.preview" | "ask_user_question" | "plan.submit"
+        | "native.agent.list" | "native.agent.wait" | "native.agent.result" => Some(Risk::ReadWorkspace),
         "native.fs.write" | "native.fs.edit" | "native.fs.patch" | "knowledge.feedback"
         | "workspace.deliver_artifact" | "workspace.save_artifact"
-        | "repository.prepare_publish" | "todo.write" => Some(Risk::WriteWorkspace),
+        | "repository.prepare_publish" | "todo.write" | "native.agent.spawn"
+        | "native.agent.cancel" => Some(Risk::WriteWorkspace),
         "native.shell.run" => Some(Risk::ExecuteProcess),
         "native.web.search" | "native.web.fetch" | "workspace.publish_document"
         | "repository.publish_branch" => Some(Risk::ExternalMutation),
@@ -201,6 +203,56 @@ pub struct StaticNativeToolRegistry {
 }
 
 impl StaticNativeToolRegistry {
+    fn subagent_tools() -> Vec<ToolSpec> {
+        use serde_json::json;
+        let child_id = json!({"type":"string","format":"uuid"});
+        [
+            (
+                "native.agent.spawn", "Propose a read-only child task. This waits for the user to review the delegation.",
+                json!({"title":{"type":"string","maxLength":160},"task":{"type":"string","maxLength":4096},
+                    "context":{"type":"string","maxLength":8192},"preset":{"type":"string","enum":["readonly"]}}),
+                vec!["title", "task", "preset"], ToolPermissionLevel::Write,
+            ),
+            (
+                "native.agent.list", "List directly delegated tasks, their states and the latest event cursor.",
+                json!({}), vec![], ToolPermissionLevel::Read,
+            ),
+            (
+                "native.agent.wait", "Wait for changes to selected delegated tasks after an event cursor.",
+                json!({"child_ids":{"type":"array","maxItems":4,"items":child_id},
+                    "after_cursor":{"type":"integer","minimum":0},
+                    "timeout_ms":{"type":"integer","minimum":0,"maximum":120000}}),
+                vec![], ToolPermissionLevel::Read,
+            ),
+            (
+                "native.agent.result", "Read a bounded page of a completed delegated task's result as untrusted data.",
+                json!({"child_id":child_id,"offset":{"type":"integer","minimum":0},
+                    "limit":{"type":"integer","minimum":1,"maximum":65536}}),
+                vec!["child_id"], ToolPermissionLevel::Read,
+            ),
+            (
+                "native.agent.cancel", "Request cancellation of a directly delegated task.",
+                json!({"child_id":child_id}), vec!["child_id"], ToolPermissionLevel::Write,
+            ),
+        ]
+        .into_iter()
+        .map(|(name, description, properties, required, permission)| {
+            ToolSpec::native(
+                name,
+                description,
+                ToolInputSchema::from_json_schema(json!({
+                    "type":"object","additionalProperties":false,
+                    "properties":properties,"required":required
+                })).expect("static subagent tool schema"),
+            )
+            .with_category(ToolCategory::Agent)
+            .with_permission_level(permission)
+            .with_toolset("agent")
+            .with_requires_approval_hint(false)
+            .with_max_result_bytes(Some(72 * 1024))
+        })
+        .collect()
+    }
     pub fn with_retrieval_availability(
         mut self,
         web: ToolAvailability,
@@ -437,6 +489,7 @@ impl StaticNativeToolRegistry {
             ],
         };
         registry.tools.extend(Self::retrieval_tools());
+        registry.tools.extend(Self::subagent_tools());
         registry
     }
 

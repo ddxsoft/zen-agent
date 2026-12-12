@@ -334,6 +334,7 @@ impl RuntimeKnowledgeDeps {
 /// via `build_runtime_architecture`; later milestones can fold `.with_*()` state here.
 #[derive(Clone, Default)]
 pub struct RuntimeDependencyConfig {
+    subagents: zen_agent_core::SubagentProfileConfig,
     maintenance: Option<Option<crate::RuntimeMaintenanceDeps>>,
     team_enforced: bool,
     team_model_max_output_tokens: Option<u32>,
@@ -539,6 +540,11 @@ impl RuntimeBuilder {
     /// Trusted operator cap, applied to every team model attempt.
     pub fn with_team_model_max_output_tokens(mut self, tokens: u32) -> Self {
         self.config.team_model_max_output_tokens = Some(tokens);
+        self
+    }
+
+    pub fn with_subagents(mut self, config: zen_agent_core::SubagentProfileConfig) -> Self {
+        self.config.subagents = config;
         self
     }
 
@@ -1316,6 +1322,8 @@ impl RuntimeBuilder {
 
     fn runtime_options(self) -> RuntimeOptions {
         RuntimeOptions {
+            subagents: self.config.subagents,
+            subagent_runs: None,
             maintenance_explicit: self.config.maintenance.is_some(),
             maintenance: self
                 .config
@@ -2073,6 +2081,7 @@ fn apply_sqlite_store_option_defaults(
     store: &SqliteRuntimeStateStore,
 ) {
     let shared = Arc::new(store.clone());
+    runtime_options.subagent_runs = Some(shared.clone());
     if runtime_options.team_stores.is_none() {
         runtime_options.team_stores = Some(zen_agent_ports::TeamWorkspaceStoreBundle::from_store(
             shared.clone(),

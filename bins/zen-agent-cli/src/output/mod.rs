@@ -89,6 +89,31 @@ fn safe_model_terminal_message(category: &str) -> &'static str {
 }
 
 pub fn format_runtime_event_line(event: &client::RuntimeEventSnapshot) -> String {
+    if event.event_type == "subagent.spawn.requested" {
+        if let Ok(payload) = serde_json::from_str::<serde_json::Value>(&event.payload_json) {
+            if let Some(plan) = payload["plan_id"].as_str().and_then(|id| uuid::Uuid::parse_str(id).ok()) {
+                let preview = &payload["operator_preview"];
+                let title = preview["title"].as_str().unwrap_or_default();
+                let title = title.replace(char::is_control, " ");
+                let safe_title = zen_agent_presentation::redact_conversation_stream_text(&title).0;
+                let mut details = if safe_title.is_empty() {
+                    format!("delegation plan {plan} awaits review")
+                } else {
+                    format!("delegation plan {plan} awaits review (readonly): {safe_title}")
+                };
+                let route = preview["model"].as_str().unwrap_or_default().replace(char::is_control, " ");
+                let route = zen_agent_presentation::redact_conversation_stream_text(&route).0;
+                if let (Some(steps), Some(input), Some(output)) = (
+                    preview["limit"]["model_steps"].as_u64(),
+                    preview["limit"]["input_tokens"].as_u64(),
+                    preview["limit"]["output_tokens"].as_u64(),
+                ) {
+                    details.push_str(&format!(" [model={route}, steps={steps}, input<={input}, output<={output}]"));
+                }
+                return format_runtime_event_prefix(event, &details);
+            }
+        }
+    }
     if event.event_type == "ToolCallCompleted" {
         return format_completed_tool_runtime_event(event);
     }

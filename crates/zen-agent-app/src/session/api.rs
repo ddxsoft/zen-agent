@@ -12,12 +12,33 @@ pub struct TrustedIngressContext {
     acp_ack: bool,
     interaction_capabilities: Vec<zen_agent_domain::InteractionKind>,
     web_research_turn: Option<Arc<Mutex<Option<VerifiedWebResearchTurn>>>>,
+    subagent_preset: Option<zen_agent_domain::SubagentPreset>,
     // Set only by observed local transport provenance; persisted restrictions
     // cannot restore current-turn history authority.
     history_local_provenance: bool,
 }
 
 impl TrustedIngressContext {
+    pub fn with_readonly_subagents(mut self) -> anyhow::Result<Self> {
+        use zen_agent_domain::ExecutionOrigin;
+        anyhow::ensure!(
+            self.allows_history()
+                || (self.origin == Some(ExecutionOrigin::RemoteHttp) && self.actor.is_some()),
+            "subagent.not_found_or_forbidden"
+        );
+        self.subagent_preset = Some(zen_agent_domain::SubagentPreset::Readonly);
+        Ok(self)
+    }
+
+    pub(crate) fn subagent_preset_for(
+        &self,
+        owner: zen_agent_domain::UserId,
+    ) -> anyhow::Result<Option<zen_agent_domain::SubagentPreset>> {
+        if self.subagent_preset.is_some() {
+            anyhow::ensure!(self.allows_history_for_owner(owner), "subagent.not_found_or_forbidden");
+        }
+        Ok(self.subagent_preset)
+    }
     #[cfg(feature = "web-test-fixture")]
     pub fn with_verified_web_research_turn_for_fixture(
         mut self,
@@ -103,6 +124,7 @@ impl TrustedIngressContext {
             acp_ack: false,
             interaction_capabilities: Vec::new(),
             web_research_turn: None,
+            subagent_preset: None,
             history_local_provenance: true,
         })
     }
@@ -131,6 +153,7 @@ impl TrustedIngressContext {
             acp_ack: origin == zen_agent_domain::ExecutionOrigin::Acp,
             interaction_capabilities: Vec::new(),
             web_research_turn: None,
+            subagent_preset: None,
             history_local_provenance: false,
         }
     }
@@ -146,6 +169,7 @@ impl TrustedIngressContext {
             acp_ack: false,
             interaction_capabilities: Vec::new(),
             web_research_turn: None,
+            subagent_preset: None,
             history_local_provenance: false,
         }
     }
@@ -201,6 +225,7 @@ impl TrustedIngressContext {
     ) -> Self {
         match restriction {
             zen_agent_domain::SessionAuthorityRestriction::LocalCapable => Self {
+                subagent_preset: None,
                 actor: None,
                 origin: Some(zen_agent_domain::ExecutionOrigin::LocalInteractive),
                 local_reusable: true,

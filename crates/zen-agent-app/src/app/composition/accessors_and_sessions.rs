@@ -97,6 +97,33 @@ impl RuntimeArchitecture {
         self.repos.core.task_graphs.as_ref()
     }
 
+    pub(crate) fn subagent_policy_revision(&self) -> &str {
+        self.adapters.policy.policy_revision().unwrap_or("builtin")
+    }
+
+    pub(crate) async fn permits_subagent_tool(
+        &self,
+        session: &SessionRecord,
+        task: &TaskRecord,
+        name: &str,
+    ) -> anyhow::Result<bool> {
+        let Some(spec) = self.adapters.tool_registry.get_tool(name).await? else {
+            return Ok(false);
+        };
+        if spec.source != zen_agent_domain::ToolSource::StaticBuiltin
+            || spec.backend != zen_agent_domain::ToolBackend::NativeBuiltin
+            || spec.availability != zen_agent_domain::ToolAvailability::Available
+        {
+            return Ok(false);
+        }
+        let request = zen_agent_domain::ToolPolicyRequest::for_tool(
+            session.workspace_id.clone(), session.session_id.0.to_string(),
+            task.task_id.0.to_string(), name.to_owned(), 1,
+        ).with_registered_tool(&spec);
+        let decision = self.adapters.policy.evaluate_tool_request(request).await?;
+        Ok(decision.outcome == zen_agent_domain::PolicyDecisionOutcome::Allow)
+    }
+
     pub(crate) fn context_guard_store(&self) -> &dyn ContextGuardStorePort {
         self.repos.memory_and_context.context_guard.as_ref()
     }

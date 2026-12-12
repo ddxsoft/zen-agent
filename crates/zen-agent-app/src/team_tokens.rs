@@ -106,6 +106,7 @@ impl TeamBudgetChatModel {
         &self,
         request: &ChatCompletionRequest,
         attempt: &ModelAttemptContext,
+        max_output_tokens: u32,
     ) -> Result<()> {
         let owner = attempt
             .token_owner
@@ -135,7 +136,7 @@ impl TeamBudgetChatModel {
                 attempt_id: attempt.identity.attempt_id.clone(),
                 invocation_id: attempt.identity.model_call_id.clone(),
                 estimate_tokens: estimate,
-                max_output_tokens: u64::from(self.max_output_tokens),
+                max_output_tokens: u64::from(max_output_tokens),
                 now: time::OffsetDateTime::now_utc(),
             })
             .await?
@@ -150,6 +151,28 @@ impl TeamBudgetChatModel {
         // durable reservation for review. Preflight failures above send nothing
         // and reserve nothing. Transport errors cannot prove a request unsent.
         settle(self.ledger.as_ref(), &attempt.identity.attempt_id, None).await
+    }
+
+    async fn complete_metered(
+        &self,
+        request: ChatCompletionRequest,
+        attempt: &ModelAttemptContext,
+        max_output_tokens: u32,
+    ) -> Result<ChatCompletionWithUsage> {
+        self.admit(&request, attempt, max_output_tokens).await?;
+        let result = match self.model.complete_bounded_attempt(request, attempt, max_output_tokens).await {
+            Ok(result) => result,
+            Err(error) => {
+                if is_unbilled_provider_error(&error) {
+                    let _ = self.ledger.release_user_tokens(
+                        &attempt.identity.attempt_id, "provider_error_unbilled",
+                    ).await;
+                }
+                return Err(error);
+            }
+        };
+        settle(self.ledger.as_ref(), &attempt.identity.attempt_id, result.usage.as_ref()).await?;
+        Ok(result)
     }
 }
 
@@ -181,6 +204,20 @@ struct MeteredStream {
 
 #[async_trait]
 impl ChatModelPort for TeamBudgetChatModel {
+    fn supports_bounded_attempts(&self) -> bool {
+        self.model.supports_bounded_attempts()
+    }
+
+    async fn complete_bounded_attempt(
+        &self,
+        request: ChatCompletionRequest,
+        attempt: &ModelAttemptContext,
+        max_output_tokens: u32,
+    ) -> Result<ChatCompletionWithUsage> {
+        ensure!((1..=self.max_output_tokens).contains(&max_output_tokens), "team.tokens.invalid_output_cap");
+        self.complete_metered(request, attempt, max_output_tokens).await
+    }
+
     async fn complete(&self, _request: ChatCompletionRequest) -> Result<ChatCompletionResult> {
         anyhow::bail!("team.tokens.owner_required")
     }
@@ -202,40 +239,14 @@ impl ChatModelPort for TeamBudgetChatModel {
         request: ChatCompletionRequest,
         attempt: &ModelAttemptContext,
     ) -> Result<ChatCompletionWithUsage> {
-        self.admit(&request, attempt).await?;
-        let result = match self
-            .model
-            .complete_bounded_attempt(request, attempt, self.max_output_tokens)
-            .await
-        {
-            Ok(result) => result,
-            Err(error) => {
-                if is_unbilled_provider_error(&error) {
-                    let _ = self
-                        .ledger
-                        .release_user_tokens(
-                            &attempt.identity.attempt_id,
-                            "provider_error_unbilled",
-                        )
-                        .await;
-                }
-                return Err(error);
-            }
-        };
-        settle(
-            self.ledger.as_ref(),
-            &attempt.identity.attempt_id,
-            result.usage.as_ref(),
-        )
-        .await?;
-        Ok(result)
+        self.complete_metered(request, attempt, self.max_output_tokens).await
     }
     async fn stream_attempt(
         &self,
         request: ChatCompletionRequest,
         attempt: &ModelAttemptContext,
     ) -> Result<ChatModelStream> {
-        self.admit(&request, attempt).await?;
+        self.admit(&request, attempt, self.max_output_tokens).await?;
         let stream = match self
             .model
             .stream_bounded_attempt(request, attempt, self.max_output_tokens)

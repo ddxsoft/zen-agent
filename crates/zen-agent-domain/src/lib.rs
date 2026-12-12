@@ -83,6 +83,7 @@ mod skill_name;
 pub mod skill_safety;
 pub use skill_name::{SkillName, SkillNameError, MAX_SKILL_NAME_BYTES};
 mod stewardship;
+mod subagent;
 mod task;
 mod task_event;
 mod tool_call;
@@ -559,6 +560,10 @@ pub use stewardship::{
     ScheduledAutomationRunId, ScheduledAutomationRunKind, ScheduledAutomationRunState,
     SchedulerGatePolicy, SchedulerGateReason, StewardshipGoal, StewardshipGoalId,
     StewardshipGoalState, WatchTrigger, WatchTriggerId, WatchTriggerKind, WatchTriggerState,
+};
+pub use subagent::{
+    SubagentPreset, SubagentResourceLimit, SubagentResult, SubagentState,
+    SUBAGENT_PARENT_TOOL_PREFIX, SUBAGENT_READONLY_TOOLS,
 };
 pub use task::{
     DelegatedTaskPlanDecision, DelegatedTaskPlanId, DelegatedTaskPlanRecord,

@@ -89,6 +89,10 @@ impl SessionAppRuntimeBoundary for RuntimeArchitecture {
                 reason,
                 ..
             } => {
+                self.task_graph_store().fence_parent_delegation(
+                    &zen_agent_domain::TaskId(Uuid::parse_str(context.task_id())?),
+                    OffsetDateTime::now_utc(),
+                ).await?;
                 match tokio::time::timeout(TURN_CANCELLATION_DEADLINE, context.wait_quiescent())
                     .await
                 {

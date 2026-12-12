@@ -1,4 +1,4 @@
-use anyhow::Result;
+use anyhow::{Context, Result};
 use async_trait::async_trait;
 use axum::{
     body::{to_bytes, Body},
@@ -305,7 +305,8 @@ async fn team_sessions_overview_and_pending_approvals_enforce_ownership_and_main
     )?;
     let artifact = service
         .deliver_artifact(&actor_a, &s1.session_id, "summary.txt")
-        .await?;
+        .await
+        .context("exporting the overview fixture artifact")?;
 
     let exec_digest = digest("plan-self");
     let req_self = ScopedApprovalRequestRecord {
@@ -609,12 +610,7 @@ async fn team_sessions_prompt_approval_decision_and_artifact_save_end_to_end() -
         std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../packaging/policies/team-risk-policy.toml"),
     )?;
-    std::fs::write(
-        temp.path().join("risk-policy.toml"),
-        format!(
-            "{policy}\n[tools.\"workspace.publish_document\"]\nrisk_class = \"sensitive_shared\"\ndecision = \"approve_maintainer\"\n"
-        ),
-    )?;
+    std::fs::write(temp.path().join("risk-policy.toml"), policy)?;
     let db_path = temp.path().join("state.db");
     let ttl_policy = ApprovalTtlPolicy::new(
         DEFAULT_APPROVAL_REQUEST_TTL_SECONDS,
@@ -691,7 +687,8 @@ async fn team_sessions_prompt_approval_decision_and_artifact_save_end_to_end() -
     )?;
     let artifact = workspace_service
         .deliver_artifact(&actor_a, &session.session_id, "deliverable.txt")
-        .await?;
+        .await
+        .context("exporting the workbench fixture artifact")?;
 
     // 1. Cross-owner cannot submit prompt to Alice's session
     assert_eq!(

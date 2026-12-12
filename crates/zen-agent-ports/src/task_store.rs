@@ -36,6 +36,15 @@ pub trait TaskStorePort: Send + Sync {
 
     async fn create_task(&self, task: TaskRecord) -> Result<TaskRecord>;
 
+    async fn create_prompt_task_with_preset(
+        &self,
+        task: TaskRecord,
+        preset: Option<zen_agent_domain::SubagentPreset>,
+    ) -> Result<TaskRecord> {
+        anyhow::ensure!(preset.is_none(), "subagent.unavailable");
+        self.create_task(task).await
+    }
+
     async fn get_task(&self, task_id: &TaskId) -> Result<Option<TaskRecord>>;
 
     async fn get_task_for_turn(

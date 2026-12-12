@@ -54,6 +54,61 @@ use super::admission_gate::{
 };
 
 impl ToolService {
+    pub(crate) async fn execute_delegated_readonly_tool(
+        &self,
+        store: &dyn zen_agent_ports::SubagentRunStorePort,
+        lease: &zen_agent_ports::ChildLease,
+        turn: &TurnExecutionContext,
+        session: &zen_agent_domain::SessionRecord,
+        task: &zen_agent_domain::TaskRecord,
+        call: &zen_agent_domain::ModelToolCall,
+        next_sequence_no: &mut i64,
+    ) -> Result<ToolExecutionResult> {
+        use zen_agent_domain::{PolicyDecisionOutcome, ToolPolicyRequest};
+        anyhow::ensure!(task.task_id == lease.child_id && task.session_id == lease.session_id,
+            "subagent.not_found_or_forbidden");
+        let spec = self.delegated_readonly_tools(&lease.scope).await?.into_iter()
+            .find(|spec| spec.name == call.tool_name)
+            .ok_or_else(|| anyhow!("subagent.not_found_or_forbidden"))?;
+        self.authorize_execution_context(session, task, Some(turn)).await?;
+        let request = ToolPolicyRequest::for_tool(
+            session.workspace_id.clone(), session.session_id.0.to_string(), task.task_id.0.to_string(),
+            call.tool_name.clone(), 1,
+        ).with_registered_tool(&spec);
+        let decision = self.deps.policy.evaluate_tool_request(request).await?;
+        if decision.outcome == PolicyDecisionOutcome::RequireApproval {
+            self.deps.journal.append(&session.session_id, next_sequence_no, RuntimeEventKind::PolicyDecisionRecorded,
+                serde_json::json!({
+                    "task_id": task.task_id.0, "tool_name": spec.name, "outcome": "DENY",
+                    "reason": "subagent.child_approval_denied"
+                }).to_string()).await?;
+            anyhow::bail!("subagent.child_approval_denied");
+        }
+        anyhow::ensure!(decision.outcome == PolicyDecisionOutcome::Allow, "subagent.tool_denied");
+        let profile = self.deps.sandbox_profiles.get_sandbox_profile(&decision.sandbox_profile_name).await?;
+        if self.session_workspace.is_none() {
+            validate_session_tool_binding(&session.authorization_root, &session.working_directory)?;
+        }
+        turn.checkpoint()?;
+        anyhow::ensure!(store.child_can_dispatch(lease, OffsetDateTime::now_utc()).await?, "subagent.stale_lease");
+        if self.session_workspace.is_some() {
+            return self.execute_session_tool(session, task, &spec, &call.arguments_json, &profile, None, Some(turn)).await;
+        }
+        self.deps.executor.execute_tool(ToolExecutionRequest {
+            tool_name: spec.name,
+            input_json: call.arguments_json.clone(),
+            backend: Some(spec.backend),
+            context: ToolExecutionContext {
+                workspace_id: session.workspace_id.clone(),
+                session_id: session.session_id.0.to_string(),
+                task_id: task.task_id.0.to_string(),
+                authorization_root: session.authorization_root.clone(),
+                working_directory: session.working_directory.clone(),
+                sandbox_profile: profile,
+            },
+        }).await
+    }
+
     /// Speculatively executes a pure read-only native tool call so batches of
     /// 2+ read-only calls run I/O concurrently while journal commits remain sequential.
     pub(crate) async fn prefetch_readonly_tool_call(

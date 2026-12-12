@@ -798,6 +798,7 @@ impl ModelCallStartRuntimePort for RuntimeArchitecture {
                 prompt_mode,
                 Some(turn),
                 self.model_call_capabilities().1,
+                self.active_subagent_parent(session, turn).await?.is_some(),
             )
             .await
     }
@@ -1017,6 +1018,13 @@ impl ModelLoopContextRuntimePort for RuntimeArchitecture {
 
 #[async_trait]
 impl PromptSubmitExecutor for RuntimeArchitecture {
+    fn ensure_subagents_available(&self) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            self.options().subagents.enabled && self.options().subagent_runs.is_some(),
+            "subagent.disabled"
+        );
+        Ok(())
+    }
     fn ensure_research_workflow_available(&self) -> anyhow::Result<()> {
         anyhow::ensure!(
             self.options.web_retrieval.as_ref()
@@ -1256,6 +1264,7 @@ impl PromptSubmitExecutor for RuntimeArchitecture {
         prompt_text: String,
         reserved_task_id: Option<TaskId>,
         turn_id: String,
+        subagent_preset: Option<zen_agent_domain::SubagentPreset>,
     ) -> anyhow::Result<TaskRecord> {
         Ok(crate::app::contracts::TaskCommands::create_prompt_task(
             self.task_service(),
@@ -1263,6 +1272,7 @@ impl PromptSubmitExecutor for RuntimeArchitecture {
             prompt_text,
             reserved_task_id,
             turn_id,
+            subagent_preset,
         )
         .await?
         .task)

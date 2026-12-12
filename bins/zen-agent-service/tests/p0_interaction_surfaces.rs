@@ -672,6 +672,7 @@ async fn personal_turn(write: bool) -> Result<()> {
         .into_inner();
     let legacy = client
         .submit_prompt(SubmitPromptRequest {
+            subagent_preset: None,
             session_id: session.session_id.clone(),
             prompt_text: "Former client".into(),
             ..Default::default()
@@ -698,6 +699,7 @@ async fn personal_turn(write: bool) -> Result<()> {
     );
     let paused = client
         .submit_prompt(SubmitPromptRequest {
+            subagent_preset: None,
             session_id: session.session_id.clone(),
             prompt_text: "New client".into(),
             interaction_capabilities: vec![
@@ -823,6 +825,7 @@ async fn personal_turn(write: bool) -> Result<()> {
         assert!(!path.exists());
         assert!(client
             .submit_prompt(SubmitPromptRequest {
+                subagent_preset: None,
                 session_id: session.session_id.clone(),
                 prompt_text: "A competing prompt".to_owned(),
                 ..Default::default()

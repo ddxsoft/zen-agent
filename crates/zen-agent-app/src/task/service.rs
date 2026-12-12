@@ -211,6 +211,10 @@ where
     }
 
     pub async fn get_task(&self, task_id: String) -> Result<Option<TaskRuntimeSnapshot>> {
+        let id = TaskId(Uuid::parse_str(&task_id)?);
+        if self.task.is_internal_subagent_task(&id).await? {
+            return Ok(None);
+        }
         self.task.queries().get_task(task_id).await
     }
 
@@ -323,6 +327,11 @@ where
         after_sequence_no: i64,
         limit: usize,
     ) -> Result<TaskDiagnosticsSnapshot> {
+        let id = TaskId(Uuid::parse_str(&task_id)?);
+        anyhow::ensure!(
+            !self.task.is_internal_subagent_task(&id).await?,
+            "team.resource.not_found"
+        );
         self.runtime
             .inspect_task(task_id, after_sequence_no, limit)
             .await

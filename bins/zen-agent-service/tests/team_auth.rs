@@ -1171,6 +1171,7 @@ async fn grpc_server_authenticates_all_descriptor_entries() -> Result<()> {
         session
             .submit_prompt(authenticated(
                 zen_agent_proto::control::SubmitPromptRequest {
+                    subagent_preset: None,
                     session_id: own.session_id.clone(),
                     prompt_text: "T5".into(),
                     ..Default::default()

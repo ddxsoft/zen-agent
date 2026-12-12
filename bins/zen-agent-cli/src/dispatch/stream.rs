@@ -7,6 +7,7 @@ pub(crate) async fn submit_streamed_prompt(
     session_id: String,
     prompt: String,
     skills: Vec<String>,
+    readonly_subagents: bool,
     config: ChatEventLoopConfig,
 ) -> CommandResult {
     let endpoint = context.client.endpoint().to_owned();
@@ -36,7 +37,13 @@ pub(crate) async fn submit_streamed_prompt(
             .map_err(|e| CliError::from_client(&e))?;
     }
     // The subscription is ready before the submit RPC starts.
-    let submit = driver.submit_prompt(prompt);
+    let submit = async {
+        if readonly_subagents {
+            driver.submit_prompt_with_readonly_subagents(prompt).await
+        } else {
+            driver.submit_prompt(prompt).await
+        }
+    };
     tokio::pin!(submit);
     let mut reply: Option<zen_agent_client::SubmitPromptSnapshot> = None;
     let mut highest = before.runtime_event_count;

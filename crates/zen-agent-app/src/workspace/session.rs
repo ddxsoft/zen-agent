@@ -84,6 +84,31 @@ fn is_link(meta: &std::fs::Metadata) -> bool {
 }
 
 impl WorkspaceService {
+    pub(crate) async fn prepare_delegated_session(
+        &self,
+        actor: &ActorContext,
+        parent_id: &SessionId,
+        child: &SessionRecord,
+    ) -> Result<()> {
+        let parent = self.authorized_container_record(actor, parent_id).await?;
+        let root = &child.authorization_root;
+        ensure!(
+            child.owner_id == parent.owner_id
+                && child.workspace_id == parent.workspace_id
+                && child.project_id == parent.project_id
+                && child.working_directory == *root
+                && root == &parent.authorization_root.with_file_name(child.session_id.0.to_string()),
+            "subagent.workspace_scope_mismatch"
+        );
+        self.container_spec(&parent)?;
+        let base = root.parent().context("subagent.workspace_scope_mismatch")?;
+        plain_directory(base, Path::new(&child.session_id.0.to_string()))?;
+        let inputs = self.store.session_workspaces.session_workspace(&actor.user_id(), parent_id)
+            .await?.filter(|workspace| workspace.state == "Ready")
+            .context("subagent.parent_workspace_unavailable")?
+            .inputs.into_iter().map(|snapshot| snapshot.input).collect::<Vec<_>>();
+        self.prepare_session(actor, &child.session_id, &inputs).await
+    }
     pub async fn authorized_container_spec(
         &self,
         actor: &ActorContext,
@@ -378,6 +403,7 @@ impl WorkspaceService {
                                 .await?;
                         }
                         if let Some(repositories) = &self.repositories {
+                            if !self.store.sessions.is_internal_subagent_session(session).await? {
                             repositories
                                 .prepare_repository(
                                     actor,
@@ -386,6 +412,7 @@ impl WorkspaceService {
                                     self.file_limits.private_bytes,
                                 )
                                 .await?;
+                            }
                         }
                     }
                     // Docker's fixed UID must be able to use its private copied files.

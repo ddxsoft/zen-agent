@@ -147,6 +147,8 @@ impl DelegatedTaskPlanDecision {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DelegatedTaskScope {
+    #[serde(default)]
+    pub preset: crate::SubagentPreset,
     pub workspace_id: String,
     pub session_id: SessionId,
     pub goal: String,

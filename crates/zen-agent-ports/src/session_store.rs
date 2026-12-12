@@ -20,6 +20,10 @@ impl SessionListQuery {
 
 #[async_trait]
 pub trait SessionStorePort: Send + Sync {
+    async fn is_internal_subagent_session(&self, _id: &SessionId) -> Result<bool> {
+        Ok(false)
+    }
+
     async fn authorize_execution(
         &self,
         task: &zen_agent_domain::TaskRecord,

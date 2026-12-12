@@ -70,6 +70,7 @@ mod skill_package_writer;
 mod skill_registry_store;
 mod stewardship_store;
 mod task_delegation_plan_store;
+mod subagent_run_store;
 mod task_event_store;
 mod task_graph_store;
 mod task_store;
@@ -303,7 +304,14 @@ pub use stewardship_store::{
     ScheduledAutomationLeaseRenewRequest, ScheduledAutomationRecoveryRequest,
     ScheduledAutomationRecoverySummary, StewardshipStorePort,
 };
-pub use task_delegation_plan_store::TaskDelegationPlanStorePort;
+pub use task_delegation_plan_store::{
+    CreateDelegatedPlan, DelegatedExecutionLimits, DelegatedPlanReceipt, DelegationParent,
+    ReviewDelegatedPlan, TaskDelegationPlanStorePort,
+};
+pub use subagent_run_store::{
+    SubagentChange, SubagentList, SubagentResultPage, SubagentSnapshot,
+    ChildLease, ChildTerminal, ClaimChild, DispatchCommit, DispatchIntent, SubagentRunStorePort,
+};
 pub use task_event_store::TaskEventStorePort;
 pub use task_graph_store::TaskGraphStorePort;
 pub use task_store::TaskStorePort;

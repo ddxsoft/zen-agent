@@ -69,6 +69,31 @@ use zen_agent_proto::control::{
 };
 
 #[test]
+fn subagent_preset_remains_an_optional_wire_field() {
+    use prost::Message;
+
+    let old_wire = SubmitPromptRequest {
+        session_id: "parent".into(),
+        prompt_text: "Inspect the workspace".into(),
+        ..Default::default()
+    };
+    assert_eq!(
+        SubmitPromptRequest::decode(old_wire.encode_to_vec().as_slice())
+            .unwrap()
+            .subagent_preset,
+        None
+    );
+    let readonly_wire = SubmitPromptRequest {
+        subagent_preset: Some("readonly".into()),
+        ..old_wire
+    };
+    assert_eq!(
+        SubmitPromptRequest::decode(readonly_wire.encode_to_vec().as_slice()).unwrap(),
+        readonly_wire
+    );
+}
+
+#[test]
 fn proto_contains_memory_importance_review_surface() {
     let proto = include_str!("../proto/zen_agent/control_plane.proto");
     assert!(proto.contains("message ListMemoryImportanceRequest"));
@@ -1964,6 +1989,7 @@ fn channel_delivery_worker_status_snapshot_is_redaction_safe() {
 #[test]
 fn proto_exposes_direct_prompt_skill_injection_contract() {
     let submit = SubmitPromptRequest {
+        subagent_preset: None,
         interaction_capabilities: Vec::new(),
         session_id: "session-1".to_owned(),
         prompt_text: "summarize".to_owned(),
@@ -1985,6 +2011,7 @@ fn proto_exposes_direct_prompt_skill_injection_contract() {
 #[test]
 fn submit_prompt_turn_correlation_uses_frozen_additive_fields() {
     let submit = SubmitPromptRequest {
+        subagent_preset: None,
         interaction_capabilities: Vec::new(),
         session_id: "session-1".to_owned(),
         prompt_text: "hello".to_owned(),

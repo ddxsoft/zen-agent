@@ -152,6 +152,13 @@ impl TaskService {
         self.deps.tasks.get_task(task_id).await
     }
 
+    pub(crate) async fn is_internal_subagent_task(&self, task_id: &TaskId) -> Result<bool> {
+        match self.deps.tasks.get_task(task_id).await? {
+            Some(task) => self.deps.sessions.is_internal_subagent_session(&task.session_id).await,
+            None => Ok(false),
+        }
+    }
+
     pub(crate) async fn list_task_events(
         &self,
         task_id: String,
@@ -208,6 +215,10 @@ impl TaskService {
             None => self.deps.tasks.get_task(&task_id).await?,
         }
         .ok_or_else(|| anyhow!("team.resource.not_found"))?;
+        anyhow::ensure!(
+            !self.deps.sessions.is_internal_subagent_session(&task.session_id).await?,
+            "team.resource.not_found"
+        );
         let session_id = task.session_id.clone();
         let mut next_sequence_no = self.deps.journal.list(&session_id).await?.len() as i64 + 1;
 
@@ -570,12 +581,13 @@ impl TaskCommands for TaskService {
         prompt_text: String,
         reserved_task_id: Option<TaskId>,
         turn_id: String,
+        subagent_preset: Option<zen_agent_domain::SubagentPreset>,
     ) -> Result<TaskExecutionState> {
         let now = OffsetDateTime::now_utc();
         let created = self
             .deps
             .tasks
-            .create_task(TaskRecord {
+            .create_prompt_task_with_preset(TaskRecord {
                 task_id: reserved_task_id.unwrap_or_else(|| TaskId(Uuid::new_v4())),
                 session_id: session.session_id.clone(),
                 turn_id: turn_id.clone(),
@@ -584,7 +596,7 @@ impl TaskCommands for TaskService {
                 lifecycle_state: TaskLifecycleState::Queued,
                 created_at: now,
                 updated_at: now,
-            })
+            }, subagent_preset)
             .await;
         let task = match created {
             Ok(task) => task,

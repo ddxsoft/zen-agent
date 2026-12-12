@@ -362,6 +362,7 @@ async fn claim_queued_delegated_subtask_is_atomic_and_respects_governance_stop()
             .await?;
     }
     let scope = DelegatedTaskScope {
+        preset: Default::default(),
         workspace_id: "ws-subtask".into(),
         session_id: session_id.clone(),
         goal: "delegated subtask goal".into(),

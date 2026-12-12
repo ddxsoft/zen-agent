@@ -349,6 +349,8 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
     .execute(pool)
     .await?;
 
+    super::subagent_schema::apply(pool).await?;
+
     sqlx::query(
         r#"
         CREATE TABLE IF NOT EXISTS experience_records (

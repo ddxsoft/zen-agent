@@ -1,0 +1,633 @@
+use anyhow::{ensure, Result};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use sqlx::{sqlite::SqliteRow, Row, SqliteConnection};
+use time::OffsetDateTime;
+use uuid::Uuid;
+use zen_agent_domain::{
+    DelegatedTaskPlanDecision, DelegatedTaskPlanId, DelegatedTaskPlanState, DelegatedTaskScope,
+    SubagentPreset, SubagentResourceLimit, TaskEventKind, TaskId, SUBAGENT_READONLY_TOOLS,
+};
+use zen_agent_ports::{
+    CreateDelegatedPlan, DelegatedExecutionLimits, DelegatedPlanReceipt, DelegationParent,
+    ReviewDelegatedPlan,
+};
+
+use super::{session_store::format_timestamp, RuntimeEventNotice, SqliteRuntimeStateStore};
+
+#[derive(Serialize, Deserialize)]
+struct PlannedExecution {
+    parent: DelegationParent,
+    limits: DelegatedExecutionLimits,
+    max_children: u32,
+}
+
+pub(super) fn epoch_us(value: OffsetDateTime) -> i64 {
+    (value.unix_timestamp_nanos() / 1_000) as i64
+}
+
+pub(super) async fn notify_parent(store: &SqliteRuntimeStateStore, parent: TaskId) {
+    let session: Result<Option<String>, sqlx::Error> =
+        sqlx::query_scalar("SELECT session_id FROM tasks WHERE task_id = ?")
+            .bind(parent.0.to_string())
+            .fetch_optional(&store.read_pool)
+            .await;
+    store.notify_runtime_event(RuntimeEventNotice::Task(parent));
+    if let Ok(Some(session)) = session {
+        if let Ok(id) = Uuid::parse_str(&session) {
+            store
+                .notify_runtime_event(RuntimeEventNotice::Session(zen_agent_domain::SessionId(id)));
+        }
+    }
+}
+
+pub(super) fn dimensions(limit: SubagentResourceLimit) -> [(&'static str, u64); 3] {
+    [
+        ("model_steps", u64::from(limit.model_steps)),
+        ("input_tokens", limit.input_tokens),
+        ("output_tokens", limit.output_tokens),
+    ]
+}
+
+fn event_id(plan: Uuid, kind: &TaskEventKind) -> Uuid {
+    Uuid::new_v5(&plan, kind.as_str().as_bytes())
+}
+
+pub(super) async fn append_event(
+    db: &mut SqliteConnection,
+    parent: &str,
+    id: Uuid,
+    kind: TaskEventKind,
+    payload: Value,
+    at: &str,
+) -> Result<i64> {
+    append_projected_event(db, parent, id, kind, payload, None, at).await
+}
+
+async fn append_projected_event(
+    db: &mut SqliteConnection,
+    parent: &str,
+    id: Uuid,
+    kind: TaskEventKind,
+    payload: Value,
+    operator_preview: Option<Value>,
+    at: &str,
+) -> Result<i64> {
+    if !matches!(kind, TaskEventKind::SubagentDispatchCommitted) {
+        // Publish the parent view in the same transaction as the task event.
+        let payload = {
+            let mut payload = payload.clone();
+            payload["task_id"] = json!(parent);
+            if let Some(preview) = operator_preview {
+                payload["operator_preview"] = preview;
+            }
+            payload.to_string()
+        };
+        sqlx::query(
+            "INSERT INTO runtime_events (event_id, session_id, sequence_no, event_kind, payload_json, recorded_at)
+             SELECT ?1, t.session_id, COALESCE((SELECT MAX(e.sequence_no) FROM runtime_events e
+                   WHERE e.session_id = t.session_id), 0) + 1,
+                   ?2, json_set(?3, '$.turn_id', t.turn_id), ?4
+             FROM tasks t WHERE t.task_id = ?5",
+        ).bind(id.to_string()).bind(kind.as_str()).bind(payload).bind(at)
+         .bind(parent).execute(&mut *db).await?;
+    }
+    Ok(sqlx::query_scalar(
+        "INSERT INTO task_events (event_id, task_id, sequence_no, event_kind, payload_json, recorded_at)
+         SELECT ?, ?, COALESCE(MAX(sequence_no), 0) + 1, ?, ?, ?
+         FROM task_events WHERE task_id = ? RETURNING sequence_no",
+    )
+    .bind(id.to_string()).bind(parent).bind(kind.as_str()).bind(payload.to_string()).bind(at)
+    .bind(parent).fetch_one(db).await?)
+}
+
+pub(super) async fn active_parent(
+    db: &mut SqliteConnection,
+    parent: &DelegationParent,
+) -> Result<Option<SqliteRow>> {
+    Ok(sqlx::query(
+        "SELECT * FROM active_subagent_parents
+         WHERE task_id = ? AND session_id = ? AND turn_id = ? AND owner_id = ?",
+    )
+    .bind(parent.task_id.0.to_string())
+    .bind(parent.session_id.0.to_string())
+    .bind(parent.turn_id.to_string())
+    .bind(parent.owner_id.to_string())
+    .fetch_optional(db)
+    .await?)
+}
+
+async fn receipt(
+    db: &mut SqliteConnection,
+    plan: Uuid,
+    row: &SqliteRow,
+) -> Result<DelegatedPlanReceipt> {
+    let state = DelegatedTaskPlanState::parse(row.get("state"))?;
+    let kind = match state {
+        DelegatedTaskPlanState::Drafted => TaskEventKind::SubagentSpawnRequested,
+        _ => TaskEventKind::SubagentSpawnDecided,
+    };
+    let next_cursor = sqlx::query_scalar("SELECT sequence_no FROM task_events WHERE event_id = ?")
+        .bind(event_id(plan, &kind).to_string())
+        .fetch_one(db)
+        .await?;
+    Ok(DelegatedPlanReceipt {
+        plan_id: DelegatedTaskPlanId(plan),
+        state,
+        next_cursor,
+        reason_code: row.get("decision_reason_code"),
+        child_id: row
+            .get::<Option<String>, _>("child_task_id")
+            .map(|id| Uuid::parse_str(&id).map(TaskId))
+            .transpose()?,
+        expires_at_us: row.get("expires_at_us"),
+    })
+}
+
+pub(super) async fn create(
+    store: &SqliteRuntimeStateStore,
+    request: CreateDelegatedPlan,
+) -> Result<DelegatedPlanReceipt> {
+    ensure!(
+        !request.tool_call_id.is_empty(),
+        "subagent.invalid_tool_call"
+    );
+    let parent_id = request.parent.task_id.0.to_string();
+    let key = Uuid::new_v5(&request.parent.task_id.0, request.tool_call_id.as_bytes());
+    let mut tx = store.pool.begin_with("BEGIN IMMEDIATE").await?;
+    if let Some(row) = sqlx::query(
+        "SELECT * FROM delegated_task_plans WHERE parent_task_id = ? AND request_key = ?",
+    )
+    .bind(&parent_id)
+    .bind(key.to_string())
+    .fetch_optional(&mut *tx)
+    .await?
+    {
+        let execution: PlannedExecution = serde_json::from_str(row.get("execution_json"))?;
+        ensure!(
+            execution.parent == request.parent,
+            "subagent.not_found_or_forbidden"
+        );
+        let result = receipt(&mut tx, Uuid::parse_str(row.get("plan_id"))?, &row).await?;
+        tx.commit().await?;
+        return Ok(result);
+    }
+
+    let parent = active_parent(&mut tx, &request.parent)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("subagent.not_found_or_forbidden"))?;
+    let expires_at_us = request
+        .expires_at_us
+        .min(request.execution.parent_deadline_us);
+    ensure!(
+        expires_at_us > epoch_us(request.now),
+        "subagent.plan_expired"
+    );
+    ensure!(
+        (1..=4).contains(&request.max_children),
+        "subagent.invalid_limit"
+    );
+    ensure!(
+        (1..=300).contains(&request.execution.child_wall_clock_secs),
+        "subagent.invalid_limit"
+    );
+    ensure!(
+        (1..=4).contains(&request.execution.child_limit.model_steps)
+            && request.execution.child_limit.model_steps
+                <= request.execution.parent_limit.model_steps,
+        "subagent.invalid_limit"
+    );
+    ensure!(
+        dimensions(request.execution.child_limit)
+            .into_iter()
+            .all(|(_, value)| value > 0),
+        "subagent.invalid_limit"
+    );
+    ensure!(
+        !request.title.trim().is_empty()
+            && request.title.len() <= 256
+            && !request.task.trim().is_empty()
+            && request.task.len() <= 4096
+            && request.context.len() <= 8192,
+        "subagent.invalid_plan"
+    );
+    let used: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM delegated_task_plans WHERE parent_task_id = ? AND request_key IS NOT NULL",
+    ).bind(&parent_id).fetch_one(&mut *tx).await?;
+    ensure!(
+        used < i64::from(request.max_children),
+        "subagent.child_limit"
+    );
+
+    let scope = DelegatedTaskScope {
+        preset: SubagentPreset::Readonly,
+        workspace_id: parent.get("workspace_id"),
+        session_id: request.parent.session_id.clone(),
+        goal: request.title,
+        input_summary: serde_json::to_string(
+            &json!({ "task": request.task, "context": request.context }),
+        )?,
+        allowed_toolsets: vec!["filesystem".to_owned()],
+        denied_toolsets: Vec::new(),
+        allowed_tools: SUBAGENT_READONLY_TOOLS
+            .iter()
+            .filter(|tool| {
+                request
+                    .allowed_tools
+                    .iter()
+                    .any(|allowed| allowed == **tool)
+            })
+            .map(|tool| (*tool).to_owned())
+            .collect(),
+        sandbox_capabilities: Vec::new(),
+        budget_cap_units: request.execution.child_limit.model_steps,
+        approval_posture: "deny_required".to_owned(),
+        skill_attachment_policy: "none".to_owned(),
+        memory_context_policy: "none".to_owned(),
+        operator_reason: "readonly delegation".to_owned(),
+        redaction_marker: "parent_selected_context".to_owned(),
+    };
+    scope.validate()?;
+    let plan = Uuid::new_v4();
+    let at = format_timestamp(request.now)?;
+    let execution = PlannedExecution {
+        parent: request.parent,
+        limits: request.execution,
+        max_children: request.max_children,
+    };
+    sqlx::query(
+        "INSERT INTO delegated_task_plans
+         (plan_id, parent_task_id, scope_json, propagation_policy, state, review_reason, created_at,
+          request_key, expires_at_us, execution_json)
+         VALUES (?, ?, ?, 'cancel_children_on_parent_cancel', 'drafted', '', ?, ?, ?, ?)",
+    )
+    .bind(plan.to_string())
+    .bind(&parent_id)
+    .bind(serde_json::to_string(&scope)?)
+    .bind(&at)
+    .bind(key.to_string())
+    .bind(expires_at_us)
+    .bind(serde_json::to_string(&execution)?)
+    .execute(&mut *tx)
+    .await?;
+    let kind = TaskEventKind::SubagentSpawnRequested;
+    let route: Value = serde_json::from_str(&execution.limits.model_route_json)?;
+    let next_cursor = append_projected_event(
+        &mut tx,
+        &parent_id,
+        event_id(plan, &kind),
+        kind,
+        json!({ "plan_id": plan, "request_key": key, "expires_at_us": expires_at_us }),
+        Some(json!({
+            "title": scope.goal,
+            "preset": "readonly",
+            "tools": scope.allowed_tools,
+            "provider": route["provider"],
+            "model": route["model"],
+            "limit": execution.limits.child_limit,
+        })),
+        &at,
+    )
+    .await?;
+    tx.commit().await?;
+    notify_parent(store, execution.parent.task_id).await;
+    Ok(DelegatedPlanReceipt {
+        plan_id: DelegatedTaskPlanId(plan),
+        state: DelegatedTaskPlanState::Drafted,
+        reason_code: None,
+        child_id: None,
+        expires_at_us,
+        next_cursor,
+    })
+}
+
+pub(super) async fn receipt_for_parent(
+    store: &SqliteRuntimeStateStore,
+    parent: &DelegationParent,
+    plan_id: &DelegatedTaskPlanId,
+) -> Result<Option<DelegatedPlanReceipt>> {
+    let mut db = store.read_pool.acquire().await?;
+    let row = sqlx::query(
+        "SELECT * FROM delegated_task_plans WHERE plan_id = ? AND parent_task_id = ?
+         AND request_key IS NOT NULL AND execution_json IS NOT NULL",
+    )
+    .bind(plan_id.0.to_string())
+    .bind(parent.task_id.0.to_string())
+    .fetch_optional(&mut *db)
+    .await?;
+    let Some(row) = row else { return Ok(None) };
+    let execution: PlannedExecution = serde_json::from_str(row.get("execution_json"))?;
+    if execution.parent != *parent {
+        return Ok(None);
+    }
+    Ok(Some(receipt(&mut db, plan_id.0, &row).await?))
+}
+
+pub(super) async fn review(
+    store: &SqliteRuntimeStateStore,
+    request: ReviewDelegatedPlan,
+) -> Result<DelegatedPlanReceipt> {
+    let mut tx = store.pool.begin_with("BEGIN IMMEDIATE").await?;
+    let row = sqlx::query(
+        "SELECT p.* FROM delegated_task_plans p
+         JOIN tasks t ON t.task_id = p.parent_task_id JOIN sessions s ON s.session_id = t.session_id
+         WHERE p.plan_id = ? AND p.request_key IS NOT NULL AND p.expires_at_us IS NOT NULL
+           AND p.execution_json IS NOT NULL AND s.session_id = ? AND s.owner_id = ?
+           AND s.session_kind = 'user' AND s.governance_stop_required = 0
+           AND (s.owner_id = '00000000-0000-0000-0000-000000000000' OR (
+                EXISTS (SELECT 1 FROM team_users u WHERE u.user_id = s.owner_id AND u.enabled = 1)
+                AND (s.project_id IS NULL OR EXISTS (
+                    SELECT 1 FROM team_projects p JOIN team_project_members m USING(project_id)
+                    WHERE p.project_id = s.project_id AND m.user_id = s.owner_id AND p.enabled = 1
+                ))
+           ))",
+    )
+    .bind(request.plan_id.0.to_string())
+    .bind(request.session_id.0.to_string())
+    .bind(request.owner_id.to_string())
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| anyhow::anyhow!("subagent.not_found_or_forbidden"))?;
+    if row.get::<&str, _>("state") != "drafted" {
+        let result = receipt(&mut tx, request.plan_id.0, &row).await?;
+        tx.commit().await?;
+        return Ok(result);
+    }
+    ensure!(
+        !request.review_reason.trim().is_empty() && request.review_reason.len() <= 4096,
+        "subagent.invalid_review_reason"
+    );
+    let execution: PlannedExecution = serde_json::from_str(row.get("execution_json"))?;
+    let parent = active_parent(&mut tx, &execution.parent).await?;
+    let expires_at_us = row.get("expires_at_us");
+    let now_us = epoch_us(request.now);
+    let at = format_timestamp(request.now)?;
+    let (child, reason) = match parent {
+        _ if now_us >= expires_at_us => (None, "subagent.plan_expired"),
+        None => (None, "subagent.parent_inactive"),
+        Some(_) if request.decision == DelegatedTaskPlanDecision::Reject => {
+            (None, "subagent.plan_rejected")
+        }
+        Some(parent) => {
+            let scope: DelegatedTaskScope = serde_json::from_str(row.get("scope_json"))?;
+            let parent_id = execution.parent.task_id.0.to_string();
+            match budget_for_child(&mut tx, &parent_id, &execution, &at[..10]).await? {
+                Some(budget) => {
+                    let child = approve(
+                        &mut tx,
+                        &parent,
+                        &execution,
+                        &scope,
+                        row.get("request_key"),
+                        &at,
+                        now_us,
+                    )
+                    .await?;
+                    for (dimension, root, child_limit) in budget {
+                        reserve(&mut tx, &parent_id, None, dimension, root, &at).await?;
+                        reserve(
+                            &mut tx,
+                            &parent_id,
+                            Some(&child),
+                            dimension,
+                            child_limit,
+                            &at,
+                        )
+                        .await?;
+                    }
+                    (Some(child), "subagent.plan_approved")
+                }
+                None => (None, "subagent.budget_exceeded"),
+            }
+        }
+    };
+    let result = decide(
+        &mut tx,
+        request.plan_id.0,
+        &execution.parent.task_id.0.to_string(),
+        child,
+        reason,
+        &request.review_reason,
+        expires_at_us,
+        &at,
+    )
+    .await?;
+    tx.commit().await?;
+    notify_parent(store, execution.parent.task_id).await;
+    Ok(result)
+}
+
+pub(super) async fn decide(
+    db: &mut SqliteConnection,
+    plan: Uuid,
+    parent: &str,
+    child: Option<TaskId>,
+    reason: &str,
+    review_reason: &str,
+    expires_at_us: i64,
+    at: &str,
+) -> Result<DelegatedPlanReceipt> {
+    let state = if child.is_some() {
+        DelegatedTaskPlanState::Approved
+    } else {
+        DelegatedTaskPlanState::Rejected
+    };
+    let changed = sqlx::query(
+        "UPDATE delegated_task_plans SET state = ?, review_reason = ?, child_task_id = ?,
+         reviewed_at = ?, decision_reason_code = ? WHERE plan_id = ? AND state = 'drafted'",
+    )
+    .bind(state.as_str())
+    .bind(review_reason)
+    .bind(child.as_ref().map(|id| id.0.to_string()))
+    .bind(at)
+    .bind(reason)
+    .bind(plan.to_string())
+    .execute(&mut *db)
+    .await?
+    .rows_affected();
+    ensure!(changed == 1, "subagent.plan_already_decided");
+    let kind = TaskEventKind::SubagentSpawnDecided;
+    let next_cursor = append_event(
+        db,
+        parent,
+        event_id(plan, &kind),
+        kind,
+        json!({ "plan_id": plan, "state": state, "child_id": child, "reason_code": reason }),
+        at,
+    )
+    .await?;
+    Ok(DelegatedPlanReceipt {
+        plan_id: DelegatedTaskPlanId(plan),
+        state,
+        reason_code: Some(reason.to_owned()),
+        child_id: child,
+        expires_at_us,
+        next_cursor,
+    })
+}
+
+async fn approve(
+    db: &mut SqliteConnection,
+    parent: &SqliteRow,
+    execution: &PlannedExecution,
+    scope: &DelegatedTaskScope,
+    key: &str,
+    at: &str,
+    now_us: i64,
+) -> Result<TaskId> {
+    let session = Uuid::new_v4().to_string();
+    let child = TaskId(Uuid::new_v4());
+    let child_id = child.0.to_string();
+    let parent_id = execution.parent.task_id.0.to_string();
+    let parent_session = execution.parent.session_id.0.to_string();
+    let source_root: String = parent.get("authorization_root");
+    let (root, cwd) = if execution.parent.owner_id.is_nil() {
+        (source_root, parent.get::<String, _>("working_directory"))
+    } else {
+        let source_root = std::path::Path::new(&source_root);
+        ensure!(
+            source_root.file_name().and_then(|name| name.to_str()) == Some(parent_session.as_str()),
+            "subagent.workspace_scope_mismatch"
+        );
+        let root = source_root
+            .with_file_name(&session)
+            .to_string_lossy()
+            .into_owned();
+        (root.clone(), root)
+    };
+    let deadline_us = execution
+        .limits
+        .parent_deadline_us
+        .min(now_us.saturating_add(i64::from(execution.limits.child_wall_clock_secs) * 1_000_000));
+    sqlx::query(
+        "INSERT INTO sessions
+         (session_id, owner_id, project_id, workspace_id, lifecycle_state, created_at, updated_at,
+          authorization_root, working_directory, session_kind)
+         SELECT ?, owner_id, project_id, workspace_id, 'IDLE', ?, ?, ?, ?,
+          'subagent' FROM sessions WHERE session_id = ?",
+    )
+    .bind(&session)
+    .bind(at)
+    .bind(at)
+    .bind(root)
+    .bind(cwd)
+    .bind(&parent_session)
+    .execute(&mut *db)
+    .await?;
+    sqlx::query(
+        "INSERT INTO tasks (task_id, session_id, turn_id, workspace_id, input_text, lifecycle_state, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, 'QUEUED', ?, ?)",
+    ).bind(&child_id).bind(&session).bind(Uuid::new_v4().to_string()).bind(&scope.workspace_id)
+        .bind(&scope.input_summary).bind(at).bind(at).execute(&mut *db).await?;
+    sqlx::query(
+        "INSERT INTO subagent_runs (child_task_id, parent_task_id, root_task_id, parent_session_id,
+          child_session_id, workspace_id, owner_id, project_id, preset, state, model_route_json,
+          policy_digest, request_key, deadline_us, created_at, updated_at)
+         VALUES (?1,?2,?2,?3,?4,?5,?6,?7,'readonly','QUEUED',?8,?9,?10,?11,?12,?12)",
+    )
+    .bind(&child_id)
+    .bind(&parent_id)
+    .bind(&parent_session)
+    .bind(&session)
+    .bind(&scope.workspace_id)
+    .bind(parent.get::<&str, _>("owner_id"))
+    .bind(parent.get::<Option<String>, _>("project_id"))
+    .bind(&execution.limits.model_route_json)
+    .bind(&execution.limits.policy_digest)
+    .bind(key)
+    .bind(deadline_us)
+    .bind(at)
+    .execute(&mut *db)
+    .await?;
+    let mut edge_scope = scope.clone();
+    edge_scope.session_id.0 = Uuid::parse_str(&session)?;
+    sqlx::query(
+        "INSERT INTO task_graph_edges (edge_id, parent_task_id, child_task_id, relationship_kind, propagation_policy, scope_json, created_at)
+         VALUES (?, ?, ?, 'delegated_subtask', 'cancel_children_on_parent_cancel', ?, ?)",
+    ).bind(Uuid::new_v4().to_string()).bind(&parent_id).bind(&child_id)
+        .bind(serde_json::to_string(&edge_scope)?).bind(at).execute(&mut *db).await?;
+    Ok(child)
+}
+
+async fn budget_for_child(
+    db: &mut SqliteConnection,
+    root: &str,
+    execution: &PlannedExecution,
+    utc_day: &str,
+) -> Result<Option<[(&'static str, i64, i64); 3]>> {
+    if !execution.parent.owner_id.is_nil() {
+        let owner = execution.parent.owner_id.to_string();
+        let remaining: i64 = sqlx::query_scalar(
+            "SELECT MAX(u.daily_token_quota - COALESCE(d.settled_tokens, 0)
+                - COALESCE(d.reserved_tokens, 0) - COALESCE((
+                    SELECT SUM(b.reserved - b.consumed)
+                    FROM subagent_budget_reservations b
+                    JOIN subagent_runs r ON r.child_task_id = b.child_task_id
+                    WHERE r.owner_id = u.user_id AND r.state IN ('QUEUED', 'RUNNING')
+                      AND b.state <> 'RELEASED' AND b.dimension IN ('input_tokens', 'output_tokens')
+                ), 0), 0)
+             FROM team_users u LEFT JOIN team_user_daily_tokens d
+               ON d.user_id = u.user_id AND d.date_utc = ?2
+             WHERE u.user_id = ?1 AND u.enabled = 1",
+        )
+        .bind(&owner)
+        .bind(utc_day)
+        .fetch_one(&mut *db)
+        .await?;
+        let child = execution.limits.child_limit;
+        if child.input_tokens.saturating_add(child.output_tokens) > u64::try_from(remaining)? {
+            return Ok(None);
+        }
+    }
+    let mut budget = [("", 0, 0); 3];
+    let parent = dimensions(execution.limits.parent_limit);
+    let child = dimensions(execution.limits.child_limit);
+    let hard = execution.limits.root_limit.map(dimensions);
+    for (index, (dimension, child_limit)) in child.into_iter().enumerate() {
+        let parent_limit = parent[index].1;
+        let cap = parent_limit
+            .saturating_add(child_limit.saturating_mul(execution.max_children.into()))
+            .min(hard.map_or(u64::MAX, |limit| limit[index].1));
+        let cap = i64::try_from(cap)?;
+        let child_limit = i64::try_from(child_limit)?;
+        let (root_reservation, children): (i64, i64) = sqlx::query_as(
+            "SELECT COALESCE(MAX(CASE WHEN child_task_id IS NULL THEN reserved END), 0),
+                    COALESCE(SUM(CASE WHEN child_task_id IS NOT NULL THEN
+                        CASE state WHEN 'RELEASED' THEN consumed ELSE reserved END ELSE 0 END), 0)
+             FROM subagent_budget_reservations WHERE root_task_id = ? AND dimension = ?",
+        )
+        .bind(root)
+        .bind(dimension)
+        .fetch_one(&mut *db)
+        .await?;
+        let root_limit = root_reservation.max(i64::try_from(parent_limit)?);
+        if root_limit
+            .saturating_add(children)
+            .saturating_add(child_limit)
+            > cap
+        {
+            return Ok(None);
+        }
+        budget[index] = (dimension, root_limit, child_limit);
+    }
+    Ok(Some(budget))
+}
+
+async fn reserve(
+    db: &mut SqliteConnection,
+    root: &str,
+    child: Option<&TaskId>,
+    dimension: &str,
+    limit: i64,
+    at: &str,
+) -> Result<()> {
+    sqlx::query(
+        "INSERT INTO subagent_budget_reservations
+         (reservation_id, root_task_id, child_task_id, dimension, reserved, state, created_at, updated_at)
+         VALUES (?1,?2,?3,?4,?5,'RESERVED',?6,?6)
+         ON CONFLICT(root_task_id, dimension) WHERE child_task_id IS NULL
+         DO UPDATE SET reserved = MAX(reserved, excluded.reserved), updated_at = excluded.updated_at",
+    ).bind(Uuid::new_v4().to_string()).bind(root).bind(child.map(|id| id.0.to_string()))
+        .bind(dimension).bind(limit).bind(at).execute(db).await?;
+    Ok(())
+}

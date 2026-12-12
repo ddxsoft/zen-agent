@@ -116,6 +116,7 @@ async fn accepted_initial_prompt_finishes_after_client_deadline() -> Result<()> 
         .connect()
         .await?;
     let request = SubmitPromptRequest {
+        subagent_preset: None,
         session_id: service.session.clone(),
         prompt_text: "Find earlier briefings".into(),
         ..Default::default()

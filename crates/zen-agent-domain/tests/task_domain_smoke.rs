@@ -93,6 +93,7 @@ fn task_graph_edge_validates_parent_child_and_static_scope() -> anyhow::Result<(
     let now = OffsetDateTime::UNIX_EPOCH;
 
     let scope = DelegatedTaskScope {
+        preset: Default::default(),
         workspace_id: "default".to_owned(),
         session_id: session_id.clone(),
         goal: "Summarize focused task output".to_owned(),
@@ -146,6 +147,7 @@ fn task_graph_edge_rejects_invalid_static_scope() {
     let now = OffsetDateTime::UNIX_EPOCH;
 
     let invalid_scope = DelegatedTaskScope {
+        preset: Default::default(),
         workspace_id: String::new(),
         session_id: SessionId(Uuid::from_u128(3)),
         goal: String::new(),
@@ -208,6 +210,7 @@ fn delegated_task_plan_record_validates_required_review_fields() -> anyhow::Resu
         DelegatedTaskPlanId(Uuid::from_u128(10)),
         TaskId(Uuid::from_u128(1)),
         DelegatedTaskScope {
+            preset: Default::default(),
             workspace_id: "default".to_owned(),
             session_id: SessionId(Uuid::from_u128(2)),
             goal: "Analyze bounded evidence".to_owned(),

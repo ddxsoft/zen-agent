@@ -53,6 +53,17 @@ impl<'a, WOut: Write, WErr: Write> OutputSink<'a, WOut, WErr> {
                 );
                 self.write_stdout(text.as_bytes())
             }
+            OutputMode::Human | OutputMode::Plain
+                if event.data["event_type"] == "subagent.spawn.requested" =>
+            {
+                let line = super::error::sanitize_output_text(
+                    event.data["rendered"].as_str().unwrap_or_default(),
+                );
+                self.stderr
+                    .write_all(format!("{line}\n").as_bytes())
+                    .and_then(|()| self.stderr.flush())
+                    .map_err(|_| CliError::output_write_failed())
+            }
             _ => Ok(()),
         }
     }

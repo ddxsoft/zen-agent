@@ -50,6 +50,8 @@ pub(super) async fn install(pool: &SqlitePool) -> Result<()> {
 DROP TRIGGER IF EXISTS governance_{name};
 CREATE TRIGGER governance_{name} AFTER {event} BEGIN
  UPDATE sessions SET governance_stop_required=1,governance_stop_attempted_at=0 WHERE session_id IN ({affected});
+ UPDATE tasks SET delegation_stopped_at_us=CAST(unixepoch('now') AS INTEGER)*1000000
+ WHERE session_id IN ({affected}) AND subagent_preset='readonly' AND delegation_stopped_at_us IS NULL;
  UPDATE repository_publish_candidates SET state=CASE WHEN state='Ready' THEN 'NeedsAttention' ELSE 'Uncertain' END
  WHERE session_id IN ({affected}) AND state IN ('Ready','Preparing','Publishing','InFlight');
  UPDATE session_repository_preparations SET state='Uncertain' WHERE session_id IN ({affected}) AND state='Fetching';

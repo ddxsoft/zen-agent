@@ -363,6 +363,7 @@ pub struct ControlPlaneGrpc {
     channel_bridge_secret_ref: Option<String>,
     team_channel_callback_configured: bool,
     control_plane_listener: std::net::SocketAddr,
+    subagents: zen_agent_core::SubagentProfileConfig,
     shell: ServiceShellAppService,
     app: ZenAgentApp,
     compatibility: CompatibilityAppService<StaticCompatibilityCatalog>,
@@ -632,6 +633,70 @@ impl ControlPlaneGrpc {
             .map_err(team_resource_error)?
             .ok_or_else(|| tonic::Status::not_found("resource not found"))?;
         Ok(())
+    }
+
+    #[doc(hidden)]
+    pub async fn start_subagent_supervisor(
+        &self,
+        stopping: tokio_util::sync::CancellationToken,
+    ) -> Result<Option<tokio::task::JoinHandle<()>>> {
+        use zen_agent_ports::{ClaimChild, SubagentRunStorePort};
+        let app = self.app.clone();
+        let store = self.provider_profiles.clone();
+        let stop = stopping;
+        let subagents = self.subagents.clone();
+        store.reconcile_children(time::OffsetDateTime::now_utc(), subagents.enabled, true).await?;
+        Ok(if !subagents.enabled {
+            None
+        } else {
+            Some(tokio::spawn(async move {
+                let worker = uuid::Uuid::new_v4();
+                let mut interval = tokio::time::interval(StdDuration::from_secs(1));
+                let mut active = tokio::task::JoinSet::new();
+                loop {
+                    tokio::select! {
+                        biased;
+                        _ = stop.cancelled() => break,
+                        finished = active.join_next(), if !active.is_empty() => {
+                            if let Some(Err(error)) = finished {
+                                tracing::warn!(%error, "delegated child worker failed");
+                            }
+                        }
+                        _ = interval.tick() => {
+                            let now = time::OffsetDateTime::now_utc();
+                            if let Err(error) = store.reconcile_children(now, true, false).await {
+                                tracing::warn!(%error, "delegated child reconciliation failed");
+                                continue;
+                            }
+                            while active.len() < subagents.max_running as usize && !stop.is_cancelled() {
+                                let lease = match store.claim_child(ClaimChild {
+                                    now, worker, max_running: subagents.max_running,
+                                    lease_secs: subagents.lease_secs as u32,
+                                }).await {
+                                    Ok(Some(lease)) => lease,
+                                    Ok(None) => break,
+                                    Err(error) => {
+                                        tracing::warn!(%error, "delegated child claim failed");
+                                        break;
+                                    }
+                                };
+                                let (app, store, config, stop) =
+                                    (app.clone(), store.clone(), subagents.clone(), stop.clone());
+                                active.spawn(async move {
+                                    if let Err(error) = app.execute_delegated_child(&store, lease, &config, stop).await {
+                                        tracing::warn!(%error, "delegated child execution ended");
+                                    }
+                                });
+                            }
+                        }
+                    }
+                }
+                if let Err(error) = store.reconcile_children(time::OffsetDateTime::now_utc(), false, false).await {
+                    tracing::warn!(%error, "delegated child shutdown reconciliation failed");
+                }
+                while active.join_next().await.is_some() {}
+            }))
+        })
     }
 
     pub fn shared_app(&self) -> ZenAgentApp {
@@ -984,6 +1049,7 @@ impl ControlPlaneGrpc {
             credential_pool.clone(),
         )?;
         let mut app_builder = RuntimeBuilder::sqlite_defaults()
+            .with_subagents(config.subagents.clone())
             .with_team_enforced(team_ingress.team_enforced())
             .with_team_model_max_output_tokens(
                 crate::config::single_request_output_tokens()?
@@ -1140,6 +1206,7 @@ impl ControlPlaneGrpc {
             provider_credential_env_keys: Arc::new(provider_credential_env_keys(config)),
             team_channel_callback_configured: config.feishu.is_some(),
             control_plane_listener: config.bind_address,
+            subagents: config.subagents.clone(),
             app,
             compatibility: CompatibilityAppService::new(StaticCompatibilityCatalog::for_p5_m4()),
             provider_state,
@@ -1566,77 +1633,7 @@ where
         .with_shutdown_token(stopping.clone());
     let team_ingress_for_shutdown = grpc.team_ingress.clone();
     let is_team_mode = grpc.team_ingress.team_enforced();
-    let delegated_subtask_task = {
-        let app = grpc.app.clone();
-        let store = grpc.provider_profiles.clone();
-        let stop = stopping.clone();
-        Some(tokio::spawn(async move {
-            loop {
-                tokio::select! {
-                    _ = stop.cancelled() => break,
-                    _ = tokio::time::sleep(StdDuration::from_secs(2)) => {}
-                }
-                while !stop.is_cancelled() {
-                    let app_exec = app.clone();
-                    let store_exec = store.clone();
-                    match app
-                        .task()
-                        .consume_next_queued_delegated_subtask(move |child, _edge| async move {
-                            use zen_agent_ports::{SessionStorePort, TeamIdentityStorePort};
-                            let session = store_exec
-                                .get_session(&child.session_id)
-                                .await?
-                                .ok_or_else(|| {
-                                    anyhow::anyhow!("delegated.subtask.session_not_found")
-                                })?;
-                            let trusted = if session.owner_id
-                                == zen_agent_domain::UserId::local_single_user()
-                            {
-                                zen_agent_app::TrustedIngressContext::scheduler()
-                            } else {
-                                let user =
-                                    store_exec.get_user(&session.owner_id).await?.ok_or_else(
-                                        || anyhow::anyhow!("delegated.subtask.owner_not_found"),
-                                    )?;
-                                anyhow::ensure!(user.enabled, "delegated.subtask.owner_disabled");
-                                let actor = zen_agent_domain::ActorContext::from_verified(
-                                    &user,
-                                    zen_agent_domain::ExecutionOrigin::RemoteHttp,
-                                );
-                                zen_agent_app::TrustedIngressContext::remote_http()
-                                    .with_actor(actor)?
-                            };
-                            app_exec
-                                .session()
-                                .submit_prompt_from_ingress(
-                                    zen_agent_app::SubmitPromptInput {
-                                        session_id: child.session_id.0.to_string(),
-                                        turn_id: Some(format!("delegated-{}", child.task_id.0)),
-                                        prompt_text: child.input_text,
-                                        skill_names: Vec::new(),
-                                    },
-                                    trusted,
-                                )
-                                .await?;
-                            Ok(())
-                        })
-                        .await
-                    {
-                        Ok(Some(_)) => continue,
-                        Ok(None) => break,
-                        Err(err) => {
-                            tracing::warn!(
-                                error = %err,
-                                reason_code = "delegated.subtask.execution_failed",
-                                "delegated subtask consumer error"
-                            );
-                            break;
-                        }
-                    }
-                }
-            }
-        }))
-    };
+    let delegated_subtask_task = grpc.start_subagent_supervisor(stopping.clone()).await?;
     let mut http_task: Option<tokio::task::JoinHandle<std::io::Result<()>>> = if grpc
         .team_ingress
         .team_enforced()

@@ -885,7 +885,10 @@ fn assemble_replay_messages_with_trace_and_sections(
             | RuntimeEventKind::AssistantTurnFailed
             | RuntimeEventKind::ReactiveRetryAttemptRecorded
             | RuntimeEventKind::KnowledgeRetrievalCompleted
-            | RuntimeEventKind::WebResearchGrantChanged => {}
+            | RuntimeEventKind::WebResearchGrantChanged
+            | RuntimeEventKind::SubagentSpawnRequested
+            | RuntimeEventKind::SubagentStateChanged
+            | RuntimeEventKind::SubagentSpawnDecided => {}
             RuntimeEventKind::UserPromptSubmitted => {
                 let payload: UserPromptSubmittedPayload =
                     serde_json::from_str(&event.payload_json)?;

@@ -201,6 +201,11 @@ impl PromptExecutionEngine {
         } else {
             self.resolve_prepared_submit_branch(&prompt_text, PromptExecutionMode::Normal)
         };
+        let subagent_preset = prepared_session.ingress.subagent_preset_for(session.owner_id)?;
+        if subagent_preset.is_some() {
+            anyhow::ensure!(matches!(branch, PreparedTaskSubmitBranch::Model), "subagent.foreground_required");
+            executor.ensure_subagents_available()?;
+        }
         let reserved_foreground = if matches!(branch, PreparedTaskSubmitBranch::Background { .. }) {
             None
         } else {
@@ -226,6 +231,7 @@ impl PromptExecutionEngine {
             let research = matches!(branch, PreparedTaskSubmitBranch::Model)
                 && crate::retrieval::research_run::explicitly_selected(&skill_names, &skill_resolution);
             if research {
+                anyhow::ensure!(subagent_preset.is_none(), "subagent.readonly_research_conflict");
                 executor.ensure_research_workflow_available()?;
             }
             let prompt_context = executor
@@ -243,6 +249,7 @@ impl PromptExecutionEngine {
                         .as_ref()
                         .map(|(task_id, _)| task_id.clone()),
                     turn_id,
+                    subagent_preset,
                 )
                 .await?;
             let mut next_sequence_no = prompt_context.latest_sequence_no + 1;
@@ -390,6 +397,7 @@ impl PromptExecutionEngine {
                 prompt_text.clone(),
                 reserved_task_id,
                 Uuid::new_v4().to_string(),
+                None,
             )
             .await?;
         let branch = self.resolve_prepared_submit_branch(&prompt_text, prompt_mode);

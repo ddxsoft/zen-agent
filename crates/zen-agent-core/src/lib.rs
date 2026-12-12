@@ -8,7 +8,9 @@ pub use knowledge_feedback_config::KnowledgeFeedbackConfig;
 mod local_profile;
 mod semantic_memory_config;
 pub use history_evidence_config::HistoryEvidenceConfig;
-pub use local_profile::{WebRetrievalCacheConfig, WebRetrievalProfileConfig, WebSearchRoutingConfig};
+pub use local_profile::{
+    SubagentProfileConfig, WebRetrievalCacheConfig, WebRetrievalProfileConfig, WebSearchRoutingConfig,
+};
 pub use semantic_memory_config::SemanticMemoryConfig;
 
 pub use compression::{

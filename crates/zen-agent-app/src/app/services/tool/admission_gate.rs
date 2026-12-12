@@ -354,6 +354,10 @@ impl ToolService {
         approval_source: zen_agent_domain::ApprovalSource,
     ) -> Result<ToolCallExecutionOutcome> {
         anyhow::ensure!(
+            !tool_prompt.requested_tool_name.starts_with(zen_agent_domain::SUBAGENT_PARENT_TOOL_PREFIX),
+            "subagent.not_found_or_forbidden"
+        );
+        anyhow::ensure!(
             zen_agent_domain::InteractionKind::for_tool(&tool_prompt.requested_tool_name).is_none(),
             "interaction.model_batch_required"
         );

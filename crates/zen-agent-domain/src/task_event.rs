@@ -11,6 +11,10 @@ pub struct TaskEventId(pub Uuid);
 pub enum TaskEventKind {
     TaskCreated,
     TaskTransitioned,
+    SubagentSpawnRequested,
+    SubagentSpawnDecided,
+    SubagentStateChanged,
+    SubagentDispatchCommitted,
 }
 
 impl TaskEventKind {
@@ -18,6 +22,10 @@ impl TaskEventKind {
         match self {
             Self::TaskCreated => "TaskCreated",
             Self::TaskTransitioned => "TaskTransitioned",
+            Self::SubagentSpawnRequested => "subagent.spawn.requested",
+            Self::SubagentSpawnDecided => "subagent.spawn.decided",
+            Self::SubagentStateChanged => "subagent.state_changed",
+            Self::SubagentDispatchCommitted => "subagent.dispatch.committed",
         }
     }
 }

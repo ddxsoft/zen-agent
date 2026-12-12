@@ -6,13 +6,67 @@ use zen_agent_domain::{
     DelegatedTaskPlanId, DelegatedTaskPlanRecord, DelegatedTaskPlanState, DelegatedTaskScope,
     TaskGraphPropagationPolicy, TaskId,
 };
-use zen_agent_ports::TaskDelegationPlanStorePort;
+use zen_agent_ports::{
+    CreateDelegatedPlan, DelegatedPlanReceipt, DelegationParent, ReviewDelegatedPlan,
+    TaskDelegationPlanStorePort,
+};
 
 use super::session_store::{format_timestamp, parse_timestamp};
 use super::SqliteRuntimeStateStore;
 
 #[async_trait]
 impl TaskDelegationPlanStorePort for SqliteRuntimeStateStore {
+    async fn is_active_subagent_parent(&self, parent: &zen_agent_ports::DelegationParent) -> Result<bool> {
+        let mut db = self.read_pool.acquire().await?;
+        Ok(super::subagent_plan_store::active_parent(&mut db, parent).await?.is_some())
+    }
+    async fn fence_parent_delegation(&self, task: &TaskId, now: time::OffsetDateTime) -> Result<()> {
+        super::subagent_run_store::fence_parent(self, task, now).await
+    }
+
+    async fn wait_delegated_plan_receipt(
+        &self,
+        parent: &DelegationParent,
+        plan_id: &DelegatedTaskPlanId,
+        wait: std::time::Duration,
+    ) -> Result<Option<DelegatedPlanReceipt>> {
+        let mut changes = self.subscribe_runtime_events();
+        let deadline = tokio::time::Instant::now() + wait;
+        loop {
+            let receipt = self.get_delegated_plan_receipt(parent, plan_id).await?;
+            if receipt.as_ref().is_none_or(|receipt| receipt.state != DelegatedTaskPlanState::Drafted) {
+                return Ok(receipt);
+            }
+            match tokio::time::timeout_at(deadline, changes.recv()).await {
+                Ok(Ok(_)) | Ok(Err(tokio::sync::broadcast::error::RecvError::Lagged(_))) => {}
+                Ok(Err(tokio::sync::broadcast::error::RecvError::Closed)) => anyhow::bail!("subagent.unavailable"),
+                Err(_) => return self.get_delegated_plan_receipt(parent, plan_id).await,
+            }
+        }
+    }
+
+    async fn create_delegated_plan_atomically(
+        &self,
+        request: CreateDelegatedPlan,
+    ) -> Result<DelegatedPlanReceipt> {
+        super::subagent_plan_store::create(self, request).await
+    }
+
+    async fn review_delegated_plan_atomically(
+        &self,
+        request: ReviewDelegatedPlan,
+    ) -> Result<DelegatedPlanReceipt> {
+        super::subagent_plan_store::review(self, request).await
+    }
+
+    async fn get_delegated_plan_receipt(
+        &self,
+        parent: &DelegationParent,
+        plan_id: &DelegatedTaskPlanId,
+    ) -> Result<Option<DelegatedPlanReceipt>> {
+        super::subagent_plan_store::receipt_for_parent(self, parent, plan_id).await
+    }
+
     async fn upsert_delegated_task_plan(
         &self,
         plan: DelegatedTaskPlanRecord,
@@ -38,6 +92,7 @@ impl TaskDelegationPlanStorePort for SqliteRuntimeStateStore {
                 review_reason = excluded.review_reason,
                 child_task_id = excluded.child_task_id,
                 reviewed_at = excluded.reviewed_at
+            WHERE delegated_task_plans.request_key IS NULL
             "#,
         )
         .bind(plan.plan_id.0.to_string())

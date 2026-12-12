@@ -93,6 +93,8 @@ pub struct ServiceProfileConfig {
     pub mobile_http: Option<MobileHttpProfileConfig>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub web_retrieval: Option<WebRetrievalProfileConfig>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subagents: Option<SubagentProfileConfig>,
     pub bind_address: String,
     pub database_url: Option<String>,
     pub workspace_root: Option<String>,
@@ -138,6 +140,56 @@ pub struct ServiceProfileConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub approval: Option<ApprovalProfileConfig>,
     pub chat_model: ChatModelProfileConfig,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct SubagentProfileConfig {
+    pub enabled: bool,
+    pub max_children: u32,
+    pub max_running: u32,
+    pub child_model_steps: u32,
+    pub child_wall_clock_secs: u64,
+    pub lease_secs: u64,
+    pub lease_renew_secs: u64,
+    pub wait_hold_secs: u64,
+}
+
+impl Default for SubagentProfileConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            max_children: 4,
+            max_running: 2,
+            child_model_steps: 4,
+            child_wall_clock_secs: 300,
+            lease_secs: 30,
+            lease_renew_secs: 10,
+            wait_hold_secs: 120,
+        }
+    }
+}
+
+impl SubagentProfileConfig {
+    pub fn validate(&self) -> Result<()> {
+        let defaults = Self::default();
+        for (name, value, maximum) in [
+            ("max_children", u64::from(self.max_children), u64::from(defaults.max_children)),
+            ("max_running", u64::from(self.max_running), u64::from(defaults.max_running)),
+            ("child_model_steps", u64::from(self.child_model_steps), u64::from(defaults.child_model_steps)),
+            ("child_wall_clock_secs", self.child_wall_clock_secs, defaults.child_wall_clock_secs),
+            ("lease_secs", self.lease_secs, defaults.lease_secs),
+            ("lease_renew_secs", self.lease_renew_secs, defaults.lease_renew_secs),
+            ("wait_hold_secs", self.wait_hold_secs, defaults.wait_hold_secs),
+        ] {
+            anyhow::ensure!((1..=maximum).contains(&value), "subagents.{name} must be between 1 and {maximum}");
+        }
+        anyhow::ensure!(
+            self.lease_renew_secs < self.lease_secs,
+            "subagents.lease_renew_secs must be less than subagents.lease_secs"
+        );
+        Ok(())
+    }
 }
 
 /// One application/tenant shared by trusted bot callbacks and optional login.
@@ -779,6 +831,9 @@ pub enum ResolvedApprovalEnablement {
 
 impl ServiceProfileConfig {
     pub fn validate_security(&self) -> Result<()> {
+        if let Some(config) = &self.subagents {
+            config.validate()?;
+        }
         if let Some(auth) = &self.auth {
             let listen: std::net::SocketAddr = auth
                 .listen_address
@@ -1611,6 +1666,7 @@ fn initialize_workspace_local_profile_inner(
             auth: Some(AuthProfileConfig::local_dev()),
             mobile_http: None,
             web_retrieval: None,
+            subagents: None,
             bind_address: DEFAULT_BIND_ADDRESS.to_owned(),
             database_url: None,
             workspace_root: None,

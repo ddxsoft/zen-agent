@@ -1,5 +1,32 @@
 #[allow(unused_imports)]
 use super::*;
+use zen_agent_proto::control::{
+    CancelSubagentReply, CancelSubagentRequest, ListSubagentsReply, ListSubagentsRequest,
+    SubagentSnapshot,
+};
+
+fn require_personal_subagent_operator<T>(
+    grpc: &ControlPlaneGrpc, request: &tonic::Request<T>,
+) -> Result<(), tonic::Status> {
+    if grpc.team_ingress.team_enforced() {
+        return Err(tonic::Status::not_found("subagent.not_found_or_forbidden"));
+    }
+    zen_agent_app::TrustedIngressContext::local_loopback_control_plane(
+        grpc.control_plane_listener, request.remote_addr(),
+    ).map_err(|_| tonic::Status::permission_denied("subagent.not_found_or_forbidden"))?;
+    Ok(())
+}
+
+fn subagent_resource_id(value: &str) -> Result<uuid::Uuid, tonic::Status> {
+    uuid::Uuid::parse_str(value)
+        .map_err(|_| tonic::Status::not_found("subagent.not_found_or_forbidden"))
+}
+
+fn subagent_state(state: zen_agent_domain::SubagentState) -> Result<String, tonic::Status> {
+    serde_json::to_value(state).map_err(|err| internal_error(err.into()))?
+        .as_str().map(str::to_owned)
+        .ok_or_else(|| tonic::Status::internal("subagent.invalid_state"))
+}
 
 #[tonic::async_trait]
 impl KnowledgeControl for ControlPlaneGrpc {
@@ -378,6 +405,41 @@ pub(super) fn knowledge_u32(value: usize) -> u32 {
 
 #[tonic::async_trait]
 impl TaskControl for ControlPlaneGrpc {
+    async fn list_subagents(
+        &self, request: tonic::Request<ListSubagentsRequest>,
+    ) -> Result<tonic::Response<ListSubagentsReply>, tonic::Status> {
+        require_personal_subagent_operator(self, &request)?;
+        let request = request.into_inner();
+        let found = self.app.list_subagents(
+            zen_agent_domain::UserId::local_single_user(),
+            zen_agent_domain::SessionId(subagent_resource_id(&request.session_id)?),
+            zen_agent_domain::TaskId(subagent_resource_id(&request.task_id)?),
+        ).await.map_err(map_task_control_error)?;
+        let children = found.children.into_iter().map(|child| {
+            Ok(SubagentSnapshot {
+                child_id: child.child_id.0.to_string(), state: subagent_state(child.state)?,
+                reason_code: child.reason_code, result_available: child.result_available,
+            })
+        }).collect::<Result<Vec<_>, tonic::Status>>()?;
+        Ok(tonic::Response::new(ListSubagentsReply {
+            children, used_slots: found.used_slots, max_children: self.subagents.max_children,
+            next_cursor: found.next_cursor,
+        }))
+    }
+
+    async fn cancel_subagent(
+        &self, request: tonic::Request<CancelSubagentRequest>,
+    ) -> Result<tonic::Response<CancelSubagentReply>, tonic::Status> {
+        require_personal_subagent_operator(self, &request)?;
+        let request = request.into_inner();
+        let state = self.app.cancel_subagent(
+            zen_agent_domain::UserId::local_single_user(),
+            zen_agent_domain::SessionId(subagent_resource_id(&request.session_id)?),
+            zen_agent_domain::TaskId(subagent_resource_id(&request.task_id)?),
+            zen_agent_domain::TaskId(subagent_resource_id(&request.child_id)?),
+        ).await.map_err(map_task_control_error)?;
+        Ok(tonic::Response::new(CancelSubagentReply { state: subagent_state(state)? }))
+    }
     type WatchTaskEventsStream =
         Pin<Box<dyn Stream<Item = Result<WatchTaskEventsReply, tonic::Status>> + Send>>;
 
@@ -537,8 +599,40 @@ impl TaskControl for ControlPlaneGrpc {
         &self,
         request: tonic::Request<ReviewDelegatedTaskPlanRequest>,
     ) -> Result<tonic::Response<ReviewDelegatedTaskPlanReply>, tonic::Status> {
+        use zen_agent_domain::{DelegatedTaskPlanDecision, DelegatedTaskPlanId, SubagentPreset, UserId};
+        use zen_agent_ports::{ReviewDelegatedPlan, TaskDelegationPlanStorePort};
+
+        let peer = request.remote_addr();
         let request = request.into_inner();
         let decision = request.decision.to_ascii_uppercase();
+        let parsed = uuid::Uuid::parse_str(&request.plan_id)
+            .map(DelegatedTaskPlanId)
+            .map_err(|_| tonic::Status::invalid_argument("invalid delegated plan ID"))?;
+        let record = self.provider_profiles.get_delegated_task_plan(&parsed).await
+            .map_err(map_task_control_error)?;
+        if let Some(plan) = record.filter(|plan| plan.scope.preset == SubagentPreset::Readonly) {
+            if self.team_ingress.team_enforced() || !self.subagents.enabled {
+                return Err(tonic::Status::not_found("subagent.not_found_or_forbidden"));
+            }
+            zen_agent_app::TrustedIngressContext::local_loopback_control_plane(self.control_plane_listener, peer)
+                .map_err(|_| tonic::Status::permission_denied("subagent.not_found_or_forbidden"))?;
+            let decision = match decision.as_str() {
+                "APPROVED" | "APPROVE" => DelegatedTaskPlanDecision::Approve,
+                "REJECTED" | "REJECT" => DelegatedTaskPlanDecision::Reject,
+                _ => return Err(tonic::Status::invalid_argument("unsupported plan review decision")),
+            };
+            let reviewed = self.app.review_subagent_plan(ReviewDelegatedPlan {
+                plan_id: parsed,
+                session_id: plan.scope.session_id,
+                owner_id: UserId::local_single_user().0,
+                decision,
+                review_reason: request.operator_reason,
+                now: time::OffsetDateTime::now_utc(),
+            }).await.map_err(map_task_control_error)?;
+            return Ok(tonic::Response::new(ReviewDelegatedTaskPlanReply {
+                plan: Some(map_delegated_task_plan_snapshot(reviewed)),
+            }));
+        }
         let plan = match decision.as_str() {
             "APPROVED" | "APPROVE" => {
                 self.app

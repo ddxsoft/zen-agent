@@ -21,6 +21,145 @@ pub struct ZenAgentApp {
 }
 
 impl ZenAgentApp {
+    pub fn subagent_config(&self) -> &zen_agent_core::SubagentProfileConfig {
+        &self.architecture().options().subagents
+    }
+
+    async fn subagent_parent_scope(
+        &self, owner: zen_agent_domain::UserId, session: zen_agent_domain::SessionId,
+        task: zen_agent_domain::TaskId,
+    ) -> anyhow::Result<zen_agent_ports::DelegationParent> {
+        let record = self.architecture().task_store().get_task(&task).await?
+            .filter(|record| record.session_id == session)
+            .ok_or_else(|| anyhow::anyhow!("subagent.not_found_or_forbidden"))?;
+        Ok(zen_agent_ports::DelegationParent {
+            task_id: task, session_id: session, owner_id: owner.0,
+            turn_id: uuid::Uuid::parse_str(&record.turn_id)
+                .map_err(|_| anyhow::anyhow!("subagent.not_found_or_forbidden"))?,
+        })
+    }
+
+    pub async fn list_subagents(
+        &self, owner: zen_agent_domain::UserId, session: zen_agent_domain::SessionId,
+        task: zen_agent_domain::TaskId,
+    ) -> anyhow::Result<zen_agent_ports::SubagentList> {
+        let parent = self.subagent_parent_scope(owner, session, task).await?;
+        let store = self.architecture().options().subagent_runs.as_ref()
+            .ok_or_else(|| anyhow::anyhow!("subagent.not_found_or_forbidden"))?;
+        store.list_subagents(&parent).await
+    }
+
+    pub async fn cancel_subagent(
+        &self, owner: zen_agent_domain::UserId, session: zen_agent_domain::SessionId,
+        task: zen_agent_domain::TaskId, child: zen_agent_domain::TaskId,
+    ) -> anyhow::Result<zen_agent_domain::SubagentState> {
+        let parent = self.subagent_parent_scope(owner, session, task).await?;
+        let store = self.architecture().options().subagent_runs.as_ref()
+            .ok_or_else(|| anyhow::anyhow!("subagent.not_found_or_forbidden"))?;
+        store.cancel_subagent(&parent, &child, time::OffsetDateTime::now_utc()).await
+    }
+    pub async fn await_subagent_plan_receipt(
+        &self,
+        parent: &zen_agent_ports::DelegationParent,
+        pending: zen_agent_ports::DelegatedPlanReceipt,
+        cancellation: tokio_util::sync::CancellationToken,
+    ) -> anyhow::Result<zen_agent_ports::DelegatedPlanReceipt> {
+        crate::task::subagent::coordinator::await_spawn_receipt(
+            self.architecture().task_graph_store(), parent, pending, cancellation,
+        ).await
+    }
+
+    pub async fn review_subagent_plan(
+        &self,
+        request: zen_agent_ports::ReviewDelegatedPlan,
+    ) -> anyhow::Result<crate::DelegatedTaskPlanSnapshot> {
+        let store = self.architecture().task_graph_store();
+        let plan_id = request.plan_id.clone();
+        store.review_delegated_plan_atomically(request).await?;
+        let plan = store.get_delegated_task_plan(&plan_id).await?
+            .ok_or_else(|| anyhow::anyhow!("subagent.not_found_or_forbidden"))?;
+        Ok(crate::task::graph_service::delegated_plan_snapshot(&plan))
+    }
+
+    pub async fn execute_delegated_child(
+        &self,
+        store: &dyn zen_agent_ports::SubagentRunStorePort,
+        lease: zen_agent_ports::ChildLease,
+        config: &zen_agent_core::SubagentProfileConfig,
+        stopping: tokio_util::sync::CancellationToken,
+    ) -> anyhow::Result<zen_agent_domain::SubagentState> {
+        use crate::session::cancellation::TurnKey;
+        use time::OffsetDateTime;
+        use zen_agent_ports::ChildTerminal;
+
+        let architecture = self.architecture();
+        let turn = architecture.turn_cancellations.register(TurnKey {
+            session_id: lease.session_id.0.to_string(), turn_id: lease.turn_id.to_string(),
+        }, lease.child_id.0.to_string())?;
+        let execution = async {
+            let sessions = architecture.feedback_sessions();
+            let task = architecture.task_store().get_task(&lease.child_id).await?
+                .ok_or_else(|| anyhow::anyhow!("subagent.task_not_found"))?;
+            let session = sessions.get_session(&lease.session_id).await?
+                .ok_or_else(|| anyhow::anyhow!("subagent.session_not_found"))?;
+            anyhow::ensure!(task.session_id == lease.session_id && task.turn_id == lease.turn_id.to_string()
+                && session.owner_id.0 == lease.owner_id && task.workspace_id == session.workspace_id,
+                "subagent.scope_mismatch");
+            let actor = sessions.restore_execution_actor(&task.task_id).await?;
+            turn.bind_delegated_actor(&session, actor)?;
+            if let (Some(workspace), Some(actor)) = (&architecture.options().session_workspace, turn.actor()) {
+                let parent = architecture.task_store().get_task(&lease.parent_id).await?
+                    .ok_or_else(|| anyhow::anyhow!("subagent.not_found_or_forbidden"))?;
+                workspace.prepare_delegated_session(actor, &parent.session_id, &session).await?;
+            }
+            let route: serde_json::Value = serde_json::from_str(&lease.model_route_json)?;
+            let run = crate::app::services::model_turn_loop::ModelTurnLoopService::execute_delegated_child(
+                architecture, store, &lease, &turn, &session, &task,
+            );
+            match route.get("delegated_scope") {
+                Some(scope) => zen_agent_ports::with_model_route_scope(
+                    serde_json::from_value(scope.clone())?, run,
+                ).await,
+                None => run.await,
+            }
+        };
+        let renew_until_stopped = async {
+            let mut renewal = tokio::time::interval(std::time::Duration::from_secs(config.lease_renew_secs));
+            renewal.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            loop {
+                renewal.tick().await;
+                if !store.renew_child(&lease, OffsetDateTime::now_utc(), config.lease_secs.try_into()?).await? {
+                    return Ok(ChildTerminal::Canceled);
+                }
+            }
+        };
+        let wall_clock = std::time::Duration::from_micros(
+            (lease.deadline_us - (OffsetDateTime::now_utc().unix_timestamp_nanos() / 1000) as i64)
+                .max(0) as u64,
+        );
+        let outcome = tokio::select! {
+            biased;
+            _ = stopping.cancelled() => Ok(ChildTerminal::Canceled),
+            _ = tokio::time::sleep(wall_clock) => Ok(ChildTerminal::Canceled),
+            result = renew_until_stopped => result,
+            result = execution => result,
+        };
+        architecture.turn_cancellations.abandon(&turn);
+        if let (Some(workspace), Some(actor)) = (&architecture.options().session_workspace, turn.actor()) {
+            if let Err(error) = workspace.stop_session_container(actor, &lease.session_id).await {
+                tracing::warn!(child_id = %lease.child_id.0, %error, "delegated container stop pending");
+            }
+        }
+        let terminal = outcome.unwrap_or_else(|error| {
+            tracing::debug!(child_id = %lease.child_id.0, reason = %error, "delegated child failed");
+            ChildTerminal::Failed
+        });
+        if matches!(terminal, ChildTerminal::Canceled) {
+            store.reconcile_children(OffsetDateTime::now_utc(), !stopping.is_cancelled(), false).await?;
+        }
+        store.finish_child(&lease, terminal, OffsetDateTime::now_utc()).await
+    }
+
     pub async fn execution_todo(
         &self,
         session: &zen_agent_domain::SessionId,

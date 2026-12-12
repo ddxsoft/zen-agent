@@ -92,6 +92,12 @@ impl ModelToolCallRuntimePort for RuntimeArchitecture {
             .turn_cancellations
             .context(&session.session_id.0.to_string(), &executing_task.turn_id)?
             .ok_or_else(|| anyhow::anyhow!("turn.context_not_found"))?;
+        if tool_call.tool_name.starts_with(zen_agent_domain::SUBAGENT_PARENT_TOOL_PREFIX) {
+            return self.execute_subagent_model_tool(
+                &session, executing_task, &turn_context, tool_call, next_sequence_no,
+                visible_tool_names.as_deref().unwrap_or_default(),
+            ).await;
+        }
         let fallback_task = executing_task.clone();
         let mut outcome = match self
             .execute_tool_runtime_call(ExecuteToolCallInput {

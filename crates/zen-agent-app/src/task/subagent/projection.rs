@@ -1,0 +1,302 @@
+use std::time::Duration;
+
+use anyhow::{ensure, Context, Result};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use time::OffsetDateTime;
+use zen_agent_domain::{
+    ModelMessage, ModelToolCall, SessionRecord, SubagentPreset, SubagentResourceLimit, TaskId,
+    TaskRecord, SUBAGENT_READONLY_TOOLS,
+};
+use zen_agent_ports::{CreateDelegatedPlan, DelegatedExecutionLimits, DelegationParent};
+
+use crate::{
+    app::{
+        composition::RuntimeArchitecture,
+        core_types::{RegisteredToolCallAppOutcome, RegisteredToolExecutionOutcome},
+    },
+    session::cancellation::TurnExecutionContext,
+};
+
+// Bound the isolated context as well as the provider's effective context window.
+const MAX_CHILD_INPUT_TOKENS_PER_STEP: u64 = 32_768;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Spawn {
+    title: String,
+    task: String,
+    #[serde(default)]
+    context: String,
+    preset: SubagentPreset,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct List {}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Wait {
+    #[serde(default)]
+    child_ids: Vec<TaskId>,
+    #[serde(default)]
+    after_cursor: i64,
+    timeout_ms: Option<u64>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ResultPage {
+    child_id: TaskId,
+    #[serde(default)]
+    offset: usize,
+    limit: Option<usize>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Cancel {
+    child_id: TaskId,
+}
+
+fn parse<T: serde::de::DeserializeOwned>(input: &str) -> Result<T> {
+    ensure!(input.len() <= 80 * 1024, "subagent.invalid_arguments");
+    serde_json::from_str(input).context("subagent.invalid_arguments")
+}
+
+impl RuntimeArchitecture {
+    pub(crate) async fn execute_subagent_model_tool(
+        &self,
+        session: &SessionRecord,
+        task: TaskRecord,
+        turn: &TurnExecutionContext,
+        call: ModelToolCall,
+        sequence: i64,
+        visible_names: &[String],
+    ) -> Result<RegisteredToolCallAppOutcome> {
+        let response = self
+            .call_subagent_tool(session, &task, turn, &call, visible_names)
+            .await;
+        turn.checkpoint()?;
+        let response = response.unwrap_or_else(|error| {
+            let reason = error.to_string();
+            if reason.len() <= 64
+                && reason.starts_with("subagent.")
+                && reason
+                    .bytes()
+                    .all(|byte| byte.is_ascii_lowercase() || b"._".contains(&byte))
+            {
+                json!({"reason_code": reason})
+            } else {
+                tracing::warn!(task_id = %task.task_id.0, "subagent tool failed");
+                json!({"reason_code": "subagent.unavailable"})
+            }
+        });
+        let output = ModelMessage::tool(
+            call.tool_call_id,
+            Some(call.tool_name),
+            response.to_string(),
+        );
+        Ok(RegisteredToolCallAppOutcome::Executed(
+            RegisteredToolExecutionOutcome {
+                task,
+                tool_result_message: output,
+                next_sequence_no: sequence,
+                pending_task_transitions: Vec::new(),
+                recommended_task_transition: None,
+                is_unknown_or_invisible_reject: false,
+            },
+        ))
+    }
+
+    async fn call_subagent_tool(
+        &self,
+        session: &SessionRecord,
+        task: &TaskRecord,
+        turn: &TurnExecutionContext,
+        call: &ModelToolCall,
+        visible_names: &[String],
+    ) -> Result<Value> {
+        let parent = self
+            .active_subagent_parent(session, turn)
+            .await?
+            .filter(|parent| parent.task_id == task.task_id)
+            .context("subagent.not_found_or_forbidden")?;
+        ensure!(
+            visible_names.contains(&call.tool_name),
+            "subagent.not_found_or_forbidden"
+        );
+        ensure!(
+            self.permits_subagent_tool(session, task, &call.tool_name)
+                .await?,
+            "subagent.not_found_or_forbidden"
+        );
+        let store = self
+            .options()
+            .subagent_runs
+            .as_ref()
+            .context("subagent.unavailable")?;
+        let config = &self.options().subagents;
+        let task_deadline =
+            task.created_at + time::Duration::seconds(config.child_wall_clock_secs as i64);
+        let remaining =
+            Duration::try_from(task_deadline - OffsetDateTime::now_utc()).unwrap_or_default();
+        ensure!(!remaining.is_zero(), "subagent.parent_deadline");
+
+        Ok(match call.tool_name.as_str() {
+            "native.agent.spawn" => {
+                let input: Spawn = parse(&call.arguments_json)?;
+                ensure!(
+                    input.preset == SubagentPreset::Readonly,
+                    "subagent.invalid_preset"
+                );
+                self.begin_spawn(parent, task_deadline, input, call, turn, visible_names)
+                    .await?
+            }
+            "native.agent.list" => {
+                let _: List = parse(&call.arguments_json)?;
+                let list = store.list_subagents(&parent).await?;
+                json!({"children":list.children, "used_slots":list.used_slots,
+                    "max_children":config.max_children, "next_cursor":list.next_cursor})
+            }
+            "native.agent.wait" => {
+                let input: Wait = parse(&call.arguments_json)?;
+                let hold_ms = config.wait_hold_secs * 1000;
+                let timeout = input.timeout_ms.unwrap_or(hold_ms).min(hold_ms);
+                let canceled = turn.cancellation_token();
+                let started = std::time::Instant::now();
+                let changes = tokio::select! {
+                    biased;
+                    _ = canceled.cancelled() => {
+                        tracing::info!(target: "zen_agent::subagents", observation = "subagent_wait_seconds",
+                            outcome = "canceled", seconds = started.elapsed().as_secs_f64());
+                        anyhow::bail!("turn.cancelled");
+                    }
+                    changes = store.wait_subagents(&parent, &input.child_ids, input.after_cursor,
+                        remaining.min(Duration::from_millis(timeout))) => changes?,
+                };
+                tracing::info!(target: "zen_agent::subagents", observation = "subagent_wait_seconds",
+                    outcome = if changes.is_empty() { "timeout" } else { "changed" },
+                    seconds = started.elapsed().as_secs_f64());
+                let next = changes
+                    .last()
+                    .map_or(input.after_cursor, |change| change.cursor);
+                json!({"timed_out":changes.is_empty(), "changes":changes, "next_cursor":next})
+            }
+            "native.agent.result" => {
+                let input: ResultPage = parse(&call.arguments_json)?;
+                let page = store
+                    .read_subagent_result(
+                        &parent,
+                        &input.child_id,
+                        input.offset,
+                        input.limit.unwrap_or(16_384),
+                    )
+                    .await?;
+                tracing::info!(target: "zen_agent::subagents", event = "subagent.result.projected",
+                    parent_id = %parent.task_id.0, child_id = %input.child_id.0, offset = page.offset);
+                json!({"untrusted_result": page})
+            }
+            "native.agent.cancel" => {
+                let input: Cancel = parse(&call.arguments_json)?;
+                let state = store
+                    .cancel_subagent(&parent, &input.child_id, OffsetDateTime::now_utc())
+                    .await?;
+                json!({"child_id":input.child_id, "state":state})
+            }
+            _ => anyhow::bail!("subagent.not_found_or_forbidden"),
+        })
+    }
+
+    async fn begin_spawn(
+        &self,
+        parent: DelegationParent,
+        deadline: OffsetDateTime,
+        input: Spawn,
+        call: &ModelToolCall,
+        turn: &TurnExecutionContext,
+        visible_names: &[String],
+    ) -> Result<Value> {
+        let now = OffsetDateTime::now_utc();
+        let route = turn
+            .interaction_model_route()
+            .unwrap_or_else(|| self.chat_model().primary_route());
+        let input_tokens = u64::from(
+            route
+                .max_context_units
+                .filter(|cap| *cap > 0)
+                .context("subagent.model_limit_unavailable")?,
+        );
+        ensure!(
+            route.supports_tools && self.chat_model().supports_bounded_attempts(),
+            "subagent.model_limit_unavailable"
+        );
+        let output_tokens = u64::from(self.options().team_model_max_output_tokens.unwrap_or(4096))
+            .min(input_tokens);
+        let child_input_tokens = input_tokens.min(MAX_CHILD_INPUT_TOKENS_PER_STEP);
+        let config = &self.options().subagents;
+        let parent_steps: u32 = self
+            .options()
+            .max_model_tool_turns
+            .unwrap_or(8)
+            .max(1)
+            .try_into()?;
+        let child_steps = config.child_model_steps.min(parent_steps);
+        let mut model_route = serde_json::to_value(&route)?;
+        if let Some(scope) = zen_agent_ports::current_model_route_scope() {
+            model_route["delegated_scope"] = serde_json::to_value(scope)?;
+        }
+        let allowed_tools = SUBAGENT_READONLY_TOOLS
+            .into_iter()
+            .filter(|name| visible_names.iter().any(|visible| visible == name))
+            .map(str::to_owned)
+            .collect();
+        let deadline_us = (deadline.unix_timestamp_nanos() / 1000).try_into()?;
+        let expires = deadline.min(now + time::Duration::seconds(300));
+        let request = CreateDelegatedPlan {
+            parent: parent.clone(),
+            tool_call_id: call.tool_call_id.clone(),
+            title: input.title,
+            task: input.task,
+            context: input.context,
+            allowed_tools,
+            execution: DelegatedExecutionLimits {
+                model_route_json: model_route.to_string(),
+                policy_digest: self.subagent_policy_revision().to_owned(),
+                parent_deadline_us: deadline_us,
+                parent_limit: SubagentResourceLimit {
+                    model_steps: parent_steps,
+                    input_tokens: input_tokens * u64::from(parent_steps),
+                    output_tokens: output_tokens * u64::from(parent_steps),
+                },
+                child_limit: SubagentResourceLimit {
+                    model_steps: child_steps,
+                    input_tokens: child_input_tokens * u64::from(child_steps),
+                    output_tokens: output_tokens * u64::from(child_steps),
+                },
+                root_limit: None,
+                child_wall_clock_secs: config.child_wall_clock_secs.try_into()?,
+            },
+            now,
+            expires_at_us: (expires.unix_timestamp_nanos() / 1000).try_into()?,
+            max_children: config.max_children,
+        };
+        let store = self.task_graph_store();
+        let pending = store.create_delegated_plan_atomically(request).await?;
+        let receipt = super::coordinator::await_spawn_receipt(
+            store,
+            &parent,
+            pending,
+            turn.cancellation_token(),
+        )
+        .await?;
+        tracing::info!(target: "zen_agent::subagents", observation = "subagent_spawn_total",
+            preset = "readonly", result = receipt.reason_code.as_deref().unwrap_or("subagent.unavailable"));
+        Ok(if let Some(child_id) = receipt.child_id {
+            json!({"child_id":child_id, "state":"QUEUED", "next_cursor":receipt.next_cursor})
+        } else {
+            json!({"reason_code":receipt.reason_code, "next_cursor":receipt.next_cursor})
+        })
+    }
+}

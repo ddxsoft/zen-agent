@@ -47,6 +47,9 @@ where
         id: &SessionId,
     ) -> Result<Option<SessionRecord>> {
         self.check_actor(actor).await?;
+        if self.store.is_internal_subagent_session(id).await? {
+            return Ok(None);
+        }
         self.store.get_session_for_owner(&actor.user_id(), id).await
     }
     pub async fn list_sessions(

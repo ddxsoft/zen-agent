@@ -159,6 +159,20 @@ impl std::fmt::Debug for TurnExecutionContext {
     }
 }
 impl TurnExecutionContext {
+    pub(crate) fn bind_delegated_actor(
+        &self,
+        session: &zen_agent_domain::SessionRecord,
+        actor: Option<zen_agent_domain::ActorContext>,
+    ) -> Result<()> {
+        anyhow::ensure!(self.session_id() == session.session_id.0.to_string(), "subagent.session_mismatch");
+        if let Some(actor) = actor {
+            anyhow::ensure!(actor.user_id() == session.owner_id, "subagent.owner_mismatch");
+            let _ = self.entry.actor.set(actor);
+            let _ = self.entry.project_id.set(session.project_id);
+        }
+        Ok(())
+    }
+
     pub(crate) fn set_research_visible_evidence(
         &self,
         evidence: crate::retrieval::research_evidence::VisibleEvidence,
@@ -269,9 +283,7 @@ impl TurnExecutionContext {
     }
 
     pub(crate) fn record_interaction_model_route(&self, route: &zen_agent_ports::ModelRouteDescriptor) {
-        if self.interactions().is_some() {
-            *self.entry.interaction_model_route.lock().unwrap() = Some(route.clone());
-        }
+        *self.entry.interaction_model_route.lock().unwrap() = Some(route.clone());
     }
 
     pub(crate) fn interaction_model_route(&self) -> Option<zen_agent_ports::ModelRouteDescriptor> {

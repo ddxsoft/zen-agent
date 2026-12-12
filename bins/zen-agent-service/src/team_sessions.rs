@@ -40,6 +40,10 @@ pub(crate) fn router() -> Router<TeamIngress> {
                 .layer(DefaultBodyLimit::max(8 * 1024)),
         )
         .route("/api/v1/sessions/:id/events", get(session_events_sse))
+        .route("/api/v1/sessions/:id/delegated-plans/:plan_id/review",
+            post(review_subagent_plan).layer(DefaultBodyLimit::max(8 * 1024)))
+        .route("/api/v1/sessions/:id/tasks/:task_id/subagents", get(list_subagents))
+        .route("/api/v1/sessions/:id/tasks/:task_id/subagents/:child_id/cancel", post(cancel_subagent))
         .route("/api/v1/sessions/:id/cancel", post(cancel_session_turn))
         .route("/api/v1/sessions/:id/plan-mode", post(set_session_plan_mode))
         .route("/api/v1/sessions/:id/interactions/pending", get(get_pending_interaction))
@@ -272,6 +276,7 @@ fn error_response(error: anyhow::Error) -> Response {
         | "session not found"
         | "workspace.not_found"
         | "team.resource.not_found"
+        | "subagent.not_found_or_forbidden"
         | "approval.not_found"
         | "approval request not found" => StatusCode::NOT_FOUND,
         "team.resource.denied"
@@ -292,6 +297,7 @@ fn error_response(error: anyhow::Error) -> Response {
         | "approval.correlation.mismatch"
         | "web.grant_revoked"
         | "research.workflow_disabled"
+        | "subagent.disabled"
         | "web.research_interaction_unavailable" => StatusCode::CONFLICT,
         "workspace.file_too_large" | "workspace.quota_exceeded" => StatusCode::PAYLOAD_TOO_LARGE,
         "session.container_capacity" | "team.tokens.quota_exceeded" => {
@@ -300,6 +306,9 @@ fn error_response(error: anyhow::Error) -> Response {
         "session.invalid_status"
         | "session.invalid_cursor"
         | "session.invalid_prompt"
+        | "subagent.invalid_preset"
+        | "subagent.invalid_review_reason"
+        | "subagent.readonly_research_conflict"
         | "interaction.invalid_decision"
         | "session.unknown_model_profile"
         | "prompt.turn_id.invalid"
@@ -1046,6 +1055,89 @@ async fn resolve_interaction(
     }
 }
 
+async fn subagent_operator(
+    ingress: &TeamIngress,
+    actor: &ActorContext,
+    token: &crate::team_auth::TeamTokenHash,
+    session: &SessionId,
+) -> Result<zen_agent_app::ZenAgentApp> {
+    let store = store(ingress)?;
+    token.require_current(store, actor).await?;
+    let resources = TeamResourceService::new(std::sync::Arc::new(store.clone()));
+    anyhow::ensure!(resources.get_session(actor, session).await?.is_some(),
+        "subagent.not_found_or_forbidden");
+    ingress.governance_app.clone().ok_or_else(|| anyhow::anyhow!("session.unavailable"))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum SubagentPlanDecision {
+    Approve,
+    Reject,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReviewSubagentPlanBody {
+    decision: SubagentPlanDecision,
+    operator_reason: String,
+}
+
+async fn review_subagent_plan(
+    State(ingress): State<TeamIngress>, Extension(actor): Extension<ActorContext>,
+    Extension(token): Extension<crate::team_auth::TeamTokenHash>,
+    Path((id, plan_id)): Path<(uuid::Uuid, uuid::Uuid)>,
+    Json(body): Json<ReviewSubagentPlanBody>,
+) -> Response {
+    let result = async {
+        let session = SessionId(id);
+        let app = subagent_operator(&ingress, &actor, &token, &session).await?;
+        anyhow::ensure!(app.subagent_config().enabled, "subagent.disabled");
+        let decision = match body.decision {
+            SubagentPlanDecision::Approve => zen_agent_domain::DelegatedTaskPlanDecision::Approve,
+            SubagentPlanDecision::Reject => zen_agent_domain::DelegatedTaskPlanDecision::Reject,
+        };
+        let plan = app.review_subagent_plan(zen_agent_ports::ReviewDelegatedPlan {
+            plan_id: zen_agent_domain::DelegatedTaskPlanId(plan_id), session_id: session,
+            owner_id: actor.user_id().0, decision,
+            review_reason: body.operator_reason, now: OffsetDateTime::now_utc(),
+        }).await?;
+        Ok(Json(serde_json::json!({"plan_id":plan.plan_id, "state":plan.state,
+            "parent_task_id":plan.parent_task_id, "child_task_id":plan.child_task_id})))
+    }.await;
+    result.map_or_else(error_response, IntoResponse::into_response)
+}
+
+async fn list_subagents(
+    State(ingress): State<TeamIngress>, Extension(actor): Extension<ActorContext>,
+    Extension(token): Extension<crate::team_auth::TeamTokenHash>,
+    Path((id, task_id)): Path<(uuid::Uuid, uuid::Uuid)>,
+) -> Response {
+    let result = async {
+        let session = SessionId(id);
+        let app = subagent_operator(&ingress, &actor, &token, &session).await?;
+        let list = app.list_subagents(actor.user_id(), session, zen_agent_domain::TaskId(task_id)).await?;
+        Ok(Json(serde_json::json!({"children":list.children, "used_slots":list.used_slots,
+            "max_children":app.subagent_config().max_children, "next_cursor":list.next_cursor})))
+    }.await;
+    result.map_or_else(error_response, IntoResponse::into_response)
+}
+
+async fn cancel_subagent(
+    State(ingress): State<TeamIngress>, Extension(actor): Extension<ActorContext>,
+    Extension(token): Extension<crate::team_auth::TeamTokenHash>,
+    Path((id, task_id, child_id)): Path<(uuid::Uuid, uuid::Uuid, uuid::Uuid)>,
+) -> Response {
+    let result = async {
+        let session = SessionId(id);
+        let app = subagent_operator(&ingress, &actor, &token, &session).await?;
+        let state = app.cancel_subagent(actor.user_id(), session, zen_agent_domain::TaskId(task_id),
+            zen_agent_domain::TaskId(child_id)).await?;
+        Ok(Json(serde_json::json!({"state":state})))
+    }.await;
+    result.map_or_else(error_response, IntoResponse::into_response)
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 enum InteractionCapability {
@@ -1067,6 +1159,8 @@ struct SubmitPromptBody {
     async_mode: bool,
     #[serde(default)]
     interaction_capabilities: Vec<InteractionCapability>,
+    #[serde(default)]
+    subagent_preset: Option<String>,
 }
 
 async fn submit_prompt(
@@ -1100,6 +1194,14 @@ async fn submit_prompt(
             InteractionCapability::PlanReview => InteractionKind::PlanReview,
         }).collect();
         let trusted = TrustedIngressContext::remote_http().with_actor(actor)?.with_interaction_capabilities(capabilities);
+        let trusted = match body.subagent_preset.as_deref() {
+            None => trusted,
+            Some("readonly") => {
+                anyhow::ensure!(app.subagent_config().enabled, "subagent.disabled");
+                trusted.with_readonly_subagents()?
+            }
+            Some(_) => anyhow::bail!("subagent.invalid_preset"),
+        };
         let turn_id = body
             .turn_id
             .map(|t| t.trim().to_owned())

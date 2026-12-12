@@ -1751,6 +1751,7 @@ pub async fn run_streaming_prompt_command_with_skills(
         session_id,
         prompt_text,
         skill_names,
+        false,
         zen_agent_client::ChatEventLoopConfig {
             batch_limit: stream_limit.clamp(1, 256),
             ..Default::default()

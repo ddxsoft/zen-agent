@@ -31,7 +31,7 @@ impl SqliteRuntimeStateStore {
         limit: usize,
         include_checklist: bool,
     ) -> Result<Vec<RuntimeEventRecord>> {
-        let rows = sqlx::query("SELECT * FROM (SELECT e.* FROM runtime_events e JOIN sessions s ON s.session_id=e.session_id WHERE s.owner_id=?1 AND s.governance_stop_required=0 AND EXISTS (SELECT 1 FROM team_users u WHERE u.user_id=s.owner_id AND u.enabled=1 AND u.user_id!='00000000-0000-0000-0000-000000000000') AND (s.project_id IS NULL OR EXISTS (SELECT 1 FROM team_projects p JOIN team_project_members m ON m.project_id=p.project_id WHERE p.project_id=s.project_id AND p.enabled=1 AND m.user_id=s.owner_id)) AND s.session_id=?2 AND (?3 IS NULL OR e.sequence_no<?3) AND (e.event_kind IN ('UserPromptSubmitted','AssistantTurnCompleted','AssistantTurnInterrupted','ToolCallCompleted','ToolCallFailed') OR (?5 AND e.event_kind='ExecutionTodoChanged')) ORDER BY e.sequence_no DESC LIMIT ?4) ORDER BY sequence_no ASC")
+        let rows = sqlx::query("SELECT * FROM (SELECT e.* FROM runtime_events e JOIN sessions s ON s.session_id=e.session_id WHERE s.owner_id=?1 AND s.session_kind='user' AND s.governance_stop_required=0 AND EXISTS (SELECT 1 FROM team_users u WHERE u.user_id=s.owner_id AND u.enabled=1 AND u.user_id!='00000000-0000-0000-0000-000000000000') AND (s.project_id IS NULL OR EXISTS (SELECT 1 FROM team_projects p JOIN team_project_members m ON m.project_id=p.project_id WHERE p.project_id=s.project_id AND p.enabled=1 AND m.user_id=s.owner_id)) AND s.session_id=?2 AND (?3 IS NULL OR e.sequence_no<?3) AND (e.event_kind IN ('UserPromptSubmitted','AssistantTurnCompleted','AssistantTurnInterrupted','ToolCallCompleted','ToolCallFailed') OR (?5 AND e.event_kind IN ('ExecutionTodoChanged','subagent.spawn.requested','subagent.spawn.decided','subagent.state_changed'))) ORDER BY e.sequence_no DESC LIMIT ?4) ORDER BY sequence_no ASC")
             .bind(owner.0.to_string()).bind(session.0.to_string()).bind(before_seq).bind(limit.clamp(1,500) as i64).bind(include_checklist).fetch_all(&self.read_pool).await?;
         rows.into_iter().map(map_event_row).collect()
     }
@@ -578,6 +578,9 @@ fn parse_event_kind(value: &str) -> Result<RuntimeEventKind> {
         "PromptGuardVerdictRecorded" => Ok(RuntimeEventKind::PromptGuardVerdictRecorded),
         "ModelCallStarted" => Ok(RuntimeEventKind::ModelCallStarted),
         "ModelCallCompleted" => Ok(RuntimeEventKind::ModelCallCompleted),
+        "subagent.spawn.requested" => Ok(RuntimeEventKind::SubagentSpawnRequested),
+        "subagent.spawn.decided" => Ok(RuntimeEventKind::SubagentSpawnDecided),
+        "subagent.state_changed" => Ok(RuntimeEventKind::SubagentStateChanged),
         "AssistantDelta" => Ok(RuntimeEventKind::AssistantDelta),
         "AssistantThinkingDelta" => Ok(RuntimeEventKind::AssistantThinkingDelta),
         "ProviderUsageRecorded" => Ok(RuntimeEventKind::ProviderUsageRecorded),

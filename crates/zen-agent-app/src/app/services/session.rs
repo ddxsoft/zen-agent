@@ -300,11 +300,24 @@ impl SessionService {
         self.deps.sessions.get_session(session_id).await
     }
 
+    async fn public_session_record(&self, session_id: &SessionId) -> Result<SessionRecord> {
+        anyhow::ensure!(
+            !self.deps.sessions.is_internal_subagent_session(session_id).await?,
+            "session not found"
+        );
+        self.deps.sessions.get_session(session_id).await?
+            .ok_or_else(|| anyhow!("session not found"))
+    }
+
     pub(crate) async fn bind_ingress(
         &self,
         session_id: &SessionId,
         ingress: crate::session::api::TrustedIngressContext,
     ) -> Result<crate::session::api::TrustedIngressContext> {
+        anyhow::ensure!(
+            !self.deps.sessions.is_internal_subagent_session(session_id).await?,
+            "session not found"
+        );
         let session = self
             .deps
             .sessions
@@ -356,9 +369,7 @@ impl SessionService {
         session_id: String,
     ) -> Result<InterruptSessionResult> {
         let session_id = SessionId(Uuid::parse_str(&session_id)?);
-        let Some(mut session) = self.deps.sessions.get_session(&session_id).await? else {
-            return Err(anyhow!("session not found"));
-        };
+        let mut session = self.public_session_record(&session_id).await?;
         let mut events = self
             .deps
             .runtime_events
@@ -395,9 +406,7 @@ impl SessionService {
 
     pub(crate) async fn resume_session(&self, session_id: String) -> Result<ResumeSessionResult> {
         let session_id = SessionId(Uuid::parse_str(&session_id)?);
-        let Some(mut session) = self.deps.sessions.get_session(&session_id).await? else {
-            return Err(anyhow!("session not found"));
-        };
+        let mut session = self.public_session_record(&session_id).await?;
         let mut events = self
             .deps
             .runtime_events
@@ -469,9 +478,7 @@ impl SessionService {
         session_id: String,
     ) -> Result<SessionTranscriptSnapshot> {
         let session_id = SessionId(Uuid::parse_str(&session_id)?);
-        let Some(session) = self.deps.sessions.get_session(&session_id).await? else {
-            return Err(anyhow!("session not found"));
-        };
+        let session = self.public_session_record(&session_id).await?;
         let events = self
             .deps
             .runtime_events
@@ -529,9 +536,7 @@ impl SessionService {
         limit: usize,
     ) -> Result<Vec<RuntimeEventDeltaSnapshot>> {
         let session_id = SessionId(Uuid::parse_str(&session_id)?);
-        if self.deps.sessions.get_session(&session_id).await?.is_none() {
-            return Err(anyhow!("session not found"));
-        }
+        self.public_session_record(&session_id).await?;
         self.deps
             .runtime_events
             .list_session_events_after_bounded(&session_id, after_sequence_no, limit.clamp(1, 512))

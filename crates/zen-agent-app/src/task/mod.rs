@@ -3,6 +3,7 @@ pub mod diagnostics;
 pub(crate) mod graph_service;
 pub mod service;
 pub mod snapshot;
+pub(crate) mod subagent;
 
 pub mod workflow {
     pub mod approvals;

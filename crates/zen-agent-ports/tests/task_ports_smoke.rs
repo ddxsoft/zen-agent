@@ -245,6 +245,7 @@ fn make_task_graph_edge(parent_task_id: TaskId, child_task_id: TaskId) -> Result
         TaskRelationshipKind::DelegatedSubtask,
         TaskGraphPropagationPolicy::NoAutoCancel,
         DelegatedTaskScope {
+            preset: Default::default(),
             workspace_id: "default".to_owned(),
             session_id: SessionId(Uuid::from_u128(7)),
             goal: "Summarize focused task output".to_owned(),

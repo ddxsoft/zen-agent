@@ -70,6 +70,10 @@ impl PolicyEvaluatorPort for StaticPersonalPolicyEvaluator {
             "ask_user_question" | "plan.submit" | "todo.write" => {
                 PolicyDecision::allow(&request.tool_name, "session user interaction")
             }
+            "native.agent.spawn" | "native.agent.list" | "native.agent.wait"
+            | "native.agent.result" | "native.agent.cancel" => {
+                PolicyDecision::allow(&request.tool_name, "task-scoped delegation")
+            }
             "workspace.deliver_artifact"
             | "repository.prepare_publish"
             | "native.fs.read"

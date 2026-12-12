@@ -20,6 +20,27 @@ use crate::{
 use super::ToolService;
 
 impl ToolService {
+    pub(crate) async fn delegated_readonly_tools(&self, scope: &zen_agent_domain::DelegatedTaskScope) -> Result<Vec<ToolSpec>> {
+        use zen_agent_domain::{SubagentPreset, ToolAvailability, ToolBackend, SUBAGENT_READONLY_TOOLS};
+        anyhow::ensure!(scope.preset == SubagentPreset::Readonly, "subagent.invalid_scope");
+        let mut tools = Vec::new();
+        for name in SUBAGENT_READONLY_TOOLS {
+            if !scope.allowed_tools.iter().any(|allowed| allowed == name) {
+                continue;
+            }
+            if let Some(tool) = self.deps.registry.get_tool(name).await?.filter(|tool| {
+                tool.name == name
+                    && tool.source == ToolSource::StaticBuiltin
+                    && tool.backend == ToolBackend::NativeBuiltin
+                    && tool.permission_level == ToolPermissionLevel::Read
+                    && tool.availability == ToolAvailability::Available
+            }) {
+                tools.push(tool);
+            }
+        }
+        Ok(tools)
+    }
+
     pub(crate) async fn retrieval_visible_capabilities(&self) -> Vec<String> {
         let mut capabilities = runtime_visible_tool_sandbox_capabilities();
         if self
@@ -331,6 +352,7 @@ impl ToolService {
         mode: PromptExecutionMode,
     ) -> Result<VisibleToolResolution> {
         let mut registered_tools = self.list_registry_tools_merged().await?;
+        registered_tools.retain(|tool| !tool.name.starts_with(zen_agent_domain::SUBAGENT_PARENT_TOOL_PREFIX));
         registered_tools.retain(|tool| zen_agent_domain::InteractionKind::for_tool(&tool.name).is_none());
         Ok(resolve_visible_tools(
             registered_tools,
@@ -354,8 +376,10 @@ impl ToolService {
         mode: PromptExecutionMode,
         turn: Option<&TurnExecutionContext>,
         model_supports_tools: bool,
+        subagent_parent: bool,
     ) -> Result<VisibleToolResolution> {
         let mut tools = self.registered_tools_for_session(session, turn).await?;
+        tools.retain(|tool| subagent_parent || !tool.name.starts_with(zen_agent_domain::SUBAGENT_PARENT_TOOL_PREFIX));
         let plan_mode = self.session_plan_mode(&session.session_id).await?;
         tools.retain(|tool| !plan_mode || tool.name != "todo.write");
         tools.retain(|tool| zen_agent_domain::InteractionKind::for_tool(&tool.name).is_none_or(|kind| {

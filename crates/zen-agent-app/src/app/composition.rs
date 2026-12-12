@@ -141,6 +141,8 @@ pub(crate) type McpPkceCallbackSessionStore =
 
 #[derive(Clone, Default)]
 pub(crate) struct RuntimeOptions {
+    pub subagents: zen_agent_core::SubagentProfileConfig,
+    pub subagent_runs: Option<Arc<dyn zen_agent_ports::SubagentRunStorePort>>,
     pub maintenance: Option<Arc<crate::maintenance::service::MaintenanceService>>,
     pub maintenance_explicit: bool,
     pub team_enforced: bool,

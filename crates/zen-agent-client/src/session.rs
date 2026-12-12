@@ -175,8 +175,18 @@ pub async fn submit_prompt_with_interactions(
         skill_names,
         false,
         capabilities,
+        None,
     )
     .await
+}
+
+pub async fn submit_prompt_with_readonly_subagents(
+    endpoint: String, session_id: String, prompt_text: String, skill_names: Vec<String>,
+) -> Result<SubmitPromptSnapshot, ClientError> {
+    submit_prompt_rpc(
+        endpoint, session_id, String::new(), prompt_text, skill_names, false, &[],
+        Some("readonly"),
+    ).await
 }
 
 pub async fn fetch_pending_turn_interaction(
@@ -331,6 +341,7 @@ pub async fn submit_acp_prompt(
         skill_names,
         true,
         &[],
+        None,
     )
     .await
 }
@@ -350,6 +361,7 @@ async fn submit_prompt_request(
         skill_names,
         false,
         &[],
+        None,
     )
     .await
 }
@@ -362,6 +374,7 @@ async fn submit_prompt_rpc(
     skill_names: Vec<String>,
     acp: bool,
     capabilities: &[InteractionCapability],
+    subagent_preset: Option<&str>,
 ) -> Result<SubmitPromptSnapshot, ClientError> {
     let channel = crate::connect::connect_channel(endpoint.as_str()).await?;
     let mut session = SessionControlClient::new(channel);
@@ -370,6 +383,7 @@ async fn submit_prompt_rpc(
         prompt_text,
         skill_names,
         turn_id,
+        subagent_preset: subagent_preset.map(str::to_owned),
         interaction_capabilities: capabilities
             .iter()
             .map(|capability| *capability as i32)

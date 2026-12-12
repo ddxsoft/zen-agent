@@ -35,6 +35,9 @@ impl SessionQueries {
 
     pub async fn get_session(&self, session_id: String) -> Result<Option<SessionRuntimeSnapshot>> {
         let session_id = SessionId(Uuid::parse_str(&session_id)?);
+        if self.ports.sessions.is_internal_subagent_session(&session_id).await? {
+            return Ok(None);
+        }
         let Some(session) = self.ports.sessions.get_session(&session_id).await? else {
             return Ok(None);
         };

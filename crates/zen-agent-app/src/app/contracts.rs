@@ -1007,6 +1007,7 @@ pub(crate) trait TaskCommands: Send + Sync {
         prompt_text: String,
         reserved_task_id: Option<TaskId>,
         turn_id: String,
+        subagent_preset: Option<zen_agent_domain::SubagentPreset>,
     ) -> Result<TaskExecutionState>;
 
     async fn transition(&self, input: TaskTransitionInput) -> Result<TaskExecutionState>;
@@ -1092,6 +1093,7 @@ pub(crate) trait PromptContextSources: Send + Sync {
 #[async_trait]
 pub(crate) trait PromptSubmitExecutor: ModelCallStartRuntimePort + Sync {
     fn ensure_research_workflow_available(&self) -> Result<()>;
+    fn ensure_subagents_available(&self) -> Result<()>;
     async fn start_research_run(&self, session: &SessionRecord, task: &TaskRecord) -> Result<()>;
 
     fn register_foreground_turn(
@@ -1153,6 +1155,7 @@ pub(crate) trait PromptSubmitExecutor: ModelCallStartRuntimePort + Sync {
         prompt_text: String,
         reserved_task_id: Option<TaskId>,
         turn_id: String,
+        subagent_preset: Option<zen_agent_domain::SubagentPreset>,
     ) -> Result<TaskRecord>;
 
     async fn evaluate_prepared_submit_guard(

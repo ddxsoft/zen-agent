@@ -213,6 +213,7 @@ message SubmitPromptRequest {
   repeated string skill_names = 3;
   string turn_id = 4;
   repeated InteractionCapability interaction_capabilities = 5;
+  optional string subagent_preset = 6;
 }
 
 enum InteractionCapability {
@@ -5217,6 +5218,35 @@ service MemoryEvidenceControl {
   rpc OverrideMemoryImportance(OverrideMemoryImportanceRequest) returns (OverrideMemoryImportanceReply);
 }
 
+message ListSubagentsRequest {
+  string session_id = 1;
+  string task_id = 2;
+}
+
+message SubagentSnapshot {
+  string child_id = 1;
+  string state = 2;
+  optional string reason_code = 3;
+  bool result_available = 4;
+}
+
+message ListSubagentsReply {
+  repeated SubagentSnapshot children = 1;
+  uint32 used_slots = 2;
+  uint32 max_children = 3;
+  int64 next_cursor = 4;
+}
+
+message CancelSubagentRequest {
+  string session_id = 1;
+  string task_id = 2;
+  string child_id = 3;
+}
+
+message CancelSubagentReply {
+  string state = 1;
+}
+
 service TaskControl {
   rpc ListTasks(ListTasksRequest) returns (ListTasksReply);
   rpc GetTask(GetTaskRequest) returns (GetTaskReply);
@@ -5225,6 +5255,8 @@ service TaskControl {
   rpc GetTaskGraph(GetTaskGraphRequest) returns (GetTaskGraphReply);
   rpc CreateDelegatedTaskPlan(CreateDelegatedTaskPlanRequest) returns (CreateDelegatedTaskPlanReply);
   rpc ReviewDelegatedTaskPlan(ReviewDelegatedTaskPlanRequest) returns (ReviewDelegatedTaskPlanReply);
+  rpc ListSubagents(ListSubagentsRequest) returns (ListSubagentsReply);
+  rpc CancelSubagent(CancelSubagentRequest) returns (CancelSubagentReply);
   rpc CancelChildTask(CancelChildTaskRequest) returns (CancelChildTaskReply);
   rpc CancelTaskGraph(CancelTaskGraphRequest) returns (CancelTaskGraphReply);
   rpc ResumeParentFromTaskGraph(ResumeParentFromTaskGraphRequest) returns (ResumeParentFromTaskGraphReply);

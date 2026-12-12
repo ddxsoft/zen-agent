@@ -290,6 +290,7 @@ pub(crate) fn build_delegated_scope_from_parent(
     }
 
     let scope = DelegatedTaskScope {
+        preset: Default::default(),
         workspace_id: parent.workspace_id.clone(),
         session_id: parent.session_id.clone(),
         goal: input.goal,
@@ -329,6 +330,7 @@ pub(crate) fn build_static_task_graph_edge_for_test(
         TaskRelationshipKind::DelegatedSubtask,
         TaskGraphPropagationPolicy::NoAutoCancel,
         DelegatedTaskScope {
+            preset: Default::default(),
             workspace_id: parent.workspace_id.clone(),
             session_id: child.session_id.clone(),
             goal: child.input_text.clone(),

@@ -23,12 +23,19 @@ pub struct AskArgs {
     pub skill_names: Vec<String>,
     #[arg(long, conflicts_with = "each_line")]
     pub stream: bool,
+    #[arg(long, requires = "stream", value_enum)]
+    pub subagent_preset: Option<SubagentPresetArg>,
     #[arg(
         long,
         default_value_t = 16,
         help = "Maximum ready events per streaming batch"
     )]
     pub stream_limit: usize,
+}
+
+#[derive(Debug, Clone, Copy, clap::ValueEnum)]
+pub enum SubagentPresetArg {
+    Readonly,
 }
 
 impl AskArgs {

@@ -22,6 +22,24 @@ use zen_agent_proto::control::{
     TaskGraphResumeProjectionSnapshot as ProtoTaskGraphResumeProjectionSnapshot,
 };
 
+pub async fn list_subagents(
+    endpoint: String, session_id: String, task_id: String,
+) -> Result<zen_agent_proto::control::ListSubagentsReply, ClientError> {
+    let channel = crate::connect::connect_channel(&endpoint).await?;
+    Ok(TaskControlClient::new(channel)
+        .list_subagents(zen_agent_proto::control::ListSubagentsRequest { session_id, task_id })
+        .await.map_err(crate::connect::map_status)?.into_inner())
+}
+
+pub async fn cancel_subagent(
+    endpoint: String, session_id: String, task_id: String, child_id: String,
+) -> Result<String, ClientError> {
+    let channel = crate::connect::connect_channel(&endpoint).await?;
+    Ok(TaskControlClient::new(channel)
+        .cancel_subagent(zen_agent_proto::control::CancelSubagentRequest { session_id, task_id, child_id })
+        .await.map_err(crate::connect::map_status)?.into_inner().state)
+}
+
 pub async fn list_tasks(endpoint: String) -> Result<Vec<TaskSnapshot>, ClientError> {
     let channel = crate::connect::connect_channel(endpoint.as_str()).await?;
     let mut tasks = TaskControlClient::new(channel);
