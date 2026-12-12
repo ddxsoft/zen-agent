@@ -13,6 +13,18 @@ import {
   resolveNotes,
   stripFrontmatter,
 } from '../../examples/skills/book-export/scripts/lib/notes.mjs';
+import { resolveDocx } from '../../examples/skills/book-export/scripts/lib/docx-module.mjs';
+import {
+  buildDocxBuffer,
+  defaultConfig,
+  validateConfig,
+  validateDocx,
+} from '../../examples/skills/book-export/scripts/lib/build-docx.mjs';
+
+const modules = resolveDocx({
+  bookRoot: process.cwd(),
+  scriptDir: import.meta.dirname,
+});
 
 function captureError(fn) {
   try {
@@ -507,4 +519,50 @@ test('mergeInlineDefinitions throws ExportError for malformed entries', () => {
       `expected ExportError for ${JSON.stringify(entry)}`
     );
   }
+});
+
+test('builds a docx with native footnotes and validates it', async () => {
+  const parsed = parseManuscript('# 第一章\n\n正文[^a]。', 'ch01.md');
+  const buffer = await buildDocxBuffer({
+    docx: modules.docx,
+    blocks: parsed.blocks,
+    notes: new Map([['a', { paragraphs: [[{ kind: 'text', text: '脚注一' }]], source: 'inline' }]]),
+    order: ['a'],
+    config: defaultConfig(),
+  });
+  const errors = await validateDocx({
+    jszip: modules.jszip,
+    buffer,
+    expected: { footnoteCount: 1, headings: ['第一章'] },
+  });
+  assert.deepEqual(errors, []);
+});
+
+test('config validation merges defaults and rejects unknown fields', () => {
+  const ok = validateConfig({ lineSpacing: 2.0, fonts: { body: '仿宋' } });
+  assert.equal(ok.errors.length, 0);
+  assert.equal(ok.config.lineSpacing, 2.0);
+  assert.equal(ok.config.fonts.body, '仿宋');
+  assert.equal(ok.config.fonts.heading, '黑体');
+
+  const bad = validateConfig({ nope: 1 });
+  assert.equal(bad.errors.length, 1);
+  assert.match(bad.errors[0], /unknown field/);
+});
+
+test('validateDocx reports missing footnote reference', async () => {
+  const parsed = parseManuscript('# 第一章\n\n正文[^a]。', 'ch01.md');
+  const buffer = await buildDocxBuffer({
+    docx: modules.docx,
+    blocks: parsed.blocks,
+    notes: new Map([['a', { paragraphs: [[{ kind: 'text', text: '脚注' }]], source: 'inline' }]]),
+    order: ['a'],
+    config: defaultConfig(),
+  });
+  const errors = await validateDocx({
+    jszip: modules.jszip,
+    buffer,
+    expected: { footnoteCount: 2, headings: ['第一章'] },
+  });
+  assert.equal(errors.some((e) => e.includes('footnote count')), true);
 });
