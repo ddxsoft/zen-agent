@@ -6,8 +6,8 @@
 
 | 门槛 | 状态 | 决定依据 |
 | --- | --- | --- |
-| G0 工作区写入 | **BLOCKED** | 普通回环脚本与 CLI/TUI 使用相同的服务端来源分类。本次交互缺少独立可验证凭据。 |
-| G0 结构化进程 | **BLOCKED** | 无合格的实机结构化夹具和受保护确认。自动审批、撤销、领取与重授缺少实机证据。 |
+| G0 工作区写入 | **BLOCKED** | 新的 gRPC 探针实测普通回环连接可在原会话复用人工 Session grant。本次交互仍缺少独立可验证凭据。 |
+| G0 结构化进程 | **BLOCKED** | Windows 报告平台验证器可用。服务仍缺少绑定授权的受保护确认入口，实机执行缺少合格的结构化夹具和已验证的 Docker 身份材料。 |
 | G1 工作区自动审批 | **BLOCKED** | G0 文件门槛未达成。真实服务上的自动签发、来源和审计投影、降级后的恢复未验收。 |
 | G2 结构化进程自动审批 | **BLOCKED** | G0 进程和 G1 均未达成。Windows 证据不全，macOS 和 Linux 未验收。合格生产工具契约为空。 |
 
@@ -18,7 +18,8 @@
 | 命令 | 退出码 | 结果 |
 | --- | --- | --- |
 | `cargo test -p zen-agent-cli --test cli_args_smoke` | 0 | 4 项通过。 |
-| `cargo test -p zen-agent-cli --test cli_args_smoke --test cli_typed_dispatch_smoke` | 101 | `bins/zen-agent-cli/tests/support/mod.rs:73` 的 `tokio::spawn` 出现 `Send` 生命周期编译错误。联调用例未运行。 |
+| `cargo test -p zen-agent-cli --test cli_args_smoke --test cli_typed_dispatch_smoke` | 101 → 0 | 在 `53a6bec0` 重现夹具的 `Send` 编译错误。夹具改用现有专用服务线程，保留实际 gRPC 服务和关闭流程。重跑 4 项参数和 2 项类型化联调通过。 |
+| `cargo test -p zen-agent-cli --test v0210_skill_usage_cli_smoke skill_package_commands_run_against_unified_skill_control -- --exact` | 0 | 1 项通过，覆盖同一夹具的统一 SkillControl 分支。 |
 | `cargo test -p zen-agent-tui-app --test workspace_session_approval_smoke --test approval_reducer_smoke` | 0 | 21 项通过。 |
 | `cargo test -p zen-agent-proto --test proto_smoke` | 0 | 89 项通过。 |
 | `zen session inspect --help`、`zen ops approval approve --help`、`zen session --help` | 0 | 实际二进制列出 JSON 查询及人工审批。当前会话命令没有自动信任操作。 |
@@ -45,6 +46,7 @@
 | `cargo test -p zen-agent-adapters --test policy_tool_approval_atomicity` | 101 → 101 → 0 | `consumed_state_survives_restart` 的历史 session 夹具缺少 owner，后续插入触发外键失败。临时填入普通 owner 又触发 `team.execution.denied`。改为当前个人版身份 `UserId::local_single_user()` 后 14 项通过。 |
 | `cargo test -p zen-team --test team_edition_contract` | 101 → 0 | 旧配置夹具缺少 `plan_mode_default` 和 `subagents`，补全后 4 项通过。 |
 | `cargo test -p zen-agent-service --test v0200_m6_ingress_transport_contract` | 0 | 2 项通过。 |
+| `cargo test -p zen-agent-service --features test-support --test v0280_workspace_ingress_probe --test v0200_m6_ingress_transport_contract` | 0 | 补测 3 项通过。核对真实 gRPC、同会话复用、跨会话待审、文件和 SQLite 审计。 |
 | `cargo test -p zen-agent-app --test v0200_m6_process_product_handoff` | 0 | 5 项通过。 |
 | `cargo check -p zen-personal -p zen-team -p zen-agent-cli -p zen-agent-tui-app` | 0 | 四个默认发行目标通过检查，带有现有警告。未启用 `test-support`。 |
 | `cargo clippy -p zen-agent-core -p zen-agent-ports -p zen-agent-adapters -p zen-agent-app -p zen-agent-service -p zen-agent-client -p zen-agent-cli -p zen-agent-tui-app --all-targets -- -D warnings` | 101 | `zen-agent-domain` 有 6 条基线 lint，包括 `web_research_grant.rs` 的 `clone_on_copy` 和 `document_delivery/exports.rs` 的 `large_enum_variant`。`zen-agent-client/src/session.rs:374` 有 `too_many_arguments`。后续目标未完成。 |

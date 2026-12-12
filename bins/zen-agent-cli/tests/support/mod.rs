@@ -1,7 +1,7 @@
 #![allow(dead_code)]
 
 use anyhow::{Context, Result};
-use std::net::SocketAddr;
+use std::net::{SocketAddr, TcpListener as StdTcpListener};
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 use uuid::Uuid;
@@ -60,7 +60,8 @@ async fn spawn_skill_test_server(
         second_skill_dir.join("SKILL.md"),
         "---\nname: skill.cli-second\ndescription: Review rust code with a secondary CLI fixture.\nversion: 1.0.0\ncategory: test\n---\nUse this fixture for CLI recommendation coverage.\n",
     )?;
-    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let listener = StdTcpListener::bind("127.0.0.1:0")?;
+    listener.set_nonblocking(true)?;
     let addr = listener.local_addr()?;
     write_profile_endpoints(&layout, addr)?;
     let mut config = zen_agent_service::config::resolve_service_config(
@@ -70,54 +71,82 @@ async fn spawn_skill_test_server(
     )?;
     config.skill_daily_use_ui_enabled = daily_use_enabled;
     let (shutdown_tx, shutdown_rx) = oneshot::channel();
-    let mut server_task = tokio::spawn(async move {
-        let shutdown = async move {
-            let _ = shutdown_rx.await;
-        };
-        if unified_only {
-            use zen_agent_proto::control::{
-                diagnostics_control_server::DiagnosticsControlServer,
-                health_control_server::HealthControlServer,
-                session_control_server::SessionControlServer,
-                skill_control_server::SkillControlServer,
-            };
-            let service = zen_agent_service::grpc::ControlPlaneGrpc::new(&config).await?;
-            tonic::transport::Server::builder()
-                .add_service(HealthControlServer::new(service.clone()))
-                .add_service(DiagnosticsControlServer::new(service.clone()))
-                .add_service(SessionControlServer::new(service.clone()))
-                .add_service(SkillControlServer::new(service))
-                .serve_with_incoming_shutdown(
-                    tokio_stream::wrappers::TcpListenerStream::new(listener),
-                    shutdown,
-                )
-                .await?;
-            Ok(())
-        } else {
-            zen_agent_service::run_with_listener_config_shutdown(listener, config, shutdown).await
-        }
+    let mut server_task = tokio::task::spawn_blocking(move || {
+        zen_agent_service::run_on_service_thread("zen-cli-test-service", move || {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()?
+                .block_on(serve_skill_test_server(
+                    listener,
+                    config,
+                    shutdown_rx,
+                    unified_only,
+                ))
+        })
     });
     let endpoint = profile_endpoint(&layout)?;
-    if unified_only {
-        let readiness = tokio::time::timeout(std::time::Duration::from_secs(15), async {
-            while zen_agent_client::probe_service(&endpoint, std::time::Duration::from_millis(100))
+    let ready = async {
+        if unified_only {
+            tokio::time::timeout(std::time::Duration::from_secs(15), async {
+                while zen_agent_client::probe_service(
+                    &endpoint,
+                    std::time::Duration::from_millis(100),
+                )
                 .await
                 .is_err()
-            {
-                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-            }
-        });
-        tokio::select! {
-            result = &mut server_task => {
-                result??;
-                anyhow::bail!("unified skill test server stopped before readiness");
-            }
-            ready = readiness => ready.context("waiting for unified skill test server")?,
+                {
+                    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                }
+            })
+            .await
+            .context("waiting for unified skill test server")
+        } else {
+            wait_for_service(endpoint.clone()).await
         }
-    } else {
-        wait_for_service(endpoint.clone()).await?;
+    };
+    tokio::select! {
+        result = &mut server_task => {
+            result??;
+            anyhow::bail!("CLI test server stopped before readiness");
+        }
+        result = ready => result?,
     }
     Ok((endpoint, shutdown_tx, server_task))
+}
+
+async fn serve_skill_test_server(
+    listener: StdTcpListener,
+    config: zen_agent_service::config::ResolvedServiceConfig,
+    shutdown_rx: oneshot::Receiver<()>,
+    unified_only: bool,
+) -> Result<()> {
+    use zen_agent_proto::control::{
+        diagnostics_control_server::DiagnosticsControlServer,
+        health_control_server::HealthControlServer, session_control_server::SessionControlServer,
+        skill_control_server::SkillControlServer,
+    };
+
+    let listener = TcpListener::from_std(listener)?;
+    let shutdown = async move {
+        let _ = shutdown_rx.await;
+    };
+    if !unified_only {
+        return zen_agent_service::run_with_listener_config_shutdown(listener, config, shutdown)
+            .await;
+    }
+
+    let service = zen_agent_service::grpc::ControlPlaneGrpc::new(&config).await?;
+    tonic::transport::Server::builder()
+        .add_service(HealthControlServer::new(service.clone()))
+        .add_service(DiagnosticsControlServer::new(service.clone()))
+        .add_service(SessionControlServer::new(service.clone()))
+        .add_service(SkillControlServer::new(service))
+        .serve_with_incoming_shutdown(
+            tokio_stream::wrappers::TcpListenerStream::new(listener),
+            shutdown,
+        )
+        .await?;
+    Ok(())
 }
 
 pub async fn spawn_test_server_with_active_skill(
