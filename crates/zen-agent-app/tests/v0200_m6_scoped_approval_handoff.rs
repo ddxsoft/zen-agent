@@ -85,8 +85,21 @@ fn handoff_is_idempotent_recomputes_drift_and_denies_elevation_before_insert() {
     assert!(validation.contains("BackendKind::HostElevated"));
     assert!(validation.contains("RiskClass::HostElevation"));
     assert!(validation.contains("sandbox.host_elevation.unavailable_v0200"));
-    assert!(validation.contains("origin != ExecutionOrigin::LocalInteractive"));
-    assert!(validation.contains("BackendKind::Docker"));
+    assert!(validation.contains("ExecutionOrigin::LocalInteractive | ExecutionOrigin::Acp"));
+    assert!(validation
+        .contains("origin == ExecutionOrigin::Acp && input.plan.backend() != BackendKind::Docker"));
+    assert!(validation.contains("ProcessOperationKind::OpaqueShell"));
+    assert!(validation.contains("input.plan.approval_mode() == ApprovalMode::ApproveOnce"));
+    let reusable = source
+        .split("fn effective_reusable_candidate")
+        .nth(1)
+        .unwrap()
+        .split("fn deterministic_request_id")
+        .next()
+        .unwrap();
+    assert!(reusable.contains(
+        "origin != ExecutionOrigin::LocalInteractive || !input.ingress.allows_reusable()"
+    ));
 }
 
 #[test]

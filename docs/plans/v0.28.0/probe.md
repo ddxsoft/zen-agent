@@ -54,3 +54,12 @@
 - `cargo test -p zen-agent-app --lib sandbox_execution::tests::one_shot` 首次退出 `101`。旧检索单测 fixture 缺少当前 `AdmittedWebInput.search_route`，补齐为 `None` 后重跑退出 `0`，20 项通过。包括并发重复启动仅一次激活、重建协调器后重复意图零激活。
 
 P0-1/P0-2 未能提供合格描述符和确认授权。现有 `begin_execution_intent` 使用 `BEGIN IMMEDIATE` 核对原有审批授权，但其事务未承载信任绑定，时间仍来自命令输入。缺少可用的自动批准与信任撤销路径，未验证真实自动派发的 `0/0/1`、锁等待中的到期、旧 revision/epoch 或 20 轮同信任竞态。
+
+## P0-5 真实进程自动审批续跑
+
+基线为 `f67da2c3`，包含 v0.27.3。状态 **BLOCKED**。
+
+- `cargo test -p zen-agent-app --test v0200_m6_scoped_approval_handoff` 首次退出 `101`，3 项通过、1 项失败。旧断言未跟上现有 ACP 仅限非 Docker `OpaqueShell` + `ApproveOnce` 的分支。按现有实现补测该分支及仍限本地交互的复用规则，重跑退出 `0`，4 项通过。
+- `cargo test -p zen-agent-service --test approval_continuation_deadline` 退出 `0`，4 项通过，涵盖客户端超时后服务继续处理、失败可见以及正常连接终态。
+
+结构化进程缺少 P0-1 实机夹具与 P0-4 受信任领取路径。真实 Pending → 自动 Approved(Once) → 执行意图 → 终态的请求 ID、执行 ID、摘要、审计和派发次数均无实测结果。上述回归验证现有续跑行为。
