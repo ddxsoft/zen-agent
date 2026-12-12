@@ -24,6 +24,7 @@ REQUIRED_REFERENCES = {
     "references/style-template.md": ["## 句式禁令", "## 范文"],
 }
 TYPE_LIMITS = {"释义": (60, 120), "考据": (120, 250), "互文": (80, 150)}
+SOURCE_MODES = {"direct", "paraphrase"}
 ID_RE = re.compile(r"^ch\d{2}-\d{3}$")
 
 
@@ -139,10 +140,17 @@ def validate_skill(root: Path) -> list[str]:
 
 
 def check_book(root: Path) -> list[str]:
+    if not root.is_dir():
+        return [f"missing book root {root}"]
     errors: list[str] = []
     notes_dir = root / "40_notes"
     draft_dir = root / "30_draft"
     source_dir = root / "10_sources" / "txt"
+
+    if not notes_dir.is_dir():
+        errors.append(f"missing notes directory {notes_dir}")
+    if not draft_dir.is_dir():
+        errors.append(f"missing draft directory {draft_dir}")
 
     notes: dict[str, tuple[dict[str, object], str, Path]] = {}
     for path in sorted(notes_dir.glob("*.md")):
@@ -209,7 +217,10 @@ def check_book(root: Path) -> list[str]:
             for key in ("source_id", "locator", "quote", "mode"):
                 if not source.get(key):
                     errors.append(f"{note_id}: source missing {key}")
-            if source.get("mode") == "direct":
+            mode = str(source.get("mode", ""))
+            if mode and mode not in SOURCE_MODES:
+                errors.append(f"{note_id}: unknown source mode {mode}")
+            if mode == "direct":
                 source_id = str(source.get("source_id", ""))
                 source_path = source_dir / f"{source_id}.txt"
                 if not source_path.exists():

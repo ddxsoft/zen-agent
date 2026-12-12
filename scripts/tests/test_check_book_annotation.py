@@ -227,6 +227,30 @@ class CheckBookTests(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("duplicate id", result.stdout)
 
+    def test_missing_book_root_fails(self) -> None:
+        result = run("check-book", str(ROOT / "tests" / "fixtures" / "no-such-book"))
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("missing book root", result.stdout)
+
+    def test_empty_book_root_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            result = run("check-book", tmp)
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            self.assertIn("missing notes directory", result.stdout)
+            self.assertIn("missing draft directory", result.stdout)
+
+    def test_unknown_source_mode_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            book = self.copy_fixture(tmp)
+            path = book / "40_notes" / "ch01-001.md"
+            text = path.read_text(encoding="utf-8").replace(
+                "    mode: direct", "    mode: Direkt"
+            )
+            path.write_text(text, encoding="utf-8")
+            result = run("check-book", str(book))
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            self.assertIn("unknown source mode", result.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()
