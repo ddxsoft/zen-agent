@@ -1,10 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import {
   ExportError,
   parseManuscript,
   parseInline,
 } from '../../examples/skills/book-export/scripts/lib/markdown.mjs';
+import {
+  mergeInlineDefinitions,
+  resolveNotes,
+  stripFrontmatter,
+} from '../../examples/skills/book-export/scripts/lib/notes.mjs';
 
 function captureError(fn) {
   try {
@@ -258,4 +266,106 @@ test('normalizes BOM and CRLF line endings', () => {
   assert.equal(result.blocks[0].runs[0].text, '标题');
   assert.equal(result.blocks[1].kind, 'paragraph');
   assert.equal(result.blocks[1].runs[0].text, '正文');
+});
+
+async function makeBook(files) {
+  const root = await mkdtemp(path.join(tmpdir(), 'zen-notes-'));
+  for (const [rel, content] of Object.entries(files)) {
+    const full = path.join(root, rel);
+    await mkdir(path.dirname(full), { recursive: true });
+    await writeFile(full, content, 'utf8');
+  }
+  return root;
+}
+
+test('sidecar wins and frontmatter is stripped', async () => {
+  const root = await makeBook({
+    '40_notes/a.md': '---\nid: a\ntype: 释义\n---\n\n注文**正文**。',
+  });
+  const result = await resolveNotes({
+    bookRoot: root,
+    refs: [{ id: 'a', location: { file: 'ch01.md', line: 1 } }],
+    inlineDefinitions: new Map([['a', { text: '内联', location: { file: 'ch01.md', line: 9 } }]]),
+  });
+  assert.equal(result.errors.length, 0);
+  assert.equal(result.notes.get('a').source, 'sidecar');
+  assert.equal(result.notes.get('a').paragraphs[0].some((r) => r.bold), true);
+  assert.equal(result.warnings.length, 1);
+  await rm(root, { recursive: true, force: true });
+});
+
+test('inline fallback works when no sidecar exists', async () => {
+  const root = await makeBook({});
+  const result = await resolveNotes({
+    bookRoot: root,
+    refs: [{ id: 'a', location: { file: 'ch01.md', line: 1 } }],
+    inlineDefinitions: new Map([['a', { text: '内联注。', location: { file: 'ch01.md', line: 9 } }]]),
+  });
+  assert.equal(result.errors.length, 0);
+  assert.equal(result.notes.get('a').source, 'inline');
+  await rm(root, { recursive: true, force: true });
+});
+
+test('missing note and duplicate refs are errors', async () => {
+  const root = await makeBook({});
+  const missing = await resolveNotes({
+    bookRoot: root,
+    refs: [{ id: 'a', location: { file: 'ch01.md', line: 1 } }],
+    inlineDefinitions: new Map(),
+  });
+  assert.equal(missing.errors.some((e) => e.code === 'missing_note'), true);
+
+  const duplicate = await resolveNotes({
+    bookRoot: root,
+    refs: [
+      { id: 'a', location: { file: 'ch01.md', line: 1 } },
+      { id: 'a', location: { file: 'ch01.md', line: 3 } },
+    ],
+    inlineDefinitions: new Map([['a', { text: '注。', location: { file: 'ch01.md', line: 9 } }]]),
+  });
+  assert.equal(duplicate.errors.some((e) => e.code === 'duplicate_reference'), true);
+  await rm(root, { recursive: true, force: true });
+});
+
+test('empty note and unreferenced note handling', async () => {
+  const root = await makeBook({
+    '40_notes/a.md': '---\nid: a\n---\n\n',
+    '40_notes/orphan.md': '---\nid: orphan\n---\n\n未引用。',
+  });
+  const result = await resolveNotes({
+    bookRoot: root,
+    refs: [{ id: 'a', location: { file: 'ch01.md', line: 1 } }],
+    inlineDefinitions: new Map(),
+  });
+  assert.equal(result.errors.some((e) => e.code === 'empty_note'), true);
+  assert.equal(result.warnings.some((w) => w.includes('unreferenced note orphan')), true);
+  await rm(root, { recursive: true, force: true });
+});
+
+test('stripFrontmatter leaves plain text unchanged', () => {
+  assert.equal(stripFrontmatter('\n正文').body, '\n正文');
+  assert.equal(stripFrontmatter('---\nid: a\n---\n\n正文').body, '\n正文');
+});
+
+test('mergeInlineDefinitions reports cross-file duplicate ids', () => {
+  const merged = mergeInlineDefinitions([
+    {
+      file: 'ch01.md',
+      definitions: new Map([
+        ['a', { text: '一。', location: { file: 'ch01.md', line: 9 } }],
+      ]),
+    },
+    {
+      file: 'ch02.md',
+      definitions: new Map([
+        ['a', { text: '二。', location: { file: 'ch02.md', line: 5 } }],
+      ]),
+    },
+  ]);
+  assert.equal(merged.errors.length, 1);
+  assert.equal(merged.errors[0] instanceof ExportError, true);
+  assert.equal(merged.errors[0].code, 'duplicate_inline_definition');
+  assert.match(merged.errors[0].message, /ch01\.md:9/);
+  assert.match(merged.errors[0].message, /ch02\.md:5/);
+  assert.equal(merged.definitions.get('a').text, '一。');
 });
