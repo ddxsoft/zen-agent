@@ -28,7 +28,13 @@ book/
 ## 导出
 
 ```powershell
-node scripts/export-book.mjs --book <book> [--out <path>] [--config <path>] [--force]
+node <skill>/scripts/export-book.mjs --book <book> [--out <path>] [--config <path>] [--force]
+```
+
+- `<skill>` 是已安装的 `book-export` skill 目录（脚本位于该目录的 `scripts/` 下）。在本仓库内，具体路径为 `examples/skills/book-export/scripts/export-book.mjs`，例如：
+
+```powershell
+node examples/skills/book-export/scripts/export-book.mjs --book <book> [--out <path>] [--config <path>] [--force]
 ```
 
 - 默认输出 `<book>/60_export/book.docx`。
@@ -83,7 +89,12 @@ error: config_invalid: unknown field "bogus"; invalid value for "config.lineSpac
 | 注文为空 | 退出 1，`empty_note` |
 | 同文件中重复的内联注定义 | 退出 1，`duplicate_inline_definition` |
 | 脚注引用语法错误 | 退出 1，`invalid_footnote_reference` |
-| 内联注定义为空 | 退出 1，`empty_footnote_definition` |
+| 内联注定义为空 | 退出 1，`empty_footnote_definition`，列出 id 与位置 |
+| 正文文件以 frontmatter 开头 | 退出 1，`frontmatter`，列出文件:行号 |
+| 标题里出现脚注引用 | 退出 1，`footnote_in_heading`，列出文件:行号 |
+| 四级及更深标题 | 退出 1，`unsupported_heading_level`，列出文件:行号与层级 |
+| 注文体内出现标题 | 退出 1，`unsupported_heading`，列出文件:行号 |
+| 注文体内出现引用块 | 退出 1，`unsupported_blockquote`，列出文件:行号 |
 | 表格/图片/链接/代码块/HTML/分隔线 | 退出 1，`unsupported_*`，列出文件:行号 |
 | 嵌套强调 | 退出 1，`unsupported_nested_emphasis` |
 | 配置未知字段/越界 | 退出 1，`config_invalid`，列出全部字段问题 |
@@ -96,7 +107,7 @@ error: config_invalid: unknown field "bogus"; invalid value for "config.lineSpac
 | 生成后 ZIP/XML 校验失败 | 退出 1，`validate: ...` |
 | 输出已存在 | 拒绝；加 `--force` 覆盖 |
 
-用户可能看到的错误码：`missing_note`、`duplicate_reference`、`empty_note`、`duplicate_inline_definition`、`invalid_footnote_reference`、`empty_footnote_definition`、`unsupported_table`、`unsupported_image`、`unsupported_link`、`unsupported_code_fence`、`unsupported_html`、`unsupported_thematic_break`、`unsupported_nested_emphasis`、`invalid_config`、`config_invalid`、`config_missing`、`dependency_missing`、`dependency_invalid`、`output_write`。
+用户可能看到的错误码：`missing_note`、`duplicate_reference`、`empty_note`、`duplicate_inline_definition`、`invalid_footnote_reference`、`empty_footnote_definition`、`footnote_in_heading`、`frontmatter`、`unsupported_heading_level`、`unsupported_heading`、`unsupported_blockquote`、`unsupported_table`、`unsupported_image`、`unsupported_link`、`unsupported_code_fence`、`unsupported_html`、`unsupported_thematic_break`、`unsupported_nested_emphasis`、`invalid_config`、`config_invalid`、`config_missing`、`dependency_missing`、`dependency_invalid`、`output_write`。
 
 ## Word 检查清单
 

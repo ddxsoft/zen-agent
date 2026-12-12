@@ -13,11 +13,22 @@
 
 | 命令 | 退出码 | 结果 |
 | --- | --- | --- |
-| `node --test scripts/tests/export-book.test.mjs` | 0 | PASS：`tests 46`、`pass 46`、`fail 0` |
+| `node --test scripts/tests/export-book.test.mjs` | 0 | PASS：`tests 46`、`pass 46`、`fail 0`（修复后复跑，结果不变） |
 | `node scripts/probe-export-docx.mjs` | 0 | PASS：`PROBE_OK`，`footnotes=2`，`bytes=8592` |
-| `node examples/skills/book-export/scripts/export-book.mjs --book tests/fixtures/book-export --out <temp>/book.docx --force` | 0 | PASS：`chapters: 2`、`footnotes: 4`、`warnings: 1`，ZIP 校验通过 |
+| `node examples/skills/book-export/scripts/export-book.mjs --book tests/fixtures/book-export --out <temp>/book.docx --force` | 0 | PASS：`chapters: 2`、`footnotes: 4`、`warnings: 1`，ZIP 校验通过（修复后复跑，结果不变） |
 | `zen skill catalog check book-export --json` | 4 | BLOCKED：`{"ok":false,"error":{"category":"service_unreachable","code":"UNAVAILABLE","message":"RPC failed (UNAVAILABLE): tcp connect error"}}` |
 | `git diff --check` | 2 | 只列既存 scratch 告警（见备注） |
+
+## 提交
+
+| 提交 | 内容 |
+| --- | --- |
+| `bfa27fae` | `docs(export): add book export skill guide and validation` — 新增 5 个文档 |
+| `f01e7652` | `fix(export): correct skill run path and document common error codes` — 评审修复（本次） |
+
+`f01e7652` 修复内容：SKILL 与指南的运行命令改为 skill 相对路径 `node <skill>/scripts/export-book.mjs`（指南补注本仓库具体路径 `examples/skills/book-export/scripts/export-book.mjs`）；`footnotes:` 明确为“被正文引用的脚注数，不包含未被引用的注文件”；失败表与错误码表补充 `footnote_in_heading`、`frontmatter`、`unsupported_heading_level`、`unsupported_heading`、`unsupported_blockquote`（`empty_footnote_definition` 原已存在，补上 id/位置说明）；配置参考行距范围改为与代码错误信息一致的 `between 1 and 3`。
+
+修复仅涉及文档，未改动代码、测试或夹具。
 
 ### 命令输出摘要
 

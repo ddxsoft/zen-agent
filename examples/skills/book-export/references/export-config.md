@@ -16,7 +16,7 @@
 | `sizesPt.h2` | `15` | 8–36 |
 | `sizesPt.h3` | `13` | 8–36 |
 | `sizesPt.footnote` | `9` | 8–36 |
-| `lineSpacing` | `1.5` | 1.0–3.0 |
+| `lineSpacing` | `1.5` | 1–3（错误信息为 `expected a number between 1 and 3`） |
 | `firstLineIndentChars` | `2` | 0–4（整数） |
 | `marginsCm.top` | `2.54` | 1–5 |
 | `marginsCm.bottom` | `2.54` | 1–5 |
