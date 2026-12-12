@@ -20,3 +20,13 @@
 原 M6 结构化实机用例的测试入口已在 `192a94ed` 中移除，旧脚本的精确选择器仍指向该入口。当前环境也未配置 M6 实机用例需要的固定镜像及 Docker 客户端、端点和镜像身份材料。独立 Docker 对照未经过服务的结构化准入或续跑，不能证明真实后端进程树隔离。
 
 合格夹具按 Once 自动解决、同风险通用 Shell 仍 Pending，以及描述符、路径、风险和来源负例的实际自动批准次数、实际派发次数均无实测结果。未引入自动审批测试接缝，也未启用进程信任。
+
+## P0-2 受保护的本地操作员确认
+
+基线为 `2c90eef3`，包含 v0.27.3。在 Windows 上状态为 **BLOCKED**。
+
+`cargo test -p zen-agent-service --features test-support --test v0200_m6_ingress_transport_contract` 首次退出 `101`，1 项通过、1 项失败。提交处理器拆分后，原测试没有读取 `grpc/mappers/ingress.rs`。测试改为直接读取提交、审批、监听器和映射器的实际文件，重跑退出 `0`，2 项通过。
+
+核对现有服务源代码和协议。回环监听器与对端套接字由服务端判断，可提供 `LocalInteractive` 分类。没有绑定操作员、动作、session、workspace、TTL、revision 和 epoch 的受保护验证方，现有审批 RPC 只处理普通审批。源码搜索 `grant_shell_trust|revoke_shell_trust|ConfirmTrust|[Ww]eb[Aa]uthn|UserConsentVerifier` 在服务、CLI、TUI 和协议目录无匹配，退出 `1`。
+
+真实 CLI/TUI 确认、取消、跨进程伪造和重放均缺少可运行的正向验证通道，信任新增计数及确认凭据隔离无实机结果。进程门槛要求该证据，保持进程信任关闭。
