@@ -39,3 +39,40 @@ Base: d55d30da, branch v0.23-m0. User authorized existing plan closure in order.
 2026-11-12 closure update: T3 schedule/read-only/default authority implemented; shared policy/process routing regression reproduced orphaned continuation and fixed. App lib: 276 passed, 2 Docker-live ignored, 0 failed. Adapter integration: 54 passed. T4 implementation complete; count target verification in progress. User requires no redundant/excessive tests: broad pending integration queue stopped; only new memory case and directly changed count target retained. No new M0 hard-exit or Docker-live PASS claim.
 
 Final focused checks: default memory runtime 1 passed; T4 count parser 4 passed. Broad pending tests remain unexecuted by user direction; M0 hard exit remains pending.
+
+---
+
+# v0.28.1 书稿注释助手 (2026-12-12)
+
+Plan: docs/superpowers/plans/2026-12-12-book-annotation-assistant.md
+Branch: master
+Base: 68b9d231
+Task 1: complete (01ae936c..2c3af1cd, review clean).
+Task 2: complete (bb04977d..1f86a858, review clean).
+Task 3: complete (5db0ad80..6039efcb, review clean).
+Task 4: complete (7bb40266, review clean; dogfooding BLOCKED, no fabricated data).
+Task 5: complete (7fc4d5c2, review clean; PARTIAL, dogfooding BLOCKED).
+Final review: With fixes. Important: guide format vs checker; needs-check vs length; skill missing note-file contract; non-UTF-8 traceback; honesty rules untested. One fixer dispatched -> b2f7c55c (35 tests).
+Final re-review: Ready to merge YES. Deferred Minors: created-field policy inconsistent; guide needs-check row wording; empty status message; checked self-certification sentence; source-level comment and non-UTF-8 draft tests; 40_notes nested invisible; fence-blind draft scan; no CI; dogfooding.md missing newline. v0.28.1 remains PARTIAL; dogfooding and zen skill catalog BLOCKED. Minors: needs-check marker not in guide; source-file coverage only direct; no service precondition in usage; validation lacks delivered commit SHA; no trailing newline. Minors: knowledge-backend wording; fixture commands lack raw transcript; missing trailing newline; stale task-4 report overwritten. Minors: 10_sources/txt unguarded; status enum unvalidated; no positive paraphrase test; hardcoded nonexistent-root path; missing-dir diagnostic cascade; dead except ValueError; filename/id unchecked; fence-blind draft scan; paraphrase undocumented in skill; scripts/tests not in CI. Minors: cannot-read-reference branch untested; heading tests read_text unguarded; one assert uses assertNotEqual; heading regex duplicated; missing-file assertion ambiguous; plan/brief record still shows substring check; style-template not linked from SKILL.md. Minors for final review: TODO/TBD scan includes fenced text; sources parser drops column-0 block and dash-only entries; two tests only assert 0/1; test copy boilerplate; main validates skill unconditionally for future subparsers; headings must start at column 0; unclosed fence cascade; report stale HEAD claims.
+
+---
+
+# v0.28.2 书稿导出 (2026-12-12)
+
+Plan: docs/superpowers/plans/2026-12-13-book-export-docx.md
+Branch: master
+Base: f26bea24
+Task 1: complete (9557f4ae, review clean; PROBE_OK). Minors: explicit ZEN_DOCX_MODULE accepts any package.json; probe ref-id equality not asserted; dead temp write; missing args raw TypeError; probe.md no newline; bytes nondeterministic.
+Task 2: implementer DONE 894ac843; review found 1 Critical (invalid footnote id silent) + 5 Important (pipe false positive, definition body unchecked, thematic break, file:line test, new behavior tests); fix dispatched.
+Task 2: fix 50ebcc86 re-review still Needs fixes: Critical refs inside emphasis swallowed; Important thematic break only ---; residual tests. Second fix dispatched.
+Task 2: complete (894ac843..3149e277, review clean; 17 tests). Minors: unreachable nested-emphasis branch; parseEmphasisBody drops warnings; unlisted constructs literal; some probe-only tests.
+Task 3: complete (005d12a4..18b7262d, review clean; 31 tests). Minors: multi-paragraph/soft-wrap untested; inline rejection path untested; readFile seam untested; merge throws ExportError without location; order may contain absent ids; sparse-array hole; bodyStartLine past EOF; duplicated constants; sidecar id/filename mismatch unvalidated.
+Task 4: implementer DONE 8ab03c30 (34 tests); review found 1 Important (docx option italic vs italics drops all italics) + minors; fix dispatched.
+Task 4: complete (8ab03c30..5ad6b873, review clean; 35 tests). Minors: blockquote indent 0-3 undocumented; count refs not distinct ids; missing-ref test hits count path; heading presence text-only; italics test body-only.
+Task 5: complete (fe1a127f, review clean; 7 fixture files). Minors: brief stale 13-test count; CRLF re-checkout risk; EOF newline convention.
+Task 6: complete (5f1a3ed3..3b079d88, review clean; 46 tests). Minors: mkdir message names outPath; only mkdir branch tested; empty --config; verbose output_write; per-stage error short-circuit; duplicate location suffix; localeCompare; symlink .md skipped; entrypoint symlink; temp cleanup; warnings fixture-coupled.
+Task 7: complete (bfa27fae..33ddfd5e, review clean; 5 docs). Minors: guide output-exists row lacks exit code; nested-emphasis row lacks location note; validation wording vs byte drift; unsupported_heading_level tiering; pre-existing wrong paths remain in spec lines ~298 and plan lines ~1311/1413.
+Task 8: implementer DONE b3c0b719; review found 3 Important (byte-drift mechanism unsupported; <skill> form unresolved from repo root; line-number citation unstable); fix dispatched.
+Task 8: complete (b3c0b719..8f15a593, review Approved; verdict PARTIAL). Deferred: validation.md:165 granularity sentence (byte drift also from ZIP compression); portable <skill> wording; stale round-1 report body. All 8 tasks complete; final whole-branch review next.
+Final review: NOT READY. Critical: list lines silently welded; emphasis/inline-code/strikethrough/ref-link silently literal; heading validator no-ops on emphasized titles. Important: output_write path, empty chapter warning missing, note bodies accept mid-line headings/lists, validator counts refs not ids, order/notes consistency. One fixer dispatched.
+Final review fixes: acc98950 (unsupported inventory, headings, empty chapter, distinct ids, output_write, docs), b031fd29 validation, a144208b false-positive narrowing, b2df2107 validation. 63/63 tests; fixture 2 chapters/4 footnotes/1 warning. v0.28.2 PARTIAL; dogfooding and zen skill catalog BLOCKED. Pre-existing unrelated worktree changes untouched.

@@ -1,117 +1,130 @@
-### Task 4: Publish Operator Guide, Known Limitations, And Rollback Boundary
+## Task 4: 第一章 Dogfooding
 
 **Files:**
-- Create: `docs/operations/2026-07-07-zen-agent-v0.11.1-channeld-operator-guide.md`
-- Create: `docs/operations/2026-07-07-zen-agent-v0.11.1-known-limitations.md`
-- Create: `docs/operations/2026-07-07-zen-agent-v0.11.1-rollback-boundary.md`
+- Create: `docs/plans/v0.28.1/dogfooding.md`
 
 **Interfaces:**
-- Consumes: design, milestones, M1-M4 evidence.
-- Produces: operator-facing docs that satisfy Task 1 release smoke.
+- Consumes: `book-annotation` skill、`check-book-annotation.py`。
+- Produces: 10 条真实注文与指标记录；无书稿/服务时记录 `BLOCKED`。
 
-- [ ] **Step 1: Create operator guide**
+- [ ] **Step 1: 写记录模板**
 
-Include these exact sections and facts:
+创建 `docs/plans/v0.28.1/dogfooding.md`：
 
 ```markdown
-# Zen Agent v0.11.1 Channeld Operator Guide
+# v0.28.1 注释助手 Dogfooding
 
-> Date: 2026-07-07
-> Status: in-progress
+## 环境
 
-## Scope
+- 日期：
+- 书稿目录：
+- 服务/模型：
+- 知识库 backend：
+- skill 安装位置：
 
-V0.11.1 closes Channel Daemon And Transport Registry for a co-located channeld + service topology.
+## 第一章 10 条注
 
-## Recommended Topology
+| # | 锚点 | 类型 | 注文件 | 证据数 | 直引匹配 | 采用情况 | 耗时 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | | | | | | | |
+| 2 | | | | | | | |
+| 3 | | | | | | | |
+| 4 | | | | | | | |
+| 5 | | | | | | | |
+| 6 | | | | | | | |
+| 7 | | | | | | | |
+| 8 | | | | | | | |
+| 9 | | | | | | | |
+| 10 | | | | | | | |
 
-Feishu callback or fixture Email transport -> zen-agent-channeld -> zen-agent-service gRPC -> ChannelService -> service-owned binding/task/outbox truth -> service-owned delivery ticker.
+## 汇总
 
-## Channeld Responsibilities
+| 指标 | 目标 | 实际 |
+| --- | --- | --- |
+| 落盘注至少有 source 或显式 needs-check | 100% | |
+| 直引逐字匹配 | 100% | |
+| needs-check 比例 | 记录 | |
+| 平均耗时 | 记录 | |
+| 直接采用或小改后采用 | ≥60% | |
+| 重复/错位/孤儿注 | 0 | |
 
-- Feishu webhook listener.
-- Fixture Email poll supervision.
-- Service gRPC bridge.
-- Reconnect/backoff and graceful shutdown.
-- Local loopback health.
+## 结论
 
-## Service Responsibilities
-
-- ForwardFeishuCallback verification/decryption/dedupe.
-- SubmitChannelIngress truth.
-- Binding, task, outbox, SQLite, LLM, and delivery ticker.
-- Feishu outbound delivery and transport checks through ChannelTransportRegistry.
-
-## Public Ingress Rule
-
-The same adapter_id must expose a single public callback URL. Shared deployment config validation returns DUAL_INGRESS_WARNING when legacy service HTTP and channeld webhook are both public-enabled for the same adapter_id.
-
-This is explicit shared-config validation, no automatic live peer discovery.
-
-## Health And Evidence
-
-Operators inspect channeld process health, service connection state, listener state, poll state, last success/error, checkpoint summary, registry resolution status, and dual_ingress_warning when shared config is visible. Health is local process scoped and redaction-safe.
-
-## Redaction
-
-Operator evidence must not expose raw callback payload, raw email body, raw response, tenant access token, app secret, verification token, encrypt key, bearer token, secret, or credential content.
+- [ ] PASS
+- [ ] BLOCKED（原因：）
+- [ ] FAIL（原因：）
 ```
 
-Add links to design, milestones, M1-M5 plans, M1-M4 evidence, and this M5 evidence path.
+- [ ] **Step 2: 准备真实书稿工作区**
 
-- [ ] **Step 2: Create known limitations**
+在用户提供的书稿目录（没有就用临时目录并记 `BLOCKED`）执行：
 
-Required content:
-
-- `no channeld runtime truth`
-- `no channeld SQLite`
-- `no channeld LLM`
-- `no channeld delivery ticker`
-- `no production Email`
-- `no production IMAP`
-- `no production SMTP`
-- `no streaming egress`
-- `no worker lease`
-- `no pairing UX`
-- `no SubmitIngress facade`; include lowercase `no submitingress facade` for smoke stability
-- `no new channel family production-ready`
-- `no cross-host TLS productization`
-- `single public callback URL`
-- `explicit shared-config validation`
-- `no automatic live peer discovery`
-- `legacy service HTTP` remains compatibility path
-- `cargo test -q -j 1` is required release gate
-- redaction list from Step 1
-
-- [ ] **Step 3: Create rollback boundary**
-
-Required content:
-
-- Disable channeld listener/poll first to stop new ingress.
-- Keep service running if queued outbox delivery should continue.
-- Disable service delivery ticker only if outbound delivery must stop.
-- Keep service HTTP callback disabled or not public when channeld is public for the same `adapter_id`.
-- Preserve service SQLite truth: bindings, tasks, outbox, delivery attempts, ingress diagnostics, Feishu callback evidence, registry config evidence.
-- Do not delete local channeld checkpoint unless operator explicitly accepts replay of fixture Email batch.
-- Rollback does not rewrite task terminal truth or outbox state.
-- Reverting to legacy service HTTP is allowed only after channeld public URL is removed for that `adapter_id`.
-- Include non-goals and redaction list.
-
-- [ ] **Step 4: Run release smoke**
-
-```powershell
-cargo test -p zen-agent-service --test release_closure_smoke -- --list
-cargo test -p zen-agent-service --test release_closure_smoke v0_11_1 -q
+```text
+book/
+├─ 00_meta/style.md
+├─ 00_meta/note-types.md
+├─ 00_meta/notes-examples/
+├─ 10_sources/txt/
+├─ 30_draft/ch01/
+├─ 40_notes/
+└─ skills/book-annotation/
 ```
 
-Expected: still fails until release closure, validation notes, evidence, and coverage matrix rows exist.
-
-- [ ] **Step 5: Commit**
+复制 skill：
 
 ```powershell
-git add docs/operations/2026-07-07-zen-agent-v0.11.1-channeld-operator-guide.md docs/operations/2026-07-07-zen-agent-v0.11.1-known-limitations.md docs/operations/2026-07-07-zen-agent-v0.11.1-rollback-boundary.md
-git commit -m "docs: add v0.11.1 channeld operator surfaces"
+Copy-Item -Recurse examples\skills\book-annotation <book>\skills\book-annotation
+```
+
+配置知识库（若使用）：
+
+```toml
+backend_id = "book-sources"
+display_name = "书稿文献"
+adapter_kind = "filesystem"
+root = "10_sources/txt"
+enabled = true
+required = false
+prompt_retrieval = "automatic"
+allow_network = false
+allow_local_process = false
+credential_refs = []
+```
+
+保存为 `<book>/.zen-agent/knowledge/book-sources.toml`，重启服务。
+
+- [ ] **Step 3: 生成 10 条注**
+
+在书稿目录启动 `zen`，执行：
+
+```text
+/skill book-annotation
+为 [[注:<标签>]] 写一条 <释义|考据|互文> 注
+```
+
+每条：核对证据表 → 选稿或要求改写 → 确认落盘。首次 `fs.write`/`fs.edit` 各选一次 `Session`。
+
+- [ ] **Step 4: 运行检查并记录**
+
+```powershell
+python scripts\check-book-annotation.py check-book <book>
+```
+
+Expected: `book ok`；若有错误，修复后重跑，并把错误与修复写进记录。
+
+把 10 条注的指标填入 `docs/plans/v0.28.1/dogfooding.md`。没有真实书稿或服务时：
+
+- 在“结论”勾选 `BLOCKED`；
+- 写明缺什么（书稿目录/服务/知识库/模型）；
+- 不填造指标。
+
+- [ ] **Step 5: 提交**
+
+```bash
+git add -- docs/plans/v0.28.1/dogfooding.md
+git commit -m "docs: record v0.28.1 book annotation dogfooding"
 ```
 
 ---
+
 

@@ -1,112 +1,53 @@
-# Task 5 Report: Carry-Forward Regression, Coverage Matrix, And M1 Evidence
+# Task 5 Report: 操作指南与验收记录
 
-## Status
+- Status: DONE_WITH_CONCERNS
+- Date: 2026-12-12
+- Repo: `E:\taiyi-soft\zen-agent`, branch `master`
+- Base HEAD: `7bb40266`
+- Commit: `7fc4d5c2 docs: add v0.28.1 annotation guide and validation record`
+- Files committed (2, exactly):
+  - `docs/operations/2026-12-12-book-annotation-guide.md` (new, 83 lines)
+  - `docs/plans/v0.28.1/validation.md` (new, 49 lines)
 
-**DONE_WITH_CONCERNS**
+## Work performed
 
-## Commits
+1. Created the operations guide from the brief, plus controller resolutions:
+   - Documented `source.mode` values explicitly: `direct`（逐字引文，`quote` 必须是 `10_sources/txt/<source_id>.txt` 的精确子串，检查器逐字比对）and `paraphrase`（转述，不要求逐字，不参与逐字比对，但 `source_id`/`locator` 仍必填）。
+   - Added a "文风模板" section pointing to `skills/book-annotation/references/style-template.md`（文风宪章模板，复制到 `00_meta/style.md` 后改写）。
+   - Added a "注文格式" section with the frontmatter example and the two mode values.
+   - Noted `zen skill catalog check` requires a running service; offline checker is the fallback.
+   - Documented direct-quote mismatch behavior as "降级为 `paraphrase` 或标注待核，不改引文本身".
+2. Ran all required commands and captured real exit codes/outputs (below).
+3. Created `validation.md` with the actual table, `PARTIAL` verdict (not PASS), and the BLOCKED note referencing `dogfooding.md`.
+4. Staged only the two docs (`git add -- <two files>`, never `-A`), ran `git diff --cached --check` (exit 0), committed.
+5. Verified commit contains exactly 2 files.
 
-- (pending) `docs(v0.12.2): record M1 composer multiline and history evidence`
+## Commands, exit codes, results
 
-Base before work: `56a155e001cf56bf1713a61a1c2c739574c2eac1`
+| # | Command | Exit | Actual output / one-line result |
+| --- | --- | --- | --- |
+| 1 | `python scripts/check-book-annotation.py validate-skill examples/skills/book-annotation` | 0 | `skill ok` |
+| 2 | `python scripts/check-book-annotation.py check-book tests/fixtures/book-annotation` | 0 | `book ok` |
+| 3 | `python scripts/tests/test_check_book_annotation.py -v` | 0 | `Ran 21 tests in 1.939s` → `OK` (21/21) |
+| 4 | `zen skill catalog check book-annotation --json` | 4 | `{"schema_version":1,"ok":false,"error":{"category":"service_unreachable","code":"UNAVAILABLE","message":"RPC failed (UNAVAILABLE): tcp connect error"}}` → **BLOCKED** |
+| 5 | `zen skill catalog dry-run book-annotation --prompt "为 [[注:示例]] 写一条释义注" --json` | 4 | same `service_unreachable` / `UNAVAILABLE` / `tcp connect error` → **BLOCKED** |
+| 6 | `git diff --check` | 2 | 5 pre-existing warnings: `.superpowers/sdd/task-1..5-brief.md: new blank line at EOF.` — none in the two new docs |
+| — | `git diff --cached --check` (after staging only the two docs) | 0 | clean (only CRLF-conversion warnings from Git, harmless) |
+| — | `git commit -m "docs: add v0.28.1 annotation guide and validation record"` | 0 | `[master 7fc4d5c2] ... 2 files changed, 132 insertions(+)` |
 
-## Step 1: M1 Acceptance Gates
+`zen` resolved to `e:\taiyi-soft\zen-agent\target\release\zen.exe`; binary exists but no service is listening, matching `dogfooding.md`'s BLOCKED finding.
 
-```powershell
-Remove-Item Env:\CARGO_TARGET_DIR -ErrorAction SilentlyContinue
-$env:CARGO_TARGET_DIR = 'E:\taiyi-soft\zen-agent\target'
-```
+## Verification summary
 
-| Gate | Exit | Result |
-|------|------|--------|
-| `cargo test -p zen-agent-tui --test chat_composer_smoke -- --list` | 0 | PASS — 9 tests listed (`multiline_submit_preserves_newlines`, `history_recall_cycles`, etc.) |
-| `cargo test -p zen-agent-tui --test chat_composer_smoke multiline_submit_preserves_newlines -q` | 0 | PASS — 1 passed |
-| `cargo test -p zen-agent-tui --test chat_composer_smoke history_recall_cycles -q` | 0 | PASS — 1 passed |
-| `cargo test -p zen-agent-tui --test chat_composer_smoke -q` | 0 | PASS — 9 passed |
-| `cargo test -p zen-agent-tui --test tui_smoke interactive_chat -q` | 0 | PASS — 8 passed |
-| `cargo test -p zen-agent-tui --test dashboard_chat_embed_smoke -q` | 0 | PASS — 17 passed |
-| `cargo test -p zen-agent-tui --test dashboard_navigation_smoke -q` | 101 | **FAIL** — 16 passed, 1 failed (`existing_dashboard_once_helper_signature_is_preserved_for_status_smoke`) |
-| `cargo test -p zen-agent-tui --test tui_client_boundary_smoke -q` | 0 | PASS — 9 passed |
-| `cargo check -p zen-agent-tui --all-targets` | 0 | PASS |
-
-### dashboard_navigation failure detail
-
-```
-assertion failed: lib.contains("endpoint: String,\n    width: u16,\n    height: u16")
-```
-
-Root cause: `bins/zen-agent-tui/src/lib.rs` uses CRLF (`\r\n`) on this Windows checkout; the static test matches LF (`\n`) only. `run_dashboard_once_for_test` signature is present and unchanged. Not an M1 functional regression.
-
-## Step 2: Boundary Scans
-
-| Scan | Exit | Result |
-|------|------|--------|
-| `rg ... composer.rs` (fs/sqlite/history files) | 1 | PASS — no matches |
-| `rg ... composer_text` (src + tests) | 0 | PASS — test function name only (`chat_snapshot_refresh_preserves_local_composer_text`); no production field |
-| `rg ... skill_names\|/skill` (composer.rs, chat_tab.rs) | 1 | PASS — no matches |
-
-## Step 3: Package-Level TUI Regression
-
-```powershell
-cargo test -p zen-agent-tui -q --no-fail-fast
-```
-
-| Suite | Result |
-|-------|--------|
-| (lib unit) | 5 passed |
-| chat_composer_smoke | 9 passed |
-| dashboard_channels_mcp_smoke | 25 passed |
-| dashboard_chat_embed_smoke | 17 passed |
-| dashboard_diagnostics_smoke | 6 passed |
-| dashboard_navigation_smoke | 16 passed, **1 failed** (CRLF static test) |
-| dashboard_status_tasks_smoke | 19 passed |
-| tui_client_boundary_smoke | 9 passed |
-| tui_config_smoke | 3 passed |
-| tui_smoke | 93 passed |
-
-**Package total:** 202 passed, 1 failed (exit 101).
-
-Pre-existing `zen-agent-app` warnings only; unrelated to M1 composer.
-
-## Step 4: Coverage Matrix
-
-Added top row `v0.12.2-M1-composer-multiline-history` to `docs/quality/test-coverage-matrix.md` (verbatim from brief).
-
-## Step 5: Implementation Evidence
-
-Created `docs/plans/v0.12.2/2026-07-09-zen-agent-v0.12.2-m1-implementation-evidence.md` with preflight, gate outcomes, boundary scans, package regression, and explicit non-claims.
-
-## Step 6: Commit
-
-Pending: `docs(v0.12.2): record M1 composer multiline and history evidence`
+- Offline artifacts (skill package, checker, fixture, 21 tests) all pass with exit 0.
+- `zen skill catalog check/dry-run` fail closed with exit 4 `service_unreachable`; recorded as BLOCKED, not PASS.
+- `git diff --check` exits 2 due to **pre-existing** blank-line-at-EOF in `.superpowers/sdd/task-*-brief.md` (modified before this task; not touched by it). The two committed docs are whitespace-clean per `git diff --cached --check`.
+- Overall verdict in `validation.md`: **PARTIAL** (static delivery complete; live service + real dogfooding BLOCKED).
+- Commit `7fc4d5c2` contains only the two intended files; no Rust/Cargo changes, no push, no tag.
 
 ## Concerns
 
-1. `dashboard_navigation_smoke` static signature test fails on Windows CRLF — environmental, not M1 behavior.
-2. Package-level `cargo test -p zen-agent-tui -q` therefore exits 101 until that carry-forward test is made line-ending agnostic.
-
-## Out of Scope (not done)
-
-- Skill injection (M2), session sidebar (M3), streaming (M4), zen chat REPL (M5)
-- Fixing CRLF static test (outside Task 5 docs scope)
-
-## Final Review Fix: Trailing Blank Composer Line (Important)
-
-**Status:** FIXED
-
-**Commit:** `fix(tui): preserve trailing blank composer line after Alt+Enter`
-
-**Root cause:** `render_chat_tab_lines` iterated `state.composer.display_text().lines()`, which drops a trailing empty line after Alt+Enter (`"line1\n"` → one rendered line). Because `display_text()` was non-empty, the `composer: ` empty fallback was skipped, so Alt+Enter looked like a no-op.
-
-**Fix:** Render directly from `state.composer.lines` (owned by `ComposerState`) instead of splitting `display_text()`.
-
-**Files:**
-- `bins/zen-agent-tui/src/dashboard/chat_tab.rs` — composer render loop
-- `bins/zen-agent-tui/tests/dashboard_chat_embed_smoke.rs` — `chat_tab_render_preserves_trailing_blank_composer_line_after_alt_enter`
-
-**Verification:**
-
-| Test | Result |
-|------|--------|
-| `cargo test -p zen-agent-tui --test chat_composer_smoke -q` | PASS — 9 passed |
-| `cargo test -p zen-agent-tui --test dashboard_chat_embed_smoke -q` | PASS — 18 passed (includes new test) |
+1. The brief expected `git diff --check` to be silent; actual exit is 2 because of 5 pre-existing `.superpowers/sdd/task-*-brief.md` EOF blank lines owned by the controller/other tasks. I did not modify those files (they are outside Task 5 scope and already dirty before this task). Recorded honestly in `validation.md` rather than faking a clean result.
+2. `zen skill catalog check/dry-run` cannot be exercised without a running zen service; both are BLOCKED with the real error payload, per controller resolution #1.
+3. Real dogfooding remains BLOCKED (no manuscript dir, no running service, no configured model / `book-sources` backend), per controller resolution #2; `validation.md` records PARTIAL and points to `dogfooding.md`.
+4. `scripts/tests/__pycache__/` remains untracked from running the tests; it was not staged or committed.

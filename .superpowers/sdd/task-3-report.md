@@ -1,207 +1,228 @@
-# Task 3 Report: Add Channeld Closed-Loop E2E Smoke
+# Task 3 Report: 书稿夹具与注释检查器
 
-## Status
+- Repo: `E:\taiyi-soft\zen-agent`
+- Base: `master` @ `1f86a858` (Tasks 1–2 complete, 12 tests passing)
+- Commit: `5db0ad80 test(skill): add book annotation fixture and layout checker`
+- Result: **DONE** — 18/18 tests pass, both CLI subcommands verified.
 
-DONE_WITH_CONCERNS
+## What was done (TDD order)
 
-## Requirement Summary
+1. **Step 1 — fixture**: created the 8 files under `tests/fixtures/book-annotation/`.
+   Extracted every fenced block from the brief programmatically and compared it to the
+   on-disk file; **8/8 byte-identical** (including trailing newline), so the long note
+   bodies were not hand-approximated.
+2. **Step 2 — failing tests**: appended `FIXTURE` + `CheckBookTests` to
+   `scripts/tests/test_check_book_annotation.py`, also extracted verbatim from the
+   brief's `python` block (2911 chars), inserted with two blank lines of separation.
+   No existing test was touched.
+3. **Step 3 — RED** (see evidence below).
+4. **Step 4 — implementation**: added `TYPE_LIMITS`, `ID_RE`, `check_book()`, the
+   `check-book` subparser, and refactored `main` to dispatch per command.
+5. **Step 5 — GREEN** (see evidence below).
+6. **Step 6 — commit**: only the 10 paths listed in the brief; `git add` used explicit
+   paths (never `-A`), so the unrelated dirty briefs/reports/spec/plan in `.superpowers`
+   and `docs` were left unstaged.
 
-Added a new service integration test proving the explicit Feishu closed loop:
+## RED evidence (before implementation)
 
-`Feishu HTTP -> zen-agent-channeld webhook router -> service ForwardFeishuCallback gRPC -> service-owned ingress/task/outbox -> service-owned delivery ticker -> SENT`
+Command: `python scripts/tests/test_check_book_annotation.py -v`
 
-The ticker remains service-owned. No channeld dependency was added on service internals, app internals, sqlx, or LLM code.
+```
+Ran 18 tests in 1.195s
 
-## Implementation Details
-
-### Files changed
-
-- `bins/zen-agent-service/tests/channeld_closed_loop_smoke.rs`
-- `bins/zen-agent-service/Cargo.toml`
-- `Cargo.lock`
-
-### New test surface
-
-Created `bins/zen-agent-service/tests/channeld_closed_loop_smoke.rs` with:
-
-- `GrpcForwarder`, implementing `zen_agent_channeld::feishu_webhook::FeishuCallbackForwarder`
-- `feishu_channeld_path_closes_loop_under_explicit_config`
-- local helper copies for:
-  - `spawn_service_with_feishu_channel_delivery_ticker`
-  - `spawn_service_with_resolved_config`
-  - `wait_for_health`
-  - `seed_default_skill_descriptors`
-  - `feishu_delivery_config`
-
-### Fixture alignment
-
-The initial RED confirmed the new test target existed but could not compile because:
-
-- `zen-agent-service` test target did not have access to `axum`, `http`, `tower`, or `zen-agent-channeld`
-- the new test file was intentionally missing the local helper wiring
-
-After wiring the test surface, I aligned the callback fixture to the existing service parser by:
-
-- using a real text-event callback body with:
-  - `header.token = "fixture-token"`
-  - `event.message.create_time`
-  - text payload JSON in `event.message.content`
-- removing the temporary explicit `submit_channel_ingress` fallback before closing the task
-- using a callback-compatible config in the test path by overriding only `verification_token_ref` to `credential://channel/feishu/verification-token`
-
-That override is necessary because the service gRPC bridge currently seeds only that fixture secret ref in its test verifier, while outbound Feishu delivery still uses `credential.channel.feishu.app_secret`.
-
-### Manifest change
-
-Added minimal `dev-dependencies` to `bins/zen-agent-service/Cargo.toml`:
-
-- `axum.workspace = true`
-- `http.workspace = true`
-- `tower.workspace = true`
-- `zen-agent-channeld = { path = "../zen-agent-channeld" }`
-
-This was required for the new integration test target to compile against the channeld router and request helpers.
-
-## RED / GREEN Evidence
-
-### RED
-
-Ran exactly:
-
-```powershell
-cargo test -p zen-agent-service --test channeld_closed_loop_smoke -- --list
-cargo test -p zen-agent-service --test channeld_closed_loop_smoke feishu_channeld_path_closes_loop_under_explicit_config -q
+FAILED (failures=6)
 ```
 
-Observed:
+The 6 failures are exactly the new `CheckBookTests`, and the valid-fixture test shows
+the intended root cause:
 
-- the test target listed `feishu_channeld_path_closes_loop_under_explicit_config`
-- the focused run failed because the new test surface was incomplete:
-  - unresolved `axum`
-  - unresolved `http`
-  - unresolved `tower`
-  - unresolved `zen_agent_channeld`
-  - missing local helpers like `spawn_service_with_feishu_channel_delivery_ticker`
-
-This was the expected TDD RED: not zero tests, but missing wiring for the new E2E surface.
-
-### GREEN
-
-Ran exactly:
-
-```powershell
-cargo test -p zen-agent-service --test channeld_closed_loop_smoke -- --list
-cargo test -p zen-agent-service --test channeld_closed_loop_smoke feishu_channeld_path_closes_loop_under_explicit_config -q
+```
+AssertionError: 2 != 0 : usage: check-book-annotation.py [-h] {validate-skill} ...
+check-book-annotation.py: error: argument command: invalid choice: 'check-book' (choose from validate-skill)
 ```
 
-Observed:
+The other five fail on their expected substrings (`'missing note' not found in ''`,
+`'orphan note' ...`, `'direct quote not found' ...`, `'length' ...`,
+`'duplicate id' ...`), i.e. RED for the right reason (command not registered), not
+because of a fixture bug. The 12 pre-existing tests stayed green throughout.
 
-- test list still contained the single E2E case
-- focused test passed
-- the channeld HTTP callback path closed through the service-owned ticker and reached delivery attempt state `SENT`
+## GREEN evidence (after implementation, re-run post-commit)
 
-## Verification
+```
+$ python -B scripts/tests/test_check_book_annotation.py -v
+Ran 18 tests in 1.157s
+OK
 
-Ran exactly:
+$ python -B scripts/check-book-annotation.py check-book tests/fixtures/book-annotation
+book ok
+exit=0
 
-```powershell
-cargo test -p zen-agent-service --test channeld_closed_loop_smoke -- --list
-cargo test -p zen-agent-service --test channeld_closed_loop_smoke feishu_channeld_path_closes_loop_under_explicit_config -q
-cargo check -p zen-agent-service --all-targets
-cargo check -p zen-agent-channeld --all-targets
+$ python -B scripts/check-book-annotation.py validate-skill examples/skills/book-annotation
+skill ok
+exit=0
+
+$ git status --porcelain -- scripts tests     # (no output)
 ```
 
-Results:
+18 = 12 pre-existing + 6 new. The brief's stale "11 tests PASS" was ignored per the
+controller resolution. `validate-skill` output and exit codes are unchanged.
 
-- all four commands succeeded
-- there are pre-existing warnings in `zen-agent-app` during test/check builds, but no new task-specific failures
+## Files changed (commit `5db0ad80`, 10 files, +227/-0)
 
-## Commit
+- `scripts/check-book-annotation.py` (+96)
+- `scripts/tests/test_check_book_annotation.py` (+68)
+- `tests/fixtures/book-annotation/00_meta/style.md` (4)
+- `tests/fixtures/book-annotation/00_meta/note-types.md` (3)
+- `tests/fixtures/book-annotation/00_meta/notes-examples/01.md` (3)
+- `tests/fixtures/book-annotation/10_sources/txt/S001.txt` (4)
+- `tests/fixtures/book-annotation/30_draft/ch01/01-1.md` (7)
+- `tests/fixtures/book-annotation/40_notes/ch01-001.md` (14)
+- `tests/fixtures/book-annotation/40_notes/ch01-002.md` (14)
+- `tests/fixtures/book-annotation/40_notes/ch01-003.md` (14)
 
-Created commit:
+No Rust/Cargo changes; Python 3 standard library only.
 
-- `test: add channeld closed loop e2e smoke`
+## Self-review
 
-## Self-Review
-
-- The final test proves the closed loop from channeld HTTP ingress through service delivery `SENT`.
-- The fallback ingress path requested for RED stabilization was removed before completion.
-- Helper logic stayed local to the new test file as required.
-- The manifest delta was kept to the minimum needed for the new integration test target.
+- **Dispatch (controller resolution 1)**: `main` now branches on `args.command`.
+  `check-book` calls `check_book()` and `return`s, so `validate_skill` is never invoked
+  for it; `validate-skill` falls through to the original block, so its stdout
+  (`skill ok` / one error per line) and 0/1 exit codes are untouched. `args.skill_dir`
+  is only read on the `validate-skill` path, so the new subparser does not create an
+  `AttributeError`.
+- **No weakening of Task 1/2 hardening**: `parse_frontmatter`, `strip_fenced_code`, and
+  `validate_skill` are unmodified (diff shows only additions above `check_book` and the
+  `main` refactor). The 12 prior tests, including the fence-aware heading and 4-space
+  `sources` cases, still pass.
+- **Fixture math**: non-whitespace body lengths are 释义 80 (limit 60–120), 互文 114
+  (80–150), 考据 138 (120–250) — all in range with margin; `test_too_long_fails` adds
+  160 chars, pushing 释义 to 240 > 120, so it fails for the intended reason. All three
+  anchors are substrings of the draft manuscript; all three `direct` quotes are
+  substrings of `S001.txt` after `normalize()`.
+- **CRLF safety**: repo emits `LF will be replaced by CRLF` warnings on this Windows
+  checkout, but `check_book` compares against `normalize()`d text and length counts strip
+  `\s+`, so a CRLF checkout cannot flip any test.
+- **Commit hygiene**: `git add` was path-scoped; post-commit `git status` for
+  `scripts`/`tests` is empty and the unrelated dirty files remain unstaged.
 
 ## Concerns
 
-- `cargo check -p zen-agent-service --all-targets` still emits existing `zen-agent-app` warnings unrelated to this task.
-- The test currently needs a local callback-only override for `verification_token_ref` because the service gRPC test bridge hardcodes the `credential://channel/feishu/verification-token` fixture secret, while the shared delivery helper uses the non-URI ref form.
+1. **A nonexistent or empty book root silently passes.** `check_book` globs
+   `40_notes/*.md` and `30_draft/**/*.md`; if either directory (or the root itself) is
+   missing, both collections are empty, no error is produced, and the CLI prints
+   `book ok` with exit 0. Verified: `check-book tests/fixtures/book-annotation-missing`
+   → `book ok`, exit 0. A typo'd path — or a book whose `40_notes` was never created —
+   therefore reports success. Suggested one-line guard at the top of `check_book`:
+   `if not root.is_dir(): return [f"missing book root {root}"]` (plus optional checks
+   for `40_notes`/`30_draft`). I did **not** add it: it is outside the brief's stated
+   code and outside the two controller resolutions, and no new test covers it. Flagging
+   for the lead to accept or schedule as a follow-up.
+2. **The 18 tests are not in CI.** `.github/workflows/ci.yml` only runs
+   `unittest discover` for `packaging/team/tests` and `packaging/personal/tests`, so
+   `scripts/tests/` runs only when invoked manually. This predates Task 3, but it means
+   the fixture/checker has no regression gate.
+3. **`check-book` duplicates id handling**: on a duplicate, the later file is reported
+   and skipped, so a second copy contributes no length/anchor/quote checks. Correct for
+   the current test (`duplicate id` is reported), but the skipped file's other defects
+   stay invisible until the duplicate is resolved.
+4. **Direct-quote matching is locator-blind.** The check only asks whether the quote is
+   a substring of the source txt; it never verifies the quote sits under the declared
+   `locator` page marker (`[[p.1]]`). A quote that exists on a different page of the same
+   source passes. This is exactly what the brief specifies, so it is a design gap rather
+   than a defect in the implementation.
+5. **Cosmetic**: the brief's loop `for note_id, (data, body, path) in notes.items()`
+   binds `path` without using it (kept verbatim for fidelity; harmless at runtime, would
+   only matter if a linter were added).
 
-Follow-up note: this scratch report was untracked in the follow-up commit.
+## Post-review fix (approved follow-up, TDD)
 
----
+Review approved `5db0ad80` and asked to close two fail-open gaps. Both were done
+tests-first (RED → implement → GREEN), touching only `scripts/check-book-annotation.py`
+and `scripts/tests/test_check_book_annotation.py`.
 
-## 2026-07-07 Review Fix Follow-Up
+**RED** (before the fix): `Ran 21 tests ... FAILED (failures=3)` — exactly the three new
+`CheckBookTests`: `test_missing_book_root_fails`, `test_empty_book_root_fails`,
+`test_unknown_source_mode_fails`. The 18 prior tests stayed green.
 
-### Requested fixture change
+**Fix 1 — root/layout guard** at the top of `check_book`:
 
-Updated `bins/zen-agent-service/tests/channeld_closed_loop_smoke.rs` to:
+```python
+    if not root.is_dir():
+        return [f"missing book root {root}"]
+    errors: list[str] = []
+    notes_dir = root / "40_notes"
+    draft_dir = root / "30_draft"
+    source_dir = root / "10_sources" / "txt"
 
-- call `upsert_feishu_channel_config(feishu_delivery_config("feishu.default"))` directly
-- remove `feishu_callback_delivery_config` entirely
-- keep the closed-loop path as `Feishu HTTP -> channeld router -> ForwardFeishuCallback -> service ingress -> task -> hook -> outbox -> service ticker -> SENT`
-
-No `submit_channel_ingress` fallback was added.
-
-### Verification commands run
-
-```powershell
-cargo test -p zen-agent-service --test channeld_closed_loop_smoke -- --list
-cargo test -p zen-agent-service --test channeld_closed_loop_smoke feishu_channeld_path_closes_loop_under_explicit_config -q
-cargo check -p zen-agent-service --all-targets
-cargo check -p zen-agent-channeld --all-targets
+    if not notes_dir.is_dir():
+        errors.append(f"missing notes directory {notes_dir}")
+    if not draft_dir.is_dir():
+        errors.append(f"missing draft directory {draft_dir}")
 ```
 
-### Results
+A nonexistent root now exits 1 immediately instead of reporting `book ok`; a root that
+exists but lacks either directory gets one explicit error per missing directory and
+still runs the scan (so a note-only repo reports both layout and content problems).
 
-- `cargo test -p zen-agent-service --test channeld_closed_loop_smoke -- --list`: passed, listed `feishu_channeld_path_closes_loop_under_explicit_config`
-- `cargo test -p zen-agent-service --test channeld_closed_loop_smoke feishu_channeld_path_closes_loop_under_explicit_config -q`: failed
-- `cargo check -p zen-agent-service --all-targets`: passed
-- `cargo check -p zen-agent-channeld --all-targets`: passed
+**Fix 2 — `SOURCE_MODES = {"direct", "paraphrase"}`** plus per-source mode validation
+after the required-key loop:
 
-### Exact failing output
-
-```text
-running 1 test
-feishu_channeld_path_closes_loop_under_explicit_config --- FAILED
-
-failures:
-
----- feishu_channeld_path_closes_loop_under_explicit_config stdout ----
-
-thread 'feishu_channeld_path_closes_loop_under_explicit_config' (27624) panicked at bins\zen-agent-service\tests\channeld_closed_loop_smoke.rs:91:5:
-unexpected channeld webhook response: 503 Service Unavailable
+```python
+            mode = str(source.get("mode", ""))
+            if mode and mode not in SOURCE_MODES:
+                errors.append(f"{note_id}: unknown source mode {mode}")
+            if mode == "direct":
 ```
 
-### Root cause and blocker
+An empty `mode` is still covered solely by the existing `source missing mode` error (the
+`if mode and ...` guard prevents a double report), and the direct-quote substring check
+still runs only for `mode == "direct"`, so a typo like `Direkt` is now an error instead of
+silently skipping evidence verification.
 
-This cannot be fixed by changing only the callback request body or headers:
+**New tests** (appended to `CheckBookTests`): nonexistent root → exit 1 +
+`missing book root`; empty temp dir → exit 1 + both `missing notes directory` and
+`missing draft directory`; `mode: direct` → `mode: Direkt` → exit 1 +
+`unknown source mode`.
 
-- the test now stores `verification_token_ref: "credential.channel.feishu.verification_token"` in `bins/zen-agent-service/tests/channeld_closed_loop_smoke.rs:250`
-- the gRPC bridge verifier is hardcoded to seed only `"credential://channel/feishu/verification-token"` in `bins/zen-agent-service/src/grpc.rs:1954-1959`
-- the callback verifier resolves `request.config.verification_token_ref` before any `token_matches(...)` body check in `crates/zen-agent-adapters/src/channels/feishu_callback.rs:103-107`, with token comparison happening later at `:163` and `:188`
+**Post-fix verification**:
 
-Because secret resolution fails first for the non-URI ref, request alignment alone cannot make this E2E path pass without changing service-side verifier wiring. Per review instructions, I did not reintroduce the override.
+```
+$ python -B scripts/tests/test_check_book_annotation.py -v
+Ran 21 tests in 1.378s
+OK
 
-## Review follow-up: callback fixture alignment
+$ python -B scripts/check-book-annotation.py check-book tests/fixtures/book-annotation
+book ok                                                    (exit 0)
 
-Removed the callback-specific `verification_token_ref` override from the E2E test and restored `upsert_feishu_channel_config(feishu_delivery_config("feishu.default"))` as required by the brief.
+$ python -B scripts/check-book-annotation.py validate-skill examples/skills/book-annotation
+skill ok                                                   (exit 0)
 
-To keep the existing delivery helper config compatible with the service-owned gRPC callback verifier, `bins/zen-agent-service/src/grpc.rs` now seeds the fixture verifier with both existing test credential-ref spellings:
+$ python -B scripts/check-book-annotation.py check-book tests/fixtures/book-annotation-missing
+missing book root tests\fixtures\book-annotation-missing    (exit 1)
+```
 
-- `credential://channel/feishu/verification-token`
-- `credential.channel.feishu.verification_token`
+Concern 1 above is now resolved for the root and both directories.
 
-Covering commands after the fix:
+## Remaining concerns after the fix
 
-- `cargo test -p zen-agent-service --test channeld_closed_loop_smoke -- --list`: passed, listed `feishu_channeld_path_closes_loop_under_explicit_config`
-- `cargo test -p zen-agent-service --test channeld_closed_loop_smoke feishu_channeld_path_closes_loop_under_explicit_config -q`: passed, `1 passed; 0 failed`
-- `cargo check -p zen-agent-service --all-targets`: passed with pre-existing `zen-agent-app` warnings
-- `cargo check -p zen-agent-channeld --all-targets`: passed
+1. **`10_sources/txt` is still unguarded.** A book missing the source directory only
+   fails when a `direct` note is checked (`missing source file S001.txt`); a
+   `paraphrase`-only book never notices the missing evidence tree. Same class of bug as
+   fix 1 — a guard mirroring the other two directories would close it, but it was outside
+   the review's explicit scope and has no test.
+2. **`paraphrase` is undocumented.** `examples/skills/book-annotation/SKILL.md` line 43
+   names only `direct`; neither SKILL.md nor `references/` describes `paraphrase`. The
+   validator now accepts a mode authors cannot discover, so the skill docs should list
+   both modes (and ideally when to use each).
+3. **No positive `paraphrase` test.** The fixture uses only `mode: direct`, so the pass
+   path for `paraphrase` (no quote check, no error) is unverified; only its rejection
+   neighbour (`Direkt`) is covered. Adding a `paraphrase` source to a fixture note would
+   pin that behavior.
+4. Concerns 2–5 from the pre-fix review still stand unchanged (no `scripts/tests/` CI
+   job, duplicate-id files skipped for other checks, locator-blind quote matching,
+   unused `path` binding).
+
+## Report location
+
+`E:\taiyi-soft\zen-agent\.superpowers\sdd\task-3-report.md` (not committed, per the
+"commit only the listed files" instruction).
