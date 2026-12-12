@@ -120,12 +120,18 @@ def validate_skill(root: Path) -> list[str]:
         errors.append("SKILL.md contains TODO/TBD")
     for rel, headings in REQUIRED_REFERENCES.items():
         path = root / rel
-        if not path.exists():
+        if not path.is_file():
             errors.append(f"missing reference {rel}")
             continue
-        content = normalize(path.read_text(encoding="utf-8"))
+        try:
+            content = normalize(path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError):
+            errors.append(f"cannot read reference {rel}")
+            continue
+        visible = strip_fenced_code(content)
         for heading in headings:
-            if heading not in content:
+            pattern = rf"{re.escape(heading)}\s*$"
+            if not any(re.match(pattern, line) for line in visible):
                 errors.append(f"missing reference heading {heading} in {rel}")
     return errors
 

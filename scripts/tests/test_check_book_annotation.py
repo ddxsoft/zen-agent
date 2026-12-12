@@ -108,10 +108,10 @@ class ValidateSkillTests(unittest.TestCase):
             copy = Path(tmp) / "book-annotation"
             shutil.copytree(SKILL, copy)
             reference = copy / "references" / "note-types.md"
-            if reference.exists():
-                reference.unlink()
+            self.assertTrue(reference.is_file())
+            reference.unlink()
             result = run("validate-skill", str(copy))
-            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
             self.assertIn("missing reference", result.stdout)
 
     def test_missing_reference_heading_fails(self) -> None:
@@ -123,6 +123,40 @@ class ValidateSkillTests(unittest.TestCase):
             path.write_text(text, encoding="utf-8")
             result = run("validate-skill", str(copy))
             self.assertNotEqual(result.returncode, 0)
+            self.assertIn("missing reference heading", result.stdout)
+
+    def test_demoted_reference_heading_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            copy = Path(tmp) / "book-annotation"
+            shutil.copytree(SKILL, copy)
+            path = copy / "references" / "note-types.md"
+            text = path.read_text(encoding="utf-8").replace("## 考据", "### 考据")
+            path.write_text(text, encoding="utf-8")
+            result = run("validate-skill", str(copy))
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            self.assertIn("missing reference heading", result.stdout)
+
+    def test_fenced_reference_heading_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            copy = Path(tmp) / "book-annotation"
+            shutil.copytree(SKILL, copy)
+            path = copy / "references" / "note-types.md"
+            text = path.read_text(encoding="utf-8").replace("## 互文\n", "")
+            text += "\n```text\n## 互文\n```\n"
+            path.write_text(text, encoding="utf-8")
+            result = run("validate-skill", str(copy))
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            self.assertIn("missing reference heading", result.stdout)
+
+    def test_style_template_heading_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            copy = Path(tmp) / "book-annotation"
+            shutil.copytree(SKILL, copy)
+            path = copy / "references" / "style-template.md"
+            text = path.read_text(encoding="utf-8").replace("## 句式禁令", "## 禁用")
+            path.write_text(text, encoding="utf-8")
+            result = run("validate-skill", str(copy))
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
             self.assertIn("missing reference heading", result.stdout)
 
 
