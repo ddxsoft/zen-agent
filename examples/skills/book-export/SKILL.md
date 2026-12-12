@@ -58,3 +58,4 @@ node <skill>/scripts/export-book.mjs --book <book> [--out <path>] [--config <pat
 - 不自动安装 `docx`。
 - 不自动转 PDF。
 - 不在未确认时覆盖已有输出。
+- 不把列表、`_斜体_`、行内代码、删除线、引用式链接、缺空格标题等无法正确渲染的写法静默降级为普通文本；这些必须报错并让作者改写。

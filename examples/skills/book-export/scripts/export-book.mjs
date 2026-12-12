@@ -68,11 +68,11 @@ function formatError(error) {
 }
 
 /** 把落盘阶段的 I/O 错误收进 ExportError 契约，避免裸栈。 */
-function outputWriteError(target, error) {
+function outputWriteError(stage, target, error) {
   const message = String(error?.message ?? error);
   const code = error?.code;
   const detail = code && !message.startsWith(`${code}:`) ? `${code}: ${message}` : message;
-  return new ExportError('output_write', `写入输出失败：${target}（${detail}）`);
+  return new ExportError('output_write', `${stage} failed: ${target}（${detail}）`);
 }
 
 function headingTexts(blocks) {
@@ -121,15 +121,19 @@ async function exportBook({ bookRoot, outPath, configPath, configRequired, force
   const warnings = [];
 
   for (const file of files) {
+    const label = path.relative(bookRoot, file.full).split(path.sep).join('/');
     let parsed;
     try {
-      parsed = parseManuscript(await readFile(file.full, 'utf8'), file.rel);
+      parsed = parseManuscript(await readFile(file.full, 'utf8'), label);
     } catch (error) {
       if (error instanceof ExportError) {
         parseErrors.push(error);
         continue;
       }
       throw error;
+    }
+    if (parsed.blocks.length === 0) {
+      warnings.push(`empty chapter ${label}`);
     }
     warnings.push(...parsed.warnings);
     blocks.push(...parsed.blocks);
@@ -140,7 +144,7 @@ async function exportBook({ bookRoot, outPath, configPath, configRequired, force
         }
       }
     }
-    inlineEntries.push({ file: file.rel, definitions: parsed.inlineDefinitions });
+    inlineEntries.push({ file: label, definitions: parsed.inlineDefinitions });
   }
 
   if (parseErrors.length > 0) {
@@ -189,18 +193,24 @@ async function exportBook({ bookRoot, outPath, configPath, configRequired, force
     return 1;
   }
 
+  const outDir = path.dirname(outPath);
   try {
-    await mkdir(path.dirname(outPath), { recursive: true });
+    await mkdir(outDir, { recursive: true });
   } catch (error) {
-    throw outputWriteError(outPath, error);
+    throw outputWriteError('mkdir', outDir, error);
   }
   const tempPath = `${outPath}.tmp-${process.pid}`;
   try {
     await writeFile(tempPath, buffer);
+  } catch (error) {
+    await rm(tempPath, { force: true }).catch(() => {});
+    throw outputWriteError('write', outPath, error);
+  }
+  try {
     await rename(tempPath, outPath);
   } catch (error) {
     await rm(tempPath, { force: true }).catch(() => {});
-    throw outputWriteError(outPath, error);
+    throw outputWriteError('rename', outPath, error);
   }
 
   const chapters = blocks.filter(

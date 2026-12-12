@@ -96,6 +96,13 @@ error: config_invalid: unknown field "bogus"; invalid value for "config.lineSpac
 | 注文体内出现标题 | 退出 1，`unsupported_heading`，列出文件:行号 |
 | 注文体内出现引用块 | 退出 1，`unsupported_blockquote`，列出文件:行号 |
 | 表格/图片/链接/代码块/HTML/分隔线 | 退出 1，`unsupported_*`，列出文件:行号 |
+| 列表标记（`-`/`*`/`+`/`1.`/`1)`） | 退出 1，`unsupported_list`，列出文件:行号 |
+| 行内代码（反引号） | 退出 1，`unsupported_inline_code`，列出文件:行号 |
+| `_斜体_` | 退出 1，`unsupported_underscore_emphasis`，列出文件:行号 |
+| `~~删除线~~` | 退出 1，`unsupported_strikethrough`，列出文件:行号 |
+| 引用式链接 `[文][ref]` | 退出 1，`unsupported_reference_link`，列出文件:行号 |
+| 缺空格的标题 `#标题` | 退出 1，`unsupported_heading_form`，列出文件:行号 |
+| 空章节文件 | warning `empty chapter <path>`，不阻断 |
 | 嵌套强调 | 退出 1，`unsupported_nested_emphasis` |
 | 配置未知字段/越界 | 退出 1，`config_invalid`，列出全部字段问题 |
 | 显式 `--config` 文件不存在 | 退出 1，`config_missing` |
@@ -107,7 +114,7 @@ error: config_invalid: unknown field "bogus"; invalid value for "config.lineSpac
 | 生成后 ZIP/XML 校验失败 | 退出 1，`validate: ...` |
 | 输出已存在 | 拒绝；加 `--force` 覆盖 |
 
-用户可能看到的错误码：`missing_note`、`duplicate_reference`、`empty_note`、`duplicate_inline_definition`、`invalid_footnote_reference`、`empty_footnote_definition`、`footnote_in_heading`、`frontmatter`、`unsupported_heading_level`、`unsupported_heading`、`unsupported_blockquote`、`unsupported_table`、`unsupported_image`、`unsupported_link`、`unsupported_code_fence`、`unsupported_html`、`unsupported_thematic_break`、`unsupported_nested_emphasis`、`invalid_config`、`config_invalid`、`config_missing`、`dependency_missing`、`dependency_invalid`、`output_write`。
+用户可能看到的错误码：`missing_note`、`duplicate_reference`、`empty_note`、`duplicate_inline_definition`、`invalid_footnote_reference`、`empty_footnote_definition`、`footnote_in_heading`、`frontmatter`、`unsupported_heading_level`、`unsupported_heading`、`unsupported_heading_form`、`unsupported_blockquote`、`unsupported_table`、`unsupported_image`、`unsupported_link`、`unsupported_code_fence`、`unsupported_html`、`unsupported_thematic_break`、`unsupported_list`、`unsupported_inline_code`、`unsupported_underscore_emphasis`、`unsupported_strikethrough`、`unsupported_reference_link`、`unsupported_nested_emphasis`、`invalid_config`、`config_invalid`、`config_missing`、`dependency_missing`、`dependency_invalid`、`output_write`。
 
 ## Word 检查清单
 
@@ -122,4 +129,4 @@ CLI 自带的 ZIP/XML 校验只在结构层面检查（`document.xml`/`footnotes
 
 ## 版本边界
 
-v0.28.2 只做正文 + 脚注；不做标题页、TOC、页码、PDF、表格、图片、链接、代码块。
+v0.28.2 只做正文 + 脚注；不做标题页、TOC、页码、PDF、表格、图片、链接、代码块。列表、`_斜体_`、行内代码、删除线、引用式链接、缺空格标题等无法正确渲染的写法会**报错**，不会静默降级成普通文本。

@@ -277,6 +277,7 @@ export async function buildDocxBuffer({
   notes = new Map(),
   order = [],
   config,
+  allowRepeatedReferences = false,
 } = {}) {
   if (
     !docx ||
@@ -307,6 +308,30 @@ export async function buildDocxBuffer({
       throw new ExportError('invalid_order', `duplicate footnote id [^${id}] in order`);
     }
     noteNumber.set(id, index + 1);
+  }
+
+  // 先校验 order 与 notes 一致，避免渲染阶段重复报同一个缺失注。
+  for (const id of noteNumber.keys()) {
+    if (!notes.has(id)) {
+      throw new ExportError('missing_note', `missing note [^${id}] while building docx`);
+    }
+  }
+
+  // 同一 id 多处引用默认报错；调用方显式允许时由 validateDocx 按 distinct id 校验。
+  const seenReferences = new Map();
+  for (const block of blocks) {
+    for (const run of block.runs ?? []) {
+      if (run.kind !== 'footnoteRef') continue;
+      const first = seenReferences.get(run.id);
+      if (first && !allowRepeatedReferences) {
+        throw new ExportError(
+          'duplicate_reference',
+          `duplicate footnote reference [^${run.id}] at ${run.location.file}:${run.location.line} (first at ${first.file}:${first.line})`,
+          run.location
+        );
+      }
+      if (!first) seenReferences.set(run.id, run.location);
+    }
   }
 
   const children = blocks.map((block) => {
@@ -436,10 +461,15 @@ export async function validateDocx({ jszip, buffer, expected = {} }) {
     errors.push('word/footnotes.xml missing');
   }
 
-  if (hasExpectedCount && (refIds.length !== expectedCount || footnoteIds.length !== expectedCount)) {
+  const distinctRefIds = new Set(refIds);
+  if (
+    hasExpectedCount &&
+    (distinctRefIds.size !== expectedCount || footnoteIds.length !== expectedCount)
+  ) {
     errors.push(
       `footnote count mismatch: expected ${expectedCount}, found ` +
-        `${refIds.length} reference(s) and ${footnoteIds.length} footnote(s)`
+        `${refIds.length} reference(s) and ${footnoteIds.length} footnote(s); ` +
+        `${distinctRefIds.size} distinct reference id(s)`
     );
   }
 

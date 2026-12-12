@@ -295,7 +295,7 @@ examples/skills/book-export/
 - **前置**：`30_draft/` 与 `40_notes/` 存在；`docx` 依赖可用（docx skill，或设置 `ZEN_DOCX_MODULE`）。
 - **流程**：
   1. 确认书稿根目录与配置（可选）。
-  2. 运行 `node scripts/export-book.mjs --book <book> [--out <path>] [--force]`。
+  2. 运行 `node <skill>/scripts/export-book.mjs --book <book> [--out <path>] [--force]`；从本仓库根目录执行时为 `node examples/skills/book-export/scripts/export-book.mjs`。
   3. 有错误逐条展示，不盲目重试。
   4. 成功后报告输出路径、章节数、脚注数、ZIP 校验结果。
   5. 提醒用户用 Word 打开检查字体、脚注位置、分页；脚本不做视觉渲染。

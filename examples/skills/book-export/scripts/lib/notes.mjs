@@ -1,23 +1,18 @@
 import { readdir, readFile as fsReadFile } from 'node:fs/promises';
 import path from 'node:path';
 import { ExportError, parseInline } from './markdown.mjs';
+import {
+  rejectUnsupportedInline,
+  rejectUnsupportedLineStart,
+} from './unsupported.mjs';
 
 // 脚注解析：sidecar（40_notes/<id>.md）优先，内联 [^id]: 定义兜底。
 // 注文只允许段落与强调；其他块级/行内语法一律报错，不生成半成品。
+// 行首构造（标题、列表、分隔线等）统一由 unsupported.mjs 判定，与 markdown.mjs 同一份清单。
 
 const NOTES_DIR = '40_notes';
 const NOTE_EXT = '.md';
-
-const FENCE_LINE = /^\s*(?:```|~~~)/;
-const BLOCKQUOTE_LINE = /^ {0,3}>/;
-const HEADING_LINE = /^ {0,3}#{1,6}[ \t]/;
-const TABLE_LINE = /^\s*\|/;
-// GFM 表格分隔行，即使没有首尾竖线也算表格。
-const TABLE_DELIMITER = /^\s*\|?(?:\s*:?-{3,}:?\s*\|)+\s*:?-{3,}:?\s*\|?\s*$/;
-const THEMATIC_BREAK = /^(?:(?:\*[ \t]*){3,}|(?:_[ \t]*){3,}|(?:-[ \t]*){3,})$/;
-const IMAGE_INLINE = /!\[[^\]]*\]/;
-const LINK_INLINE = /\[[^\]]*\]\([^)]*\)/;
-const HTML_TAG = /<\/?[A-Za-z][A-Za-z0-9-]*(?:\s[^>]*)?>/;
+const NOTE_CONTEXT = ' in note';
 const ASCII_CHAR = /[\x20-\x7E]/;
 
 function locationOf(file, line) {
@@ -62,48 +57,24 @@ export function stripFrontmatter(text) {
   };
 }
 
-/** 注文正文只支持段落：逐行拒绝引用块/表格/图片/链接/代码块/HTML 等语法。 */
+/** 注文正文只支持段落：逐行拒绝块级/行内越界语法。 */
 function rejectUnsupportedLine(line, location) {
-  const trimmed = line.trim();
-  if (FENCE_LINE.test(line)) {
+  rejectUnsupportedLineStart(line, location, NOTE_CONTEXT);
+  rejectUnsupportedInline(line, location, NOTE_CONTEXT);
+
+  // 行首标题（`## 标题`）在注文里不允许；行中标题（`这一行## 标题`）同样不能静默拼接。
+  if (/^\s*#{1,6}[ \t]+/.test(line)) {
+    throw noteError('unsupported_heading', 'unsupported heading in note', location);
+  }
+  if (/(?:^|[^\s#])#{1,6}[ \t]/.test(line)) {
     throw noteError(
-      'unsupported_code_fence',
-      'unsupported code fence in note',
+      'unsupported_heading_form',
+      'unsupported heading form in note',
       location
     );
   }
-  if (BLOCKQUOTE_LINE.test(line)) {
-    throw noteError(
-      'unsupported_blockquote',
-      'unsupported blockquote in note',
-      location
-    );
-  }
-  if (TABLE_LINE.test(line) || TABLE_DELIMITER.test(trimmed)) {
-    throw noteError('unsupported_table', 'unsupported table in note', location);
-  }
-  if (THEMATIC_BREAK.test(trimmed)) {
-    throw noteError(
-      'unsupported_thematic_break',
-      'unsupported thematic break in note',
-      location
-    );
-  }
-  if (HEADING_LINE.test(line)) {
-    throw noteError(
-      'unsupported_heading',
-      'unsupported heading in note',
-      location
-    );
-  }
-  if (IMAGE_INLINE.test(line)) {
-    throw noteError('unsupported_image', 'unsupported image in note', location);
-  }
-  if (LINK_INLINE.test(line)) {
-    throw noteError('unsupported_link', 'unsupported link in note', location);
-  }
-  if (HTML_TAG.test(line)) {
-    throw noteError('unsupported_html', 'unsupported html in note', location);
+  if (/(?:^|\s)(?:\d{1,9}[.)]|[*+-])[ \t]+/.test(line)) {
+    throw noteError('unsupported_list', 'unsupported list in note', location);
   }
 }
 
@@ -111,7 +82,7 @@ function rejectUnsupportedLine(line, location) {
  * 按空行把注文拆成段落，每段用 parseInline 解析。
  * startLine 是 text 首字符所在的行号，软换行定位与 markdown.mjs 保持一致。
  */
-function parseNoteParagraphs(text, file, startLine) {
+export function parseNoteParagraphs(text, file, startLine) {
   const paragraphs = [];
   const warnings = [];
   const lines = String(text ?? '')
@@ -152,6 +123,7 @@ function parseNoteParagraphs(text, file, startLine) {
         locationOf(file, lineAt(nested))
       );
     }
+    rejectUnsupportedInline(joined, location, NOTE_CONTEXT);
     const inline = parseInline(joined, location, lineAt);
     warnings.push(...inline.warnings);
     paragraphs.push(inline.runs);

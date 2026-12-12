@@ -1067,7 +1067,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { resolveDocx, ExportError } from './lib/docx-module.mjs';
 import { parseManuscript } from './lib/markdown.mjs';
-import { resolveNotes } from './lib/notes.mjs';
+import { mergeInlineDefinitions, resolveNotes } from './lib/notes.mjs';
 import {
   buildDocxBuffer,
   validateConfig,
@@ -1158,7 +1158,7 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
 
   const blocks = [];
   const refs = [];
-  const inlineDefinitions = new Map();
+  const inlineEntries = [];
   for (const file of files) {
     const parsed = parseManuscript(await readFile(file.full, 'utf8'), file.rel);
     blocks.push(...parsed.blocks);
@@ -1169,12 +1169,19 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
         }
       }
     }
-    for (const [id, definition] of parsed.inlineDefinitions) {
-      inlineDefinitions.set(id, definition);
-    }
+    inlineEntries.push({ file: file.rel, definitions: parsed.inlineDefinitions });
   }
 
-  const resolved = await resolveNotes({ bookRoot, refs, inlineDefinitions });
+  const merged = mergeInlineDefinitions(inlineEntries);
+  if (merged.errors.length > 0) {
+    for (const error of merged.errors) console.error(formatError(error));
+    return 1;
+  }
+  const resolved = await resolveNotes({
+    bookRoot,
+    refs,
+    inlineDefinitions: merged.definitions,
+  });
   if (resolved.errors.length > 0) {
     for (const error of resolved.errors) console.error(formatError(error));
     return 1;
@@ -1242,7 +1249,7 @@ error: <code>: <message> (<file>:<line>)
 - [ ] **Step 4: 运行，确认通过**
 
 Run: `node --test scripts/tests/export-book.test.mjs`
-Expected: 20 tests PASS。
+Expected: 42 tests PASS。
 
 Run:
 
@@ -1301,7 +1308,7 @@ tags:
 ## Run
 
 ```text
-node scripts/export-book.mjs --book <book> [--out <path>] [--config <path>] [--force]
+node <skill>/scripts/export-book.mjs --book <book> [--out <path>] [--config <path>] [--force]
 ```
 
 - 默认输出 `<book>/60_export/book.docx`。
@@ -1403,7 +1410,7 @@ book/
 ## 导出
 
 ```powershell
-node scripts/export-book.mjs --book <book> [--out <path>] [--config <path>] [--force]
+node <skill>/scripts/export-book.mjs --book <book> [--out <path>] [--config <path>] [--force]
 ```
 
 - 默认输出 `<book>/60_export/book.docx`。
@@ -1575,3 +1582,4 @@ git commit -m "docs(export): record v0.28.2 export validation"
 **Placeholder scan:** 计划中的 `<book>`、`<out>` 是 CLI 参数写法；`...` 只出现在 expected error 文本与代码注释中，不是未决需求。
 
 **Type consistency:** `ExportError`、`resolveDocx`、`parseManuscript`、`resolveNotes`、`buildDocxBuffer`、`validateDocx`、`defaultConfig`、`validateConfig` 在任务间命名一致；`notes` Map 的 value 形状在 Task 3/4/6 一致。
+

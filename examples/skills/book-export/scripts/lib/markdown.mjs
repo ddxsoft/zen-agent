@@ -1,20 +1,21 @@
 import { ExportError } from './docx-module.mjs';
+import {
+  matchUnsupportedLineStart,
+  rejectUnsupportedInline,
+  rejectUnsupportedLineStart,
+} from './unsupported.mjs';
 
 export { ExportError };
 
 // 只支持设计约定的 Markdown 子集；越界语法一律抛 ExportError，不生成半成品。
+// 行首构造（列表、块引用、分隔线、缺空格的标题等）统一由 unsupported.mjs 判定，不在此重复。
 
-const ASCII_CHAR = /[\x20-\x7E]/;
-const FENCE_LINE = /^\s*(?:```|~~~)/;
 const HEADING_LINE = /^(#{1,6})[ \t]+(.*)$/;
 const BLOCKQUOTE_LINE = /^ {0,3}> ?(.*)$/;
 const DEFINITION_LINE = /^ {0,3}\[\^([A-Za-z0-9_-]+)\][:：][ \t]*(.*)$/;
-const IMAGE_INLINE = /!\[[^\]]*\]/;
-const LINK_INLINE = /\[[^\]]*\]\([^)]*\)/;
 const HTML_TAG = /<\/?[A-Za-z][A-Za-z0-9-]*(?:\s[^>]*)?>/;
 // GFM 表格分隔行，即使没有首尾竖线也算表格。
 const TABLE_DELIMITER = /^\s*\|?(?:\s*:?-{3,}:?\s*\|)+\s*:?-{3,}:?\s*\|?\s*$/;
-const THEMATIC_BREAK = /^(?:(?:\*[ \t]*){3,}|(?:_[ \t]*){3,}|(?:-[ \t]*){3,})$/;
 // 形似脚注定义但 id 不合法的行，必须报错而不是降级成段落。
 // 冒号必须紧跟 `]`：`[^a] : 注` 是普通引用 + 文本。
 const DEFINITION_SHAPE = /^ {0,3}\[\^[^\]]*\][:：]/;
@@ -22,6 +23,8 @@ const FOOTNOTE_FRAGMENT = /\[\^[^\]]*\]?/;
 const INLINE_TOKEN = /(\*\*\*[^*]+\*\*\*|\*\*[^*]+\*\*|\*[^*]+\*|\[\^[A-Za-z0-9_-]+\])/g;
 
 const FALLBACK_LOCATION = { file: '<inline>', line: 1 };
+
+const isAscii = (char) => char !== undefined && /[\x20-\x7E]/.test(char);
 
 function locationOf(file, line) {
   return { file, line };
@@ -47,8 +50,8 @@ function joinLines(items) {
   for (const item of items) {
     const needsSpace =
       text !== '' &&
-      ASCII_CHAR.test(text.at(-1)) &&
-      ASCII_CHAR.test(item.text[0] ?? '');
+      isAscii(text.at(-1)) &&
+      isAscii(item.text[0]);
     if (needsSpace) text += ' ';
     starts.push({ index: text.length, line: item.line });
     text += item.text;
@@ -67,8 +70,9 @@ function joinLines(items) {
 /**
  * 解析强调标记内部的文本：普通文本继承强调样式，脚注引用原样保留。
  * 不支持嵌套强调；当前 token 正则的 [^*]+ 已排除 `*`，此处是防御性检查。
+ * 不支持在该强调两侧再包一层行内语法（如 `*[文](url)*` 里的链接），同样不能静默输出字面文本。
  */
-function parseEmphasisBody(content, style, location, lineAt) {
+function parseEmphasisBody(content, style, location, lineAt, context) {
   if (content.includes('*')) {
     throw invalid(
       'unsupported_nested_emphasis',
@@ -76,17 +80,26 @@ function parseEmphasisBody(content, style, location, lineAt) {
       location
     );
   }
-  const inner = parseInline(content, location, lineAt);
+  const inner = parseInline(content, location, lineAt, context);
   return inner.runs.map((run) =>
     run.kind === 'footnoteRef' ? run : { kind: 'text', text: run.text, ...style }
   );
 }
 
+const INLINE_CONTEXT = { detail: '' };
+const WRAPPED_CONTEXT = { detail: 'wrapped in emphasis' };
+
 /**
  * 解析一段行内文本。
  * location 是段落起点；lineAt 可选，用于把脚注引用定位到具体行。
+ * 位于强调标记内部时用 WRAPPED_CONTEXT，说明里会注明「包裹在强调里」。
  */
-export function parseInline(text, location = FALLBACK_LOCATION, lineAt = null) {
+export function parseInline(
+  text,
+  location = FALLBACK_LOCATION,
+  lineAt = null,
+  context = INLINE_CONTEXT
+) {
   const runs = [];
   const warnings = [];
   const source = String(text ?? '');
@@ -111,6 +124,8 @@ export function parseInline(text, location = FALLBACK_LOCATION, lineAt = null) {
         lineFor(footnoteOffset)
       );
     }
+    // 行内代码、`_斜体_`、`~~删除线~~`、`[文][ref]` 无法正确渲染，必须报错而不是输出字面文本。
+    rejectUnsupportedInline(value, lineFor(0), context.detail);
     const starOffset = value.indexOf('*');
     if (starOffset >= 0) {
       const at = lineFor(starOffset);
@@ -141,7 +156,8 @@ export function parseInline(text, location = FALLBACK_LOCATION, lineAt = null) {
           token.slice(3, -3),
           { bold: true, italic: true },
           location,
-          shiftLineAt(index + 3)
+          shiftLineAt(index + 3),
+          WRAPPED_CONTEXT
         )
       );
     } else if (token.startsWith('**')) {
@@ -150,7 +166,8 @@ export function parseInline(text, location = FALLBACK_LOCATION, lineAt = null) {
           token.slice(2, -2),
           { bold: true },
           location,
-          shiftLineAt(index + 2)
+          shiftLineAt(index + 2),
+          WRAPPED_CONTEXT
         )
       );
     } else {
@@ -159,7 +176,8 @@ export function parseInline(text, location = FALLBACK_LOCATION, lineAt = null) {
           token.slice(1, -1),
           { italic: true },
           location,
-          shiftLineAt(index + 1)
+          shiftLineAt(index + 1),
+          WRAPPED_CONTEXT
         )
       );
     }
@@ -170,21 +188,26 @@ export function parseInline(text, location = FALLBACK_LOCATION, lineAt = null) {
   return { runs, warnings };
 }
 
-/** 段落/引用块内不允许的块级或行内语法。 */
+/** 段落/引用块内的表格、HTML；行首构造与行内构造由 unsupported.mjs 判定。 */
 function rejectUnsupported(content, location) {
   if (!content) return;
   // 只有行首竖线或 GFM 分隔行才是表格；正文里的 a|b|c 不误判。
   if (/^\s*\|/.test(content) || TABLE_DELIMITER.test(content)) {
     throw invalid('unsupported_table', 'unsupported table', location);
   }
-  if (IMAGE_INLINE.test(content)) {
-    throw invalid('unsupported_image', 'unsupported image', location);
-  }
-  if (LINK_INLINE.test(content)) {
-    throw invalid('unsupported_link', 'unsupported link', location);
-  }
   if (HTML_TAG.test(content)) {
     throw invalid('unsupported_html', 'unsupported html', location);
+  }
+  // 行中标题（`这一行## 标题`）与行中列表标记不能静默拼接进段落。
+  if (/(?:^|[^\s#])#{1,6}[ \t]/.test(content)) {
+    throw invalid(
+      'unsupported_heading_form',
+      'unsupported heading form (missing space after #)',
+      location
+    );
+  }
+  if (/(?:^|\s)(?:\d{1,9}[.)]|[*+-])[ \t]+/.test(content)) {
+    throw invalid('unsupported_list', 'unsupported list', location);
   }
 }
 
@@ -208,6 +231,7 @@ export function parseManuscript(text, fileLabel) {
     paragraph = null;
     const location = locationOf(fileLabel, items[0].line);
     const { text: joined, lineAt } = joinLines(items);
+    rejectUnsupportedInline(joined, location);
     const inline = parseInline(joined, location, lineAt);
     warnings.push(...inline.warnings);
     blocks.push({ kind: 'paragraph', runs: inline.runs, location });
@@ -247,20 +271,11 @@ export function parseManuscript(text, fileLabel) {
     const quoteMatch = BLOCKQUOTE_LINE.exec(line);
     const content = quoteMatch ? quoteMatch[1] : line;
 
-    if (THEMATIC_BREAK.test(content.trim())) {
-      throw invalid(
-        'unsupported_thematic_break',
-        'unsupported thematic break',
-        location
-      );
-    }
-
-    if (FENCE_LINE.test(content)) {
-      throw invalid(
-        'unsupported_code_fence',
-        'unsupported code fence',
-        location
-      );
+    // 行首构造统一查 unsupported.mjs：列表标记、缺空格的标题、分隔线等必须报错，
+    // 不能被软换行焊接进上一段。代码围栏与块引用是合法行首形式，跳过本检查。
+    const lineStart = matchUnsupportedLineStart(line);
+    if (lineStart && lineStart.code !== 'unsupported_blockquote') {
+      rejectUnsupportedLineStart(line, location);
     }
 
     // [^id]: 定义必须在行首，引号行里不算定义。
@@ -334,6 +349,8 @@ export function parseManuscript(text, fileLabel) {
         flushQuote();
         continue;
       }
+      // 引用行内的行首构造（如 `> - 甲`）同样必须报错。
+      rejectUnsupportedLineStart(content, location);
       rejectUnsupported(content, location);
       quote ??= [];
       quote.push({ text: content, line: lineNumber });
