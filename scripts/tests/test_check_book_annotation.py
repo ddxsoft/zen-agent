@@ -103,6 +103,28 @@ class ValidateSkillTests(unittest.TestCase):
             self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
             self.assertIn("frontmatter", result.stdout)
 
+    def test_missing_reference_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            copy = Path(tmp) / "book-annotation"
+            shutil.copytree(SKILL, copy)
+            reference = copy / "references" / "note-types.md"
+            if reference.exists():
+                reference.unlink()
+            result = run("validate-skill", str(copy))
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("missing reference", result.stdout)
+
+    def test_missing_reference_heading_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            copy = Path(tmp) / "book-annotation"
+            shutil.copytree(SKILL, copy)
+            path = copy / "references" / "note-types.md"
+            text = path.read_text(encoding="utf-8").replace("## 考据", "## 考证")
+            path.write_text(text, encoding="utf-8")
+            result = run("validate-skill", str(copy))
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("missing reference heading", result.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -19,6 +19,10 @@ REQUIRED_HEADINGS = [
     "## Do not",
 ]
 REQUIRED_FRONTMATTER = ["name", "description", "version", "category"]
+REQUIRED_REFERENCES = {
+    "references/note-types.md": ["## 释义", "## 考据", "## 互文"],
+    "references/style-template.md": ["## 句式禁令", "## 范文"],
+}
 
 
 def normalize(text: str) -> str:
@@ -114,6 +118,15 @@ def validate_skill(root: Path) -> list[str]:
             errors.append(f"missing heading {heading}")
     if "TODO" in text or "TBD" in text:
         errors.append("SKILL.md contains TODO/TBD")
+    for rel, headings in REQUIRED_REFERENCES.items():
+        path = root / rel
+        if not path.exists():
+            errors.append(f"missing reference {rel}")
+            continue
+        content = normalize(path.read_text(encoding="utf-8"))
+        for heading in headings:
+            if heading not in content:
+                errors.append(f"missing reference heading {heading} in {rel}")
     return errors
 
 
