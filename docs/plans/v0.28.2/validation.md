@@ -172,3 +172,11 @@ BLOCKED 原因（引自 `docs/plans/v0.28.2/export-dogfooding.md`）：
 - 夹具导出：`chapters: 2`、`footnotes: 4`、`warnings: 1`，退出 0，产物 9477 字节，ZIP 校验通过。
 - 修复内容：列表/行内代码/`_斜体_`/删除线/引用式链接/缺空格标题统一按 `unsupported_*` 报错，不再静默拼成正文；强调标题仍参与标题校验；空章节文件产生 `empty chapter` warning；`validateDocx` 按 distinct reference id 计数；`output_write` 报出 `mkdir`/`write`/`rename` 阶段与实际失败路径；plan 与 design spec 中三处 `node scripts/export-book.mjs` 已改为可移植写法。
 - 上文「后续项」中的过期运行路径已在本次修复中处理；真实书稿/Word dogfooding 仍 BLOCKED，`zen skill catalog` 仍因服务不可达记 BLOCKED，结论保持 `PARTIAL`。
+
+### 误报收窄（a144208b）
+
+- 提交：`a144208b fix(export): narrow unsupported guards to avoid false positives`
+- 相邻脚注引用 `[^a][^b]` 与含双下划线的 id `[^ch01_001_a]` 不再被误判为引用式链接/下划线强调。
+- 行中的 `甲 - 乙`、`C# 语言`、`snake_case`、`a * b` 不再被误判为列表/标题/强调；行首列表、`#标题`、`_斜体_` 仍按 `unsupported_*` 报错。
+- `node --test scripts/tests/export-book.test.mjs`：63/63 pass，exit 0；夹具导出仍为 `chapters: 2`、`footnotes: 4`、`warnings: 1`，退出 0。
+- 结论保持 `PARTIAL`：真实书稿/Word dogfooding BLOCKED，`zen skill catalog` 服务不可达。
