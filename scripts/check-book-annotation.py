@@ -25,11 +25,35 @@ REQUIRED_REFERENCES = {
 }
 TYPE_LIMITS = {"释义": (60, 120), "考据": (120, 250), "互文": (80, 150)}
 SOURCE_MODES = {"direct", "paraphrase"}
+NOTE_STATUSES = {"draft", "checked", "needs-check"}
 ID_RE = re.compile(r"^ch\d{2}-\d{3}$")
 
 
 def normalize(text: str) -> str:
     return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
+def read_utf8(path: Path, errors: list[str]) -> str | None:
+    """Read *path* as UTF-8, recording a clean error instead of raising."""
+    try:
+        return path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        errors.append(f"{path}: not valid UTF-8")
+        return None
+
+
+def clean_scalar(value: str) -> str:
+    """Unwrap a quoted YAML scalar or strip a trailing ``# comment``."""
+    value = value.strip()
+    if value[:1] in ("'", '"'):
+        quote = value[0]
+        end = value.find(quote, 1)
+        if end != -1:
+            return value[1:end]
+    marker = value.find(" #")
+    if marker != -1:
+        value = value[:marker]
+    return value.strip()
 
 
 def parse_frontmatter(text: str) -> tuple[dict[str, Any] | None, str]:
@@ -52,7 +76,7 @@ def parse_frontmatter(text: str) -> tuple[dict[str, Any] | None, str]:
         if indent == 0:
             key, _, value = stripped.partition(":")
             key = key.strip()
-            value = value.strip().strip('"')
+            value = clean_scalar(value)
             item_indent = -1
             if key == "sources":
                 current = "sources"
@@ -64,14 +88,14 @@ def parse_frontmatter(text: str) -> tuple[dict[str, Any] | None, str]:
         elif stripped.startswith("- "):
             item_indent = indent
             key, _, value = stripped[2:].partition(":")
-            data["sources"].append({key.strip(): value.strip().strip('"')})
+            data["sources"].append({key.strip(): clean_scalar(value)})
         elif not data["sources"]:
             # A nested line before the first list item (e.g. 4-space indentation
             # or a mapping under "sources:"); there is no current entry to extend.
             continue
         elif indent > item_indent:
             key, _, value = stripped.partition(":")
-            data["sources"][-1][key.strip()] = value.strip().strip('"')
+            data["sources"][-1][key.strip()] = clean_scalar(value)
     return data, body
 
 
@@ -104,7 +128,10 @@ def validate_skill(root: Path) -> list[str]:
     skill = root / "SKILL.md"
     if not skill.is_file():
         return [f"missing {skill}"]
-    text = normalize(skill.read_text(encoding="utf-8"))
+    raw = read_utf8(skill, errors)
+    if raw is None:
+        return errors
+    text = normalize(raw)
     data, _ = parse_frontmatter(text)
     if data is None:
         errors.append("SKILL.md missing frontmatter")
@@ -151,11 +178,16 @@ def check_book(root: Path) -> list[str]:
         errors.append(f"missing notes directory {notes_dir}")
     if not draft_dir.is_dir():
         errors.append(f"missing draft directory {draft_dir}")
+    if not source_dir.is_dir():
+        errors.append(f"missing sources directory {source_dir}")
 
     notes: dict[str, tuple[dict[str, object], str, Path]] = {}
     for path in sorted(notes_dir.glob("*.md")):
+        raw = read_utf8(path, errors)
+        if raw is None:
+            continue
         try:
-            data, body = parse_frontmatter(path.read_text(encoding="utf-8"))
+            data, body = parse_frontmatter(raw)
         except ValueError as exc:
             errors.append(f"{path.name}: frontmatter parse error: {exc}")
             continue
@@ -169,12 +201,17 @@ def check_book(root: Path) -> list[str]:
         if note_id in notes:
             errors.append(f"duplicate id {note_id}")
             continue
+        if path.stem != note_id:
+            errors.append(f"{path.name}: filename does not match id {note_id}")
         notes[note_id] = (data, body, path)
 
     manuscript = ""
     refs: set[str] = set()
     for path in sorted(draft_dir.rglob("*.md")):
-        text = normalize(path.read_text(encoding="utf-8"))
+        raw = read_utf8(path, errors)
+        if raw is None:
+            continue
+        text = normalize(raw)
         manuscript += text + "\n"
         refs.update(re.findall(r"\[\^([^\]]+)\]", text))
 
@@ -185,9 +222,12 @@ def check_book(root: Path) -> list[str]:
 
     for note_id, (data, body, path) in notes.items():
         note_type = str(data.get("type", ""))
+        status = str(data.get("status", ""))
+        if status not in NOTE_STATUSES:
+            errors.append(f"{note_id}: unknown status {status}")
         if note_type not in TYPE_LIMITS:
             errors.append(f"{note_id}: unknown type {note_type}")
-        else:
+        elif status != "needs-check":
             length = len(re.sub(r"\s+", "", body))
             low, high = TYPE_LIMITS[note_type]
             if not (low <= length <= high):
@@ -199,7 +239,6 @@ def check_book(root: Path) -> list[str]:
         elif anchor not in manuscript:
             errors.append(f"{note_id}: anchor not found in manuscript")
 
-        status = str(data.get("status", ""))
         sources = data.get("sources", [])
         if not isinstance(sources, list):
             errors.append(f"{note_id}: sources must be a list")
@@ -225,9 +264,11 @@ def check_book(root: Path) -> list[str]:
                 source_path = source_dir / f"{source_id}.txt"
                 if not source_path.exists():
                     errors.append(f"{note_id}: missing source file {source_id}.txt")
-                elif str(source.get("quote", "")) not in normalize(
-                    source_path.read_text(encoding="utf-8")
-                ):
+                    continue
+                source_text = read_utf8(source_path, errors)
+                if source_text is None:
+                    continue
+                if str(source.get("quote", "")) not in normalize(source_text):
                     errors.append(f"{note_id}: direct quote not found")
     return errors
 

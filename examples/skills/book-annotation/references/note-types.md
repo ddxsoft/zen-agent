@@ -80,3 +80,40 @@
 - 不把推断写成事实；不确定就写“待核”。
 - 不替作者下“作者其实想说”的定性结论。
 - 一条注只解决一个疑问；不把三条注塞进一条。
+
+## 注文文件格式
+
+注文写在 `40_notes/<id>.md`，frontmatter 是唯一事实来源：
+
+```yaml
+---
+id: ch01-001
+type: 释义
+anchor: "理性化在这里还不是一个完成的概念"
+status: draft
+created: 2026-12-12
+sources:
+  - source_id: S001
+    locator: p.1
+    quote: "理性化在这里还不是一个完成的概念"
+    mode: direct
+---
+```
+
+字段：
+
+- `id`：`chNN-NNN`，全局唯一，且必须等于文件名（不含 `.md`）。
+- `type`：`释义` / `考据` / `互文`，长度见各节。
+- `anchor`：写回后仍留在正文里的原句，不是 `[[注:标签]]` 的标签；检查器在 `30_draft/` 中逐字查找它。
+- `status`：`draft` / `checked` / `needs-check`。
+- `created`：ISO 日期（`YYYY-MM-DD`）。
+- `sources`：列表，每项含 `source_id`、`locator`、`quote`、`mode`。
+
+规则：
+
+- `mode: direct`：`quote` 必须是 `10_sources/txt/<source_id>.txt` 中的逐字连续子串。
+- `mode: paraphrase`：`quote` 是转述，允许改写，不参与逐字比对；`source_id` 与 `locator` 仍必填，不能借转述编造来源。
+- `mode` 只接受 `direct` / `paraphrase`。
+- `status: needs-check`：`sources` 可为空，但注文正文必须含 `待核`；骨架不受类型长度区间限制。
+- `status: draft` / `checked`：至少一条 source。
+- 同一 anchor + type 已有注时：先提示已有 id，不静默新建。

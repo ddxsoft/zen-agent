@@ -26,17 +26,19 @@ skills/book-annotation/
 
 ```yaml
 ---
-id: ch01-001          # chNN-NNN，LLM 分配，且必须唯一
-type: 释义            # 释义 | 考据 | 互文
-anchor: "正文中的短标签"
-status: draft         # draft | needs-check
+id: ch01-001
+type: 释义
+anchor: "理性化在这里还不是一个完成的概念"
+status: draft
 sources:
   - source_id: S001
     locator: p.1
-    quote: "证据片段"
-    mode: direct      # direct | paraphrase
+    quote: "理性化在这里还不是一个完成的概念"
+    mode: direct
 ---
 ```
+
+`id` 必须是 `chNN-NNN` 且与文件名一致；`status` 只接受 `draft`、`checked`、`needs-check`。`anchor` 必须是写回后仍留在正文里的原句，不是 `[[注:标签]]` 的标签。`needs-check` 允许 `sources` 为空，但注文正文必须含 `[待核]`。
 
 ### source 的 `mode` 取值
 
@@ -46,6 +48,8 @@ sources:
 `mode` 只接受这两个值，写错会被检查器判为 `unknown source mode`。
 
 ## 使用
+
+需要运行中的 `zen` 服务/会话（`/skill` 与会话内工具都经由它执行）；服务未启动时只能做下方离线检查。
 
 1. 正文写 `[[注:短标签]]`。
 2. `/skill book-annotation`。
@@ -61,7 +65,7 @@ sources:
 
 | 情况 | 行为 |
 | --- | --- |
-| 无证据 | 输出 needs-check 骨架，不写正文 |
+| 无证据 | 输出 needs-check 骨架，注文正文含 `[待核]`，不写正文 |
 | 直引不匹配 | 降级为 `paraphrase` 或标注待核，不改引文本身 |
 | 占位符缺失/不唯一 | 停止落盘，列出候选 |
 | 重复注 | 提示已有 id |
@@ -76,7 +80,7 @@ python scripts/check-book-annotation.py validate-skill <book>/skills/book-annota
 
 两条命令均为离线静态检查，不依赖 zen 服务；通过时分别输出 `book ok`、`skill ok`，退出码 0。
 
-`check-book` 覆盖：注文 frontmatter、id 唯一性、类型合法、长度区间、锚点可在 `30_draft/` 找到、`source` 与显式 needs-check 的二选一、source 文件存在、`direct` 引文逐字匹配、重复/缺注/孤儿注。
+`check-book` 覆盖：注文 frontmatter、id 唯一性、文件名与 id 一致、类型合法、长度区间（`needs-check` 骨架除外）、锚点可在 `30_draft/` 找到、`source` 与显式 needs-check 的二选一、`direct` 的 source 文件存在并逐字匹配、重复/缺注/孤儿注。
 
 ## 版本边界
 

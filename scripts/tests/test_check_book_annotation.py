@@ -251,6 +251,191 @@ class CheckBookTests(unittest.TestCase):
             self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
             self.assertIn("unknown source mode", result.stdout)
 
+    def test_inline_yaml_comments_are_ignored(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            book = self.copy_fixture(tmp)
+            path = book / "40_notes" / "ch01-001.md"
+            text = path.read_text(encoding="utf-8")
+            text = text.replace("id: ch01-001\n", "id: ch01-001  # 唯一 id\n")
+            text = text.replace("type: 释义\n", "type: 释义  # 释义 | 考据 | 互文\n")
+            path.write_text(text, encoding="utf-8")
+            result = run("check-book", str(book))
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("book ok", result.stdout)
+
+    def add_needs_check_note(self, book: Path, body: str) -> None:
+        (book / "40_notes" / "ch01-004.md").write_text(
+            "---\n"
+            "id: ch01-004\n"
+            "type: 考据\n"
+            'anchor: "韦伯在《经济与社会》中开始使用这一术语"\n'
+            "status: needs-check\n"
+            "created: 2026-12-12\n"
+            "sources:\n"
+            "---\n\n"
+            f"{body}\n",
+            encoding="utf-8",
+        )
+        draft = book / "30_draft" / "ch01" / "01-1.md"
+        draft.write_text(
+            draft.read_text(encoding="utf-8").replace(
+                "这一术语[^ch01-003]。", "这一术语[^ch01-003][^ch01-004]。"
+            ),
+            encoding="utf-8",
+        )
+
+    def test_needs_check_skeleton_passes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            book = self.copy_fixture(tmp)
+            self.add_needs_check_note(book, "待核：缺少韦伯原文页码。")
+            result = run("check-book", str(book))
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("book ok", result.stdout)
+
+    def test_needs_check_without_pending_marker_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            book = self.copy_fixture(tmp)
+            self.add_needs_check_note(book, "缺少韦伯原文页码。")
+            result = run("check-book", str(book))
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            self.assertIn("needs-check without 待核", result.stdout)
+
+    def test_draft_without_sources_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            book = self.copy_fixture(tmp)
+            self.add_needs_check_note(book, "待核：缺少韦伯原文页码。")
+            path = book / "40_notes" / "ch01-004.md"
+            text = path.read_text(encoding="utf-8").replace(
+                "status: needs-check", "status: draft"
+            )
+            path.write_text(text, encoding="utf-8")
+            result = run("check-book", str(book))
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            self.assertIn("no sources and not needs-check", result.stdout)
+
+    def test_non_utf8_note_fails_without_traceback(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            book = self.copy_fixture(tmp)
+            (book / "40_notes" / "ch01-001.md").write_bytes(
+                b"---\nid: ch01-001\n---\n\xff\xfe"
+            )
+            result = run("check-book", str(book))
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            self.assertIn("not valid UTF-8", result.stdout)
+            self.assertNotIn("Traceback", result.stderr)
+
+    def test_bad_id_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            book = self.copy_fixture(tmp)
+            path = book / "40_notes" / "ch01-001.md"
+            path.write_text(
+                path.read_text(encoding="utf-8").replace(
+                    "id: ch01-001", "id: bad-id"
+                ),
+                encoding="utf-8",
+            )
+            result = run("check-book", str(book))
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            self.assertIn("bad id", result.stdout)
+
+    def test_unknown_type_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            book = self.copy_fixture(tmp)
+            path = book / "40_notes" / "ch01-001.md"
+            path.write_text(
+                path.read_text(encoding="utf-8").replace("type: 释义", "type: 随笔"),
+                encoding="utf-8",
+            )
+            result = run("check-book", str(book))
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            self.assertIn("unknown type", result.stdout)
+
+    def test_missing_anchor_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            book = self.copy_fixture(tmp)
+            path = book / "40_notes" / "ch01-001.md"
+            lines = [
+                line
+                for line in path.read_text(encoding="utf-8").splitlines()
+                if not line.startswith("anchor:")
+            ]
+            path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+            result = run("check-book", str(book))
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            self.assertIn("missing anchor", result.stdout)
+
+    def test_anchor_not_found_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            book = self.copy_fixture(tmp)
+            path = book / "40_notes" / "ch01-001.md"
+            text = path.read_text(encoding="utf-8").replace(
+                'anchor: "理性化在这里还不是一个完成的概念"',
+                'anchor: "正文里没有的句子"',
+            )
+            path.write_text(text, encoding="utf-8")
+            result = run("check-book", str(book))
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            self.assertIn("anchor not found in manuscript", result.stdout)
+
+    def test_missing_source_file_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            book = self.copy_fixture(tmp)
+            path = book / "40_notes" / "ch01-001.md"
+            path.write_text(
+                path.read_text(encoding="utf-8").replace(
+                    "source_id: S001", "source_id: S999"
+                ),
+                encoding="utf-8",
+            )
+            result = run("check-book", str(book))
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            self.assertIn("missing source file S999.txt", result.stdout)
+
+    def test_paraphrase_source_passes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            book = self.copy_fixture(tmp)
+            path = book / "40_notes" / "ch01-001.md"
+            path.write_text(
+                path.read_text(encoding="utf-8").replace(
+                    "    mode: direct", "    mode: paraphrase"
+                ),
+                encoding="utf-8",
+            )
+            result = run("check-book", str(book))
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("book ok", result.stdout)
+
+    def test_unknown_status_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            book = self.copy_fixture(tmp)
+            path = book / "40_notes" / "ch01-001.md"
+            path.write_text(
+                path.read_text(encoding="utf-8").replace(
+                    "status: draft", "status: finished"
+                ),
+                encoding="utf-8",
+            )
+            result = run("check-book", str(book))
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            self.assertIn("unknown status", result.stdout)
+
+    def test_filename_id_mismatch_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            book = self.copy_fixture(tmp)
+            path = book / "40_notes" / "ch01-003.md"
+            path.rename(book / "40_notes" / "ch01-003-extra.md")
+            result = run("check-book", str(book))
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            self.assertIn("filename does not match id", result.stdout)
+
+    def test_missing_sources_directory_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            book = self.copy_fixture(tmp)
+            shutil.rmtree(book / "10_sources" / "txt")
+            result = run("check-book", str(book))
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            self.assertIn("missing sources directory", result.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()
