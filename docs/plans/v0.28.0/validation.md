@@ -11,7 +11,7 @@
 | G1 工作区自动审批 | **BLOCKED** | G0 文件门槛未达成。真实服务上的自动签发、来源和审计投影、降级后的恢复未验收。 |
 | G2 结构化进程自动审批 | **BLOCKED** | G0 进程和 G1 均未达成。Windows 证据不全，macOS 和 Linux 未验收。合格生产工具契约为空。 |
 
-采用**方案 C**，继续监督审批。任务 7–14 的产品实现和任务 15 的新增信任来源投影受 G0 阻塞。任务 15 的既有只读诊断和任务 16 的监督模式验证已继续执行。自动信任配置、权威库迁移和新的 CLI/TUI 操作均未实施。本次仅提交测试和文档，不更新版本、不打标签、不推送。
+**收口决定为方案 C。** 个人版继续使用监督审批，工作区自动信任和结构化进程自动信任均保持关闭。任务 15 的既有只读诊断和任务 16 的监督模式实测纳入本次验收。受 G0 阻塞的任务 7–14 和任务 15 新增的信任来源投影在本轮停止推进。自动信任配置、权威库迁移和新的 CLI/TUI 操作均未实施。本轮提交范围为测试和文档。
 
 ## 任务 15 既有诊断
 
@@ -35,7 +35,15 @@
 3. 使用原配置和 SQLite 重启后，`zen session inspect <session-id>` 在 JSON 的文本字段返回原会话 ID、原请求 `CONSUMED` 和 `SCOPED_AUTHORITY`。同会话发起第二个 `native.fs.write`，无须再次人工审批，返回 `COMPLETED` 并核对第二章内容。
 4. 只读查询 SQLite `approval_audit_events_v1`，`REQUESTED`、`APPROVED`、`CONSUMED` 各两条。`approval_grants_v1` 有一条 grant，`use_count = 1`。现有人工 grant 的撤销、重授与审计故障已另由 Phase 0 SQLite 用例覆盖。
 
-自动信任书稿流程、Pandoc/Python 实机 Shell 和从自动配置回退的场景均未运行。临时服务没有配置 Shell 后端。监督模式的原 ID 恢复已实测。现有编辑和补丁、ACP/调度隔离、审计断路器与撤销历史由 Phase 0 回归覆盖。回退步骤见 [个人版审批操作指南](../../operations/2026-12-12-personal-approval-trust-guide.md)。
+### Windows 个人版 Shell 补测
+
+在 `80af98c4` 上默认构建 `zen-personal` 和 `zen`，使用 `zen-personal init-profile --root-dir <临时工作区>` 生成配置。确认 `approval.preset = supervised`、执行审计必需、Windows 原生沙箱已启用，再用 `zen-personal serve` 启动独立回环服务及 SQLite。
+
+1. 用真实 `zen` 提交 `native.shell.run`，执行 Python 的 `--version`，返回 `WAITING_APPROVAL` 和 `PENDING`。尝试 `--scope session` 退出 `5`，服务返回 `INVALID_ARGUMENT` 和 `approval.scope.unavailable`。
+2. 人工批准 `--scope once` 后任务完成。SQLite 有 `REQUESTED`、`APPROVED`、`CONSUMED` 各一条，以及一条无 grant 的成功执行意图，记录一次 `STARTING_RECORDED`。
+3. 在同一会话提交 Python 的 `-V`，获得新的待审请求 ID。SQLite 只有一条 `REQUESTED`，执行意图为零条。
+
+Pandoc、自动信任书稿流程和从自动配置回退的场景未实测。监督模式的原会话 ID 恢复已通过上述书稿实测验证。现有编辑和补丁、ACP/调度隔离、审计断路器与撤销历史由 Phase 0 回归覆盖。恢复步骤见 [个人版审批操作指南](../../operations/2026-12-12-personal-approval-trust-guide.md)。
 
 ## 任务 16 回归
 
@@ -48,10 +56,12 @@
 | `cargo test -p zen-agent-service --test v0200_m6_ingress_transport_contract` | 0 | 2 项通过。 |
 | `cargo test -p zen-agent-service --features test-support --test v0280_workspace_ingress_probe --test v0200_m6_ingress_transport_contract` | 0 | 补测 3 项通过。核对真实 gRPC、同会话复用、跨会话待审、文件和 SQLite 审计。 |
 | `cargo test -p zen-agent-app --test v0200_m6_process_product_handoff` | 0 | 5 项通过。 |
+| `cargo test -p zen-agent-app --lib constrained_process_descriptor::tests` | 0 | 3 项通过，覆盖固定输入、会话约束和执行前的内容复核。 |
+| `cargo test -p zen-agent-adapters --test native_local_sandbox_p_m1_1_smoke` | 101 | Windows 测试夹具的显示路径校验失败，未进入沙箱执行。该独立回归在收口时保留失败记录。 |
 | `cargo check -p zen-personal -p zen-team -p zen-agent-cli -p zen-agent-tui-app` | 0 | 四个默认发行目标通过检查，带有现有警告。未启用 `test-support`。 |
 | `cargo clippy -p zen-agent-core -p zen-agent-ports -p zen-agent-adapters -p zen-agent-app -p zen-agent-service -p zen-agent-client -p zen-agent-cli -p zen-agent-tui-app --all-targets -- -D warnings` | 101 | `zen-agent-domain` 有 6 条基线 lint，包括 `web_research_grant.rs` 的 `clone_on_copy` 和 `document_delivery/exports.rs` 的 `large_enum_variant`。`zen-agent-client/src/session.rs:374` 有 `too_many_arguments`。后续目标未完成。 |
 | `git diff --check bb552801..HEAD` | 0 | 本轮提交无空白错误。 |
 
 P1 目标 `v0280_trust_persistence`、`v0280_workspace_trust`、`v0280_workspace_trust_product`、`v0280_trust_cli` 和 `v0280_trust_tui` 均因 G0 阻塞未创建、未运行。P2 测试依计划只在有合格契约并实现功能后运行。Phase 0 已运行既有的进程交接、一次性执行和续跑回归。
 
-Cargo 及 rustfmt 日志保存在 `D:/zen-agent-v0280-codex/validation`，书稿实测产物位于同盘 `manual-smoke-2442de24aa3a4f878d6702fbe0b1e48f` 目录。临时服务已停止。
+Cargo、rustfmt 和 Python 实测日志保存在 `D:/zen-agent-v0280-codex/validation`。Python 日志为 `continue-personal-shell.log`，同目录保留运行脚本 `personal-supervised-shell.ps1`。书稿实测产物位于同盘 `manual-smoke-2442de24aa3a4f878d6702fbe0b1e48f` 目录。两个临时服务均已停止。

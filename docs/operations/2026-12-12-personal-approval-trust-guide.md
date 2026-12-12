@@ -10,7 +10,7 @@
 | `trusted_workspace` | 计划对满足工作区边界和工具契约的文件写入、编辑和补丁自动审批并审计。 | 关闭。等待真实服务与 CLI/TUI 的来源、审批审计和恢复验收。 |
 | `trusted_session` | 计划由受保护的本地操作员确认签发仅限当前会话和工作区的短时信任。只有通过生产沙箱契约验收的结构化操作可逐次获得 Once 审批。 | 关闭。Windows 缺少受保护确认和真实进程契约证据。macOS 和 Linux 尚无平台验收记录。当前无获准的生产工具。 |
 
-`acknowledge_risk` 是未来启用自动信任时的显式风险确认。设计中的会话信任 TTL 默认 3600 秒，范围为 60 至 28800 秒，实际允许值还受服务策略限制。现有人工 Session 授权使用服务配置中的有效期、作用域和审批超时。当前应继续使用已经支持的完整服务配置。`preset`、`acknowledge_risk` 和 `session_shell_trust` 尚未接入本版本配置。
+`acknowledge_risk` 是未来启用自动信任时的显式风险确认。设计中的会话信任 TTL 默认 3600 秒，范围为 60 至 28800 秒，实际允许值还受服务策略限制。现有人工 Session 授权使用服务配置中的有效期、作用域和审批超时。个人版生成的配置已包含 `approval.preset = supervised`。`trusted_workspace` 值以及 `acknowledge_risk`、`session_shell_trust` 配置项尚未接入当前版本。
 
 ## 人工审批和诊断
 
@@ -21,7 +21,7 @@
 
 ## 回退与恢复
 
-- 当前部署沿用现有监督审批配置。保留完整配置中的 `allowed_scopes`、审批超时、授权 TTL 和现有执行审计设置。`approval.enabled = false` 会禁止产生副作用的执行。
+- 当前部署沿用 `approval.preset = supervised`。保留完整配置中的 `allowed_scopes`、审批超时、授权 TTL 和现有执行审计设置。`approval.enabled = false` 会禁止产生副作用的执行。
 - 服务重启时保留 SQLite 数据库和配置目录。重连后使用原会话 ID 查询状态，再按已有的续跑流程处理。保留审批和撤销历史。
 - 将来若自动信任功能通过验收，关闭进程信任需通过受保护入口撤销，或配置 `session_shell_trust = forbidden` 后重启。恢复完全监督模式时同时设置 `preset = supervised`。启用这些设置前核对部署版本的配置支持。
 - 数据模型升级前做离线 SQLite 备份。需要回退二进制时，用升级前备份和独立数据目录恢复，验证兼容后再切换。
