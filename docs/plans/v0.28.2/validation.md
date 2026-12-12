@@ -164,3 +164,11 @@ BLOCKED 原因（引自 `docs/plans/v0.28.2/export-dogfooding.md`）：
 - 配置参考中所有默认值与范围已逐项对照 `build-docx.mjs` 的 `defaultConfig()` 与 `validateConfig()` 确认。
 - 字节数不是稳定的回归信号：`scripts/probe-export-docx.mjs` 与导出 CLI 都没有给 `docx` 传固定的 `created`/`creator`，`docx` 会把当前时间写进 `docProps/core.xml` 的 `dcterms:created` / `dcterms:modified`，所以同一份内容每次构建的字节数会随日期时间字符串的长度浮动（约 ±N 字节）。实测：同一段探针代码连跑三次得 `8595`、`8592`、`8592`；夹具导出多次运行在 `9478`–`9479` 之间浮动。因此本记录不把任何历史字节数当作权威值，判断回归只看脚注数、章节数、CLI 内置 ZIP/XML 校验这几项。
 - 除夹具与探针外，还手工确认了 CLI 的错误路径：缺 `--book` → 退出 2；显式 `--config` 不存在 → `config_missing` 退出 1；输出已存在且无 `--force` → `error: output exists` 退出 1；输出写入失败 → `error: output_write: ...` 退出 1 且无栈；非法配置 → `config_invalid` 退出 1，多个问题以 `;` 拼接。
+
+### 最终修复复跑（acc98950）
+
+- 提交：`acc98950 fix(export): reject unsupported constructs and harden final review paths`
+- `node --test scripts/tests/export-book.test.mjs`：63 tests / 63 pass / 0 fail，exit 0。
+- 夹具导出：`chapters: 2`、`footnotes: 4`、`warnings: 1`，退出 0，产物 9477 字节，ZIP 校验通过。
+- 修复内容：列表/行内代码/`_斜体_`/删除线/引用式链接/缺空格标题统一按 `unsupported_*` 报错，不再静默拼成正文；强调标题仍参与标题校验；空章节文件产生 `empty chapter` warning；`validateDocx` 按 distinct reference id 计数；`output_write` 报出 `mkdir`/`write`/`rename` 阶段与实际失败路径；plan 与 design spec 中三处 `node scripts/export-book.mjs` 已改为可移植写法。
+- 上文「后续项」中的过期运行路径已在本次修复中处理；真实书稿/Word dogfooding 仍 BLOCKED，`zen skill catalog` 仍因服务不可达记 BLOCKED，结论保持 `PARTIAL`。
