@@ -37,6 +37,14 @@
 
 真实 CLI/TUI 确认、取消、跨进程伪造和重放均缺少可运行的正向验证通道，信任新增计数及确认凭据隔离无实机结果。进程门槛要求该证据，保持进程信任关闭。
 
+### 补测 · Windows 平台验证器可用性
+
+基线 `b86ca856`，Windows 主工作区，包含 v0.27.3。Windows PowerShell 通过 WinRT 调用 `UserConsentVerifier.CheckAvailabilityAsync()`，返回 `Available`，退出 `0`。PowerShell 通过 `webauthn.dll` 调用 `WebAuthNIsUserVerifyingPlatformAuthenticatorAvailable`，返回 `HRESULT 0x00000000`、`available=True`，退出 `0`。两次调用仅查询可用性。
+
+Windows 桌面的 consent API 可显示请求消息，并向调用进程返回验证结果枚举。若采用该 API，服务需要位于受信任的验证边界内，才能将结果绑定到本次挑战。当前服务未持有这一验证入口。[Microsoft 桌面 consent API](https://learn.microsoft.com/en-us/windows/win32/api/userconsentverifierinterop/nf-userconsentverifierinterop-iuserconsentverifierinterop-requestverificationforwindowasync)
+
+WebAuthn 有独立的断言 API。当前产品尚未实施操作员公钥登记、服务端断言验证或受保护的授权范围展示。本次未注册凭据或调用确认。P0-2 保持 **BLOCKED**，仍需从真实 CLI/TUI 获得与身份、动作、会话、工作区、TTL、revision、epoch 绑定的结果，并验证取消和重放。[Microsoft 平台可用性 API](https://learn.microsoft.com/en-us/windows/win32/api/webauthn/nf-webauthn-webauthnisuserverifyingplatformauthenticatoravailable) · [Microsoft WebAuthn 断言 API](https://learn.microsoft.com/en-us/windows/win32/api/webauthn/nf-webauthn-webauthnauthenticatorgetassertion)
+
 ## P0-3 文件 grant 签发、复用与降级
 
 基线为 `52b4c485`，包含 v0.27.3。人工 Session 路径 **PASS**。工作区信任探针 **BLOCKED**。
