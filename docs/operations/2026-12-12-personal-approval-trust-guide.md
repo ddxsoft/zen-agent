@@ -21,7 +21,7 @@
 
 ## 回退与恢复
 
-- 当前部署沿用 `approval.preset = supervised`。保留完整配置中的 `allowed_scopes`、审批超时、授权 TTL 和现有执行审计设置。`approval.enabled = false` 会禁止产生副作用的执行。
+- 当前部署沿用 `approval.preset = supervised`。保留完整配置中的 `allowed_scopes`、审批超时、授权 TTL 和现有执行审计设置。设置 `approval.enabled = false` 会跳过沙箱运行时初始化。工作区文件写入仍可在人工批准后执行。
 - 服务重启时保留 SQLite 数据库和配置目录。重连后使用原会话 ID 查询状态，再按已有的续跑流程处理。保留审批和撤销历史。
 - 将来若自动信任功能通过验收，关闭进程信任需通过受保护入口撤销，或配置 `session_shell_trust = forbidden` 后重启。恢复完全监督模式时同时设置 `preset = supervised`。启用这些设置前核对部署版本的配置支持。
 - 数据模型升级前做离线 SQLite 备份。需要回退二进制时，用升级前备份和独立数据目录恢复，验证兼容后再切换。
