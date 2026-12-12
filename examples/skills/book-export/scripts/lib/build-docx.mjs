@@ -85,6 +85,18 @@ function mergeNumber(target, raw, key, path, min, max, errors) {
   target[key] = value;
 }
 
+function mergeInteger(target, raw, key, path, min, max, errors) {
+  if (!hasOwn(raw, key)) return;
+  const value = raw[key];
+  if (!Number.isInteger(value) || value < min || value > max) {
+    errors.push(
+      `invalid value for "${path}.${key}": expected an integer between ${min} and ${max}`
+    );
+    return;
+  }
+  target[key] = value;
+}
+
 /**
  * 校验并合并版式配置：缺失字段用默认值，未知字段与非法值收集到 errors。
  * 非法值不会进入返回的 config，调用方应先检查 errors 再生成文档。
@@ -123,7 +135,7 @@ export function validateConfig(raw = {}) {
   }
 
   mergeNumber(config, raw, 'lineSpacing', 'config', 1, 3, errors);
-  mergeNumber(config, raw, 'firstLineIndentChars', 'config', 0, 4, errors);
+  mergeInteger(config, raw, 'firstLineIndentChars', 'config', 0, 4, errors);
 
   if (
     hasOwn(raw, 'marginsCm') &&
@@ -164,7 +176,7 @@ function textRun(docx, run, { font, sizePt, bold = false }) {
     size: ptToHalfPoints(sizePt),
   };
   if (run.bold === true || bold) options.bold = true;
-  if (run.italic === true) options.italic = true;
+  if (run.italic === true) options.italics = true;
   return new docx.TextRun(options);
 }
 

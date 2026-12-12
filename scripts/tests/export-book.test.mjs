@@ -548,6 +548,10 @@ test('config validation merges defaults and rejects unknown fields', () => {
   const bad = validateConfig({ nope: 1 });
   assert.equal(bad.errors.length, 1);
   assert.match(bad.errors[0], /unknown field/);
+
+  const fractional = validateConfig({ firstLineIndentChars: 1.5 });
+  assert.equal(fractional.errors.length, 1);
+  assert.match(fractional.errors[0], /integer/);
 });
 
 test('validateDocx reports missing footnote reference', async () => {
@@ -565,4 +569,26 @@ test('validateDocx reports missing footnote reference', async () => {
     expected: { footnoteCount: 2, headings: ['第一章'] },
   });
   assert.equal(errors.some((e) => e.includes('footnote count')), true);
+});
+
+test('preserves italics and bold-italic when packing docx runs', async () => {
+  const parsed = parseManuscript('*斜体* 与 ***粗斜体***。', 'ch01.md');
+  const buffer = await buildDocxBuffer({
+    docx: modules.docx,
+    blocks: parsed.blocks,
+    notes: new Map(),
+    order: [],
+    config: defaultConfig(),
+  });
+  const zip = await modules.jszip.loadAsync(buffer);
+  const xml = await zip.file('word/document.xml').async('string');
+  const runs = [...xml.matchAll(/<w:r\b[^>]*>[\s\S]*?<\/w:r>/g)].map((match) => match[0]);
+  const italicRun = runs.find((run) => run.includes('>斜体<'));
+  const boldItalicRun = runs.find((run) => run.includes('>粗斜体<'));
+  assert.ok(italicRun, 'italic run is missing from document.xml');
+  assert.ok(boldItalicRun, 'bold-italic run is missing from document.xml');
+  assert.match(italicRun, /<w:i\/>/);
+  assert.doesNotMatch(italicRun, /<w:b\/>/);
+  assert.match(boldItalicRun, /<w:b\/>/);
+  assert.match(boldItalicRun, /<w:i\/>/);
 });
