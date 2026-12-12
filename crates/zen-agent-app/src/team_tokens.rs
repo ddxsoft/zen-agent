@@ -129,18 +129,19 @@ impl TeamBudgetChatModel {
                     .context("team.tokens.estimate_overflow")?,
             )
             .context("team.tokens.estimate_overflow")?;
-        match self
-            .ledger
-            .reserve_user_tokens(ReserveUserTokensCommand {
-                user_id: owner,
-                attempt_id: attempt.identity.attempt_id.clone(),
-                invocation_id: attempt.identity.model_call_id.clone(),
-                estimate_tokens: estimate,
-                max_output_tokens: u64::from(max_output_tokens),
-                now: time::OffsetDateTime::now_utc(),
-            })
-            .await?
-        {
+        let command = ReserveUserTokensCommand {
+            user_id: owner,
+            attempt_id: attempt.identity.attempt_id.clone(),
+            invocation_id: attempt.identity.model_call_id.clone(),
+            estimate_tokens: estimate,
+            max_output_tokens: u64::from(max_output_tokens),
+            now: time::OffsetDateTime::now_utc(),
+        };
+        let reservation = match &attempt.token_task_id {
+            Some(task) => self.ledger.reserve_user_tokens_for_task(command, task).await?,
+            None => self.ledger.reserve_user_tokens(command).await?,
+        };
+        match reservation {
             ReserveUserTokensOutcome::Reserved { .. } => {}
             ReserveUserTokensOutcome::QuotaExceeded => anyhow::bail!("team.tokens.quota_exceeded"),
             ReserveUserTokensOutcome::DuplicateAttempt => {
@@ -433,6 +434,10 @@ impl ChatModelPort for TeamBudgetChatModel {
     }
     fn fallback_routes(&self) -> Vec<zen_agent_ports::ModelRouteDescriptor> {
         self.model.fallback_routes()
+    }
+
+    fn fallback_tool_name_policy(&self, index: usize) -> zen_agent_domain::EffectiveToolNamePolicy {
+        self.model.fallback_tool_name_policy(index)
     }
 }
 

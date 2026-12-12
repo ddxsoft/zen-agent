@@ -27,27 +27,38 @@ pub async fn active_parent() -> Result<(
 }
 
 pub async fn seed_parent(db: &mut SqliteConnection, now: OffsetDateTime) -> Result<CreateDelegatedPlan> {
+    seed_parent_for_owner(db, now, Uuid::nil()).await
+}
+
+pub async fn seed_parent_for_owner(
+    db: &mut SqliteConnection,
+    now: OffsetDateTime,
+    owner_id: Uuid,
+) -> Result<CreateDelegatedPlan> {
     let parent = DelegationParent {
         task_id: TaskId(Uuid::new_v4()),
         session_id: SessionId(Uuid::new_v4()),
         turn_id: Uuid::new_v4(),
-        owner_id: Uuid::nil(),
+        owner_id,
     };
     let expires_at_us = (now + Duration::seconds(120)).unix_timestamp() * 1_000_000;
     let at = now.format(&time::format_description::well_known::Rfc3339)?;
-    sqlx::query("INSERT INTO sessions (session_id,owner_id,workspace_id,lifecycle_state,created_at,updated_at)
-                 VALUES (?1,?2,'workspace','IDLE',?3,?3)")
+    let authorization_root = format!("workspace/{}", parent.session_id.0);
+    sqlx::query("INSERT INTO sessions (session_id,owner_id,workspace_id,lifecycle_state,created_at,updated_at,
+                                       authorization_root,working_directory)
+                 VALUES (?1,?2,'workspace','IDLE',?3,?3,?4,?4)")
         .bind(parent.session_id.0.to_string()).bind(parent.owner_id.to_string()).bind(&at)
-        .execute(&mut *db).await?;
+        .bind(authorization_root).execute(&mut *db).await?;
     sqlx::query(
         "INSERT INTO tasks (task_id,session_id,turn_id,workspace_id,input_text,lifecycle_state,
-                                   created_at,updated_at,subagent_preset)
-                 VALUES (?1,?2,?3,'workspace','parent','EXECUTING',?4,?4,'readonly')",
+                                   created_at,updated_at,subagent_preset,owner_id)
+                 VALUES (?1,?2,?3,'workspace','parent','EXECUTING',?4,?4,'readonly',?5)",
     )
     .bind(parent.task_id.0.to_string())
     .bind(parent.session_id.0.to_string())
     .bind(parent.turn_id.to_string())
     .bind(&at)
+    .bind(owner_id.to_string())
     .execute(&mut *db)
     .await?;
     let create = CreateDelegatedPlan {

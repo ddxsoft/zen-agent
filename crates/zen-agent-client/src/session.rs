@@ -371,6 +371,33 @@ async fn submit_prompt_request(
     .await
 }
 
+fn submit_prompt_transport_policy(subagent_preset: Option<&str>) -> crate::connect::TransportPolicy {
+    let mut policy = crate::connect::TransportPolicy::default();
+    if subagent_preset == Some("readonly") {
+        // The synchronous reply can outlive the 300-second approval window
+        // while the parent runs its remaining model calls and combines results.
+        policy.request_timeout = std::time::Duration::from_secs(600);
+    }
+    policy
+}
+
+#[cfg(test)]
+mod submit_prompt_transport_tests {
+    use super::submit_prompt_transport_policy;
+    use crate::connect::TransportPolicy;
+    use std::time::Duration;
+
+    #[test]
+    fn readonly_submit_covers_the_delegated_approval_window() {
+        let ordinary = submit_prompt_transport_policy(None);
+        let readonly = submit_prompt_transport_policy(Some("readonly"));
+
+        assert_eq!(ordinary, TransportPolicy::default());
+        assert_eq!(readonly.connect_timeout, ordinary.connect_timeout);
+        assert!(readonly.request_timeout > Duration::from_secs(300 + 120));
+    }
+}
+
 async fn submit_prompt_rpc(
     endpoint: String,
     session_id: String,
@@ -381,7 +408,11 @@ async fn submit_prompt_rpc(
     capabilities: &[InteractionCapability],
     subagent_preset: Option<&str>,
 ) -> Result<SubmitPromptSnapshot, ClientError> {
-    let channel = crate::connect::connect_channel(endpoint.as_str()).await?;
+    let channel = crate::connect::connect_channel_with_policy(
+        endpoint.as_str(),
+        submit_prompt_transport_policy(subagent_preset),
+    )
+    .await?;
     let mut session = SessionControlClient::new(channel);
     let request = SubmitPromptRequest {
         session_id,

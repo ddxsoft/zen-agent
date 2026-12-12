@@ -481,6 +481,8 @@ async fn v0273_team_spawn_review_and_revocation() -> Result<()> {
             &admin,
             &owner.user_id(),
             &zen_agent_domain::TeamUserQuotaPatch {
+                // Cover the full parent allocation and two simultaneous child allocations.
+                daily_token_quota: Some(650_000),
                 max_concurrent_sessions: Some(3),
                 ..Default::default()
             },

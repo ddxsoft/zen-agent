@@ -6,10 +6,58 @@ use sqlx::{Row, SqliteConnection};
 use time::{format_description::well_known::Rfc3339, OffsetDateTime, UtcOffset};
 use zen_agent_domain::{
     ReserveUserTokensCommand, ReserveUserTokensOutcome, SettleUserTokensCommand,
-    SettleUserTokensOutcome, TeamAuditEvent, UserDailyTokenUsage, UserId,
+    SettleUserTokensOutcome, TaskId, TeamAuditEvent, UserDailyTokenUsage, UserId,
 };
 
 use super::{team_audit::append_team_audit_in_tx, SqliteRuntimeStateStore};
+
+// The day ledger already includes these attempts. Count only the part of
+// each live readonly allocation that has yet to enter the day ledger.
+// W4 records the decision to dispatch, so its counters alone cannot provide
+// credit against the Team ledger.
+pub(super) async fn readonly_token_holds(
+    db: &mut SqliteConnection,
+    owner: &str,
+    day: &str,
+    task: Option<&str>,
+) -> Result<(i64, i64, i64)> {
+    Ok(sqlx::query_as(
+        "WITH allocations AS (
+             SELECT p.task_id, SUM(b.reserved) AS units
+             FROM active_subagent_parents p
+             JOIN subagent_budget_reservations b ON b.root_task_id = p.task_id
+             WHERE p.owner_id = ?1 AND b.child_task_id IS NULL
+               AND b.state <> 'RELEASED' AND b.dimension IN ('input_tokens', 'output_tokens')
+             GROUP BY p.task_id
+             UNION ALL
+             SELECT r.child_task_id, SUM(b.reserved)
+             FROM subagent_runs r
+             JOIN subagent_budget_reservations b ON b.child_task_id = r.child_task_id
+             WHERE r.owner_id = ?1 AND r.preset = 'readonly'
+               AND r.state IN ('QUEUED', 'RUNNING', 'CANCELLING')
+               AND b.state <> 'RELEASED' AND b.dimension IN ('input_tokens', 'output_tokens')
+             GROUP BY r.child_task_id
+         ), booked AS (
+             SELECT token_task_id, SUM(COALESCE(settled_tokens, reserved_tokens)) AS units
+             FROM team_token_attempts
+             WHERE user_id = ?1 AND date_utc = ?2
+               AND token_task_id IS NOT NULL AND state <> 'RELEASED'
+             GROUP BY token_task_id
+         ), held AS (
+             SELECT a.task_id, MAX(a.units - COALESCE(b.units, 0), 0) AS units
+             FROM allocations a LEFT JOIN booked b ON b.token_task_id = a.task_id
+         )
+         SELECT COALESCE(SUM(units), 0),
+                COALESCE(MAX(CASE WHEN task_id = ?3 THEN units END), 0),
+                COALESCE((SELECT units FROM booked WHERE token_task_id = ?3), 0)
+         FROM held",
+    )
+    .bind(owner)
+    .bind(day)
+    .bind(task)
+    .fetch_one(db)
+    .await?)
+}
 
 fn valid_id(id: &str) -> bool {
     !id.is_empty()
@@ -132,6 +180,7 @@ impl SqliteRuntimeStateStore {
     pub(super) async fn reserve_daily_tokens(
         &self,
         cmd: ReserveUserTokensCommand,
+        task: Option<&TaskId>,
     ) -> Result<ReserveUserTokensOutcome> {
         ensure!(
             !cmd.user_id.0.is_nil() && valid_id(&cmd.attempt_id) && valid_id(&cmd.invocation_id),
@@ -145,6 +194,7 @@ impl SqliteRuntimeStateStore {
             .context("team.tokens.invalid_reservation")?;
         let user = cmd.user_id.0.to_string();
         let day = cmd.now.to_offset(UtcOffset::UTC).date().to_string();
+        let task = task.map(|id| id.0.to_string());
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let quota: i64 = sqlx::query_scalar(
             "SELECT daily_token_quota FROM team_users WHERE user_id=? AND enabled=1",
@@ -188,10 +238,12 @@ impl SqliteRuntimeStateStore {
             .bind(&user).bind(&day).execute(&mut *tx).await?;
         let usage = sqlx::query("SELECT reserved_tokens,settled_tokens FROM team_user_daily_tokens WHERE user_id=? AND date_utc=?")
             .bind(&user).bind(&day).fetch_one(&mut *tx).await?;
+        let (held, task_hold, _) = readonly_token_holds(&mut tx, &user, &day, task.as_deref()).await?;
         let new_total = usage
             .get::<i64, _>("reserved_tokens")
             .checked_add(usage.get::<i64, _>("settled_tokens"))
-            .and_then(|n| n.checked_add(amount));
+            .and_then(|n| n.checked_add(held))
+            .and_then(|n| n.checked_add(amount.saturating_sub(task_hold).max(0)));
         if new_total.is_none_or(|n| n > quota) {
             audit(
                 &mut tx,
@@ -204,9 +256,11 @@ impl SqliteRuntimeStateStore {
             tx.commit().await?;
             return Ok(ReserveUserTokensOutcome::QuotaExceeded);
         }
-        sqlx::query("INSERT INTO team_token_attempts(attempt_id,invocation_id,user_id,date_utc,reserved_tokens,state,updated_at) VALUES(?,?,?,?,?,'RESERVED',?)")
+        sqlx::query("INSERT INTO team_token_attempts
+            (attempt_id,invocation_id,user_id,date_utc,reserved_tokens,state,updated_at,token_task_id)
+            VALUES(?,?,?,?,?,'RESERVED',?,?)")
             .bind(&cmd.attempt_id).bind(&cmd.invocation_id).bind(&user).bind(&day)
-            .bind(amount).bind(stamp(cmd.now)?).execute(&mut *tx).await?;
+            .bind(amount).bind(stamp(cmd.now)?).bind(task).execute(&mut *tx).await?;
         sqlx::query("UPDATE team_user_daily_tokens SET reserved_tokens=reserved_tokens+? WHERE user_id=? AND date_utc=?")
             .bind(amount).bind(&user).bind(&day).execute(&mut *tx).await?;
         audit(

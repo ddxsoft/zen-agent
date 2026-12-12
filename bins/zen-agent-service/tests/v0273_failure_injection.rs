@@ -15,17 +15,18 @@ use tokio::{
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 use zen_agent_domain::{
-    ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult, ModelMessage,
-    ModelMessageRole, ModelToolCall, SessionId, SubagentResourceLimit, TaskId, TaskLifecycleState,
-    TaskRecord,
+    ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult, EffectiveToolNamePolicy,
+    ModelMessage, ModelMessageRole, ModelToolCall, SessionId, SubagentResourceLimit, TaskId,
+    TaskLifecycleState, TaskRecord, ToolNameProjectionSnapshot,
 };
 use zen_agent_ports::{
     ChatCompletionWithUsage, ChatModelPort, CreateDelegatedPlan, DelegatedExecutionLimits,
-    DelegationParent, ModelAttemptContext, TaskDelegationPlanStorePort, TaskStorePort,
+    DelegationParent, ModelAttemptContext, ModelRouteDescriptor, TaskDelegationPlanStorePort,
+    TaskStorePort,
 };
 use zen_agent_proto::control::{
     task_control_client::TaskControlClient, task_control_server::TaskControlServer,
-    ReviewDelegatedTaskPlanRequest,
+    CancelChildTaskRequest, CancelTaskGraphRequest, ReviewDelegatedTaskPlanRequest,
 };
 use zen_agent_service::{config::resolve_service_config, grpc::ControlPlaneGrpc};
 
@@ -48,6 +49,17 @@ impl ChatModelPort for ScriptedChildren {
         true
     }
 
+    fn fallback_routes(&self) -> Vec<ModelRouteDescriptor> {
+        vec![ModelRouteDescriptor {
+            route_id: "fixture-fallback".into(),
+            ..self.primary_route()
+        }]
+    }
+
+    fn fallback_tool_name_policy(&self, _: usize) -> EffectiveToolNamePolicy {
+        EffectiveToolNamePolicy::ProviderSafeV1
+    }
+
     async fn complete_bounded_attempt(
         &self,
         request: ChatCompletionRequest,
@@ -55,28 +67,43 @@ impl ChatModelPort for ScriptedChildren {
         max_output_tokens: u32,
     ) -> Result<ChatCompletionWithUsage> {
         assert_eq!(max_output_tokens, 512);
-        assert!(request
-            .tools
-            .iter()
-            .all(|tool| tool.name == "native.fs.read"));
+        let fallback = request.messages.iter().any(|message| {
+            message.role == ModelMessageRole::User && message.content.contains("Read via fallback")
+        });
+        assert_eq!(attempt.fallback_route_index, fallback.then_some(0));
+        let policy = if fallback {
+            assert_eq!(attempt.route, self.fallback_routes()[0]);
+            self.fallback_tool_name_policy(0)
+        } else {
+            assert_eq!(attempt.route, self.primary_route());
+            self.tool_name_policy()
+        };
+        let names = ToolNameProjectionSnapshot::build(policy, &["native.fs.read".to_owned()])?;
+        let read_name = names.wire_for_canonical("native.fs.read").unwrap();
+        assert!(request.tools.iter().all(|tool| tool.name == read_name));
         assert!(!request
             .messages
             .iter()
             .any(|message| message.content.contains("PARENT_PRIVATE")));
         let outcome = if let Some(read) = request.messages.iter().find(|message| message.role == ModelMessageRole::Tool) {
+            assert_eq!(read.tool_name.as_deref(), Some(read_name));
             assert!(read.content.contains("READONLY_FIXTURE_VALUE"), "unexpected child read output: {}", read.content);
+            let page: serde_json::Value = serde_json::from_str(&read.content)?;
+            assert_eq!(page["truncated"], true);
+            assert_eq!(page["next_offset_bytes"], page["returned_bytes"]);
+            assert_eq!(page["content"].as_str().unwrap().len(), page["returned_bytes"].as_u64().unwrap() as usize);
             ChatCompletionOutcome::FinalAssistantMessage {
                 assistant_message: ModelMessage::assistant("Scripted child result"),
             }
         } else {
             self.reached.send(Uuid::parse_str(&attempt.identity.turn_id)?)?;
             self.release.acquire().await?.forget();
-            assert!(request.tools.iter().any(|tool| tool.name == "native.fs.read"));
+            assert!(request.tools.iter().any(|tool| tool.name == read_name));
             ChatCompletionOutcome::ToolCalls {
                 tool_calls: vec![ModelToolCall {
                     tool_call_id: "child-read".into(),
-                    tool_name: "native.fs.read".into(),
-                    arguments_json: r#"{"path":"fixture.txt","max_bytes":128}"#.into(),
+                    tool_name: read_name.into(),
+                    arguments_json: r#"{"path":"fixture.txt"}"#.into(),
                 }],
             }
         };
@@ -110,7 +137,10 @@ async fn v0273_verified_review_and_parallel_consumer() -> Result<()> {
         &temporary.path().join("runtime.sqlite"),
     ).await?;
     config.workspace_root = temporary.path().to_path_buf();
-    std::fs::write(temporary.path().join("fixture.txt"), "READONLY_FIXTURE_VALUE")?;
+    std::fs::write(
+        temporary.path().join("fixture.txt"),
+        format!("READONLY_FIXTURE_VALUE\n{}", "plain text\n".repeat(4_000)),
+    )?;
     config.sandbox = None;
     config.approval = None;
     let (reached, mut observed) = mpsc::unbounded_channel();
@@ -178,11 +208,15 @@ async fn v0273_verified_review_and_parallel_consumer() -> Result<()> {
             parent: parent.clone(),
             tool_call_id: format!("call-{index}"),
             title: format!("Read-only child {index}"),
-            task: "Read the fixture".into(),
+            task: if index == 1 { "Read via fallback" } else { "Read the fixture" }.into(),
             context: String::new(),
             allowed_tools: vec!["native.fs.read".into(), "native.fs.write".into()],
             execution: DelegatedExecutionLimits {
-                model_route_json: serde_json::to_string(&script.primary_route())?,
+                model_route_json: serde_json::to_string(&if index == 1 {
+                    script.fallback_routes().remove(0)
+                } else {
+                    script.primary_route()
+                })?,
                 policy_digest: "builtin".into(),
                 parent_deadline_us: expires + 30_000_000,
                 parent_limit: SubagentResourceLimit {
@@ -279,38 +313,48 @@ async fn v0273_verified_review_and_parallel_consumer() -> Result<()> {
         }
     })
     .await?;
-    let pending = store.create_delegated_plan_atomically(plan(2)?).await?;
-    let canceled = operator
-        .review_delegated_task_plan(ReviewDelegatedTaskPlanRequest {
-            plan_id: pending.plan_id.0.to_string(),
-            decision: "approve".into(),
-            operator_reason: "cancel fixture".into(),
-        })
-        .await?
-        .into_inner()
-        .plan
-        .expect("reviewed plan");
-    tokio::time::timeout(Duration::from_secs(5), observed.recv())
-        .await.context("cancel fixture did not start")?
-        .unwrap();
-    store
-        .fence_parent_delegation(&parent.task_id, time::OffsetDateTime::now_utc())
-        .await?;
-    tokio::time::timeout(Duration::from_secs(5), async {
-        loop {
-            let state: String =
-                sqlx::query_scalar("SELECT state FROM subagent_runs WHERE child_task_id = ?")
-                    .bind(&canceled.child_task_id)
-                    .fetch_one(&mut db)
-                    .await
-                    .unwrap();
-            if state == "CANCELED" {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(50)).await;
+    for index in 2..4 {
+        let pending = store.create_delegated_plan_atomically(plan(index)?).await?;
+        let canceled = operator
+            .review_delegated_task_plan(ReviewDelegatedTaskPlanRequest {
+                plan_id: pending.plan_id.0.to_string(),
+                decision: "approve".into(),
+                operator_reason: "cancel fixture".into(),
+            })
+            .await?
+            .into_inner()
+            .plan
+            .expect("reviewed plan");
+        tokio::time::timeout(Duration::from_secs(5), observed.recv())
+            .await.context("cancel fixture did not start")?
+            .unwrap();
+        if index == 2 {
+            operator.cancel_child_task(CancelChildTaskRequest {
+                child_task_id: canceled.child_task_id.clone(),
+                note: "cancel one child".into(),
+            }).await?;
+        } else {
+            operator.cancel_task_graph(CancelTaskGraphRequest {
+                root_task_id: parent.task_id.0.to_string(),
+                note: "cancel remaining children".into(),
+            }).await?;
         }
-    })
-    .await.context("cancel fixture did not stop")?;
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let state: String =
+                    sqlx::query_scalar("SELECT state FROM subagent_runs WHERE child_task_id = ?")
+                        .bind(&canceled.child_task_id)
+                        .fetch_one(&mut db)
+                        .await
+                        .unwrap();
+                if state == "CANCELED" {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        })
+        .await.context("cancel fixture did not stop")?;
+    }
     drop(guard);
     worker.await?;
     server.await??;

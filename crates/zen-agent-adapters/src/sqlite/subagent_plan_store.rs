@@ -439,6 +439,14 @@ pub(super) async fn review(
     );
     let execution: PlannedExecution = serde_json::from_str(row.get("execution_json"))?;
     let parent = active_parent(&mut tx, &execution.parent).await?;
+    let plan_mode_active = execution.research.is_none()
+        && sqlx::query_scalar::<_, bool>(
+            "SELECT enabled FROM session_plan_mode WHERE session_id = ?",
+        )
+        .bind(execution.parent.session_id.0.to_string())
+        .fetch_optional(&mut *tx)
+        .await?
+        .unwrap_or(false);
     let expires_at_us = row.get("expires_at_us");
     let now_us = epoch_us(request.now);
     let at = format_timestamp(request.now)?;
@@ -449,6 +457,7 @@ pub(super) async fn review(
         Some(_) if request.decision == DelegatedTaskPlanDecision::Reject => {
             (None, "subagent.plan_rejected")
         }
+        Some(_) if plan_mode_active => (None, "subagent.plan_mode_active"),
         Some(parent) => {
             let scope: DelegatedTaskScope = serde_json::from_str(row.get("scope_json"))?;
             let parent_id = execution.parent.task_id.0.to_string();
@@ -689,31 +698,9 @@ async fn budget_for_child(
     execution: &PlannedExecution,
     utc_day: &str,
 ) -> Result<Option<[(&'static str, i64, i64); 3]>> {
-    if !execution.parent.owner_id.is_nil() {
-        let owner = execution.parent.owner_id.to_string();
-        let remaining: i64 = sqlx::query_scalar(
-            "SELECT MAX(u.daily_token_quota - COALESCE(d.settled_tokens, 0)
-                - COALESCE(d.reserved_tokens, 0) - COALESCE((
-                    SELECT SUM(b.reserved - b.consumed)
-                    FROM subagent_budget_reservations b
-                    JOIN subagent_runs r ON r.child_task_id = b.child_task_id
-                    WHERE r.owner_id = u.user_id AND r.state IN ('QUEUED', 'RUNNING')
-                      AND b.state <> 'RELEASED' AND b.dimension IN ('input_tokens', 'output_tokens')
-                ), 0), 0)
-             FROM team_users u LEFT JOIN team_user_daily_tokens d
-               ON d.user_id = u.user_id AND d.date_utc = ?2
-             WHERE u.user_id = ?1 AND u.enabled = 1",
-        )
-        .bind(&owner)
-        .bind(utc_day)
-        .fetch_one(&mut *db)
-        .await?;
-        let child = execution.limits.child_limit;
-        if child.input_tokens.saturating_add(child.output_tokens) > u64::try_from(remaining)? {
-            return Ok(None);
-        }
-    }
     let mut budget = [("", 0, 0); 3];
+    let mut prior_root_tokens: i64 = 0;
+    let mut new_root_tokens: i64 = 0;
     let parent = dimensions(execution.limits.parent_limit);
     let child = dimensions(execution.limits.child_limit);
     let hard = execution.limits.root_limit.map(dimensions);
@@ -747,6 +734,41 @@ async fn budget_for_child(
             return Ok(None);
         }
         budget[index] = (dimension, root_limit, child_limit);
+        if matches!(dimension, "input_tokens" | "output_tokens") {
+            prior_root_tokens = prior_root_tokens.saturating_add(root_reservation);
+            new_root_tokens = new_root_tokens.saturating_add(root_limit);
+        }
+    }
+    if !execution.parent.owner_id.is_nil() {
+        let owner = execution.parent.owner_id.to_string();
+        let (held, _, root_booked) =
+            super::team_tokens::readonly_token_holds(db, &owner, utc_day, Some(root)).await?;
+        let remaining: i64 = sqlx::query_scalar(
+            "SELECT MAX(u.daily_token_quota - COALESCE(d.settled_tokens, 0)
+                - COALESCE(d.reserved_tokens, 0) - COALESCE((
+                    SELECT SUM(b.reserved - b.consumed)
+                    FROM subagent_budget_reservations b
+                    JOIN subagent_runs r ON r.child_task_id = b.child_task_id
+                    WHERE r.owner_id = u.user_id AND r.preset <> 'readonly'
+                      AND r.state IN ('QUEUED', 'RUNNING')
+                      AND b.state <> 'RELEASED' AND b.dimension IN ('input_tokens', 'output_tokens')
+                ), 0), 0)
+             FROM team_users u LEFT JOIN team_user_daily_tokens d
+               ON d.user_id = u.user_id AND d.date_utc = ?2
+             WHERE u.user_id = ?1 AND u.enabled = 1",
+        )
+        .bind(&owner)
+        .bind(utc_day)
+        .fetch_one(&mut *db)
+        .await?;
+        let root_growth = (new_root_tokens - root_booked).max(0)
+            - (prior_root_tokens - root_booked).max(0);
+        let child = execution.limits.child_limit;
+        let new_hold = child.input_tokens.saturating_add(child.output_tokens)
+            .saturating_add(u64::try_from(root_growth)?);
+        if new_hold > u64::try_from((remaining - held).max(0))? {
+            return Ok(None);
+        }
     }
     Ok(Some(budget))
 }

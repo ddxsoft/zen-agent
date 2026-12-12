@@ -410,6 +410,18 @@ impl ChatModelPort for RetrievalFixtureChatModel {
     ) -> Result<zen_agent_domain::ChatCompletionResult> {
         self.0.complete(request).await
     }
+    fn primary_route(&self) -> zen_agent_ports::ModelRouteDescriptor {
+        self.0.primary_route()
+    }
+    fn fallback_routes(&self) -> Vec<zen_agent_ports::ModelRouteDescriptor> {
+        self.0.fallback_routes()
+    }
+    fn tool_name_policy(&self) -> zen_agent_domain::EffectiveToolNamePolicy {
+        self.0.tool_name_policy()
+    }
+    fn fallback_tool_name_policy(&self, index: usize) -> zen_agent_domain::EffectiveToolNamePolicy {
+        self.0.fallback_tool_name_policy(index)
+    }
     fn supports_tools(&self) -> bool {
         self.0.supports_tools()
     }

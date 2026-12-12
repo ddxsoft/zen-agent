@@ -14,6 +14,7 @@ use crate::{
         core_types::{ApprovalResponseResolution, ApprovalResponseResolutionInput},
         services::{task::TaskService, tool::ToolService},
     },
+    session::api::TrustedIngressContext,
     task::{
         api::{
             ApprovalExpirySweepResult, ApprovalResponseResult, ExpirePendingApprovalsInput,
@@ -47,6 +48,8 @@ pub(crate) trait TaskTerminalObserver: Sync {
 
 #[async_trait]
 pub(crate) trait TaskAppRuntimePort: Sync {
+    async fn cancel_local_graph_subagent(&self, parent: &TaskId, child: &TaskId) -> Result<()>;
+
     #[allow(clippy::too_many_arguments)]
     async fn create_delegated_task_plan_for_test(
         &self,
@@ -634,13 +637,22 @@ where
         child_task_id: String,
         note: String,
     ) -> Result<TaskGraphDiagnosticsSnapshot> {
+        self.cancel_child_task_with_local_operator(child_task_id, note, None).await
+    }
+
+    pub async fn cancel_child_task_with_local_operator(
+        &self,
+        child_task_id: String,
+        note: String,
+        ingress: Option<&TrustedIngressContext>,
+    ) -> Result<TaskGraphDiagnosticsSnapshot> {
         let parsed_child_task_id = TaskId(Uuid::parse_str(&child_task_id)?);
         let task_store = self.task_store;
         let incoming_edge = task_store
             .get_task_graph_edge_by_child(&parsed_child_task_id)
             .await?
             .ok_or_else(|| anyhow!("child task graph edge not found: {}", child_task_id))?;
-        self.task.cancel_task(child_task_id, note).await?;
+        self.cancel_graph_child(&incoming_edge.parent_task_id, &parsed_child_task_id, note, ingress).await?;
         self.inspect_task_graph_diagnostics(incoming_edge.parent_task_id.0.to_string())
             .await
     }
@@ -657,6 +669,15 @@ where
         &self,
         root_task_id: String,
         note: String,
+    ) -> Result<TaskGraphDiagnosticsSnapshot> {
+        self.cancel_task_graph_with_local_operator(root_task_id, note, None).await
+    }
+
+    pub async fn cancel_task_graph_with_local_operator(
+        &self,
+        root_task_id: String,
+        note: String,
+        ingress: Option<&TrustedIngressContext>,
     ) -> Result<TaskGraphDiagnosticsSnapshot> {
         let root_task_id = TaskId(Uuid::parse_str(&root_task_id)?);
         let task_store = self.task_store;
@@ -678,12 +699,31 @@ where
             ) {
                 continue;
             }
-            self.task
-                .cancel_task(child.task_id.0.to_string(), format!("graph cancel: {note}"))
-                .await?;
+            self.cancel_graph_child(
+                &root_task_id,
+                &child.task_id,
+                format!("graph cancel: {note}"),
+                ingress,
+            ).await?;
         }
         self.inspect_task_graph_diagnostics(root_task_id.0.to_string())
             .await
+    }
+
+    async fn cancel_graph_child(
+        &self,
+        parent: &TaskId,
+        child: &TaskId,
+        note: String,
+        ingress: Option<&TrustedIngressContext>,
+    ) -> Result<()> {
+        if self.task.is_internal_subagent_task(child).await? {
+            anyhow::ensure!(ingress.is_some_and(TrustedIngressContext::allows_history), "subagent.not_found_or_forbidden");
+            self.runtime.cancel_local_graph_subagent(parent, child).await?;
+        } else {
+            self.task.cancel_task(child.0.to_string(), note).await?;
+        }
+        Ok(())
     }
 
     pub async fn cancel_task_graph(

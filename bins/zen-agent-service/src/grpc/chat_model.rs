@@ -397,6 +397,11 @@ impl ChatModelPort for SwitchableChatModel {
         self.effective_status().effective_tool_name_policy
     }
 
+    fn fallback_tool_name_policy(&self, index: usize) -> EffectiveToolNamePolicy {
+        self.reliability.fallback_routes.get(index)
+            .map_or_else(|| self.tool_name_policy(), |status| status.effective_tool_name_policy)
+    }
+
     fn provider_label(&self) -> String {
         self.effective_status().provider
     }

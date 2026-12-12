@@ -85,6 +85,8 @@ impl ModelRouteDescriptor {
 pub struct ModelAttemptContext {
     /// Set only by the trusted execution boundary; never deserialized from HTTP.
     pub token_owner: Option<zen_agent_domain::UserId>,
+    /// Server-resolved task for quota holds and provider admission.
+    pub token_task_id: Option<zen_agent_domain::TaskId>,
     pub identity: ModelAttemptIdentity,
     pub provider_generation: u32,
     pub fallback_route_index: Option<usize>,
@@ -104,6 +106,7 @@ impl ModelAttemptContext {
     ) -> Self {
         Self {
             token_owner: None,
+            token_task_id: None,
             identity: ModelAttemptIdentity::new(
                 turn_id,
                 model_call_id,
@@ -324,5 +327,9 @@ pub trait ChatModelPort: Send + Sync {
 
     fn fallback_routes(&self) -> Vec<ModelRouteDescriptor> {
         Vec::new()
+    }
+
+    fn fallback_tool_name_policy(&self, _index: usize) -> EffectiveToolNamePolicy {
+        self.tool_name_policy()
     }
 }

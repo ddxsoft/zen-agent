@@ -991,7 +991,8 @@ async fn reconcile(
                     OR NOT ((r.preset='readonly' AND p.task_id IS NOT NULL)
                         OR (r.preset='web_research' AND COALESCE(research.deadline_us > ?2, 0)))
                     OR s.governance_stop_required <> 0) AS stop,
-                (t.lease_until_us IS NULL OR t.lease_until_us <= ?2) AS lease_expired,
+                ((?3 AND r.preset = 'readonly') OR t.lease_until_us IS NULL
+                  OR t.lease_until_us <= ?2) AS lease_expired,
                 EXISTS (SELECT 1 FROM task_events e WHERE e.task_id = t.task_id
                     AND e.event_kind = 'subagent.dispatch.committed') AS dispatched
          FROM subagent_runs r JOIN tasks t ON t.task_id = r.child_task_id
@@ -1005,7 +1006,7 @@ async fn reconcile(
                   OR (r.preset='web_research' AND COALESCE(research.deadline_us > ?2, 0)))
              OR s.governance_stop_required <> 0
             OR (r.state IN ('RUNNING','CANCELLING') AND (t.lease_until_us IS NULL OR t.lease_until_us <= ?2)))",
-    ).bind(readonly_enabled).bind(now_us).fetch_all(&mut *tx).await?;
+    ).bind(readonly_enabled).bind(now_us).bind(startup).fetch_all(&mut *tx).await?;
     for row in rows {
         let child: &str = row.get("child_task_id");
         let parent: &str = row.get("parent_task_id");

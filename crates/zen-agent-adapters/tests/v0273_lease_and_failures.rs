@@ -2,16 +2,18 @@
 mod support;
 use anyhow::Result;
 use sqlx::{sqlite::SqliteConnectOptions, Connection, SqliteConnection};
-use support::{active_parent, approve_children, review_request};
+use support::{active_parent, approve_children, review_request, seed_parent_for_owner};
 use time::Duration;
 use uuid::Uuid;
 use zen_agent_adapters::SqliteRuntimeStateStore;
 use zen_agent_domain::{
-    DelegatedTaskPlanDecision, DelegatedTaskPlanState, SubagentResourceLimit, SubagentState,
+    DelegatedTaskPlanDecision, DelegatedTaskPlanState, OrgRole, ReserveUserTokensCommand,
+    ReserveUserTokensOutcome, SubagentResourceLimit, SubagentState, TeamUser, UserId,
 };
 use zen_agent_ports::{
-    ChildTerminal, ClaimChild, DispatchCommit, DispatchIntent, SubagentRunStorePort,
-    TaskDelegationPlanStorePort, TaskEventStorePort,
+    BudgetLedgerPort, ChildTerminal, ClaimChild, DispatchCommit, DispatchIntent,
+    SubagentRunStorePort, TaskDelegationPlanStorePort, TaskEventStorePort, TeamIdentityStorePort,
+    TurnInteractionStorePort,
 };
 
 #[tokio::test]
@@ -209,6 +211,159 @@ async fn v0273_claim_caps_running_slots() -> Result<()> {
     stale.generation -= 1;
     assert!(!store.renew_child(&stale, create.now, 30).await?);
     assert!(store.renew_child(&leases[0], create.now, 30).await?);
+    Ok(())
+}
+
+#[tokio::test]
+async fn v0273_restart_fences_readonly_leases_before_expiry() -> Result<()> {
+    for readonly_enabled in [false, true] {
+        let (_temporary, store, mut db, create) = active_parent().await?;
+        approve_children(&store, &create, 2).await?;
+        let claim = ClaimChild {
+            worker: Uuid::new_v4(),
+            now: create.now,
+            max_running: 2,
+            lease_secs: 30,
+        };
+        let dispatched = store.claim_child(claim.clone()).await?.unwrap();
+        let cancelled = store.claim_child(claim.clone()).await?.unwrap();
+        store.commit_dispatch(DispatchIntent {
+            lease: dispatched.clone(),
+            step: 1,
+            now: create.now,
+            resources: SubagentResourceLimit {
+                model_steps: 1,
+                input_tokens: 1000,
+                output_tokens: 250,
+            },
+        }).await?;
+        assert_eq!(
+            store.cancel_subagent(&create.parent, &cancelled.child_id, create.now).await?,
+            SubagentState::Cancelling,
+        );
+
+        let restart = create.now + Duration::seconds(1);
+        store.reconcile_children(restart, readonly_enabled, false, true).await?;
+        for (id, expected, consumed) in [
+            (dispatched.child_id, "UNKNOWN", 1),
+            (cancelled.child_id, "CANCELED", 0),
+        ] {
+            let stored: (String, Option<i64>, String, i64) = sqlx::query_as(
+                "SELECT r.state, t.lease_until_us, b.state, b.consumed
+                 FROM subagent_runs r JOIN tasks t ON t.task_id = r.child_task_id
+                 JOIN subagent_budget_reservations b ON b.child_task_id = t.task_id
+                 WHERE t.task_id = ? AND b.dimension = 'model_steps'",
+            ).bind(id.0.to_string()).fetch_one(&mut db).await?;
+            assert_eq!(stored, (expected.into(), None, "RELEASED".into(), consumed));
+        }
+        assert!(store.claim_child(ClaimChild { now: restart, ..claim }).await?.is_none());
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn v0273_plan_mode_blocks_pending_readonly_approval() -> Result<()> {
+    let (_temporary, store, mut db, create) = active_parent().await?;
+    let draft = store.create_delegated_plan_atomically(create.clone()).await?;
+    store.set_plan_mode(&create.parent.session_id, true).await?;
+    let decision = store.review_delegated_plan_atomically(review_request(
+        &create,
+        draft.plan_id,
+        DelegatedTaskPlanDecision::Approve,
+    )).await?;
+    assert_eq!(decision.state, DelegatedTaskPlanState::Rejected);
+    assert_eq!(decision.reason_code.as_deref(), Some("subagent.plan_mode_active"));
+    assert!(decision.child_id.is_none());
+    let counts: (i64, i64) = sqlx::query_as(
+        "SELECT (SELECT COUNT(*) FROM subagent_runs),
+                (SELECT COUNT(*) FROM subagent_budget_reservations)",
+    ).fetch_one(&mut db).await?;
+    assert_eq!(counts, (0, 0));
+    Ok(())
+}
+
+#[tokio::test]
+async fn v0273_team_approval_and_model_admission_share_quota() -> Result<()> {
+    let (_temporary, store, mut db, local) = active_parent().await?;
+    let user_id = UserId(Uuid::new_v4());
+    store.create_user(&TeamUser {
+        user_id,
+        display_name: "readonly quota tester".into(),
+        org_role: OrgRole::Member,
+        enabled: true,
+    }).await?;
+    let owner = user_id.0.to_string();
+    let create = seed_parent_for_owner(&mut db, local.now, user_id.0).await?;
+    sqlx::query("UPDATE team_users SET daily_token_quota = 14999 WHERE user_id = ?")
+        .bind(&owner).execute(&mut db).await?;
+    let first = store.create_delegated_plan_atomically(create.clone()).await?;
+    let review = |id| review_request(&create, id, DelegatedTaskPlanDecision::Approve);
+    let rejected = store.review_delegated_plan_atomically(review(first.plan_id)).await?;
+    assert_eq!(rejected.state, DelegatedTaskPlanState::Rejected);
+    assert!(rejected.child_id.is_none());
+
+    sqlx::query("UPDATE team_users SET daily_token_quota = 16000 WHERE user_id = ?")
+        .bind(&owner).execute(&mut db).await?;
+    let reserve = |id: &str, amount| ReserveUserTokensCommand {
+        user_id,
+        attempt_id: id.into(),
+        invocation_id: id.into(),
+        estimate_tokens: amount,
+        max_output_tokens: 0,
+        now: create.now,
+    };
+    assert!(matches!(store.reserve_user_tokens_for_task(
+        reserve("parent-before-approval", 800), &create.parent.task_id,
+    ).await?, ReserveUserTokensOutcome::Reserved { .. }));
+
+    let mut next = create.clone();
+    next.tool_call_id = "quota-race".into();
+    let draft = store.create_delegated_plan_atomically(next).await?;
+    let (approved, ordinary) = tokio::join!(
+        store.review_delegated_plan_atomically(review(draft.plan_id)),
+        store.reserve_user_tokens(reserve("ordinary-racer", 1001)),
+    );
+    let approved = approved?;
+    let ordinary = ordinary?;
+    assert_ne!(
+        approved.state == DelegatedTaskPlanState::Approved,
+        matches!(ordinary, ReserveUserTokensOutcome::Reserved { .. }),
+    );
+
+    let child_id = if let Some(child_id) = approved.child_id {
+        child_id
+    } else {
+        store.release_user_tokens("ordinary-racer", "admission_cancelled").await?;
+        let mut next = create.clone();
+        next.tool_call_id = "quota-retry".into();
+        let draft = store.create_delegated_plan_atomically(next).await?;
+        store.review_delegated_plan_atomically(review(draft.plan_id)).await?.child_id.unwrap()
+    };
+    assert!(matches!(store.reserve_user_tokens(reserve("ordinary-at-limit", 1000)).await?,
+        ReserveUserTokensOutcome::Reserved { .. }));
+    assert_eq!(store.reserve_user_tokens(reserve("ordinary-denied", 1)).await?,
+        ReserveUserTokensOutcome::QuotaExceeded);
+    let lease = store.claim_child(ClaimChild {
+        worker: Uuid::new_v4(), now: create.now, max_running: 1, lease_secs: 30,
+    }).await?.unwrap();
+    assert_eq!(lease.child_id, child_id);
+    assert!(matches!(store.reserve_user_tokens_for_task(
+        reserve("approved-child", 700), &child_id,
+    ).await?, ReserveUserTokensOutcome::Reserved { .. }));
+    assert_eq!(store.commit_dispatch(DispatchIntent {
+        lease: lease.clone(), step: 1, now: create.now,
+        resources: SubagentResourceLimit { model_steps: 1, input_tokens: 1000, output_tokens: 250 },
+    }).await?, DispatchCommit::Granted);
+    assert_eq!(store.reserve_user_tokens(reserve("ordinary-after-dispatch", 1)).await?,
+        ReserveUserTokensOutcome::QuotaExceeded);
+    assert_eq!(store.cancel_subagent(&create.parent, &child_id, create.now).await?,
+        SubagentState::Cancelling);
+    assert_eq!(store.reserve_user_tokens(reserve("ordinary-during-cancel", 1)).await?,
+        ReserveUserTokensOutcome::QuotaExceeded);
+    assert_eq!(store.finish_child(&lease, ChildTerminal::Canceled, create.now).await?,
+        SubagentState::Canceled);
+    assert!(matches!(store.reserve_user_tokens(reserve("ordinary-after-cancel", 4300)).await?,
+        ReserveUserTokensOutcome::Reserved { .. }));
     Ok(())
 }
 

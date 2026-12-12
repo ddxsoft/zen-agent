@@ -32,6 +32,14 @@ pub trait BudgetLedgerPort: Send + Sync {
         anyhow::bail!("team.tokens.ledger_unavailable")
     }
 
+    async fn reserve_user_tokens_for_task(
+        &self,
+        cmd: ReserveUserTokensCommand,
+        _task: &zen_agent_domain::TaskId,
+    ) -> Result<ReserveUserTokensOutcome> {
+        self.reserve_user_tokens(cmd).await
+    }
+
     async fn settle_user_tokens(
         &self,
         _cmd: SettleUserTokensCommand,

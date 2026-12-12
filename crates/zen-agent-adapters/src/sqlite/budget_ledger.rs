@@ -18,7 +18,15 @@ impl BudgetLedgerPort for SqliteRuntimeStateStore {
         &self,
         cmd: ReserveUserTokensCommand,
     ) -> Result<ReserveUserTokensOutcome> {
-        self.reserve_daily_tokens(cmd).await
+        self.reserve_daily_tokens(cmd, None).await
+    }
+
+    async fn reserve_user_tokens_for_task(
+        &self,
+        cmd: ReserveUserTokensCommand,
+        task: &zen_agent_domain::TaskId,
+    ) -> Result<ReserveUserTokensOutcome> {
+        self.reserve_daily_tokens(cmd, Some(task)).await
     }
 
     async fn settle_user_tokens(

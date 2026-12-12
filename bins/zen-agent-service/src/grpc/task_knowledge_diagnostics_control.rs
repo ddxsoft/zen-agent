@@ -7,14 +7,13 @@ use zen_agent_proto::control::{
 
 fn require_personal_subagent_operator<T>(
     grpc: &ControlPlaneGrpc, request: &tonic::Request<T>,
-) -> Result<(), tonic::Status> {
+) -> Result<zen_agent_app::TrustedIngressContext, tonic::Status> {
     if grpc.team_ingress.team_enforced() {
         return Err(tonic::Status::not_found("subagent.not_found_or_forbidden"));
     }
     zen_agent_app::TrustedIngressContext::local_loopback_control_plane(
         grpc.control_plane_listener, request.remote_addr(),
-    ).map_err(|_| tonic::Status::permission_denied("subagent.not_found_or_forbidden"))?;
-    Ok(())
+    ).map_err(|_| tonic::Status::permission_denied("subagent.not_found_or_forbidden"))
 }
 
 fn subagent_resource_id(value: &str) -> Result<uuid::Uuid, tonic::Status> {
@@ -664,11 +663,11 @@ impl TaskControl for ControlPlaneGrpc {
         &self,
         request: tonic::Request<CancelChildTaskRequest>,
     ) -> Result<tonic::Response<CancelChildTaskReply>, tonic::Status> {
+        let ingress = require_personal_subagent_operator(self, &request).ok();
         let request = request.into_inner();
-        let graph = self
-            .app
-            .task()
-            .cancel_child_task(request.child_task_id, request.note)
+        let graph = self.app.task().cancel_child_task_with_local_operator(
+            request.child_task_id, request.note, ingress.as_ref(),
+        )
             .await
             .map_err(map_task_control_error)?;
 
@@ -681,11 +680,11 @@ impl TaskControl for ControlPlaneGrpc {
         &self,
         request: tonic::Request<CancelTaskGraphRequest>,
     ) -> Result<tonic::Response<CancelTaskGraphReply>, tonic::Status> {
+        let ingress = require_personal_subagent_operator(self, &request).ok();
         let request = request.into_inner();
-        let graph = self
-            .app
-            .task()
-            .cancel_task_graph(request.root_task_id, request.note)
+        let graph = self.app.task().cancel_task_graph_with_local_operator(
+            request.root_task_id, request.note, ingress.as_ref(),
+        )
             .await
             .map_err(map_task_control_error)?;
 

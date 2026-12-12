@@ -42,6 +42,22 @@ use super::RuntimeArchitecture;
 
 #[async_trait]
 impl TaskAppRuntimePort for RuntimeArchitecture {
+    async fn cancel_local_graph_subagent(&self, parent: &TaskId, child: &TaskId) -> anyhow::Result<()> {
+        let store = self.options().subagent_runs.as_ref()
+            .ok_or_else(|| anyhow!("subagent.not_found_or_forbidden"))?;
+        let task = self.task_store().get_task(parent).await?
+            .ok_or_else(|| anyhow!("subagent.not_found_or_forbidden"))?;
+        let scope = zen_agent_ports::DelegationParent {
+            task_id: task.task_id,
+            session_id: task.session_id,
+            turn_id: Uuid::parse_str(&task.turn_id)
+                .map_err(|_| anyhow!("subagent.not_found_or_forbidden"))?,
+            owner_id: zen_agent_domain::UserId::local_single_user().0,
+        };
+        store.cancel_subagent(&scope, child, time::OffsetDateTime::now_utc()).await?;
+        Ok(())
+    }
+
     async fn create_delegated_task_plan_for_test(
         &self,
         parent_task_id: String,

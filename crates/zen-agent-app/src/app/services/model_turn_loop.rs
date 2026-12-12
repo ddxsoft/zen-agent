@@ -1,7 +1,8 @@
 use anyhow::Result;
 use zen_agent_domain::{
-    ChatCompletionOutcome, ChatCompletionResult, ModelMessage, SessionRecord, TaskEventRecord,
-    TaskRecord, ToolNameProjectionSnapshot, ToolSpec,
+    ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult, ModelMessage,
+    ModelMessageRole, SessionRecord, TaskEventRecord, TaskRecord, ToolNameProjectionSnapshot,
+    ToolSpec,
 };
 use zen_agent_ports::ChatModelCapabilityMetadata;
 
@@ -102,6 +103,57 @@ fn child_result_summary(body: &str) -> Result<String> {
     Ok(body[..end].to_owned())
 }
 
+fn child_request_size(request: &ChatCompletionRequest) -> Result<usize> {
+    let bytes = serde_json::to_vec(&(&request.messages, &request.tools))?.len();
+    let framing = 32 * (request.messages.len() + request.tools.len() + 1);
+    Ok(bytes.saturating_add(framing))
+}
+
+fn fit_readonly_tool_outputs(request: &mut ChatCompletionRequest, bound: usize) -> Result<()> {
+    let size = child_request_size(request)?;
+    if size <= bound {
+        return Ok(());
+    }
+    let mut result_fields = request
+        .messages
+        .iter_mut()
+        .filter(|message| message.role == ModelMessageRole::Tool)
+        .map(|message| &mut message.content)
+        .collect::<Vec<_>>();
+    if result_fields.is_empty() {
+        return Ok(());
+    }
+
+    // Measure content after JSON escaping. The two quotes per string remain
+    // part of the request even when the content is empty.
+    let mut available = bound.saturating_sub(size - result_fields.iter().try_fold(
+        0usize,
+        |total, content| Ok::<_, serde_json::Error>(
+            total + serde_json::to_string(content)?.len() - 2,
+        ),
+    )?);
+    result_fields.reverse();
+    let mut remaining = result_fields.len();
+    for content in result_fields {
+        let share = available / remaining;
+        if serde_json::to_string(&content)?.len() - 2 > share {
+            // A valid JSON result can at most double in size when encoded as a string.
+            let limit = share / 2;
+            let projected = zen_agent_adapters::bounded_sanitized_tool_output_projection(content, limit);
+            *content = if projected.len() <= limit {
+                projected
+            } else if share >= 2 {
+                "{}".to_owned()
+            } else {
+                String::new()
+            };
+        }
+        available -= serde_json::to_string(&content)?.len() - 2;
+        remaining -= 1;
+    }
+    Ok(())
+}
+
 impl ModelTurnLoopService {
     pub(crate) async fn execute_delegated_child(
         runtime: &crate::app::composition::RuntimeArchitecture,
@@ -113,20 +165,30 @@ impl ModelTurnLoopService {
     ) -> Result<zen_agent_ports::ChildTerminal> {
         use crate::app::services::provider_tool_names::{decode_provider_tool_result, prepare_provider_tool_request};
         use time::OffsetDateTime;
-        use zen_agent_domain::{ChatCompletionRequest, SubagentResourceLimit};
+        use zen_agent_domain::SubagentResourceLimit;
         use zen_agent_ports::{DispatchCommit, DispatchIntent, ModelAttemptContext, ModelRouteDescriptor};
 
         let model = runtime.chat_model();
         let route: ModelRouteDescriptor = serde_json::from_str(&lease.model_route_json)?;
-        anyhow::ensure!(model.supports_bounded_attempts() && model.primary_route() == route,
-            "subagent.model_route_unavailable");
+        let research = lease.scope.preset == zen_agent_domain::SubagentPreset::WebResearch;
+        anyhow::ensure!(model.supports_bounded_attempts(), "subagent.model_route_unavailable");
+        let fallback_index = if model.primary_route() == route {
+            None
+        } else {
+            anyhow::ensure!(!research, "subagent.model_route_unavailable");
+            Some(model.fallback_routes().iter().position(|candidate| candidate == &route)
+                .ok_or_else(|| anyhow::anyhow!("subagent.model_route_unavailable"))?)
+        };
+        let tool_name_policy = fallback_index.map_or_else(
+            || model.tool_name_policy(),
+            |index| model.fallback_tool_name_policy(index),
+        );
         anyhow::ensure!(runtime.subagent_policy_revision() == lease.policy_digest,
             "subagent.policy_changed");
         anyhow::ensure!(lease.limit.model_steps > 0, "subagent.invalid_reservation");
         let input_bound = lease.limit.input_tokens / u64::from(lease.limit.model_steps);
         let output_bound = lease.limit.output_tokens / u64::from(lease.limit.model_steps);
         anyhow::ensure!(input_bound > 0 && output_bound > 0, "subagent.invalid_reservation");
-        let research = lease.scope.preset == zen_agent_domain::SubagentPreset::WebResearch;
         let (tools, system) = if research {
             use crate::retrieval::research_run::{run_key_for_turn, DelegatedResearch, PARALLEL_CHILD_PROMPT};
             let scope = runtime.check_delegated_research(store, lease).await?;
@@ -157,25 +219,28 @@ impl ModelTurnLoopService {
             let send_tools = route.supports_tools && !repair && step < lease.limit.model_steps;
             let mut request = prepare_provider_tool_request(ChatCompletionRequest {
                 messages: messages.clone(),
-                tools: if send_tools || research { tools.clone() } else { Vec::new() },
-            }, model.tool_name_policy())?;
+                tools: tools.clone(),
+            }, tool_name_policy)?;
             if !send_tools {
                 request.request.tools.clear();
                 request.canonical_tools.clear();
             }
             if research {
                 turn.set_research_visible_evidence(crate::retrieval::research_evidence::collect_visible_evidence(&request.request))?;
+            } else {
+                fit_readonly_tool_outputs(&mut request.request, input_bound.try_into()?)?;
             }
-            let bytes = serde_json::to_vec(&(&request.request.messages, &request.request.tools))?.len();
-            let framing = 32 * (request.request.messages.len() + request.request.tools.len() + 1);
-            anyhow::ensure!(u64::try_from(bytes.saturating_add(framing))? <= input_bound,
+            anyhow::ensure!(u64::try_from(child_request_size(&request.request)?)? <= input_bound,
                 "subagent.model_input_limit");
             let mut attempt = ModelAttemptContext::for_route(
                 lease.turn_id.to_string(),
                 format!("{}:{}:{}", lease.child_id.0, lease.generation, step),
-                1, 0, None, &route,
+                1, 0, fallback_index, &route,
             );
             attempt.token_owner = turn.actor().map(|actor| actor.user_id());
+            if !research {
+                attempt.token_task_id = Some(task.task_id.clone());
+            }
             let authorize = async {
                 if research {
                     anyhow::ensure!(model.primary_route() == route, "subagent.model_route_unavailable");
@@ -205,14 +270,9 @@ impl ModelTurnLoopService {
                 turn.checkpoint()?;
                 Ok(())
             };
-            let result = if research {
-                model.complete_authorized_bounded_attempt(
-                    request.request, &attempt, output_bound.try_into()?, Box::pin(authorize),
-                ).await?
-            } else {
-                authorize.await?;
-                model.complete_bounded_attempt(request.request, &attempt, output_bound.try_into()?).await?
-            };
+            let result = model.complete_authorized_bounded_attempt(
+                request.request, &attempt, output_bound.try_into()?, Box::pin(authorize),
+            ).await?;
             turn.checkpoint()?;
             match decode_provider_tool_result(result.completion, &request.projection).outcome {
                 ChatCompletionOutcome::FinalAssistantMessage { assistant_message } => {

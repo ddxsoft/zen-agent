@@ -199,6 +199,11 @@ pub async fn apply_team_schema(pool: &SqlitePool) -> Result<()> {
         )
         .await?;
     }
+    super::schema::ensure_column(pool, "team_token_attempts", "token_task_id", "TEXT").await?;
+    sqlx::query("CREATE INDEX IF NOT EXISTS team_token_attempts_task_day
+                ON team_token_attempts(user_id, date_utc, token_task_id)
+                WHERE token_task_id IS NOT NULL")
+        .execute(pool).await?;
     sqlx::query("CREATE INDEX IF NOT EXISTS team_token_recovery ON team_token_attempts(state,usage_recovery_attempted_at,attempt_id)")
         .execute(pool).await?;
     super::approval_cards::install(pool).await?;

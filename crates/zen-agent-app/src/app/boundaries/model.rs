@@ -445,6 +445,7 @@ impl ModelCompletionRetryRuntimePort for RuntimeArchitecture {
             });
         let mut owned_attempt = attempt.clone();
         owned_attempt.token_owner = Some(session.owner_id);
+        owned_attempt.token_task_id = Some(executing_task.task_id.clone());
         let result = ModelChatRequestService::execute_chat_model_request(
             self,
             ModelChatRequestInput {
