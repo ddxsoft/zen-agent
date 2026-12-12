@@ -21,6 +21,12 @@
 
 合格夹具按 Once 自动解决、同风险通用 Shell 仍 Pending，以及描述符、路径、风险和来源负例的实际自动批准次数、实际派发次数均无实测结果。未引入自动审批测试接缝，也未启用进程信任。
 
+### 补测 · 实机测试驱动
+
+基线 `f24083c5`，Windows 主工作区，包含 v0.27.3。`cargo test -p zen-agent-service --features test-support --test v0200_m6_product_approval_live -- --list` 重现 `101`。两处测试把完整服务启动 future 交给 `tokio::spawn`，编译器无法为跨线程任务证明所需的 `Send` 和 `ToSocketAddrsPriv` 约束。夹具改用测试线程的 `LocalSet` 驱动同一个服务入口与 gRPC 客户端。
+
+重跑 `--list` 退出 `0`，发现 4 项。默认测试退出 `0`，3 项通过、1 项忽略。显式运行 `mcp_stdio_docker_product_live -- --ignored --exact --nocapture` 进入用例，因 `product_env_zen_agent_m6_image_missing` 退出 `101`。本机 Docker 28.0.4 有历史名称的本地镜像，Zen Agent 镜像列表无仓库 digest，M6 镜像和受保护 Docker 身份材料均未配置。退役的结构化写回精确选择器仍不在发现列表。P0-1 保持 **BLOCKED**，进程派发计数无实测结果。
+
 ## P0-2 受保护的本地操作员确认
 
 基线为 `2c90eef3`，包含 v0.27.3。在 Windows 上状态为 **BLOCKED**。

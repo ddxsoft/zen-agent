@@ -123,7 +123,10 @@ read_only = true
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let endpoint = format!("http://{}", listener.local_addr()?);
     let (stop_tx, stop_rx) = tokio::sync::oneshot::channel::<()>();
-    let service = tokio::spawn(async move {
+    // Drive the full service and its client on this test thread. Service
+    // startup does not need to move between Tokio worker threads.
+    let tasks = tokio::task::LocalSet::new();
+    let service = tasks.spawn_local(async move {
         zen_agent_service::grpc::serve_with_listener_shutdown_and_config(
             listener,
             config,
@@ -245,10 +248,14 @@ read_only = true
         );
         Ok::<_, anyhow::Error>(())
     };
-    let sequence = tokio::time::timeout(Duration::from_secs(600), sequence).await;
-    let _ = stop_tx.send(());
-    tokio::time::timeout(Duration::from_secs(90), service).await???;
-    sequence??;
+    tasks
+        .run_until(async {
+            let sequence = tokio::time::timeout(Duration::from_secs(600), sequence).await;
+            let _ = stop_tx.send(());
+            tokio::time::timeout(Duration::from_secs(90), service).await???;
+            sequence?
+        })
+        .await?;
     ensure!(
         docker.residue()?.containers == 0,
         "mcp_live_container_residue"
@@ -329,7 +336,8 @@ async fn run_live_product_count(env: &LiveEnvironment) -> Result<()> {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let endpoint = format!("http://{}", listener.local_addr()?);
     let (stop_tx, stop_rx) = tokio::sync::oneshot::channel::<()>();
-    let service = tokio::spawn(async move {
+    let tasks = tokio::task::LocalSet::new();
+    let service = tasks.spawn_local(async move {
         zen_agent_service::grpc::serve_with_listener_shutdown_config_and_constrained_descriptor_for_test(
             listener,
             config,
@@ -338,13 +346,16 @@ async fn run_live_product_count(env: &LiveEnvironment) -> Result<()> {
         )
         .await
     });
-    wait_until_serving(&endpoint).await?;
-
-    let sequence = run_product_sequence(&endpoint, &database_url).await;
-    let residue = docker.residue()?;
-    let _ = stop_tx.send(());
-    service.await??;
-    let sequence = sequence?;
+    let (sequence, residue) = tasks
+        .run_until(async {
+            wait_until_serving(&endpoint).await?;
+            let sequence = run_product_sequence(&endpoint, &database_url).await;
+            let residue = docker.residue();
+            let _ = stop_tx.send(());
+            service.await??;
+            Ok::<_, anyhow::Error>((sequence?, residue?))
+        })
+        .await?;
     ensure!(
         residue.containers == 0 && residue.filesystem_entries == 0,
         "product_live_residue"
