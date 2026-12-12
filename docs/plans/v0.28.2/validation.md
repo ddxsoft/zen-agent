@@ -17,7 +17,7 @@
 | `node scripts/probe-export-docx.mjs` | 0 | PASS：`PROBE_OK`，`footnotes=2`，`bytes=8592` |
 | `node examples/skills/book-export/scripts/export-book.mjs --book tests/fixtures/book-export --out <temp>/book.docx --force` | 0 | PASS：`chapters: 2`、`footnotes: 4`、`warnings: 1`，ZIP 校验通过（修复后复跑，结果不变） |
 | `zen skill catalog check book-export --json` | 4 | BLOCKED：`{"ok":false,"error":{"category":"service_unreachable","code":"UNAVAILABLE","message":"RPC failed (UNAVAILABLE): tcp connect error"}}` |
-| `git diff --check` | 2 | 只列既存 scratch 告警（见备注） |
+| `git diff --check` | 2 | 只列既存未提交改动（含 scratch 与文档）的空白/CRLF 告警（见备注） |
 
 ## 提交
 
@@ -74,16 +74,17 @@ warnings: 1
 ## Task 8 收口复跑
 
 - 日期：2026-12-13
-- 分支 / HEAD：`master` / `33ddfd5e`
+- 分支 / HEAD：`master` / 起点 `33ddfd5e`（Task 8 记录提交 `b3c0b719` 之后按评审意见复跑一次）
 - 环境：Windows，`node v22.15.1`（`C:\Program Files\nodejs\node.exe`），`zen` = `target\release\zen.exe`
-- 复跑方式：只运行下列命令，不改动代码、测试、夹具；工作区仍保留既存 scratch 改动（未纳入本次提交）。
+- 复跑方式：只运行下列命令，不改动代码、测试、夹具；工作区仍保留既存未提交改动（含 scratch 与文档，未纳入本次提交）。
+- 评审后复跑（第二次）：四条命令退出码与结论不变；探针 `bytes=8594`，夹具导出 9479 字节。字节数会随时间戳字符串浮动，不作为回归依据（见「备注」）。
 
 | # | 命令 | 退出码 | 一行结果 |
 | --- | --- | --- | --- |
-| 1 | `node --test scripts/tests/export-book.test.mjs` | 0 | `tests 46` / `pass 46` / `fail 0`；与 Task 7 记录一致 |
-| 2 | `node scripts/probe-export-docx.mjs` | 0 | `PROBE_OK`、`footnotes=2`、`bytes=8596`（Task 7 记录为 `bytes=8592`，见备注） |
-| 3 | `node examples\skills\book-export\scripts\export-book.mjs --book tests\fixtures\book-export --out $env:TEMP\book-export-final.docx --force` | 0 | `chapters: 2`、`footnotes: 4`、`warnings: 1`；产物 9479 字节，CLI 内置 ZIP/XML 校验未报错 |
-| 4 | `git diff --check` | 2 | 只报既存 scratch 的空白/CRLF 告警，未报告 `docs/plans/v0.28.2/validation.md` 或导出产物 |
+| 1 | `node --test scripts/tests/export-book.test.mjs` | 0 | `tests 46` / `pass 46` / `fail 0`；两次复跑结果一致 |
+| 2 | `node scripts/probe-export-docx.mjs` | 0 | `PROBE_OK`、`footnotes=2`、`bytes=8594`（本次观测值；该字节数非稳定指标，见「备注」） |
+| 3 | `node examples\skills\book-export\scripts\export-book.mjs --book tests\fixtures\book-export --out $env:TEMP\book-export-final.docx --force` | 0 | `chapters: 2`、`footnotes: 4`、`warnings: 1`；产物 9479 字节（本次观测值），CLI 内置 ZIP/XML 校验未报错 |
+| 4 | `git diff --check` | 2 | 只报既存未提交改动（含 scratch 与文档）的空白/CRLF 告警，未报告 `docs/plans/v0.28.2/validation.md` |
 | 附 | `zen skill catalog check book-export --json` | 4 | 仍为 `service_unreachable` / `UNAVAILABLE` / `RPC failed (UNAVAILABLE): tcp connect error`（非命令清单内的第 5 条，见备注） |
 
 命令 1 输出摘要：
@@ -105,7 +106,7 @@ warnings: 1
 PROBE_OK
 docx=E:\taiyi-soft\zen-agent\.zen-agent\skills\docx\node_modules\docx\dist\index.cjs
 jszip=E:\taiyi-soft\zen-agent\.zen-agent\skills\docx\node_modules\jszip\lib\index.js
-bytes=8596
+bytes=8594
 footnotes=2
 ```
 
@@ -119,7 +120,7 @@ footnotes: 4
 warnings: 1
 ```
 
-命令 4 输出：`.superpowers/sdd/task-1..5-brief.md` 的 `new blank line at EOF`，以及若干 scratch 文件的 `LF will be replaced by CRLF` 提示；退出码 2 是本仓库既存状态，不在本次任务文件上产生告警。
+命令 4 输出：`.superpowers/sdd/task-1..5-brief.md` 的 `new blank line at EOF`，以及既存未提交改动（含 scratch 与 `docs/operations/2026-12-12-personal-approval-trust-guide.md` 这类文档）的 `LF will be replaced by CRLF` 提示；退出码 2 是本仓库既存状态，不在本次任务文件上产生告警。
 
 `zen skill catalog check book-export --json` 输出：
 
@@ -143,8 +144,8 @@ BLOCKED 原因（引自 `docs/plans/v0.28.2/export-dogfooding.md`）：
 
 ### 后续项（本次未修改相关文件）
 
-- `docs/superpowers/plans/2026-12-13-book-export-docx.md` 仍有 2 处过期运行路径 `node scripts/export-book.mjs --book <book> ...`（HEAD 版本第 1304、1406 行，分别是 SKILL.md 草稿与指南草稿的 Run/导出段落）；现在正确写法是 `node <skill>/scripts/export-book.mjs ...`（本仓库具体路径 `examples/skills/book-export/scripts/export-book.mjs`）。
-- `docs/superpowers/specs/2026-12-13-book-export-docx-design.md` 的 `node <skill>/scripts/export-book.mjs ...`（第 177 行）写法正确，无需改动；但同文件第 298 行（§12 Skill 流程第 2 步）写的是 `node scripts/export-book.mjs --book <book> ...`，同样是过期的相对路径，建议与 plan 一并订正。
+- 过期运行路径（按字符串检索定位，不引用行号；工作区可能有未提交改动使行号漂移）：在 `docs/superpowers/plans/2026-12-13-book-export-docx.md` 与 `docs/superpowers/specs/2026-12-13-book-export-docx-design.md` 中检索 `node scripts/export-book.mjs` 即可找到残留位置——plan 里出现在 Task 7 草图（`SKILL.md` 内容草稿的 Run 段）和指南草稿的导出段，design spec 里出现在 §12 Skill 流程第 2 步。
+- 订正时的正确写法分两种场景：从已安装 skill 目录出发的可移植写法是 `node <skill>/scripts/export-book.mjs ...`；从本仓库根目录执行时必须用 `node examples/skills/book-export/scripts/export-book.mjs ...`（前者在仓库根目录不解析，后者就是本记录命令 3 所用的形式）。design spec §6 给出的 `node <skill>/scripts/export-book.mjs ...` 是可移植写法，本身正确，不需改动。`node scripts/export-book.mjs` 在两种场景下都无法解析到脚本，是真正的后续待订正项（本次未修改 plan 与 design spec 这两份文件）。
 
 ## 放行决定
 
@@ -156,8 +157,10 @@ BLOCKED 原因（引自 `docs/plans/v0.28.2/export-dogfooding.md`）：
 
 - 不改 Cargo 版本、不推送、不打标签。
 - 真实书稿结果见 `export-dogfooding.md`。
-- `git diff --check` 退出码 2，只报 `.superpowers/sdd/task-1..5-brief.md` 的「new blank line at EOF」及若干 scratch 文件的 CRLF 提示；这些文件是既存 scratch 改动，不属于本次 Task 7 交付，本次未修改也未提交它们。
+- 后续跟进项：`docs/superpowers/plans/2026-12-13-book-export-docx.md`（plan Task 7 草图，Run 段与指南段）与 `docs/superpowers/specs/2026-12-13-book-export-docx-design.md`（design spec §12 Skill 流程第 2 步）里仍写着 `node scripts/export-book.mjs --book <book> ...`；该相对写法从仓库根目录无法解析到脚本，属过期运行路径，需要订正（本次未修改这两份文件，见上文「后续项」，按字符串检索定位，不引用行号）。
+- 正确写法的准确表述：从已安装 skill 目录出发的可移植写法是 `node <skill>/scripts/export-book.mjs ...`；在本仓库根目录执行时它不解析，须写成完整仓库内路径 `node examples/skills/book-export/scripts/export-book.mjs ...`（本次命令 3 用的就是这一条）。
+- `git diff --check` 退出码 2，报的是既存未提交改动（含 scratch 与文档，例如 `docs/operations/2026-12-12-personal-approval-trust-guide.md` 等）的「new blank line at EOF」与 CRLF 提示；它们不属于本次导出交付，本次未修改也未提交。
 - `zen skill catalog check` 失败原因是本地服务不可达（`service_unreachable` / `UNAVAILABLE`），不是 skill 内容有问题；服务恢复后应重跑该命令。SKILL.md 的 frontmatter 已按 `name`/`description`/`version`/`category`/`tags` 格式手写核对。
 - 配置参考中所有默认值与范围已逐项对照 `build-docx.mjs` 的 `defaultConfig()` 与 `validateConfig()` 确认。
-- Task 8 复跑中探针 `bytes` 从 `8592` 变为 `8596`（`docx` 依赖文件未变，少量差异来自 ZIP 中 `docProps`/时间戳类元数据），脚注数与总长度仍一致；不视为回归。
+- 字节数不是稳定的回归信号：`scripts/probe-export-docx.mjs` 与导出 CLI 都没有给 `docx` 传固定的 `created`/`creator`，`docx` 会把当前时间写进 `docProps/core.xml` 的 `dcterms:created` / `dcterms:modified`，所以同一份内容每次构建的字节数会随日期时间字符串的长度浮动（约 ±N 字节）。实测：同一段探针代码连跑三次得 `8595`、`8592`、`8592`；夹具导出多次运行在 `9478`–`9479` 之间浮动。因此本记录不把任何历史字节数当作权威值，判断回归只看脚注数、章节数、CLI 内置 ZIP/XML 校验这几项。
 - 除夹具与探针外，还手工确认了 CLI 的错误路径：缺 `--book` → 退出 2；显式 `--config` 不存在 → `config_missing` 退出 1；输出已存在且无 `--force` → `error: output exists` 退出 1；输出写入失败 → `error: output_write: ...` 退出 1 且无栈；非法配置 → `config_invalid` 退出 1，多个问题以 `;` 拼接。
