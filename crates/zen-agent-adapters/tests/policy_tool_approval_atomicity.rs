@@ -228,7 +228,7 @@ fn workspace_session_fixture_with_grant_ttl(
     let (mut request, binding) = policy_fixture(now, root);
     request.session_id = session_id;
     let authorization_root = ResourceBinding::new(
-        root.to_string_lossy().into_owned(),
+        root.to_string_lossy().replace('\\', "/"),
         ResourceIdentity::linux(1, 1, 1, 1, None)?,
     )?;
     let resources = ResourceLimits::new(

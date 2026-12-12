@@ -30,3 +30,17 @@
 核对现有服务源代码和协议。回环监听器与对端套接字由服务端判断，可提供 `LocalInteractive` 分类。没有绑定操作员、动作、session、workspace、TTL、revision 和 epoch 的受保护验证方，现有审批 RPC 只处理普通审批。源码搜索 `grant_shell_trust|revoke_shell_trust|ConfirmTrust|[Ww]eb[Aa]uthn|UserConsentVerifier` 在服务、CLI、TUI 和协议目录无匹配，退出 `1`。
 
 真实 CLI/TUI 确认、取消、跨进程伪造和重放均缺少可运行的正向验证通道，信任新增计数及确认凭据隔离无实机结果。进程门槛要求该证据，保持进程信任关闭。
+
+## P0-3 文件 grant 签发、复用与降级
+
+基线为 `52b4c485`，包含 v0.27.3。人工 Session 路径 **PASS**。工作区信任探针 **BLOCKED**。
+
+| 命令 | 退出码 | 结果 |
+| --- | --- | --- |
+| `cargo test -p zen-agent-adapters --test policy_tool_approval_atomicity workspace_session` | 101 → 0 | Windows 夹具的路径分隔符触发规范校验，5 项失败。夹具使用规范路径后，5 项通过，包括 Session 签发、复用、撤销与过期。 |
+| `cargo test -p zen-agent-app --test tool_approval_runtime_smoke` | 0 | 42 项通过，包括写入、编辑、补丁、跨会话、ACP、调度、敏感路径和越界回归。 |
+| `cargo test -p zen-agent-app --features test-support --test v0280_workspace_trust_probe --test v0200_m6_ingress_origin_policy` | 101 → 0 | 历史 fixture 补齐当前个人数据库的 owner 迁移准备后，来源回归 5 项通过，真实 SQLite 审计故障探针 1 项通过。 |
+
+审计故障探针使用实际运行时与单独的 fenced SQLite。首次人工 Session 签发注入 `APPROVED` 审计写入失败，grant 计数为 0，文件不存在。撤除注入后同一请求签发成功。以同一数据库重启，原 session ID 可读。复用时注入 `CONSUMED` 审计写入失败，请求保持 `PENDING`、grant `use_count=0`、第二个文件不存在。
+
+当前提交入口仅依据监听器与对端是否回环，把普通回环客户端和本地交互客户端归为同一个来源。文件审批准入还会从持久化会话限制重建 `TrustedIngressContext`，未保留能证明本次本地交互的服务端凭据。ACP、频道、调度及远程来源已有独立限制；普通脚本与 CLI/TUI 在同一回环接口上的交互区分仍没有实证。按计划阈值，自动签发和复用不得启用。自动 grant ID、配置降级后的旧 grant 拒绝与重授新 ID 未验证。

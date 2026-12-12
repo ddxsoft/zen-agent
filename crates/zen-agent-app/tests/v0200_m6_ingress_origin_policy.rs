@@ -42,10 +42,8 @@ async fn historical_session_defaults_once_only_and_unclassified_submit_stays_res
 ) -> Result<()> {
     use std::str::FromStr;
     let directory = tempfile::tempdir()?;
-    let database_url = format!(
-        "sqlite://{}",
-        directory.path().join("runtime.sqlite3").display()
-    );
+    let database = directory.path().join("runtime.sqlite3");
+    let database_url = format!("sqlite://{}", database.display());
     let options =
         sqlx::sqlite::SqliteConnectOptions::from_str(&database_url)?.create_if_missing(true);
     let pool = sqlx::SqlitePool::connect_with(options).await?;
@@ -55,6 +53,7 @@ async fn historical_session_defaults_once_only_and_unclassified_submit_stays_res
         .bind(historical_id.to_string()).bind(directory.path().to_string_lossy().as_ref())
         .bind(directory.path().to_string_lossy().as_ref()).execute(&pool).await?;
     pool.close().await;
+    SqliteRuntimeStateStore::prepare_session_ownership(&database, true).await?;
     let store = SqliteRuntimeStateStore::connect(&database_url).await?;
     assert_eq!(
         store
