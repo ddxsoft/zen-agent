@@ -54,17 +54,16 @@ fn native_shell_product_source_contains_no_host_process_constructor() {
 
 #[test]
 fn tool_service_keeps_untyped_shell_calls_at_the_m6_admission_boundary() {
-    let source = std::fs::read_to_string(
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/app/services/tool.rs"),
-    )
-    .expect("tool service source");
+    let source = include_str!("../src/app/services/tool/container_dispatcher/mod.rs");
+    let process = include_str!("../src/app/services/tool/container_dispatcher/process.rs");
     let boundary = source
         .find("tool_call.tool_name == \"native.shell.run\"")
         .expect("typed shell authority boundary");
     let typed = source
         .find("execute_scoped_process_continuation")
         .expect("M6 typed continuation route");
-    assert!(source[typed..boundary].contains("execute_shell_one_shot(request)"));
+    assert!(typed < boundary);
+    assert!(process.contains("execute_shell_one_shot(request)"));
     let legacy_call = source[boundary..]
         .find("self.deps.executor.execute_tool(request)")
         .expect("non-process legacy executor call");

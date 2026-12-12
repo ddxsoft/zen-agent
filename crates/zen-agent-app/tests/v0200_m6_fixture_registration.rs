@@ -1,7 +1,28 @@
 use std::path::PathBuf;
 
-use zen_agent_app::{ConstrainedProcessDescriptorRegistrationForTest, RuntimeBuilder};
+use zen_agent_app::{
+    ConstrainedProcessDescriptorRegistrationForTest, RuntimeBuilder, RuntimeTestBuilder,
+};
 use zen_agent_domain::SecurityDigest;
+use zen_agent_ports::ToolSpecQuery;
+
+#[tokio::test]
+async fn default_runtime_does_not_register_the_constrained_fixture() -> anyhow::Result<()> {
+    let app = RuntimeTestBuilder::sqlite().build_app().await?;
+    let registered = app.list_registered_tools(ToolSpecQuery::all()).await?;
+    assert!(registered
+        .iter()
+        .any(|tool| tool.name == "native.shell.run"));
+    assert!(registered
+        .iter()
+        .all(|tool| tool.name != "constrained.snapshot.test"));
+
+    let visible = app.list_visible_tools_for_model().await?;
+    assert!(visible
+        .iter()
+        .all(|tool| tool.name != "constrained.snapshot.test"));
+    Ok(())
+}
 
 #[tokio::test]
 async fn explicit_fixture_registration_is_validated_without_docker_bootstrap() {
