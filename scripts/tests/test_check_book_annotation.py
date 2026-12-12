@@ -33,8 +33,66 @@ class ValidateSkillTests(unittest.TestCase):
             text = skill_md.read_text(encoding="utf-8")
             skill_md.write_text(text.replace("## Evidence", "## Sources"), encoding="utf-8")
             result = run("validate-skill", str(copy))
-            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
             self.assertIn("missing heading", result.stdout)
+
+    def test_demoted_heading_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            copy = Path(tmp) / "book-annotation"
+            shutil.copytree(SKILL, copy)
+            skill_md = copy / "SKILL.md"
+            text = skill_md.read_text(encoding="utf-8")
+            skill_md.write_text(text.replace("## Evidence", "### Evidence"), encoding="utf-8")
+            result = run("validate-skill", str(copy))
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            self.assertIn("missing heading ## Evidence", result.stdout)
+
+    def test_heading_only_inside_fence_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            copy = Path(tmp) / "book-annotation"
+            shutil.copytree(SKILL, copy)
+            skill_md = copy / "SKILL.md"
+            text = skill_md.read_text(encoding="utf-8")
+            text = text.replace("## Batch\n", "")
+            text += "\n```text\n## Batch\n```\n"
+            skill_md.write_text(text, encoding="utf-8")
+            result = run("validate-skill", str(copy))
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            self.assertIn("missing heading ## Batch", result.stdout)
+
+    def test_four_space_sources_block_does_not_crash(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            copy = Path(tmp) / "book-annotation"
+            shutil.copytree(SKILL, copy)
+            skill_md = copy / "SKILL.md"
+            text = skill_md.read_text(encoding="utf-8")
+            tags_block = "tags:\n  - annotation\n  - book\n  - citations\n"
+            sources_block = (
+                "sources:\n"
+                "    - source_id: S001\n"
+                "      locator: p.1\n"
+                '      quote: "示例"\n'
+                "      mode: direct\n"
+            )
+            self.assertIn(tags_block, text)
+            skill_md.write_text(text.replace(tags_block, sources_block), encoding="utf-8")
+            result = run("validate-skill", str(copy))
+            self.assertNotIn("Traceback", result.stderr)
+            self.assertIn(result.returncode, (0, 1), result.stdout + result.stderr)
+
+    def test_sources_entry_before_list_items_does_not_crash(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            copy = Path(tmp) / "book-annotation"
+            shutil.copytree(SKILL, copy)
+            skill_md = copy / "SKILL.md"
+            text = skill_md.read_text(encoding="utf-8")
+            tags_block = "tags:\n  - annotation\n  - book\n  - citations\n"
+            sources_block = 'sources:\n    quote: "示例"\n'
+            self.assertIn(tags_block, text)
+            skill_md.write_text(text.replace(tags_block, sources_block), encoding="utf-8")
+            result = run("validate-skill", str(copy))
+            self.assertNotIn("Traceback", result.stderr)
+            self.assertIn(result.returncode, (0, 1), result.stdout + result.stderr)
 
     def test_missing_frontmatter_fails(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -42,7 +100,7 @@ class ValidateSkillTests(unittest.TestCase):
             shutil.copytree(SKILL, copy)
             (copy / "SKILL.md").write_text("# no frontmatter\n", encoding="utf-8")
             result = run("validate-skill", str(copy))
-            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
             self.assertIn("frontmatter", result.stdout)
 
 
