@@ -1,6 +1,6 @@
 # 书稿个人导出（Word .docx）设计方案（v0.28.2）
 
-> **状态**：设计待审
+> **状态**：设计定稿
 > **功能版本**：`v0.28.2`；Cargo 版本与发行由发行流程决定
 > **范围**：`zen-personal` 的 `book-export` skill + Node 脚本；不改 Rust、不改 CLI/服务、不改审批
 > **前置**：v0.28.1 注释助手已静态交付（`40_notes/<id>.md` + 正文 `[^id]`；真实 dogfooding 仍 `BLOCKED`），见 [注释助手设计](2026-12-12-book-annotation-assistant-design.md)
@@ -120,7 +120,7 @@ book/
 
 ## 5. 版式配置
 
-默认读 `00_meta/export.json`；文件不存在时使用下表默认值。未知字段报错。
+默认读 `00_meta/export.json`；文件不存在时使用下表默认值。配置文件可以只写需要覆盖的字段，缺失字段用默认值；未知字段报错。
 
 ```json
 {
@@ -320,7 +320,7 @@ node --test scripts/tests/export-book.test.mjs
 30_draft/ch02/01.md
 40_notes/ch01-001.md
 40_notes/ch01-002.md
-40_notes/ch02-001.md
+40_notes/ch01-003.md
 40_notes/ch02-999.md        # 未被引用，只警告
 ```
 
