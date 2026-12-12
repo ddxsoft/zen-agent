@@ -75,6 +75,7 @@ impl Transport {
         path: &str,
         body: Value,
         deadline: OffsetDateTime,
+        authorize: Option<zen_agent_ports::WebDispatchAuthorization<'_>>,
     ) -> Result<Value> {
         if !matches!(path, "/search" | "/extract") {
             return Err(zen_agent_domain::invalid_argument().into());
@@ -85,6 +86,7 @@ impl Transport {
             deadline,
             &self.config.profile().credential_ref,
             Authentication::Tavily,
+            authorize,
         )
         .await
     }
@@ -102,6 +104,7 @@ impl Transport {
             deadline,
             credential_ref.as_str(),
             Authentication::Brave,
+            None,
         )
         .await
     }
@@ -113,6 +116,7 @@ impl Transport {
         deadline: OffsetDateTime,
         credential: &str,
         auth: Authentication,
+        authorize: Option<zen_agent_ports::WebDispatchAuthorization<'_>>,
     ) -> Result<Value> {
         self.retained.store(0, Ordering::SeqCst);
         if !self.config.profile().enabled {
@@ -129,7 +133,7 @@ impl Transport {
         // One monotonic deadline covers secret resolution, connection and every body chunk.
         tokio::time::timeout(
             remaining,
-            self.send(path, body, remaining, credential, auth),
+            self.send(path, body, remaining, credential, auth, authorize),
         )
         .await
         .map_err(|_| failure("web.timeout"))?
@@ -141,6 +145,7 @@ impl Transport {
         remaining: Duration,
         credential: &str,
         auth: Authentication,
+        authorize: Option<zen_agent_ports::WebDispatchAuthorization<'_>>,
     ) -> Result<Value> {
         let credential_ref =
             CredentialReference::new(credential).map_err(|_| failure("web.credential_rejected"))?;
@@ -160,6 +165,9 @@ impl Transport {
                 request.header("X-Subscription-Token", header)
             }
         };
+        if let Some(authorize) = authorize {
+            authorize.await?;
+        }
         let mut response = request
             .json(&body)
             .timeout(remaining)

@@ -640,12 +640,15 @@ impl ControlPlaneGrpc {
         &self,
         stopping: tokio_util::sync::CancellationToken,
     ) -> Result<Option<tokio::task::JoinHandle<()>>> {
-        use zen_agent_ports::{ClaimChild, SubagentRunStorePort};
+        use zen_agent_ports::{ClaimChild, ClaimResearchResume, SubagentRunStorePort};
         let app = self.app.clone();
         let store = self.provider_profiles.clone();
         let stop = stopping;
         let subagents = self.subagents.clone();
-        store.reconcile_children(time::OffsetDateTime::now_utc(), subagents.enabled, true).await?;
+        let research_enabled = subagents.enabled && subagents.research_enabled;
+        store
+            .reconcile_children(time::OffsetDateTime::now_utc(), subagents.enabled, research_enabled, true)
+            .await?;
         Ok(if !subagents.enabled {
             None
         } else {
@@ -659,12 +662,12 @@ impl ControlPlaneGrpc {
                         _ = stop.cancelled() => break,
                         finished = active.join_next(), if !active.is_empty() => {
                             if let Some(Err(error)) = finished {
-                                tracing::warn!(%error, "delegated child worker failed");
+                                tracing::warn!(%error, "delegated worker failed");
                             }
                         }
                         _ = interval.tick() => {
                             let now = time::OffsetDateTime::now_utc();
-                            if let Err(error) = store.reconcile_children(now, true, false).await {
+                            if let Err(error) = store.reconcile_children(now, true, research_enabled, false).await {
                                 tracing::warn!(%error, "delegated child reconciliation failed");
                                 continue;
                             }
@@ -688,10 +691,30 @@ impl ControlPlaneGrpc {
                                     }
                                 });
                             }
+                            while research_enabled && active.len() < subagents.max_running as usize && !stop.is_cancelled() {
+                                let lease = match store.claim_research_resume(ClaimResearchResume {
+                                    now: time::OffsetDateTime::now_utc(),
+                                    worker,
+                                    lease_secs: subagents.lease_secs as u32,
+                                }).await {
+                                    Ok(Some(lease)) => lease,
+                                    Ok(None) => break,
+                                    Err(error) => {
+                                        tracing::warn!(%error, "research resume claim failed");
+                                        break;
+                                    }
+                                };
+                                let (app, stop) = (app.clone(), stop.clone());
+                                active.spawn(async move {
+                                    if let Err(error) = app.execute_research_resume(lease, stop).await {
+                                        tracing::warn!(%error, "research resume execution ended");
+                                    }
+                                });
+                            }
                         }
                     }
                 }
-                if let Err(error) = store.reconcile_children(time::OffsetDateTime::now_utc(), false, false).await {
+                if let Err(error) = store.reconcile_children(time::OffsetDateTime::now_utc(), false, research_enabled, false).await {
                     tracing::warn!(%error, "delegated child shutdown reconciliation failed");
                 }
                 while active.join_next().await.is_some() {}

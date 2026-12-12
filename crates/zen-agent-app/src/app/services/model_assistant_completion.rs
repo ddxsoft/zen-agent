@@ -76,6 +76,17 @@ impl FinalAssistantCompletionInput {
 
 #[async_trait]
 pub(crate) trait ModelAssistantCompletionRuntimePort: Sync {
+    async fn persist_research_resume_completion(
+        &self,
+        _session: &SessionRecord,
+        _task: TaskRecord,
+        _turn: &TurnExecutionContext,
+        _assistant_text: String,
+        _next: &mut i64,
+    ) -> Result<ToolExecutionAppOutcome> {
+        anyhow::bail!("subagent.disabled")
+    }
+
     async fn append_final_assistant_event(
         &self,
         session: &SessionRecord,
@@ -202,18 +213,30 @@ impl ModelAssistantCompletionService {
             completion_reason,
             write_assistant_delta,
         } = input;
-        let outcome = match Self::persist_final_assistant_turn(
-            runtime,
-            &session,
-            executing_task,
-            task_events,
-            next_sequence_no,
-            assistant_text,
-            completion_reason,
-            write_assistant_delta,
-        )
-        .await
-        {
+        let persisted = if turn_context.research_resume().is_some() {
+            runtime
+                .persist_research_resume_completion(
+                    &session,
+                    executing_task,
+                    &turn_context,
+                    assistant_text,
+                    next_sequence_no,
+                )
+                .await
+        } else {
+            Self::persist_final_assistant_turn(
+                runtime,
+                &session,
+                executing_task,
+                task_events,
+                next_sequence_no,
+                assistant_text,
+                completion_reason,
+                write_assistant_delta,
+            )
+            .await
+        };
+        let outcome = match persisted {
             Ok(outcome) => outcome,
             Err(error) => {
                 runtime.quarantine_foreground_turn(&turn_context);

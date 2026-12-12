@@ -9,7 +9,7 @@ use zen_agent_domain::{
 };
 use zen_agent_ports::{
     ChatCompletionWithUsage, ChatModelCapabilityMetadata, ChatModelStream, ModelAttemptContext,
-    NormalizedProviderUsage,
+    ModelDispatchAuthorization, NormalizedProviderUsage,
 };
 
 use crate::{
@@ -20,7 +20,7 @@ use crate::{
     },
 };
 
-pub(crate) struct ModelChatRequestInput {
+pub(crate) struct ModelChatRequestInput<'a> {
     pub session_id: SessionId,
     pub task_id: String,
     pub turn_id: String,
@@ -29,6 +29,8 @@ pub(crate) struct ModelChatRequestInput {
     pub attempt: ModelAttemptContext,
     pub tool_name_projection: ToolNameProjectionSnapshot,
     pub buffer_assistant_output: bool,
+    pub bounded_output_tokens: Option<u32>,
+    pub authorize_bounded_dispatch: Option<ModelDispatchAuthorization<'a>>,
 }
 
 #[derive(Debug)]
@@ -67,6 +69,13 @@ pub(crate) trait ModelChatRequestRuntimePort: Sync {
         request: ChatCompletionRequest,
         attempt: &ModelAttemptContext,
     ) -> Result<ChatCompletionWithUsage>;
+
+    async fn complete_bounded_model_request(
+        &self, _request: ChatCompletionRequest, _attempt: &ModelAttemptContext, _max_output: u32,
+        _authorize: Option<ModelDispatchAuthorization<'_>>,
+    ) -> Result<ChatCompletionWithUsage> {
+        anyhow::bail!("subagent.model_route_unavailable")
+    }
 
     async fn stream_model_request(
         &self,
@@ -156,7 +165,7 @@ fn validated_completed_tool_call(
 impl ModelChatRequestService {
     pub(crate) async fn execute_chat_model_request<R>(
         runtime: &R,
-        input: ModelChatRequestInput,
+        input: ModelChatRequestInput<'_>,
         next_sequence_no: &mut i64,
     ) -> Result<ChatCompletionResult>
     where
@@ -179,10 +188,11 @@ impl ModelChatRequestService {
             invocation_id: input.attempt.identity.attempt_id.clone(),
             estimated_input_units: request_estimate.total_input_units,
         };
-        if !input.attempt.route.supports_streaming || !runtime.model_supports_streaming() {
-            let completed = runtime
-                .complete_model_request(input.request, &input.attempt)
-                .await?;
+        if input.bounded_output_tokens.is_some() || !input.attempt.route.supports_streaming || !runtime.model_supports_streaming() {
+            let completed = match input.bounded_output_tokens {
+                Some(cap)=>runtime.complete_bounded_model_request(input.request,&input.attempt,cap,input.authorize_bounded_dispatch).await?,
+                None=>runtime.complete_model_request(input.request,&input.attempt).await?,
+            };
             if let Some(usage) = completed.usage {
                 runtime
                     .record_stream_provider_usage(
@@ -209,6 +219,8 @@ impl ModelChatRequestService {
             request,
             tool_name_projection,
             buffer_assistant_output,
+            bounded_output_tokens: _,
+            authorize_bounded_dispatch: _,
         } = input;
         let mut stream = runtime.stream_model_request(request, &attempt).await?;
         let mut channel_stream_supervisor = if buffer_assistant_output {

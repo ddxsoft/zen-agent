@@ -28,7 +28,7 @@ pub(crate) async fn dispatch_chat_typed(context: &CommandContext, args: ChatArgs
             session_id,
             message,
             args.skill_names,
-            false,
+            None,
             zen_agent_client::ChatEventLoopConfig {
                 event_mode: args.event_mode.into(),
                 ..Default::default()
@@ -106,7 +106,7 @@ pub(super) async fn submit_ask_once(
     skill_names: Vec<String>,
     stream: bool,
     stream_limit: usize,
-    readonly_subagents: bool,
+    subagent_preset: Option<crate::args::SubagentPresetArg>,
 ) -> CommandResult {
     if stream {
         return super::stream::submit_streamed_prompt(
@@ -114,7 +114,7 @@ pub(super) async fn submit_ask_once(
             session_id,
             prompt_text,
             skill_names,
-            readonly_subagents,
+            subagent_preset,
             zen_agent_client::ChatEventLoopConfig {
                 batch_limit: stream_limit.clamp(1, 256),
                 ..Default::default()
@@ -188,7 +188,9 @@ pub(crate) async fn dispatch_ask_typed(context: &CommandContext, args: AskArgs) 
         args.skill_names,
         args.stream,
         args.stream_limit,
-        args.subagent_preset.is_some(),
+        args.parallel_research
+            .then_some(crate::args::SubagentPresetArg::WebResearch)
+            .or(args.subagent_preset),
     )
     .await
 }
@@ -216,7 +218,7 @@ pub(crate) async fn dispatch_ask_batch(
                     skill_names,
                     stream,
                     stream_limit,
-                    false,
+                    None,
                 )
                 .await
             }

@@ -65,6 +65,14 @@ impl<'a> From<&'a WebRetrievalProfileConfig> for WebApprovalProfile<'a> {
     }
 }
 impl WebAdmission {
+    pub(crate) async fn fixed_tavily_configuration_digest(&self)->Result<String,RetrievalError>{
+        let profile=self.profile.as_ref().filter(|p|p.enabled && p.provider=="tavily" && p.search_routing.is_none())
+            .ok_or_else(||RetrievalError::new("web.provider_qualification_required"))?;
+        let config=ValidatedWebConfig::try_from(profile)?;
+        let metadata=self.ready_credential(&profile.credential_ref,WebSearchProvider::Tavily).await?;
+        digest(&(WebApprovalProfile::from(config.profile()),metadata.credential_ref,metadata.kind,
+            metadata.scope,metadata.source,metadata.state,metadata.rotation_hint))
+    }
     pub(crate) fn new(
         profile: Option<WebRetrievalProfileConfig>,
         credentials: Arc<dyn CredentialPoolPort>,
@@ -88,6 +96,24 @@ impl WebAdmission {
         input: &RetrievalToolInput,
         route: Option<super::search_routing::SelectedSearchRoute<'_>>,
     ) -> Result<AdmittedWebInput, RetrievalError> {
+        self.check_with_scope(context, input, route, false).await
+    }
+
+    pub(super) async fn check_delegated(
+        &self,
+        context: &ToolExecutionContext,
+        input: &RetrievalToolInput,
+    ) -> Result<AdmittedWebInput, RetrievalError> {
+        self.check_with_scope(context, input, None, true).await
+    }
+
+    async fn check_with_scope(
+        &self,
+        context: &ToolExecutionContext,
+        input: &RetrievalToolInput,
+        route: Option<super::search_routing::SelectedSearchRoute<'_>>,
+        delegated: bool,
+    ) -> Result<AdmittedWebInput, RetrievalError> {
         // This internal component is called after policy/approval by the M4 runtime.
         // Network capability and readiness alone do not grant approval or dispatch.
         let profile = self
@@ -102,7 +128,11 @@ impl WebAdmission {
         let provider = route.as_ref().map_or(WebSearchProvider::Tavily, |route| route.provider);
         let (input, estimated_credits) = match input {
             RetrievalToolInput::WebSearch(input) => {
-                let normalized = input.clone().normalized()?;
+                let normalized = if delegated {
+                    input.clone().normalized_for_delegation()?
+                } else {
+                    input.clone().normalized()?
+                };
                 if route.is_none() && normalized.search_provider == Some(WebSearchProvider::Brave) {
                     return Err(RetrievalError::new("web.provider_qualification_required"));
                 }

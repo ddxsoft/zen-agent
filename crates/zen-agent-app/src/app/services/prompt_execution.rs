@@ -206,6 +206,8 @@ impl PromptExecutionEngine {
             anyhow::ensure!(matches!(branch, PreparedTaskSubmitBranch::Model), "subagent.foreground_required");
             executor.ensure_subagents_available()?;
         }
+        let parallel_research=subagent_preset==Some(zen_agent_domain::SubagentPreset::WebResearch);
+        if parallel_research { executor.ensure_parallel_research_available()?; }
         let reserved_foreground = if matches!(branch, PreparedTaskSubmitBranch::Background { .. }) {
             None
         } else {
@@ -231,12 +233,12 @@ impl PromptExecutionEngine {
             let research = matches!(branch, PreparedTaskSubmitBranch::Model)
                 && crate::retrieval::research_run::explicitly_selected(&skill_names, &skill_resolution);
             if research {
-                anyhow::ensure!(subagent_preset.is_none(), "subagent.readonly_research_conflict");
+                anyhow::ensure!(subagent_preset!=Some(zen_agent_domain::SubagentPreset::Readonly), "subagent.readonly_research_conflict");
                 executor.ensure_research_workflow_available()?;
             }
             let prompt_context = executor
                 .load_submit_prompt_context(PreparedSubmitPromptContextInput {
-                    allow_llm_compaction: !remote,
+                    allow_llm_compaction: !remote && !parallel_research,
                     session: session.clone(),
                 })
                 .await?;
@@ -285,7 +287,9 @@ impl PromptExecutionEngine {
                     skill_section_selected: None,
                 })
                 .await?;
-            if research {
+            if parallel_research {
+                executor.start_parallel_research_root(&session,&planned_task).await?;
+            } else if research {
                 executor.start_research_run(&session, &planned_task).await?;
             }
             if let PreparedTaskSubmitBranch::Background {

@@ -25,6 +25,11 @@ pub(crate) struct ModelLoopContextSignalInput {
 
 #[async_trait]
 pub(crate) trait ModelLoopContextRuntimePort: Sync {
+    async fn allows_auxiliary_model_calls(
+        &self,
+        session: &SessionRecord,
+        task: &TaskRecord,
+    ) -> Result<bool>;
     async fn resolve_model_loop_frontier_policy(
         &self,
         workspace_id: &str,
@@ -242,6 +247,9 @@ impl ModelLoopContextService {
                 tool_output_projections.push(projection);
             }
         }
+        let allow_auxiliary_model_calls = runtime
+            .allows_auxiliary_model_calls(&session, &executing_task)
+            .await?;
         let reduction_policy = runtime
             .context_reduction_policy_for_workspace(&session.workspace_id)
             .await?;
@@ -257,7 +265,7 @@ impl ModelLoopContextService {
             tool_output_projections,
             request_tools,
             Some(runtime.transcript_llm_projection_store()),
-            Some(runtime.transcript_llm_summarizer(session.owner_id)),
+            allow_auxiliary_model_calls.then(|| runtime.transcript_llm_summarizer(session.owner_id)),
             runtime.transcript_llm_breaker_policy(),
             runtime.transcript_llm_provider_label(),
             runtime.transcript_llm_model_label(&reduction_policy),
@@ -266,6 +274,7 @@ impl ModelLoopContextService {
         let protected_suffix_len = active_tool_chain_suffix_len(&applied_reduction.messages);
         let mut semantic = runtime.semantic_fold_runtime_dependencies();
         semantic.token_owner = Some(session.owner_id);
+        semantic.config.enabled &= allow_auxiliary_model_calls;
         crate::app::frontier_rollout::apply_frontier_rollout_to_messages(
             &mut applied_reduction.messages,
             &mut trace,

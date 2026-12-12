@@ -89,6 +89,8 @@ struct ActiveTurnEntry {
     project_id: OnceLock<Option<zen_agent_domain::ProjectId>>,
     history_grant: OnceLock<crate::history::access::HistoryTurnGrant>,
     web_research_turn: OnceLock<crate::retrieval::research_grant::VerifiedWebResearchTurn>,
+    delegated_research: OnceLock<crate::retrieval::research_run::DelegatedResearch>,
+    research_resume: OnceLock<zen_agent_ports::ResearchResumeLease>,
     research_visible_evidence: Mutex<crate::retrieval::research_evidence::VisibleEvidence>,
     history_references: Mutex<Vec<crate::history::references::HistoryReferenceStore>>,
 }
@@ -171,6 +173,27 @@ impl TurnExecutionContext {
             let _ = self.entry.project_id.set(session.project_id);
         }
         Ok(())
+    }
+
+    pub(crate) fn bind_delegated_research(
+        &self,
+        research: crate::retrieval::research_run::DelegatedResearch,
+    ) -> Result<()> {
+        self.entry.delegated_research.set(research)
+            .map_err(|_| anyhow!("subagent.research_already_bound"))
+    }
+
+    pub(crate) fn delegated_research(&self) -> Option<&crate::retrieval::research_run::DelegatedResearch> {
+        self.entry.delegated_research.get()
+    }
+
+    pub(crate) fn bind_research_resume(&self, lease: zen_agent_ports::ResearchResumeLease) -> Result<()> {
+        self.entry.research_resume.set(lease)
+            .map_err(|_| anyhow!("subagent.resume_conflict"))
+    }
+
+    pub(crate) fn research_resume(&self) -> Option<&zen_agent_ports::ResearchResumeLease> {
+        self.entry.research_resume.get()
     }
 
     pub(crate) fn set_research_visible_evidence(
@@ -549,6 +572,8 @@ impl TurnCancellationRegistry {
             project_id: OnceLock::new(),
             history_grant: OnceLock::new(),
             web_research_turn: OnceLock::new(),
+            delegated_research: OnceLock::new(),
+            research_resume: OnceLock::new(),
             research_visible_evidence: Mutex::default(),
             history_references: Mutex::new(Vec::new()),
         });
@@ -761,10 +786,14 @@ impl TurnCancellationRegistry {
     pub(crate) fn abandon(&self, context: &TurnExecutionContext) {
         context.entry.revoke_history();
         let mut state = self.state.lock().unwrap();
-        state.active_by_turn.remove(&context.entry.key);
-        state
-            .active_by_session
-            .remove(&context.entry.key.session_id);
+        if state
+            .active_by_turn
+            .get(&context.entry.key)
+            .is_some_and(|entry| Arc::ptr_eq(entry, &context.entry))
+        {
+            state.active_by_turn.remove(&context.entry.key);
+            state.active_by_session.remove(&context.entry.key.session_id);
+        }
     }
 
     /// Drop any in-memory active turn for `session_id` so a later `register` can proceed.

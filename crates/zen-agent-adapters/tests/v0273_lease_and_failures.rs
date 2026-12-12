@@ -224,7 +224,7 @@ async fn v0273_recovery_matrix() -> Result<()> {
     };
     let first = store.claim_child(claim.clone()).await?.unwrap();
     claim.now += Duration::seconds(31);
-    store.reconcile_children(claim.now, true, false).await?;
+    store.reconcile_children(claim.now, true, false, false).await?;
     let second = store.claim_child(claim.clone()).await?.unwrap();
     assert_eq!(first.child_id, second.child_id);
     assert_eq!(first.generation + 1, second.generation);
@@ -253,7 +253,7 @@ async fn v0273_recovery_matrix() -> Result<()> {
     assert!(outcomes.contains(&DispatchCommit::Granted));
     assert!(outcomes.contains(&DispatchCommit::AlreadyCommitted));
     claim.now += Duration::seconds(31);
-    store.reconcile_children(claim.now, true, false).await?;
+    store.reconcile_children(claim.now, true, false, false).await?;
     assert!(store.claim_child(claim.clone()).await?.is_none());
     let (state, lifecycle, used): (String, String, i64) = sqlx::query_as(
         "SELECT r.state, t.lifecycle_state, b.consumed FROM subagent_runs r

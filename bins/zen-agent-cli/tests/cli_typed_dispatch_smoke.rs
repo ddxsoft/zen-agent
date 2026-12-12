@@ -32,6 +32,7 @@ async fn conversation_session_task_return_typed_outcomes() -> anyhow::Result<()>
             skill_names: Vec::new(),
             stream: false,
             subagent_preset: None,
+            parallel_research: false,
             stream_limit: 16,
         }),
     )

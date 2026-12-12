@@ -35,10 +35,32 @@ pub struct ResearchRunKey {
     pub session_id: String,
     pub task_id: String,
     pub turn_id: String,
+    /// Only constructed from the trusted current child lease, never model input.
+    pub child_authority: Option<ResearchChildAuthority>,
+    /// The resume worker must supply its own lease, since task and turn IDs survive retries.
+    pub resume_lease: Option<crate::ResearchResumeLease>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ResearchChildAuthority {
+    pub credential_id: uuid::Uuid,
+    pub worker: uuid::Uuid,
+    pub generation: i64,
+}
+
+impl ResearchChildAuthority {
+    pub fn from_lease(lease: &crate::ChildLease) -> Result<Self> {
+        Ok(Self {
+            credential_id: lease.credential_id.ok_or_else(|| anyhow::anyhow!("subagent.credential_required"))?,
+            worker: lease.worker,
+            generation: lease.generation,
+        })
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ResearchRunUsage {
+    pub root_task_id: Option<String>,
     pub started_at: OffsetDateTime,
     pub expires_at: OffsetDateTime,
     pub ended_at: Option<OffsetDateTime>,
@@ -70,6 +92,14 @@ pub trait ResearchRunStorePort: Send + Sync {
         key: &ResearchRunKey,
         now: OffsetDateTime,
     ) -> Result<u32>;
+
+    /// Parallel parent attempts use the durable allocation, including retries.
+    /// None is returned for ordinary research; a duplicate attempt is rejected.
+    async fn commit_parent_research_attempt(
+        &self, _key: &ResearchRunKey, _attempt_id: &str, _now: OffsetDateTime,
+    ) -> Result<Option<zen_agent_domain::SubagentResourceLimit>> {
+        anyhow::bail!("research.state_unavailable")
+    }
 
     /// Each estimate occupies its provider part index. Zero denotes a cache hit.
     async fn reserve_research_run_call(

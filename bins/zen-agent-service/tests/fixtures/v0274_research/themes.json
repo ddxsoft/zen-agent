@@ -1,0 +1,34 @@
+[
+  {
+    "id": "P01",
+    "question": "Compare Rust Cargo's locked builds with npm's clean installation.",
+    "required_facts": ["Cargo.lock", "package-lock.json"],
+    "scope_difference": false,
+    "sources": [
+      {
+        "url": "https://doc.rust-lang.org/cargo/commands/cargo-build.html",
+        "passage": "Cargo build with --locked requires the existing Cargo.lock to remain unchanged."
+      },
+      {
+        "url": "https://docs.npmjs.com/cli/v11/commands/npm-ci",
+        "passage": "npm ci uses package-lock.json and exits if the lockfile and package manifest disagree."
+      }
+    ]
+  },
+  {
+    "id": "P02",
+    "question": "分别说明 SQLite WAL 与 PostgreSQL MVCC 如何支持并发读取。",
+    "required_facts": ["WAL", "MVCC"],
+    "scope_difference": false,
+    "sources": [
+      {
+        "url": "https://www.sqlite.org/wal.html",
+        "passage": "SQLite WAL 模式允许读事务和写事务同时执行。"
+      },
+      {
+        "url": "https://www.postgresql.org/docs/17/mvcc-intro.html",
+        "passage": "PostgreSQL MVCC 为读事务提供一致的数据库快照。"
+      }
+    ]
+  }
+]

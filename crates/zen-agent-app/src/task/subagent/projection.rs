@@ -8,7 +8,7 @@ use zen_agent_domain::{
     ModelMessage, ModelToolCall, SessionRecord, SubagentPreset, SubagentResourceLimit, TaskId,
     TaskRecord, SUBAGENT_READONLY_TOOLS,
 };
-use zen_agent_ports::{CreateDelegatedPlan, DelegatedExecutionLimits, DelegationParent};
+use zen_agent_ports::{CreateDelegatedPlan, DelegatedExecutionLimits, DelegationParent, ResearchResultEvidenceRequest};
 
 use crate::{
     app::{
@@ -29,6 +29,10 @@ struct Spawn {
     #[serde(default)]
     context: String,
     preset: SubagentPreset,
+    #[serde(default)]
+    include_domains: Vec<String>,
+    #[serde(default)]
+    exclude_domains: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -52,6 +56,9 @@ struct ResultPage {
     #[serde(default)]
     offset: usize,
     limit: Option<usize>,
+    #[serde(default)]
+    evidence_offset: usize,
+    evidence_limit: Option<usize>,
 }
 
 #[derive(Deserialize)]
@@ -118,15 +125,30 @@ impl RuntimeArchitecture {
         call: &ModelToolCall,
         visible_names: &[String],
     ) -> Result<Value> {
-        let parent = self
-            .active_subagent_parent(session, turn)
-            .await?
-            .filter(|parent| parent.task_id == task.task_id)
-            .context("subagent.not_found_or_forbidden")?;
         ensure!(
             visible_names.contains(&call.tool_name),
             "subagent.not_found_or_forbidden"
         );
+        let (parent, evidence_parent, preset) = if let Some(lease) = turn.research_resume() {
+            ensure!(crate::task::subagent::resume::resume_tool(&call.tool_name), "subagent.not_found_or_forbidden");
+            let key = crate::retrieval::research_run::run_key_for_turn(session, task, Some(turn));
+            self.check_research_resume(&key).await?;
+            let original = self.research_resume_parent(lease, session).await?;
+            let recipient = DelegationParent {
+                task_id: task.task_id.clone(),
+                session_id: session.session_id.clone(),
+                turn_id: lease.turn_id,
+                owner_id: session.owner_id.0,
+            };
+            (original, recipient, SubagentPreset::WebResearch)
+        } else {
+            let parent = self.active_subagent_parent(session, turn).await?
+                .filter(|parent| parent.task_id == task.task_id)
+                .context("subagent.not_found_or_forbidden")?;
+            let preset = self.task_graph_store().active_subagent_parent_preset(&parent, OffsetDateTime::now_utc())
+                .await?.context("subagent.not_found_or_forbidden")?;
+            (parent.clone(), parent, preset)
+        };
         ensure!(
             self.permits_subagent_tool(session, task, &call.tool_name)
                 .await?,
@@ -138,8 +160,9 @@ impl RuntimeArchitecture {
             .as_ref()
             .context("subagent.unavailable")?;
         let config = &self.options().subagents;
-        let task_deadline =
-            task.created_at + time::Duration::seconds(config.child_wall_clock_secs as i64);
+        let task_deadline = if preset==SubagentPreset::WebResearch {
+            task.created_at + time::Duration::minutes(30)
+        } else { task.created_at + time::Duration::seconds(config.child_wall_clock_secs as i64) };
         let remaining =
             Duration::try_from(task_deadline - OffsetDateTime::now_utc()).unwrap_or_default();
         ensure!(!remaining.is_zero(), "subagent.parent_deadline");
@@ -148,7 +171,7 @@ impl RuntimeArchitecture {
             "native.agent.spawn" => {
                 let input: Spawn = parse(&call.arguments_json)?;
                 ensure!(
-                    input.preset == SubagentPreset::Readonly,
+                    input.preset == preset,
                     "subagent.invalid_preset"
                 );
                 self.begin_spawn(parent, task_deadline, input, call, turn, visible_names)
@@ -196,7 +219,23 @@ impl RuntimeArchitecture {
                     .await?;
                 tracing::info!(target: "zen_agent::subagents", event = "subagent.result.projected",
                     parent_id = %parent.task_id.0, child_id = %input.child_id.0, offset = page.offset);
-                json!({"untrusted_result": page})
+                if page.result.preset == SubagentPreset::WebResearch {
+                    let evidence = store.project_research_result_evidence(
+                        &evidence_parent,
+                        &input.child_id,
+                        ResearchResultEvidenceRequest {
+                            offset: input.evidence_offset,
+                            limit: input.evidence_limit.unwrap_or(1),
+                            result_tool_call_id: &call.tool_call_id,
+                            now: OffsetDateTime::now_utc(),
+                        },
+                    ).await?;
+                    json!({"untrusted_result": page, "pages": evidence.pages,
+                        "child_id": evidence.child_id, "generation": evidence.generation,
+                        "result_ref": evidence.result_ref, "next_evidence_offset": evidence.next_evidence_offset})
+                } else {
+                    json!({"untrusted_result": page})
+                }
             }
             "native.agent.cancel" => {
                 let input: Cancel = parse(&call.arguments_json)?;
@@ -236,24 +275,35 @@ impl RuntimeArchitecture {
             .min(input_tokens);
         let child_input_tokens = input_tokens.min(MAX_CHILD_INPUT_TOKENS_PER_STEP);
         let config = &self.options().subagents;
-        let parent_steps: u32 = self
+        let is_research=input.preset==SubagentPreset::WebResearch;
+        let parent_steps: u32 = if is_research { zen_agent_domain::ResearchBudget::PARENT.model_steps } else { self
             .options()
             .max_model_tool_turns
             .unwrap_or(8)
             .max(1)
-            .try_into()?;
-        let child_steps = config.child_model_steps.min(parent_steps);
+            .try_into()? };
+        let child_steps = if is_research { zen_agent_domain::ResearchBudget::CHILD.model_steps } else { config.child_model_steps.min(parent_steps) };
         let mut model_route = serde_json::to_value(&route)?;
         if let Some(scope) = zen_agent_ports::current_model_route_scope() {
             model_route["delegated_scope"] = serde_json::to_value(scope)?;
         }
-        let allowed_tools = SUBAGENT_READONLY_TOOLS
-            .into_iter()
+        let allowed:&[&str]=if is_research{&zen_agent_domain::SUBAGENT_WEB_RESEARCH_TOOLS}else{&SUBAGENT_READONLY_TOOLS};
+        let allowed_tools = allowed.iter().copied()
             .filter(|name| visible_names.iter().any(|visible| visible == name))
             .map(str::to_owned)
             .collect();
         let deadline_us = (deadline.unix_timestamp_nanos() / 1000).try_into()?;
         let expires = deadline.min(now + time::Duration::seconds(300));
+        let research=if is_research{
+            ensure!(route==self.chat_model().primary_route(),"subagent.model_route_unavailable");
+            let mut scope=self.parallel_research_scope().await?;
+            scope.include_domains=input.include_domains;
+            scope.exclude_domains=input.exclude_domains;
+            Some(scope.normalized()?)
+        }else{
+            ensure!(input.include_domains.is_empty() && input.exclude_domains.is_empty(),"subagent.invalid_arguments");
+            None
+        };
         let request = CreateDelegatedPlan {
             parent: parent.clone(),
             tool_call_id: call.tool_call_id.clone(),
@@ -281,6 +331,7 @@ impl RuntimeArchitecture {
             now,
             expires_at_us: (expires.unix_timestamp_nanos() / 1000).try_into()?,
             max_children: config.max_children,
+            research,
         };
         let store = self.task_graph_store();
         let pending = store.create_delegated_plan_atomically(request).await?;

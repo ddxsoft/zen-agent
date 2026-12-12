@@ -1,5 +1,6 @@
 #[allow(unused_imports)]
 use super::*;
+use crate::session::workflow::llm_compaction_integration::LlmCompactionSummarizer;
 
 impl RuntimeArchitecture {
     pub(super) async fn record_submit_skill_context(
@@ -110,6 +111,7 @@ impl RuntimeArchitecture {
         pressure_input: PromptPressureInput,
         knowledge_deadline: time::OffsetDateTime,
         knowledge_cancellation: tokio_util::sync::CancellationToken,
+        allow_auxiliary_model_calls: bool,
     ) -> anyhow::Result<crate::session::context_service::PromptContextSnapshot> {
         let skill_blocks = skill_resolution
             .attached
@@ -125,6 +127,7 @@ impl RuntimeArchitecture {
             pressure_input,
             knowledge_deadline,
             knowledge_cancellation,
+            allow_auxiliary_model_calls,
         )
         .await
     }
@@ -139,9 +142,12 @@ impl RuntimeArchitecture {
         pressure_input: PromptPressureInput,
         knowledge_deadline: time::OffsetDateTime,
         knowledge_cancellation: tokio_util::sync::CancellationToken,
+        allow_auxiliary_model_calls: bool,
     ) -> anyhow::Result<crate::session::context_service::PromptContextSnapshot> {
-        self.apply_optional_llm_compaction_to_prompt_context(session, &mut prompt_context)
-            .await?;
+        if allow_auxiliary_model_calls {
+            self.apply_optional_llm_compaction_to_prompt_context(session, &mut prompt_context)
+                .await?;
+        }
         let active_goal_id = self
             .stewardship_service()
             .active_goal_for_session(&session.session_id)
@@ -355,6 +361,12 @@ impl RuntimeArchitecture {
         snapshot.context_planning_seed.policy_source = policy_source;
         snapshot.prompt_trace.context_policy_source = policy_source.canonical_name().to_owned();
         let transcript_model_label = resolved_policy.transcript_summarizer_model.clone();
+        let transcript_summarizer = allow_auxiliary_model_calls.then(|| {
+            Arc::new(OwnedChatModelLlmCompactionSummarizer::for_owner(
+                self.adapters.chat_model.clone(),
+                session.owner_id,
+            )) as Arc<dyn LlmCompactionSummarizer>
+        });
         let applied_reduction = crate::session::reduction::reduce_submit_prompt_messages(
             snapshot.messages,
             &mut snapshot.prompt_trace,
@@ -365,10 +377,7 @@ impl RuntimeArchitecture {
             replay_baseline_ranges,
             snapshot.replay_events.clone(),
             Some(self.repos.memory_and_context.context_projections.clone()),
-            Some(Arc::new(OwnedChatModelLlmCompactionSummarizer::for_owner(
-                self.adapters.chat_model.clone(),
-                session.owner_id,
-            ))),
+            transcript_summarizer,
             self.options.llm_compaction_breaker_policy.clone(),
             Some("chat_model".to_owned()),
             transcript_model_label,
@@ -385,7 +394,8 @@ impl RuntimeArchitecture {
                 .await?;
         }
         snapshot.messages = applied_reduction.messages;
-        self.apply_submit_frontier_rollout(&mut snapshot).await?;
+        self.apply_submit_frontier_rollout(&mut snapshot, allow_auxiliary_model_calls)
+            .await?;
         snapshot.context_planning_seed =
             crate::session::context_planning::candidate::refresh_seed_for_messages(
                 &snapshot.context_planning_seed,

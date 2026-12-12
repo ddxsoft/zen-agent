@@ -54,6 +54,55 @@ use super::admission_gate::{
 };
 
 impl ToolService {
+    pub(crate) async fn execute_delegated_research_tool(
+        &self,
+        turn: &TurnExecutionContext,
+        session: &zen_agent_domain::SessionRecord,
+        task: &zen_agent_domain::TaskRecord,
+        spec: &ToolSpec,
+        call: &zen_agent_domain::ModelToolCall,
+        sequence: &mut i64,
+    ) -> Result<ModelMessage> {
+        use zen_agent_domain::{PolicyDecisionOutcome, ToolPolicyRequest};
+        anyhow::ensure!(turn.delegated_research().is_some() && spec.name == call.tool_name
+            && crate::retrieval::research_run::allowed_tool(&spec.name), "subagent.not_found_or_forbidden");
+        let policy = self.deps.policy.evaluate_tool_request(ToolPolicyRequest::for_tool(
+            session.workspace_id.clone(), session.session_id.0.to_string(), task.task_id.0.to_string(),
+            spec.name.clone(), 1,
+        ).with_registered_tool(spec)).await?;
+        anyhow::ensure!(match policy.outcome {
+            PolicyDecisionOutcome::Allow => true,
+            PolicyDecisionOutcome::RequireApproval => self.deps.policy.web_research_policy_revision(&policy).is_some(),
+            PolicyDecisionOutcome::Deny => false,
+        }, "subagent.tool_denied");
+        use crate::app::tool_hooks::{PreToolUseHookInput, PreToolUseOutcome};
+        let input_json = match self.deps.tool_hooks.run_pre_tool_use(PreToolUseHookInput {
+            session_id: session.session_id.0.to_string(),
+            task_id: task.task_id.0.to_string(),
+            tool_name: spec.name.clone(),
+            input_json: call.arguments_json.clone(),
+            permission_level: spec.permission_level.clone(),
+            plan_mode: self.session_plan_mode(&session.session_id).await?,
+        }).await? {
+            PreToolUseOutcome::Proceed { input_json, .. } => input_json,
+            PreToolUseOutcome::Blocked { reason_code, .. } => return Err(anyhow!(reason_code)),
+        };
+        let result = self.execute_allowed_tool_request(
+            Some(turn.clone()), session.clone(), task.clone(), ParsedToolPrompt {
+                requested_tool_name: call.tool_name.clone(), input_json,
+                provider_tool_call_id: Some(call.tool_call_id.clone()),
+            }, policy, *sequence, None, None, None, None, None,
+        ).await?;
+        match result {
+            RegisteredToolExecutionResult::Executed(outcome) => {
+                *sequence = outcome.next_sequence_no;
+                Ok(outcome.tool_result_message)
+            }
+            RegisteredToolExecutionResult::Failed(outcome) => Err(anyhow!(outcome.message)),
+            RegisteredToolExecutionResult::WaitingApproval(_) => Err(anyhow!("subagent.child_approval_denied")),
+        }
+    }
+
     pub(crate) async fn execute_delegated_readonly_tool(
         &self,
         store: &dyn zen_agent_ports::SubagentRunStorePort,
@@ -123,7 +172,7 @@ impl ToolService {
             return None;
         }
         if !matches!(
-            self.deps.retrieval.research_run(session, task).await,
+            self.deps.retrieval.research_run(session, task, Some(turn_context)).await,
             Ok(None)
         ) {
             return None;
@@ -397,7 +446,7 @@ impl ToolService {
         let is_research = self
             .deps
             .retrieval
-            .research_run(&session, &executing_task)
+            .research_run(&session, &executing_task, turn_context.as_ref())
             .await?
             .is_some();
         if is_research {
@@ -506,10 +555,16 @@ impl ToolService {
             )
             .await?;
 
-        let tool_call_id = web_research.as_ref().map_or_else(
-            || registered_tool_call_id(tool_prompt.provider_tool_call_id.as_deref()),
-            |research| research.tool_call_id(),
-        );
+        let tool_call_id = if turn_context.as_ref().and_then(TurnExecutionContext::delegated_research).is_some() {
+            let provider_id = tool_prompt.provider_tool_call_id.as_deref()
+                .filter(|id| !id.is_empty()).ok_or_else(|| anyhow!("subagent.tool_call_id_required"))?;
+            zen_agent_domain::ToolCallId(Uuid::new_v5(&executing_task.task_id.0, provider_id.as_bytes()))
+        } else {
+            web_research.as_ref().map_or_else(
+                || registered_tool_call_id(tool_prompt.provider_tool_call_id.as_deref()),
+                |research| research.tool_call_id(),
+            )
+        };
         let now = OffsetDateTime::now_utc();
         let mut tool_call = self
             .deps
@@ -1240,6 +1295,7 @@ impl ToolService {
                     &tool_call.tool_name,
                     &tool_call.tool_call_id.0.to_string(),
                     &execution.output_json,
+                    turn_context.as_ref(),
                 )
                 .await?;
         }

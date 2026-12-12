@@ -51,7 +51,20 @@ DROP TRIGGER IF EXISTS governance_{name};
 CREATE TRIGGER governance_{name} AFTER {event} BEGIN
  UPDATE sessions SET governance_stop_required=1,governance_stop_attempted_at=0 WHERE session_id IN ({affected});
  UPDATE tasks SET delegation_stopped_at_us=CAST(unixepoch('now') AS INTEGER)*1000000
- WHERE session_id IN ({affected}) AND subagent_preset='readonly' AND delegation_stopped_at_us IS NULL;
+ WHERE session_id IN ({affected}) AND subagent_preset IN ('readonly','web_research') AND delegation_stopped_at_us IS NULL;
+ UPDATE delegation_roots SET state='CLOSED',close_reason='subagent.governance_revoked',updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
+ WHERE session_id IN ({affected}) AND state<>'CLOSED';
+ UPDATE delegated_research_credentials SET state='REVOKED',revoked_at_us=CAST(unixepoch('now') AS INTEGER)*1000000,
+ revoke_reason='subagent.governance_revoked',updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
+ WHERE root_task_id IN (SELECT root_task_id FROM delegation_roots WHERE session_id IN ({affected})) AND state='ACTIVE';
+ UPDATE subagent_resume_requests SET state='CANCELED',reason='subagent.governance_revoked',lease_until_us=NULL,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
+ WHERE root_task_id IN (SELECT root_task_id FROM delegation_roots WHERE session_id IN ({affected})) AND state IN ('PENDING','STARTED');
+ UPDATE subagent_budget_reservations SET state='RELEASED',updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
+ WHERE root_task_id IN (SELECT root_task_id FROM delegation_roots WHERE session_id IN ({affected}) AND state='CLOSED') AND state='RESERVED';
+ UPDATE research_run_parts SET state='released' WHERE state='reserved' AND task_id IN
+ (SELECT task_id FROM research_runs WHERE root_task_id IN (SELECT root_task_id FROM delegation_roots WHERE session_id IN ({affected}) AND state='CLOSED'));
+ UPDATE research_runs SET reserved_units=0,ended_at=COALESCE(ended_at,unixepoch('now'))
+ WHERE root_task_id IN (SELECT root_task_id FROM delegation_roots WHERE session_id IN ({affected}) AND state='CLOSED');
  UPDATE repository_publish_candidates SET state=CASE WHEN state='Ready' THEN 'NeedsAttention' ELSE 'Uncertain' END
  WHERE session_id IN ({affected}) AND state IN ('Ready','Preparing','Publishing','InFlight');
  UPDATE session_repository_preparations SET state='Uncertain' WHERE session_id IN ({affected}) AND state='Fetching';

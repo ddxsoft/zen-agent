@@ -9,7 +9,7 @@ use zen_agent_domain::{
 };
 use zen_agent_ports::{
     BudgetLedgerPort, ChatCompletionWithUsage, ChatModelPort, ChatModelStream, ModelAttemptContext,
-    NormalizedProviderUsage,
+    ModelDispatchAuthorization, NormalizedProviderUsage,
 };
 
 pub const DEFAULT_TEAM_MAX_OUTPUT_TOKENS: u32 = 4096;
@@ -102,7 +102,7 @@ impl TeamBudgetChatModel {
         }
     }
 
-    async fn admit(
+    async fn reserve(
         &self,
         request: &ChatCompletionRequest,
         attempt: &ModelAttemptContext,
@@ -147,6 +147,16 @@ impl TeamBudgetChatModel {
                 anyhow::bail!("team.tokens.duplicate_attempt")
             }
         }
+        Ok(())
+    }
+
+    async fn admit(
+        &self,
+        request: &ChatCompletionRequest,
+        attempt: &ModelAttemptContext,
+        max_output_tokens: u32,
+    ) -> Result<()> {
+        self.reserve(request, attempt, max_output_tokens).await?;
         // Write ahead of the send: cancellation or process death must leave a
         // durable reservation for review. Preflight failures above send nothing
         // and reserve nothing. Transport errors cannot prove a request unsent.
@@ -158,8 +168,23 @@ impl TeamBudgetChatModel {
         request: ChatCompletionRequest,
         attempt: &ModelAttemptContext,
         max_output_tokens: u32,
+        authorize: Option<ModelDispatchAuthorization<'_>>,
     ) -> Result<ChatCompletionWithUsage> {
-        self.admit(&request, attempt, max_output_tokens).await?;
+        if let Some(authorize) = authorize {
+            self.reserve(&request, attempt, max_output_tokens).await?;
+            let mut unsent = UnsentModelReservation {
+                ledger: self.ledger.clone(), attempt_id: Some(attempt.identity.attempt_id.clone()),
+            };
+            settle(self.ledger.as_ref(), &attempt.identity.attempt_id, None).await?;
+            if let Err(error) = authorize.await {
+                self.ledger.release_user_tokens(&attempt.identity.attempt_id, "provider_error_unbilled").await?;
+                unsent.attempt_id = None;
+                return Err(error);
+            }
+            unsent.attempt_id = None;
+        } else {
+            self.admit(&request, attempt, max_output_tokens).await?;
+        }
         let result = match self.model.complete_bounded_attempt(request, attempt, max_output_tokens).await {
             Ok(result) => result,
             Err(error) => {
@@ -173,6 +198,24 @@ impl TeamBudgetChatModel {
         };
         settle(self.ledger.as_ref(), &attempt.identity.attempt_id, result.usage.as_ref()).await?;
         Ok(result)
+    }
+}
+
+struct UnsentModelReservation {
+    ledger: Arc<dyn BudgetLedgerPort>,
+    attempt_id: Option<String>,
+}
+
+impl Drop for UnsentModelReservation {
+    fn drop(&mut self) {
+        if let (Some(attempt), Ok(handle)) = (self.attempt_id.take(), tokio::runtime::Handle::try_current()) {
+            let ledger = self.ledger.clone();
+            handle.spawn(async move {
+                if let Err(error) = ledger.release_user_tokens(&attempt, "provider_error_unbilled").await {
+                    tracing::warn!(%error, "unsent model reservation release failed");
+                }
+            });
+        }
     }
 }
 
@@ -215,7 +258,18 @@ impl ChatModelPort for TeamBudgetChatModel {
         max_output_tokens: u32,
     ) -> Result<ChatCompletionWithUsage> {
         ensure!((1..=self.max_output_tokens).contains(&max_output_tokens), "team.tokens.invalid_output_cap");
-        self.complete_metered(request, attempt, max_output_tokens).await
+        self.complete_metered(request, attempt, max_output_tokens, None).await
+    }
+
+    async fn complete_authorized_bounded_attempt(
+        &self,
+        request: ChatCompletionRequest,
+        attempt: &ModelAttemptContext,
+        max_output_tokens: u32,
+        authorize: ModelDispatchAuthorization<'_>,
+    ) -> Result<ChatCompletionWithUsage> {
+        ensure!((1..=self.max_output_tokens).contains(&max_output_tokens), "team.tokens.invalid_output_cap");
+        self.complete_metered(request, attempt, max_output_tokens, Some(authorize)).await
     }
 
     async fn complete(&self, _request: ChatCompletionRequest) -> Result<ChatCompletionResult> {
@@ -239,7 +293,7 @@ impl ChatModelPort for TeamBudgetChatModel {
         request: ChatCompletionRequest,
         attempt: &ModelAttemptContext,
     ) -> Result<ChatCompletionWithUsage> {
-        self.complete_metered(request, attempt, self.max_output_tokens).await
+        self.complete_metered(request, attempt, self.max_output_tokens, None).await
     }
     async fn stream_attempt(
         &self,

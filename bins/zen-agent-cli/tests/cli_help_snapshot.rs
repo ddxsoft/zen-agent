@@ -1,4 +1,6 @@
-mod support;
+#[path = "support/removal.rs"]
+#[allow(dead_code)]
+mod removal;
 
 use clap::{CommandFactory, Parser};
 use zen_agent_cli::args::Cli;
@@ -41,7 +43,7 @@ fn root_help_exposes_only_the_canonical_surface() {
 
 #[test]
 fn removed_root_paths_are_absent_from_parser_and_help() {
-    for case in support::removal::cases() {
+    for case in removal::cases() {
         let error =
             Cli::try_parse_from(&case.removed_argv).expect_err("removed root must not parse");
         assert!(matches!(
@@ -56,7 +58,7 @@ fn removed_root_paths_are_absent_from_parser_and_help() {
         .iter()
         .copied()
         .collect::<std::collections::BTreeSet<_>>();
-    for removed in support::removal::cases()
+    for removed in removal::cases()
         .into_iter()
         .filter_map(|case| case.removed_argv.get(1).cloned())
         .filter(|name| !canonical.contains(name.as_str()))
@@ -90,6 +92,14 @@ fn run_help(path: &str) -> String {
 }
 
 #[test]
+fn ask_help_matches_approved_snapshot() {
+    assert_eq!(
+        run_help("ask"),
+        include_str!("fixtures/cli_v0_20_3/ask_help.stdout"),
+    );
+}
+
+#[test]
 fn root_and_domain_help_match_approved_snapshots() {
     let snapshots = [
         ("", include_str!("fixtures/cli_v0_18_4/root_help.stdout")),
@@ -97,7 +107,6 @@ fn root_and_domain_help_match_approved_snapshots() {
             "chat",
             include_str!("fixtures/cli_v0_18_4/chat_help.stdout"),
         ),
-        ("ask", include_str!("fixtures/cli_v0_20_3/ask_help.stdout")),
         (
             "session",
             include_str!("fixtures/cli_v0_18_4/session_help.stdout"),

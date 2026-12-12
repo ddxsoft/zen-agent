@@ -62,6 +62,7 @@ impl TaskStorePort for SqliteRuntimeStateStore {
         use zen_agent_domain::SubagentPreset;
         let preset = match preset {
             Some(SubagentPreset::Readonly) => Some("readonly"),
+            Some(SubagentPreset::WebResearch) => Some("web_research"),
             None => None,
             _ => anyhow::bail!("subagent.invalid_preset"),
         };

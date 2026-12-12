@@ -84,6 +84,7 @@ pub mod skill_safety;
 pub use skill_name::{SkillName, SkillNameError, MAX_SKILL_NAME_BYTES};
 mod stewardship;
 mod subagent;
+mod delegation;
 mod task;
 mod task_event;
 mod tool_call;
@@ -563,8 +564,9 @@ pub use stewardship::{
 };
 pub use subagent::{
     SubagentPreset, SubagentResourceLimit, SubagentResult, SubagentState,
-    SUBAGENT_PARENT_TOOL_PREFIX, SUBAGENT_READONLY_TOOLS,
+    SUBAGENT_PARENT_TOOL_PREFIX, SUBAGENT_READONLY_TOOLS, SUBAGENT_WEB_RESEARCH_TOOLS,
 };
+pub use delegation::{DelegatedCredentialState, DelegatedResearchScope, DelegationRootState, ResearchBudget, ResumeRequestState};
 pub use task::{
     DelegatedTaskPlanDecision, DelegatedTaskPlanId, DelegatedTaskPlanRecord,
     DelegatedTaskPlanState, DelegatedTaskScope, TaskGraphEdge, TaskGraphEdgeId,

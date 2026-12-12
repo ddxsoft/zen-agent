@@ -201,6 +201,7 @@ async fn v0273_verified_review_and_parallel_consumer() -> Result<()> {
             now,
             expires_at_us: expires,
             max_children: 4,
+            research: None,
         })
     };
     let mut pending = Vec::new();

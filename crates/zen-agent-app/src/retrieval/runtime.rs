@@ -109,6 +109,7 @@ impl RetrievalRuntime {
         cancel: &tokio_util::sync::CancellationToken,
         charged: &AtomicU32,
         run: Option<(&ResearchRun, &str)>,
+        delegated: Option<&super::research_run::DelegatedResearch>,
     ) -> Result<serde_json::Value, RetrievalError> {
         use zen_agent_domain::{SearchDepth, WebSearchProvider, WebSearchRequest};
 
@@ -186,7 +187,7 @@ impl RetrievalRuntime {
                 async move {
                     let mut child_charged = 0;
                     let result = async {
-                        let result = if let Some(hit) = hit {
+                        let mut result = if let Some(hit) = hit {
                             cached_search(hit)
                                 .ok_or_else(|| RetrievalError::new("web.cache_unavailable"))?
                         } else {
@@ -196,26 +197,35 @@ impl RetrievalRuntime {
                                 .acquire(&context.session_id, deadline, cancel)
                                 .await?;
                             super::guard::ensure_active(deadline, cancel)?;
-                            if let Some((run, call_id)) = run {
-                                reservation.ensure_dispatch_available()?;
-                                run.commit_part(call_id, index as u8, deadline, cancel)
-                                    .await?;
-                                reservation.mark_dispatched();
+                            let request = WebSearchRequest { input: child_input, deadline };
+                            let result = if let Some(delegated) = delegated {
+                                let (run, call_id) = run.ok_or_else(|| RetrievalError::new("research.state_unavailable"))?;
+                                port.search_authorized(request, Box::pin(async {
+                                    delegated.verify_web_configuration(deps).await?;
+                                    reservation.ensure_dispatch_available()?;
+                                    run.commit_part(call_id, index as u8, deadline, cancel).await?;
+                                    reservation.mark_dispatched();
+                                    child_charged = cost;
+                                    charged.fetch_add(cost, Ordering::Relaxed);
+                                    Ok(())
+                                })).await
                             } else {
-                                reservation.commit_dispatch()?;
-                            }
-                            child_charged = cost;
-                            charged.fetch_add(cost, Ordering::Relaxed);
-                            reservation
-                                .settle_search_result(
-                                    port.search(WebSearchRequest {
-                                            input: child_input,
-                                            deadline,
-                                        })
-                                        .await,
-                                )
-                                .map_err(safe_error)?
+                                if let Some((run, call_id)) = run {
+                                    reservation.ensure_dispatch_available()?;
+                                    run.commit_part(call_id, index as u8, deadline, cancel).await?;
+                                    reservation.mark_dispatched();
+                                } else {
+                                    reservation.commit_dispatch()?;
+                                }
+                                child_charged = cost;
+                                charged.fetch_add(cost, Ordering::Relaxed);
+                                port.search(request).await
+                            };
+                            reservation.settle_search_result(result).map_err(safe_error)?
                         };
+                        if let Some(delegated) = delegated {
+                            result.items.retain(|item| delegated.permits_url(&item.url));
+                        }
                         guard.web_search_for_provider(result, deadline, cancel, provider).await
                     }
                     .await;
@@ -253,6 +263,7 @@ impl RetrievalRuntime {
                 &guarded.reasons,
                 &cache.usage,
                 provider,
+                delegated.is_some(),
             )
         }
     }
@@ -268,6 +279,7 @@ impl RetrievalRuntime {
         cancel: &tokio_util::sync::CancellationToken,
         charged: &AtomicU32,
         run: Option<(&ResearchRun, &str)>,
+        delegated: Option<&super::research_run::DelegatedResearch>,
     ) -> Result<serde_json::Value, RetrievalError> {
         use super::cache::CachedExtract;
         use zen_agent_domain::{WebExtractRequest, WebExtractResult};
@@ -302,22 +314,28 @@ impl RetrievalRuntime {
                 .acquire(&context.session_id, deadline, cancel)
                 .await?;
             super::guard::ensure_active(deadline, cancel)?;
-            if let Some((run, call_id)) = run {
-                reservation.ensure_dispatch_available()?;
-                run.commit_part(call_id, 0, deadline, cancel).await?;
-                reservation.mark_dispatched();
+            let request = WebExtractRequest { input: cache.misses.clone(), deadline };
+            result = if let Some(delegated) = delegated {
+                let (run, call_id) = run.ok_or_else(|| RetrievalError::new("research.state_unavailable"))?;
+                deps.port.extract_authorized(request, Box::pin(async {
+                    delegated.verify_web_configuration(deps).await?;
+                    reservation.ensure_dispatch_available()?;
+                    run.commit_part(call_id, 0, deadline, cancel).await?;
+                    reservation.mark_dispatched();
+                    charged.fetch_add(cost, Ordering::Relaxed);
+                    Ok(())
+                })).await
             } else {
-                reservation.commit_dispatch()?;
-            }
-            charged.fetch_add(cost, Ordering::Relaxed);
-            result = deps
-                .port
-                .extract(WebExtractRequest {
-                    input: cache.misses.clone(),
-                    deadline,
-                })
-                .await
-                .map_err(safe_error)?;
+                if let Some((run, call_id)) = run {
+                    reservation.ensure_dispatch_available()?;
+                    run.commit_part(call_id, 0, deadline, cancel).await?;
+                    reservation.mark_dispatched();
+                } else {
+                    reservation.commit_dispatch()?;
+                }
+                charged.fetch_add(cost, Ordering::Relaxed);
+                deps.port.extract(request).await
+            }.map_err(safe_error)?;
             reservation.settle_reported(result.usage.provider_reported_credits)?;
         }
         let result = cache.merge(result);
@@ -464,6 +482,7 @@ pub(crate) trait RetrievalToolRuntime: Send + Sync {
         &self,
         session: &zen_agent_domain::SessionRecord,
         task: &zen_agent_domain::TaskRecord,
+        turn: Option<&crate::session::cancellation::TurnExecutionContext>,
     ) -> Result<Option<super::research_run::ResearchRun>, RetrievalError>;
     async fn delivered_research_tool(
         &self,
@@ -472,6 +491,7 @@ pub(crate) trait RetrievalToolRuntime: Send + Sync {
         tool_name: &str,
         tool_call_id: &str,
         output: &str,
+        turn: Option<&crate::session::cancellation::TurnExecutionContext>,
     ) -> anyhow::Result<()>;
     fn configure_web_tool(&self, tool: &mut zen_agent_domain::ToolSpec);
     fn feedback_availability(&self) -> zen_agent_domain::ToolAvailability;
@@ -559,10 +579,11 @@ impl RetrievalToolRuntime for RetrievalRuntime {
         &self,
         session: &zen_agent_domain::SessionRecord,
         task: &zen_agent_domain::TaskRecord,
+        turn: Option<&crate::session::cancellation::TurnExecutionContext>,
     ) -> Result<Option<super::research_run::ResearchRun>, RetrievalError> {
         super::research_run::ResearchRun::load(
             self.run_store.as_ref(),
-            super::research_run::run_key(session, task),
+            super::research_run::run_key_for_turn(session, task, turn),
         )
         .await
     }
@@ -574,8 +595,9 @@ impl RetrievalToolRuntime for RetrievalRuntime {
         tool_name: &str,
         tool_call_id: &str,
         output: &str,
+        turn: Option<&crate::session::cancellation::TurnExecutionContext>,
     ) -> anyhow::Result<()> {
-        if let Some(run) = self.research_run(session, task).await? {
+        if let Some(run) = self.research_run(session, task, turn).await? {
             let value: serde_json::Value = serde_json::from_str(output)?;
             match tool_name {
                 "native.web.search" => {
@@ -805,8 +827,12 @@ impl RetrievalToolRuntime for RetrievalRuntime {
             });
         }
         let now = OffsetDateTime::now_utc();
-        let run = self.research_run(session, task).await?;
+        let run = self.research_run(session, task, turn).await?;
         let run_call = run.as_ref().map(|run| (run, tool_call_id));
+        let delegated = turn.and_then(|turn| turn.delegated_research());
+        if delegated.is_some() && run.as_ref().is_none_or(|run| run.key.child_authority.is_none()) {
+            return Err(RetrievalError::new("research.state_unavailable").into());
+        }
         let cancel = turn.map(|t| t.cancellation_token()).unwrap_or_default();
         let deadline = now
             + time::Duration::seconds(
@@ -825,7 +851,10 @@ impl RetrievalToolRuntime for RetrievalRuntime {
         let mut knowledge_dispatched = false;
         let work = async {
             super::guard::ensure_active(deadline, &cancel)?;
-            let input = parse_retrieval_input(&request.tool_name, &request.input_json)?;
+            let mut input = parse_retrieval_input(&request.tool_name, &request.input_json)?;
+            if let Some(delegated) = delegated {
+                delegated.constrain(&mut input)?;
+            }
             // Web and knowledge both require the actual session binding, never a caller root.
             self.knowledge
                 .tool_scope(&request.context)
@@ -870,16 +899,26 @@ impl RetrievalToolRuntime for RetrievalRuntime {
                         .web
                         .as_ref()
                         .ok_or_else(|| RetrievalError::new("web.setup_needed"))?;
-                    let admitted = super::search_routing::admit(deps, &request.context, &input)
-                        .await
-                        .map_err(|error| {
+                    let admitted = if delegated.is_some() {
+                        super::admission::WebAdmission::new(Some(deps.config.profile().clone()), deps.credentials.clone())
+                            .check_delegated(&request.context, &input).await
+                    } else {
+                        super::search_routing::admit(deps, &request.context, &input).await
+                    }.map_err(|error| {
                             if binding.and_then(|binding| binding.search_route.as_ref()).is_some() {
                                 RetrievalError::new("web.approval_changed")
                             } else {
                                 error
                             }
                         })?;
-                    admitted.verify_binding(binding, OffsetDateTime::now_utc())?;
+                    if let Some(delegated) = delegated {
+                        if binding.is_some() || admitted.search_provider() != WebSearchProvider::Tavily
+                            || admitted.evidence().0 != delegated.scope.web_config_digest {
+                            return Err(RetrievalError::new("web.approval_changed"));
+                        }
+                    } else {
+                        admitted.verify_binding(binding, OffsetDateTime::now_utc())?;
+                    }
                     if let RetrievalToolInput::WebSearch(input) = admitted.input() {
                         search_provider = admitted.search_provider();
                         return self
@@ -893,6 +932,7 @@ impl RetrievalToolRuntime for RetrievalRuntime {
                                 &cancel,
                                 &batch_charged,
                                 run_call,
+                                delegated,
                             )
                             .await;
                     }
@@ -928,6 +968,7 @@ impl RetrievalToolRuntime for RetrievalRuntime {
                                 &cancel,
                                 &batch_charged,
                                 run_call,
+                                delegated,
                             )
                             .await
                         }

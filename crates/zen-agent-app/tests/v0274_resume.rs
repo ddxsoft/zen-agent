@@ -1,0 +1,22 @@
+#![cfg(feature = "web-test-fixture")]
+
+#[path = "support/v0274_delegated_research.rs"]
+mod support;
+
+use anyhow::Result;
+use support::{run_children, Scenario};
+
+#[tokio::test]
+async fn a_parent_turn_exits_with_waiting_status_until_the_barrier_is_ready() -> Result<()> {
+    run_children(Scenario::ParentDefersMerge).await
+}
+
+#[tokio::test]
+async fn a_restored_parent_publishes_one_report_using_only_child_evidence_tools() -> Result<()> {
+    run_children(Scenario::ParentResumes).await
+}
+
+#[tokio::test]
+async fn a_restored_parent_cannot_dispatch_after_a_model_route_change() -> Result<()> {
+    run_children(Scenario::ResumeRouteChanged).await
+}

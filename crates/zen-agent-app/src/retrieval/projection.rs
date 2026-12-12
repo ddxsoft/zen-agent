@@ -102,7 +102,7 @@ pub(super) fn project_web_search_with_cache(
     reasons: &[String],
     cache: &super::cache::CacheUsage,
 ) -> Result<Value, RetrievalError> {
-    project_web_search_with_route(input, result, charged, blocked, reasons, cache, WebSearchProvider::Tavily)
+    project_web_search_with_route(input, result, charged, blocked, reasons, cache, WebSearchProvider::Tavily, false)
 }
 
 pub(super) fn project_web_search_with_route(
@@ -113,8 +113,13 @@ pub(super) fn project_web_search_with_route(
     reasons: &[String],
     cache: &super::cache::CacheUsage,
     provider: WebSearchProvider,
+    delegated: bool,
 ) -> Result<Value, RetrievalError> {
-    input.validate()?;
+    if delegated {
+        input.validate_for_delegation()?;
+    } else {
+        input.validate()?;
+    }
     if result.items.len() > 10 {
         return Err(RetrievalError::new("web.provider_response_invalid"));
     }

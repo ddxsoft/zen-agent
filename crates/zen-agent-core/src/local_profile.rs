@@ -146,6 +146,8 @@ pub struct ServiceProfileConfig {
 #[serde(default, deny_unknown_fields)]
 pub struct SubagentProfileConfig {
     pub enabled: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub research_enabled: bool,
     pub max_children: u32,
     pub max_running: u32,
     pub child_model_steps: u32,
@@ -159,6 +161,7 @@ impl Default for SubagentProfileConfig {
     fn default() -> Self {
         Self {
             enabled: false,
+            research_enabled: false,
             max_children: 4,
             max_running: 2,
             child_model_steps: 4,
@@ -171,6 +174,20 @@ impl Default for SubagentProfileConfig {
 }
 
 impl SubagentProfileConfig {
+    pub fn validate_research(&self, web_enabled: bool) -> Result<()> {
+        self.validate()?;
+        if self.research_enabled {
+            anyhow::ensure!(self.enabled, "subagents.research_enabled requires subagents.enabled");
+            anyhow::ensure!(web_enabled, "subagents.research_enabled requires web_retrieval.enabled");
+            anyhow::ensure!(
+                self.max_children >= zen_agent_domain::ResearchBudget::MAX_CHILDREN
+                    && self.max_running == zen_agent_domain::ResearchBudget::MAX_CHILDREN,
+                "research subagents require max_children >= 2 and max_running = 2"
+            );
+        }
+        Ok(())
+    }
+
     pub fn validate(&self) -> Result<()> {
         let defaults = Self::default();
         for (name, value, maximum) in [
@@ -832,7 +849,13 @@ pub enum ResolvedApprovalEnablement {
 impl ServiceProfileConfig {
     pub fn validate_security(&self) -> Result<()> {
         if let Some(config) = &self.subagents {
-            config.validate()?;
+            config.validate_research(self.web_retrieval.as_ref().is_some_and(|web| web.enabled))?;
+            if config.research_enabled {
+                anyhow::ensure!(self.web_retrieval.as_ref().is_some_and(|web| {
+                    web.provider == "tavily"
+                        && web.search_routing.as_ref().is_none_or(|route| !route.uses_brave())
+                }), "research subagents require fixed Tavily routing");
+            }
         }
         if let Some(auth) = &self.auth {
             let listen: std::net::SocketAddr = auth

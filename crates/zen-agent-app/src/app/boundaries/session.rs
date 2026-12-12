@@ -89,13 +89,13 @@ impl SessionAppRuntimeBoundary for RuntimeArchitecture {
                 reason,
                 ..
             } => {
-                self.task_graph_store().fence_parent_delegation(
-                    &zen_agent_domain::TaskId(Uuid::parse_str(context.task_id())?),
-                    OffsetDateTime::now_utc(),
-                ).await?;
-                match tokio::time::timeout(TURN_CANCELLATION_DEADLINE, context.wait_quiescent())
-                    .await
-                {
+                let task_id = zen_agent_domain::TaskId(Uuid::parse_str(context.task_id())?);
+                let (fence, quiescence) = tokio::join!(
+                    self.task_graph_store().fence_parent_delegation(&task_id, OffsetDateTime::now_utc()),
+                    tokio::time::timeout(TURN_CANCELLATION_DEADLINE, context.wait_quiescent()),
+                );
+                fence?;
+                match quiescence {
                     Ok(()) => {
                         let finalization = async {
                             let session_id = SessionId(Uuid::parse_str(context.session_id())?);

@@ -110,6 +110,7 @@ pub(crate) trait ModelCompletionRetryRuntimePort: Sync {
         &self,
         _session: &SessionRecord,
         _task: &TaskRecord,
+        _turn: &TurnExecutionContext,
         _tools: &mut Vec<ToolSpec>,
     ) -> Result<()> {
         Ok(())
@@ -252,7 +253,12 @@ impl ModelCompletionReliabilityService {
         R: ModelCompletionRetryRuntimePort + ?Sized,
     {
         runtime
-            .prepare_research_model_step(&input.session, &input.executing_task, &mut input.tools)
+            .prepare_research_model_step(
+                &input.session,
+                &input.executing_task,
+                &input.turn_context,
+                &mut input.tools,
+            )
             .await?;
         let policy = runtime.model_reliability_policy();
         let primary_route = runtime.model_primary_route();

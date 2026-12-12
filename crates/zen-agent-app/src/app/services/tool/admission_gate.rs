@@ -366,7 +366,7 @@ impl ToolService {
         let research = self
             .deps
             .retrieval
-            .research_run(&session, &executing_task)
+            .research_run(&session, &executing_task, turn_context.as_ref())
             .await?
             .is_some();
         anyhow::ensure!(

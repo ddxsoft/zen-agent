@@ -378,6 +378,12 @@ impl ChatSessionDriver {
         ).await
     }
 
+    pub async fn submit_prompt_with_web_research_subagents(&self,prompt_text:impl Into<String>)->Result<SubmitPromptSnapshot,ClientError>{
+        let command=self.submit_command(prompt_text);
+        crate::session::submit_prompt_with_web_research_subagents(
+            self.endpoint.clone(),command.session_id,command.prompt_text,command.skill_names).await
+    }
+
     pub async fn pending_interaction(&self) -> Result<Option<crate::PendingTurnInteraction>, ClientError> {
         crate::fetch_pending_turn_interaction(&self.endpoint, &self.session_id).await
     }

@@ -7,7 +7,7 @@ pub use web_research_grant_store::*;
 mod research_run_store;
 pub use research_run_store::*;
 pub use session_container::*;
-pub use web_retrieval::WebRetrievalPort;
+pub use web_retrieval::{WebDispatchAuthorization, WebRetrievalPort};
 mod approval_authority_store;
 mod approval_request_store;
 mod autonomy_store;
@@ -159,7 +159,7 @@ pub use chat_model::{
     ChatModelStream, ExecutionCancellationSafety, ModelAttemptContext, ModelRouteDescriptor,
     ModelRouteScope,
 };
-pub use chat_model::{ChatCompletionWithUsage, NormalizedProviderUsage};
+pub use chat_model::{ChatCompletionWithUsage, ModelDispatchAuthorization, NormalizedProviderUsage};
 pub use coder_tools::{
     ApplyApprovedMutationRequest, CoderMutationPort, ParsePatchRequest, PatchParserPort,
     PreviewEditRequest, PreviewPatchRequest, ReadonlyGitPort, ReadonlyGitRequest,
@@ -309,8 +309,10 @@ pub use task_delegation_plan_store::{
     ReviewDelegatedPlan, TaskDelegationPlanStorePort,
 };
 pub use subagent_run_store::{
+    ResearchResultEvidence, ResearchResultEvidencePage, ResearchResultEvidenceRequest,
+    ClaimResearchResume, ResearchResumeLease,
     SubagentChange, SubagentList, SubagentResultPage, SubagentSnapshot,
-    ChildLease, ChildTerminal, ClaimChild, DispatchCommit, DispatchIntent, SubagentRunStorePort,
+    ChildLease, ChildTerminal, ClaimChild, DispatchCommit, DispatchIntent, NewResearchRoot, ResearchCredentialCheck, SubagentRunStorePort,
 };
 pub use task_event_store::TaskEventStorePort;
 pub use task_graph_store::TaskGraphStorePort;

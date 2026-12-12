@@ -86,6 +86,7 @@ async fn cancellation_interrupts_active_stream_wait() {
                 skill_names: vec![],
                 stream: true,
                 subagent_preset: None,
+                parallel_research: false,
                 stream_limit: 16,
             }),
         ),

@@ -82,7 +82,10 @@ mod web;
 #[cfg(feature = "web-test-fixture")]
 pub use web::test_support as web_test_support;
 #[cfg(feature = "core-runtime")]
-pub use web::{normalize_web_url, TavilyWebRetrieval, ValidatedWebConfig};
+pub use web::{
+    normalize_web_url, research_evidence_id, research_page_reference, TavilyWebRetrieval,
+    ValidatedWebConfig,
+};
 #[cfg(feature = "web-test-fixture")]
 pub use web::{BraveSearchFixture, BraveSearchLanguage};
 

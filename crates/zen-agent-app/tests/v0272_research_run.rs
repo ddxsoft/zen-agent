@@ -17,6 +17,8 @@ fn key(task: &str) -> ResearchRunKey {
         session_id: "session".into(),
         task_id: task.into(),
         turn_id: format!("turn-{task}"),
+        child_authority: None,
+        resume_lease: None,
     }
 }
 
@@ -413,6 +415,8 @@ async fn exercise_explicit_bundled_skill(enabled: bool) -> Result<()> {
         session_id,
         task_id: waiting.task_id.clone(),
         turn_id: waiting.turn_id,
+        child_authority: None,
+        resume_lease: None,
     };
     let before = store.get_research_run(&key).await?.unwrap();
     assert_eq!((before.model_steps_used, before.dispatched_units), (1, 0));

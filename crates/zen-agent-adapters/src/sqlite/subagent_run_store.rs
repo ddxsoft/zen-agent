@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use anyhow::{ensure, Result};
 use async_trait::async_trait;
 use serde_json::json;
@@ -9,8 +11,10 @@ use zen_agent_domain::{
     TaskEventKind, TaskId,
 };
 use zen_agent_ports::{
-    ChildLease, ChildTerminal, ClaimChild, DelegationParent, DispatchCommit, DispatchIntent,
-    SubagentChange, SubagentList, SubagentResultPage, SubagentRunStorePort, SubagentSnapshot,
+    ChildLease, ChildTerminal, ClaimChild, ClaimResearchResume, DelegationParent, DispatchCommit, DispatchIntent,
+    NewResearchRoot, ResearchCredentialCheck, ResearchEvidenceRef, SubagentChange, SubagentList,
+    ResearchResultEvidence, ResearchResultEvidencePage, ResearchResultEvidenceRequest, ResearchResumeLease,
+    SubagentResultPage, SubagentRunStorePort, SubagentSnapshot, RESEARCH_MAX_EVIDENCE,
 };
 
 use super::{
@@ -21,13 +25,15 @@ use super::{
 
 const LIVE_LEASE: &str =
     "SELECT EXISTS (SELECT 1 FROM tasks t JOIN subagent_runs r ON r.child_task_id = t.task_id
-      JOIN active_subagent_parents p ON p.task_id = r.parent_task_id AND p.owner_id = r.owner_id
+      LEFT JOIN active_subagent_parents p ON p.task_id = r.parent_task_id AND p.owner_id = r.owner_id
         AND p.project_id IS r.project_id AND p.workspace_id = r.workspace_id
+      LEFT JOIN authorized_research_children research ON research.child_task_id = r.child_task_id
       JOIN sessions s ON s.session_id = r.child_session_id AND s.governance_stop_required = 0
       WHERE t.task_id = ?1 AND t.claimed_by = ?2 AND t.lease_generation = ?3
         AND r.lease_generation = ?3 AND t.lease_until_us > ?4 AND r.deadline_us > ?4
         AND t.delegation_stopped_at_us IS NULL AND t.lifecycle_state IN ('EXECUTING','WAITING_TOOL')
-        AND r.state = 'RUNNING' AND r.preset = 'readonly')";
+        AND r.state = 'RUNNING' AND ((r.preset = 'readonly' AND p.task_id IS NOT NULL)
+          OR (r.preset = 'web_research' AND research.deadline_us > ?4 AND research.credential_id=?5)))";
 
 async fn live(db: &mut SqliteConnection, lease: &ChildLease, now_us: i64) -> Result<bool> {
     Ok(sqlx::query_scalar(LIVE_LEASE)
@@ -35,12 +41,47 @@ async fn live(db: &mut SqliteConnection, lease: &ChildLease, now_us: i64) -> Res
         .bind(lease.worker.to_string())
         .bind(lease.generation)
         .bind(now_us)
+        .bind(lease.credential_id.map(|id| id.to_string()))
         .fetch_one(db)
         .await?)
 }
 
 #[async_trait]
 impl SubagentRunStorePort for SqliteRuntimeStateStore {
+    async fn check_research_credential(&self, lease: &ChildLease, check: &ResearchCredentialCheck) -> Result<zen_agent_domain::DelegatedResearchScope> {
+        let mut tx = self.read_pool.begin().await?;
+        ensure!(lease.scope.preset == SubagentPreset::WebResearch
+            && live(&mut tx, lease, epoch_us(check.now)).await?, "subagent.credential_required");
+        let binding = super::subagent_plan_store::verify_credential_binding(&mut tx, lease, check).await?;
+        tx.commit().await?;
+        Ok(binding)
+    }
+    async fn open_research_root(&self, root: NewResearchRoot) -> Result<()> {
+        super::delegation_root_store::open(self, root).await
+    }
+    async fn seal_research_root(&self, root: &TaskId, now: OffsetDateTime) -> Result<()> {
+        super::delegation_root_store::seal(self, root, now).await
+    }
+    async fn close_research_root(&self, root: &TaskId, reason: &str, now: OffsetDateTime) -> Result<()> {
+        fence_parent_with_reason(self, root, now, reason, true).await
+    }
+    async fn claim_foreground_research_merge(&self, parent: &DelegationParent, now: OffsetDateTime) -> Result<bool> {
+        super::delegation_root_store::claim_foreground_merge(self, parent, now).await
+    }
+    async fn claim_research_resume(&self, claim: ClaimResearchResume) -> Result<Option<ResearchResumeLease>> {
+        super::research_resume_store::claim(self, claim).await
+    }
+    async fn publish_research_resume(
+        &self, key: &zen_agent_ports::ResearchRunKey, report: &str, now: OffsetDateTime,
+    ) -> Result<i64> {
+        super::research_resume_store::publish(self, key, report, now).await
+    }
+    async fn check_research_resume(
+        &self, key: &zen_agent_ports::ResearchRunKey, policy_digest: &str,
+        scope: &zen_agent_domain::DelegatedResearchScope, now: OffsetDateTime,
+    ) -> Result<()> {
+        super::research_resume_store::check(self, key, policy_digest, scope, now).await
+    }
     async fn list_subagents(&self, parent: &DelegationParent) -> Result<SubagentList> {
         let mut tx = self.read_pool.begin().await?;
         authorize_parent(&mut tx, parent).await?;
@@ -154,7 +195,7 @@ impl SubagentRunStorePort for SqliteRuntimeStateStore {
         let parent_id = parent.task_id.0.to_string();
         ensure_child(&mut tx, &parent_id, child).await?;
         let row = sqlx::query(
-            "SELECT s.* FROM subagent_results s JOIN subagent_runs r
+            "SELECT s.*, r.preset FROM subagent_results s JOIN subagent_runs r
                 ON s.child_task_id = r.child_task_id AND s.result_ref = r.result_ref
              WHERE s.parent_task_id = ? AND s.child_task_id = ? AND r.state = 'COMPLETED'",
         )
@@ -191,7 +232,7 @@ impl SubagentRunStorePort for SqliteRuntimeStateStore {
         Ok(SubagentResultPage {
             result: SubagentResult {
                 child_id: child.clone(),
-                preset: SubagentPreset::Readonly,
+                preset: serde_json::from_value(json!(row.get::<&str, _>("preset")))?,
                 state: SubagentState::Completed,
                 summary,
                 body_digest,
@@ -202,6 +243,24 @@ impl SubagentRunStorePort for SqliteRuntimeStateStore {
             offset: start,
             next_offset: (end < body.len()).then_some(end),
         })
+    }
+
+    async fn project_research_result_evidence(
+        &self,
+        parent: &DelegationParent,
+        child: &TaskId,
+        page: ResearchResultEvidenceRequest<'_>,
+    ) -> Result<ResearchResultEvidence> {
+        super::subagent_evidence_store::project(self, parent, child, page).await
+    }
+
+    async fn read_projected_research_evidence(
+        &self,
+        parent: &DelegationParent,
+        ids: &[&str],
+        now: OffsetDateTime,
+    ) -> Result<Vec<ResearchResultEvidencePage>> {
+        super::subagent_evidence_store::read_projected(self, parent, ids, now).await
     }
 
     async fn cancel_subagent(
@@ -248,6 +307,9 @@ impl SubagentRunStorePort for SqliteRuntimeStateStore {
             }
             state => state,
         };
+        if matches!(state, SubagentState::Canceled | SubagentState::Cancelling) {
+            revoke_child_credential(&mut tx, &child_id, epoch_us(now), "subagent.cancel_requested", &at).await?;
+        }
         tx.commit().await?;
         if state != current {
             notify_parent(self, parent.task_id.clone()).await;
@@ -263,7 +325,7 @@ impl SubagentRunStorePort for SqliteRuntimeStateStore {
         let now_us = epoch_us(request.now);
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let row = sqlx::query(
-            "SELECT r.*, t.lease_generation AS prior_generation, t.turn_id, e.scope_json,
+            "SELECT r.*, t.lease_generation AS prior_generation, t.turn_id, e.scope_json, d.credential_id,
                     (SELECT reserved FROM subagent_budget_reservations WHERE child_task_id = t.task_id
                         AND dimension = 'model_steps' AND state = 'RESERVED') AS model_steps,
                     (SELECT reserved FROM subagent_budget_reservations WHERE child_task_id = t.task_id
@@ -273,13 +335,16 @@ impl SubagentRunStorePort for SqliteRuntimeStateStore {
                FROM subagent_runs r
                JOIN tasks t ON t.task_id = r.child_task_id
                JOIN task_graph_edges e ON e.child_task_id = t.task_id AND e.parent_task_id = r.parent_task_id
-               JOIN active_subagent_parents p ON p.task_id = r.parent_task_id AND p.owner_id = r.owner_id
+                LEFT JOIN active_subagent_parents p ON p.task_id = r.parent_task_id AND p.owner_id = r.owner_id
                  AND p.project_id IS r.project_id AND p.workspace_id = r.workspace_id
+                LEFT JOIN authorized_research_children research ON research.child_task_id = r.child_task_id
                JOIN delegated_task_plans d ON d.child_task_id = t.task_id AND d.state = 'approved'
                  AND d.request_key = r.request_key AND d.parent_task_id = r.parent_task_id
                JOIN sessions s ON s.session_id = r.child_session_id AND s.governance_stop_required = 0
                  AND s.session_kind = 'subagent'
-              WHERE r.state = 'QUEUED' AND r.preset = 'readonly' AND r.deadline_us > ?1
+              WHERE r.state = 'QUEUED' AND r.deadline_us > ?1
+                AND ((r.preset = 'readonly' AND p.task_id IS NOT NULL)
+                  OR (r.preset = 'web_research' AND research.deadline_us > ?1))
                 AND t.lifecycle_state = 'QUEUED' AND t.claimed_by IS NULL AND t.attempt_count < 2
                 AND t.delegation_stopped_at_us IS NULL
                 AND (SELECT COUNT(*) FROM subagent_runs sibling
@@ -348,6 +413,7 @@ impl SubagentRunStorePort for SqliteRuntimeStateStore {
             scope: serde_json::from_str(row.get("scope_json"))?,
             model_route_json: row.get("model_route_json"),
             policy_digest: row.get("policy_digest"),
+            credential_id: row.get::<Option<String>, _>("credential_id").map(|id| Uuid::parse_str(&id)).transpose()?,
         };
         tx.commit().await?;
         notify_parent(self, lease.parent_id.clone()).await;
@@ -424,6 +490,16 @@ impl SubagentRunStorePort for SqliteRuntimeStateStore {
             .rows_affected();
             ensure!(changed == 1, "subagent.budget_exceeded");
         }
+        if let Some(credential) = intent.lease.credential_id {
+            // The child attempt is charged here, never through the ordinary
+            // research model-step counter. Projection lives in the same tx.
+            let changed=sqlx::query("UPDATE research_runs SET model_steps_used=model_steps_used+1
+               WHERE task_id=? AND root_task_id=? AND credential_id=? AND ended_at IS NULL
+               AND expires_at>?")
+                .bind(&child_id).bind(intent.lease.parent_id.0.to_string()).bind(credential.to_string())
+                .bind(intent.now.unix_timestamp()).execute(&mut *tx).await?.rows_affected();
+            ensure!(changed==1,"research.state_unavailable");
+        }
         append_event(&mut tx, &child_id, id, TaskEventKind::SubagentDispatchCommitted,
             json!({ "step": intent.step, "generation": intent.lease.generation, "resources": intent.resources }), &at).await?;
         tx.commit().await?;
@@ -440,7 +516,7 @@ impl SubagentRunStorePort for SqliteRuntimeStateStore {
         let child = lease.child_id.0.to_string();
         let parent = lease.parent_id.0.to_string();
         let row = sqlx::query(
-            "SELECT r.state, t.claimed_by, t.lease_generation
+            "SELECT r.state, r.preset, t.claimed_by, t.lease_generation
              FROM subagent_runs r JOIN tasks t ON t.task_id = r.child_task_id
              WHERE r.child_task_id = ? AND r.parent_task_id = ?",
         )
@@ -476,12 +552,24 @@ impl SubagentRunStorePort for SqliteRuntimeStateStore {
                     "subagent.stale_lease"
                 );
                 match terminal {
-                    ChildTerminal::Completed {
-                        summary,
-                        body,
-                        sources,
-                        gaps,
-                    } => {
+                    ChildTerminal::Failed => {
+                        (SubagentState::Failed, Some("subagent.execution_failed"))
+                    }
+                    ChildTerminal::Canceled => (SubagentState::Canceled, Some("subagent.canceled")),
+                    completed => {
+                        let preset: &str = row.get("preset");
+                        let (summary, body, sources, gaps, evidence_json) = match completed {
+                            ChildTerminal::Completed { summary, body, sources, gaps } => {
+                                ensure!(preset == "readonly", "subagent.invalid_result");
+                                (summary, body, sources, gaps, String::from("[]"))
+                            }
+                            ChildTerminal::CompletedResearch { summary, body, sources, gaps, evidence } => {
+                                ensure!(preset == "web_research" && gaps.len() <= 16, "subagent.invalid_result");
+                                verify_result_evidence(&mut tx, &child, &evidence).await?;
+                                (summary, body, sources, gaps, serde_json::to_string(&evidence)?)
+                            }
+                            _ => unreachable!(),
+                        };
                         let body_json = serde_json::to_string(&body)?;
                         ensure!(
                             summary.len() <= 4096
@@ -494,14 +582,17 @@ impl SubagentRunStorePort for SqliteRuntimeStateStore {
                         let result_ref = format!("subagent:{}", lease.child_id.0);
                         sqlx::query(
                             "INSERT INTO subagent_results (child_task_id, parent_task_id, summary, summary_digest,
-                             body_json, body_bytes, body_digest, result_ref, sources_json, gaps_json, created_at)
-                             VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                             body_json, body_bytes, body_digest, result_ref, sources_json, gaps_json, created_at,
+                             evidence_json, sealed_generation)
+                             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
                         ).bind(&child).bind(&parent)
                             .bind(&summary).bind(domain_digest("subagent-summary", summary.as_bytes())?.as_str())
                             .bind(&body_json).bind(i64::try_from(body_json.len())?)
                             .bind(domain_digest("subagent-body", body_json.as_bytes())?.as_str())
                             .bind(&result_ref).bind(serde_json::to_string(&sources)?)
-                            .bind(serde_json::to_string(&gaps)?).bind(&at).execute(&mut *tx).await?;
+                            .bind(serde_json::to_string(&gaps)?).bind(&at).bind(evidence_json)
+                            .bind(lease.generation)
+                            .execute(&mut *tx).await?;
                         sqlx::query(
                             "UPDATE subagent_runs SET result_ref = ? WHERE child_task_id = ?",
                         )
@@ -511,10 +602,6 @@ impl SubagentRunStorePort for SqliteRuntimeStateStore {
                         .await?;
                         (SubagentState::Completed, None)
                     }
-                    ChildTerminal::Failed => {
-                        (SubagentState::Failed, Some("subagent.execution_failed"))
-                    }
-                    ChildTerminal::Canceled => (SubagentState::Canceled, Some("subagent.canceled")),
                 }
             }
         };
@@ -536,11 +623,34 @@ impl SubagentRunStorePort for SqliteRuntimeStateStore {
     async fn reconcile_children(
         &self,
         now: OffsetDateTime,
-        enabled: bool,
+        readonly_enabled: bool,
+        research_enabled: bool,
         startup: bool,
     ) -> Result<()> {
-        reconcile(self, now, enabled, startup).await
+        reconcile(self, now, readonly_enabled, research_enabled, startup).await
     }
+}
+
+async fn verify_result_evidence(
+    db: &mut SqliteConnection,
+    child: &str,
+    evidence: &[ResearchEvidenceRef],
+) -> Result<()> {
+    ensure!(evidence.len() <= RESEARCH_MAX_EVIDENCE as usize, "subagent.invalid_result");
+    let mut ids = BTreeSet::new();
+    for reference in evidence {
+        ensure!(ids.insert(&reference.evidence_id), "subagent.invalid_result");
+        let stored: Option<String> = sqlx::query_scalar(
+            "SELECT reference_json FROM research_run_evidence WHERE task_id = ? AND evidence_id = ?",
+        )
+        .bind(child)
+        .bind(&reference.evidence_id)
+        .fetch_optional(&mut *db)
+        .await?;
+        let stored = stored.as_deref().map(serde_json::from_str::<ResearchEvidenceRef>).transpose()?;
+        ensure!(stored.as_ref() == Some(reference), "subagent.invalid_result");
+    }
+    Ok(())
 }
 
 // Parent-task reads can outlive the foreground turn, but never the current ownership
@@ -550,14 +660,17 @@ const SCOPED_RUNS: &str = "subagent_runs r
         AND p.owner_id = r.owner_id AND p.workspace_id = r.workspace_id AND p.project_id IS r.project_id
     JOIN task_graph_edges edge ON edge.parent_task_id = p.task_id AND edge.child_task_id = r.child_task_id
         AND edge.relationship_kind = 'delegated_subtask'
-    WHERE r.parent_task_id = ?1 AND r.preset = 'readonly'";
+    WHERE r.parent_task_id = ?1 AND r.preset IN ('readonly','web_research')";
 
-async fn authorize_parent(db: &mut SqliteConnection, parent: &DelegationParent) -> Result<()> {
+pub(super) async fn authorize_parent(db: &mut SqliteConnection, parent: &DelegationParent) -> Result<()> {
     let allowed: bool = sqlx::query_scalar(
         "SELECT EXISTS(SELECT 1 FROM tasks t JOIN sessions s ON s.session_id = t.session_id
             WHERE t.task_id = ? AND t.session_id = ? AND t.turn_id = ? AND s.owner_id = ?
               AND t.owner_id = s.owner_id AND t.project_id IS s.project_id AND t.workspace_id = s.workspace_id
-              AND t.subagent_preset = 'readonly' AND s.session_kind = 'user' AND s.governance_stop_required = 0
+              AND (t.subagent_preset = 'readonly' OR (t.subagent_preset='web_research' AND EXISTS(
+                 SELECT 1 FROM delegation_roots r WHERE r.root_task_id=t.task_id AND r.session_id=s.session_id
+                  AND r.owner_id=s.owner_id AND r.project_id IS s.project_id AND r.workspace_id=s.workspace_id)))
+              AND s.session_kind = 'user' AND s.governance_stop_required = 0
               AND (s.owner_id = '00000000-0000-0000-0000-000000000000' OR (
                 EXISTS (SELECT 1 FROM team_users u WHERE u.user_id = s.owner_id AND u.enabled = 1)
                 AND (s.project_id IS NULL OR EXISTS (
@@ -660,7 +773,25 @@ async fn settle(
     .bind(child)
     .execute(&mut *db)
     .await?;
+    let closed = sqlx::query("UPDATE research_runs SET ended_at = unixepoch(?1)
+        WHERE task_id = ?2 AND credential_id IS NOT NULL AND ended_at IS NULL")
+        .bind(at).bind(child).execute(&mut *db).await?.rows_affected();
+    if closed != 0 {
+        super::research_run_store::release_parts(db, child, None).await?;
+    }
+    // The terminal result and revocation share the enclosing transaction. A
+    // credential that has finished cannot become usable again.
+    sqlx::query("UPDATE delegated_research_credentials SET state='REVOKED',revoked_at_us=CAST(unixepoch(?1) AS INTEGER)*1000000,
+        revoke_reason=?2,updated_at=?1 WHERE child_task_id=?3 AND state='ACTIVE'")
+        .bind(at).bind(reason.unwrap_or("subagent.child_terminal")).bind(child).execute(&mut *db).await?;
     set_state(db, child, parent, generation, state, reason, at).await
+}
+
+async fn revoke_child_credential(db: &mut SqliteConnection, child: &str, now_us: i64, reason: &str, at: &str) -> Result<()> {
+    sqlx::query("UPDATE delegated_research_credentials SET state='REVOKED',revoked_at_us=?,revoke_reason=?,updated_at=?
+        WHERE child_task_id=? AND state='ACTIVE'")
+        .bind(now_us).bind(reason).bind(at).bind(child).execute(db).await?;
+    Ok(())
 }
 
 pub(super) async fn fence_parent(
@@ -668,22 +799,52 @@ pub(super) async fn fence_parent(
     task: &TaskId,
     now: OffsetDateTime,
 ) -> Result<()> {
+    fence_parent_with_reason(store, task, now, "subagent.parent_canceled", false).await
+}
+
+async fn fence_parent_with_reason(
+    store: &SqliteRuntimeStateStore,
+    task: &TaskId,
+    now: OffsetDateTime,
+    reason: &str,
+    research_only: bool,
+) -> Result<()> {
+    ensure!(!reason.is_empty() && reason.len() <= 128, "subagent.invalid_stop_reason");
     let mut tx = store.pool.begin_with("BEGIN IMMEDIATE").await?;
-    let parent = task.0.to_string();
+    let task_id = task.0.to_string();
+    let parent: String = if research_only {
+        task_id
+    } else {
+        sqlx::query_scalar(
+            "SELECT COALESCE((SELECT root_task_id FROM subagent_resume_requests
+             WHERE resume_task_id=?1 AND state='STARTED'),?1)",
+        )
+        .bind(task_id)
+        .fetch_one(&mut *tx)
+        .await?
+    };
+    let research: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM delegation_roots WHERE root_task_id=?)")
+        .bind(&parent).fetch_one(&mut *tx).await?;
+    ensure!(!research_only || research, "subagent.not_found_or_forbidden");
+    let at = format_timestamp(now)?;
+    if research {
+        super::delegation_root_store::close_in_tx(&mut tx, &parent, now, reason, &at).await?;
+    }
     let changed = sqlx::query(
         "UPDATE tasks SET delegation_stopped_at_us = ?
-         WHERE task_id = ? AND subagent_preset = 'readonly' AND delegation_stopped_at_us IS NULL",
+         WHERE task_id = ? AND (subagent_preset = 'readonly' OR (? AND subagent_preset='web_research'))
+           AND delegation_stopped_at_us IS NULL",
     )
     .bind(epoch_us(now))
     .bind(&parent)
+    .bind(research)
     .execute(&mut *tx)
     .await?
     .rows_affected();
-    if changed == 0 {
+    if changed == 0 && !research {
         tx.commit().await?;
         return Ok(());
     }
-    let at = format_timestamp(now)?;
     let pending = sqlx::query(
         "SELECT plan_id, expires_at_us FROM delegated_task_plans
          WHERE parent_task_id = ? AND request_key IS NOT NULL AND state = 'drafted'",
@@ -697,8 +858,8 @@ pub(super) async fn fence_parent(
             Uuid::parse_str(row.get("plan_id"))?,
             &parent,
             None,
-            "subagent.parent_canceled",
-            "subagent.parent_canceled",
+            reason,
+            reason,
             row.get("expires_at_us"),
             &at,
         )
@@ -721,7 +882,7 @@ pub(super) async fn fence_parent(
                 &parent,
                 generation,
                 SubagentState::Canceled,
-                Some("subagent.parent_canceled"),
+                Some(reason),
                 &at,
             )
             .await?;
@@ -732,7 +893,7 @@ pub(super) async fn fence_parent(
                 &parent,
                 generation,
                 SubagentState::Cancelling,
-                Some("subagent.parent_canceled"),
+                Some(reason),
                 &at,
             )
             .await?;
@@ -746,12 +907,30 @@ pub(super) async fn fence_parent(
 async fn reconcile(
     store: &SqliteRuntimeStateStore,
     now: OffsetDateTime,
-    enabled: bool,
+    readonly_enabled: bool,
+    research_enabled: bool,
     startup: bool,
 ) -> Result<()> {
+    // Current scope is rechecked by the authority view on every dispatch. The
+    // coordinator also persists closure/revocation so regaining access cannot
+    // reactivate a stopped research credential.
+    let stopped: Vec<String> = sqlx::query_scalar("SELECT r.root_task_id FROM delegation_roots r
+        WHERE r.state<>'CLOSED' AND (NOT ?1 OR r.deadline_us<=?2 OR NOT EXISTS (
+          SELECT 1 FROM authorized_research_roots a WHERE a.root_task_id=r.root_task_id))")
+        .bind(research_enabled).bind(epoch_us(now)).fetch_all(&store.read_pool).await?;
+    let reason = if research_enabled {
+        "subagent.research_root_stopped"
+    } else {
+        "subagent.disabled"
+    };
+    for id in stopped {
+        fence_parent_with_reason(store, &TaskId(Uuid::parse_str(&id)?), now, reason, true).await?;
+    }
     let mut tx = store.pool.begin_with("BEGIN IMMEDIATE").await?;
     let now_us = epoch_us(now);
     let at = format_timestamp(now)?;
+    sqlx::query("UPDATE delegated_research_credentials SET state='EXPIRED',updated_at=? WHERE state='ACTIVE' AND expires_at_us<=?")
+        .bind(&at).bind(now_us).execute(&mut *tx).await?;
     if startup {
         // Foreground turns are process-local. A surviving row cannot be evidence that its
         // original caller is alive after restart.
@@ -774,10 +953,13 @@ async fn reconcile(
         "SELECT p.plan_id, p.parent_task_id, p.expires_at_us FROM delegated_task_plans p
          LEFT JOIN active_subagent_parents active ON active.task_id = p.parent_task_id
          WHERE p.request_key IS NOT NULL AND p.state = 'drafted'
-          AND (?1 OR NOT ?2 OR p.expires_at_us <= ?3 OR active.task_id IS NULL)",
+          AND (?1 OR NOT ?2 OR p.expires_at_us <= ?3 OR (active.task_id IS NULL AND NOT EXISTS (
+             SELECT 1 FROM authorized_research_roots r JOIN tasks t ON t.task_id=r.root_task_id
+             WHERE r.root_task_id=p.parent_task_id AND r.state='OPEN' AND r.deadline_us>?3
+               AND t.lifecycle_state IN ('EXECUTING','WAITING_TOOL'))))",
     )
     .bind(startup)
-    .bind(enabled)
+    .bind(readonly_enabled)
     .bind(now_us)
     .fetch_all(&mut *tx)
     .await?;
@@ -805,8 +987,10 @@ async fn reconcile(
     }
     let rows = sqlx::query(
         "SELECT r.child_task_id, r.parent_task_id, r.state, t.lease_generation, t.attempt_count,
-                (NOT ?1 OR r.deadline_us <= ?2 OR t.delegation_stopped_at_us IS NOT NULL
-                    OR p.task_id IS NULL OR s.governance_stop_required <> 0) AS stop,
+                ((r.preset = 'readonly' AND NOT ?1) OR r.deadline_us <= ?2 OR t.delegation_stopped_at_us IS NOT NULL
+                    OR NOT ((r.preset='readonly' AND p.task_id IS NOT NULL)
+                        OR (r.preset='web_research' AND COALESCE(research.deadline_us > ?2, 0)))
+                    OR s.governance_stop_required <> 0) AS stop,
                 (t.lease_until_us IS NULL OR t.lease_until_us <= ?2) AS lease_expired,
                 EXISTS (SELECT 1 FROM task_events e WHERE e.task_id = t.task_id
                     AND e.event_kind = 'subagent.dispatch.committed') AS dispatched
@@ -814,11 +998,14 @@ async fn reconcile(
          JOIN sessions s ON s.session_id = r.child_session_id
          LEFT JOIN active_subagent_parents p ON p.task_id = r.parent_task_id AND p.owner_id = r.owner_id
              AND p.project_id IS r.project_id AND p.workspace_id = r.workspace_id
+         LEFT JOIN authorized_research_children research ON research.child_task_id = r.child_task_id
          WHERE r.state IN ('QUEUED','RUNNING','CANCELLING')
-          AND (NOT ?1 OR r.deadline_us <= ?2 OR t.delegation_stopped_at_us IS NOT NULL
-            OR p.task_id IS NULL OR s.governance_stop_required <> 0
+          AND ((r.preset = 'readonly' AND NOT ?1) OR r.deadline_us <= ?2 OR t.delegation_stopped_at_us IS NOT NULL
+             OR NOT ((r.preset='readonly' AND p.task_id IS NOT NULL)
+                  OR (r.preset='web_research' AND COALESCE(research.deadline_us > ?2, 0)))
+             OR s.governance_stop_required <> 0
             OR (r.state IN ('RUNNING','CANCELLING') AND (t.lease_until_us IS NULL OR t.lease_until_us <= ?2)))",
-    ).bind(enabled).bind(now_us).fetch_all(&mut *tx).await?;
+    ).bind(readonly_enabled).bind(now_us).fetch_all(&mut *tx).await?;
     for row in rows {
         let child: &str = row.get("child_task_id");
         let parent: &str = row.get("parent_task_id");
@@ -903,6 +1090,9 @@ async fn reconcile(
             }
         }
         notices.push(TaskId(Uuid::parse_str(parent)?));
+    }
+    if research_enabled {
+        super::research_resume_store::coordinate(&mut tx, now, &at, startup).await?;
     }
     tx.commit().await?;
     for parent in notices {

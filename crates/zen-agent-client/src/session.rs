@@ -189,6 +189,11 @@ pub async fn submit_prompt_with_readonly_subagents(
     ).await
 }
 
+pub async fn submit_prompt_with_web_research_subagents(endpoint:String,session_id:String,prompt_text:String,skill_names:Vec<String>)
+    ->Result<SubmitPromptSnapshot,ClientError>{
+    submit_prompt_rpc(endpoint,session_id,String::new(),prompt_text,skill_names,false,&[],Some("web_research")).await
+}
+
 pub async fn fetch_pending_turn_interaction(
     endpoint: &str,
     session_id: &str,

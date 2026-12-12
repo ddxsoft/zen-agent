@@ -2,7 +2,8 @@ use anyhow::Result;
 use async_trait::async_trait;
 use sqlx::{FromRow, SqliteConnection, SqlitePool};
 use time::{Duration, OffsetDateTime};
-use zen_agent_domain::RetrievalError;
+use zen_agent_domain::{ResearchBudget, RetrievalError, SubagentResourceLimit, TaskEventKind};
+use uuid::Uuid;
 use zen_agent_ports::{
     ResearchDispatchCheck, ResearchEvidenceRef, ResearchRunCall, ResearchRunKey,
     ResearchRunStorePort, ResearchRunUsage, RESEARCH_DURATION_MINUTES, RESEARCH_MAX_BATCH_ITEMS,
@@ -86,6 +87,8 @@ pub(super) async fn apply_schema(pool: &SqlitePool) -> Result<()> {
 
 #[derive(FromRow)]
 struct RunRow {
+    root_task_id: Option<String>,
+    credential_id: Option<String>,
     workspace_id: String,
     owner_id: String,
     session_id: String,
@@ -115,6 +118,7 @@ impl RunRow {
 
     fn usage(self) -> Result<ResearchRunUsage> {
         Ok(ResearchRunUsage {
+            root_task_id:self.root_task_id,
             started_at: OffsetDateTime::from_unix_timestamp(self.started_at)?,
             expires_at: OffsetDateTime::from_unix_timestamp(self.expires_at)?,
             ended_at: self
@@ -142,17 +146,75 @@ fn round_limit() -> anyhow::Error {
 async fn load(conn: &mut SqliteConnection, key: &ResearchRunKey) -> Result<Option<RunRow>> {
     let row = sqlx::query_as::<_, RunRow>("SELECT * FROM research_runs WHERE task_id = ?")
         .bind(&key.task_id)
-        .fetch_optional(conn)
+        .fetch_optional(&mut *conn)
         .await?;
     if row.as_ref().is_some_and(|row| {
         row.workspace_id != key.workspace_id
             || row.owner_id != key.owner_id
             || row.session_id != key.session_id
             || row.turn_id != key.turn_id
+            || row.credential_id != key.child_authority.as_ref().map(|a| a.credential_id.to_string())
     }) {
         return Err(RetrievalError::new("research.source_out_of_scope").into());
     }
+    if let Some(authority) = &key.child_authority {
+        let current: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM tasks t JOIN subagent_runs r ON r.child_task_id=t.task_id
+            WHERE t.task_id=? AND t.claimed_by=? AND t.lease_generation=? AND r.lease_generation=?)")
+            .bind(&key.task_id).bind(authority.worker.to_string()).bind(authority.generation)
+            .bind(authority.generation).fetch_one(&mut *conn).await?;
+        if !current { return Err(unavailable()); }
+    }
+    if row.as_ref().is_some_and(|row| {
+        row.credential_id.is_none() && row.root_task_id.as_deref().is_some_and(|root| root != key.task_id)
+    }) && resume_binding(conn, key, None).await?.is_none() {
+        return Err(unavailable());
+    }
     Ok(row)
+}
+
+pub(super) async fn resume_binding(
+    conn: &mut SqliteConnection,
+    key: &ResearchRunKey,
+    now_us: Option<i64>,
+) -> Result<Option<(String, i64)>> {
+    let Some(lease) = &key.resume_lease else { return Ok(None) };
+    if key.child_authority.is_some()
+        || key.task_id != lease.task_id.0.to_string()
+        || key.turn_id != lease.turn_id.to_string()
+        || key.session_id != lease.session_id.0.to_string()
+        || key.owner_id != lease.owner_id.to_string()
+    {
+        return Ok(None);
+    }
+    sqlx::query_as(
+        "SELECT r.root_task_id, r.deadline_us FROM authorized_research_roots r
+         JOIN subagent_resume_requests q ON q.root_task_id = r.root_task_id AND q.session_id = r.session_id
+         JOIN tasks t ON t.task_id = q.resume_task_id AND t.session_id = q.session_id
+           AND t.resumed_from_task_id = r.root_task_id AND t.owner_id = r.owner_id
+           AND t.workspace_id = r.workspace_id AND t.project_id IS r.project_id
+           AND t.claimed_by = q.worker_id AND t.lease_generation = q.lease_generation
+           AND t.lease_until_us = q.lease_until_us
+         WHERE q.resume_id = ?1 AND q.root_task_id = ?2 AND t.task_id = ?3 AND t.turn_id = ?4
+           AND t.session_id = ?5 AND t.owner_id = ?6 AND t.workspace_id = ?7
+           AND q.worker_id = ?8 AND q.lease_generation = ?9
+           AND (?10 IS NULL OR q.lease_until_us > ?10 AND r.deadline_us > ?10)
+           AND q.state = 'STARTED' AND r.state = 'MERGING' AND r.merge_task_id = t.task_id
+           AND t.lifecycle_state IN ('QUEUED','PLANNED','EXECUTING','WAITING_TOOL')
+           AND t.delegation_stopped_at_us IS NULL",
+    )
+    .bind(lease.resume_id.to_string())
+    .bind(lease.root_task_id.0.to_string())
+    .bind(&key.task_id)
+    .bind(&key.turn_id)
+    .bind(&key.session_id)
+    .bind(&key.owner_id)
+    .bind(&key.workspace_id)
+    .bind(lease.worker.to_string())
+    .bind(lease.generation)
+    .bind(now_us)
+    .fetch_optional(conn)
+    .await
+    .map_err(Into::into)
 }
 
 async fn load_active(
@@ -162,10 +224,82 @@ async fn load_active(
 ) -> Result<RunRow> {
     let row = load(conn, key).await?.ok_or_else(unavailable)?;
     row.ensure_active(now)?;
+    if let Some(root) = &row.root_task_id {
+        let permitted = root_binding(conn, key, now).await?;
+        if permitted.as_ref().map(|(id, _, _)| id) != Some(root) {
+            return Err(unavailable());
+        }
+    }
     Ok(row)
 }
 
-async fn release_parts(
+/// The durable root is derived from the actual task/lease, not supplied by
+/// a model or selected skill. A known research task without authority fails.
+async fn root_binding(
+    conn: &mut SqliteConnection, key: &ResearchRunKey, now: OffsetDateTime,
+) -> Result<Option<(String, Option<String>, i64)>> {
+    let now_us = super::subagent_plan_store::epoch_us(now);
+    if key.resume_lease.is_some() {
+        return resume_binding(conn, key, Some(now_us)).await?
+            .map(|(root, deadline)| Some((root, None, deadline))).ok_or_else(unavailable);
+    }
+    if let Some(a) = &key.child_authority {
+        let id = a.credential_id.to_string();
+        let row: Option<(String,i64)> = sqlx::query_as("SELECT r.root_task_id,c.deadline_us
+            FROM authorized_research_children c JOIN subagent_runs r ON r.child_task_id=c.child_task_id
+            JOIN tasks t ON t.task_id=r.child_task_id
+            WHERE c.credential_id=?1 AND r.child_task_id=?2 AND r.child_session_id=?3
+            AND r.owner_id=?4 AND r.workspace_id=?5 AND t.turn_id=?6
+            AND t.claimed_by=?7 AND t.lease_generation=?8 AND r.lease_generation=?8
+            AND c.deadline_us>?9 AND t.lease_until_us>?9
+            AND t.lifecycle_state='EXECUTING' AND t.delegation_stopped_at_us IS NULL AND r.state='RUNNING'")
+            .bind(&id).bind(&key.task_id).bind(&key.session_id).bind(&key.owner_id)
+            .bind(&key.workspace_id).bind(&key.turn_id).bind(a.worker.to_string()).bind(a.generation)
+            .bind(now_us).fetch_optional(&mut *conn).await?;
+        return row.map(|(root, deadline)| Some((root, Some(id), deadline))).ok_or_else(unavailable);
+    }
+    let research: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM tasks t
+          WHERE t.task_id=? AND (t.subagent_preset='web_research' OR t.resumed_from_task_id IS NOT NULL))
+          OR EXISTS(SELECT 1 FROM subagent_runs WHERE child_task_id=? AND preset='web_research')")
+        .bind(&key.task_id).bind(&key.task_id).fetch_one(&mut *conn).await?;
+    if !research { return Ok(None); }
+    let row: Option<(String,i64)> = sqlx::query_as("SELECT r.root_task_id,r.deadline_us
+        FROM authorized_research_roots r JOIN tasks t ON t.task_id=?1
+        WHERE t.task_id=r.root_task_id AND (r.state IN ('OPEN','SEALED') OR r.merge_task_id=t.task_id)
+        AND t.session_id=r.session_id AND t.owner_id=r.owner_id AND t.project_id IS r.project_id
+        AND t.workspace_id=r.workspace_id AND t.session_id=?2 AND t.owner_id=?3 AND t.workspace_id=?4
+        AND t.turn_id=?5 AND r.deadline_us>?6 AND t.delegation_stopped_at_us IS NULL
+        AND t.lifecycle_state IN ('QUEUED','PLANNED','EXECUTING','WAITING_TOOL','WAITING_APPROVAL')")
+        .bind(&key.task_id).bind(&key.session_id).bind(&key.owner_id).bind(&key.workspace_id)
+        .bind(&key.turn_id).bind(now_us).fetch_optional(&mut *conn).await?;
+    row.map(|(root, deadline)|Some((root,None,deadline))).ok_or_else(unavailable)
+}
+
+fn share<'a>(row: &RunRow, key: &'a ResearchRunKey) -> Option<&'a str> {
+    row.credential_id.as_ref().map(|_| key.task_id.as_str())
+}
+
+async fn charge_shared(conn: &mut SqliteConnection, row: &RunRow, key: &ResearchRunKey,
+    dimension: &str, amount: i64, now: OffsetDateTime) -> Result<()> {
+    let Some(root) = &row.root_task_id else { return Ok(()) };
+    let changed=sqlx::query("UPDATE subagent_budget_reservations SET consumed=consumed+?1,updated_at=?2
+       WHERE root_task_id=?3 AND child_task_id IS ?4 AND dimension=?5 AND state='RESERVED'
+       AND consumed+?1<=reserved")
+        .bind(amount).bind(super::session_store::format_timestamp(now)?).bind(root)
+        .bind(share(row,key)).bind(dimension).execute(conn).await?.rows_affected();
+    if changed != 1 { return Err(RetrievalError::new("research.budget_exhausted").into()); }
+    Ok(())
+}
+
+async fn shared_capacity(conn: &mut SqliteConnection, row: &RunRow, key: &ResearchRunKey,
+    dimension: &str) -> Result<(i64,i64)> {
+    sqlx::query_as("SELECT reserved,consumed FROM subagent_budget_reservations
+        WHERE root_task_id=? AND child_task_id IS ? AND dimension=? AND state='RESERVED'")
+        .bind(&row.root_task_id).bind(share(row,key)).bind(dimension)
+        .fetch_optional(conn).await?.ok_or_else(unavailable)
+}
+
+pub(super) async fn release_parts(
     conn: &mut SqliteConnection,
     task_id: &str,
     call_id: Option<&str>,
@@ -197,10 +331,18 @@ async fn release_parts(
 impl ResearchRunStorePort for SqliteRuntimeStateStore {
     async fn start_research_run(&self, key: &ResearchRunKey, now: OffsetDateTime) -> Result<()> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let binding=root_binding(&mut tx,key,now).await?;
+        if key.resume_lease.is_some() {
+            sqlx::query("UPDATE tasks SET lifecycle_state='EXECUTING',updated_at=?
+                WHERE task_id=? AND lifecycle_state='QUEUED'")
+                .bind(super::session_store::format_timestamp(now)?)
+                .bind(&key.task_id).execute(&mut *tx).await?;
+        }
+        let expires_at = (now + Duration::minutes(RESEARCH_DURATION_MINUTES)).unix_timestamp();
         sqlx::query(
             "INSERT INTO research_runs
-             (task_id, workspace_id, owner_id, session_id, turn_id, started_at, expires_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(task_id) DO NOTHING",
+             (task_id, workspace_id, owner_id, session_id, turn_id, started_at, expires_at, root_task_id, parent_task_id, credential_id)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(task_id) DO NOTHING",
         )
         .bind(&key.task_id)
         .bind(&key.workspace_id)
@@ -208,10 +350,14 @@ impl ResearchRunStorePort for SqliteRuntimeStateStore {
         .bind(&key.session_id)
         .bind(&key.turn_id)
         .bind(now.unix_timestamp())
-        .bind((now + Duration::minutes(RESEARCH_DURATION_MINUTES)).unix_timestamp())
+        .bind(binding.as_ref().map_or(expires_at, |(_,_,deadline)| expires_at.min(deadline/1_000_000)))
+        .bind(binding.as_ref().map(|(root,_,_)|root))
+        .bind(binding.as_ref().and_then(|(root,credential,_)|credential.as_ref().map(|_|root)))
+        .bind(binding.as_ref().and_then(|(_,credential,_)|credential.as_ref()))
         .execute(&mut *tx)
         .await?;
-        load(&mut tx, key).await?.ok_or_else(unavailable)?;
+        let row=load(&mut tx, key).await?.ok_or_else(unavailable)?;
+        if row.root_task_id.as_ref()!=binding.as_ref().map(|(root,_,_)|root) { return Err(unavailable()); }
         tx.commit().await?;
         Ok(())
     }
@@ -228,6 +374,13 @@ impl ResearchRunStorePort for SqliteRuntimeStateStore {
     ) -> Result<u32> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let row = load_active(&mut tx, key, now).await?;
+        if row.root_task_id.is_some() {
+            if row.credential_id.is_some() { return Err(unavailable()); }
+            let (cap,used)=shared_capacity(&mut tx,&row,key,"model_steps").await?;
+            if used>=cap { return Err(round_limit()); }
+            tx.commit().await?;
+            return Ok((used+1).try_into()?);
+        }
         if row.model_steps_used >= RESEARCH_MAX_MODEL_STEPS {
             return Err(round_limit());
         }
@@ -239,6 +392,34 @@ impl ResearchRunStorePort for SqliteRuntimeStateStore {
             .await?;
         tx.commit().await?;
         Ok(steps)
+    }
+
+    async fn commit_parent_research_attempt(
+        &self,key:&ResearchRunKey,attempt_id:&str,now:OffsetDateTime,
+    )->Result<Option<SubagentResourceLimit>> {
+        let mut tx=self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let row=load_active(&mut tx,key,now).await?;
+        let Some(root)=&row.root_task_id else { return Ok(None) };
+        if row.credential_id.is_some() || attempt_id.is_empty() || attempt_id.len()>256 { return Err(unavailable()); }
+        let id=Uuid::new_v5(&Uuid::parse_str(root)?,format!("research-parent:{}:{}",key.task_id,attempt_id).as_bytes());
+        let exists:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM task_events WHERE event_id=?)")
+            .bind(id.to_string()).fetch_one(&mut *tx).await?;
+        if exists { return Err(unavailable()); }
+        let (input,_)=shared_capacity(&mut tx,&row,key,"input_tokens").await?;
+        let (output,_)=shared_capacity(&mut tx,&row,key,"output_tokens").await?;
+        let input=input/i64::from(ResearchBudget::PARENT.model_steps);
+        let output=output/i64::from(ResearchBudget::PARENT.model_steps);
+        if input<=0 || output<=0 { return Err(unavailable()); }
+        for (dim,units) in [("model_steps",1),("input_tokens",input),("output_tokens",output)] {
+            charge_shared(&mut tx,&row,key,dim,units,now).await?;
+        }
+        let bound=SubagentResourceLimit{model_steps:1,input_tokens:input.try_into()?,output_tokens:output.try_into()?};
+        sqlx::query("UPDATE research_runs SET model_steps_used=model_steps_used+1 WHERE task_id=?")
+            .bind(&key.task_id).execute(&mut *tx).await?;
+        super::subagent_plan_store::append_event(&mut tx,&key.task_id,id,TaskEventKind::SubagentDispatchCommitted,
+            serde_json::json!({"attempt_id":attempt_id,"resources":bound}),&super::session_store::format_timestamp(now)?).await?;
+        tx.commit().await?;
+        Ok(Some(bound))
     }
 
     async fn reserve_research_run_call(
@@ -328,6 +509,17 @@ impl ResearchRunStorePort for SqliteRuntimeStateStore {
         if inserted.rows_affected() == 0 {
             return Err(unavailable());
         }
+        if row.root_task_id.is_some() {
+            let (cap,used)=shared_capacity(&mut tx,&row,key,"web_units").await?;
+            let outstanding:i64=sqlx::query_scalar("SELECT COALESCE(SUM(p.units),0) FROM research_run_parts p
+                JOIN research_runs r ON r.task_id=p.task_id WHERE r.root_task_id=? AND r.credential_id IS ? AND p.state='reserved'")
+                .bind(&row.root_task_id).bind(&row.credential_id).fetch_one(&mut *tx).await?;
+            if used+outstanding+i64::from(units.ok_or_else(unavailable)?)>cap {
+                return Err(RetrievalError::new("research.budget_exhausted").into());
+            }
+            let dimension=match kind {"search"=>"search_batches","extract"=>"extract_batches",_=>"continuations"};
+            charge_shared(&mut tx,&row,key,dimension,1,now).await?;
+        }
         for (index, &units) in estimates
             .iter()
             .enumerate()
@@ -380,6 +572,8 @@ impl ResearchRunStorePort for SqliteRuntimeStateStore {
         .fetch_optional(&mut *tx)
         .await?;
         let Some(units) = units else { return Ok(false) };
+        let now=check()?;
+        charge_shared(&mut tx,&row,key,"web_units",i64::from(units),now).await?;
         sqlx::query(
             "UPDATE research_runs SET reserved_units = MAX(reserved_units - ?, 0),
              dispatched_units = dispatched_units + ? WHERE task_id = ?",
@@ -465,6 +659,9 @@ impl ResearchRunStorePort for SqliteRuntimeStateStore {
     async fn finish_research_run(&self, key: &ResearchRunKey, now: OffsetDateTime) -> Result<()> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         load(&mut tx, key).await?.ok_or_else(unavailable)?;
+        if key.resume_lease.is_some() {
+            root_binding(&mut tx, key, now).await?;
+        }
         sqlx::query("UPDATE research_runs SET ended_at = ? WHERE task_id = ? AND ended_at IS NULL")
             .bind(now.unix_timestamp())
             .bind(&key.task_id)
@@ -598,7 +795,16 @@ impl ResearchRunStorePort for SqliteRuntimeStateStore {
 
     async fn clean_research_evidence(&self, now: OffsetDateTime) -> Result<()> {
         let cutoff = (now - Duration::hours(24)).unix_timestamp();
+        let now_us = super::subagent_plan_store::epoch_us(now);
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        sqlx::query(
+            "DELETE FROM research_parent_evidence WHERE root_task_id IN (
+                SELECT root_task_id FROM delegation_roots WHERE deadline_us <= ? OR state = 'CLOSED'
+            )",
+        )
+        .bind(now_us)
+        .execute(&mut *tx)
+        .await?;
         for table in [
             "research_run_evidence",
             "research_run_extract_origins",
@@ -607,10 +813,13 @@ impl ResearchRunStorePort for SqliteRuntimeStateStore {
         ] {
             sqlx::query(&format!(
                 "DELETE FROM {table} WHERE task_id IN (
-                    SELECT task_id FROM research_runs WHERE COALESCE(ended_at, expires_at) <= ?
+                    SELECT run.task_id FROM research_runs run WHERE COALESCE(run.ended_at, run.expires_at) <= ?
+                      AND NOT EXISTS (SELECT 1 FROM delegation_roots r WHERE r.root_task_id = run.root_task_id
+                         AND r.state IN ('OPEN', 'SEALED', 'MERGING') AND r.deadline_us > ?)
                 )"
             ))
             .bind(cutoff)
+            .bind(now_us)
             .execute(&mut *tx)
             .await?;
         }

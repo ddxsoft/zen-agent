@@ -268,6 +268,7 @@ impl RuntimeArchitecture {
                     crate::app::services::knowledge::prompt_knowledge_timeout_millis(),
                 ),
             tokio_util::sync::CancellationToken::new(),
+            true,
         )
         .await
     }

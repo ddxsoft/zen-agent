@@ -92,6 +92,12 @@ impl ModelToolCallRuntimePort for RuntimeArchitecture {
             .turn_cancellations
             .context(&session.session_id.0.to_string(), &executing_task.turn_id)?
             .ok_or_else(|| anyhow::anyhow!("turn.context_not_found"))?;
+        if turn_context.research_resume().is_some() {
+            anyhow::ensure!(
+                crate::task::subagent::resume::resume_tool(&tool_call.tool_name),
+                "subagent.not_found_or_forbidden"
+            );
+        }
         if tool_call.tool_name.starts_with(zen_agent_domain::SUBAGENT_PARENT_TOOL_PREFIX) {
             return self.execute_subagent_model_tool(
                 &session, executing_task, &turn_context, tool_call, next_sequence_no,

@@ -610,8 +610,9 @@ impl TaskControl for ControlPlaneGrpc {
             .map_err(|_| tonic::Status::invalid_argument("invalid delegated plan ID"))?;
         let record = self.provider_profiles.get_delegated_task_plan(&parsed).await
             .map_err(map_task_control_error)?;
-        if let Some(plan) = record.filter(|plan| plan.scope.preset == SubagentPreset::Readonly) {
-            if self.team_ingress.team_enforced() || !self.subagents.enabled {
+        if let Some(plan) = record.filter(|plan| matches!(plan.scope.preset, SubagentPreset::Readonly | SubagentPreset::WebResearch)) {
+            if self.team_ingress.team_enforced() || !self.subagents.enabled
+                || (plan.scope.preset == SubagentPreset::WebResearch && !self.subagents.research_enabled) {
                 return Err(tonic::Status::not_found("subagent.not_found_or_forbidden"));
             }
             zen_agent_app::TrustedIngressContext::local_loopback_control_plane(self.control_plane_listener, peer)

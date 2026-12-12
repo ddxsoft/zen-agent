@@ -57,6 +57,7 @@ zen-agent-proto = { path = "../../crates/zen-agent-proto" }
 
 [dev-dependencies]
 zen-agent-service = { path = ".", features = ["test-support"] }
+zen-agent-app = { path = "../../crates/zen-agent-app", default-features = false, features = ["web-test-fixture"] }
 prost.workspace = true
 prost-types = "0.13"
 reqwest.workspace = true

@@ -1094,6 +1094,12 @@ pub(crate) trait PromptContextSources: Send + Sync {
 pub(crate) trait PromptSubmitExecutor: ModelCallStartRuntimePort + Sync {
     fn ensure_research_workflow_available(&self) -> Result<()>;
     fn ensure_subagents_available(&self) -> Result<()>;
+    fn ensure_parallel_research_available(&self) -> Result<()> {
+        anyhow::bail!("subagent.disabled")
+    }
+    async fn start_parallel_research_root(&self, _session: &SessionRecord, _task: &TaskRecord) -> Result<()> {
+        anyhow::bail!("subagent.research_unavailable")
+    }
     async fn start_research_run(&self, session: &SessionRecord, task: &TaskRecord) -> Result<()>;
 
     fn register_foreground_turn(

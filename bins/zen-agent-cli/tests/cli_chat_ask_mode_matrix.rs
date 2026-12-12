@@ -67,3 +67,15 @@ fn dispatcher_builds_each_launch_intent_once() {
     assert!(source.contains("if *plain"));
     assert!(source.contains("LaunchIntent::ChatPlain"));
 }
+
+#[test]
+fn parallel_research_requires_streaming_and_excludes_explicit_preset() {
+    assert!(Cli::try_parse_from(["zen", "ask", "--stream", "--parallel-research", "question"]).is_ok());
+    assert!(Cli::try_parse_from(["zen", "ask", "--parallel-research", "question"]).is_err());
+    assert!(Cli::try_parse_from([
+        "zen", "ask", "--stream", "--parallel-research", "--subagent-preset", "readonly", "question",
+    ]).is_err());
+    assert!(Cli::try_parse_from([
+        "zen", "ask", "--stream", "--subagent-preset", "readonly", "question",
+    ]).is_ok());
+}

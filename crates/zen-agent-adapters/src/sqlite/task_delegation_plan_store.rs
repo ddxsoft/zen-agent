@@ -16,6 +16,20 @@ use super::SqliteRuntimeStateStore;
 
 #[async_trait]
 impl TaskDelegationPlanStorePort for SqliteRuntimeStateStore {
+    async fn active_subagent_parent_preset(&self,parent:&DelegationParent,now:time::OffsetDateTime)
+        ->Result<Option<zen_agent_domain::SubagentPreset>>{
+        let mut db=self.read_pool.acquire().await?;
+        let preset:Option<String>=sqlx::query_scalar("SELECT 'readonly' FROM active_subagent_parents
+          WHERE task_id=?1 AND session_id=?2 AND turn_id=?3 AND owner_id=?4
+          UNION ALL SELECT 'web_research' FROM authorized_research_roots r JOIN tasks t ON t.task_id=r.root_task_id
+          WHERE t.task_id=?1 AND r.session_id=?2 AND t.turn_id=?3 AND r.owner_id=?4 AND r.deadline_us>?5
+          AND t.lifecycle_state IN ('EXECUTING','WAITING_TOOL')
+          AND (r.state IN ('OPEN','SEALED') OR r.merge_task_id=t.task_id)")
+            .bind(parent.task_id.0.to_string()).bind(parent.session_id.0.to_string()).bind(parent.turn_id.to_string())
+            .bind(parent.owner_id.to_string()).bind(super::subagent_plan_store::epoch_us(now))
+            .fetch_optional(&mut *db).await?;
+        Ok(preset.map(|p|if p=="web_research"{zen_agent_domain::SubagentPreset::WebResearch}else{zen_agent_domain::SubagentPreset::Readonly}))
+    }
     async fn is_active_subagent_parent(&self, parent: &zen_agent_ports::DelegationParent) -> Result<bool> {
         let mut db = self.read_pool.acquire().await?;
         Ok(super::subagent_plan_store::active_parent(&mut db, parent).await?.is_some())

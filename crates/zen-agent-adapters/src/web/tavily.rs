@@ -6,7 +6,7 @@ use sha2::{Digest, Sha256};
 use std::{collections::BTreeSet, sync::Arc};
 use time::OffsetDateTime;
 use zen_agent_domain::*;
-use zen_agent_ports::{CredentialPoolPort, WebRetrievalPort};
+use zen_agent_ports::{CredentialPoolPort, WebDispatchAuthorization, WebRetrievalPort};
 
 pub struct TavilyWebRetrieval {
     pub(super) transport: Transport,
@@ -34,7 +34,29 @@ impl TavilyWebRetrieval {
 #[async_trait]
 impl WebRetrievalPort for TavilyWebRetrieval {
     async fn search(&self, request: WebSearchRequest) -> Result<WebSearchResult> {
-        let input = request.input.normalized()?;
+        self.search_inner(request, None).await
+    }
+
+    async fn extract(&self, request: WebExtractRequest) -> Result<WebExtractResult> {
+        self.extract_inner(request, None).await
+    }
+
+    async fn search_authorized(&self, request: WebSearchRequest, authorize: WebDispatchAuthorization<'_>) -> Result<WebSearchResult> {
+        self.search_inner(request, Some(authorize)).await
+    }
+
+    async fn extract_authorized(&self, request: WebExtractRequest, authorize: WebDispatchAuthorization<'_>) -> Result<WebExtractResult> {
+        self.extract_inner(request, Some(authorize)).await
+    }
+}
+
+impl TavilyWebRetrieval {
+    async fn search_inner(&self, request: WebSearchRequest, authorize: Option<WebDispatchAuthorization<'_>>) -> Result<WebSearchResult> {
+        let input = if authorize.is_some() {
+            request.input.normalized_for_delegation()?
+        } else {
+            request.input.normalized()?
+        };
         if input.search_provider == Some(WebSearchProvider::Brave) {
             return Err(RetrievalError::new("web.provider_unsupported_input").into());
         }
@@ -46,11 +68,11 @@ impl WebRetrievalPort for TavilyWebRetrieval {
         }
         let response = self
             .transport
-            .post_bounded("/search", search_body(&input), request.deadline)
+            .post_bounded("/search", search_body(&input), request.deadline, authorize)
             .await?;
         normalize_search_response(&input, response, OffsetDateTime::now_utc(), "tavily")
     }
-    async fn extract(&self, request: WebExtractRequest) -> Result<WebExtractResult> {
+    async fn extract_inner(&self, request: WebExtractRequest, authorize: Option<WebDispatchAuthorization<'_>>) -> Result<WebExtractResult> {
         let mut input = request.input.normalized()?;
         if input.extract_depth == ExtractDepth::Advanced
             && !self.transport.config.profile().allow_advanced
@@ -84,7 +106,7 @@ impl WebRetrievalPort for TavilyWebRetrieval {
         }
         let response = self
             .transport
-            .post_bounded("/extract", body, request.deadline)
+            .post_bounded("/extract", body, request.deadline, authorize)
             .await?;
         normalize_extract_response(&input, response, OffsetDateTime::now_utc())
     }

@@ -651,7 +651,7 @@ async fn v0273_team_spawn_review_and_revocation() -> Result<()> {
                     .await?
             );
             store
-                .reconcile_children(OffsetDateTime::now_utc(), true, false)
+                .reconcile_children(OffsetDateTime::now_utc(), true, false, false)
                 .await?;
             tokio::time::timeout(Duration::from_secs(6), async {
                 while events.next().await.is_some() {}

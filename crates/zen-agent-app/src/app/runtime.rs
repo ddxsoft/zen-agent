@@ -75,6 +75,12 @@ impl ZenAgentApp {
     ) -> anyhow::Result<crate::DelegatedTaskPlanSnapshot> {
         let store = self.architecture().task_graph_store();
         let plan_id = request.plan_id.clone();
+        let before = store.get_delegated_task_plan(&plan_id).await?
+            .ok_or_else(|| anyhow::anyhow!("subagent.not_found_or_forbidden"))?;
+        if before.scope.preset == zen_agent_domain::SubagentPreset::WebResearch {
+            anyhow::ensure!(self.subagent_config().enabled && self.subagent_config().research_enabled,
+                "subagent.not_found_or_forbidden");
+        }
         store.review_delegated_plan_atomically(request).await?;
         let plan = store.get_delegated_task_plan(&plan_id).await?
             .ok_or_else(|| anyhow::anyhow!("subagent.not_found_or_forbidden"))?;
@@ -155,7 +161,14 @@ impl ZenAgentApp {
             ChildTerminal::Failed
         });
         if matches!(terminal, ChildTerminal::Canceled) {
-            store.reconcile_children(OffsetDateTime::now_utc(), !stopping.is_cancelled(), false).await?;
+            store
+                .reconcile_children(
+                    OffsetDateTime::now_utc(),
+                    !stopping.is_cancelled(),
+                    config.enabled && config.research_enabled,
+                    false,
+                )
+                .await?;
         }
         store.finish_child(&lease, terminal, OffsetDateTime::now_utc()).await
     }

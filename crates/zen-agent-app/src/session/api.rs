@@ -19,6 +19,11 @@ pub struct TrustedIngressContext {
 }
 
 impl TrustedIngressContext {
+    pub fn with_web_research_subagents(self) -> anyhow::Result<Self> {
+        let mut trusted=self.with_readonly_subagents()?;
+        trusted.subagent_preset=Some(zen_agent_domain::SubagentPreset::WebResearch);
+        Ok(trusted)
+    }
     pub fn with_readonly_subagents(mut self) -> anyhow::Result<Self> {
         use zen_agent_domain::ExecutionOrigin;
         anyhow::ensure!(

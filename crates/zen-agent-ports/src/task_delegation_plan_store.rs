@@ -5,7 +5,7 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_domain::{
     DelegatedTaskPlanDecision, DelegatedTaskPlanId, DelegatedTaskPlanRecord,
-    DelegatedTaskPlanState, SessionId, SubagentResourceLimit, TaskId,
+    DelegatedTaskPlanState, DelegatedResearchScope, SessionId, SubagentResourceLimit, TaskId,
 };
 
 /// The authenticated principal and original turn of a foreground parent.
@@ -41,6 +41,7 @@ pub struct CreateDelegatedPlan {
     pub now: OffsetDateTime,
     pub expires_at_us: i64,
     pub max_children: u32,
+    pub research: Option<DelegatedResearchScope>,
 }
 
 #[derive(Debug, Clone)]
@@ -61,10 +62,17 @@ pub struct DelegatedPlanReceipt {
     pub child_id: Option<TaskId>,
     pub expires_at_us: i64,
     pub next_cursor: i64,
+    /// Internal transaction receipt; the credential is not a model-facing token.
+    #[serde(default, skip_serializing)]
+    pub credential_id: Option<Uuid>,
 }
 
 #[async_trait]
 pub trait TaskDelegationPlanStorePort: Send + Sync {
+    async fn active_subagent_parent_preset(&self,parent:&DelegationParent,_now:time::OffsetDateTime)
+        -> Result<Option<zen_agent_domain::SubagentPreset>> {
+        Ok(self.is_active_subagent_parent(parent).await?.then_some(zen_agent_domain::SubagentPreset::Readonly))
+    }
     async fn is_active_subagent_parent(&self, _parent: &DelegationParent) -> Result<bool> {
         Ok(false)
     }

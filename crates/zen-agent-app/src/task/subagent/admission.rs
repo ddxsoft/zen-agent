@@ -9,6 +9,59 @@ use crate::{
 };
 
 impl RuntimeArchitecture {
+    pub(crate) fn ensure_parallel_research_qualified(&self)->Result<()> {
+        let config=&self.options().subagents;
+        anyhow::ensure!(config.enabled && config.research_enabled && config.max_running==2 && config.max_children>=2
+            && self.options().subagent_runs.is_some(),"subagent.disabled");
+        let web=self.options().web_retrieval.as_ref().ok_or_else(||anyhow::anyhow!("web.setup_needed"))?;
+        anyhow::ensure!(web.config.profile().enabled && web.config.profile().research_workflow_enabled
+            && web.config.profile().provider=="tavily" && web.config.profile().search_routing.is_none()
+            && web.research_snapshot_stable,"web.provider_qualification_required");
+        anyhow::ensure!(self.options().retrieval_state.as_ref().is_some_and(|s|s.run_store.is_some()),
+            "research.state_unavailable");
+        let model=self.chat_model();
+        let route=model.primary_route();
+        anyhow::ensure!(model.supports_bounded_attempts() && route.supports_tools &&
+            route.max_context_units.is_some_and(|n|n>0),"subagent.model_route_unavailable");
+        Ok(())
+    }
+
+    pub(crate) async fn parallel_research_scope(&self)->Result<zen_agent_domain::DelegatedResearchScope>{
+        self.ensure_parallel_research_qualified()?;
+        let web=self.options().web_retrieval.as_ref().expect("qualified web");
+        let digest=crate::retrieval::admission::WebAdmission::new(Some(web.config.profile().clone()),web.credentials.clone())
+            .fixed_tavily_configuration_digest().await?;
+        Ok(zen_agent_domain::DelegatedResearchScope{web_config_digest:digest,
+            research_digest:crate::retrieval::research_run::parallel_research_digest(&self.chat_model().primary_route())?,
+            include_domains:vec![],exclude_domains:vec![],allow_advanced:false})
+    }
+
+    pub(crate) async fn check_delegated_research(
+        &self,
+        store: &dyn zen_agent_ports::SubagentRunStorePort,
+        lease: &zen_agent_ports::ChildLease,
+    ) -> Result<zen_agent_domain::DelegatedResearchScope> {
+        let current = self.parallel_research_scope().await?;
+        let approved = store.check_research_credential(lease, &zen_agent_ports::ResearchCredentialCheck {
+            policy_digest: self.subagent_policy_revision().to_owned(),
+            web_config_digest: current.web_config_digest,
+            domains: Vec::new(),
+            advanced: false,
+            now: time::OffsetDateTime::now_utc(),
+        }).await?;
+        anyhow::ensure!(approved.research_digest == current.research_digest, "subagent.research_scope_changed");
+        Ok(approved)
+    }
+
+    pub(crate) fn parallel_parent_limit(&self)->Result<zen_agent_domain::SubagentResourceLimit>{
+        let input=u64::from(self.chat_model().primary_route().max_context_units
+            .filter(|n|*n>0).ok_or_else(||anyhow::anyhow!("subagent.model_limit_unavailable"))?);
+        let output=u64::from(self.options().team_model_max_output_tokens.unwrap_or(4096)).min(input);
+        let steps=zen_agent_domain::ResearchBudget::PARENT.model_steps;
+        Ok(zen_agent_domain::SubagentResourceLimit{model_steps:steps,input_tokens:input*u64::from(steps),
+            output_tokens:output*u64::from(steps)})
+    }
+
     pub(crate) async fn active_subagent_parent(
         &self,
         session: &SessionRecord,
@@ -27,6 +80,7 @@ impl RuntimeArchitecture {
             turn_id: Uuid::parse_str(turn.turn_id())?,
             owner_id: session.owner_id.0,
         };
-        Ok(self.task_graph_store().is_active_subagent_parent(&parent).await?.then_some(parent))
+        let preset=self.task_graph_store().active_subagent_parent_preset(&parent,time::OffsetDateTime::now_utc()).await?;
+        Ok(preset.filter(|p|*p!=zen_agent_domain::SubagentPreset::WebResearch || self.options().subagents.research_enabled).map(|_|parent))
     }
 }

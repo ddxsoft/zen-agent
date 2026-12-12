@@ -25,6 +25,9 @@ pub struct AskArgs {
     pub stream: bool,
     #[arg(long, requires = "stream", value_enum)]
     pub subagent_preset: Option<SubagentPresetArg>,
+    /// Enable bounded parallel web research.
+    #[arg(long, requires = "stream", conflicts_with = "subagent_preset")]
+    pub parallel_research: bool,
     #[arg(
         long,
         default_value_t = 16,
@@ -36,6 +39,7 @@ pub struct AskArgs {
 #[derive(Debug, Clone, Copy, clap::ValueEnum)]
 pub enum SubagentPresetArg {
     Readonly,
+    WebResearch,
 }
 
 impl AskArgs {

@@ -3,13 +3,15 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::Deserialize;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use time::{format_description::well_known::Rfc3339, OffsetDateTime};
+use time::OffsetDateTime;
 use uuid::Uuid;
+use zen_agent_adapters::research_page_reference as evidence_from_page;
 use zen_agent_domain::{
     ChatCompletionRequest, ModelMessageRole, RetrievalError, ToolCallId, ToolCallLifecycleState,
-    WebCitation, WebCitationKind,
 };
-use zen_agent_ports::{ResearchEvidenceRef, ToolCallStorePort};
+use zen_agent_ports::{DelegationParent, ResearchEvidenceRef, SubagentRunStorePort, ToolCallStorePort};
+
+pub(super) use zen_agent_adapters::research_evidence_id as evidence_id;
 
 use super::research_run::{store_error, ResearchRun};
 
@@ -53,10 +55,6 @@ struct Citation {
     quote: String,
 }
 
-pub(super) fn evidence_id(call_id: &str) -> String {
-    Uuid::new_v5(&Uuid::NAMESPACE_OID, call_id.as_bytes()).to_string()
-}
-
 fn digest(content: &str) -> String {
     format!("{:x}", Sha256::digest(content.as_bytes()))
 }
@@ -67,42 +65,6 @@ fn invalid() -> RetrievalError {
 
 fn unavailable() -> RetrievalError {
     RetrievalError::new("research.state_unavailable")
-}
-
-fn evidence_from_page(
-    page: &Value,
-    call_id: &str,
-    snapshot_id: &str,
-    origin: &str,
-) -> Option<ResearchEvidenceRef> {
-    let id = page["evidence_id"].as_str()?;
-    let content = page["content"].as_str()?;
-    let citation: WebCitation = serde_json::from_value(page["citation"].clone()).ok()?;
-    let returned_bytes: usize = page["returned_bytes"].as_u64()?.try_into().ok()?;
-    let url = zen_agent_adapters::normalize_web_url(page["url"].as_str()?).ok()?;
-    if id != evidence_id(call_id)
-        || content.is_empty()
-        || content.len() != returned_bytes
-        || !matches!(
-            citation.kind,
-            WebCitationKind::ExtractedPage | WebCitationKind::ExtractedExcerpt
-        )
-    {
-        return None;
-    }
-    Some(ResearchEvidenceRef {
-        evidence_id: id.to_owned(),
-        tool_call_id: call_id.to_owned(),
-        url,
-        fetched_at: citation.fetched_at.format(&Rfc3339).ok()?,
-        content_scope: citation.kind,
-        offset_bytes: page["offset_bytes"].as_u64()?.try_into().ok()?,
-        returned_bytes,
-        content_digest: digest(content),
-        source_digest: page["content_digest"].as_str()?.to_owned(),
-        snapshot_id: snapshot_id.to_owned(),
-        fetch_origin: origin.to_owned(),
-    })
 }
 
 pub(super) async fn index_delivered(
@@ -153,13 +115,24 @@ pub(crate) fn collect_visible_evidence(request: &ChatCompletionRequest) -> Visib
     visible
 }
 
+pub(crate) struct VerifiedResearchReport {
+    pub(crate) body: String,
+    pub(crate) sources: Vec<String>,
+    pub(crate) gaps: Vec<String>,
+    pub(crate) evidence: Vec<ResearchEvidenceRef>,
+}
+
 pub(crate) async fn verify_report(
     run: &ResearchRun,
     tool_calls: &dyn ToolCallStorePort,
     visible: &VisibleEvidence,
     raw: &str,
-) -> Result<String, RetrievalError> {
+    parent_evidence: Option<(&dyn SubagentRunStorePort, &DelegationParent)>,
+) -> Result<VerifiedResearchReport, RetrievalError> {
     let draft = parse_draft(raw)?;
+    if run.key.child_authority.is_some() && draft.gaps.len() > 16 {
+        return Err(invalid());
+    }
     let ids: BTreeSet<_> = draft
         .claims
         .iter()
@@ -208,11 +181,13 @@ pub(crate) async fn verify_report(
             .flatten()
             .find(|page| page["evidence_id"].as_str() == Some(reference.evidence_id.as_str()))
             .ok_or_else(unavailable)?;
+        let origin = run.store.research_extract_origin(&run.key, snapshot_id, &reference.url)
+            .await.map_err(store_error)?.ok_or_else(unavailable)?;
         if evidence_from_page(
             page,
             &reference.tool_call_id,
             snapshot_id,
-            &reference.fetch_origin,
+            &origin,
         )
         .as_ref()
             != Some(&reference)
@@ -221,6 +196,23 @@ pub(crate) async fn verify_report(
         }
         let content = page["content"].as_str().ok_or_else(unavailable)?.to_owned();
         evidence.insert(reference.evidence_id.clone(), (reference, content));
+    }
+    if let Some((store, parent)) = parent_evidence {
+        let ids: Vec<_> = ids.into_iter()
+            .filter(|id| visible.contains_key(*id) && !evidence.contains_key(*id))
+            .collect();
+        if !ids.is_empty() {
+            let pages = store.read_projected_research_evidence(parent, &ids, OffsetDateTime::now_utc())
+                .await.map_err(store_error)?;
+            for page in pages {
+                let id = page.reference.evidence_id.clone();
+                if visible.get(&id) == Some(&page.reference.content_digest)
+                    && evidence.insert(id, (page.reference, page.content)).is_some()
+                {
+                    return Err(unavailable());
+                }
+            }
+        }
     }
     render(draft, &evidence)
 }
@@ -243,7 +235,7 @@ fn parse_draft(raw: &str) -> Result<ResearchReportDraft, RetrievalError> {
 fn render(
     draft: ResearchReportDraft,
     evidence: &BTreeMap<String, (ResearchEvidenceRef, String)>,
-) -> Result<String, RetrievalError> {
+) -> Result<VerifiedResearchReport, RetrievalError> {
     let mut report = String::new();
     let mut sources = Vec::new();
     let mut claim_ids = BTreeSet::new();
@@ -279,15 +271,18 @@ fn render(
             )?;
         }
     }
-    if !draft.gaps.is_empty() {
+    let gaps = draft.gaps.iter().map(|gap| checked_text(gap)).collect::<Result<Vec<_>, _>>()?;
+    if !gaps.is_empty() {
         report.push_str("\n## Evidence gaps\n\n");
-        for gap in draft.gaps {
-            report.push_str(&format!("- {}\n", checked_text(&gap)?));
+        for gap in &gaps {
+            report.push_str(&format!("- {gap}\n"));
         }
     }
+    let mut source_urls = BTreeSet::new();
     if !sources.is_empty() {
         report.push_str("\n## Sources\n\n");
         for (index, (reference, quote)) in sources.into_iter().enumerate() {
+            source_urls.insert(reference.url.clone());
             report.push_str(&format!(
                 "{}. <{}> · {} · SHA-256 `{}`\n   “{}”\n",
                 index + 1,
@@ -298,7 +293,10 @@ fn render(
             ));
         }
     }
-    Ok(report.trim().to_owned())
+    Ok(VerifiedResearchReport {
+        body: report.trim().to_owned(), sources: source_urls.into_iter().collect(), gaps,
+        evidence: evidence.values().map(|(reference, _)| reference.clone()).collect(),
+    })
 }
 
 fn write_item<'a>(
@@ -371,7 +369,7 @@ pub(crate) fn verify_for_fixture(
                 tool_call_id: "fixture".into(),
                 url: (*url).into(),
                 fetched_at: "2026-12-11T00:00:00Z".into(),
-                content_scope: WebCitationKind::ExtractedPage,
+                content_scope: zen_agent_domain::WebCitationKind::ExtractedPage,
                 offset_bytes: 0,
                 returned_bytes: content.len(),
                 content_digest: digest(content),
@@ -385,5 +383,5 @@ pub(crate) fn verify_for_fixture(
             )
         })
         .collect();
-    render(parse_draft(raw)?, &evidence)
+    render(parse_draft(raw)?, &evidence).map(|report| report.body)
 }

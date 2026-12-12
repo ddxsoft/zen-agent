@@ -83,7 +83,10 @@ pub(crate) fn map_submit_prompt_error(error: anyhow::Error) -> tonic::Status {
         "session not found" => tonic::Status::not_found("session not found"),
         "session interrupted" => tonic::Status::failed_precondition("session interrupted"),
         "research.workflow_disabled" => tonic::Status::failed_precondition("research.workflow_disabled"),
-        "subagent.disabled" => tonic::Status::failed_precondition("subagent.disabled"),
+        "subagent.disabled"
+        | "subagent.model_route_unavailable"
+        | "web.setup_needed"
+        | "web.provider_qualification_required" => tonic::Status::failed_precondition(error.to_string()),
         "subagent.foreground_required" | "subagent.readonly_research_conflict" =>
             tonic::Status::invalid_argument(error.to_string()),
         "prompt.turn_id.invalid" => tonic::Status::invalid_argument("prompt.turn_id.invalid"),
@@ -105,6 +108,11 @@ pub(crate) async fn submit_prompt_with_ingress(
             }
             ingress = ingress.with_readonly_subagents()
                 .map_err(|_| tonic::Status::permission_denied("subagent.not_found_or_forbidden"))?;
+        }
+        Some("web_research") => {
+            if service.team_ingress.team_enforced() {return Err(tonic::Status::permission_denied("subagent.not_found_or_forbidden"));}
+            ingress=ingress.with_web_research_subagents()
+                .map_err(|_|tonic::Status::permission_denied("subagent.not_found_or_forbidden"))?;
         }
         Some(_) => return Err(tonic::Status::invalid_argument("subagent.invalid_preset")),
     }

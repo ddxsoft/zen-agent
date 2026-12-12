@@ -20,7 +20,7 @@ impl TavilyTransportProbe {
         })
     }
     pub async fn post(&self, path: &str, body: Value, deadline: OffsetDateTime) -> Result<Value> {
-        self.inner.post_bounded(path, body, deadline).await
+        self.inner.post_bounded(path, body, deadline, None).await
     }
     pub fn retained_response_bytes(&self) -> usize {
         self.inner.retained.load(Ordering::SeqCst)

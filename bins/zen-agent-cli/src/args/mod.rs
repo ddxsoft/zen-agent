@@ -11,7 +11,7 @@ mod skills;
 
 pub use auth::AuthCommand;
 pub use call::CallArgs;
-pub use chat::{AskArgs, ChatArgs};
+pub use chat::{AskArgs, ChatArgs, SubagentPresetArg};
 pub use config::{ConfigCommand, ConfigModelCommand, ProviderCommand};
 pub use ops::{ApprovalCommand, ApprovalScopeArg, OpsCommand};
 pub use root::{

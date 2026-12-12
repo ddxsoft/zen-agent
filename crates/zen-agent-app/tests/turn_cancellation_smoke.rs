@@ -778,28 +778,20 @@ async fn quiescence_timeout_quarantines_without_turn_cancelled() -> Result<()> {
         async move { submit(&app, session_id, turn_id, "use a tool").await }
     });
     executor.entered.notified().await;
-    tokio::time::pause();
-    let cancel = tokio::spawn({
-        let app = app.clone();
-        let session_id = session.session_id.clone();
-        async move {
-            app.session()
-                .cancel_turn(CancelTurnInput {
-                    session_id,
-                    turn_id,
-                    reason: "client requested cancellation".to_owned(),
-                    request_id: Uuid::new_v4().to_string(),
-                })
-                .await
-        }
-    });
-    tokio::task::yield_now().await;
-    tokio::time::advance(Duration::from_secs(30)).await;
+    // The SQLite pool also uses Tokio's clock for connection acquisition.
+    let cancel = app
+        .session()
+        .cancel_turn(CancelTurnInput {
+            session_id: session.session_id.clone(),
+            turn_id,
+            reason: "client requested cancellation".to_owned(),
+            request_id: Uuid::new_v4().to_string(),
+        })
+        .await;
     assert_eq!(
-        cancel.await?.unwrap_err().to_string(),
+        cancel.unwrap_err().to_string(),
         "turn.cancellation.quiescence_deadline_exceeded"
     );
-    tokio::time::resume();
     let events = app
         .session()
         .list_runtime_events_after(session.session_id.clone(), 0)

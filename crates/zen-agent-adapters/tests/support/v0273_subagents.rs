@@ -77,6 +77,7 @@ pub async fn seed_parent(db: &mut SqliteConnection, now: OffsetDateTime) -> Resu
         now,
         expires_at_us,
         max_children: 4,
+        research: None,
     };
     Ok(create)
 }

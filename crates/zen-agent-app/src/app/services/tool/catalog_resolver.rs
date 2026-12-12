@@ -20,6 +20,22 @@ use crate::{
 use super::ToolService;
 
 impl ToolService {
+    pub(crate) async fn delegated_research_tools(&self,scope:&zen_agent_domain::DelegatedTaskScope)->Result<Vec<ToolSpec>>{
+        use zen_agent_domain::{SubagentPreset,ToolAvailability,ToolBackend,SUBAGENT_WEB_RESEARCH_TOOLS};
+        anyhow::ensure!(scope.preset==SubagentPreset::WebResearch && scope.allowed_tools.len()==2 &&
+            SUBAGENT_WEB_RESEARCH_TOOLS.iter().all(|name|scope.allowed_tools.iter().any(|tool|tool==*name)),
+            "subagent.invalid_scope");
+        let mut tools=Vec::new();
+        let (catalog,_)=self.merged_registry_tools_and_conflicts().await?;
+        for name in SUBAGENT_WEB_RESEARCH_TOOLS{
+            let tool=catalog.iter().find(|tool|tool.name==name && tool.source==ToolSource::StaticBuiltin
+                && tool.backend==ToolBackend::NativeBuiltin && tool.permission_level==ToolPermissionLevel::Read
+                && tool.availability==ToolAvailability::Available).cloned()
+                .ok_or_else(||anyhow::anyhow!("subagent.research_tool_unavailable"))?;
+            tools.push(tool);
+        }
+        Ok(tools)
+    }
     pub(crate) async fn delegated_readonly_tools(&self, scope: &zen_agent_domain::DelegatedTaskScope) -> Result<Vec<ToolSpec>> {
         use zen_agent_domain::{SubagentPreset, ToolAvailability, ToolBackend, SUBAGENT_READONLY_TOOLS};
         anyhow::ensure!(scope.preset == SubagentPreset::Readonly, "subagent.invalid_scope");
@@ -379,7 +395,11 @@ impl ToolService {
         subagent_parent: bool,
     ) -> Result<VisibleToolResolution> {
         let mut tools = self.registered_tools_for_session(session, turn).await?;
-        tools.retain(|tool| subagent_parent || !tool.name.starts_with(zen_agent_domain::SUBAGENT_PARENT_TOOL_PREFIX));
+        if turn.is_some_and(|turn| turn.research_resume().is_some()) {
+            tools.retain(|tool| crate::task::subagent::resume::resume_tool(&tool.name));
+        } else {
+            tools.retain(|tool| subagent_parent || !tool.name.starts_with(zen_agent_domain::SUBAGENT_PARENT_TOOL_PREFIX));
+        }
         let plan_mode = self.session_plan_mode(&session.session_id).await?;
         tools.retain(|tool| !plan_mode || tool.name != "todo.write");
         tools.retain(|tool| zen_agent_domain::InteractionKind::for_tool(&tool.name).is_none_or(|kind| {

@@ -153,6 +153,9 @@ pub struct ChatModelCapabilityMetadata {
     pub max_context_units: Option<u32>,
 }
 
+pub type ModelDispatchAuthorization<'a> =
+    std::pin::Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>>;
+
 #[async_trait]
 pub trait ChatModelPort: Send + Sync {
     async fn complete(&self, request: ChatCompletionRequest) -> Result<ChatCompletionResult>;
@@ -170,6 +173,18 @@ pub trait ChatModelPort: Send + Sync {
         _max_output_tokens: u32,
     ) -> Result<ChatCompletionWithUsage> {
         anyhow::bail!("team.tokens.bounded_provider_required")
+    }
+
+    /// Await trusted dispatch authorization after any admission that can refuse an unsent attempt.
+    async fn complete_authorized_bounded_attempt(
+        &self,
+        request: ChatCompletionRequest,
+        attempt: &ModelAttemptContext,
+        max_output_tokens: u32,
+        authorize: ModelDispatchAuthorization<'_>,
+    ) -> Result<ChatCompletionWithUsage> {
+        authorize.await?;
+        self.complete_bounded_attempt(request, attempt, max_output_tokens).await
     }
 
     async fn stream_bounded_attempt(

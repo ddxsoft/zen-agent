@@ -7,7 +7,7 @@ pub(crate) async fn submit_streamed_prompt(
     session_id: String,
     prompt: String,
     skills: Vec<String>,
-    readonly_subagents: bool,
+    subagent_preset: Option<crate::args::SubagentPresetArg>,
     config: ChatEventLoopConfig,
 ) -> CommandResult {
     let endpoint = context.client.endpoint().to_owned();
@@ -38,10 +38,10 @@ pub(crate) async fn submit_streamed_prompt(
     }
     // The subscription is ready before the submit RPC starts.
     let submit = async {
-        if readonly_subagents {
-            driver.submit_prompt_with_readonly_subagents(prompt).await
-        } else {
-            driver.submit_prompt(prompt).await
+        match subagent_preset {
+            Some(crate::args::SubagentPresetArg::Readonly)=>driver.submit_prompt_with_readonly_subagents(prompt).await,
+            Some(crate::args::SubagentPresetArg::WebResearch)=>driver.submit_prompt_with_web_research_subagents(prompt).await,
+            None=>driver.submit_prompt(prompt).await,
         }
     };
     tokio::pin!(submit);

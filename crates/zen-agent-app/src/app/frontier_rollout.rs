@@ -114,6 +114,7 @@ impl RuntimeArchitecture {
     pub(crate) async fn apply_submit_frontier_rollout(
         &self,
         snapshot: &mut PromptContextSnapshot,
+        allow_auxiliary_model_calls: bool,
     ) -> Result<()> {
         let token_owner = if let Some(invocation) =
             snapshot.session_prompt_context.frontier_invocation.as_ref()
@@ -125,6 +126,8 @@ impl RuntimeArchitecture {
         } else {
             None
         };
+        let mut config = self.options().semantic_fold_runtime_config.clone();
+        config.enabled &= allow_auxiliary_model_calls;
         apply_frontier_rollout_to_messages(
             &mut snapshot.messages,
             &mut snapshot.prompt_trace,
@@ -135,7 +138,7 @@ impl RuntimeArchitecture {
             self.context_projection_store(),
             &SemanticFoldRuntimeDependencies {
                 token_owner,
-                config: self.options().semantic_fold_runtime_config.clone(),
+                config,
                 renderer: self.options().semantic_renderer.clone(),
                 provider_cost_estimator: self.options().provider_cost_estimator.clone(),
             },

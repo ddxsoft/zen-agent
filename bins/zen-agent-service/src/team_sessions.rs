@@ -298,6 +298,9 @@ fn error_response(error: anyhow::Error) -> Response {
         | "web.grant_revoked"
         | "research.workflow_disabled"
         | "subagent.disabled"
+        | "subagent.model_route_unavailable"
+        | "web.setup_needed"
+        | "web.provider_qualification_required"
         | "web.research_interaction_unavailable" => StatusCode::CONFLICT,
         "workspace.file_too_large" | "workspace.quota_exceeded" => StatusCode::PAYLOAD_TOO_LARGE,
         "session.container_capacity" | "team.tokens.quota_exceeded" => {
@@ -1199,6 +1202,10 @@ async fn submit_prompt(
             Some("readonly") => {
                 anyhow::ensure!(app.subagent_config().enabled, "subagent.disabled");
                 trusted.with_readonly_subagents()?
+            }
+            Some("web_research")=>{
+                anyhow::ensure!(app.subagent_config().enabled && app.subagent_config().research_enabled,"subagent.disabled");
+                trusted.with_web_research_subagents()?
             }
             Some(_) => anyhow::bail!("subagent.invalid_preset"),
         };

@@ -137,6 +137,80 @@ async fn usage(store: &SqliteRuntimeStateStore, owner: UserId) -> Result<UserDai
 }
 
 #[tokio::test]
+async fn child_dispatch_guard_runs_after_team_admission_and_can_block_the_send() -> Result<()> {
+    let (store, owner) = fixture().await?;
+    let provider = Arc::new(Provider::default());
+    let model = TeamBudgetChatModel::new(provider.clone(), store.clone(), 32);
+    let checks = AtomicUsize::new(0);
+
+    let denied = model
+        .complete_authorized_bounded_attempt(
+            request(),
+            &attempt(None, "unadmitted-child"),
+            32,
+            Box::pin(async {
+                checks.fetch_add(1, Ordering::SeqCst);
+                Ok(())
+            }),
+        )
+        .await;
+    assert!(denied.is_err());
+    assert_eq!(checks.load(Ordering::SeqCst), 0);
+
+    let withdrawn = model
+        .complete_authorized_bounded_attempt(
+            request(),
+            &attempt(Some(owner), "revoked-child"),
+            32,
+            Box::pin(async {
+                assert!(usage(&store, owner).await?.reserved_tokens > 0);
+                checks.fetch_add(1, Ordering::SeqCst);
+                anyhow::bail!("subagent.stale_lease")
+            }),
+        )
+        .await;
+    assert_eq!(withdrawn.unwrap_err().to_string(), "subagent.stale_lease");
+    assert_eq!(checks.load(Ordering::SeqCst), 1);
+    assert_eq!(provider.calls.load(Ordering::SeqCst), 0);
+    assert_eq!(usage(&store, owner).await?.reserved_tokens, 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn dropping_child_authorization_releases_the_unsent_team_reservation() -> Result<()> {
+    let (store, owner) = fixture().await?;
+    let provider = Arc::new(Provider::default());
+    let model = TeamBudgetChatModel::new(provider.clone(), store.clone(), 32);
+    let (entered, waiting) = tokio::sync::oneshot::channel();
+    let execution = tokio::spawn(async move {
+        model
+            .complete_authorized_bounded_attempt(
+                request(),
+                &attempt(Some(owner), "cancel-before-send"),
+                32,
+                Box::pin(async {
+                    let _ = entered.send(());
+                    std::future::pending::<Result<()>>().await
+                }),
+            )
+            .await
+    });
+    waiting.await?;
+    assert!(usage(&store, owner).await?.reserved_tokens > 0);
+    execution.abort();
+    assert!(execution.await.unwrap_err().is_cancelled());
+    tokio::time::timeout(std::time::Duration::from_secs(3), async {
+        while usage(&store, owner).await?.reserved_tokens > 0 {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        Ok::<_, anyhow::Error>(())
+    })
+    .await??;
+    assert_eq!(provider.calls.load(Ordering::SeqCst), 0);
+    Ok(())
+}
+
+#[tokio::test]
 async fn model_attempts_settle_once_and_unknown_sends_keep_reservations() -> Result<()> {
     let (store, owner) = fixture().await?;
     let provider = Arc::new(Provider::default());

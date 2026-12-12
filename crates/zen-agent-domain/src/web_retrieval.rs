@@ -141,6 +141,14 @@ fn present_search_query<'de, D: serde::Deserializer<'de>>(
 
 impl WebSearchInput {
     pub fn validate(&self) -> Result<(), RetrievalError> {
+        self.validate_with_domain_exclusions(false)
+    }
+
+    pub fn validate_for_delegation(&self) -> Result<(), RetrievalError> {
+        self.validate_with_domain_exclusions(true)
+    }
+
+    fn validate_with_domain_exclusions(&self, allow_overlap: bool) -> Result<(), RetrievalError> {
         match &self.queries {
             Some(queries) => {
                 if !self.query.is_empty() || !(1..=5).contains(&queries.len()) {
@@ -169,7 +177,7 @@ impl WebSearchInput {
         }
         let include = normalize_domains(&self.include_domains)?;
         let exclude = normalize_domains(&self.exclude_domains)?;
-        if include.iter().any(|a| {
+        if !allow_overlap && include.iter().any(|a| {
             exclude
                 .iter()
                 .any(|b| domain_matches(a, b) || domain_matches(b, a))
@@ -186,8 +194,17 @@ impl WebSearchInput {
         }
         Ok(())
     }
-    pub fn normalized(mut self) -> Result<Self, RetrievalError> {
-        self.validate()?;
+    pub fn normalized(self) -> Result<Self, RetrievalError> {
+        self.normalize_with_domain_exclusions(false)
+    }
+
+    /// A trusted delegation may include a domain while excluding its subdomains.
+    pub fn normalized_for_delegation(self) -> Result<Self, RetrievalError> {
+        self.normalize_with_domain_exclusions(true)
+    }
+
+    fn normalize_with_domain_exclusions(mut self, allow_overlap: bool) -> Result<Self, RetrievalError> {
+        self.validate_with_domain_exclusions(allow_overlap)?;
         self.query = self.query.trim().to_owned();
         if let Some(queries) = &mut self.queries {
             let mut seen = std::collections::HashSet::new();

@@ -9,12 +9,15 @@ pub const SUBAGENT_READONLY_TOOLS: [&str; 4] = [
     "native.fs.grep",
 ];
 
+pub const SUBAGENT_WEB_RESEARCH_TOOLS: [&str; 2] = ["native.web.search", "native.web.fetch"];
+
 pub const SUBAGENT_PARENT_TOOL_PREFIX: &str = "native.agent.";
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SubagentPreset {
     Readonly,
+    WebResearch,
     #[default]
     Legacy,
 }

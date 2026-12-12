@@ -6,7 +6,8 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_domain::{
     DelegatedTaskPlanDecision, DelegatedTaskPlanId, DelegatedTaskPlanState, DelegatedTaskScope,
-    SubagentPreset, SubagentResourceLimit, TaskEventKind, TaskId, SUBAGENT_READONLY_TOOLS,
+    DelegatedResearchScope, ResearchBudget, SubagentPreset, SubagentResourceLimit, TaskEventKind, TaskId,
+    SUBAGENT_READONLY_TOOLS, SUBAGENT_WEB_RESEARCH_TOOLS,
 };
 use zen_agent_ports::{
     CreateDelegatedPlan, DelegatedExecutionLimits, DelegatedPlanReceipt, DelegationParent,
@@ -20,6 +21,51 @@ struct PlannedExecution {
     parent: DelegationParent,
     limits: DelegatedExecutionLimits,
     max_children: u32,
+    #[serde(default)]
+    research: Option<DelegatedResearchScope>,
+}
+
+fn research_scope_digest(plan: Uuid, scope: &DelegatedTaskScope, execution: &PlannedExecution) -> Result<String> {
+    Ok(zen_agent_domain::domain_digest("delegated-research-scope",
+        &serde_json::to_vec(&(plan, scope, execution))?)?.as_str().to_owned())
+}
+
+pub(super) async fn verify_credential_binding(
+    db: &mut SqliteConnection, lease: &zen_agent_ports::ChildLease,
+    check: &zen_agent_ports::ResearchCredentialCheck,
+) -> Result<DelegatedResearchScope> {
+    let id = lease.credential_id.ok_or_else(|| anyhow::anyhow!("subagent.credential_required"))?;
+    let row = sqlx::query("SELECT c.*,p.scope_json,p.execution_json FROM delegated_research_credentials c
+        JOIN delegated_task_plans p ON p.plan_id=c.plan_id AND p.credential_id=c.credential_id
+        JOIN subagent_runs r ON r.child_task_id=c.child_task_id
+        WHERE c.credential_id=? AND c.child_task_id=? AND c.root_task_id=?
+          AND c.owner_id=? AND c.project_id IS ? AND c.workspace_id=? AND r.child_session_id=?")
+        .bind(id.to_string()).bind(lease.child_id.0.to_string()).bind(lease.parent_id.0.to_string())
+        .bind(lease.owner_id.to_string()).bind(&lease.project_id).bind(&lease.scope.workspace_id)
+        .bind(lease.session_id.0.to_string()).fetch_optional(db).await?
+        .ok_or_else(|| anyhow::anyhow!("subagent.credential_required"))?;
+    ensure!(row.get::<&str, _>("state") == "ACTIVE", "subagent.credential_revoked");
+    ensure!(row.get::<i64, _>("expires_at_us") > epoch_us(check.now), "subagent.credential_expired");
+    ensure!(row.get::<&str, _>("policy_digest") == check.policy_digest
+        && lease.policy_digest == check.policy_digest
+        && row.get::<&str, _>("web_config_digest") == check.web_config_digest,
+        "subagent.research_scope_changed");
+    let scope: DelegatedTaskScope = serde_json::from_str(row.get("scope_json"))?;
+    let execution: PlannedExecution = serde_json::from_str(row.get("execution_json"))?;
+    let binding = execution.research.as_ref().ok_or_else(|| anyhow::anyhow!("subagent.credential_required"))?;
+    let expected = research_scope_digest(Uuid::parse_str(row.get("plan_id"))?,&scope,&execution)?;
+    let mut edge_scope = scope;
+    edge_scope.session_id = lease.session_id.clone();
+    ensure!(edge_scope == lease.scope && expected == row.get::<&str, _>("scope_digest")
+        && binding.web_config_digest == check.web_config_digest
+        && execution.limits.policy_digest == check.policy_digest
+        && serde_json::from_str::<Vec<String>>(row.get("include_domains_json"))? == binding.include_domains
+        && serde_json::from_str::<Vec<String>>(row.get("exclude_domains_json"))? == binding.exclude_domains
+        && !row.get::<bool, _>("allow_advanced") && !binding.allow_advanced,
+        "subagent.research_scope_changed");
+    ensure!(!check.advanced && check.domains.iter().all(|domain| binding.permits_domain(domain)),
+        "subagent.research_domain_denied");
+    Ok(binding.clone())
 }
 
 pub(super) fn epoch_us(value: OffsetDateTime) -> i64 {
@@ -106,8 +152,18 @@ pub(super) async fn active_parent(
     parent: &DelegationParent,
 ) -> Result<Option<SqliteRow>> {
     Ok(sqlx::query(
-        "SELECT * FROM active_subagent_parents
-         WHERE task_id = ? AND session_id = ? AND turn_id = ? AND owner_id = ?",
+        "SELECT *, 'readonly' AS preset, NULL AS root_deadline, NULL AS policy_digest,
+            NULL AS web_config_digest, NULL AS research_digest FROM active_subagent_parents
+         WHERE task_id = ?1 AND session_id = ?2 AND turn_id = ?3 AND owner_id = ?4
+         UNION ALL
+         SELECT t.task_id,t.turn_id,t.workspace_id,s.session_id,s.owner_id,s.project_id,
+            s.repository_binding_id,s.repository_binding_version,s.base_sha,s.head_branch,
+            s.authorization_root,s.working_directory,'web_research',r.deadline_us,
+            r.policy_digest,r.web_config_digest,r.research_digest
+         FROM authorized_research_roots r JOIN tasks t ON t.task_id=r.root_task_id
+         JOIN sessions s ON s.session_id=r.session_id
+         WHERE r.root_task_id=?1 AND r.session_id=?2 AND t.turn_id=?3 AND r.owner_id=?4
+           AND r.state='OPEN' AND t.lifecycle_state IN ('EXECUTING','WAITING_TOOL')",
     )
     .bind(parent.task_id.0.to_string())
     .bind(parent.session_id.0.to_string())
@@ -141,6 +197,8 @@ async fn receipt(
             .map(|id| Uuid::parse_str(&id).map(TaskId))
             .transpose()?,
         expires_at_us: row.get("expires_at_us"),
+        credential_id: row.get::<Option<String>, _>("credential_id")
+            .map(|id| Uuid::parse_str(&id)).transpose()?,
     })
 }
 
@@ -176,9 +234,21 @@ pub(super) async fn create(
     let parent = active_parent(&mut tx, &request.parent)
         .await?
         .ok_or_else(|| anyhow::anyhow!("subagent.not_found_or_forbidden"))?;
+    let research = request.research.map(DelegatedResearchScope::normalized).transpose()?;
+    let is_research = research.is_some();
+    ensure!(is_research == (parent.get::<&str, _>("preset") == "web_research"), "subagent.invalid_preset");
+    if let Some(scope) = &research {
+        ensure!(parent.get::<&str, _>("policy_digest") == request.execution.policy_digest
+            && parent.get::<&str, _>("web_config_digest") == scope.web_config_digest
+            && parent.get::<&str, _>("research_digest") == scope.research_digest
+            && request.execution.parent_limit.model_steps == ResearchBudget::PARENT.model_steps
+            && request.execution.child_limit.model_steps == ResearchBudget::CHILD.model_steps,
+            "subagent.research_scope_changed");
+    }
     let expires_at_us = request
         .expires_at_us
-        .min(request.execution.parent_deadline_us);
+        .min(request.execution.parent_deadline_us)
+        .min(parent.get::<Option<i64>, _>("root_deadline").unwrap_or(i64::MAX));
     ensure!(
         expires_at_us > epoch_us(request.now),
         "subagent.plan_expired"
@@ -192,7 +262,7 @@ pub(super) async fn create(
         "subagent.invalid_limit"
     );
     ensure!(
-        (1..=4).contains(&request.execution.child_limit.model_steps)
+        (1..=if is_research { ResearchBudget::CHILD.model_steps } else { 4 }).contains(&request.execution.child_limit.model_steps)
             && request.execution.child_limit.model_steps
                 <= request.execution.parent_limit.model_steps,
         "subagent.invalid_limit"
@@ -219,17 +289,18 @@ pub(super) async fn create(
         "subagent.child_limit"
     );
 
+    let allowed: &[&str] = if is_research { &SUBAGENT_WEB_RESEARCH_TOOLS } else { &SUBAGENT_READONLY_TOOLS };
     let scope = DelegatedTaskScope {
-        preset: SubagentPreset::Readonly,
+        preset: if is_research { SubagentPreset::WebResearch } else { SubagentPreset::Readonly },
         workspace_id: parent.get("workspace_id"),
         session_id: request.parent.session_id.clone(),
         goal: request.title,
         input_summary: serde_json::to_string(
             &json!({ "task": request.task, "context": request.context }),
         )?,
-        allowed_toolsets: vec!["filesystem".to_owned()],
+        allowed_toolsets: vec![if is_research { "web" } else { "filesystem" }.to_owned()],
         denied_toolsets: Vec::new(),
-        allowed_tools: SUBAGENT_READONLY_TOOLS
+        allowed_tools: allowed
             .iter()
             .filter(|tool| {
                 request
@@ -239,21 +310,25 @@ pub(super) async fn create(
             })
             .map(|tool| (*tool).to_owned())
             .collect(),
-        sandbox_capabilities: Vec::new(),
+        sandbox_capabilities: if is_research { vec!["network".to_owned()] } else { Vec::new() },
         budget_cap_units: request.execution.child_limit.model_steps,
-        approval_posture: "deny_required".to_owned(),
-        skill_attachment_policy: "none".to_owned(),
+        approval_posture: if is_research { "bounded_research_credential" } else { "deny_required" }.to_owned(),
+        skill_attachment_policy: if is_research { "server_research" } else { "none" }.to_owned(),
         memory_context_policy: "none".to_owned(),
-        operator_reason: "readonly delegation".to_owned(),
+        operator_reason: if is_research { "bounded Tavily research delegation" } else { "readonly delegation" }.to_owned(),
         redaction_marker: "parent_selected_context".to_owned(),
     };
     scope.validate()?;
+    ensure!(!is_research || scope.allowed_tools.len() == SUBAGENT_WEB_RESEARCH_TOOLS.len(), "subagent.invalid_research_scope");
     let plan = Uuid::new_v4();
     let at = format_timestamp(request.now)?;
+    let mut limits = request.execution;
+    limits.parent_deadline_us = limits.parent_deadline_us.min(parent.get::<Option<i64>, _>("root_deadline").unwrap_or(i64::MAX));
     let execution = PlannedExecution {
         parent: request.parent,
-        limits: request.execution,
+        limits,
         max_children: request.max_children,
+        research,
     };
     sqlx::query(
         "INSERT INTO delegated_task_plans
@@ -280,11 +355,15 @@ pub(super) async fn create(
         json!({ "plan_id": plan, "request_key": key, "expires_at_us": expires_at_us }),
         Some(json!({
             "title": scope.goal,
-            "preset": "readonly",
+            "preset": scope.preset,
             "tools": scope.allowed_tools,
             "provider": route["provider"],
             "model": route["model"],
             "limit": execution.limits.child_limit,
+            "research": execution.research,
+            "research_budget": execution.research.as_ref().map(|_| ResearchBudget::CHILD),
+            "research_provider": execution.research.as_ref().map(|_| "tavily"),
+            "expires_at_us": expires_at_us,
         })),
         &at,
     )
@@ -298,6 +377,7 @@ pub(super) async fn create(
         child_id: None,
         expires_at_us,
         next_cursor,
+        credential_id: None,
     })
 }
 
@@ -362,6 +442,7 @@ pub(super) async fn review(
     let expires_at_us = row.get("expires_at_us");
     let now_us = epoch_us(request.now);
     let at = format_timestamp(request.now)?;
+    let mut credential_id = None;
     let (child, reason) = match parent {
         _ if now_us >= expires_at_us => (None, "subagent.plan_expired"),
         None => (None, "subagent.parent_inactive"),
@@ -371,6 +452,19 @@ pub(super) async fn review(
         Some(parent) => {
             let scope: DelegatedTaskScope = serde_json::from_str(row.get("scope_json"))?;
             let parent_id = execution.parent.task_id.0.to_string();
+            let research = execution.research.as_ref();
+            ensure!((scope.preset == SubagentPreset::WebResearch) == research.is_some()
+                && (parent.get::<&str, _>("preset") == "web_research") == research.is_some(),
+                "subagent.invalid_preset");
+            if let Some(binding) = research {
+                ensure!(parent.get::<&str, _>("policy_digest") == execution.limits.policy_digest
+                    && parent.get::<&str, _>("web_config_digest") == binding.web_config_digest
+                    && parent.get::<&str, _>("research_digest") == binding.research_digest
+                    && parent.get::<i64, _>("root_deadline") > now_us, "subagent.research_scope_changed");
+                let approved: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM subagent_runs WHERE root_task_id=? AND preset='web_research'")
+                    .bind(&parent_id).fetch_one(&mut *tx).await?;
+                ensure!(approved < i64::from(ResearchBudget::MAX_CHILDREN), "subagent.child_limit");
+            }
             match budget_for_child(&mut tx, &parent_id, &execution, &at[..10]).await? {
                 Some(budget) => {
                     let child = approve(
@@ -395,13 +489,40 @@ pub(super) async fn review(
                         )
                         .await?;
                     }
+                    if let Some(binding) = research {
+                        // Root allocation was created at admission; allocate only the child's
+                        // immutable research share in this W2 transaction.
+                        for (dimension, units) in ResearchBudget::CHILD.dimensions() {
+                            if dimension != "model_steps" {
+                                reserve(&mut tx, &parent_id, Some(&child), dimension, i64::from(units), &at).await?;
+                            }
+                        }
+                        let id = Uuid::new_v4();
+                        let scope_digest = research_scope_digest(request.plan_id.0, &scope, &execution)?;
+                        let deadline: i64 = sqlx::query_scalar("SELECT deadline_us FROM subagent_runs WHERE child_task_id=?")
+                            .bind(child.0.to_string()).fetch_one(&mut *tx).await?;
+                        sqlx::query("INSERT INTO delegated_research_credentials
+                           (credential_id,root_task_id,child_task_id,plan_id,workspace_id,owner_id,project_id,state,
+                            issued_at_us,expires_at_us,policy_digest,web_config_digest,scope_digest,include_domains_json,
+                            exclude_domains_json,allow_advanced,created_at,updated_at)
+                           VALUES (?,?,?,?,?,?,?,'ACTIVE',?,?,?,?,?,?,?,0,?,?)")
+                            .bind(id.to_string()).bind(&parent_id).bind(child.0.to_string()).bind(request.plan_id.0.to_string())
+                            .bind(&scope.workspace_id).bind(execution.parent.owner_id.to_string())
+                            .bind(parent.get::<Option<String>, _>("project_id")).bind(now_us).bind(deadline)
+                            .bind(&execution.limits.policy_digest).bind(&binding.web_config_digest).bind(scope_digest)
+                            .bind(serde_json::to_string(&binding.include_domains)?).bind(serde_json::to_string(&binding.exclude_domains)?)
+                            .bind(&at).bind(&at).execute(&mut *tx).await?;
+                        sqlx::query("UPDATE delegated_task_plans SET credential_id=? WHERE plan_id=?")
+                            .bind(id.to_string()).bind(request.plan_id.0.to_string()).execute(&mut *tx).await?;
+                        credential_id = Some(id);
+                    }
                     (Some(child), "subagent.plan_approved")
                 }
                 None => (None, "subagent.budget_exceeded"),
             }
         }
     };
-    let result = decide(
+    let mut result = decide(
         &mut tx,
         request.plan_id.0,
         &execution.parent.task_id.0.to_string(),
@@ -412,6 +533,17 @@ pub(super) async fn review(
         &at,
     )
     .await?;
+    result.credential_id = credential_id;
+    if credential_id.is_some() {
+        let root = execution.parent.task_id.0.to_string();
+        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM subagent_runs WHERE root_task_id=? AND preset='web_research'")
+            .bind(&root).fetch_one(&mut *tx).await?;
+        if count == i64::from(ResearchBudget::MAX_CHILDREN) {
+            sqlx::query("UPDATE delegation_roots SET state='SEALED',updated_at=? WHERE root_task_id=? AND state='OPEN'")
+                .bind(&at).bind(&root).execute(&mut *tx).await?;
+            super::delegation_root_store::reject_pending(&mut tx, &root, "subagent.root_sealed", &at).await?;
+        }
+    }
     tx.commit().await?;
     notify_parent(store, execution.parent.task_id).await;
     Ok(result)
@@ -463,6 +595,7 @@ pub(super) async fn decide(
         child_id: child,
         expires_at_us,
         next_cursor,
+        credential_id: None,
     })
 }
 
@@ -523,7 +656,7 @@ async fn approve(
         "INSERT INTO subagent_runs (child_task_id, parent_task_id, root_task_id, parent_session_id,
           child_session_id, workspace_id, owner_id, project_id, preset, state, model_route_json,
           policy_digest, request_key, deadline_us, created_at, updated_at)
-         VALUES (?1,?2,?2,?3,?4,?5,?6,?7,'readonly','QUEUED',?8,?9,?10,?11,?12,?12)",
+         VALUES (?1,?2,?2,?3,?4,?5,?6,?7,?13,'QUEUED',?8,?9,?10,?11,?12,?12)",
     )
     .bind(&child_id)
     .bind(&parent_id)
@@ -537,6 +670,7 @@ async fn approve(
     .bind(key)
     .bind(deadline_us)
     .bind(at)
+    .bind(if scope.preset == SubagentPreset::WebResearch { "web_research" } else { "readonly" })
     .execute(&mut *db)
     .await?;
     let mut edge_scope = scope.clone();
@@ -585,8 +719,9 @@ async fn budget_for_child(
     let hard = execution.limits.root_limit.map(dimensions);
     for (index, (dimension, child_limit)) in child.into_iter().enumerate() {
         let parent_limit = parent[index].1;
+        let max_children = if execution.research.is_some() { ResearchBudget::MAX_CHILDREN } else { execution.max_children };
         let cap = parent_limit
-            .saturating_add(child_limit.saturating_mul(execution.max_children.into()))
+            .saturating_add(child_limit.saturating_mul(max_children.into()))
             .min(hard.map_or(u64::MAX, |limit| limit[index].1));
         let cap = i64::try_from(cap)?;
         let child_limit = i64::try_from(child_limit)?;
@@ -601,6 +736,9 @@ async fn budget_for_child(
         .fetch_one(&mut *db)
         .await?;
         let root_limit = root_reservation.max(i64::try_from(parent_limit)?);
+        if execution.research.is_some() && root_reservation != i64::try_from(parent_limit)? {
+            return Ok(None);
+        }
         if root_limit
             .saturating_add(children)
             .saturating_add(child_limit)
