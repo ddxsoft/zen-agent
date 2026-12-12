@@ -44,3 +44,13 @@
 审计故障探针使用实际运行时与单独的 fenced SQLite。首次人工 Session 签发注入 `APPROVED` 审计写入失败，grant 计数为 0，文件不存在。撤除注入后同一请求签发成功。以同一数据库重启，原 session ID 可读。复用时注入 `CONSUMED` 审计写入失败，请求保持 `PENDING`、grant `use_count=0`、第二个文件不存在。
 
 当前提交入口仅依据监听器与对端是否回环，把普通回环客户端和本地交互客户端归为同一个来源。文件审批准入还会从持久化会话限制重建 `TrustedIngressContext`，未保留能证明本次本地交互的服务端凭据。ACP、频道、调度及远程来源已有独立限制；普通脚本与 CLI/TUI 在同一回环接口上的交互区分仍没有实证。按计划阈值，自动签发和复用不得启用。自动 grant ID、配置降级后的旧 grant 拒绝与重授新 ID 未验证。
+
+## P0-4 撤销、自动批准和执行领取
+
+基线为 `15b12305`，包含 v0.27.3。状态 **BLOCKED**。
+
+- `cargo test -p zen-agent-adapters --test v0200_m4_sqlite_activation_fence` 退出 `0`，3 项通过，覆盖审计断路器与 STARTING 提交竞态。
+- `cargo test -p zen-agent-adapters --test v0200_m6_atomic_scope_admission` 退出 `0`，11 项通过，覆盖现有人工 grant 撤销后的准入、并发领取、执行意图审计失败回滚。
+- `cargo test -p zen-agent-app --lib sandbox_execution::tests::one_shot` 首次退出 `101`。旧检索单测 fixture 缺少当前 `AdmittedWebInput.search_route`，补齐为 `None` 后重跑退出 `0`，20 项通过。包括并发重复启动仅一次激活、重建协调器后重复意图零激活。
+
+P0-1/P0-2 未能提供合格描述符和确认授权。现有 `begin_execution_intent` 使用 `BEGIN IMMEDIATE` 核对原有审批授权，但其事务未承载信任绑定，时间仍来自命令输入。缺少可用的自动批准与信任撤销路径，未验证真实自动派发的 `0/0/1`、锁等待中的到期、旧 revision/epoch 或 20 轮同信任竞态。

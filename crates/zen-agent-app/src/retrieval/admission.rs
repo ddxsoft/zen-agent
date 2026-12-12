@@ -381,6 +381,7 @@ mod tests {
             estimated_credits: credits,
             context: ToolExecutionContext::test_default(),
             input: parse_retrieval_input(name, json).unwrap(),
+            search_route: None,
         }
     }
     #[test]
