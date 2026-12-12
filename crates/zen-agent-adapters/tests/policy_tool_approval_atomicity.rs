@@ -1378,6 +1378,7 @@ async fn revoked_workspace_session_grant_requires_new_approval() -> Result<()> {
         ReusableGrantOutcome::Covered(grant) => grant,
         other => bail!("unexpected reusable grant outcome: {other:?}"),
     };
+    let revoked_grant_id = live_grant.grant_id.to_string();
     let revoked = store
         .store
         .revoke_grant(RevokeGrantCommand {
@@ -1418,6 +1419,42 @@ async fn revoked_workspace_session_grant_requires_new_approval() -> Result<()> {
         .await?
         .expect("third request");
     assert_eq!(pending.state, ApprovalRequestLifecycle::Pending);
+
+    let decided = store
+        .store
+        .decide_scoped_request(DecideScopedApprovalCommand {
+            trusted_actor: None,
+            request_id: pending.request_id.clone(),
+            expected_updated_at: pending.updated_at,
+            decision: ApprovalDecision::Approve,
+            selected_scope: ApprovalScope::Session,
+            actor: "phase2".to_owned(),
+            note: "explicit workspace regrant".to_owned(),
+            ttl_policy: ttl_policy(),
+            now: now + Duration::seconds(6),
+        })
+        .await?;
+    assert!(matches!(decided, DecideScopedApprovalOutcome::Resolved(_)));
+    let pool = store.pool().await?;
+    let old: (String, String) = sqlx::query_as(
+        "SELECT grant_id, grant_state FROM approval_grants_v1 WHERE source_request_id = ?",
+    )
+    .bind(first.request_id.to_string())
+    .fetch_one(&pool)
+    .await?;
+    let new: (String, String) = sqlx::query_as(
+        "SELECT grant_id, grant_state FROM approval_grants_v1 WHERE source_request_id = ?",
+    )
+    .bind(pending.request_id.to_string())
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(old, (revoked_grant_id, "REVOKED".to_owned()));
+    assert_eq!(new.1, "ACTIVE");
+    assert_ne!(new.0, old.0);
+    assert_eq!(
+        request_audit_count(&pool, &first.request_id.to_string(), "GRANT_REVOKED").await?,
+        1
+    );
     Ok(())
 }
 

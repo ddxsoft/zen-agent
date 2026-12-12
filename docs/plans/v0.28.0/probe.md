@@ -43,7 +43,7 @@
 
 审计故障探针使用实际运行时与单独的 fenced SQLite。首次人工 Session 签发注入 `APPROVED` 审计写入失败，grant 计数为 0，文件不存在。撤除注入后同一请求签发成功。以同一数据库重启，原 session ID 可读。复用时注入 `CONSUMED` 审计写入失败，请求保持 `PENDING`、grant `use_count=0`、第二个文件不存在。
 
-当前提交入口仅依据监听器与对端是否回环，把普通回环客户端和本地交互客户端归为同一个来源。文件审批准入还会从持久化会话限制重建 `TrustedIngressContext`，未保留能证明本次本地交互的服务端凭据。ACP、频道、调度及远程来源已有独立限制；普通脚本与 CLI/TUI 在同一回环接口上的交互区分仍没有实证。按计划阈值，自动签发和复用不得启用。自动 grant ID、配置降级后的旧 grant 拒绝与重授新 ID 未验证。
+当前提交入口仅依据监听器与对端是否回环，把普通回环客户端和本地交互客户端归为同一个来源。文件审批准入还会从持久化会话限制重建 `TrustedIngressContext`，未保留能证明本次本地交互的服务端凭据。ACP、频道、调度及远程来源已有独立限制。普通脚本与 CLI/TUI 在同一回环接口上的交互区分仍没有实证。按计划阈值，自动签发和复用不得启用。自动 grant ID、配置降级后的旧 grant 拒绝与重授新 ID 未验证。
 
 ## P0-4 撤销、自动批准和执行领取
 
@@ -63,3 +63,20 @@ P0-1/P0-2 未能提供合格描述符和确认授权。现有 `begin_execution_i
 - `cargo test -p zen-agent-service --test approval_continuation_deadline` 退出 `0`，4 项通过，涵盖客户端超时后服务继续处理、失败可见以及正常连接终态。
 
 结构化进程缺少 P0-1 实机夹具与 P0-4 受信任领取路径。真实 Pending → 自动 Approved(Once) → 执行意图 → 终态的请求 ID、执行 ID、摘要、审计和派发次数均无实测结果。上述回归验证现有续跑行为。
+
+## P0-6 同会话重授和 G0 评审
+
+基线为 `93e226f2`，包含 v0.27.3。信任重授探针状态 **BLOCKED**。
+
+`cargo test -p zen-agent-adapters --test policy_tool_approval_atomicity revoked_workspace_session_grant_requires_new_approval` 退出 `0`，1 项通过。运行真实 SQLite 的人工文件 Session 对照。撤销后原 grant 无法授权，同会话后续请求保持 `PENDING`。再次人工批准生成不同 grant ID，原记录保持 `REVOKED`，保留一条 `GRANT_REVOKED` 审计，新记录为 `ACTIVE`。
+
+受保护的确认及自动进程领取在 P0-2/P0-4 阻塞，当前权威库没有进程信任生命周期记录。无法验证同一信任 ID 的幂等性、一个有效记录的并发唯一性、旧 revision/epoch 的过期转换及 proof 重放不延长 TTL。人工 Session 对照不替代这些实证。
+
+### G0 决定
+
+| 能力 | 状态 | 依据 | 已放行平台及生产契约 |
+| --- | --- | --- | --- |
+| `workspace_write` | **BLOCKED** | P0-3 的本次交互来源边界未证实，自动来源、降级和重新签发未验证。 | 无。采用现有人工 Session grant。 |
+| `structured_process` | **BLOCKED** | P0-1、P0-2、P0-4、P0-5、P0-6 均缺少所需实证。 | 无，Windows 未通过实机门槛，其他平台未验证。生产契约为空。 |
+
+两条自动审批路径保持关闭。任务 7–14 的产品实现和任务 15 的新增信任投影受 G0 阻塞。保留既有审批与只读诊断的回归验证，按任务 16 记录发行决定。
