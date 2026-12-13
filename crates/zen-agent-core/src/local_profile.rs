@@ -13,6 +13,7 @@ const PROFILE_DIR_NAME: &str = ".zen-agent";
 const STATE_DB_NAME: &str = "state.sqlite3";
 const SERVICE_CONFIG_NAME: &str = "service.json";
 const CLIENT_CONFIG_NAME: &str = "client.json";
+pub const PROGRAMS_CONFIG_FILE_NAME: &str = "programs.toml";
 const DEFAULT_BIND_ADDRESS: &str = "127.0.0.1:50051";
 const DEFAULT_SERVICE_ENDPOINT: &str = "http://127.0.0.1:50051";
 const DEFAULT_CHAT_MODEL_PROVIDER: &str = "stub";
@@ -1657,6 +1658,17 @@ impl LocalProfileLayout {
     pub fn skills_dir(&self) -> PathBuf {
         self.profile_dir.join("skills")
     }
+
+    pub fn programs_config_path(&self) -> PathBuf {
+        self.profile_dir.join(PROGRAMS_CONFIG_FILE_NAME)
+    }
+}
+
+pub fn validate_programs_profile_edition(team_enforced: bool) -> Result<()> {
+    if team_enforced {
+        anyhow::bail!("program.team_edition_denied");
+    }
+    Ok(())
 }
 
 pub fn initialize_workspace_local_profile(root: impl AsRef<Path>) -> Result<LocalProfileLayout> {
@@ -1904,5 +1916,18 @@ mod auth_origin_tests {
                 "expected {bad} to be rejected"
             );
         }
+    }
+
+    #[test]
+    fn programs_profile_helpers_and_team_edition_guard() {
+        assert_eq!(PROGRAMS_CONFIG_FILE_NAME, "programs.toml");
+        let layout = LocalProfileLayout::from_profile_dir("C:/tmp/.zen-agent");
+        assert!(layout.programs_config_path().ends_with("programs.toml"));
+        assert!(validate_programs_profile_edition(false).is_ok());
+        let err = validate_programs_profile_edition(true).unwrap_err();
+        assert!(
+            err.to_string().contains("program.team_edition_denied"),
+            "unexpected error: {err}"
+        );
     }
 }

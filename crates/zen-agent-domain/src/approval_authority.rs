@@ -470,8 +470,31 @@ fn validate_grant(
             ProcessOperationKind::ConstrainedSnapshotBuild
             | ProcessOperationKind::ConstrainedSnapshotTest,
         ) => validate_constrained_snapshot_grant(input),
+        Some(ProcessOperationKind::FixedProgram) => validate_fixed_program_read_grant(input),
         Some(_) => bail!("open-ended process operations are once-only"),
     }
+}
+
+fn validate_fixed_program_read_grant(input: &GrantScopeInput) -> Result<()> {
+    validate_closed_process_grant(input)?;
+    if input.scope != ApprovalScope::Session
+        || !matches!(
+            input.backend,
+            BackendKind::LinuxNative | BackendKind::WindowsNative
+        )
+        || input.allowed_risk_classes
+            != BTreeSet::from([RiskClass::Read, RiskClass::ProcessExecute])
+        || input.brokered_writeback
+        || !input
+            .mount_ceiling
+            .iter()
+            .all(|mount| mount.access() == MountAccess::ReadOnly)
+    {
+        bail!(
+            "fixed program reusable grants are restricted to native local read-only session grants"
+        );
+    }
+    Ok(())
 }
 
 fn validate_session_program_grant(input: &GrantScopeInput) -> Result<()> {

@@ -22,7 +22,8 @@ pub use deployment_ingress::{
 pub use local_profile::{
     initialize_personal_local_profile, initialize_workspace_local_profile,
     load_client_profile_config, load_service_profile_config, validate_env_secret_ref,
-    validate_public_origin, ApprovalPresetProfile, ApprovalProfileConfig,
+    validate_programs_profile_edition, validate_public_origin, ApprovalPresetProfile,
+    ApprovalProfileConfig,
     ApprovalRiskRulesProfileConfig, AuthMode, AuthProfileConfig, BackgroundApprovalProfile,
     BackgroundSchedulerProfileConfig, CapabilityName, CapabilitySupportProfileConfig,
     CapabilitySupportState, ChannelDeliveryTickerProfileConfig, ChannelStreamingProfileConfig,
@@ -40,7 +41,7 @@ pub use local_profile::{
     SchedulerWorkerProfileConfig, SemanticFoldProfileConfig, SemanticFoldRouteProfileConfig,
     ServiceProfileConfig, StewardshipSchedulerProfileConfig, TimeoutDecisionProfile,
     UnsupportedCapabilityReason, WindowsNativeSandboxProfileConfig, WorkspaceMountProfile,
-    DEFAULT_MAX_GLOBAL_SESSIONS, DEFAULT_PROFILE_MAX_CONTEXT_UNITS,
+    DEFAULT_MAX_GLOBAL_SESSIONS, DEFAULT_PROFILE_MAX_CONTEXT_UNITS, PROGRAMS_CONFIG_FILE_NAME,
 };
 use zen_agent_domain::WorkspaceId;
 
