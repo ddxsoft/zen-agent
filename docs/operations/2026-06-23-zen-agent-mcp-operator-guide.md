@@ -49,3 +49,22 @@ Rollback is forward-only: disable the server or revoke/replace trust. The SQLite
 Live Tavily/Brave verification is manual only and requires `ZEN_AGENT_LIVE_MCP=1` plus user-provisioned credentials. It is not a CI requirement and must not be used to claim release verification without separately recorded evidence.
 
 `readOnlyHint` and `read_only = true` are admission controls, not proof that a remote service has no side effects.
+
+## Local HTTP MCP (loopback)
+
+Local services may use plaintext loopback only when `allow_localhost = true` is explicit. Set `allow_insecure_http = true` as well: plaintext endpoints outside loopback are rejected (`mcp.transport.tls_required`) without it.
+
+```toml
+server_id = "animation"
+transport = "http"
+endpoint_url = "http://127.0.0.1:18080/mcp"
+allow_localhost = true
+allow_insecure_http = true
+read_only = true
+allowed_tool_names = ["animation_project_inspect", "animation_run_show", "animation_shot_inspect"]
+operator_attest_read_only = true   # only when the server omits readOnlyHint
+```
+
+- `operator_attest_read_only` never overrides an explicit `readOnlyHint: false`; such tools stay invisible.
+- `read_only_source` reports `remote_hint`, `operator_attested`, `mixed`, `remote_explicit_write`, or `none`.
+- Create trust with `--transport http --allow-network-egress --credential-scope mcp --permission read`, then run `zen mcp check <server-id>` and `zen mcp inspect <server-id>`.
