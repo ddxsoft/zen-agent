@@ -701,6 +701,8 @@ Get-ChildItem -Recurse -File $skillDir | Sort-Object FullName | ForEach-Object {
 采集后写入 `docs/v0.8/development-evidence/v0.8.0/m0/`（Animation 仓）与 `docs/plans/v0.29.0/`（Zen 仓）。Zen 侧该目录当前不存在，先执行 `New-Item -ItemType Directory -Force docs/plans/v0.29.0`，或改用已有的发布证据目录（如 `docs/plans/v0.28.2/`）。
 ````
 
+提交的文档在 brief 之外多了「采集验证备注」小节与字段源码位置一行；brief 的命令列表只约束必需字段，这些说明性补充不改变字段集合。
+
 - [ ] **Step 2: 验证命令存在**
 
 Run: `cargo run -p zen-agent-cli -- ops status --json`、`cargo run -p zen-agent-cli -- mcp list --json`、`cargo run -p zen-agent-cli -- skill packages inspect animation-cli --json`
@@ -797,7 +799,7 @@ git commit -m "docs(mcp): document loopback HTTP MCP and attest limits"
 ````markdown
 ## Installing the animation-cli skill
 
-Copy or symlink `animation-agent-cli/skills/animation-cli/` into `<workspace>/.zen-agent/skills/animation-cli/`, then confirm the installed package with `zen skill packages inspect animation-cli --json` (its `data.version`). If a server-recorded digest is needed, run `zen skill lifecycle export-package <skill_registry_entry_id> --note <text>` and record `content_hash` (in `--json` mode it sits inside `data.text`; the entry id comes from `zen skill lifecycle list`). The catalog list JSON carries no `version`/`digest` field. Keep referenced files (for example `references/common.md`) inside the package directory; relative references outside the package are rejected.
+Ensure `SKILL.md` has `name`, `description`, `version`, and `category` — the Animation repo currently omits `version` and `category`, so the package is invalid until fixed — then copy or symlink `animation-agent-cli/skills/animation-cli/` into `<workspace>/.zen-agent/skills/animation-cli/` and verify with `zen skill packages inspect animation-cli --json` (its `data.version`). For the digest, use the local per-file manifest from the compatibility record; if a server-recorded hash is needed, follow that record's import → activate → export-package sequence. The catalog list JSON carries no `version`/`digest` field. Keep referenced files (for example `references/common.md`) inside the package directory; relative references outside the package are rejected.
 ````
 
 - [ ] **Step 3: 提交**
