@@ -6,7 +6,7 @@
 
 **Goal:** 让 Zen 能可信地接入 animation-agent v0.8.0 的 M1（只读 CLI 的无凭据子集）与 M4（HTTP MCP 只读）阶段：MCP 只读判定正确、CLI 结构化结果不被摘要吞掉、兼容记录可导出、运维文档齐全。真实 BFF、凭据注入与 `anim doctor` 联调不在本期，随 v0.30.0 的 FixedProgram 契约交付。
 
-**Architecture:** 不改动通用进程执行与 MCP 授权模型。三处收敛：MCP `readOnlyHint` 从布尔改为可区分「缺失 / 显式 false」；shell 输出压缩器识别 `animation.cli.result/v1` 并保留关键字段；MCP 目录增加规范摘要并通过既有 inspect 输出。CLI 仍走 `native.shell.run` + skill；因其环境为空，本期 M1 只验收无凭据本地只读冒烟，固定程序适配器与真实环境注入留到 v0.30.0（[FixedProgram 设计](../specs/2026-12-13-v0.30-fixed-program-cli-contract-design.md)）。
+**Architecture:** 不改动通用进程执行与 MCP 授权模型。三处收敛：MCP `readOnlyHint` 从布尔改为可区分「缺失 / 显式 false」；shell 输出压缩器识别 `animation.cli.result/v1` 并保留关键字段；MCP 目录增加规范摘要并通过既有 inspect 输出。CLI 仍走 `native.shell.run` + skill；因其环境为空，本期 M1 只验收无凭据本地只读冒烟，固定程序适配器与真实环境注入留到 v0.30 系列（[v0.30 受管 CLI 总体架构](../specs/2026-12-13-v0.30-managed-cli-architecture-design.md) / [v0.30.0 只读底座](../specs/2026-12-13-v0.30.0-managed-cli-readonly-foundation-design.md)）。
 
 **Tech Stack:** Rust / Cargo、Tokio、SQLx / SQLite、Tonic / Protobuf、Clap、现有沙箱与审批链路、离线测试夹具。
 
@@ -23,7 +23,7 @@
 
 ## 不在 v0.29.0（明确后置）
 
-1. **固定程序 CLI 适配器**（P0-1 的完整形态）：需要新的 closed-process 契约、argv 语法与 tool surface，先做设计评审，目标 v0.30.0（设计见 [FixedProgram 设计](../specs/2026-12-13-v0.30-fixed-program-cli-contract-design.md)）。v0.29.0 用 `native.shell.run` + skill 只跑**无凭据本地只读冒烟**；`native.shell.run` 的环境为空，`anim` 所需的配置目录、endpoint 与 token 无法安全注入，因此真实 BFF/凭据联调与 `anim doctor` 验收同样后置到 v0.30.0，v0.29.0 不得宣称完成真实 M1。每次调用一次人工批准的限制在文档中写明。
+1. **固定程序 CLI 适配器**（P0-1 的完整形态）：需要新的 closed-process 契约、argv 语法与 tool surface，先做设计评审，目标 `v0.30.0–v0.30.2`（设计见 [v0.30 受管 CLI 总体架构](../specs/2026-12-13-v0.30-managed-cli-architecture-design.md) 与 [v0.30.0 只读底座](../specs/2026-12-13-v0.30.0-managed-cli-readonly-foundation-design.md)）。v0.29.0 用 `native.shell.run` + skill 只跑**无凭据本地只读冒烟**；`native.shell.run` 的环境为空，`anim` 所需的配置目录、endpoint 与 token 无法安全注入，因此真实 BFF/凭据联调与 `anim doctor` 验收同样后置到 v0.30.0，v0.29.0 不得宣称完成真实 M1。每次调用一次人工批准的限制在文档中写明。
 2. 团队版逐用户 MCP 委托、MCP 写工具幂等、lost-response 恢复：animation v0.8.0 已声明后置。
 3. 图像/多模态 MCP 结果：按 animation 设计走媒体评估回退，不在本期。
 
@@ -776,7 +776,7 @@ git commit -m "docs(approval): publish personal approval trust guide for animati
 
 | P0 | 任务 |
 | --- | --- |
-| 固定程序 CLI 适配器 | 不在 v0.29.0；由 shell + skill 覆盖无凭据只读冒烟，v0.30.0 按 [FixedProgram 设计](../specs/2026-12-13-v0.30-fixed-program-cli-contract-design.md) 实施 |
+| 固定程序 CLI 适配器 | 不在 v0.29.0；由 shell + skill 覆盖无凭据只读冒烟，v0.30.0 按 [v0.30 受管 CLI 总体架构](../specs/2026-12-13-v0.30-managed-cli-architecture-design.md) 与 [v0.30.0 只读底座](../specs/2026-12-13-v0.30.0-managed-cli-readonly-foundation-design.md) 实施 |
 | MCP hint 三态 / attest 收紧 | Task 1、Task 2 |
 | 兼容记录 | Task 4、Task 5 |
 | 本地 HTTP MCP 文档 | Task 6 |
