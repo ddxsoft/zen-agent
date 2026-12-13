@@ -136,10 +136,13 @@ impl ExtensionService {
                 current.snapshot.posture(),
                 SkillPreviewPosture::Ready | SkillPreviewPosture::Warn
             ) {
+                let blocks = crate::extensions::skill_prompt_renderer::skill_context_blocks_with_references(
+                    &current.package,
+                );
                 resolution.attached.push(
                     crate::session::workflow::skill_attachment::ResolvedSkillAttachment {
                         skill_name: skill_name.clone(),
-                        blocks: current.package.context_blocks,
+                        blocks,
                         skill_version_id: None,
                         source: source.to_owned(),
                         version: Some(current.package.metadata.version),

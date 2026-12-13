@@ -495,8 +495,8 @@ pub use extensions::skill_preview::{
 };
 pub use extensions::skill_prompt_renderer::{
     build_skill_index_entries, project_skill_authoring_render, render_available_skill_index,
-    render_skill_context, SkillAuthoringRenderProjection, SkillIndexEntry,
-    MAX_SKILL_DRY_RUN_RENDERED_BYTES,
+    render_skill_context, render_skill_reference_index, skill_context_blocks_with_references,
+    SkillAuthoringRenderProjection, SkillIndexEntry, MAX_SKILL_DRY_RUN_RENDERED_BYTES,
 };
 pub use zen_agent_domain::{
     SkillAuthoringBudgetPosture, SkillAuthoringRequirementKind, SkillAuthoringSimulationPosture,

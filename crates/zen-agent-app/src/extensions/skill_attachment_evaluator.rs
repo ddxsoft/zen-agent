@@ -240,7 +240,7 @@ pub fn evaluate_skill_package_attachment(
 
     SkillAttachmentDecision::Attach(ResolvedSkillAttachment {
         skill_name,
-        blocks: package.context_blocks,
+        blocks: super::skill_prompt_renderer::skill_context_blocks_with_references(&package),
         skill_version_id: None,
         source,
         version: Some(package.metadata.version),
