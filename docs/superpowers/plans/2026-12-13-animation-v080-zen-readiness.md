@@ -659,10 +659,12 @@ git -C <animation-repo> rev-parse HEAD
 | `zen_version` | `zen ops status --json` → `data.runtime.crate_version` | 两端兼容组合的 Zen 版本 |
 | `mcp.config_digest` / `mcp.catalog_digest` / `mcp.tool_count` | `zen mcp list --json` → `data.servers[]`（`tool_count` 在首次 check 前为 `null`） | 配置变更、目录摘要与工具数 |
 | `skill.name` / `skill.version` | `zen skill packages inspect <skill-name> --json` | animation-cli 技能版本 |
-| `skill.digest` | 技能包发布提交 SHA（`git -C <animation-repo> rev-parse HEAD`）或技能目录逐文件 SHA-256 清单；Zen CLI 当前不输出技能摘要 | 技能包内容比对 |
+| `skill.digest` | 主来源：`zen skill lifecycle export-package <skill_registry_entry_id> --note <text>` → `content_hash`（服务端记录的技能版本摘要，覆盖 name + version + SKILL.md，不含链接文件）；本地包内容回退：技能目录逐文件 SHA-256 清单 | 技能包内容比对 |
 | `animation.cli.version` / `animation.contract.version` | Animation 仓的 `anim --version` / `anim --json doctor` 输出 | CLI 与契约版本（本仓无法验证） |
 
-采集后写入 `docs/v0.8/development-evidence/v0.8.0/m0/`（Animation 仓）与 `docs/plans/v0.29.0/`（Zen 仓）。
+字段来源代码位置（表中字段名不变）：`crate_version` ← `bins/zen-agent-cli/src/output/mod.rs`（`data.runtime.crate_version`）；skill `version` ← `bins/zen-agent-cli/src/dispatch/skills.rs`（`inspect` payload）；`content_hash` ← `bins/zen-agent-cli/src/output/mod.rs`（`format_skill_package_export`）。
+
+采集后写入 `docs/v0.8/development-evidence/v0.8.0/m0/`（Animation 仓）与 `docs/plans/v0.29.0/`（Zen 仓）。Zen 侧该目录当前不存在，先执行 `New-Item -ItemType Directory -Force docs/plans/v0.29.0`，或改用已有的发布证据目录（如 `docs/plans/v0.28.2/`）。
 ````
 
 - [ ] **Step 2: 验证命令存在**
@@ -761,7 +763,7 @@ git commit -m "docs(mcp): document loopback HTTP MCP and attest limits"
 ````markdown
 ## Installing the animation-cli skill
 
-Copy or symlink `animation-agent-cli/skills/animation-cli/` into `<workspace>/.zen-agent/skills/animation-cli/`, then run `zen skills catalog list --json` and confirm the package version and digest. Keep referenced files (for example `references/common.md`) inside the package directory; relative references outside the package are rejected.
+Copy or symlink `animation-agent-cli/skills/animation-cli/` into `<workspace>/.zen-agent/skills/animation-cli/`, then confirm the installed package with `zen skill packages inspect animation-cli --json` (its `data.version`). If a server-recorded digest is needed, run `zen skill lifecycle export-package <skill_registry_entry_id> --note <text>` and record `content_hash` (in `--json` mode it sits inside `data.text`; the entry id comes from `zen skill lifecycle list`). The catalog list JSON carries no `version`/`digest` field. Keep referenced files (for example `references/common.md`) inside the package directory; relative references outside the package are rejected.
 ````
 
 - [ ] **Step 3: 提交**
