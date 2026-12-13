@@ -15,6 +15,8 @@ const ENVELOPE_FIELD_CAP_BYTES: usize = 8 * 1024;
 /// Cap for secondary animation CLI envelope metadata fields so oversized
 /// `context`, `firstBlocker`, `error`, or `nextActions` cannot bloat context.
 const ENVELOPE_METADATA_CAP_BYTES: usize = 4 * 1024;
+/// Cap for `fixed_program_result/v1` `stdout_prefix` and `stderr_tail`.
+const FIXED_PROGRAM_STREAM_CAP_BYTES: usize = 2048;
 
 #[derive(Debug, Default, Clone)]
 pub struct BuiltinToolOutputCompactor;
@@ -125,6 +127,15 @@ pub fn reduce_tool_output_projection(
                     envelope,
                     None,
                 ));
+            }
+        }
+    }
+    if tool_name == "native.program.run" {
+        if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(original_output_json) {
+            if let Some((tier, rule, compacted)) =
+                fixed_program_result_envelope(original_output_json, &parsed)
+            {
+                return Ok((tier, rule, compacted, None));
             }
         }
     }
@@ -448,6 +459,67 @@ fn capped_envelope_value(
         serde_json::Value::String(truncate_utf8_bytes(&text, cap_bytes)),
         true,
     )
+}
+
+fn fixed_program_result_envelope(
+    original_output_json: &str,
+    parsed: &serde_json::Value,
+) -> Option<(ToolOutputReductionTier, ToolOutputCompactionRule, String)> {
+    if parsed.get("contract_kind").and_then(|v| v.as_str()) != Some("fixed_program_result/v1") {
+        return None;
+    }
+    let mut out = parsed.as_object()?.clone();
+    let mut changed = false;
+
+    for stream_field in ["stdout_prefix", "stderr_tail"] {
+        if let Some(serde_json::Value::String(text)) = out.get(stream_field) {
+            if text.len() > FIXED_PROGRAM_STREAM_CAP_BYTES {
+                let suffix = "... [truncated]";
+                let head_cap = FIXED_PROGRAM_STREAM_CAP_BYTES.saturating_sub(suffix.len());
+                let capped = format!("{}{}", truncate_utf8_bytes(text, head_cap), suffix);
+                out.insert(stream_field.to_owned(), serde_json::Value::String(capped));
+                changed = true;
+            }
+        }
+    }
+
+    if let Some(serde_json::Value::Object(env_map)) = out.get_mut("envelope") {
+        let (capped_data, data_truncated) =
+            capped_envelope_value(env_map.get("data"), ENVELOPE_FIELD_CAP_BYTES);
+        if data_truncated {
+            env_map.insert("data".to_owned(), capped_data);
+            changed = true;
+        }
+        for meta_key in [
+            "context",
+            "firstBlocker",
+            "first_blocker",
+            "error",
+            "nextActions",
+            "next_actions",
+        ] {
+            let (capped_meta, meta_truncated) =
+                capped_envelope_value(env_map.get(meta_key), ENVELOPE_METADATA_CAP_BYTES);
+            if meta_truncated {
+                env_map.insert(meta_key.to_owned(), capped_meta);
+                changed = true;
+            }
+        }
+    }
+
+    if changed {
+        Some((
+            ToolOutputReductionTier::RuleCompaction,
+            ToolOutputCompactionRule::JsonFieldPrune,
+            serde_json::Value::Object(out).to_string(),
+        ))
+    } else {
+        Some((
+            ToolOutputReductionTier::InlineBudget,
+            ToolOutputCompactionRule::None,
+            original_output_json.to_owned(),
+        ))
+    }
 }
 
 fn compact_output(
@@ -1379,6 +1451,111 @@ mod tests {
             projected["stdout_tail"][0],
             serde_json::json!("line 48: animation-ish output")
         );
+        Ok(())
+    }
+
+    #[test]
+    fn fixed_program_envelope_is_preserved_under_tight_budget() -> Result<()> {
+        let output = serde_json::json!({
+            "contract_kind": "fixed_program_result/v1",
+            "program_id": "anim",
+            "subcommand": "pipeline status",
+            "classification": "read",
+            "outcome": "succeeded",
+            "reason_code": null,
+            "exit_code": 0,
+            "timed_out": false,
+            "envelope": {
+                "schemaVersion": "animation.cli.result/v1",
+                "status": "succeeded",
+                "data": {"projectId": "project_7"},
+                "nextActions": [{"command": "anim", "args": ["pipeline", "status"]}]
+            },
+            "next_read": "pipeline status",
+            "stdout_prefix": null,
+            "stderr_tail": "",
+            "stdout_bytes": 256,
+            "stdout_truncated": false,
+            "stderr_truncated": false,
+            "redacted_secret_count": 0,
+            "elapsed_ms": 120,
+            "network_isolation": "none",
+            "registry_digest": "sha256:abc"
+        })
+        .to_string();
+        let res = project(
+            "native.program.run",
+            &output,
+            zen_agent_domain::ContextReductionPolicy {
+                new_reduction_stages_enabled: true,
+                tool_result_budget_bytes: 32,
+                deterministic_tool_rules_enabled: true,
+                ..zen_agent_domain::ContextReductionPolicy::default()
+            },
+        )?;
+        assert!(res
+            .projected_output_json
+            .contains("\"contract_kind\":\"fixed_program_result/v1\""));
+        assert!(res
+            .projected_output_json
+            .contains("\"next_read\":\"pipeline status\""));
+        let projected: serde_json::Value = serde_json::from_str(&res.projected_output_json)?;
+        assert_eq!(projected["outcome"], serde_json::json!("succeeded"));
+        assert_eq!(
+            projected["envelope"]["data"]["projectId"],
+            serde_json::json!("project_7")
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn fixed_program_envelope_caps_oversized_fields_utf8_safely() -> Result<()> {
+        let output = serde_json::json!({
+            "contract_kind": "fixed_program_result/v1",
+            "program_id": "anim",
+            "subcommand": "pipeline status",
+            "classification": "read",
+            "outcome": "blocked",
+            "reason_code": "program.blocked",
+            "exit_code": 6,
+            "timed_out": false,
+            "envelope": {
+                "schemaVersion": "animation.cli.result/v1",
+                "status": "blocked",
+                "data": {"blob": "中".repeat(5000)},
+                "firstBlocker": {"code": "render.blocked"},
+                "error": null,
+                "nextActions": [{"command": "anim", "args": ["pipeline", "status"]}]
+            },
+            "next_read": "pipeline status",
+            "stdout_prefix": "字".repeat(1200),
+            "stderr_tail": "警".repeat(1200),
+            "stdout_bytes": 16000,
+            "stdout_truncated": true,
+            "stderr_truncated": false,
+            "redacted_secret_count": 1,
+            "elapsed_ms": 420,
+            "network_isolation": "none",
+            "registry_digest": "sha256:abc"
+        })
+        .to_string();
+        let res = project(
+            "native.program.run",
+            &output,
+            zen_agent_domain::ContextReductionPolicy {
+                new_reduction_stages_enabled: true,
+                tool_result_budget_bytes: 32,
+                deterministic_tool_rules_enabled: true,
+                ..zen_agent_domain::ContextReductionPolicy::default()
+            },
+        )?;
+        let projected: serde_json::Value = serde_json::from_str(&res.projected_output_json)?;
+        assert_eq!(projected["contract_kind"], serde_json::json!("fixed_program_result/v1"));
+        assert_eq!(projected["next_read"], serde_json::json!("pipeline status"));
+        assert_eq!(projected["redacted_secret_count"], serde_json::json!(1));
+        assert!(projected["stdout_prefix"].as_str().unwrap().len() <= 2048);
+        assert!(projected["stderr_tail"].as_str().unwrap().len() <= 2048);
+        assert!(projected["envelope"]["data"].as_str().unwrap().len() <= 8 * 1024);
         Ok(())
     }
 }
