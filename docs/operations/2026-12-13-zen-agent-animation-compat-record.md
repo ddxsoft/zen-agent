@@ -22,11 +22,11 @@ git -C <animation-repo> rev-parse HEAD
 
 采集后写入 `docs/v0.8/development-evidence/v0.8.0/m0/`（Animation 仓）与 `docs/plans/v0.29.0/`（Zen 仓）。两处目录当前都不存在，先建目录：Zen 侧执行 `New-Item -ItemType Directory -Force docs/plans/v0.29.0`，Animation 侧执行 `New-Item -ItemType Directory -Force docs/v0.8/development-evidence/v0.8.0/m0`（均在各自仓根目录执行）；也可改用已有的发布证据目录（如 Zen 侧 `docs/plans/v0.28.2/`）。
 
-> **当前 Animation 技能包不能直接安装。** 在本次核对的 Animation 提交（`48ccb4d6`）中，`animation-agent-cli/skills/animation-cli/SKILL.md` 的 frontmatter 只有 `name` 与 `description`；Zen 要求 `version` 与 `category`，缺字段的包会被判为无效（名称为 `invalid:<relative-path>`、`version` 显示 `0.0.0`、scan verdict 为 `Block`、`is_attachable=false`），因此不可挂载。本地逐文件清单不读取 frontmatter，仍然可用；复制/软链安装前须先在 Animation 仓补齐 `version` 与 `category`。
+> **当前 Animation 技能包不能直接安装。** 在本次核对的 Animation 提交（`48ccb4d6`）中，`animation-agent-cli/skills/animation-cli/SKILL.md` 的 frontmatter 只有 `name` 与 `description`；Zen 要求 `version` 与 `category`，缺字段的包会被判为无效：`scanner.rs` 保留合法的 frontmatter `name`，因此复制安装的副本显示为 `animation-cli`（`version` 为 `0.0.0`、scan verdict 为 `Block`、`is_attachable=false`），不可挂载；`invalid:<relative-path>` 只在名称缺失/非法，或符号链接条目被拒绝时出现。真正的目录软链会被 scanner 以符号链接逃逸拒绝（`invalid:<relative-path>`），因此已安装包请用复制，junction 行为未验证。本地逐文件清单不读取 frontmatter，仍然可用；复制安装前须先在 Animation 仓补齐 `version` 与 `category`。
 
 ## skill.digest 采集
 
-文档记录的安装方式是把 `animation-agent-cli/skills/animation-cli/` 复制或软链到 `<workspace>/.zen-agent/skills/animation-cli/`，不经过 Zen 包生命周期，因此安装本身不创建 registry entry（需要时先 `import-package` + `activate` 再导出，见下文）。主来源是本地逐文件 SHA-256 清单：它对任何安装方式都可复现，并且能覆盖链接引用的文件。
+文档记录的安装方式是把 `animation-agent-cli/skills/animation-cli/` 复制到 `<workspace>/.zen-agent/skills/animation-cli/`，不经过 Zen 包生命周期，因此安装本身不创建 registry entry（需要时先 `import-package` + `activate` 再导出，见下文）。主来源是本地逐文件 SHA-256 清单：它对复制安装可复现，并且能覆盖链接引用的文件。
 
 在 Animation 仓根目录执行，清单直接写进 Zen 侧证据目录 `docs/plans/v0.29.0/skill-files.sha256`，再记录清单文件自身的 SHA-256：
 
@@ -40,14 +40,14 @@ Get-ChildItem -Recurse -File $skillDir | Sort-Object FullName | ForEach-Object {
 ```
 
 - 清单记录技能包目录下的每一个文件（含 `linked_files` 引用的 `references/common.md` 等链接文件），按相对路径排序，每行 `<sha256>  <relative-path>`。
-- `$skillDir` 可指向 Animation 源包或已安装的 `<workspace>/.zen-agent/skills/animation-cli`；复制或软链安装的内容与源包相同，两种指向得到的清单哈希一致。
+- `$skillDir` 可指向 Animation 源包或已安装的 `<workspace>/.zen-agent/skills/animation-cli`；复制安装的内容与源包相同，两种指向得到的清单哈希一致。
 - 清单固定用 `-Encoding ascii` 写出，避免 Windows PowerShell 5.1 与 PowerShell 7 默认编码不同导致清单哈希无法复现；该编码无法表示非 ASCII 路径，当前技能包路径全为 ASCII，若日后出现非 ASCII 文件名，需改用能保留原路径的编码并在同一 PowerShell 版本下重算。
 - 清单只留在证据目录：若临时生成在 Animation 仓根目录，先移入 `docs/plans/v0.29.0/` 再记录哈希；不要把它提交进 Animation 仓。
 - 可同时记录 Animation 仓发布提交 SHA（`git -C <animation-repo> rev-parse HEAD`），它只标识发布快照、不覆盖包内容。
 
 ### Alternative: server-recorded content_hash
 
-复制或软链安装本身不创建 registry entry，但按下面的序列导入并激活后即可导出：
+复制安装本身不创建 registry entry，但按下面的序列导入并激活后即可导出：
 
 ```powershell
 zen skill lifecycle import-package animation-cli --note "v0.8.0 compat record"
@@ -57,6 +57,7 @@ zen skill lifecycle export-package <skill_registry_entry_id> --note "v0.8.0 comp
 ```
 
 - 该序列不只读取：`import-package` / `activate` 改服务端 registry 状态，`export-package` 在 workspace skills 目录写包，因此不属于上面的只读主命令块。
+- `import-package` 对 Blocked 包会失败（报 `blocked filesystem skill package cannot be imported`），因此本备选路径同样受上面的无效包警告约束。
 - 没有 ACTIVE 版本时 `export-package` 报 `skill registry entry has no active version`。
 - 默认目标是 `exported/<stable_name>`；重复导出时需给 `--target <dir>` 或 `--overwrite`，否则报 `skill package export target already exists`。
 - `--note` 渲染进导出 SKILL.md 的 frontmatter（`operator_note` 字段），不是服务端单独一条导出记录。
@@ -66,7 +67,7 @@ zen skill lifecycle export-package <skill_registry_entry_id> --note "v0.8.0 comp
 
 ## 采集验证备注
 
-验证基准：`229d4e9d` 为文档提交前基线（2026-12-13），文档本身提交于 `eb0f8394`，第一轮修正为 `455fde81`，第二轮修正为 `9470af82`，第三轮修正为 `21e9f171`；命令与字段均对照 HEAD 源码与 `--help` 核实（本轮修正对照 `21e9f171` 与 HEAD 源码）。
+验证基准：`229d4e9d` 为文档提交前基线（2026-12-13），文档本身提交于 `eb0f8394`，第一轮修正为 `455fde81`，第二轮修正为 `9470af82`，第三轮修正为 `21e9f171`，警告与备选序列由 `02c675c6` 补充；命令与字段均对照 HEAD 源码与 `--help` 核实。
 
 - 采集需要本地 `zen-agent-service` 运行。本次编写时 `127.0.0.1:50051` 不可达，因此未捕获任何实时 JSON，只记录字段来源与命令。
 - `zen mcp list --json` 的 `data.servers[]` 逐项输出 `config_digest`、`catalog_digest`、`tool_count`；首次 check 完成前 `tool_count` 为 `null`。字段构造见 `bins/zen-agent-cli/src/dispatch/mcp.rs`。
