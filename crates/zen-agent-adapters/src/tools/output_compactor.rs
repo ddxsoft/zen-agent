@@ -343,6 +343,34 @@ fn contains_secret_like_value(value: &str) -> bool {
         || lower.contains("sk-")
 }
 
+fn animation_cli_envelope(parsed: &serde_json::Value) -> Option<String> {
+    let stdout = parsed.get("stdout")?.as_str()?;
+    let envelope: serde_json::Value = serde_json::from_str(stdout).ok()?;
+    let schema = envelope
+        .get("schemaVersion")
+        .or_else(|| envelope.get("schema_version"))?
+        .as_str()?;
+    if !schema.starts_with("animation.cli.result/v") {
+        return None;
+    }
+    Some(
+        serde_json::json!({
+            "summary_kind": "animation_cli_envelope",
+            "schema_version": schema,
+            "status": envelope.get("status"),
+            "context": envelope.get("context"),
+            "data": envelope.get("data"),
+            "first_blocker": envelope.get("firstBlocker"),
+            "error": envelope.get("error"),
+            "next_actions": envelope.get("nextActions"),
+            "exit_code": parsed.get("exit_code"),
+            "stderr": parsed.get("stderr"),
+            "stdout_truncated": parsed.get("stdout_truncated"),
+        })
+        .to_string(),
+    )
+}
+
 fn compact_output(
     tool_name: &str,
     original_output_json: &str,
@@ -452,6 +480,9 @@ fn compact_output(
     }
 
     let parsed: serde_json::Value = serde_json::from_str(original_output_json)?;
+    if let Some(envelope) = animation_cli_envelope(&parsed) {
+        return Ok((ToolOutputCompactionRule::JsonFieldPrune, envelope));
+    }
     if parsed.get("reason_code").and_then(|value| value.as_str())
         == Some("shell.duplicate_successful_command")
     {
@@ -978,6 +1009,42 @@ mod tests {
             "hard_truncate" | "rule_compaction" | "markdown_projection" | "inline_budget"
         ));
         assert!(!outcome.projected_output_json.contains("stub-llm"));
+        Ok(())
+    }
+
+    #[test]
+    fn animation_cli_envelope_survives_shell_compaction() -> Result<()> {
+        let envelope = serde_json::json!({
+            "schemaVersion": "animation.cli.result/v1",
+            "status": "ok",
+            "context": {"completedThrough": "story"},
+            "data": {"projectId": "project_7", "runId": null},
+            "firstBlocker": null,
+            "error": null,
+            "nextActions": ["pipeline status"]
+        });
+        let output = serde_json::json!({
+            "exit_code": 0,
+            "stdout": envelope.to_string(),
+            "stderr": "",
+            "stdout_truncated": false,
+            "stderr_truncated": false
+        })
+        .to_string();
+        let projected = project(
+            "native.shell.run",
+            &output,
+            zen_agent_domain::ContextReductionPolicy {
+                new_reduction_stages_enabled: true,
+                tool_result_budget_bytes: 16,
+                deterministic_tool_rules_enabled: true,
+                ..zen_agent_domain::ContextReductionPolicy::default()
+            },
+        )?
+        .projected_output_json;
+        assert!(projected.contains("\"summary_kind\":\"animation_cli_envelope\""));
+        assert!(projected.contains("project_7"));
+        assert!(projected.contains("\"completedThrough\":\"story\""));
         Ok(())
     }
 }
