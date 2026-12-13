@@ -316,6 +316,16 @@ rw 为 bind mount，写入即时落到宿主，没有 staging/回滚层。工具
 5. 写工具不并发执行，同一 server 串行。
 6. 远端 `readOnlyHint` 与 operator 声明冲突时不阻断，只在诊断中标记。
 
+### 13.1 后端实现与设计文档的差距（本期不顺带修复）
+
+以下三点是个人版后端沙箱的既有差距，与本设计不冲突，但决定了「个人版无 Docker 时是否安全」，必须作为已知事实记录，不能以本设计作为「原生后端已隔离」的证据：
+
+1. **原生后端的控制集合是自证的。** `native_local_supported_controls` 声称包含 `FilesystemPolicy`、`NetworkIsolation`、`MemoryLimit`、`PidsLimit` 等，但 `native_local_enforced_controls` 只列 `EnvironmentAllowlist`、`ProcessTreeContainment`、`ScratchLimit`、`WallClockLimit`、`InputLimit`、`OutputLimit`、`ResourceIdentity`，Linux 额外只有 `CpuLimit` 与 `NoNewPrivileges`。各 plan 的 `required_controls` 直接取自 `attestation.supported_controls()`，`verify_plan` 只做「supported ⊇ required」的超集比较，等于自己证明自己；真正起约束作用的是 `prepare` 的 origin/mode 白名单与 attestation findings 披露。证据：[`native_local.rs`](../../../crates/zen-agent-adapters/src/sandbox/native_local.rs) `native_local_enforced_controls`、`native_local_supported_controls`、`prepare`；[`sandbox_runtime.rs`](../../../crates/zen-agent-domain/src/sandbox_runtime.rs) `verify_plan`；以及 `opaque_shell_admission`、`mcp_stdio_admission`、`constrained_process_descriptor` 中 `required_controls: attestation.supported_controls().clone()` 的写法。
+2. **Linux 原生没有 Landlock / seccomp / namespace 实现。** 配置校验强制 `landlock_required`、`network_namespace`、`resource_limits` 为 true（[`local_profile.rs`](../../../crates/zen-agent-core/src/local_profile.rs) `validate_sandbox_profile`），但仓库内搜不到 Landlock、seccomp、`unshare`、`prctl(PR_SET_NO_NEW_PRIVS)` 的实现，适配器实际只有 rlimit（`RLIMIT_CPU`、`RLIMIT_FSIZE`）、环境白名单与进程组终止。设计文档 §4.3 描述的「user/mount/pid/network namespace + Landlock ABI 3 + seccomp + cgroup v2」与当前代码不一致（[v0.20.0 sandbox design](../../superpowers/specs/2026-09-10-v0.20.0-backend-sandbox-and-human-approval-design.md)）。
+3. **Windows 的 restricted token 只有配置位，没有实现。** 配置校验要求 `restricted_token = true`，但 attestation finding 直接写 `job_object_kill_on_close_no_restricted_token`；实际边界是 Job Object（kill-on-close、内存/进程数限制）+ 空环境 + 受控 cwd + 交互审批，不是文件系统沙箱。
+
+**对本设计的影响**：个人版原生后端的真实语义是「受监督的本机执行」，隔离强度由 Docker 提供。因此本设计不在原生路径上放开写 MCP；写模式只依赖 Docker 专用容器与 scope 子树挂载。上述差距需要独立立项修复，修复前不得在任何文档中把原生后端表述为已提供文件系统或网络隔离。
+
 ---
 
 ## 14. 实施触点（供后续计划拆分）
