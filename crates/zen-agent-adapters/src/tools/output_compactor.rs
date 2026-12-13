@@ -130,7 +130,7 @@ pub fn reduce_tool_output_projection(
             }
         }
     }
-    if tool_name == "native.program.run" {
+    if tool_name == "native.program.run" || tool_name.starts_with("native.program.run:") {
         if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(original_output_json) {
             if let Some((tier, rule, compacted)) =
                 fixed_program_result_envelope(original_output_json, &parsed)
@@ -461,6 +461,17 @@ fn capped_envelope_value(
     )
 }
 
+fn truncate_utf8_tail_bytes(value: &str, max_bytes: usize) -> String {
+    if value.len() <= max_bytes {
+        return value.to_owned();
+    }
+    let mut start = value.len().saturating_sub(max_bytes);
+    while start < value.len() && !value.is_char_boundary(start) {
+        start += 1;
+    }
+    value[start..].to_owned()
+}
+
 fn fixed_program_result_envelope(
     original_output_json: &str,
     parsed: &serde_json::Value,
@@ -471,40 +482,50 @@ fn fixed_program_result_envelope(
     let mut out = parsed.as_object()?.clone();
     let mut changed = false;
 
-    for stream_field in ["stdout_prefix", "stderr_tail"] {
-        if let Some(serde_json::Value::String(text)) = out.get(stream_field) {
-            if text.len() > FIXED_PROGRAM_STREAM_CAP_BYTES {
-                let suffix = "... [truncated]";
-                let head_cap = FIXED_PROGRAM_STREAM_CAP_BYTES.saturating_sub(suffix.len());
-                let capped = format!("{}{}", truncate_utf8_bytes(text, head_cap), suffix);
-                out.insert(stream_field.to_owned(), serde_json::Value::String(capped));
-                changed = true;
-            }
+    if let Some(serde_json::Value::String(text)) = out.get("stdout_prefix") {
+        if text.len() > FIXED_PROGRAM_STREAM_CAP_BYTES {
+            let suffix = "... [truncated]";
+            let head_cap = FIXED_PROGRAM_STREAM_CAP_BYTES.saturating_sub(suffix.len());
+            let capped = format!("{}{}", truncate_utf8_bytes(text, head_cap), suffix);
+            out.insert("stdout_prefix".to_owned(), serde_json::Value::String(capped));
+            changed = true;
+        }
+    }
+    if let Some(serde_json::Value::String(text)) = out.get("stderr_tail") {
+        if text.len() > FIXED_PROGRAM_STREAM_CAP_BYTES {
+            let prefix = "[truncated] ...";
+            let tail_cap = FIXED_PROGRAM_STREAM_CAP_BYTES.saturating_sub(prefix.len());
+            let capped = format!("{}{}", prefix, truncate_utf8_tail_bytes(text, tail_cap));
+            out.insert("stderr_tail".to_owned(), serde_json::Value::String(capped));
+            changed = true;
         }
     }
 
-    if let Some(serde_json::Value::Object(env_map)) = out.get_mut("envelope") {
-        let (capped_data, data_truncated) =
-            capped_envelope_value(env_map.get("data"), ENVELOPE_FIELD_CAP_BYTES);
-        if data_truncated {
-            env_map.insert("data".to_owned(), capped_data);
-            changed = true;
+    match out.get_mut("envelope") {
+        Some(serde_json::Value::Object(env_map)) => {
+            let keys: Vec<String> = env_map.keys().cloned().collect();
+            for key in keys {
+                let cap = if key == "data" {
+                    ENVELOPE_FIELD_CAP_BYTES
+                } else {
+                    ENVELOPE_METADATA_CAP_BYTES
+                };
+                let (capped_val, was_truncated) = capped_envelope_value(env_map.get(&key), cap);
+                if was_truncated {
+                    env_map.insert(key, capped_val);
+                    changed = true;
+                }
+            }
         }
-        for meta_key in [
-            "context",
-            "firstBlocker",
-            "first_blocker",
-            "error",
-            "nextActions",
-            "next_actions",
-        ] {
-            let (capped_meta, meta_truncated) =
-                capped_envelope_value(env_map.get(meta_key), ENVELOPE_METADATA_CAP_BYTES);
-            if meta_truncated {
-                env_map.insert(meta_key.to_owned(), capped_meta);
+        Some(other) if !other.is_null() => {
+            let (capped_val, was_truncated) =
+                capped_envelope_value(Some(other), ENVELOPE_FIELD_CAP_BYTES);
+            if was_truncated {
+                *other = capped_val;
                 changed = true;
             }
         }
+        _ => {}
     }
 
     if changed {
@@ -1510,6 +1531,7 @@ mod tests {
 
     #[test]
     fn fixed_program_envelope_caps_oversized_fields_utf8_safely() -> Result<()> {
+        let stderr_body = format!("{}FINAL_ERROR_LINE", "警".repeat(1200));
         let output = serde_json::json!({
             "contract_kind": "fixed_program_result/v1",
             "program_id": "anim",
@@ -1523,13 +1545,14 @@ mod tests {
                 "schemaVersion": "animation.cli.result/v1",
                 "status": "blocked",
                 "data": {"blob": "中".repeat(5000)},
+                "customBlob": "z".repeat(10_000),
                 "firstBlocker": {"code": "render.blocked"},
                 "error": null,
                 "nextActions": [{"command": "anim", "args": ["pipeline", "status"]}]
             },
             "next_read": "pipeline status",
             "stdout_prefix": "字".repeat(1200),
-            "stderr_tail": "警".repeat(1200),
+            "stderr_tail": stderr_body,
             "stdout_bytes": 16000,
             "stdout_truncated": true,
             "stderr_truncated": false,
@@ -1540,7 +1563,7 @@ mod tests {
         })
         .to_string();
         let res = project(
-            "native.program.run",
+            "native.program.run:anim:read",
             &output,
             zen_agent_domain::ContextReductionPolicy {
                 new_reduction_stages_enabled: true,
@@ -1554,8 +1577,14 @@ mod tests {
         assert_eq!(projected["next_read"], serde_json::json!("pipeline status"));
         assert_eq!(projected["redacted_secret_count"], serde_json::json!(1));
         assert!(projected["stdout_prefix"].as_str().unwrap().len() <= 2048);
-        assert!(projected["stderr_tail"].as_str().unwrap().len() <= 2048);
+        let stderr_projected = projected["stderr_tail"].as_str().unwrap();
+        assert!(stderr_projected.len() <= 2048);
+        assert!(
+            stderr_projected.ends_with("FINAL_ERROR_LINE"),
+            "expected stderr_tail to keep trailing error line, got: {stderr_projected}"
+        );
         assert!(projected["envelope"]["data"].as_str().unwrap().len() <= 8 * 1024);
+        assert!(projected["envelope"]["customBlob"].as_str().unwrap().len() <= 4 * 1024);
         Ok(())
     }
 }

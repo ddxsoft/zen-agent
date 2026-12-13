@@ -36,7 +36,10 @@ use zen_agent_ports::{
 };
 use zeroize::Zeroizing;
 
-use crate::{normalize_native_display_path, redact_sensitive_bytes};
+use crate::{
+    normalize_native_display_path, program_secret_store::max_redaction_needle_len,
+    redact_sensitive_bytes,
+};
 
 const DEFAULT_NATIVE_TIMEOUT_SECS: u64 = 120;
 const DEFAULT_NATIVE_MAX_INPUT_BYTES: u64 = 1_048_576;
@@ -522,24 +525,20 @@ impl NativeLocalSandboxRuntime {
         };
         let exec_display = normalize_native_display_path(exec_canonical);
         let plan_digest = plan.executable().resource_identity().content_digest();
-        let program_id_hint = plan.tool_name().strip_prefix("native.program.run:").and_then(
-            |rest| rest.strip_suffix(":read").or_else(|| rest.strip_suffix(":write")),
-        );
-        let candidate = if let Some(program_id) = program_id_hint {
-            registry
-                .get_program(program_id)
-                .await
-                .map_err(|_| SandboxRuntimeError::from_code(SandboxErrorCode::BackendUnavailable))?
-        } else {
-            let snapshot = registry
-                .snapshot()
-                .await
-                .map_err(|_| SandboxRuntimeError::from_code(SandboxErrorCode::BackendUnavailable))?;
-            snapshot
-                .programs
-                .into_values()
-                .find(|reg| reg.executable == exec_display)
+        let Some(program_id) = plan
+            .tool_name()
+            .strip_prefix("native.program.run:")
+            .and_then(|rest| rest.strip_suffix(":read").or_else(|| rest.strip_suffix(":write")))
+            .filter(|id| !id.is_empty())
+        else {
+            return Err(SandboxRuntimeError::from_code(
+                SandboxErrorCode::CapabilityMismatch,
+            ));
         };
+        let candidate = registry
+            .get_program(program_id)
+            .await
+            .map_err(|_| SandboxRuntimeError::from_code(SandboxErrorCode::BackendUnavailable))?;
         let Some(registration) = candidate else {
             return Err(SandboxRuntimeError::from_code(
                 SandboxErrorCode::CapabilityMismatch,
@@ -577,10 +576,105 @@ fn is_sensitive_env_name(name: &str) -> bool {
         || upper.contains("SECRET")
         || upper.contains("TOKEN")
         || upper.contains("PASSWORD")
+        || upper.contains("CREDENTIAL")
+        || upper.contains("PRIVATE")
         || upper.starts_with("ZEN_AGENT_")
         || upper.starts_with("AWS_")
         || upper.starts_with("OPENAI_")
         || upper.starts_with("ANTHROPIC_")
+}
+
+const REDACTED_MARKER: &[u8] = b"[REDACTED]";
+
+fn utf8_char_expected_width(lead: u8) -> usize {
+    if lead & 0x80 == 0 {
+        1
+    } else if lead & 0xE0 == 0xC0 {
+        2
+    } else if lead & 0xF0 == 0xE0 {
+        3
+    } else if lead & 0xF8 == 0xF0 {
+        4
+    } else {
+        1
+    }
+}
+
+fn utf8_safe_head_end(bytes: &[u8], limit: usize) -> usize {
+    if bytes.len() <= limit {
+        return bytes.len();
+    }
+    let mut end = limit;
+    if end > 0 {
+        let mut char_start = end - 1;
+        let mut backed = 0;
+        while char_start > 0 && (bytes[char_start] & 0xC0) == 0x80 && backed < 3 {
+            char_start -= 1;
+            backed += 1;
+        }
+        let width = utf8_char_expected_width(bytes[char_start]);
+        if char_start + width > end {
+            end = char_start;
+        }
+    }
+    let scan_from = end.saturating_sub(REDACTED_MARKER.len() - 1);
+    for pos in scan_from..end {
+        if bytes.len() >= pos + REDACTED_MARKER.len()
+            && &bytes[pos..pos + REDACTED_MARKER.len()] == REDACTED_MARKER
+            && pos + REDACTED_MARKER.len() > end
+        {
+            end = pos;
+            break;
+        }
+    }
+    end
+}
+
+fn utf8_safe_tail_start(bytes: &[u8], max_len: usize) -> usize {
+    if bytes.len() <= max_len {
+        return 0;
+    }
+    let mut start = bytes.len() - max_len;
+    let mut skipped = 0;
+    while start < bytes.len() && (bytes[start] & 0xC0) == 0x80 && skipped < 3 {
+        start += 1;
+        skipped += 1;
+    }
+    let scan_from = start.saturating_sub(REDACTED_MARKER.len() - 1);
+    for pos in scan_from..start {
+        if bytes.len() >= pos + REDACTED_MARKER.len()
+            && &bytes[pos..pos + REDACTED_MARKER.len()] == REDACTED_MARKER
+            && pos + REDACTED_MARKER.len() > start
+        {
+            start = pos + REDACTED_MARKER.len();
+            break;
+        }
+    }
+    start.min(bytes.len())
+}
+
+fn cap_redacted_streams(
+    stdout: Vec<u8>,
+    stderr: Vec<u8>,
+    max_total: usize,
+) -> (Vec<u8>, Vec<u8>) {
+    if stdout.len() + stderr.len() <= max_total {
+        return (stdout, stderr);
+    }
+    let stderr_quota = if stderr.is_empty() {
+        0
+    } else {
+        stderr
+            .len()
+            .min((max_total / 4).max(12.min(max_total / 2)))
+            .min(2048)
+    };
+    let stderr_start = utf8_safe_tail_start(&stderr, stderr_quota);
+    let capped_stderr = stderr[stderr_start..].to_vec();
+    let stdout_quota = max_total.saturating_sub(capped_stderr.len());
+    let stdout_end = utf8_safe_head_end(&stdout, stdout_quota);
+    let capped_stdout = stdout[..stdout_end].to_vec();
+    (capped_stdout, capped_stderr)
 }
 
 #[cfg(unix)]
@@ -856,12 +950,6 @@ impl SandboxRuntimePort for NativeLocalSandboxRuntime {
         request: SandboxExecRequest,
     ) -> std::result::Result<SandboxExecResult, SandboxRuntimeError> {
         lease.authorize_activation(ExecutionMode::OneShot, &request)?;
-        if request.stdin().len() as u64 > self.config.max_input_bytes {
-            return Err(SandboxRuntimeError::from_code(
-                SandboxErrorCode::OutputLimitExceeded,
-            ));
-        }
-
         let (plan, working_directory, executable) = {
             let guard = self.leases.lock().await;
             let entry = guard.get(lease.lease_id()).ok_or_else(|| {
@@ -879,28 +967,15 @@ impl SandboxRuntimePort for NativeLocalSandboxRuntime {
             )
         };
 
-        // TOCTOU re-check right before process spawn.
-        let (re_auth, re_work, re_exec) = self.verify_and_resolve_paths(&plan)?;
-        if re_work != working_directory || re_exec != executable || !re_work.starts_with(&re_auth) {
+        let effective_max_input = self
+            .config
+            .max_input_bytes
+            .min(plan.resources().max_input_bytes());
+        if request.stdin().len() as u64 > effective_max_input {
             return Err(SandboxRuntimeError::from_code(
-                SandboxErrorCode::ResourceIdentityChanged,
+                SandboxErrorCode::OutputLimitExceeded,
             ));
         }
-        let observed_bindings: Vec<ResourceBinding> = vec![
-            plan.authorization_root().clone(),
-            plan.working_directory().clone(),
-            plan.executable().clone(),
-        ];
-        // Deduplicate by canonical value matching PreparedSandboxEvidence::revalidate_resources
-        let mut unique_observed = Vec::new();
-        for binding in observed_bindings {
-            if !unique_observed.contains(&binding) {
-                unique_observed.push(binding);
-            }
-        }
-        lease
-            .prepared_evidence()
-            .revalidate_resources(&unique_observed)?;
 
         let argv = request.argv();
         if argv.is_empty()
@@ -912,9 +987,6 @@ impl SandboxRuntimePort for NativeLocalSandboxRuntime {
         }
         let args = &argv[1..];
 
-        let scratch_dir = ScratchDir::create()
-            .map_err(|_| SandboxRuntimeError::from_code(SandboxErrorCode::BackendUnavailable))?;
-        let scrubbed_env = Self::build_scrubbed_env(&plan, scratch_dir.path());
         let resolved_secrets: Vec<(String, Zeroizing<String>)> =
             if plan.process().operation == ProcessOperationKind::FixedProgram
                 && !plan.environment().secret_references().is_empty()
@@ -948,6 +1020,32 @@ impl SandboxRuntimePort for NativeLocalSandboxRuntime {
             } else {
                 Vec::new()
             };
+
+        // Final TOCTOU re-check immediately before spawning child process.
+        let (re_auth, re_work, re_exec) = self.verify_and_resolve_paths(&plan)?;
+        if re_work != working_directory || re_exec != executable || !re_work.starts_with(&re_auth) {
+            return Err(SandboxRuntimeError::from_code(
+                SandboxErrorCode::ResourceIdentityChanged,
+            ));
+        }
+        let observed_bindings: Vec<ResourceBinding> = vec![
+            plan.authorization_root().clone(),
+            plan.working_directory().clone(),
+            plan.executable().clone(),
+        ];
+        let mut unique_observed = Vec::new();
+        for binding in observed_bindings {
+            if !unique_observed.contains(&binding) {
+                unique_observed.push(binding);
+            }
+        }
+        lease
+            .prepared_evidence()
+            .revalidate_resources(&unique_observed)?;
+
+        let scratch_dir = ScratchDir::create()
+            .map_err(|_| SandboxRuntimeError::from_code(SandboxErrorCode::BackendUnavailable))?;
+        let scrubbed_env = Self::build_scrubbed_env(&plan, scratch_dir.path());
 
         let wall_clock = Duration::from_millis(plan.resources().wall_clock_ms())
             .min(self.config.timeout)
@@ -1048,7 +1146,18 @@ impl SandboxRuntimePort for NativeLocalSandboxRuntime {
             .max_output_bytes()
             .min(self.config.max_output_bytes)
             .max(1);
-        let budget = Arc::new(AtomicUsize::new(authorized_max_output as usize));
+        let overlap_headroom = if plan.process().operation == ProcessOperationKind::FixedProgram {
+            let secret_values: Vec<&str> = resolved_secrets
+                .iter()
+                .map(|(_, val)| val.as_str())
+                .collect();
+            max_redaction_needle_len(&secret_values, plan.environment_values()).min(4096)
+        } else {
+            0
+        };
+        let budget = Arc::new(AtomicUsize::new(
+            (authorized_max_output as usize).saturating_add(overlap_headroom),
+        ));
         let truncated = Arc::new(AtomicBool::new(false));
 
         let stdout_handle = child
@@ -1145,33 +1254,35 @@ impl SandboxRuntimePort for NativeLocalSandboxRuntime {
         let _ = lease.mark_terminated();
         drop(scratch_dir);
 
-        let (stdout, stderr) = if plan.process().operation == ProcessOperationKind::FixedProgram {
-            let secret_values: Vec<&str> = resolved_secrets
-                .iter()
-                .map(|(_, val)| val.as_str())
-                .collect();
-            let (mut redacted_stdout, _) =
-                redact_sensitive_bytes(&stdout, &secret_values, plan.environment_values());
-            let (mut redacted_stderr, _) =
-                redact_sensitive_bytes(&stderr, &secret_values, plan.environment_values());
-            drop(resolved_secrets);
+        let (stdout, stderr, redacted_secret_count) =
+            if plan.process().operation == ProcessOperationKind::FixedProgram {
+                let secret_values: Vec<&str> = resolved_secrets
+                    .iter()
+                    .map(|(_, val)| val.as_str())
+                    .collect();
+                let (redacted_stdout, stdout_redactions) =
+                    redact_sensitive_bytes(&stdout, &secret_values, plan.environment_values());
+                let (redacted_stderr, stderr_redactions) =
+                    redact_sensitive_bytes(&stderr, &secret_values, plan.environment_values());
+                drop(resolved_secrets);
 
-            let max_total = authorized_max_output as usize;
-            if redacted_stdout.len() + redacted_stderr.len() > max_total {
-                truncated.store(true, Ordering::Release);
-                if redacted_stdout.len() > max_total {
-                    redacted_stdout.truncate(max_total);
-                    redacted_stderr.clear();
-                } else {
-                    let rem = max_total - redacted_stdout.len();
-                    redacted_stderr.truncate(rem);
-                }
-            }
-            (redacted_stdout, redacted_stderr)
-        } else {
-            drop(resolved_secrets);
-            (stdout, stderr)
-        };
+                let max_total = authorized_max_output as usize;
+                let (capped_stdout, capped_stderr) =
+                    if redacted_stdout.len() + redacted_stderr.len() > max_total {
+                        truncated.store(true, Ordering::Release);
+                        cap_redacted_streams(redacted_stdout, redacted_stderr, max_total)
+                    } else {
+                        (redacted_stdout, redacted_stderr)
+                    };
+                (
+                    capped_stdout,
+                    capped_stderr,
+                    stdout_redactions + stderr_redactions,
+                )
+            } else {
+                drop(resolved_secrets);
+                (stdout, stderr, 0)
+            };
 
         SandboxExecResult::new(
             exit_code,
@@ -1180,6 +1291,7 @@ impl SandboxRuntimePort for NativeLocalSandboxRuntime {
             truncated.load(Ordering::Acquire),
             request.max_output_bytes(),
         )
+        .map(|res| res.with_redacted_secret_count(redacted_secret_count))
     }
 
     async fn collect_successful_output_candidate(

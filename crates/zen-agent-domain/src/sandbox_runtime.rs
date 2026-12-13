@@ -1406,6 +1406,7 @@ pub struct SandboxExecResult {
     stdout: Vec<u8>,
     stderr: Vec<u8>,
     truncated: bool,
+    redacted_secret_count: usize,
 }
 
 impl SandboxExecResult {
@@ -1432,7 +1433,13 @@ impl SandboxExecResult {
             stdout,
             stderr,
             truncated,
+            redacted_secret_count: 0,
         })
+    }
+
+    pub const fn with_redacted_secret_count(mut self, count: usize) -> Self {
+        self.redacted_secret_count = count;
+        self
     }
 
     pub const fn exit_code(&self) -> i32 {
@@ -1446,6 +1453,9 @@ impl SandboxExecResult {
     }
     pub const fn truncated(&self) -> bool {
         self.truncated
+    }
+    pub const fn redacted_secret_count(&self) -> usize {
+        self.redacted_secret_count
     }
 }
 

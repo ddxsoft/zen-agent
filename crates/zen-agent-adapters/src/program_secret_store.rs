@@ -1,6 +1,6 @@
 //! Memory-only secret resolution and byte-level redaction for managed fixed programs.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fmt;
 
 use anyhow::{anyhow, ensure, Result};
@@ -89,30 +89,23 @@ pub fn redact_sensitive_bytes(
     secrets: &[&str],
     env_values: &BTreeMap<String, String>,
 ) -> (Vec<u8>, usize) {
-    let mut unique_needles: BTreeSet<Vec<u8>> = BTreeSet::new();
-    for secret in secrets {
-        if !secret.is_empty() {
-            unique_needles.insert(secret.as_bytes().to_vec());
-        }
-    }
-    for (key, value) in env_values {
-        if is_proxy_env_name(key) {
-            collect_proxy_credential_needles(value, &mut unique_needles);
-        }
-    }
-    if unique_needles.is_empty() || bytes.is_empty() {
+    if bytes.is_empty() {
         return (bytes.to_vec(), 0);
     }
-
-    let mut needles: Vec<Vec<u8>> = unique_needles.into_iter().collect();
-    needles.sort_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
+    let needles = collect_sorted_redaction_needles(secrets, env_values);
+    if needles.is_empty() {
+        return (bytes.to_vec(), 0);
+    }
 
     let mut out = Vec::with_capacity(bytes.len());
     let mut pos = 0;
     let mut count = 0;
     while pos < bytes.len() {
         let rest = &bytes[pos..];
-        if let Some(matched) = needles.iter().find(|needle| rest.starts_with(needle)) {
+        if let Some(matched) = needles
+            .iter()
+            .find(|needle| rest.starts_with(needle.as_slice()))
+        {
             out.extend_from_slice(REDACTED_MARKER);
             count += 1;
             pos += matched.len();
@@ -124,6 +117,36 @@ pub fn redact_sensitive_bytes(
     (out, count)
 }
 
+pub(crate) fn max_redaction_needle_len(
+    secrets: &[&str],
+    env_values: &BTreeMap<String, String>,
+) -> usize {
+    collect_sorted_redaction_needles(secrets, env_values)
+        .first()
+        .map(|needle| needle.len())
+        .unwrap_or(0)
+}
+
+fn collect_sorted_redaction_needles(
+    secrets: &[&str],
+    env_values: &BTreeMap<String, String>,
+) -> Vec<Zeroizing<Vec<u8>>> {
+    let mut needles: Vec<Zeroizing<Vec<u8>>> = Vec::new();
+    for secret in secrets {
+        if !secret.is_empty() {
+            needles.push(Zeroizing::new(secret.as_bytes().to_vec()));
+        }
+    }
+    for (key, value) in env_values {
+        if is_proxy_env_name(key) {
+            collect_proxy_credential_needles(value, &mut needles);
+        }
+    }
+    needles.sort_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.as_slice().cmp(b.as_slice())));
+    needles.dedup_by(|a, b| a.as_slice() == b.as_slice());
+    needles
+}
+
 fn is_proxy_env_name(name: &str) -> bool {
     let upper = name.to_ascii_uppercase();
     matches!(
@@ -132,7 +155,10 @@ fn is_proxy_env_name(name: &str) -> bool {
     ) || upper.ends_with("_PROXY")
 }
 
-fn collect_proxy_credential_needles(value: &str, needles: &mut BTreeSet<Vec<u8>>) {
+fn collect_proxy_credential_needles(
+    value: &str,
+    needles: &mut Vec<Zeroizing<Vec<u8>>>,
+) {
     if !value.contains("://") || !value.contains('@') {
         return;
     }
@@ -149,25 +175,25 @@ fn collect_proxy_credential_needles(value: &str, needles: &mut BTreeSet<Vec<u8>>
                 return;
             }
             if let Some((_, raw_password)) = raw_userinfo.split_once(':') {
-                needles.insert(raw_userinfo.as_bytes().to_vec());
+                needles.push(Zeroizing::new(raw_userinfo.as_bytes().to_vec()));
                 let decoded_userinfo = percent_decode_bytes(raw_userinfo);
                 if !decoded_userinfo.is_empty() {
-                    needles.insert(decoded_userinfo);
+                    needles.push(Zeroizing::new(decoded_userinfo));
                 }
                 if !raw_password.is_empty() {
-                    needles.insert(raw_password.as_bytes().to_vec());
+                    needles.push(Zeroizing::new(raw_password.as_bytes().to_vec()));
                     let decoded_password = percent_decode_bytes(raw_password);
                     if !decoded_password.is_empty() {
-                        needles.insert(decoded_password);
+                        needles.push(Zeroizing::new(decoded_password));
                     }
                 }
             } else {
                 // Username-only proxy credentials (no password): require trailing `@` to avoid redacting common words.
-                needles.insert(format!("{raw_userinfo}@").into_bytes());
+                needles.push(Zeroizing::new(format!("{raw_userinfo}@").into_bytes()));
                 let mut decoded_with_at = percent_decode_bytes(raw_userinfo);
                 if !decoded_with_at.is_empty() {
                     decoded_with_at.push(b'@');
-                    needles.insert(decoded_with_at);
+                    needles.push(Zeroizing::new(decoded_with_at));
                 }
             }
         }

@@ -119,13 +119,13 @@ fn build_fixed_program_fixture(
         vec![
             exec_display,
             "/C".to_owned(),
-            "echo TOK=%ANIMATION_CLI_TOKEN% CFG=%ANIMATION_CLI_CONFIG_DIR% PROXY=%HTTPS_PROXY%".to_owned(),
+            "echo TOK=%ANIMATION_CLI_TOKEN% CFG=%ANIMATION_CLI_CONFIG_DIR% PROXY=%HTTPS_PROXY% && echo ERR=%ANIMATION_CLI_TOKEN% 1>&2".to_owned(),
         ]
     } else {
         vec![
             exec_display,
             "-c".to_owned(),
-            "printf 'TOK=%s CFG=%s PROXY=%s' \"$ANIMATION_CLI_TOKEN\" \"$ANIMATION_CLI_CONFIG_DIR\" \"$HTTPS_PROXY\"".to_owned(),
+            "printf 'TOK=%s CFG=%s PROXY=%s' \"$ANIMATION_CLI_TOKEN\" \"$ANIMATION_CLI_CONFIG_DIR\" \"$HTTPS_PROXY\" && printf 'ERR=%s' \"$ANIMATION_CLI_TOKEN\" >&2".to_owned(),
         ]
     };
 
@@ -265,14 +265,235 @@ async fn fixed_program_executes_injects_secrets_in_memory_and_redacts_output() {
         .expect("activate fixed program");
     assert_eq!(result.exit_code(), 0);
     let stdout = String::from_utf8_lossy(result.stdout());
+    let stderr = String::from_utf8_lossy(result.stderr());
     assert!(stdout.contains("CFG=/tmp/anim-cfg"), "stdout={stdout}");
     assert!(!stdout.contains("tok_super_secret_xyz"), "secret leaked: {stdout}");
+    assert!(!stderr.contains("tok_super_secret_xyz"), "secret leaked on stderr: {stderr}");
     assert!(!stdout.contains("proxysecret99"), "proxy secret leaked: {stdout}");
     assert!(stdout.contains("TOK=[REDACTED]"), "expected redacted token in {stdout}");
+    assert!(stderr.contains("ERR=[REDACTED]"), "expected redacted token in {stderr}");
     assert!(
         stdout.contains("PROXY=http://[REDACTED]@proxy.local:8080"),
         "expected redacted proxy userinfo in {stdout}"
     );
+    assert!(
+        result.redacted_secret_count() >= 3,
+        "expected at least 3 redactions, got {}",
+        result.redacted_secret_count()
+    );
+}
+
+#[tokio::test]
+async fn fixed_program_enforces_plan_max_input_bytes_and_handles_boundary_secret_redaction() {
+    let dir = tempfile::tempdir().unwrap();
+    let workspace = dir.path().join("workspace");
+    let tools_dir = dir.path().join("tools");
+    fs::create_dir_all(&workspace).unwrap();
+    fs::create_dir_all(&tools_dir).unwrap();
+    let exe_path = copy_test_executable(&tools_dir);
+
+    let secret_resolver = Arc::new(ProtectedProgramSecretResolver::new(
+        InMemoryProtectedSecretBackend::default(),
+    ));
+    secret_resolver
+        .store_secret("animation.token", "BOUNDARY_SECRET_TOKEN_XYZ")
+        .await
+        .unwrap();
+
+    let base_runtime = NativeLocalSandboxRuntime::new(
+        NativeLocalSandboxConfig {
+            backend: current_host_native_backend(),
+            timeout: Duration::from_secs(10),
+            max_input_bytes: 1_048_576,
+            max_output_bytes: 65_536,
+        },
+        BackendGeneration::new(1).unwrap(),
+    )
+    .unwrap();
+
+    let (reg, mut plan, _) =
+        build_fixed_program_fixture(&base_runtime, &workspace, &exe_path, true, false);
+    let snapshot = ProgramRegistrySnapshot {
+        registry_digest: digest_str("reg"),
+        programs: BTreeMap::from([("anim".to_owned(), reg.clone())]),
+        diagnostics: Vec::new(),
+    };
+    let runtime = base_runtime.with_program_runtime(
+        Arc::new(InMemoryProgramRegistry::new(snapshot)),
+        secret_resolver,
+    );
+
+    // 1. Plain `native.program.run` without explicit `:<id>:<class>` must fail closed at prepare.
+    let auth_canon = fs::canonicalize(&workspace).unwrap();
+    let exec_canon = fs::canonicalize(&exe_path).unwrap();
+    let exec_display = normalize_native_display_path(&exec_canon);
+    let plain_argv = if cfg!(windows) {
+        vec![exec_display.clone(), "/C".to_owned(), "echo 0123456789%ANIMATION_CLI_TOKEN% && echo ERR_TAIL_KEEP_12345 1>&2".to_owned()]
+    } else {
+        vec![exec_display.clone(), "-c".to_owned(), "printf '0123456789%s' \"$ANIMATION_CLI_TOKEN\" && printf 'ERR_TAIL_KEEP_12345' >&2".to_owned()]
+    };
+    let plain_exec = SandboxExecRequest::new(plain_argv.clone(), Vec::new(), 65_536).unwrap();
+    let plain_req = SandboxRequestIdentity::from_normalized(&plain_argv, digest_str(""), 0).unwrap();
+
+    let plain_plan = SandboxExecutionPlan::new(SandboxExecutionPlanInput {
+        execution_id: ExecutionIdentity::new(),
+        schema_revision: 1,
+        policy_revision: "v0.30.0-fixed-program-read-session-v1".to_owned(),
+        workspace_id: "ws-personal-test".to_owned(),
+        session_id: "550e8400-e29b-41d4-a716-446655440099".to_owned(),
+        task_id: "550e8400-e29b-41d4-a716-446655440100".to_owned(),
+        origin: ExecutionOrigin::LocalInteractive,
+        tool_name: "native.program.run".to_owned(),
+        tool_descriptor_digest: digest_str("native.program.run"),
+        backend: runtime.backend(),
+        backend_version: runtime.attestation().backend_version().to_owned(),
+        backend_attestation_digest: runtime.attestation().attestation_digest().clone(),
+        authorization_root: plan.authorization_root().clone(),
+        working_directory: plan.working_directory().clone(),
+        executable: plan.executable().clone(),
+        inputs: Vec::new(),
+        request_identity: plain_req,
+        mounts: plan.mounts().to_vec(),
+        network: NetworkMode::None,
+        environment: plan.environment().clone(),
+        environment_values: plan.environment_values().clone(),
+        resources: plan.resources().clone(),
+        process: plan.process().clone(),
+        process_session_ttl_seconds: None,
+        normalized_action_digest: digest_str("doctor"),
+        risk: plan.risk().clone(),
+        approval_mode: plan.approval_mode(),
+        legal_approval_scopes: plan.legal_approval_scopes().clone(),
+        required_controls: plan.required_controls().clone(),
+    })
+    .unwrap();
+    let plain_err = runtime.prepare(plain_plan, prepare_request()).await.unwrap_err();
+    assert_eq!(plain_err.code(), SandboxErrorCode::CapabilityMismatch);
+    let _ = plain_exec;
+
+    // 2. Plan max_input_bytes (8 bytes) enforces stricter ceiling than host config (1 MiB).
+    let tiny_limits = ResourceLimits::new(
+        1000,
+        512 * 1024 * 1024,
+        32,
+        64 * 1024 * 1024,
+        64 * 1024 * 1024,
+        512 * 1024 * 1024,
+        64 * 1024 * 1024,
+        120_000,
+        8,
+        65_536,
+    )
+    .unwrap();
+    let stdin_payload = b"0123456789abcdef".to_vec();
+    let stdin_exec = SandboxExecRequest::new(plain_argv.clone(), stdin_payload.clone(), 65_536).unwrap();
+    let stdin_req = SandboxRequestIdentity::from_normalized(
+        &plain_argv,
+        SecurityDigest::parse(format!("sha256:{:x}", Sha256::digest(&stdin_payload))).unwrap(),
+        stdin_payload.len() as u64,
+    )
+    .unwrap();
+    let stdin_plan = SandboxExecutionPlan::new(SandboxExecutionPlanInput {
+        execution_id: ExecutionIdentity::new(),
+        schema_revision: 1,
+        policy_revision: "v0.30.0-fixed-program-read-session-v1".to_owned(),
+        workspace_id: "ws-personal-test".to_owned(),
+        session_id: "550e8400-e29b-41d4-a716-446655440099".to_owned(),
+        task_id: "550e8400-e29b-41d4-a716-446655440100".to_owned(),
+        origin: ExecutionOrigin::LocalInteractive,
+        tool_name: "native.program.run:anim:read".to_owned(),
+        tool_descriptor_digest: digest_str("native.program.run:anim:read"),
+        backend: runtime.backend(),
+        backend_version: runtime.attestation().backend_version().to_owned(),
+        backend_attestation_digest: runtime.attestation().attestation_digest().clone(),
+        authorization_root: plan.authorization_root().clone(),
+        working_directory: plan.working_directory().clone(),
+        executable: plan.executable().clone(),
+        inputs: Vec::new(),
+        request_identity: stdin_req,
+        mounts: plan.mounts().to_vec(),
+        network: NetworkMode::None,
+        environment: plan.environment().clone(),
+        environment_values: plan.environment_values().clone(),
+        resources: tiny_limits,
+        process: plan.process().clone(),
+        process_session_ttl_seconds: None,
+        normalized_action_digest: digest_str("doctor"),
+        risk: plan.risk().clone(),
+        approval_mode: plan.approval_mode(),
+        legal_approval_scopes: plan.legal_approval_scopes().clone(),
+        required_controls: plan.required_controls().clone(),
+    })
+    .unwrap();
+    let mut lease_stdin = runtime.prepare(stdin_plan, prepare_request()).await.unwrap();
+    let stdin_err = runtime
+        .activate_one_shot(&mut lease_stdin, stdin_exec)
+        .await
+        .unwrap_err();
+    assert_eq!(stdin_err.code(), SandboxErrorCode::OutputLimitExceeded);
+
+    // 3. Secret straddling output cap (28 bytes) must NEVER leak prefix; stderr tail preserved & valid UTF-8.
+    let tight_limits = ResourceLimits::new(
+        1000,
+        512 * 1024 * 1024,
+        32,
+        64 * 1024 * 1024,
+        64 * 1024 * 1024,
+        512 * 1024 * 1024,
+        64 * 1024 * 1024,
+        120_000,
+        1_024,
+        28,
+    )
+    .unwrap();
+    let boundary_exec = SandboxExecRequest::new(plain_argv.clone(), Vec::new(), 28).unwrap();
+    let boundary_req = SandboxRequestIdentity::from_normalized(&plain_argv, digest_str(""), 0).unwrap();
+    plan = SandboxExecutionPlan::new(SandboxExecutionPlanInput {
+        execution_id: ExecutionIdentity::new(),
+        schema_revision: 1,
+        policy_revision: "v0.30.0-fixed-program-read-session-v1".to_owned(),
+        workspace_id: "ws-personal-test".to_owned(),
+        session_id: "550e8400-e29b-41d4-a716-446655440099".to_owned(),
+        task_id: "550e8400-e29b-41d4-a716-446655440100".to_owned(),
+        origin: ExecutionOrigin::LocalInteractive,
+        tool_name: "native.program.run:anim:read".to_owned(),
+        tool_descriptor_digest: digest_str("native.program.run:anim:read"),
+        backend: runtime.backend(),
+        backend_version: runtime.attestation().backend_version().to_owned(),
+        backend_attestation_digest: runtime.attestation().attestation_digest().clone(),
+        authorization_root: plan.authorization_root().clone(),
+        working_directory: plan.working_directory().clone(),
+        executable: plan.executable().clone(),
+        inputs: Vec::new(),
+        request_identity: boundary_req,
+        mounts: plan.mounts().to_vec(),
+        network: NetworkMode::None,
+        environment: EnvironmentPolicy::new(Vec::<String>::new(), ["ANIMATION_CLI_TOKEN".to_owned()]).unwrap(),
+        environment_values: BTreeMap::new(),
+        resources: tight_limits,
+        process: plan.process().clone(),
+        process_session_ttl_seconds: None,
+        normalized_action_digest: digest_str("doctor"),
+        risk: plan.risk().clone(),
+        approval_mode: plan.approval_mode(),
+        legal_approval_scopes: plan.legal_approval_scopes().clone(),
+        required_controls: plan.required_controls().clone(),
+    })
+    .unwrap();
+    let mut lease_boundary = runtime.prepare(plan, prepare_request()).await.unwrap();
+    let res = runtime
+        .activate_one_shot(&mut lease_boundary, boundary_exec)
+        .await
+        .unwrap();
+    let out_str = std::str::from_utf8(res.stdout()).expect("valid utf8 stdout");
+    let err_str = std::str::from_utf8(res.stderr()).expect("valid utf8 stderr");
+    assert!(!out_str.contains("BOUNDARY"), "secret prefix leaked: {out_str}");
+    assert!(!out_str.contains("[REDA") || out_str.contains("[REDACTED]"), "broken redaction marker: {out_str}");
+    assert!(res.stdout().len() + res.stderr().len() <= 28);
+    assert!(res.truncated());
+    assert!(res.redacted_secret_count() >= 1);
+    assert!(!err_str.is_empty(), "expected preserved stderr tail");
+    let _ = auth_canon;
 }
 
 #[tokio::test]
@@ -360,9 +581,8 @@ async fn fixed_program_respects_32mib_rlimit_fsize_on_unix() {
         BackendGeneration::new(1).unwrap(),
     )
     .unwrap();
-    let (reg, mut plan_unused, _) =
+    let (reg, _, _) =
         build_fixed_program_fixture(&base_runtime, &workspace, &exe_path, false, true);
-    let _ = &mut plan_unused;
 
     let auth_canon = fs::canonicalize(&workspace).unwrap();
     let exec_canon = fs::canonicalize(&exe_path).unwrap();
