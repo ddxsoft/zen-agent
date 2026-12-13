@@ -24,14 +24,19 @@ use zen_agent_domain::{
     BrokeredOutputPreview, BrokeredOutputStartupReconcileReport,
     BrokeredOutputStartupReconcileRequest, CapabilitySet, ExecutionMode, ExecutionOrigin,
     PreparedResourceBinding, PreparedSandboxEvidence, ProcessOperationKind, ProcessSessionHandle,
-    ReconcileOutcome, ReconcileRequest, ResourceBinding, ResourceIdentity, SandboxArtifactIdentity,
-    SandboxAttestation, SandboxControl, SandboxErrorCode, SandboxExecRequest, SandboxExecResult,
-    SandboxExecutionPlan, SandboxLease, SandboxLeaseId, SandboxPrepareRequest, SandboxProbeRequest,
-    SandboxRuntimeError, SandboxStartupReconcileReport, SandboxStartupReconcileRequest,
-    SandboxTermination, SecurityDigest, StartupClaimDisposition, StartupClaimOutcome,
-    WorkspaceOutputApplyResult, WorkspaceOutputApplyRuntimeRequest,
+    ProgramRegistration, ReconcileOutcome, ReconcileRequest, ResourceBinding, ResourceIdentity,
+    SandboxArtifactIdentity, SandboxAttestation, SandboxControl, SandboxErrorCode,
+    SandboxExecRequest, SandboxExecResult, SandboxExecutionPlan, SandboxLease, SandboxLeaseId,
+    SandboxPrepareRequest, SandboxProbeRequest, SandboxRuntimeError, SandboxStartupReconcileReport,
+    SandboxStartupReconcileRequest, SandboxTermination, SecurityDigest, StartupClaimDisposition,
+    StartupClaimOutcome, WorkspaceOutputApplyResult, WorkspaceOutputApplyRuntimeRequest,
 };
-use zen_agent_ports::{SandboxRuntimePort, WorkspaceOutputApplyPort};
+use zen_agent_ports::{
+    ProgramRegistryPort, SandboxRuntimePort, SecretResolutionPort, WorkspaceOutputApplyPort,
+};
+use zeroize::Zeroizing;
+
+use crate::{normalize_native_display_path, redact_sensitive_bytes};
 
 const DEFAULT_NATIVE_TIMEOUT_SECS: u64 = 120;
 const DEFAULT_NATIVE_MAX_INPUT_BYTES: u64 = 1_048_576;
@@ -313,6 +318,8 @@ pub struct NativeLocalSandboxRuntime {
     shell_executable: PathBuf,
     attestation: SandboxAttestation,
     leases: Arc<Mutex<HashMap<SandboxLeaseId, PreparedNativeLease>>>,
+    program_registry: Option<Arc<dyn ProgramRegistryPort>>,
+    secret_resolver: Option<Arc<dyn SecretResolutionPort>>,
 }
 
 impl NativeLocalSandboxRuntime {
@@ -349,7 +356,19 @@ impl NativeLocalSandboxRuntime {
             shell_executable,
             attestation,
             leases: Arc::new(Mutex::new(HashMap::new())),
+            program_registry: None,
+            secret_resolver: None,
         })
+    }
+
+    pub fn with_program_runtime(
+        mut self,
+        program_registry: Arc<dyn ProgramRegistryPort>,
+        secret_resolver: Arc<dyn SecretResolutionPort>,
+    ) -> Self {
+        self.program_registry = Some(program_registry);
+        self.secret_resolver = Some(secret_resolver);
+        self
     }
 
     pub fn attestation(&self) -> &SandboxAttestation {
@@ -377,16 +396,41 @@ impl NativeLocalSandboxRuntime {
                 SandboxErrorCode::FilesystemEscape,
             ));
         }
-        let exec_canonical = std::fs::canonicalize(&exec_raw).map_err(|_| {
-            SandboxRuntimeError::from_code(SandboxErrorCode::ResourceIdentityChanged)
-        })?;
-        let expected_shell = std::fs::canonicalize(&self.shell_executable)
-            .map_err(|_| SandboxRuntimeError::from_code(SandboxErrorCode::BackendUnavailable))?;
-        if exec_canonical != expected_shell {
-            return Err(SandboxRuntimeError::from_code(
-                SandboxErrorCode::CapabilityMismatch,
-            ));
-        }
+        let exec_canonical = match plan.process().operation {
+            ProcessOperationKind::OpaqueShell => {
+                let exec_canonical = std::fs::canonicalize(&exec_raw).map_err(|_| {
+                    SandboxRuntimeError::from_code(SandboxErrorCode::ResourceIdentityChanged)
+                })?;
+                let expected_shell =
+                    std::fs::canonicalize(&self.shell_executable).map_err(|_| {
+                        SandboxRuntimeError::from_code(SandboxErrorCode::BackendUnavailable)
+                    })?;
+                if exec_canonical != expected_shell {
+                    return Err(SandboxRuntimeError::from_code(
+                        SandboxErrorCode::CapabilityMismatch,
+                    ));
+                }
+                exec_canonical
+            }
+            ProcessOperationKind::FixedProgram => {
+                let exec_meta = std::fs::symlink_metadata(&exec_raw).map_err(|_| {
+                    SandboxRuntimeError::from_code(SandboxErrorCode::ResourceIdentityChanged)
+                })?;
+                if is_native_symlink_or_reparse(&exec_meta) || !exec_meta.is_file() {
+                    return Err(SandboxRuntimeError::from_code(
+                        SandboxErrorCode::ResourceIdentityChanged,
+                    ));
+                }
+                std::fs::canonicalize(&exec_raw).map_err(|_| {
+                    SandboxRuntimeError::from_code(SandboxErrorCode::ResourceIdentityChanged)
+                })?
+            }
+            _ => {
+                return Err(SandboxRuntimeError::from_code(
+                    SandboxErrorCode::CapabilityMismatch,
+                ));
+            }
+        };
 
         // Re-verify platform resource identities against the approved plan.
         for (path, binding) in [
@@ -448,15 +492,83 @@ impl NativeLocalSandboxRuntime {
         }
         // Only copy explicitly allowlisted non-secret env vars if requested by plan.
         for name in plan.environment().variable_names() {
-            if is_sensitive_env_name(name) {
+            if is_sensitive_env_name(name)
+                || plan.environment_values().contains_key(name)
+                || plan.environment().secret_references().contains(name)
+            {
                 continue;
             }
             if let Ok(val) = std::env::var(name) {
                 env.insert(name.clone(), val);
             }
         }
+        for (name, val) in plan.environment_values() {
+            if !plan.environment().secret_references().contains(name) {
+                env.insert(name.clone(), val.clone());
+            }
+        }
         env
     }
+
+    async fn resolve_program_registration(
+        &self,
+        plan: &SandboxExecutionPlan,
+        exec_canonical: &Path,
+    ) -> std::result::Result<ProgramRegistration, SandboxRuntimeError> {
+        let Some(registry) = &self.program_registry else {
+            return Err(SandboxRuntimeError::from_code(
+                SandboxErrorCode::CapabilityMismatch,
+            ));
+        };
+        let exec_display = normalize_native_display_path(exec_canonical);
+        let plan_digest = plan.executable().resource_identity().content_digest();
+        let program_id_hint = plan.tool_name().strip_prefix("native.program.run:").and_then(
+            |rest| rest.strip_suffix(":read").or_else(|| rest.strip_suffix(":write")),
+        );
+        let candidate = if let Some(program_id) = program_id_hint {
+            registry
+                .get_program(program_id)
+                .await
+                .map_err(|_| SandboxRuntimeError::from_code(SandboxErrorCode::BackendUnavailable))?
+        } else {
+            let snapshot = registry
+                .snapshot()
+                .await
+                .map_err(|_| SandboxRuntimeError::from_code(SandboxErrorCode::BackendUnavailable))?;
+            snapshot
+                .programs
+                .into_values()
+                .find(|reg| reg.executable == exec_display)
+        };
+        let Some(registration) = candidate else {
+            return Err(SandboxRuntimeError::from_code(
+                SandboxErrorCode::CapabilityMismatch,
+            ));
+        };
+        if registration.executable != exec_display
+            || plan_digest != Some(&registration.executable_sha256)
+        {
+            return Err(SandboxRuntimeError::from_code(
+                SandboxErrorCode::CapabilityMismatch,
+            ));
+        }
+        Ok(registration)
+    }
+}
+
+fn is_native_symlink_or_reparse(meta: &std::fs::Metadata) -> bool {
+    if meta.file_type().is_symlink() {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+        if (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
+            return true;
+        }
+    }
+    false
 }
 
 fn is_sensitive_env_name(name: &str) -> bool {
@@ -667,7 +779,10 @@ impl SandboxRuntimePort for NativeLocalSandboxRuntime {
     ) -> std::result::Result<SandboxLease, SandboxRuntimeError> {
         self.attestation.verify_plan(&plan)?;
         if plan.backend() != self.config.backend
-            || plan.process().operation != ProcessOperationKind::OpaqueShell
+            || !matches!(
+                plan.process().operation,
+                ProcessOperationKind::OpaqueShell | ProcessOperationKind::FixedProgram
+            )
             || plan.process().mode != ExecutionMode::OneShot
             || !matches!(
                 plan.origin(),
@@ -681,6 +796,25 @@ impl SandboxRuntimePort for NativeLocalSandboxRuntime {
 
         let (_authorization_root, working_directory, executable) =
             self.verify_and_resolve_paths(&plan)?;
+
+        if plan.process().operation == ProcessOperationKind::FixedProgram {
+            if !plan.environment().secret_references().is_empty() && self.secret_resolver.is_none()
+            {
+                return Err(SandboxRuntimeError::from_code(
+                    SandboxErrorCode::CapabilityMismatch,
+                ));
+            }
+            let registration = self
+                .resolve_program_registration(&plan, &executable)
+                .await?;
+            for secret_var in plan.environment().secret_references() {
+                if !registration.secret_env.contains_key(secret_var) {
+                    return Err(SandboxRuntimeError::from_code(
+                        SandboxErrorCode::CapabilityMismatch,
+                    ));
+                }
+            }
+        }
 
         let prepared_resources = plan
             .approved_resource_bindings()
@@ -769,7 +903,9 @@ impl SandboxRuntimePort for NativeLocalSandboxRuntime {
             .revalidate_resources(&unique_observed)?;
 
         let argv = request.argv();
-        if argv.len() < 2 {
+        if argv.is_empty()
+            || (plan.process().operation == ProcessOperationKind::OpaqueShell && argv.len() < 2)
+        {
             return Err(SandboxRuntimeError::from_code(
                 SandboxErrorCode::ExecutionPlanStale,
             ));
@@ -779,6 +915,39 @@ impl SandboxRuntimePort for NativeLocalSandboxRuntime {
         let scratch_dir = ScratchDir::create()
             .map_err(|_| SandboxRuntimeError::from_code(SandboxErrorCode::BackendUnavailable))?;
         let scrubbed_env = Self::build_scrubbed_env(&plan, scratch_dir.path());
+        let resolved_secrets: Vec<(String, Zeroizing<String>)> =
+            if plan.process().operation == ProcessOperationKind::FixedProgram
+                && !plan.environment().secret_references().is_empty()
+            {
+                let registration = self
+                    .resolve_program_registration(&plan, &executable)
+                    .await?;
+                let Some(resolver) = &self.secret_resolver else {
+                    return Err(SandboxRuntimeError::from_code(
+                        SandboxErrorCode::CapabilityMismatch,
+                    ));
+                };
+                let mut pairs =
+                    Vec::with_capacity(plan.environment().secret_references().len());
+                for env_var_name in plan.environment().secret_references() {
+                    let Some(secret_ref) = registration.secret_env.get(env_var_name) else {
+                        return Err(SandboxRuntimeError::from_code(
+                            SandboxErrorCode::CapabilityMismatch,
+                        ));
+                    };
+                    let secret_value = resolver.resolve_secret(secret_ref).await.map_err(|_| {
+                        SandboxRuntimeError::new(
+                            SandboxErrorCode::BackendUnavailable,
+                            format!("program.secret_unavailable: {secret_ref}"),
+                        )
+                        .expect("valid fixed-program secret error detail")
+                    })?;
+                    pairs.push((env_var_name.clone(), secret_value));
+                }
+                pairs
+            } else {
+                Vec::new()
+            };
 
         let wall_clock = Duration::from_millis(plan.resources().wall_clock_ms())
             .min(self.config.timeout)
@@ -789,6 +958,11 @@ impl SandboxRuntimePort for NativeLocalSandboxRuntime {
             .current_dir(&working_directory)
             .env_clear()
             .envs(&scrubbed_env)
+            .envs(
+                resolved_secrets
+                    .iter()
+                    .map(|(key, val)| (key.as_str(), val.as_str())),
+            )
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -797,11 +971,15 @@ impl SandboxRuntimePort for NativeLocalSandboxRuntime {
         #[cfg(unix)]
         {
             let cpu_limit_secs = wall_clock.as_secs().saturating_add(5);
-            let fsize_limit = plan
+            let default_fsize = plan
                 .resources()
                 .scratch_bytes()
                 .max(plan.resources().max_output_bytes())
                 .max(16 * 1024 * 1024);
+            let fsize_limit = plan
+                .resources()
+                .max_file_size_bytes()
+                .unwrap_or(default_fsize);
             unsafe {
                 cmd.pre_exec(move || {
                     if libc::setpgid(0, 0) != 0 {
@@ -966,6 +1144,34 @@ impl SandboxRuntimePort for NativeLocalSandboxRuntime {
         }
         let _ = lease.mark_terminated();
         drop(scratch_dir);
+
+        let (stdout, stderr) = if plan.process().operation == ProcessOperationKind::FixedProgram {
+            let secret_values: Vec<&str> = resolved_secrets
+                .iter()
+                .map(|(_, val)| val.as_str())
+                .collect();
+            let (mut redacted_stdout, _) =
+                redact_sensitive_bytes(&stdout, &secret_values, plan.environment_values());
+            let (mut redacted_stderr, _) =
+                redact_sensitive_bytes(&stderr, &secret_values, plan.environment_values());
+            drop(resolved_secrets);
+
+            let max_total = authorized_max_output as usize;
+            if redacted_stdout.len() + redacted_stderr.len() > max_total {
+                truncated.store(true, Ordering::Release);
+                if redacted_stdout.len() > max_total {
+                    redacted_stdout.truncate(max_total);
+                    redacted_stderr.clear();
+                } else {
+                    let rem = max_total - redacted_stdout.len();
+                    redacted_stderr.truncate(rem);
+                }
+            }
+            (redacted_stdout, redacted_stderr)
+        } else {
+            drop(resolved_secrets);
+            (stdout, stderr)
+        };
 
         SandboxExecResult::new(
             exit_code,
