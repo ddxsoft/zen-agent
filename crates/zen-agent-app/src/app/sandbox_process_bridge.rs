@@ -609,10 +609,19 @@ impl SandboxProcessBridge {
             descriptors.retain(|tool| {
                 config.allowed_tool_names.contains(&tool.name)
                     && !matches!(tool.name.as_str(), "__connect" | "__disconnect")
-                    && (tool.read_only || (config.read_only && config.operator_attest_read_only))
+                    && (tool.read_only
+                        || (config.read_only
+                            && config.operator_attest_read_only
+                            && tool.read_only_hint.is_none()))
             });
             for tool in &mut descriptors {
-                tool.read_only = true;
+                if config.read_only
+                    && config.operator_attest_read_only
+                    && tool.read_only_hint.is_none()
+                {
+                    tool.read_only = true;
+                    tool.read_only_hint = Some(true);
+                }
             }
             let catalog =
                 zen_agent_adapters::normalize_mcp_catalog(zen_agent_adapters::McpCatalogInput {
