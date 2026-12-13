@@ -1115,6 +1115,7 @@ fn stage_windows_native_bundle_fixture(
         .map_err(|_| ())?],
         network: NetworkMode::None,
         environment: EnvironmentPolicy::empty(),
+        environment_values: BTreeMap::new(),
         resources: ResourceLimits::new(
             1000,
             64 * 1024 * 1024,
@@ -2725,6 +2726,7 @@ fn prepared_record_round_trip(container_id: &str, fixture_root: &Path) -> Result
         ],
         network: NetworkMode::None,
         environment: EnvironmentPolicy::empty(),
+        environment_values: BTreeMap::new(),
         resources: limits,
         process: ProcessPolicy {
             operation: ProcessOperationKind::OpaqueShell,

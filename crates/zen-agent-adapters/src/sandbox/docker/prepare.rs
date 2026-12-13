@@ -854,6 +854,7 @@ pub(super) mod test_support {
             .unwrap()],
             network: NetworkMode::None,
             environment: EnvironmentPolicy::empty(),
+            environment_values: std::collections::BTreeMap::new(),
             resources: limits(),
             process: ProcessPolicy {
                 operation: ProcessOperationKind::OpaqueShell,

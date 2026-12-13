@@ -1,7 +1,7 @@
 //! Trusted document admission. No wire type can supply origin, argv or authority.
 use anyhow::{ensure, Result};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -149,6 +149,7 @@ pub fn prepare_document_export(
         ],
         network: NetworkMode::None,
         environment: EnvironmentPolicy::empty(),
+        environment_values: BTreeMap::new(),
         resources,
         process: ProcessPolicy {
             operation: ProcessOperationKind::DocumentRender,

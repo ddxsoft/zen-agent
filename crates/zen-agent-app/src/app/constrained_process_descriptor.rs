@@ -5,7 +5,7 @@
 //! workload bundle and the descriptor accepts only two closed case identifiers.
 
 use std::{
-    collections::{BTreeSet, HashSet},
+    collections::{BTreeMap, BTreeSet, HashSet},
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -342,6 +342,7 @@ impl ConstrainedProcessDescriptor {
             mounts: mounts.clone(),
             network: NetworkMode::None,
             environment: EnvironmentPolicy::empty(),
+            environment_values: BTreeMap::new(),
             resources: self.resources.clone(),
             process: ProcessPolicy {
                 operation: ProcessOperationKind::ConstrainedSnapshotTest,

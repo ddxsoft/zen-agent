@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use time::{Duration, OffsetDateTime};
@@ -95,6 +97,7 @@ fn build_plan(attestation: &SandboxAttestation, mode: ExecutionMode) -> SandboxE
         .unwrap()],
         network: NetworkMode::None,
         environment: EnvironmentPolicy::empty(),
+        environment_values: BTreeMap::new(),
         resources: ResourceLimits::bounded_defaults(),
         process: ProcessPolicy {
             operation: if mode == ExecutionMode::ProcessSession {

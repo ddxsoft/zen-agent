@@ -4,7 +4,7 @@
 //! so a constrained-snapshot session grant cannot cover a later shell call.
 
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -139,6 +139,7 @@ pub(crate) fn prepare_opaque_shell(
         )?],
         network: NetworkMode::None,
         environment: EnvironmentPolicy::empty(),
+        environment_values: BTreeMap::new(),
         resources,
         process: ProcessPolicy {
             operation: ProcessOperationKind::OpaqueShell,
@@ -232,6 +233,7 @@ fn prepare_native_local_opaque_shell(
         )?],
         network: NetworkMode::None,
         environment: EnvironmentPolicy::empty(),
+        environment_values: BTreeMap::new(),
         resources,
         process: ProcessPolicy {
             operation: ProcessOperationKind::OpaqueShell,

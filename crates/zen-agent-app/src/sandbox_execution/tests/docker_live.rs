@@ -430,6 +430,7 @@ fn live_plan(
         .unwrap()],
         network: NetworkMode::None,
         environment: EnvironmentPolicy::empty(),
+        environment_values: BTreeMap::new(),
         resources: ResourceLimits::new(
             1000,
             64 * 1024 * 1024,

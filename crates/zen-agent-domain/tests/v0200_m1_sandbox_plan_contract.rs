@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Deserialize;
 use zen_agent_domain::{
@@ -81,6 +81,7 @@ fn base_input() -> SandboxExecutionPlanInput {
         mounts: vec![readonly_workspace_mount()],
         network: NetworkMode::None,
         environment: EnvironmentPolicy::empty(),
+        environment_values: BTreeMap::new(),
         resources: ResourceLimits::bounded_defaults(),
         process: ProcessPolicy {
             operation: ProcessOperationKind::OpaqueShell,

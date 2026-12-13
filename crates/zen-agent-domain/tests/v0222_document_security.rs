@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use zen_agent_domain::*;
 
 fn digest(c: char) -> SecurityDigest {
@@ -53,6 +53,7 @@ fn input() -> SandboxExecutionPlanInput {
         ],
         network: NetworkMode::None,
         environment: EnvironmentPolicy::empty(),
+        environment_values: BTreeMap::new(),
         resources: ResourceLimits::new(
             1000,
             512 * 1024 * 1024,

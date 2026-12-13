@@ -1986,6 +1986,7 @@ pub(crate) mod tests {
                 .unwrap()],
                 network: NetworkMode::None,
                 environment: EnvironmentPolicy::empty(),
+                environment_values: std::collections::BTreeMap::new(),
                 resources: ResourceLimits::bounded_defaults(),
                 process: ProcessPolicy {
                     operation: ProcessOperationKind::OpaqueShell,

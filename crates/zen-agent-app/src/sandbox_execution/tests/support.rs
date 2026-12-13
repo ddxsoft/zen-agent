@@ -1,4 +1,4 @@
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex};
 
 use anyhow::{anyhow, Result};
@@ -650,6 +650,7 @@ fn fixture_with_execution_mode_and_operation(
         .unwrap()],
         network: zen_agent_domain::NetworkMode::None,
         environment: EnvironmentPolicy::empty(),
+        environment_values: BTreeMap::new(),
         resources: ResourceLimits::bounded_defaults(),
         process: ProcessPolicy {
             operation,

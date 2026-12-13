@@ -2458,6 +2458,7 @@ fn prepared_plan_with_mode_payload_entry_and_mounts(
         mounts,
         network: NetworkMode::None,
         environment: EnvironmentPolicy::empty(),
+        environment_values: BTreeMap::new(),
         resources: profile_limits(),
         process: ProcessPolicy {
             operation: ProcessOperationKind::OpaqueShell,

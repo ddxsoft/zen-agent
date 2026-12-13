@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use async_trait::async_trait;
 use sha2::{Digest, Sha256};
 use zen_agent_domain::{
@@ -187,6 +188,7 @@ fn lease_fixture() -> SandboxLease {
         .unwrap()],
         network: NetworkMode::None,
         environment: EnvironmentPolicy::empty(),
+        environment_values: BTreeMap::new(),
         resources: ResourceLimits::bounded_defaults(),
         process: ProcessPolicy {
             operation: ProcessOperationKind::OpaqueShell,

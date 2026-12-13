@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use sha2::{Digest, Sha256};
@@ -125,6 +125,7 @@ fn build_native_plan_with_stdin(
         .unwrap()],
         network: NetworkMode::None,
         environment: EnvironmentPolicy::empty(),
+        environment_values: BTreeMap::new(),
         resources,
         process: ProcessPolicy {
             operation: ProcessOperationKind::OpaqueShell,
@@ -262,6 +263,7 @@ async fn native_local_sandbox_executes_with_scrubbed_env_timeout_and_boundary_gu
             .unwrap()],
             network: NetworkMode::None,
             environment: EnvironmentPolicy::empty(),
+            environment_values: BTreeMap::new(),
             resources,
             process: ProcessPolicy {
                 operation: ProcessOperationKind::OpaqueShell,

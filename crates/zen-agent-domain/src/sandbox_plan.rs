@@ -1,6 +1,6 @@
 //! Immutable v0.20.0 sandbox execution-plan contracts.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -758,6 +758,8 @@ pub struct ResourceLimits {
     wall_clock_ms: u64,
     max_input_bytes: u64,
     max_output_bytes: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    max_file_size_bytes: Option<u64>,
 }
 
 impl<'de> Deserialize<'de> for ResourceLimits {
@@ -778,10 +780,12 @@ impl<'de> Deserialize<'de> for ResourceLimits {
             wall_clock_ms: u64,
             max_input_bytes: u64,
             max_output_bytes: u64,
+            #[serde(default)]
+            max_file_size_bytes: Option<u64>,
         }
 
         let wire = Wire::deserialize(deserializer)?;
-        Self::new(
+        let limits = Self::new(
             wire.cpu_millis,
             wire.memory_bytes,
             wire.pids,
@@ -793,7 +797,13 @@ impl<'de> Deserialize<'de> for ResourceLimits {
             wire.max_input_bytes,
             wire.max_output_bytes,
         )
-        .map_err(serde::de::Error::custom)
+        .map_err(serde::de::Error::custom)?;
+        match wire.max_file_size_bytes {
+            Some(bytes) => limits
+                .with_max_file_size_bytes(bytes)
+                .map_err(serde::de::Error::custom),
+            None => Ok(limits),
+        }
     }
 }
 
@@ -835,7 +845,16 @@ impl ResourceLimits {
             wall_clock_ms,
             max_input_bytes,
             max_output_bytes,
+            max_file_size_bytes: None,
         })
+    }
+
+    pub fn with_max_file_size_bytes(mut self, bytes: u64) -> Result<Self> {
+        if bytes < self.max_output_bytes || bytes > 2 * GIB {
+            bail!("max_file_size_bytes must be within max_output_bytes..=2GiB");
+        }
+        self.max_file_size_bytes = Some(bytes);
+        Ok(self)
     }
 
     pub fn bounded_defaults() -> Self {
@@ -865,6 +884,11 @@ impl ResourceLimits {
             && self.wall_clock_ms <= ceiling.wall_clock_ms
             && self.max_input_bytes <= ceiling.max_input_bytes
             && self.max_output_bytes <= ceiling.max_output_bytes
+            && optional_limit_within(self.max_file_size_bytes, ceiling.max_file_size_bytes)
+    }
+
+    pub const fn max_file_size_bytes(&self) -> Option<u64> {
+        self.max_file_size_bytes
     }
 
     pub const fn max_input_bytes(&self) -> u64 {
@@ -899,7 +923,7 @@ impl ResourceLimits {
     }
 
     pub(crate) fn to_canonical_value(&self) -> CanonicalJsonValue {
-        object(vec![
+        let mut fields = vec![
             ("cpu_millis", integer(self.cpu_millis as u64)),
             ("max_input_bytes", integer(self.max_input_bytes)),
             ("max_output_bytes", integer(self.max_output_bytes)),
@@ -910,7 +934,11 @@ impl ResourceLimits {
             ("tmpfs_bytes", integer(self.tmpfs_bytes)),
             ("wall_clock_ms", integer(self.wall_clock_ms)),
             ("writable_layer_bytes", integer(self.writable_layer_bytes)),
-        ])
+        ];
+        if let Some(max_file_size_bytes) = self.max_file_size_bytes {
+            fields.push(("max_file_size_bytes", integer(max_file_size_bytes)));
+        }
+        object(fields)
     }
 }
 
@@ -962,6 +990,7 @@ pub struct SandboxExecutionPlanInput {
     pub mounts: Vec<MountRule>,
     pub network: NetworkMode,
     pub environment: EnvironmentPolicy,
+    pub environment_values: BTreeMap<String, String>,
     pub resources: ResourceLimits,
     pub process: ProcessPolicy,
     pub process_session_ttl_seconds: Option<u64>,
@@ -1044,6 +1073,9 @@ impl SandboxExecutionPlan {
     pub fn environment(&self) -> &EnvironmentPolicy {
         &self.input.environment
     }
+    pub fn environment_values(&self) -> &BTreeMap<String, String> {
+        &self.input.environment_values
+    }
     pub fn process(&self) -> &ProcessPolicy {
         &self.input.process
     }
@@ -1112,6 +1144,7 @@ impl SandboxExecutionPlan {
             mounts: input.mounts.clone(),
             network: input.network,
             environment: input.environment.clone(),
+            environment_values: input.environment_values.clone(),
             resources: input.resources.clone(),
             process: input.process.clone(),
             process_session_ttl_seconds: input.process_session_ttl_seconds,
@@ -1191,6 +1224,7 @@ impl SandboxExecutionPlan {
             mounts: wire.mounts,
             network: wire.network,
             environment: wire.environment,
+            environment_values: wire.environment_values,
             resources: wire.resources,
             process: wire.process,
             process_session_ttl_seconds: wire.process_session_ttl_seconds,
@@ -1262,6 +1296,8 @@ struct SandboxExecutionPlanPersistenceWireV1 {
     mounts: Vec<MountRule>,
     network: NetworkMode,
     environment: EnvironmentPolicy,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    environment_values: BTreeMap<String, String>,
     resources: ResourceLimits,
     process: ProcessPolicy,
     process_session_ttl_seconds: Option<u64>,
@@ -1407,6 +1443,22 @@ fn validate_plan(input: &SandboxExecutionPlanInput) -> Result<()> {
     {
         bail!("sandbox execution plan is missing required controls");
     }
+    for (name, value) in &input.environment_values {
+        if !valid_environment_name(name) {
+            bail!("environment variable value name must match ^[A-Z_][A-Z0-9_]{{0,127}}$");
+        }
+        if !input.environment.variable_names().contains(name) {
+            bail!(
+                "environment variable value must be declared in environment policy variable_names"
+            );
+        }
+        if input.environment.secret_references().contains(name) {
+            bail!("secret references cannot carry plaintext values in environment_values");
+        }
+        if value.len() > 4096 || value.chars().any(char::is_control) {
+            bail!("environment variable values must be control-free and <= 4096 bytes");
+        }
+    }
     Ok(())
 }
 
@@ -1434,6 +1486,7 @@ fn validate_document_plan(input: &SandboxExecutionPlanInput) -> Result<()> {
         || !input.process.kill_process_tree
         || input.network != NetworkMode::None
         || input.environment != EnvironmentPolicy::empty()
+        || !input.environment_values.is_empty()
         || input.resources != document_resource_limits()
         || input.request_identity != expected_request
         || input.working_directory.display_path() != format!("{root}/input")
@@ -1576,6 +1629,17 @@ fn plan_canonical_value(input: &SandboxExecutionPlanInput) -> CanonicalJsonValue
     ];
     if let Some(ttl) = input.process_session_ttl_seconds {
         fields.push(("process_session_ttl_seconds", integer(ttl)));
+    }
+    if !input.environment_values.is_empty() {
+        fields.push((
+            "environment_values",
+            object(
+                input
+                    .environment_values
+                    .iter()
+                    .map(|(k, v)| (k.as_str(), string(v))),
+            ),
+        ));
     }
     object(fields)
 }

@@ -1,7 +1,7 @@
 use crate::mcp::operator::{digest_mcp_config, McpOperatorConfigInput};
 use anyhow::{anyhow, ensure, Result};
 use sha2::{Digest, Sha256};
-use std::{collections::BTreeSet, path::Path, sync::Arc};
+use std::{collections::{BTreeMap, BTreeSet}, path::Path, sync::Arc};
 use zen_agent_domain::*;
 
 pub(crate) fn connection_tool(config: &McpOperatorConfigInput, close: bool) -> ToolSpec {
@@ -207,6 +207,7 @@ pub(crate) fn prepare(
         )?],
         network: NetworkMode::None,
         environment: EnvironmentPolicy::new([], config.env_keys.clone())?,
+        environment_values: BTreeMap::new(),
         resources,
         process: ProcessPolicy {
             operation: ProcessOperationKind::McpStdioServer,

@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use sha2::{Digest, Sha256};
 use zen_agent_domain::{
     ApprovalMode, ApprovalScope, BackendGeneration, BackendKind, CapabilitySet, EnvironmentPolicy,
@@ -93,6 +94,7 @@ fn evidence_fixture(
         .unwrap()],
         network: zen_agent_domain::NetworkMode::None,
         environment: EnvironmentPolicy::empty(),
+        environment_values: BTreeMap::new(),
         resources: ResourceLimits::bounded_defaults(),
         process: ProcessPolicy {
             operation: ProcessOperationKind::OpaqueShell,
