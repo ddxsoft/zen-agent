@@ -3689,6 +3689,9 @@ message ProgramSummary {
   repeated string secret_names = 12;
   string envelope_mode = 13;
   uint64 max_timeout_secs = 14;
+  repeated string prepend_args = 15;
+  repeated string pass_env_allowlist = 16;
+  uint64 max_file_size_bytes = 17;
 }
 
 message ProgramDiagnostic {

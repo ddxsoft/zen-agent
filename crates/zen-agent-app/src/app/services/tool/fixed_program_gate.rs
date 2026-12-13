@@ -354,9 +354,19 @@ fn build_fixed_program_approval_summary(
         .map(|arg| truncate_summary_text(arg, 256))
         .collect();
     let mut display_name = truncate_summary_text(&program.display_name, 128);
+    let mut subcommand_preview = truncate_summary_text(subcommand, 128);
     let mut cwd_preview = truncate_summary_text(&cwd, 256);
+    let mut network_preview = truncate_summary_text(&network, 256);
+    let mut env_preview = env_names.clone();
+    let mut secret_preview = secret_names.clone();
 
-    let build_arg_json = |argv: &[String], display_name: &str, cwd: &str| {
+    let build_arg_json = |argv: &[String],
+                          display_name: &str,
+                          subcommand: &str,
+                          cwd: &str,
+                          env_names: &[String],
+                          secret_names: &[String],
+                          network: &str| {
         serde_json::json!({
             "execution_plan_digest": plan.execution_plan_digest().as_str(),
             "workspace_id": plan.workspace_id(),
@@ -380,21 +390,55 @@ fn build_fixed_program_approval_summary(
         .to_string()
     };
 
-    let mut argument_shape_json = build_arg_json(&preview_argv, &display_name, &cwd_preview);
+    let mut argument_shape_json = build_arg_json(
+        &preview_argv,
+        &display_name,
+        &subcommand_preview,
+        &cwd_preview,
+        &env_preview,
+        &secret_preview,
+        &network_preview,
+    );
     while argument_shape_json.len() > MAX_APPROVAL_SUMMARY_FIELD_BYTES && preview_argv.len() > 1 {
         preview_argv.pop();
         let mut trimmed = preview_argv.clone();
         trimmed.push("[truncated]".to_owned());
-        argument_shape_json = build_arg_json(&trimmed, &display_name, &cwd_preview);
+        argument_shape_json = build_arg_json(
+            &trimmed,
+            &display_name,
+            &subcommand_preview,
+            &cwd_preview,
+            &env_preview,
+            &secret_preview,
+            &network_preview,
+        );
     }
     if argument_shape_json.len() > MAX_APPROVAL_SUMMARY_FIELD_BYTES {
         display_name = truncate_summary_text(&display_name, 48);
+        subcommand_preview = truncate_summary_text(&subcommand_preview, 64);
         cwd_preview = truncate_summary_text(&cwd_preview, 64);
-        argument_shape_json = build_arg_json(
-            preview_argv.get(..1).unwrap_or(&[]),
-            &display_name,
-            &cwd_preview,
-        );
+        network_preview = truncate_summary_text(&network_preview, 64);
+        preview_argv = preview_argv
+            .into_iter()
+            .take(1)
+            .map(|first| truncate_summary_text(&first, 64))
+            .collect();
+        for cap in [16usize, 8, 4, 2, 0] {
+            env_preview = trim_string_list_for_budget(&env_names, cap, 48);
+            secret_preview = trim_string_list_for_budget(&secret_names, cap, 48);
+            argument_shape_json = build_arg_json(
+                &preview_argv,
+                &display_name,
+                &subcommand_preview,
+                &cwd_preview,
+                &env_preview,
+                &secret_preview,
+                &network_preview,
+            );
+            if argument_shape_json.len() <= MAX_APPROVAL_SUMMARY_FIELD_BYTES {
+                break;
+            }
+        }
     }
 
     let mounts_json = serde_json::Value::Array(
@@ -412,7 +456,10 @@ fn build_fixed_program_approval_summary(
             .collect(),
     )
     .to_string();
-    let network_json = serde_json::json!({ "mode": network }).to_string();
+    let network_json = serde_json::json!({
+        "mode": truncate_summary_text(&network, 1024),
+    })
+    .to_string();
     let resources = plan.resources();
     let resource_json = serde_json::json!({
         "cpu_millis": resources.cpu_millis(),
@@ -421,11 +468,27 @@ fn build_fixed_program_approval_summary(
         "wall_clock_ms": resources.wall_clock_ms(),
     })
     .to_string();
-    let environment_names_json = serde_json::json!({
-        "variable_names": env_names,
-        "secret_references": secret_names,
+    let mut env_names_field = env_names.clone();
+    let mut secret_names_field = secret_names.clone();
+    let mut environment_names_json = serde_json::json!({
+        "variable_names": env_names_field,
+        "secret_references": secret_names_field,
     })
     .to_string();
+    if environment_names_json.len() > MAX_APPROVAL_SUMMARY_FIELD_BYTES {
+        for cap in [32usize, 16, 8, 4, 0] {
+            env_names_field = trim_string_list_for_budget(&env_names, cap, 64);
+            secret_names_field = trim_string_list_for_budget(&secret_names, cap, 64);
+            environment_names_json = serde_json::json!({
+                "variable_names": env_names_field,
+                "secret_references": secret_names_field,
+            })
+            .to_string();
+            if environment_names_json.len() <= MAX_APPROVAL_SUMMARY_FIELD_BYTES {
+                break;
+            }
+        }
+    }
 
     RedactedApprovalSummary::new(
         safe_action,
@@ -435,6 +498,30 @@ fn build_fixed_program_approval_summary(
         resource_json,
         environment_names_json,
     )
+}
+
+fn trim_string_list_for_budget(
+    items: &[String],
+    max_items: usize,
+    max_item_bytes: usize,
+) -> Vec<String> {
+    if max_items == 0 || items.is_empty() {
+        return Vec::new();
+    }
+    if items.len() <= max_items {
+        return items
+            .iter()
+            .map(|item| truncate_summary_text(item, max_item_bytes))
+            .collect();
+    }
+    let keep = max_items.saturating_sub(1);
+    let mut trimmed: Vec<String> = items
+        .iter()
+        .take(keep)
+        .map(|item| truncate_summary_text(item, max_item_bytes))
+        .collect();
+    trimmed.push(format!("[+{} more]", items.len().saturating_sub(keep)));
+    trimmed
 }
 
 fn truncate_summary_text(value: &str, max_bytes: usize) -> String {
@@ -457,4 +544,120 @@ fn extract_fixed_program_reason_code(err: &str) -> String {
         })
         .map(|tok| tok.trim_end_matches(':').to_owned())
         .unwrap_or_else(|| "program.admission_failed".to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeMap;
+    use zen_agent_adapters::{
+        current_host_native_backend, inspect_native_resource_identity,
+        native_local_supported_controls, normalize_native_display_path,
+    };
+    use zen_agent_domain::{
+        ApprovalTtlPolicy, BackendGeneration, ExecutionOrigin, ProgramContractSpec,
+        ProgramRegistration, ProgramSubcommandClass, SandboxAttestation, SecurityDigest,
+        MAX_APPROVAL_SUMMARY_FIELD_BYTES,
+    };
+
+    #[test]
+    fn fixed_program_approval_summary_bounds_oversized_fields() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let workspace = dir.path().join("ws");
+        let bin_dir = dir.path().join("bin");
+        std::fs::create_dir_all(&workspace).expect("ws");
+        std::fs::create_dir_all(&bin_dir).expect("bin");
+        let exe = bin_dir.join(if cfg!(windows) { "anim.exe" } else { "anim" });
+        std::fs::write(&exe, b"MZ-test-binary").expect("write exec");
+
+        let backend = current_host_native_backend();
+        let sha = inspect_native_resource_identity(&exe, backend)
+            .expect("inspect exe")
+            .content_digest()
+            .expect("digest")
+            .clone();
+        let attestation = SandboxAttestation::new(
+            backend,
+            "native-local-v1/test".to_owned(),
+            native_local_supported_controls(backend),
+            None,
+            BackendGeneration::new(1).expect("gen"),
+            Vec::new(),
+        )
+        .expect("attestation");
+
+        let mut env = BTreeMap::new();
+        for idx in 0..200 {
+            env.insert(format!("VERY_LONG_ENV_VAR_NAME_BOUND_{idx:03}"), "v".to_owned());
+        }
+        let mut secret_env = BTreeMap::new();
+        for idx in 0..100 {
+            secret_env.insert(format!("VERY_LONG_SECRET_NAME_{idx:03}"), format!("ref.{idx}"));
+        }
+        let network: Vec<String> = (0..50)
+            .map(|idx| format!("127.0.0.1:{}", 40000 + idx))
+            .collect();
+        let reg = ProgramRegistration {
+            id: "anim".to_owned(),
+            display_name: "Animation CLI With Extremely Long Title ".repeat(4),
+            executable: normalize_native_display_path(&exe),
+            executable_sha256: sha,
+            cwd_relative: ".".to_owned(),
+            allowed_origins: vec![ExecutionOrigin::LocalInteractive],
+            config_dir: None,
+            timeout_secs: 30,
+            max_output_bytes: 65_536,
+            max_stdin_bytes: 4_096,
+            max_file_size_bytes: 16 * 1024 * 1024,
+            prepend_args: vec![format!("--huge={}", "x".repeat(250))],
+            denied_flags: vec!["--token".to_owned()],
+            pass_env_allowlist: Vec::new(),
+            network,
+            read_session_grant_allowed: true,
+            env,
+            secret_env,
+            subcommands: BTreeMap::from([("doctor".to_owned(), ProgramSubcommandClass::Read)]),
+            contract: ProgramContractSpec::default(),
+            exit_codes: BTreeMap::new(),
+        };
+        let registry_digest = SecurityDigest::parse(
+            "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        )
+        .expect("digest");
+        let input_json = serde_json::json!({
+            "program_id": "anim",
+            "argv": ["doctor", "a".repeat(256), "b".repeat(256)],
+        })
+        .to_string();
+        let prepared = prepare_fixed_program(
+            &reg,
+            &registry_digest,
+            &input_json,
+            FixedProgramBuildContext {
+                workspace_id: "ws-oversize".to_owned(),
+                session_id: "11111111-1111-4111-8111-111111111111".to_owned(),
+                task_id: "22222222-2222-4222-8222-222222222222".to_owned(),
+                authorization_root: workspace,
+                origin: ExecutionOrigin::LocalInteractive,
+                attestation,
+                ttl_policy: ApprovalTtlPolicy::new(600, 3600, 3600).expect("ttl"),
+                now: OffsetDateTime::now_utc(),
+                read_session_grant_allowed: true,
+            },
+        )
+        .expect("prepare oversize");
+
+        let summary = build_fixed_program_approval_summary(
+            &reg,
+            &registry_digest,
+            &prepared.subcommand,
+            prepared.classification,
+            &prepared.plan,
+            &prepared.exec,
+        )
+        .expect("summary must stay under MAX_APPROVAL_SUMMARY_FIELD_BYTES");
+        assert!(summary.argument_shape_json.len() <= MAX_APPROVAL_SUMMARY_FIELD_BYTES);
+        assert!(summary.network_summary_json.len() <= MAX_APPROVAL_SUMMARY_FIELD_BYTES);
+        assert!(summary.environment_names_json.len() <= MAX_APPROVAL_SUMMARY_FIELD_BYTES);
+    }
 }

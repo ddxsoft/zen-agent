@@ -312,6 +312,14 @@ pub async fn run_cli_typed_with_control(
     if matches!(&canonical, CanonicalCommand::Call(_)) && explicit_output.is_none() && !json {
         output = OutputMode::Json;
     }
+    if matches!(
+        &canonical,
+        CanonicalCommand::Program(ProgramCommand::List { json: true })
+    ) && explicit_output.is_none()
+        && !json
+    {
+        output = OutputMode::Json;
+    }
     if let CanonicalCommand::Ops(OpsCommand::Doctor {
         json: doctor_json,
         continue_on_failure,

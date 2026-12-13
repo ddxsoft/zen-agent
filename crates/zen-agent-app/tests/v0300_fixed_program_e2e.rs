@@ -426,7 +426,41 @@ async fn e2e_envelope_all_11_exit_codes_next_actions_invalid_envelope_and_raw_mo
         assert_eq!(out["contract_kind"], "fixed_program_result/v1");
         assert_eq!(out["outcome"], *expected_outcome);
         assert_eq!(out["exit_code"], *code);
+        assert_eq!(out["network_isolation"], "none");
+        assert!(out["registry_digest"]
+            .as_str()
+            .is_some_and(|s| s.starts_with("sha256:")));
+        assert!(out["envelope"]["status"].is_string());
         assert_eq!(out["next_read"], "pipeline status");
+    }
+
+    // String-form nextActions + non-terminal/partial status variants.
+    let (_, _, str_next_out, str_next_err) = run_fixed_program_with_ingress(
+        &app,
+        &session.session_id,
+        ingress.clone(),
+        "anim",
+        vec!["doctor", "--string-next"],
+        None,
+    )
+    .await?;
+    assert!(str_next_err.is_empty(), "{str_next_err}");
+    let str_next_out = str_next_out.expect("string nextActions output");
+    assert_eq!(str_next_out["next_read"], "pipeline status");
+
+    for status_variant in ["needs_approval", "partial", "unknown", "not_implemented"] {
+        let (_, _, variant_out, variant_err) = run_fixed_program_with_ingress(
+            &app,
+            &session.session_id,
+            ingress.clone(),
+            "anim",
+            vec!["doctor", "--status", status_variant],
+            None,
+        )
+        .await?;
+        assert!(variant_err.is_empty(), "{variant_err}");
+        let variant_out = variant_out.expect("status variant output");
+        assert_eq!(variant_out["envelope"]["status"], status_variant);
     }
 
     // Without --json (anim-nojson): returns program.invalid_envelope.
@@ -644,17 +678,86 @@ async fn e2e_zero_leak_sentinel_redaction_and_persistence_scan() -> Result<()> {
 
     let session = app.session().start_session().await?;
     let ingress = local_ingress();
-    let (_, task_id, output, err) = run_fixed_program_with_ingress(
-        &app,
-        &session.session_id,
-        ingress,
-        "anim",
-        vec!["echo-secret"],
-        Some(ApprovalScope::Once),
-    )
+    let pending_submit = Box::pin(app.session().submit_prompt_from_ingress(
+        SubmitPromptInput {
+            session_id: session.session_id.clone(),
+            turn_id: None,
+            prompt_text: format!(
+                "tool:native.program.run {}",
+                json!({"program_id": "anim", "argv": ["echo-secret"]})
+            ),
+            skill_names: vec![],
+        },
+        ingress.clone(),
+    ))
     .await?;
-    assert!(err.is_empty(), "{err}");
-    let out = output.expect("echo-secret output");
+    let req_id = pending_submit
+        .approval_request_id
+        .clone()
+        .expect("fixed program run must request approval");
+    let approval_snapshot = app
+        .task()
+        .get_approval_request(req_id.clone())
+        .await?
+        .expect("persisted approval request");
+    let approval_debug = format!("{approval_snapshot:?}");
+    assert!(
+        !approval_debug.contains(SENTINEL_SECRET),
+        "sentinel leaked into approval request snapshot: {approval_debug}"
+    );
+    let exec_summary = &approval_snapshot
+        .sandbox_approval
+        .as_ref()
+        .expect("sandbox approval protocol")
+        .execution_summary;
+    for field in [
+        &exec_summary.safe_action,
+        &exec_summary.argument_shape_json,
+        &exec_summary.mount_summary_json,
+        &exec_summary.network_summary_json,
+        &exec_summary.resource_summary_json,
+        &exec_summary.environment_names_json,
+    ] {
+        assert!(
+            !field.contains(SENTINEL_SECRET),
+            "sentinel leaked into approval summary field: {field}"
+        );
+    }
+    assert!(
+        exec_summary.argument_shape_json.contains("ANIMATION_CLI_TOKEN")
+            && exec_summary.environment_names_json.contains("ANIMATION_CLI_TOKEN"),
+        "expected secret name in FixedProgram approval summary: arg={}, env={}",
+        exec_summary.argument_shape_json,
+        exec_summary.environment_names_json
+    );
+    let approved = Box::pin(app.task().respond_approval_from_ingress(
+        req_id,
+        "approve".to_owned(),
+        "e2e approve zero-leak".to_owned(),
+        RespondApprovalOptions {
+            requested_scope: Some(ApprovalScope::Once),
+            ..Default::default()
+        },
+        ingress,
+    ))
+    .await?;
+    let task_id = Some(approved.task_id.clone());
+    let completed_ev = app
+        .session()
+        .list_runtime_events_after(session.session_id.clone(), 0)
+        .await?
+        .into_iter()
+        .rev()
+        .find(|event| {
+            event.event_kind == "ToolCallCompleted"
+                && serde_json::from_str::<ToolCallCompletedPayload>(&event.payload_json).is_ok_and(
+                    |p| p.task_id == approved.task_id && p.tool_name.starts_with("native.program.run"),
+                )
+        })
+        .expect("ToolCallCompleted event");
+    let completed_payload: ToolCallCompletedPayload =
+        serde_json::from_str(&completed_ev.payload_json)?;
+    let out: Value = serde_json::from_str(&completed_payload.output_json)?;
     let out_str = out.to_string();
     assert!(
         !out_str.contains(SENTINEL_SECRET),
@@ -857,7 +960,11 @@ async fn e2e_session_read_reuse_registry_digest_invalidation_and_domain_write_re
             process_contract_digest: Some(digest),
             allowed_risk_classes: BTreeSet::from([RiskClass::WorkspaceWrite]),
             approval_ceiling: ApprovalMode::Approve,
-            backend: BackendKind::WindowsNative,
+            backend: if cfg!(windows) {
+                BackendKind::WindowsNative
+            } else {
+                BackendKind::LinuxNative
+            },
             backend_trust_revision: "sha256:bbbb".to_owned(),
             authorization_root: root_binding.clone(),
             mount_ceiling: vec![MountRule::new(
@@ -899,6 +1006,8 @@ async fn e2e_skill_references_read_and_escape_rejection() -> Result<()> {
         pkg_dir.join("references/common.md"),
         "Use anim --json pipeline status for read-only inspection.\n",
     )?;
+    let toctou_path = pkg_dir.join("references/toctou.md");
+    std::fs::write(&toctou_path, "initial safe reference\n")?;
     std::fs::write(pkg_dir.join("scripts/hack.sh"), "#!/bin/sh\necho hack\n")?;
     std::fs::write(dir.path().join("secrets.txt"), "SKILL_SECRET_DO_NOT_LEAK\n")?;
 
@@ -929,6 +1038,13 @@ async fn e2e_skill_references_read_and_escape_rejection() -> Result<()> {
         session_id: session.session_id.clone(),
         skill_name: "animation-cli".to_owned(),
         expected_revision: 0,
+        operator_source: SessionSkillOperatorSource::Api,
+    })
+    .await?;
+    app.attach_session_skill_direct_for_test(AttachSessionSkillDirectRequest {
+        session_id: session.session_id.clone(),
+        skill_name: "symlink-skill".to_owned(),
+        expected_revision: 1,
         operator_source: SessionSkillOperatorSource::Api,
     })
     .await?;
@@ -977,7 +1093,20 @@ async fn e2e_skill_references_read_and_escape_rejection() -> Result<()> {
     if symlink_created {
         let escaped = run_read_ref("symlink-skill", "references/escape.md").await?;
         assert_eq!(escaped["state"], "degraded");
+        assert_eq!(escaped["reason_code"], "skill.reference_not_allowed");
         assert!(!escaped.to_string().contains("SKILL_SECRET_DO_NOT_LEAK"));
+
+        // Replace an attached, pre-scanned reference file with a symlink post-attach to test TOCTOU block.
+        std::fs::remove_file(&toctou_path)?;
+        #[cfg(unix)]
+        let swapped = std::os::unix::fs::symlink(&target, &toctou_path).is_ok();
+        #[cfg(windows)]
+        let swapped = std::os::windows::fs::symlink_file(&target, &toctou_path).is_ok();
+        assert!(swapped);
+        let toctou = run_read_ref("animation-cli", "references/toctou.md").await?;
+        assert_eq!(toctou["state"], "degraded");
+        assert_eq!(toctou["reason_code"], "skill.reference_blocked");
+        assert!(!toctou.to_string().contains("SKILL_SECRET_DO_NOT_LEAK"));
     }
     Ok(())
 }
@@ -1146,7 +1275,7 @@ async fn e2e_boundary_isolation_team_docker_origin_subagent_plan_mode() -> Resul
         );
     }
 
-    // 3. Non-interactive origin (Scheduler) rejected with `program.origin_denied`.
+    // 3. Origin matrix: Scheduler/Channel/Unclassified -> program.origin_denied; RemoteHttp -> remote.tool.not_allowed; ACP -> Once-only.
     {
         let db_path = dir.path().join("origin.sqlite3");
         let app = build_personal_native_app_with_store(
@@ -1157,20 +1286,90 @@ async fn e2e_boundary_isolation_team_docker_origin_subagent_plan_mode() -> Resul
             InMemoryProtectedSecretBackend::default(),
         )
         .await?;
-        let s = app.session().start_session().await?;
-        let (_, _, out, err) = run_fixed_program_with_ingress(
-            &app,
-            &s.session_id,
-            TrustedIngressContext::scheduler(),
-            "anim",
-            vec!["doctor"],
-            None,
-        )
+        for (denied_ingress, expected_reason) in [
+            (TrustedIngressContext::scheduler(), "program.origin_denied"),
+            (TrustedIngressContext::channel(), "program.origin_denied"),
+            (
+                TrustedIngressContext::unclassified_control_plane(),
+                "program.origin_denied",
+            ),
+            (TrustedIngressContext::remote_http(), "remote.tool.not_allowed"),
+        ] {
+            let s = app.session().start_session().await?;
+            let (_, _, out, err) = run_fixed_program_with_ingress(
+                &app,
+                &s.session_id,
+                denied_ingress,
+                "anim",
+                vec!["doctor"],
+                None,
+            )
+            .await?;
+            assert!(
+                format!("{out:?} {err}").contains(expected_reason),
+                "expected {expected_reason}, got {out:?} {err}"
+            );
+        }
+
+        // Positive ACP admission: Once approval is permitted, Session scope is not offered.
+        let acp_session = app.session().start_session().await?;
+        let acp_submit = Box::pin(app.session().submit_prompt_from_ingress(
+            SubmitPromptInput {
+                session_id: acp_session.session_id.clone(),
+                turn_id: None,
+                prompt_text: r#"tool:native.program.run {"program_id":"anim","argv":["doctor"]}"#
+                    .to_owned(),
+                skill_names: vec![],
+            },
+            TrustedIngressContext::acp_bridge(),
+        ))
         .await?;
-        assert!(
-            format!("{out:?} {err}").contains("program.origin_denied"),
-            "{out:?} {err}"
-        );
+        let acp_req_id = tokio::time::timeout(Duration::from_secs(8), async {
+            loop {
+                if let Some(snap) = app.task().get_task(acp_submit.task_id.clone()).await? {
+                    if snap.lifecycle_state == "WAITING_APPROVAL" {
+                        break Ok::<_, anyhow::Error>(
+                            snap.latest_approval_request_id
+                                .expect("ACP approval request id"),
+                        );
+                    }
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .context("ACP fixed_program approval wait timed out")??;
+        let acp_req = app
+            .task()
+            .get_approval_request(acp_req_id.clone())
+            .await?
+            .expect("ACP approval request");
+        let acp_sandbox = acp_req.sandbox_approval.expect("ACP sandbox approval");
+        assert_eq!(acp_sandbox.requested_scope, ApprovalScope::Once);
+        assert!(!acp_sandbox.legal_scopes.contains(&ApprovalScope::Session));
+        Box::pin(app.task().respond_approval_from_ingress(
+            acp_req_id,
+            "approve".to_owned(),
+            "acp once approve".to_owned(),
+            RespondApprovalOptions {
+                requested_scope: Some(ApprovalScope::Once),
+                ..Default::default()
+            },
+            TrustedIngressContext::acp_bridge(),
+        ))
+        .await?;
+        let acp_events = app
+            .session()
+            .list_runtime_events_after(acp_session.session_id, 0)
+            .await?;
+        assert!(acp_events.iter().any(|ev| {
+            ev.event_kind == "ToolCallCompleted"
+                && serde_json::from_str::<ToolCallCompletedPayload>(&ev.payload_json).is_ok_and(
+                    |p| p.task_id == acp_submit.task_id
+                        && serde_json::from_str::<Value>(&p.output_json)
+                            .is_ok_and(|v| v["outcome"] == "succeeded"),
+                )
+        }));
     }
 
     // 4. Plan Mode hides `native.program.run` from model tools and blocks execution.

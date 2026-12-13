@@ -312,6 +312,11 @@ impl RuntimeControl for ControlPlaneGrpc {
         &self,
         _request: tonic::Request<ListProgramsRequest>,
     ) -> Result<tonic::Response<ListProgramsResponse>, tonic::Status> {
+        if self.team_ingress.team_enforced() {
+            return Err(tonic::Status::permission_denied(
+                "program.team_edition_denied",
+            ));
+        }
         let snapshot = self
             .app
             .list_registered_programs()
@@ -333,9 +338,10 @@ impl RuntimeControl for ControlPlaneGrpc {
                         }
                     }
                 }
-                let mut env_names: std::collections::BTreeSet<String> =
-                    reg.env.keys().cloned().collect();
-                env_names.extend(reg.pass_env_allowlist);
+                let mut env_names: Vec<String> = reg.env.keys().cloned().collect();
+                env_names.sort();
+                let mut pass_env_allowlist = reg.pass_env_allowlist;
+                pass_env_allowlist.sort();
                 let mut secret_names: Vec<String> = reg.secret_env.keys().cloned().collect();
                 secret_names.sort();
                 let network_mode = if reg.network.is_empty() {
@@ -359,10 +365,13 @@ impl RuntimeControl for ControlPlaneGrpc {
                     read_session_grant_allowed: reg.read_session_grant_allowed,
                     read_subcommands,
                     write_subcommands,
-                    env_names: env_names.into_iter().collect(),
+                    env_names,
                     secret_names,
                     envelope_mode,
                     max_timeout_secs: reg.timeout_secs,
+                    prepend_args: reg.prepend_args,
+                    pass_env_allowlist,
+                    max_file_size_bytes: reg.max_file_size_bytes,
                 }
             })
             .collect();

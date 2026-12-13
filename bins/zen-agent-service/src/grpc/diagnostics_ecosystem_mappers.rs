@@ -1378,7 +1378,9 @@ pub(super) fn map_typed_approval_summary(
     } else {
         "process"
     };
-    let fixed_program = (operation_family == "fixed_program").then(|| {
+    let fixed_program = (operation_family == "fixed_program"
+        && arguments.get("program_id").is_some())
+    .then(|| {
         let str_field = |key: &str| {
             arguments
                 .get(key)

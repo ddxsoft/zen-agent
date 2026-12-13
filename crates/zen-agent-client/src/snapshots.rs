@@ -700,6 +700,9 @@ pub struct ProgramSummarySnapshot {
     pub secret_names: Vec<String>,
     pub envelope_mode: String,
     pub max_timeout_secs: u64,
+    pub prepend_args: Vec<String>,
+    pub pass_env_allowlist: Vec<String>,
+    pub max_file_size_bytes: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

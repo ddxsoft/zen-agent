@@ -43,6 +43,9 @@ fn program_list_json_formatting_includes_metadata_without_secret_values() {
             secret_names: vec!["ANIMATION_TOKEN".to_owned()],
             envelope_mode: "json_envelope".to_owned(),
             max_timeout_secs: 60,
+            prepend_args: vec!["--json".to_owned()],
+            pass_env_allowlist: vec!["HTTPS_PROXY".to_owned()],
+            max_file_size_bytes: 256 * 1024 * 1024,
         }],
         diagnostics: vec![ProgramDiagnosticSnapshot {
             program_id: None,
@@ -63,6 +66,18 @@ fn program_list_json_formatting_includes_metadata_without_secret_values() {
     assert_eq!(
         parsed["data"]["programs"][0]["secret_names"],
         serde_json::json!(["ANIMATION_TOKEN"])
+    );
+    assert_eq!(
+        parsed["data"]["programs"][0]["prepend_args"],
+        serde_json::json!(["--json"])
+    );
+    assert_eq!(
+        parsed["data"]["programs"][0]["pass_env_allowlist"],
+        serde_json::json!(["HTTPS_PROXY"])
+    );
+    assert_eq!(
+        parsed["data"]["programs"][0]["max_file_size_bytes"],
+        serde_json::json!(256 * 1024 * 1024)
     );
     assert_eq!(parsed["data"]["programs"][0]["write_enabled"], false);
     assert_eq!(

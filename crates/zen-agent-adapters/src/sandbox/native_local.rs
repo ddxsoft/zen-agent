@@ -44,6 +44,7 @@ use crate::{
 const DEFAULT_NATIVE_TIMEOUT_SECS: u64 = 120;
 const DEFAULT_NATIVE_MAX_INPUT_BYTES: u64 = 1_048_576;
 const DEFAULT_NATIVE_MAX_OUTPUT_BYTES: u64 = 1_048_576;
+#[cfg(unix)]
 const MINIMAL_UNIX_PATH: &str = "/usr/local/bin:/usr/bin:/bin";
 
 /// Returns the default native shell executable path for the current host OS.

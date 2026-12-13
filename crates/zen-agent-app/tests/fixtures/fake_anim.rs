@@ -56,6 +56,8 @@ fn main() {
     let raw_args: Vec<String> = env::args().skip(1).collect();
     let mut has_json = false;
     let mut exit_code: i32 = 0;
+    let mut status_override: Option<String> = None;
+    let mut string_next = false;
     let mut positional: Vec<String> = Vec::new();
 
     let mut idx = 0usize;
@@ -64,6 +66,17 @@ fn main() {
         if arg == "--json" {
             has_json = true;
             idx += 1;
+        } else if arg == "--string-next" {
+            string_next = true;
+            idx += 1;
+        } else if let Some(val) = arg.strip_prefix("--status=") {
+            status_override = Some(val.to_owned());
+            idx += 1;
+        } else if arg == "--status" {
+            if let Some(next) = raw_args.get(idx + 1) {
+                status_override = Some(next.clone());
+            }
+            idx += 2;
         } else if let Some(val) = arg.strip_prefix("--exit-code=") {
             exit_code = val.parse::<i32>().unwrap_or(1);
             idx += 1;
@@ -132,7 +145,9 @@ fn main() {
         process::exit(exit_code);
     }
 
-    let status = status_for_exit_code(exit_code);
+    let status = status_override
+        .as_deref()
+        .unwrap_or_else(|| status_for_exit_code(exit_code));
     let first_blocker = if exit_code == 0 {
         "null".to_owned()
     } else {
@@ -143,8 +158,10 @@ fn main() {
     } else {
         format!("{{\"code\":\"err_{exit_code}\",\"message\":\"simulated exit\"}}")
     };
-    let next_actions = if sub0 == "pipeline" && sub1 == "status" {
-        "[{\"command\":\"anim\",\"args\":[\"project\",\"show\",\"p1\"]}]"
+    let next_actions = if string_next {
+        "[\"anim shot generate --skip-write\", \"anim pipeline status\"]"
+    } else if sub0 == "pipeline" && sub1 == "status" {
+        "[{\"command\":\"anim\",\"args\":[\"shot\",\"generate\",\"s1\"]},{\"command\":\"anim\",\"args\":[\"project\",\"show\",\"p1\"]}]"
     } else {
         "[{\"command\":\"anim\",\"args\":[\"pipeline\",\"status\"]}]"
     };

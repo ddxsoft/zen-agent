@@ -61,14 +61,52 @@ pub(crate) fn render(
         if let Some(reason) = &approval.block.reason_code {
             details.push(format!("reason: {reason}"));
         }
-        details.extend(
-            approval
-                .block
-                .fields
-                .iter()
-                .filter(|field| !matches!(field.key, "command" | "command_reviewable"))
-                .map(|field| format!("{}: {}", field.key, field.value)),
-        );
+        if approval
+            .block
+            .fields
+            .iter()
+            .any(|field| field.key == "operation_family" && field.value == "fixed_program")
+        {
+            const FIXED_PROGRAM_PRIORITY_KEYS: &[&str] = &[
+                "program_id",
+                "display_name",
+                "subcommand",
+                "classification",
+                "argv",
+                "cwd",
+                "secret_names",
+                "env_names",
+                "fixed_program_network",
+                "isolation",
+                "timeout_secs",
+                "registry_digest",
+            ];
+            for key in FIXED_PROGRAM_PRIORITY_KEYS {
+                if let Some(field) = approval.block.fields.iter().find(|field| field.key == *key) {
+                    details.push(format!("{}: {}", field.key, field.value));
+                }
+            }
+            details.extend(
+                approval
+                    .block
+                    .fields
+                    .iter()
+                    .filter(|field| {
+                        !matches!(field.key, "command" | "command_reviewable")
+                            && !FIXED_PROGRAM_PRIORITY_KEYS.contains(&field.key)
+                    })
+                    .map(|field| format!("{}: {}", field.key, field.value)),
+            );
+        } else {
+            details.extend(
+                approval
+                    .block
+                    .fields
+                    .iter()
+                    .filter(|field| !matches!(field.key, "command" | "command_reviewable"))
+                    .map(|field| format!("{}: {}", field.key, field.value)),
+            );
+        }
         details.push(format!("digest: {}", approval.block.request_digest));
         if matches!(approval.posture, ApprovalPosture::Failed { .. }) {
             details.push("response failed; retry or cancel".to_owned());

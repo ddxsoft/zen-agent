@@ -55,7 +55,6 @@ pub(crate) struct FixedProgramBuildContext {
 pub(crate) struct PreparedFixedProgram {
     pub plan: Arc<SandboxExecutionPlan>,
     pub exec: SandboxExecRequest,
-    pub program_id: String,
     pub subcommand: String,
     pub classification: ProgramSubcommandClass,
     pub reusable_candidate: Option<GrantScope>,
@@ -469,7 +468,6 @@ pub(crate) fn prepare_fixed_program(
     Ok(PreparedFixedProgram {
         plan,
         exec,
-        program_id: program.id.clone(),
         subcommand,
         classification,
         reusable_candidate,

@@ -4,9 +4,10 @@ use zen_agent_client::snapshots::{
 };
 
 use crate::{
-    block_id_from_parts, redact_operator_text, semantic_digest_of_redacted_fields, ApprovalBlock,
-    BlockMeta, CollapsePosture, PresentationBlock, PresentationDocument, ProjectionSession,
-    ProjectionWarning, Sensitivity, PRESENTATION_SCHEMA_VERSION,
+    block_id_from_parts, redact_conversation_text, redact_operator_text,
+    semantic_digest_of_redacted_fields, ApprovalBlock, BlockMeta, CollapsePosture,
+    PresentationBlock, PresentationDocument, ProjectionSession, ProjectionWarning, Sensitivity,
+    PRESENTATION_SCHEMA_VERSION,
 };
 
 pub fn project_approval(
@@ -186,7 +187,13 @@ fn typed_approval_projection(
         );
     };
 
-    let action = typed_text_or_unknown(&exact.safe_action, &mut restricted);
+    let action = if exact.fixed_program.is_some()
+        && exact.safe_action.starts_with("native.program.run:")
+    {
+        safe_fixed_program_text(&exact.safe_action, &mut restricted)
+    } else {
+        typed_text_or_unknown(&exact.safe_action, &mut restricted)
+    };
     let target = typed_target_or_unknown(&exact.target, &mut restricted);
     let workspace = typed_text_or_unknown(&exact.workspace_id, &mut restricted);
     let operation_family = typed_text_or_unknown(&exact.operation_family, &mut restricted);
@@ -324,39 +331,27 @@ fn typed_approval_projection(
 
     let mut summary = format!("action={action} | target={target}");
     if let Some(fp) = exact.fixed_program.as_ref() {
-        let program_id = typed_text_or_unknown(&fp.program_id, &mut restricted);
-        let display_name = typed_text_or_unknown(&fp.display_name, &mut restricted);
-        let subcommand = typed_text_or_unknown(&fp.subcommand, &mut restricted);
+        let program_id = safe_fixed_program_text(&fp.program_id, &mut restricted);
+        let display_name = safe_fixed_program_text(&fp.display_name, &mut restricted);
+        let subcommand = safe_fixed_program_text(&fp.subcommand, &mut restricted);
         let classification = typed_text_or_unknown(&fp.classification, &mut restricted);
         let argv = if fp.argv.is_empty() {
             "none".to_owned()
         } else {
-            safe_text(&fp.argv.join(" "), &mut restricted)
+            safe_fixed_program_text(&fp.argv.join(" "), &mut restricted)
         };
-        let cwd = if fp.cwd.trim().is_empty() {
-            "restricted/unknown".to_owned()
-        } else {
-            safe_text(&fp.cwd, &mut restricted)
-        };
-        let env_names = if fp.env_names.is_empty() {
-            "none".to_owned()
-        } else {
-            safe_text(&fp.env_names.join(", "), &mut restricted)
-        };
-        let secret_names = if fp.secret_names.is_empty() {
-            "none".to_owned()
-        } else {
-            safe_text(&fp.secret_names.join(", "), &mut restricted)
-        };
+        let cwd = safe_fixed_program_text(&fp.cwd, &mut restricted);
+        let env_names = format_env_name_list(&fp.env_names, &mut restricted);
+        let secret_names = format_env_name_list(&fp.secret_names, &mut restricted);
         let fp_network = if fp.network.trim().is_empty() {
             network.clone()
         } else {
-            safe_text(&fp.network, &mut restricted)
+            safe_fixed_program_text(&fp.network, &mut restricted)
         };
         let isolation = if fp.isolation.trim().is_empty() {
             "host native, no network namespace".to_owned()
         } else {
-            safe_text(&fp.isolation, &mut restricted)
+            safe_fixed_program_text(&fp.isolation, &mut restricted)
         };
         let registry_digest = typed_text_or_unknown(&fp.registry_digest, &mut restricted);
         summary.push_str(&format!(
@@ -516,6 +511,38 @@ fn safe_text(value: &str, restricted: &mut bool) -> String {
     safe
 }
 
+fn is_valid_env_name(name: &str) -> bool {
+    let bytes = name.as_bytes();
+    !bytes.is_empty()
+        && bytes.len() <= 128
+        && (bytes[0].is_ascii_alphabetic() || bytes[0] == b'_')
+        && bytes[1..]
+            .iter()
+            .all(|byte| byte.is_ascii_alphanumeric() || *byte == b'_')
+}
+
+fn format_env_name_list(names: &[String], restricted: &mut bool) -> String {
+    if names.is_empty() {
+        return "none".to_owned();
+    }
+    if names.iter().all(|name| is_valid_env_name(name)) {
+        names.join(", ")
+    } else {
+        *restricted = true;
+        "restricted/unknown".to_owned()
+    }
+}
+
+fn safe_fixed_program_text(value: &str, restricted: &mut bool) -> String {
+    if value.trim().is_empty() {
+        *restricted = true;
+        return "restricted/unknown".to_owned();
+    }
+    let (safe, redacted) = redact_conversation_text(value);
+    *restricted |= redacted;
+    safe
+}
+
 fn is_absolute_like(value: &str) -> bool {
     let bytes = value.as_bytes();
     value.starts_with('/')
@@ -652,5 +679,130 @@ mod tests {
         assert!(block.summary.contains("host native, no network namespace"));
         let serialized = format!("{block:?}");
         assert!(!serialized.contains("sk-secret-value-123456"));
+    }
+
+    #[test]
+    fn fixed_program_preserves_secret_env_var_names_and_benign_metadata_sensitivity() {
+        let mut session = ProjectionSession::new("fixed-program-sensitivity");
+        let snapshot = ApprovalRequestSnapshot {
+            approval_request_id: "req-2".to_owned(),
+            task_id: "task-2".to_owned(),
+            approval_state: "pending".to_owned(),
+            requested_action: "native.program.run:secret-cli:read".to_owned(),
+            reason: "sandbox.fixed_program.read".to_owned(),
+            resolution_note: String::new(),
+            command: None,
+            path: None,
+            workspace_root: Some("/workspace".to_owned()),
+            authorization_root: Some("/workspace".to_owned()),
+            working_directory: Some("/workspace".to_owned()),
+            sandbox_profile_name: "windows_native".to_owned(),
+            estimated_tool_units: 1,
+            risk_reason: "read,process_execute".to_owned(),
+            pattern_key: String::new(),
+            operator_explanation: String::new(),
+            remembered_decision_state: String::new(),
+            sandbox_approval: Some(SandboxApprovalProtocolSnapshot {
+                execution_summary: Some(TypedApprovalSummarySnapshot {
+                    safe_action: "native.program.run:secret-cli:read".to_owned(),
+                    target: "bound sandbox operation".to_owned(),
+                    workspace_id: "ws-1".to_owned(),
+                    operation_family: "fixed_program".to_owned(),
+                    risks: vec!["read".to_owned(), "process_execute".to_owned()],
+                    policy_revision: "v0.30.0-fixed-program-readonly-v1".to_owned(),
+                    backend: "windows_native".to_owned(),
+                    bounded_attestation: "sha256:plan".to_owned(),
+                    resource_identity_changed: false,
+                    mounts: vec![ApprovalMountSnapshot {
+                        target: "/workspace".to_owned(),
+                        access: "read_only".to_owned(),
+                    }],
+                    network_mode: "none".to_owned(),
+                    environment_policy: Some(ApprovalEnvironmentPolicySnapshot {
+                        name: "names_only".to_owned(),
+                        digest: "sha256:env".to_owned(),
+                    }),
+                    resource_ceilings: Some(ApprovalResourceCeilingsSnapshot {
+                        memory_bytes: 512 * 1024 * 1024,
+                        cpu_millis: 1000,
+                        process_count: 32,
+                        timeout_millis: 30_000,
+                    }),
+                    expires_at: "2030-01-01T00:00:00Z".to_owned(),
+                    execution_state: "pending".to_owned(),
+                    breaker_state: "closed".to_owned(),
+                    fixed_program: Some(FixedProgramApprovalPresentationSnapshot {
+                        program_id: "secret-cli".to_owned(),
+                        display_name: "Secret CLI".to_owned(),
+                        subcommand: "echo-secret".to_owned(),
+                        classification: "read".to_owned(),
+                        argv: vec![
+                            "secret-cli".to_owned(),
+                            "--json".to_owned(),
+                            "echo-secret".to_owned(),
+                        ],
+                        cwd: "/workspace".to_owned(),
+                        env_names: vec!["BFF_CONFIG_PATH".to_owned()],
+                        secret_names: vec![
+                            "BFF_API_KEY".to_owned(),
+                            "APP_SECRET".to_owned(),
+                            "DB_PASSWORD".to_owned(),
+                        ],
+                        network: "none".to_owned(),
+                        isolation: "host native, no network namespace".to_owned(),
+                        timeout_secs: 30,
+                        registry_digest: "sha256:regdigest".to_owned(),
+                    }),
+                }),
+                reusable_scope_summary: None,
+                legal_scopes: vec![ApprovalScopeSnapshot::Once, ApprovalScopeSnapshot::Session],
+                requested_scope: ApprovalScopeSnapshot::Once,
+                effective_scope: ApprovalScopeSnapshot::Unspecified,
+                origin: "local_interactive".to_owned(),
+                sandbox_readiness: None,
+            }),
+        };
+
+        let doc = project_approval(&snapshot, &mut session);
+        let PresentationBlock::Approval(block) = &doc.blocks[0] else {
+            panic!("expected approval block");
+        };
+        assert_eq!(block.meta.sensitivity, Sensitivity::OperatorSafe);
+        let get = |k| {
+            block
+                .fields
+                .iter()
+                .find(|f| f.key == k)
+                .map(|f| f.value.as_str())
+        };
+        assert_eq!(get("program_id"), Some("secret-cli"));
+        assert_eq!(get("display_name"), Some("Secret CLI"));
+        assert_eq!(get("subcommand"), Some("echo-secret"));
+        assert_eq!(
+            get("secret_names"),
+            Some("BFF_API_KEY, APP_SECRET, DB_PASSWORD")
+        );
+
+        let mut tainted = snapshot;
+        tainted
+            .sandbox_approval
+            .as_mut()
+            .unwrap()
+            .execution_summary
+            .as_mut()
+            .unwrap()
+            .fixed_program
+            .as_mut()
+            .unwrap()
+            .argv = vec!["secret-cli".to_owned(), "token=sk-secret123".to_owned()];
+        let tainted_doc = project_approval(&tainted, &mut session);
+        let PresentationBlock::Approval(tainted_block) = &tainted_doc.blocks[0] else {
+            panic!("expected approval block");
+        };
+        assert_eq!(
+            tainted_block.meta.sensitivity,
+            Sensitivity::RestrictedOmitted
+        );
+        assert!(!format!("{tainted_block:?}").contains("sk-secret123"));
     }
 }

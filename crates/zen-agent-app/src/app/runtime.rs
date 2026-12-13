@@ -738,6 +738,10 @@ impl ZenAgentApp {
     pub async fn list_registered_programs(
         &self,
     ) -> anyhow::Result<zen_agent_domain::ProgramRegistrySnapshot> {
+        anyhow::ensure!(
+            !self.architecture().options().team_enforced,
+            "program.team_edition_denied"
+        );
         if let Some(registry) = self.architecture().options().program_registry.as_ref() {
             return registry.snapshot().await;
         }

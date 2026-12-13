@@ -375,6 +375,9 @@ pub(crate) fn map_list_programs_response(
                 secret_names: program.secret_names,
                 envelope_mode: program.envelope_mode,
                 max_timeout_secs: program.max_timeout_secs,
+                prepend_args: program.prepend_args,
+                pass_env_allowlist: program.pass_env_allowlist,
+                max_file_size_bytes: program.max_file_size_bytes,
             })
             .collect(),
         diagnostics: reply

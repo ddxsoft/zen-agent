@@ -1555,7 +1555,11 @@ async fn bootstrap_native_local_sandbox(
                             )
                             .expect("empty sha256"),
                             programs: Default::default(),
-                            diagnostics: Vec::new(),
+                            diagnostics: vec![zen_agent_domain::ProgramRegistryDiagnostic {
+                                program_id: None,
+                                reason_code: "program.config.load_failed".to_owned(),
+                                message: err.to_string(),
+                            }],
                         }
                     });
                 let reg = Arc::new(zen_agent_adapters::InMemoryProgramRegistry::new(snapshot));

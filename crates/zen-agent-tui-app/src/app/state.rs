@@ -386,6 +386,14 @@ pub struct ApprovalUiState {
 }
 
 pub(crate) fn approval_block_is_informed(block: &ApprovalBlock) -> bool {
+    let fixed_program = block.fields.iter().any(|field| {
+        (field.key == "operation_family" && field.value == "fixed_program")
+            || (matches!(field.key, "action" | "requested_tool")
+                && field.value.starts_with("native.program.run"))
+    });
+    if fixed_program {
+        return fixed_program_envelope_is_informed(block);
+    }
     let shell = block.fields.iter().any(|field| {
         matches!(field.key, "action" | "requested_tool") && field.value == "native.shell.run"
     });
@@ -448,8 +456,7 @@ impl ApprovalUiState {
     pub(crate) fn can_approve(&self) -> bool {
         approval_block_is_informed(&self.block)
             || (self.selected_scope == zen_agent_client::ApprovalScopeSnapshot::Session
-                && (session_program_envelope_is_informed(&self.block)
-                    || fixed_program_envelope_is_informed(&self.block)))
+                && session_program_envelope_is_informed(&self.block))
     }
 
     pub fn selected_scope_label(&self) -> &'static str {
@@ -1024,7 +1031,7 @@ mod tests {
         };
         assert!(fixed_program_envelope_is_informed(&block));
         let state = ApprovalUiState {
-            block,
+            block: block.clone(),
             selected: ApprovalChoice::Approve,
             legal_scopes: vec![
                 zen_agent_client::ApprovalScopeSnapshot::Once,
@@ -1034,5 +1041,63 @@ mod tests {
             posture: ApprovalPosture::AwaitingDecision,
         };
         assert!(state.can_approve());
+        let once_state = ApprovalUiState {
+            selected_scope: zen_agent_client::ApprovalScopeSnapshot::Once,
+            ..state.clone()
+        };
+        assert!(once_state.can_approve());
+
+        // Missing or mismatched isolation must block both Once and Session approval.
+        let mut missing_isolation = block.clone();
+        missing_isolation
+            .fields
+            .retain(|field| field.key != "isolation");
+        for scope in [
+            zen_agent_client::ApprovalScopeSnapshot::Once,
+            zen_agent_client::ApprovalScopeSnapshot::Session,
+        ] {
+            let invalid = ApprovalUiState {
+                block: missing_isolation.clone(),
+                selected_scope: scope,
+                ..state.clone()
+            };
+            assert!(!invalid.can_approve());
+        }
+
+        // Empty or missing registry_digest must block both Once and Session approval.
+        let mut empty_digest = block.clone();
+        if let Some(digest_field) = empty_digest
+            .fields
+            .iter_mut()
+            .find(|field| field.key == "registry_digest")
+        {
+            digest_field.value = "   ".to_owned();
+        }
+        for scope in [
+            zen_agent_client::ApprovalScopeSnapshot::Once,
+            zen_agent_client::ApprovalScopeSnapshot::Session,
+        ] {
+            let invalid = ApprovalUiState {
+                block: empty_digest.clone(),
+                selected_scope: scope,
+                ..state.clone()
+            };
+            assert!(!invalid.can_approve());
+        }
+
+        // RestrictedOmitted sensitivity must block both Once and Session approval.
+        let mut restricted_block = block;
+        restricted_block.meta.sensitivity = zen_agent_presentation::Sensitivity::RestrictedOmitted;
+        for scope in [
+            zen_agent_client::ApprovalScopeSnapshot::Once,
+            zen_agent_client::ApprovalScopeSnapshot::Session,
+        ] {
+            let invalid = ApprovalUiState {
+                block: restricted_block.clone(),
+                selected_scope: scope,
+                ..state.clone()
+            };
+            assert!(!invalid.can_approve());
+        }
     }
 }
