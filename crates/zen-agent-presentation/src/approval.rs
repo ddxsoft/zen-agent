@@ -269,7 +269,7 @@ fn typed_approval_projection(
             exact.resource_identity_changed.to_string(),
         ),
         field("mounts", mounts),
-        field("network", network),
+        field("network", &network),
         field("environment_policy", environment_policy),
         field("resource_ceilings", resource_ceilings),
         field("requested_scope", requested_scope),
@@ -322,8 +322,62 @@ fn typed_approval_projection(
         }
     }
 
+    let mut summary = format!("action={action} | target={target}");
+    if let Some(fp) = exact.fixed_program.as_ref() {
+        let program_id = typed_text_or_unknown(&fp.program_id, &mut restricted);
+        let display_name = typed_text_or_unknown(&fp.display_name, &mut restricted);
+        let subcommand = typed_text_or_unknown(&fp.subcommand, &mut restricted);
+        let classification = typed_text_or_unknown(&fp.classification, &mut restricted);
+        let argv = if fp.argv.is_empty() {
+            "none".to_owned()
+        } else {
+            safe_text(&fp.argv.join(" "), &mut restricted)
+        };
+        let cwd = if fp.cwd.trim().is_empty() {
+            "restricted/unknown".to_owned()
+        } else {
+            safe_text(&fp.cwd, &mut restricted)
+        };
+        let env_names = if fp.env_names.is_empty() {
+            "none".to_owned()
+        } else {
+            safe_text(&fp.env_names.join(", "), &mut restricted)
+        };
+        let secret_names = if fp.secret_names.is_empty() {
+            "none".to_owned()
+        } else {
+            safe_text(&fp.secret_names.join(", "), &mut restricted)
+        };
+        let fp_network = if fp.network.trim().is_empty() {
+            network.clone()
+        } else {
+            safe_text(&fp.network, &mut restricted)
+        };
+        let isolation = if fp.isolation.trim().is_empty() {
+            "host native, no network namespace".to_owned()
+        } else {
+            safe_text(&fp.isolation, &mut restricted)
+        };
+        let registry_digest = typed_text_or_unknown(&fp.registry_digest, &mut restricted);
+        summary.push_str(&format!(
+            " | program={program_id} {subcommand} | isolation={isolation}"
+        ));
+        fields.push(field("program_id", program_id));
+        fields.push(field("display_name", display_name));
+        fields.push(field("subcommand", subcommand));
+        fields.push(field("classification", classification));
+        fields.push(field("argv", argv));
+        fields.push(field("cwd", cwd));
+        fields.push(field("env_names", env_names));
+        fields.push(field("secret_names", secret_names));
+        fields.push(field("fixed_program_network", fp_network));
+        fields.push(field("isolation", isolation));
+        fields.push(field("timeout_secs", fp.timeout_secs.to_string()));
+        fields.push(field("registry_digest", registry_digest));
+    }
+
     (
-        format!("action={action} | target={target}"),
+        summary,
         fields,
         (!risks.is_empty() && risks != "restricted/unknown").then_some(risks),
         restricted,
@@ -480,4 +534,123 @@ fn is_beneath(value: &str, root: Option<&str>) -> bool {
     let normalize = |text: &str| text.replace('\\', "/").to_ascii_lowercase();
     root.filter(|root| !root.trim().is_empty())
         .is_some_and(|root| normalize(value).starts_with(&normalize(root)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use zen_agent_client::snapshots::{
+        ApprovalEnvironmentPolicySnapshot, ApprovalMountSnapshot, ApprovalResourceCeilingsSnapshot,
+        FixedProgramApprovalPresentationSnapshot, TypedApprovalSummarySnapshot,
+    };
+
+    #[test]
+    fn fixed_program_approval_renders_all_required_fields_and_redacts_secrets() {
+        let mut session = ProjectionSession::new("fixed-program-test");
+        let snapshot = ApprovalRequestSnapshot {
+            approval_request_id: "req-1".to_owned(),
+            task_id: "task-1".to_owned(),
+            approval_state: "pending".to_owned(),
+            requested_action: "native.program.run:anim:read".to_owned(),
+            reason: "sandbox.fixed_program.read".to_owned(),
+            resolution_note: String::new(),
+            command: None,
+            path: None,
+            workspace_root: Some("/workspace".to_owned()),
+            authorization_root: Some("/workspace".to_owned()),
+            working_directory: Some("/workspace".to_owned()),
+            sandbox_profile_name: "windows_native".to_owned(),
+            estimated_tool_units: 1,
+            risk_reason: "read,process_execute".to_owned(),
+            pattern_key: String::new(),
+            operator_explanation: String::new(),
+            remembered_decision_state: String::new(),
+            sandbox_approval: Some(SandboxApprovalProtocolSnapshot {
+                execution_summary: Some(TypedApprovalSummarySnapshot {
+                    safe_action: "native.program.run:anim:read".to_owned(),
+                    target: "bound sandbox operation".to_owned(),
+                    workspace_id: "ws-1".to_owned(),
+                    operation_family: "fixed_program".to_owned(),
+                    risks: vec!["read".to_owned(), "process_execute".to_owned()],
+                    policy_revision: "v0.30.0-fixed-program-readonly-v1".to_owned(),
+                    backend: "windows_native".to_owned(),
+                    bounded_attestation: "sha256:plan".to_owned(),
+                    resource_identity_changed: false,
+                    mounts: vec![ApprovalMountSnapshot {
+                        target: "/workspace".to_owned(),
+                        access: "read_only".to_owned(),
+                    }],
+                    network_mode: "none".to_owned(),
+                    environment_policy: Some(ApprovalEnvironmentPolicySnapshot {
+                        name: "names_only".to_owned(),
+                        digest: "sha256:env".to_owned(),
+                    }),
+                    resource_ceilings: Some(ApprovalResourceCeilingsSnapshot {
+                        memory_bytes: 512 * 1024 * 1024,
+                        cpu_millis: 1000,
+                        process_count: 32,
+                        timeout_millis: 30_000,
+                    }),
+                    expires_at: "2030-01-01T00:00:00Z".to_owned(),
+                    execution_state: "pending".to_owned(),
+                    breaker_state: "closed".to_owned(),
+                    fixed_program: Some(FixedProgramApprovalPresentationSnapshot {
+                        program_id: "anim".to_owned(),
+                        display_name: "Animation CLI".to_owned(),
+                        subcommand: "pipeline status".to_owned(),
+                        classification: "read".to_owned(),
+                        argv: vec![
+                            "anim".to_owned(),
+                            "--json".to_owned(),
+                            "pipeline".to_owned(),
+                            "status".to_owned(),
+                            "--note=Bearer sk-secret-value-123456".to_owned(),
+                        ],
+                        cwd: "/workspace".to_owned(),
+                        env_names: vec!["ANIMATION_ENV".to_owned()],
+                        secret_names: vec!["ANIMATION_TOKEN".to_owned()],
+                        network: "127.0.0.1:43120".to_owned(),
+                        isolation: "host native, no network namespace".to_owned(),
+                        timeout_secs: 30,
+                        registry_digest: "sha256:regdigest".to_owned(),
+                    }),
+                }),
+                reusable_scope_summary: None,
+                legal_scopes: vec![ApprovalScopeSnapshot::Once, ApprovalScopeSnapshot::Session],
+                requested_scope: ApprovalScopeSnapshot::Once,
+                effective_scope: ApprovalScopeSnapshot::Unspecified,
+                origin: "local_interactive".to_owned(),
+                sandbox_readiness: None,
+            }),
+        };
+
+        let doc = project_approval(&snapshot, &mut session);
+        let PresentationBlock::Approval(block) = &doc.blocks[0] else {
+            panic!("expected approval block");
+        };
+        let get = |k| {
+            block
+                .fields
+                .iter()
+                .find(|f| f.key == k)
+                .map(|f| f.value.as_str())
+        };
+        assert_eq!(get("program_id"), Some("anim"));
+        assert_eq!(get("display_name"), Some("Animation CLI"));
+        assert_eq!(get("subcommand"), Some("pipeline status"));
+        assert_eq!(get("classification"), Some("read"));
+        assert_eq!(get("cwd"), Some("/workspace"));
+        assert_eq!(get("env_names"), Some("ANIMATION_ENV"));
+        assert_eq!(get("secret_names"), Some("ANIMATION_TOKEN"));
+        assert_eq!(get("fixed_program_network"), Some("127.0.0.1:43120"));
+        assert_eq!(
+            get("isolation"),
+            Some("host native, no network namespace")
+        );
+        assert_eq!(get("timeout_secs"), Some("30"));
+        assert_eq!(get("registry_digest"), Some("sha256:regdigest"));
+        assert!(block.summary.contains("host native, no network namespace"));
+        let serialized = format!("{block:?}");
+        assert!(!serialized.contains("sk-secret-value-123456"));
+    }
 }

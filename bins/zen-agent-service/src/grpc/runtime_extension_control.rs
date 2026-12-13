@@ -1,6 +1,9 @@
 #[allow(unused_imports)]
 use super::*;
-use zen_agent_proto::control::{ManageWebResultCacheReply, ManageWebResultCacheRequest};
+use zen_agent_proto::control::{
+    ListProgramsRequest, ListProgramsResponse, ManageWebResultCacheReply,
+    ManageWebResultCacheRequest, ProgramDiagnostic, ProgramSummary,
+};
 
 #[tonic::async_trait]
 impl HealthControl for ControlPlaneGrpc {
@@ -302,6 +305,80 @@ impl RuntimeControl for ControlPlaneGrpc {
         .map_err(internal_error)?;
         Ok(tonic::Response::new(ApplyRuntimeCacheCleanupReply {
             evidence: Some(map_runtime_cache_cleanup_evidence(evidence)),
+        }))
+    }
+
+    async fn list_programs(
+        &self,
+        _request: tonic::Request<ListProgramsRequest>,
+    ) -> Result<tonic::Response<ListProgramsResponse>, tonic::Status> {
+        let snapshot = self
+            .app
+            .list_registered_programs()
+            .await
+            .map_err(internal_error)?;
+        let programs = snapshot
+            .programs
+            .into_values()
+            .map(|reg| {
+                let mut read_subcommands = Vec::new();
+                let mut write_subcommands = Vec::new();
+                for (prefix, class) in reg.subcommands {
+                    match class {
+                        zen_agent_domain::ProgramSubcommandClass::Read => {
+                            read_subcommands.push(prefix)
+                        }
+                        zen_agent_domain::ProgramSubcommandClass::Write => {
+                            write_subcommands.push(prefix)
+                        }
+                    }
+                }
+                let mut env_names: std::collections::BTreeSet<String> =
+                    reg.env.keys().cloned().collect();
+                env_names.extend(reg.pass_env_allowlist);
+                let mut secret_names: Vec<String> = reg.secret_env.keys().cloned().collect();
+                secret_names.sort();
+                let network_mode = if reg.network.is_empty() {
+                    "none".to_owned()
+                } else {
+                    reg.network.join(",")
+                };
+                let envelope_mode = match reg.contract.envelope_mode {
+                    zen_agent_domain::ProgramEnvelopeMode::Raw => "raw",
+                    zen_agent_domain::ProgramEnvelopeMode::JsonEnvelope => "json_envelope",
+                }
+                .to_owned();
+                ProgramSummary {
+                    program_id: reg.id,
+                    display_name: reg.display_name,
+                    executable_path: reg.executable,
+                    executable_sha256: reg.executable_sha256.as_str().to_owned(),
+                    working_dir_mode: reg.cwd_relative,
+                    network_mode,
+                    write_enabled: false,
+                    read_session_grant_allowed: reg.read_session_grant_allowed,
+                    read_subcommands,
+                    write_subcommands,
+                    env_names: env_names.into_iter().collect(),
+                    secret_names,
+                    envelope_mode,
+                    max_timeout_secs: reg.timeout_secs,
+                }
+            })
+            .collect();
+        let diagnostics = snapshot
+            .diagnostics
+            .into_iter()
+            .map(|diag| ProgramDiagnostic {
+                program_id: diag.program_id,
+                reason_code: diag.reason_code,
+                message: diag.message,
+            })
+            .collect();
+        Ok(tonic::Response::new(ListProgramsResponse {
+            registry_digest: snapshot.registry_digest.as_str().to_owned(),
+            programs,
+            diagnostics,
         }))
     }
 }

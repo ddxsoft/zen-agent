@@ -1515,6 +1515,7 @@ mod approval_safety_tests {
             expires_at: "2026-09-16T12:00:00Z".to_owned(),
             execution_state: "pending".to_owned(),
             breaker_state: "closed".to_owned(),
+            fixed_program: None,
         }
     }
 

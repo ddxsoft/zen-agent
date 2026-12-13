@@ -320,6 +320,7 @@ fn typed_summary(
         expires_at: expires_at.to_owned(),
         execution_state: "pending".to_owned(),
         breaker_state: "closed".to_owned(),
+        fixed_program: None,
     }
 }
 

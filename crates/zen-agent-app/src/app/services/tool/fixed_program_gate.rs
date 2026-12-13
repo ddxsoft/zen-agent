@@ -149,6 +149,14 @@ impl ToolService {
                     && reg.read_session_grant_allowed,
             },
         )?;
+        let execution_summary_override = build_fixed_program_approval_summary(
+            reg,
+            &snapshot.registry_digest,
+            &prepared.subcommand,
+            prepared.classification,
+            &prepared.plan,
+            &prepared.exec,
+        )?;
         let (reusable_candidate, reusable_coverage) =
             if origin == zen_agent_domain::ExecutionOrigin::LocalInteractive
                 && ingress.allows_reusable()
@@ -172,6 +180,7 @@ impl ToolService {
                 completion_mode: completion_mode.to_owned(),
                 sandbox_profile_name: sandbox_profile_name.to_owned(),
                 estimated_tool_units,
+                execution_summary_override: Some(execution_summary_override),
                 reusable_candidate,
                 reusable_coverage,
                 now: OffsetDateTime::now_utc(),
@@ -287,6 +296,137 @@ impl ToolService {
             }
         }
     }
+}
+
+fn build_fixed_program_approval_summary(
+    program: &zen_agent_domain::ProgramRegistration,
+    registry_digest: &zen_agent_domain::SecurityDigest,
+    subcommand: &str,
+    classification: zen_agent_domain::ProgramSubcommandClass,
+    plan: &zen_agent_domain::SandboxExecutionPlan,
+    exec: &zen_agent_domain::SandboxExecRequest,
+) -> Result<zen_agent_domain::RedactedApprovalSummary> {
+    use zen_agent_domain::{
+        MountAccess, ProgramSubcommandClass, RedactedApprovalSummary,
+        MAX_APPROVAL_SUMMARY_FIELD_BYTES,
+    };
+
+    let safe_action = format!("native.program.run:{}:{}", program.id, classification.as_str());
+    let mut env_names: Vec<String> = plan.environment().variable_names().iter().cloned().collect();
+    env_names.sort();
+    let mut secret_names: Vec<String> = plan
+        .environment()
+        .secret_references()
+        .iter()
+        .cloned()
+        .collect();
+    secret_names.sort();
+    let network = if program.network.is_empty() {
+        "none".to_owned()
+    } else {
+        program.network.join(",")
+    };
+    let timeout_secs = plan.resources().wall_clock_ms() / 1000;
+    let cwd = plan.working_directory().display_path().to_owned();
+
+    let mut preview_argv: Vec<String> = exec
+        .argv()
+        .iter()
+        .map(|arg| truncate_summary_text(arg, 256))
+        .collect();
+    let mut display_name = truncate_summary_text(&program.display_name, 128);
+    let mut cwd_preview = truncate_summary_text(&cwd, 256);
+
+    let build_arg_json = |argv: &[String], display_name: &str, cwd: &str| {
+        serde_json::json!({
+            "execution_plan_digest": plan.execution_plan_digest().as_str(),
+            "workspace_id": plan.workspace_id(),
+            "process_operation": "fixed_program",
+            "program_id": program.id,
+            "display_name": display_name,
+            "subcommand": subcommand,
+            "classification": match classification {
+                ProgramSubcommandClass::Read => "read",
+                ProgramSubcommandClass::Write => "write",
+            },
+            "argv": argv,
+            "cwd": cwd,
+            "env_names": env_names,
+            "secret_names": secret_names,
+            "network": network,
+            "isolation": "host native, no network namespace",
+            "timeout_secs": timeout_secs,
+            "registry_digest": registry_digest.as_str(),
+        })
+        .to_string()
+    };
+
+    let mut argument_shape_json = build_arg_json(&preview_argv, &display_name, &cwd_preview);
+    while argument_shape_json.len() > MAX_APPROVAL_SUMMARY_FIELD_BYTES && preview_argv.len() > 1 {
+        preview_argv.pop();
+        let mut trimmed = preview_argv.clone();
+        trimmed.push("[truncated]".to_owned());
+        argument_shape_json = build_arg_json(&trimmed, &display_name, &cwd_preview);
+    }
+    if argument_shape_json.len() > MAX_APPROVAL_SUMMARY_FIELD_BYTES {
+        display_name = truncate_summary_text(&display_name, 48);
+        cwd_preview = truncate_summary_text(&cwd_preview, 64);
+        argument_shape_json = build_arg_json(
+            preview_argv.get(..1).unwrap_or(&[]),
+            &display_name,
+            &cwd_preview,
+        );
+    }
+
+    let mounts_json = serde_json::Value::Array(
+        plan.mounts()
+            .iter()
+            .map(|mount| {
+                serde_json::json!({
+                    "target": mount.target(),
+                    "access": match mount.access() {
+                        MountAccess::ReadOnly => "read_only",
+                        MountAccess::ReadWrite => "read_write",
+                    },
+                })
+            })
+            .collect(),
+    )
+    .to_string();
+    let network_json = serde_json::json!({ "mode": network }).to_string();
+    let resources = plan.resources();
+    let resource_json = serde_json::json!({
+        "cpu_millis": resources.cpu_millis(),
+        "memory_bytes": resources.memory_bytes(),
+        "pids": resources.pids(),
+        "wall_clock_ms": resources.wall_clock_ms(),
+    })
+    .to_string();
+    let environment_names_json = serde_json::json!({
+        "variable_names": env_names,
+        "secret_references": secret_names,
+    })
+    .to_string();
+
+    RedactedApprovalSummary::new(
+        safe_action,
+        argument_shape_json,
+        mounts_json,
+        network_json,
+        resource_json,
+        environment_names_json,
+    )
+}
+
+fn truncate_summary_text(value: &str, max_bytes: usize) -> String {
+    if value.len() <= max_bytes {
+        return value.to_owned();
+    }
+    let mut end = max_bytes;
+    while end > 0 && !value.is_char_boundary(end) {
+        end -= 1;
+    }
+    value[..end].to_owned()
 }
 
 fn extract_fixed_program_reason_code(err: &str) -> String {

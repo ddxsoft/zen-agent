@@ -77,6 +77,7 @@ pub(crate) struct ScopedApprovalHandoffInput {
     pub completion_mode: String,
     pub sandbox_profile_name: String,
     pub estimated_tool_units: u32,
+    pub execution_summary_override: Option<zen_agent_domain::RedactedApprovalSummary>,
     pub reusable_candidate: Option<GrantScope>,
     pub reusable_coverage: Option<GrantCoverageRequest>,
     pub now: OffsetDateTime,
@@ -305,11 +306,20 @@ impl ScopedApprovalHandoff {
             tool_descriptor_digest: input.plan.tool_descriptor_digest().clone(),
             risk_classes: input.plan.risk().classes().clone(),
             reason_codes: input.plan.risk().reason_codes().iter().cloned().collect(),
-            summary: ApprovalPresentationV1::from_exact_binding(
-                input.plan.tool_name(),
-                input.plan.execution_plan_digest(),
-                candidate,
-            )?,
+            summary: match input.execution_summary_override.clone() {
+                Some(execution_summary) => ApprovalPresentationV1 {
+                    schema_revision: 1,
+                    execution_summary,
+                    reusable_scope_summary: candidate
+                        .map(zen_agent_domain::RedactedApprovalSummary::from_reusable_grant)
+                        .transpose()?,
+                },
+                None => ApprovalPresentationV1::from_exact_binding(
+                    input.plan.tool_name(),
+                    input.plan.execution_plan_digest(),
+                    candidate,
+                )?,
+            },
             backend: input.plan.backend(),
             execution_plan_digest: input.plan.execution_plan_digest().clone(),
             candidate_grant_scope_digest: candidate.map(|grant| grant.grant_scope_digest().clone()),
@@ -2033,6 +2043,7 @@ pub(crate) mod tests {
             completion_mode: "tool_prompt".to_owned(),
             sandbox_profile_name: "WORKSPACE_SHELL".to_owned(),
             estimated_tool_units: 1,
+            execution_summary_override: None,
             reusable_candidate: None,
             reusable_coverage: None,
             now,

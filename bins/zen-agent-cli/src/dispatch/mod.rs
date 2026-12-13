@@ -17,6 +17,7 @@ mod memory;
 mod ops;
 mod outcome;
 mod profile;
+mod program;
 mod provider;
 mod route;
 mod scheduler;
@@ -78,6 +79,7 @@ pub async fn dispatch(context: CommandContext, canonical: CanonicalCommand) -> R
         CanonicalCommand::Scheduler(command) => scheduler::dispatch(&context, command).await,
         CanonicalCommand::Ops(command) => ops::dispatch(&context, command).await,
         CanonicalCommand::Config(command) => config::dispatch(&context, command).await,
+        CanonicalCommand::Program(command) => program::dispatch(&context, command).await,
         CanonicalCommand::Call(args) => call::dispatch(&context, args).await,
         CanonicalCommand::Completions(_) => {
             unreachable!("completions are handled synchronously before runtime initialization")
@@ -109,6 +111,7 @@ pub async fn dispatch_typed(
         CanonicalCommand::Scheduler(command) => scheduler::dispatch_typed(context, command).await,
         CanonicalCommand::Ops(command) => ops::dispatch_typed(context, command).await,
         CanonicalCommand::Config(command) => config::dispatch_typed(context, command).await,
+        CanonicalCommand::Program(command) => program::dispatch_typed(context, command).await,
         CanonicalCommand::Call(args) => call::dispatch_typed(context, args).await,
         CanonicalCommand::Completions(_) => {
             unreachable!("completions are handled synchronously before runtime initialization")

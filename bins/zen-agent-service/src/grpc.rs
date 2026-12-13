@@ -972,6 +972,11 @@ impl ControlPlaneGrpc {
         let mcp_oauth_token_store = Arc::new(McpOAuthProtectedTokenStore::new(
             crate::secret_backend::build_for_profile_dir(&config.profile_dir)?,
         ));
+        let program_secret_resolver = Arc::new(
+            zen_agent_adapters::ProtectedProgramSecretResolver::new(
+                crate::secret_backend::build_for_profile_dir(&config.profile_dir)?,
+            ),
+        );
         let mcp_oauth_workflow = Arc::new(McpOAuthHttpClient::new(5, 10, 65536)?);
         let credential_pool = Arc::new(McpOAuthCredentialPool::new(
             Arc::new(credential_pool_from_config(config, &mcp_report.configs)?),
@@ -1122,6 +1127,7 @@ impl ControlPlaneGrpc {
             .with_mcp_oauth_device_authorization_store(mcp_oauth_device_store)
             .with_mcp_oauth_pkce_authorization_store(mcp_oauth_pkce_store)
             .with_mcp_oauth_token_store(mcp_oauth_token_store)
+            .with_program_secret_resolver(program_secret_resolver)
             .with_mcp_oauth_authorization_workflow(mcp_oauth_workflow)
             .with_mcp_oauth_pkce_callback_listener_factory(Arc::new(
                 McpPkceLoopbackCallbackListenerFactory,

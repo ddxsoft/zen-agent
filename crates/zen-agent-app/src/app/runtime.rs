@@ -735,6 +735,22 @@ impl ZenAgentApp {
         self.architecture().get_readiness(request).await
     }
 
+    pub async fn list_registered_programs(
+        &self,
+    ) -> anyhow::Result<zen_agent_domain::ProgramRegistrySnapshot> {
+        if let Some(registry) = self.architecture().options().program_registry.as_ref() {
+            return registry.snapshot().await;
+        }
+        Ok(zen_agent_domain::ProgramRegistrySnapshot {
+            registry_digest: zen_agent_domain::SecurityDigest::parse(
+                "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            )
+            .expect("empty sha256"),
+            programs: Default::default(),
+            diagnostics: Vec::new(),
+        })
+    }
+
     pub async fn read_mcp_resource_for_test(
         &self,
         request: crate::ReadMcpResourceRequest,

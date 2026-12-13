@@ -156,6 +156,7 @@ impl DocumentExecutionRuntime {
                     completion_mode: "document_export".into(),
                     sandbox_profile_name: "document".into(),
                     estimated_tool_units: 0,
+                    execution_summary_override: None,
                     reusable_candidate: None,
                     reusable_coverage: None,
                     now: time::OffsetDateTime::now_utc(),

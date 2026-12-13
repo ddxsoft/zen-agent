@@ -1364,9 +1364,13 @@ pub(super) fn map_typed_approval_summary(
                     },
                 )
             });
-    let operation_family = if arguments.get("process_operation").and_then(serde_json::Value::as_str)
-        == Some("session_container_program") {
+    let process_operation = arguments
+        .get("process_operation")
+        .and_then(serde_json::Value::as_str);
+    let operation_family = if process_operation == Some("session_container_program") {
         "session_container_program"
+    } else if process_operation == Some("fixed_program") {
+        "fixed_program"
     } else if summary.safe_action.contains("output")
         || protocol.risks.iter().any(|risk| risk.contains("write"))
     {
@@ -1374,6 +1378,53 @@ pub(super) fn map_typed_approval_summary(
     } else {
         "process"
     };
+    let fixed_program = (operation_family == "fixed_program").then(|| {
+        let str_field = |key: &str| {
+            arguments
+                .get(key)
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default()
+                .to_owned()
+        };
+        let str_list = |key: &str| {
+            arguments
+                .get(key)
+                .and_then(serde_json::Value::as_array)
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter_map(serde_json::Value::as_str)
+                        .map(str::to_owned)
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default()
+        };
+        let isolation = {
+            let raw = str_field("isolation");
+            if raw.trim().is_empty() {
+                "host native, no network namespace".to_owned()
+            } else {
+                raw
+            }
+        };
+        zen_agent_proto::control::FixedProgramApprovalPresentation {
+            program_id: str_field("program_id"),
+            display_name: str_field("display_name"),
+            subcommand: str_field("subcommand"),
+            classification: str_field("classification"),
+            argv: str_list("argv"),
+            cwd: str_field("cwd"),
+            env_names: str_list("env_names"),
+            secret_names: str_list("secret_names"),
+            network: str_field("network"),
+            isolation,
+            timeout_secs: arguments
+                .get("timeout_secs")
+                .and_then(serde_json::Value::as_u64)
+                .unwrap_or_default(),
+            registry_digest: str_field("registry_digest"),
+        }
+    });
 
     zen_agent_proto::control::TypedApprovalSummarySnapshot {
         safe_action: summary.safe_action.clone(),
@@ -1393,6 +1444,7 @@ pub(super) fn map_typed_approval_summary(
             .unwrap_or(&protocol.expires_at).to_owned(),
         execution_state: protocol.execution_state.clone(),
         breaker_state: "unknown".to_owned(),
+        fixed_program,
     }
 }
 

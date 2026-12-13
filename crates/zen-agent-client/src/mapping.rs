@@ -333,6 +333,59 @@ fn map_typed_approval_summary(
         expires_at: summary.expires_at,
         execution_state: summary.execution_state,
         breaker_state: summary.breaker_state,
+        fixed_program: summary.fixed_program.map(|fp| {
+            FixedProgramApprovalPresentationSnapshot {
+                program_id: fp.program_id,
+                display_name: fp.display_name,
+                subcommand: fp.subcommand,
+                classification: fp.classification,
+                argv: fp.argv,
+                cwd: fp.cwd,
+                env_names: fp.env_names,
+                secret_names: fp.secret_names,
+                network: fp.network,
+                isolation: fp.isolation,
+                timeout_secs: fp.timeout_secs,
+                registry_digest: fp.registry_digest,
+            }
+        }),
+    }
+}
+
+pub(crate) fn map_list_programs_response(
+    reply: zen_agent_proto::control::ListProgramsResponse,
+) -> ProgramListSnapshot {
+    ProgramListSnapshot {
+        registry_digest: reply.registry_digest,
+        programs: reply
+            .programs
+            .into_iter()
+            .map(|program| ProgramSummarySnapshot {
+                program_id: program.program_id,
+                display_name: program.display_name,
+                executable_path: program.executable_path,
+                executable_sha256: program.executable_sha256,
+                working_dir_mode: program.working_dir_mode,
+                network_mode: program.network_mode,
+                write_enabled: program.write_enabled,
+                read_session_grant_allowed: program.read_session_grant_allowed,
+                read_subcommands: program.read_subcommands,
+                write_subcommands: program.write_subcommands,
+                env_names: program.env_names,
+                secret_names: program.secret_names,
+                envelope_mode: program.envelope_mode,
+                max_timeout_secs: program.max_timeout_secs,
+            })
+            .collect(),
+        diagnostics: reply
+            .diagnostics
+            .into_iter()
+            .map(|diag| ProgramDiagnosticSnapshot {
+                program_id: diag.program_id,
+                reason_code: diag.reason_code,
+                message: diag.message,
+            })
+            .collect(),
     }
 }
 

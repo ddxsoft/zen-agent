@@ -2484,6 +2484,21 @@ message ApprovalResourceCeilingsSnapshot {
   uint64 timeout_millis = 4;
 }
 
+message FixedProgramApprovalPresentation {
+  string program_id = 1;
+  string display_name = 2;
+  string subcommand = 3;
+  string classification = 4;
+  repeated string argv = 5;
+  string cwd = 6;
+  repeated string env_names = 7;
+  repeated string secret_names = 8;
+  string network = 9;
+  string isolation = 10;
+  uint64 timeout_secs = 11;
+  string registry_digest = 12;
+}
+
 message TypedApprovalSummarySnapshot {
   string safe_action = 1;
   string target = 2;
@@ -2501,6 +2516,7 @@ message TypedApprovalSummarySnapshot {
   string expires_at = 14;
   string execution_state = 15;
   string breaker_state = 16;
+  optional FixedProgramApprovalPresentation fixed_program = 17;
 }
 
 message SandboxReadinessSnapshot {
@@ -3654,6 +3670,37 @@ message ListRuntimeSourcePoliciesRequest {}
 
 message ListRuntimeSourcePoliciesReply {
   repeated RuntimeSourcePolicySnapshot policies = 1;
+}
+
+message ListProgramsRequest {}
+
+message ProgramSummary {
+  string program_id = 1;
+  string display_name = 2;
+  string executable_path = 3;
+  string executable_sha256 = 4;
+  string working_dir_mode = 5;
+  string network_mode = 6;
+  bool write_enabled = 7;
+  bool read_session_grant_allowed = 8;
+  repeated string read_subcommands = 9;
+  repeated string write_subcommands = 10;
+  repeated string env_names = 11;
+  repeated string secret_names = 12;
+  string envelope_mode = 13;
+  uint64 max_timeout_secs = 14;
+}
+
+message ProgramDiagnostic {
+  optional string program_id = 1;
+  string reason_code = 2;
+  string message = 3;
+}
+
+message ListProgramsResponse {
+  string registry_digest = 1;
+  repeated ProgramSummary programs = 2;
+  repeated ProgramDiagnostic diagnostics = 3;
 }
 
 message DependencyPreparationSnapshot {
@@ -5055,6 +5102,7 @@ service RuntimeControl {
   rpc VerifyRuntimeCacheEntry(VerifyRuntimeCacheEntryRequest) returns (VerifyRuntimeCacheEntryReply);
   rpc CreateRuntimeCachePruneProposal(CreateRuntimeCachePruneProposalRequest) returns (CreateRuntimeCachePruneProposalReply);
   rpc ApplyRuntimeCacheCleanup(ApplyRuntimeCacheCleanupRequest) returns (ApplyRuntimeCacheCleanupReply);
+  rpc ListPrograms(ListProgramsRequest) returns (ListProgramsResponse);
 }
 
 service ExtensionControl {

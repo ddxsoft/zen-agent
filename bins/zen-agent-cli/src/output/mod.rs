@@ -4782,3 +4782,37 @@ pub(crate) fn format_session_skill_state_text(
     }
     output
 }
+
+pub fn format_program_list(snapshot: &client::ProgramListSnapshot) -> String {
+    let mut output = format!("registry_digest: {}\n", snapshot.registry_digest);
+    if snapshot.programs.is_empty() {
+        output.push_str("programs: none\n");
+    } else {
+        for program in &snapshot.programs {
+            output.push_str(&format!(
+                "program: {} ({}) write_enabled={} network={} timeout_secs={} read_subcommands=[{}] env_names=[{}] secret_names=[{}]\n",
+                program.program_id,
+                program.display_name,
+                program.write_enabled,
+                program.network_mode,
+                program.max_timeout_secs,
+                program.read_subcommands.join(", "),
+                program.env_names.join(", "),
+                program.secret_names.join(", "),
+            ));
+        }
+    }
+    for diag in &snapshot.diagnostics {
+        output.push_str(&format!(
+            "diagnostic: program={} reason={} message={}\n",
+            diag.program_id.as_deref().unwrap_or("<registry>"),
+            diag.reason_code,
+            diag.message,
+        ));
+    }
+    output
+}
+
+pub fn format_program_list_json(snapshot: &client::ProgramListSnapshot) -> anyhow::Result<String> {
+    crate::output::success_envelope(serde_json::to_value(snapshot)?)
+}

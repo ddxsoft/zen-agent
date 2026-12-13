@@ -35,6 +35,7 @@ pub fn route_command(command: &CanonicalCommand) -> Option<DispatchRoute> {
         CanonicalCommand::Scheduler(command) => Some(super::scheduler::route(command)),
         CanonicalCommand::Ops(command) => Some(super::ops::route(command)),
         CanonicalCommand::Config(command) => Some(super::config::route(command)),
+        CanonicalCommand::Program(command) => Some(super::program::route(command)),
         CanonicalCommand::Call(_) => Some(DispatchRoute::new("call", "invoke")),
         CanonicalCommand::Completions(_) => None,
     }

@@ -116,6 +116,15 @@ pub enum DaemonCommand {
 }
 
 #[derive(Debug, Subcommand)]
+pub enum ProgramCommand {
+    /// List declared fixed managed programs and validation diagnostics.
+    List {
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+#[derive(Debug, Subcommand)]
 pub enum Command {
     /// Manage the local zen-personal background daemon.
     #[command(hide = true)]
@@ -213,6 +222,11 @@ pub enum Command {
     Config {
         #[command(subcommand)]
         command: ConfigCommand,
+    },
+    #[command(display_order = 11)]
+    Program {
+        #[command(subcommand)]
+        command: ProgramCommand,
     },
 }
 

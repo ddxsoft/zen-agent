@@ -3376,6 +3376,7 @@ fn proto_exposes_m6_typed_approval_scope_contract_without_renumbering_legacy_fie
         expires_at: "2030-01-01T00:00:00Z".to_owned(),
         execution_state: "pending".to_owned(),
         breaker_state: "closed".to_owned(),
+        fixed_program: None,
     };
     let approval = zen_agent_proto::control::ApprovalRequestSnapshot {
         execution_summary: Some(summary),

@@ -399,6 +399,7 @@ pub struct RuntimeDependencyConfig {
     knowledge_feedback: Option<crate::RuntimeKnowledgeFeedbackDeps>,
     session_skills: Option<SessionSkillRuntimePorts>,
     sqlite_runtime_state_store: Option<SqliteRuntimeStateStore>,
+    program_secret_resolver: Option<Arc<dyn zen_agent_ports::SecretResolutionPort>>,
     sandbox_runtime_bootstrap: Option<SandboxRuntimeBootstrapConfig>,
     tool_hooks: Option<crate::app::tool_hooks::ToolHookChain>,
     plan_mode_default: bool,
@@ -750,6 +751,14 @@ impl RuntimeBuilder {
 
     pub fn with_mcp_oauth_token_store(mut self, store: Arc<dyn McpOAuthTokenStorePort>) -> Self {
         self.config.mcp_oauth_token_store = Some(store);
+        self
+    }
+
+    pub fn with_program_secret_resolver(
+        mut self,
+        resolver: Arc<dyn zen_agent_ports::SecretResolutionPort>,
+    ) -> Self {
+        self.config.program_secret_resolver = Some(resolver);
         self
     }
 
@@ -1125,6 +1134,8 @@ impl RuntimeBuilder {
                 authority,
                 readiness_provider,
                 native_cfg,
+                config.profile_dir.clone(),
+                self.config.program_secret_resolver.clone(),
             )
             .await;
         }
@@ -1136,6 +1147,8 @@ impl RuntimeBuilder {
                     authority,
                     readiness_provider,
                     native_cfg,
+                    config.profile_dir.clone(),
+                    self.config.program_secret_resolver.clone(),
                 )
                 .await;
             }
@@ -1499,15 +1512,62 @@ fn configured_native_local_readiness(
     }
 }
 
+fn default_program_secret_resolver(
+    profile_dir: &std::path::Path,
+) -> Arc<dyn zen_agent_ports::SecretResolutionPort> {
+    #[cfg(feature = "desktop-keyring")]
+    {
+        let _ = profile_dir;
+        Arc::new(zen_agent_adapters::ProtectedProgramSecretResolver::new(
+            zen_agent_adapters::KeyringProtectedSecretBackend,
+        ))
+    }
+    #[cfg(not(feature = "desktop-keyring"))]
+    {
+        Arc::new(zen_agent_adapters::ProtectedProgramSecretResolver::new(
+            zen_agent_adapters::EncryptedFileSecretBackend::new(
+                zen_agent_adapters::EncryptedFileSecretConfig::for_profile_dir(profile_dir),
+            ),
+        ))
+    }
+}
+
 async fn bootstrap_native_local_sandbox(
     mut runtime_options: RuntimeOptions,
     authority: Arc<dyn ApprovalAuthorityStorePort>,
     readiness_provider: Arc<SandboxReadinessProvider>,
     native_cfg: zen_agent_adapters::NativeLocalSandboxConfig,
+    profile_dir: std::path::PathBuf,
+    program_secret_resolver: Option<Arc<dyn zen_agent_ports::SecretResolutionPort>>,
 ) -> anyhow::Result<RuntimeOptions> {
+    let program_registry: Arc<dyn zen_agent_ports::ProgramRegistryPort> =
+        match runtime_options.program_registry.clone() {
+            Some(existing) => existing,
+            None => {
+                let toml_path = profile_dir.join("programs.toml");
+                let limits = zen_agent_adapters::ProgramRegistryLimits::from(&native_cfg);
+                let snapshot = zen_agent_adapters::load_program_registry_from_toml(&toml_path, limits)
+                    .unwrap_or_else(|err| {
+                        tracing::warn!(error = %err, "failed to load programs.toml; using empty registry");
+                        zen_agent_domain::ProgramRegistrySnapshot {
+                            registry_digest: zen_agent_domain::SecurityDigest::parse(
+                                "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                            )
+                            .expect("empty sha256"),
+                            programs: Default::default(),
+                            diagnostics: Vec::new(),
+                        }
+                    });
+                let reg = Arc::new(zen_agent_adapters::InMemoryProgramRegistry::new(snapshot));
+                runtime_options.program_registry = Some(reg.clone());
+                reg
+            }
+        };
+    let secret_resolver = program_secret_resolver
+        .unwrap_or_else(|| default_program_secret_resolver(&profile_dir));
     let generation = BackendGeneration::new(1)?;
     let runtime = match zen_agent_adapters::NativeLocalSandboxRuntime::new(native_cfg, generation) {
-        Ok(runtime) => Arc::new(runtime),
+        Ok(runtime) => Arc::new(runtime.with_program_runtime(program_registry, secret_resolver)),
         Err(error) => {
             let mut readiness = readiness_provider.snapshot();
             readiness.backend_state = "unavailable".to_owned();

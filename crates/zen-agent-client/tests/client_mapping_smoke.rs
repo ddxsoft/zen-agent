@@ -122,6 +122,7 @@ fn typed_approval_snapshots_keep_unknown_scope_safe_and_summaries_separate() {
             expires_at: "2030-01-01T00:00:00Z".to_owned(),
             execution_state: "pending".to_owned(),
             breaker_state: "unknown".to_owned(),
+            fixed_program: None,
         }),
         reusable_scope_summary: None,
         legal_scopes: vec![zen_agent_client::ApprovalScopeSnapshot::Once],

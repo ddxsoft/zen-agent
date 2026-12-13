@@ -669,6 +669,54 @@ pub struct ApprovalResourceCeilingsSnapshot {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FixedProgramApprovalPresentationSnapshot {
+    pub program_id: String,
+    pub display_name: String,
+    pub subcommand: String,
+    pub classification: String,
+    pub argv: Vec<String>,
+    pub cwd: String,
+    pub env_names: Vec<String>,
+    pub secret_names: Vec<String>,
+    pub network: String,
+    pub isolation: String,
+    pub timeout_secs: u64,
+    pub registry_digest: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ProgramSummarySnapshot {
+    pub program_id: String,
+    pub display_name: String,
+    pub executable_path: String,
+    pub executable_sha256: String,
+    pub working_dir_mode: String,
+    pub network_mode: String,
+    pub write_enabled: bool,
+    pub read_session_grant_allowed: bool,
+    pub read_subcommands: Vec<String>,
+    pub write_subcommands: Vec<String>,
+    pub env_names: Vec<String>,
+    pub secret_names: Vec<String>,
+    pub envelope_mode: String,
+    pub max_timeout_secs: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ProgramDiagnosticSnapshot {
+    pub program_id: Option<String>,
+    pub reason_code: String,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ProgramListSnapshot {
+    pub registry_digest: String,
+    pub programs: Vec<ProgramSummarySnapshot>,
+    pub diagnostics: Vec<ProgramDiagnosticSnapshot>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TypedApprovalSummarySnapshot {
     pub safe_action: String,
     pub target: String,
@@ -686,6 +734,7 @@ pub struct TypedApprovalSummarySnapshot {
     pub expires_at: String,
     pub execution_state: String,
     pub breaker_state: String,
+    pub fixed_program: Option<FixedProgramApprovalPresentationSnapshot>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -423,11 +423,33 @@ pub(crate) fn session_program_envelope_is_informed(block: &ApprovalBlock) -> boo
             .any(|field| field.key == "reusable_scope")
 }
 
+pub(crate) fn fixed_program_envelope_is_informed(block: &ApprovalBlock) -> bool {
+    let has = |key, value| {
+        block
+            .fields
+            .iter()
+            .any(|field| field.key == key && field.value == value)
+    };
+    let nonempty = |key| {
+        block
+            .fields
+            .iter()
+            .any(|field| field.key == key && !field.value.trim().is_empty())
+    };
+    block.meta.sensitivity == zen_agent_presentation::Sensitivity::OperatorSafe
+        && has("operation_family", "fixed_program")
+        && has("isolation", "host native, no network namespace")
+        && nonempty("program_id")
+        && nonempty("subcommand")
+        && nonempty("registry_digest")
+}
+
 impl ApprovalUiState {
     pub(crate) fn can_approve(&self) -> bool {
         approval_block_is_informed(&self.block)
             || (self.selected_scope == zen_agent_client::ApprovalScopeSnapshot::Session
-                && session_program_envelope_is_informed(&self.block))
+                && (session_program_envelope_is_informed(&self.block)
+                    || fixed_program_envelope_is_informed(&self.block)))
     }
 
     pub fn selected_scope_label(&self) -> &'static str {
@@ -886,7 +908,10 @@ impl AppState {
 
 #[cfg(test)]
 mod tests {
-    use super::{AppState, StateInvariantError};
+    use super::{
+        fixed_program_envelope_is_informed, AppState, ApprovalBlock, ApprovalChoice,
+        ApprovalPosture, ApprovalUiState, BlockMeta, StateInvariantError,
+    };
     use zen_agent_presentation::BlockId;
 
     #[test]
@@ -948,5 +973,66 @@ mod tests {
             unseen_while_following.validate(),
             Err(StateInvariantError::FollowWithUnseenBlocks)
         );
+    }
+
+    #[test]
+    fn fixed_program_session_approval_is_informed_in_tui_state() {
+        let block = ApprovalBlock {
+            meta: BlockMeta {
+                id: BlockId("approval-fp-1".to_owned()),
+                revision: 1,
+                stream_key: None,
+                sequence_no: None,
+                occurred_at: None,
+                sensitivity: zen_agent_presentation::Sensitivity::OperatorSafe,
+                collapse: zen_agent_presentation::CollapsePosture::Expanded,
+            },
+            request_digest: "req-fp-1".to_owned(),
+            state: "pending".to_owned(),
+            summary: "action=native.program.run:anim:read | program=anim pipeline status | isolation=host native, no network namespace".to_owned(),
+            reason_code: Some("sandbox.fixed_program.read".to_owned()),
+            fields: vec![
+                zen_agent_presentation::PresentationField {
+                    key: "action",
+                    value: "native.program.run:anim:read".to_owned(),
+                },
+                zen_agent_presentation::PresentationField {
+                    key: "target",
+                    value: "bound sandbox operation".to_owned(),
+                },
+                zen_agent_presentation::PresentationField {
+                    key: "operation_family",
+                    value: "fixed_program".to_owned(),
+                },
+                zen_agent_presentation::PresentationField {
+                    key: "isolation",
+                    value: "host native, no network namespace".to_owned(),
+                },
+                zen_agent_presentation::PresentationField {
+                    key: "program_id",
+                    value: "anim".to_owned(),
+                },
+                zen_agent_presentation::PresentationField {
+                    key: "subcommand",
+                    value: "pipeline status".to_owned(),
+                },
+                zen_agent_presentation::PresentationField {
+                    key: "registry_digest",
+                    value: "sha256:abc".to_owned(),
+                },
+            ],
+        };
+        assert!(fixed_program_envelope_is_informed(&block));
+        let state = ApprovalUiState {
+            block,
+            selected: ApprovalChoice::Approve,
+            legal_scopes: vec![
+                zen_agent_client::ApprovalScopeSnapshot::Once,
+                zen_agent_client::ApprovalScopeSnapshot::Session,
+            ],
+            selected_scope: zen_agent_client::ApprovalScopeSnapshot::Session,
+            posture: ApprovalPosture::AwaitingDecision,
+        };
+        assert!(state.can_approve());
     }
 }

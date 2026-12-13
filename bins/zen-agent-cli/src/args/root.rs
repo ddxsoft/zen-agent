@@ -5,7 +5,7 @@ use clap::Subcommand;
 use super::{
     chat::{AskArgs, ChatArgs},
     AuthCommand, CallArgs, ChannelCommand, CompletionShell, ConfigCommand, KnowledgeCommand,
-    McpCommand, OpsCommand, SchedulerCommand, SkillCommand, TaskGraphCommand,
+    McpCommand, OpsCommand, ProgramCommand, SchedulerCommand, SkillCommand, TaskGraphCommand,
 };
 
 #[derive(Debug)]
@@ -24,6 +24,7 @@ pub enum CanonicalCommand {
     Scheduler(SchedulerCommand),
     Ops(OpsCommand),
     Config(ConfigCommand),
+    Program(ProgramCommand),
     Call(CallArgs),
     Completions(CompletionShell),
 }
@@ -184,6 +185,7 @@ pub fn into_canonical(command: super::Command) -> CanonicalCommand {
         super::Command::Scheduler { command } => CanonicalCommand::Scheduler(command),
         super::Command::Ops { command } => CanonicalCommand::Ops(command),
         super::Command::Config { command } => CanonicalCommand::Config(command),
+        super::Command::Program { command } => CanonicalCommand::Program(command),
         super::Command::Call { method, params } => {
             CanonicalCommand::Call(CallArgs { method, params })
         }
