@@ -96,3 +96,39 @@ pub fn native_tool_input_schema(name: &str) -> Result<ToolInputSchema> {
         json!({"type":"object","additionalProperties":false,"required":required,"properties":properties}),
     )
 }
+
+/// Builds the model schema for `native.program.run` with dynamic `program_id` allowlist.
+pub fn fixed_program_input_schema(program_ids: &[String]) -> Result<ToolInputSchema> {
+    ToolInputSchema::from_json_schema(json!({
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["program_id", "argv"],
+        "properties": {
+            "program_id": {
+                "type": "string",
+                "enum": program_ids,
+                "description": "Identifier of a configured managed local CLI program."
+            },
+            "argv": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 64,
+                "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1024
+                },
+                "description": "Arguments passed after configured prepend_args."
+            },
+            "timeout_secs": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "Optional per-call wall-clock timeout override, bounded by registration timeout_secs."
+            },
+            "stdin": {
+                "type": "string",
+                "description": "Optional UTF-8 stdin payload, bounded by registration max_stdin_bytes."
+            }
+        }
+    }))
+}

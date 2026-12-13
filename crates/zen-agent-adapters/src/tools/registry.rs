@@ -65,7 +65,7 @@ fn builtin_risk(mut tool: ToolSpec) -> ToolSpec {
         | "workspace.deliver_artifact" | "workspace.save_artifact"
         | "repository.prepare_publish" | "todo.write" | "native.agent.spawn"
         | "native.agent.cancel" => Some(Risk::WriteWorkspace),
-        "native.shell.run" => Some(Risk::ExecuteProcess),
+        "native.shell.run" | "native.program.run" => Some(Risk::ExecuteProcess),
         "native.web.search" | "native.web.fetch" | "workspace.publish_document"
         | "repository.publish_branch" => Some(Risk::ExternalMutation),
         _ => tool.risk_class,
@@ -903,6 +903,41 @@ pub fn local_skill_executable_registry_source_from_snapshot(
         source_name: source.source_id.clone(),
         tools,
     })
+}
+
+pub fn fixed_program_tools(
+    programs: &[zen_agent_domain::ProgramRegistration],
+) -> ToolRegistrySource {
+    if programs.is_empty() {
+        return ToolRegistrySource {
+            source_name: "fixed_program".to_owned(),
+            tools: Vec::new(),
+        };
+    }
+    let mut program_ids: Vec<String> = programs.iter().map(|p| p.id.clone()).collect();
+    program_ids.sort();
+    program_ids.dedup();
+    let schema = super::native_input_schema::fixed_program_input_schema(&program_ids)
+        .expect("static fixed program schema");
+    let tool = builtin_risk(
+        ToolSpec::native(
+            "native.program.run",
+            "Run a pre-registered local read-only CLI program through the declarative fixed-program contract.",
+            schema,
+        )
+        .with_category(ToolCategory::Shell)
+        .with_permission_level(ToolPermissionLevel::Execute)
+        .with_toolset("program")
+        .with_required_sandbox_capabilities(vec!["local_process".to_owned()])
+        .with_requires_approval_hint(true)
+        .with_max_result_bytes(Some(64 * 1024))
+        .with_default_compaction_rule("fixed_program_result_envelope")
+        .with_availability(ToolAvailability::Available),
+    );
+    ToolRegistrySource {
+        source_name: "fixed_program".to_owned(),
+        tools: vec![tool],
+    }
 }
 
 fn is_registry_candidate_state(state: ExecutableSourceState) -> bool {

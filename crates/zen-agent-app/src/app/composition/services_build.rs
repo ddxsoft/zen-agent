@@ -271,6 +271,8 @@ impl RuntimeServices {
                 sandbox_process_bridge: options.sandbox_process_bridge.clone(),
                 scoped_approval_handoff: options.scoped_approval_handoff.clone(),
                 constrained_process_descriptor: options.constrained_process_descriptor.clone(),
+                program_registry: options.program_registry.clone(),
+                team_enforced: options.team_enforced || options.team_feishu.is_some(),
                 tool_hooks: options
                     .tool_hooks
                     .clone()

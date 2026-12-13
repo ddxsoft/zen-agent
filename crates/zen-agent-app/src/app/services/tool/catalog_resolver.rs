@@ -175,6 +175,34 @@ impl ToolService {
                 }
             }
         }
+        if !self.deps.team_enforced
+            && self.session_workspace.is_none()
+            && self.deps.scoped_approval_handoff.is_some()
+        {
+            if let (Some(program_registry), Some(bridge)) = (
+                self.deps.program_registry.as_ref(),
+                self.deps.sandbox_process_bridge.as_ref(),
+            ) {
+                if bridge.is_ready()
+                    && matches!(
+                        bridge.backend_health().await,
+                        zen_agent_domain::BackendHealth::Ready(attestation)
+                            if matches!(
+                                attestation.backend(),
+                                zen_agent_domain::BackendKind::LinuxNative
+                                    | zen_agent_domain::BackendKind::WindowsNative
+                            )
+                    )
+                {
+                    let snapshot = program_registry.snapshot().await?;
+                    if !snapshot.programs.is_empty() {
+                        let programs: Vec<_> = snapshot.programs.into_values().collect();
+                        registry_tools
+                            .extend(zen_agent_adapters::fixed_program_tools(&programs).tools);
+                    }
+                }
+            }
+        }
         let conflicts = self.deps.registry.list_conflicts().await?;
         let Some(reader) = self.deps.mcp_catalog_registry.as_ref() else {
             return Ok((registry_tools, conflicts));
@@ -330,6 +358,20 @@ impl ToolService {
                 }
             }
         }
+        if let Ok(zen_agent_domain::SessionAuthorityRestriction::Restricted(origin)) = self
+            .deps
+            .sessions
+            .session_authority_restriction(&session.session_id)
+            .await
+        {
+            if !matches!(
+                origin,
+                zen_agent_domain::ExecutionOrigin::LocalInteractive
+                    | zen_agent_domain::ExecutionOrigin::Acp
+            ) {
+                tools.retain(|tool| tool.name != "native.program.run");
+            }
+        }
         self.annotate_registered_risks(tools).await
     }
 
@@ -401,7 +443,11 @@ impl ToolService {
             tools.retain(|tool| subagent_parent || !tool.name.starts_with(zen_agent_domain::SUBAGENT_PARENT_TOOL_PREFIX));
         }
         let plan_mode = self.session_plan_mode(&session.session_id).await?;
-        tools.retain(|tool| !plan_mode || tool.name != "todo.write");
+        tools.retain(|tool| {
+            !plan_mode
+                || (tool.name != "todo.write"
+                    && tool.name != crate::app::fixed_program_admission::FIXED_PROGRAM_TOOL_NAME)
+        });
         tools.retain(|tool| zen_agent_domain::InteractionKind::for_tool(&tool.name).is_none_or(|kind| {
             (kind != zen_agent_domain::InteractionKind::PlanReview || plan_mode)
                 && turn.and_then(TurnExecutionContext::interactions).is_some_and(|(_, capabilities)| capabilities.contains(&kind))

@@ -168,6 +168,7 @@ pub(crate) struct RuntimeOptions {
     pub policy_tool_approval_handoff:
         Option<Arc<super::policy_tool_approval_handoff::PolicyToolApprovalHandoff>>,
     pub constrained_process_descriptor: Option<Arc<ConstrainedProcessDescriptor>>,
+    pub program_registry: Option<Arc<dyn zen_agent_ports::ProgramRegistryPort>>,
     pub credential_pool: Option<Arc<dyn CredentialPoolPort>>,
     pub mcp_client: Option<Arc<dyn McpClientPort>>,
     pub mcp_operator_store: Option<Arc<dyn McpOperatorStorePort>>,

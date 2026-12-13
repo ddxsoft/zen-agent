@@ -29,7 +29,7 @@ pub use local_plugin_executable_tool_executor::LocalPluginExecutableToolExecutor
 pub use local_skill_executable_tool_executor::LocalSkillExecutableToolExecutor;
 pub use mcp_tool_executor::{build_mcp_mutation_preview, McpMutationPreview, McpToolExecutor};
 pub use native_and_legacy_tool_executor::NativeAndLegacyToolExecutor;
-pub use native_input_schema::native_tool_input_schema;
+pub use native_input_schema::{fixed_program_input_schema, native_tool_input_schema};
 pub use native_tool_executor::{
     classify_glob_pattern, classify_shell_command, classify_workspace_path, NativeToolExecutor,
     PathSafetyClassification, ShellCommandClassification,
@@ -47,7 +47,7 @@ pub use readonly_git_staging::{
     ReadonlyGitPrivateDirectory, READONLY_GIT_EXECUTION_VIEW_BYTES,
 };
 pub use registry::{
-    local_plugin_executable_registry_source_from_snapshot,
+    fixed_program_tools, local_plugin_executable_registry_source_from_snapshot,
     local_skill_executable_registry_source_from_snapshot, CompositeToolRegistry,
     LegacyCompatToolRegistry, StaticNativeToolRegistry, StaticToolRegistry, ToolRegistrySource,
 };

@@ -759,6 +759,7 @@ impl ToolService {
                     &tool_spec,
                     continuation,
                     turn_context.as_ref(),
+                    Some((&session.session_id, &mut next_sequence_no)),
                 )
                 .await
                 .and_then(|(result, candidate)| {
@@ -767,9 +768,11 @@ impl ToolService {
                 }),
                 Vec::new(),
             )
-        } else if tool_call.tool_name == "native.shell.run" {
-            // M5 accepts shell execution only through SandboxProcessBridge with a
-            // typed M3 authority. The public ToolRuntime handoff arrives in M6.
+        } else if tool_call.tool_name == "native.shell.run"
+            || tool_call.tool_name == crate::app::fixed_program_admission::FIXED_PROGRAM_TOOL_NAME
+        {
+            // M5/v0.30.0 accepts process execution only through SandboxProcessBridge with a
+            // typed scoped authority.
             (
                 Err(anyhow!("approval.execution_admission_denied")),
                 Vec::new(),

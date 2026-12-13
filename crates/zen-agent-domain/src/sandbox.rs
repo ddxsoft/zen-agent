@@ -73,6 +73,16 @@ impl SandboxProfile {
         }
     }
 
+    pub fn fixed_program() -> Self {
+        Self {
+            name: "FIXED_PROGRAM".to_owned(),
+            capabilities: vec![
+                SandboxCapability::FilesystemRead,
+                SandboxCapability::LocalProcess,
+            ],
+        }
+    }
+
     pub fn allows(&self, capability: SandboxCapability) -> bool {
         self.capabilities.contains(&capability)
     }

@@ -164,6 +164,9 @@ impl PolicyEvaluatorPort for TomlRiskPolicyEvaluator {
     async fn evaluate_tool_request(&self, request: ToolPolicyRequest) -> Result<PolicyDecision> {
         use ToolApprovalMode as Approval;
         use ToolRiskClass as Risk;
+        if request.tool_name == "native.program.run" {
+            return Ok(self.denied(&request, "program.team_edition_denied"));
+        }
         let (Some(mut risk), Some(backend)) = (request.risk_class, &request.registered_backend)
         else {
             return Ok(self.denied(&request, "policy.registered_risk_required"));

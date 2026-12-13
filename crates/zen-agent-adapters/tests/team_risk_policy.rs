@@ -170,3 +170,23 @@ async fn unknown_missing_downgrade_and_bad_toml_rejected() -> Result<()> {
     .is_err());
     Ok(())
 }
+
+#[tokio::test]
+async fn fixed_program_is_denied_in_team_risk_policy() -> Result<()> {
+    let tools = vec![
+        tool("native.shell.run", ToolRiskClass::ExecuteProcess),
+        tool(
+            "workspace.publish_document",
+            ToolRiskClass::ExternalMutation,
+        ),
+        tool("native.program.run", ToolRiskClass::ExecuteProcess),
+    ];
+    let policy = TomlRiskPolicyEvaluator::from_toml(POLICY, &tools)?;
+    let mut req = ToolPolicyRequest::test_tool("native.program.run")
+        .with_registered_tool(&tools[2]);
+    req.execution_config_digest = Some("a".repeat(64));
+    let decision = policy.evaluate_tool_request(req).await?;
+    assert_eq!(decision.outcome, PolicyDecisionOutcome::Deny);
+    assert_eq!(decision.reason, "program.team_edition_denied");
+    Ok(())
+}

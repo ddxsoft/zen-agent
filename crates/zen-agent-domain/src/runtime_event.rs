@@ -77,6 +77,8 @@ pub enum RuntimeEventKind {
     BackgroundJobCompleted,
     ProviderErrorClassified,
     ReactiveRetryAttemptRecorded,
+    ProgramRunStarted,
+    ProgramRunFinished,
 }
 
 impl RuntimeEventKind {
@@ -145,6 +147,8 @@ impl RuntimeEventKind {
             Self::BackgroundJobCompleted => "BackgroundJobCompleted",
             Self::ProviderErrorClassified => "ProviderErrorClassified",
             Self::ReactiveRetryAttemptRecorded => "ReactiveRetryAttemptRecorded",
+            Self::ProgramRunStarted => "program.run.started",
+            Self::ProgramRunFinished => "program.run.finished",
         }
     }
 }

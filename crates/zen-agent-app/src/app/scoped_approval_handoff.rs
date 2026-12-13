@@ -1402,8 +1402,11 @@ fn validate_server_facts(input: &ScopedApprovalHandoffInput) -> Result<Execution
         );
     } else if origin == ExecutionOrigin::Acp && input.plan.backend() != BackendKind::Docker {
         ensure!(
-            input.plan.process().operation == zen_agent_domain::ProcessOperationKind::OpaqueShell
-                && input.plan.approval_mode() == ApprovalMode::ApproveOnce,
+            matches!(
+                input.plan.process().operation,
+                zen_agent_domain::ProcessOperationKind::OpaqueShell
+                    | zen_agent_domain::ProcessOperationKind::FixedProgram
+            ) && input.plan.approval_mode() == ApprovalMode::ApproveOnce,
             "approval.ingress.verified_docker_required"
         );
     }

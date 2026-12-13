@@ -103,6 +103,11 @@ impl PolicyEvaluatorPort for StaticPersonalPolicyEvaluator {
                 "workspace shell command",
                 "WORKSPACE_SHELL",
             ),
+            "native.program.run" => PolicyDecision::require_approval_with_sandbox(
+                &request.tool_name,
+                "managed local fixed program",
+                "FIXED_PROGRAM",
+            ),
             "memory.recall_on_demand" => PolicyDecision::require_approval(
                 &request.tool_name,
                 "explicit bounded memory recall",

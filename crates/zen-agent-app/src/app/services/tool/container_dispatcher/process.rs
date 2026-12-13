@@ -20,6 +20,7 @@ impl ToolService {
         tool_spec: &ToolSpec,
         continuation: PreparedSandboxContinuation,
         turn_context: Option<&TurnExecutionContext>,
+        audit_session: Option<(&zen_agent_domain::SessionId, &mut i64)>,
     ) -> Result<(
         ToolExecutionResult,
         Option<zen_agent_domain::BrokeredOutputCandidateEvidence>,
@@ -42,8 +43,18 @@ impl ToolService {
                 plan.backend(),
                 zen_agent_domain::BackendKind::LinuxNative
                     | zen_agent_domain::BackendKind::WindowsNative
-            ) && plan.process().operation == ProcessOperationKind::OpaqueShell);
-        if plan.tool_name() != tool_spec.name || !backend_allowed {
+            ) && matches!(
+                plan.process().operation,
+                ProcessOperationKind::OpaqueShell | ProcessOperationKind::FixedProgram
+            ));
+        let tool_name_ok = if plan.process().operation == ProcessOperationKind::FixedProgram {
+            tool_spec.name == crate::app::fixed_program_admission::FIXED_PROGRAM_TOOL_NAME
+                && plan.tool_name().starts_with("native.program.run:")
+                && (plan.tool_name().ends_with(":read") || plan.tool_name().ends_with(":write"))
+        } else {
+            plan.tool_name() == tool_spec.name
+        };
+        if !tool_name_ok || !backend_allowed {
             return Err(anyhow!("approval.execution_admission_denied"));
         }
         let reusable_coverage = continuation.reusable_coverage().cloned();
@@ -109,6 +120,15 @@ impl ToolService {
                 .await
                 .map(|output| (output, None))
                 .map_err(anyhow::Error::from),
+            (ProcessOperationKind::FixedProgram, ExecutionMode::OneShot) => {
+                self.execute_fixed_program_continuation(
+                    bridge,
+                    &continuation,
+                    request,
+                    audit_session,
+                )
+                .await
+            }
             (
                 ProcessOperationKind::LocalSkillExecutable
                 | ProcessOperationKind::LocalPluginExecutable,
@@ -183,6 +203,125 @@ impl ToolService {
             }
             _ => Err(anyhow!("approval.execution_admission_denied")),
         }
+    }
+
+    async fn execute_fixed_program_continuation(
+        &self,
+        bridge: &crate::app::sandbox_process_bridge::SandboxProcessBridge,
+        continuation: &PreparedSandboxContinuation,
+        request: crate::sandbox_execution::CoordinateExecutionRequest,
+        mut audit_session: Option<(&zen_agent_domain::SessionId, &mut i64)>,
+    ) -> Result<(
+        ToolExecutionResult,
+        Option<zen_agent_domain::BrokeredOutputCandidateEvidence>,
+    )> {
+        use crate::app::{
+            fixed_program_admission::{
+                fixed_program_tool_descriptor_digest, match_subcommand, FixedProgramInput,
+            },
+            program_service::project_coordinated_fixed_program_result,
+        };
+        use zen_agent_domain::{ProgramSubcommandClass, RuntimeEventKind};
+
+        let plan = continuation.plan();
+        let program_id = plan
+            .tool_name()
+            .strip_prefix("native.program.run:")
+            .and_then(|rest| rest.strip_suffix(":read"))
+            .filter(|id| !id.is_empty())
+            .ok_or_else(|| anyhow!("approval.execution_admission_denied"))?;
+
+        let program_registry = self
+            .deps
+            .program_registry
+            .as_ref()
+            .ok_or_else(|| anyhow!("program.registry_unavailable"))?;
+        let snapshot = program_registry.snapshot().await?;
+        let reg = snapshot
+            .programs
+            .get(program_id)
+            .ok_or_else(|| anyhow!("program.not_found"))?;
+        let expected_digest =
+            fixed_program_tool_descriptor_digest(reg, &snapshot.registry_digest)?;
+        anyhow::ensure!(
+            plan.tool_descriptor_digest() == &expected_digest,
+            "program.registry_changed"
+        );
+
+        let input: FixedProgramInput = serde_json::from_str(continuation.input_json())?;
+        anyhow::ensure!(input.program_id == reg.id, "program.not_found");
+        let (subcommand, classification) = match_subcommand(&reg.subcommands, &input.argv)?;
+        anyhow::ensure!(
+            classification == ProgramSubcommandClass::Read,
+            "program.write_disabled"
+        );
+
+        if let Some((session_id, next_seq)) = audit_session.as_mut() {
+            let started_payload = serde_json::json!({
+                "execution_id": plan.execution_id().to_string(),
+                "program_id": reg.id,
+                "subcommand": subcommand,
+                "classification": classification.as_str(),
+                "registry_digest": snapshot.registry_digest.as_str(),
+                "backend": plan.backend().as_str(),
+            })
+            .to_string();
+            self.deps
+                .journal
+                .append(
+                    session_id,
+                    *next_seq,
+                    RuntimeEventKind::ProgramRunStarted,
+                    started_payload,
+                )
+                .await?;
+        }
+
+        let started_at = std::time::Instant::now();
+        let coordinated = bridge
+            .execute_program_one_shot(request)
+            .await
+            .map_err(anyhow::Error::from)?;
+        let elapsed_ms = started_at.elapsed().as_millis().min(u64::MAX as u128) as u64;
+        let timed_out = coordinated.output.exit_code() == 124;
+
+        let projected = project_coordinated_fixed_program_result(
+            reg,
+            &snapshot.registry_digest,
+            &subcommand,
+            classification,
+            &coordinated,
+            timed_out,
+            elapsed_ms,
+        );
+
+        if let Some((session_id, next_seq)) = audit_session {
+            let finished_payload = serde_json::json!({
+                "execution_id": plan.execution_id().to_string(),
+                "program_id": reg.id,
+                "subcommand": subcommand,
+                "classification": classification.as_str(),
+                "outcome": projected["outcome"],
+                "reason_code": projected["reason_code"],
+                "exit_code": coordinated.output.exit_code(),
+                "timed_out": timed_out,
+                "redacted_secret_count": coordinated.output.redacted_secret_count(),
+                "elapsed_ms": elapsed_ms,
+                "registry_digest": snapshot.registry_digest.as_str(),
+            })
+            .to_string();
+            self.deps
+                .journal
+                .append(
+                    session_id,
+                    next_seq,
+                    RuntimeEventKind::ProgramRunFinished,
+                    finished_payload,
+                )
+                .await?;
+        }
+
+        Ok((ToolExecutionResult::succeeded(projected.to_string()), None))
     }
 }
 

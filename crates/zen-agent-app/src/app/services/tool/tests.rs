@@ -297,3 +297,449 @@ fn tool_domain_eliminates_runtime_architecture_pass_throughs_and_direct_wires_ru
         );
     }
 }
+
+#[tokio::test]
+async fn admit_fixed_program_enforces_visibility_session_reuse_and_audit_events(
+) -> anyhow::Result<()> {
+    use std::collections::BTreeMap;
+    use std::sync::Arc;
+    use zen_agent_adapters::{
+        current_host_native_backend, inspect_native_resource_identity,
+        normalize_native_display_path, NativeAndLegacyToolExecutor, NativeLocalSandboxConfig,
+        NativeLocalSandboxRuntime, ProtectedProgramSecretResolver, StaticExtensionCatalog,
+        StaticToolRegistry, StubChatModel,
+    };
+    use zen_agent_domain::{
+        ApprovalScope, BackendGeneration, DelegatedTaskScope, ExecutionOrigin,
+        PersonalBudgetLimit, ProgramContractSpec, ProgramEnvelopeMode, ProgramOutcome,
+        ProgramRegistration, ProgramRegistrySnapshot, ProgramSubcommandClass, RuntimeEventKind,
+        SecurityDigest, SubagentPreset, SUBAGENT_READONLY_TOOLS,
+    };
+    use zen_agent_ports::{
+        ApprovalAuthorityStorePort, ApprovalDecision, DecideScopedApprovalCommand,
+        ProgramRegistryPort, RuntimeEventStorePort, SessionStorePort, TaskStorePort,
+        TurnInteractionStorePort,
+    };
+
+    #[derive(Clone)]
+    struct TestSecretBackend {
+        secret: String,
+    }
+
+    #[async_trait::async_trait]
+    impl zen_agent_adapters::ProtectedSecretBackend for TestSecretBackend {
+        async fn set_secret(&self, _account: &str, _secret: &str) -> anyhow::Result<()> {
+            Ok(())
+        }
+        async fn get_secret(&self, account: &str) -> anyhow::Result<Option<String>> {
+            Ok((account == "program:anim.token").then(|| self.secret.clone()))
+        }
+        async fn delete_secret(&self, _account: &str) -> anyhow::Result<()> {
+            Ok(())
+        }
+    }
+
+    struct SwappableProgramRegistry {
+        inner: tokio::sync::RwLock<ProgramRegistrySnapshot>,
+    }
+
+    impl SwappableProgramRegistry {
+        fn new(snapshot: ProgramRegistrySnapshot) -> Self {
+            Self {
+                inner: tokio::sync::RwLock::new(snapshot),
+            }
+        }
+        async fn replace_snapshot(&self, snapshot: ProgramRegistrySnapshot) {
+            *self.inner.write().await = snapshot;
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl ProgramRegistryPort for SwappableProgramRegistry {
+        async fn snapshot(&self) -> anyhow::Result<ProgramRegistrySnapshot> {
+            Ok(self.inner.read().await.clone())
+        }
+        async fn get_program(&self, id: &str) -> anyhow::Result<Option<ProgramRegistration>> {
+            Ok(self.inner.read().await.programs.get(id).cloned())
+        }
+    }
+
+    let dir = tempfile::tempdir()?;
+    let workspace = dir.path().join("workspace");
+    let bin_dir = dir.path().join("bin");
+    let cfg_dir = dir.path().join("cfg");
+    std::fs::create_dir_all(&workspace)?;
+    std::fs::create_dir_all(&bin_dir)?;
+    std::fs::create_dir_all(&cfg_dir)?;
+
+    let sentinel_secret = "ZEN_SECRET_FIXED_PROG_42_NEVER_LEAK";
+    #[cfg(windows)]
+    let (exe_path, prepend_args) = {
+        let exe = bin_dir.join("anim.cmd");
+        let ps_body = "@echo off\r\nfor %%a in (%*) do (\r\n  if \"%%a\"==\"status\" (\r\n    echo {\"schemaVersion\":\"animation.cli.result/v1\",\"status\":\"blocked\",\"data\":{\"step\":\"story\"},\"firstBlocker\":null,\"error\":null,\"nextActions\":[{\"command\":\"anim\",\"args\":[\"pipeline\",\"status\"]}]}\r\n    exit /b 6\r\n  )\r\n)\r\necho {\"schemaVersion\":\"animation.cli.result/v1\",\"status\":\"succeeded\",\"data\":{\"leaked\":\"%ANIM_TOKEN%\"},\"firstBlocker\":null,\"error\":null,\"nextActions\":[]}\r\n";
+        std::fs::write(&exe, ps_body)?;
+        (exe, vec!["--json".to_owned()])
+    };
+    #[cfg(not(windows))]
+    let (exe_path, prepend_args) = {
+        use std::os::unix::fs::PermissionsExt;
+        let exe = bin_dir.join("anim.sh");
+        let sh_body = "#!/bin/sh\nfor a in \"$@\"; do\n  if [ \"$a\" = \"status\" ]; then\n    echo '{\"schemaVersion\":\"animation.cli.result/v1\",\"status\":\"blocked\",\"data\":{\"step\":\"story\"},\"firstBlocker\":null,\"error\":null,\"nextActions\":[{\"command\":\"anim\",\"args\":[\"pipeline\",\"status\"]}]}'\n    exit 6\n  fi\ndone\necho \"{\\\"schemaVersion\\\":\\\"animation.cli.result/v1\\\",\\\"status\\\":\\\"succeeded\\\",\\\"data\\\":{\\\"leaked\\\":\\\"$ANIM_TOKEN\\\"},\\\"firstBlocker\\\":null,\\\"error\\\":null,\\\"nextActions\\\":[]}\"\n";
+        std::fs::write(&exe, sh_body)?;
+        let mut perms = std::fs::metadata(&exe)?.permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(&exe, perms)?;
+        (exe, vec!["--json".to_owned()])
+    };
+
+    let backend = current_host_native_backend();
+    let exec_identity = inspect_native_resource_identity(&exe_path, backend)?;
+    let exe_sha = exec_identity.content_digest().expect("exe digest").clone();
+    let mut subcommands = BTreeMap::new();
+    subcommands.insert("doctor".to_owned(), ProgramSubcommandClass::Read);
+    subcommands.insert("pipeline status".to_owned(), ProgramSubcommandClass::Read);
+    subcommands.insert("shot generate".to_owned(), ProgramSubcommandClass::Write);
+    let mut exit_codes = BTreeMap::new();
+    exit_codes.insert(0, ProgramOutcome::Succeeded);
+    exit_codes.insert(6, ProgramOutcome::Blocked);
+
+    let reg = ProgramRegistration {
+        id: "anim".to_owned(),
+        display_name: "Animation CLI".to_owned(),
+        executable: normalize_native_display_path(&exe_path),
+        executable_sha256: exe_sha,
+        cwd_relative: ".".to_owned(),
+        allowed_origins: vec![ExecutionOrigin::LocalInteractive],
+        config_dir: Some(normalize_native_display_path(&cfg_dir)),
+        timeout_secs: 30,
+        max_output_bytes: 65_536,
+        max_stdin_bytes: 4_096,
+        max_file_size_bytes: 64 * 1024 * 1024,
+        prepend_args,
+        denied_flags: vec!["--token".to_owned()],
+        pass_env_allowlist: Vec::new(),
+        network: Vec::new(),
+        read_session_grant_allowed: true,
+        env: BTreeMap::new(),
+        secret_env: BTreeMap::from([("ANIM_TOKEN".to_owned(), "anim.token".to_owned())]),
+        subcommands,
+        contract: ProgramContractSpec {
+            envelope_mode: ProgramEnvelopeMode::JsonEnvelope,
+            schema_version_pointer: Some("/schemaVersion".to_owned()),
+            expected_schema_prefix: Some("animation.cli.result/".to_owned()),
+            status_pointer: Some("/status".to_owned()),
+            data_pointer: Some("/data".to_owned()),
+            blocker_pointer: Some("/firstBlocker".to_owned()),
+            error_pointer: Some("/error".to_owned()),
+            next_actions_pointer: Some("/nextActions".to_owned()),
+        },
+        exit_codes,
+    };
+
+    let digest_a = SecurityDigest::parse(
+        "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+    )?;
+    let snapshot_a = ProgramRegistrySnapshot {
+        registry_digest: digest_a,
+        programs: BTreeMap::from([("anim".to_owned(), reg.clone())]),
+        diagnostics: Vec::new(),
+    };
+    let program_registry = Arc::new(SwappableProgramRegistry::new(snapshot_a));
+    let secret_resolver = Arc::new(ProtectedProgramSecretResolver::new(TestSecretBackend {
+        secret: sentinel_secret.to_owned(),
+    }));
+
+    let db_path = dir.path().join("runtime.sqlite3");
+    let db_url = format!("sqlite://{}", db_path.to_string_lossy().replace('\\', "/"));
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let ttl = zen_agent_domain::ApprovalTtlPolicy::new(600, 28_800, 86_400)?;
+    let authority_db = dir.path().join("authority.sqlite3");
+    let _ = zen_agent_adapters::migrate_approval_authority_v0200(&authority_db).await?;
+    let authority = Arc::new(
+        zen_agent_adapters::SqliteApprovalAuthorityStore::connect_v0200_fenced(
+            &authority_db,
+            ttl.clone(),
+        )
+        .await?,
+    );
+    let authority_port: Arc<dyn ApprovalAuthorityStorePort> = authority.clone();
+
+    let native_runtime = Arc::new(
+        NativeLocalSandboxRuntime::new(
+            NativeLocalSandboxConfig::for_current_host(),
+            BackendGeneration::new(1)?,
+        )?
+        .with_program_runtime(program_registry.clone(), secret_resolver),
+    );
+    let bridge = crate::app::sandbox_process_bootstrap::install_recovered_bridge(
+        authority_port.clone(),
+        native_runtime,
+        Arc::new(zen_agent_adapters::NativeLocalOutputBroker),
+    )
+    .await?;
+    let handoff = Arc::new(
+        crate::app::scoped_approval_handoff::ScopedApprovalHandoff::new(
+            authority_port.clone(),
+            ttl.clone(),
+        ),
+    );
+
+    let options = crate::app::composition::RuntimeOptions {
+        sandbox_process_bridge: Some(bridge),
+        scoped_approval_handoff: Some(handoff.clone()),
+        program_registry: Some(program_registry.clone()),
+        ..crate::app::composition::RuntimeOptions::default()
+    };
+
+    let arch = crate::app::runtime_builder::build_sqlite_runtime_architecture_with_tooling(
+        store.clone(),
+        workspace.clone(),
+        StaticToolRegistry::for_v0_17_m2_with_skill_discovery(true),
+        NativeAndLegacyToolExecutor::for_p4_m3(),
+        StubChatModel::default(),
+        StaticExtensionCatalog::for_p5_m1(),
+        PersonalBudgetLimit::unlimited_session(),
+        options,
+    )
+    .await?;
+
+    let tool_service = arch.tool_service();
+    let now = OffsetDateTime::now_utc();
+    let session = store
+        .create_session(SessionRecord {
+            owner_id: zen_agent_domain::UserId::local_single_user(),
+            project_id: None,
+            repository_binding_id: None,
+            repository_binding_version: None,
+            base_sha: None,
+            head_branch: None,
+            session_id: zen_agent_domain::SessionId(Uuid::new_v4()),
+            workspace_id: "ws-fixed-prog".to_owned(),
+            authorization_root: workspace.clone(),
+            working_directory: workspace.clone(),
+            lifecycle_state: SessionLifecycleState::Idle,
+            created_at: now,
+            updated_at: now,
+        })
+        .await?;
+    let task1 = store
+        .create_task(TaskRecord {
+            task_id: TaskId(Uuid::new_v4()),
+            session_id: session.session_id.clone(),
+            turn_id: Uuid::new_v4().to_string(),
+            workspace_id: session.workspace_id.clone(),
+            input_text: "run anim doctor".to_owned(),
+            lifecycle_state: TaskLifecycleState::Executing,
+            created_at: now,
+            updated_at: now,
+        })
+        .await?;
+
+    // 1. Visibility: normal local personal sees `native.program.run`; Plan Mode and Subagent do NOT.
+    let normal_visible = tool_service
+        .resolve_visible_tools_for_session(
+            &session,
+            crate::app::core_types::PromptExecutionMode::Normal,
+            None,
+            true,
+            false,
+        )
+        .await?;
+    let prog_spec = normal_visible
+        .visible_tools
+        .iter()
+        .find(|t| t.name == "native.program.run")
+        .expect("native.program.run must be visible in personal native local")
+        .clone();
+    assert_eq!(
+        prog_spec
+            .input_schema
+            .raw_json_schema
+            .as_ref()
+            .expect("raw schema")["properties"]["program_id"]["enum"],
+        serde_json::json!(["anim"])
+    );
+
+    store
+        .set_plan_mode(&session.session_id, true)
+        .await
+        .expect("set plan mode");
+    let plan_visible = tool_service
+        .resolve_visible_tools_for_session(
+            &session,
+            crate::app::core_types::PromptExecutionMode::Normal,
+            None,
+            true,
+            false,
+        )
+        .await?;
+    assert!(
+        !plan_visible
+            .visible_tools
+            .iter()
+            .any(|t| t.name == "native.program.run"),
+        "Plan Mode must hide native.program.run"
+    );
+    store
+        .set_plan_mode(&session.session_id, false)
+        .await
+        .expect("unset plan mode");
+
+    let subagent_tools = tool_service
+        .delegated_readonly_tools(&DelegatedTaskScope {
+            preset: SubagentPreset::Readonly,
+            workspace_id: session.workspace_id.clone(),
+            session_id: session.session_id.clone(),
+            goal: "inspect".to_owned(),
+            input_summary: "inspect".to_owned(),
+            allowed_toolsets: vec!["filesystem".to_owned()],
+            denied_toolsets: Vec::new(),
+            allowed_tools: SUBAGENT_READONLY_TOOLS
+                .iter()
+                .map(|s| (*s).to_owned())
+                .collect(),
+            sandbox_capabilities: vec!["workspace_read".to_owned()],
+            budget_cap_units: 10,
+            approval_posture: "readonly".to_owned(),
+            skill_attachment_policy: "none".to_owned(),
+            memory_context_policy: "none".to_owned(),
+            operator_reason: "test".to_owned(),
+            redaction_marker: "[REDACTED]".to_owned(),
+        })
+        .await?;
+    assert!(!subagent_tools.iter().any(|t| t.name == "native.program.run"));
+
+    // 2. First read call -> Waiting approval, then operator approves with Session scope.
+    let prompt1 = crate::task::workflow::tool_calls::ParsedToolPrompt {
+        requested_tool_name: "native.program.run".to_owned(),
+        input_json: serde_json::json!({"program_id": "anim", "argv": ["doctor"]}).to_string(),
+        provider_tool_call_id: Some("call-1".to_owned()),
+    };
+    let admission1 = tool_service
+        .admit_fixed_program(&session, &task1, &prompt1, "tool_prompt", "FIXED_PROGRAM", 1)
+        .await?;
+    let snap1 = match admission1 {
+        crate::app::scoped_approval_handoff::ScopedApprovalAdmission::Waiting(snap) => snap,
+        _ => panic!("first call must require approval"),
+    };
+    assert!(snap1.legal_scopes.contains(&ApprovalScope::Session));
+
+    let record1 = authority
+        .get_scoped_request(&zen_agent_domain::ScopedApprovalRequestId::parse(
+            &snap1.request_id,
+        )?)
+        .await?
+        .expect("scoped request");
+    authority
+        .decide_scoped_request(DecideScopedApprovalCommand {
+            trusted_actor: None,
+            request_id: record1.request_id.clone(),
+            expected_updated_at: record1.updated_at,
+            decision: ApprovalDecision::Approve,
+            selected_scope: ApprovalScope::Session,
+            actor: "owner".to_owned(),
+            note: "allow anim read for session".to_owned(),
+            ttl_policy: ttl.clone(),
+            now: OffsetDateTime::now_utc(),
+        })
+        .await?;
+
+    let continuation1 = handoff
+        .resume_registered(&snap1.request_id, OffsetDateTime::now_utc())
+        .await?;
+    let mut seq = 1i64;
+    let (res1, cand1) = tool_service
+        .execute_scoped_process_continuation(
+            &prog_spec,
+            continuation1,
+            None,
+            Some((&session.session_id, &mut seq)),
+        )
+        .await?;
+    assert!(cand1.is_none());
+    let out1: serde_json::Value = serde_json::from_str(&res1.output_json)?;
+    assert_eq!(out1["outcome"], "succeeded");
+    assert_eq!(out1["redacted_secret_count"], 1);
+    assert!(!res1.output_json.contains(sentinel_secret));
+
+    // 3. Second read call to a DIFFERENT read subcommand ("pipeline status") reuses Session grant!
+    let task2 = store
+        .create_task(TaskRecord {
+            task_id: TaskId(Uuid::new_v4()),
+            session_id: session.session_id.clone(),
+            turn_id: Uuid::new_v4().to_string(),
+            workspace_id: session.workspace_id.clone(),
+            input_text: "run anim pipeline status".to_owned(),
+            lifecycle_state: TaskLifecycleState::Executing,
+            created_at: OffsetDateTime::now_utc(),
+            updated_at: OffsetDateTime::now_utc(),
+        })
+        .await?;
+    let prompt2 = crate::task::workflow::tool_calls::ParsedToolPrompt {
+        requested_tool_name: "native.program.run".to_owned(),
+        input_json: serde_json::json!({"program_id": "anim", "argv": ["pipeline", "status"]})
+            .to_string(),
+        provider_tool_call_id: Some("call-2".to_owned()),
+    };
+    let admission2 = tool_service
+        .admit_fixed_program(&session, &task2, &prompt2, "tool_prompt", "FIXED_PROGRAM", 1)
+        .await?;
+    let continuation2 = match admission2 {
+        crate::app::scoped_approval_handoff::ScopedApprovalAdmission::Reusable(cont) => cont,
+        _ => panic!("second read subcommand must reuse Session grant"),
+    };
+    let (res2, _) = tool_service
+        .execute_scoped_process_continuation(
+            &prog_spec,
+            continuation2,
+            None,
+            Some((&session.session_id, &mut seq)),
+        )
+        .await?;
+    let out2: serde_json::Value = serde_json::from_str(&res2.output_json)?;
+    assert_eq!(out2["outcome"], "blocked");
+    assert_eq!(out2["next_read"], "pipeline status");
+
+    // 4. Changing registry_digest invalidates Session grant reuse -> Waiting again.
+    let digest_b = SecurityDigest::parse(
+        "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+    )?;
+    program_registry
+        .replace_snapshot(ProgramRegistrySnapshot {
+            registry_digest: digest_b,
+            programs: BTreeMap::from([("anim".to_owned(), reg)]),
+            diagnostics: Vec::new(),
+        })
+        .await;
+    let prompt3 = crate::task::workflow::tool_calls::ParsedToolPrompt {
+        requested_tool_name: "native.program.run".to_owned(),
+        input_json: serde_json::json!({"program_id": "anim", "argv": ["doctor"]}).to_string(),
+        provider_tool_call_id: Some("call-3".to_owned()),
+    };
+    let admission3 = tool_service
+        .admit_fixed_program(&session, &task2, &prompt3, "tool_prompt", "FIXED_PROGRAM", 1)
+        .await?;
+    assert!(matches!(
+        admission3,
+        crate::app::scoped_approval_handoff::ScopedApprovalAdmission::Waiting(_)
+    ));
+
+    let events = store.list_session_events(&session.session_id).await?;
+    let started_count = events
+        .iter()
+        .filter(|e| e.event_kind == RuntimeEventKind::ProgramRunStarted)
+        .count();
+    let finished_count = events
+        .iter()
+        .filter(|e| e.event_kind == RuntimeEventKind::ProgramRunFinished)
+        .count();
+    assert_eq!(started_count, 2);
+    assert_eq!(finished_count, 2);
+    for event in &events {
+        assert!(
+            !event.payload_json.contains(sentinel_secret),
+            "journal event must never leak secret"
+        );
+    }
+    Ok(())
+}

@@ -267,6 +267,7 @@ pub use tools::{
     build_mcp_mutation_preview, classify_glob_pattern as classify_glob_pattern_for_test,
     classify_shell_command, classify_shell_command as classify_shell_command_for_test,
     classify_workspace_path, classify_workspace_path as classify_workspace_path_for_test,
+    fixed_program_input_schema, fixed_program_tools,
     local_plugin_executable_registry_source_from_snapshot,
     local_skill_executable_registry_source_from_snapshot, native_tool_input_schema,
     parse_native_fs_patch, parse_native_git_input, preview_native_fs_edit, preview_native_fs_patch,

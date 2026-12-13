@@ -69,6 +69,18 @@ pub(crate) fn fixed_program_scoped_tool_name(
     format!("native.program.run:{program_id}:{}", classification.as_str())
 }
 
+pub(crate) fn fixed_program_tool_descriptor_digest(
+    program: &ProgramRegistration,
+    registry_digest: &SecurityDigest,
+) -> Result<SecurityDigest> {
+    digest_join(&[
+        "zen-agent/fixed-program-tool/v1",
+        &program.id,
+        registry_digest.as_str(),
+        program.executable_sha256.as_str(),
+    ])
+}
+
 pub(crate) fn fixed_program_display_command(input_json: &str) -> Option<String> {
     let input: FixedProgramInput = serde_json::from_str(input_json).ok()?;
     let raw = if input.argv.is_empty() {
@@ -243,12 +255,7 @@ pub(crate) fn prepare_fixed_program(
     )?;
 
     let scoped_tool_name = fixed_program_scoped_tool_name(&program.id, classification);
-    let tool_descriptor_digest = digest_join(&[
-        "zen-agent/fixed-program-tool/v1",
-        &program.id,
-        registry_digest.as_str(),
-        program.executable_sha256.as_str(),
-    ])?;
+    let tool_descriptor_digest = fixed_program_tool_descriptor_digest(program, registry_digest)?;
     let normalized_action_digest = digest_join(&[
         "zen-agent/fixed-program-action/v1",
         &program.id,

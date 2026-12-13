@@ -635,6 +635,8 @@ fn parse_event_kind(value: &str) -> Result<RuntimeEventKind> {
         "ModelFallbackSelected" => Ok(RuntimeEventKind::ModelFallbackSelected),
         "AssistantTurnInterrupted" => Ok(RuntimeEventKind::AssistantTurnInterrupted),
         "AssistantTurnFailed" => Ok(RuntimeEventKind::AssistantTurnFailed),
+        "program.run.started" => Ok(RuntimeEventKind::ProgramRunStarted),
+        "program.run.finished" => Ok(RuntimeEventKind::ProgramRunFinished),
         _ => Err(anyhow!("unknown event_kind: {value}")),
     }
 }

@@ -28,6 +28,9 @@ async fn static_personal_policy_allows_native_echo_and_requires_legacy_approval(
     let shell = evaluator
         .evaluate_tool_request(test_request("native.shell.run"))
         .await?;
+    let program_run = evaluator
+        .evaluate_tool_request(test_request("native.program.run"))
+        .await?;
     let legacy = evaluator
         .evaluate_tool_request(test_request("legacy.echo"))
         .await?;
@@ -51,6 +54,7 @@ async fn static_personal_policy_allows_native_echo_and_requires_legacy_approval(
     assert_eq!(fs_edit.outcome, PolicyDecisionOutcome::RequireApproval);
     assert_eq!(fs_patch.outcome, PolicyDecisionOutcome::RequireApproval);
     assert_eq!(shell.outcome, PolicyDecisionOutcome::RequireApproval);
+    assert_eq!(program_run.outcome, PolicyDecisionOutcome::RequireApproval);
     assert_eq!(legacy.outcome, PolicyDecisionOutcome::RequireApproval);
     assert_eq!(alias.outcome, PolicyDecisionOutcome::Deny);
     assert!(alias.reason.contains("retired"));
@@ -63,6 +67,7 @@ async fn static_personal_policy_allows_native_echo_and_requires_legacy_approval(
     assert_eq!(fs_patch.sandbox_profile_name, "WORKSPACE_WRITE");
     assert_eq!(git_status.sandbox_profile_name, "WORKSPACE_READ");
     assert_eq!(shell.sandbox_profile_name, "WORKSPACE_SHELL");
+    assert_eq!(program_run.sandbox_profile_name, "FIXED_PROGRAM");
     Ok(())
 }
 
