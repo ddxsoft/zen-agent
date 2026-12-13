@@ -2,6 +2,10 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
+> **状态：Deferred（2026-12-13）— 当前迭代不实施。**
+> animation-agent 的 v0.8.0 集成首批是 HTTP MCP 只读查询（`animation_project_inspect` / `animation_run_show` / `animation_shot_inspect`），受控写入是后续扩展；且 `animation-agent-mcp` 尚未实现。HTTP 只读集成不需要本计划中的任何写入改动。
+> 恢复条件：animation-agent 提供 stdio 写工具，且需要 Zen 在会话中写工作区。在那之前不要执行本计划。
+
 **Goal:** 让 `zen-personal` 本地交互会话可以配置并执行本地 stdio MCP 的 `write_workspace` 工具，且只在显式 grant、逐次审批与 scope 子树挂载下生效。
 
 **Architecture:** 静态授权放在 server TOML（`mutation_scope` + `[[mutation_grants]]`），在经批准的 `__connect` 会话流程中物化为 `McpToolGrant`；catalog 只投影“有效只读 ∪ 已授权写”；每次写调用复用既有 `mcp_approval_binding_digest` 单次审批；写 server 走专用 Docker 进程会话，只把 grant scope 子树以 rw 挂载。

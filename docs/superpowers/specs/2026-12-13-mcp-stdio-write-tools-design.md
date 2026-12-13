@@ -1,6 +1,8 @@
 # zen-personal MCP stdio 写工具放开设计方案
 
-> **状态**：设计稿，待评审后进入实施计划
+> **状态**：**Deferred（2026-12-13）**。当前迭代不实施，仅作为本地 stdio MCP 写工具治理的参考设计。
+> **deferred 原因**：animation-agent 的 v0.8.0 集成设计首批只开放 HTTP MCP 只读查询（`animation_project_inspect` / `animation_run_show` / `animation_shot_inspect`），受控写入在其路线中属单独扩展项；且 `animation-agent-mcp` 尚未实现。HTTP 只读集成本身不需要本设计中的写入能力。
+> **恢复条件**：animation-agent 开放 stdio 写工具，且需要在 Zen 会话中写工作区时，再启用本文。
 > **日期**：2026-12-13
 > **目标版本**：建议 `v0.29.0` MCP 能力线；版本号由发行流程确定
 > **范围**：`zen-personal` 本地交互会话中的本地 stdio MCP 写工具；`zen-team`、远程 HTTP/SSE、mobile、channel、scheduler、ACP、子代理行为不变
