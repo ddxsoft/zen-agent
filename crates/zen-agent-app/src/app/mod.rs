@@ -13,6 +13,7 @@ pub(crate) mod sandbox_process_bridge;
 // Task 2 establishes the authority handoff; Task 3 consumes its admission and
 // opaque continuation from the process product routes.
 pub(crate) mod constrained_process_descriptor;
+pub(crate) mod fixed_program_admission;
 pub(crate) mod mcp_stdio_admission;
 pub(crate) mod opaque_shell_admission;
 pub(crate) mod policy_tool_approval_handoff;
