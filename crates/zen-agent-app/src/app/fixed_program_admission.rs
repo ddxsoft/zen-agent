@@ -91,8 +91,41 @@ pub(crate) fn fixed_program_display_command(input_json: &str) -> Option<String> 
     Some(truncate_utf8_prefix(&raw, MAX_DISPLAY_COMMAND_BYTES))
 }
 
+pub(crate) fn extract_prepend_pure_switches(prepend_args: &[String]) -> Vec<String> {
+    let mut pure_switches = Vec::new();
+    for idx in 0..prepend_args.len() {
+        let token = &prepend_args[idx];
+        if !token.starts_with('-') || token == "-" || token == "--" || token.contains('=') {
+            continue;
+        }
+        let takes_value = prepend_args
+            .get(idx + 1)
+            .is_some_and(|next| !next.starts_with('-') || next == "-");
+        if !takes_value {
+            pure_switches.push(token.clone());
+        }
+    }
+    pure_switches
+}
+
+pub(crate) fn match_subcommand_for_program(
+    program: &ProgramRegistration,
+    argv: &[String],
+) -> Result<(String, ProgramSubcommandClass)> {
+    let pure_switches = extract_prepend_pure_switches(&program.prepend_args);
+    match_subcommand_with_switches(&program.subcommands, &pure_switches, argv)
+}
+
 pub(crate) fn match_subcommand(
     subcommands: &BTreeMap<String, ProgramSubcommandClass>,
+    argv: &[String],
+) -> Result<(String, ProgramSubcommandClass)> {
+    match_subcommand_with_switches(subcommands, &[], argv)
+}
+
+fn match_subcommand_with_switches(
+    subcommands: &BTreeMap<String, ProgramSubcommandClass>,
+    known_pure_switches: &[String],
     argv: &[String],
 ) -> Result<(String, ProgramSubcommandClass)> {
     let stop = argv
@@ -100,6 +133,37 @@ pub(crate) fn match_subcommand(
         .position(|token| token == "--")
         .unwrap_or(argv.len());
     let scan = &argv[..stop];
+    if scan.is_empty() {
+        bail!("program.subcommand_unknown");
+    }
+
+    let is_flag_token = |token: &str| token.starts_with('-') && token != "-";
+    let mut reachable = vec![false; scan.len() + 1];
+    reachable[0] = true;
+    let mut terminal_starts: Vec<usize> = Vec::new();
+    for i in 0..scan.len() {
+        if !reachable[i] {
+            continue;
+        }
+        let token = &scan[i];
+        if is_flag_token(token) {
+            reachable[i + 1] = true;
+            let is_known_switch = known_pure_switches.iter().any(|s| s == token);
+            if !token.contains('=')
+                && !is_known_switch
+                && i + 1 < scan.len()
+                && !is_flag_token(&scan[i + 1])
+            {
+                reachable[i + 2] = true;
+            }
+        } else {
+            terminal_starts.push(i);
+        }
+    }
+
+    if terminal_starts.is_empty() {
+        bail!("program.subcommand_unknown");
+    }
 
     let parsed_entries: Vec<(&str, ProgramSubcommandClass, Vec<&str>)> = subcommands
         .iter()
@@ -109,27 +173,37 @@ pub(crate) fn match_subcommand(
         })
         .collect();
 
-    let mut matches: Vec<(&str, ProgramSubcommandClass, usize)> = Vec::new();
-    for i in 0..scan.len() {
-        if scan[i].starts_with('-') {
-            continue;
-        }
+    let matches_at = |start: usize| -> Vec<(&str, ProgramSubcommandClass, usize)> {
+        let mut out = Vec::new();
         for (key, class, key_tokens) in &parsed_entries {
-            if key_tokens.is_empty() || i + key_tokens.len() > scan.len() {
+            if key_tokens.is_empty() || start + key_tokens.len() > scan.len() {
                 continue;
             }
-            let slice = &scan[i..i + key_tokens.len()];
-            if slice.iter().all(|t| !t.starts_with('-'))
+            let slice = &scan[start..start + key_tokens.len()];
+            if slice.iter().all(|t| !is_flag_token(t))
                 && slice
                     .iter()
                     .zip(key_tokens.iter())
                     .all(|(arg, expected)| arg.as_str() == *expected)
             {
-                matches.push((*key, *class, key_tokens.len()));
+                out.push((*key, *class, key_tokens.len()));
             }
         }
+        out
+    };
+
+    if terminal_starts.len() > 1 {
+        let any_match = terminal_starts
+            .iter()
+            .any(|start| !matches_at(*start).is_empty());
+        if any_match {
+            bail!("program.subcommand_ambiguous");
+        }
+        bail!("program.subcommand_unknown");
     }
 
+    let start = terminal_starts[0];
+    let matches = matches_at(start);
     let Some(max_len) = matches.iter().map(|m| m.2).max() else {
         bail!("program.subcommand_unknown");
     };
@@ -152,6 +226,17 @@ pub(crate) fn match_subcommand(
     Ok((matched_key.to_owned(), selected_class))
 }
 
+pub(crate) fn match_subcommand_read_only_for_program(
+    program: &ProgramRegistration,
+    argv: &[String],
+) -> Option<String> {
+    match match_subcommand_for_program(program, argv) {
+        Ok((key, ProgramSubcommandClass::Read)) => Some(key),
+        _ => None,
+    }
+}
+
+#[allow(dead_code)]
 pub(crate) fn match_subcommand_read_only(
     subcommands: &BTreeMap<String, ProgramSubcommandClass>,
     argv: &[String],
@@ -178,7 +263,7 @@ pub(crate) fn prepare_fixed_program(
     let backend = context.attestation.backend();
     ensure!(
         matches!(backend, BackendKind::LinuxNative | BackendKind::WindowsNative),
-        "program.native_local_required"
+        "program.backend_unsupported"
     );
 
     let input: FixedProgramInput =
@@ -214,7 +299,7 @@ pub(crate) fn prepare_fixed_program(
     }
 
     scan_denied_flags(&program.denied_flags, &input.argv)?;
-    let (subcommand, classification) = match_subcommand(&program.subcommands, &input.argv)?;
+    let (subcommand, classification) = match_subcommand_for_program(program, &input.argv)?;
     if classification == ProgramSubcommandClass::Write {
         bail!("program.write_disabled");
     }
@@ -416,6 +501,21 @@ fn validate_model_argv(argv: &[String]) -> Result<()> {
     Ok(())
 }
 
+fn is_symlink_or_reparse(meta: &std::fs::Metadata) -> bool {
+    if meta.file_type().is_symlink() {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+        if (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
+            return true;
+        }
+    }
+    false
+}
+
 fn verify_executable_live(
     program: &ProgramRegistration,
     backend: BackendKind,
@@ -423,7 +523,7 @@ fn verify_executable_live(
     let exe_path = Path::new(&program.executable);
     let meta = std::fs::symlink_metadata(exe_path).map_err(|_| anyhow::anyhow!("program.executable_changed"))?;
     ensure!(
-        !meta.file_type().is_symlink() && meta.is_file(),
+        !is_symlink_or_reparse(&meta) && meta.is_file(),
         "program.executable_changed"
     );
     let exec_canonical =
@@ -450,7 +550,7 @@ fn resolve_cwd_under_root(auth_canonical: &Path, cwd_relative: &str) -> Result<P
                 let meta = std::fs::symlink_metadata(&current)
                     .map_err(|_| anyhow::anyhow!("program.cwd_escape"))?;
                 ensure!(
-                    !meta.file_type().is_symlink() && meta.is_dir(),
+                    !is_symlink_or_reparse(&meta) && meta.is_dir(),
                     "program.cwd_escape"
                 );
             }
@@ -532,6 +632,9 @@ fn path_is_inside(candidate: &Path, root: &Path) -> bool {
     {
         let cand_lower = cand_norm.to_ascii_lowercase();
         let root_lower = root_norm.to_ascii_lowercase();
+        if root_lower.ends_with('/') {
+            return cand_lower.starts_with(&root_lower);
+        }
         return cand_lower == root_lower
             || cand_lower
                 .strip_prefix(&root_lower)
@@ -539,6 +642,9 @@ fn path_is_inside(candidate: &Path, root: &Path) -> bool {
     }
     #[cfg(not(windows))]
     {
+        if root_norm.ends_with('/') {
+            return cand_norm.starts_with(&root_norm);
+        }
         cand_norm == root_norm
             || cand_norm
                 .strip_prefix(&root_norm)
@@ -579,12 +685,30 @@ fn build_final_argv(
             all_prepend_flag_names.insert(token.clone());
             let takes_value = prepend_args
                 .get(idx + 1)
-                .is_some_and(|next| !next.starts_with('-'));
+                .is_some_and(|next| !next.starts_with('-') || next == "-");
             if !takes_value {
                 pure_switches.insert(token.as_str());
             }
         }
     }
+
+    let has_flag_conflict = |flag_name: &str| -> bool {
+        if all_prepend_flag_names.contains(flag_name) {
+            return true;
+        }
+        if let Some(stem) = flag_name.strip_prefix("--no-") {
+            let positive = format!("--{stem}");
+            if all_prepend_flag_names.contains(&positive) {
+                return true;
+            }
+        } else if let Some(stem) = flag_name.strip_prefix("--") {
+            let negated = format!("--no-{stem}");
+            if all_prepend_flag_names.contains(&negated) {
+                return true;
+            }
+        }
+        false
+    };
 
     let mut final_argv = Vec::with_capacity(1 + prepend_args.len() + model_argv.len());
     final_argv.push(exec_display.to_owned());
@@ -602,12 +726,9 @@ fn build_final_argv(
                 continue;
             }
             if let Some((flag, _)) = token.split_once('=') {
-                ensure!(
-                    !all_prepend_flag_names.contains(flag),
-                    "program.flag_conflict"
-                );
-            } else if all_prepend_flag_names.contains(token.as_str()) {
-                bail!("program.flag_conflict");
+                ensure!(!has_flag_conflict(flag), "program.flag_conflict");
+            } else if token.starts_with('-') && token != "-" {
+                ensure!(!has_flag_conflict(token), "program.flag_conflict");
             }
         }
         final_argv.push(token.clone());
@@ -799,12 +920,13 @@ mod tests {
         subcommands.insert("doctor".to_owned(), ProgramSubcommandClass::Read);
         subcommands.insert("pipeline status".to_owned(), ProgramSubcommandClass::Read);
         subcommands.insert("shot generate".to_owned(), ProgramSubcommandClass::Write);
+        subcommands.insert("deploy".to_owned(), ProgramSubcommandClass::Write);
 
-        let before = vec![
-            "--project".to_owned(),
-            "p1".to_owned(),
+        let eq_flag_before = vec![
+            "--project=p1".to_owned(),
             "pipeline".to_owned(),
             "status".to_owned(),
+            "pipe_12".to_owned(),
         ];
         let after = vec![
             "pipeline".to_owned(),
@@ -813,32 +935,100 @@ mod tests {
             "p1".to_owned(),
         ];
         assert_eq!(
-            match_subcommand(&subcommands, &before).expect("before"),
+            match_subcommand(&subcommands, &eq_flag_before).expect("eq flag before"),
             ("pipeline status".to_owned(), ProgramSubcommandClass::Read)
         );
         assert_eq!(
             match_subcommand(&subcommands, &after).expect("after"),
             ("pipeline status".to_owned(), ProgramSubcommandClass::Read)
         );
+        assert_eq!(
+            match_subcommand(&subcommands, &["--json".to_owned(), "doctor".to_owned()])
+                .expect("single switch before single-token subcommand"),
+            ("doctor".to_owned(), ProgramSubcommandClass::Read)
+        );
 
-        let spoofed_write = vec![
+        // Exploit A: Write subcommand followed by flags and a longer Read subcommand name as argument.
+        let exploit_a = vec![
+            "deploy".to_owned(),
+            "--name".to_owned(),
+            "pipeline".to_owned(),
+            "status".to_owned(),
+        ];
+        assert_eq!(
+            match_subcommand(&subcommands, &exploit_a).expect("must match anchored deploy"),
+            ("deploy".to_owned(), ProgramSubcommandClass::Write)
+        );
+
+        // Exploit A2: Unregistered subcommand smuggling a Read subcommand as flag value.
+        let exploit_a2 = vec![
+            "unregistered".to_owned(),
+            "--name".to_owned(),
+            "pipeline".to_owned(),
+            "status".to_owned(),
+        ];
+        let err_a2 = match_subcommand(&subcommands, &exploit_a2)
+            .err()
+            .expect("unregistered must fail")
+            .to_string();
+        assert!(err_a2.contains("program.subcommand_unknown"), "got: {err_a2}");
+
+        // Exploit B: Bare flag consuming Read subcommand token while real subcommand is unregistered.
+        let exploit_b = vec![
+            "--project".to_owned(),
+            "doctor".to_owned(),
+            "unregistered-cmd".to_owned(),
+        ];
+        let err_b = match_subcommand(&subcommands, &exploit_b)
+            .err()
+            .expect("exploit B must be ambiguous")
+            .to_string();
+        assert!(err_b.contains("program.subcommand_ambiguous"), "got: {err_b}");
+
+        // Exploit B2: Bare flag before Read token and Write subcommand.
+        let exploit_b2 = vec![
             "--project".to_owned(),
             "doctor".to_owned(),
             "shot".to_owned(),
             "generate".to_owned(),
         ];
-        assert_eq!(
-            match_subcommand(&subcommands, &spoofed_write).expect("longest wins"),
-            ("shot generate".to_owned(), ProgramSubcommandClass::Write)
+        let err_b2 = match_subcommand(&subcommands, &exploit_b2)
+            .err()
+            .expect("exploit B2 must be ambiguous")
+            .to_string();
+        assert!(err_b2.contains("program.subcommand_ambiguous"), "got: {err_b2}");
+
+        // Exploit B3: Bare flag before 2-token Read subcommand where second token could be executed.
+        let exploit_b3 = vec![
+            "--project".to_owned(),
+            "pipeline".to_owned(),
+            "status".to_owned(),
+            "pipe_12".to_owned(),
+        ];
+        let err_b3 = match_subcommand(&subcommands, &exploit_b3)
+            .err()
+            .expect("exploit B3 must be ambiguous")
+            .to_string();
+        assert!(err_b3.contains("program.subcommand_ambiguous"), "got: {err_b3}");
+
+        // Attack C: Known pure switch (--json) followed by unregistered command smuggling Read subcommand.
+        let attack_c = vec![
+            "--json".to_owned(),
+            "nuke".to_owned(),
+            "pipeline".to_owned(),
+            "status".to_owned(),
+        ];
+        let err_c = match_subcommand(&subcommands, &attack_c)
+            .err()
+            .expect("attack C must fail")
+            .to_string();
+        assert!(
+            err_c.contains("program.subcommand_unknown")
+                || err_c.contains("program.subcommand_ambiguous"),
+            "got: {err_c}"
         );
 
-        let ambiguous = vec![
-            "--project".to_owned(),
-            "doctor".to_owned(),
-            "pipeline".to_owned(),
-            "doctor".to_owned(),
-        ];
-        // Wait: "doctor" is length 1, repeated or ambiguous distinct equal-length subcommands:
+        // Two equal-length subcommands after bare flag.
         subcommands.insert("status".to_owned(), ProgramSubcommandClass::Read);
         let two_equal_len = vec!["--flag".to_owned(), "doctor".to_owned(), "status".to_owned()];
         let err = match_subcommand(&subcommands, &two_equal_len)
@@ -846,7 +1036,57 @@ mod tests {
             .expect("ambiguous")
             .to_string();
         assert!(err.contains("program.subcommand_ambiguous"), "got: {err}");
-        let _ = ambiguous;
+    }
+
+    #[test]
+    fn build_final_argv_treats_dash_value_as_valued_and_rejects_negation_conflicts() {
+        let valued_dash = vec!["--output".to_owned(), "-".to_owned()];
+        let conflict_val = build_final_argv(
+            "anim",
+            &valued_dash,
+            &["--output".to_owned(), "other".to_owned(), "doctor".to_owned()],
+        )
+        .err()
+        .expect("--output with '-' value must not be deduplicated as pure switch")
+        .to_string();
+        assert!(
+            conflict_val.contains("program.flag_conflict"),
+            "got: {conflict_val}"
+        );
+
+        let switches = vec!["--json".to_owned(), "--no-color".to_owned()];
+        let neg_err = build_final_argv(
+            "anim",
+            &switches,
+            &["--no-json".to_owned(), "doctor".to_owned()],
+        )
+        .err()
+        .expect("--no-json must conflict with --json")
+        .to_string();
+        assert!(neg_err.contains("program.flag_conflict"), "got: {neg_err}");
+
+        let pos_err = build_final_argv(
+            "anim",
+            &switches,
+            &["--color".to_owned(), "doctor".to_owned()],
+        )
+        .err()
+        .expect("--color must conflict with --no-color")
+        .to_string();
+        assert!(pos_err.contains("program.flag_conflict"), "got: {pos_err}");
+    }
+
+    #[test]
+    fn path_is_inside_handles_root_directories() {
+        #[cfg(windows)]
+        {
+            assert!(path_is_inside(Path::new(r"C:\sub\dir"), Path::new(r"C:\")));
+            assert!(!path_is_inside(Path::new(r"D:\sub\dir"), Path::new(r"C:\")));
+        }
+        #[cfg(not(windows))]
+        {
+            assert!(path_is_inside(Path::new("/a/b"), Path::new("/")));
+        }
     }
 
     #[test]

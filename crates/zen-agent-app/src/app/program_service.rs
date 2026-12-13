@@ -8,7 +8,7 @@ use zen_agent_domain::{
 };
 
 use crate::{
-    app::fixed_program_admission::match_subcommand_read_only,
+    app::fixed_program_admission::match_subcommand_read_only_for_program,
     sandbox_execution::CoordinatedOneShotResult,
 };
 
@@ -160,18 +160,21 @@ fn extract_next_read(reg: &ProgramRegistration, parsed: &serde_json::Value) -> O
     for item in actions {
         let candidate_tokens = match item {
             serde_json::Value::Object(obj) => {
-                if let Some(args) = obj.get("args").and_then(|v| v.as_array()) {
-                    let tokens: Vec<String> = args
+                if let Some(args_val) = obj.get("args") {
+                    let Some(args) = args_val.as_array() else {
+                        continue;
+                    };
+                    let Some(tokens) = args
                         .iter()
-                        .filter_map(|v| v.as_str().map(ToOwned::to_owned))
-                        .collect();
-                    if !tokens.is_empty() {
-                        tokens
-                    } else if let Some(cmd) = obj.get("command").and_then(|v| v.as_str()) {
-                        tokenize_action_string(reg, cmd)
-                    } else {
-                        Vec::new()
+                        .map(|v| v.as_str().map(ToOwned::to_owned))
+                        .collect::<Option<Vec<String>>>()
+                    else {
+                        continue;
+                    };
+                    if tokens.is_empty() {
+                        continue;
                     }
+                    tokens
                 } else if let Some(cmd) = obj.get("command").and_then(|v| v.as_str()) {
                     tokenize_action_string(reg, cmd)
                 } else {
@@ -184,7 +187,7 @@ fn extract_next_read(reg: &ProgramRegistration, parsed: &serde_json::Value) -> O
         if candidate_tokens.is_empty() {
             continue;
         }
-        if let Some(matched) = match_subcommand_read_only(&reg.subcommands, &candidate_tokens) {
+        if let Some(matched) = match_subcommand_read_only_for_program(reg, &candidate_tokens) {
             return Some(matched);
         }
     }
@@ -206,10 +209,26 @@ fn is_program_prefix_token(reg: &ProgramRegistration, token: &str) -> bool {
         return true;
     }
     let exe = Path::new(&reg.executable);
-    if exe.file_name().and_then(|s| s.to_str()) == Some(token) {
+    let matches_component = |actual: &str| -> bool {
+        #[cfg(windows)]
+        {
+            actual.eq_ignore_ascii_case(token)
+        }
+        #[cfg(not(windows))]
+        {
+            actual == token
+        }
+    };
+    if exe
+        .file_name()
+        .and_then(|s| s.to_str())
+        .is_some_and(matches_component)
+    {
         return true;
     }
-    exe.file_stem().and_then(|s| s.to_str()) == Some(token)
+    exe.file_stem()
+        .and_then(|s| s.to_str())
+        .is_some_and(matches_component)
 }
 
 fn utf8_head_prefix(bytes: &[u8], max_bytes: usize) -> String {
@@ -550,5 +569,34 @@ mod tests {
         assert!(prefix.starts_with("prefix-"));
         assert!(tail.len() <= 2048);
         assert!(tail.ends_with("尾"));
+    }
+
+    #[test]
+    fn next_actions_rejects_args_containing_non_string_elements() {
+        let reg = anim_registration(ProgramEnvelopeMode::JsonEnvelope);
+        let stdout = serde_json::json!({
+            "schemaVersion": "animation.cli.result/v1",
+            "status": "blocked",
+            "nextActions": [
+                {"command": "anim", "args": [123, "pipeline", "status"]},
+                {"command": "anim", "args": ["doctor"]}
+            ]
+        })
+        .to_string();
+        let projected = project_fixed_program_result(FixedProgramProjectionInput {
+            registration: &reg,
+            registry_digest: &registry_digest(),
+            subcommand: "doctor",
+            classification: ProgramSubcommandClass::Read,
+            exit_code: 0,
+            timed_out: false,
+            stdout: stdout.as_bytes(),
+            stderr: b"",
+            stdout_truncated: false,
+            stderr_truncated: false,
+            redacted_secret_count: 0,
+            elapsed_ms: 4,
+        });
+        assert_eq!(projected["next_read"], "doctor");
     }
 }

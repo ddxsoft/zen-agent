@@ -29,9 +29,11 @@ use crate::{
 };
 
 mod admission_gate;
+mod admission_helpers;
 mod catalog_resolver;
 mod container_dispatcher;
 mod diagnostics_reader;
+mod fixed_program_gate;
 #[cfg(test)]
 mod tests;
 

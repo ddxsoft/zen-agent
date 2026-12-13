@@ -217,7 +217,8 @@ impl ToolService {
     )> {
         use crate::app::{
             fixed_program_admission::{
-                fixed_program_tool_descriptor_digest, match_subcommand, FixedProgramInput,
+                fixed_program_tool_descriptor_digest, match_subcommand_for_program,
+                FixedProgramInput,
             },
             program_service::project_coordinated_fixed_program_result,
         };
@@ -250,7 +251,7 @@ impl ToolService {
 
         let input: FixedProgramInput = serde_json::from_str(continuation.input_json())?;
         anyhow::ensure!(input.program_id == reg.id, "program.not_found");
-        let (subcommand, classification) = match_subcommand(&reg.subcommands, &input.argv)?;
+        let (subcommand, classification) = match_subcommand_for_program(reg, &input.argv)?;
         anyhow::ensure!(
             classification == ProgramSubcommandClass::Read,
             "program.write_disabled"
@@ -278,12 +279,40 @@ impl ToolService {
         }
 
         let started_at = std::time::Instant::now();
-        let coordinated = bridge
-            .execute_program_one_shot(request)
-            .await
-            .map_err(anyhow::Error::from)?;
+        let exec_res = bridge.execute_program_one_shot(request).await;
         let elapsed_ms = started_at.elapsed().as_millis().min(u64::MAX as u128) as u64;
-        let timed_out = coordinated.output.exit_code() == 124;
+        let coordinated = match exec_res {
+            Ok(coordinated) => coordinated,
+            Err(err) => {
+                if let Some((session_id, next_seq)) = audit_session {
+                    let finished_payload = serde_json::json!({
+                        "execution_id": plan.execution_id().to_string(),
+                        "program_id": reg.id,
+                        "subcommand": subcommand,
+                        "classification": classification.as_str(),
+                        "outcome": "failed",
+                        "reason_code": err.reason_code(),
+                        "exit_code": serde_json::Value::Null,
+                        "timed_out": false,
+                        "redacted_secret_count": 0,
+                        "elapsed_ms": elapsed_ms,
+                        "registry_digest": snapshot.registry_digest.as_str(),
+                    })
+                    .to_string();
+                    self.deps
+                        .journal
+                        .append(
+                            session_id,
+                            next_seq,
+                            RuntimeEventKind::ProgramRunFinished,
+                            finished_payload,
+                        )
+                        .await?;
+                }
+                return Err(anyhow::Error::from(err));
+            }
+        };
+        let timed_out = coordinated.output.timed_out();
 
         let projected = project_coordinated_fixed_program_result(
             reg,

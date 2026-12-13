@@ -1291,7 +1291,10 @@ impl SandboxRuntimePort for NativeLocalSandboxRuntime {
             truncated.load(Ordering::Acquire),
             request.max_output_bytes(),
         )
-        .map(|res| res.with_redacted_secret_count(redacted_secret_count))
+        .map(|res| {
+            res.with_redacted_secret_count(redacted_secret_count)
+                .with_timed_out(timed_out)
+        })
     }
 
     async fn collect_successful_output_candidate(

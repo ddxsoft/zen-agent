@@ -264,6 +264,7 @@ async fn fixed_program_executes_injects_secrets_in_memory_and_redacts_output() {
         .await
         .expect("activate fixed program");
     assert_eq!(result.exit_code(), 0);
+    assert!(!result.timed_out());
     let stdout = String::from_utf8_lossy(result.stdout());
     let stderr = String::from_utf8_lossy(result.stderr());
     assert!(stdout.contains("CFG=/tmp/anim-cfg"), "stdout={stdout}");

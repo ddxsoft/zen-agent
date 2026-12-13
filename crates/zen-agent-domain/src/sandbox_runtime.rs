@@ -1407,6 +1407,7 @@ pub struct SandboxExecResult {
     stderr: Vec<u8>,
     truncated: bool,
     redacted_secret_count: usize,
+    timed_out: bool,
 }
 
 impl SandboxExecResult {
@@ -1434,11 +1435,17 @@ impl SandboxExecResult {
             stderr,
             truncated,
             redacted_secret_count: 0,
+            timed_out: false,
         })
     }
 
     pub const fn with_redacted_secret_count(mut self, count: usize) -> Self {
         self.redacted_secret_count = count;
+        self
+    }
+
+    pub const fn with_timed_out(mut self, timed_out: bool) -> Self {
+        self.timed_out = timed_out;
         self
     }
 
@@ -1456,6 +1463,9 @@ impl SandboxExecResult {
     }
     pub const fn redacted_secret_count(&self) -> usize {
         self.redacted_secret_count
+    }
+    pub const fn timed_out(&self) -> bool {
+        self.timed_out
     }
 }
 

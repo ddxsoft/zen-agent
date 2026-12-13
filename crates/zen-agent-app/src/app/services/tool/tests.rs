@@ -743,3 +743,392 @@ async fn admit_fixed_program_enforces_visibility_session_reuse_and_audit_events(
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn fixed_program_direct_call_without_native_backend_returns_backend_unsupported_and_unclassified_hides_tool(
+) -> anyhow::Result<()> {
+    use std::collections::BTreeMap;
+    use std::sync::Arc;
+    use zen_agent_adapters::{
+        normalize_native_display_path, InMemoryProgramRegistry, NativeAndLegacyToolExecutor,
+        StaticExtensionCatalog, StaticToolRegistry, StubChatModel,
+    };
+    use zen_agent_domain::{
+        ApprovalSource, ApprovalTtlPolicy, ExecutionOrigin, PersonalBudgetLimit,
+        ProgramContractSpec, ProgramRegistration, ProgramRegistrySnapshot, ProgramSubcommandClass,
+        SecurityDigest, SessionLifecycleState, SessionRecord, TaskId, TaskLifecycleState,
+        TaskRecord,
+    };
+    use zen_agent_ports::{RuntimeEventStorePort, SessionStorePort, TaskStorePort};
+
+    let dir = tempfile::tempdir()?;
+    let workspace = dir.path().join("workspace");
+    let bin_dir = dir.path().join("bin");
+    std::fs::create_dir_all(&workspace)?;
+    std::fs::create_dir_all(&bin_dir)?;
+    let exe = bin_dir.join(if cfg!(windows) { "anim.exe" } else { "anim" });
+    std::fs::write(&exe, b"dummy-bin")?;
+
+    let ttl = ApprovalTtlPolicy::new(600, 28_800, 86_400)?;
+    let store = SqliteRuntimeStateStore::connect_in_memory_with_authority(ttl).await?;
+    let sha = SecurityDigest::parse(
+        "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+    )?;
+    let reg = ProgramRegistration {
+        id: "anim".to_owned(),
+        display_name: "Animation CLI".to_owned(),
+        executable: normalize_native_display_path(&exe),
+        executable_sha256: sha.clone(),
+        cwd_relative: ".".to_owned(),
+        allowed_origins: vec![ExecutionOrigin::LocalInteractive, ExecutionOrigin::Acp],
+        config_dir: None,
+        timeout_secs: 30,
+        max_output_bytes: 65_536,
+        max_stdin_bytes: 4_096,
+        max_file_size_bytes: 16 * 1024 * 1024,
+        prepend_args: Vec::new(),
+        denied_flags: Vec::new(),
+        pass_env_allowlist: Vec::new(),
+        network: Vec::new(),
+        read_session_grant_allowed: true,
+        env: BTreeMap::new(),
+        secret_env: BTreeMap::new(),
+        subcommands: BTreeMap::from([("doctor".to_owned(), ProgramSubcommandClass::Read)]),
+        contract: ProgramContractSpec::default(),
+        exit_codes: BTreeMap::new(),
+    };
+    let program_registry = Arc::new(InMemoryProgramRegistry::new(ProgramRegistrySnapshot {
+        registry_digest: sha,
+        programs: BTreeMap::from([("anim".to_owned(), reg)]),
+        diagnostics: Vec::new(),
+    }));
+
+    // No sandbox_process_bridge (or non-native backend) => direct call must fail with program.backend_unsupported.
+    let options = crate::app::composition::RuntimeOptions {
+        program_registry: Some(program_registry.clone()),
+        ..crate::app::composition::RuntimeOptions::default()
+    };
+    let arch = crate::app::runtime_builder::build_sqlite_runtime_architecture_with_tooling(
+        store.clone(),
+        workspace.clone(),
+        StaticToolRegistry::for_v0_17_m2_with_skill_discovery(true),
+        NativeAndLegacyToolExecutor::for_p4_m3(),
+        StubChatModel::default(),
+        StaticExtensionCatalog::for_p5_m1(),
+        PersonalBudgetLimit::unlimited_session(),
+        options,
+    )
+    .await?;
+    let tool_service = arch.tool_service();
+    let now = OffsetDateTime::now_utc();
+    let session = store
+        .create_session(SessionRecord {
+            owner_id: zen_agent_domain::UserId::local_single_user(),
+            project_id: None,
+            repository_binding_id: None,
+            repository_binding_version: None,
+            base_sha: None,
+            head_branch: None,
+            session_id: zen_agent_domain::SessionId(Uuid::new_v4()),
+            workspace_id: "ws-no-native".to_owned(),
+            authorization_root: workspace.clone(),
+            working_directory: workspace.clone(),
+            lifecycle_state: SessionLifecycleState::Idle,
+            created_at: now,
+            updated_at: now,
+        })
+        .await?;
+    let task = store
+        .create_task(TaskRecord {
+            task_id: TaskId(Uuid::new_v4()),
+            session_id: session.session_id.clone(),
+            turn_id: Uuid::new_v4().to_string(),
+            workspace_id: session.workspace_id.clone(),
+            input_text: "run anim doctor".to_owned(),
+            lifecycle_state: TaskLifecycleState::Executing,
+            created_at: now,
+            updated_at: now,
+        })
+        .await?;
+
+    let outcome = tool_service
+        .execute_registered_tool_request(
+            None,
+            session.clone(),
+            task,
+            crate::task::workflow::tool_calls::ParsedToolPrompt {
+                requested_tool_name: "native.program.run".to_owned(),
+                input_json: serde_json::json!({"program_id": "anim", "argv": ["doctor"]})
+                    .to_string(),
+                provider_tool_call_id: Some("call-backend".to_owned()),
+            },
+            1,
+            "tool_prompt".to_owned(),
+            ApprovalSource::ExistingClient,
+        )
+        .await?;
+    match outcome {
+        crate::app::core_types::ToolCallExecutionOutcome::Failed(failed) => {
+            assert_eq!(failed.message, "program.backend_unsupported");
+        }
+        other => panic!("expected Failed(program.backend_unsupported), got {other:?}"),
+    }
+    let events = store.list_session_events(&session.session_id).await?;
+    assert!(
+        events
+            .iter()
+            .any(|e| e.payload_json.contains("program.backend_unsupported")),
+        "expected audit event containing program.backend_unsupported"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn fixed_program_continuation_emits_finished_event_when_one_shot_execution_errors(
+) -> anyhow::Result<()> {
+    use std::collections::BTreeMap;
+    use std::sync::Arc;
+    use zen_agent_adapters::{
+        current_host_native_backend, inspect_native_resource_identity,
+        normalize_native_display_path, InMemoryProgramRegistry, InMemoryProtectedSecretBackend,
+        NativeAndLegacyToolExecutor, NativeLocalSandboxConfig, NativeLocalSandboxRuntime,
+        ProtectedProgramSecretResolver, SqliteApprovalAuthorityStore, StaticExtensionCatalog,
+        StaticToolRegistry, StubChatModel,
+    };
+    use zen_agent_domain::{
+        ApprovalTtlPolicy, ApprovalScope, BackendGeneration, ExecutionOrigin, PersonalBudgetLimit,
+        ProgramContractSpec, ProgramRegistration, ProgramRegistrySnapshot, ProgramSubcommandClass,
+        RuntimeEventKind, SecurityDigest, SessionLifecycleState, SessionRecord, TaskId,
+        TaskLifecycleState, TaskRecord,
+    };
+    use zen_agent_ports::{
+        ApprovalAuthorityStorePort, ApprovalDecision, DecideScopedApprovalCommand,
+        RuntimeEventStorePort, SessionStorePort, TaskStorePort,
+    };
+
+    let dir = tempfile::tempdir()?;
+    let workspace = dir.path().join("workspace");
+    let bin_dir = dir.path().join("bin");
+    std::fs::create_dir_all(&workspace)?;
+    std::fs::create_dir_all(&bin_dir)?;
+    let exe_src = std::env::current_exe()?;
+    let exe_path = bin_dir.join(if cfg!(windows) { "anim.exe" } else { "anim" });
+    std::fs::copy(&exe_src, &exe_path)?;
+    let exe_sha = inspect_native_resource_identity(&exe_path, current_host_native_backend())?
+        .content_digest()
+        .expect("sha")
+        .clone();
+
+    let db_path = dir.path().join("runtime.sqlite3");
+    let db_url = format!("sqlite://{}", db_path.to_string_lossy().replace('\\', "/"));
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let ttl = ApprovalTtlPolicy::new(600, 3600, 3600)?;
+    let authority_db = dir.path().join("authority.sqlite3");
+    let _ = zen_agent_adapters::migrate_approval_authority_v0200(&authority_db).await?;
+    let authority = Arc::new(
+        SqliteApprovalAuthorityStore::connect_v0200_fenced(&authority_db, ttl.clone()).await?,
+    );
+    let authority_port: Arc<dyn ApprovalAuthorityStorePort> = authority.clone();
+
+    let digest_a = SecurityDigest::parse(
+        "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+    )?;
+    let reg = ProgramRegistration {
+        id: "anim".to_owned(),
+        display_name: "Animation CLI".to_owned(),
+        executable: normalize_native_display_path(&exe_path),
+        executable_sha256: exe_sha,
+        cwd_relative: ".".to_owned(),
+        allowed_origins: vec![ExecutionOrigin::LocalInteractive, ExecutionOrigin::Acp],
+        config_dir: None,
+        timeout_secs: 30,
+        max_output_bytes: 65_536,
+        max_stdin_bytes: 4_096,
+        max_file_size_bytes: 16 * 1024 * 1024,
+        prepend_args: Vec::new(),
+        denied_flags: Vec::new(),
+        pass_env_allowlist: Vec::new(),
+        network: Vec::new(),
+        read_session_grant_allowed: false,
+        env: BTreeMap::new(),
+        secret_env: BTreeMap::new(),
+        subcommands: BTreeMap::from([("doctor".to_owned(), ProgramSubcommandClass::Read)]),
+        contract: ProgramContractSpec::default(),
+        exit_codes: BTreeMap::new(),
+    };
+    let program_registry = Arc::new(InMemoryProgramRegistry::new(ProgramRegistrySnapshot {
+        registry_digest: digest_a,
+        programs: BTreeMap::from([("anim".to_owned(), reg)]),
+        diagnostics: Vec::new(),
+    }));
+    let secret_resolver = Arc::new(ProtectedProgramSecretResolver::new(
+        InMemoryProtectedSecretBackend::default(),
+    ));
+    let native_runtime = Arc::new(
+        NativeLocalSandboxRuntime::new(
+            NativeLocalSandboxConfig::for_current_host(),
+            BackendGeneration::new(1)?,
+        )?
+        .with_program_runtime(program_registry.clone(), secret_resolver),
+    );
+    let bridge = crate::app::sandbox_process_bootstrap::install_recovered_bridge(
+        authority_port.clone(),
+        native_runtime,
+        Arc::new(zen_agent_adapters::NativeLocalOutputBroker),
+    )
+    .await?;
+    let handoff = Arc::new(
+        crate::app::scoped_approval_handoff::ScopedApprovalHandoff::new(
+            authority_port.clone(),
+            ttl.clone(),
+        ),
+    );
+
+    let arch = crate::app::runtime_builder::build_sqlite_runtime_architecture_with_tooling(
+        store.clone(),
+        workspace.clone(),
+        StaticToolRegistry::for_v0_17_m2_with_skill_discovery(true),
+        NativeAndLegacyToolExecutor::for_p4_m3(),
+        StubChatModel::default(),
+        StaticExtensionCatalog::for_p5_m1(),
+        PersonalBudgetLimit::unlimited_session(),
+        crate::app::composition::RuntimeOptions {
+            sandbox_process_bridge: Some(bridge),
+            scoped_approval_handoff: Some(handoff.clone()),
+            program_registry: Some(program_registry),
+            ..crate::app::composition::RuntimeOptions::default()
+        },
+    )
+    .await?;
+    let tool_service = arch.tool_service();
+    let now = OffsetDateTime::now_utc();
+    let session = store
+        .create_session(SessionRecord {
+            owner_id: zen_agent_domain::UserId::local_single_user(),
+            project_id: None,
+            repository_binding_id: None,
+            repository_binding_version: None,
+            base_sha: None,
+            head_branch: None,
+            session_id: zen_agent_domain::SessionId(Uuid::new_v4()),
+            workspace_id: "ws-err-audit".to_owned(),
+            authorization_root: workspace.clone(),
+            working_directory: workspace.clone(),
+            lifecycle_state: SessionLifecycleState::Idle,
+            created_at: now,
+            updated_at: now,
+        })
+        .await?;
+    let task = store
+        .create_task(TaskRecord {
+            task_id: TaskId(Uuid::new_v4()),
+            session_id: session.session_id.clone(),
+            turn_id: Uuid::new_v4().to_string(),
+            workspace_id: session.workspace_id.clone(),
+            input_text: "run anim doctor".to_owned(),
+            lifecycle_state: TaskLifecycleState::Executing,
+            created_at: now,
+            updated_at: now,
+        })
+        .await?;
+    let prog_spec = tool_service
+        .resolve_registered_tool(&session, "native.program.run", None)
+        .await?
+        .expect("native.program.run");
+    let unclassified_session = store
+        .create_session(SessionRecord {
+            owner_id: zen_agent_domain::UserId(Uuid::new_v4()),
+            project_id: None,
+            repository_binding_id: None,
+            repository_binding_version: None,
+            base_sha: None,
+            head_branch: None,
+            session_id: zen_agent_domain::SessionId(Uuid::new_v4()),
+            workspace_id: "ws-err-audit".to_owned(),
+            authorization_root: workspace.clone(),
+            working_directory: workspace.clone(),
+            lifecycle_state: SessionLifecycleState::Idle,
+            created_at: now,
+            updated_at: now,
+        })
+        .await?;
+    assert_eq!(
+        store
+            .session_authority_restriction(&unclassified_session.session_id)
+            .await?,
+        zen_agent_domain::SessionAuthorityRestriction::Unclassified
+    );
+    let unclassified_tools = tool_service
+        .registered_tools_for_session(&unclassified_session, None)
+        .await?;
+    assert!(
+        !unclassified_tools
+            .iter()
+            .any(|t| t.name == "native.program.run"),
+        "Unclassified session origin must hide native.program.run even when native bridge is ready"
+    );
+    let prompt = crate::task::workflow::tool_calls::ParsedToolPrompt {
+        requested_tool_name: "native.program.run".to_owned(),
+        input_json: serde_json::json!({"program_id": "anim", "argv": ["doctor"]}).to_string(),
+        provider_tool_call_id: Some("call-err-audit".to_owned()),
+    };
+    let snap = match tool_service
+        .admit_fixed_program(&session, &task, &prompt, "tool_prompt", "FIXED_PROGRAM", 1)
+        .await?
+    {
+        crate::app::scoped_approval_handoff::ScopedApprovalAdmission::Waiting(s) => s,
+        _ => panic!("expected Waiting"),
+    };
+    let rec = authority
+        .get_scoped_request(&zen_agent_domain::ScopedApprovalRequestId::parse(
+            &snap.request_id,
+        )?)
+        .await?
+        .expect("record");
+    authority
+        .decide_scoped_request(DecideScopedApprovalCommand {
+            trusted_actor: None,
+            request_id: rec.request_id.clone(),
+            expected_updated_at: rec.updated_at,
+            decision: ApprovalDecision::Approve,
+            selected_scope: ApprovalScope::Once,
+            actor: "owner".to_owned(),
+            note: "approve once".to_owned(),
+            ttl_policy: ttl,
+            now: OffsetDateTime::now_utc(),
+        })
+        .await?;
+    let continuation = handoff
+        .resume_registered(&snap.request_id, OffsetDateTime::now_utc())
+        .await?;
+
+    // Tamper executable AFTER approval so native runtime fails TOCTOU inside execute_program_one_shot.
+    std::fs::write(&exe_path, b"tampered-after-approval")?;
+    let mut seq = 1i64;
+    let exec_err = tool_service
+        .execute_scoped_process_continuation(
+            &prog_spec,
+            continuation,
+            None,
+            Some((&session.session_id, &mut seq)),
+        )
+        .await;
+    assert!(exec_err.is_err(), "tampered executable must fail execution");
+
+    let events = store.list_session_events(&session.session_id).await?;
+    let started: Vec<_> = events
+        .iter()
+        .filter(|e| e.event_kind == RuntimeEventKind::ProgramRunStarted)
+        .collect();
+    let finished: Vec<_> = events
+        .iter()
+        .filter(|e| e.event_kind == RuntimeEventKind::ProgramRunFinished)
+        .collect();
+    assert_eq!(started.len(), 1);
+    assert_eq!(finished.len(), 1, "ProgramRunFinished must be emitted on error");
+    let finished_json: serde_json::Value = serde_json::from_str(&finished[0].payload_json)?;
+    assert_eq!(finished_json["outcome"], "failed");
+    assert!(finished_json["exit_code"].is_null());
+    assert_eq!(finished_json["timed_out"], false);
+    Ok(())
+}

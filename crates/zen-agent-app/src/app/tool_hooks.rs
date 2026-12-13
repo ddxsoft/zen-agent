@@ -235,6 +235,7 @@ impl PlanModeRegistry {
 pub fn is_plan_mode_allowed_tool(tool_name: &str, permission_level: &ToolPermissionLevel) -> bool {
     if tool_name == "knowledge.feedback"
         || tool_name == "native.shell.run"
+        || tool_name == "native.program.run"
         || tool_name.ends_with(".__connect")
     {
         return false;
@@ -282,5 +283,22 @@ impl ToolUseInterceptor for PlanModeGuardInterceptor {
                 input.session_id, input.tool_name
             ),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plan_mode_always_blocks_fixed_program_even_if_permission_read() {
+        assert!(!is_plan_mode_allowed_tool(
+            "native.program.run",
+            &ToolPermissionLevel::Read
+        ));
+        assert!(!is_plan_mode_allowed_tool(
+            "native.shell.run",
+            &ToolPermissionLevel::Read
+        ));
     }
 }
