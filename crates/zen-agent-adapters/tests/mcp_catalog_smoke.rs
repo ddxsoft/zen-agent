@@ -95,7 +95,7 @@ fn mcp_catalog_normalizer_maps_read_only_tools_to_tool_specs() -> Result<()> {
     let tool = &source.source.tools[0];
     assert_eq!(tool.name, "mcp.docs.search_docs");
     assert_eq!(tool.source.as_str(), "mcp");
-    assert_eq!(tool.backend.as_str(), "mcp");
+    assert_eq!(tool.backend.as_str(), "mcp_stdio");
     assert_eq!(tool.category.as_str(), "integration");
     assert_eq!(tool.permission_level.as_str(), "read");
     assert_eq!(tool.toolset, "mcp:docs");
