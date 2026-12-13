@@ -73,3 +73,7 @@ zen config external-source-trust upsert --source-kind mcp --source-id mcp.<serve
   --transport http --allow-network-egress --credential-scope mcp --permission read
 ```
 
+## Installing the animation-cli skill
+
+Ensure `SKILL.md` has `name`, `description`, `version`, and `category` — the Animation repo currently omits `version` and `category`, so the package is invalid until fixed — then copy `animation-agent-cli/skills/animation-cli/` into `<workspace>/.zen-agent/skills/animation-cli/` and verify with `zen skill packages inspect animation-cli --json` (its `data.version`). For the digest, use the local per-file manifest from the compatibility record; if a server-recorded hash is needed, follow that record's import → activate → export-package sequence. The catalog list JSON carries no `version`/`digest` field. Keep referenced files (for example `references/common.md`) inside the package directory; relative references outside the package are rejected.
+
