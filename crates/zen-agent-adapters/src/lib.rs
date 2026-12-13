@@ -61,6 +61,8 @@ mod policy;
 #[cfg(feature = "core-runtime")]
 mod program_config;
 #[cfg(feature = "core-runtime")]
+mod program_secret_store;
+#[cfg(feature = "core-runtime")]
 mod sandbox;
 #[cfg(feature = "core-runtime")]
 pub use sandbox::native_local::{
@@ -219,6 +221,11 @@ pub use policy::{
 pub use program_config::{
     load_program_registry_from_toml, parse_program_registry_toml, InMemoryProgramRegistry,
     ProgramRegistryLimits,
+};
+#[cfg(feature = "core-runtime")]
+pub use program_secret_store::{
+    program_secret_account_key, redact_sensitive_bytes, ProtectedProgramSecretResolver,
+    PROGRAM_SECRET_ACCOUNT_PREFIX,
 };
 #[cfg(feature = "core-runtime")]
 pub use sandbox::docker::{

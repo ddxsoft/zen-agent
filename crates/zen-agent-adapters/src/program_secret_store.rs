@@ -1,0 +1,262 @@
+//! Memory-only secret resolution and byte-level redaction for managed fixed programs.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
+
+use anyhow::{anyhow, ensure, Result};
+use async_trait::async_trait;
+use url::Url;
+use zen_agent_ports::SecretResolutionPort;
+use zeroize::Zeroizing;
+
+use crate::ProtectedSecretBackend;
+
+pub const PROGRAM_SECRET_ACCOUNT_PREFIX: &str = "program:";
+const REDACTED_MARKER: &[u8] = b"[REDACTED]";
+
+/// Formats the backend storage key for a fixed-program logical secret reference.
+pub fn program_secret_account_key(secret_ref: &str) -> String {
+    format!("{PROGRAM_SECRET_ACCOUNT_PREFIX}{secret_ref}")
+}
+
+/// [`SecretResolutionPort`] backed by [`ProtectedSecretBackend`], keeping secrets in [`Zeroizing`].
+#[derive(Clone)]
+pub struct ProtectedProgramSecretResolver<B: ProtectedSecretBackend> {
+    backend: B,
+}
+
+impl<B: ProtectedSecretBackend> fmt::Debug for ProtectedProgramSecretResolver<B> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ProtectedProgramSecretResolver")
+            .field("backend", &"<protected>")
+            .finish()
+    }
+}
+
+impl<B: ProtectedSecretBackend> ProtectedProgramSecretResolver<B> {
+    pub fn new(backend: B) -> Self {
+        Self { backend }
+    }
+
+    pub async fn store_secret(&self, secret_ref: &str, secret: &str) -> Result<()> {
+        ensure!(
+            is_valid_secret_ref(secret_ref),
+            "program.secret_ref_invalid: {secret_ref}"
+        );
+        ensure!(!secret.trim().is_empty(), "program secret must be non-empty");
+        self.backend
+            .set_secret(&program_secret_account_key(secret_ref), secret)
+            .await
+    }
+
+    pub async fn delete_secret(&self, secret_ref: &str) -> Result<()> {
+        ensure!(
+            is_valid_secret_ref(secret_ref),
+            "program.secret_ref_invalid: {secret_ref}"
+        );
+        self.backend
+            .delete_secret(&program_secret_account_key(secret_ref))
+            .await
+    }
+}
+
+#[async_trait]
+impl<B: ProtectedSecretBackend> SecretResolutionPort for ProtectedProgramSecretResolver<B> {
+    async fn resolve_secret(&self, secret_ref: &str) -> Result<Zeroizing<String>> {
+        if !is_valid_secret_ref(secret_ref) {
+            return Err(anyhow!("program.secret_unavailable: {secret_ref}"));
+        }
+        let key = program_secret_account_key(secret_ref);
+        let value = self
+            .backend
+            .get_secret(&key)
+            .await
+            .map_err(|_| anyhow!("program.secret_unavailable: {secret_ref}"))?
+            .ok_or_else(|| anyhow!("program.secret_unavailable: {secret_ref}"))?;
+        if value.trim().is_empty() {
+            return Err(anyhow!("program.secret_unavailable: {secret_ref}"));
+        }
+        Ok(Zeroizing::new(value))
+    }
+}
+
+/// Replaces literal secret bytes and proxy URL `userinfo` credentials with `[REDACTED]`.
+pub fn redact_sensitive_bytes(
+    bytes: &[u8],
+    secrets: &[&str],
+    env_values: &BTreeMap<String, String>,
+) -> (Vec<u8>, usize) {
+    let mut unique_needles: BTreeSet<Vec<u8>> = BTreeSet::new();
+    for secret in secrets {
+        if !secret.is_empty() {
+            unique_needles.insert(secret.as_bytes().to_vec());
+        }
+    }
+    for value in env_values.values() {
+        collect_proxy_credential_needles(value, &mut unique_needles);
+    }
+    if unique_needles.is_empty() || bytes.is_empty() {
+        return (bytes.to_vec(), 0);
+    }
+
+    let mut needles: Vec<Vec<u8>> = unique_needles.into_iter().collect();
+    needles.sort_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
+
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut pos = 0;
+    let mut count = 0;
+    while pos < bytes.len() {
+        let rest = &bytes[pos..];
+        if let Some(matched) = needles.iter().find(|needle| rest.starts_with(needle)) {
+            out.extend_from_slice(REDACTED_MARKER);
+            count += 1;
+            pos += matched.len();
+        } else {
+            out.push(bytes[pos]);
+            pos += 1;
+        }
+    }
+    (out, count)
+}
+
+fn collect_proxy_credential_needles(value: &str, needles: &mut BTreeSet<Vec<u8>>) {
+    if !value.contains("://") || !value.contains('@') {
+        return;
+    }
+    let Ok(parsed) = Url::parse(value) else {
+        return;
+    };
+    if parsed.username().is_empty() && parsed.password().is_none() {
+        return;
+    }
+    if let Some((_, after_scheme)) = value.split_once("://") {
+        let authority = after_scheme.split(['/', '?', '#']).next().unwrap_or("");
+        if let Some((raw_userinfo, _host)) = authority.rsplit_once('@') {
+            if !raw_userinfo.is_empty() {
+                needles.insert(raw_userinfo.as_bytes().to_vec());
+                if let Some((_, raw_password)) = raw_userinfo.split_once(':') {
+                    if !raw_password.is_empty() {
+                        needles.insert(raw_password.as_bytes().to_vec());
+                    }
+                }
+            }
+        }
+    }
+    if let Some(password) = parsed.password() {
+        if !password.is_empty() {
+            needles.insert(password.as_bytes().to_vec());
+        }
+    }
+}
+
+fn is_valid_secret_ref(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 128
+        && !value.contains("..")
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'.' | b'_' | b'-'))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use async_trait::async_trait;
+    use zen_agent_ports::SecretResolutionPort;
+
+    use super::*;
+    use crate::{InMemoryProtectedSecretBackend, ProtectedSecretBackend};
+
+    #[derive(Clone)]
+    struct FailingBackend;
+
+    #[async_trait]
+    impl ProtectedSecretBackend for FailingBackend {
+        async fn set_secret(&self, _account: &str, _secret: &str) -> Result<()> {
+            anyhow::bail!("keyring locked")
+        }
+        async fn get_secret(&self, _account: &str) -> Result<Option<String>> {
+            anyhow::bail!("keyring locked")
+        }
+        async fn delete_secret(&self, _account: &str) -> Result<()> {
+            anyhow::bail!("keyring locked")
+        }
+    }
+
+    #[tokio::test]
+    async fn secret_resolver_maps_missing_and_invalid_refs_to_program_secret_unavailable() {
+        let backend = InMemoryProtectedSecretBackend::default();
+        let resolver = ProtectedProgramSecretResolver::new(backend.clone());
+
+        let missing_err = resolver.resolve_secret("animation.token").await.unwrap_err();
+        assert!(
+            missing_err.to_string().contains("program.secret_unavailable"),
+            "unexpected error: {missing_err}"
+        );
+
+        let bad_ref_err = resolver.resolve_secret("../bad/ref").await.unwrap_err();
+        assert!(bad_ref_err.to_string().contains("program.secret_unavailable"));
+
+        resolver
+            .store_secret("animation.token", "tok_live_secret_98765")
+            .await
+            .unwrap();
+        let resolved = resolver.resolve_secret("animation.token").await.unwrap();
+        assert_eq!(resolved.as_str(), "tok_live_secret_98765");
+        let debug_str = format!("{resolver:?}");
+        assert!(!debug_str.contains("tok_live_secret_98765"));
+
+        backend
+            .set_secret(&program_secret_account_key("empty.token"), "   ")
+            .await
+            .unwrap();
+        let empty_err = resolver.resolve_secret("empty.token").await.unwrap_err();
+        assert!(empty_err.to_string().contains("program.secret_unavailable"));
+
+        let failing_resolver = ProtectedProgramSecretResolver::new(FailingBackend);
+        let backend_err = failing_resolver
+            .resolve_secret("animation.token")
+            .await
+            .unwrap_err();
+        assert!(backend_err.to_string().contains("program.secret_unavailable"));
+        assert!(!backend_err.to_string().contains("tok_live_secret_98765"));
+    }
+
+    #[test]
+    fn redact_sensitive_bytes_scrubs_secrets_longest_first_and_proxy_userinfo() {
+        let env_values = BTreeMap::from([(
+            "HTTPS_PROXY".to_owned(),
+            "http://alice:s3cr3t%2Bpass@proxy.local:8080".to_owned(),
+        )]);
+        let input = b"tok=abc123456 prefix=abc proxy=http://alice:s3cr3t%2Bpass@proxy.local:8080 pass=s3cr3t+pass frag=RE";
+        let (out, count) = redact_sensitive_bytes(
+            input,
+            &["abc", "abc123456", "s3cr3t+pass", "RE"],
+            &env_values,
+        );
+        let text = String::from_utf8(out).unwrap();
+        assert_eq!(
+            text,
+            "tok=[REDACTED] prefix=[REDACTED] proxy=http://[REDACTED]@proxy.local:8080 pass=[REDACTED] frag=[REDACTED]"
+        );
+        assert_eq!(count, 5);
+    }
+
+    #[test]
+    fn redact_sensitive_bytes_handles_non_utf8_and_percent_encoded_proxy_passwords() {
+        let env_values = BTreeMap::from([(
+            "HTTP_PROXY".to_owned(),
+            "http://user:raw%20pw@proxy.internal:3128".to_owned(),
+        )]);
+        let mut payload = vec![0xff, 0xfe];
+        payload.extend_from_slice(b" secret=raw%20pw ");
+        payload.push(0x80);
+        let (out, count) = redact_sensitive_bytes(&payload, &[], &env_values);
+        assert_eq!(count, 1);
+        assert!(out.starts_with(&[0xff, 0xfe]));
+        assert!(out.ends_with(&[0x80]));
+        let marker = b" secret=[REDACTED] ";
+        assert!(out.windows(marker.len()).any(|w| w == marker));
+    }
+}
