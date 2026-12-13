@@ -637,7 +637,7 @@ git commit -m "feat(mcp): expose a stable catalog digest for compatibility recor
 - Create: `docs/operations/2026-12-13-zen-agent-animation-compat-record.md`
 
 **Interfaces:**
-- Consumes: Task 4 的 `catalog_digest`、`zen --version`、`zen mcp inspect --json`、`zen skills` 输出
+- Consumes: Task 4 的 `catalog_digest`、`zen ops status --json`、`zen mcp list --json`、`zen skill packages inspect` 输出
 - Produces: 可复制的兼容记录采集命令与字段说明
 
 - [ ] **Step 1: 写文档**
@@ -648,28 +648,27 @@ git commit -m "feat(mcp): expose a stable catalog digest for compatibility recor
 每次升级任一端后采集并归档以下字段。记录只包含版本、digest 与计数，不含工具输出、凭据或配置正文。
 
 ```powershell
-zen --version
+zen ops status --json
 zen mcp list --json
-zen skills catalog list --json
+zen skill packages inspect animation-cli --json
+git -C <animation-repo> rev-parse HEAD
 ```
 
 | 字段 | 来源 | 用途 |
 | --- | --- | --- |
-| `zen_version` | `zen --version` | 两端兼容组合的 Zen 版本 |
-| `mcp.config_digest` | `zen mcp list --json` | 配置变更检测 |
-| `mcp.catalog_digest` | `zen mcp list --json` | 工具目录摘要，双方比对 |
-| `mcp.tool_count` | `zen mcp list --json` | 工具数量 |
-| `skill.name/version/digest` | `zen skills catalog list --json` | animation-cli 技能版本 |
-| `animation.cli.version` | `anim --version` | CLI 版本 |
-| `animation.contract.version` | `anim --json doctor` 输出 | 契约版本 |
+| `zen_version` | `zen ops status --json` → `data.runtime.crate_version` | 两端兼容组合的 Zen 版本 |
+| `mcp.config_digest` / `mcp.catalog_digest` / `mcp.tool_count` | `zen mcp list --json` → `data.servers[]`（`tool_count` 在首次 check 前为 `null`） | 配置变更、目录摘要与工具数 |
+| `skill.name` / `skill.version` | `zen skill packages inspect <skill-name> --json` | animation-cli 技能版本 |
+| `skill.digest` | 技能包发布提交 SHA（`git -C <animation-repo> rev-parse HEAD`）或技能目录逐文件 SHA-256 清单；Zen CLI 当前不输出技能摘要 | 技能包内容比对 |
+| `animation.cli.version` / `animation.contract.version` | Animation 仓的 `anim --version` / `anim --json doctor` 输出 | CLI 与契约版本（本仓无法验证） |
 
-采集后写入 `docs/v0.8/development-evidence/v0.8.0/m0/`（Animation 仓）与本次发布证据目录（Zen 仓）。
+采集后写入 `docs/v0.8/development-evidence/v0.8.0/m0/`（Animation 仓）与 `docs/plans/v0.29.0/`（Zen 仓）。
 ````
 
 - [ ] **Step 2: 验证命令存在**
 
-Run: `cargo run -p zen-agent-cli -- mcp list --json`
-Expected: 输出 JSON，且每个 server 含 `config_digest`、`catalog_digest`、`tool_count`（需 Task 4 已合入）。
+Run: `cargo run -p zen-agent-cli -- ops status --json`、`cargo run -p zen-agent-cli -- mcp list --json`、`cargo run -p zen-agent-cli -- skill packages inspect animation-cli --json`
+Expected: 三条命令均被 clap 解析；`mcp list` 的 `data.servers[]` 每项含 `config_digest`、`catalog_digest`、`tool_count`，`ops status` 的 `data.runtime.crate_version` 与 `skill packages inspect` 的 `data.version` 需服务可达才能取值。
 
 - [ ] **Step 3: 提交**
 
