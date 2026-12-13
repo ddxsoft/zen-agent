@@ -5,9 +5,9 @@ use zen_agent_domain::{
     is_sensitive_workspace_path, ApprovalMode, ApprovalScope, ApprovalTtlPolicy, BackendKind,
     CapabilitySet, EnvironmentPolicy, ExecutionIdentity, ExecutionMode, ExecutionOrigin,
     GrantCoverage, GrantScope, GrantScopeInput, MountAccess, MountRule, NetworkMode,
-    ProcessOperationKind, ProcessPolicy, ResourceBinding, ResourceIdentity, ResourceLimits,
-    RiskAssessment, RiskClass, SandboxControl, SandboxExecutionPlan, SandboxExecutionPlanInput,
-    SandboxRequestIdentity, SecurityDigest,
+    ProcessOperationKind, ProcessPolicy, ProgramContractSpec, ProgramEnvelopeMode, ResourceBinding,
+    ResourceIdentity, ResourceLimits, RiskAssessment, RiskClass, SandboxControl,
+    SandboxExecutionPlan, SandboxExecutionPlanInput, SandboxRequestIdentity, SecurityDigest,
 };
 
 fn digest(fill: char) -> SecurityDigest {
@@ -103,6 +103,11 @@ fn empty_environment_values_and_none_fsize_preserve_legacy_wire_and_digest() {
     let legacy_json = legacy_plan.to_persistence_json().unwrap();
     assert!(!legacy_json.contains("environment_values"));
     assert!(!legacy_json.contains("max_file_size_bytes"));
+    let legacy_restored = SandboxExecutionPlan::from_persistence_json(&legacy_json).unwrap();
+    assert_eq!(
+        legacy_restored.execution_plan_digest(),
+        legacy_plan.execution_plan_digest()
+    );
 
     let mut updated_input = base;
     updated_input.environment = EnvironmentPolicy::new(
@@ -214,6 +219,13 @@ fn environment_values_and_fsize_validation_fail_closed() {
     assert!(!bounded.is_within(&defaults));
     assert!(bounded.is_within(&higher));
     assert!(!higher.is_within(&bounded));
+
+    // Serde deserialization enforces max_file_size_bytes range invariants.
+    let mut raw_limits: serde_json::Value = serde_json::to_value(&defaults).unwrap();
+    raw_limits["max_file_size_bytes"] = serde_json::json!(defaults.max_output_bytes() - 1);
+    assert!(serde_json::from_value::<ResourceLimits>(raw_limits.clone()).is_err());
+    raw_limits["max_file_size_bytes"] = serde_json::json!(2_u64 * 1024 * 1024 * 1024 + 1);
+    assert!(serde_json::from_value::<ResourceLimits>(raw_limits).is_err());
 }
 
 fn native_binding(backend: BackendKind, path: &str, id: u64) -> ResourceBinding {
@@ -247,7 +259,7 @@ fn fixed_program_grant_input(
         scope,
         session_id: Some("550e8400-e29b-41d4-a716-446655440001".to_owned()),
         workspace_id: "ws-personal".to_owned(),
-        allowed_tool_family: "native.program.run".to_owned(),
+        allowed_tool_family: "native.program.run:anim:read".to_owned(),
         allowed_tool_family_digest: digest('1'),
         process_operation: Some(ProcessOperationKind::FixedProgram),
         process_executable: Some(executable),
@@ -303,7 +315,52 @@ fn fixed_program_grant_allows_read_session_and_rejects_write_or_wrong_scope_or_b
             grant.covers(&widened_fsize, now, false),
             GrantCoverage::AuthorityWidening
         );
+
+        let mut downgraded_decision = covered_req.clone();
+        downgraded_decision.resolved_decision = ApprovalMode::ApproveOnce;
+        assert_eq!(
+            grant.covers(&downgraded_decision, now, false),
+            GrantCoverage::AuthorityWidening
+        );
+
+        let mut rw_requested = covered_req.clone();
+        let rw_root = native_binding(
+            backend,
+            if backend == BackendKind::WindowsNative {
+                "C:/repo"
+            } else {
+                "/workspace"
+            },
+            1,
+        );
+        rw_requested.requested_mounts = vec![MountRule::new(
+            rw_root,
+            "/workspace",
+            MountAccess::ReadWrite,
+            Some(1024 * 1024),
+            Some(10),
+        )
+        .unwrap()];
+        assert_eq!(
+            grant.covers(&rw_requested, now, false),
+            GrantCoverage::AuthorityWidening
+        );
+
+        let mut changed_contract = covered_req.clone();
+        changed_contract.process_contract_digest = Some(digest('9'));
+        assert_eq!(
+            grant.covers(&changed_contract, now, false),
+            GrantCoverage::StructuredScopeMismatch
+        );
     }
+
+    let mut bad_family = fixed_program_grant_input(now, BackendKind::LinuxNative, ApprovalScope::Session);
+    bad_family.allowed_tool_family = "native.program.run".to_owned();
+    assert!(GrantScope::new(bad_family, now, &ttl_policy).is_err());
+
+    let mut snapshot_exec = fixed_program_grant_input(now, BackendKind::LinuxNative, ApprovalScope::Session);
+    snapshot_exec.process_executable = Some(snapshot_binding("/usr/local/bin/anim", digest('a')));
+    assert!(GrantScope::new(snapshot_exec, now, &ttl_policy).is_err());
 
     let mut write_risk = fixed_program_grant_input(now, BackendKind::LinuxNative, ApprovalScope::Session);
     write_risk.allowed_risk_classes.insert(RiskClass::WorkspaceWrite);
@@ -349,6 +406,12 @@ fn zen_agent_profile_files_are_marked_sensitive_without_blocking_skills() {
         "nested/.zen-agent/state.sqlite3-wal",
         ".zen-agent/secrets.enc",
         ".zen-agent\\programs.toml",
+        ".zen-agent/knowledge/fs.toml",
+        ".zen-agent/sub/service.json",
+        ".zen-agent/sub/secret.kek",
+        ".zen-agent/sub/state.sqlite3-wal",
+        ".zen-agent/skills/.zen-agent/programs.toml",
+        "a/.zen-agent/b/.zen-agent/service.json",
     ] {
         assert!(
             is_sensitive_workspace_path(sensitive),
@@ -365,4 +428,161 @@ fn zen_agent_profile_files_are_marked_sensitive_without_blocking_skills() {
             "expected non-sensitive path: {allowed}"
         );
     }
+}
+
+fn native_controls(backend: BackendKind) -> CapabilitySet {
+    let mut controls = vec![
+        SandboxControl::FilesystemPolicy,
+        SandboxControl::NetworkIsolation,
+        SandboxControl::EnvironmentAllowlist,
+        SandboxControl::SuspendedStart,
+        SandboxControl::ProcessTreeContainment,
+        SandboxControl::CpuLimit,
+        SandboxControl::MemoryLimit,
+        SandboxControl::PidsLimit,
+        SandboxControl::DiskLimit,
+        SandboxControl::WritableLayerLimit,
+        SandboxControl::ScratchLimit,
+        SandboxControl::WallClockLimit,
+        SandboxControl::InputLimit,
+        SandboxControl::OutputLimit,
+        SandboxControl::ResourceIdentity,
+    ];
+    match backend {
+        BackendKind::WindowsNative => controls.push(SandboxControl::RestrictedIdentity),
+        BackendKind::LinuxNative => {
+            controls.push(SandboxControl::NoNewPrivileges);
+            controls.push(SandboxControl::RunAsNonRoot);
+        }
+        _ => {}
+    }
+    CapabilitySet::new(controls)
+}
+
+fn fixed_program_plan_input(backend: BackendKind) -> SandboxExecutionPlanInput {
+    let (root_path, exec_path) = if backend == BackendKind::WindowsNative {
+        ("C:/repo", "C:/tools/anim.exe")
+    } else {
+        ("/workspace", "/usr/local/bin/anim")
+    };
+    let root = native_binding(backend, root_path, 1);
+    let executable = native_binding(backend, exec_path, 2);
+    SandboxExecutionPlanInput {
+        execution_id: ExecutionIdentity::parse("00000000-0000-4000-8000-000000000002").unwrap(),
+        schema_revision: 1,
+        policy_revision: "v0.30.0-fixed-program-read-session-v1".to_owned(),
+        workspace_id: "ws-personal".to_owned(),
+        session_id: "session-1".to_owned(),
+        task_id: "task-1".to_owned(),
+        origin: ExecutionOrigin::LocalInteractive,
+        tool_name: "native.program.run:anim:read".to_owned(),
+        tool_descriptor_digest: digest('1'),
+        backend,
+        backend_version: "native-local-v1".to_owned(),
+        backend_attestation_digest: digest('2'),
+        authorization_root: root.clone(),
+        working_directory: root.clone(),
+        executable,
+        inputs: Vec::new(),
+        request_identity: SandboxRequestIdentity::from_normalized(
+            &[exec_path, "--json", "doctor"],
+            digest('d'),
+            0,
+        )
+        .unwrap(),
+        mounts: vec![MountRule::new(root, "/workspace", MountAccess::ReadOnly, None, None).unwrap()],
+        network: NetworkMode::None,
+        environment: EnvironmentPolicy::empty(),
+        environment_values: BTreeMap::new(),
+        resources: ResourceLimits::bounded_defaults(),
+        process: ProcessPolicy {
+            operation: ProcessOperationKind::FixedProgram,
+            mode: ExecutionMode::OneShot,
+            allow_children: true,
+            kill_process_tree: true,
+        },
+        process_session_ttl_seconds: None,
+        normalized_action_digest: digest('3'),
+        risk: RiskAssessment::new([RiskClass::Read, RiskClass::ProcessExecute], ["program.read"])
+            .unwrap(),
+        approval_mode: ApprovalMode::Approve,
+        legal_approval_scopes: BTreeSet::from([ApprovalScope::Once, ApprovalScope::Session]),
+        required_controls: native_controls(backend),
+    }
+}
+
+#[test]
+fn fixed_program_plan_enforces_native_local_oneshot_and_write_once_invariants() {
+    for backend in [BackendKind::LinuxNative, BackendKind::WindowsNative] {
+        assert!(SandboxExecutionPlan::new(fixed_program_plan_input(backend)).is_ok());
+    }
+
+    let mut acp = fixed_program_plan_input(BackendKind::LinuxNative);
+    acp.origin = ExecutionOrigin::Acp;
+    assert!(SandboxExecutionPlan::new(acp).is_ok());
+
+    let mut non_local_origin = fixed_program_plan_input(BackendKind::LinuxNative);
+    non_local_origin.origin = ExecutionOrigin::Channel;
+    assert!(SandboxExecutionPlan::new(non_local_origin).is_err());
+
+    let mut docker_backend = fixed_program_plan_input(BackendKind::LinuxNative);
+    docker_backend.backend = BackendKind::Docker;
+    docker_backend.authorization_root = snapshot_binding("/workspace", digest('e'));
+    docker_backend.working_directory = snapshot_binding("/workspace", digest('e'));
+    docker_backend.executable = snapshot_binding("/usr/local/bin/anim", digest('9'));
+    docker_backend.mounts = vec![MountRule::new(
+        snapshot_binding("/workspace", digest('e')),
+        "/workspace",
+        MountAccess::ReadOnly,
+        None,
+        None,
+    )
+    .unwrap()];
+    docker_backend.required_controls = required_docker_controls();
+    assert!(SandboxExecutionPlan::new(docker_backend).is_err());
+
+    let mut process_session = fixed_program_plan_input(BackendKind::LinuxNative);
+    process_session.process.mode = ExecutionMode::ProcessSession;
+    process_session.process_session_ttl_seconds = Some(60);
+    assert!(SandboxExecutionPlan::new(process_session).is_err());
+
+    let mut allow_mode = fixed_program_plan_input(BackendKind::LinuxNative);
+    allow_mode.approval_mode = ApprovalMode::Allow;
+    allow_mode.legal_approval_scopes.clear();
+    assert!(SandboxExecutionPlan::new(allow_mode).is_err());
+
+    let mut exact_rule = fixed_program_plan_input(BackendKind::LinuxNative);
+    exact_rule.legal_approval_scopes.insert(ApprovalScope::ExactRule);
+    assert!(SandboxExecutionPlan::new(exact_rule).is_err());
+
+    let mut write_session = fixed_program_plan_input(BackendKind::LinuxNative);
+    write_session.risk = RiskAssessment::new(
+        [
+            RiskClass::Read,
+            RiskClass::WorkspaceWrite,
+            RiskClass::ProcessExecute,
+        ],
+        ["program.write"],
+    )
+    .unwrap();
+    assert!(SandboxExecutionPlan::new(write_session).is_err());
+
+    let mut read_rw_mount = fixed_program_plan_input(BackendKind::WindowsNative);
+    read_rw_mount.mounts = vec![MountRule::new(
+        native_binding(BackendKind::WindowsNative, "C:/repo", 1),
+        "/workspace",
+        MountAccess::ReadWrite,
+        Some(1024 * 1024),
+        Some(10),
+    )
+    .unwrap()];
+    assert!(SandboxExecutionPlan::new(read_rw_mount).is_err());
+}
+
+#[test]
+fn program_contract_spec_deserializes_minimal_defaults() {
+    let spec: ProgramContractSpec = serde_json::from_str(r#"{"envelope_mode":"raw"}"#).unwrap();
+    assert_eq!(spec.envelope_mode, ProgramEnvelopeMode::Raw);
+    assert_eq!(spec.schema_version_pointer, None);
+    assert_eq!(spec.next_actions_pointer, None);
 }

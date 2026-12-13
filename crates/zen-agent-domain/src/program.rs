@@ -80,23 +80,32 @@ impl ProgramOutcome {
 }
 
 /// Output parsing mode declared by a fixed program's result contract.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ProgramEnvelopeMode {
+    #[default]
     Raw,
     JsonEnvelope,
 }
 
 /// JSON Pointer and schema-version expectations for a fixed program's stdout payload.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProgramContractSpec {
+    #[serde(default)]
     pub envelope_mode: ProgramEnvelopeMode,
+    #[serde(default)]
     pub schema_version_pointer: Option<String>,
+    #[serde(default)]
     pub expected_schema_prefix: Option<String>,
+    #[serde(default)]
     pub status_pointer: Option<String>,
+    #[serde(default)]
     pub data_pointer: Option<String>,
+    #[serde(default)]
     pub blocker_pointer: Option<String>,
+    #[serde(default)]
     pub error_pointer: Option<String>,
+    #[serde(default)]
     pub next_actions_pointer: Option<String>,
 }
 
@@ -109,21 +118,35 @@ pub struct ProgramRegistration {
     pub executable_sha256: SecurityDigest,
     pub cwd_relative: String,
     pub allowed_origins: Vec<ExecutionOrigin>,
+    #[serde(default)]
     pub config_dir: Option<String>,
     pub timeout_secs: u64,
     pub max_output_bytes: u64,
     pub max_stdin_bytes: u64,
     pub max_file_size_bytes: u64,
+    #[serde(default)]
     pub prepend_args: Vec<String>,
+    #[serde(default)]
     pub denied_flags: Vec<String>,
+    #[serde(default)]
     pub pass_env_allowlist: Vec<String>,
+    #[serde(default)]
     pub network: Vec<String>,
+    #[serde(default = "default_read_session_grant_allowed")]
     pub read_session_grant_allowed: bool,
+    #[serde(default)]
     pub env: BTreeMap<String, String>,
+    #[serde(default)]
     pub secret_env: BTreeMap<String, String>,
     pub subcommands: BTreeMap<String, ProgramSubcommandClass>,
+    #[serde(default)]
     pub contract: ProgramContractSpec,
+    #[serde(default)]
     pub exit_codes: BTreeMap<i32, ProgramOutcome>,
+}
+
+const fn default_read_session_grant_allowed() -> bool {
+    true
 }
 
 /// Non-fatal diagnostic or validation failure recorded while loading `programs.toml`.

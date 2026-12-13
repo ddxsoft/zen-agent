@@ -107,6 +107,7 @@ fn every_security_enum_variant_has_the_frozen_wire_value() {
             ProcessOperationKind::ConstrainedSnapshotTest,
             "constrained_snapshot_test",
         ),
+        (ProcessOperationKind::FixedProgram, "fixed_program"),
     ];
     let elevated_operations = [
         (

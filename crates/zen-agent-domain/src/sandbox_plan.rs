@@ -1380,6 +1380,9 @@ fn validate_plan(input: &SandboxExecutionPlanInput) -> Result<()> {
     if input.process.operation == ProcessOperationKind::DocumentRender {
         validate_document_plan(input)?;
     }
+    if input.process.operation == ProcessOperationKind::FixedProgram {
+        validate_fixed_program_plan(input)?;
+    }
 
     match input.origin {
         ExecutionOrigin::Channel
@@ -1458,6 +1461,38 @@ fn validate_plan(input: &SandboxExecutionPlanInput) -> Result<()> {
         if value.len() > 4096 || value.chars().any(char::is_control) {
             bail!("environment variable values must be control-free and <= 4096 bytes");
         }
+    }
+    Ok(())
+}
+
+fn validate_fixed_program_plan(input: &SandboxExecutionPlanInput) -> Result<()> {
+    if !matches!(
+        input.origin,
+        ExecutionOrigin::LocalInteractive | ExecutionOrigin::Acp
+    ) || !matches!(
+        input.backend,
+        BackendKind::LinuxNative | BackendKind::WindowsNative
+    ) || input.process.mode != ExecutionMode::OneShot
+        || input.approval_mode == ApprovalMode::Allow
+        || input
+            .legal_approval_scopes
+            .contains(&ApprovalScope::ExactRule)
+    {
+        bail!("fixed program execution requires local interactive/ACP native one-shot contract");
+    }
+    if input.risk.classes().contains(&RiskClass::WorkspaceWrite) {
+        if input.approval_mode != ApprovalMode::ApproveOnce
+            || input.legal_approval_scopes != BTreeSet::from([ApprovalScope::Once])
+        {
+            bail!("writable fixed program authority is once-only");
+        }
+    } else if input.risk.classes() != &BTreeSet::from([RiskClass::Read, RiskClass::ProcessExecute])
+        || input
+            .mounts
+            .iter()
+            .any(|mount| mount.access() != MountAccess::ReadOnly)
+    {
+        bail!("read-only fixed program plans allow only Read + ProcessExecute and read-only mounts");
     }
     Ok(())
 }

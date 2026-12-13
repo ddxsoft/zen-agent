@@ -166,16 +166,21 @@ pub fn is_sensitive_workspace_path(path: &str) -> bool {
     {
         return true;
     }
-    if let Some(idx) = parts.iter().position(|part| *part == ".zen-agent") {
-        if let Some(next) = parts.get(idx + 1) {
-            if next.ends_with(".toml")
-                || *next == "service.json"
-                || *next == "secret.kek"
-                || next.starts_with("state.sqlite3")
-                || next.starts_with("secrets.")
-            {
-                return true;
-            }
+    for (idx, part) in parts.iter().enumerate() {
+        if *part != ".zen-agent" {
+            continue;
+        }
+        let tail = &parts[idx + 1..];
+        if tail.first().is_some_and(|next| *next != "skills")
+            && tail.iter().any(|comp| {
+                comp.ends_with(".toml")
+                    || *comp == "service.json"
+                    || *comp == "secret.kek"
+                    || comp.starts_with("state.sqlite3")
+                    || comp.starts_with("secrets.")
+            })
+        {
+            return true;
         }
     }
     parts.last().is_some_and(|name| {

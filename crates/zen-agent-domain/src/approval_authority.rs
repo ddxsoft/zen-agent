@@ -477,11 +477,34 @@ fn validate_grant(
 
 fn validate_fixed_program_read_grant(input: &GrantScopeInput) -> Result<()> {
     validate_closed_process_grant(input)?;
+    let Some(executable) = &input.process_executable else {
+        unreachable!("closed-process validation requires executable")
+    };
+    let valid_tool_family = input.allowed_tool_family.starts_with("native.program.run:")
+        && input.allowed_tool_family.ends_with(":read")
+        && input.allowed_tool_family.len() > "native.program.run::read".len();
+    let matches_native = |binding: &ResourceBinding| {
+        matches!(
+            (input.backend, binding.resource_identity().platform()),
+            (BackendKind::LinuxNative, PlatformResourceIdentity::Linux { .. })
+                | (
+                    BackendKind::WindowsNative,
+                    PlatformResourceIdentity::Windows { .. }
+                )
+        )
+    };
     if input.scope != ApprovalScope::Session
+        || !valid_tool_family
         || !matches!(
             input.backend,
             BackendKind::LinuxNative | BackendKind::WindowsNative
         )
+        || !matches_native(&input.authorization_root)
+        || !matches_native(executable)
+        || input
+            .mount_ceiling
+            .iter()
+            .any(|mount| !matches_native(mount.source()))
         || input.allowed_risk_classes
             != BTreeSet::from([RiskClass::Read, RiskClass::ProcessExecute])
         || input.brokered_writeback
