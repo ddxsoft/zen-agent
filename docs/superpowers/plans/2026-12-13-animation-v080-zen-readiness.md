@@ -637,7 +637,7 @@ git commit -m "feat(mcp): expose a stable catalog digest for compatibility recor
 - Create: `docs/operations/2026-12-13-zen-agent-animation-compat-record.md`
 
 **Interfaces:**
-- Consumes: Task 4 的 `catalog_digest`、`zen ops status --json`、`zen mcp list --json`、`zen skill packages inspect` 输出
+- Consumes: Task 4 的 `catalog_digest`、`zen ops status --json`、`zen mcp list --json`、`zen skill packages inspect`、`zen skill lifecycle list/export-package` 输出
 - Produces: 可复制的兼容记录采集命令与字段说明
 
 - [ ] **Step 1: 写文档**
@@ -647,10 +647,13 @@ git commit -m "feat(mcp): expose a stable catalog digest for compatibility recor
 
 每次升级任一端后采集并归档以下字段。记录只包含版本、digest 与计数，不含工具输出、凭据或配置正文。
 
+以下命令块只含只读采集命令，均在 Zen 仓根目录执行。`<animation-repo>` 指 Animation 仓根目录（本记录固定为 `E:\taiyi-soft\tyagent-os\animation-agent`）；`<text>` 指写进服务端记录的操作备注（本记录固定为 `v0.8.0 compat record`）。会写盘的 `export-package` 不在命令块内，见下文「Alternative: server-recorded content_hash」。
+
 ```powershell
 zen ops status --json
 zen mcp list --json
 zen skill packages inspect animation-cli --json
+zen skill lifecycle list --json
 git -C <animation-repo> rev-parse HEAD
 ```
 
@@ -659,8 +662,39 @@ git -C <animation-repo> rev-parse HEAD
 | `zen_version` | `zen ops status --json` → `data.runtime.crate_version` | 两端兼容组合的 Zen 版本 |
 | `mcp.config_digest` / `mcp.catalog_digest` / `mcp.tool_count` | `zen mcp list --json` → `data.servers[]`（`tool_count` 在首次 check 前为 `null`） | 配置变更、目录摘要与工具数 |
 | `skill.name` / `skill.version` | `zen skill packages inspect <skill-name> --json` | animation-cli 技能版本 |
-| `skill.digest` | 主来源：`zen skill lifecycle export-package <skill_registry_entry_id> --note <text>` → `content_hash`（服务端记录的技能版本摘要，覆盖 name + version + SKILL.md，不含链接文件）；本地包内容回退：技能目录逐文件 SHA-256 清单 | 技能包内容比对 |
+| `skill.digest` | 主来源：技能包目录逐文件 SHA-256 清单，写入证据目录 `docs/plans/v0.29.0/skill-files.sha256`，再记录清单文件自身的 SHA-256；次选：`zen skill lifecycle export-package <skill_registry_entry_id> --note <text>` → `content_hash`（仅在服务端存在 ACTIVE 版本时可用，只覆盖 name + version + SKILL.md） | 技能包内容比对 |
 | `animation.cli.version` / `animation.contract.version` | Animation 仓的 `anim --version` / `anim --json doctor` 输出 | CLI 与契约版本（本仓无法验证） |
+
+## skill.digest 采集
+
+文档记录的安装方式是把 `animation-agent-cli/skills/animation-cli/` 复制或软链到 `<workspace>/.zen-agent/skills/animation-cli/`，不经过 Zen 包生命周期，服务端没有对应 registry entry。因此主来源是本地逐文件 SHA-256 清单：它对任何安装方式都可复现，并且能覆盖链接引用的文件。
+
+在 Animation 仓根目录执行，清单直接写进 Zen 侧证据目录 `docs/plans/v0.29.0/skill-files.sha256`，再记录清单文件自身的 SHA-256：
+
+```powershell
+$skillDir = 'animation-agent-cli/skills/animation-cli'            # 相对 Animation 仓根目录
+$evidenceDir = 'E:\taiyi-soft\zen-agent\docs\plans\v0.29.0'       # Zen 侧证据目录
+$manifest = Join-Path $evidenceDir 'skill-files.sha256'           # 纯文本清单
+New-Item -ItemType Directory -Force $evidenceDir | Out-Null
+Get-ChildItem -Recurse -File $skillDir | Sort-Object FullName | ForEach-Object { $h = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower(); $rel = $_.FullName.Substring((Resolve-Path $skillDir).Path.Length + 1).Replace('\','/'); "$h  $rel" } | Set-Content -Encoding ascii $manifest
+(Get-FileHash $manifest -Algorithm SHA256).Hash.ToLower()
+```
+
+- 清单记录技能包目录下的每一个文件（含 `linked_files` 引用的 `references/common.md` 等链接文件），按相对路径排序，每行 `<sha256>  <relative-path>`。
+- 清单固定用 `-Encoding ascii` 写出，避免 Windows PowerShell 5.1 与 PowerShell 7 默认编码不同导致清单哈希无法复现；若技能包内含非 ASCII 路径，需在同一 PowerShell 版本下重算。
+- 清单只留在证据目录：若临时生成在 Animation 仓根目录，先移入 `docs/plans/v0.29.0/` 再记录哈希；不要把它提交进 Animation 仓。
+- 可同时记录 Animation 仓发布提交 SHA（`git -C <animation-repo> rev-parse HEAD`），它只标识发布快照、不覆盖包内容。
+
+### Alternative: server-recorded content_hash
+
+只有技能包经过 Zen 包生命周期（`zen skill lifecycle import` / `import-package`）时，服务端才有可导出的 registry entry；复制或软链安装不创建 entry，因此这条路径对它不可用。
+
+- 用 `zen skill lifecycle list --json` 找 entry id：输出逐行含 `skill_registry_entry_id:`（该命令是文本渲染，`--json` 模式下整段位于 `data.text`）。
+- 目标 entry 必须有 ACTIVE 版本；没有激活版本时报 `skill registry entry has no active version`。
+- `zen skill lifecycle export-package <skill_registry_entry_id> --note <text>` 把包导出到 workspace skills 目录，默认目标 `exported/<stable_name>`；重复导出时需给 `--target <dir>` 或 `--overwrite`，否则报 `skill package export target already exists`。该命令写盘，不只是读取。
+- `content_hash` 只覆盖 name + version + SKILL.md（形如 `sha256:<hex>`），**不含链接文件**；候选导入的版本用另一种格式 `candidate:<id>:v<n>:<blocks>`。
+- 导出的 SKILL.md 由 `render_exported_skill_md` 重新生成（含 operator note 与生成时间），因此对导出文件重算 SHA-256 不会还原出同一个 `content_hash`。
+- 命令输出为文本；`--json` 模式下整段位于 `data.text`，`content_hash:` 是其中一行。
 
 字段来源代码位置（表中字段名不变）：`crate_version` ← `bins/zen-agent-cli/src/output/mod.rs`（`data.runtime.crate_version`）；skill `version` ← `bins/zen-agent-cli/src/dispatch/skills.rs`（`inspect` payload）；`content_hash` ← `bins/zen-agent-cli/src/output/mod.rs`（`format_skill_package_export`）。
 
