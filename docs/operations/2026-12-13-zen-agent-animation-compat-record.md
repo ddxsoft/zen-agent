@@ -67,7 +67,7 @@ zen skill lifecycle export-package <skill_registry_entry_id> --note "v0.8.0 comp
 
 ## 采集验证备注
 
-验证基准：`229d4e9d` 为文档提交前基线（2026-12-13），文档本身提交于 `eb0f8394`，第一轮修正为 `455fde81`，第二轮修正为 `9470af82`，第三轮修正为 `21e9f171`，警告与备选序列由 `02c675c6` 补充；命令与字段均对照 HEAD 源码与 `--help` 核实。
+验证基准：`229d4e9d` 为文档提交前基线（2026-12-13），文档本身提交于 `eb0f8394`，第一轮修正为 `455fde81`，第二轮修正为 `9470af82`，第三轮修正为 `21e9f171`，警告与备选序列由 `02c675c6` 补充，最终名称与安装措辞对齐为 `8e48c22e`；命令与字段均对照 HEAD 源码与 `--help` 核实。
 
 - 采集需要本地 `zen-agent-service` 运行。本次编写时 `127.0.0.1:50051` 不可达，因此未捕获任何实时 JSON，只记录字段来源与命令。
 - `zen mcp list --json` 的 `data.servers[]` 逐项输出 `config_digest`、`catalog_digest`、`tool_count`；首次 check 完成前 `tool_count` 为 `null`。字段构造见 `bins/zen-agent-cli/src/dispatch/mcp.rs`。

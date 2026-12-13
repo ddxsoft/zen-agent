@@ -646,7 +646,7 @@ The committed compatibility document at `docs/operations/2026-12-13-zen-agent-an
 
 必需字段：`zen_version`、`mcp.config_digest` / `mcp.catalog_digest` / `mcp.tool_count`、`skill.name` / `skill.version`、`skill.digest`、`animation.cli.version` / `animation.contract.version`。
 
-复制或软链安装都不创建 registry entry；需要服务端记录的 hash 时，用 `import-package` → `list --json` → `activate` → `export-package`（原包须已可导入，即未被判为 `Block`）。候选导入的版本格式为 `candidate:<id>:v<n>:<block-count>`。
+复制安装不创建 registry entry；需要服务端记录的 hash 时，用 `import-package` → `list --json` → `activate` → `export-package`（原包须已可导入，即未被判为 `Block`）。候选导入的版本格式为 `candidate:<id>:v<n>:<block-count>`。
 
 提交的文档在 brief 之外多了「采集验证备注」小节与字段源码位置一行；brief 的命令列表只约束必需字段，这些说明性补充不改变字段集合。
 
@@ -746,7 +746,7 @@ git commit -m "docs(mcp): document loopback HTTP MCP and attest limits"
 ````markdown
 ## Installing the animation-cli skill
 
-Ensure `SKILL.md` has `name`, `description`, `version`, and `category` — the Animation repo currently omits `version` and `category`, so the package is invalid until fixed — then copy or symlink `animation-agent-cli/skills/animation-cli/` into `<workspace>/.zen-agent/skills/animation-cli/` and verify with `zen skill packages inspect animation-cli --json` (its `data.version`). For the digest, use the local per-file manifest from the compatibility record; if a server-recorded hash is needed, follow that record's import → activate → export-package sequence. The catalog list JSON carries no `version`/`digest` field. Keep referenced files (for example `references/common.md`) inside the package directory; relative references outside the package are rejected.
+Ensure `SKILL.md` has `name`, `description`, `version`, and `category` — the Animation repo currently omits `version` and `category`, so the package is invalid until fixed — then copy `animation-agent-cli/skills/animation-cli/` into `<workspace>/.zen-agent/skills/animation-cli/` and verify with `zen skill packages inspect animation-cli --json` (its `data.version`). For the digest, use the local per-file manifest from the compatibility record; if a server-recorded hash is needed, follow that record's import → activate → export-package sequence. The catalog list JSON carries no `version`/`digest` field. Keep referenced files (for example `references/common.md`) inside the package directory; relative references outside the package are rejected.
 ````
 
 - [ ] **Step 3: 提交**
