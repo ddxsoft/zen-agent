@@ -498,6 +498,11 @@ pub use extensions::skill_prompt_renderer::{
     render_skill_context, render_skill_reference_index, skill_context_blocks_with_references,
     SkillAuthoringRenderProjection, SkillIndexEntry, MAX_SKILL_DRY_RUN_RENDERED_BYTES,
 };
+pub use extensions::skill_reference_reader::{
+    ReadSkillReferenceRequest, SkillReferenceReadError, SkillReferenceReadExecution,
+    SkillReferenceReadResult, ValidatedReadSkillReferenceRequest, MAX_SKILL_REFERENCE_BYTES,
+    MAX_SKILL_REFERENCE_PATH_BYTES, SKILL_READ_REFERENCE_TOOL_NAME,
+};
 pub use zen_agent_domain::{
     SkillAuthoringBudgetPosture, SkillAuthoringRequirementKind, SkillAuthoringSimulationPosture,
     SkillAuthoringWouldRequireKind,

@@ -547,6 +547,19 @@ fn compact_output(
     tool_name: &str,
     original_output_json: &str,
 ) -> Result<(ToolOutputCompactionRule, String)> {
+    if tool_name == "skill.read_reference" {
+        if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(original_output_json) {
+            if parsed.get("contract_kind").and_then(|v| v.as_str()) == Some("skill_reference/v1")
+                && original_output_json.len() <= 24 * 1024
+            {
+                return Ok((
+                    ToolOutputCompactionRule::None,
+                    original_output_json.to_owned(),
+                ));
+            }
+        }
+    }
+
     if matches!(tool_name, "skill.recommend" | "skill.preview") {
         return compact_skill_discovery_output(tool_name, original_output_json);
     }

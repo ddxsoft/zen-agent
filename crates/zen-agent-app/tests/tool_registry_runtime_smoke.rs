@@ -41,6 +41,7 @@ async fn skill_discovery_tools_are_hidden_by_default_and_visible_only_with_test_
         .collect::<Vec<_>>();
     assert!(!default_names.iter().any(|name| name == "skill.recommend"));
     assert!(!default_names.iter().any(|name| name == "skill.preview"));
+    assert!(!default_names.iter().any(|name| name == "skill.read_reference"));
     assert!(
         !default_app
             .runtime_options_for_test()
@@ -59,6 +60,7 @@ async fn skill_discovery_tools_are_hidden_by_default_and_visible_only_with_test_
         .collect::<Vec<_>>();
     assert!(enabled_names.iter().any(|name| name == "skill.recommend"));
     assert!(enabled_names.iter().any(|name| name == "skill.preview"));
+    assert!(enabled_names.iter().any(|name| name == "skill.read_reference"));
     assert!(!enabled_names.iter().any(|name| name == "skill.attach"));
     assert!(!enabled_names.iter().any(|name| name == "skill.detach"));
     assert!(
@@ -544,6 +546,7 @@ async fn runtime_registry_exposes_existing_tool_metadata_without_behavior_change
             "memory.recall_on_demand",
             "skill.recommend",
             "skill.preview",
+            "skill.read_reference",
             "legacy.echo",
         ]
     );

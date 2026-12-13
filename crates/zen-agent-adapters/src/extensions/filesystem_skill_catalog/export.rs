@@ -124,7 +124,11 @@ impl FilesystemSkillCatalog {
             .read_to_end(&mut bytes)?;
         let truncated = bytes.len() as u64 > max_bytes;
         if truncated {
-            bytes.truncate(max_bytes as usize);
+            let mut limit = max_bytes as usize;
+            while limit > 0 && (bytes[limit] & 0xC0) == 0x80 {
+                limit -= 1;
+            }
+            bytes.truncate(limit);
         }
         Ok(SkillPackageFileViewDescriptor {
             skill_name: skill_name.to_owned(),

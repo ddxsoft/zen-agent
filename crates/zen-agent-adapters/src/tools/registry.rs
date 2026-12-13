@@ -59,7 +59,7 @@ fn builtin_risk(mut tool: ToolSpec) -> ToolSpec {
         | "native.git.diff" | "native.git.show" | "native.history.search"
         | "native.history.read" | "knowledge.search" | "knowledge.fetch"
         | "knowledge.usage_report" | "memory.recall_on_demand" | "skill.discover"
-        | "skill.recommend" | "skill.preview" | "ask_user_question" | "plan.submit"
+        | "skill.recommend" | "skill.preview" | "skill.read_reference" | "ask_user_question" | "plan.submit"
         | "native.agent.list" | "native.agent.wait" | "native.agent.result" => Some(Risk::ReadWorkspace),
         "native.fs.write" | "native.fs.edit" | "native.fs.patch" | "knowledge.feedback"
         | "workspace.deliver_artifact" | "workspace.save_artifact"
@@ -595,8 +595,29 @@ impl StaticNativeToolRegistry {
         .with_required_sandbox_capabilities(Vec::new())
         .with_max_result_bytes(Some(16 * 1024))
         .with_default_compaction_rule("skill_discovery_metadata_summary")
-        .with_availability(availability);
+        .with_availability(availability.clone());
         preview.is_high_frequency = false;
+        let mut read_reference = ToolSpec::native(
+            "skill.read_reference",
+            "Read allowlisted reference or template documentation (<= 16 KiB) inside an eligible skill package on demand.",
+            ToolInputSchema::from_json_schema(serde_json::json!({
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["skill_name", "relative_path"],
+                "properties": {
+                    "skill_name": {"type": "string", "minLength": 1, "maxLength": 128},
+                    "relative_path": {"type": "string", "minLength": 1, "maxLength": 512}
+                }
+            }))
+            .expect("valid skill.read_reference schema"),
+        )
+        .with_category(ToolCategory::System)
+        .with_permission_level(ToolPermissionLevel::Read)
+        .with_toolset("skill.discovery")
+        .with_required_sandbox_capabilities(Vec::new())
+        .with_max_result_bytes(Some(24 * 1024))
+        .with_availability(availability);
+        read_reference.is_high_frequency = false;
         let question = ToolSpec::native(
             "ask_user_question",
             "Ask the user one question and wait for their answer before continuing this turn.",
@@ -657,7 +678,7 @@ impl StaticNativeToolRegistry {
         .with_toolset("interaction")
         .with_required_sandbox_capabilities(Vec::new())
         .with_max_result_bytes(Some(32 * 1024));
-        tools.extend([recommend, preview, question, plan, todo]);
+        tools.extend([recommend, preview, read_reference, question, plan, todo]);
         Self { tools }
     }
 

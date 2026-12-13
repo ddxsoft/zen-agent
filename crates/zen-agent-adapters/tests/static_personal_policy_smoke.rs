@@ -31,6 +31,12 @@ async fn static_personal_policy_allows_native_echo_and_requires_legacy_approval(
     let program_run = evaluator
         .evaluate_tool_request(test_request("native.program.run"))
         .await?;
+    let skill_read_ref = evaluator
+        .evaluate_tool_request(test_request("skill.read_reference"))
+        .await?;
+    let skill_exec = evaluator
+        .evaluate_tool_request(test_request("skill.custom_exec.run"))
+        .await?;
     let legacy = evaluator
         .evaluate_tool_request(test_request("legacy.echo"))
         .await?;
@@ -68,6 +74,10 @@ async fn static_personal_policy_allows_native_echo_and_requires_legacy_approval(
     assert_eq!(git_status.sandbox_profile_name, "WORKSPACE_READ");
     assert_eq!(shell.sandbox_profile_name, "WORKSPACE_SHELL");
     assert_eq!(program_run.sandbox_profile_name, "FIXED_PROGRAM");
+    assert_eq!(skill_read_ref.outcome, PolicyDecisionOutcome::Allow);
+    assert_eq!(skill_read_ref.sandbox_profile_name, "WORKSPACE_READ");
+    assert_eq!(skill_exec.outcome, PolicyDecisionOutcome::RequireApproval);
+    assert_eq!(skill_exec.sandbox_profile_name, "LOCAL_PROCESS");
     Ok(())
 }
 

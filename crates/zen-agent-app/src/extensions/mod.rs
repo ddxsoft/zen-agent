@@ -18,6 +18,7 @@ pub mod skill_daily_plan_service;
 pub mod skill_preview;
 pub mod skill_prompt_renderer;
 pub mod skill_recommendation;
+pub mod skill_reference_reader;
 pub mod skill_usage;
 pub mod skill_usage_projection;
 pub mod snapshot;

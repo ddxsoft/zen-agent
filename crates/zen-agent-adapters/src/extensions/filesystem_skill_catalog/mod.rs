@@ -428,12 +428,24 @@ impl ExtensionCatalogPort for FilesystemSkillCatalog {
         let relative_path = relative_path.to_owned();
         tokio::task::spawn_blocking(move || {
             let package_root = package_dir.canonicalize()?;
-            let requested_path = package_dir.join(safe_relative_path);
-            let meta = std::fs::symlink_metadata(&requested_path)?;
-            if meta.file_type().is_symlink() {
-                return Err(anyhow!("skill package file path cannot be a symlink"));
+            let mut probe = package_dir.clone();
+            for component in safe_relative_path.components() {
+                probe.push(component);
+                let meta = std::fs::symlink_metadata(&probe)?;
+                let mut is_reparse = meta.file_type().is_symlink();
+                #[cfg(windows)]
+                {
+                    use std::os::windows::fs::MetadataExt;
+                    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+                    if (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
+                        is_reparse = true;
+                    }
+                }
+                if is_reparse {
+                    return Err(anyhow!("skill package file path cannot be a symlink or reparse point"));
+                }
             }
-            let requested_canonical = requested_path.canonicalize()?;
+            let requested_canonical = probe.canonicalize()?;
             if !requested_canonical.starts_with(&package_root) {
                 return Err(anyhow!("skill package file path escapes package root"));
             }

@@ -79,6 +79,7 @@ pub enum RuntimeEventKind {
     ReactiveRetryAttemptRecorded,
     ProgramRunStarted,
     ProgramRunFinished,
+    SkillReferenceRead,
 }
 
 impl RuntimeEventKind {
@@ -149,6 +150,7 @@ impl RuntimeEventKind {
             Self::ReactiveRetryAttemptRecorded => "ReactiveRetryAttemptRecorded",
             Self::ProgramRunStarted => "program.run.started",
             Self::ProgramRunFinished => "program.run.finished",
+            Self::SkillReferenceRead => "skill.reference.read",
         }
     }
 }

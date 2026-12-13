@@ -895,6 +895,47 @@ impl ExtensionService {
         })
     }
 
+    pub(crate) async fn read_skill_reference_for_session(
+        &self,
+        request: crate::ReadSkillReferenceRequest,
+    ) -> Result<crate::SkillReferenceReadExecution, crate::SkillReferenceReadError> {
+        let validated_read = request.validate()?;
+        let preview_req = PreviewSkillForSessionRequest {
+            session_id: validated_read.session_id().0.to_string(),
+            skill_name: validated_read.skill_name().as_str().to_owned(),
+            intent_summary: None,
+        }
+        .validate()
+        .map_err(|_| crate::SkillReferenceReadError::new("skill.reference_invalid_request"))?;
+        let current = self
+            .evaluate_current_skill_for_session(&preview_req)
+            .await
+            .map_err(|err| match err.kind() {
+                SkillPreviewServiceErrorKind::NotFound => {
+                    crate::SkillReferenceReadError::new("skill.reference_not_allowed")
+                }
+                SkillPreviewServiceErrorKind::InvalidArgument => {
+                    crate::SkillReferenceReadError::new("skill.reference_invalid_request")
+                }
+                SkillPreviewServiceErrorKind::ScopeMismatch => {
+                    crate::SkillReferenceReadError::new("skill.reference_not_allowed")
+                }
+                SkillPreviewServiceErrorKind::Unavailable
+                | SkillPreviewServiceErrorKind::Internal => {
+                    crate::SkillReferenceReadError::new("skill.reference_unavailable")
+                }
+            })?;
+        crate::extensions::skill_reference_reader::read_skill_reference_with_catalog(
+            self.deps.catalog.as_ref(),
+            &current.package,
+            current.snapshot.posture().clone(),
+            current.disabled,
+            &validated_read,
+            OffsetDateTime::now_utc(),
+        )
+        .await
+    }
+
     pub(crate) async fn evaluate_current_skill_for_session(
         &self,
         request: &ValidatedPreviewSkillForSessionRequest,
@@ -2409,6 +2450,13 @@ impl SkillDiscoveryToolRuntime for ExtensionService {
         input: PreviewSkillForSessionRequest,
     ) -> Result<SkillPreviewExecution, SkillPreviewServiceError> {
         ExtensionService::preview_skill_for_session(self, input).await
+    }
+
+    async fn read_skill_reference_for_session(
+        &self,
+        input: crate::ReadSkillReferenceRequest,
+    ) -> Result<crate::SkillReferenceReadExecution, crate::SkillReferenceReadError> {
+        ExtensionService::read_skill_reference_for_session(self, input).await
     }
 
     async fn dynamic_skill_tool_availability(

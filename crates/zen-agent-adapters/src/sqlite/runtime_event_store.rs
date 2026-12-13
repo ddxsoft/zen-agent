@@ -637,6 +637,7 @@ fn parse_event_kind(value: &str) -> Result<RuntimeEventKind> {
         "AssistantTurnFailed" => Ok(RuntimeEventKind::AssistantTurnFailed),
         "program.run.started" => Ok(RuntimeEventKind::ProgramRunStarted),
         "program.run.finished" => Ok(RuntimeEventKind::ProgramRunFinished),
+        "skill.reference.read" => Ok(RuntimeEventKind::SkillReferenceRead),
         _ => Err(anyhow!("unknown event_kind: {value}")),
     }
 }

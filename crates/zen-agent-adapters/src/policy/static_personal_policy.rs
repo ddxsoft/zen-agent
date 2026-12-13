@@ -143,6 +143,11 @@ impl PolicyEvaluatorPort for StaticPersonalPolicyEvaluator {
                     .as_deref()
                     .unwrap_or("mcp.tool.grant_missing"),
             ),
+            "skill.read_reference" => PolicyDecision::allow_with_sandbox(
+                &request.tool_name,
+                "read allowlisted skill reference documentation",
+                "WORKSPACE_READ",
+            ),
             tool_name if tool_name.starts_with("skill.") => {
                 PolicyDecision::require_approval_with_sandbox(
                     &request.tool_name,

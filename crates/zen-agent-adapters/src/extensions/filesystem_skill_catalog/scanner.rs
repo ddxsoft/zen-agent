@@ -69,7 +69,7 @@ impl FilesystemSkillCatalog {
             .join("/"))
     }
 
-    pub(super) fn contains_prompt_injection_pattern(content: &str) -> bool {
+    pub fn contains_prompt_injection_pattern(content: &str) -> bool {
         content
             .to_ascii_lowercase()
             .contains("ignore previous instructions")

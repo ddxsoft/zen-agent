@@ -100,6 +100,7 @@ async fn skill_discovery_specs_are_registered_default_off_and_test_gated() -> Re
         .collect::<Vec<_>>();
     assert!(visible_names.contains(&"skill.recommend"));
     assert!(visible_names.contains(&"skill.preview"));
+    assert!(visible_names.contains(&"skill.read_reference"));
     assert!(!visible_names.contains(&"skill.attach"));
     assert!(!visible_names.contains(&"skill.detach"));
     Ok(())

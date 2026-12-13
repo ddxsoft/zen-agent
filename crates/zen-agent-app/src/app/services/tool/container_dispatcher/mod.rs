@@ -705,6 +705,11 @@ impl ToolService {
                 .execute_skill_preview_tool(&session.session_id, &tool_call.input_json)
                 .await;
             (Ok(result), evidence)
+        } else if tool_call.tool_name == "skill.read_reference" {
+            let (result, evidence) = self
+                .execute_skill_read_reference_tool(&session.session_id, &tool_call.input_json)
+                .await;
+            (Ok(result), evidence)
         } else if self.session_workspace.is_some() && scoped_process_continuation.is_some() {
             (
                 Err(anyhow!("approval.session_binding_required")),

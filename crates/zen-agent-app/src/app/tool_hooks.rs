@@ -251,6 +251,7 @@ pub fn is_plan_mode_allowed_tool(tool_name: &str, permission_level: &ToolPermiss
         "memory.recall_on_demand"
             | "skill.recommend"
             | "skill.preview"
+            | "skill.read_reference"
             | "knowledge.search"
             | "knowledge.fetch"
             | "knowledge.usage_report"

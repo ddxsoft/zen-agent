@@ -167,6 +167,53 @@ impl ToolService {
             ),
         }
     }
+
+    pub(crate) async fn execute_skill_read_reference_tool(
+        &self,
+        session_id: &zen_agent_domain::SessionId,
+        input_json: &str,
+    ) -> (
+        ToolExecutionResult,
+        Vec<crate::SkillDiscoveryEvidenceRecord>,
+    ) {
+        let arguments = match serde_json::from_str::<SkillReadReferenceToolArguments>(input_json) {
+            Ok(arguments) => arguments,
+            Err(_) => {
+                return (
+                    degraded_skill_discovery_result(
+                        "skill.read_reference",
+                        "skill.reference_invalid_request",
+                    ),
+                    Vec::new(),
+                )
+            }
+        };
+        match self
+            .deps
+            .skill_discovery
+            .read_skill_reference_for_session(crate::ReadSkillReferenceRequest {
+                session_id: session_id.0.to_string(),
+                skill_name: arguments.skill_name,
+                relative_path: arguments.relative_path,
+            })
+            .await
+        {
+            Ok(execution) => match serde_json::to_string(&execution.result) {
+                Ok(output) => (ToolExecutionResult::succeeded(output), execution.evidence),
+                Err(_) => (
+                    degraded_skill_discovery_result(
+                        "skill.read_reference",
+                        "skill.reference_unavailable",
+                    ),
+                    Vec::new(),
+                ),
+            },
+            Err(error) => (
+                degraded_skill_discovery_result("skill.read_reference", error.reason_code()),
+                Vec::new(),
+            ),
+        }
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -189,12 +236,21 @@ pub(crate) struct SkillPreviewToolArguments {
     pub(crate) intent_summary: Option<String>,
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct SkillReadReferenceToolArguments {
+    pub(crate) skill_name: String,
+    pub(crate) relative_path: String,
+}
+
 pub(crate) fn degraded_skill_discovery_result(
     tool_name: &str,
     reason_code: &str,
 ) -> ToolExecutionResult {
     let contract_kind = if tool_name == "skill.recommend" {
         "skill_recommendation"
+    } else if tool_name == "skill.read_reference" {
+        "skill_reference/v1"
     } else {
         "skill_preview"
     };
