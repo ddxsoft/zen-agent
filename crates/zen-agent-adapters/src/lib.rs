@@ -59,6 +59,8 @@ mod mcp_stdio_session;
 #[cfg(feature = "core-runtime")]
 mod policy;
 #[cfg(feature = "core-runtime")]
+mod program_config;
+#[cfg(feature = "core-runtime")]
 mod sandbox;
 #[cfg(feature = "core-runtime")]
 pub use sandbox::native_local::{
@@ -212,6 +214,11 @@ pub use mcp_stdio_session::{McpStdioFramedRequest, McpStdioFraming};
 pub use policy::{
     BuiltinPromptInjectionGuard, StaticPersonalPolicyEvaluator, StaticSandboxProfileCatalog,
     TomlRiskPolicyEvaluator,
+};
+#[cfg(feature = "core-runtime")]
+pub use program_config::{
+    load_program_registry_from_toml, parse_program_registry_toml, InMemoryProgramRegistry,
+    ProgramRegistryLimits,
 };
 #[cfg(feature = "core-runtime")]
 pub use sandbox::docker::{

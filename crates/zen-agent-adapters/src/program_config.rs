@@ -1,0 +1,847 @@
+//! Declarative `programs.toml` parser and fail-closed validation matrix.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs::File;
+use std::io::{ErrorKind, Read};
+use std::path::Path;
+
+use anyhow::Result;
+use async_trait::async_trait;
+use serde::Deserialize;
+use sha2::{Digest, Sha256};
+use zen_agent_domain::{
+    canonical_json_digest, ExecutionOrigin, ProgramContractSpec, ProgramEnvelopeMode,
+    ProgramOutcome, ProgramRegistration, ProgramRegistryDiagnostic, ProgramRegistrySnapshot,
+    ProgramSubcommandClass, SecurityDigest,
+};
+use zen_agent_ports::ProgramRegistryPort;
+
+use crate::NativeLocalSandboxConfig;
+
+const MAX_PROGRAMS_TOML_BYTES: u64 = 1024 * 1024;
+const MIN_TIMEOUT_SECS: u64 = 1;
+const MAX_TIMEOUT_SECS: u64 = 1800;
+const MIN_OUTPUT_BYTES: u64 = 1024;
+const MAX_OUTPUT_BYTES: u64 = 1_048_576;
+const MAX_STDIN_BYTES: u64 = 1_048_576;
+const DEFAULT_FILE_SIZE_BYTES: u64 = 256 * 1024 * 1024;
+const MAX_FILE_SIZE_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+const MAX_PREPEND_ARGS: usize = 16;
+const MAX_PREPEND_ARG_BYTES: usize = 256;
+const MAX_ENV_VALUE_BYTES: usize = 4096;
+
+const MANDATORY_DENIED_FLAGS: &[&str] = &[
+    "--endpoint",
+    "--actor",
+    "--context",
+    "--config-dir",
+    "--token",
+    "--allow-insecure",
+    "--insecure",
+    "--api-key",
+    "--password",
+];
+
+#[cfg(windows)]
+const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+
+/// Host runtime resource ceilings used to validate declarative `programs.toml` entries.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ProgramRegistryLimits {
+    pub max_timeout_secs: u64,
+    pub max_output_bytes: u64,
+    pub max_stdin_bytes: u64,
+}
+
+impl Default for ProgramRegistryLimits {
+    fn default() -> Self {
+        Self {
+            max_timeout_secs: 120,
+            max_output_bytes: MAX_OUTPUT_BYTES,
+            max_stdin_bytes: MAX_STDIN_BYTES,
+        }
+    }
+}
+
+impl From<&NativeLocalSandboxConfig> for ProgramRegistryLimits {
+    fn from(config: &NativeLocalSandboxConfig) -> Self {
+        Self {
+            max_timeout_secs: config.timeout.as_secs().max(1),
+            max_output_bytes: config.max_output_bytes,
+            max_stdin_bytes: config.max_input_bytes,
+        }
+    }
+}
+
+/// In-memory [`ProgramRegistryPort`] backed by an immutable [`ProgramRegistrySnapshot`].
+#[derive(Debug, Clone)]
+pub struct InMemoryProgramRegistry {
+    snapshot: ProgramRegistrySnapshot,
+}
+
+impl InMemoryProgramRegistry {
+    pub fn new(snapshot: ProgramRegistrySnapshot) -> Self {
+        Self { snapshot }
+    }
+
+    pub fn empty() -> Self {
+        Self {
+            snapshot: empty_snapshot(Vec::new()),
+        }
+    }
+}
+
+#[async_trait]
+impl ProgramRegistryPort for InMemoryProgramRegistry {
+    async fn snapshot(&self) -> Result<ProgramRegistrySnapshot> {
+        Ok(self.snapshot.clone())
+    }
+
+    async fn get_program(&self, program_id: &str) -> Result<Option<ProgramRegistration>> {
+        Ok(self.snapshot.programs.get(program_id).cloned())
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProgramsTomlFile {
+    #[serde(default)]
+    programs: BTreeMap<String, RawProgramEntry>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawProgramEntry {
+    #[serde(default)]
+    display_name: Option<String>,
+    executable: String,
+    executable_sha256: String,
+    #[serde(default = "default_cwd_relative")]
+    cwd_relative: String,
+    #[serde(default = "default_allowed_origins")]
+    allowed_origins: Vec<String>,
+    #[serde(default)]
+    config_dir: Option<String>,
+    #[serde(default = "default_timeout_secs")]
+    timeout_secs: u64,
+    #[serde(default = "default_max_output_bytes")]
+    max_output_bytes: u64,
+    #[serde(default = "default_max_stdin_bytes")]
+    max_stdin_bytes: u64,
+    #[serde(default = "default_file_size_bytes")]
+    max_file_size_bytes: u64,
+    #[serde(default)]
+    prepend_args: Vec<String>,
+    #[serde(default)]
+    denied_flags: Vec<String>,
+    #[serde(default)]
+    pass_env_allowlist: Vec<String>,
+    #[serde(default)]
+    network: Vec<String>,
+    #[serde(default = "default_read_session_grant_allowed")]
+    read_session_grant_allowed: bool,
+    #[serde(default)]
+    env: BTreeMap<String, String>,
+    #[serde(default)]
+    secret_env: BTreeMap<String, String>,
+    #[serde(default)]
+    subcommands: BTreeMap<String, String>,
+    #[serde(default)]
+    contract: RawContractSpec,
+    #[serde(default)]
+    exit_codes: BTreeMap<String, String>,
+    // Forward-compatible v0.30.1 / v0.30.2 fields (parsed for upgrade safety, inactive in v0.30.0)
+    #[serde(default)]
+    #[allow(dead_code)]
+    reconcile_subcommand: Option<String>,
+    #[serde(default)]
+    #[allow(dead_code)]
+    recovery_subcommands: Option<Vec<String>>,
+    #[serde(default)]
+    #[allow(dead_code)]
+    supports_idempotency_key: Option<bool>,
+    #[serde(default)]
+    #[allow(dead_code)]
+    link_schema_version: Option<String>,
+    #[serde(default)]
+    #[allow(dead_code)]
+    link_fields: Option<Vec<String>>,
+    #[serde(default)]
+    #[allow(dead_code)]
+    async_allowed: Option<bool>,
+    #[serde(default)]
+    #[allow(dead_code)]
+    default_wait_secs: Option<u64>,
+    #[serde(default)]
+    #[allow(dead_code)]
+    offload_large_output: Option<bool>,
+    #[serde(default)]
+    #[allow(dead_code)]
+    trusted_session_eligible: Option<bool>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawContractSpec {
+    #[serde(default = "default_envelope_mode")]
+    envelope_mode: String,
+    #[serde(default)]
+    schema_version_pointer: Option<String>,
+    #[serde(default)]
+    expected_schema_prefix: Option<String>,
+    #[serde(default)]
+    status_pointer: Option<String>,
+    #[serde(default)]
+    data_pointer: Option<String>,
+    #[serde(default)]
+    blocker_pointer: Option<String>,
+    #[serde(default)]
+    error_pointer: Option<String>,
+    #[serde(default)]
+    next_actions_pointer: Option<String>,
+}
+
+fn default_cwd_relative() -> String {
+    ".".to_owned()
+}
+fn default_allowed_origins() -> Vec<String> {
+    vec!["local_interactive".to_owned(), "acp".to_owned()]
+}
+const fn default_timeout_secs() -> u64 {
+    120
+}
+const fn default_max_output_bytes() -> u64 {
+    262_144
+}
+const fn default_max_stdin_bytes() -> u64 {
+    65_536
+}
+const fn default_file_size_bytes() -> u64 {
+    DEFAULT_FILE_SIZE_BYTES
+}
+const fn default_read_session_grant_allowed() -> bool {
+    true
+}
+fn default_envelope_mode() -> String {
+    "raw".to_owned()
+}
+
+/// Loads `programs.toml` from disk, returning an empty registry if absent and
+/// failing closed across the entire registry on any parse or validation error.
+pub fn load_program_registry_from_toml(
+    path: &Path,
+    limits: ProgramRegistryLimits,
+) -> Result<ProgramRegistrySnapshot> {
+    let meta = match std::fs::symlink_metadata(path) {
+        Ok(meta) => meta,
+        Err(err) if err.kind() == ErrorKind::NotFound => {
+            return Ok(empty_snapshot(Vec::new()));
+        }
+        Err(err) => {
+            return Ok(empty_snapshot(vec![ProgramRegistryDiagnostic {
+                program_id: None,
+                reason_code: "program.config.parse_error".to_owned(),
+                message: format!("failed to stat programs.toml: {err}"),
+            }]));
+        }
+    };
+    if is_symlink_or_reparse(&meta) || !meta.is_file() || meta.len() > MAX_PROGRAMS_TOML_BYTES {
+        return Ok(empty_snapshot(vec![ProgramRegistryDiagnostic {
+            program_id: None,
+            reason_code: "program.config.parse_error".to_owned(),
+            message: "programs.toml must be a regular non-symlink file within 1 MiB".to_owned(),
+        }]));
+    }
+    let raw = match std::fs::read_to_string(path) {
+        Ok(raw) => raw,
+        Err(err) => {
+            return Ok(empty_snapshot(vec![ProgramRegistryDiagnostic {
+                program_id: None,
+                reason_code: "program.config.parse_error".to_owned(),
+                message: format!("failed to read programs.toml: {err}"),
+            }]));
+        }
+    };
+    Ok(parse_program_registry_toml(&raw, limits))
+}
+
+/// Parses and validates `programs.toml` text against the fail-closed validation matrix.
+pub fn parse_program_registry_toml(
+    raw_toml: &str,
+    limits: ProgramRegistryLimits,
+) -> ProgramRegistrySnapshot {
+    let parsed: ProgramsTomlFile = match toml::from_str(raw_toml) {
+        Ok(parsed) => parsed,
+        Err(err) => {
+            return empty_snapshot(vec![ProgramRegistryDiagnostic {
+                program_id: None,
+                reason_code: "program.config.parse_error".to_owned(),
+                message: format!("invalid programs.toml syntax or unknown field: {err}"),
+            }]);
+        }
+    };
+
+    let mut programs = BTreeMap::new();
+    let mut diagnostics = Vec::new();
+    for (id, entry) in parsed.programs {
+        match validate_program_entry(&id, entry, limits) {
+            Ok(registration) => {
+                programs.insert(id, registration);
+            }
+            Err(diag) => {
+                diagnostics.push(diag);
+            }
+        }
+    }
+
+    if !diagnostics.is_empty() {
+        return empty_snapshot(diagnostics);
+    }
+
+    match compute_registry_digest(&programs) {
+        Ok(registry_digest) => ProgramRegistrySnapshot {
+            registry_digest,
+            programs,
+            diagnostics,
+        },
+        Err(err) => empty_snapshot(vec![ProgramRegistryDiagnostic {
+            program_id: None,
+            reason_code: "program.config.parse_error".to_owned(),
+            message: format!("failed to compute registry digest: {err}"),
+        }]),
+    }
+}
+
+fn validate_program_entry(
+    id: &str,
+    entry: RawProgramEntry,
+    limits: ProgramRegistryLimits,
+) -> std::result::Result<ProgramRegistration, ProgramRegistryDiagnostic> {
+    let fail = |code: &str, msg: &str| ProgramRegistryDiagnostic {
+        program_id: Some(id.to_owned()),
+        reason_code: code.to_owned(),
+        message: msg.to_owned(),
+    };
+
+    if !is_valid_program_id(id) {
+        return Err(fail(
+            "program.config.id_invalid",
+            "program id must match ^[a-z0-9_-]{1,64}$",
+        ));
+    }
+
+    let display_name = match entry.display_name {
+        Some(name) => {
+            if name.is_empty()
+                || name.len() > 128
+                || name.trim() != name
+                || name.chars().any(char::is_control)
+            {
+                return Err(fail(
+                    "program.config.id_invalid",
+                    "display_name must be trimmed, control-free, and 1..=128 bytes",
+                ));
+            }
+            name
+        }
+        None => id.to_owned(),
+    };
+
+    let exec_path = Path::new(&entry.executable);
+    if entry.executable.is_empty()
+        || entry.executable.chars().any(char::is_control)
+        || !exec_path.is_absolute()
+    {
+        return Err(fail(
+            "program.config.executable_invalid",
+            "executable must be a valid absolute path",
+        ));
+    }
+    let exec_meta = std::fs::symlink_metadata(exec_path).map_err(|err| {
+        fail(
+            "program.config.executable_invalid",
+            &format!("executable is unreadable: {err}"),
+        )
+    })?;
+    if is_symlink_or_reparse(&exec_meta) || !exec_meta.is_file() {
+        return Err(fail(
+            "program.config.executable_invalid",
+            "executable must be a regular non-symlink file",
+        ));
+    }
+
+    let declared_sha = SecurityDigest::parse(entry.executable_sha256.clone()).map_err(|_| {
+        fail(
+            "program.config.executable_digest_invalid",
+            "executable_sha256 must use sha256:<64hex> format",
+        )
+    })?;
+    let actual_sha = sha256_file_digest(exec_path).map_err(|err| {
+        fail(
+            "program.config.executable_digest_invalid",
+            &format!("failed to hash executable: {err}"),
+        )
+    })?;
+    if actual_sha != declared_sha {
+        return Err(fail(
+            "program.config.executable_digest_invalid",
+            "executable SHA-256 digest does not match file on disk",
+        ));
+    }
+
+    if !is_valid_cwd_relative(&entry.cwd_relative) {
+        return Err(fail(
+            "program.config.cwd_invalid",
+            "cwd_relative must be relative, forward-slash normalized, and contain no '..'",
+        ));
+    }
+
+    if entry.allowed_origins.is_empty() {
+        return Err(fail(
+            "program.config.origin_invalid",
+            "allowed_origins must include at least one allowed local origin",
+        ));
+    }
+    let mut allowed_origins = Vec::new();
+    for origin_raw in &entry.allowed_origins {
+        let origin = match ExecutionOrigin::parse_canonical(origin_raw) {
+            Ok(origin @ (ExecutionOrigin::LocalInteractive | ExecutionOrigin::Acp)) => origin,
+            _ => {
+                return Err(fail(
+                    "program.config.origin_invalid",
+                    "allowed_origins may only contain 'local_interactive' and 'acp'",
+                ));
+            }
+        };
+        if !allowed_origins.contains(&origin) {
+            allowed_origins.push(origin);
+        }
+    }
+
+    let validated_config_dir = match entry.config_dir {
+        Some(dir) => {
+            if dir.is_empty()
+                || dir.chars().any(char::is_control)
+                || !Path::new(&dir).is_absolute()
+            {
+                return Err(fail(
+                    "program.config.config_dir_invalid",
+                    "config_dir must be an absolute path",
+                ));
+            }
+            let dir_meta = std::fs::symlink_metadata(&dir).map_err(|_| {
+                fail(
+                    "program.config.config_dir_invalid",
+                    "config_dir does not exist",
+                )
+            })?;
+            if is_symlink_or_reparse(&dir_meta) || !dir_meta.is_dir() {
+                return Err(fail(
+                    "program.config.config_dir_invalid",
+                    "config_dir must be an existing non-symlink directory",
+                ));
+            }
+            Some(dir)
+        }
+        None => None,
+    };
+
+    if !(MIN_TIMEOUT_SECS..=MAX_TIMEOUT_SECS).contains(&entry.timeout_secs)
+        || entry.timeout_secs > limits.max_timeout_secs
+    {
+        return Err(fail(
+            "program.config.timeout_invalid",
+            "timeout_secs is zero or exceeds host ceiling",
+        ));
+    }
+    if !(MIN_OUTPUT_BYTES..=MAX_OUTPUT_BYTES).contains(&entry.max_output_bytes)
+        || entry.max_output_bytes > limits.max_output_bytes
+    {
+        return Err(fail(
+            "program.config.output_limit_invalid",
+            "max_output_bytes is outside 1024..=1MiB or host ceiling",
+        ));
+    }
+    if entry.max_stdin_bytes > MAX_STDIN_BYTES || entry.max_stdin_bytes > limits.max_stdin_bytes {
+        return Err(fail(
+            "program.config.stdin_limit_invalid",
+            "max_stdin_bytes exceeds 1MiB or host ceiling",
+        ));
+    }
+    if entry.max_file_size_bytes < entry.max_output_bytes
+        || entry.max_file_size_bytes > MAX_FILE_SIZE_BYTES
+    {
+        return Err(fail(
+            "program.config.file_size_limit_invalid",
+            "max_file_size_bytes must be within max_output_bytes..=2GiB",
+        ));
+    }
+
+    for flag in &entry.denied_flags {
+        if flag.is_empty()
+            || flag.len() > 128
+            || flag.trim() != flag
+            || flag.chars().any(char::is_control)
+            || flag.contains('=')
+        {
+            return Err(fail(
+                "program.config.denied_flags_incomplete",
+                "denied_flags entries must be trimmed, control-free flag names",
+            ));
+        }
+    }
+    for mandatory in MANDATORY_DENIED_FLAGS {
+        if !entry.denied_flags.iter().any(|flag| flag == mandatory) {
+            return Err(fail(
+                "program.config.denied_flags_incomplete",
+                &format!("denied_flags is missing mandatory flag {mandatory}"),
+            ));
+        }
+    }
+
+    if entry.prepend_args.len() > MAX_PREPEND_ARGS {
+        return Err(fail(
+            "program.config.prepend_args_invalid",
+            "prepend_args exceeds 16 items",
+        ));
+    }
+    for arg in &entry.prepend_args {
+        if arg.is_empty()
+            || arg.len() > MAX_PREPEND_ARG_BYTES
+            || arg.chars().any(char::is_control)
+        {
+            return Err(fail(
+                "program.config.prepend_args_invalid",
+                "prepend_args item must be control-free and 1..=256 bytes",
+            ));
+        }
+        if entry.denied_flags.iter().any(|denied| {
+            arg == denied || arg.starts_with(&format!("{denied}="))
+        }) {
+            return Err(fail(
+                "program.config.prepend_args_invalid",
+                "prepend_args contains a denied flag",
+            ));
+        }
+    }
+
+    let mut env_seen = BTreeSet::new();
+    for name in &entry.pass_env_allowlist {
+        if !is_valid_env_name(name) || is_sensitive_env_name(name) {
+            return Err(fail(
+                "program.config.pass_env_invalid",
+                "pass_env_allowlist contains an invalid or sensitive environment variable name",
+            ));
+        }
+        if !env_seen.insert(name.clone()) {
+            return Err(fail(
+                "program.config.pass_env_invalid",
+                "duplicate entry in pass_env_allowlist",
+            ));
+        }
+    }
+
+    let mut expanded_env = BTreeMap::new();
+    for (name, raw_value) in entry.env {
+        if !is_valid_env_name(&name) || is_sensitive_env_name(&name) {
+            return Err(fail(
+                "program.config.env_name_invalid",
+                "env contains an invalid or sensitive environment variable name",
+            ));
+        }
+        if !env_seen.insert(name.clone()) {
+            return Err(fail(
+                "program.config.env_conflict",
+                "environment variable cannot appear in both env and pass_env_allowlist",
+            ));
+        }
+        let value = if raw_value.contains("{config_dir}") {
+            let Some(cfg) = validated_config_dir.as_deref() else {
+                return Err(fail(
+                    "program.config.config_dir_invalid",
+                    "env uses {config_dir} placeholder without config_dir configured",
+                ));
+            };
+            raw_value.replace("{config_dir}", cfg)
+        } else {
+            raw_value
+        };
+        if value.len() > MAX_ENV_VALUE_BYTES || value.chars().any(char::is_control) {
+            return Err(fail(
+                "program.config.env_value_invalid",
+                "env value must be control-free and <= 4096 bytes",
+            ));
+        }
+        expanded_env.insert(name, value);
+    }
+
+    for (name, secret_ref) in &entry.secret_env {
+        if !is_valid_env_name(name) || !is_valid_secret_ref(secret_ref) {
+            return Err(fail(
+                "program.config.secret_ref_invalid",
+                "secret_env requires a valid env var name and [a-z0-9._-]{1,128} secret_ref",
+            ));
+        }
+        if !env_seen.insert(name.clone()) {
+            return Err(fail(
+                "program.config.env_conflict",
+                "secret_env variable conflicts with env or pass_env_allowlist",
+            ));
+        }
+    }
+
+    if entry.subcommands.is_empty() {
+        return Err(fail(
+            "program.config.subcommand_invalid",
+            "at least one subcommand must be declared",
+        ));
+    }
+    let mut subcommands = BTreeMap::new();
+    for (raw_sub, raw_class) in entry.subcommands {
+        if raw_sub.chars().any(char::is_control) {
+            return Err(fail(
+                "program.config.subcommand_invalid",
+                "subcommand key contains control characters",
+            ));
+        }
+        let tokens: Vec<&str> = raw_sub.split_ascii_whitespace().collect();
+        if tokens.is_empty() || tokens.iter().any(|tok| tok.starts_with('-')) {
+            return Err(fail(
+                "program.config.subcommand_invalid",
+                "subcommand key must be non-empty non-flag tokens",
+            ));
+        }
+        let normalized = tokens.join(" ");
+        if subcommands.contains_key(&normalized) {
+            return Err(fail(
+                "program.config.subcommand_duplicate",
+                "duplicate subcommand after whitespace normalization",
+            ));
+        }
+        let class = match raw_class.as_str() {
+            "read" => ProgramSubcommandClass::Read,
+            "write" => ProgramSubcommandClass::Write,
+            _ => {
+                return Err(fail(
+                    "program.config.subcommand_invalid",
+                    "subcommand classification must be 'read' or 'write'",
+                ));
+            }
+        };
+        subcommands.insert(normalized, class);
+    }
+
+    let contract = validate_contract(entry.contract).map_err(|msg| {
+        fail("program.config.contract_invalid", msg)
+    })?;
+
+    let mut exit_codes = BTreeMap::new();
+    for (code_str, outcome_str) in entry.exit_codes {
+        let code: i32 = code_str.parse().map_err(|_| {
+            fail(
+                "program.config.exit_codes_invalid",
+                "exit code keys must be signed 32-bit integers",
+            )
+        })?;
+        let outcome = ProgramOutcome::parse_canonical(&outcome_str).map_err(|_| {
+            fail(
+                "program.config.exit_codes_invalid",
+                "exit code values must be valid ProgramOutcome canonical strings",
+            )
+        })?;
+        exit_codes.insert(code, outcome);
+    }
+
+    for endpoint in &entry.network {
+        if !is_valid_host_port(endpoint) {
+            return Err(fail(
+                "program.config.network_invalid",
+                "network entries must match host:port with valid port 1..=65535",
+            ));
+        }
+    }
+
+    Ok(ProgramRegistration {
+        id: id.to_owned(),
+        display_name,
+        executable: entry.executable,
+        executable_sha256: actual_sha,
+        cwd_relative: entry.cwd_relative,
+        allowed_origins,
+        config_dir: validated_config_dir,
+        timeout_secs: entry.timeout_secs,
+        max_output_bytes: entry.max_output_bytes,
+        max_stdin_bytes: entry.max_stdin_bytes,
+        max_file_size_bytes: entry.max_file_size_bytes,
+        prepend_args: entry.prepend_args,
+        denied_flags: entry.denied_flags,
+        pass_env_allowlist: entry.pass_env_allowlist,
+        network: entry.network,
+        read_session_grant_allowed: entry.read_session_grant_allowed,
+        env: expanded_env,
+        secret_env: entry.secret_env,
+        subcommands,
+        contract,
+        exit_codes,
+    })
+}
+
+fn validate_contract(
+    raw: RawContractSpec,
+) -> std::result::Result<ProgramContractSpec, &'static str> {
+    let envelope_mode = match raw.envelope_mode.as_str() {
+        "raw" => ProgramEnvelopeMode::Raw,
+        "json_envelope" => ProgramEnvelopeMode::JsonEnvelope,
+        _ => return Err("contract.envelope_mode must be 'raw' or 'json_envelope'"),
+    };
+    let pointers = [
+        &raw.schema_version_pointer,
+        &raw.status_pointer,
+        &raw.data_pointer,
+        &raw.blocker_pointer,
+        &raw.error_pointer,
+        &raw.next_actions_pointer,
+    ];
+    for ptr_opt in pointers {
+        if let Some(ptr) = ptr_opt {
+            if !ptr.starts_with('/') || ptr.len() > 256 || ptr.chars().any(char::is_control) {
+                return Err("contract JSON pointers must start with '/' and be control-free");
+            }
+        }
+    }
+    if let Some(prefix) = &raw.expected_schema_prefix {
+        if prefix.is_empty()
+            || prefix.len() > 128
+            || prefix.trim() != prefix
+            || prefix.chars().any(char::is_control)
+        {
+            return Err("contract.expected_schema_prefix must be trimmed, non-empty, and control-free");
+        }
+    }
+    Ok(ProgramContractSpec {
+        envelope_mode,
+        schema_version_pointer: raw.schema_version_pointer,
+        expected_schema_prefix: raw.expected_schema_prefix,
+        status_pointer: raw.status_pointer,
+        data_pointer: raw.data_pointer,
+        blocker_pointer: raw.blocker_pointer,
+        error_pointer: raw.error_pointer,
+        next_actions_pointer: raw.next_actions_pointer,
+    })
+}
+
+fn empty_snapshot(diagnostics: Vec<ProgramRegistryDiagnostic>) -> ProgramRegistrySnapshot {
+    ProgramRegistrySnapshot {
+        registry_digest: canonical_json_digest("{}")
+            .expect("empty JSON object always produces valid SHA-256 digest"),
+        programs: BTreeMap::new(),
+        diagnostics,
+    }
+}
+
+fn compute_registry_digest(
+    programs: &BTreeMap<String, ProgramRegistration>,
+) -> Result<SecurityDigest> {
+    let serialized = serde_json::to_string(programs)?;
+    canonical_json_digest(&serialized)
+}
+
+fn is_symlink_or_reparse(meta: &std::fs::Metadata) -> bool {
+    if meta.file_type().is_symlink() {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
+            return true;
+        }
+    }
+    false
+}
+
+fn sha256_file_digest(path: &Path) -> Result<SecurityDigest> {
+    let mut file = File::open(path)?;
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        let read = file.read(&mut buf)?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buf[..read]);
+    }
+    SecurityDigest::parse(format!("sha256:{:x}", hasher.finalize()))
+}
+
+fn is_valid_program_id(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 64
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
+}
+
+fn is_valid_cwd_relative(value: &str) -> bool {
+    if value.is_empty()
+        || value.len() > 256
+        || value.trim() != value
+        || value.chars().any(char::is_control)
+        || value.contains('\\')
+        || value.starts_with('/')
+        || Path::new(value).is_absolute()
+    {
+        return false;
+    }
+    !value.split('/').any(|seg| seg.is_empty() || seg == "..")
+}
+
+fn is_valid_env_name(value: &str) -> bool {
+    if value.is_empty() || value.len() > 128 {
+        return false;
+    }
+    let mut bytes = value.bytes();
+    matches!(bytes.next(), Some(b'A'..=b'Z' | b'_'))
+        && bytes.all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
+}
+
+fn is_sensitive_env_name(value: &str) -> bool {
+    let upper = value.to_ascii_uppercase();
+    upper.contains("TOKEN")
+        || upper.contains("SECRET")
+        || upper.contains("PASSWORD")
+        || upper.contains("API_KEY")
+        || upper.contains("CREDENTIAL")
+        || upper.contains("PRIVATE")
+        || upper.starts_with("AWS_")
+        || upper.starts_with("OPENAI_")
+        || upper.starts_with("ANTHROPIC_")
+        || upper.starts_with("ZEN_AGENT_")
+}
+
+fn is_valid_secret_ref(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 128
+        && !value.contains("..")
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'.' | b'_' | b'-'))
+}
+
+fn is_valid_host_port(value: &str) -> bool {
+    let Some((host, port_str)) = value.rsplit_once(':') else {
+        return false;
+    };
+    if host.is_empty()
+        || host.len() > 255
+        || host.contains("://")
+        || host.contains('/')
+        || host.contains('@')
+        || host.chars().any(|c| c.is_whitespace() || c.is_control())
+    {
+        return false;
+    }
+    port_str
+        .parse::<u16>()
+        .is_ok_and(|port| port >= 1)
+}

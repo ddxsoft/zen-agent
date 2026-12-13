@@ -51,6 +51,7 @@ mod mcp_tool_grant_store;
 mod memory_store;
 mod policy;
 mod profile_store;
+mod program;
 mod provider_check_store;
 mod provider_profile_store;
 mod reduction_metrics_store;
@@ -241,6 +242,7 @@ pub use memory_store::{
 };
 pub use policy::{PolicyEvaluatorPort, PromptGuardPort, PromptGuardRequest};
 pub use profile_store::ProfileFactStorePort;
+pub use program::{ProgramRegistryPort, SecretResolutionPort};
 pub use provider_check_store::ProviderCheckStorePort;
 pub use provider_profile_store::{
     ProviderProfileStorePort, SwitchActiveModelRequest, SwitchActiveProfileRequest,
