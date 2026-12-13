@@ -29,13 +29,17 @@ pub(crate) fn project_snapshot_tools_for_config(
     let tools = snapshot_tools
         .iter()
         .filter(|tool| {
-            let attest_applies = config.operator_attest_read_only && tool.read_only_hint.is_none();
+            let attest_applies = config.read_only
+                && config.operator_attest_read_only
+                && tool.read_only_hint.is_none();
             let effective_read_only = tool.read_only || attest_applies;
             allowed.contains(tool.name.as_str())
                 && (effective_read_only || allow_mutation_projection)
         })
         .map(|tool| {
-            let attest_applies = config.operator_attest_read_only && tool.read_only_hint.is_none();
+            let attest_applies = config.read_only
+                && config.operator_attest_read_only
+                && tool.read_only_hint.is_none();
             McpToolDescriptor {
                 name: tool.name.clone(),
                 description: tool.description.clone(),
@@ -85,22 +89,24 @@ pub(crate) fn read_only_source_label(
     let remote_hint_count = relevant.iter().filter(|tool| tool.read_only).count();
     let explicit_write_count = relevant
         .iter()
-        .filter(|tool| tool.read_only_hint == Some(false))
+        .filter(|tool| !tool.read_only && tool.read_only_hint == Some(false))
         .count();
     let missing_hint_count = relevant
         .len()
         .saturating_sub(remote_hint_count)
         .saturating_sub(explicit_write_count);
-    if missing_hint_count == 0 && explicit_write_count == 0 {
+    let attested_count = if config.read_only && config.operator_attest_read_only {
+        missing_hint_count
+    } else {
+        0
+    };
+    if remote_hint_count > 0 && missing_hint_count == 0 && explicit_write_count == 0 {
         "remote_hint".to_owned()
-    } else if remote_hint_count == 0 && missing_hint_count == 0 {
+    } else if remote_hint_count == 0 && missing_hint_count == 0 && explicit_write_count > 0 {
         "remote_explicit_write".to_owned()
-    } else if remote_hint_count == 0
-        && config.operator_attest_read_only
-        && explicit_write_count == 0
-    {
+    } else if remote_hint_count == 0 && attested_count > 0 && explicit_write_count == 0 {
         "operator_attested".to_owned()
-    } else if config.operator_attest_read_only && explicit_write_count == 0 {
+    } else if remote_hint_count > 0 || attested_count > 0 {
         "mixed".to_owned()
     } else {
         "none".to_owned()
@@ -247,6 +253,82 @@ mod tests {
         .expect("project");
         assert_eq!(tools.len(), 1);
         assert_eq!(tools[0].permission_level, ToolPermissionLevel::Read);
+    }
+
+    #[test]
+    fn attest_does_not_apply_when_config_read_only_is_false() {
+        let mut config = base_config("animation");
+        config.transport = "http".to_owned();
+        config.read_only = false;
+        config.operator_attest_read_only = true;
+        config.allowed_tool_names = vec!["animation_project_inspect".to_owned()];
+        let tools = project_snapshot_tools_for_config(
+            &config,
+            &[zen_agent_domain::McpCatalogSanitizedToolDescriptor {
+                name: "animation_project_inspect".to_owned(),
+                description: "project".to_owned(),
+                input_schema_json: r#"{"type":"object"}"#.to_owned(),
+                read_only: false,
+                read_only_hint: None,
+            }],
+            Some("trusted"),
+        )
+        .expect("project");
+        assert!(tools.is_empty());
+        assert_eq!(
+            read_only_source_label(
+                &config,
+                &[zen_agent_domain::McpCatalogSanitizedToolDescriptor {
+                    name: "animation_project_inspect".to_owned(),
+                    description: "project".to_owned(),
+                    input_schema_json: r#"{"type":"object"}"#.to_owned(),
+                    read_only: false,
+                    read_only_hint: None,
+                }]
+            ),
+            "none"
+        );
+    }
+
+    #[test]
+    fn read_only_source_label_reports_mixed_when_read_only_and_explicit_write_coexist() {
+        let mut config = base_config("animation");
+        config.transport = "http".to_owned();
+        config.allowed_tool_names = vec![
+            "animation_project_inspect".to_owned(),
+            "animation_shot_generate".to_owned(),
+        ];
+        let explicit_write = zen_agent_domain::McpCatalogSanitizedToolDescriptor {
+            name: "animation_shot_generate".to_owned(),
+            description: "generate".to_owned(),
+            input_schema_json: r#"{"type":"object"}"#.to_owned(),
+            read_only: false,
+            read_only_hint: Some(false),
+        };
+        let remote_read = zen_agent_domain::McpCatalogSanitizedToolDescriptor {
+            name: "animation_project_inspect".to_owned(),
+            description: "inspect".to_owned(),
+            input_schema_json: r#"{"type":"object"}"#.to_owned(),
+            read_only: true,
+            read_only_hint: Some(true),
+        };
+        assert_eq!(
+            read_only_source_label(&config, &[remote_read, explicit_write.clone()]),
+            "mixed"
+        );
+
+        config.operator_attest_read_only = true;
+        let missing_hint = zen_agent_domain::McpCatalogSanitizedToolDescriptor {
+            name: "animation_project_inspect".to_owned(),
+            description: "inspect".to_owned(),
+            input_schema_json: r#"{"type":"object"}"#.to_owned(),
+            read_only: false,
+            read_only_hint: None,
+        };
+        assert_eq!(
+            read_only_source_label(&config, &[missing_hint, explicit_write]),
+            "mixed"
+        );
     }
 
     #[test]

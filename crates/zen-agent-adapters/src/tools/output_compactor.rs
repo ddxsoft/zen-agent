@@ -12,6 +12,9 @@ use zen_agent_ports::{
 /// Cap for the unbounded animation CLI envelope payload fields (`data` and
 /// `stderr`) that pass through `native.shell.run` compaction.
 const ENVELOPE_FIELD_CAP_BYTES: usize = 8 * 1024;
+/// Cap for secondary animation CLI envelope metadata fields so oversized
+/// `context`, `firstBlocker`, `error`, or `nextActions` cannot bloat context.
+const ENVELOPE_METADATA_CAP_BYTES: usize = 4 * 1024;
 
 #[derive(Debug, Default, Clone)]
 pub struct BuiltinToolOutputCompactor;
@@ -111,6 +114,18 @@ pub fn reduce_tool_output_projection(
                 output,
                 None,
             ));
+        }
+    }
+    if tool_name == "native.shell.run" {
+        if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(original_output_json) {
+            if let Some(envelope) = animation_cli_envelope(&parsed) {
+                return Ok((
+                    ToolOutputReductionTier::RuleCompaction,
+                    ToolOutputCompactionRule::JsonFieldPrune,
+                    envelope,
+                    None,
+                ));
+            }
         }
     }
     if !policy.new_reduction_stages_enabled || policy.tool_result_budget_bytes == 0 {
@@ -357,12 +372,25 @@ fn animation_cli_envelope(parsed: &serde_json::Value) -> Option<String> {
     if !schema.starts_with("animation.cli.result/v") {
         return None;
     }
-    // `data` and `stderr` are unbounded in the raw shell output, so a single
-    // call could smuggle its whole payload through the structured envelope.
-    // Cap both and report truncation; the small driver fields stay intact.
-    // Optional metadata is emitted only when it carries information so small
-    // envelopes stay smaller than the shell JSON this projection replaces.
-    let (data, data_truncated) = capped_envelope_data(envelope.get("data"));
+    // `data`, `stderr`, and metadata objects are unbounded in raw shell output,
+    // so cap every field while keeping small driver fields intact.
+    // Optional truncation/stderr fields are omitted when empty/false so small
+    // envelopes stay compact under default reduction policy.
+    let (data, data_truncated) = capped_envelope_value(envelope.get("data"), ENVELOPE_FIELD_CAP_BYTES);
+    let (context, context_truncated) =
+        capped_envelope_value(envelope.get("context"), ENVELOPE_METADATA_CAP_BYTES);
+    let (first_blocker, blocker_truncated) =
+        capped_envelope_value(envelope.get("firstBlocker"), ENVELOPE_METADATA_CAP_BYTES);
+    let (error, error_truncated) =
+        capped_envelope_value(envelope.get("error"), ENVELOPE_METADATA_CAP_BYTES);
+    let (next_actions, actions_truncated) =
+        capped_envelope_value(envelope.get("nextActions"), ENVELOPE_METADATA_CAP_BYTES);
+    let metadata_truncated =
+        context_truncated || blocker_truncated || error_truncated || actions_truncated;
+    let stdout_truncated = parsed
+        .get("stdout_truncated")
+        .and_then(|value| value.as_bool())
+        .unwrap_or(false);
     let stderr = parsed
         .get("stderr")
         .and_then(|value| value.as_str())
@@ -375,15 +403,21 @@ fn animation_cli_envelope(parsed: &serde_json::Value) -> Option<String> {
     let mut projection = json!({
         "summary_kind": "animation_cli_envelope",
         "status": envelope.get("status"),
-        "context": envelope.get("context"),
+        "context": context,
         "data": data,
-        "first_blocker": envelope.get("firstBlocker"),
-        "error": envelope.get("error"),
-        "next_actions": envelope.get("nextActions"),
+        "first_blocker": first_blocker,
+        "error": error,
+        "next_actions": next_actions,
         "exit_code": parsed.get("exit_code"),
     });
     if data_truncated {
         projection["data_truncated"] = json!(true);
+    }
+    if metadata_truncated {
+        projection["metadata_truncated"] = json!(true);
+    }
+    if stdout_truncated {
+        projection["stdout_truncated"] = json!(true);
     }
     if stderr_truncated {
         projection["stderr_truncated"] = json!(true);
@@ -396,7 +430,10 @@ fn animation_cli_envelope(parsed: &serde_json::Value) -> Option<String> {
     Some(projection.to_string())
 }
 
-fn capped_envelope_data(value: Option<&serde_json::Value>) -> (serde_json::Value, bool) {
+fn capped_envelope_value(
+    value: Option<&serde_json::Value>,
+    cap_bytes: usize,
+) -> (serde_json::Value, bool) {
     let Some(value) = value else {
         return (serde_json::Value::Null, false);
     };
@@ -404,11 +441,11 @@ fn capped_envelope_data(value: Option<&serde_json::Value>) -> (serde_json::Value
         serde_json::Value::String(text) => text.clone(),
         other => other.to_string(),
     };
-    if text.len() <= ENVELOPE_FIELD_CAP_BYTES {
+    if text.len() <= cap_bytes {
         return (value.clone(), false);
     }
     (
-        serde_json::Value::String(truncate_utf8_bytes(&text, ENVELOPE_FIELD_CAP_BYTES)),
+        serde_json::Value::String(truncate_utf8_bytes(&text, cap_bytes)),
         true,
     )
 }
@@ -1067,12 +1104,12 @@ mod tests {
             .collect::<Vec<_>>();
         let envelope = serde_json::json!({
             "schemaVersion": "animation.cli.result/v1",
-            "status": "ok",
+            "status": "succeeded",
             "context": {"completedThrough": "story"},
             "data": {"projectId": "project_7", "runId": null, "scenes": scenes},
             "firstBlocker": null,
             "error": null,
-            "nextActions": ["pipeline status"]
+            "nextActions": [{"command": "anim", "args": ["pipeline", "status"]}]
         });
         let output = serde_json::json!({
             "exit_code": 0,
@@ -1099,7 +1136,7 @@ mod tests {
             projected["summary_kind"],
             serde_json::json!("animation_cli_envelope")
         );
-        assert_eq!(projected["status"], serde_json::json!("ok"));
+        assert_eq!(projected["status"], serde_json::json!("succeeded"));
         assert_eq!(
             projected["context"]["completedThrough"],
             serde_json::json!("story")
@@ -1111,11 +1148,12 @@ mod tests {
         assert_eq!(projected["first_blocker"], serde_json::Value::Null);
         assert_eq!(
             projected["next_actions"],
-            serde_json::json!(["pipeline status"])
+            serde_json::json!([{"command": "anim", "args": ["pipeline", "status"]}])
         );
         assert_eq!(projected["exit_code"], serde_json::json!(0));
         assert!(projected.get("schema_version").is_none());
         assert!(projected.get("data_truncated").is_none());
+        assert!(projected.get("stdout_truncated").is_none());
         assert!(projected.get("stderr_truncated").is_none());
         assert!(projected.get("stderr").is_none());
         Ok(())
@@ -1128,12 +1166,12 @@ mod tests {
         // than the raw JSON or the caller keeps the head/tail summary instead.
         let envelope = serde_json::json!({
             "schemaVersion": "animation.cli.result/v1",
-            "status": "ok",
+            "status": "succeeded",
             "context": {"completedThrough": "story"},
             "data": {"projectId": "project_7", "runId": null},
             "firstBlocker": null,
             "error": null,
-            "nextActions": ["pipeline status"]
+            "nextActions": [{"command": "anim", "args": ["pipeline", "status"]}]
         });
         let output = serde_json::json!({
             "exit_code": 0,
@@ -1168,8 +1206,84 @@ mod tests {
         );
         assert_eq!(
             projected["next_actions"],
-            serde_json::json!(["pipeline status"])
+            serde_json::json!([{"command": "anim", "args": ["pipeline", "status"]}])
         );
+        Ok(())
+    }
+
+    #[test]
+    fn animation_cli_envelope_survives_for_minimal_payload_under_tight_budget() -> Result<()> {
+        let envelope = serde_json::json!({
+            "schemaVersion": "animation.cli.result/v1",
+            "status": "succeeded"
+        });
+        let output = serde_json::json!({
+            "exit_code": 0,
+            "stdout": envelope.to_string()
+        })
+        .to_string();
+        let projected = project(
+            "native.shell.run",
+            &output,
+            zen_agent_domain::ContextReductionPolicy {
+                new_reduction_stages_enabled: true,
+                tool_result_budget_bytes: 16,
+                deterministic_tool_rules_enabled: true,
+                ..zen_agent_domain::ContextReductionPolicy::default()
+            },
+        )?
+        .projected_output_json;
+        assert!(!projected.contains("shell_head_tail"));
+        let projected: serde_json::Value = serde_json::from_str(&projected)?;
+        assert_eq!(
+            projected["summary_kind"],
+            serde_json::json!("animation_cli_envelope")
+        );
+        assert_eq!(projected["status"], serde_json::json!("succeeded"));
+        Ok(())
+    }
+
+    #[test]
+    fn animation_cli_envelope_preserves_stdout_truncated_and_caps_metadata_fields() -> Result<()> {
+        let large = "m".repeat(10_000);
+        let envelope = serde_json::json!({
+            "schemaVersion": "animation.cli.result/v1",
+            "status": "blocked",
+            "context": {"completedThrough": "story", "sourceRefs": [large.clone()]},
+            "data": {"projectId": "project_7"},
+            "firstBlocker": {"code": "blocked", "detail": large.clone()},
+            "error": {"code": "err", "details": large.clone()},
+            "nextActions": [{"command": "anim", "args": ["pipeline", "status", &large]}]
+        });
+        let output = serde_json::json!({
+            "exit_code": 6,
+            "stdout": envelope.to_string(),
+            "stderr": "",
+            "stdout_truncated": true,
+            "stderr_truncated": false
+        })
+        .to_string();
+        let projected = project(
+            "native.shell.run",
+            &output,
+            zen_agent_domain::ContextReductionPolicy {
+                new_reduction_stages_enabled: true,
+                tool_result_budget_bytes: 16,
+                deterministic_tool_rules_enabled: true,
+                ..zen_agent_domain::ContextReductionPolicy::default()
+            },
+        )?
+        .projected_output_json;
+        let projected: serde_json::Value = serde_json::from_str(&projected)?;
+        assert_eq!(projected["summary_kind"], serde_json::json!("animation_cli_envelope"));
+        assert_eq!(projected["stdout_truncated"], serde_json::json!(true));
+        assert_eq!(projected["metadata_truncated"], serde_json::json!(true));
+        for key in ["context", "first_blocker", "error", "next_actions"] {
+            assert!(
+                projected[key].to_string().len() <= 4 * 1024 + 64,
+                "{key} exceeded 4 KiB cap"
+            );
+        }
         Ok(())
     }
 
