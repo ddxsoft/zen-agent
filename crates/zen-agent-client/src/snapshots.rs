@@ -1491,6 +1491,7 @@ pub struct McpServerOperatorSnapshot {
     pub runtime_state: String,
     pub reason_code: String,
     pub config_digest: String,
+    pub catalog_digest: String,
     pub startup_policy: String,
     pub read_only: bool,
     pub operator_attest_read_only: bool,

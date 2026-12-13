@@ -310,6 +310,7 @@ fn mcp_server(server_id: &str, runtime_state: &str) -> McpServerOperatorSnapshot
         runtime_state: runtime_state.to_owned(),
         reason_code: format!("mcp.check.{runtime_state}"),
         config_digest: "sha256:fixture".to_owned(),
+        catalog_digest: String::new(),
         startup_policy: "on_demand".to_owned(),
         read_only: true,
         operator_attest_read_only: false,

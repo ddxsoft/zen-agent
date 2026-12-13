@@ -681,6 +681,7 @@ fn cli_formats_mcp_operator_list_and_inspect() {
         runtime_state: "ready".to_owned(),
         reason_code: "mcp.operator.check.succeeded".to_owned(),
         config_digest: "sha256:tavily".to_owned(),
+        catalog_digest: "sha256:catalog-tavily".to_owned(),
         startup_policy: "manual".to_owned(),
         read_only: true,
         operator_attest_read_only: false,
@@ -751,6 +752,7 @@ fn cli_formats_mcp_operator_list_and_inspect() {
         "authorization: state:device_pending reason:mcp.authorization.device_pending expiry:pending"
     ));
     assert!(inspected.contains("runtime: none"));
+    assert!(inspected.contains("catalog_digest: sha256:catalog-tavily"));
     assert!(!inspected.contains("sk-live-secret"));
     assert!(!listed.contains("sk-live-secret"));
 }

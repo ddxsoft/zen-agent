@@ -910,6 +910,7 @@ pub(crate) fn map_mcp_server_operator_snapshot(
         runtime_state: snapshot.runtime_state,
         reason_code: snapshot.reason_code,
         config_digest: snapshot.config_digest,
+        catalog_digest: snapshot.catalog_digest,
         startup_policy: snapshot.startup_policy,
         read_only: snapshot.read_only,
         operator_attest_read_only: snapshot.operator_attest_read_only,

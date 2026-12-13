@@ -77,6 +77,7 @@ pub(crate) fn snapshot_for_invalid_mcp_config(
             error.reason_code.clone()
         },
         config_digest: digest_invalid_mcp_config(error),
+        catalog_digest: String::new(),
         startup_policy: "never".to_owned(),
         read_only: true,
         operator_attest_read_only: false,

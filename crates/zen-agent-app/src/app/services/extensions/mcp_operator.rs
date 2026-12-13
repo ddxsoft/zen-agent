@@ -561,6 +561,10 @@ impl ExtensionService {
             runtime_state,
             reason_code,
             config_digest: digest_mcp_config(config),
+            catalog_digest: catalog
+                .as_ref()
+                .map(|snapshot| crate::mcp::catalog_snapshot::digest_mcp_catalog(&snapshot.tools))
+                .unwrap_or_default(),
             startup_policy: config.startup_policy.clone(),
             read_only: config.read_only,
             operator_attest_read_only: config.operator_attest_read_only,

@@ -40,6 +40,27 @@ pub fn sanitize_mcp_catalog_for_snapshot(
     batch
 }
 
+pub fn digest_mcp_catalog(tools: &[McpCatalogSanitizedToolDescriptor]) -> String {
+    let mut entries = tools
+        .iter()
+        .map(|tool| {
+            serde_json::json!({
+                "name": tool.name,
+                "input_schema_json": tool.input_schema_json,
+                "read_only": tool.read_only,
+                "read_only_hint": tool.read_only_hint,
+            })
+        })
+        .collect::<Vec<_>>();
+    entries.sort_by(|left, right| {
+        left["name"]
+            .as_str()
+            .unwrap_or_default()
+            .cmp(right["name"].as_str().unwrap_or_default())
+    });
+    format_sha256(&serde_json::to_string(&entries).unwrap_or_default())
+}
+
 pub fn digest_mcp_policy_revision(
     config: &McpOperatorConfigInput,
     trust_policy: Option<&ExternalSourceTrustPolicy>,
@@ -277,6 +298,22 @@ mod tests {
             digest_mcp_policy_revision(&config, Some(&local_process_allowed)),
         );
         Ok(())
+    }
+
+    #[test]
+    fn catalog_digest_is_stable_across_tool_order() {
+        let tool = |name: &str| zen_agent_domain::McpCatalogSanitizedToolDescriptor {
+            name: name.to_owned(),
+            description: "d".to_owned(),
+            input_schema_json: r#"{"type":"object"}"#.to_owned(),
+            read_only: true,
+            read_only_hint: Some(true),
+        };
+        let left = digest_mcp_catalog(&[tool("b"), tool("a")]);
+        let right = digest_mcp_catalog(&[tool("a"), tool("b")]);
+        assert_eq!(left, right);
+        assert!(left.starts_with("sha256:"));
+        assert_ne!(left, digest_mcp_catalog(&[tool("a")]));
     }
 
     #[test]

@@ -1105,6 +1105,7 @@ fn proto_exposes_mcp_operator_workflow_contract() {
         runtime_state: "ready".to_owned(),
         reason_code: "mcp.operator.check.succeeded".to_owned(),
         config_digest: "sha256:docs".to_owned(),
+        catalog_digest: String::new(),
         startup_policy: "manual".to_owned(),
         read_only: true,
         operator_attest_read_only: false,
