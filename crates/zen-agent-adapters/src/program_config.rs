@@ -31,6 +31,11 @@ const MAX_FILE_SIZE_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 const MAX_PREPEND_ARGS: usize = 16;
 const MAX_PREPEND_ARG_BYTES: usize = 256;
 const MAX_ENV_VALUE_BYTES: usize = 4096;
+const MAX_RECOVERY_SUBCOMMANDS: usize = 16;
+const MAX_LINK_FIELDS: usize = 32;
+const MAX_LINK_SCHEMA_VERSION_BYTES: usize = 128;
+const MAX_LINK_FIELD_NAME_BYTES: usize = 64;
+const MAX_LINK_FIELD_POINTER_BYTES: usize = 256;
 
 const MANDATORY_DENIED_FLAGS: &[&str] = &[
     "--endpoint",
@@ -152,22 +157,18 @@ struct RawProgramEntry {
     contract: RawContractSpec,
     #[serde(default)]
     exit_codes: BTreeMap<String, String>,
-    // Forward-compatible v0.30.1 / v0.30.2 fields (parsed for upgrade safety, inactive in v0.30.0)
+    // v0.30.1 fields: validated below and bound into the registry digest
     #[serde(default)]
-    #[allow(dead_code)]
     reconcile_subcommand: Option<String>,
     #[serde(default)]
-    #[allow(dead_code)]
     recovery_subcommands: Option<Vec<String>>,
     #[serde(default)]
-    #[allow(dead_code)]
     supports_idempotency_key: Option<bool>,
     #[serde(default)]
-    #[allow(dead_code)]
     link_schema_version: Option<String>,
     #[serde(default)]
-    #[allow(dead_code)]
-    link_fields: Option<Vec<String>>,
+    link_fields: BTreeMap<String, String>,
+    // Forward-compatible v0.30.2 fields (parsed for upgrade safety, inactive in v0.30.1)
     #[serde(default)]
     #[allow(dead_code)]
     async_allowed: Option<bool>,
@@ -689,6 +690,104 @@ fn validate_program_entry(
         subcommands.insert(normalized, class);
     }
 
+    let reconcile_subcommand = match entry.reconcile_subcommand.as_deref() {
+        Some(raw) => {
+            let Some(normalized) = normalize_subcommand_key(raw) else {
+                return Err(fail(
+                    "program.config.recovery_subcommand_invalid",
+                    "reconcile_subcommand must be non-empty non-flag tokens",
+                ));
+            };
+            match subcommands.get(&normalized) {
+                Some(ProgramSubcommandClass::Read) => Some(normalized),
+                Some(ProgramSubcommandClass::Write) => {
+                    return Err(fail(
+                        "program.config.recovery_subcommand_invalid",
+                        "reconcile_subcommand must reference a 'read' subcommand",
+                    ));
+                }
+                None => {
+                    return Err(fail(
+                        "program.config.recovery_subcommand_invalid",
+                        "reconcile_subcommand must reference a registered subcommand",
+                    ));
+                }
+            }
+        }
+        None => None,
+    };
+
+    let declared_recovery = entry.recovery_subcommands.unwrap_or_default();
+    if declared_recovery.len() > MAX_RECOVERY_SUBCOMMANDS {
+        return Err(fail(
+            "program.config.recovery_subcommand_invalid",
+            "recovery_subcommands must declare at most 16 entries",
+        ));
+    }
+    let mut recovery_subcommands: Vec<String> = Vec::with_capacity(declared_recovery.len());
+    for raw in declared_recovery {
+        let Some(normalized) = normalize_subcommand_key(&raw) else {
+            return Err(fail(
+                "program.config.recovery_subcommand_invalid",
+                "recovery_subcommands entries must be non-empty non-flag tokens",
+            ));
+        };
+        if !subcommands.contains_key(&normalized) {
+            return Err(fail(
+                "program.config.recovery_subcommand_invalid",
+                "recovery_subcommands entries must reference registered subcommands",
+            ));
+        }
+        if !recovery_subcommands.contains(&normalized) {
+            recovery_subcommands.push(normalized);
+        }
+    }
+
+    let link_schema_version = match entry.link_schema_version {
+        Some(version) => {
+            if version.is_empty()
+                || version.len() > MAX_LINK_SCHEMA_VERSION_BYTES
+                || version.chars().any(char::is_control)
+            {
+                return Err(fail(
+                    "program.config.link_fields_invalid",
+                    "link_schema_version must be non-empty, control-free, and <= 128 bytes",
+                ));
+            }
+            Some(version)
+        }
+        None => None,
+    };
+
+    if !entry.link_fields.is_empty() {
+        if link_schema_version.is_none() {
+            return Err(fail(
+                "program.config.link_fields_invalid",
+                "link_fields requires link_schema_version",
+            ));
+        }
+        if entry.link_fields.len() > MAX_LINK_FIELDS {
+            return Err(fail(
+                "program.config.link_fields_invalid",
+                "link_fields must declare at most 32 entries",
+            ));
+        }
+        for (name, pointer) in &entry.link_fields {
+            if !is_valid_link_field_name(name) {
+                return Err(fail(
+                    "program.config.link_fields_invalid",
+                    "link_fields keys must match ^[A-Za-z0-9_]{1,64}$",
+                ));
+            }
+            if !is_valid_json_pointer(pointer) {
+                return Err(fail(
+                    "program.config.link_fields_invalid",
+                    "link_fields values must be RFC 6901 JSON Pointers starting with '/' and <= 256 bytes",
+                ));
+            }
+        }
+    }
+
     let contract = validate_contract(entry.contract).map_err(|msg| {
         fail("program.config.contract_invalid", msg)
     })?;
@@ -747,11 +846,11 @@ fn validate_program_entry(
         subcommands,
         contract,
         exit_codes,
-        reconcile_subcommand: None,
-        recovery_subcommands: Vec::new(),
-        supports_idempotency_key: false,
-        link_schema_version: None,
-        link_fields: BTreeMap::new(),
+        reconcile_subcommand,
+        recovery_subcommands,
+        supports_idempotency_key: entry.supports_idempotency_key.unwrap_or(false),
+        link_schema_version,
+        link_fields: entry.link_fields,
     })
 }
 
@@ -919,6 +1018,47 @@ fn is_valid_cwd_relative(value: &str) -> bool {
         return false;
     }
     !value.split('/').any(|seg| seg.is_empty() || seg == "..")
+}
+
+fn normalize_subcommand_key(raw: &str) -> Option<String> {
+    if raw.chars().any(char::is_control) {
+        return None;
+    }
+    let tokens: Vec<&str> = raw.split_ascii_whitespace().collect();
+    if tokens.is_empty() || tokens.iter().any(|token| token.starts_with('-')) {
+        return None;
+    }
+    Some(tokens.join(" "))
+}
+
+fn is_valid_link_field_name(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= MAX_LINK_FIELD_NAME_BYTES
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+}
+
+fn is_valid_json_pointer(value: &str) -> bool {
+    if !value.starts_with('/')
+        || value.len() > MAX_LINK_FIELD_POINTER_BYTES
+        || value.chars().any(char::is_control)
+    {
+        return false;
+    }
+    let bytes = value.as_bytes();
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'~' {
+            match bytes.get(index + 1).copied() {
+                Some(b'0' | b'1') => index += 2,
+                _ => return false,
+            }
+        } else {
+            index += 1;
+        }
+    }
+    true
 }
 
 fn is_valid_env_name(value: &str) -> bool {

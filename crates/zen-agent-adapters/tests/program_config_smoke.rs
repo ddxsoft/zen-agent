@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
 
@@ -19,6 +20,20 @@ fn toml_path(path: &Path) -> String {
     path.to_string_lossy().replace('\\', "/")
 }
 
+fn assert_registry_fails_closed(raw: &str, expected_code: &str) {
+    let snap = parse_program_registry_toml(raw, ProgramRegistryLimits::default());
+    assert!(
+        snap.programs.is_empty(),
+        "expected fail-closed empty programs for {expected_code}, got {:?}",
+        snap.programs.keys().collect::<Vec<_>>()
+    );
+    assert!(
+        snap.diagnostics.iter().any(|d| d.reason_code == expected_code),
+        "expected diagnostic {expected_code}, got {:?}",
+        snap.diagnostics
+    );
+}
+
 fn valid_anim_toml(exe: &Path, digest: &str, cfg_dir: &Path) -> String {
     format!(
         r#"
@@ -38,11 +53,10 @@ denied_flags = ["--endpoint", "--actor", "--context", "--config-dir", "--token",
 pass_env_allowlist = ["SSL_CERT_FILE", "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY"]
 network = ["bff.internal:443"]
 read_session_grant_allowed = true
-reconcile_subcommand = "pipeline status"
-recovery_subcommands = ["pipeline status"]
-supports_idempotency_key = true
-link_schema_version = "1"
-link_fields = ["runId"]
+reconcile_subcommand = "pipeline reconcile"
+recovery_subcommands = ["pipeline reconcile", "pipeline resume"]
+supports_idempotency_key = false
+link_schema_version = "animation.zen.link/v1"
 async_allowed = true
 default_wait_secs = 30
 offload_large_output = true
@@ -77,10 +91,15 @@ next_actions_pointer = "/nextActions"
 10 = "approval_required"
 130 = "interrupted"
 
+[programs.anim.link_fields]
+pipelineId = "/data/pipelineId"
+
 [programs.anim.subcommands]
 "doctor" = "read"
 "pipeline status" = "read"
 "shot generate" = "write"
+"pipeline reconcile" = "read"
+"pipeline resume" = "write"
 "#,
         exe = toml_path(exe),
         digest = digest,
@@ -155,17 +174,7 @@ fn programs_toml_validation_matrix_fails_closed_with_exact_reason_codes() {
     let base = valid_anim_toml(&exe, &digest, &cfg_dir);
 
     let assert_code = |raw: &str, expected_code: &str| {
-        let snap = parse_program_registry_toml(raw, ProgramRegistryLimits::default());
-        assert!(
-            snap.programs.is_empty(),
-            "expected fail-closed empty programs for {expected_code}, got {:?}",
-            snap.programs.keys().collect::<Vec<_>>()
-        );
-        assert!(
-            snap.diagnostics.iter().any(|d| d.reason_code == expected_code),
-            "expected diagnostic {expected_code}, got {:?}",
-            snap.diagnostics
-        );
+        assert_registry_fails_closed(raw, expected_code);
     };
 
     // 1. Bad ID (uppercase is rejected)
@@ -324,5 +333,287 @@ fn large_program_registry_over_64kib_hashes_without_truncation_limit() {
     }
     let snap = parse_program_registry_toml(&raw, ProgramRegistryLimits::default());
     assert!(snap.diagnostics.is_empty(), "{:?}", snap.diagnostics);
-    assert_eq!(snap.programs["anim"].subcommands.len(), 2503);
+    assert_eq!(snap.programs["anim"].subcommands.len(), 2505);
 }
+
+#[test]
+fn recovery_subcommands_must_reference_registered_subcommands_and_fail_closed() {
+    let dir = tempdir().unwrap();
+    let exe = dir.path().join("anim.exe");
+    fs::write(&exe, b"fake-anim-binary-recovery").unwrap();
+    let cfg_dir = dir.path().join("anim-cfg");
+    fs::create_dir_all(&cfg_dir).unwrap();
+    let digest = sha256_file(&exe);
+    let base = valid_anim_toml(&exe, &digest, &cfg_dir);
+
+    // reconcile_subcommand must not point at a 'write' subcommand
+    assert_registry_fails_closed(
+        &base.replace(
+            "reconcile_subcommand = \"pipeline reconcile\"",
+            "reconcile_subcommand = \"pipeline resume\"",
+        ),
+        "program.config.recovery_subcommand_invalid",
+    );
+
+    // reconcile_subcommand must be registered
+    assert_registry_fails_closed(
+        &base.replace(
+            "reconcile_subcommand = \"pipeline reconcile\"",
+            "reconcile_subcommand = \"pipeline missing\"",
+        ),
+        "program.config.recovery_subcommand_invalid",
+    );
+
+    // recovery_subcommands entries must be registered (reads and writes are allowed)
+    assert_registry_fails_closed(
+        &base.replace(
+            "recovery_subcommands = [\"pipeline reconcile\", \"pipeline resume\"]",
+            "recovery_subcommands = [\"pipeline reconcile\", \"pipeline missing\"]",
+        ),
+        "program.config.recovery_subcommand_invalid",
+    );
+
+    // whitespace inside the declared subcommand is normalized before lookup
+    let normalized = base.replace(
+        "reconcile_subcommand = \"pipeline reconcile\"",
+        "reconcile_subcommand = \"  pipeline   reconcile \"",
+    );
+    let snap = parse_program_registry_toml(&normalized, ProgramRegistryLimits::default());
+    assert!(snap.diagnostics.is_empty(), "{:?}", snap.diagnostics);
+    assert_eq!(
+        snap.programs["anim"].reconcile_subcommand.as_deref(),
+        Some("pipeline reconcile")
+    );
+
+    // duplicates are dropped while preserving declaration order
+    let deduped = base.replace(
+        "recovery_subcommands = [\"pipeline reconcile\", \"pipeline resume\"]",
+        "recovery_subcommands = [\"pipeline resume\", \" pipeline  reconcile\", \"pipeline resume\"]",
+    );
+    let snap = parse_program_registry_toml(&deduped, ProgramRegistryLimits::default());
+    assert!(snap.diagnostics.is_empty(), "{:?}", snap.diagnostics);
+    assert_eq!(
+        snap.programs["anim"].recovery_subcommands,
+        vec!["pipeline resume".to_owned(), "pipeline reconcile".to_owned()]
+    );
+
+    // more than 16 raw declarations fails closed even when they collapse to one key
+    let many_recovery = format!(
+        "recovery_subcommands = [{}]",
+        vec!["\"pipeline reconcile\""; 17].join(", ")
+    );
+    assert_registry_fails_closed(
+        &base.replace(
+            "recovery_subcommands = [\"pipeline reconcile\", \"pipeline resume\"]",
+            &many_recovery,
+        ),
+        "program.config.recovery_subcommand_invalid",
+    );
+}
+
+#[test]
+fn link_fields_require_schema_version_valid_keys_and_rfc6901_pointers() {
+    let dir = tempdir().unwrap();
+    let exe = dir.path().join("anim.exe");
+    fs::write(&exe, b"fake-anim-binary-link").unwrap();
+    let cfg_dir = dir.path().join("anim-cfg");
+    fs::create_dir_all(&cfg_dir).unwrap();
+    let digest = sha256_file(&exe);
+    let base = valid_anim_toml(&exe, &digest, &cfg_dir);
+
+    // pointer must start with '/'
+    assert_registry_fails_closed(
+        &base.replace(
+            "pipelineId = \"/data/pipelineId\"",
+            "pipelineId = \"data/pipelineId\"",
+        ),
+        "program.config.link_fields_invalid",
+    );
+
+    // link_fields requires a declared link_schema_version
+    assert_registry_fails_closed(
+        &base.replace("link_schema_version = \"animation.zen.link/v1\"\n", ""),
+        "program.config.link_fields_invalid",
+    );
+
+    // empty link_schema_version is rejected
+    assert_registry_fails_closed(
+        &base.replace(
+            "link_schema_version = \"animation.zen.link/v1\"",
+            "link_schema_version = \"\"",
+        ),
+        "program.config.link_fields_invalid",
+    );
+
+    // link_schema_version is capped at 128 bytes
+    let oversized_version = format!("link_schema_version = \"{}\"", "v".repeat(129));
+    assert_registry_fails_closed(
+        &base.replace(
+            "link_schema_version = \"animation.zen.link/v1\"",
+            &oversized_version,
+        ),
+        "program.config.link_fields_invalid",
+    );
+
+    // link_schema_version forbids control characters
+    assert_registry_fails_closed(
+        &base.replace(
+            "link_schema_version = \"animation.zen.link/v1\"",
+            "link_schema_version = \"animation\\u0007link\"",
+        ),
+        "program.config.link_fields_invalid",
+    );
+
+    // link field names allow only ASCII [A-Za-z0-9_]
+    assert_registry_fails_closed(
+        &base.replace("pipelineId = ", "pipeline-id = "),
+        "program.config.link_fields_invalid",
+    );
+
+    // invalid RFC 6901 '~' escape
+    assert_registry_fails_closed(
+        &base.replace(
+            "pipelineId = \"/data/pipelineId\"",
+            "pipelineId = \"/data/~2pipelineId\"",
+        ),
+        "program.config.link_fields_invalid",
+    );
+
+    // dangling '~' at end of pointer
+    assert_registry_fails_closed(
+        &base.replace(
+            "pipelineId = \"/data/pipelineId\"",
+            "pipelineId = \"/data/pipelineId~\"",
+        ),
+        "program.config.link_fields_invalid",
+    );
+
+    // pointer is capped at 256 bytes
+    let oversized_pointer = format!("pipelineId = \"/{}\"", "a".repeat(256));
+    assert_registry_fails_closed(
+        &base.replace("pipelineId = \"/data/pipelineId\"", &oversized_pointer),
+        "program.config.link_fields_invalid",
+    );
+
+    // at most 32 link fields
+    let mut many_fields = String::from("[programs.anim.link_fields]\npipelineId = \"/data/pipelineId\"\n");
+    for idx in 0..32 {
+        many_fields.push_str(&format!("field_{idx} = \"/data/field{idx}\"\n"));
+    }
+    assert_registry_fails_closed(
+        &base.replace(
+            "[programs.anim.link_fields]\npipelineId = \"/data/pipelineId\"\n",
+            &many_fields,
+        ),
+        "program.config.link_fields_invalid",
+    );
+
+    // RFC 6901 escapes '~0' and '~1' remain valid
+    let escaped = base.replace(
+        "pipelineId = \"/data/pipelineId\"",
+        "pipelineId = \"/data/~1pipeline~0Id\"",
+    );
+    let snap = parse_program_registry_toml(&escaped, ProgramRegistryLimits::default());
+    assert!(snap.diagnostics.is_empty(), "{:?}", snap.diagnostics);
+    assert_eq!(
+        snap.programs["anim"].link_fields["pipelineId"],
+        "/data/~1pipeline~0Id"
+    );
+}
+
+#[test]
+fn valid_recovery_and_link_fields_load_and_each_field_changes_registry_digest() {
+    let dir = tempdir().unwrap();
+    let exe = dir.path().join("anim.exe");
+    fs::write(&exe, b"fake-anim-binary-digest").unwrap();
+    let cfg_dir = dir.path().join("anim-cfg");
+    fs::create_dir_all(&cfg_dir).unwrap();
+    let digest = sha256_file(&exe);
+    let base = valid_anim_toml(&exe, &digest, &cfg_dir);
+
+    let baseline = parse_program_registry_toml(&base, ProgramRegistryLimits::default());
+    assert!(baseline.diagnostics.is_empty(), "{:?}", baseline.diagnostics);
+    let registration = &baseline.programs["anim"];
+    assert_eq!(
+        registration.reconcile_subcommand.as_deref(),
+        Some("pipeline reconcile")
+    );
+    assert_eq!(
+        registration.subcommands["pipeline reconcile"],
+        ProgramSubcommandClass::Read
+    );
+    assert_eq!(
+        registration.subcommands["pipeline resume"],
+        ProgramSubcommandClass::Write
+    );
+    assert_eq!(
+        registration.recovery_subcommands,
+        vec!["pipeline reconcile".to_owned(), "pipeline resume".to_owned()]
+    );
+    assert!(!registration.supports_idempotency_key);
+    assert_eq!(
+        registration.link_schema_version.as_deref(),
+        Some("animation.zen.link/v1")
+    );
+    assert_eq!(
+        registration.link_fields.get("pipelineId").map(String::as_str),
+        Some("/data/pipelineId")
+    );
+
+    let variants = [
+        (
+            "reconcile_subcommand",
+            base.replace(
+                "reconcile_subcommand = \"pipeline reconcile\"",
+                "reconcile_subcommand = \"pipeline status\"",
+            ),
+        ),
+        (
+            "recovery_subcommands",
+            base.replace(
+                "recovery_subcommands = [\"pipeline reconcile\", \"pipeline resume\"]",
+                "recovery_subcommands = [\"pipeline reconcile\", \"pipeline resume\", \"shot generate\"]",
+            ),
+        ),
+        (
+            "supports_idempotency_key",
+            base.replace(
+                "supports_idempotency_key = false",
+                "supports_idempotency_key = true",
+            ),
+        ),
+        (
+            "link_schema_version",
+            base.replace(
+                "link_schema_version = \"animation.zen.link/v1\"",
+                "link_schema_version = \"animation.zen.link/v2\"",
+            ),
+        ),
+        (
+            "link_fields",
+            base.replace(
+                "pipelineId = \"/data/pipelineId\"",
+                "pipelineId = \"/data/otherPipelineId\"",
+            ),
+        ),
+    ];
+
+    let mut digests = HashSet::from([baseline.registry_digest.clone()]);
+    for (field, raw) in variants {
+        let snap = parse_program_registry_toml(&raw, ProgramRegistryLimits::default());
+        assert!(
+            snap.diagnostics.is_empty(),
+            "variant {field} should load: {:?}",
+            snap.diagnostics
+        );
+        assert_ne!(
+            snap.registry_digest, baseline.registry_digest,
+            "changing {field} must change registry_digest"
+        );
+        assert!(
+            digests.insert(snap.registry_digest),
+            "variant {field} must not collide with another registry_digest"
+        );
+    }
+}
+
