@@ -4,6 +4,7 @@ use zen_agent_domain::{
 
 const MAX_SKILL_INDEX_ENTRIES: usize = 16;
 const MAX_SKILL_INDEX_DESCRIPTION_CHARS: usize = 160;
+const MAX_SKILL_REFERENCE_INDEX_ENTRIES: usize = 64;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SkillIndexEntry {
@@ -28,6 +29,17 @@ pub fn render_skill_context(blocks: &[SkillContextBlock]) -> String {
     rendered
 }
 
+fn is_safe_reference_index_path(path: &str) -> bool {
+    !path.is_empty()
+        && !path.chars().any(char::is_control)
+        && !path.contains('\\')
+        && !path.contains(':')
+        && !path.starts_with('/')
+        && !path
+            .split('/')
+            .any(|segment| segment.is_empty() || segment == "." || segment == "..")
+}
+
 pub fn render_skill_reference_index(package: &SkillPackageDescriptor) -> String {
     let mut paths: Vec<&str> = package
         .linked_files
@@ -38,11 +50,13 @@ pub fn render_skill_reference_index(package: &SkillPackageDescriptor) -> String 
                     file.kind,
                     SkillLinkedFileKind::Reference | SkillLinkedFileKind::Template
                 )
+                && is_safe_reference_index_path(&file.relative_path)
         })
         .map(|file| file.relative_path.as_str())
         .collect();
     paths.sort_unstable();
     paths.dedup();
+    paths.truncate(MAX_SKILL_REFERENCE_INDEX_ENTRIES);
     if paths.is_empty() {
         return String::new();
     }
@@ -53,6 +67,17 @@ pub fn render_skill_reference_index(package: &SkillPackageDescriptor) -> String 
         rendered.push('\n');
     }
     rendered
+}
+
+pub fn skill_context_blocks_for_tools(
+    package: &SkillPackageDescriptor,
+    read_reference_available: bool,
+) -> Vec<SkillContextBlock> {
+    if read_reference_available {
+        skill_context_blocks_with_references(package)
+    } else {
+        package.context_blocks.clone()
+    }
 }
 
 pub fn skill_context_blocks_with_references(
@@ -324,5 +349,46 @@ mod tests {
         let full = render_skill_context(&blocks);
         assert!(full.contains("Follow common CLI rules."));
         assert!(full.contains("- references/common.md"));
+
+        let without_tool = skill_context_blocks_for_tools(&pkg, false);
+        assert_eq!(without_tool, pkg.context_blocks);
+    }
+
+    #[test]
+    fn render_skill_reference_index_filters_control_chars_and_caps_at_64_entries() {
+        let mut files = vec![
+            linked(
+                "references/evil\ninjected.md",
+                SkillLinkedFileKind::Reference,
+                SkillLinkedFileScanState::Allow,
+            ),
+            linked(
+                "references/back\\slash.md",
+                SkillLinkedFileKind::Reference,
+                SkillLinkedFileScanState::Allow,
+            ),
+            linked(
+                "references/../escape.md",
+                SkillLinkedFileKind::Reference,
+                SkillLinkedFileScanState::Allow,
+            ),
+        ];
+        for i in 0..80 {
+            files.push(linked(
+                &format!("references/doc-{i:03}.md"),
+                SkillLinkedFileKind::Reference,
+                SkillLinkedFileScanState::Allow,
+            ));
+        }
+        let pkg = test_skill_package(files);
+        let rendered = render_skill_reference_index(&pkg);
+        assert!(!rendered.contains("injected.md"));
+        assert!(!rendered.contains("back\\slash.md"));
+        assert!(!rendered.contains("escape.md"));
+        let entry_lines: Vec<_> = rendered
+            .lines()
+            .filter(|line| line.starts_with("- "))
+            .collect();
+        assert_eq!(entry_lines.len(), 64);
     }
 }

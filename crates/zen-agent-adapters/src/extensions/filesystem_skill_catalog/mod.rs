@@ -25,8 +25,8 @@ use zen_agent_ports::{
 };
 
 use super::skill_catalog_io::{
-    inspect_skill_file, read_budgeted_skill_file, SkillBudgetExceeded, SkillIoError,
-    SkillScanBudget,
+    inspect_skill_file, is_symlink_or_reparse_point, open_regular_nofollow,
+    read_budgeted_skill_file, SkillBudgetExceeded, SkillIoError, SkillScanBudget,
 };
 use crate::StaticExtensionCatalog;
 
@@ -419,7 +419,9 @@ impl ExtensionCatalogPort for FilesystemSkillCatalog {
         let Some(package) = self.get_skill_package(skill_name).await? else {
             return Ok(None);
         };
-        let Some(package_dir) = self.package_dir_for_view(&package)? else {
+        let Some((skills_root_dir, safe_package_subpath)) =
+            self.package_root_and_subpath_for_view(&package)?
+        else {
             return Ok(None);
         };
         let safe_relative_path = Self::validate_view_relative_path(relative_path)?;
@@ -427,30 +429,42 @@ impl ExtensionCatalogPort for FilesystemSkillCatalog {
         let skill_name = skill_name.to_owned();
         let relative_path = relative_path.to_owned();
         tokio::task::spawn_blocking(move || {
-            let package_root = package_dir.canonicalize()?;
-            let mut probe = package_dir.clone();
-            for component in safe_relative_path.components() {
-                probe.push(component);
-                let meta = std::fs::symlink_metadata(&probe)?;
-                let mut is_reparse = meta.file_type().is_symlink();
-                #[cfg(windows)]
-                {
-                    use std::os::windows::fs::MetadataExt;
-                    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
-                    if (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
-                        is_reparse = true;
-                    }
-                }
-                if is_reparse {
-                    return Err(anyhow!("skill package file path cannot be a symlink or reparse point"));
+            let skills_root_canonical = skills_root_dir.canonicalize()?;
+            let mut package_probe = skills_root_dir.clone();
+            for component in safe_package_subpath.components() {
+                package_probe.push(component);
+                let meta = std::fs::symlink_metadata(&package_probe)?;
+                if is_symlink_or_reparse_point(&meta) {
+                    return Err(anyhow!(
+                        "skill.view.blocked: symlink or reparse point in package path"
+                    ));
                 }
             }
-            let requested_canonical = probe.canonicalize()?;
+            let package_root = package_probe.canonicalize()?;
+            if !package_root.starts_with(&skills_root_canonical) {
+                return Err(anyhow!("skill.view.blocked: package escapes skills root"));
+            }
+
+            let mut file_probe = package_probe;
+            for component in safe_relative_path.components() {
+                file_probe.push(component);
+                let meta = std::fs::symlink_metadata(&file_probe)?;
+                if is_symlink_or_reparse_point(&meta) {
+                    return Err(anyhow!(
+                        "skill.view.blocked: symlink or reparse point in file path"
+                    ));
+                }
+            }
+            let requested_canonical = file_probe.canonicalize()?;
             if !requested_canonical.starts_with(&package_root) {
-                return Err(anyhow!("skill package file path escapes package root"));
+                return Err(anyhow!(
+                    "skill.view.blocked: file path escapes package root"
+                ));
             }
             if !requested_canonical.is_file() {
-                return Err(anyhow!("skill package file path is not a file"));
+                return Err(anyhow!(
+                    "skill.view.blocked: target is not a regular file"
+                ));
             }
             Self::read_bounded_file(
                 &skill_name,

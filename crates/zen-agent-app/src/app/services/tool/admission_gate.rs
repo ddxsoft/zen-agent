@@ -801,7 +801,7 @@ impl ToolService {
             }
         }
 
-        let Some(_tool_spec) = registered_tool.as_ref() else {
+        let Some(tool_spec) = registered_tool.as_ref() else {
             let transition = self.mark_task_failed(
                 executing_task,
                 "policy allowed missing tool registration".to_owned(),
@@ -814,6 +814,17 @@ impl ToolService {
                 vec![transition],
             )));
         };
+        if tool_spec.availability == zen_agent_domain::ToolAvailability::Disabled {
+            let transition =
+                self.mark_task_failed(executing_task, "registered tool is disabled".to_owned());
+            return Ok(ToolCallExecutionOutcome::Failed(self.tool_failure_outcome(
+                format!(
+                    "registered tool is disabled: {}",
+                    tool_prompt.requested_tool_name
+                ),
+                vec![transition],
+            )));
+        }
 
         if tool_prompt.requested_tool_name.ends_with(".__connect")
             && self.session_workspace.is_none()
@@ -1109,10 +1120,10 @@ impl ToolService {
                 mcp_approval_expires_at = Some(metadata.expires_at);
             }
             if self.session_workspace.is_some()
-                && super::container_dispatcher::session_tools::is_local_program(_tool_spec)
+                && super::container_dispatcher::session_tools::is_local_program(tool_spec)
             {
                 sealed_binding = Some(zen_agent_domain::SealedToolBinding::SessionProgram {
-                    config_digest: self.session_program_binding(&session, _tool_spec).await?,
+                    config_digest: self.session_program_binding(&session, tool_spec).await?,
                 });
             }
             let web_approval_binding = if matches!(

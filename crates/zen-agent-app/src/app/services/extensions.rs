@@ -899,7 +899,22 @@ impl ExtensionService {
         &self,
         request: crate::ReadSkillReferenceRequest,
     ) -> Result<crate::SkillReferenceReadExecution, crate::SkillReferenceReadError> {
+        let now = OffsetDateTime::now_utc();
         let validated_read = request.validate()?;
+        let state = self
+            .deps
+            .session_skill_state
+            .get_state(validated_read.session_id(), now)
+            .await
+            .map_err(|_| crate::SkillReferenceReadError::new("skill.reference_unavailable"))?;
+        let attachment = state
+            .active_attachments
+            .iter()
+            .find(|item| {
+                item.skill_identity.stable_skill_name.as_str()
+                    == validated_read.skill_name().as_str()
+            })
+            .ok_or_else(|| crate::SkillReferenceReadError::new("skill.reference_not_allowed"))?;
         let preview_req = PreviewSkillForSessionRequest {
             session_id: validated_read.session_id().0.to_string(),
             skill_name: validated_read.skill_name().as_str().to_owned(),
@@ -908,7 +923,10 @@ impl ExtensionService {
         .validate()
         .map_err(|_| crate::SkillReferenceReadError::new("skill.reference_invalid_request"))?;
         let current = self
-            .evaluate_current_skill_for_session(&preview_req)
+            .evaluate_current_skill_for_session_version(
+                &preview_req,
+                attachment.skill_identity.identity_version,
+            )
             .await
             .map_err(|err| match err.kind() {
                 SkillPreviewServiceErrorKind::NotFound => {
@@ -925,13 +943,23 @@ impl ExtensionService {
                     crate::SkillReferenceReadError::new("skill.reference_unavailable")
                 }
             })?;
+        let current_identity = current
+            .snapshot
+            .content_identity()
+            .proposal_identity()
+            .map_err(|_| crate::SkillReferenceReadError::new("skill.reference_unavailable"))?;
+        if !current_identity.same_binding(&attachment.skill_identity) {
+            return Err(crate::SkillReferenceReadError::new(
+                "skill.reference_not_allowed",
+            ));
+        }
         crate::extensions::skill_reference_reader::read_skill_reference_with_catalog(
             self.deps.catalog.as_ref(),
             &current.package,
             current.snapshot.posture().clone(),
             current.disabled,
             &validated_read,
-            OffsetDateTime::now_utc(),
+            now,
         )
         .await
     }

@@ -136,8 +136,15 @@ impl ExtensionService {
                 current.snapshot.posture(),
                 SkillPreviewPosture::Ready | SkillPreviewPosture::Warn
             ) {
-                let blocks = crate::extensions::skill_prompt_renderer::skill_context_blocks_with_references(
+                let has_read_ref = evaluation.as_ref().is_some_and(|snapshot| {
+                    snapshot.tools.iter().any(|tool| {
+                        tool.name == crate::SKILL_READ_REFERENCE_TOOL_NAME
+                            && tool.availability == zen_agent_domain::ToolAvailability::Available
+                    })
+                });
+                let blocks = crate::extensions::skill_prompt_renderer::skill_context_blocks_for_tools(
                     &current.package,
+                    has_read_ref,
                 );
                 resolution.attached.push(
                     crate::session::workflow::skill_attachment::ResolvedSkillAttachment {

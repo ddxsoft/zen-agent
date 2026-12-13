@@ -3,7 +3,9 @@ use serde_json::Value;
 use zen_agent_adapters::{
     FilesystemSkillCatalog, StaticPersonalPolicyEvaluator, StubChatModel,
 };
-use zen_agent_app::RuntimeBuilder;
+use zen_agent_app::{
+    AttachSessionSkillDirectRequest, RuntimeBuilder, SessionSkillOperatorSource,
+};
 use zen_agent_domain::{PolicyDecisionOutcome, ToolCallCompletedPayload, ToolPolicyRequest};
 use zen_agent_ports::PolicyEvaluatorPort;
 
@@ -136,6 +138,44 @@ async fn skill_read_reference_reads_allowlisted_docs_truncates_safely_and_blocks
 
     let session = app.session().start_session().await?;
 
+    // Unattached session cannot read unconfirmed skill references (P0-3).
+    let unattached = run_read_ref_prompt(
+        &app,
+        &session.session_id,
+        "animation-cli",
+        "references/common.md",
+    )
+    .await?;
+    assert_eq!(unattached["state"], "degraded");
+    assert_eq!(unattached["reason_code"], "skill.reference_not_allowed");
+    assert_eq!(unattached["next_action"], "report_blocker");
+
+    let events_denied = app
+        .session()
+        .list_runtime_events_after(session.session_id.clone(), 0)
+        .await?;
+    assert!(
+        events_denied.iter().any(|event| {
+            if event.event_kind != "skill.reference.read" {
+                return false;
+            }
+            let payload: Value = serde_json::from_str(&event.payload_json).unwrap_or_default();
+            payload["outcome"] == "denied"
+                && payload["reason_code"] == "skill.reference_not_allowed"
+                && payload["relative_path"] == "references/common.md"
+        }),
+        "expected denied skill.reference.read audit event before attachment"
+    );
+
+    // Attach animation-cli explicitly before reading references.
+    app.attach_session_skill_direct_for_test(AttachSessionSkillDirectRequest {
+        session_id: session.session_id.clone(),
+        skill_name: "animation-cli".to_owned(),
+        expected_revision: 0,
+        operator_source: SessionSkillOperatorSource::Api,
+    })
+    .await?;
+
     let common = run_read_ref_prompt(
         &app,
         &session.session_id,
@@ -155,11 +195,19 @@ async fn skill_read_reference_reads_allowlisted_docs_truncates_safely_and_blocks
         .list_runtime_events_after(session.session_id.clone(), 0)
         .await?;
     assert!(
-        events
-            .iter()
-            .any(|event| event.event_kind == "skill.reference.read"
-                && event.payload_json.contains("references/common.md")),
-        "expected skill.reference.read audit event"
+        events.iter().any(|event| {
+            if event.event_kind != "skill.reference.read" {
+                return false;
+            }
+            let payload: Value = serde_json::from_str(&event.payload_json).unwrap_or_default();
+            payload["outcome"] == "allowed"
+                && payload["relative_path"] == "references/common.md"
+                && payload["task_id"].as_str().is_some_and(|s| !s.is_empty())
+                && payload["tool_call_id"]
+                    .as_str()
+                    .is_some_and(|s| !s.is_empty())
+        }),
+        "expected allowed skill.reference.read audit event with correlation IDs"
     );
 
     let tpl = run_read_ref_prompt(
@@ -193,6 +241,7 @@ async fn skill_read_reference_reads_allowlisted_docs_truncates_safely_and_blocks
     .await?;
     assert_eq!(traversal["state"], "degraded");
     assert_eq!(traversal["reason_code"], "skill.reference_invalid_request");
+    assert_eq!(traversal["next_action"], "fix_arguments");
     assert!(!traversal.to_string().contains("TOP_SECRET_VALUE"));
 
     let script = run_read_ref_prompt(
@@ -204,6 +253,7 @@ async fn skill_read_reference_reads_allowlisted_docs_truncates_safely_and_blocks
     .await?;
     assert_eq!(script["state"], "degraded");
     assert_eq!(script["reason_code"], "skill.reference_not_allowed");
+    assert_ne!(script["next_action"], "retry");
 
     let blocked = run_read_ref_prompt(
         &app,
@@ -214,6 +264,7 @@ async fn skill_read_reference_reads_allowlisted_docs_truncates_safely_and_blocks
     .await?;
     assert_eq!(blocked["state"], "degraded");
     assert_eq!(blocked["reason_code"], "skill.reference_not_allowed");
+    assert_ne!(blocked["next_action"], "retry");
 
     let main_doc =
         run_read_ref_prompt(&app, &session.session_id, "animation-cli", "SKILL.md").await?;
@@ -232,5 +283,70 @@ async fn skill_read_reference_reads_allowlisted_docs_truncates_safely_and_blocks
         assert!(!escaped.to_string().contains("TOP_SECRET_VALUE"));
     }
 
+    Ok(())
+}
+
+#[tokio::test]
+async fn skill_read_reference_rejects_when_discovery_tools_disabled() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let workspace = temp.path().join("workspace");
+    let skills_root = temp.path().join("skills");
+    let pkg_dir = skills_root.join("animation-cli");
+    std::fs::create_dir_all(&workspace)?;
+    std::fs::create_dir_all(pkg_dir.join("references"))?;
+    std::fs::write(
+        pkg_dir.join("SKILL.md"),
+        "---\nname: animation-cli\ndescription: Operate animation CLI.\nversion: 1.0.0\ncategory: cli\n---\n\n# Animation CLI\n",
+    )?;
+    std::fs::write(
+        pkg_dir.join("references/common.md"),
+        "Should not be readable when discovery tools are disabled.\n",
+    )?;
+
+    let catalog = FilesystemSkillCatalog::new(temp.path().join("profile"), skills_root);
+    let db_url = format!(
+        "sqlite://{}",
+        temp.path().join("runtime-disabled.sqlite3").display()
+    )
+    .replace('\\', "/");
+    let app = RuntimeBuilder::sqlite_defaults()
+        .with_database_url(db_url)
+        .with_workspace_root(workspace)
+        .with_skill_discovery_tools_enabled(false)
+        .build_with_chat_model_and_extension_catalog(StubChatModel, catalog)
+        .await?;
+
+    let session = app.session().start_session().await?;
+    app.attach_session_skill_direct_for_test(AttachSessionSkillDirectRequest {
+        session_id: session.session_id.clone(),
+        skill_name: "animation-cli".to_owned(),
+        expected_revision: 0,
+        operator_source: SessionSkillOperatorSource::Api,
+    })
+    .await?;
+
+    let prompt = r#"tool:skill.read_reference {"skill_name":"animation-cli","relative_path":"references/common.md"}"#;
+    match app
+        .session()
+        .submit_prompt(session.session_id.clone(), prompt.to_owned())
+        .await
+    {
+        Ok(outcome) => assert_eq!(outcome.task_lifecycle_state, "FAILED"),
+        Err(err) => assert!(
+            err.to_string().contains("disabled"),
+            "expected disabled tool rejection, got: {err}"
+        ),
+    }
+    let events = app
+        .session()
+        .list_runtime_events_after(session.session_id, 0)
+        .await?;
+    assert!(
+        !events
+            .iter()
+            .any(|event| event.event_kind == "skill.reference.read"
+                && event.payload_json.contains("allowed")),
+        "disabled tool must not read reference"
+    );
     Ok(())
 }

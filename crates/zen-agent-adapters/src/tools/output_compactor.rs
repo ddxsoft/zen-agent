@@ -139,6 +139,15 @@ pub fn reduce_tool_output_projection(
             }
         }
     }
+    if tool_name == "skill.read_reference" {
+        if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(original_output_json) {
+            if let Some((tier, rule, compacted)) =
+                skill_reference_result_envelope(original_output_json, &parsed)
+            {
+                return Ok((tier, rule, compacted, None));
+            }
+        }
+    }
     if !policy.new_reduction_stages_enabled || policy.tool_result_budget_bytes == 0 {
         let (rule, compacted) = compact_output(tool_name, original_output_json)?;
         let tier = if matches!(rule, ToolOutputCompactionRule::None) {
@@ -543,23 +552,69 @@ fn fixed_program_result_envelope(
     }
 }
 
+fn skill_reference_result_envelope(
+    original_output_json: &str,
+    parsed: &serde_json::Value,
+) -> Option<(ToolOutputReductionTier, ToolOutputCompactionRule, String)> {
+    const MAX_SKILL_REF_OUTPUT_BYTES: usize = 24 * 1024;
+    let obj = parsed.as_object()?;
+    if obj.get("contract_kind").and_then(|v| v.as_str()) != Some("skill_reference/v1") {
+        return None;
+    }
+    if original_output_json.len() <= MAX_SKILL_REF_OUTPUT_BYTES {
+        return Some((
+            ToolOutputReductionTier::InlineBudget,
+            ToolOutputCompactionRule::None,
+            original_output_json.to_owned(),
+        ));
+    }
+    let Some(full_content) = obj.get("content").and_then(|v| v.as_str()) else {
+        return None;
+    };
+    let mut out = obj.clone();
+    let mut lo = 0usize;
+    let mut hi = full_content.len();
+    let mut best_json = None;
+    while lo <= hi {
+        let mid = lo + (hi - lo) / 2;
+        let candidate = truncate_utf8_bytes(full_content, mid);
+        let candidate_len = candidate.len();
+        out.insert(
+            "content".to_owned(),
+            serde_json::Value::String(candidate),
+        );
+        out.insert(
+            "returned_bytes".to_owned(),
+            serde_json::json!(candidate_len),
+        );
+        out.insert("truncated".to_owned(), serde_json::Value::Bool(true));
+        let encoded = serde_json::Value::Object(out.clone()).to_string();
+        if encoded.len() <= MAX_SKILL_REF_OUTPUT_BYTES {
+            best_json = Some(encoded);
+            if mid == full_content.len() {
+                break;
+            }
+            lo = mid + 1;
+        } else {
+            if candidate_len == 0 {
+                break;
+            }
+            hi = candidate_len.saturating_sub(1);
+        }
+    }
+    best_json.map(|encoded| {
+        (
+            ToolOutputReductionTier::RuleCompaction,
+            ToolOutputCompactionRule::JsonFieldPrune,
+            encoded,
+        )
+    })
+}
+
 fn compact_output(
     tool_name: &str,
     original_output_json: &str,
 ) -> Result<(ToolOutputCompactionRule, String)> {
-    if tool_name == "skill.read_reference" {
-        if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(original_output_json) {
-            if parsed.get("contract_kind").and_then(|v| v.as_str()) == Some("skill_reference/v1")
-                && original_output_json.len() <= 24 * 1024
-            {
-                return Ok((
-                    ToolOutputCompactionRule::None,
-                    original_output_json.to_owned(),
-                ));
-            }
-        }
-    }
-
     if matches!(tool_name, "skill.recommend" | "skill.preview") {
         return compact_skill_discovery_output(tool_name, original_output_json);
     }
@@ -1598,6 +1653,59 @@ mod tests {
         );
         assert!(projected["envelope"]["data"].as_str().unwrap().len() <= 8 * 1024);
         assert!(projected["envelope"]["customBlob"].as_str().unwrap().len() <= 4 * 1024);
+        Ok(())
+    }
+
+    #[test]
+    fn skill_reference_envelope_is_preserved_and_trimmed_to_24k_under_new_reduction_stages(
+    ) -> Result<()> {
+        let policy = zen_agent_domain::ContextReductionPolicy {
+            new_reduction_stages_enabled: true,
+            tool_result_budget_bytes: 2048,
+            deterministic_tool_rules_enabled: true,
+            prefer_markdown_tool_output: true,
+            ..zen_agent_domain::ContextReductionPolicy::default()
+        };
+
+        let body_18k = "a".repeat(18 * 1024);
+        let under_24k = serde_json::json!({
+            "contract_kind": "skill_reference/v1",
+            "skill_name": "animation-cli",
+            "relative_path": "references/common.md",
+            "kind": "reference",
+            "content_digest": "sha256:abc",
+            "size_bytes": body_18k.len(),
+            "returned_bytes": body_18k.len(),
+            "truncated": false,
+            "content": body_18k,
+        })
+        .to_string();
+        assert!(under_24k.len() > 2048 && under_24k.len() <= 24 * 1024);
+        let res = project("skill.read_reference", &under_24k, policy.clone())?;
+        assert_eq!(res.projected_output_json, under_24k);
+
+        let body_30k = "字".repeat(10 * 1024);
+        let over_24k = serde_json::json!({
+            "contract_kind": "skill_reference/v1",
+            "skill_name": "animation-cli",
+            "relative_path": "references/big.md",
+            "kind": "reference",
+            "content_digest": "sha256:def",
+            "size_bytes": body_30k.len(),
+            "returned_bytes": body_30k.len(),
+            "truncated": false,
+            "content": body_30k,
+        })
+        .to_string();
+        assert!(over_24k.len() > 24 * 1024);
+        let trimmed = project("skill.read_reference", &over_24k, policy)?;
+        assert!(trimmed.projected_output_json.len() <= 24 * 1024);
+        let projected: serde_json::Value = serde_json::from_str(&trimmed.projected_output_json)?;
+        assert_eq!(projected["contract_kind"], "skill_reference/v1");
+        assert_eq!(projected["truncated"], true);
+        let content = projected["content"].as_str().unwrap();
+        assert_eq!(projected["returned_bytes"].as_u64().unwrap() as usize, content.len());
+        assert!(content.chars().all(|c| c == '字'));
         Ok(())
     }
 }

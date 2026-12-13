@@ -171,23 +171,38 @@ impl ToolService {
     pub(crate) async fn execute_skill_read_reference_tool(
         &self,
         session_id: &zen_agent_domain::SessionId,
+        task_id: &zen_agent_domain::TaskId,
+        tool_call_id: &zen_agent_domain::ToolCallId,
         input_json: &str,
     ) -> (
         ToolExecutionResult,
         Vec<crate::SkillDiscoveryEvidenceRecord>,
     ) {
+        let now = time::OffsetDateTime::now_utc();
+        let task_id_str = task_id.0.to_string();
+        let tool_call_id_str = tool_call_id.0.to_string();
         let arguments = match serde_json::from_str::<SkillReadReferenceToolArguments>(input_json) {
             Ok(arguments) => arguments,
             Err(_) => {
+                let reason = "skill.reference_invalid_request";
                 return (
-                    degraded_skill_discovery_result(
-                        "skill.read_reference",
-                        "skill.reference_invalid_request",
-                    ),
-                    Vec::new(),
-                )
+                    degraded_skill_discovery_result("skill.read_reference", reason),
+                    vec![
+                        crate::extensions::skill_reference_reader::skill_reference_denied_evidence(
+                            session_id,
+                            Some(task_id_str.as_str()),
+                            Some(tool_call_id_str.as_str()),
+                            "",
+                            "",
+                            reason,
+                            now,
+                        ),
+                    ],
+                );
             }
         };
+        let requested_skill_name = arguments.skill_name.clone();
+        let requested_relative_path = arguments.relative_path.clone();
         match self
             .deps
             .skill_discovery
@@ -195,23 +210,53 @@ impl ToolService {
                 session_id: session_id.0.to_string(),
                 skill_name: arguments.skill_name,
                 relative_path: arguments.relative_path,
+                task_id: Some(task_id_str.clone()),
+                tool_call_id: Some(tool_call_id_str.clone()),
             })
             .await
         {
             Ok(execution) => match serde_json::to_string(&execution.result) {
-                Ok(output) => (ToolExecutionResult::succeeded(output), execution.evidence),
-                Err(_) => (
-                    degraded_skill_discovery_result(
-                        "skill.read_reference",
-                        "skill.reference_unavailable",
-                    ),
-                    Vec::new(),
-                ),
+                Ok(output)
+                    if output.len()
+                        <= crate::extensions::skill_reference_reader::MAX_SKILL_REFERENCE_RESULT_BYTES =>
+                {
+                    (ToolExecutionResult::succeeded(output), execution.evidence)
+                }
+                _ => {
+                    let reason = "skill.reference_unavailable";
+                    (
+                        degraded_skill_discovery_result("skill.read_reference", reason),
+                        vec![
+                            crate::extensions::skill_reference_reader::skill_reference_denied_evidence(
+                                session_id,
+                                Some(task_id_str.as_str()),
+                                Some(tool_call_id_str.as_str()),
+                                &requested_skill_name,
+                                &requested_relative_path,
+                                reason,
+                                now,
+                            ),
+                        ],
+                    )
+                }
             },
-            Err(error) => (
-                degraded_skill_discovery_result("skill.read_reference", error.reason_code()),
-                Vec::new(),
-            ),
+            Err(error) => {
+                let reason = error.reason_code();
+                (
+                    degraded_skill_discovery_result("skill.read_reference", reason),
+                    vec![
+                        crate::extensions::skill_reference_reader::skill_reference_denied_evidence(
+                            session_id,
+                            Some(task_id_str.as_str()),
+                            Some(tool_call_id_str.as_str()),
+                            &requested_skill_name,
+                            &requested_relative_path,
+                            reason,
+                            now,
+                        ),
+                    ],
+                )
+            }
         }
     }
 }
@@ -254,12 +299,21 @@ pub(crate) fn degraded_skill_discovery_result(
     } else {
         "skill_preview"
     };
+    let next_action = if tool_name == "skill.read_reference" {
+        if reason_code == "skill.reference_invalid_request" {
+            "fix_arguments"
+        } else {
+            "report_blocker"
+        }
+    } else {
+        "retry"
+    };
     ToolExecutionResult::succeeded(
         serde_json::json!({
             "contract_kind": contract_kind,
             "state": "degraded",
             "reason_code": reason_code,
-            "next_action": "retry",
+            "next_action": next_action,
         })
         .to_string(),
     )

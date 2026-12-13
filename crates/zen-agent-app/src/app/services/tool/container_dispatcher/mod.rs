@@ -707,7 +707,12 @@ impl ToolService {
             (Ok(result), evidence)
         } else if tool_call.tool_name == "skill.read_reference" {
             let (result, evidence) = self
-                .execute_skill_read_reference_tool(&session.session_id, &tool_call.input_json)
+                .execute_skill_read_reference_tool(
+                    &session.session_id,
+                    &waiting_task.task_id,
+                    &tool_call.tool_call_id,
+                    &tool_call.input_json,
+                )
                 .await;
             (Ok(result), evidence)
         } else if self.session_workspace.is_some() && scoped_process_continuation.is_some() {
@@ -972,17 +977,6 @@ impl ToolService {
             .await?;
             return Err(anyhow!("turn.cancelled"));
         }
-        for record in discovery_evidence {
-            self.deps
-                .journal
-                .append(
-                    &session.session_id,
-                    &mut next_sequence_no,
-                    record.event_kind,
-                    record.payload_json,
-                )
-                .await?;
-        }
         let mut execution = match execution_result {
             Ok(execution) => execution,
             Err(error) => {
@@ -1095,6 +1089,18 @@ impl ToolService {
                     self.tool_failure_outcome(reason_code, pending_task_transitions),
                 ));
             }
+        }
+
+        for record in discovery_evidence {
+            self.deps
+                .journal
+                .append(
+                    &session.session_id,
+                    &mut next_sequence_no,
+                    record.event_kind,
+                    record.payload_json,
+                )
+                .await?;
         }
 
         if let Some(mut error_message) =

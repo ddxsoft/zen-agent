@@ -200,12 +200,27 @@ pub(crate) fn read_capped_bytes<R: Read>(reader: R, limit: u64) -> Result<Vec<u8
     Ok(bytes)
 }
 
+pub(crate) fn is_symlink_or_reparse_point(meta: &std::fs::Metadata) -> bool {
+    if meta.file_type().is_symlink() {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+        if (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
+            return true;
+        }
+    }
+    false
+}
+
 pub(crate) fn inspect_skill_file(
     path: &Path,
     limit: u64,
 ) -> Result<std::fs::Metadata, SkillIoError> {
     let before = std::fs::symlink_metadata(path).map_err(SkillIoError::Io)?;
-    if !before.is_file() || before.file_type().is_symlink() {
+    if !before.is_file() || is_symlink_or_reparse_point(&before) {
         return Err(SkillIoError::NonRegular);
     }
     if before.len() > limit {
@@ -257,7 +272,7 @@ pub(crate) fn read_budgeted_skill_file(
     }
 }
 
-fn open_regular_nofollow(path: &Path) -> Result<std::fs::File, SkillIoError> {
+pub(crate) fn open_regular_nofollow(path: &Path) -> Result<std::fs::File, SkillIoError> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
@@ -297,7 +312,7 @@ fn read_file_with(
     let after = file.metadata().map_err(SkillIoError::Io)?;
     let path_after = std::fs::symlink_metadata(path).map_err(SkillIoError::Io)?;
     if !path_after.is_file()
-        || path_after.file_type().is_symlink()
+        || is_symlink_or_reparse_point(&path_after)
         || after.len() != opened.len()
         || path_after.len() != opened.len()
         || after.modified().ok() != opened.modified().ok()

@@ -562,7 +562,8 @@ pub struct SkillPreviewBuildInput {
 pub fn project_skill_preview_budget(
     package: &SkillPackageDescriptor,
 ) -> SkillAttachmentBudgetProjection {
-    let projection = project_skill_authoring_render(&package.context_blocks, &[]);
+    let blocks = super::skill_prompt_renderer::skill_context_blocks_with_references(package);
+    let projection = project_skill_authoring_render(&blocks, &[]);
     SkillAttachmentBudgetProjection {
         estimated_context_bytes: projection.estimated_bytes,
         estimated_context_tokens: projection.estimated_tokens,

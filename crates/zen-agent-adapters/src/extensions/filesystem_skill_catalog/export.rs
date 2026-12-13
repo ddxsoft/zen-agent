@@ -5,29 +5,39 @@ impl FilesystemSkillCatalog {
         &self,
         package: &SkillPackageDescriptor,
     ) -> Result<Option<PathBuf>> {
+        Ok(self
+            .package_root_and_subpath_for_view(package)?
+            .map(|(root, subpath)| root.join(subpath)))
+    }
+
+    pub(super) fn package_root_and_subpath_for_view(
+        &self,
+        package: &SkillPackageDescriptor,
+    ) -> Result<Option<(PathBuf, PathBuf)>> {
         if package.format != SkillPackageFormat::DirectorySkillPackage {
             return Ok(None);
         }
         let Some(relative_package_path) = package.source.relative_package_path.as_deref() else {
             return Ok(None);
         };
-        let package_dir = match package.source.kind {
+        let (root_dir, entry) = match package.source.kind {
             SkillPackageSourceKind::Workspace => {
                 let entry = relative_package_path
                     .strip_prefix("skills/")
                     .ok_or_else(|| anyhow!("invalid workspace skill package path"))?;
-                self.workspace_skills_dir.join(entry)
+                (self.workspace_skills_dir.clone(), entry)
             }
             SkillPackageSourceKind::Profile => {
                 let entry = relative_package_path
                     .strip_prefix(".zen-agent/skills/")
                     .or_else(|| relative_package_path.strip_prefix("skills/"))
                     .ok_or_else(|| anyhow!("invalid profile skill package path"))?;
-                self.profile_skills_dir.join(entry)
+                (self.profile_skills_dir.clone(), entry)
             }
             SkillPackageSourceKind::Static => return Ok(None),
         };
-        Ok(Some(package_dir))
+        let safe_subpath = Self::validate_view_relative_path(entry)?;
+        Ok(Some((root_dir, safe_subpath)))
     }
 
     pub(super) fn validate_view_relative_path(relative_path: &str) -> Result<PathBuf> {
@@ -116,12 +126,31 @@ impl FilesystemSkillCatalog {
         file_path: &Path,
         max_bytes: u64,
     ) -> Result<SkillPackageFileViewDescriptor> {
-        let size_bytes = std::fs::metadata(file_path)?.len();
-        let mut file = std::fs::File::open(file_path)?;
+        let mut file = open_regular_nofollow(file_path).map_err(|err| match err {
+            SkillIoError::NonRegular => {
+                anyhow!("skill.view.blocked: symlink or non-regular file")
+            }
+            SkillIoError::Io(io_err) => io_err.into(),
+            other => anyhow!("skill.view.blocked: {other:?}"),
+        })?;
+        let opened = file.metadata()?;
+        if !opened.is_file() {
+            return Err(anyhow!("skill.view.blocked: target is not a regular file"));
+        }
+        let size_bytes = opened.len();
         let mut bytes = Vec::new();
         file.by_ref()
             .take(max_bytes.saturating_add(1))
             .read_to_end(&mut bytes)?;
+        let after = file.metadata()?;
+        let path_after = std::fs::symlink_metadata(file_path)?;
+        if is_symlink_or_reparse_point(&path_after)
+            || !path_after.is_file()
+            || after.len() != size_bytes
+            || path_after.len() != size_bytes
+        {
+            return Err(anyhow!("skill.view.blocked: file changed during read"));
+        }
         let truncated = bytes.len() as u64 > max_bytes;
         if truncated {
             let mut limit = max_bytes as usize;
@@ -130,10 +159,12 @@ impl FilesystemSkillCatalog {
             }
             bytes.truncate(limit);
         }
+        let content = String::from_utf8(bytes)
+            .map_err(|_| anyhow!("skill.view.blocked: invalid utf-8 content"))?;
         Ok(SkillPackageFileViewDescriptor {
             skill_name: skill_name.to_owned(),
             relative_path: relative_path.to_owned(),
-            content: String::from_utf8_lossy(&bytes).into_owned(),
+            content,
             size_bytes,
             truncated,
         })

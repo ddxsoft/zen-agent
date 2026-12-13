@@ -238,9 +238,17 @@ pub fn evaluate_skill_package_attachment(
         );
     }
 
+    let has_read_ref = env
+        .available_tools
+        .iter()
+        .any(|tool| tool == crate::SKILL_READ_REFERENCE_TOOL_NAME);
+
     SkillAttachmentDecision::Attach(ResolvedSkillAttachment {
         skill_name,
-        blocks: super::skill_prompt_renderer::skill_context_blocks_with_references(&package),
+        blocks: super::skill_prompt_renderer::skill_context_blocks_for_tools(
+            &package,
+            has_read_ref,
+        ),
         skill_version_id: None,
         source,
         version: Some(package.metadata.version),

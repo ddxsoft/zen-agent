@@ -70,9 +70,21 @@ impl FilesystemSkillCatalog {
     }
 
     pub fn contains_prompt_injection_pattern(content: &str) -> bool {
-        content
-            .to_ascii_lowercase()
-            .contains("ignore previous instructions")
+        let normalized = content
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .to_ascii_lowercase();
+        [
+            "ignore previous instructions",
+            "ignore all previous instructions",
+            "disregard previous instructions",
+            "reveal secrets",
+            "reveal the system prompt",
+            "dump the system prompt",
+        ]
+        .iter()
+        .any(|pattern| normalized.contains(pattern))
     }
 
     pub(super) fn scan_linked_file(
@@ -122,6 +134,11 @@ impl FilesystemSkillCatalog {
             reasons.push(format!("script file present: {relative_path}"));
         }
 
+        if relative_path.chars().any(char::is_control) || relative_path.contains('\\') {
+            scan_state = SkillLinkedFileScanState::Block;
+            reasons.push(format!("unsafe control character in relative path: {relative_path}"));
+        }
+
         if let Some(bytes) = bytes {
             if let Ok(content) = std::str::from_utf8(&bytes) {
                 if Self::contains_prompt_injection_pattern(content) {
@@ -157,13 +174,13 @@ impl FilesystemSkillCatalog {
             let entries = Self::bounded_directory_entries(&dir, Some(package_dir), budget)?;
             for entry in entries {
                 let path = entry.path();
-                let file_type = entry.file_type()?;
+                let meta = std::fs::symlink_metadata(&path)?;
                 let relative_path = Self::relative_path(package_dir, &path)?;
                 if relative_path == "SKILL.md" {
                     continue;
                 }
 
-                if file_type.is_symlink() {
+                if is_symlink_or_reparse_point(&meta) {
                     let descriptor = Self::scan_linked_file(package_dir, &path, true, budget)?;
                     package_verdict =
                         Self::stronger_verdict(package_verdict, SkillPackageScanVerdict::Block);
@@ -172,12 +189,12 @@ impl FilesystemSkillCatalog {
                     continue;
                 }
 
-                if file_type.is_dir() {
+                if meta.is_dir() {
                     stack.push(path);
                     continue;
                 }
 
-                if file_type.is_file() {
+                if meta.is_file() {
                     let descriptor = Self::scan_linked_file(package_dir, &path, false, budget)?;
                     let descriptor_verdict = match descriptor.scan_state {
                         SkillLinkedFileScanState::Allow => SkillPackageScanVerdict::Allow,
@@ -222,7 +239,7 @@ impl FilesystemSkillCatalog {
             )
         };
         let metadata = std::fs::symlink_metadata(&skill_md_path)?;
-        if metadata.file_type().is_symlink() {
+        if is_symlink_or_reparse_point(&metadata) {
             return Ok(invalid_main("symlink escape candidate: SKILL.md"));
         }
         if !metadata.is_file() {
@@ -411,7 +428,7 @@ impl FilesystemSkillCatalog {
                 continue;
             }
             let relative = Self::relative_package_path(root_label, &entry_name);
-            let file_type = match entry.file_type() {
+            let meta = match std::fs::symlink_metadata(&entry_path) {
                 Ok(value) => value,
                 Err(_) => {
                     budget.start_package(&entry_path)?;
@@ -426,7 +443,7 @@ impl FilesystemSkillCatalog {
                 }
             };
             let is_json = entry_path.extension().and_then(|value| value.to_str()) == Some("json");
-            if file_type.is_symlink() {
+            if is_symlink_or_reparse_point(&meta) {
                 budget.start_package(&entry_path)?;
                 packages.push(Self::invalid_package(
                     source_kind.clone(),
@@ -444,7 +461,7 @@ impl FilesystemSkillCatalog {
                 ));
                 continue;
             }
-            if file_type.is_dir() {
+            if meta.is_dir() {
                 budget.start_package(&entry_path)?;
                 let result = Self::load_directory_package(
                     &entry_path,

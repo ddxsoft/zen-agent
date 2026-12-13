@@ -113,7 +113,7 @@ pub async fn dry_run_skill_package_fresh(
         }
     };
     let rendered_blocks = if included {
-        truth.package.context_blocks.clone()
+        super::skill_prompt_renderer::skill_context_blocks_with_references(&truth.package)
     } else {
         vec![]
     };
