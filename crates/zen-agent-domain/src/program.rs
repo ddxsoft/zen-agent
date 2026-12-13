@@ -1,0 +1,243 @@
+//! Declarative domain vocabulary for fixed managed local programs.
+
+use std::collections::BTreeMap;
+
+use anyhow::{bail, Result};
+use serde::{Deserialize, Serialize};
+
+use crate::{ExecutionOrigin, SecurityDigest};
+
+/// Safety classification declared for a fixed program's subcommand prefix.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProgramSubcommandClass {
+    Read,
+    Write,
+}
+
+impl ProgramSubcommandClass {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Read => "read",
+            Self::Write => "write",
+        }
+    }
+}
+
+/// Canonical normalized execution outcome across fixed managed programs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProgramOutcome {
+    Succeeded,
+    Invalid,
+    AuthDenied,
+    NotFound,
+    Conflict,
+    Blocked,
+    ServiceUnavailable,
+    OutcomeUnknown,
+    LocalTimeout,
+    ApprovalRequired,
+    Interrupted,
+    Failed,
+}
+
+impl ProgramOutcome {
+    pub fn parse_canonical(value: &str) -> Result<Self> {
+        match value {
+            "succeeded" => Ok(Self::Succeeded),
+            "invalid" => Ok(Self::Invalid),
+            "auth_denied" => Ok(Self::AuthDenied),
+            "not_found" => Ok(Self::NotFound),
+            "conflict" => Ok(Self::Conflict),
+            "blocked" => Ok(Self::Blocked),
+            "service_unavailable" => Ok(Self::ServiceUnavailable),
+            "outcome_unknown" => Ok(Self::OutcomeUnknown),
+            "local_timeout" => Ok(Self::LocalTimeout),
+            "approval_required" => Ok(Self::ApprovalRequired),
+            "interrupted" => Ok(Self::Interrupted),
+            "failed" => Ok(Self::Failed),
+            _ => bail!("unknown ProgramOutcome value"),
+        }
+    }
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Succeeded => "succeeded",
+            Self::Invalid => "invalid",
+            Self::AuthDenied => "auth_denied",
+            Self::NotFound => "not_found",
+            Self::Conflict => "conflict",
+            Self::Blocked => "blocked",
+            Self::ServiceUnavailable => "service_unavailable",
+            Self::OutcomeUnknown => "outcome_unknown",
+            Self::LocalTimeout => "local_timeout",
+            Self::ApprovalRequired => "approval_required",
+            Self::Interrupted => "interrupted",
+            Self::Failed => "failed",
+        }
+    }
+}
+
+/// Output parsing mode declared by a fixed program's result contract.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProgramEnvelopeMode {
+    Raw,
+    JsonEnvelope,
+}
+
+/// JSON Pointer and schema-version expectations for a fixed program's stdout payload.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProgramContractSpec {
+    pub envelope_mode: ProgramEnvelopeMode,
+    pub schema_version_pointer: Option<String>,
+    pub expected_schema_prefix: Option<String>,
+    pub status_pointer: Option<String>,
+    pub data_pointer: Option<String>,
+    pub blocker_pointer: Option<String>,
+    pub error_pointer: Option<String>,
+    pub next_actions_pointer: Option<String>,
+}
+
+/// Validated registration of one managed fixed program from declarative configuration.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProgramRegistration {
+    pub id: String,
+    pub display_name: String,
+    pub executable: String,
+    pub executable_sha256: SecurityDigest,
+    pub cwd_relative: String,
+    pub allowed_origins: Vec<ExecutionOrigin>,
+    pub config_dir: Option<String>,
+    pub timeout_secs: u64,
+    pub max_output_bytes: u64,
+    pub max_stdin_bytes: u64,
+    pub max_file_size_bytes: u64,
+    pub prepend_args: Vec<String>,
+    pub denied_flags: Vec<String>,
+    pub pass_env_allowlist: Vec<String>,
+    pub network: Vec<String>,
+    pub read_session_grant_allowed: bool,
+    pub env: BTreeMap<String, String>,
+    pub secret_env: BTreeMap<String, String>,
+    pub subcommands: BTreeMap<String, ProgramSubcommandClass>,
+    pub contract: ProgramContractSpec,
+    pub exit_codes: BTreeMap<i32, ProgramOutcome>,
+}
+
+/// Non-fatal diagnostic or validation failure recorded while loading `programs.toml`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProgramRegistryDiagnostic {
+    pub program_id: Option<String>,
+    pub reason_code: String,
+    pub message: String,
+}
+
+/// Snapshot of registered managed programs and any load-time diagnostics.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProgramRegistrySnapshot {
+    pub registry_digest: SecurityDigest,
+    pub programs: BTreeMap<String, ProgramRegistration>,
+    pub diagnostics: Vec<ProgramRegistryDiagnostic>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ProcessOperationKind;
+
+    #[test]
+    fn fixed_program_security_enum_and_outcome_roundtrip() {
+        assert_eq!(ProcessOperationKind::FixedProgram.as_str(), "fixed_program");
+        assert_eq!(
+            ProcessOperationKind::parse_canonical("fixed_program").unwrap(),
+            ProcessOperationKind::FixedProgram
+        );
+        for outcome in [
+            ProgramOutcome::Succeeded,
+            ProgramOutcome::Invalid,
+            ProgramOutcome::AuthDenied,
+            ProgramOutcome::NotFound,
+            ProgramOutcome::Conflict,
+            ProgramOutcome::Blocked,
+            ProgramOutcome::ServiceUnavailable,
+            ProgramOutcome::OutcomeUnknown,
+            ProgramOutcome::LocalTimeout,
+            ProgramOutcome::ApprovalRequired,
+            ProgramOutcome::Interrupted,
+            ProgramOutcome::Failed,
+        ] {
+            assert_eq!(
+                ProgramOutcome::parse_canonical(outcome.as_str()).unwrap(),
+                outcome
+            );
+        }
+        assert!(ProgramOutcome::parse_canonical("ok").is_err());
+        assert_eq!(ProgramSubcommandClass::Read.as_str(), "read");
+        assert_eq!(ProgramSubcommandClass::Write.as_str(), "write");
+        let serialized = serde_json::to_string(&ProgramSubcommandClass::Read).unwrap();
+        assert_eq!(serialized, "\"read\"");
+        let deserialized: ProgramSubcommandClass = serde_json::from_str(&serialized).unwrap();
+        assert_eq!(deserialized, ProgramSubcommandClass::Read);
+    }
+
+    #[test]
+    fn program_registry_snapshot_roundtrips_via_serde() {
+        let digest = SecurityDigest::parse(
+            "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        )
+        .unwrap();
+        let registration = ProgramRegistration {
+            id: "anim".to_owned(),
+            display_name: "Animation CLI".to_owned(),
+            executable: "C:/tools/anim.exe".to_owned(),
+            executable_sha256: digest.clone(),
+            cwd_relative: ".".to_owned(),
+            allowed_origins: vec![ExecutionOrigin::LocalInteractive, ExecutionOrigin::Acp],
+            config_dir: Some("C:/Users/demo/.animation-agent".to_owned()),
+            timeout_secs: 60,
+            max_output_bytes: 256 * 1024,
+            max_stdin_bytes: 0,
+            max_file_size_bytes: 512 * 1024 * 1024,
+            prepend_args: vec!["--output".to_owned(), "json".to_owned()],
+            denied_flags: vec!["--yes".to_owned()],
+            pass_env_allowlist: vec!["HOME".to_owned()],
+            network: vec![],
+            read_session_grant_allowed: true,
+            env: BTreeMap::from([("ANIMATION_CLI_MODE".to_owned(), "agent".to_owned())]),
+            secret_env: BTreeMap::from([(
+                "ANIMATION_CLI_TOKEN".to_owned(),
+                "animation.token".to_owned(),
+            )]),
+            subcommands: BTreeMap::from([
+                ("doctor".to_owned(), ProgramSubcommandClass::Read),
+                ("pipeline run".to_owned(), ProgramSubcommandClass::Write),
+            ]),
+            contract: ProgramContractSpec {
+                envelope_mode: ProgramEnvelopeMode::JsonEnvelope,
+                schema_version_pointer: Some("/schemaVersion".to_owned()),
+                expected_schema_prefix: Some("1.".to_owned()),
+                status_pointer: Some("/status".to_owned()),
+                data_pointer: Some("/data".to_owned()),
+                blocker_pointer: Some("/blocker".to_owned()),
+                error_pointer: Some("/error".to_owned()),
+                next_actions_pointer: Some("/nextActions".to_owned()),
+            },
+            exit_codes: BTreeMap::from([(0, ProgramOutcome::Succeeded), (7, ProgramOutcome::ServiceUnavailable)]),
+        };
+        let snapshot = ProgramRegistrySnapshot {
+            registry_digest: digest,
+            programs: BTreeMap::from([("anim".to_owned(), registration)]),
+            diagnostics: vec![ProgramRegistryDiagnostic {
+                program_id: Some("broken".to_owned()),
+                reason_code: "program.invalid_config".to_owned(),
+                message: "missing sha256".to_owned(),
+            }],
+        };
+
+        let json = serde_json::to_string(&snapshot).unwrap();
+        let decoded: ProgramRegistrySnapshot = serde_json::from_str(&json).unwrap();
+        assert_eq!(decoded, snapshot);
+    }
+}

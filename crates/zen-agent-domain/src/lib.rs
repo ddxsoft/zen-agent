@@ -54,6 +54,7 @@ mod policy;
 mod policy_tool_approval;
 mod policy_tool_workspace;
 mod profile;
+pub mod program;
 mod provider_error;
 mod provider_profile;
 mod readiness;
@@ -441,6 +442,10 @@ pub use policy_tool_workspace::{
 };
 pub use profile::{
     ProfileFact, ProfileFactId, ProfileFactKind, ProfileFactScope, ProfileFactState,
+};
+pub use program::{
+    ProgramContractSpec, ProgramEnvelopeMode, ProgramOutcome, ProgramRegistration,
+    ProgramRegistryDiagnostic, ProgramRegistrySnapshot, ProgramSubcommandClass,
 };
 pub use provider_error::NormalizedProviderError;
 pub use provider_profile::{
