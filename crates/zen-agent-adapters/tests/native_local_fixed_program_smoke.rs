@@ -102,6 +102,11 @@ fn build_fixed_program_fixture(
             ..Default::default()
         },
         exit_codes: BTreeMap::new(),
+        reconcile_subcommand: None,
+        recovery_subcommands: Vec::new(),
+        supports_idempotency_key: false,
+        link_schema_version: None,
+        link_fields: BTreeMap::new(),
     };
 
     let auth_binding = ResourceBinding::new(

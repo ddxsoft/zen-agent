@@ -434,6 +434,11 @@ async fn admit_fixed_program_enforces_visibility_session_reuse_and_audit_events(
             next_actions_pointer: Some("/nextActions".to_owned()),
         },
         exit_codes,
+        reconcile_subcommand: None,
+        recovery_subcommands: Vec::new(),
+        supports_idempotency_key: false,
+        link_schema_version: None,
+        link_fields: BTreeMap::new(),
     };
 
     let digest_a = SecurityDigest::parse(
@@ -796,6 +801,11 @@ async fn fixed_program_direct_call_without_native_backend_returns_backend_unsupp
         subcommands: BTreeMap::from([("doctor".to_owned(), ProgramSubcommandClass::Read)]),
         contract: ProgramContractSpec::default(),
         exit_codes: BTreeMap::new(),
+        reconcile_subcommand: None,
+        recovery_subcommands: Vec::new(),
+        supports_idempotency_key: false,
+        link_schema_version: None,
+        link_fields: BTreeMap::new(),
     };
     let program_registry = Arc::new(InMemoryProgramRegistry::new(ProgramRegistrySnapshot {
         registry_digest: sha,
@@ -955,6 +965,11 @@ async fn fixed_program_continuation_emits_finished_event_when_one_shot_execution
         subcommands: BTreeMap::from([("doctor".to_owned(), ProgramSubcommandClass::Read)]),
         contract: ProgramContractSpec::default(),
         exit_codes: BTreeMap::new(),
+        reconcile_subcommand: None,
+        recovery_subcommands: Vec::new(),
+        supports_idempotency_key: false,
+        link_schema_version: None,
+        link_fields: BTreeMap::new(),
     };
     let program_registry = Arc::new(InMemoryProgramRegistry::new(ProgramRegistrySnapshot {
         registry_digest: digest_a,

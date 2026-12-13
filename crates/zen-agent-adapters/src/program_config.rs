@@ -747,6 +747,11 @@ fn validate_program_entry(
         subcommands,
         contract,
         exit_codes,
+        reconcile_subcommand: None,
+        recovery_subcommands: Vec::new(),
+        supports_idempotency_key: false,
+        link_schema_version: None,
+        link_fields: BTreeMap::new(),
     })
 }
 

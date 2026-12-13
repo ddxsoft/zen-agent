@@ -79,6 +79,10 @@ pub enum RuntimeEventKind {
     ReactiveRetryAttemptRecorded,
     ProgramRunStarted,
     ProgramRunFinished,
+    ProgramRunProgress,
+    ProgramRunUnknown,
+    ProgramReconcileRequired,
+    ProgramRunRecovered,
     SkillReferenceRead,
 }
 
@@ -150,6 +154,10 @@ impl RuntimeEventKind {
             Self::ReactiveRetryAttemptRecorded => "ReactiveRetryAttemptRecorded",
             Self::ProgramRunStarted => "program.run.started",
             Self::ProgramRunFinished => "program.run.finished",
+            Self::ProgramRunProgress => "ProgramRunProgress",
+            Self::ProgramRunUnknown => "ProgramRunUnknown",
+            Self::ProgramReconcileRequired => "ProgramReconcileRequired",
+            Self::ProgramRunRecovered => "ProgramRunRecovered",
             Self::SkillReferenceRead => "skill.reference.read",
         }
     }

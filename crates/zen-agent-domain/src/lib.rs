@@ -55,6 +55,7 @@ mod policy_tool_approval;
 mod policy_tool_workspace;
 mod profile;
 pub mod program;
+mod program_run;
 mod provider_error;
 mod provider_profile;
 mod readiness;
@@ -447,6 +448,7 @@ pub use program::{
     ProgramContractSpec, ProgramEnvelopeMode, ProgramOutcome, ProgramRegistration,
     ProgramRegistryDiagnostic, ProgramRegistrySnapshot, ProgramSubcommandClass,
 };
+pub use program_run::*;
 pub use provider_error::NormalizedProviderError;
 pub use provider_profile::{
     ProviderApiFormat, ProviderAuthSource, ProviderCheckEvidence, ProviderCheckEvidenceInput,

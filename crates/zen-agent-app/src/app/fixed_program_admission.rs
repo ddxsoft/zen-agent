@@ -888,6 +888,11 @@ mod tests {
             subcommands,
             contract: ProgramContractSpec::default(),
             exit_codes: BTreeMap::new(),
+            reconcile_subcommand: None,
+            recovery_subcommands: Vec::new(),
+            supports_idempotency_key: false,
+            link_schema_version: None,
+            link_fields: BTreeMap::new(),
         }
     }
 

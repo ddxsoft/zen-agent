@@ -619,6 +619,11 @@ mod tests {
             subcommands: BTreeMap::from([("doctor".to_owned(), ProgramSubcommandClass::Read)]),
             contract: ProgramContractSpec::default(),
             exit_codes: BTreeMap::new(),
+            reconcile_subcommand: None,
+            recovery_subcommands: Vec::new(),
+            supports_idempotency_key: false,
+            link_schema_version: None,
+            link_fields: BTreeMap::new(),
         };
         let registry_digest = SecurityDigest::parse(
             "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",

@@ -143,6 +143,16 @@ pub struct ProgramRegistration {
     pub contract: ProgramContractSpec,
     #[serde(default)]
     pub exit_codes: BTreeMap<i32, ProgramOutcome>,
+    #[serde(default)]
+    pub reconcile_subcommand: Option<String>,
+    #[serde(default)]
+    pub recovery_subcommands: Vec<String>,
+    #[serde(default)]
+    pub supports_idempotency_key: bool,
+    #[serde(default)]
+    pub link_schema_version: Option<String>,
+    #[serde(default)]
+    pub link_fields: BTreeMap<String, String>,
 }
 
 const fn default_read_session_grant_allowed() -> bool {
@@ -248,6 +258,17 @@ mod tests {
                 next_actions_pointer: Some("/nextActions".to_owned()),
             },
             exit_codes: BTreeMap::from([(0, ProgramOutcome::Succeeded), (7, ProgramOutcome::ServiceUnavailable)]),
+            reconcile_subcommand: Some("pipeline reconcile".to_owned()),
+            recovery_subcommands: vec![
+                "pipeline reconcile".to_owned(),
+                "pipeline resume".to_owned(),
+            ],
+            supports_idempotency_key: false,
+            link_schema_version: Some("animation.zen.link/v1".to_owned()),
+            link_fields: BTreeMap::from([(
+                "pipelineId".to_owned(),
+                "/data/pipelineId".to_owned(),
+            )]),
         };
         let snapshot = ProgramRegistrySnapshot {
             registry_digest: digest,

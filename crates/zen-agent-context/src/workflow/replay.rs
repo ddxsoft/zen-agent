@@ -315,6 +315,10 @@ pub fn project_transcript(events: &[RuntimeEventRecord]) -> Result<Vec<Transcrip
             | RuntimeEventKind::SubagentSpawnDecided
             | RuntimeEventKind::ProgramRunStarted
             | RuntimeEventKind::ProgramRunFinished
+            | RuntimeEventKind::ProgramRunProgress
+            | RuntimeEventKind::ProgramRunUnknown
+            | RuntimeEventKind::ProgramReconcileRequired
+            | RuntimeEventKind::ProgramRunRecovered
             | RuntimeEventKind::SkillReferenceRead => {}
             RuntimeEventKind::UserPromptSubmitted => {
                 let payload: UserPromptSubmittedPayload =

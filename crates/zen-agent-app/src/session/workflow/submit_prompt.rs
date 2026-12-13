@@ -891,6 +891,10 @@ fn assemble_replay_messages_with_trace_and_sections(
             | RuntimeEventKind::SubagentSpawnDecided
             | RuntimeEventKind::ProgramRunStarted
             | RuntimeEventKind::ProgramRunFinished
+            | RuntimeEventKind::ProgramRunProgress
+            | RuntimeEventKind::ProgramRunUnknown
+            | RuntimeEventKind::ProgramReconcileRequired
+            | RuntimeEventKind::ProgramRunRecovered
             | RuntimeEventKind::SkillReferenceRead => {}
             RuntimeEventKind::UserPromptSubmitted => {
                 let payload: UserPromptSubmittedPayload =

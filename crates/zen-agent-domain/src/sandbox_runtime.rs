@@ -1408,6 +1408,7 @@ pub struct SandboxExecResult {
     truncated: bool,
     redacted_secret_count: usize,
     timed_out: bool,
+    interrupted: bool,
 }
 
 impl SandboxExecResult {
@@ -1436,6 +1437,7 @@ impl SandboxExecResult {
             truncated,
             redacted_secret_count: 0,
             timed_out: false,
+            interrupted: false,
         })
     }
 
@@ -1446,6 +1448,11 @@ impl SandboxExecResult {
 
     pub const fn with_timed_out(mut self, timed_out: bool) -> Self {
         self.timed_out = timed_out;
+        self
+    }
+
+    pub const fn with_interrupted(mut self, interrupted: bool) -> Self {
+        self.interrupted = interrupted;
         self
     }
 
@@ -1466,6 +1473,9 @@ impl SandboxExecResult {
     }
     pub const fn timed_out(&self) -> bool {
         self.timed_out
+    }
+    pub const fn interrupted(&self) -> bool {
+        self.interrupted
     }
 }
 
