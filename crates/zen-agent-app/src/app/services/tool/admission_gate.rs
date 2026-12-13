@@ -802,6 +802,18 @@ impl ToolService {
                     )
                     .await;
             }
+            if !self.fixed_program_origin_allowed(&session.session_id).await {
+                return self
+                    .fail_fixed_program_admission(
+                        &session,
+                        executing_task,
+                        tool_prompt.requested_tool_name,
+                        "program.origin_denied",
+                        "Managed CLI execution is only allowed from interactive local or ACP origins.",
+                        next_sequence_no,
+                    )
+                    .await;
+            }
         }
 
         let Some(tool_spec) = registered_tool.as_ref() else {

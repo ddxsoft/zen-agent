@@ -358,20 +358,7 @@ impl ToolService {
                 }
             }
         }
-        let origin_allows_fixed_program = matches!(
-            self.deps
-                .sessions
-                .session_authority_restriction(&session.session_id)
-                .await,
-            Ok(
-                zen_agent_domain::SessionAuthorityRestriction::LocalCapable
-                    | zen_agent_domain::SessionAuthorityRestriction::Restricted(
-                        zen_agent_domain::ExecutionOrigin::LocalInteractive
-                            | zen_agent_domain::ExecutionOrigin::Acp
-                    )
-            )
-        );
-        if !origin_allows_fixed_program {
+        if !self.fixed_program_origin_allowed(&session.session_id).await {
             tools.retain(|tool| tool.name != "native.program.run");
         }
         self.annotate_registered_risks(tools).await

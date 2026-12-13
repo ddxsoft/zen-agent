@@ -39,6 +39,25 @@ impl ToolService {
         )
     }
 
+    pub(super) async fn fixed_program_origin_allowed(
+        &self,
+        session_id: &zen_agent_domain::SessionId,
+    ) -> bool {
+        matches!(
+            self.deps
+                .sessions
+                .session_authority_restriction(session_id)
+                .await,
+            Ok(
+                zen_agent_domain::SessionAuthorityRestriction::LocalCapable
+                    | zen_agent_domain::SessionAuthorityRestriction::Restricted(
+                        zen_agent_domain::ExecutionOrigin::LocalInteractive
+                            | zen_agent_domain::ExecutionOrigin::Acp
+                    )
+            )
+        )
+    }
+
     pub(super) async fn fail_fixed_program_admission(
         &self,
         session: &zen_agent_domain::SessionRecord,
