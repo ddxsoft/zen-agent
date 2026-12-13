@@ -202,6 +202,7 @@ impl ServiceComposition {
                         description: t.description,
                         input_schema_json: t.input_schema_json,
                         read_only: t.read_only,
+                        read_only_hint: t.read_only_hint,
                     })
                     .collect::<Vec<_>>();
                 setup.bindings.validate_catalog(&server, &tools)?;

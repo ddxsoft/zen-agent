@@ -110,6 +110,7 @@ fn sanitize_tool_descriptor(tool: McpToolDescriptor) -> Option<McpCatalogSanitiz
         description,
         input_schema_json,
         read_only: tool.read_only,
+        read_only_hint: tool.read_only_hint,
     })
 }
 
@@ -191,18 +192,21 @@ mod tests {
                     description: "Write".to_owned(),
                     input_schema_json: "{}".to_owned(),
                     read_only: false,
+                    read_only_hint: None,
                 },
                 McpToolDescriptor {
                     name: "bad\0name".to_owned(),
                     description: "Bad".to_owned(),
                     input_schema_json: "{}".to_owned(),
                     read_only: true,
+                    read_only_hint: None,
                 },
                 McpToolDescriptor {
                     name: "search_docs".to_owned(),
                     description: "Search".to_owned(),
                     input_schema_json: r#"{"type":"object"}"#.to_owned(),
                     read_only: true,
+                    read_only_hint: None,
                 },
             ],
             vec![],

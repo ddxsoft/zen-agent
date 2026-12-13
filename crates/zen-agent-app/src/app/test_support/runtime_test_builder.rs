@@ -677,6 +677,7 @@ Use this fixture only for runtime setup-needed smoke tests.
             })
             .to_string(),
             read_only: true,
+            read_only_hint: None,
         };
         let resource = zen_agent_ports::McpResourceDescriptor {
             uri: "file:///README.md".to_owned(),
@@ -774,6 +775,7 @@ Use this fixture only for runtime setup-needed smoke tests.
             })
             .to_string(),
             read_only: true,
+            read_only_hint: None,
         };
         let catalog =
             zen_agent_adapters::normalize_mcp_catalog(zen_agent_adapters::McpCatalogInput {
@@ -1506,6 +1508,7 @@ async fn fake_docs_mcp_client() -> Result<Arc<dyn McpClientPort>> {
         })
         .to_string(),
         read_only: true,
+        read_only_hint: None,
     };
     let resource = zen_agent_ports::McpResourceDescriptor {
         uri: "file:///README.md".to_owned(),

@@ -26,6 +26,7 @@ fn mcp_catalog_preserves_complete_json_schema_and_rejects_invalid_schema() -> Re
             description: "Search".into(),
             input_schema_json: schema_json,
             read_only: true,
+            read_only_hint: None,
         }],
     };
     let catalog = normalize_mcp_catalog(input(schema.to_string()))?;
@@ -57,6 +58,7 @@ fn read_only_tool(name: &str) -> McpToolDescriptor {
         })
         .to_string(),
         read_only: true,
+        read_only_hint: None,
     }
 }
 
@@ -79,6 +81,7 @@ fn mcp_catalog_normalizer_maps_read_only_tools_to_tool_specs() -> Result<()> {
             })
             .to_string(),
             read_only: true,
+            read_only_hint: None,
         }],
         resources: vec![McpResourceDescriptor {
             uri: "file:///README.md".to_owned(),
@@ -163,6 +166,7 @@ fn mcp_catalog_normalizer_hides_non_read_only_tools() -> Result<()> {
             description: "Write docs".to_owned(),
             input_schema_json: "{}".to_owned(),
             read_only: false,
+            read_only_hint: None,
         }],
         resources: Vec::new(),
     })?;

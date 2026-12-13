@@ -236,6 +236,7 @@ fn sample_catalog_snapshot(config_digest: &str, policy_revision: &str) -> McpCat
             description: "Search docs".to_owned(),
             input_schema_json: r#"{"type":"object","required":["query"]}"#.to_owned(),
             read_only: true,
+            read_only_hint: None,
         }],
         resources: vec![McpCatalogSanitizedResourceDescriptor {
             uri: "file:///README.md".to_owned(),

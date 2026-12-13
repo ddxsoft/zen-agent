@@ -62,6 +62,7 @@ async fn configured_admission_marks_actual_agent_tool_call_failed() -> Result<()
             description: "echo".into(),
             input_schema_json: "{\"type\":\"object\"}".into(),
             read_only: true,
+            read_only_hint: None,
         }],
         resources: vec![],
     })?

@@ -16,6 +16,7 @@ async fn mcp_client_router_dispatches_by_server_id() -> Result<()> {
             description: "Search".to_owned(),
             input_schema_json: "{}".to_owned(),
             read_only: true,
+            read_only_hint: None,
         }],
         vec![],
     ));
@@ -53,6 +54,7 @@ fn mcp_client_router_rejects_context_free_stdio_route() {
             description: "Search".to_owned(),
             input_schema_json: "{}".to_owned(),
             read_only: true,
+            read_only_hint: None,
         }],
         vec![McpResourceDescriptor {
             uri: "file:///README.md".to_owned(),

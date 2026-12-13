@@ -116,6 +116,27 @@ fn mcp_protocol_builds_json_rpc_requests_and_extracts_results() -> Result<()> {
 }
 
 #[test]
+fn mcp_tools_list_distinguishes_missing_and_explicit_write_hints() -> anyhow::Result<()> {
+    use zen_agent_adapters::map_mcp_tools_list_result_for_test;
+    let tools = map_mcp_tools_list_result_for_test(serde_json::json!({
+        "tools": [
+            {"name":"missing_hint","description":"x","inputSchema":{"type":"object"}},
+            {"name":"explicit_write","description":"x","inputSchema":{"type":"object"},
+             "annotations":{"readOnlyHint":false}},
+            {"name":"read","description":"x","inputSchema":{"type":"object"},
+             "annotations":{"readOnlyHint":true}}
+        ]
+    }))?;
+    assert_eq!(tools[0].read_only_hint, None);
+    assert!(!tools[0].read_only);
+    assert_eq!(tools[1].read_only_hint, Some(false));
+    assert!(!tools[1].read_only);
+    assert_eq!(tools[2].read_only_hint, Some(true));
+    assert!(tools[2].read_only);
+    Ok(())
+}
+
+#[test]
 fn mcp_protocol_maps_tools_resources_and_bounded_outputs() -> Result<()> {
     let tools = map_mcp_tools_list_result_for_test(serde_json::json!({
         "tools": [{

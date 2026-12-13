@@ -39,6 +39,7 @@ fn mcp_tool_and_resource_descriptors_carry_catalog_metadata() {
         })
         .to_string(),
         read_only: true,
+        read_only_hint: None,
     };
     let resource = McpResourceDescriptor {
         uri: "file:///README.md".to_owned(),

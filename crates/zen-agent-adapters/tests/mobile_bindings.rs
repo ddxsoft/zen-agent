@@ -48,6 +48,7 @@ fn binding_requires_exact_registered_readonly_tool() {
         description: "echo".into(),
         input_schema_json: "{\"type\":\"object\"}".into(),
         read_only: true,
+        read_only_hint: None,
     };
     r.validate_catalog("fixture", &[tool.clone()]).unwrap();
     tool.read_only = false;

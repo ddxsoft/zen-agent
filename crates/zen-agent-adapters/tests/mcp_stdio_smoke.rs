@@ -206,6 +206,7 @@ async fn fake_transport_preserves_catalog_and_bounded_result_contracts() -> Resu
             description: "Search docs".to_owned(),
             input_schema_json: serde_json::json!({"type":"object"}).to_string(),
             read_only: true,
+            read_only_hint: None,
         }],
         vec![McpResourceDescriptor {
             uri: "fixture://readme".to_owned(),

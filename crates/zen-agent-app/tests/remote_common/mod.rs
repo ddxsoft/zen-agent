@@ -290,6 +290,7 @@ impl Fixture {
                 description: "echo".into(),
                 input_schema_json: input.to_string(),
                 read_only: true,
+                read_only_hint: None,
             }],
             resources: vec![],
         })?

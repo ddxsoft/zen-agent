@@ -42,6 +42,7 @@ pub(crate) fn project_snapshot_tools_for_config(
                 description: tool.description.clone(),
                 input_schema_json: tool.input_schema_json.clone(),
                 read_only: effective_read_only,
+                read_only_hint: tool.read_only_hint,
             }
         })
         .collect::<Vec<_>>();
@@ -174,6 +175,7 @@ mod tests {
             description: "tool".to_owned(),
             input_schema_json: r#"{"type":"object"}"#.to_owned(),
             read_only,
+            read_only_hint: None,
         }
     }
 
@@ -295,6 +297,7 @@ mod tests {
                 description: "Search".to_owned(),
                 input_schema_json: r#"{"type":"object"}"#.to_owned(),
                 read_only: true,
+                read_only_hint: None,
             }],
             None,
         )?;
@@ -307,6 +310,7 @@ mod tests {
                 description: "Search".to_owned(),
                 input_schema_json: r#"{"type":"object"}"#.to_owned(),
                 read_only: true,
+                read_only_hint: None,
             }],
             Some("trusted"),
         )?;
@@ -319,6 +323,7 @@ mod tests {
                 description: "Search".to_owned(),
                 input_schema_json: r#"{"type":"object"}"#.to_owned(),
                 read_only: true,
+                read_only_hint: None,
             }],
             Some("trusted"),
         )?;

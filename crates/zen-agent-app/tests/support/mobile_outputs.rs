@@ -237,6 +237,7 @@ pub async fn fixture_with_contracts(
             description: "plain text check".into(),
             input_schema_json: "{\"type\":\"object\"}".into(),
             read_only: true,
+            read_only_hint: None,
         }],
         resources: vec![],
     })?

@@ -791,6 +791,7 @@ async fn runtime_can_resolve_visible_mcp_tools_from_composite_registry() -> Resu
             input_schema_json: serde_json::json!({"type":"object","required":["query"]})
                 .to_string(),
             read_only: true,
+            read_only_hint: None,
         }],
         resources: Vec::new(),
     })?;
@@ -833,6 +834,7 @@ async fn mcp_transport_visibility_exposes_trusted_ready_read_only_http_tool() ->
             input_schema_json: serde_json::json!({"type":"object","required":["query"]})
                 .to_string(),
             read_only: true,
+            read_only_hint: None,
         }],
         resources: Vec::new(),
     })?;
@@ -869,6 +871,7 @@ async fn mcp_transport_visibility_hides_trust_blocked_http_tool() -> Result<()> 
             description: "Search docs".to_owned(),
             input_schema_json: "{}".to_owned(),
             read_only: true,
+            read_only_hint: None,
         }],
         resources: Vec::new(),
     })?;
@@ -911,6 +914,7 @@ async fn runtime_setup_needed_mcp_catalog_tool_is_not_model_visible() -> Result<
             description: "Search docs".to_owned(),
             input_schema_json: "{}".to_owned(),
             read_only: true,
+            read_only_hint: None,
         }],
         resources: Vec::new(),
     })?;
@@ -980,6 +984,7 @@ async fn mcp_operator_attest_makes_missing_readonly_hint_model_visible() -> Resu
             description: "Search".to_owned(),
             input_schema_json: r#"{"type":"object"}"#.to_owned(),
             read_only: false,
+            read_only_hint: None,
         }],
         Vec::new(),
     );
@@ -1105,18 +1110,21 @@ async fn mcp_sse_read_only_tool_requires_exact_allowlist() -> Result<()> {
                         description: "Search docs".to_owned(),
                         input_schema_json: r#"{"type":"object"}"#.to_owned(),
                         read_only: true,
+                        read_only_hint: None,
                     },
                     McpToolDescriptor {
                         name: "search_docs_prefix_only".to_owned(),
                         description: "Prefix-only search".to_owned(),
                         input_schema_json: r#"{"type":"object"}"#.to_owned(),
                         read_only: true,
+                        read_only_hint: None,
                     },
                     McpToolDescriptor {
                         name: "write_docs".to_owned(),
                         description: "Write docs".to_owned(),
                         input_schema_json: r#"{"type":"object"}"#.to_owned(),
                         read_only: false,
+                        read_only_hint: None,
                     },
                 ],
                 Vec::new(),
@@ -1211,6 +1219,7 @@ fn mutation_mcp_client(server_id: &str) -> Arc<dyn zen_agent_ports::McpClientPor
                 })
                 .to_string(),
                 read_only: false,
+                read_only_hint: None,
             }],
             Vec::new(),
             Vec::new(),
@@ -1316,6 +1325,7 @@ async fn runtime_mcp_diagnostics_reports_conflicted_tools_without_model_visibili
             description: "Search docs".to_owned(),
             input_schema_json: "{}".to_owned(),
             read_only: true,
+            read_only_hint: None,
         }],
         resources: Vec::new(),
     })?;

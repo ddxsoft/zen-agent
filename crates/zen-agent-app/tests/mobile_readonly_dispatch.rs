@@ -81,6 +81,7 @@ fn registry(read_only: bool) -> Registry {
             description: "echo".into(),
             input_schema_json: "{\"type\":\"object\"}".into(),
             read_only,
+            read_only_hint: None,
         }],
         resources: vec![],
     })
@@ -195,6 +196,7 @@ async fn direct_facade_resolves_current_dynamic_catalog() -> Result<()> {
                 description: "echo".into(),
                 input_schema_json: "{\"type\":\"object\"}".into(),
                 read_only: true,
+                read_only_hint: None,
             }],
             vec![],
             vec![],

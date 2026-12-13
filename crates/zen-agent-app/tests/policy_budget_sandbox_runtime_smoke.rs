@@ -180,6 +180,7 @@ async fn mcp_mutation_rejects_http_write_and_sandbox_scope_escape() -> Result<()
             description: "Apply patch".to_owned(),
             input_schema_json: serde_json::json!({ "type": "object" }).to_string(),
             read_only: false,
+            read_only_hint: None,
         }],
         Vec::new(),
         Vec::new(),

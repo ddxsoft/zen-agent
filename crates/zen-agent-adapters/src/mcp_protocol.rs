@@ -156,25 +156,28 @@ pub fn map_mcp_tools_list_result(result: serde_json::Value) -> Result<Vec<McpToo
                 .get("inputSchema")
                 .ok_or_else(|| anyhow!("mcp.operator.transport.protocol_invalid"))?;
             zen_agent_domain::ToolInputSchema::from_json_schema(schema.clone())?;
-            let read_only = if let Some(annotations) = tool.get("annotations") {
+            let annotations = tool.get("annotations");
+            if let Some(annotations) = annotations {
                 ensure!(
                     annotations.is_object(),
                     "mcp.operator.transport.protocol_invalid"
                 );
-                match annotations.get("readOnlyHint") {
-                    None => false,
-                    Some(value) => value
+            }
+            let read_only_hint = match annotations.and_then(|value| value.get("readOnlyHint")) {
+                None => None,
+                Some(value) => Some(
+                    value
                         .as_bool()
                         .ok_or_else(|| anyhow!("mcp.operator.transport.protocol_invalid"))?,
-                }
-            } else {
-                false
+                ),
             };
+            let read_only = read_only_hint.unwrap_or(false);
             Ok(McpToolDescriptor {
                 name: required_catalog_string(tool, "name")?,
                 description: optional_catalog_string(tool, "description")?.unwrap_or_default(),
                 input_schema_json: schema.to_string(),
                 read_only,
+                read_only_hint,
             })
         })
         .collect()

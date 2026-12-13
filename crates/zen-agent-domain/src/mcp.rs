@@ -1637,6 +1637,8 @@ pub struct McpCatalogSanitizedToolDescriptor {
     pub description: String,
     pub input_schema_json: String,
     pub read_only: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub read_only_hint: Option<bool>,
 }
 
 /// Sanitized MCP resource descriptor persisted in catalog snapshots.

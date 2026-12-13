@@ -914,6 +914,7 @@ async fn mcp_sse_pkce_e2e_rejects_config_metadata_trust_and_readonly_drift_befor
             description: "mutating drift".to_owned(),
             input_schema_json: r#"{"type":"object"}"#.to_owned(),
             read_only: false,
+            read_only_hint: None,
         }],
         vec![],
     );
@@ -1937,18 +1938,21 @@ async fn catalog_snapshot_preserves_mutation_metadata_and_keeps_prior_snapshot_o
                 description: "Bad".to_owned(),
                 input_schema_json: r#"{"type":"object"}"#.to_owned(),
                 read_only: true,
+                read_only_hint: None,
             },
             McpToolDescriptor {
                 name: "write_docs".to_owned(),
                 description: "Write".to_owned(),
                 input_schema_json: r#"{"type":"object"}"#.to_owned(),
                 read_only: false,
+                read_only_hint: None,
             },
             McpToolDescriptor {
                 name: "search_docs_0".to_owned(),
                 description: "Search".to_owned(),
                 input_schema_json: r#"{"type":"object"}"#.to_owned(),
                 read_only: true,
+                read_only_hint: None,
             },
         ],
         vec![McpResourceDescriptor {
@@ -2037,6 +2041,7 @@ impl CountingMcpClient {
                     description: "Search docs".to_owned(),
                     input_schema_json: r#"{"type":"object"}"#.to_owned(),
                     read_only: true,
+                    read_only_hint: None,
                 })
                 .collect(),
             (0..resource_count)
@@ -2969,6 +2974,7 @@ fn pilot_tool(name: &str) -> McpToolDescriptor {
         })
         .to_string(),
         read_only: true,
+        read_only_hint: None,
     }
 }
 

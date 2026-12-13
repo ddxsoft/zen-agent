@@ -1898,6 +1898,7 @@ fn mutation_mcp_client_with_output(server_id: &str, output_json: String) -> Arc<
             })
             .to_string(),
             read_only: false,
+            read_only_hint: None,
         }],
         Vec::new(),
         Vec::new(),

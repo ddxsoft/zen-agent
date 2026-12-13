@@ -80,7 +80,10 @@ pub struct McpToolDescriptor {
     pub name: String,
     pub description: String,
     pub input_schema_json: String,
+    /// 有效只读（`read_only_hint.unwrap_or(false)`），保持既有消费方语义。
     pub read_only: bool,
+    /// 远端声明原值：None=未声明，Some(false)=显式有副作用。
+    pub read_only_hint: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
