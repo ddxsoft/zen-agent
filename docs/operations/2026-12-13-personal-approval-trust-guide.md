@@ -15,6 +15,7 @@
 1. 首次写入时选择 `Session`：TUI 审批上下文显示可选作用域（`requested_scope` / `legal_scopes`）与审批请求的到期时间（`expires_at`）；可复用 grant 的实际 TTL 由配置的 `session_grant_ttl_seconds` 决定，界面不单独显示。CLI 用 `zen ops approval approve <approval-request-id> --scope session`，其输出回显 `effective_scope`，不含 TTL。
 2. 用 `zen session inspect <session-id>` 查看任务与最近审批状态；当前没有列出或撤销活动 grant 的独立命令。grant 被撤销或失效后，下一次写入重新弹窗。
 3. 配置/策略 revision 变化、grant 撤销或 TTL 到期后，旧 grant 不再生效。
+4. `zen ops approval remembered` 与 `zen ops approval revoke-remembered <remembered-approval-id>` 只针对旧的 remembered approval 记录：它们不会列出或撤销会话 grant（`Session` scope），当前也没有列出/撤销会话 grant 的命令。TUI 审批上下文里的 `reusable_expires_at` 是审批请求自带的到期时间（`reusable_scope_summary.expires_at`），不是已签发 grant 的实际 TTL；grant TTL 仍由配置的 `session_grant_ttl_seconds` 决定。
 
 ## 未发布能力
 

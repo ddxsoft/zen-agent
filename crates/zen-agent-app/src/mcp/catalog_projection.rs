@@ -87,7 +87,10 @@ pub(crate) fn read_only_source_label(
         .iter()
         .filter(|tool| tool.read_only_hint == Some(false))
         .count();
-    let missing_hint_count = relevant.len() - remote_hint_count - explicit_write_count;
+    let missing_hint_count = relevant
+        .len()
+        .saturating_sub(remote_hint_count)
+        .saturating_sub(explicit_write_count);
     if missing_hint_count == 0 && explicit_write_count == 0 {
         "remote_hint".to_owned()
     } else if remote_hint_count == 0 && missing_hint_count == 0 {

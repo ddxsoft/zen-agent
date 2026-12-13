@@ -71,6 +71,7 @@ zen skill lifecycle export-package <skill_registry_entry_id> --note "v0.8.0 comp
 
 - 采集需要本地 `zen-agent-service` 运行。本次编写时 `127.0.0.1:50051` 不可达，因此未捕获任何实时 JSON，只记录字段来源与命令。
 - `zen mcp list --json` 的 `data.servers[]` 逐项输出 `config_digest`、`catalog_digest`、`tool_count`；首次 check 完成前 `tool_count` 为 `null`。字段构造见 `bins/zen-agent-cli/src/dispatch/mcp.rs`。
+- stdio MCP 服务器没有 catalog snapshot（快照只由 HTTP/SSE 路径写入），因此其 `catalog_digest` 为空；不能把空值当作已核对的目录摘要，stdio 目录以每次连接后重新 check 的结果为准。
 - v0.29.0 CLI 未实现 `zen --version`（clap 根命令未启用 version flag，执行报 `unexpected argument '--version'`）。`zen_version` 从 `zen ops status --json` 的 `data.runtime.crate_version` 读取（需服务）。
 - 技能目录命令为单数形式 `zen skill catalog list --json`，其 `data.entries[]` 不含 `version`/`digest` 字段，但包含 identity、display、category、readiness、effectiveness、lifecycle 等元数据。`version` 取自 `zen skill packages inspect <skill-name> --json` 的 `data.version`。catalog 与 inspect 的 JSON 都没有 digest 字段。
 - 字段源码位置（表中字段名不变）：`crate_version` ← `bins/zen-agent-cli/src/output/mod.rs`（`status_json_value` 的 `data.runtime.crate_version`）；skill `version` ← `bins/zen-agent-cli/src/dispatch/skills.rs`（`skill_package_inspect_data` 的 `version`）；`content_hash` ← `bins/zen-agent-cli/src/output/mod.rs`（`format_skill_package_export`），其文本行经 `dispatch/mod.rs` 的 `rendered_outcome` 在 `--json` 模式下包进 `data.text`。

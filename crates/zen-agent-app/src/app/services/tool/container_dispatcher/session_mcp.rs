@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::mcp_stdio_admission::retain_stdio_catalog_descriptors;
 use crate::mcp::operator::McpOperatorConfigInput;
 use std::{
     collections::BTreeMap,
@@ -326,23 +327,7 @@ impl ToolService {
                         }
                     }
                 }
-                descriptors.retain(|t| {
-                    config.allowed_tool_names.contains(&t.name)
-                        && !matches!(t.name.as_str(), "__connect" | "__disconnect")
-                        && (t.read_only
-                            || (config.read_only
-                                && config.operator_attest_read_only
-                                && t.read_only_hint.is_none()))
-                });
-                for descriptor in &mut descriptors {
-                    if config.read_only
-                        && config.operator_attest_read_only
-                        && descriptor.read_only_hint.is_none()
-                    {
-                        descriptor.read_only = true;
-                        descriptor.read_only_hint = Some(true);
-                    }
-                }
+                retain_stdio_catalog_descriptors(&config, &mut descriptors);
                 let catalog = zen_agent_adapters::normalize_mcp_catalog(McpCatalogInput {
                     server_id: server.clone(),
                     display_name: config.display_name.clone(),

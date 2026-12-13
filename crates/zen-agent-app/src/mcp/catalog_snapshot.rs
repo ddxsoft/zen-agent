@@ -11,6 +11,13 @@ pub const MAX_TOOL_DESCRIPTION_LEN: usize = 2048;
 pub const MAX_TOOL_SCHEMA_LEN: usize = 16_384;
 pub const MAX_RESOURCE_URI_LEN: usize = 512;
 pub const MAX_RESOURCE_NAME_LEN: usize = 128;
+// Version the hashed policy input so a catalog-shape change invalidates every
+// previously stored snapshot. Revision 1 snapshots (HTTP/SSE) did not persist
+// `read_only_hint`, so an explicit-false tool deserialized as `None` and could
+// still be operator-attested as read-only. Bumping this revision forces a fresh
+// catalog check before any old snapshot can project tools again. Do not change
+// the stored snapshot schema: this field only lives inside the policy digest.
+pub const CATALOG_SCHEMA_REVISION: u32 = 2;
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct SanitizedMcpCatalogBatch {
@@ -52,12 +59,7 @@ pub fn digest_mcp_catalog(tools: &[McpCatalogSanitizedToolDescriptor]) -> String
             })
         })
         .collect::<Vec<_>>();
-    entries.sort_by(|left, right| {
-        left["name"]
-            .as_str()
-            .unwrap_or_default()
-            .cmp(right["name"].as_str().unwrap_or_default())
-    });
+    entries.sort_by_cached_key(|entry| entry.to_string());
     format_sha256(&serde_json::to_string(&entries).unwrap_or_default())
 }
 
@@ -89,6 +91,7 @@ pub fn digest_mcp_policy_revision(
         })
     });
     let value = serde_json::json!({
+        "catalog_schema_revision": CATALOG_SCHEMA_REVISION,
         "allowed_tool_names": allowed_tool_names,
         "trust_policy": trust_digest,
     });

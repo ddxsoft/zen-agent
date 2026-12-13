@@ -52,7 +52,7 @@ Live Tavily/Brave verification is manual only and requires `ZEN_AGENT_LIVE_MCP=1
 
 ## Local HTTP MCP (loopback)
 
-Local services may use plaintext loopback only when `allow_localhost = true` is explicit; for loopback this flag is required. `allow_insecure_http` is consulted only for non-loopback plaintext, so it is optional here and should be omitted unless needed (minimal privilege). The loopback host set is `localhost`, `127.0.0.1`, `::1`, and `*.localhost`; other hosts without TLS fail with `mcp.transport.tls_required`, and loopback without `allow_localhost` fails with `mcp.transport.localhost_denied`.
+Local services may use plaintext loopback only when `allow_localhost = true` is explicit; for loopback this flag is required. `allow_insecure_http` is consulted only for non-loopback plaintext, so it is optional here and should be omitted unless needed (minimal privilege). The loopback host set is `localhost`, `127.0.0.1`, and `*.localhost`; the parser does not accept IPv6 literals such as `::1`. Other hosts without TLS fail with `mcp.transport.tls_required`, and loopback without `allow_localhost` fails with `mcp.transport.localhost_denied`.
 
 ```toml
 server_id = "animation"

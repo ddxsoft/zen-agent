@@ -36,6 +36,26 @@ pub(crate) fn connection_tool(config: &McpOperatorConfigInput, close: bool) -> T
     }
 }
 
+pub(crate) fn retain_stdio_catalog_descriptors(
+    config: &crate::mcp::operator::McpOperatorConfigInput,
+    descriptors: &mut Vec<zen_agent_ports::McpToolDescriptor>,
+) {
+    descriptors.retain(|tool| {
+        config.allowed_tool_names.contains(&tool.name)
+            && !matches!(tool.name.as_str(), "__connect" | "__disconnect")
+            && (tool.read_only
+                || (config.read_only
+                    && config.operator_attest_read_only
+                    && tool.read_only_hint.is_none()))
+    });
+    for tool in descriptors {
+        if config.read_only && config.operator_attest_read_only && tool.read_only_hint.is_none() {
+            tool.read_only = true;
+            tool.read_only_hint = Some(true);
+        }
+    }
+}
+
 pub(crate) struct StdioDescriptor {
     pub digest: SecurityDigest,
     root: ResourceBinding,
@@ -211,6 +231,56 @@ pub(crate) fn prepare(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn catalog_tool(
+        name: &str,
+        read_only: bool,
+        read_only_hint: Option<bool>,
+    ) -> zen_agent_ports::McpToolDescriptor {
+        zen_agent_ports::McpToolDescriptor {
+            name: name.to_owned(),
+            description: name.to_owned(),
+            input_schema_json: r#"{"type":"object"}"#.to_owned(),
+            read_only,
+            read_only_hint,
+        }
+    }
+
+    fn attested_config(name: &str) -> McpOperatorConfigInput {
+        let mut config = crate::app::sandbox_process_bridge_tests::stdio_test_config();
+        config.allowed_tool_names = vec![name.to_owned()];
+        config.operator_attest_read_only = true;
+        config
+    }
+
+    #[test]
+    fn stdio_catalog_drops_an_explicit_write_hint_even_with_attest() {
+        let config = attested_config("write_docs");
+        let mut descriptors = vec![catalog_tool("write_docs", false, Some(false))];
+        retain_stdio_catalog_descriptors(&config, &mut descriptors);
+        assert!(descriptors.is_empty());
+    }
+
+    #[test]
+    fn stdio_catalog_keeps_a_missing_hint_and_forces_it_read_only() {
+        let config = attested_config("project_inspect");
+        let mut descriptors = vec![catalog_tool("project_inspect", false, None)];
+        retain_stdio_catalog_descriptors(&config, &mut descriptors);
+        assert_eq!(descriptors.len(), 1);
+        assert!(descriptors[0].read_only);
+        assert_eq!(descriptors[0].read_only_hint, Some(true));
+    }
+
+    #[test]
+    fn stdio_catalog_keeps_a_tool_that_is_already_read_only() {
+        let mut config = attested_config("search_docs");
+        config.operator_attest_read_only = false;
+        let mut descriptors = vec![catalog_tool("search_docs", true, None)];
+        retain_stdio_catalog_descriptors(&config, &mut descriptors);
+        assert_eq!(descriptors.len(), 1);
+        assert!(descriptors[0].read_only);
+        assert_eq!(descriptors[0].read_only_hint, None);
+    }
 
     #[test]
     fn bundle_descriptor_binds_configuration_trust_and_snapshot_and_rejects_host_fallback() {

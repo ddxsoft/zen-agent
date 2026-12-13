@@ -343,7 +343,9 @@ fn contains_secret_like_value(value: &str) -> bool {
         || lower.contains("sk-")
 }
 
-fn animation_cli_envelope(parsed: &serde_json::Value) -> Option<String> {
+fn animation_cli_envelope(parsed: &serde_json::Value, original_bytes: usize) -> Option<String> {
+    const ENVELOPE_FIELD_CAP_BYTES: usize = 8 * 1024;
+
     let stdout = parsed.get("stdout")?.as_str()?;
     let envelope: serde_json::Value = serde_json::from_str(stdout).ok()?;
     let schema = envelope
@@ -353,21 +355,55 @@ fn animation_cli_envelope(parsed: &serde_json::Value) -> Option<String> {
     if !schema.starts_with("animation.cli.result/v") {
         return None;
     }
-    Some(
-        serde_json::json!({
-            "summary_kind": "animation_cli_envelope",
-            "schema_version": schema,
-            "status": envelope.get("status"),
-            "context": envelope.get("context"),
-            "data": envelope.get("data"),
-            "first_blocker": envelope.get("firstBlocker"),
-            "error": envelope.get("error"),
-            "next_actions": envelope.get("nextActions"),
-            "exit_code": parsed.get("exit_code"),
-            "stderr": parsed.get("stderr"),
-            "stdout_truncated": parsed.get("stdout_truncated"),
-        })
-        .to_string(),
+    // `data` and `stderr` are unbounded in the raw shell output, so a single
+    // call could smuggle its whole payload through the structured envelope.
+    // Cap both and report truncation; the small driver fields stay intact.
+    let (data, data_truncated) = capped_envelope_data(envelope.get("data"));
+    let stderr = parsed
+        .get("stderr")
+        .and_then(|value| value.as_str())
+        .unwrap_or_default();
+    let stderr_truncated = stderr.len() > ENVELOPE_FIELD_CAP_BYTES;
+    let projection = serde_json::json!({
+        "summary_kind": "animation_cli_envelope",
+        "schema_version": schema,
+        "status": envelope.get("status"),
+        "context": envelope.get("context"),
+        "data": data,
+        "data_truncated": data_truncated,
+        "first_blocker": envelope.get("firstBlocker"),
+        "error": envelope.get("error"),
+        "next_actions": envelope.get("nextActions"),
+        "exit_code": parsed.get("exit_code"),
+        "stderr": truncate_utf8_bytes(stderr, ENVELOPE_FIELD_CAP_BYTES),
+        "stderr_truncated": stderr_truncated
+            || parsed
+                .get("stderr_truncated")
+                .and_then(|value| value.as_bool())
+                .unwrap_or(false),
+        "stdout_truncated": parsed.get("stdout_truncated"),
+    })
+    .to_string();
+    // Never expand beyond the input this projection is replacing.
+    (projection.len() <= original_bytes).then_some(projection)
+}
+
+fn capped_envelope_data(value: Option<&serde_json::Value>) -> (serde_json::Value, bool) {
+    const ENVELOPE_FIELD_CAP_BYTES: usize = 8 * 1024;
+
+    let Some(value) = value else {
+        return (serde_json::Value::Null, false);
+    };
+    let text = match value {
+        serde_json::Value::String(text) => text.clone(),
+        other => other.to_string(),
+    };
+    if text.len() <= ENVELOPE_FIELD_CAP_BYTES {
+        return (value.clone(), false);
+    }
+    (
+        serde_json::Value::String(truncate_utf8_bytes(&text, ENVELOPE_FIELD_CAP_BYTES)),
+        true,
     )
 }
 
@@ -480,7 +516,7 @@ fn compact_output(
     }
 
     let parsed: serde_json::Value = serde_json::from_str(original_output_json)?;
-    if let Some(envelope) = animation_cli_envelope(&parsed) {
+    if let Some(envelope) = animation_cli_envelope(&parsed, original_output_json.len()) {
         return Ok((ToolOutputCompactionRule::JsonFieldPrune, envelope));
     }
     if parsed.get("reason_code").and_then(|value| value.as_str())
@@ -1014,11 +1050,20 @@ mod tests {
 
     #[test]
     fn animation_cli_envelope_survives_shell_compaction() -> Result<()> {
+        let scenes = (0..10)
+            .map(|index| {
+                serde_json::json!({
+                    "sceneId": format!("scene_{index:02}"),
+                    "state": "rendered",
+                    "path": format!("scenes/scene_{index:02}.png"),
+                })
+            })
+            .collect::<Vec<_>>();
         let envelope = serde_json::json!({
             "schemaVersion": "animation.cli.result/v1",
             "status": "ok",
             "context": {"completedThrough": "story"},
-            "data": {"projectId": "project_7", "runId": null},
+            "data": {"projectId": "project_7", "runId": null, "scenes": scenes},
             "firstBlocker": null,
             "error": null,
             "nextActions": ["pipeline status"]
@@ -1042,9 +1087,124 @@ mod tests {
             },
         )?
         .projected_output_json;
-        assert!(projected.contains("\"summary_kind\":\"animation_cli_envelope\""));
-        assert!(projected.contains("project_7"));
-        assert!(projected.contains("\"completedThrough\":\"story\""));
+        assert!(projected.len() <= output.len());
+        let projected: serde_json::Value = serde_json::from_str(&projected)?;
+        assert_eq!(
+            projected["summary_kind"],
+            serde_json::json!("animation_cli_envelope")
+        );
+        assert_eq!(projected["status"], serde_json::json!("ok"));
+        assert_eq!(
+            projected["context"]["completedThrough"],
+            serde_json::json!("story")
+        );
+        assert_eq!(
+            projected["data"]["projectId"],
+            serde_json::json!("project_7")
+        );
+        assert_eq!(projected["first_blocker"], serde_json::Value::Null);
+        assert_eq!(
+            projected["next_actions"],
+            serde_json::json!(["pipeline status"])
+        );
+        assert_eq!(projected["exit_code"], serde_json::json!(0));
+        assert_eq!(projected["data_truncated"], serde_json::json!(false));
+        assert_eq!(projected["stderr_truncated"], serde_json::json!(false));
+        Ok(())
+    }
+
+    #[test]
+    fn animation_cli_envelope_caps_data_and_stderr() -> Result<()> {
+        let envelope = serde_json::json!({
+            "schemaVersion": "animation.cli.result/v1",
+            "status": "failed",
+            "context": {"completedThrough": "story"},
+            "data": {"exported": "x".repeat(20_000)},
+            "firstBlocker": {"code": "animation.render.failed"},
+            "error": null,
+            "nextActions": ["retry render"]
+        });
+        let output = serde_json::json!({
+            "exit_code": 1,
+            "stdout": envelope.to_string(),
+            "stderr": "y".repeat(20_000),
+            "stdout_truncated": false,
+            "stderr_truncated": false
+        })
+        .to_string();
+        let projected = project(
+            "native.shell.run",
+            &output,
+            zen_agent_domain::ContextReductionPolicy {
+                new_reduction_stages_enabled: true,
+                tool_result_budget_bytes: 16,
+                deterministic_tool_rules_enabled: true,
+                ..zen_agent_domain::ContextReductionPolicy::default()
+            },
+        )?
+        .projected_output_json;
+        assert!(projected.len() <= output.len());
+        let projected: serde_json::Value = serde_json::from_str(&projected)?;
+        assert_eq!(projected["status"], serde_json::json!("failed"));
+        assert_eq!(
+            projected["context"]["completedThrough"],
+            serde_json::json!("story")
+        );
+        assert_eq!(
+            projected["first_blocker"],
+            serde_json::json!({"code": "animation.render.failed"})
+        );
+        assert_eq!(
+            projected["next_actions"],
+            serde_json::json!(["retry render"])
+        );
+        assert_eq!(projected["exit_code"], serde_json::json!(1));
+        assert_eq!(projected["data_truncated"], serde_json::json!(true));
+        assert_eq!(projected["stderr_truncated"], serde_json::json!(true));
+        assert!(projected["data"].as_str().unwrap().len() <= 8 * 1024);
+        assert!(projected["stderr"].as_str().unwrap().len() <= 8 * 1024);
+        Ok(())
+    }
+
+    #[test]
+    fn non_animation_shell_output_keeps_head_and_tail_projection() -> Result<()> {
+        let stdout = (0..60)
+            .map(|line| format!("line {line:02}: animation-ish output"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let output = serde_json::json!({
+            "exit_code": 1,
+            "stdout": stdout,
+            "stderr": "warning\n",
+            "stdout_truncated": false,
+            "stderr_truncated": false
+        })
+        .to_string();
+        let projected = project(
+            "native.shell.run",
+            &output,
+            zen_agent_domain::ContextReductionPolicy {
+                new_reduction_stages_enabled: true,
+                tool_result_budget_bytes: 16,
+                deterministic_tool_rules_enabled: true,
+                ..zen_agent_domain::ContextReductionPolicy::default()
+            },
+        )?
+        .projected_output_json;
+        let projected: serde_json::Value = serde_json::from_str(&projected)?;
+        assert_eq!(
+            projected["summary_kind"],
+            serde_json::json!("shell_head_tail")
+        );
+        assert_eq!(projected["exit_code"], serde_json::json!(1));
+        assert_eq!(
+            projected["stdout_head"][0],
+            serde_json::json!("line 00: animation-ish output")
+        );
+        assert_eq!(
+            projected["stdout_tail"][0],
+            serde_json::json!("line 48: animation-ish output")
+        );
         Ok(())
     }
 }

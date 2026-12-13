@@ -11,6 +11,7 @@ use zen_agent_ports::{
     ApprovalAuthorityStorePort, ExecutionAuthority, SandboxRuntimePort, ToolExecutionResult,
 };
 
+use crate::app::mcp_stdio_admission::retain_stdio_catalog_descriptors;
 use crate::sandbox_execution::{
     BrokeredOutputApplyRequest, CoordinateExecutionRequest, CoordinatedOneShotResult,
     CoordinatedOutputApplyResult, CoordinatedProcessSession, CoordinatorError,
@@ -606,23 +607,7 @@ impl SandboxProcessBridge {
                     }
                 }
             }
-            descriptors.retain(|tool| {
-                config.allowed_tool_names.contains(&tool.name)
-                    && !matches!(tool.name.as_str(), "__connect" | "__disconnect")
-                    && (tool.read_only
-                        || (config.read_only
-                            && config.operator_attest_read_only
-                            && tool.read_only_hint.is_none()))
-            });
-            for tool in &mut descriptors {
-                if config.read_only
-                    && config.operator_attest_read_only
-                    && tool.read_only_hint.is_none()
-                {
-                    tool.read_only = true;
-                    tool.read_only_hint = Some(true);
-                }
-            }
+            retain_stdio_catalog_descriptors(&config, &mut descriptors);
             let catalog =
                 zen_agent_adapters::normalize_mcp_catalog(zen_agent_adapters::McpCatalogInput {
                     server_id: context.server_id.clone(),
