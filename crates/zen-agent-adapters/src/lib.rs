@@ -219,8 +219,8 @@ pub use policy::{
 };
 #[cfg(feature = "core-runtime")]
 pub use program_config::{
-    load_program_registry_from_toml, parse_program_registry_toml, InMemoryProgramRegistry,
-    ProgramRegistryLimits,
+    load_program_registry_from_toml, normalize_native_display_path, parse_program_registry_toml,
+    InMemoryProgramRegistry, ProgramRegistryLimits,
 };
 #[cfg(feature = "core-runtime")]
 pub use program_secret_store::{

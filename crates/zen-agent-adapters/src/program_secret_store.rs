@@ -43,7 +43,10 @@ impl<B: ProtectedSecretBackend> ProtectedProgramSecretResolver<B> {
             is_valid_secret_ref(secret_ref),
             "program.secret_ref_invalid: {secret_ref}"
         );
-        ensure!(!secret.trim().is_empty(), "program secret must be non-empty");
+        ensure!(
+            !secret.trim().is_empty() && !secret.chars().any(char::is_control),
+            "program secret must be non-empty and control-free"
+        );
         self.backend
             .set_secret(&program_secret_account_key(secret_ref), secret)
             .await
@@ -92,8 +95,10 @@ pub fn redact_sensitive_bytes(
             unique_needles.insert(secret.as_bytes().to_vec());
         }
     }
-    for value in env_values.values() {
-        collect_proxy_credential_needles(value, &mut unique_needles);
+    for (key, value) in env_values {
+        if is_proxy_env_name(key) {
+            collect_proxy_credential_needles(value, &mut unique_needles);
+        }
     }
     if unique_needles.is_empty() || bytes.is_empty() {
         return (bytes.to_vec(), 0);
@@ -119,6 +124,14 @@ pub fn redact_sensitive_bytes(
     (out, count)
 }
 
+fn is_proxy_env_name(name: &str) -> bool {
+    let upper = name.to_ascii_uppercase();
+    matches!(
+        upper.as_str(),
+        "HTTP_PROXY" | "HTTPS_PROXY" | "ALL_PROXY" | "FTP_PROXY"
+    ) || upper.ends_with("_PROXY")
+}
+
 fn collect_proxy_credential_needles(value: &str, needles: &mut BTreeSet<Vec<u8>>) {
     if !value.contains("://") || !value.contains('@') {
         return;
@@ -132,21 +145,53 @@ fn collect_proxy_credential_needles(value: &str, needles: &mut BTreeSet<Vec<u8>>
     if let Some((_, after_scheme)) = value.split_once("://") {
         let authority = after_scheme.split(['/', '?', '#']).next().unwrap_or("");
         if let Some((raw_userinfo, _host)) = authority.rsplit_once('@') {
-            if !raw_userinfo.is_empty() {
+            if raw_userinfo.is_empty() {
+                return;
+            }
+            if let Some((_, raw_password)) = raw_userinfo.split_once(':') {
                 needles.insert(raw_userinfo.as_bytes().to_vec());
-                if let Some((_, raw_password)) = raw_userinfo.split_once(':') {
-                    if !raw_password.is_empty() {
-                        needles.insert(raw_password.as_bytes().to_vec());
+                let decoded_userinfo = percent_decode_bytes(raw_userinfo);
+                if !decoded_userinfo.is_empty() {
+                    needles.insert(decoded_userinfo);
+                }
+                if !raw_password.is_empty() {
+                    needles.insert(raw_password.as_bytes().to_vec());
+                    let decoded_password = percent_decode_bytes(raw_password);
+                    if !decoded_password.is_empty() {
+                        needles.insert(decoded_password);
                     }
+                }
+            } else {
+                // Username-only proxy credentials (no password): require trailing `@` to avoid redacting common words.
+                needles.insert(format!("{raw_userinfo}@").into_bytes());
+                let mut decoded_with_at = percent_decode_bytes(raw_userinfo);
+                if !decoded_with_at.is_empty() {
+                    decoded_with_at.push(b'@');
+                    needles.insert(decoded_with_at);
                 }
             }
         }
     }
-    if let Some(password) = parsed.password() {
-        if !password.is_empty() {
-            needles.insert(password.as_bytes().to_vec());
+}
+
+fn percent_decode_bytes(raw: &str) -> Vec<u8> {
+    let bytes = raw.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            let hi = (bytes[i + 1] as char).to_digit(16);
+            let lo = (bytes[i + 2] as char).to_digit(16);
+            if let (Some(h), Some(l)) = (hi, lo) {
+                out.push(((h << 4) | l) as u8);
+                i += 3;
+                continue;
+            }
         }
+        out.push(bytes[i]);
+        i += 1;
     }
+    out
 }
 
 fn is_valid_secret_ref(value: &str) -> bool {
@@ -245,18 +290,40 @@ mod tests {
 
     #[test]
     fn redact_sensitive_bytes_handles_non_utf8_and_percent_encoded_proxy_passwords() {
-        let env_values = BTreeMap::from([(
-            "HTTP_PROXY".to_owned(),
-            "http://user:raw%20pw@proxy.internal:3128".to_owned(),
-        )]);
+        let env_values = BTreeMap::from([
+            (
+                "HTTPS_PROXY".to_owned(),
+                "http://user:raw%20pw@proxy.internal:3128".to_owned(),
+            ),
+            (
+                "HTTP_PROXY".to_owned(),
+                "http://tokonly@proxy.internal:3128".to_owned(),
+            ),
+            (
+                "REPO_URL".to_owned(),
+                "https://git@github.com/org/repo.git".to_owned(),
+            ),
+        ]);
         let mut payload = vec![0xff, 0xfe];
-        payload.extend_from_slice(b" secret=raw%20pw ");
+        payload.extend_from_slice(
+            b" enc=raw%20pw dec=raw pw tokurl=http://tokonly@proxy.internal repo_user=git ",
+        );
         payload.push(0x80);
         let (out, count) = redact_sensitive_bytes(&payload, &[], &env_values);
-        assert_eq!(count, 1);
+        assert_eq!(count, 3);
         assert!(out.starts_with(&[0xff, 0xfe]));
         assert!(out.ends_with(&[0x80]));
-        let marker = b" secret=[REDACTED] ";
-        assert!(out.windows(marker.len()).any(|w| w == marker));
+        let text = String::from_utf8_lossy(&out);
+        assert!(
+            text.contains("enc=[REDACTED] dec=[REDACTED] tokurl=http://[REDACTED]proxy.internal repo_user=git "),
+            "unexpected redacted text: {text}"
+        );
+    }
+
+    #[tokio::test]
+    async fn store_secret_rejects_control_characters() {
+        let resolver = ProtectedProgramSecretResolver::new(InMemoryProtectedSecretBackend::default());
+        assert!(resolver.store_secret("animation.token", "abc\0def").await.is_err());
+        assert!(resolver.store_secret("animation.token", "abc\ndef").await.is_err());
     }
 }

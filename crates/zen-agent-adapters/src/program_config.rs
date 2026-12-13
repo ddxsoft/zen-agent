@@ -3,15 +3,17 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
 use std::io::{ErrorKind, Read};
+use std::net::Ipv6Addr;
 use std::path::Path;
+use std::str::FromStr;
 
 use anyhow::Result;
 use async_trait::async_trait;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use zen_agent_domain::{
-    canonical_json_digest, ExecutionOrigin, ProgramContractSpec, ProgramEnvelopeMode,
-    ProgramOutcome, ProgramRegistration, ProgramRegistryDiagnostic, ProgramRegistrySnapshot,
+    ExecutionOrigin, ProgramContractSpec, ProgramEnvelopeMode, ProgramOutcome,
+    ProgramRegistration, ProgramRegistryDiagnostic, ProgramRegistrySnapshot,
     ProgramSubcommandClass, SecurityDigest,
 };
 use zen_agent_ports::ProgramRegistryPort;
@@ -252,13 +254,55 @@ pub fn load_program_registry_from_toml(
             message: "programs.toml must be a regular non-symlink file within 1 MiB".to_owned(),
         }]));
     }
-    let raw = match std::fs::read_to_string(path) {
+    let file = match File::open(path) {
+        Ok(file) => file,
+        Err(err) => {
+            return Ok(empty_snapshot(vec![ProgramRegistryDiagnostic {
+                program_id: None,
+                reason_code: "program.config.parse_error".to_owned(),
+                message: format!("failed to open programs.toml: {err}"),
+            }]));
+        }
+    };
+    let Ok(opened_meta) = file.metadata() else {
+        return Ok(empty_snapshot(vec![ProgramRegistryDiagnostic {
+            program_id: None,
+            reason_code: "program.config.parse_error".to_owned(),
+            message: "failed to stat opened programs.toml".to_owned(),
+        }]));
+    };
+    if is_symlink_or_reparse(&opened_meta) || !opened_meta.is_file() {
+        return Ok(empty_snapshot(vec![ProgramRegistryDiagnostic {
+            program_id: None,
+            reason_code: "program.config.parse_error".to_owned(),
+            message: "programs.toml must be a regular non-symlink file".to_owned(),
+        }]));
+    }
+    let mut raw_bytes = Vec::new();
+    if let Err(err) = file
+        .take(MAX_PROGRAMS_TOML_BYTES + 1)
+        .read_to_end(&mut raw_bytes)
+    {
+        return Ok(empty_snapshot(vec![ProgramRegistryDiagnostic {
+            program_id: None,
+            reason_code: "program.config.parse_error".to_owned(),
+            message: format!("failed to read programs.toml: {err}"),
+        }]));
+    }
+    if raw_bytes.len() as u64 > MAX_PROGRAMS_TOML_BYTES {
+        return Ok(empty_snapshot(vec![ProgramRegistryDiagnostic {
+            program_id: None,
+            reason_code: "program.config.parse_error".to_owned(),
+            message: "programs.toml exceeds 1 MiB size ceiling".to_owned(),
+        }]));
+    }
+    let raw = match String::from_utf8(raw_bytes) {
         Ok(raw) => raw,
         Err(err) => {
             return Ok(empty_snapshot(vec![ProgramRegistryDiagnostic {
                 program_id: None,
                 reason_code: "program.config.parse_error".to_owned(),
-                message: format!("failed to read programs.toml: {err}"),
+                message: format!("programs.toml must be valid UTF-8: {err}"),
             }]));
         }
     };
@@ -369,6 +413,13 @@ fn validate_program_entry(
             "executable must be a regular non-symlink file",
         ));
     }
+    let exec_canonical = std::fs::canonicalize(exec_path).map_err(|err| {
+        fail(
+            "program.config.executable_invalid",
+            &format!("executable cannot be canonicalized: {err}"),
+        )
+    })?;
+    let normalized_executable = normalize_native_display_path(&exec_canonical);
 
     let declared_sha = SecurityDigest::parse(entry.executable_sha256.clone()).map_err(|_| {
         fail(
@@ -376,7 +427,7 @@ fn validate_program_entry(
             "executable_sha256 must use sha256:<64hex> format",
         )
     })?;
-    let actual_sha = sha256_file_digest(exec_path).map_err(|err| {
+    let actual_sha = sha256_file_digest(&exec_canonical).map_err(|err| {
         fail(
             "program.config.executable_digest_invalid",
             &format!("failed to hash executable: {err}"),
@@ -421,12 +472,13 @@ fn validate_program_entry(
     let validated_config_dir = match entry.config_dir {
         Some(dir) => {
             if dir.is_empty()
+                || dir.trim() != dir
                 || dir.chars().any(char::is_control)
                 || !Path::new(&dir).is_absolute()
             {
                 return Err(fail(
                     "program.config.config_dir_invalid",
-                    "config_dir must be an absolute path",
+                    "config_dir must be a trimmed absolute path",
                 ));
             }
             let dir_meta = std::fs::symlink_metadata(&dir).map_err(|_| {
@@ -441,7 +493,13 @@ fn validate_program_entry(
                     "config_dir must be an existing non-symlink directory",
                 ));
             }
-            Some(dir)
+            let dir_canon = std::fs::canonicalize(&dir).map_err(|_| {
+                fail(
+                    "program.config.config_dir_invalid",
+                    "config_dir cannot be canonicalized",
+                )
+            })?;
+            Some(normalize_native_display_path(&dir_canon))
         }
         None => None,
     };
@@ -643,6 +701,12 @@ fn validate_program_entry(
                 "exit code keys must be signed 32-bit integers",
             )
         })?;
+        if code_str != code.to_string() {
+            return Err(fail(
+                "program.config.exit_codes_invalid",
+                "exit code keys must use canonical integer formatting",
+            ));
+        }
         let outcome = ProgramOutcome::parse_canonical(&outcome_str).map_err(|_| {
             fail(
                 "program.config.exit_codes_invalid",
@@ -664,7 +728,7 @@ fn validate_program_entry(
     Ok(ProgramRegistration {
         id: id.to_owned(),
         display_name,
-        executable: entry.executable,
+        executable: normalized_executable,
         executable_sha256: actual_sha,
         cwd_relative: entry.cwd_relative,
         allowed_origins,
@@ -710,6 +774,9 @@ fn validate_contract(
         }
     }
     if let Some(prefix) = &raw.expected_schema_prefix {
+        if raw.schema_version_pointer.is_none() {
+            return Err("contract.expected_schema_prefix requires contract.schema_version_pointer");
+        }
         if prefix.is_empty()
             || prefix.len() > 128
             || prefix.trim() != prefix
@@ -730,10 +797,37 @@ fn validate_contract(
     })
 }
 
+/// Normalizes a canonical host path into forward-slash uppercase-drive display format.
+pub fn normalize_native_display_path(path: &Path) -> String {
+    let raw = path.to_string_lossy();
+    let stripped = if let Some(unc) = raw.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{unc}")
+    } else if let Some(rest) = raw.strip_prefix(r"\\?\") {
+        rest.to_owned()
+    } else {
+        raw.into_owned()
+    };
+    let mut normalized = stripped.replace('\\', "/");
+    let bytes = normalized.as_bytes();
+    if bytes.len() >= 2 && bytes[0].is_ascii_lowercase() && bytes[1] == b':' {
+        let upper = bytes[0].to_ascii_uppercase() as char;
+        normalized = format!("{upper}{}", &normalized[1..]);
+    }
+    if normalized.len() > 1 {
+        while normalized.ends_with('/') {
+            if normalized.len() == 3 && normalized.as_bytes()[1] == b':' {
+                break;
+            }
+            normalized.pop();
+        }
+    }
+    normalized
+}
+
 fn empty_snapshot(diagnostics: Vec<ProgramRegistryDiagnostic>) -> ProgramRegistrySnapshot {
     ProgramRegistrySnapshot {
-        registry_digest: canonical_json_digest("{}")
-            .expect("empty JSON object always produces valid SHA-256 digest"),
+        registry_digest: compute_registry_digest(&BTreeMap::new())
+            .expect("empty program map always produces valid SHA-256 digest"),
         programs: BTreeMap::new(),
         diagnostics,
     }
@@ -742,8 +836,31 @@ fn empty_snapshot(diagnostics: Vec<ProgramRegistryDiagnostic>) -> ProgramRegistr
 fn compute_registry_digest(
     programs: &BTreeMap<String, ProgramRegistration>,
 ) -> Result<SecurityDigest> {
-    let serialized = serde_json::to_string(programs)?;
-    canonical_json_digest(&serialized)
+    let value = serde_json::to_value(programs)?;
+    let canonical = canonicalize_json_value(value);
+    let bytes = serde_json::to_vec(&canonical)?;
+    let mut hasher = Sha256::new();
+    hasher.update(b"zen-agent/program-registry/v1\0");
+    hasher.update(&bytes);
+    SecurityDigest::parse(format!("sha256:{:x}", hasher.finalize()))
+}
+
+fn canonicalize_json_value(value: serde_json::Value) -> serde_json::Value {
+    match value {
+        serde_json::Value::Array(items) => {
+            serde_json::Value::Array(items.into_iter().map(canonicalize_json_value).collect())
+        }
+        serde_json::Value::Object(map) => {
+            let mut entries: Vec<(String, serde_json::Value)> = map.into_iter().collect();
+            entries.sort_by(|left, right| left.0.cmp(&right.0));
+            let sorted = entries
+                .into_iter()
+                .map(|(k, v)| (k, canonicalize_json_value(v)))
+                .collect();
+            serde_json::Value::Object(sorted)
+        }
+        other => other,
+    }
 }
 
 fn is_symlink_or_reparse(meta: &std::fs::Metadata) -> bool {
@@ -783,12 +900,15 @@ fn is_valid_program_id(value: &str) -> bool {
 }
 
 fn is_valid_cwd_relative(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    let has_drive_prefix = bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':';
     if value.is_empty()
         || value.len() > 256
         || value.trim() != value
         || value.chars().any(char::is_control)
         || value.contains('\\')
         || value.starts_with('/')
+        || has_drive_prefix
         || Path::new(value).is_absolute()
     {
         return false;
@@ -834,14 +954,25 @@ fn is_valid_host_port(value: &str) -> bool {
     };
     if host.is_empty()
         || host.len() > 255
-        || host.contains("://")
-        || host.contains('/')
-        || host.contains('@')
-        || host.chars().any(|c| c.is_whitespace() || c.is_control())
+        || port_str.is_empty()
+        || !port_str.bytes().all(|b| b.is_ascii_digit())
     {
         return false;
     }
-    port_str
-        .parse::<u16>()
-        .is_ok_and(|port| port >= 1)
+    let Ok(port) = port_str.parse::<u16>() else {
+        return false;
+    };
+    if port == 0 {
+        return false;
+    }
+    if host.starts_with('[') || host.ends_with(']') || host.contains(':') {
+        return host.starts_with('[')
+            && host.ends_with(']')
+            && Ipv6Addr::from_str(&host[1..host.len() - 1]).is_ok();
+    }
+    !host.contains("://")
+        && !host.contains('/')
+        && !host.contains('@')
+        && !host.contains("..")
+        && !host.chars().any(|c| c.is_whitespace() || c.is_control())
 }

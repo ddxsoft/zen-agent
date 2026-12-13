@@ -122,7 +122,10 @@ async fn valid_programs_toml_loads_expands_config_dir_and_produces_stable_digest
     assert_eq!(snap_a.registry_digest, snap_b.registry_digest);
     assert_eq!(
         snap_a.programs["anim"].env["ANIMATION_CLI_CONFIG_DIR"],
-        toml_path(&cfg_dir)
+        snap_a.programs["anim"]
+            .config_dir
+            .as_deref()
+            .unwrap()
     );
     assert_eq!(
         snap_a.programs["anim"].subcommands["pipeline status"],
@@ -249,15 +252,77 @@ fn programs_toml_validation_matrix_fails_closed_with_exact_reason_codes() {
     // 19. contract pointer missing leading '/'
     assert_code(&base.replace("\"/status\"", "\"status\""), "program.config.contract_invalid");
 
-    // 20. exit code invalid outcome
-    assert_code(&base.replace("0 = \"succeeded\"", "0 = \"ok\""), "program.config.exit_codes_invalid");
+    // 19b. expected_schema_prefix without schema_version_pointer
+    assert_code(
+        &base.replace(
+            "schema_version_pointer = \"/schemaVersion\"\n",
+            "",
+        ),
+        "program.config.contract_invalid",
+    );
 
-    // 21. network invalid
+    // 20. exit code invalid outcome & non-canonical duplicate key "+0"
+    assert_code(&base.replace("0 = \"succeeded\"", "0 = \"ok\""), "program.config.exit_codes_invalid");
+    assert_code(
+        &base.replace("0 = \"succeeded\"", "0 = \"succeeded\"\n\"+0\" = \"failed\""),
+        "program.config.exit_codes_invalid",
+    );
+
+    // 21. network invalid (IPv6 unbracketed, bad port prefix, malformed brackets)
     assert_code(&base.replace("\"bff.internal:443\"", "\"https://bff.internal\""), "program.config.network_invalid");
+    assert_code(&base.replace("\"bff.internal:443\"", "\"::1\""), "program.config.network_invalid");
+    assert_code(&base.replace("\"bff.internal:443\"", "\"[]:443\""), "program.config.network_invalid");
+    assert_code(&base.replace("\"bff.internal:443\"", "\"bff.internal:+443\""), "program.config.network_invalid");
+
+    // 21b. IPv6 bracketed host:port accepted
+    let ipv6_snap = parse_program_registry_toml(
+        &base.replace("\"bff.internal:443\"", "\"[::1]:8443\""),
+        ProgramRegistryLimits::default(),
+    );
+    assert!(ipv6_snap.diagnostics.is_empty(), "{:?}", ipv6_snap.diagnostics);
+
+    // 4b. Windows drive-relative cwd rejected
+    assert_code(
+        &base.replace("cwd_relative = \".\"", "cwd_relative = \"C:subdir\""),
+        "program.config.cwd_invalid",
+    );
+
+    // 2b. Executable path normalized cleanly (backslashes/dot-segments normalized)
+    let unnormalized = format!(
+        "{}\\/.\\/{}",
+        dir.path().to_string_lossy(),
+        "anim.exe"
+    )
+    .replace('\\', "\\\\");
+    let norm_snap = parse_program_registry_toml(
+        &base.replace(&format!("\"{}\"", toml_path(&exe)), &format!("\"{unnormalized}\"")),
+        ProgramRegistryLimits::default(),
+    );
+    assert!(norm_snap.diagnostics.is_empty(), "{:?}", norm_snap.diagnostics);
+    assert!(!norm_snap.programs["anim"].executable.contains('\\'));
+    assert!(!norm_snap.programs["anim"].executable.contains("/./"));
 
     // 22. whole registry fails closed if any second entry is invalid
     let mixed = format!(
         "{base}\n[programs.broken]\nexecutable = \"relative/path\"\nexecutable_sha256 = \"{digest}\"\nallowed_origins = [\"local_interactive\"]\ntimeout_secs = 30\nmax_output_bytes = 4096\nmax_stdin_bytes = 0\ndenied_flags = [\"--endpoint\", \"--actor\", \"--context\", \"--config-dir\", \"--token\", \"--allow-insecure\", \"--insecure\", \"--api-key\", \"--password\"]\n[programs.broken.subcommands]\n\"doctor\" = \"read\"\n"
     );
     assert_code(&mixed, "program.config.executable_invalid");
+}
+
+#[test]
+fn large_program_registry_over_64kib_hashes_without_truncation_limit() {
+    let dir = tempdir().unwrap();
+    let exe = dir.path().join("anim.exe");
+    fs::write(&exe, b"fake-anim-binary-large").unwrap();
+    let cfg_dir = dir.path().join("anim-cfg");
+    fs::create_dir_all(&cfg_dir).unwrap();
+    let digest = sha256_file(&exe);
+
+    let mut raw = valid_anim_toml(&exe, &digest, &cfg_dir);
+    for idx in 0..2500 {
+        raw.push_str(&format!("\"subcmd group item {idx}\" = \"read\"\n"));
+    }
+    let snap = parse_program_registry_toml(&raw, ProgramRegistryLimits::default());
+    assert!(snap.diagnostics.is_empty(), "{:?}", snap.diagnostics);
+    assert_eq!(snap.programs["anim"].subcommands.len(), 2503);
 }
