@@ -1865,15 +1865,13 @@ async fn fixed_program_async_wait_secs_promotes_to_running_then_completes_on_pol
         "the write scope must be released once the handle completed"
     );
 
-    // 5. The handle is consumed: a second poll is a not-found, not a replay.
-    let second = harness
-        .poll_handle(&handle_id, 0)
-        .await
-        .expect_err("a consumed handle must not be pollable again");
-    assert!(
-        second.to_string().contains("program.handle_not_found"),
-        "second poll reason: {second}"
-    );
+    // 5. The terminal handle is a bounded tombstone: polling again replays the
+    //    same terminal projection instead of losing it.
+    let second = harness.poll_handle(&handle_id, 0).await?;
+    assert_eq!(second["contract_kind"], "fixed_program_poll/v1");
+    assert_eq!(second["outcome"], "finished");
+    assert_eq!(second["handle_id"], serde_json::json!(handle_id));
+    assert_eq!(second["result"], result);
     Ok(())
 }
 
@@ -1929,10 +1927,11 @@ async fn fixed_program_async_cancel_sends_graceful_interrupt_and_marks_interrupt
         "a cancelled handle must release the write scope"
     );
 
-    // Repeating the cancel on the closed handle is idempotent.
+    // Repeating the cancel reports the same terminal truth (the run really is
+    // interrupted); it never flips to a false "already_finished".
     let again = harness.cancel_handle(&handle_id).await?;
     assert_eq!(again["contract_kind"], "fixed_program_cancel/v1");
-    assert_eq!(again["outcome"], "already_finished");
+    assert_eq!(again["outcome"], "interrupted");
     Ok(())
 }
 
@@ -2685,4 +2684,104 @@ impl RuntimeEventJournal for FailingAutoApprovalJournal {
     ) -> Result<Vec<RuntimeEventRecord>> {
         self.inner.list(session_id).await
     }
+}
+
+/// M3 review P2-8: `native.program.poll`/`cancel` repeat the managed-program
+/// execution-time guards, so naming them directly (bypassing catalog
+/// visibility) is still denied in the team edition and for a non-local origin.
+#[tokio::test]
+async fn fixed_program_async_controls_enforce_team_and_origin_guards_at_dispatch(
+) -> Result<()> {
+    let harness = build_async_harness(|_exe, witness| go_script(witness, 0, "[]", hang_line()))
+        .await?;
+    let call = harness
+        .call(
+            &["shot", "generate"],
+            serde_json::json!({"wait_secs": 1}),
+            true,
+        )
+        .await?;
+    assert!(call.error.is_none(), "{:?}", call.error);
+    let output = call.output.expect("async handle output");
+    let handle_id = output["handle_id"]
+        .as_str()
+        .expect("handle id")
+        .to_owned();
+    let run_id = output["run_id"].as_str().expect("run id").to_owned();
+    let poll_input = serde_json::json!({"handle_id": handle_id}).to_string();
+
+    // 1. Team edition: a direct by-name dispatch is rejected before the pool.
+    let team_service = harness.service().clone().with_team_enforced_for_test(true);
+    let poll_error = team_service
+        .execute_program_poll_for_test(&harness.fixture.session, &poll_input)
+        .await
+        .expect_err("the team edition must deny native.program.poll");
+    assert!(
+        poll_error.to_string().contains("program.team_edition_denied"),
+        "team poll reason: {poll_error}"
+    );
+    let cancel_error = team_service
+        .execute_program_cancel_for_test(&harness.fixture.session, &poll_input)
+        .await
+        .expect_err("the team edition must deny native.program.cancel");
+    assert!(
+        cancel_error.to_string().contains("program.team_edition_denied"),
+        "team cancel reason: {cancel_error}"
+    );
+
+    // 2. Non-local origin: denied even on the personal service.
+    harness
+        .fixture
+        .store
+        .restrict_session_ingress(
+            &harness.fixture.session.session_id,
+            Some(ExecutionOrigin::RemoteHttp),
+        )
+        .await?;
+    let poll_error = harness
+        .service()
+        .execute_program_poll_for_test(&harness.fixture.session, &poll_input)
+        .await
+        .expect_err("a non-local origin must deny native.program.poll");
+    assert!(
+        poll_error.to_string().contains("program.origin_denied"),
+        "origin poll reason: {poll_error}"
+    );
+    let cancel_error = harness
+        .service()
+        .execute_program_cancel_for_test(&harness.fixture.session, &poll_input)
+        .await
+        .expect_err("a non-local origin must deny native.program.cancel");
+    assert!(
+        cancel_error.to_string().contains("program.origin_denied"),
+        "origin cancel reason: {cancel_error}"
+    );
+
+    // 3. Interrupting the session still drains the live handle and releases the
+    //    write scope even though the control tools are now denied.
+    harness
+        .architecture
+        .session_service()
+        .interrupt_session(harness.fixture.session.session_id.0.to_string())
+        .await?;
+    assert!(
+        !harness.service().program_write_lock_held_for_test(
+            &harness.fixture.session.workspace_id,
+            &harness.fixture.session.session_id.0.to_string(),
+            "anim",
+        ),
+        "the session drain must release the write scope of a live handle"
+    );
+    let runs = harness.runs().await?;
+    let run = runs
+        .iter()
+        .find(|run| run.run_id == run_id)
+        .expect("drained run row");
+    assert_eq!(run.state, ProgramRunState::Finished);
+    assert_eq!(
+        run.outcome,
+        Some(ProgramOutcome::Interrupted),
+        "a session drain interrupts the live managed run"
+    );
+    Ok(())
 }

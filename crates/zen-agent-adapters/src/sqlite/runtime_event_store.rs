@@ -214,11 +214,33 @@ impl RuntimeEventStorePort for SqliteRuntimeStateStore {
     }
 
     async fn append_event(&self, event: RuntimeEventRecord) -> Result<RuntimeEventRecord> {
-        let mut tx = self.pool.begin().await?;
-        let event = append_runtime_event_on(&mut tx, event).await?;
-        tx.commit().await?;
-        self.notify_runtime_event(super::RuntimeEventNotice::Session(event.session_id.clone()));
-        Ok(event)
+        // Two writers (a background managed-program handle and its foreground
+        // turn) may race the same `MAX(sequence_no) + 1` allocation. The
+        // `(session_id, sequence_no)` uniqueness is the arbiter: the loser
+        // recomputes. A SQLite busy snapshot from the same race is retried too.
+        const MAX_SEQUENCE_RETRIES: u8 = 5;
+        let mut attempt = 0u8;
+        loop {
+            let mut tx = self.pool.begin().await?;
+            match append_runtime_event_on(&mut tx, event.clone()).await {
+                Ok(event) => {
+                    tx.commit().await?;
+                    self.notify_runtime_event(super::RuntimeEventNotice::Session(
+                        event.session_id.clone(),
+                    ));
+                    return Ok(event);
+                }
+                Err(error) if attempt < MAX_SEQUENCE_RETRIES && is_sequence_race(&error) => {
+                    attempt += 1;
+                    let _ = tx.rollback().await;
+                    tokio::time::sleep(std::time::Duration::from_millis(
+                        1u64 << attempt.min(6),
+                    ))
+                    .await;
+                }
+                Err(error) => return Err(error),
+            }
+        }
     }
 
     async fn list_session_events(&self, session_id: &SessionId) -> Result<Vec<RuntimeEventRecord>> {
@@ -647,9 +669,23 @@ fn parse_event_kind(value: &str) -> Result<RuntimeEventKind> {
     }
 }
 
+/// Reports whether an append lost the `(session_id, sequence_no)` allocation
+/// race and may be retried after recomputing the sequence.
+fn is_sequence_race(error: &anyhow::Error) -> bool {
+    let Some(sqlx::Error::Database(database)) = error.downcast_ref::<sqlx::Error>() else {
+        return false;
+    };
+    if database.is_unique_violation() {
+        return true;
+    }
+    let message = database.message().to_ascii_lowercase();
+    message.contains("database is locked")
+        || message.contains("database table is locked")
+        || message.contains("busy")
+}
+
 /// Allocate the next sequence inside the caller's transaction.
-pub(super) async fn append_runtime_event_on(
-    connection: &mut sqlx::SqliteConnection,
+pub(super) async fn append_runtime_event_on(    connection: &mut sqlx::SqliteConnection,
     mut event: RuntimeEventRecord,
 ) -> Result<RuntimeEventRecord> {
     let max_sequence: Option<i64> = sqlx::query_scalar(
@@ -686,4 +722,39 @@ pub(super) async fn append_runtime_event_on(
     .execute(&mut *connection)
     .await?;
     Ok(event)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A duplicate `(session_id, sequence_no)` insert must be recognized as the
+    /// retryable allocation race, so the concurrent-append retry actually fires.
+    #[tokio::test]
+    async fn unique_sequence_violation_is_recognized_as_a_retryable_race() -> Result<()> {
+        let pool = sqlx::SqlitePool::connect("sqlite::memory:").await?;
+        sqlx::query(
+            "CREATE TABLE sequence_probe (\
+                 session_id TEXT NOT NULL, \
+                 sequence_no INTEGER NOT NULL, \
+                 UNIQUE(session_id, sequence_no)\
+             )",
+        )
+        .execute(&pool)
+        .await?;
+        sqlx::query("INSERT INTO sequence_probe VALUES ('session-1', 1)")
+            .execute(&pool)
+            .await?;
+        let conflict = sqlx::query("INSERT INTO sequence_probe VALUES ('session-1', 1)")
+            .execute(&pool)
+            .await
+            .expect_err("a duplicate sequence must be rejected by the UNIQUE constraint");
+        let conflict = anyhow::Error::new(conflict);
+        assert!(
+            is_sequence_race(&conflict),
+            "a UNIQUE(session_id, sequence_no) violation must be retried: {conflict:#}"
+        );
+        pool.close().await;
+        Ok(())
+    }
 }

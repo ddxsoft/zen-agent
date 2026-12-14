@@ -162,6 +162,15 @@ impl ToolService {
             .is_write_in_flight(workspace_id, session_id, program_id)
     }
 
+    /// Test-only override of the edition flag, so the dispatch-time guards of
+    /// tools that are hidden from the team catalog can still be exercised by
+    /// name (P2-8).
+    #[cfg(test)]
+    pub(crate) fn with_team_enforced_for_test(mut self, enforced: bool) -> Self {
+        self.deps.team_enforced = enforced;
+        self
+    }
+
     /// Test-only entry point over the production `native.program.poll` dispatch.
     #[cfg(test)]
     pub(crate) async fn execute_program_poll_for_test(

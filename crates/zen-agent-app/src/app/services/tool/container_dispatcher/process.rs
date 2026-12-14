@@ -324,6 +324,15 @@ impl ToolService {
         );
         let model_argv_digest = canonical_argv_digest(&input.argv);
 
+        // Resolve the foreground wait budget and the async decision *before* the
+        // ledger row, so an invalid budget never creates a STARTED row and the
+        // started audit event can already carry the handle id.
+        let effective_timeout_secs = approved_binding.timeout_secs;
+        let effective_wait_secs =
+            resolve_effective_wait_secs(input.wait_secs, reg, effective_timeout_secs)?;
+        let async_handle_id = (reg.async_allowed && effective_wait_secs < effective_timeout_secs)
+            .then(|| format!("handle_{}", Uuid::new_v4().simple()));
+
         let store = self.deps.program_run_store.as_deref();
         if classification == ProgramSubcommandClass::Write && store.is_none() {
             return Err(anyhow!("program.run_store_unavailable"));
@@ -478,6 +487,7 @@ impl ToolService {
                 "argv_digest": model_argv_digest.as_str(),
                 "registry_digest": snapshot.registry_digest.as_str(),
                 "backend": plan.backend().as_str(),
+                "handle_id": async_handle_id,
             })
             .to_string();
             self.deps
@@ -502,6 +512,9 @@ impl ToolService {
         let progress = std::sync::Arc::new(std::sync::Mutex::new(
             std::collections::VecDeque::new(),
         ));
+        // Real start of the child execution; `native.program.poll` reports
+        // elapsed from here rather than from the promotion.
+        let run_started_at = std::time::Instant::now();
         let mut execution = FixedProgramRunExecution {
             bridge: bridge.clone(),
             request: Some(request),
@@ -513,6 +526,7 @@ impl ToolService {
             classification,
             ledger_intent_id: ledger_intent_id.clone(),
             recovery_of: recovery_of.clone(),
+            handle_id: async_handle_id.clone(),
             execution_id,
             workspace_id: workspace_id.clone(),
             session_id: session_id.clone(),
@@ -528,23 +542,19 @@ impl ToolService {
             prior_unknown: recovery.prior_unknown().cloned(),
         };
 
-        let effective_timeout_secs = approved_binding.timeout_secs;
-        let effective_wait_secs =
-            resolve_effective_wait_secs(input.wait_secs, reg, effective_timeout_secs)?;
         // Only a program that opted into async promotion, and only when the
         // caller asks to return before the wall-clock timeout, leaves a handle
         // behind. Every other call keeps the v0.30.1 blocking behaviour and its
         // journal cursor semantics.
-        if reg.async_allowed && effective_wait_secs < effective_timeout_secs {
+        if let Some(handle_id) = async_handle_id.clone() {
             let program_id = reg.id.clone();
             let spec = ProgramAsyncRunSpec {
                 workspace_id: workspace_id.clone(),
                 session_id: session_id.clone(),
                 program_id: program_id.clone(),
                 run_id: run_id.clone(),
-                subcommand: subcommand.clone(),
-                classification,
-                intent_id: ledger_intent_id.clone(),
+                handle_id: handle_id.clone(),
+                started_at: run_started_at,
                 timeout: std::time::Duration::from_secs(effective_timeout_secs),
                 store: self.deps.program_run_store.clone(),
                 write_lock: write_guard.take(),
@@ -572,6 +582,40 @@ impl ToolService {
                         &session_id,
                         &program_id,
                     );
+                    // Record the promotion in the session audit stream. A journal
+                    // failure must not revoke a handle the model can already use.
+                    if let Some((audit_session_id, next_sequence_no)) = audit_session.as_mut() {
+                        let payload = serde_json::json!({
+                            "execution_id": plan.execution_id().to_string(),
+                            "run_id": run_id,
+                            "program_id": program_id,
+                            "subcommand": subcommand,
+                            "classification": classification.as_str(),
+                            "intent_id": ledger_intent_id,
+                            "phase": "running",
+                            "handle_id": handle_id,
+                            "wait_secs": effective_wait_secs,
+                            "timeout_secs": effective_timeout_secs,
+                        })
+                        .to_string();
+                        if let Err(error) = self
+                            .deps
+                            .journal
+                            .append(
+                                audit_session_id,
+                                next_sequence_no,
+                                RuntimeEventKind::ProgramRunProgress,
+                                payload,
+                            )
+                            .await
+                        {
+                            tracing::warn!(
+                                run_id = %run_id,
+                                error = %error,
+                                "failed to append the managed program promotion audit event"
+                            );
+                        }
+                    }
                     let handle = serde_json::json!({
                         "contract_kind": "fixed_program_async_handle/v1",
                         "outcome": "running",
@@ -621,6 +665,9 @@ struct FixedProgramRunExecution {
     classification: ProgramSubcommandClass,
     ledger_intent_id: String,
     recovery_of: Option<String>,
+    /// Handle id when this run was dispatched on the async-capable path; it is
+    /// echoed into the started/finished audit payloads.
+    handle_id: Option<String>,
     execution_id: String,
     workspace_id: String,
     session_id: String,
@@ -651,18 +698,27 @@ impl FixedProgramRunExecution {
             .map_or(0, |(_, next_sequence_no)| *next_sequence_no)
     }
 
-    async fn append_event(
+    /// Appends a *terminal* audit event without letting a journal failure fail a
+    /// run whose ledger row is already closed. The background handle and its
+    /// foreground turn can race the same `(session, sequence)` allocation, and a
+    /// lost race must never turn a successful run into an error.
+    async fn append_terminal_event_best_effort(
         &mut self,
         kind: RuntimeEventKind,
         payload: serde_json::Value,
-    ) -> Result<()> {
-        let Some((session_id, next_sequence_no)) = self.audit_session.as_mut() else {
-            return Ok(());
-        };
-        self.journal
-            .append(session_id, next_sequence_no, kind, payload.to_string())
-            .await?;
-        Ok(())
+    ) -> bool {
+        let audit_session = self
+            .audit_session
+            .as_mut()
+            .map(|(session_id, next_sequence_no)| (&*session_id, next_sequence_no));
+        append_event_best_effort(
+            self.journal.as_ref(),
+            audit_session,
+            &self.run_id,
+            kind,
+            payload,
+        )
+        .await
     }
 
     /// Forwards redacted progress lines into the shared ring buffer (for
@@ -776,6 +832,7 @@ impl FixedProgramRunExecution {
                     "classification": self.classification.as_str(),
                     "intent_id": self.ledger_intent_id,
                     "recovery_of": self.recovery_of,
+                    "handle_id": self.handle_id,
                     "outcome": outcome.as_str(),
                     "reason_code": err.reason_code(),
                     "exit_code": serde_json::Value::Null,
@@ -784,8 +841,11 @@ impl FixedProgramRunExecution {
                     "elapsed_ms": elapsed_ms,
                     "registry_digest": self.registry_digest.as_str(),
                 });
-                self.append_event(RuntimeEventKind::ProgramRunFinished, finished_payload)
-                    .await?;
+                self.append_terminal_event_best_effort(
+                    RuntimeEventKind::ProgramRunFinished,
+                    finished_payload,
+                )
+                .await;
                 if outcome == ProgramOutcome::OutcomeUnknown {
                     let unknown_payload = serde_json::json!({
                         "run_id": self.run_id,
@@ -794,12 +854,16 @@ impl FixedProgramRunExecution {
                         "subcommand": self.subcommand,
                         "classification": self.classification.as_str(),
                         "outcome": outcome.as_str(),
+                        "handle_id": self.handle_id,
                         "next_read": self.program.reconcile_subcommand,
                         "reason_code": err.reason_code(),
                         "elapsed_ms": elapsed_ms,
                     });
-                    self.append_event(RuntimeEventKind::ProgramRunUnknown, unknown_payload)
-                        .await?;
+                    self.append_terminal_event_best_effort(
+                        RuntimeEventKind::ProgramRunUnknown,
+                        unknown_payload,
+                    )
+                    .await;
                 }
                 return Err(anyhow::Error::from(err));
             }
@@ -898,6 +962,7 @@ impl FixedProgramRunExecution {
             "classification": self.classification.as_str(),
             "intent_id": self.ledger_intent_id,
             "recovery_of": self.recovery_of,
+            "handle_id": self.handle_id,
             "outcome": projected["outcome"],
             "reason_code": projected["reason_code"],
             "exit_code": coordinated.output.exit_code(),
@@ -907,8 +972,11 @@ impl FixedProgramRunExecution {
             "elapsed_ms": elapsed_ms,
             "registry_digest": self.registry_digest.as_str(),
         });
-        self.append_event(RuntimeEventKind::ProgramRunFinished, finished_payload)
-            .await?;
+        self.append_terminal_event_best_effort(
+            RuntimeEventKind::ProgramRunFinished,
+            finished_payload,
+        )
+        .await;
 
         if outcome == ProgramOutcome::OutcomeUnknown {
             let unknown_payload = serde_json::json!({
@@ -923,8 +991,11 @@ impl FixedProgramRunExecution {
                 "timed_out": timed_out,
                 "elapsed_ms": elapsed_ms,
             });
-            self.append_event(RuntimeEventKind::ProgramRunUnknown, unknown_payload)
-                .await?;
+            self.append_terminal_event_best_effort(
+                RuntimeEventKind::ProgramRunUnknown,
+                unknown_payload,
+            )
+            .await;
         }
 
         if let (Some(prior), Some(prior_run_id)) =
@@ -951,11 +1022,11 @@ impl FixedProgramRunExecution {
                                 "outcome": outcome.as_str(),
                                 "next_read": projected["next_read"],
                             });
-                            self.append_event(
+                            self.append_terminal_event_best_effort(
                                 RuntimeEventKind::ProgramRunRecovered,
                                 recovered_payload,
                             )
-                            .await?;
+                            .await;
                         }
                         Ok(false) => {
                             tracing::warn!(
@@ -978,6 +1049,39 @@ impl FixedProgramRunExecution {
         }
 
         Ok(projected.to_string())
+    }
+}
+
+/// Best-effort terminal audit append.
+///
+/// A journal failure (including a `(session_id, sequence_no)` UNIQUE race with a
+/// concurrent turn writer) must never change the tool result once the ledger row
+/// is terminal; the failure is logged and the run keeps its real outcome.
+async fn append_event_best_effort(
+    journal: &dyn crate::app::contracts::RuntimeEventJournal,
+    audit_session: Option<(&zen_agent_domain::SessionId, &mut i64)>,
+    run_id: &str,
+    kind: RuntimeEventKind,
+    payload: serde_json::Value,
+) -> bool {
+    let Some((session_id, next_sequence_no)) = audit_session else {
+        return true;
+    };
+    let event_kind = kind.as_str();
+    match journal
+        .append(session_id, next_sequence_no, kind, payload.to_string())
+        .await
+    {
+        Ok(_) => true,
+        Err(error) => {
+            tracing::warn!(
+                run_id,
+                event_kind,
+                error = %error,
+                "terminal managed program audit event failed; keeping the ledger terminal state"
+            );
+            false
+        }
     }
 }
 
@@ -1138,4 +1242,91 @@ pub(crate) fn trusted_mcp_process_session_context(
     let (server_id, _) = parse_normalized_mcp_tool_name(normalized_tool_name)?;
     McpProcessSessionContext::new(server_id, workspace_id, application_session_id)
         .map_err(|error| anyhow!(error.reason_code().to_owned()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use async_trait::async_trait;
+
+    /// Journal double that rejects every append, modelling a lost
+    /// `(session_id, sequence_no)` allocation race with a concurrent writer.
+    struct FailingJournal;
+
+    #[async_trait]
+    impl crate::app::contracts::RuntimeEventJournal for FailingJournal {
+        async fn archivist_latest_sequence(
+            &self,
+            _session_id: &zen_agent_domain::SessionId,
+        ) -> Result<i64> {
+            anyhow::bail!("unused by this test")
+        }
+
+        async fn archivist_metrics(
+            &self,
+            _session_id: &zen_agent_domain::SessionId,
+            _after: i64,
+            _through: i64,
+        ) -> Result<zen_agent_domain::MemoryArchivistWindowMetrics> {
+            anyhow::bail!("unused by this test")
+        }
+
+        async fn archivist_page(
+            &self,
+            _session_id: &zen_agent_domain::SessionId,
+            _after: i64,
+            _through: i64,
+            _limit: usize,
+        ) -> Result<Vec<zen_agent_domain::RuntimeEventRecord>> {
+            anyhow::bail!("unused by this test")
+        }
+
+        async fn archivist_verdicts(
+            &self,
+            _session_id: &zen_agent_domain::SessionId,
+            _task_ids: &[String],
+            _through: i64,
+        ) -> Result<Vec<zen_agent_domain::RuntimeEventRecord>> {
+            anyhow::bail!("unused by this test")
+        }
+
+        async fn append(
+            &self,
+            _session_id: &zen_agent_domain::SessionId,
+            _next_sequence_no: &mut i64,
+            _event_kind: RuntimeEventKind,
+            _payload_json: String,
+        ) -> Result<zen_agent_domain::RuntimeEventRecord> {
+            anyhow::bail!("runtime_events.sequence_conflict")
+        }
+
+        async fn list(
+            &self,
+            _session_id: &zen_agent_domain::SessionId,
+        ) -> Result<Vec<zen_agent_domain::RuntimeEventRecord>> {
+            anyhow::bail!("unused by this test")
+        }
+    }
+
+    #[tokio::test]
+    async fn terminal_audit_failure_never_propagates_or_panics() {
+        let journal = FailingJournal;
+        let session_id = zen_agent_domain::SessionId(uuid::Uuid::new_v4());
+        let mut cursor = 0i64;
+        let appended = append_event_best_effort(
+            &journal,
+            Some((&session_id, &mut cursor)),
+            "run_terminal_audit",
+            RuntimeEventKind::ProgramRunFinished,
+            serde_json::json!({"outcome": "succeeded"}),
+        )
+        .await;
+        assert!(
+            !appended,
+            "a failed terminal append must be reported as not appended"
+        );
+        // Reaching this point without a panic or a propagated error is the
+        // contract: the terminal ledger state and tool result survive a lost
+        // sequence-allocation race.
+    }
 }
