@@ -11,7 +11,7 @@ use zen_agent_adapters::{
     inspect_native_resource_identity, native_local_supported_controls, normalize_native_display_path,
     InMemoryProgramRegistry, InMemoryProtectedSecretBackend, NativeLocalSandboxConfig,
     NativeLocalSandboxRuntime, ProgramExecutionObserverGuard, ProgramExecutionObserverHub,
-    ProtectedProgramSecretResolver,
+    ProgramProgressEvent, ProtectedProgramSecretResolver,
 };
 use zen_agent_domain::{
     ApprovalMode, ApprovalScope, BackendGeneration, EnvironmentPolicy, ExecutionIdentity,
@@ -725,6 +725,17 @@ fn rebuild_plan_with_argv_and_env(
     argv: &[String],
     extra_env: &[(&str, &str)],
 ) -> (SandboxExecRequest, SandboxExecutionPlan) {
+    rebuild_plan_with_argv_env_and_resources(plan, argv, extra_env, plan.resources().clone())
+}
+
+/// Rebuilds the fixture plan with a replacement [`ResourceLimits`] (used by the
+/// wall-clock timeout test to shorten the plan's deadline).
+fn rebuild_plan_with_argv_env_and_resources(
+    plan: &SandboxExecutionPlan,
+    argv: &[String],
+    extra_env: &[(&str, &str)],
+    resources: ResourceLimits,
+) -> (SandboxExecRequest, SandboxExecutionPlan) {
     let mut environment_values = plan.environment_values().clone();
     for (name, value) in extra_env {
         environment_values.insert((*name).to_owned(), (*value).to_owned());
@@ -741,7 +752,7 @@ fn rebuild_plan_with_argv_and_env(
     let exec = SandboxExecRequest::new(
         argv.to_vec(),
         Vec::new(),
-        plan.resources().max_output_bytes(),
+        resources.max_output_bytes(),
     )
     .unwrap();
     let request_identity =
@@ -768,7 +779,7 @@ fn rebuild_plan_with_argv_and_env(
         network: plan.network(),
         environment,
         environment_values,
-        resources: plan.resources().clone(),
+        resources,
         process: plan.process().clone(),
         process_session_ttl_seconds: plan.process_session_ttl_seconds(),
         normalized_action_digest: plan.normalized_action_digest().clone(),
@@ -977,6 +988,120 @@ async fn fixed_program_streams_redacted_stderr_progress_without_splitting_stdout
 const INTERRUPT_HELPER_ENV: &str = "ZEN_FIXED_PROGRAM_INTERRUPT_HELPER";
 const INTERRUPT_HELPER_TEST_NAME: &str = "fixed_program_interrupt_helper_child";
 
+/// Number of stderr lines used to prove the progress sink cannot back-pressure the
+/// child: enough bytes to overflow the OS pipe buffer if the stderr reader ever
+/// awaited on the progress channel instead of dropping on a full channel.
+const STREAM_FLOOD_STDERR_LINES: usize = 3000;
+
+/// Builds a shell argv that emits the complete stdout envelope and then floods
+/// stderr with many short lines, exercising the non-blocking progress sink.
+fn stderr_flood_argv(exec_display: &str, lines: usize) -> Vec<String> {
+    if cfg!(windows) {
+        let script = format!(
+            "type envelope.json & for /L %i in (1,1,{lines}) do @echo PROGRESS_%i_PADDING_PADDING 1>&2"
+        );
+        vec![exec_display.to_owned(), "/C".to_owned(), script]
+    } else {
+        let script = format!(
+            "cat envelope.json; i=1; while [ $i -le {lines} ]; do \
+                 printf 'PROGRESS_%s_PADDING_PADDING\\n' \"$i\" >&2; \
+                 i=$((i+1)); \
+             done"
+        );
+        vec![exec_display.to_owned(), "-c".to_owned(), script]
+    }
+}
+
+/// Proves the progress sink never back-pressures the child: a capacity-1 channel whose
+/// receiver is never drained (and is dropped mid-run) must not stall the stderr reader
+/// or the child, the stdout envelope must stay intact, and the closed channel must not
+/// panic.
+#[tokio::test]
+async fn fixed_program_progress_channel_never_backpressures_the_child() {
+    let dir = tempfile::tempdir().unwrap();
+    let workspace = dir.path().join("workspace");
+    let tools_dir = dir.path().join("tools");
+    fs::create_dir_all(&workspace).unwrap();
+    fs::create_dir_all(&tools_dir).unwrap();
+    fs::write(
+        workspace.join("envelope.json"),
+        STREAM_STDOUT_ENVELOPE.as_bytes(),
+    )
+    .unwrap();
+    let exe_path = copy_test_executable(&tools_dir);
+
+    let base_runtime = NativeLocalSandboxRuntime::new(
+        NativeLocalSandboxConfig {
+            backend: current_host_native_backend(),
+            timeout: Duration::from_secs(30),
+            max_input_bytes: 1_048_576,
+            max_output_bytes: 65_536,
+        },
+        BackendGeneration::new(1).unwrap(),
+    )
+    .unwrap();
+    let (reg, base_plan, _) =
+        build_fixed_program_fixture(&base_runtime, &workspace, &exe_path, false, false);
+    let exec_display = normalize_native_display_path(&fs::canonicalize(&exe_path).unwrap());
+    let argv = stderr_flood_argv(&exec_display, STREAM_FLOOD_STDERR_LINES);
+    let (exec, plan) = rebuild_plan_with_argv(&base_plan, &argv);
+    let execution_id = plan.execution_id().to_string();
+
+    let hub = Arc::new(ProgramExecutionObserverHub::new());
+    // Capacity 1, never drained: a blocking send would stop the stderr reader after one
+    // event, fill the child's stderr pipe and deadlock the child.
+    let (progress_tx, mut progress_rx) = tokio::sync::mpsc::channel(1);
+    let guard = hub.register(
+        execution_id.clone(),
+        CancellationToken::new(),
+        progress_tx,
+    );
+
+    let snapshot = ProgramRegistrySnapshot {
+        registry_digest: digest_str("reg"),
+        programs: BTreeMap::from([("anim".to_owned(), reg)]),
+        diagnostics: Vec::new(),
+    };
+    let runtime = base_runtime
+        .with_program_runtime(
+            Arc::new(InMemoryProgramRegistry::new(snapshot)),
+            Arc::new(ProtectedProgramSecretResolver::new(
+                InMemoryProtectedSecretBackend::default(),
+            )),
+        )
+        .with_program_observer_hub(hub.clone());
+    let mut lease = runtime.prepare(plan, prepare_request()).await.unwrap();
+
+    let activation =
+        tokio::spawn(async move { runtime.activate_one_shot(&mut lease, exec).await });
+    // Wait until the child is already streaming stderr, then drop the receiver mid-run.
+    let first_event = tokio::time::timeout(Duration::from_secs(10), progress_rx.recv())
+        .await
+        .expect("no progress event reached the undrained capacity-1 channel")
+        .expect("progress channel closed before the child produced a line");
+    assert_eq!(first_event.execution_id(), execution_id);
+    drop(progress_rx);
+
+    let result = tokio::time::timeout(Duration::from_secs(20), activation)
+        .await
+        .expect("child stalled on the full progress channel")
+        .expect("activate task panicked")
+        .expect("activate returned a sandbox error");
+
+    assert_eq!(
+        result.exit_code(),
+        0,
+        "flooding stderr with an undrained progress channel must not fail the child"
+    );
+    let stdout = String::from_utf8(result.stdout().to_vec()).expect("stdout is valid utf8");
+    assert_eq!(
+        stdout, STREAM_STDOUT_ENVELOPE,
+        "stdout envelope corrupted by stderr progress flooding: {stdout}"
+    );
+    drop(guard);
+    assert!(!hub.is_registered(&execution_id));
+}
+
 /// Copies the running test binary into the fixed-program tools directory; the
 /// copied binary is re-invoked through the managed runtime in helper mode.
 fn copy_interrupt_helper_executable(dir: &Path) -> PathBuf {
@@ -1055,10 +1180,41 @@ mod interrupt_helper_win32 {
         pub fn OpenProcess(access: u32, inherit: i32, process_id: u32) -> *mut c_void;
         pub fn WaitForSingleObject(handle: *mut c_void, milliseconds: u32) -> u32;
         pub fn CloseHandle(handle: *mut c_void) -> i32;
+        pub fn GetConsoleProcessList(lpdw_process_list: *mut u32, dw_process_count: u32) -> u32;
     }
 
     pub const SYNCHRONIZE: u32 = 0x0010_0000;
     pub const WAIT_TIMEOUT: u32 = 0x0000_0102;
+}
+
+/// Whether this host can deliver a console control event to a managed child.
+///
+/// `GenerateConsoleCtrlEvent` and `SetConsoleCtrlHandler` are no-ops when the current
+/// process has no console (a Windows service or a headless CI agent), so the graceful
+/// `CTRL_BREAK` cannot be delivered there; the runtime then degrades to
+/// grace-then-force-kill (the graceful phase is attempted, the grace window expires, and
+/// the process tree is terminated). The plan/spec decision between a dedicated console
+/// and this documented degradation is the controller's call, so the runtime's
+/// `CREATE_NO_WINDOW` policy is intentionally unchanged. Tests use this helper to skip
+/// only the assertions that require a shared console while still running the
+/// force-kill/timeout/no-orphan invariants that work headless. It mirrors the runtime's
+/// `windows_job::current_process_has_console` (`GetConsoleProcessList` also reports
+/// windowless ConPTY consoles, unlike `GetConsoleWindow`).
+#[cfg(windows)]
+fn host_has_console() -> bool {
+    let mut process_ids = [0u32; 2];
+    unsafe {
+        interrupt_helper_win32::GetConsoleProcessList(
+            process_ids.as_mut_ptr(),
+            process_ids.len() as u32,
+        ) > 0
+    }
+}
+
+/// Unix signal delivery does not need a console, so the capability is always present.
+#[cfg(not(windows))]
+fn host_has_console() -> bool {
+    true
 }
 
 #[cfg(unix)]
@@ -1184,6 +1340,7 @@ struct FixedProgramInterruptFixture {
 async fn build_fixed_program_interrupt_fixture(
     mode: &str,
     graceful_interrupt_timeout: Duration,
+    wall_clock_ms: Option<u64>,
 ) -> FixedProgramInterruptFixture {
     let tempdir = tempfile::tempdir().unwrap();
     let workspace = tempdir.path().join("workspace");
@@ -1208,6 +1365,33 @@ async fn build_fixed_program_interrupt_fixture(
     let argv = interrupt_helper_argv(&exec_display);
     let (exec, plan) =
         rebuild_plan_with_argv_and_env(&base_plan, &argv, &[(INTERRUPT_HELPER_ENV, mode)]);
+    // A shortened plan wall clock lets the timeout test stay fast; the runtime clamps the
+    // effective deadline to a 1s floor (`.max(Duration::from_secs(1))`).
+    let (exec, plan) = match wall_clock_ms {
+        Some(wall_clock_ms) => {
+            let current = plan.resources();
+            let resources = ResourceLimits::new(
+                current.cpu_millis(),
+                current.memory_bytes(),
+                current.pids(),
+                current.tmpfs_bytes(),
+                current.writable_layer_bytes(),
+                current.scratch_bytes(),
+                current.output_root_bytes(),
+                wall_clock_ms,
+                current.max_input_bytes(),
+                current.max_output_bytes(),
+            )
+            .expect("shortened wall-clock resource limits are valid");
+            rebuild_plan_with_argv_env_and_resources(
+                &plan,
+                &argv,
+                &[(INTERRUPT_HELPER_ENV, mode)],
+                resources,
+            )
+        }
+        None => (exec, plan),
+    };
     let execution_id = plan.execution_id().to_string();
 
     let hub = Arc::new(ProgramExecutionObserverHub::new());
@@ -1244,7 +1428,17 @@ async fn build_fixed_program_interrupt_fixture(
 
 #[tokio::test]
 async fn fixed_program_graceful_interrupt_allows_clean_exit_130() {
-    let fixture = build_fixed_program_interrupt_fixture("graceful", Duration::from_millis(2500)).await;
+    if !host_has_console() {
+        eprintln!(
+            "skipping fixed_program_graceful_interrupt_allows_clean_exit_130: \
+             this host has no console, so GenerateConsoleCtrlEvent/SetConsoleCtrlHandler \
+             are no-ops and the graceful CTRL_BREAK cannot be delivered; the runtime \
+             degrades to grace-then-force-kill"
+        );
+        return;
+    }
+    let fixture =
+        build_fixed_program_interrupt_fixture("graceful", Duration::from_millis(2500), None).await;
     let FixedProgramInterruptFixture {
         runtime,
         mut lease,
@@ -1285,7 +1479,8 @@ async fn fixed_program_graceful_interrupt_allows_clean_exit_130() {
 #[tokio::test]
 async fn fixed_program_unresponsive_process_is_force_killed_after_grace_period() {
     let fixture =
-        build_fixed_program_interrupt_fixture("unresponsive", Duration::from_millis(300)).await;
+        build_fixed_program_interrupt_fixture("unresponsive", Duration::from_millis(300), None)
+            .await;
     let FixedProgramInterruptFixture {
         runtime,
         mut lease,
@@ -1324,10 +1519,19 @@ async fn fixed_program_unresponsive_process_is_force_killed_after_grace_period()
     let interrupt_marker = fs::metadata(workspace.join("helper-interrupt-received"))
         .map(|metadata| metadata.len())
         .unwrap_or(0);
-    assert!(
-        interrupt_marker > 0,
-        "graceful interrupt never reached the unresponsive child"
-    );
+    if host_has_console() {
+        assert!(
+            interrupt_marker > 0,
+            "graceful interrupt never reached the unresponsive child"
+        );
+    } else {
+        eprintln!(
+            "skipping graceful-intercept assertion in \
+             fixed_program_unresponsive_process_is_force_killed_after_grace_period: \
+             no console on this host, so CTRL_BREAK delivery is not observable; the \
+             force-kill, cancellation flags, grace window and no-orphan checks still run"
+        );
+    }
 
     let pid: u32 = fs::read_to_string(workspace.join("helper-pid"))
         .expect("helper pid file missing")
@@ -1346,4 +1550,187 @@ async fn fixed_program_unresponsive_process_is_force_killed_after_grace_period()
         !alive,
         "force-killed fixed-program child pid {pid} is still running"
     );
+}
+
+/// Exercises the wall-clock timeout branch of the two-phase interrupt (previously
+/// untested): a child that would otherwise keep running is first asked to exit via the
+/// graceful signal, the grace window expires, and the process tree is force-killed.
+///
+/// Plan-text conflict: the plan asks both to "preserve the child's real exit code" and
+/// to "return 124 on timeout". This implementation resolves that conflict in favour of a
+/// consistent timeout contract: the timeout path always reports exit code 124, even if
+/// the child happens to react to the graceful interrupt inside the grace window. Only
+/// cancellation preserves the child's own graceful exit code. See the
+/// `match (graceful_exit, timed_out)` table in
+/// `NativeLocalSandboxRuntime::activate_one_shot`.
+#[tokio::test]
+async fn fixed_program_timeout_two_phase_interrupt_returns_124_and_timed_out() {
+    // No cancellation is ever requested: the wall clock alone triggers the interrupt.
+    // The plan asks for a sub-second deadline; the runtime clamps the effective deadline
+    // to its 1s floor (`.max(Duration::from_secs(1))`), which the elapsed assertion below
+    // accounts for.
+    let fixture = build_fixed_program_interrupt_fixture(
+        "unresponsive",
+        Duration::from_millis(200),
+        Some(400),
+    )
+    .await;
+    let FixedProgramInterruptFixture {
+        runtime,
+        mut lease,
+        exec,
+        cancel_token,
+        workspace,
+        _observer_guard,
+        _tempdir,
+    } = fixture;
+    let started_at = std::time::Instant::now();
+    let activation = tokio::spawn(async move { runtime.activate_one_shot(&mut lease, exec).await });
+
+    assert!(
+        wait_for_file(&workspace.join("helper-started"), Duration::from_secs(15)).await,
+        "interrupt helper child never started"
+    );
+    let result = tokio::time::timeout(Duration::from_secs(20), activation)
+        .await
+        .expect("timed-out process was not force-killed within 20s")
+        .expect("activate task panicked")
+        .expect("activate returned a sandbox error");
+    let elapsed = started_at.elapsed();
+    assert!(
+        !cancel_token.is_cancelled(),
+        "the timeout path must not require cancellation"
+    );
+
+    assert!(result.timed_out(), "wall-clock expiry must set timed_out");
+    assert!(
+        !result.interrupted(),
+        "wall-clock expiry must not set interrupted"
+    );
+    assert_eq!(
+        result.exit_code(),
+        124,
+        "the timeout path must consistently return 124"
+    );
+    assert!(
+        elapsed >= Duration::from_millis(900),
+        "the runtime's 1s wall-clock floor was not honored: {elapsed:?}"
+    );
+    assert!(
+        elapsed < Duration::from_secs(10),
+        "timeout path took far longer than the wall clock plus grace period: {elapsed:?}"
+    );
+
+    // Two-phase ordering: the unresponsive helper persists a marker when it receives the
+    // graceful signal, proving the timeout path did not jump straight to force kill. A
+    // console-less Windows host cannot deliver CTRL_BREAK, so only that assertion is
+    // skipped there; the force-kill/124/timed_out/no-orphan invariants still run.
+    if host_has_console() {
+        let interrupt_marker = fs::metadata(workspace.join("helper-interrupt-received"))
+            .map(|metadata| metadata.len())
+            .unwrap_or(0);
+        assert!(
+            interrupt_marker > 0,
+            "graceful interrupt was not delivered during the grace window before the force kill"
+        );
+    } else {
+        eprintln!(
+            "skipping graceful-signal assertion in \
+             fixed_program_timeout_two_phase_interrupt_returns_124_and_timed_out: no \
+             console on this host, so CTRL_BREAK delivery is not observable; the \
+             force-kill/124/timed_out/no-orphan invariants still run"
+        );
+    }
+
+    let pid: u32 = fs::read_to_string(workspace.join("helper-pid"))
+        .expect("helper pid file missing")
+        .trim()
+        .parse()
+        .expect("helper pid is not a number");
+    let mut alive = process_is_alive(pid);
+    for _ in 0..40 {
+        if !alive {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+        alive = process_is_alive(pid);
+    }
+    assert!(
+        !alive,
+        "timed-out fixed-program child pid {pid} is still running"
+    );
+}
+
+#[test]
+fn fixed_program_observer_hub_keeps_execution_delivery_isolated() {
+    let hub = ProgramExecutionObserverHub::new();
+    let (tx_a, mut rx_a) = tokio::sync::mpsc::channel(4);
+    let (tx_b, mut rx_b) = tokio::sync::mpsc::channel(4);
+    let guard_a = hub.register("exec-a", CancellationToken::new(), tx_a.clone());
+    let guard_b = hub.register("exec-b", CancellationToken::new(), tx_b.clone());
+    assert_eq!(hub.len(), 2);
+
+    tx_a.try_send(ProgramProgressEvent::new("exec-a", 1, "line-a"))
+        .unwrap();
+    let received_a = rx_a.try_recv().expect("progress for exec-a is missing");
+    assert_eq!(received_a.execution_id(), "exec-a");
+    assert!(
+        rx_b.try_recv().is_err(),
+        "progress for exec-a leaked into exec-b's channel"
+    );
+
+    tx_b
+        .try_send(ProgramProgressEvent::new("exec-b", 2, "line-b"))
+        .unwrap();
+    assert_eq!(rx_b.try_recv().unwrap().execution_id(), "exec-b");
+    assert!(
+        rx_a.try_recv().is_err(),
+        "progress for exec-b leaked into exec-a's channel"
+    );
+
+    assert!(hub.observer("exec-a").is_some());
+    assert!(hub.observer("exec-b").is_some());
+
+    drop(guard_a);
+    assert!(!hub.is_registered("exec-a"));
+    assert!(
+        hub.is_registered("exec-b"),
+        "dropping exec-a's guard unregistered exec-b"
+    );
+    assert!(hub.observer("exec-b").is_some());
+
+    drop(guard_b);
+    assert!(!hub.is_registered("exec-b"));
+    assert!(hub.is_empty());
+}
+
+#[test]
+fn fixed_program_observer_hub_reregistration_survives_a_stale_guard_drop() {
+    let hub = ProgramExecutionObserverHub::new();
+    let (tx, _rx) = tokio::sync::mpsc::channel(4);
+    let stale_token = CancellationToken::new();
+    let current_token = CancellationToken::new();
+    let stale = hub.register("exec-a", stale_token.clone(), tx.clone());
+    let current = hub.register("exec-a", current_token.clone(), tx);
+
+    // Re-registering the same execution id with the same sender must replace the entry;
+    // dropping the stale guard must not delete the registration that replaced it.
+    drop(stale);
+    assert!(
+        hub.is_registered("exec-a"),
+        "stale guard unregistered the newer registration for the same execution id"
+    );
+    let observed = hub
+        .observer("exec-a")
+        .expect("newer registration must survive the stale guard drop");
+    current_token.cancel();
+    assert!(
+        observed.cancel_token().is_cancelled(),
+        "the hub still exposes the stale registration's cancellation token"
+    );
+    assert!(!stale_token.is_cancelled());
+
+    // The current guard still owns cleanup of the registration it created.
+    drop(current);
+    assert!(!hub.is_registered("exec-a"));
 }

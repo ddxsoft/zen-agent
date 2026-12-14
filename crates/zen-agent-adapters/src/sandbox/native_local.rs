@@ -9,7 +9,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -348,6 +348,11 @@ impl ProgramProgressEvent {
 /// token reserved for graceful interrupt plus the non-blocking progress sink.
 #[derive(Debug, Clone)]
 pub struct ProgramExecutionObserver {
+    /// Monotonic identity of the registration that created this observer. A guard only
+    /// unregisters the entry whose id it owns, so a re-registration of the same
+    /// `execution_id` (even with the same progress sender) is never deleted by a stale
+    /// guard's drop.
+    registration_id: u64,
     cancel_token: CancellationToken,
     progress_tx: mpsc::Sender<ProgramProgressEvent>,
 }
@@ -371,6 +376,7 @@ impl ProgramExecutionObserver {
 #[derive(Debug, Clone, Default)]
 pub struct ProgramExecutionObserverHub {
     observers: Arc<std::sync::Mutex<HashMap<String, ProgramExecutionObserver>>>,
+    next_registration_id: Arc<AtomicU64>,
 }
 
 impl ProgramExecutionObserverHub {
@@ -379,6 +385,10 @@ impl ProgramExecutionObserverHub {
     }
 
     /// Registers the observer for `execution_id`; the returned guard unregisters it on drop.
+    ///
+    /// Each registration receives a unique monotonic id. Re-registering the same
+    /// `execution_id` replaces the entry, and only the guard whose id still matches the
+    /// live entry removes it, so an older guard cannot delete a newer registration.
     pub fn register(
         &self,
         execution_id: impl Into<String>,
@@ -386,17 +396,22 @@ impl ProgramExecutionObserverHub {
         progress_tx: mpsc::Sender<ProgramProgressEvent>,
     ) -> ProgramExecutionObserverGuard {
         let execution_id = execution_id.into();
+        let registration_id = self
+            .next_registration_id
+            .fetch_add(1, Ordering::Relaxed)
+            .wrapping_add(1);
         self.lock_observers().insert(
             execution_id.clone(),
             ProgramExecutionObserver {
+                registration_id,
                 cancel_token,
-                progress_tx: progress_tx.clone(),
+                progress_tx,
             },
         );
         ProgramExecutionObserverGuard {
             hub: self.clone(),
             execution_id,
-            progress_tx,
+            registration_id,
         }
     }
 
@@ -427,11 +442,14 @@ impl ProgramExecutionObserverHub {
 }
 
 /// RAII guard returned by [`ProgramExecutionObserverHub::register`].
+///
+/// The guard owns the registration id assigned at registration time; it only unregisters
+/// the map entry that still carries that id.
 #[derive(Debug)]
 pub struct ProgramExecutionObserverGuard {
     hub: ProgramExecutionObserverHub,
     execution_id: String,
-    progress_tx: mpsc::Sender<ProgramProgressEvent>,
+    registration_id: u64,
 }
 
 impl ProgramExecutionObserverGuard {
@@ -443,11 +461,12 @@ impl ProgramExecutionObserverGuard {
 impl Drop for ProgramExecutionObserverGuard {
     fn drop(&mut self) {
         let mut observers = self.hub.lock_observers();
-        // Only unregister the observer this guard created; a later registration for
-        // the same execution id must not be removed by a stale guard.
+        // Only unregister the observer this guard created; a later registration for the
+        // same execution id (even with the same progress sender) must not be removed by
+        // a stale guard.
         if observers
             .get(&self.execution_id)
-            .is_some_and(|observer| observer.progress_tx.same_channel(&self.progress_tx))
+            .is_some_and(|observer| observer.registration_id == self.registration_id)
         {
             observers.remove(&self.execution_id);
         }
