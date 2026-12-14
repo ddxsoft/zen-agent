@@ -788,6 +788,7 @@ impl ToolService {
                 exit_code,
                 elapsed_ms,
                 link_json,
+                artifact_refs_json: None,
                 finished_at,
             })
             .await

@@ -1,7 +1,8 @@
 use anyhow::Result;
 use async_trait::async_trait;
 use zen_agent_domain::{
-    ProgramOutcome, ProgramRegistration, ProgramRegistrySnapshot, ProgramRunRecord,
+    ProgramOutcome, ProgramOutputArtifacts, ProgramOutputStream, ProgramOutputSlice,
+    ProgramRegistration, ProgramRegistrySnapshot, ProgramRunRecord, TrustedSessionProgramGrant,
 };
 use zeroize::Zeroizing;
 
@@ -26,7 +27,16 @@ pub struct MarkProgramRunFinished {
     pub exit_code: Option<i32>,
     pub elapsed_ms: u64,
     pub link_json: Option<String>,
+    /// Serialized [`ProgramOutputArtifacts`] for redacted large-output offload.
+    pub artifact_refs_json: Option<String>,
     pub finished_at: String,
+}
+
+/// Promotion of one live `STARTED` run to the managed `RUNNING` handle state.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MarkProgramRunRunning {
+    pub run_id: String,
+    pub handle_id: String,
 }
 
 /// Bounded query selecting persisted `program_runs_v1` ledger rows.
@@ -47,6 +57,9 @@ pub trait ProgramRunStorePort: Send + Sync {
 
     /// Transitions one run to `FINISHED`; the flag reports whether a row was updated.
     async fn mark_finished(&self, update: MarkProgramRunFinished) -> Result<bool>;
+
+    /// Promotes one live `STARTED` run to `RUNNING` with its managed handle id.
+    async fn mark_running(&self, update: MarkProgramRunRunning) -> Result<bool>;
 
     /// Closes every `STARTED` row orphaned by a previous process and returns them.
     async fn reconcile_startup_started(&self, finished_at: &str) -> Result<Vec<ProgramRunRecord>>;
@@ -77,4 +90,77 @@ pub trait ProgramRunStorePort: Send + Sync {
 
     /// Returns ledger rows matching the filter, capped by `limit`.
     async fn list_runs(&self, filter: ProgramRunListFilter) -> Result<Vec<ProgramRunRecord>>;
+}
+
+/// Already-redacted program output handed to the artifact store for offload.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoreProgramOutputCommand {
+    pub workspace_id: String,
+    pub session_id: String,
+    pub run_id: String,
+    /// Redacted stdout captured by the executor.
+    pub stdout: String,
+    /// Redacted stderr captured by the executor.
+    pub stderr: String,
+    /// Number of credential literals replaced before the store saw the bytes.
+    pub redacted_secret_count: u64,
+    /// Per-stream ceiling; the store additionally clamps to its own hard cap.
+    pub max_bytes: u64,
+}
+
+/// Bounded, session-scoped request to read back one persisted output stream.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReadProgramOutputSliceQuery {
+    pub workspace_id: String,
+    pub session_id: String,
+    pub run_id: String,
+    pub stream: ProgramOutputStream,
+    pub offset_bytes: u64,
+    /// Requested window; implementations clamp to the 32 KiB read ceiling.
+    pub limit_bytes: u64,
+    pub grep_pattern: Option<String>,
+}
+
+/// Isolated, redacted large-output artifact store (v0.30.2 spec §3).
+///
+/// Deliberately decoupled from `FixedProgram` so the `v0.31.0` generic
+/// `native.shell.run` can reuse the same offload and slice-read mechanism.
+#[async_trait]
+pub trait ProgramOutputArtifactPort: Send + Sync {
+    /// Persists already-redacted streams and returns their bounded references.
+    async fn store_run_output(
+        &self,
+        command: StoreProgramOutputCommand,
+    ) -> Result<ProgramOutputArtifacts>;
+
+    /// Reads one bounded slice, enforcing session ownership of the artifact.
+    async fn read_slice(&self, query: ReadProgramOutputSliceQuery) -> Result<ProgramOutputSlice>;
+
+    /// Deletes every artifact owned by one session, returning the removed count.
+    async fn cleanup_session(&self, workspace_id: &str, session_id: &str) -> Result<u64>;
+}
+
+/// Resolves the active `v0.28.0` `trusted_session` grant for one session.
+#[async_trait]
+pub trait ProgramSessionTrustPort: Send + Sync {
+    async fn resolve_active_grant(
+        &self,
+        workspace_id: &str,
+        session_id: &str,
+    ) -> Result<Option<TrustedSessionProgramGrant>>;
+}
+
+/// Fail-closed default: no `v0.28.0` trust store is mounted, so no grant exists.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct NoopProgramSessionTrustPort;
+
+#[async_trait]
+impl ProgramSessionTrustPort for NoopProgramSessionTrustPort {
+    async fn resolve_active_grant(
+        &self,
+        _workspace_id: &str,
+        _session_id: &str,
+    ) -> Result<Option<TrustedSessionProgramGrant>> {
+        Ok(None)
+    }
 }

@@ -13,14 +13,17 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use zen_agent_domain::{
     ProgramOutcome, ProgramRunRecord, ProgramRunState, ProgramSubcommandClass, SecurityDigest,
 };
-use zen_agent_ports::{MarkProgramRunFinished, ProgramRunListFilter, ProgramRunStorePort};
+use zen_agent_ports::{
+    MarkProgramRunFinished, MarkProgramRunRunning, ProgramRunListFilter, ProgramRunStorePort,
+};
 
 use super::SqliteRuntimeStateStore;
 
 /// Every `program_runs_v1` column in DDL order, shared by all row reads.
 const PROGRAM_RUN_COLUMNS: &str = "run_id, workspace_id, session_id, task_id, program_id, \
      registry_digest, subcommand, classification, argv_json, argv_digest, intent_id, recovery_of, \
-     state, outcome, exit_code, elapsed_ms, link_json, started_at, finished_at";
+     state, outcome, exit_code, elapsed_ms, link_json, handle_id, artifact_refs_json, started_at, \
+     finished_at";
 
 const DEFAULT_LIST_LIMIT: u32 = 50;
 const MAX_LIST_LIMIT: u32 = 200;
@@ -152,10 +155,8 @@ fn map_row(row: SqliteRow) -> Result<ProgramRunRecord> {
             .map(u64::try_from)
             .transpose()?,
         link_json: row.try_get("link_json")?,
-        // v0.30.2 columns are wired in the following task; the ledger stays
-        // readable until the additive migration lands.
-        handle_id: None,
-        artifact_refs_json: None,
+        handle_id: row.try_get("handle_id")?,
+        artifact_refs_json: row.try_get("artifact_refs_json")?,
         started_at: row.try_get("started_at")?,
         finished_at: row.try_get("finished_at")?,
     })
@@ -197,12 +198,13 @@ fn link_is_unresolved(link_json: Option<&str>) -> bool {
     !has_recovery_run || !observation_is_closed
 }
 
-/// Atomically closes every `STARTED` row orphaned by a previous process.
+/// Atomically closes every live (`STARTED` or `RUNNING`) row orphaned by a
+/// previous process.
 async fn reconcile(pool: &SqlitePool, finished_at: &str) -> Result<Vec<ProgramRunRecord>> {
     let mut transaction = pool.begin_with("BEGIN IMMEDIATE").await?;
     let rows = sqlx::query(&format!(
         "SELECT {PROGRAM_RUN_COLUMNS} FROM program_runs_v1 \
-         WHERE state = 'STARTED' ORDER BY started_at ASC, rowid ASC"
+         WHERE state IN ('STARTED', 'RUNNING') ORDER BY started_at ASC, rowid ASC"
     ))
     .fetch_all(&mut *transaction)
     .await?;
@@ -218,7 +220,7 @@ async fn reconcile(pool: &SqlitePool, finished_at: &str) -> Result<Vec<ProgramRu
         let affected = sqlx::query(
             "UPDATE program_runs_v1 \
              SET state = 'FINISHED', outcome = 'outcome_unknown', finished_at = ? \
-             WHERE run_id = ? AND state = 'STARTED'",
+             WHERE run_id = ? AND state IN ('STARTED', 'RUNNING')",
         )
         .bind(finished_at)
         .bind(&record.run_id)
@@ -313,13 +315,14 @@ impl ProgramRunStorePort for SqliteRuntimeStateStore {
         let affected = sqlx::query(
             "UPDATE program_runs_v1 \
              SET state = 'FINISHED', outcome = ?, exit_code = ?, elapsed_ms = ?, \
-                 link_json = ?, finished_at = ? \
-             WHERE run_id = ? AND state = 'STARTED'",
+                 link_json = ?, artifact_refs_json = ?, finished_at = ? \
+             WHERE run_id = ? AND state IN ('STARTED', 'RUNNING')",
         )
         .bind(update.outcome.as_str())
         .bind(update.exit_code)
         .bind(i64::try_from(update.elapsed_ms)?)
         .bind(&update.link_json)
+        .bind(&update.artifact_refs_json)
         .bind(&update.finished_at)
         .bind(&update.run_id)
         .execute(&self.pool)
@@ -328,6 +331,22 @@ impl ProgramRunStorePort for SqliteRuntimeStateStore {
         if affected == 1 {
             self.live_program_runs.release(&update.run_id);
         }
+        Ok(affected == 1)
+    }
+
+    async fn mark_running(&self, update: MarkProgramRunRunning) -> Result<bool> {
+        if update.handle_id.is_empty() || update.handle_id.len() > 128 {
+            bail!("handle_id must contain 1..=128 bytes");
+        }
+        let affected = sqlx::query(
+            "UPDATE program_runs_v1 SET state = 'RUNNING', handle_id = ? \
+             WHERE run_id = ? AND state = 'STARTED'",
+        )
+        .bind(&update.handle_id)
+        .bind(&update.run_id)
+        .execute(&self.pool)
+        .await?
+        .rows_affected();
         Ok(affected == 1)
     }
 

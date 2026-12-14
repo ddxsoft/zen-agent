@@ -4187,6 +4187,8 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
             exit_code INTEGER,
             elapsed_ms INTEGER,
             link_json TEXT,
+            handle_id TEXT,
+            artifact_refs_json TEXT,
             started_at TEXT NOT NULL,
             finished_at TEXT
         );
@@ -4200,6 +4202,12 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
     )
     .execute(pool)
     .await?;
+
+    // v0.30.2 additive columns: `RUNNING` handle ownership and redacted output
+    // artifact references. Both are nullable, so existing v0.30.1 ledgers keep
+    // loading unchanged.
+    ensure_column(pool, "program_runs_v1", "handle_id", "TEXT").await?;
+    ensure_column(pool, "program_runs_v1", "artifact_refs_json", "TEXT").await?;
 
     normalize_scheduler_lease_timestamps(pool).await?;
     Ok(())

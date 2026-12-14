@@ -11,7 +11,9 @@ use zen_agent_domain::{
     ApprovalTtlPolicy, ProgramOutcome, ProgramRunLink, ProgramRunRecord, ProgramRunState,
     ProgramSubcommandClass, SecurityDigest,
 };
-use zen_agent_ports::{MarkProgramRunFinished, ProgramRunListFilter, ProgramRunStorePort};
+use zen_agent_ports::{
+    MarkProgramRunFinished, MarkProgramRunRunning, ProgramRunListFilter, ProgramRunStorePort,
+};
 
 /// Fenced database file name created by `connect_v0200_fenced`.
 const FENCED_DATABASE_FILE: &str = "runtime-v0200.sqlite3";
@@ -48,8 +50,9 @@ async fn insert_leftover_started_row(
         "INSERT INTO program_runs_v1 (\
              run_id, workspace_id, session_id, task_id, program_id, registry_digest, \
              subcommand, classification, argv_json, argv_digest, intent_id, recovery_of, \
-             state, outcome, exit_code, elapsed_ms, link_json, started_at, finished_at\
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+             state, outcome, exit_code, elapsed_ms, link_json, handle_id, artifact_refs_json, \
+             started_at, finished_at\
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&record.run_id)
     .bind(&record.workspace_id)
@@ -68,6 +71,8 @@ async fn insert_leftover_started_row(
     .bind(record.exit_code)
     .bind(record.elapsed_ms.map(i64::try_from).transpose()?)
     .bind(&record.link_json)
+    .bind(&record.handle_id)
+    .bind(&record.artifact_refs_json)
     .bind(&record.started_at)
     .bind(&record.finished_at)
     .execute(&pool)
@@ -126,6 +131,8 @@ fn run_record(
         exit_code: None,
         elapsed_ms: None,
         link_json: None,
+        handle_id: None,
+        artifact_refs_json: None,
         started_at: started_at.to_owned(),
         finished_at: None,
     }
@@ -145,6 +152,7 @@ async fn finish(
             exit_code: None,
             elapsed_ms: 7,
             link_json,
+            artifact_refs_json: None,
             finished_at: finished_at.to_owned(),
         })
         .await?;
@@ -217,6 +225,7 @@ async fn insert_mark_finished_and_list_runs_roundtrip_all_columns_and_filters() 
                 exit_code: Some(0),
                 elapsed_ms: 1_234,
                 link_json: Some(finished_link.clone()),
+                artifact_refs_json: None,
                 finished_at: "2026-12-14T00:00:04Z".to_owned(),
             })
             .await?
@@ -229,6 +238,7 @@ async fn insert_mark_finished_and_list_runs_roundtrip_all_columns_and_filters() 
                 exit_code: Some(1),
                 elapsed_ms: 1,
                 link_json: None,
+                artifact_refs_json: None,
                 finished_at: "2026-12-14T00:00:05Z".to_owned(),
             })
             .await?,
@@ -1353,6 +1363,181 @@ async fn failed_reconciliation_rolls_back_the_whole_batch() -> Result<()> {
             .collect::<Vec<_>>(),
         vec!["run-batch-good", "run-batch-corrupt"],
         "after repair the whole batch converts in started_at order"
+    );
+    Ok(())
+}
+
+// v0.30.2 scenario: STARTED -> RUNNING promotion persists the handle id, keeps
+// the run live for a terminal transition, and never reopens terminal rows.
+#[tokio::test]
+async fn mark_running_transitions_started_to_running_with_handle_id_and_blocks_finished_retransition(
+) -> Result<()> {
+    let (_directory, _configured, store) = open_store().await?;
+
+    let record = run_record(
+        "run-running",
+        "ws-1",
+        "session-1",
+        "anim",
+        "intent-running",
+        ProgramSubcommandClass::Write,
+        test_digest('e'),
+        "2026-12-14T00:00:10Z",
+    );
+    store.insert_started(record.clone()).await?;
+
+    assert!(
+        store
+            .mark_running(MarkProgramRunRunning {
+                run_id: record.run_id.clone(),
+                handle_id: "handle_01".to_owned(),
+            })
+            .await?,
+        "a live STARTED row must promote to RUNNING"
+    );
+
+    let listed = store.list_runs(ProgramRunListFilter::default()).await?;
+    let running = by_run_id(&listed, "run-running");
+    assert_eq!(running.state, ProgramRunState::Running);
+    assert_eq!(running.handle_id.as_deref(), Some("handle_01"));
+    assert_eq!(running.finished_at, None);
+    assert_eq!(running.artifact_refs_json, None);
+
+    // RUNNING is still live, so the terminal transition must be accepted and
+    // must persist the artifact reference alongside the handle id.
+    assert!(
+        store
+            .mark_finished(MarkProgramRunFinished {
+                run_id: record.run_id.clone(),
+                outcome: ProgramOutcome::Succeeded,
+                exit_code: Some(0),
+                elapsed_ms: 900,
+                link_json: Some(link("succeeded", None)),
+                artifact_refs_json: Some("{\"artifact_id\":\"run-running\"}".to_owned()),
+                finished_at: "2026-12-14T00:00:11Z".to_owned(),
+            })
+            .await?,
+        "a RUNNING row must be closeable"
+    );
+
+    let listed = store.list_runs(ProgramRunListFilter::default()).await?;
+    let finished = by_run_id(&listed, "run-running");
+    assert_eq!(finished.state, ProgramRunState::Finished);
+    assert_eq!(finished.outcome, Some(ProgramOutcome::Succeeded));
+    assert_eq!(finished.handle_id.as_deref(), Some("handle_01"));
+    assert_eq!(
+        finished.artifact_refs_json.as_deref(),
+        Some("{\"artifact_id\":\"run-running\"}")
+    );
+    assert_eq!(
+        finished.finished_at.as_deref(),
+        Some("2026-12-14T00:00:11Z")
+    );
+
+    // Terminal rows must never be reopened or re-promoted.
+    assert!(
+        !store
+            .mark_running(MarkProgramRunRunning {
+                run_id: record.run_id.clone(),
+                handle_id: "handle_02".to_owned(),
+            })
+            .await?,
+        "a FINISHED row must not be promoted back to RUNNING"
+    );
+    assert!(
+        !store
+            .mark_finished(MarkProgramRunFinished {
+                run_id: record.run_id.clone(),
+                outcome: ProgramOutcome::Failed,
+                exit_code: Some(1),
+                elapsed_ms: 1,
+                link_json: None,
+                artifact_refs_json: None,
+                finished_at: "2026-12-14T00:00:12Z".to_owned(),
+            })
+            .await?,
+        "a terminal transition must never be overwritten"
+    );
+    Ok(())
+}
+
+// v0.30.2 scenario: startup reconciliation closes both leftover STARTED rows and
+// leftover RUNNING rows whose owning process is gone.
+#[tokio::test]
+async fn reconcile_startup_started_closes_both_started_and_running_rows_atomically() -> Result<()> {
+    let (_directory, configured, store) = open_store().await?;
+
+    let started = run_record(
+        "run-left-started",
+        "ws-1",
+        "session-1",
+        "anim",
+        "intent-left-started",
+        ProgramSubcommandClass::Read,
+        test_digest('f'),
+        "2026-12-14T00:00:01Z",
+    );
+    let mut running = run_record(
+        "run-left-running",
+        "ws-1",
+        "session-1",
+        "other",
+        "intent-left-running",
+        ProgramSubcommandClass::Write,
+        test_digest('1'),
+        "2026-12-14T00:00:02Z",
+    );
+    running.state = ProgramRunState::Running;
+    running.handle_id = Some("handle_legacy".to_owned());
+
+    // Simulated crash leftovers: rows exist on disk but are not owned by any live
+    // run in this process.
+    insert_leftover_started_row(&configured, &started).await?;
+    insert_leftover_started_row(&configured, &running).await?;
+
+    drop(store);
+    let reopened = SqliteRuntimeStateStore::connect_v0200_fenced(&configured, ttl()?).await?;
+
+    let reconciled = reopened.take_startup_reconciled_runs().await;
+    let reconciled_ids: Vec<&str> = reconciled
+        .iter()
+        .map(|record| record.run_id.as_str())
+        .collect();
+    assert_eq!(
+        reconciled_ids,
+        vec!["run-left-started", "run-left-running"],
+        "startup reconciliation must close STARTED and RUNNING rows in started_at order"
+    );
+    for record in &reconciled {
+        assert_eq!(record.state, ProgramRunState::Finished);
+        assert_eq!(record.outcome, Some(ProgramOutcome::OutcomeUnknown));
+        assert!(record.finished_at.is_some());
+    }
+    assert_eq!(
+        by_run_id(&reconciled, "run-left-running").handle_id.as_deref(),
+        Some("handle_legacy"),
+        "the promoted handle id must survive reconciliation"
+    );
+
+    // The crashed RUNNING write must be discoverable for recovery, exactly like
+    // a crashed STARTED row.
+    let discovered_running = reopened
+        .find_unresolved_unknown_run("ws-1", "session-1", "other")
+        .await?;
+    assert_eq!(
+        discovered_running
+            .as_ref()
+            .map(|record| record.run_id.as_str()),
+        Some("run-left-running")
+    );
+    let discovered_started = reopened
+        .find_unresolved_unknown_run("ws-1", "session-1", "anim")
+        .await?;
+    assert_eq!(
+        discovered_started
+            .as_ref()
+            .map(|record| record.run_id.as_str()),
+        Some("run-left-started")
     );
     Ok(())
 }

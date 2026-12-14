@@ -503,6 +503,7 @@ impl Harness {
                     })
                     .to_string(),
                 ),
+                artifact_refs_json: None,
                 finished_at: "2026-12-14T00:00:01Z".to_owned(),
             })
             .await?;

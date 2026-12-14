@@ -243,8 +243,10 @@ pub use memory_store::{
 pub use policy::{PolicyEvaluatorPort, PromptGuardPort, PromptGuardRequest};
 pub use profile_store::ProfileFactStorePort;
 pub use program::{
-    MarkProgramRunFinished, ProgramRegistryPort, ProgramRunListFilter, ProgramRunStorePort,
-    SecretResolutionPort,
+    MarkProgramRunFinished, MarkProgramRunRunning, NoopProgramSessionTrustPort,
+    ProgramOutputArtifactPort, ProgramRegistryPort, ProgramRunListFilter, ProgramRunStorePort,
+    ProgramSessionTrustPort, ReadProgramOutputSliceQuery, SecretResolutionPort,
+    StoreProgramOutputCommand,
 };
 pub use provider_check_store::ProviderCheckStorePort;
 pub use provider_profile_store::{
