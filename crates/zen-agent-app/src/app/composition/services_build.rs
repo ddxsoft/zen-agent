@@ -279,6 +279,16 @@ impl RuntimeServices {
                 scoped_approval_handoff: options.scoped_approval_handoff.clone(),
                 constrained_process_descriptor: options.constrained_process_descriptor.clone(),
                 program_registry: options.program_registry.clone(),
+                program_session_trust: options
+                    .program_session_trust
+                    .clone()
+                    .unwrap_or_else(|| Arc::new(zen_agent_ports::NoopProgramSessionTrustPort)),
+                trust_runtime_epoch: effective_trust_runtime_epoch(
+                    options.trust_runtime_epoch.clone(),
+                ),
+                trust_policy_revision: effective_trust_policy_revision(
+                    options.trust_policy_revision.clone(),
+                ),
                 program_run_store: options.program_run_store.clone(),
                 program_output_artifacts: options.program_output_artifacts.clone(),
                 program_write_locks: options.program_write_locks.clone(),

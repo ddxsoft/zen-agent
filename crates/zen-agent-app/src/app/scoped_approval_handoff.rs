@@ -1303,6 +1303,55 @@ impl ScopedApprovalHandoff {
             })
             .await
     }
+
+    /// Approves a pending `FixedProgram` scoped request on behalf of an active
+    /// `v0.28.0` `trusted_session` grant.
+    ///
+    /// The caller has already enforced the G2 eligibility gate and durably
+    /// recorded `approval.trust.auto_approved`. This method performs the real
+    /// authority transition, always with [`ApprovalScope::Once`], so a trust
+    /// grant can never mint a reusable `Session` authority. Any transition that
+    /// does not end `Approved`/`Once` fails closed; no continuation is issued.
+    pub(crate) async fn auto_approve_once(
+        &self,
+        request_id: &str,
+        ingress: TrustedIngressContext,
+        session_restriction: SessionAuthorityRestriction,
+        note: String,
+        now: OffsetDateTime,
+    ) -> Result<ScopedApprovalRequestRecord> {
+        let record = self
+            .get_scoped_request(request_id)
+            .await?
+            .ok_or_else(|| anyhow!("approval.trust.request_missing"))?;
+        match self
+            .decide_with_scope(
+                &record,
+                ApprovalDecision::Approve,
+                ApprovalScope::Once,
+                ingress,
+                session_restriction,
+                note,
+                now,
+            )
+            .await?
+        {
+            DecideScopedApprovalOutcome::Resolved(record)
+            | DecideScopedApprovalOutcome::AlreadyResolved(record) => {
+                ensure!(
+                    record.state == ApprovalRequestLifecycle::Approved
+                        && record.effective_scope == Some(ApprovalScope::Once),
+                    "approval.trust.auto_approval_rejected"
+                );
+                Ok(record)
+            }
+            DecideScopedApprovalOutcome::Expired(_) => bail!("approval.trust.request_expired"),
+            DecideScopedApprovalOutcome::ScopeUnavailable => {
+                bail!("approval.trust.scope_unavailable")
+            }
+            DecideScopedApprovalOutcome::Conflict => bail!("approval.trust.decision_conflict"),
+        }
+    }
 }
 
 pub(crate) fn select_approval_scope(

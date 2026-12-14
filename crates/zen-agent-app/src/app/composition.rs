@@ -171,6 +171,18 @@ pub(crate) struct RuntimeOptions {
         Option<Arc<super::policy_tool_approval_handoff::PolicyToolApprovalHandoff>>,
     pub constrained_process_descriptor: Option<Arc<ConstrainedProcessDescriptor>>,
     pub program_registry: Option<Arc<dyn zen_agent_ports::ProgramRegistryPort>>,
+    /// `v0.28.0` `trusted_session` grant resolver. `None` installs
+    /// [`zen_agent_ports::NoopProgramSessionTrustPort`], the fail-closed default
+    /// when no trust store is mounted.
+    pub program_session_trust: Option<Arc<dyn zen_agent_ports::ProgramSessionTrustPort>>,
+    /// Unique per-service-instance runtime epoch bound into `trusted_session`
+    /// grants. `None` mints a fresh epoch at service-build time, so a restart
+    /// always invalidates grants issued by the previous instance.
+    pub trust_runtime_epoch: Option<String>,
+    /// Revision of the trust-mode policy this process enforces. `None` resolves
+    /// to [`DEFAULT_TRUST_POLICY_REVISION`]; a `v0.28.0` trust store may supply a
+    /// config-derived value once it lands.
+    pub trust_policy_revision: Option<String>,
     /// Durable `program_runs_v1` ledger; `None` disables duplicate-write tracking.
     pub program_run_store: Option<Arc<dyn ProgramRunStorePort>>,
     /// Session-scoped redacted large-output artifact store for managed programs.
@@ -255,6 +267,23 @@ impl std::fmt::Debug for RuntimeOptions {
             .field("snapshot", &self.snapshot())
             .finish()
     }
+}
+
+/// Trust-mode policy revision enforced by this build's G2 eligibility rules.
+/// v0.28.0's trust store owns the durable revision; until it lands here this
+/// constant is the revision every grant must match.
+pub(crate) const DEFAULT_TRUST_POLICY_REVISION: &str = "v0.30.2.trusted-session.exact-read.v1";
+
+/// Resolves the effective trust runtime epoch. A `None` configuration always
+/// mints a fresh instance id, so "service restart => stale grants" holds even
+/// before a `v0.28.0` trust store supplies its own epoch.
+pub(crate) fn effective_trust_runtime_epoch(configured: Option<String>) -> String {
+    configured.unwrap_or_else(|| Uuid::new_v4().to_string())
+}
+
+/// Resolves the effective trust-policy revision bound into G2 decisions.
+pub(crate) fn effective_trust_policy_revision(configured: Option<String>) -> String {
+    configured.unwrap_or_else(|| DEFAULT_TRUST_POLICY_REVISION.to_owned())
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RuntimeOptionsSnapshot {
@@ -689,5 +718,39 @@ mod team_risk_catalog_tests {
             assert_eq!(projected.risk_class, decision.risk_class);
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod program_trust_runtime_config_tests {
+    use super::{
+        effective_trust_policy_revision, effective_trust_runtime_epoch,
+        DEFAULT_TRUST_POLICY_REVISION,
+    };
+
+    /// A service restart must mint a different `runtime_epoch`, so every grant
+    /// issued by the previous process instance fails the G2 epoch comparison
+    /// immediately.
+    #[test]
+    fn trust_runtime_epoch_is_unique_per_service_instance_and_overrides_win() {
+        let first = effective_trust_runtime_epoch(None);
+        let second = effective_trust_runtime_epoch(None);
+        assert!(!first.is_empty() && !second.is_empty());
+        assert_ne!(
+            first, second,
+            "each service instance must mint its own trust runtime_epoch"
+        );
+        assert_eq!(
+            effective_trust_runtime_epoch(Some("pinned-epoch".to_owned())),
+            "pinned-epoch"
+        );
+        assert_eq!(
+            effective_trust_policy_revision(None),
+            DEFAULT_TRUST_POLICY_REVISION
+        );
+        assert_eq!(
+            effective_trust_policy_revision(Some("pinned-revision".to_owned())),
+            "pinned-revision"
+        );
     }
 }

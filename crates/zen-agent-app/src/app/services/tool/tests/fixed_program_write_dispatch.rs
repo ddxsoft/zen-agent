@@ -32,19 +32,22 @@ use zen_agent_adapters::{
     StaticToolRegistry, StubChatModel, TomlRiskPolicyEvaluator,
 };
 use zen_agent_domain::{
-    ApprovalScope, ApprovalTtlPolicy, BackendGeneration, ExecutionOrigin, PersonalBudgetLimit,
-    PolicyDecisionOutcome, ProgramContractSpec, ProgramEnvelopeMode, ProgramOutcome,
-    ProgramRegistration, ProgramRegistrySnapshot, ProgramRunRecord, ProgramRunState,
-    ProgramSubcommandClass, RuntimeEventKind, SecurityDigest, SessionLifecycleState, SessionRecord,
-    TaskId, TaskLifecycleState, TaskRecord, ToolPermissionLevel, ToolPolicyRequest, ToolSpec,
+    ApprovalRequestLifecycle, ApprovalScope, ApprovalTtlPolicy, BackendGeneration, ExecutionOrigin,
+    PersonalBudgetLimit, PolicyDecisionOutcome, ProgramContractSpec, ProgramEnvelopeMode,
+    ProgramOutcome, ProgramRegistration, ProgramRegistrySnapshot, ProgramRunRecord, ProgramRunState,
+    ProgramSubcommandClass, RuntimeEventKind, RuntimeEventRecord, SecurityDigest,
+    SessionLifecycleState, SessionRecord, TaskId, TaskLifecycleState, TaskRecord,
+    ToolPermissionLevel, ToolPolicyRequest, ToolSpec, TrustedSessionProgramGrant,
 };
 use zen_agent_ports::{
     ApprovalAuthorityStorePort, ApprovalDecision, DecideScopedApprovalCommand,
     MarkProgramRunFinished, PolicyEvaluatorPort, ProgramOutputArtifactPort, ProgramRegistryPort,
-    ProgramRunListFilter, ProgramRunStorePort, ReadProgramOutputSliceQuery, RuntimeEventStorePort,
-    SessionStorePort, TaskStorePort, ToolSpecQuery,
+    ProgramRunListFilter, ProgramRunStorePort, ProgramSessionTrustPort,
+    ReadProgramOutputSliceQuery, RuntimeEventStorePort, SessionStorePort, TaskStorePort,
+    ToolSpecQuery,
 };
 
+use crate::app::contracts::RuntimeEventJournal;
 use crate::task::workflow::tool_calls::ParsedToolPrompt;
 use crate::{
     app::{
@@ -698,10 +701,49 @@ async fn build_async_harness(script: impl FnOnce(&Path, &Path) -> String) -> Res
     build_harness_with(script, false, true).await
 }
 
+/// `v0.28.0` `trusted_session` harness variant: the production admission and
+/// dispatch path with a test `ProgramSessionTrustPort` mounted, the `anim`
+/// registration optionally opted into the G2 read gate, and the run-scoped
+/// `(runtime_epoch, trust_policy_revision)` pinned to the test constants.
+async fn build_trust_harness(
+    script: impl FnOnce(&Path, &Path) -> String,
+    trusted_session_eligible: bool,
+    trust: Arc<InMemoryProgramSessionTrustPort>,
+) -> Result<Harness> {
+    build_harness_inner(
+        script,
+        false,
+        false,
+        trusted_session_eligible,
+        Some(trust),
+    )
+    .await
+}
+
 async fn build_harness_with(
     script: impl FnOnce(&Path, &Path) -> String,
     offload_large_output: bool,
     async_allowed: bool,
+) -> Result<Harness> {
+    build_harness_inner(script, offload_large_output, async_allowed, false, None).await
+}
+
+/// Trust gate on the M3 async path: the same G2 decision is made during
+/// admission, then a `read` may still promote to a background handle.
+async fn build_trust_async_harness(
+    script: impl FnOnce(&Path, &Path) -> String,
+    trusted_session_eligible: bool,
+    trust: Arc<InMemoryProgramSessionTrustPort>,
+) -> Result<Harness> {
+    build_harness_inner(script, false, true, trusted_session_eligible, Some(trust)).await
+}
+
+async fn build_harness_inner(
+    script: impl FnOnce(&Path, &Path) -> String,
+    offload_large_output: bool,
+    async_allowed: bool,
+    trusted_session_eligible: bool,
+    trust: Option<Arc<InMemoryProgramSessionTrustPort>>,
 ) -> Result<Harness> {
     let dir = tempfile::tempdir()?;
     let workspace = dir.path().join("workspace");
@@ -733,6 +775,7 @@ async fn build_harness_with(
     if async_allowed {
         registration.async_allowed = true;
     }
+    registration.trusted_session_eligible = trusted_session_eligible;
     let snapshot = ProgramRegistrySnapshot {
         registry_digest: registry_digest.clone(),
         programs: BTreeMap::from([("anim".to_owned(), registration)]),
@@ -785,6 +828,9 @@ async fn build_harness_with(
         program_run_store: Some(program_run_store.clone()),
         program_observer_hub: observer_hub.clone(),
         program_output_artifacts: Some(program_output_artifacts.clone()),
+        program_session_trust: trust.map(|port| port as Arc<dyn ProgramSessionTrustPort>),
+        trust_runtime_epoch: Some(TRUST_RUNTIME_EPOCH.to_owned()),
+        trust_policy_revision: Some(TRUST_POLICY_REVISION.to_owned()),
         ..RuntimeOptions::default()
     };
     let architecture = build_sqlite_runtime_architecture_with_tooling(
@@ -2030,4 +2076,613 @@ async fn fixed_program_async_wait_secs_validation_and_non_async_blocking_are_pre
         "a non-async program must never hand back a background handle: {output:?}"
     );
     Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// M4 Task 7: the `v0.28.0` `trusted_session` G2 read eligibility gate.
+//
+// `ProgramSessionTrustPort` is a test double here: v0.28.0's trust store is not
+// part of this crate, so the gate is exercised against a real approval
+// authority, a real SQLite journal, and a real native-local dispatch, with only
+// the trust lookups faked.
+// ---------------------------------------------------------------------------
+
+const TRUST_RUNTIME_EPOCH: &str = "epoch-m4-test";
+const TRUST_POLICY_REVISION: &str = "trust-policy-m4-test";
+/// Positional flag carried by the trusted read's argv. The audit payload must
+/// never echo it.
+const TRUST_ARGV_SENTINEL: &str = "TRUSTED_SESSION_ARGV_SENTINEL_9f3c";
+
+/// Test `ProgramSessionTrustPort`: one injectable grant, a `None` mode, and an
+/// injectable store error, so every fail-closed branch is reachable.
+#[derive(Default)]
+struct InMemoryProgramSessionTrustPort {
+    grant: std::sync::Mutex<Option<TrustedSessionProgramGrant>>,
+    error: std::sync::Mutex<Option<String>>,
+    calls: AtomicUsize,
+}
+
+impl InMemoryProgramSessionTrustPort {
+    fn set_grant(&self, grant: Option<TrustedSessionProgramGrant>) {
+        *self.grant.lock().expect("trust grant lock") = grant;
+    }
+
+    fn set_error(&self, message: impl Into<String>) {
+        *self.error.lock().expect("trust error lock") = Some(message.into());
+    }
+
+    fn clear_error(&self) {
+        *self.error.lock().expect("trust error lock") = None;
+    }
+
+    fn calls(&self) -> usize {
+        self.calls.load(Ordering::SeqCst)
+    }
+}
+
+#[async_trait]
+impl ProgramSessionTrustPort for InMemoryProgramSessionTrustPort {
+    async fn resolve_active_grant(
+        &self,
+        _workspace_id: &str,
+        _session_id: &str,
+    ) -> Result<Option<TrustedSessionProgramGrant>> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        if let Some(message) = self.error.lock().expect("trust error lock").clone() {
+            return Err(anyhow::anyhow!(message));
+        }
+        Ok(self.grant.lock().expect("trust grant lock").clone())
+    }
+}
+
+/// A full valid G2 grant for the fixture session, optionally drifted by the
+/// caller to exercise one ineligibility dimension at a time.
+fn eligible_trust_grant_with(
+    session: &SessionRecord,
+    mutate: impl FnOnce(&mut TrustedSessionProgramGrant),
+) -> TrustedSessionProgramGrant {
+    let mut grant = TrustedSessionProgramGrant {
+        trust_id: "trust-m4-test".to_owned(),
+        workspace_id: session.workspace_id.clone(),
+        session_id: session.session_id.0.to_string(),
+        runtime_epoch: TRUST_RUNTIME_EPOCH.to_owned(),
+        trust_policy_revision: TRUST_POLICY_REVISION.to_owned(),
+        trusted_workspace: true,
+        local_operator_confirmed: true,
+        revoked: false,
+        expires_at: OffsetDateTime::now_utc() + time::Duration::hours(1),
+    };
+    mutate(&mut grant);
+    grant
+}
+
+fn eligible_trust_grant(session: &SessionRecord) -> TrustedSessionProgramGrant {
+    eligible_trust_grant_with(session, |_| {})
+}
+
+async fn auto_approved_events(harness: &Harness) -> Result<Vec<RuntimeEventRecord>> {
+    Ok(harness
+        .events()
+        .await?
+        .into_iter()
+        .filter(|event| event.event_kind == RuntimeEventKind::ApprovalTrustAutoApproved)
+        .collect())
+}
+
+/// Asserts a call took the manual `Once` path: it waits for an approval card,
+/// emits no trust audit event, and never spawns the child.
+async fn assert_manual_waiting(harness: &Harness, call: &CallResult, label: &str) -> Result<()> {
+    assert_eq!(
+        call.admission, "waiting",
+        "{label}: must fall back to manual approval"
+    );
+    assert!(
+        call.request_id.is_some(),
+        "{label}: manual approval must surface a request id"
+    );
+    assert!(
+        auto_approved_events(harness).await?.is_empty(),
+        "{label}: must not emit approval.trust.auto_approved"
+    );
+    assert!(
+        harness.witness_lines().is_empty(),
+        "{label}: no child may be spawned without a human decision"
+    );
+    Ok(())
+}
+
+/// M4 Task 7 case 1: an eligible `read` under an active, healthy
+/// `trusted_session` grant skips the first-class human prompt, but still goes
+/// through a real `ApprovalRequest` recorded as an approved `Once` decision and
+/// emits the binding-preserving `approval.trust.auto_approved` audit event.
+#[tokio::test]
+async fn trusted_session_auto_approves_eligible_read_with_once_record_and_audit() -> Result<()> {
+    let trust = Arc::new(InMemoryProgramSessionTrustPort::default());
+    let harness = build_trust_harness(
+        |_exe, witness| {
+            go_script(
+                witness,
+                0,
+                "[{\"command\":\"anim\",\"args\":[\"pipeline\",\"reconcile\"]}]",
+                "",
+            )
+        },
+        true,
+        trust.clone(),
+    )
+    .await?;
+    trust.set_grant(Some(eligible_trust_grant(&harness.fixture.session)));
+
+    let call = harness
+        .call(
+            &["doctor", &format!("--note={TRUST_ARGV_SENTINEL}")],
+            serde_json::json!({}),
+            false,
+        )
+        .await?;
+    assert!(call.error.is_none(), "{:?}", call.error);
+    assert_ne!(
+        call.admission, "waiting",
+        "an eligible trusted_session read must not wait for a human prompt"
+    );
+    assert!(
+        call.request_id.is_none(),
+        "auto approval must not surface a manual request id"
+    );
+    let output = call.output.expect("trusted read output");
+    assert_eq!(output["contract_kind"], "fixed_program_result/v1");
+    assert_eq!(output["outcome"], "succeeded");
+    assert_eq!(output["classification"], "read");
+    assert!(
+        harness
+            .witness_lines()
+            .iter()
+            .any(|line| line.trim() == "doctor"),
+        "the trusted read must actually reach the child: {:?}",
+        harness.witness_lines()
+    );
+
+    // 1. Exactly one audit event carrying the full trust binding.
+    let events = auto_approved_events(&harness).await?;
+    assert_eq!(
+        events.len(),
+        1,
+        "exactly one approval.trust.auto_approved event is expected"
+    );
+    let payload: serde_json::Value = serde_json::from_str(&events[0].payload_json)?;
+    for field in [
+        "trust_id",
+        "program_registry_digest",
+        "executable_sha256",
+        "trust_policy_revision",
+        "runtime_epoch",
+        "intent_id",
+        "run_approval_digest",
+        "program_id",
+        "subcommand",
+        "classification",
+        "workspace_id",
+        "session_id",
+    ] {
+        assert!(
+            payload.get(field).is_some(),
+            "audit payload must bind `{field}`: {payload}"
+        );
+    }
+    assert_eq!(payload["trust_id"], "trust-m4-test");
+    assert_eq!(payload["runtime_epoch"], TRUST_RUNTIME_EPOCH);
+    assert_eq!(payload["trust_policy_revision"], TRUST_POLICY_REVISION);
+    assert_eq!(payload["program_id"], "anim");
+    assert_eq!(payload["subcommand"], "doctor");
+    assert_eq!(payload["classification"], "read");
+    assert_eq!(
+        payload["workspace_id"],
+        harness.fixture.session.workspace_id.as_str()
+    );
+    assert_eq!(
+        payload["session_id"],
+        harness.fixture.session.session_id.0.to_string().as_str()
+    );
+    // 2. The audit event never carries argv, secrets, or output.
+    for forbidden in [
+        TRUST_ARGV_SENTINEL,
+        PROGRESS_SENTINEL,
+        "ANIM_TOKEN",
+        "--json",
+        "\"argv\"",
+    ] {
+        assert!(
+            !events[0].payload_json.contains(forbidden),
+            "audit payload must not contain `{forbidden}`: {}",
+            events[0].payload_json
+        );
+    }
+
+    // 3. The auto approval is a real authority record, decided Once (never a
+    //    reusable Session grant) and bound to the local-interactive origin.
+    let request_id = payload["request_id"]
+        .as_str()
+        .expect("audit payload binds the approval request id");
+    let record = harness
+        .fixture
+        .authority
+        .get_scoped_request(&zen_agent_domain::ScopedApprovalRequestId::parse(
+            request_id,
+        )?)
+        .await?
+        .expect("the auto-approved scoped request must exist");
+    assert!(
+        matches!(
+            record.state,
+            ApprovalRequestLifecycle::Approved | ApprovalRequestLifecycle::Consumed
+        ),
+        "the trusted request must be approved (dispatch consumes Once): {:?}",
+        record.state
+    );
+    assert_eq!(
+        record.effective_scope,
+        Some(ApprovalScope::Once),
+        "trusted_session must approve with Once, never a reusable Session grant"
+    );
+    assert_eq!(record.origin, ExecutionOrigin::LocalInteractive);
+    assert!(
+        record.tool_name.ends_with(":read"),
+        "only read subcommands are auto-approved: {}",
+        record.tool_name
+    );
+    assert!(
+        record
+            .decision_note
+            .as_deref()
+            .unwrap_or_default()
+            .contains("trusted_session"),
+        "the approval note must record the trusted_session origin: {:?}",
+        record.decision_note
+    );
+    assert_eq!(trust.calls(), 1, "the gate must resolve the grant once");
+    Ok(())
+}
+
+/// M4 Task 7 case 2: every non-qualifying dimension falls back to manual `Once`
+/// approval and never records a trust auto-approval.
+#[tokio::test]
+async fn trusted_session_never_bypasses_write_acp_ineligible_revoked_expired_or_stale_epoch(
+) -> Result<()> {
+    let trust = Arc::new(InMemoryProgramSessionTrustPort::default());
+    let harness =
+        build_trust_harness(|_exe, witness| default_script(witness), true, trust.clone()).await?;
+    trust.set_grant(Some(eligible_trust_grant(&harness.fixture.session)));
+
+    // 1. `write` is never auto-approved, even under a fully active trust.
+    let write = harness
+        .call(&["shot", "generate"], serde_json::json!({}), false)
+        .await?;
+    assert_manual_waiting(&harness, &write, "write").await?;
+
+    // 2. A registration that did not opt into the G2 gate.
+    {
+        let mut snapshot = harness.fixture.program_registry.inner.read().await.clone();
+        snapshot
+            .programs
+            .get_mut("anim")
+            .expect("anim registration")
+            .trusted_session_eligible = false;
+        *harness.fixture.program_registry.inner.write().await = snapshot;
+    }
+    let ineligible = harness
+        .call(&["doctor"], serde_json::json!({}), false)
+        .await?;
+    assert_manual_waiting(&harness, &ineligible, "trusted_session_eligible=false").await?;
+    {
+        let mut snapshot = harness.fixture.program_registry.inner.read().await.clone();
+        snapshot
+            .programs
+            .get_mut("anim")
+            .expect("anim registration")
+            .trusted_session_eligible = true;
+        *harness.fixture.program_registry.inner.write().await = snapshot;
+    }
+
+    // 3. Revoked grant.
+    trust.set_grant(Some(eligible_trust_grant_with(
+        &harness.fixture.session,
+        |grant| grant.revoked = true,
+    )));
+    let revoked = harness
+        .call(&["doctor"], serde_json::json!({}), false)
+        .await?;
+    assert_manual_waiting(&harness, &revoked, "revoked grant").await?;
+
+    // 4. Expired grant, including the exact `now == expires_at` boundary.
+    trust.set_grant(Some(eligible_trust_grant_with(
+        &harness.fixture.session,
+        |grant| grant.expires_at = OffsetDateTime::now_utc(),
+    )));
+    let expired_now = harness
+        .call(&["doctor"], serde_json::json!({}), false)
+        .await?;
+    assert_manual_waiting(&harness, &expired_now, "expires_at == now").await?;
+    trust.set_grant(Some(eligible_trust_grant_with(
+        &harness.fixture.session,
+        |grant| grant.expires_at = OffsetDateTime::now_utc() - time::Duration::seconds(1),
+    )));
+    let expired = harness
+        .call(&["doctor"], serde_json::json!({}), false)
+        .await?;
+    assert_manual_waiting(&harness, &expired, "expired grant").await?;
+
+    // 5. Service-restart staleness: an epoch minted by another process instance.
+    trust.set_grant(Some(eligible_trust_grant_with(
+        &harness.fixture.session,
+        |grant| grant.runtime_epoch = "epoch-from-another-service-instance".to_owned(),
+    )));
+    let stale_epoch = harness
+        .call(&["doctor"], serde_json::json!({}), false)
+        .await?;
+    assert_manual_waiting(&harness, &stale_epoch, "stale runtime_epoch").await?;
+
+    // 6. Policy-config staleness: a revision this process did not compute.
+    trust.set_grant(Some(eligible_trust_grant_with(
+        &harness.fixture.session,
+        |grant| grant.trust_policy_revision = "trust-policy-from-another-config".to_owned(),
+    )));
+    let stale_revision = harness
+        .call(&["doctor"], serde_json::json!({}), false)
+        .await?;
+    assert_manual_waiting(&harness, &stale_revision, "stale trust_policy_revision").await?;
+
+    // 7. Runtime-profile conditions.
+    trust.set_grant(Some(eligible_trust_grant_with(
+        &harness.fixture.session,
+        |grant| grant.trusted_workspace = false,
+    )));
+    let untrusted_workspace = harness
+        .call(&["doctor"], serde_json::json!({}), false)
+        .await?;
+    assert_manual_waiting(&harness, &untrusted_workspace, "untrusted workspace").await?;
+    trust.set_grant(Some(eligible_trust_grant_with(
+        &harness.fixture.session,
+        |grant| grant.local_operator_confirmed = false,
+    )));
+    let unconfirmed = harness
+        .call(&["doctor"], serde_json::json!({}), false)
+        .await?;
+    assert_manual_waiting(&harness, &unconfirmed, "operator unconfirmed").await?;
+
+    // 8. Grant/target mismatch (`covers_target`): another workspace and session.
+    trust.set_grant(Some(eligible_trust_grant_with(
+        &harness.fixture.session,
+        |grant| {
+            grant.workspace_id = "ws-other".to_owned();
+            grant.session_id = "00000000-0000-4000-8000-000000000000".to_owned();
+        },
+    )));
+    let cross_session = harness
+        .call(&["doctor"], serde_json::json!({}), false)
+        .await?;
+    assert_manual_waiting(&harness, &cross_session, "cross-session grant").await?;
+
+    // 9. Trust-store outage fails closed into the manual path.
+    trust.set_error("trust.store_unavailable (test)");
+    let store_error = harness
+        .call(&["doctor"], serde_json::json!({}), false)
+        .await?;
+    assert_manual_waiting(&harness, &store_error, "trust store error").await?;
+    trust.clear_error();
+
+    // 10. ACP ingress never qualifies, even with a grant that claims
+    //     local-interactive health. Restricting the session is one-way, so this
+    //     runs last.
+    trust.set_grant(Some(eligible_trust_grant(&harness.fixture.session)));
+    harness
+        .fixture
+        .store
+        .restrict_session_ingress(
+            &harness.fixture.session.session_id,
+            Some(ExecutionOrigin::Acp),
+        )
+        .await?;
+    let acp = harness
+        .call(&["doctor"], serde_json::json!({}), false)
+        .await?;
+    assert_manual_waiting(&harness, &acp, "ACP origin").await?;
+
+    Ok(())
+}
+
+/// M4 Task 7 / M3 interaction: a trusted `read` promoted to a background handle
+/// still goes through the same G2 gate at admission, and the async promotion
+/// happens only after the real `Once` approval is recorded.
+#[tokio::test]
+async fn trusted_session_auto_approves_read_before_async_promotion() -> Result<()> {
+    let trust = Arc::new(InMemoryProgramSessionTrustPort::default());
+    let harness = build_trust_async_harness(
+        |_exe, witness| go_script(witness, 0, "[]", sleep_three_secs_line()),
+        true,
+        trust.clone(),
+    )
+    .await?;
+    trust.set_grant(Some(eligible_trust_grant(&harness.fixture.session)));
+
+    let call = harness
+        .call(
+            &["pipeline", "status"],
+            serde_json::json!({"wait_secs": 1}),
+            false,
+        )
+        .await?;
+    assert!(call.error.is_none(), "{:?}", call.error);
+    assert_ne!(call.admission, "waiting");
+    assert!(call.request_id.is_none());
+    let output = call.output.expect("trusted async read handle");
+    assert_eq!(output["contract_kind"], "fixed_program_async_handle/v1");
+    assert_eq!(output["outcome"], "running");
+    assert_eq!(output["classification"], "read");
+    let handle_id = output["handle_id"].as_str().expect("handle id").to_owned();
+    assert_eq!(
+        auto_approved_events(&harness).await?.len(),
+        1,
+        "the trusted read must be audited exactly once before promotion"
+    );
+
+    let polled = harness.poll_handle(&handle_id, 10).await?;
+    assert_eq!(polled["contract_kind"], "fixed_program_poll/v1");
+    assert_eq!(polled["outcome"], "finished");
+    assert_eq!(polled["result"]["outcome"], "succeeded");
+    Ok(())
+}
+
+/// M4 Task 7 case 3: if the audit append fails, the gate must not issue the
+/// continuation. The request stays pending for a human instead of being
+/// silently auto-approved.
+#[tokio::test]
+async fn trusted_session_fails_closed_when_audit_append_fails() -> Result<()> {
+    let trust = Arc::new(InMemoryProgramSessionTrustPort::default());
+    let harness =
+        build_trust_harness(|_exe, witness| default_script(witness), true, trust.clone()).await?;
+    trust.set_grant(Some(eligible_trust_grant(&harness.fixture.session)));
+
+    let journal = Arc::new(FailingAutoApprovalJournal::new(
+        harness.service().deps.journal.clone(),
+    ));
+    let service = harness.service().with_journal_for_test(journal.clone());
+    let task = harness.new_task().await?;
+    let prompt = ParsedToolPrompt {
+        requested_tool_name: "native.program.run".to_owned(),
+        input_json: serde_json::json!({"program_id": "anim", "argv": ["doctor"]}).to_string(),
+        provider_tool_call_id: Some("call-audit-fail".to_owned()),
+    };
+    let admission = service
+        .admit_fixed_program(
+            &harness.fixture.session,
+            &task,
+            &prompt,
+            "tool_prompt",
+            "FIXED_PROGRAM",
+            1,
+        )
+        .await?;
+    let snapshot = match admission {
+        ScopedApprovalAdmission::Waiting(snapshot) => snapshot,
+        ScopedApprovalAdmission::Reusable(_) => {
+            panic!("a failed audit append must never issue a continuation")
+        }
+    };
+    assert_eq!(
+        journal.attempts(),
+        1,
+        "the gate must attempt the audit append before issuing"
+    );
+    assert!(
+        harness.witness_lines().is_empty(),
+        "no child may be spawned when the audit append fails"
+    );
+    assert!(
+        harness.runs().await?.is_empty(),
+        "no program.run.started ledger row may be created"
+    );
+    assert!(
+        auto_approved_events(&harness).await?.is_empty(),
+        "the failed audit append must leave no audit event"
+    );
+
+    // The request remains pending for a human instead of silently succeeding.
+    let record = harness
+        .fixture
+        .authority
+        .get_scoped_request(&zen_agent_domain::ScopedApprovalRequestId::parse(
+            &snapshot.request_id,
+        )?)
+        .await?
+        .expect("the fallback request must exist");
+    assert_eq!(record.state, ApprovalRequestLifecycle::Pending);
+    assert_eq!(record.effective_scope, None);
+    Ok(())
+}
+
+/// Journal wrapper that fails only the trust audit append, so the fail-closed
+/// path can be observed while the rest of the runtime keeps working.
+struct FailingAutoApprovalJournal {
+    inner: Arc<dyn RuntimeEventJournal>,
+    attempts: AtomicUsize,
+}
+
+impl FailingAutoApprovalJournal {
+    fn new(inner: Arc<dyn RuntimeEventJournal>) -> Self {
+        Self {
+            inner,
+            attempts: AtomicUsize::new(0),
+        }
+    }
+
+    fn attempts(&self) -> usize {
+        self.attempts.load(Ordering::SeqCst)
+    }
+}
+
+#[async_trait]
+impl RuntimeEventJournal for FailingAutoApprovalJournal {
+    async fn archivist_latest_sequence(
+        &self,
+        session_id: &zen_agent_domain::SessionId,
+    ) -> Result<i64> {
+        self.inner.archivist_latest_sequence(session_id).await
+    }
+
+    async fn archivist_metrics(
+        &self,
+        session_id: &zen_agent_domain::SessionId,
+        after: i64,
+        through: i64,
+    ) -> Result<zen_agent_domain::MemoryArchivistWindowMetrics> {
+        self.inner
+            .archivist_metrics(session_id, after, through)
+            .await
+    }
+
+    async fn archivist_page(
+        &self,
+        session_id: &zen_agent_domain::SessionId,
+        after: i64,
+        through: i64,
+        limit: usize,
+    ) -> Result<Vec<RuntimeEventRecord>> {
+        self.inner
+            .archivist_page(session_id, after, through, limit)
+            .await
+    }
+
+    async fn archivist_verdicts(
+        &self,
+        session_id: &zen_agent_domain::SessionId,
+        task_ids: &[String],
+        through: i64,
+    ) -> Result<Vec<RuntimeEventRecord>> {
+        self.inner
+            .archivist_verdicts(session_id, task_ids, through)
+            .await
+    }
+
+    async fn append(
+        &self,
+        session_id: &zen_agent_domain::SessionId,
+        next_sequence_no: &mut i64,
+        event_kind: RuntimeEventKind,
+        payload_json: String,
+    ) -> Result<RuntimeEventRecord> {
+        if event_kind == RuntimeEventKind::ApprovalTrustAutoApproved {
+            self.attempts.fetch_add(1, Ordering::SeqCst);
+            anyhow::bail!("journal.append.audit_unavailable (test)");
+        }
+        self.inner
+            .append(session_id, next_sequence_no, event_kind, payload_json)
+            .await
+    }
+
+    async fn list(
+        &self,
+        session_id: &zen_agent_domain::SessionId,
+    ) -> Result<Vec<RuntimeEventRecord>> {
+        self.inner.list(session_id).await
+    }
 }

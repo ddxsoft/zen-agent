@@ -73,6 +73,13 @@ pub(crate) struct ToolServiceDeps {
     pub scoped_approval_handoff: Option<Arc<ScopedApprovalHandoff>>,
     pub constrained_process_descriptor: Option<Arc<ConstrainedProcessDescriptor>>,
     pub program_registry: Option<Arc<dyn zen_agent_ports::ProgramRegistryPort>>,
+    /// `v0.28.0` `trusted_session` grant resolver backing the G2 read gate.
+    /// Defaults to [`zen_agent_ports::NoopProgramSessionTrustPort`] (no grant).
+    pub program_session_trust: Arc<dyn zen_agent_ports::ProgramSessionTrustPort>,
+    /// Runtime epoch this service instance binds into G2 trust decisions.
+    pub trust_runtime_epoch: String,
+    /// Trust-policy revision this service instance binds into G2 decisions.
+    pub trust_policy_revision: String,
     pub program_run_store: Option<Arc<dyn zen_agent_ports::ProgramRunStorePort>>,
     /// Redacted large-output artifact store backing `native.program.output_read`.
     pub program_output_artifacts: Option<Arc<dyn zen_agent_ports::ProgramOutputArtifactPort>>,
@@ -126,6 +133,21 @@ impl ToolService {
             Some((&session_id, &mut next_sequence_no)),
         )
         .await
+    }
+
+    /// Test-only service clone whose `RuntimeEventJournal` is replaced, so the
+    /// `trusted_session` audit fail-closed path can be exercised without
+    /// disturbing the rest of the runtime wiring.
+    #[cfg(test)]
+    pub(crate) fn with_journal_for_test(&self, journal: Arc<dyn RuntimeEventJournal>) -> Self {
+        Self {
+            deps: ToolServiceDeps {
+                journal,
+                ..self.deps.clone()
+            },
+            session_mcp: self.session_mcp.clone(),
+            session_workspace: self.session_workspace.clone(),
+        }
     }
 
     #[cfg(test)]
