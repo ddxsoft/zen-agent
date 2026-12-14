@@ -194,9 +194,21 @@ pub struct SqliteRuntimeStateStore {
     pub(crate) revocation_tx: broadcast::Sender<RevocationNotice>,
     pub(crate) runtime_events_tx: broadcast::Sender<RuntimeEventNotice>,
     pub(crate) max_global_sessions: Arc<AtomicU32>,
+    pub(crate) startup_reconciled_runs: Arc<program_run_store::StartupReconciledRuns>,
+    pub(crate) live_program_runs: Arc<program_run_store::LiveProgramRunScope>,
 }
 
 impl SqliteRuntimeStateStore {
+    /// Opens the fenced database and performs startup recovery.
+    ///
+    /// # Ownership precondition
+    ///
+    /// This path closes every leftover `STARTED` program run as
+    /// `FINISHED / outcome_unknown`, so it must be used only by the single
+    /// service process that owns the profile. Cross-process exclusivity is
+    /// provided by the `ProfileOwner` profile-directory file lock, which is not
+    /// keyed to this database URL; this store therefore also skips runs that a
+    /// live store in the same process still has in flight.
     pub async fn connect_v0200_fenced(
         configured_path: &std::path::Path,
         ttl_policy: ApprovalTtlPolicy,
@@ -225,16 +237,24 @@ impl SqliteRuntimeStateStore {
             revocation_tx,
             runtime_events_tx,
             max_global_sessions: Arc::new(AtomicU32::new(configured_max_global_sessions())),
+            startup_reconciled_runs: program_run_store::empty_startup_reconciled_runs(),
+            live_program_runs: program_run_store::new_live_program_run_scope(),
         };
         store.ensure_memory_fts_backfill_scheduled().await?;
         team_audit::recover_unfinished(&store.pool).await?;
         // Fail closed: a run left STARTED by a previous process must become
-        // FINISHED / outcome_unknown before this process admits new work.
-        program_run_store::reconcile_leftover_started_runs(
+        // FINISHED / outcome_unknown before this process admits new work. The
+        // converted records are retained for the runtime builder's audit
+        // events instead of being discarded here.
+        let reconciled = program_run_store::reconcile_leftover_started_runs(
             &store.pool,
             &OffsetDateTime::now_utc().format(&Rfc3339)?,
         )
         .await?;
+        program_run_store::retain_startup_reconciled_runs(
+            &store.startup_reconciled_runs,
+            reconciled,
+        );
         Ok(store)
     }
 
@@ -252,6 +272,8 @@ impl SqliteRuntimeStateStore {
             revocation_tx,
             runtime_events_tx,
             max_global_sessions: Arc::new(AtomicU32::new(configured_max_global_sessions())),
+            startup_reconciled_runs: program_run_store::empty_startup_reconciled_runs(),
+            live_program_runs: program_run_store::new_live_program_run_scope(),
         };
         store.ensure_memory_fts_backfill_scheduled().await?;
         Ok(store)
@@ -318,6 +340,8 @@ impl SqliteRuntimeStateStore {
             revocation_tx,
             runtime_events_tx,
             max_global_sessions: Arc::new(AtomicU32::new(configured_max_global_sessions())),
+            startup_reconciled_runs: program_run_store::empty_startup_reconciled_runs(),
+            live_program_runs: program_run_store::new_live_program_run_scope(),
         };
         store.ensure_memory_fts_backfill_scheduled().await?;
         Ok(store)

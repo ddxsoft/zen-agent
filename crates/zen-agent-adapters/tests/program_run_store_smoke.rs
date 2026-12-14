@@ -5,12 +5,16 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use anyhow::Result;
+use sqlx::SqlitePool;
 use zen_agent_adapters::SqliteRuntimeStateStore;
 use zen_agent_domain::{
     ApprovalTtlPolicy, ProgramOutcome, ProgramRunLink, ProgramRunRecord, ProgramRunState,
     ProgramSubcommandClass, SecurityDigest,
 };
 use zen_agent_ports::{MarkProgramRunFinished, ProgramRunListFilter, ProgramRunStorePort};
+
+/// Fenced database file name created by `connect_v0200_fenced`.
+const FENCED_DATABASE_FILE: &str = "runtime-v0200.sqlite3";
 
 fn ttl() -> Result<ApprovalTtlPolicy> {
     ApprovalTtlPolicy::new(600, 28_800, 86_400)
@@ -22,6 +26,55 @@ async fn open_store() -> Result<(tempfile::TempDir, PathBuf, SqliteRuntimeStateS
     let configured = directory.path().join("runtime-state");
     let store = SqliteRuntimeStateStore::connect_v0200_fenced(&configured, ttl()?).await?;
     Ok((directory, configured, store))
+}
+
+async fn raw_pool(configured: &std::path::Path) -> Result<SqlitePool> {
+    let url = format!(
+        "sqlite://{}",
+        configured.join(FENCED_DATABASE_FILE).display()
+    );
+    Ok(SqlitePool::connect(&url).await?)
+}
+
+/// Inserts a `STARTED` row through raw SQL to model a ledger row left behind by
+/// a previous process: it exists in the database but not in this process's
+/// live-run registry.
+async fn insert_leftover_started_row(
+    configured: &std::path::Path,
+    record: &ProgramRunRecord,
+) -> Result<()> {
+    let pool = raw_pool(configured).await?;
+    let result = sqlx::query(
+        "INSERT INTO program_runs_v1 (\
+             run_id, workspace_id, session_id, task_id, program_id, registry_digest, \
+             subcommand, classification, argv_json, argv_digest, intent_id, recovery_of, \
+             state, outcome, exit_code, elapsed_ms, link_json, started_at, finished_at\
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(&record.run_id)
+    .bind(&record.workspace_id)
+    .bind(&record.session_id)
+    .bind(&record.task_id)
+    .bind(&record.program_id)
+    .bind(record.registry_digest.as_str())
+    .bind(&record.subcommand)
+    .bind(record.classification.as_str())
+    .bind(&record.argv_json)
+    .bind(record.argv_digest.as_str())
+    .bind(&record.intent_id)
+    .bind(&record.recovery_of)
+    .bind(record.state.as_str())
+    .bind(record.outcome.map(ProgramOutcome::as_str))
+    .bind(record.exit_code)
+    .bind(record.elapsed_ms.map(i64::try_from).transpose()?)
+    .bind(&record.link_json)
+    .bind(&record.started_at)
+    .bind(&record.finished_at)
+    .execute(&pool)
+    .await;
+    pool.close().await;
+    result?;
+    Ok(())
 }
 
 fn test_digest(fill: char) -> SecurityDigest {
@@ -315,8 +368,10 @@ async fn reconcile_startup_started_closes_only_started_rows_and_is_idempotent() 
         test_digest('d'),
         "2026-12-13T23:59:58Z",
     );
-    store.insert_started(write_run.clone()).await?;
-    store.insert_started(read_run.clone()).await?;
+    // `write_run` and `read_run` model rows left STARTED by a previous process,
+    // so they are not part of this process's live-run registry.
+    insert_leftover_started_row(&configured, &write_run).await?;
+    insert_leftover_started_row(&configured, &read_run).await?;
     store.insert_started(done_run.clone()).await?;
     finish(
         &store,
@@ -785,6 +840,486 @@ async fn has_succeeded_write_for_argv_counts_only_successful_finished_writes() -
             .has_succeeded_write_for_argv(workspace, session, "other", test_digest('7').as_str())
             .await?,
         "the same digest for another program is a distinct scope"
+    );
+    Ok(())
+}
+
+// Scenario 5 (M2 review P1-1): the automatic startup reconciliation must retain
+// the converted records so Task 8 can emit one `ProgramRunUnknown` event per row.
+#[tokio::test]
+async fn startup_reconciliation_retains_every_converted_record_for_audit() -> Result<()> {
+    let (_directory, configured, store) = open_store().await?;
+
+    // Rows left by a previous process are not part of this process's live registry.
+    let mut first = run_record(
+        "run-retained-first",
+        "ws-1",
+        "session-1",
+        "anim",
+        "intent-retained-first",
+        ProgramSubcommandClass::Write,
+        test_digest('b'),
+        "2026-12-14T00:00:00Z",
+    );
+    first.recovery_of = Some("run-before-first".to_owned());
+    first.link_json = Some(link("outcome_unknown", Some("run-fix-old")));
+    let mut second = run_record(
+        "run-retained-second",
+        "ws-2",
+        "session-2",
+        "other",
+        "intent-retained-second",
+        ProgramSubcommandClass::Read,
+        test_digest('c'),
+        "2026-12-14T00:00:01Z",
+    );
+    second.exit_code = Some(4);
+    second.elapsed_ms = Some(99);
+    insert_leftover_started_row(&configured, &first).await?;
+    insert_leftover_started_row(&configured, &second).await?;
+
+    drop(store);
+    let reopened = SqliteRuntimeStateStore::connect_v0200_fenced(&configured, ttl()?).await?;
+
+    let converted = reopened.take_startup_reconciled_runs().await;
+    assert_eq!(
+        converted.len(),
+        2,
+        "startup reconciliation must retain every converted run"
+    );
+    let ledger = reopened.list_runs(ProgramRunListFilter::default()).await?;
+    for (original, retained) in [(&first, &converted[0]), (&second, &converted[1])] {
+        // Full 19-column equality with the persisted row: the retained record is
+        // the mapped row, not a partial reconstruction.
+        let persisted = by_run_id(&ledger, &original.run_id);
+        assert_eq!(
+            retained, persisted,
+            "retained record must equal the persisted 19-column row for {}",
+            original.run_id
+        );
+
+        let mut expected = (*original).clone();
+        expected.state = ProgramRunState::Finished;
+        expected.outcome = Some(ProgramOutcome::OutcomeUnknown);
+        expected.finished_at = retained.finished_at.clone();
+        assert!(
+            retained.finished_at.is_some(),
+            "reconciliation must stamp a finished_at"
+        );
+        assert_eq!(
+            *retained, expected,
+            "only state, outcome, and finished_at may change for {}",
+            original.run_id
+        );
+    }
+    assert!(
+        reopened.take_startup_reconciled_runs().await.is_empty(),
+        "taking the retained records must drain them"
+    );
+    assert!(
+        reopened.take_startup_reconciled_runs().await.is_empty(),
+        "a drained slot keeps returning empty"
+    );
+    Ok(())
+}
+
+// Scenario 6 (M2 review P1-2): a second open in the same process must never
+// convert a `STARTED` run that the owning store still has in flight.
+#[tokio::test]
+async fn startup_reconciliation_skips_started_runs_live_in_this_process() -> Result<()> {
+    let (_directory, configured, store_a) = open_store().await?;
+    let live = run_record(
+        "run-live",
+        "ws-1",
+        "session-1",
+        "anim",
+        "intent-live",
+        ProgramSubcommandClass::Write,
+        test_digest('b'),
+        "2026-12-14T00:00:00Z",
+    );
+    store_a.insert_started(live.clone()).await?;
+
+    // Store B opens the same database while store A's write is still running.
+    let store_b = SqliteRuntimeStateStore::connect_v0200_fenced(&configured, ttl()?).await?;
+    assert!(
+        store_b.take_startup_reconciled_runs().await.is_empty(),
+        "startup reconciliation must not convert a live run"
+    );
+    assert!(
+        store_b
+            .reconcile_startup_started("2026-12-14T00:00:01Z")
+            .await?
+            .is_empty(),
+        "an explicit reconciliation must also leave live runs alone"
+    );
+    let ledger = store_b
+        .list_runs(ProgramRunListFilter {
+            workspace_id: Some("ws-1".to_owned()),
+            ..ProgramRunListFilter::default()
+        })
+        .await?;
+    assert_eq!(
+        by_run_id(&ledger, "run-live").state,
+        ProgramRunState::Started,
+        "the live run must remain STARTED"
+    );
+
+    // Finishing the run clears its live registration; a leftover row that is no
+    // longer live in this process is still converted.
+    finish(
+        &store_a,
+        &live,
+        ProgramOutcome::Succeeded,
+        Some(link("succeeded", None)),
+        "2026-12-14T00:00:02Z",
+    )
+    .await?;
+    assert!(
+        store_b
+            .reconcile_startup_started("2026-12-14T00:00:03Z")
+            .await?
+            .is_empty(),
+        "the finished run is terminal and cannot be reconciled again"
+    );
+
+    let orphan = run_record(
+        "run-orphan",
+        "ws-1",
+        "session-1",
+        "anim",
+        "intent-orphan",
+        ProgramSubcommandClass::Write,
+        test_digest('c'),
+        "2026-12-14T00:00:04Z",
+    );
+    insert_leftover_started_row(&configured, &orphan).await?;
+    let reconciled = store_b
+        .reconcile_startup_started("2026-12-14T00:00:05Z")
+        .await?;
+    assert_eq!(
+        reconciled
+            .iter()
+            .map(|record| record.run_id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["run-orphan"],
+        "only the non-live leftover row may be converted"
+    );
+    Ok(())
+}
+
+// Scenario 7 (M2 review P2.1): `insert_started` only admits `STARTED` rows, so a
+// finished-without-outcome record cannot evade both the recovery blocker and the
+// repeat-write check.
+#[tokio::test]
+async fn insert_started_rejects_records_that_are_already_finished() -> Result<()> {
+    let (_directory, _configured, store) = open_store().await?;
+    let mut record = run_record(
+        "run-not-started",
+        "ws-1",
+        "session-1",
+        "anim",
+        "intent-not-started",
+        ProgramSubcommandClass::Write,
+        test_digest('b'),
+        "2026-12-14T00:00:00Z",
+    );
+    record.state = ProgramRunState::Finished;
+    assert!(
+        store.insert_started(record).await.is_err(),
+        "insert_started must reject a record whose state is not STARTED"
+    );
+    assert!(
+        store
+            .list_runs(ProgramRunListFilter::default())
+            .await?
+            .is_empty(),
+        "the rejected record must not reach the ledger"
+    );
+    Ok(())
+}
+
+// Scenario 8 (M2 review P2.2): closing a link is fail-closed; only a recognized
+// terminal outcome counts, never an empty or non-canonical observation.
+#[tokio::test]
+async fn find_unresolved_unknown_run_fails_closed_for_unrecognized_observations() -> Result<()> {
+    let (_directory, _configured, store) = open_store().await?;
+
+    let blocking = [
+        ("run-empty-observation", "", "ws-empty"),
+        ("run-pending-observation", "pending", "ws-pending"),
+        (
+            "run-capitalized-observation",
+            "OutcomeUnknown",
+            "ws-capitalized",
+        ),
+    ];
+    for (run_id, observation, workspace) in blocking {
+        let record = run_record(
+            run_id,
+            workspace,
+            "session-1",
+            "anim",
+            "intent-1",
+            ProgramSubcommandClass::Write,
+            test_digest('b'),
+            "2026-12-14T00:00:00Z",
+        );
+        store.insert_started(record.clone()).await?;
+        finish(
+            &store,
+            &record,
+            ProgramOutcome::OutcomeUnknown,
+            Some(link(observation, Some("run-recovery"))),
+            "2026-12-14T00:00:01Z",
+        )
+        .await?;
+        let found = store
+            .find_unresolved_unknown_run(workspace, "session-1", "anim")
+            .await?;
+        assert_eq!(
+            found.as_ref().map(|record| record.run_id.as_str()),
+            Some(run_id),
+            "observation {observation:?} must not close the link"
+        );
+    }
+
+    // A canonical terminal outcome does close the link.
+    let failed_recovery = run_record(
+        "run-failed-observation",
+        "ws-failed",
+        "session-1",
+        "anim",
+        "intent-1",
+        ProgramSubcommandClass::Write,
+        test_digest('c'),
+        "2026-12-14T00:00:00Z",
+    );
+    store.insert_started(failed_recovery.clone()).await?;
+    finish(
+        &store,
+        &failed_recovery,
+        ProgramOutcome::OutcomeUnknown,
+        Some(link("failed", Some("run-recovery"))),
+        "2026-12-14T00:00:01Z",
+    )
+    .await?;
+    assert!(
+        store
+            .find_unresolved_unknown_run("ws-failed", "session-1", "anim")
+            .await?
+            .is_none(),
+        "a canonical terminal observation closes the prior link"
+    );
+    Ok(())
+}
+
+// Scenario 9 (M2 review P2.3): the candidate scan is bounded so a long-lived
+// ledger cannot make the recovery blocker unbounded.
+#[tokio::test]
+async fn find_unresolved_unknown_run_bounds_candidate_scan_to_two_hundred_rows() -> Result<()> {
+    let (_directory, _configured, store) = open_store().await?;
+    let (workspace, session, program) = ("ws-bound", "session-bound", "anim");
+
+    let oldest_open = run_record(
+        "run-bound-oldest-open",
+        workspace,
+        session,
+        program,
+        "intent-bound-oldest",
+        ProgramSubcommandClass::Write,
+        test_digest('b'),
+        "2026-12-13T23:59:59Z",
+    );
+    store.insert_started(oldest_open.clone()).await?;
+    finish(
+        &store,
+        &oldest_open,
+        ProgramOutcome::OutcomeUnknown,
+        Some(link("outcome_unknown", None)),
+        "2026-12-13T23:59:59.5Z",
+    )
+    .await?;
+
+    for index in 0..200 {
+        let run_id = format!("run-bound-closed-{index:03}");
+        let record = run_record(
+            &run_id,
+            workspace,
+            session,
+            program,
+            "intent-bound-closed",
+            ProgramSubcommandClass::Write,
+            test_digest('c'),
+            &format!("2026-12-14T00:{:02}:{:02}Z", index / 60, index % 60),
+        );
+        store.insert_started(record.clone()).await?;
+        finish(
+            &store,
+            &record,
+            ProgramOutcome::OutcomeUnknown,
+            Some(link("succeeded", Some("run-bound-recovery"))),
+            "2026-12-14T00:04:00Z",
+        )
+        .await?;
+    }
+
+    assert!(
+        store
+            .find_unresolved_unknown_run(workspace, session, program)
+            .await?
+            .is_none(),
+        "the scan must stop after the two hundred newest candidates"
+    );
+
+    // An unresolved candidate inside the newest window is still detected.
+    assert!(
+        store
+            .update_prior_link_recovery(
+                "run-bound-closed-199",
+                &link("outcome_unknown", Some("run-bound-recovery")),
+            )
+            .await?
+    );
+    let found = store
+        .find_unresolved_unknown_run(workspace, session, program)
+        .await?;
+    assert_eq!(
+        found.as_ref().map(|record| record.run_id.as_str()),
+        Some("run-bound-closed-199"),
+        "an unresolved candidate inside the bounded window must block"
+    );
+    Ok(())
+}
+
+// Scenario 10 (M2 review P2.4a): `find_unresolved_unknown_run` only considers
+// terminal rows; a live STARTED row must not be mistaken for a recovery blocker.
+#[tokio::test]
+async fn find_unresolved_unknown_run_ignores_started_rows() -> Result<()> {
+    let (_directory, _configured, store) = open_store().await?;
+    let record = run_record(
+        "run-started-candidate",
+        "ws-started",
+        "session-1",
+        "anim",
+        "intent-started",
+        ProgramSubcommandClass::Write,
+        test_digest('b'),
+        "2026-12-14T00:00:00Z",
+    );
+    store.insert_started(record.clone()).await?;
+    assert!(
+        store
+            .find_unresolved_unknown_run("ws-started", "session-1", "anim")
+            .await?
+            .is_none(),
+        "a STARTED row is not a finished unknown run"
+    );
+
+    finish(
+        &store,
+        &record,
+        ProgramOutcome::OutcomeUnknown,
+        Some(link("outcome_unknown", None)),
+        "2026-12-14T00:00:01Z",
+    )
+    .await?;
+    assert_eq!(
+        store
+            .find_unresolved_unknown_run("ws-started", "session-1", "anim")
+            .await?
+            .as_ref()
+            .map(|record| record.run_id.as_str()),
+        Some("run-started-candidate"),
+        "the same row blocks once it is finished with an open unknown outcome"
+    );
+    Ok(())
+}
+
+// Scenario 11 (M2 review P2.4c): a malformed row aborts the whole BEGIN IMMEDIATE
+// batch, leaving every other STARTED row untouched for a later retry.
+#[tokio::test]
+async fn failed_reconciliation_rolls_back_the_whole_batch() -> Result<()> {
+    let (_directory, configured, store) = open_store().await?;
+    let good = run_record(
+        "run-batch-good",
+        "ws-batch",
+        "session-batch",
+        "anim",
+        "intent-batch-good",
+        ProgramSubcommandClass::Write,
+        test_digest('b'),
+        "2026-12-14T00:00:01Z",
+    );
+    let corrupt = run_record(
+        "run-batch-corrupt",
+        "ws-corrupt",
+        "session-corrupt",
+        "anim",
+        "intent-batch-corrupt",
+        ProgramSubcommandClass::Write,
+        test_digest('c'),
+        "2026-12-14T00:00:02Z",
+    );
+    insert_leftover_started_row(&configured, &good).await?;
+    insert_leftover_started_row(&configured, &corrupt).await?;
+
+    // `elapsed_ms` is nullable, so raw SQL can persist a value that cannot be
+    // mapped back into `u64`; reconciliation must fail closed and roll back.
+    let pool = raw_pool(&configured).await?;
+    sqlx::query("UPDATE program_runs_v1 SET elapsed_ms = -1 WHERE run_id = ?")
+        .bind("run-batch-corrupt")
+        .execute(&pool)
+        .await?;
+    pool.close().await;
+
+    assert!(
+        store
+            .reconcile_startup_started("2026-12-14T00:00:03Z")
+            .await
+            .is_err(),
+        "a malformed row must fail reconciliation instead of being skipped"
+    );
+
+    let ledger = store
+        .list_runs(ProgramRunListFilter {
+            workspace_id: Some("ws-batch".to_owned()),
+            ..ProgramRunListFilter::default()
+        })
+        .await?;
+    assert_eq!(
+        by_run_id(&ledger, "run-batch-good"),
+        &good,
+        "the already-updated row must roll back to its original STARTED values"
+    );
+
+    let pool = raw_pool(&configured).await?;
+    let corrupt_state: String =
+        sqlx::query_scalar("SELECT state FROM program_runs_v1 WHERE run_id = ?")
+            .bind("run-batch-corrupt")
+            .fetch_one(&pool)
+            .await?;
+    assert_eq!(
+        corrupt_state, "STARTED",
+        "the malformed row must remain untouched"
+    );
+
+    // Repairing the row lets a later reconciliation close both in one batch.
+    sqlx::query("UPDATE program_runs_v1 SET elapsed_ms = NULL WHERE run_id = ?")
+        .bind("run-batch-corrupt")
+        .execute(&pool)
+        .await?;
+    pool.close().await;
+    let reconciled = store
+        .reconcile_startup_started("2026-12-14T00:00:04Z")
+        .await?;
+    assert_eq!(
+        reconciled
+            .iter()
+            .map(|record| record.run_id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["run-batch-good", "run-batch-corrupt"],
+        "after repair the whole batch converts in started_at order"
     );
     Ok(())
 }

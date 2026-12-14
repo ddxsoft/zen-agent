@@ -8,6 +8,8 @@ use anyhow::{bail, Result};
 use async_trait::async_trait;
 use sqlx::sqlite::SqliteRow;
 use sqlx::{QueryBuilder, Row, Sqlite, SqlitePool};
+use std::collections::HashSet;
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use zen_agent_domain::{
     ProgramOutcome, ProgramRunRecord, ProgramRunState, ProgramSubcommandClass, SecurityDigest,
 };
@@ -22,9 +24,100 @@ const PROGRAM_RUN_COLUMNS: &str = "run_id, workspace_id, session_id, task_id, pr
 
 const DEFAULT_LIST_LIMIT: u32 = 50;
 const MAX_LIST_LIMIT: u32 = 200;
+const MAX_UNRESOLVED_SCAN: u32 = 200;
 
-/// Observations that have not yet been closed out by a reconciling run.
-const OPEN_LAST_OBSERVATIONS: [&str; 3] = ["outcome_unknown", "interrupted", "local_timeout"];
+/// Records converted by the automatic startup reconciliation, pending the
+/// single-shot audit hand-off to the Task 8 runtime builder.
+pub(crate) type StartupReconciledRuns = Mutex<Option<Vec<ProgramRunRecord>>>;
+
+fn lock_unpoisoned<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+pub(super) fn empty_startup_reconciled_runs() -> Arc<StartupReconciledRuns> {
+    Arc::new(Mutex::new(None))
+}
+
+/// Stores the records converted by `connect_v0200_fenced`'s automatic
+/// reconciliation, replacing any records that were not taken earlier.
+pub(super) fn retain_startup_reconciled_runs(
+    slot: &StartupReconciledRuns,
+    records: Vec<ProgramRunRecord>,
+) {
+    *lock_unpoisoned(slot) = Some(records);
+}
+
+/// Program runs currently executing in this process.
+///
+/// Startup reconciliation must never convert a run that a live store in this
+/// process still owns, even when a second store opens the same database. The
+/// `ProfileOwner` profile-directory lock gives cross-process exclusivity, but it
+/// is not keyed to the database URL, so the store itself has to recognize its
+/// own in-flight runs.
+static LIVE_PROGRAM_RUN_IDS: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+
+fn live_program_run_ids() -> &'static Mutex<HashSet<String>> {
+    LIVE_PROGRAM_RUN_IDS.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+/// Per-store handle over the process-local live-run registry.
+///
+/// Clones share one scope; when the last owner drops its entries are removed, so
+/// a store that disappears without finishing a run no longer shields the row
+/// from the next startup reconciliation (which is how a process crash is
+/// modelled).
+#[derive(Debug)]
+pub(crate) struct LiveProgramRunScope {
+    run_ids: Mutex<HashSet<String>>,
+}
+
+impl LiveProgramRunScope {
+    fn new() -> Self {
+        Self {
+            run_ids: Mutex::new(HashSet::new()),
+        }
+    }
+
+    fn register(&self, run_id: &str) {
+        let mut local = lock_unpoisoned(&self.run_ids);
+        if local.insert(run_id.to_owned()) {
+            lock_unpoisoned(live_program_run_ids()).insert(run_id.to_owned());
+        }
+    }
+
+    fn release(&self, run_id: &str) {
+        let mut local = lock_unpoisoned(&self.run_ids);
+        if local.remove(run_id) {
+            lock_unpoisoned(live_program_run_ids()).remove(run_id);
+        }
+    }
+}
+
+impl Drop for LiveProgramRunScope {
+    fn drop(&mut self) {
+        let local = self
+            .run_ids
+            .get_mut()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if local.is_empty() {
+            return;
+        }
+        let mut global = lock_unpoisoned(live_program_run_ids());
+        for run_id in local.drain() {
+            global.remove(&run_id);
+        }
+    }
+}
+
+fn is_live_run(run_id: &str) -> bool {
+    lock_unpoisoned(live_program_run_ids()).contains(run_id)
+}
+
+pub(super) fn new_live_program_run_scope() -> Arc<LiveProgramRunScope> {
+    Arc::new(LiveProgramRunScope::new())
+}
 
 fn parse_classification(value: &str) -> Result<ProgramSubcommandClass> {
     match value {
@@ -66,8 +159,11 @@ fn map_row(row: SqliteRow) -> Result<ProgramRunRecord> {
 
 /// Reports whether a stored link still leaves the run open for recovery.
 ///
-/// Missing or malformed link JSON is treated as unresolved so a corrupted
-/// ledger row can never silently unblock a new write.
+/// Closing a link is fail-closed: it requires a non-empty `lastRecoveryRunId`
+/// and a `lastObservation` that is a recognized canonical terminal outcome.
+/// Empty, unknown, and non-canonical observations (`pending`, `OutcomeUnknown`,
+/// ...) all keep the link unresolved so a malformed row can never silently
+/// unblock a new write.
 fn link_is_unresolved(link_json: Option<&str>) -> bool {
     let Some(raw) = link_json else {
         return true;
@@ -82,11 +178,19 @@ fn link_is_unresolved(link_json: Option<&str>) -> bool {
         .get("lastRecoveryRunId")
         .and_then(serde_json::Value::as_str)
         .is_some_and(|value| !value.is_empty());
-    let observation_is_open = link
+    let observation_is_closed = link
         .get("lastObservation")
         .and_then(serde_json::Value::as_str)
-        .is_none_or(|value| OPEN_LAST_OBSERVATIONS.contains(&value));
-    !has_recovery_run || observation_is_open
+        .and_then(|value| ProgramOutcome::parse_canonical(value).ok())
+        .is_some_and(|outcome| {
+            !matches!(
+                outcome,
+                ProgramOutcome::OutcomeUnknown
+                    | ProgramOutcome::Interrupted
+                    | ProgramOutcome::LocalTimeout
+            )
+        });
+    !has_recovery_run || !observation_is_closed
 }
 
 /// Atomically closes every `STARTED` row orphaned by a previous process.
@@ -102,6 +206,11 @@ async fn reconcile(pool: &SqlitePool, finished_at: &str) -> Result<Vec<ProgramRu
     let mut reconciled = Vec::with_capacity(rows.len());
     for row in rows {
         let mut record = map_row(row)?;
+        // A run this process is still executing is not an orphan: never convert
+        // it, even when a second store opened the same database.
+        if is_live_run(&record.run_id) {
+            continue;
+        }
         let affected = sqlx::query(
             "UPDATE program_runs_v1 \
              SET state = 'FINISHED', outcome = 'outcome_unknown', finished_at = ? \
@@ -127,18 +236,41 @@ async fn reconcile(pool: &SqlitePool, finished_at: &str) -> Result<Vec<ProgramRu
     Ok(reconciled)
 }
 
-/// Closes leftover `STARTED` rows during `connect_v0200_fenced`, returning the
-/// number of runs converted to `FINISHED / outcome_unknown`.
+/// Closes leftover `STARTED` rows during `connect_v0200_fenced` and returns the
+/// runs converted to `FINISHED / outcome_unknown` so they can be audited.
 pub(super) async fn reconcile_leftover_started_runs(
     pool: &SqlitePool,
     finished_at: &str,
-) -> Result<usize> {
-    Ok(reconcile(pool, finished_at).await?.len())
+) -> Result<Vec<ProgramRunRecord>> {
+    reconcile(pool, finished_at).await
+}
+
+impl SqliteRuntimeStateStore {
+    /// Drains the records converted by the automatic startup reconciliation
+    /// performed inside [`SqliteRuntimeStateStore::connect_v0200_fenced`].
+    ///
+    /// Each record carries the exact pre-reconciliation field values with
+    /// `state = FINISHED`, `outcome = outcome_unknown`, and the process startup
+    /// `finished_at`, so the Task 8 runtime builder can emit one
+    /// `program.run.unknown` audit event per converted run. Draining keeps the
+    /// audit hand-off single-shot: a second call returns an empty vector.
+    pub async fn take_startup_reconciled_runs(&self) -> Vec<ProgramRunRecord> {
+        lock_unpoisoned(&self.startup_reconciled_runs)
+            .take()
+            .unwrap_or_default()
+    }
 }
 
 #[async_trait]
 impl ProgramRunStorePort for SqliteRuntimeStateStore {
     async fn insert_started(&self, record: ProgramRunRecord) -> Result<()> {
+        if record.state != ProgramRunState::Started {
+            bail!(
+                "insert_started requires a STARTED program run; run {} is {}",
+                record.run_id,
+                record.state.as_str()
+            );
+        }
         sqlx::query(
             "INSERT INTO program_runs_v1 (\
                  run_id, workspace_id, session_id, task_id, program_id, registry_digest, \
@@ -167,6 +299,9 @@ impl ProgramRunStorePort for SqliteRuntimeStateStore {
         .bind(&record.finished_at)
         .execute(&self.pool)
         .await?;
+        // Registered only once the row is durable: from now on a second store in
+        // this process must not mistake the in-flight run for a crash orphan.
+        self.live_program_runs.register(&record.run_id);
         Ok(())
     }
 
@@ -186,6 +321,9 @@ impl ProgramRunStorePort for SqliteRuntimeStateStore {
         .execute(&self.pool)
         .await?
         .rows_affected();
+        if affected == 1 {
+            self.live_program_runs.release(&update.run_id);
+        }
         Ok(affected == 1)
     }
 
@@ -205,7 +343,7 @@ impl ProgramRunStorePort for SqliteRuntimeStateStore {
                AND state = 'FINISHED' \
                AND (outcome = 'outcome_unknown' \
                     OR (classification = 'write' AND outcome IN ('interrupted', 'local_timeout'))) \
-             ORDER BY started_at DESC, rowid DESC"
+             ORDER BY started_at DESC, rowid DESC LIMIT {MAX_UNRESOLVED_SCAN}"
         ))
         .bind(workspace_id)
         .bind(session_id)
