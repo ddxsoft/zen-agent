@@ -1,0 +1,1345 @@
+use std::fs::OpenOptions;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, OnceLock};
+use std::time::Duration;
+
+use anyhow::Result;
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use sqlx::{sqlite::SqliteConnectOptions, Connection, SqliteConnection};
+use uuid::Uuid;
+use zen_agent_adapters::{
+    load_program_registry_from_toml, refresh_program_digest_in_toml,
+    validate_program_against_schema, InMemoryProtectedSecretBackend, ProgramRegistryLimits,
+    ProtectedProgramSecretResolver, SqliteRuntimeStateStore, StubChatModel,
+};
+use zen_agent_app::{
+    RespondApprovalOptions, RuntimeBuilder, SandboxRuntimeBootstrapConfig, SubmitPromptInput,
+    SubmitPromptResult, TrustedIngressContext, ZenAgentApp,
+};
+use zen_agent_core::{ApprovalProfileConfig, SandboxProfileConfig};
+use zen_agent_domain::{
+    ApprovalScope, ApprovalTtlPolicy, ProgramOutcome, ProgramRunState, ProgramSubcommandClass,
+    ToolCallCompletedPayload,
+};
+use zen_agent_ports::ProgramRunListFilter;
+
+const PROGRESS_SENTINEL: &str = "SENTINEL_V0301_PROGRESS_NEVER_LEAK";
+const IDEM_KEY_SENTINEL: &str = "idem-key-secret-v0301-9876543210";
+
+fn toml_str(raw: &str) -> String {
+    serde_json::to_string(raw).expect("valid UTF-8 string for TOML literal")
+}
+
+fn sha256_file_hex(path: &Path) -> String {
+    let bytes = std::fs::read(path).expect("read binary for sha256");
+    format!("sha256:{:x}", Sha256::digest(bytes))
+}
+
+fn compiled_fake_anim_template() -> &'static PathBuf {
+    static TEMPLATE: OnceLock<PathBuf> = OnceLock::new();
+    TEMPLATE.get_or_init(|| {
+        let dir = Box::leak(Box::new(
+            tempfile::tempdir().expect("tempdir for v0301 fake_anim"),
+        ));
+        let src = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests")
+            .join("fixtures")
+            .join("fake_anim.rs");
+        let bin_name = if cfg!(windows) {
+            "fake_anim_v0301_template.exe"
+        } else {
+            "fake_anim_v0301_template"
+        };
+        let out = dir.path().join(bin_name);
+        let rustc = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".to_owned());
+        let status = std::process::Command::new(rustc)
+            .arg("-O")
+            .arg(&src)
+            .arg("-o")
+            .arg(&out)
+            .status()
+            .expect("invoke rustc for fake_anim.rs");
+        assert!(status.success(), "rustc failed compiling fake_anim.rs");
+        out
+    })
+}
+
+fn copy_fake_anim(dest_dir: &Path, name: &str) -> PathBuf {
+    let filename = if cfg!(windows) {
+        format!("{name}.exe")
+    } else {
+        name.to_owned()
+    };
+    let target = dest_dir.join(filename);
+    std::fs::copy(compiled_fake_anim_template(), &target).expect("copy compiled fake_anim");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mut perms = std::fs::metadata(&target).unwrap().permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(&target, perms).unwrap();
+    }
+    target
+}
+
+fn exit_codes_toml(section: &str) -> String {
+    format!(
+        r#"
+[programs.{section}.exit_codes]
+"0" = "succeeded"
+"2" = "invalid"
+"3" = "auth_denied"
+"4" = "not_found"
+"5" = "conflict"
+"6" = "blocked"
+"7" = "service_unavailable"
+"8" = "outcome_unknown"
+"9" = "local_timeout"
+"10" = "approval_required"
+"130" = "interrupted"
+"#
+    )
+}
+
+fn write_recovery_program_toml(
+    section: &str,
+    display_name: &str,
+    exe_path: &Path,
+    sha256: &str,
+    timeout_secs: u64,
+    supports_idempotency_key: bool,
+    with_secret: bool,
+) -> String {
+    let exe_lit = toml_str(&exe_path.to_string_lossy());
+    let secret_block = if with_secret {
+        format!(
+            r#"
+[programs.{section}.secret_env]
+ANIMATION_CLI_TOKEN = "animation.token"
+"#
+        )
+    } else {
+        String::new()
+    };
+    format!(
+        r#"
+[programs.{section}]
+display_name = {display_lit}
+executable = {exe_lit}
+executable_sha256 = "{sha256}"
+cwd_relative = "."
+allowed_origins = ["local_interactive", "acp"]
+timeout_secs = {timeout_secs}
+max_output_bytes = 262144
+max_stdin_bytes = 65536
+max_file_size_bytes = 33554432
+prepend_args = ["--json"]
+denied_flags = ["--endpoint", "--actor", "--context", "--config-dir", "--token", "--allow-insecure", "--insecure", "--api-key", "--password"]
+pass_env_allowlist = ["HTTPS_PROXY"]
+network = []
+read_session_grant_allowed = true
+supports_idempotency_key = {supports_idempotency_key}
+reconcile_subcommand = "pipeline reconcile"
+recovery_subcommands = ["pipeline resume"]
+link_schema_version = "animation.zen.link/v1"
+
+[programs.{section}.link_fields]
+pipelineId = "/data/pipelineId"
+localOperationId = "/data/localOperationId"
+{secret_block}
+[programs.{section}.subcommands]
+"doctor" = "read"
+"pipeline status" = "read"
+"pipeline reconcile" = "read"
+"slow-progress" = "read"
+"shot generate" = "write"
+"pipeline resume" = "write"
+
+[programs.{section}.contract]
+envelope_mode = "json_envelope"
+schema_version_pointer = "/schemaVersion"
+expected_schema_prefix = "animation.cli."
+status_pointer = "/status"
+data_pointer = "/data"
+blocker_pointer = "/firstBlocker"
+error_pointer = "/error"
+next_actions_pointer = "/nextActions"
+{exit_codes}
+"#,
+        display_lit = toml_str(display_name),
+        exit_codes = exit_codes_toml(section),
+    )
+}
+
+fn local_ingress() -> TrustedIngressContext {
+    let addr = "127.0.0.1:50051".parse().unwrap();
+    let peer = "127.0.0.1:50052".parse().unwrap();
+    TrustedIngressContext::local_loopback_control_plane(addr, Some(peer)).unwrap()
+}
+
+async fn build_personal_app(
+    db_path: &Path,
+    profile_dir: &Path,
+    workspace_root: &Path,
+    secret_backend: InMemoryProtectedSecretBackend,
+) -> Result<ZenAgentApp> {
+    std::fs::create_dir_all(profile_dir)?;
+    std::fs::create_dir_all(workspace_root)?;
+    let ttl = ApprovalTtlPolicy::new(600, 28_800, 86_400)?;
+    let store = SqliteRuntimeStateStore::connect_v0200_fenced(db_path, ttl).await?;
+    let db_url = format!("sqlite://{}", db_path.to_string_lossy().replace('\\', "/"));
+    let resolver = Arc::new(ProtectedProgramSecretResolver::new(secret_backend));
+
+    let builder = RuntimeBuilder::sqlite_defaults()
+        .with_database_url(db_url)
+        .with_sqlite_runtime_state_store(store)
+        .with_workspace_root(workspace_root.to_path_buf())
+        .with_skill_discovery_tools_enabled(false)
+        .with_program_secret_resolver(resolver)
+        .with_sandbox_runtime_bootstrap(SandboxRuntimeBootstrapConfig {
+            profile_dir: profile_dir.to_path_buf(),
+            sandbox: SandboxProfileConfig::default_personal_native(),
+            approval: ApprovalProfileConfig::default_personal_supervised(),
+        });
+    Box::pin(builder.build_with_chat_model(StubChatModel)).await
+}
+
+async fn run_program(
+    app: &ZenAgentApp,
+    session_id: &str,
+    ingress: TrustedIngressContext,
+    payload: Value,
+    approve_scope: Option<ApprovalScope>,
+) -> Result<(Option<SubmitPromptResult>, Option<String>, Option<Value>, String)> {
+    let prompt = format!("tool:native.program.run {payload}");
+    let res = Box::pin(app.session().submit_prompt_from_ingress(
+        SubmitPromptInput {
+            session_id: session_id.to_owned(),
+            turn_id: None,
+            prompt_text: prompt,
+            skill_names: vec![],
+        },
+        ingress.clone(),
+    ))
+    .await;
+
+    let submitted = match res {
+        Ok(s) => s,
+        Err(err) => {
+            let events = app
+                .session()
+                .list_runtime_events_after(session_id.to_owned(), 0)
+                .await?;
+            let completed = events.into_iter().rev().find(|event| {
+                event.event_kind == "ToolCallCompleted"
+                    && serde_json::from_str::<ToolCallCompletedPayload>(&event.payload_json)
+                        .is_ok_and(|p| p.tool_name.starts_with("native.program.run"))
+            });
+            let tool_output = completed.and_then(|event| {
+                let payload: ToolCallCompletedPayload =
+                    serde_json::from_str(&event.payload_json).ok()?;
+                serde_json::from_str::<Value>(&payload.output_json).ok()
+            });
+            return Ok((None, None, tool_output, err.to_string()));
+        }
+    };
+
+    let task_id = if let Some(req_id) = submitted.approval_request_id.clone() {
+        let scope = approve_scope.unwrap_or_else(|| {
+            panic!("unexpected approval prompt for {payload}");
+        });
+        let approved = Box::pin(app.task().respond_approval_from_ingress(
+            req_id,
+            "approve".to_owned(),
+            "v0301 e2e approve".to_owned(),
+            RespondApprovalOptions {
+                requested_scope: Some(scope),
+                ..Default::default()
+            },
+            ingress,
+        ))
+        .await?;
+        approved.task_id
+    } else {
+        submitted.task_id.clone()
+    };
+
+    let tool_output = latest_program_output_for_task(app, session_id, &task_id).await?;
+    Ok((Some(submitted), Some(task_id), tool_output, String::new()))
+}
+
+async fn latest_program_output_for_task(
+    app: &ZenAgentApp,
+    session_id: &str,
+    task_id: &str,
+) -> Result<Option<Value>> {
+    let events = app
+        .session()
+        .list_runtime_events_after(session_id.to_owned(), 0)
+        .await?;
+    let completed = events.into_iter().rev().find(|event| {
+        event.event_kind == "ToolCallCompleted"
+            && serde_json::from_str::<ToolCallCompletedPayload>(&event.payload_json)
+                .is_ok_and(|p| p.task_id == task_id && p.tool_name.starts_with("native.program.run"))
+    });
+    Ok(completed.and_then(|event| {
+        let payload: ToolCallCompletedPayload = serde_json::from_str(&event.payload_json).ok()?;
+        serde_json::from_str::<Value>(&payload.output_json).ok()
+    }))
+}
+
+fn read_paid_submit_count(workspace: &Path) -> u64 {
+    let path = workspace.join(".fake-anim-state.json");
+    let Ok(raw) = std::fs::read_to_string(path) else {
+        return 0;
+    };
+    serde_json::from_str::<Value>(&raw)
+        .ok()
+        .and_then(|v| v.get("paid_submit_count").and_then(Value::as_u64))
+        .unwrap_or(0)
+}
+
+async fn wait_for_file(path: &Path, timeout: Duration) -> bool {
+    let deadline = tokio::time::Instant::now() + timeout;
+    while tokio::time::Instant::now() < deadline {
+        if path.is_file() {
+            return true;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    false
+}
+
+#[cfg(windows)]
+fn host_has_console() -> bool {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetConsoleProcessList(lpdw_process_list: *mut u32, dw_process_count: u32) -> u32;
+    }
+    let mut process_ids = [0u32; 2];
+    unsafe { GetConsoleProcessList(process_ids.as_mut_ptr(), process_ids.len() as u32) > 0 }
+}
+
+#[cfg(not(windows))]
+fn host_has_console() -> bool {
+    true
+}
+
+#[tokio::test]
+async fn e2e_write_requires_once_approval_even_with_read_session_grant_and_zero_writes_on_deny(
+) -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let bin_dir = dir.path().join("bin");
+    let workspace = dir.path().join("workspace");
+    let profile_dir = dir.path().join("profile");
+    std::fs::create_dir_all(&bin_dir)?;
+    std::fs::create_dir_all(&profile_dir)?;
+    let exe = copy_fake_anim(&bin_dir, "anim");
+    let sha = sha256_file_hex(&exe);
+    std::fs::write(
+        profile_dir.join("programs.toml"),
+        write_recovery_program_toml("anim", "Fake Anim", &exe, &sha, 30, false, false),
+    )?;
+
+    let app = build_personal_app(
+        &dir.path().join("db"),
+        &profile_dir,
+        &workspace,
+        InMemoryProtectedSecretBackend::default(),
+    )
+    .await?;
+    let session = app.session().start_session().await?;
+    let ingress = local_ingress();
+
+    // 1. Grant reusable Session scope for read subcommands.
+    let (_, _, read_out, err) = run_program(
+        &app,
+        &session.session_id,
+        ingress.clone(),
+        json!({"program_id": "anim", "argv": ["pipeline", "status"]}),
+        Some(ApprovalScope::Session),
+    )
+    .await?;
+    assert!(err.is_empty(), "{err}");
+    assert_eq!(read_out.unwrap()["outcome"], "succeeded");
+
+    // 2. Write still demands Once-only approval despite Session read grant.
+    let pending = Box::pin(app.session().submit_prompt_from_ingress(
+        SubmitPromptInput {
+            session_id: session.session_id.clone(),
+            turn_id: None,
+            prompt_text: format!(
+                "tool:native.program.run {}",
+                json!({"program_id": "anim", "argv": ["shot", "generate"]})
+            ),
+            skill_names: vec![],
+        },
+        ingress.clone(),
+    ))
+    .await?;
+    let req_id = pending
+        .approval_request_id
+        .expect("write must require approval even with Session read grant");
+    let req = app
+        .task()
+        .get_approval_request(req_id.clone())
+        .await?
+        .expect("approval snapshot");
+    let protocol = req.sandbox_approval.expect("sandbox approval protocol");
+    assert_eq!(
+        protocol.legal_scopes,
+        std::collections::BTreeSet::from([ApprovalScope::Once])
+    );
+    assert_eq!(
+        protocol.execution_summary.safe_action,
+        "native.program.run:anim:write"
+    );
+    let arg_shape: Value = serde_json::from_str(&protocol.execution_summary.argument_shape_json)?;
+    assert_eq!(arg_shape["classification"], "write");
+    assert!(arg_shape["intent_id"].as_str().is_some());
+
+    // 3. Deny -> zero side effects and zero STARTED ledger rows.
+    let _denied = Box::pin(app.task().respond_approval_from_ingress(
+        req_id,
+        "deny".to_owned(),
+        "operator denied paid write".to_owned(),
+        RespondApprovalOptions::default(),
+        ingress.clone(),
+    ))
+    .await?;
+    assert_eq!(read_paid_submit_count(&workspace), 0);
+    let runs_after_deny = app
+        .list_program_runs(ProgramRunListFilter {
+            session_id: Some(session.session_id.clone()),
+            program_id: Some("anim".to_owned()),
+            limit: 20,
+            ..ProgramRunListFilter::default()
+        })
+        .await?;
+    let write_runs_after_deny: Vec<_> = runs_after_deny
+        .iter()
+        .filter(|r| r.classification == ProgramSubcommandClass::Write)
+        .collect();
+    assert!(
+        write_runs_after_deny.is_empty(),
+        "denied write must leave zero write program_runs rows, got {write_runs_after_deny:?}"
+    );
+
+    // 4. Approve Once -> side effect increments once and ledger records FINISHED/succeeded.
+    let (_, _, write_out, err) = run_program(
+        &app,
+        &session.session_id,
+        ingress,
+        json!({"program_id": "anim", "argv": ["shot", "generate"]}),
+        Some(ApprovalScope::Once),
+    )
+    .await?;
+    assert!(err.is_empty(), "{err}");
+    let out = write_out.expect("approved write output");
+    assert_eq!(out["outcome"], "succeeded");
+    assert_eq!(read_paid_submit_count(&workspace), 1);
+    let runs_after_ok = app
+        .list_program_runs(ProgramRunListFilter {
+            session_id: Some(session.session_id),
+            program_id: Some("anim".to_owned()),
+            limit: 20,
+            ..ProgramRunListFilter::default()
+        })
+        .await?;
+    let write_runs_after_ok: Vec<_> = runs_after_ok
+        .into_iter()
+        .filter(|r| r.classification == ProgramSubcommandClass::Write)
+        .collect();
+    assert_eq!(write_runs_after_ok.len(), 1);
+    assert_eq!(write_runs_after_ok[0].state, ProgramRunState::Finished);
+    assert_eq!(write_runs_after_ok[0].outcome, Some(ProgramOutcome::Succeeded));
+    assert_eq!(
+        write_runs_after_ok[0].classification,
+        ProgramSubcommandClass::Write
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn e2e_read_polling_10x_no_repeat_reason_vs_write_requires_repeat_reason_and_write_mutex(
+) -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let bin_dir = dir.path().join("bin");
+    let workspace = dir.path().join("workspace");
+    let profile_dir = dir.path().join("profile");
+    std::fs::create_dir_all(&bin_dir)?;
+    std::fs::create_dir_all(&profile_dir)?;
+    let exe = copy_fake_anim(&bin_dir, "anim");
+    let sha = sha256_file_hex(&exe);
+    std::fs::write(
+        profile_dir.join("programs.toml"),
+        write_recovery_program_toml("anim", "Fake Anim", &exe, &sha, 30, false, false),
+    )?;
+
+    let app = build_personal_app(
+        &dir.path().join("db"),
+        &profile_dir,
+        &workspace,
+        InMemoryProtectedSecretBackend::default(),
+    )
+    .await?;
+    let session = app.session().start_session().await?;
+    let ingress = local_ingress();
+
+    // 1. Poll read command 10 consecutive times with identical argv & no repeat_reason.
+    for idx in 0..10 {
+        let approve = if idx == 0 {
+            Some(ApprovalScope::Session)
+        } else {
+            None
+        };
+        let (submitted, _, out, err) = run_program(
+            &app,
+            &session.session_id,
+            ingress.clone(),
+            json!({"program_id": "anim", "argv": ["pipeline", "status"]}),
+            approve,
+        )
+        .await?;
+        assert!(err.is_empty(), "poll #{idx} failed: {err}");
+        if idx > 0 {
+            assert!(submitted.unwrap().approval_request_id.is_none());
+        }
+        assert_eq!(out.unwrap()["outcome"], "succeeded");
+    }
+
+    // 2. First write succeeds; duplicate identical write without repeat_reason is blocked.
+    let (_, _, first_write, err) = run_program(
+        &app,
+        &session.session_id,
+        ingress.clone(),
+        json!({"program_id": "anim", "argv": ["shot", "generate"]}),
+        Some(ApprovalScope::Once),
+    )
+    .await?;
+    assert!(err.is_empty(), "{err}");
+    assert_eq!(first_write.unwrap()["outcome"], "succeeded");
+    assert_eq!(read_paid_submit_count(&workspace), 1);
+
+    let (_, _, dup_out, dup_err) = run_program(
+        &app,
+        &session.session_id,
+        ingress.clone(),
+        json!({"program_id": "anim", "argv": ["shot", "generate"]}),
+        Some(ApprovalScope::Once),
+    )
+    .await?;
+    let dup_text = format!("{dup_out:?} {dup_err}");
+    assert!(
+        dup_text.contains("program.repeat_reason_required"),
+        "expected repeat_reason_required, got: {dup_text}"
+    );
+    assert_eq!(read_paid_submit_count(&workspace), 1);
+
+    // 3. Passing repeat_reason allows the repeated write.
+    let (_, _, repeat_write, err) = run_program(
+        &app,
+        &session.session_id,
+        ingress.clone(),
+        json!({
+            "program_id": "anim",
+            "argv": ["shot", "generate"],
+            "repeat_reason": "re-render after lighting tweak"
+        }),
+        Some(ApprovalScope::Once),
+    )
+    .await?;
+    assert!(err.is_empty(), "{err}");
+    assert_eq!(repeat_write.unwrap()["outcome"], "succeeded");
+    assert_eq!(read_paid_submit_count(&workspace), 2);
+
+    // 4. Write mutex (`program.write_in_flight`) blocks an overlapping write in
+    //    the same `(workspace, session, program)` scope while allowing read polling
+    //    with `write_in_flight = true`, then unblocks once the guard is released.
+    let session_rec = app
+        .session()
+        .get_session(session.session_id.clone())
+        .await?
+        .expect("session snapshot");
+    let lock_guard = app.hold_program_write_lock_for_test(
+        &session_rec.workspace_id,
+        &session.session_id,
+        "anim",
+    )?;
+    let (_, _, inflight_out, inflight_err) = run_program(
+        &app,
+        &session.session_id,
+        ingress.clone(),
+        json!({
+            "program_id": "anim",
+            "argv": ["shot", "generate"],
+            "repeat_reason": "blocked while in flight"
+        }),
+        None,
+    )
+    .await?;
+    let inflight_text = format!("{inflight_out:?} {inflight_err}");
+    assert!(
+        inflight_text.contains("program.write_in_flight"),
+        "expected program.write_in_flight, got: {inflight_text}"
+    );
+    assert_eq!(read_paid_submit_count(&workspace), 2);
+
+    let (_, _, read_during_write, err) = run_program(
+        &app,
+        &session.session_id,
+        ingress.clone(),
+        json!({"program_id": "anim", "argv": ["pipeline", "status"]}),
+        None,
+    )
+    .await?;
+    assert!(err.is_empty(), "{err}");
+    assert_eq!(read_during_write.unwrap()["write_in_flight"], true);
+
+    drop(lock_guard);
+    let (_, _, after_release, err) = run_program(
+        &app,
+        &session.session_id,
+        ingress,
+        json!({
+            "program_id": "anim",
+            "argv": ["shot", "generate"],
+            "repeat_reason": "after write mutex release"
+        }),
+        Some(ApprovalScope::Once),
+    )
+    .await?;
+    assert!(err.is_empty(), "{err}");
+    let after_release = after_release.expect("released write output");
+    assert_eq!(after_release["outcome"], "succeeded");
+    assert_eq!(after_release["write_in_flight"], false);
+    assert_eq!(read_paid_submit_count(&workspace), 3);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn e2e_crash_restart_started_becomes_unknown_blocks_new_write_reconciles_and_resumes_zero_duplicate_pay(
+) -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let bin_dir = dir.path().join("bin");
+    let workspace = dir.path().join("workspace");
+    let profile_dir = dir.path().join("profile");
+    let db_dir = dir.path().join("db");
+    std::fs::create_dir_all(&bin_dir)?;
+    std::fs::create_dir_all(&profile_dir)?;
+    let exe = copy_fake_anim(&bin_dir, "anim");
+    let sha = sha256_file_hex(&exe);
+    std::fs::write(
+        profile_dir.join("programs.toml"),
+        write_recovery_program_toml("anim", "Fake Anim", &exe, &sha, 30, false, false),
+    )?;
+
+    let app1 = build_personal_app(
+        &db_dir,
+        &profile_dir,
+        &workspace,
+        InMemoryProtectedSecretBackend::default(),
+    )
+    .await?;
+    let session = app1.session().start_session().await?;
+    let session_rec = app1
+        .session()
+        .get_session(session.session_id.clone())
+        .await?
+        .expect("started session");
+    let registry = load_program_registry_from_toml(
+        &profile_dir.join("programs.toml"),
+        ProgramRegistryLimits::default(),
+    )?;
+
+    // Simulate an in-flight paid write where the host crashed right after committing STARTED
+    // and spawning the child (paid_submit_count == 1 persisted by the child).
+    std::fs::write(
+        workspace.join(".fake-anim-state.json"),
+        json!({
+            "paid_submit_count": 1,
+            "pipelineId": "pipe_v0301",
+            "localOperationId": "op_v0301",
+            "idempotency_key_provided": false
+        })
+        .to_string(),
+    )?;
+    let prior_run_id = "run_crashed_prior_31";
+    let prior_intent_id = "intent_crash_31";
+    let sqlite_file = db_dir.join("runtime-v0200.sqlite3");
+    let mut raw_conn = SqliteConnection::connect_with(
+        &SqliteConnectOptions::new().filename(&sqlite_file),
+    )
+    .await?;
+    sqlx::query(
+        "INSERT INTO program_runs_v1 (\
+            run_id, workspace_id, session_id, task_id, program_id, registry_digest, \
+            subcommand, classification, argv_json, argv_digest, intent_id, recovery_of, \
+            state, outcome, exit_code, elapsed_ms, link_json, started_at, finished_at\
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 'STARTED', NULL, NULL, NULL, NULL, ?, NULL)",
+    )
+    .bind(prior_run_id)
+    .bind(&session_rec.workspace_id)
+    .bind(&session.session_id)
+    .bind("task-crashed-31")
+    .bind("anim")
+    .bind(registry.registry_digest.as_str())
+    .bind("shot generate")
+    .bind("write")
+    .bind("[\"anim\",\"--json\",\"shot\",\"generate\"]")
+    .bind(zen_agent_domain::canonical_argv_digest(&["shot".to_owned(), "generate".to_owned()]).as_str())
+    .bind(prior_intent_id)
+    .bind("2026-12-14T00:00:00Z")
+    .execute(&mut raw_conn)
+    .await?;
+    drop(raw_conn);
+    drop(app1);
+
+    // Restart app2 on the same fenced DB -> orphaned STARTED must become FINISHED/outcome_unknown.
+    let app2 = build_personal_app(
+        &db_dir,
+        &profile_dir,
+        &workspace,
+        InMemoryProtectedSecretBackend::default(),
+    )
+    .await?;
+    let runs_after_restart = app2
+        .list_program_runs(ProgramRunListFilter {
+            workspace_id: Some(session_rec.workspace_id.clone()),
+            session_id: Some(session.session_id.clone()),
+            program_id: Some("anim".to_owned()),
+            limit: 20,
+            ..ProgramRunListFilter::default()
+        })
+        .await?;
+    let prior = runs_after_restart
+        .iter()
+        .find(|run| run.run_id == prior_run_id)
+        .expect("prior run retained in ledger");
+    assert_eq!(prior.state, ProgramRunState::Finished);
+    assert_eq!(prior.outcome, Some(ProgramOutcome::OutcomeUnknown));
+
+    let events_after_restart = app2
+        .session()
+        .list_runtime_events_after(session.session_id.clone(), 0)
+        .await?;
+    assert!(
+        events_after_restart.iter().any(|ev| {
+            ev.event_kind == "program.run.unknown" && ev.payload_json.contains(prior_run_id)
+        }),
+        "startup reconciliation must emit program.run.unknown"
+    );
+
+    let ingress = local_ingress();
+    // 1. Direct new write is blocked by program.reconcile_required.
+    let (_, _, blocked_out, blocked_err) = run_program(
+        &app2,
+        &session.session_id,
+        ingress.clone(),
+        json!({"program_id": "anim", "argv": ["shot", "generate"]}),
+        None,
+    )
+    .await?;
+    let blocked_text = format!("{blocked_out:?} {blocked_err}");
+    assert!(
+        blocked_text.contains("program.reconcile_required"),
+        "expected reconcile_required, got: {blocked_text}"
+    );
+    assert_eq!(read_paid_submit_count(&workspace), 1);
+
+    // 2. Recovery write without prior intent_id (or wrong intent_id) is blocked by program.intent_required.
+    for payload in [
+        json!({"program_id": "anim", "argv": ["pipeline", "resume"]}),
+        json!({"program_id": "anim", "argv": ["pipeline", "resume"], "intent_id": "intent_wrong"}),
+    ] {
+        let (_, _, intent_out, intent_err) =
+            run_program(&app2, &session.session_id, ingress.clone(), payload, None).await?;
+        let text = format!("{intent_out:?} {intent_err}");
+        assert!(
+            text.contains("program.intent_required"),
+            "expected intent_required, got: {text}"
+        );
+    }
+    assert_eq!(read_paid_submit_count(&workspace), 1);
+
+    // 3. Run read-only `pipeline reconcile` -> server binds recovery_of, backfills link_json, and unblocks.
+    let (_, _, rec_out, rec_err) = run_program(
+        &app2,
+        &session.session_id,
+        ingress.clone(),
+        json!({"program_id": "anim", "argv": ["pipeline", "reconcile"]}),
+        Some(ApprovalScope::Once),
+    )
+    .await?;
+    assert!(rec_err.is_empty(), "{rec_err}");
+    let rec_out = rec_out.expect("reconcile output");
+    assert_eq!(rec_out["outcome"], "succeeded");
+    assert_eq!(rec_out["recovery_of"], prior_run_id);
+    assert_eq!(rec_out["intent_id"], prior_intent_id);
+    assert_eq!(read_paid_submit_count(&workspace), 1);
+
+    let runs_after_reconcile = app2
+        .list_program_runs(ProgramRunListFilter {
+            session_id: Some(session.session_id.clone()),
+            program_id: Some("anim".to_owned()),
+            limit: 20,
+            ..ProgramRunListFilter::default()
+        })
+        .await?;
+    let reconcile_run_id = rec_out["run_id"].as_str().expect("reconcile run_id");
+    let reconcile_rec = runs_after_reconcile
+        .iter()
+        .find(|r| r.run_id == reconcile_run_id)
+        .expect("reconcile run record");
+    assert_eq!(reconcile_rec.recovery_of.as_deref(), Some(prior_run_id));
+    let updated_prior = runs_after_reconcile
+        .iter()
+        .find(|r| r.run_id == prior_run_id)
+        .expect("updated prior run");
+    let link_val: Value =
+        serde_json::from_str(updated_prior.link_json.as_deref().expect("backfilled link_json"))?;
+    assert_eq!(link_val["lastObservation"], "succeeded");
+    assert_eq!(link_val["lastRecoveryRunId"], reconcile_run_id);
+
+    // 4. Resume with original intent_id -> idempotent completion with ZERO duplicate paid writes.
+    let (_, _, resume_out, resume_err) = run_program(
+        &app2,
+        &session.session_id,
+        ingress,
+        json!({
+            "program_id": "anim",
+            "argv": ["pipeline", "resume"],
+            "intent_id": prior_intent_id
+        }),
+        Some(ApprovalScope::Once),
+    )
+    .await?;
+    assert!(resume_err.is_empty(), "{resume_err}");
+    let resume_out = resume_out.expect("resume output");
+    assert_eq!(resume_out["outcome"], "succeeded");
+    assert_eq!(resume_out["envelope"]["data"]["resumed"], true);
+    assert_eq!(read_paid_submit_count(&workspace), 1);
+
+    let events = app2
+        .session()
+        .list_runtime_events_after(session.session_id.clone(), 0)
+        .await?;
+    assert!(events
+        .iter()
+        .any(|e| e.event_kind == "program.reconcile.required"));
+    assert!(events.iter().any(|e| e.event_kind == "program.run.recovered"));
+
+    // 5. Team edition denies list_program_runs explicitly with `program.team_edition_denied`.
+    let team_db = dir.path().join("team.sqlite3");
+    let team_url = format!("sqlite://{}", team_db.to_string_lossy().replace('\\', "/"));
+    let team_policy_path = dir.path().join("team-risk-policy.toml");
+    std::fs::write(
+        &team_policy_path,
+        "schema_revision = 1\n\n[risk]\nread_workspace = \"allow\"\nwrite_workspace = \"allow\"\nexecute_process = \"approve_session\"\nexternal_mutation = \"approve_once\"\nsensitive_shared = \"approve_maintainer\"\n",
+    )?;
+    let team_app = Box::pin(
+        RuntimeBuilder::sqlite_defaults()
+            .with_database_url(team_url)
+            .with_workspace_root(dir.path().join("team-ws"))
+            .with_team_enforced(true)
+            .with_team_risk_policy_path(team_policy_path)
+            .build(),
+    )
+    .await?;
+    let team_err = team_app
+        .list_program_runs(ProgramRunListFilter::default())
+        .await
+        .expect_err("team edition must deny list_program_runs")
+        .to_string();
+    assert!(
+        team_err.contains("program.team_edition_denied"),
+        "expected team_edition_denied, got: {team_err}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn e2e_write_timeout_becomes_outcome_unknown_and_idempotency_key_enforcement() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let bin_dir = dir.path().join("bin");
+    let workspace = dir.path().join("workspace");
+    let profile_dir = dir.path().join("profile");
+    let db_dir = dir.path().join("db");
+    std::fs::create_dir_all(&bin_dir)?;
+    std::fs::create_dir_all(&profile_dir)?;
+    let exe = copy_fake_anim(&bin_dir, "anim");
+    let sha = sha256_file_hex(&exe);
+    let toml_text = format!(
+        "{}\n{}",
+        write_recovery_program_toml("anim-short", "Short Timeout Anim", &exe, &sha, 1, false, false),
+        write_recovery_program_toml("anim-idem", "Idempotent Anim", &exe, &sha, 30, true, false),
+    );
+    std::fs::write(profile_dir.join("programs.toml"), toml_text)?;
+
+    let app = build_personal_app(
+        &db_dir,
+        &profile_dir,
+        &workspace,
+        InMemoryProtectedSecretBackend::default(),
+    )
+    .await?;
+    let ingress = local_ingress();
+
+    // 1. Write timeout converts to outcome_unknown + next_read + blocks follow-up writes.
+    let s1 = app.session().start_session().await?;
+    let (_, _, timeout_out, timeout_err) = run_program(
+        &app,
+        &s1.session_id,
+        ingress.clone(),
+        json!({
+            "program_id": "anim-short",
+            "argv": ["shot", "generate", "--hang-ms", "5000"]
+        }),
+        Some(ApprovalScope::Once),
+    )
+    .await?;
+    assert!(timeout_err.is_empty(), "{timeout_err}");
+    let timeout_out = timeout_out.expect("timed-out write projection");
+    assert_eq!(timeout_out["outcome"], "outcome_unknown");
+    assert_eq!(timeout_out["timed_out"], true);
+    assert_eq!(timeout_out["next_read"], "pipeline reconcile");
+
+    let (_, _, blocked_out, blocked_err) = run_program(
+        &app,
+        &s1.session_id,
+        ingress.clone(),
+        json!({"program_id": "anim-short", "argv": ["shot", "generate"]}),
+        None,
+    )
+    .await?;
+    assert!(
+        format!("{blocked_out:?} {blocked_err}").contains("program.reconcile_required"),
+        "write timeout must block follow-up write until reconciled"
+    );
+
+    // 2. Idempotency key enforcement: rejected when unsupported, appended and redacted when supported.
+    let s2 = app.session().start_session().await?;
+    let (_, _, unsup_out, unsup_err) = run_program(
+        &app,
+        &s2.session_id,
+        ingress.clone(),
+        json!({
+            "program_id": "anim-short",
+            "argv": ["shot", "generate"],
+            "idempotency_key": IDEM_KEY_SENTINEL
+        }),
+        None,
+    )
+    .await?;
+    let unsup_text = format!("{unsup_out:?} {unsup_err}");
+    assert!(
+        unsup_text.contains("program.idempotency_unsupported"),
+        "expected idempotency_unsupported, got: {unsup_text}"
+    );
+
+    let pending_idem = Box::pin(app.session().submit_prompt_from_ingress(
+        SubmitPromptInput {
+            session_id: s2.session_id.clone(),
+            turn_id: None,
+            prompt_text: format!(
+                "tool:native.program.run {}",
+                json!({
+                    "program_id": "anim-idem",
+                    "argv": ["shot", "generate"],
+                    "idempotency_key": IDEM_KEY_SENTINEL
+                })
+            ),
+            skill_names: vec![],
+        },
+        ingress.clone(),
+    ))
+    .await?;
+    let req_id = pending_idem
+        .approval_request_id
+        .expect("idempotent write approval request");
+    let snap = app
+        .task()
+        .get_approval_request(req_id.clone())
+        .await?
+        .expect("approval snapshot");
+    let shape = &snap
+        .sandbox_approval
+        .expect("sandbox protocol")
+        .execution_summary
+        .argument_shape_json;
+    assert!(!shape.contains(IDEM_KEY_SENTINEL));
+    assert!(shape.contains("idem-k..."));
+
+    let approved = Box::pin(app.task().respond_approval_from_ingress(
+        req_id,
+        "approve".to_owned(),
+        "approve idempotent write".to_owned(),
+        RespondApprovalOptions {
+            requested_scope: Some(ApprovalScope::Once),
+            ..Default::default()
+        },
+        ingress,
+    ))
+    .await?;
+    let idem_out = latest_program_output_for_task(&app, &s2.session_id, &approved.task_id)
+        .await?
+        .expect("idempotent write output");
+    assert_eq!(idem_out["outcome"], "succeeded");
+    assert_eq!(idem_out["envelope"]["data"]["idempotencyKeyProvided"], true);
+
+    let runs = app
+        .list_program_runs(ProgramRunListFilter {
+            session_id: Some(s2.session_id.clone()),
+            program_id: Some("anim-idem".to_owned()),
+            limit: 20,
+            ..ProgramRunListFilter::default()
+        })
+        .await?;
+    assert_eq!(runs.len(), 1);
+    assert!(!runs[0].argv_json.contains(IDEM_KEY_SENTINEL));
+    assert!(
+        !runs[0]
+            .link_json
+            .as_deref()
+            .unwrap_or_default()
+            .contains(IDEM_KEY_SENTINEL)
+    );
+    let events = app
+        .session()
+        .list_runtime_events_after(s2.session_id, 0)
+        .await?;
+    for ev in events
+        .iter()
+        .filter(|e| e.event_kind.starts_with("program.run."))
+    {
+        assert!(
+            !ev.payload_json.contains(IDEM_KEY_SENTINEL),
+            "raw idempotency_key leaked into {} audit event: {}",
+            ev.event_kind,
+            ev.payload_json
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn e2e_stderr_progress_streaming_redacted_and_graceful_interrupt_exit_130() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let bin_dir = dir.path().join("bin");
+    let workspace = dir.path().join("workspace");
+    let profile_dir = dir.path().join("profile");
+    let db_dir = dir.path().join("db");
+    std::fs::create_dir_all(&bin_dir)?;
+    std::fs::create_dir_all(&profile_dir)?;
+    let exe = copy_fake_anim(&bin_dir, "anim");
+    let sha = sha256_file_hex(&exe);
+    std::fs::write(
+        profile_dir.join("programs.toml"),
+        write_recovery_program_toml("anim", "Progress Anim", &exe, &sha, 30, false, true),
+    )?;
+
+    let secret_backend = InMemoryProtectedSecretBackend::default();
+    let resolver = ProtectedProgramSecretResolver::new(secret_backend.clone());
+    resolver
+        .store_secret("animation.token", PROGRESS_SENTINEL)
+        .await?;
+
+    let app = build_personal_app(&db_dir, &profile_dir, &workspace, secret_backend).await?;
+    let session = app.session().start_session().await?;
+    let ingress = local_ingress();
+
+    // Establish reusable Session read grant so slow-progress executes directly inside an active turn.
+    let (_, _, doc_out, doc_err) = run_program(
+        &app,
+        &session.session_id,
+        ingress.clone(),
+        json!({"program_id": "anim", "argv": ["doctor"]}),
+        Some(ApprovalScope::Session),
+    )
+    .await?;
+    assert!(doc_err.is_empty(), "{doc_err}");
+    assert_eq!(doc_out.unwrap()["outcome"], "succeeded");
+
+    let app_run = app.clone();
+    let session_id = session.session_id.clone();
+    let turn_handle = tokio::spawn(async move {
+        Box::pin(app_run.session().submit_prompt_from_ingress(
+            SubmitPromptInput {
+                session_id,
+                turn_id: None,
+                prompt_text: format!(
+                    "tool:native.program.run {}",
+                    json!({"program_id": "anim", "argv": ["slow-progress"]})
+                ),
+                skill_names: vec![],
+            },
+            ingress,
+        ))
+        .await
+    });
+
+    assert!(
+        wait_for_file(
+            &workspace.join(".fake-anim-slow-started"),
+            Duration::from_secs(10),
+        )
+        .await,
+        "slow-progress never started"
+    );
+
+    // Wait until at least one redacted ProgramRunProgress event arrives in the journal.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        let events = app
+            .session()
+            .list_runtime_events_after(session.session_id.clone(), 0)
+            .await?;
+        if events.iter().any(|e| e.event_kind == "program.run.progress") {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "expected at least one program.run.progress event"
+        );
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+
+    // Cancel active turn -> native adapter triggers two-phase graceful interrupt.
+    let cancel_result = app
+        .session()
+        .cancel_active_session_turn(
+            session.session_id.clone(),
+            "e2e slow-progress interrupt".to_owned(),
+            Uuid::new_v4().to_string(),
+        )
+        .await?;
+    assert!(cancel_result.is_some(), "expected active turn to cancel");
+
+    let _turn_res = tokio::time::timeout(Duration::from_secs(20), turn_handle)
+        .await
+        .expect("cancelled turn did not complete within 20s")?;
+
+    let events = app
+        .session()
+        .list_runtime_events_after(session.session_id.clone(), 0)
+        .await?;
+    let progress_events: Vec<_> = events
+        .iter()
+        .filter(|e| e.event_kind == "program.run.progress")
+        .collect();
+    assert!(!progress_events.is_empty());
+    for ev in progress_events {
+        assert!(!ev.payload_json.contains(PROGRESS_SENTINEL));
+        assert!(ev.payload_json.contains("line_redacted"));
+    }
+
+    let runs = app
+        .list_program_runs(ProgramRunListFilter {
+            session_id: Some(session.session_id.clone()),
+            program_id: Some("anim".to_owned()),
+            limit: 20,
+            ..ProgramRunListFilter::default()
+        })
+        .await?;
+    let slow_run = runs
+        .iter()
+        .find(|r| r.subcommand == "slow-progress")
+        .expect("slow-progress run row");
+    assert_eq!(slow_run.state, ProgramRunState::Finished);
+    assert_eq!(slow_run.outcome, Some(ProgramOutcome::Interrupted));
+    if host_has_console() {
+        assert_eq!(slow_run.exit_code, Some(130));
+        assert!(workspace.join(".fake-anim-interrupted").is_file());
+    }
+
+    drop(app);
+    for suffix in ["", "-wal", "-shm"] {
+        let candidate = db_dir.join(format!("runtime-v0200.sqlite3{suffix}"));
+        if candidate.is_file() {
+            let raw = std::fs::read(&candidate)?;
+            assert!(
+                !raw.windows(PROGRESS_SENTINEL.len())
+                    .any(|w| w == PROGRESS_SENTINEL.as_bytes()),
+                "progress sentinel leaked into {}",
+                candidate.display()
+            );
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn e2e_cli_validate_schema_conflict_detection_and_refresh_digest_atomic_update() -> Result<()>
+{
+    let dir = tempfile::tempdir()?;
+    let bin_dir = dir.path().join("bin");
+    let workspace = dir.path().join("workspace");
+    let profile_dir = dir.path().join("profile");
+    let db_dir = dir.path().join("db");
+    std::fs::create_dir_all(&bin_dir)?;
+    std::fs::create_dir_all(&profile_dir)?;
+
+    let exe = copy_fake_anim(&bin_dir, "anim");
+    let sha_v1 = sha256_file_hex(&exe);
+    let exe_lit = toml_str(&exe.to_string_lossy());
+    let toml_path = profile_dir.join("programs.toml");
+    let schema_path = dir.path().join("command-schema.json");
+
+    std::fs::write(
+        &schema_path,
+        json!({
+            "commands": [
+                {"path": ["doctor"], "sideEffects": "none"},
+                {"path": ["pipeline", "status"], "readOnly": true},
+                {"path": ["pipeline", "reconcile"], "readOnly": true},
+                {"path": ["operation", "reconcile"], "sideEffects": "write"},
+                {"path": ["shot", "generate"], "mutating": true},
+                {"path": ["pipeline", "resume"], "mutating": true}
+            ]
+        })
+        .to_string(),
+    )?;
+
+    let render_toml = |sha: &str, op_reconcile_class: &str| {
+        format!(
+            r#"
+[programs.anim]
+display_name = "Ops Anim"
+executable = {exe_lit}
+executable_sha256 = "{sha}"
+cwd_relative = "."
+allowed_origins = ["local_interactive"]
+timeout_secs = 30
+max_output_bytes = 262144
+max_stdin_bytes = 65536
+prepend_args = ["--json"]
+denied_flags = ["--endpoint", "--actor", "--context", "--config-dir", "--token", "--allow-insecure", "--insecure", "--api-key", "--password"]
+
+[programs.anim.subcommands]
+"doctor" = "read"
+"pipeline status" = "read"
+"pipeline reconcile" = "read"
+"operation reconcile" = "{op_reconcile_class}"
+"shot generate" = "write"
+"pipeline resume" = "write"
+
+[programs.anim.contract]
+envelope_mode = "json_envelope"
+schema_version_pointer = "/schemaVersion"
+expected_schema_prefix = "animation.cli."
+status_pointer = "/status"
+data_pointer = "/data"
+{exit_codes}
+"#,
+        exit_codes = exit_codes_toml("anim"),
+        )
+    };
+
+    // 1. Detect classification conflict (`operation reconcile` configured as `read`, schema says `write`).
+    std::fs::write(&toml_path, render_toml(&sha_v1, "read"))?;
+    let conflict = validate_program_against_schema(&toml_path, "anim", &schema_path)?;
+    assert!(!conflict.ok);
+    assert_eq!(conflict.classification_conflicts.len(), 1);
+    assert_eq!(
+        conflict.classification_conflicts[0].subcommand,
+        "operation reconcile"
+    );
+    assert_eq!(conflict.classification_conflicts[0].configured, "read");
+    assert_eq!(
+        conflict.classification_conflicts[0].schema_expected,
+        "write"
+    );
+
+    // Fix classification and verify valid report.
+    std::fs::write(&toml_path, render_toml(&sha_v1, "write"))?;
+    let valid = validate_program_against_schema(&toml_path, "anim", &schema_path)?;
+    assert!(valid.ok, "{valid:?}");
+
+    // 2. Run v1 binary -> upgrade binary -> verify tamper fails -> refresh_program_digest_in_toml -> reload & run v2.
+    let app1 = build_personal_app(
+        &db_dir,
+        &profile_dir,
+        &workspace,
+        InMemoryProtectedSecretBackend::default(),
+    )
+    .await?;
+    let s1 = app1.session().start_session().await?;
+    let ingress = local_ingress();
+    let (_, _, doc1, err1) = run_program(
+        &app1,
+        &s1.session_id,
+        ingress.clone(),
+        json!({"program_id": "anim", "argv": ["doctor"]}),
+        Some(ApprovalScope::Once),
+    )
+    .await?;
+    assert!(err1.is_empty(), "{err1}");
+    assert_eq!(doc1.unwrap()["outcome"], "succeeded");
+
+    {
+        let mut f = OpenOptions::new().append(true).open(&exe)?;
+        f.write_all(b"\n/*v2*/\n")?;
+        f.sync_all()?;
+    }
+    let sha_v2 = sha256_file_hex(&exe);
+    assert_ne!(sha_v1, sha_v2);
+
+    let (_, _, stale_out, stale_err) = run_program(
+        &app1,
+        &s1.session_id,
+        ingress.clone(),
+        json!({"program_id": "anim", "argv": ["doctor"]}),
+        None,
+    )
+    .await?;
+    assert!(
+        format!("{stale_out:?} {stale_err}").contains("program.executable_changed"),
+        "unrefreshed binary update must fail closed"
+    );
+    drop(app1);
+
+    let refreshed = refresh_program_digest_in_toml(&toml_path, "anim")?;
+    assert!(refreshed.changed);
+    assert_eq!(refreshed.old_sha256, sha_v1);
+    assert_eq!(refreshed.new_sha256, sha_v2);
+
+    let reloaded_reg =
+        load_program_registry_from_toml(&toml_path, ProgramRegistryLimits::default())?;
+    assert!(
+        reloaded_reg.diagnostics.is_empty(),
+        "reloaded registry diagnostics: {:?}",
+        reloaded_reg.diagnostics
+    );
+    assert_eq!(
+        reloaded_reg
+            .programs
+            .get("anim")
+            .expect("anim registration")
+            .executable_sha256
+            .as_str(),
+        sha_v2
+    );
+
+    let app2 = build_personal_app(
+        &db_dir,
+        &profile_dir,
+        &workspace,
+        InMemoryProtectedSecretBackend::default(),
+    )
+    .await?;
+    let s2 = app2.session().start_session().await?;
+    let (_, _, doc2, err2) = run_program(
+        &app2,
+        &s2.session_id,
+        ingress,
+        json!({"program_id": "anim", "argv": ["doctor"]}),
+        Some(ApprovalScope::Once),
+    )
+    .await?;
+    assert!(err2.is_empty(), "{err2}");
+    assert_eq!(doc2.unwrap()["outcome"], "succeeded");
+    Ok(())
+}

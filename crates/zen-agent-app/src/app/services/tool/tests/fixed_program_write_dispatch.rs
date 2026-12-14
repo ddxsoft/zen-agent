@@ -1197,3 +1197,86 @@ async fn fixed_program_failed_reconcile_stays_blocked_and_recovery_intent_binds_
     );
     Ok(())
 }
+
+/// Real concurrent two-task test: while a spawned write is executing, a second
+/// overlapping write in the same `(workspace, session, program)` is rejected
+/// with `program.write_in_flight` at both admission and dispatch.
+#[tokio::test]
+async fn fixed_program_write_mutex_rejects_overlapping_spawned_write() -> Result<()> {
+    let sleep_cmd = if cfg!(windows) {
+        "%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe -NoProfile -NonInteractive -Command \"Start-Sleep -Seconds 15\"\r\n"
+    } else {
+        "sleep 15\n"
+    };
+    let harness = build_harness(|_exe, witness| {
+        go_script(witness, 0, "[]", sleep_cmd)
+    })
+    .await?;
+    let pending_a = harness
+        .call(&["shot", "generate"], serde_json::json!({}), false)
+        .await?;
+    let req_a = pending_a.request_id.expect("req_a approval");
+    let pending_b = harness
+        .call(&["shot", "generate"], serde_json::json!({}), false)
+        .await?;
+    let req_b = pending_b.request_id.expect("req_b approval");
+    harness.approve_request(&req_a).await?;
+    harness.approve_request(&req_b).await?;
+    let cont_a = harness
+        .service()
+        .resume_registered_for_test(&req_a)
+        .await?;
+    let cont_b = harness
+        .service()
+        .resume_registered_for_test(&req_b)
+        .await?;
+
+    let registry = TurnCancellationRegistry::new(4);
+    let context = registry.register(
+        TurnKey {
+            session_id: harness.fixture.session.session_id.0.to_string(),
+            turn_id: "turn-task10-mutex".to_owned(),
+        },
+        harness.fixture.task.task_id.0.to_string(),
+    )?;
+    let token = context.cancellation_token();
+    let dispatch_a = harness.dispatch_with_turn_context(cont_a, Some(&context));
+    tokio::pin!(dispatch_a);
+
+    let overlap_check = async {
+        while harness.witness_lines().is_empty() {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        // Admission rejects overlapping write while child A is in flight.
+        let overlapped_admit = harness
+            .call(&["shot", "generate"], serde_json::json!({}), false)
+            .await
+            .expect("admit check");
+        assert_eq!(overlapped_admit.admission, "rejected");
+        assert!(
+            overlapped_admit
+                .error
+                .as_deref()
+                .unwrap_or_default()
+                .contains("program.write_in_flight")
+        );
+        // Dispatch-time TOCTOU guard also rejects pre-approved continuation B.
+        let dispatch_b_err = harness
+            .dispatch(cont_b)
+            .await
+            .expect_err("concurrent dispatch must fail with write_in_flight")
+            .to_string();
+        assert!(dispatch_b_err.contains("program.write_in_flight"));
+        token.cancel();
+    };
+
+    tokio::select! {
+        res = &mut dispatch_a => {
+            panic!("first write finished before overlap check: {res:?}");
+        }
+        _ = overlap_check => {}
+    }
+    let out_a = dispatch_a.await?;
+    assert_eq!(out_a["outcome"], "interrupted");
+    Ok(())
+}

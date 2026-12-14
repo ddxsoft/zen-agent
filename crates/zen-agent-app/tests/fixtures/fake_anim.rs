@@ -1,7 +1,10 @@
 use std::env;
-use std::fs::File;
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
+use std::path::Path;
 use std::process;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 fn json_escape(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len() + 2);
@@ -52,12 +55,151 @@ fn status_for_exit_code(code: i32) -> &'static str {
     }
 }
 
+const STATE_FILE: &str = ".fake-anim-state.json";
+
+#[derive(Debug, Clone)]
+struct FakeAnimState {
+    paid_submit_count: u64,
+    pipeline_id: String,
+    local_operation_id: String,
+    idempotency_key_provided: bool,
+}
+
+impl Default for FakeAnimState {
+    fn default() -> Self {
+        Self {
+            paid_submit_count: 0,
+            pipeline_id: "pipe_v0301".to_owned(),
+            local_operation_id: "op_v0301".to_owned(),
+            idempotency_key_provided: false,
+        }
+    }
+}
+
+fn extract_json_u64(raw: &str, key: &str) -> Option<u64> {
+    let needle = format!("\"{key}\":");
+    let pos = raw.find(&needle)?;
+    let tail = raw[pos + needle.len()..].trim_start();
+    let digits: String = tail.chars().take_while(|c| c.is_ascii_digit()).collect();
+    if digits.is_empty() {
+        None
+    } else {
+        digits.parse::<u64>().ok()
+    }
+}
+
+fn extract_json_bool(raw: &str, key: &str) -> Option<bool> {
+    let needle = format!("\"{key}\":");
+    let pos = raw.find(&needle)?;
+    let tail = raw[pos + needle.len()..].trim_start();
+    if tail.starts_with("true") {
+        Some(true)
+    } else if tail.starts_with("false") {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+fn read_state() -> FakeAnimState {
+    let Ok(raw) = fs::read_to_string(STATE_FILE) else {
+        return FakeAnimState::default();
+    };
+    FakeAnimState {
+        paid_submit_count: extract_json_u64(&raw, "paid_submit_count").unwrap_or(0),
+        pipeline_id: "pipe_v0301".to_owned(),
+        local_operation_id: "op_v0301".to_owned(),
+        idempotency_key_provided: extract_json_bool(&raw, "idempotency_key_provided")
+            .unwrap_or(false),
+    }
+}
+
+fn write_state_atomic(state: &FakeAnimState) {
+    let body = format!(
+        "{{\"paid_submit_count\":{},\"pipelineId\":{},\"localOperationId\":{},\"idempotency_key_provided\":{}}}\n",
+        state.paid_submit_count,
+        json_escape(&state.pipeline_id),
+        json_escape(&state.local_operation_id),
+        state.idempotency_key_provided,
+    );
+    let tmp_name = format!(".fake-anim-state.json.tmp.{}", process::id());
+    if let Ok(mut file) = OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(true)
+        .open(&tmp_name)
+    {
+        let _ = file.write_all(body.as_bytes());
+        let _ = file.sync_all();
+    }
+    let _ = fs::rename(&tmp_name, Path::new(STATE_FILE));
+}
+
+static INTERRUPT_REQUESTED: AtomicBool = AtomicBool::new(false);
+
+fn write_interrupted_marker() {
+    let _ = fs::write(".fake-anim-interrupted", b"interrupted\n");
+}
+
+#[cfg(unix)]
+mod interrupt_platform {
+    use std::os::raw::c_int;
+    use std::sync::atomic::Ordering;
+
+    const SIGINT: c_int = 2;
+    const SIGTERM: c_int = 15;
+
+    extern "C" {
+        fn signal(sig: c_int, handler: extern "C" fn(c_int)) -> usize;
+    }
+
+    extern "C" fn handle_sig(_sig: c_int) {
+        super::INTERRUPT_REQUESTED.store(true, Ordering::SeqCst);
+    }
+
+    pub fn install() {
+        unsafe {
+            signal(SIGINT, handle_sig);
+            signal(SIGTERM, handle_sig);
+        }
+    }
+}
+
+#[cfg(windows)]
+mod interrupt_platform {
+    use std::sync::atomic::Ordering;
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn SetConsoleCtrlHandler(
+            handler: Option<unsafe extern "system" fn(u32) -> i32>,
+            add: i32,
+        ) -> i32;
+        fn ExitProcess(exit_code: u32);
+    }
+
+    unsafe extern "system" fn handle_ctrl(_ctrl_type: u32) -> i32 {
+        super::INTERRUPT_REQUESTED.store(true, Ordering::SeqCst);
+        super::write_interrupted_marker();
+        ExitProcess(130);
+        1
+    }
+
+    pub fn install() {
+        unsafe {
+            SetConsoleCtrlHandler(Some(handle_ctrl), 1);
+        }
+    }
+}
+
 fn main() {
     let raw_args: Vec<String> = env::args().skip(1).collect();
     let mut has_json = false;
     let mut exit_code: i32 = 0;
     let mut status_override: Option<String> = None;
     let mut string_next = false;
+    let mut hang_ms: u64 = 0;
+    let mut has_idempotency_key = false;
     let mut positional: Vec<String> = Vec::new();
 
     let mut idx = 0usize;
@@ -87,6 +229,22 @@ fn main() {
             } else {
                 idx += 1;
             }
+        } else if let Some(val) = arg.strip_prefix("--hang-ms=") {
+            hang_ms = val.parse::<u64>().unwrap_or(0);
+            idx += 1;
+        } else if arg == "--hang-ms" {
+            if let Some(next) = raw_args.get(idx + 1) {
+                hang_ms = next.parse::<u64>().unwrap_or(0);
+                idx += 2;
+            } else {
+                idx += 1;
+            }
+        } else if arg.starts_with("--idempotency-key=") {
+            has_idempotency_key = true;
+            idx += 1;
+        } else if arg == "--idempotency-key" {
+            has_idempotency_key = true;
+            idx += 2;
         } else {
             positional.push(arg.clone());
             idx += 1;
@@ -137,6 +295,82 @@ fn main() {
         println!("{envelope}");
         let _ = io::stdout().flush();
         process::exit(0);
+    }
+
+    if sub0 == "slow-progress" {
+        interrupt_platform::install();
+        let secret = env::var("ANIMATION_CLI_TOKEN").unwrap_or_else(|_| "no-token".to_owned());
+        let _ = fs::write(".fake-anim-slow-started", b"started\n");
+        for step in 0..400u64 {
+            if step % 4 == 0 {
+                eprintln!("progress step={step} token={secret}");
+                let _ = io::stderr().flush();
+            }
+            if INTERRUPT_REQUESTED.load(Ordering::SeqCst) {
+                write_interrupted_marker();
+                let envelope = "{\"schemaVersion\":\"animation.cli.result/v1\",\"status\":\"interrupted\",\"data\":{\"interrupted\":true},\"firstBlocker\":null,\"error\":null,\"nextActions\":[]}";
+                println!("{envelope}");
+                let _ = io::stdout().flush();
+                process::exit(130);
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let envelope = "{\"schemaVersion\":\"animation.cli.result/v1\",\"status\":\"succeeded\",\"data\":{\"completed\":true},\"firstBlocker\":null,\"error\":null,\"nextActions\":[]}";
+        println!("{envelope}");
+        let _ = io::stdout().flush();
+        process::exit(0);
+    }
+
+    if sub0 == "shot" && sub1 == "generate" {
+        let mut state = read_state();
+        state.paid_submit_count = state.paid_submit_count.saturating_add(1);
+        state.idempotency_key_provided |= has_idempotency_key;
+        write_state_atomic(&state);
+        if hang_ms > 0 {
+            let _ = fs::write(".fake-anim-write-started", b"started\n");
+            std::thread::sleep(Duration::from_millis(hang_ms));
+        }
+        let envelope = format!(
+            "{{\"schemaVersion\":\"animation.cli.result/v1\",\"status\":\"succeeded\",\"data\":{{\"pipelineId\":{},\"localOperationId\":{},\"paidSubmitCount\":{},\"idempotencyKeyProvided\":{},\"args\":{}}},\"firstBlocker\":null,\"error\":null,\"nextActions\":[{{\"command\":\"anim\",\"args\":[\"pipeline\",\"reconcile\"]}}]}}",
+            json_escape(&state.pipeline_id),
+            json_escape(&state.local_operation_id),
+            state.paid_submit_count,
+            state.idempotency_key_provided,
+            json_string_array(&raw_args),
+        );
+        println!("{envelope}");
+        let _ = io::stdout().flush();
+        process::exit(exit_code);
+    }
+
+    if sub0 == "pipeline" && sub1 == "reconcile" {
+        let state = read_state();
+        let status = status_override
+            .as_deref()
+            .unwrap_or_else(|| status_for_exit_code(exit_code));
+        let envelope = format!(
+            "{{\"schemaVersion\":\"animation.cli.result/v1\",\"status\":{},\"data\":{{\"pipelineId\":{},\"localOperationId\":{},\"paidSubmitCount\":{},\"reconciled\":true}},\"firstBlocker\":null,\"error\":null,\"nextActions\":[{{\"command\":\"anim\",\"args\":[\"pipeline\",\"resume\"]}}]}}",
+            json_escape(status),
+            json_escape(&state.pipeline_id),
+            json_escape(&state.local_operation_id),
+            state.paid_submit_count,
+        );
+        println!("{envelope}");
+        let _ = io::stdout().flush();
+        process::exit(exit_code);
+    }
+
+    if sub0 == "pipeline" && sub1 == "resume" {
+        let state = read_state();
+        let envelope = format!(
+            "{{\"schemaVersion\":\"animation.cli.result/v1\",\"status\":\"succeeded\",\"data\":{{\"pipelineId\":{},\"localOperationId\":{},\"paidSubmitCount\":{},\"resumed\":true}},\"firstBlocker\":null,\"error\":null,\"nextActions\":[]}}",
+            json_escape(&state.pipeline_id),
+            json_escape(&state.local_operation_id),
+            state.paid_submit_count,
+        );
+        println!("{envelope}");
+        let _ = io::stdout().flush();
+        process::exit(exit_code);
     }
 
     if !has_json {

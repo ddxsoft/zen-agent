@@ -769,6 +769,21 @@ impl ZenAgentApp {
         store.list_runs(filter).await
     }
 
+    #[doc(hidden)]
+    pub fn hold_program_write_lock_for_test(
+        &self,
+        workspace_id: &str,
+        session_id: &str,
+        program_id: &str,
+    ) -> anyhow::Result<Box<dyn std::any::Any + Send + Sync>> {
+        let guard = self
+            .architecture()
+            .options()
+            .program_write_locks
+            .try_acquire(workspace_id, session_id, program_id)?;
+        Ok(Box::new(guard))
+    }
+
     pub async fn read_mcp_resource_for_test(
         &self,
         request: crate::ReadMcpResourceRequest,
