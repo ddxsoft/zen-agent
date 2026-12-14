@@ -14,6 +14,12 @@ impl RuntimeServices {
         let session_skill_state = Arc::new(SessionSkillStateService::new(
             service_ports.session_skills.store.clone(),
         ));
+        // One pool is shared by the tool dispatcher (promotion/poll/cancel) and
+        // the session service (drain on interrupt), so a handle can never
+        // outlive the session that owns it.
+        let program_async_manager = options.program_async_manager.clone().unwrap_or_else(|| {
+            Arc::new(crate::app::program_async_manager::ProgramAsyncRunManager::new())
+        });
         let session = Arc::new(
             SessionService::new(SessionServiceDeps {
                 authorization_root: workspace_root.clone(),
@@ -26,6 +32,7 @@ impl RuntimeServices {
                 scoped_approvals: options.scoped_approval_handoff.clone(),
                 background_jobs: repos.core.background_jobs.clone(),
                 session_skills: session_skill_state.clone(),
+                program_async_manager: Some(program_async_manager.clone()),
             })
             .with_team_identity_store(
                 options
@@ -276,6 +283,7 @@ impl RuntimeServices {
                 program_output_artifacts: options.program_output_artifacts.clone(),
                 program_write_locks: options.program_write_locks.clone(),
                 program_observer_hub: options.program_observer_hub.clone(),
+                program_async_manager: program_async_manager.clone(),
                 team_enforced: options.team_enforced || options.team_feishu.is_some(),
                 tool_hooks: options
                     .tool_hooks

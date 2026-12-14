@@ -61,12 +61,14 @@ fn builtin_risk(mut tool: ToolSpec) -> ToolSpec {
         | "knowledge.usage_report" | "memory.recall_on_demand" | "skill.discover"
         | "skill.recommend" | "skill.preview" | "skill.read_reference" | "ask_user_question" | "plan.submit"
         | "native.agent.list" | "native.agent.wait" | "native.agent.result"
-        | "native.program.output_read" => Some(Risk::ReadWorkspace),
+        | "native.program.output_read" | "native.program.poll" => Some(Risk::ReadWorkspace),
         "native.fs.write" | "native.fs.edit" | "native.fs.patch" | "knowledge.feedback"
         | "workspace.deliver_artifact" | "workspace.save_artifact"
         | "repository.prepare_publish" | "todo.write" | "native.agent.spawn"
         | "native.agent.cancel" => Some(Risk::WriteWorkspace),
-        "native.shell.run" | "native.program.run" => Some(Risk::ExecuteProcess),
+        "native.shell.run" | "native.program.run" | "native.program.cancel" => {
+            Some(Risk::ExecuteProcess)
+        }
         "native.web.search" | "native.web.fetch" | "workspace.publish_document"
         | "repository.publish_branch" => Some(Risk::ExternalMutation),
         _ => tool.risk_class,
@@ -973,6 +975,41 @@ pub fn fixed_program_tools(
             .with_permission_level(ToolPermissionLevel::Read)
             .with_toolset("program")
             .with_max_result_bytes(Some(64 * 1024))
+            .with_availability(ToolAvailability::Available),
+        ));
+    }
+    // Async control tools only exist when at least one program opts into
+    // background promotion; otherwise there is no handle a model could poll or
+    // cancel, so exposing the tools would only widen the surface.
+    if programs.iter().any(|program| program.async_allowed) {
+        let poll_schema = super::native_input_schema::fixed_program_poll_input_schema()
+            .expect("static fixed program poll schema");
+        tools.push(builtin_risk(
+            ToolSpec::native(
+                "native.program.poll",
+                "Wait for, and read the progress or terminal result of, a managed program handle promoted by this session's native.program.run.",
+                poll_schema,
+            )
+            .with_category(ToolCategory::Shell)
+            .with_permission_level(ToolPermissionLevel::Read)
+            .with_toolset("program")
+            .with_max_result_bytes(Some(64 * 1024))
+            .with_default_compaction_rule("fixed_program_async_control_envelope")
+            .with_availability(ToolAvailability::Available),
+        ));
+        let cancel_schema = super::native_input_schema::fixed_program_cancel_input_schema()
+            .expect("static fixed program cancel schema");
+        tools.push(builtin_risk(
+            ToolSpec::native(
+                "native.program.cancel",
+                "Gracefully interrupt a managed program handle owned by this session and wait (bounded) for its ledger row to close.",
+                cancel_schema,
+            )
+            .with_category(ToolCategory::Shell)
+            .with_permission_level(ToolPermissionLevel::Execute)
+            .with_toolset("program")
+            .with_max_result_bytes(Some(64 * 1024))
+            .with_default_compaction_rule("fixed_program_async_control_envelope")
             .with_availability(ToolAvailability::Available),
         ));
     }

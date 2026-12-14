@@ -30,7 +30,9 @@ pub use local_skill_executable_tool_executor::LocalSkillExecutableToolExecutor;
 pub use mcp_tool_executor::{build_mcp_mutation_preview, McpMutationPreview, McpToolExecutor};
 pub use native_and_legacy_tool_executor::NativeAndLegacyToolExecutor;
 pub use native_input_schema::{
-    fixed_program_input_schema, fixed_program_output_read_input_schema, native_tool_input_schema,
+    fixed_program_cancel_input_schema, fixed_program_input_schema,
+    fixed_program_output_read_input_schema, fixed_program_poll_input_schema,
+    native_tool_input_schema,
 };
 pub use native_tool_executor::{
     classify_glob_pattern, classify_shell_command, classify_workspace_path, NativeToolExecutor,

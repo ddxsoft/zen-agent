@@ -137,7 +137,7 @@ impl ToolService {
                 .map_err(anyhow::Error::from),
             (ProcessOperationKind::FixedProgram, ExecutionMode::OneShot) => {
                 self.execute_fixed_program_continuation(
-                    bridge,
+                    bridge.clone(),
                     &continuation,
                     request,
                     audit_session,
@@ -238,7 +238,7 @@ impl ToolService {
     ///    ambiguous write, and backfill the prior link on a definite recovery.
     async fn execute_fixed_program_continuation(
         &self,
-        bridge: &crate::app::sandbox_process_bridge::SandboxProcessBridge,
+        bridge: std::sync::Arc<crate::app::sandbox_process_bridge::SandboxProcessBridge>,
         continuation: &PreparedSandboxContinuation,
         request: crate::sandbox_execution::CoordinateExecutionRequest,
         audit_session: Option<(&zen_agent_domain::SessionId, &mut i64)>,
@@ -251,15 +251,14 @@ impl ToolService {
                 fixed_program_continuation_binding_from_input,
                 fixed_program_normalized_action_digest, fixed_program_scoped_tool_name,
                 fixed_program_tool_descriptor_digest, match_subcommand_for_program,
-                redact_fixed_program_argv_for_display, verify_fixed_program_continuation_binding,
-                FixedProgramContinuationBinding, FixedProgramInput,
+                redact_fixed_program_argv_for_display, resolve_effective_wait_secs,
+                verify_fixed_program_continuation_binding, FixedProgramContinuationBinding,
+                FixedProgramInput,
             },
+            program_async_manager::{AsyncProgramSubmitOutcome, ProgramAsyncRunSpec},
             program_run_recovery::{
                 enforce_write_repeat_reason, evaluate_recovery_guard, ProgramWriteScope,
                 RecoveryGuardOutcome,
-            },
-            program_service::{
-                project_coordinated_fixed_program_result, FixedProgramRunContext,
             },
         };
 
@@ -334,8 +333,10 @@ impl ToolService {
 
         // Serialize the whole write dispatch (guard evaluation, ledger insert,
         // execution, finish, and prior-link backfill). RAII releases the scope on
-        // every early return; the guard never outlives `mark_finished`.
-        let _write_guard = if classification == ProgramSubcommandClass::Write {
+        // every early return; on the async path the guard moves into the
+        // background task so it outlives this call and is dropped only after
+        // `mark_finished`.
+        let mut write_guard = if classification == ProgramSubcommandClass::Write {
             Some(self.deps.program_write_locks.try_acquire(
                 plan.workspace_id(),
                 plan.session_id(),
@@ -490,69 +491,262 @@ impl ToolService {
                 .await?;
         }
 
-        // Subscribe the execution to the shared observer hub with the turn's
-        // cancellation token: the native adapter performs the two-phase graceful
-        // interrupt, while redacted `stderr` lines flow into the journal. The
-        // registration is dropped before the ledger row is closed.
+        // Everything below runs in one owned `'static` execution object: the same
+        // code serves the synchronous path and a promoted background handle, so
+        // the terminal projection, ledger transition, audit events, and recovery
+        // backfill cannot drift between the two.
+        let request_cancellation = request.cancellation.clone();
         let execution_id = plan.execution_id().to_string();
-        let (progress_tx, progress_rx) =
-            tokio::sync::mpsc::channel::<ProgramProgressEvent>(PROGRESS_CHANNEL_CAPACITY);
-        let observer_guard = self.deps.program_observer_hub.register(
-            execution_id.clone(),
-            request.cancellation.clone(),
-            progress_tx,
-        );
-        let forwarder = match audit_session_id.clone() {
-            Some(session_id) => {
-                let journal = self.deps.journal.clone();
-                let execution_id = execution_id.clone();
-                let run_id = run_id.clone();
-                let program_id = reg.id.clone();
-                let subcommand = subcommand.clone();
-                let classification = classification.as_str();
-                let mut progress_rx = progress_rx;
-                Some(tokio::spawn(async move {
-                    while let Some(event) = progress_rx.recv().await {
-                        let payload = serde_json::json!({
-                            "execution_id": execution_id,
-                            "run_id": run_id,
-                            "program_id": program_id,
-                            "subcommand": subcommand,
-                            "classification": classification,
-                            "elapsed_ms": event.elapsed_ms(),
-                            "line_redacted": event.line_redacted(),
-                        })
-                        .to_string();
-                        let mut next_sequence_no = 0i64;
-                        if journal
-                            .append(
-                                &session_id,
-                                &mut next_sequence_no,
-                                RuntimeEventKind::ProgramRunProgress,
-                                payload,
-                            )
-                            .await
-                            .is_err()
-                        {
-                            // A journal failure must never stall or fail the child.
-                            break;
-                        }
-                    }
-                }))
-            }
-            None => {
-                drop(progress_rx);
-                None
-            }
+        let workspace_id = plan.workspace_id().to_owned();
+        let session_id = plan.session_id().to_owned();
+        let progress = std::sync::Arc::new(std::sync::Mutex::new(
+            std::collections::VecDeque::new(),
+        ));
+        let mut execution = FixedProgramRunExecution {
+            bridge: bridge.clone(),
+            request: Some(request),
+            observer_token: request_cancellation,
+            program: reg.clone(),
+            registry_digest: snapshot.registry_digest.clone(),
+            run_id: run_id.clone(),
+            subcommand: subcommand.clone(),
+            classification,
+            ledger_intent_id: ledger_intent_id.clone(),
+            recovery_of: recovery_of.clone(),
+            execution_id,
+            workspace_id: workspace_id.clone(),
+            session_id: session_id.clone(),
+            store: self.deps.program_run_store.clone(),
+            journal: self.deps.journal.clone(),
+            program_output_artifacts: self.deps.program_output_artifacts.clone(),
+            write_locks: self.deps.program_write_locks.clone(),
+            observer_hub: self.deps.program_observer_hub.clone(),
+            progress: progress.clone(),
+            audit_session: audit_session.as_ref().map(|(session_id, next_sequence_no)| {
+                ((*session_id).clone(), **next_sequence_no)
+            }),
+            prior_unknown: recovery.prior_unknown().cloned(),
         };
 
+        let effective_timeout_secs = approved_binding.timeout_secs;
+        let effective_wait_secs =
+            resolve_effective_wait_secs(input.wait_secs, reg, effective_timeout_secs)?;
+        // Only a program that opted into async promotion, and only when the
+        // caller asks to return before the wall-clock timeout, leaves a handle
+        // behind. Every other call keeps the v0.30.1 blocking behaviour and its
+        // journal cursor semantics.
+        if reg.async_allowed && effective_wait_secs < effective_timeout_secs {
+            let program_id = reg.id.clone();
+            let spec = ProgramAsyncRunSpec {
+                workspace_id: workspace_id.clone(),
+                session_id: session_id.clone(),
+                program_id: program_id.clone(),
+                run_id: run_id.clone(),
+                subcommand: subcommand.clone(),
+                classification,
+                intent_id: ledger_intent_id.clone(),
+                timeout: std::time::Duration::from_secs(effective_timeout_secs),
+                store: self.deps.program_run_store.clone(),
+                write_lock: write_guard.take(),
+                observer: None,
+                progress,
+            };
+            let outcome = self
+                .deps
+                .program_async_manager
+                .submit_or_promote(spec, effective_wait_secs, move |token| {
+                    let mut execution = execution;
+                    // The background handle is bounded by its own token: ending
+                    // the calling turn must never interrupt it.
+                    execution.adopt_cancellation_token(token);
+                    Box::pin(async move { execution.run_to_completion().await })
+                })
+                .await?;
+            return match outcome {
+                AsyncProgramSubmitOutcome::Finished(result_json) => {
+                    Ok((ToolExecutionResult::succeeded(result_json), None))
+                }
+                AsyncProgramSubmitOutcome::Running { handle_id, run_id } => {
+                    let write_in_flight = self.deps.program_write_locks.is_write_in_flight(
+                        &workspace_id,
+                        &session_id,
+                        &program_id,
+                    );
+                    let handle = serde_json::json!({
+                        "contract_kind": "fixed_program_async_handle/v1",
+                        "outcome": "running",
+                        "run_id": run_id,
+                        "handle_id": handle_id,
+                        "program_id": program_id,
+                        "subcommand": subcommand,
+                        "classification": classification.as_str(),
+                        "intent_id": ledger_intent_id,
+                        "recovery_of": recovery_of,
+                        "next_read": reg.reconcile_subcommand,
+                        "timeout_secs": effective_timeout_secs,
+                        "wait_secs": effective_wait_secs,
+                        "write_in_flight": write_in_flight,
+                    })
+                    .to_string();
+                    Ok((ToolExecutionResult::succeeded(handle), None))
+                }
+            };
+        }
+
+        let result = execution.run_to_completion().await;
+        // Preserve the caller's journal cursor: the store reallocates it when the
+        // execution wrote progress/finished events through its own copy.
+        if let Some((_, next_sequence_no)) = audit_session {
+            *next_sequence_no = execution.audit_cursor();
+        }
+        let projected = result?;
+        Ok((ToolExecutionResult::succeeded(projected), None))
+    }
+}
+
+/// One owned managed fixed-program execution.
+///
+/// Owned rather than borrowed from the dispatching turn so the exact same code
+/// can run behind the synchronous continuation and inside a promoted background
+/// handle: the handle token replaces the turn token, and the shared progress
+/// ring buffer feeds `native.program.poll`.
+struct FixedProgramRunExecution {
+    bridge: std::sync::Arc<crate::app::sandbox_process_bridge::SandboxProcessBridge>,
+    request: Option<crate::sandbox_execution::CoordinateExecutionRequest>,
+    observer_token: tokio_util::sync::CancellationToken,
+    program: zen_agent_domain::ProgramRegistration,
+    registry_digest: zen_agent_domain::SecurityDigest,
+    run_id: String,
+    subcommand: String,
+    classification: ProgramSubcommandClass,
+    ledger_intent_id: String,
+    recovery_of: Option<String>,
+    execution_id: String,
+    workspace_id: String,
+    session_id: String,
+    store: Option<std::sync::Arc<dyn ProgramRunStorePort>>,
+    journal: std::sync::Arc<dyn crate::app::contracts::RuntimeEventJournal>,
+    program_output_artifacts:
+        Option<std::sync::Arc<dyn zen_agent_ports::ProgramOutputArtifactPort>>,
+    write_locks: std::sync::Arc<crate::app::program_run_recovery::ProgramWriteLockTable>,
+    observer_hub: std::sync::Arc<zen_agent_adapters::ProgramExecutionObserverHub>,
+    progress: std::sync::Arc<std::sync::Mutex<std::collections::VecDeque<String>>>,
+    audit_session: Option<(zen_agent_domain::SessionId, i64)>,
+    prior_unknown: Option<ProgramRunRecord>,
+}
+
+impl FixedProgramRunExecution {
+    /// Swaps the handle cancellation token in for the background path; the
+    /// synchronous path keeps the calling turn's token.
+    fn adopt_cancellation_token(&mut self, token: tokio_util::sync::CancellationToken) {
+        if let Some(request) = self.request.as_mut() {
+            request.cancellation = token.clone();
+        }
+        self.observer_token = token;
+    }
+
+    fn audit_cursor(&self) -> i64 {
+        self.audit_session
+            .as_ref()
+            .map_or(0, |(_, next_sequence_no)| *next_sequence_no)
+    }
+
+    async fn append_event(
+        &mut self,
+        kind: RuntimeEventKind,
+        payload: serde_json::Value,
+    ) -> Result<()> {
+        let Some((session_id, next_sequence_no)) = self.audit_session.as_mut() else {
+            return Ok(());
+        };
+        self.journal
+            .append(session_id, next_sequence_no, kind, payload.to_string())
+            .await?;
+        Ok(())
+    }
+
+    /// Forwards redacted progress lines into the shared ring buffer (for
+    /// `native.program.poll`) and, when the call has an audit session, into the
+    /// journal. A journal failure never stalls or fails the child.
+    fn spawn_progress_forwarder(
+        &self,
+        mut progress_rx: tokio::sync::mpsc::Receiver<ProgramProgressEvent>,
+    ) -> tokio::task::JoinHandle<()> {
+        let journal = self.journal.clone();
+        let session_id = self
+            .audit_session
+            .as_ref()
+            .map(|(session_id, _)| session_id.clone());
+        let progress = self.progress.clone();
+        let execution_id = self.execution_id.clone();
+        let run_id = self.run_id.clone();
+        let program_id = self.program.id.clone();
+        let subcommand = self.subcommand.clone();
+        let classification = self.classification.as_str();
+        tokio::spawn(async move {
+            let mut next_sequence_no = 0i64;
+            while let Some(event) = progress_rx.recv().await {
+                {
+                    let mut buffer = progress
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    buffer.push_back(event.line_redacted().to_owned());
+                    if buffer.len() > crate::app::program_async_manager::MAX_PROGRESS_TAIL_LINES
+                    {
+                        buffer.pop_front();
+                    }
+                }
+                let Some(session_id) = session_id.as_ref() else {
+                    continue;
+                };
+                let payload = serde_json::json!({
+                    "execution_id": execution_id,
+                    "run_id": run_id,
+                    "program_id": program_id,
+                    "subcommand": subcommand,
+                    "classification": classification,
+                    "elapsed_ms": event.elapsed_ms(),
+                    "line_redacted": event.line_redacted(),
+                })
+                .to_string();
+                if journal
+                    .append(
+                        session_id,
+                        &mut next_sequence_no,
+                        RuntimeEventKind::ProgramRunProgress,
+                        payload,
+                    )
+                    .await
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+    }
+
+    async fn run_to_completion(&mut self) -> Result<String> {
+        let request = self
+            .request
+            .take()
+            .expect("managed program execution request is consumed once");
+        let (progress_tx, progress_rx) = tokio::sync::mpsc::channel::<ProgramProgressEvent>(
+            PROGRESS_CHANNEL_CAPACITY,
+        );
+        let observer_guard = self.observer_hub.register(
+            self.execution_id.clone(),
+            self.observer_token.clone(),
+            progress_tx,
+        );
+        let mut forwarder = Some(self.spawn_progress_forwarder(progress_rx));
+
         let started_instant = std::time::Instant::now();
-        let exec_res = bridge.execute_program_one_shot(request).await;
+        let exec_res = self.bridge.execute_program_one_shot(request).await;
         let elapsed_ms = started_instant.elapsed().as_millis().min(u64::MAX as u128) as u64;
 
         drop(observer_guard);
-        if let Some(mut forwarder) = forwarder {
-            if tokio::time::timeout(PROGRESS_FORWARD_TIMEOUT, &mut forwarder)
+        if let Some(forwarder) = forwarder.as_mut() {
+            if tokio::time::timeout(PROGRESS_FORWARD_TIMEOUT, &mut *forwarder)
                 .await
                 .is_err()
             {
@@ -564,9 +758,9 @@ impl ToolService {
             Ok(coordinated) => coordinated,
             Err(err) => {
                 let outcome = classify_fixed_program_exec_error(&err);
-                self.mark_fixed_program_run_finished(
-                    store,
-                    &run_id,
+                mark_fixed_program_run_finished(
+                    self.store.as_deref(),
+                    &self.run_id,
                     outcome,
                     None,
                     elapsed_ms,
@@ -574,77 +768,64 @@ impl ToolService {
                     None,
                 )
                 .await;
-                if let Some((session_id, next_seq)) = audit_session.as_mut() {
-                    let finished_payload = serde_json::json!({
-                        "execution_id": plan.execution_id().to_string(),
-                        "run_id": run_id,
-                        "program_id": reg.id,
-                        "subcommand": subcommand,
-                        "classification": classification.as_str(),
-                        "intent_id": ledger_intent_id,
-                        "recovery_of": recovery_of,
-                        "outcome": outcome.as_str(),
-                        "reason_code": err.reason_code(),
-                        "exit_code": serde_json::Value::Null,
-                        "timed_out": false,
-                        "redacted_secret_count": 0,
-                        "elapsed_ms": elapsed_ms,
-                        "registry_digest": snapshot.registry_digest.as_str(),
-                    })
-                    .to_string();
-                    self.deps
-                        .journal
-                        .append(
-                            session_id,
-                            next_seq,
-                            RuntimeEventKind::ProgramRunFinished,
-                            finished_payload,
-                        )
-                        .await?;
-                }
-                if outcome == ProgramOutcome::OutcomeUnknown {
-                    self.append_managed_program_event(
-                        audit_session.as_mut().map(|(s, n)| (*s, &mut **n)),
-                        RuntimeEventKind::ProgramRunUnknown,
-                        serde_json::json!({
-                            "run_id": run_id,
-                            "intent_id": ledger_intent_id,
-                            "program_id": reg.id,
-                            "subcommand": subcommand,
-                            "classification": classification.as_str(),
-                            "outcome": outcome.as_str(),
-                            "next_read": reg.reconcile_subcommand,
-                            "reason_code": err.reason_code(),
-                            "elapsed_ms": elapsed_ms,
-                        }),
-                    )
+                let finished_payload = serde_json::json!({
+                    "execution_id": self.execution_id,
+                    "run_id": self.run_id,
+                    "program_id": self.program.id,
+                    "subcommand": self.subcommand,
+                    "classification": self.classification.as_str(),
+                    "intent_id": self.ledger_intent_id,
+                    "recovery_of": self.recovery_of,
+                    "outcome": outcome.as_str(),
+                    "reason_code": err.reason_code(),
+                    "exit_code": serde_json::Value::Null,
+                    "timed_out": false,
+                    "redacted_secret_count": 0,
+                    "elapsed_ms": elapsed_ms,
+                    "registry_digest": self.registry_digest.as_str(),
+                });
+                self.append_event(RuntimeEventKind::ProgramRunFinished, finished_payload)
                     .await?;
+                if outcome == ProgramOutcome::OutcomeUnknown {
+                    let unknown_payload = serde_json::json!({
+                        "run_id": self.run_id,
+                        "intent_id": self.ledger_intent_id,
+                        "program_id": self.program.id,
+                        "subcommand": self.subcommand,
+                        "classification": self.classification.as_str(),
+                        "outcome": outcome.as_str(),
+                        "next_read": self.program.reconcile_subcommand,
+                        "reason_code": err.reason_code(),
+                        "elapsed_ms": elapsed_ms,
+                    });
+                    self.append_event(RuntimeEventKind::ProgramRunUnknown, unknown_payload)
+                        .await?;
                 }
                 return Err(anyhow::Error::from(err));
             }
         };
 
         let timed_out = coordinated.output.timed_out();
-        let write_in_flight = classification == ProgramSubcommandClass::Read
-            && self.deps.program_write_locks.is_write_in_flight(
-                plan.workspace_id(),
-                plan.session_id(),
-                &reg.id,
+        let write_in_flight = self.classification == ProgramSubcommandClass::Read
+            && self.write_locks.is_write_in_flight(
+                &self.workspace_id,
+                &self.session_id,
+                &self.program.id,
             );
-        let mut projected = project_coordinated_fixed_program_result(
-            reg,
-            &snapshot.registry_digest,
-            &subcommand,
-            classification,
+        let mut projected = crate::app::program_service::project_coordinated_fixed_program_result(
+            &self.program,
+            &self.registry_digest,
+            &self.subcommand,
+            self.classification,
             &coordinated,
             timed_out,
             elapsed_ms,
-            FixedProgramRunContext {
-                run_id: Some(&run_id),
-                intent_id: Some(&ledger_intent_id),
-                recovery_of: recovery_of.as_deref(),
-                session_id: Some(plan.session_id()),
-                workspace_id: Some(plan.workspace_id()),
+            crate::app::program_service::FixedProgramRunContext {
+                run_id: Some(&self.run_id),
+                intent_id: Some(&self.ledger_intent_id),
+                recovery_of: self.recovery_of.as_deref(),
+                session_id: Some(&self.session_id),
+                workspace_id: Some(&self.workspace_id),
                 write_in_flight,
             },
         );
@@ -654,20 +835,22 @@ impl ToolService {
         // projection. A store failure is logged and degrades to the bounded
         // inline summary; it must never fail the tool call.
         let mut artifact_refs_json = None;
-        if reg.offload_large_output
-            && (coordinated.output.stdout().len() as u64 > reg.output_inline_budget_bytes
-                || coordinated.output.stderr().len() as u64 > reg.output_inline_budget_bytes)
+        if self.program.offload_large_output
+            && (coordinated.output.stdout().len() as u64
+                > self.program.output_inline_budget_bytes
+                || coordinated.output.stderr().len() as u64
+                    > self.program.output_inline_budget_bytes)
         {
-            if let Some(artifacts) = self.deps.program_output_artifacts.as_deref() {
+            if let Some(artifacts) = self.program_output_artifacts.as_deref() {
                 match artifacts
                     .store_run_output(StoreProgramOutputCommand {
-                        workspace_id: plan.workspace_id().to_owned(),
-                        session_id: plan.session_id().to_owned(),
-                        run_id: run_id.clone(),
+                        workspace_id: self.workspace_id.clone(),
+                        session_id: self.session_id.clone(),
+                        run_id: self.run_id.clone(),
                         stdout: String::from_utf8_lossy(coordinated.output.stdout()).into_owned(),
                         stderr: String::from_utf8_lossy(coordinated.output.stderr()).into_owned(),
                         redacted_secret_count: coordinated.output.redacted_secret_count() as u64,
-                        max_bytes: reg.program_output_offload_max_bytes,
+                        max_bytes: self.program.program_output_offload_max_bytes,
                     })
                     .await
                 {
@@ -677,8 +860,8 @@ impl ToolService {
                     }
                     Err(error) => {
                         tracing::warn!(
-                            run_id,
-                            program_id = %reg.id,
+                            run_id = %self.run_id,
+                            program_id = %self.program.id,
                             error = %error,
                             "failed to offload managed program output; returning the bounded inline summary"
                         );
@@ -695,9 +878,9 @@ impl ToolService {
             .filter(|link| link.is_object())
             .map(|link| link.to_string());
 
-        self.mark_fixed_program_run_finished(
-            store,
-            &run_id,
+        mark_fixed_program_run_finished(
+            self.store.as_deref(),
+            &self.run_id,
             outcome,
             Some(coordinated.output.exit_code()),
             elapsed_ms,
@@ -706,92 +889,84 @@ impl ToolService {
         )
         .await;
 
-        if let Some((session_id, next_seq)) = audit_session.as_mut() {
-            let finished_payload = serde_json::json!({
-                "execution_id": plan.execution_id().to_string(),
-                "run_id": run_id,
-                "program_id": reg.id,
-                "subcommand": subcommand,
-                "classification": classification.as_str(),
-                "intent_id": ledger_intent_id,
-                "recovery_of": recovery_of,
-                "outcome": projected["outcome"],
-                "reason_code": projected["reason_code"],
+        let finished_payload = serde_json::json!({
+            "execution_id": self.execution_id,
+            "run_id": self.run_id,
+            "program_id": self.program.id,
+            "subcommand": self.subcommand,
+            "classification": self.classification.as_str(),
+            "intent_id": self.ledger_intent_id,
+            "recovery_of": self.recovery_of,
+            "outcome": projected["outcome"],
+            "reason_code": projected["reason_code"],
+            "exit_code": coordinated.output.exit_code(),
+            "timed_out": timed_out,
+            "interrupted": coordinated.output.interrupted(),
+            "redacted_secret_count": coordinated.output.redacted_secret_count(),
+            "elapsed_ms": elapsed_ms,
+            "registry_digest": self.registry_digest.as_str(),
+        });
+        self.append_event(RuntimeEventKind::ProgramRunFinished, finished_payload)
+            .await?;
+
+        if outcome == ProgramOutcome::OutcomeUnknown {
+            let unknown_payload = serde_json::json!({
+                "run_id": self.run_id,
+                "intent_id": self.ledger_intent_id,
+                "program_id": self.program.id,
+                "subcommand": self.subcommand,
+                "classification": self.classification.as_str(),
+                "outcome": outcome.as_str(),
+                "next_read": projected["next_read"],
                 "exit_code": coordinated.output.exit_code(),
                 "timed_out": timed_out,
-                "interrupted": coordinated.output.interrupted(),
-                "redacted_secret_count": coordinated.output.redacted_secret_count(),
                 "elapsed_ms": elapsed_ms,
-                "registry_digest": snapshot.registry_digest.as_str(),
-            })
-            .to_string();
-            self.deps
-                .journal
-                .append(
-                    session_id,
-                    next_seq,
-                    RuntimeEventKind::ProgramRunFinished,
-                    finished_payload,
-                )
+            });
+            self.append_event(RuntimeEventKind::ProgramRunUnknown, unknown_payload)
                 .await?;
         }
 
-        if outcome == ProgramOutcome::OutcomeUnknown {
-            self.append_managed_program_event(
-                audit_session.as_mut().map(|(s, n)| (*s, &mut **n)),
-                RuntimeEventKind::ProgramRunUnknown,
-                serde_json::json!({
-                    "run_id": run_id,
-                    "intent_id": ledger_intent_id,
-                    "program_id": reg.id,
-                    "subcommand": subcommand,
-                    "classification": classification.as_str(),
-                    "outcome": outcome.as_str(),
-                    "next_read": projected["next_read"],
-                    "exit_code": coordinated.output.exit_code(),
-                    "timed_out": timed_out,
-                    "elapsed_ms": elapsed_ms,
-                }),
-            )
-            .await?;
-        }
-
         if let (Some(prior), Some(prior_run_id)) =
-            (recovery.prior_unknown(), recovery_of.as_deref())
+            (self.prior_unknown.as_ref(), self.recovery_of.as_deref())
         {
             if is_definite_fixed_program_outcome(outcome) {
-                if let Some(store) = store {
-                    let updated_link =
-                        updated_prior_link_json(reg, prior, &projected, outcome, &run_id);
+                if let Some(store) = self.store.as_deref() {
+                    let updated_link = updated_prior_link_json(
+                        &self.program,
+                        prior,
+                        &projected,
+                        outcome,
+                        &self.run_id,
+                    );
                     match store
                         .update_prior_link_recovery(prior_run_id, &updated_link)
                         .await
                     {
                         Ok(true) => {
-                            self.append_managed_program_event(
-                                audit_session.as_mut().map(|(s, n)| (*s, &mut **n)),
+                            let recovered_payload = serde_json::json!({
+                                "prior_run_id": prior_run_id,
+                                "recovery_run_id": self.run_id,
+                                "intent_id": self.ledger_intent_id,
+                                "outcome": outcome.as_str(),
+                                "next_read": projected["next_read"],
+                            });
+                            self.append_event(
                                 RuntimeEventKind::ProgramRunRecovered,
-                                serde_json::json!({
-                                    "prior_run_id": prior_run_id,
-                                    "recovery_run_id": run_id,
-                                    "intent_id": ledger_intent_id,
-                                    "outcome": outcome.as_str(),
-                                    "next_read": projected["next_read"],
-                                }),
+                                recovered_payload,
                             )
                             .await?;
                         }
                         Ok(false) => {
                             tracing::warn!(
                                 prior_run_id,
-                                run_id,
+                                run_id = %self.run_id,
                                 "program recovery run finished but the prior link row was missing"
                             );
                         }
                         Err(error) => {
                             tracing::error!(
                                 prior_run_id,
-                                run_id,
+                                run_id = %self.run_id,
                                 error = %error,
                                 "failed to backfill the prior program run link"
                             );
@@ -801,66 +976,47 @@ impl ToolService {
             }
         }
 
-        Ok((ToolExecutionResult::succeeded(projected.to_string()), None))
+        Ok(projected.to_string())
     }
+}
 
-    /// Persists the terminal ledger transition and never propagates a store
-    /// failure into the tool result: a stuck `STARTED` row is conservatively
-    /// reconciled to `outcome_unknown` on the next startup, which is safer than
-    /// reporting a false terminal outcome.
-    #[allow(clippy::too_many_arguments)]
-    async fn mark_fixed_program_run_finished(
-        &self,
-        store: Option<&dyn ProgramRunStorePort>,
-        run_id: &str,
-        outcome: ProgramOutcome,
-        exit_code: Option<i32>,
-        elapsed_ms: u64,
-        link_json: Option<String>,
-        artifact_refs_json: Option<String>,
-    ) {
-        let Some(store) = store else {
-            return;
-        };
-        let finished_at = OffsetDateTime::now_utc()
-            .format(&Rfc3339)
-            .unwrap_or_else(|_| "1970-01-01T00:00:00Z".to_owned());
-        if let Err(error) = store
-            .mark_finished(MarkProgramRunFinished {
-                run_id: run_id.to_owned(),
-                outcome,
-                exit_code,
-                elapsed_ms,
-                link_json,
-                artifact_refs_json,
-                finished_at,
-            })
-            .await
-        {
-            tracing::error!(
-                run_id,
-                error = %error,
-                "failed to close the managed program run ledger row"
-            );
-        }
-    }
-
-    /// Appends one journal event, reusing the caller's sequence cursor so
-    /// subsequent events in the same continuation keep monotonic numbering.
-    async fn append_managed_program_event(
-        &self,
-        audit_session: Option<(&zen_agent_domain::SessionId, &mut i64)>,
-        kind: RuntimeEventKind,
-        payload: serde_json::Value,
-    ) -> Result<()> {
-        let Some((session_id, next_sequence_no)) = audit_session else {
-            return Ok(());
-        };
-        self.deps
-            .journal
-            .append(session_id, next_sequence_no, kind, payload.to_string())
-            .await?;
-        Ok(())
+/// Persists the terminal ledger transition and never propagates a store failure
+/// into the tool result: a stuck `STARTED` row is conservatively reconciled to
+/// `outcome_unknown` on the next startup, which is safer than reporting a false
+/// terminal outcome.
+#[allow(clippy::too_many_arguments)]
+async fn mark_fixed_program_run_finished(
+    store: Option<&dyn ProgramRunStorePort>,
+    run_id: &str,
+    outcome: ProgramOutcome,
+    exit_code: Option<i32>,
+    elapsed_ms: u64,
+    link_json: Option<String>,
+    artifact_refs_json: Option<String>,
+) {
+    let Some(store) = store else {
+        return;
+    };
+    let finished_at = OffsetDateTime::now_utc()
+        .format(&Rfc3339)
+        .unwrap_or_else(|_| "1970-01-01T00:00:00Z".to_owned());
+    if let Err(error) = store
+        .mark_finished(MarkProgramRunFinished {
+            run_id: run_id.to_owned(),
+            outcome,
+            exit_code,
+            elapsed_ms,
+            link_json,
+            artifact_refs_json,
+            finished_at,
+        })
+        .await
+    {
+        tracing::error!(
+            run_id,
+            error = %error,
+            "failed to close the managed program run ledger row"
+        );
     }
 }
 

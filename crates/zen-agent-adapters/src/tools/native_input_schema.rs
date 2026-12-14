@@ -140,6 +140,51 @@ pub fn fixed_program_output_read_input_schema() -> Result<ToolInputSchema> {
     }))
 }
 
+/// Builds the model schema for `native.program.poll`, the bounded waiter over
+/// one managed asynchronous program handle owned by the calling session.
+pub fn fixed_program_poll_input_schema() -> Result<ToolInputSchema> {
+    ToolInputSchema::from_json_schema(json!({
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["handle_id"],
+        "properties": {
+            "handle_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "pattern": "^[A-Za-z0-9_-]+$",
+                "description": "Background handle id returned by a promoted native.program.run call."
+            },
+            "wait_secs": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 30,
+                "default": 10,
+                "description": "Foreground wait budget in seconds. 0 uses the minimum anti-busy-loop window; values above 30 are clamped."
+            }
+        }
+    }))
+}
+
+/// Builds the model schema for `native.program.cancel`, the graceful interrupt
+/// for one managed asynchronous program handle owned by the calling session.
+pub fn fixed_program_cancel_input_schema() -> Result<ToolInputSchema> {
+    ToolInputSchema::from_json_schema(json!({
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["handle_id"],
+        "properties": {
+            "handle_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "pattern": "^[A-Za-z0-9_-]+$",
+                "description": "Background handle id to interrupt gracefully."
+            }
+        }
+    }))
+}
+
 /// Builds the model schema for `native.program.run` with dynamic `program_id` allowlist.
 pub fn fixed_program_input_schema(program_ids: &[String]) -> Result<ToolInputSchema> {
     ToolInputSchema::from_json_schema(json!({
@@ -167,6 +212,11 @@ pub fn fixed_program_input_schema(program_ids: &[String]) -> Result<ToolInputSch
                 "type": "integer",
                 "minimum": 1,
                 "description": "Optional per-call wall-clock timeout override, bounded by registration timeout_secs."
+            },
+            "wait_secs": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Optional foreground wait budget in seconds, bounded by the effective timeout. Programs whose registration sets async_allowed = true promote to a background handle when the run outlives this window; 0 promotes immediately."
             },
             "stdin": {
                 "type": "string",

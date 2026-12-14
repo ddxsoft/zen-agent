@@ -113,6 +113,21 @@ impl PolicyEvaluatorPort for StaticPersonalPolicyEvaluator {
                 "read redacted managed program output",
                 "WORKSPACE_READ",
             ),
+            // Polling only reads one handle owned by the calling session: it is a
+            // read-only workspace observation and never spawns a process.
+            "native.program.poll" => PolicyDecision::allow_with_sandbox(
+                &request.tool_name,
+                "poll a managed program handle owned by this session",
+                "WORKSPACE_READ",
+            ),
+            // Cancel only signals a graceful interrupt to a handle the same
+            // session already owns; it cannot start work or mutate the workspace
+            // directly, so it rides the shell sandbox without an extra prompt.
+            "native.program.cancel" => PolicyDecision::allow_with_sandbox(
+                &request.tool_name,
+                "gracefully interrupt a managed program handle owned by this session",
+                "WORKSPACE_SHELL",
+            ),
             "memory.recall_on_demand" => PolicyDecision::require_approval(
                 &request.tool_name,
                 "explicit bounded memory recall",

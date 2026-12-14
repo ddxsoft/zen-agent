@@ -179,6 +179,10 @@ pub(crate) struct RuntimeOptions {
     pub program_write_locks: Arc<ProgramWriteLockTable>,
     /// Process-wide hub streaming managed-program progress and interrupts.
     pub program_observer_hub: Arc<zen_agent_adapters::ProgramExecutionObserverHub>,
+    /// Process-wide pool of promoted managed-program handles. Defaults to a fresh
+    /// manager owned by the runtime services.
+    pub program_async_manager:
+        Option<Arc<crate::app::program_async_manager::ProgramAsyncRunManager>>,
     pub credential_pool: Option<Arc<dyn CredentialPoolPort>>,
     pub mcp_client: Option<Arc<dyn McpClientPort>>,
     pub mcp_operator_store: Option<Arc<dyn McpOperatorStorePort>>,

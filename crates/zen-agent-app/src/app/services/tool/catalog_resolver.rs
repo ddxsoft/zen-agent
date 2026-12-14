@@ -360,7 +360,10 @@ impl ToolService {
         }
         if !self.fixed_program_origin_allowed(&session.session_id).await {
             tools.retain(|tool| {
-                tool.name != "native.program.run" && tool.name != "native.program.output_read"
+                tool.name != "native.program.run"
+                    && tool.name != "native.program.output_read"
+                    && tool.name != "native.program.poll"
+                    && tool.name != "native.program.cancel"
             });
         }
         self.annotate_registered_risks(tools).await
@@ -437,7 +440,10 @@ impl ToolService {
         tools.retain(|tool| {
             !plan_mode
                 || (tool.name != "todo.write"
-                    && tool.name != crate::app::fixed_program_admission::FIXED_PROGRAM_TOOL_NAME)
+                    && tool.name != crate::app::fixed_program_admission::FIXED_PROGRAM_TOOL_NAME
+                    && tool.name != "native.program.output_read"
+                    && tool.name != "native.program.poll"
+                    && tool.name != "native.program.cancel")
         });
         tools.retain(|tool| zen_agent_domain::InteractionKind::for_tool(&tool.name).is_none_or(|kind| {
             (kind != zen_agent_domain::InteractionKind::PlanReview || plan_mode)

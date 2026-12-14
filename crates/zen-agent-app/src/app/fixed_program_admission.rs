@@ -48,6 +48,10 @@ pub(crate) struct FixedProgramInput {
     pub argv: Vec<String>,
     #[serde(default)]
     pub timeout_secs: Option<u64>,
+    /// Foreground wait budget before this run may be promoted to a background
+    /// handle. Only consulted when the registration sets `async_allowed`.
+    #[serde(default)]
+    pub wait_secs: Option<u64>,
     #[serde(default)]
     pub stdin: Option<String>,
     /// Caller intent identifier for the run ledger; auto-generated when omitted.
@@ -418,6 +422,31 @@ pub(crate) fn match_subcommand_read_only(
     }
 }
 
+/// Resolves the foreground wait budget of one managed call.
+///
+/// * a caller-supplied `wait_secs` above the effective wall-clock timeout is
+///   rejected as `program.timeout_invalid` at admission time;
+/// * a program that did not opt into async promotion always blocks for the full
+///   timeout, so a smaller `wait_secs` can never silently promote it;
+/// * an omitted budget falls back to `default_wait_secs`, then to the full
+///   timeout, and is clamped to the effective timeout.
+pub(crate) fn resolve_effective_wait_secs(
+    requested: Option<u64>,
+    program: &ProgramRegistration,
+    effective_timeout_secs: u64,
+) -> Result<u64> {
+    if let Some(secs) = requested {
+        ensure!(secs <= effective_timeout_secs, "program.timeout_invalid");
+    }
+    if !program.async_allowed {
+        return Ok(effective_timeout_secs);
+    }
+    Ok(requested
+        .or(program.default_wait_secs)
+        .unwrap_or(effective_timeout_secs)
+        .min(effective_timeout_secs))
+}
+
 pub(crate) fn prepare_fixed_program(
     program: &ProgramRegistration,
     registry_digest: &SecurityDigest,
@@ -458,6 +487,11 @@ pub(crate) fn prepare_fixed_program(
         }
         None => program.timeout_secs,
     };
+    let _effective_wait_secs = resolve_effective_wait_secs(
+        input.wait_secs,
+        program,
+        effective_timeout_secs,
+    )?;
 
     let (exec_canonical, exec_identity) = verify_executable_live(program, backend)?;
     let auth_canonical = std::fs::canonicalize(&context.authorization_root)

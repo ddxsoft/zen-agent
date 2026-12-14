@@ -35,6 +35,7 @@ use crate::{
 use super::ToolService;
 pub(super) mod outcome;
 pub(super) mod process;
+pub(super) mod program_async;
 pub(super) mod repository_tools;
 pub(super) mod session_mcp;
 pub(super) mod session_tools;
@@ -718,6 +719,18 @@ impl ToolService {
         } else if tool_call.tool_name == "native.program.output_read" {
             (
                 self.execute_program_output_read(&session, &tool_call.input_json)
+                    .await,
+                Vec::new(),
+            )
+        } else if tool_call.tool_name == "native.program.poll" {
+            (
+                self.execute_program_poll(&session, &tool_call.input_json)
+                    .await,
+                Vec::new(),
+            )
+        } else if tool_call.tool_name == "native.program.cancel" {
+            (
+                self.execute_program_cancel(&session, &tool_call.input_json)
                     .await,
                 Vec::new(),
             )

@@ -79,6 +79,9 @@ pub(crate) struct ToolServiceDeps {
     pub program_write_locks: Arc<crate::app::program_run_recovery::ProgramWriteLockTable>,
     /// Task 10 subscribes progress/interrupt observers for managed writes.
     pub program_observer_hub: Arc<zen_agent_adapters::ProgramExecutionObserverHub>,
+    /// Pool of promoted asynchronous managed-program handles (v0.30.2 §2).
+    pub program_async_manager:
+        Arc<crate::app::program_async_manager::ProgramAsyncRunManager>,
     pub team_enforced: bool,
     pub tool_hooks: Arc<crate::app::tool_hooks::ToolHookChain>,
     pub plan_mode: Arc<crate::app::tool_hooks::PlanModeRegistry>,
@@ -135,6 +138,26 @@ impl ToolService {
         self.deps
             .program_write_locks
             .is_write_in_flight(workspace_id, session_id, program_id)
+    }
+
+    /// Test-only entry point over the production `native.program.poll` dispatch.
+    #[cfg(test)]
+    pub(crate) async fn execute_program_poll_for_test(
+        &self,
+        session: &zen_agent_domain::SessionRecord,
+        input_json: &str,
+    ) -> Result<zen_agent_ports::ToolExecutionResult> {
+        self.execute_program_poll(session, input_json).await
+    }
+
+    /// Test-only entry point over the production `native.program.cancel` dispatch.
+    #[cfg(test)]
+    pub(crate) async fn execute_program_cancel_for_test(
+        &self,
+        session: &zen_agent_domain::SessionRecord,
+        input_json: &str,
+    ) -> Result<zen_agent_ports::ToolExecutionResult> {
+        self.execute_program_cancel(session, input_json).await
     }
 
     #[cfg(test)]

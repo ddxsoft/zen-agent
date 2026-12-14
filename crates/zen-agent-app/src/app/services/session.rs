@@ -52,6 +52,9 @@ pub(crate) struct SessionServiceDeps {
     pub scoped_approvals: Option<Arc<ScopedApprovalHandoff>>,
     pub background_jobs: Arc<dyn BackgroundJobStorePort>,
     pub session_skills: Arc<SessionSkillStateService>,
+    /// Drains promoted managed-program handles when the session is interrupted.
+    pub program_async_manager:
+        Option<Arc<crate::app::program_async_manager::ProgramAsyncRunManager>>,
 }
 
 #[derive(Clone)]
@@ -401,6 +404,24 @@ impl SessionService {
             })
             .await?;
         events.push(event);
+        // Session shutdown owns every background managed-program handle it
+        // promoted: cancel and wait (bounded) for them so a client cannot leave
+        // a detached child running past the session's lifetime. A drain failure
+        // must not fail the interrupt itself.
+        if let Some(manager) = self.deps.program_async_manager.as_ref() {
+            let workspace_id = session.workspace_id.clone();
+            let session_id = session.session_id.0.to_string();
+            if let Err(error) = manager
+                .drain_session_handles(&workspace_id, &session_id)
+                .await
+            {
+                tracing::warn!(
+                    session_id = %session_id,
+                    error = %error,
+                    "failed to drain managed program handles on session interrupt"
+                );
+            }
+        }
         Ok(build_interrupt_snapshot(&session, &events))
     }
 
@@ -922,6 +943,7 @@ mod tests {
             scoped_approvals: None,
             background_jobs: store.clone(),
             session_skills: Arc::new(SessionSkillStateService::new(store)),
+            program_async_manager: None,
         });
 
         let listed = service.queries().list_sessions(10, None).await?;

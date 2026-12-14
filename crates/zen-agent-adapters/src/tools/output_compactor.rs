@@ -25,6 +25,8 @@ const FIXED_PROGRAM_LINK_FIELD_CAP_BYTES: usize = 1024;
 /// byte-bounded and carries the `next_offset_bytes` pagination cursor, so a
 /// projection that rewrote it would corrupt continuation.
 const PROGRAM_OUTPUT_SLICE_CAP_BYTES: usize = 64 * 1024;
+/// Newest progress lines retained by a `fixed_program_poll/v1` projection.
+const FIXED_PROGRAM_PROGRESS_TAIL_CAP: usize = 20;
 
 #[derive(Debug, Default, Clone)]
 pub struct BuiltinToolOutputCompactor;
@@ -159,6 +161,23 @@ pub fn reduce_tool_output_projection(
         if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(original_output_json) {
             if let Some((tier, rule, compacted)) =
                 fixed_program_result_envelope(original_output_json, &parsed, budget)
+            {
+                return Ok((tier, rule, compacted, None));
+            }
+            // An async promotion returns `fixed_program_async_handle/v1` instead
+            // of the terminal result; its `handle_id` is the only continuation
+            // token, so it must survive verbatim.
+            if let Some((tier, rule, compacted)) =
+                fixed_program_async_control_envelope(original_output_json, &parsed, budget)
+            {
+                return Ok((tier, rule, compacted, None));
+            }
+        }
+    }
+    if tool_name == "native.program.poll" || tool_name == "native.program.cancel" {
+        if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(original_output_json) {
+            if let Some((tier, rule, compacted)) =
+                fixed_program_async_control_envelope(original_output_json, &parsed, budget)
             {
                 return Ok((tier, rule, compacted, None));
             }
@@ -567,6 +586,96 @@ fn fixed_program_result_envelope(
     // identity keys and the run/outcome fields must survive verbatim.
     if trim_fixed_program_link_fields(&mut out, budget) {
         changed = true;
+    }
+
+    if changed {
+        Some((
+            ToolOutputReductionTier::RuleCompaction,
+            ToolOutputCompactionRule::JsonFieldPrune,
+            serde_json::Value::Object(out).to_string(),
+        ))
+    } else {
+        Some((
+            ToolOutputReductionTier::InlineBudget,
+            ToolOutputCompactionRule::None,
+            original_output_json.to_owned(),
+        ))
+    }
+}
+
+/// Bounds a managed-async control envelope (`fixed_program_async_handle/v1`,
+/// `fixed_program_poll/v1`, `fixed_program_cancel/v1`) without dropping the
+/// continuation tokens: `handle_id`, `run_id`, `outcome`, and the terminal
+/// `result` identity fields survive verbatim. Only the newest progress tail and
+/// the heavy terminal stream fields may be capped.
+fn fixed_program_async_control_envelope(
+    original_output_json: &str,
+    parsed: &serde_json::Value,
+    budget: usize,
+) -> Option<(ToolOutputReductionTier, ToolOutputCompactionRule, String)> {
+    let contract_kind = parsed.get("contract_kind")?.as_str()?;
+    if !matches!(
+        contract_kind,
+        "fixed_program_async_handle/v1" | "fixed_program_poll/v1" | "fixed_program_cancel/v1"
+    ) {
+        return None;
+    }
+    let mut out = parsed.as_object()?.clone();
+    let mut changed = false;
+
+    if let Some(serde_json::Value::Array(lines)) = out.get("progress_tail") {
+        if lines.len() > FIXED_PROGRAM_PROGRESS_TAIL_CAP {
+            let retained = lines
+                .iter()
+                .skip(lines.len() - FIXED_PROGRAM_PROGRESS_TAIL_CAP)
+                .cloned()
+                .collect::<Vec<_>>();
+            out.insert(
+                "progress_tail".to_owned(),
+                serde_json::Value::Array(retained),
+            );
+            changed = true;
+        }
+    }
+
+    if let Some(serde_json::Value::Object(result)) = out.get_mut("result") {
+        if let Some(serde_json::Value::String(text)) = result.get("stdout_prefix") {
+            if text.len() > FIXED_PROGRAM_STREAM_CAP_BYTES {
+                let suffix = "... [truncated]";
+                let head_cap = FIXED_PROGRAM_STREAM_CAP_BYTES.saturating_sub(suffix.len());
+                result.insert(
+                    "stdout_prefix".to_owned(),
+                    serde_json::Value::String(format!(
+                        "{}{}",
+                        truncate_utf8_bytes(text, head_cap),
+                        suffix
+                    )),
+                );
+                changed = true;
+            }
+        }
+        if let Some(serde_json::Value::String(text)) = result.get("stderr_tail") {
+            if text.len() > FIXED_PROGRAM_STREAM_CAP_BYTES {
+                let prefix = "[truncated] ...";
+                let tail_cap = FIXED_PROGRAM_STREAM_CAP_BYTES.saturating_sub(prefix.len());
+                result.insert(
+                    "stderr_tail".to_owned(),
+                    serde_json::Value::String(format!(
+                        "{}{}",
+                        prefix,
+                        truncate_utf8_tail_bytes(text, tail_cap)
+                    )),
+                );
+                changed = true;
+            }
+        }
+    }
+    if serde_json::to_string(&out).map_or(usize::MAX, |text| text.len()) > budget {
+        if let Some(serde_json::Value::Object(result)) = out.get_mut("result") {
+            if trim_fixed_program_link_fields(result, budget) {
+                changed = true;
+            }
+        }
     }
 
     if changed {
@@ -2016,6 +2125,157 @@ mod tests {
                 .is_empty(),
             "over-budget squeeze may trim link.fields but must keep the link identity"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn fixed_program_poll_and_async_handle_preserve_handle_id_under_tight_budget() -> Result<()> {
+        let mut progress = Vec::new();
+        for index in 0..40 {
+            progress.push(serde_json::json!(format!("progress-line-{index:02}")));
+        }
+        let running = serde_json::json!({
+            "contract_kind": "fixed_program_poll/v1",
+            "outcome": "running",
+            "handle_id": "handle_async_007",
+            "run_id": "run_async_7",
+            "elapsed_ms": 1500u64,
+            "throttled": true,
+            "progress_tail": progress,
+            "result": null,
+        })
+        .to_string();
+        let res = project(
+            "native.program.poll",
+            &running,
+            ContextReductionPolicy {
+                new_reduction_stages_enabled: true,
+                tool_result_budget_bytes: 512,
+                deterministic_tool_rules_enabled: true,
+                ..ContextReductionPolicy::default()
+            },
+        )?;
+        let projected: serde_json::Value = serde_json::from_str(&res.projected_output_json)?;
+        assert_eq!(
+            projected["contract_kind"],
+            serde_json::json!("fixed_program_poll/v1")
+        );
+        assert_eq!(
+            projected["handle_id"],
+            serde_json::json!("handle_async_007"),
+            "the poll handle_id is the only continuation token and must survive"
+        );
+        assert_eq!(projected["run_id"], serde_json::json!("run_async_7"));
+        assert_eq!(projected["outcome"], serde_json::json!("running"));
+        let tail = projected["progress_tail"]
+            .as_array()
+            .expect("progress tail array");
+        assert_eq!(tail.len(), 20, "only the newest progress lines are kept");
+        assert_eq!(tail[19], serde_json::json!("progress-line-39"));
+
+        let mut link_fields = serde_json::Map::new();
+        for index in 0..64 {
+            link_fields.insert(
+                format!("field_{index:02}"),
+                serde_json::json!("x".repeat(512)),
+            );
+        }
+        let finished = serde_json::json!({
+            "contract_kind": "fixed_program_poll/v1",
+            "outcome": "finished",
+            "handle_id": "handle_async_007",
+            "run_id": "run_async_7",
+            "result": {
+                "contract_kind": "fixed_program_result/v1",
+                "program_id": "anim",
+                "outcome": "succeeded",
+                "run_id": "run_async_7",
+                "intent_id": "intent_7",
+                "handle_id": "handle_async_007",
+                "stdout_prefix": "x".repeat(20_000),
+                "stderr_tail": "y".repeat(20_000),
+                "link": {
+                    "schemaVersion": "animation.zen.link/v1",
+                    "fields": link_fields,
+                }
+            }
+        })
+        .to_string();
+        let observed = serde_json::from_str::<serde_json::Value>(&finished)?;
+        assert!(finished.len() > 64 * 1024);
+        let res = project(
+            "native.program.poll",
+            &finished,
+            ContextReductionPolicy {
+                new_reduction_stages_enabled: true,
+                tool_result_budget_bytes: 4096,
+                deterministic_tool_rules_enabled: true,
+                ..ContextReductionPolicy::default()
+            },
+        )?;
+        assert!(res.projected_output_json.len() < finished.len());
+        let projected: serde_json::Value = serde_json::from_str(&res.projected_output_json)?;
+        assert_eq!(
+            projected["handle_id"],
+            observed["handle_id"],
+            "the poll handle_id must survive an over-budget terminal squeeze"
+        );
+        assert_eq!(projected["outcome"], serde_json::json!("finished"));
+        assert_eq!(
+            projected["result"]["contract_kind"],
+            serde_json::json!("fixed_program_result/v1")
+        );
+        assert_eq!(projected["result"]["outcome"], serde_json::json!("succeeded"));
+        assert_eq!(
+            projected["result"]["run_id"],
+            serde_json::json!("run_async_7")
+        );
+        assert!(
+            projected["result"]["stdout_prefix"]
+                .as_str()
+                .is_some_and(|text| text.len() <= 2048),
+            "the terminal stdout preview must stay bounded"
+        );
+
+        // The async promotion envelope from native.program.run also survives.
+        let handle = serde_json::json!({
+            "contract_kind": "fixed_program_async_handle/v1",
+            "outcome": "running",
+            "handle_id": "handle_async_007",
+            "run_id": "run_async_7",
+            "write_in_flight": true,
+        })
+        .to_string();
+        let res = project(
+            "native.program.run:anim:write",
+            &handle,
+            ContextReductionPolicy {
+                new_reduction_stages_enabled: true,
+                tool_result_budget_bytes: 512,
+                deterministic_tool_rules_enabled: true,
+                ..ContextReductionPolicy::default()
+            },
+        )?;
+        assert_eq!(res.projected_output_json, handle);
+
+        // A small cancel envelope passes through unchanged.
+        let cancel = serde_json::json!({
+            "contract_kind": "fixed_program_cancel/v1",
+            "handle_id": "handle_async_007",
+            "outcome": "interrupted",
+        })
+        .to_string();
+        let res = project(
+            "native.program.cancel",
+            &cancel,
+            ContextReductionPolicy {
+                new_reduction_stages_enabled: true,
+                tool_result_budget_bytes: 512,
+                deterministic_tool_rules_enabled: true,
+                ..ContextReductionPolicy::default()
+            },
+        )?;
+        assert_eq!(res.projected_output_json, cancel);
         Ok(())
     }
 }

@@ -28,20 +28,21 @@ use zen_agent_adapters::{
     InMemoryProtectedSecretBackend, LocalProgramOutputArtifactStore, NativeAndLegacyToolExecutor,
     NativeLocalSandboxConfig, NativeLocalSandboxRuntime, ProtectedProgramSecretResolver,
     ProtectedSecretBackend, ProgramExecutionObserverHub, SqliteApprovalAuthorityStore,
-    SqliteRuntimeStateStore, StaticExtensionCatalog, StaticToolRegistry, StubChatModel,
+    SqliteRuntimeStateStore, StaticExtensionCatalog, StaticPersonalPolicyEvaluator,
+    StaticToolRegistry, StubChatModel, TomlRiskPolicyEvaluator,
 };
 use zen_agent_domain::{
     ApprovalScope, ApprovalTtlPolicy, BackendGeneration, ExecutionOrigin, PersonalBudgetLimit,
-    ProgramContractSpec, ProgramEnvelopeMode, ProgramOutcome, ProgramRegistration,
-    ProgramRegistrySnapshot, ProgramRunRecord, ProgramRunState, ProgramSubcommandClass,
-    RuntimeEventKind, SecurityDigest, SessionLifecycleState, SessionRecord, TaskId,
-    TaskLifecycleState, TaskRecord, ToolSpec,
+    PolicyDecisionOutcome, ProgramContractSpec, ProgramEnvelopeMode, ProgramOutcome,
+    ProgramRegistration, ProgramRegistrySnapshot, ProgramRunRecord, ProgramRunState,
+    ProgramSubcommandClass, RuntimeEventKind, SecurityDigest, SessionLifecycleState, SessionRecord,
+    TaskId, TaskLifecycleState, TaskRecord, ToolPermissionLevel, ToolPolicyRequest, ToolSpec,
 };
 use zen_agent_ports::{
     ApprovalAuthorityStorePort, ApprovalDecision, DecideScopedApprovalCommand,
-    MarkProgramRunFinished, ProgramOutputArtifactPort, ProgramRegistryPort, ProgramRunListFilter,
-    ProgramRunStorePort, ReadProgramOutputSliceQuery, RuntimeEventStorePort, SessionStorePort,
-    TaskStorePort, ToolSpecQuery,
+    MarkProgramRunFinished, PolicyEvaluatorPort, ProgramOutputArtifactPort, ProgramRegistryPort,
+    ProgramRunListFilter, ProgramRunStorePort, ReadProgramOutputSliceQuery, RuntimeEventStorePort,
+    SessionStorePort, TaskStorePort, ToolSpecQuery,
 };
 
 use crate::task::workflow::tool_calls::ParsedToolPrompt;
@@ -107,6 +108,16 @@ fn hang_line() -> &'static str {
         "%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe -NoProfile -NonInteractive -Command \"Start-Sleep -Seconds 15\"\r\n"
     } else {
         "trap 'exit 130' INT TERM\nsleep 60\n"
+    }
+}
+
+/// Three-second in-script wait used to force the async promotion path without
+/// exceeding the fixture's five-second managed-program timeout.
+fn sleep_three_secs_line() -> &'static str {
+    if cfg!(windows) {
+        "ping -n 4 127.0.0.1 >nul\r\n"
+    } else {
+        "sleep 3\n"
     }
 }
 
@@ -304,6 +315,17 @@ fn registration_with_offload(exe_path: &Path) -> Result<ProgramRegistration> {
     Ok(registration)
 }
 
+/// Async-capable variant of [`registration`]: the same `anim` contract with
+/// `async_allowed = true`, so a `wait_secs` smaller than the effective timeout
+/// promotes the run to a background handle.
+fn registration_async(exe_path: &Path) -> Result<ProgramRegistration> {
+    let mut registration = registration(exe_path)?;
+    registration.async_allowed = true;
+    registration.default_wait_secs = None;
+    Ok(registration)
+}
+
+
 /// Registry wrapper whose snapshot can be swapped, so a test can drift the
 /// registry between approval and dispatch and prove `program.approval_stale`.
 struct SwappableProgramRegistry {
@@ -411,6 +433,42 @@ impl Harness {
             .execute_program_output_read(&self.fixture.session, &input.to_string())
             .await?;
         Ok(serde_json::from_str(&result.output_json)?)
+    }
+
+    /// Drives the production `native.program.poll` dispatch and decodes its
+    /// `fixed_program_poll/v1` payload.
+    async fn poll_handle(&self, handle_id: &str, wait_secs: u64) -> Result<serde_json::Value> {
+        let result = self
+            .service()
+            .execute_program_poll_for_test(
+                &self.fixture.session,
+                &serde_json::json!({"handle_id": handle_id, "wait_secs": wait_secs}).to_string(),
+            )
+            .await?;
+        Ok(serde_json::from_str(&result.output_json)?)
+    }
+
+    /// Drives the production `native.program.cancel` dispatch and decodes its
+    /// `fixed_program_cancel/v1` payload.
+    async fn cancel_handle(&self, handle_id: &str) -> Result<serde_json::Value> {
+        let result = self
+            .service()
+            .execute_program_cancel_for_test(
+                &self.fixture.session,
+                &serde_json::json!({"handle_id": handle_id}).to_string(),
+            )
+            .await?;
+        Ok(serde_json::from_str(&result.output_json)?)
+    }
+
+    async fn registered_tool_names(&self) -> Result<Vec<String>> {
+        Ok(self
+            .service()
+            .list_registered_tools(ToolSpecQuery::all())
+            .await?
+            .into_iter()
+            .map(|tool| tool.name)
+            .collect())
     }
 
     fn artifact_session_dir(&self) -> PathBuf {
@@ -622,7 +680,7 @@ struct CallResult {
 }
 
 async fn build_harness(script: impl FnOnce(&Path, &Path) -> String) -> Result<Harness> {
-    build_harness_with(script, false).await
+    build_harness_with(script, false, false).await
 }
 
 /// `offload_large_output` harness variant: the same production dispatch path,
@@ -631,12 +689,19 @@ async fn build_harness(script: impl FnOnce(&Path, &Path) -> String) -> Result<Ha
 async fn build_harness_offload(
     script: impl FnOnce(&Path, &Path) -> String,
 ) -> Result<Harness> {
-    build_harness_with(script, true).await
+    build_harness_with(script, true, false).await
+}
+
+/// `async_allowed` harness variant: managed runs may promote to a background
+/// handle instead of blocking the whole `wait_secs`/timeout window.
+async fn build_async_harness(script: impl FnOnce(&Path, &Path) -> String) -> Result<Harness> {
+    build_harness_with(script, false, true).await
 }
 
 async fn build_harness_with(
     script: impl FnOnce(&Path, &Path) -> String,
     offload_large_output: bool,
+    async_allowed: bool,
 ) -> Result<Harness> {
     let dir = tempfile::tempdir()?;
     let workspace = dir.path().join("workspace");
@@ -658,11 +723,16 @@ async fn build_harness_with(
         LocalProgramOutputArtifactStore::new(profile_dir.clone())?,
     );
     let registry_digest = SecurityDigest::parse(format!("sha256:{}", "5".repeat(64)))?;
-    let registration = if offload_large_output {
+    let mut registration = if offload_large_output {
         registration_with_offload(&exe_path)?
+    } else if async_allowed {
+        registration_async(&exe_path)?
     } else {
         registration(&exe_path)?
     };
+    if async_allowed {
+        registration.async_allowed = true;
+    }
     let snapshot = ProgramRegistrySnapshot {
         registry_digest: registry_digest.clone(),
         programs: BTreeMap::from([("anim".to_owned(), registration)]),
@@ -1638,5 +1708,326 @@ async fn fixed_program_offloads_redacted_large_output_and_reads_slices() -> Resu
             "a slice read must be bound to the owning workspace and session"
         );
     }
+    Ok(())
+}
+
+/// M3 Task 6 case 1: a `wait_secs` smaller than the effective timeout promotes
+/// the managed write to a background `RUNNING` handle while the write scope
+/// stays held, and `native.program.poll` returns the terminal
+/// `fixed_program_result/v1` payload.
+#[tokio::test]
+async fn fixed_program_async_wait_secs_promotes_to_running_then_completes_on_poll() -> Result<()> {
+    let harness = build_async_harness(|_exe, witness| {
+        go_script(
+            witness,
+            0,
+            "[{\"command\":\"anim\",\"args\":[\"pipeline\",\"reconcile\"]}]",
+            sleep_three_secs_line(),
+        )
+    })
+    .await?;
+    let call = harness
+        .call(
+            &["shot", "generate"],
+            serde_json::json!({"wait_secs": 1}),
+            true,
+        )
+        .await?;
+    assert!(call.error.is_none(), "{:?}", call.error);
+    let output = call.output.expect("async handle output");
+    assert_eq!(output["contract_kind"], "fixed_program_async_handle/v1");
+    assert_eq!(output["outcome"], "running");
+    assert_eq!(output["program_id"], "anim");
+    assert_eq!(output["subcommand"], "shot generate");
+    assert_eq!(output["classification"], "write");
+    assert_eq!(output["write_in_flight"], serde_json::json!(true));
+    assert_eq!(output["timeout_secs"], serde_json::json!(5));
+    assert_eq!(output["wait_secs"], serde_json::json!(1));
+    assert_eq!(output["next_read"], "pipeline reconcile");
+    let handle_id = output["handle_id"]
+        .as_str()
+        .expect("handle id")
+        .to_owned();
+    let run_id = output["run_id"].as_str().expect("run id").to_owned();
+    assert!(
+        handle_id.starts_with("handle_"),
+        "handle id shape: {handle_id}"
+    );
+
+    // 1. The ledger is RUNNING with the handle bound; the write scope is held.
+    let runs = harness.runs().await?;
+    let running = runs
+        .iter()
+        .find(|run| run.run_id == run_id)
+        .expect("RUNNING run row");
+    assert_eq!(running.state, ProgramRunState::Running);
+    assert_eq!(running.handle_id.as_deref(), Some(handle_id.as_str()));
+    assert!(
+        harness.service().program_write_lock_held_for_test(
+            &harness.fixture.session.workspace_id,
+            &harness.fixture.session.session_id.0.to_string(),
+            "anim",
+        ),
+        "the background handle must keep the write scope"
+    );
+
+    // 2. An overlapping write is rejected while the handle is live.
+    let overlapping = harness
+        .call(
+            &["shot", "generate"],
+            serde_json::json!({"wait_secs": 1}),
+            false,
+        )
+        .await?;
+    assert_eq!(overlapping.admission, "rejected");
+    assert!(
+        overlapping
+            .error
+            .as_deref()
+            .unwrap_or_default()
+            .contains("program.write_in_flight"),
+        "overlapping write reason: {:?}",
+        overlapping.error
+    );
+
+    // 3. Polling returns the original terminal projection verbatim.
+    let polled = harness.poll_handle(&handle_id, 10).await?;
+    assert_eq!(polled["contract_kind"], "fixed_program_poll/v1");
+    assert_eq!(polled["outcome"], "finished");
+    assert_eq!(polled["handle_id"], serde_json::json!(handle_id));
+    let result = polled.get("result").expect("terminal result").clone();
+    assert_eq!(result["contract_kind"], "fixed_program_result/v1");
+    assert_eq!(result["outcome"], "succeeded");
+    assert_eq!(result["run_id"], serde_json::json!(run_id));
+    assert_eq!(result["classification"], "write");
+    assert_eq!(result["program_id"], "anim");
+
+    // 4. The ledger closes as FINISHED/succeeded and the scope is released.
+    let runs = harness.runs().await?;
+    let finished = runs
+        .iter()
+        .find(|run| run.run_id == run_id)
+        .expect("FINISHED run row");
+    assert_eq!(finished.state, ProgramRunState::Finished);
+    assert_eq!(finished.outcome, Some(ProgramOutcome::Succeeded));
+    assert!(
+        !harness.service().program_write_lock_held_for_test(
+            &harness.fixture.session.workspace_id,
+            &harness.fixture.session.session_id.0.to_string(),
+            "anim",
+        ),
+        "the write scope must be released once the handle completed"
+    );
+
+    // 5. The handle is consumed: a second poll is a not-found, not a replay.
+    let second = harness
+        .poll_handle(&handle_id, 0)
+        .await
+        .expect_err("a consumed handle must not be pollable again");
+    assert!(
+        second.to_string().contains("program.handle_not_found"),
+        "second poll reason: {second}"
+    );
+    Ok(())
+}
+
+/// M3 Task 6 case 2: `native.program.cancel` triggers the graceful two-phase
+/// interrupt, closes the ledger as `FINISHED / interrupted`, and releases the
+/// write scope.
+#[tokio::test]
+async fn fixed_program_async_cancel_sends_graceful_interrupt_and_marks_interrupted() -> Result<()> {
+    let harness = build_async_harness(|_exe, witness| go_script(witness, 0, "[]", hang_line()))
+        .await?;
+    let call = harness
+        .call(
+            &["shot", "generate"],
+            serde_json::json!({"wait_secs": 1}),
+            true,
+        )
+        .await?;
+    assert!(call.error.is_none(), "{:?}", call.error);
+    let output = call.output.expect("async handle output");
+    assert_eq!(output["outcome"], "running");
+    let handle_id = output["handle_id"]
+        .as_str()
+        .expect("handle id")
+        .to_owned();
+    let run_id = output["run_id"].as_str().expect("run id").to_owned();
+    assert!(
+        harness.service().program_write_lock_held_for_test(
+            &harness.fixture.session.workspace_id,
+            &harness.fixture.session.session_id.0.to_string(),
+            "anim",
+        ),
+        "the background handle must keep the write scope"
+    );
+
+    let cancelled = harness.cancel_handle(&handle_id).await?;
+    assert_eq!(cancelled["contract_kind"], "fixed_program_cancel/v1");
+    assert_eq!(cancelled["outcome"], "interrupted");
+    assert_eq!(cancelled["handle_id"], serde_json::json!(handle_id));
+
+    let runs = harness.runs().await?;
+    let interrupted = runs
+        .iter()
+        .find(|run| run.run_id == run_id)
+        .expect("interrupted run row");
+    assert_eq!(interrupted.state, ProgramRunState::Finished);
+    assert_eq!(interrupted.outcome, Some(ProgramOutcome::Interrupted));
+    assert!(
+        !harness.service().program_write_lock_held_for_test(
+            &harness.fixture.session.workspace_id,
+            &harness.fixture.session.session_id.0.to_string(),
+            "anim",
+        ),
+        "a cancelled handle must release the write scope"
+    );
+
+    // Repeating the cancel on the closed handle is idempotent.
+    let again = harness.cancel_handle(&handle_id).await?;
+    assert_eq!(again["contract_kind"], "fixed_program_cancel/v1");
+    assert_eq!(again["outcome"], "already_finished");
+    Ok(())
+}
+
+/// Team risk policy used to prove `native.program.poll`/`cancel` fail closed in
+/// the team edition. Mirrors `packaging/policies/team-risk-policy.toml`.
+const TEAM_RISK_POLICY: &str = r#"
+schema_revision = 1
+
+[risk]
+read_workspace = "allow"
+write_workspace = "allow"
+execute_process = "approve_session"
+external_mutation = "approve_once"
+sensitive_shared = "approve_maintainer"
+"#;
+
+/// M3 Task 6 case 3: the async control tools are invisible without an
+/// `async_allowed` program, denied by the team policy, blocked by Plan Mode, and
+/// sandbox-only in the personal edition.
+#[tokio::test]
+async fn fixed_program_async_tools_hidden_when_no_program_allows_async_and_denied_in_team(
+) -> Result<()> {
+    let sync_harness = build_harness(|_exe, witness| default_script(witness)).await?;
+    let names = sync_harness.registered_tool_names().await?;
+    assert!(
+        names.iter().any(|name| name == "native.program.run"),
+        "the base program tool must stay registered: {names:?}"
+    );
+    assert!(
+        !names.iter().any(|name| name == "native.program.poll"),
+        "poll must stay hidden when no program allows async: {names:?}"
+    );
+    assert!(
+        !names.iter().any(|name| name == "native.program.cancel"),
+        "cancel must stay hidden when no program allows async: {names:?}"
+    );
+
+    let async_harness = build_async_harness(|_exe, witness| default_script(witness)).await?;
+    let tools = async_harness
+        .service()
+        .list_registered_tools(ToolSpecQuery::all())
+        .await?;
+    let poll = tools
+        .iter()
+        .find(|tool| tool.name == "native.program.poll")
+        .expect("native.program.poll registration");
+    assert_eq!(poll.permission_level, ToolPermissionLevel::Read);
+    assert_eq!(poll.toolset, "program");
+    assert_eq!(poll.max_result_bytes, Some(64 * 1024));
+    let cancel = tools
+        .iter()
+        .find(|tool| tool.name == "native.program.cancel")
+        .expect("native.program.cancel registration");
+    assert_eq!(cancel.permission_level, ToolPermissionLevel::Execute);
+    assert_eq!(cancel.toolset, "program");
+
+    // Team edition denies both managed-async control tools outright.
+    let team_tools = vec![poll.clone(), cancel.clone()];
+    let team_policy = TomlRiskPolicyEvaluator::from_toml(TEAM_RISK_POLICY, &team_tools)?;
+    for tool in &team_tools {
+        let decision = team_policy
+            .evaluate_tool_request(
+                ToolPolicyRequest::test_tool(&tool.name).with_registered_tool(tool),
+            )
+            .await?;
+        assert_eq!(
+            decision.outcome,
+            PolicyDecisionOutcome::Deny,
+            "the team policy must deny {}",
+            tool.name
+        );
+        assert_eq!(decision.reason, "program.team_edition_denied");
+    }
+
+    // Plan Mode blocks both, including the read-only poll.
+    assert!(!crate::app::tool_hooks::is_plan_mode_allowed_tool(
+        "native.program.poll",
+        &ToolPermissionLevel::Read
+    ));
+    assert!(!crate::app::tool_hooks::is_plan_mode_allowed_tool(
+        "native.program.cancel",
+        &ToolPermissionLevel::Execute
+    ));
+
+    // Personal edition: poll is a read-only sandbox operation and cancel is a
+    // workspace-shell operation, so neither adds an approval prompt.
+    let personal = StaticPersonalPolicyEvaluator::new();
+    let poll_decision = personal
+        .evaluate_tool_request(ToolPolicyRequest::test_tool("native.program.poll"))
+        .await?;
+    assert_eq!(poll_decision.outcome, PolicyDecisionOutcome::Allow);
+    assert_eq!(poll_decision.sandbox_profile_name, "WORKSPACE_READ");
+    let cancel_decision = personal
+        .evaluate_tool_request(ToolPolicyRequest::test_tool("native.program.cancel"))
+        .await?;
+    assert_eq!(cancel_decision.outcome, PolicyDecisionOutcome::Allow);
+    assert_eq!(cancel_decision.sandbox_profile_name, "WORKSPACE_SHELL");
+    Ok(())
+}
+
+/// M3 Task 6 guard rails: an over-timeout `wait_secs` is rejected during
+/// admission, and a program that did not opt into async promotion ignores a
+/// smaller wait budget and keeps the v0.30.1 blocking contract.
+#[tokio::test]
+async fn fixed_program_async_wait_secs_validation_and_non_async_blocking_are_preserved(
+) -> Result<()> {
+    let async_harness = build_async_harness(|_exe, witness| default_script(witness)).await?;
+    let rejected = async_harness
+        .call(
+            &["shot", "generate"],
+            serde_json::json!({"wait_secs": 6}),
+            false,
+        )
+        .await?;
+    assert_eq!(rejected.admission, "rejected");
+    assert!(
+        rejected
+            .error
+            .as_deref()
+            .unwrap_or_default()
+            .contains("program.timeout_invalid"),
+        "a wait budget above the effective timeout must be rejected: {:?}",
+        rejected.error
+    );
+
+    // No async_allowed => a smaller wait budget can never promote the run.
+    let sync_harness = build_harness(|_exe, witness| default_script(witness)).await?;
+    let blocked = sync_harness
+        .call(
+            &["pipeline", "status"],
+            serde_json::json!({"wait_secs": 1}),
+            true,
+        )
+        .await?;
+    assert!(blocked.error.is_none(), "{:?}", blocked.error);
+    let output = blocked.output.expect("synchronous read output");
+    assert_eq!(output["contract_kind"], "fixed_program_result/v1");
+    assert_eq!(output["outcome"], "succeeded");
+    assert!(
+        output.get("handle_id").is_none(),
+        "a non-async program must never hand back a background handle: {output:?}"
+    );
     Ok(())
 }

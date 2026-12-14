@@ -166,7 +166,10 @@ impl PolicyEvaluatorPort for TomlRiskPolicyEvaluator {
         use ToolRiskClass as Risk;
         if matches!(
             request.tool_name.as_str(),
-            "native.program.run" | "native.program.output_read"
+            "native.program.run"
+                | "native.program.output_read"
+                | "native.program.poll"
+                | "native.program.cancel"
         ) {
             return Ok(self.denied(&request, "program.team_edition_denied"));
         }
