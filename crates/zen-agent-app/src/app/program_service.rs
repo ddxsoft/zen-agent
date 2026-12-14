@@ -42,6 +42,21 @@ pub(crate) struct FixedProgramProjectionInput<'a> {
     pub write_in_flight: bool,
 }
 
+/// Managed-run identity threaded into a projected `fixed_program_result/v1`.
+///
+/// `None` fields render as JSON `null`, so an unmanaged projection stays
+/// distinguishable from a persisted managed run. `recovery_of` is only ever
+/// filled from the server-bound recovery guard.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct FixedProgramRunContext<'a> {
+    pub run_id: Option<&'a str>,
+    pub intent_id: Option<&'a str>,
+    pub recovery_of: Option<&'a str>,
+    pub session_id: Option<&'a str>,
+    pub workspace_id: Option<&'a str>,
+    pub write_in_flight: bool,
+}
+
 const STREAM_CAP_BYTES: usize = 2048;
 
 pub(crate) fn project_fixed_program_result(
@@ -404,6 +419,7 @@ pub(crate) fn project_coordinated_fixed_program_result(
     coordinated: &CoordinatedOneShotResult,
     timed_out: bool,
     elapsed_ms: u64,
+    run: FixedProgramRunContext<'_>,
 ) -> serde_json::Value {
     project_fixed_program_result(FixedProgramProjectionInput {
         registration,
@@ -418,13 +434,13 @@ pub(crate) fn project_coordinated_fixed_program_result(
         stderr_truncated: coordinated.output.truncated(),
         redacted_secret_count: coordinated.output.redacted_secret_count(),
         elapsed_ms,
-        run_id: None,
-        intent_id: None,
-        recovery_of: None,
-        session_id: None,
-        workspace_id: None,
+        run_id: run.run_id,
+        intent_id: run.intent_id,
+        recovery_of: run.recovery_of,
+        session_id: run.session_id,
+        workspace_id: run.workspace_id,
         interrupted: coordinated.output.interrupted(),
-        write_in_flight: false,
+        write_in_flight: run.write_in_flight,
     })
 }
 

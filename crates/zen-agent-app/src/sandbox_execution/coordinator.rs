@@ -30,6 +30,11 @@ use super::output_broker::{
 };
 use super::output_broker::BrokeredOutputApplyRequest;
 
+/// Extra time granted to a cancelled fixed-program adapter to complete its
+/// two-phase interrupt (graceful signal, child state persistence, then force
+/// kill) after the plan's wall clock has elapsed.
+const CANCELLATION_ACTIVATION_GRACE: std::time::Duration = std::time::Duration::from_secs(10);
+
 pub(crate) struct EffectAdmissionGate {
     startup_complete: AtomicBool,
     incident_blocked: AtomicBool,
@@ -469,6 +474,14 @@ impl CrashSafeExecutionCoordinator {
         };
 
         let cancellation = request.cancellation.clone();
+        // Only the native fixed-program adapter receives the cancellation token
+        // (through the `ProgramExecutionObserverHub`) and performs a two-phase
+        // graceful interrupt itself. Other operations keep the immediate-return
+        // cancellation contract.
+        let cooperative_interrupt = request.plan.process().operation
+            == zen_agent_domain::ProcessOperationKind::FixedProgram;
+        let activation_wall_clock =
+            std::time::Duration::from_millis(request.plan.resources().wall_clock_ms());
         let prepare = self.runtime.prepare(
             request.plan,
             SandboxPrepareRequest::new(
@@ -585,7 +598,25 @@ impl CrashSafeExecutionCoordinator {
             tokio::select! {
                 result = &mut activation => result,
                 _ = cancellation.cancelled() => {
-                    Err(SandboxRuntimeError::from_code(SandboxErrorCode::StartAmbiguous))
+                    if !cooperative_interrupt {
+                        Err(SandboxRuntimeError::from_code(SandboxErrorCode::StartAmbiguous))
+                    } else {
+                        // The token was handed to the adapter, so it is already
+                        // performing the two-phase interrupt. Dropping the
+                        // activation future here would abort that work and
+                        // report `StartAmbiguous` for a process that is in fact
+                        // cleaning up; keep awaiting it, bounded by the plan
+                        // wall clock plus the interrupt grace, and use the
+                        // adapter's real result (`interrupted`, 130 vs 124).
+                        let bound = activation_wall_clock
+                            .saturating_add(CANCELLATION_ACTIVATION_GRACE);
+                        match tokio::time::timeout(bound, &mut activation).await {
+                            Ok(result) => result,
+                            Err(_) => Err(SandboxRuntimeError::from_code(
+                                SandboxErrorCode::StartAmbiguous,
+                            )),
+                        }
+                    }
                 }
             }
         };

@@ -1,7 +1,12 @@
 use anyhow::{anyhow, Result};
+use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 use uuid::Uuid;
-use zen_agent_domain::{ToolBackend, ToolSpec};
-use zen_agent_ports::ToolExecutionResult;
+use zen_agent_adapters::ProgramProgressEvent;
+use zen_agent_domain::{
+    canonical_argv_digest, ProgramOutcome, ProgramRunRecord, ProgramRunState,
+    ProgramSubcommandClass, RuntimeEventKind, ToolBackend, ToolSpec,
+};
+use zen_agent_ports::{MarkProgramRunFinished, ProgramRunStorePort, ToolExecutionResult};
 
 use crate::{
     app::{
@@ -13,6 +18,14 @@ use crate::{
 
 use super::super::admission_gate::parse_normalized_mcp_tool_name;
 use super::super::ToolService;
+
+/// Bounded journal-progress queue: a slow journal drops progress lines instead
+/// of stalling the child's `stderr` reader.
+const PROGRESS_CHANNEL_CAPACITY: usize = 64;
+/// Upper bound on draining the progress forwarder after the child exited. The
+/// runtime already drains/aborts its `stderr` reader before returning, so this
+/// only guards against a wedged journal.
+const PROGRESS_FORWARD_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
 impl ToolService {
     pub(crate) async fn execute_scoped_process_continuation(
@@ -205,6 +218,22 @@ impl ToolService {
         }
     }
 
+    /// Closed-loop `write`/`read` dispatch for one approved fixed-program
+    /// continuation.
+    ///
+    /// Ordering is security-relevant and intentionally fail-closed:
+    ///
+    /// 1. re-verify the tool-name classification, registry/executable plan
+    ///    digest, and the approval-bound facts (`program.approval_stale`);
+    /// 2. for a `write`, acquire the shared write scope before any store read, so
+    ///    recovery and repeat-reason checks cannot race a concurrent write;
+    /// 3. re-evaluate the recovery guard against the durable ledger;
+    /// 4. re-run `enforce_write_repeat_reason` immediately before the ledger
+    ///    insert (TOCTOU window), then persist `STARTED` **before** spawning;
+    /// 5. register the progress observer (turn cancellation token) and forward
+    ///    redacted progress lines as `program.run.progress`;
+    /// 6. always close the ledger row, emit `program.run.unknown` for an
+    ///    ambiguous write, and backfill the prior link on a definite recovery.
     async fn execute_fixed_program_continuation(
         &self,
         bridge: &crate::app::sandbox_process_bridge::SandboxProcessBridge,
@@ -217,21 +246,24 @@ impl ToolService {
     )> {
         use crate::app::{
             fixed_program_admission::{
-                fixed_program_tool_descriptor_digest, match_subcommand_for_program,
+                fixed_program_continuation_binding_from_input,
+                fixed_program_scoped_tool_name, fixed_program_tool_descriptor_digest,
+                match_subcommand_for_program, redact_fixed_program_argv_for_display,
+                verify_fixed_program_continuation_binding, FixedProgramContinuationBinding,
                 FixedProgramInput,
             },
-            program_service::project_coordinated_fixed_program_result,
+            program_run_recovery::{
+                enforce_write_repeat_reason, evaluate_recovery_guard, ProgramWriteScope,
+                RecoveryGuardOutcome,
+            },
+            program_service::{
+                project_coordinated_fixed_program_result, FixedProgramRunContext,
+            },
         };
-        use zen_agent_domain::{ProgramSubcommandClass, RuntimeEventKind};
 
         let plan = continuation.plan();
-        let program_id = plan
-            .tool_name()
-            .strip_prefix("native.program.run:")
-            .and_then(|rest| rest.strip_suffix(":read"))
-            .filter(|id| !id.is_empty())
-            .ok_or_else(|| anyhow!("approval.execution_admission_denied"))?;
-
+        let (program_id, approved_classification) =
+            parse_fixed_program_tool_name(plan.tool_name())?;
         let program_registry = self
             .deps
             .program_registry
@@ -242,27 +274,179 @@ impl ToolService {
             .programs
             .get(program_id)
             .ok_or_else(|| anyhow!("program.not_found"))?;
+        anyhow::ensure!(
+            plan.tool_name() == fixed_program_scoped_tool_name(&reg.id, approved_classification),
+            "program.approval_stale"
+        );
+        // Registry digest / executable identity drift between approval and
+        // dispatch is a stale approval, not a new admission decision.
         let expected_digest =
             fixed_program_tool_descriptor_digest(reg, &snapshot.registry_digest)?;
         anyhow::ensure!(
             plan.tool_descriptor_digest() == &expected_digest,
-            "program.registry_changed"
+            "program.approval_stale"
         );
 
         let input: FixedProgramInput = serde_json::from_str(continuation.input_json())?;
         anyhow::ensure!(input.program_id == reg.id, "program.not_found");
         let (subcommand, classification) = match_subcommand_for_program(reg, &input.argv)?;
         anyhow::ensure!(
-            classification == ProgramSubcommandClass::Read,
-            "program.write_disabled"
+            classification == approved_classification
+                && plan.tool_name() == fixed_program_scoped_tool_name(&reg.id, classification),
+            "program.approval_stale"
         );
+        let continuation_intent_id = input
+            .intent_id
+            .as_deref()
+            .ok_or_else(|| anyhow!("program.intent_id_invalid"))?;
+        let approved_binding = FixedProgramContinuationBinding::from_plan_exec(
+            plan,
+            continuation.exec(),
+            continuation_intent_id,
+        )?;
+        let recomputed_binding = fixed_program_continuation_binding_from_input(
+            reg,
+            plan,
+            &input,
+            continuation_intent_id,
+        )?;
+        verify_fixed_program_continuation_binding(&approved_binding, &recomputed_binding)?;
+        let model_argv_digest = canonical_argv_digest(&input.argv);
+
+        let store = self.deps.program_run_store.as_deref();
+        let audit_session_id = audit_session.as_ref().map(|entry| entry.0.clone());
+
+        // Serialize the whole write dispatch (guard evaluation, ledger insert,
+        // execution, finish, and prior-link backfill). RAII releases the scope on
+        // every early return; the guard never outlives `mark_finished`.
+        let _write_guard = if classification == ProgramSubcommandClass::Write {
+            Some(self.deps.program_write_locks.try_acquire(
+                plan.workspace_id(),
+                plan.session_id(),
+                &reg.id,
+            )?)
+        } else {
+            None
+        };
+
+        // Re-evaluate the recovery matrix at dispatch time: admission may have
+        // run before another write finished ambiguous, or the prior run may have
+        // been reconciled in between.
+        let recovery = match store {
+            Some(store) => {
+                evaluate_recovery_guard(
+                    store,
+                    reg,
+                    plan.workspace_id(),
+                    plan.session_id(),
+                    &subcommand,
+                    classification,
+                    input.intent_id.as_deref(),
+                )
+                .await?
+            }
+            None => RecoveryGuardOutcome::Allowed {
+                prior_unknown: None,
+            },
+        };
+        let (recovery_of, ledger_intent_id) = match &recovery {
+            RecoveryGuardOutcome::Blocked { prior, next_read } => {
+                if let Some(session_id) = audit_session_id.as_ref() {
+                    self.emit_program_reconcile_required(
+                        session_id,
+                        prior,
+                        next_read.as_deref(),
+                        &subcommand,
+                        classification,
+                    )
+                    .await?;
+                }
+                return Err(anyhow!("program.reconcile_required"));
+            }
+            RecoveryGuardOutcome::IntentRequired { .. } => {
+                return Err(anyhow!("program.intent_required"));
+            }
+            RecoveryGuardOutcome::Recovery {
+                recovery_of,
+                resolved_intent_id,
+                ..
+            } => (Some(recovery_of.clone()), resolved_intent_id.clone()),
+            RecoveryGuardOutcome::Allowed { .. } => {
+                (None, continuation_intent_id.to_owned())
+            }
+        };
+
+        // TOCTOU re-check immediately before the ledger insert: the admission
+        // guard ran before the approval round-trip, so a duplicate successful
+        // write may have landed since.
+        if classification == ProgramSubcommandClass::Write {
+            if let Some(store) = store {
+                enforce_write_repeat_reason(
+                    store,
+                    ProgramWriteScope {
+                        workspace_id: plan.workspace_id(),
+                        session_id: plan.session_id(),
+                        program_id: &reg.id,
+                        argv_digest: &model_argv_digest,
+                    },
+                    classification,
+                    input.repeat_reason.as_deref(),
+                )
+                .await?;
+            }
+        }
+
+        let run_id = format!("run_{}", Uuid::new_v4().simple());
+        let started_at = OffsetDateTime::now_utc()
+            .format(&Rfc3339)
+            .unwrap_or_else(|_| "1970-01-01T00:00:00Z".to_owned());
+        if let Some(store) = store {
+            // Independent, durable STARTED commit *before* the child can exist:
+            // a crash from here on reconciles to `outcome_unknown` and blocks
+            // blind re-submission of a paid write.
+            store
+                .insert_started(ProgramRunRecord {
+                    run_id: run_id.clone(),
+                    workspace_id: plan.workspace_id().to_owned(),
+                    session_id: plan.session_id().to_owned(),
+                    task_id: plan.task_id().to_owned(),
+                    program_id: reg.id.clone(),
+                    registry_digest: snapshot.registry_digest.clone(),
+                    subcommand: subcommand.clone(),
+                    classification,
+                    // Full post-injection argv with the server-managed
+                    // idempotency key masked: the ledger must never persist a
+                    // secret, while duplicate detection uses the model digest.
+                    argv_json: serde_json::to_string(&redact_fixed_program_argv_for_display(
+                        continuation.exec().argv(),
+                        None,
+                    ))?,
+                    // The MODEL argv digest, so a server-injected
+                    // `--idempotency-key` cannot disguise a repeated write.
+                    argv_digest: model_argv_digest.clone(),
+                    intent_id: ledger_intent_id.clone(),
+                    recovery_of: recovery_of.clone(),
+                    state: ProgramRunState::Started,
+                    outcome: None,
+                    exit_code: None,
+                    elapsed_ms: None,
+                    link_json: None,
+                    started_at: started_at.clone(),
+                    finished_at: None,
+                })
+                .await?;
+        }
 
         if let Some((session_id, next_seq)) = audit_session.as_mut() {
             let started_payload = serde_json::json!({
                 "execution_id": plan.execution_id().to_string(),
+                "run_id": run_id,
                 "program_id": reg.id,
                 "subcommand": subcommand,
                 "classification": classification.as_str(),
+                "intent_id": ledger_intent_id,
+                "recovery_of": recovery_of,
+                "argv_digest": model_argv_digest.as_str(),
                 "registry_digest": snapshot.registry_digest.as_str(),
                 "backend": plan.backend().as_str(),
             })
@@ -271,26 +455,106 @@ impl ToolService {
                 .journal
                 .append(
                     session_id,
-                    *next_seq,
+                    next_seq,
                     RuntimeEventKind::ProgramRunStarted,
                     started_payload,
                 )
                 .await?;
         }
 
-        let started_at = std::time::Instant::now();
+        // Subscribe the execution to the shared observer hub with the turn's
+        // cancellation token: the native adapter performs the two-phase graceful
+        // interrupt, while redacted `stderr` lines flow into the journal. The
+        // registration is dropped before the ledger row is closed.
+        let execution_id = plan.execution_id().to_string();
+        let (progress_tx, progress_rx) =
+            tokio::sync::mpsc::channel::<ProgramProgressEvent>(PROGRESS_CHANNEL_CAPACITY);
+        let observer_guard = self.deps.program_observer_hub.register(
+            execution_id.clone(),
+            request.cancellation.clone(),
+            progress_tx,
+        );
+        let forwarder = match audit_session_id.clone() {
+            Some(session_id) => {
+                let journal = self.deps.journal.clone();
+                let execution_id = execution_id.clone();
+                let run_id = run_id.clone();
+                let program_id = reg.id.clone();
+                let subcommand = subcommand.clone();
+                let classification = classification.as_str();
+                let mut progress_rx = progress_rx;
+                Some(tokio::spawn(async move {
+                    while let Some(event) = progress_rx.recv().await {
+                        let payload = serde_json::json!({
+                            "execution_id": execution_id,
+                            "run_id": run_id,
+                            "program_id": program_id,
+                            "subcommand": subcommand,
+                            "classification": classification,
+                            "elapsed_ms": event.elapsed_ms(),
+                            "line_redacted": event.line_redacted(),
+                        })
+                        .to_string();
+                        let mut next_sequence_no = 0i64;
+                        if journal
+                            .append(
+                                &session_id,
+                                &mut next_sequence_no,
+                                RuntimeEventKind::ProgramRunProgress,
+                                payload,
+                            )
+                            .await
+                            .is_err()
+                        {
+                            // A journal failure must never stall or fail the child.
+                            break;
+                        }
+                    }
+                }))
+            }
+            None => {
+                drop(progress_rx);
+                None
+            }
+        };
+
+        let started_instant = std::time::Instant::now();
         let exec_res = bridge.execute_program_one_shot(request).await;
-        let elapsed_ms = started_at.elapsed().as_millis().min(u64::MAX as u128) as u64;
+        let elapsed_ms = started_instant.elapsed().as_millis().min(u64::MAX as u128) as u64;
+
+        drop(observer_guard);
+        if let Some(mut forwarder) = forwarder {
+            if tokio::time::timeout(PROGRESS_FORWARD_TIMEOUT, &mut forwarder)
+                .await
+                .is_err()
+            {
+                forwarder.abort();
+            }
+        }
+
         let coordinated = match exec_res {
             Ok(coordinated) => coordinated,
             Err(err) => {
-                if let Some((session_id, next_seq)) = audit_session {
+                let outcome = classify_fixed_program_exec_error(&err);
+                self.mark_fixed_program_run_finished(
+                    store,
+                    &run_id,
+                    outcome,
+                    None,
+                    elapsed_ms,
+                    None,
+                )
+                .await;
+                if let Some((session_id, next_seq)) = audit_session.as_mut() {
                     let finished_payload = serde_json::json!({
                         "execution_id": plan.execution_id().to_string(),
+                        "run_id": run_id,
                         "program_id": reg.id,
                         "subcommand": subcommand,
                         "classification": classification.as_str(),
-                        "outcome": "failed",
+                        "intent_id": ledger_intent_id,
+                        "recovery_of": recovery_of,
+                        "outcome": outcome.as_str(),
                         "reason_code": err.reason_code(),
                         "exit_code": serde_json::Value::Null,
                         "timed_out": false,
@@ -309,11 +573,32 @@ impl ToolService {
                         )
                         .await?;
                 }
+                if outcome == ProgramOutcome::OutcomeUnknown {
+                    self.append_managed_program_event(
+                        audit_session_id.as_ref(),
+                        RuntimeEventKind::ProgramRunUnknown,
+                        serde_json::json!({
+                            "run_id": run_id,
+                            "program_id": reg.id,
+                            "subcommand": subcommand,
+                            "classification": classification.as_str(),
+                            "outcome": outcome.as_str(),
+                            "reason_code": err.reason_code(),
+                            "elapsed_ms": elapsed_ms,
+                        }),
+                    )
+                    .await?;
+                }
                 return Err(anyhow::Error::from(err));
             }
         };
-        let timed_out = coordinated.output.timed_out();
 
+        let timed_out = coordinated.output.timed_out();
+        let write_in_flight = self.deps.program_write_locks.is_write_in_flight(
+            plan.workspace_id(),
+            plan.session_id(),
+            &reg.id,
+        );
         let projected = project_coordinated_fixed_program_result(
             reg,
             &snapshot.registry_digest,
@@ -322,18 +607,48 @@ impl ToolService {
             &coordinated,
             timed_out,
             elapsed_ms,
+            FixedProgramRunContext {
+                run_id: Some(&run_id),
+                intent_id: Some(&ledger_intent_id),
+                recovery_of: recovery_of.as_deref(),
+                session_id: Some(plan.session_id()),
+                workspace_id: Some(plan.workspace_id()),
+                write_in_flight,
+            },
         );
+        let outcome = projected["outcome"]
+            .as_str()
+            .and_then(|value| ProgramOutcome::parse_canonical(value).ok())
+            .unwrap_or(ProgramOutcome::Failed);
+        let link_json = projected
+            .get("link")
+            .filter(|link| link.is_object())
+            .map(|link| link.to_string());
 
-        if let Some((session_id, next_seq)) = audit_session {
+        self.mark_fixed_program_run_finished(
+            store,
+            &run_id,
+            outcome,
+            Some(coordinated.output.exit_code()),
+            elapsed_ms,
+            link_json,
+        )
+        .await;
+
+        if let Some((session_id, next_seq)) = audit_session.as_mut() {
             let finished_payload = serde_json::json!({
                 "execution_id": plan.execution_id().to_string(),
+                "run_id": run_id,
                 "program_id": reg.id,
                 "subcommand": subcommand,
                 "classification": classification.as_str(),
+                "intent_id": ledger_intent_id,
+                "recovery_of": recovery_of,
                 "outcome": projected["outcome"],
                 "reason_code": projected["reason_code"],
                 "exit_code": coordinated.output.exit_code(),
                 "timed_out": timed_out,
+                "interrupted": coordinated.output.interrupted(),
                 "redacted_secret_count": coordinated.output.redacted_secret_count(),
                 "elapsed_ms": elapsed_ms,
                 "registry_digest": snapshot.registry_digest.as_str(),
@@ -350,8 +665,213 @@ impl ToolService {
                 .await?;
         }
 
+        if outcome == ProgramOutcome::OutcomeUnknown {
+            self.append_managed_program_event(
+                audit_session_id.as_ref(),
+                RuntimeEventKind::ProgramRunUnknown,
+                serde_json::json!({
+                    "run_id": run_id,
+                    "program_id": reg.id,
+                    "subcommand": subcommand,
+                    "classification": classification.as_str(),
+                    "outcome": outcome.as_str(),
+                    "exit_code": coordinated.output.exit_code(),
+                    "timed_out": timed_out,
+                    "elapsed_ms": elapsed_ms,
+                }),
+            )
+            .await?;
+        }
+
+        if let (Some(prior), Some(prior_run_id)) =
+            (recovery.prior_unknown(), recovery_of.as_deref())
+        {
+            if is_definite_fixed_program_outcome(outcome) {
+                if let Some(store) = store {
+                    let updated_link = updated_prior_link_json(prior, &projected, outcome, &run_id);
+                    match store
+                        .update_prior_link_recovery(prior_run_id, &updated_link)
+                        .await
+                    {
+                        Ok(true) => {
+                            self.append_managed_program_event(
+                                audit_session_id.as_ref(),
+                                RuntimeEventKind::ProgramRunRecovered,
+                                serde_json::json!({
+                                    "prior_run_id": prior_run_id,
+                                    "recovery_run_id": run_id,
+                                    "intent_id": ledger_intent_id,
+                                    "outcome": outcome.as_str(),
+                                    "next_read": projected["next_read"],
+                                }),
+                            )
+                            .await?;
+                        }
+                        Ok(false) => {
+                            tracing::warn!(
+                                prior_run_id,
+                                run_id,
+                                "program recovery run finished but the prior link row was missing"
+                            );
+                        }
+                        Err(error) => {
+                            tracing::error!(
+                                prior_run_id,
+                                run_id,
+                                error = %error,
+                                "failed to backfill the prior program run link"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+
         Ok((ToolExecutionResult::succeeded(projected.to_string()), None))
     }
+
+    /// Persists the terminal ledger transition and never propagates a store
+    /// failure into the tool result: a stuck `STARTED` row is conservatively
+    /// reconciled to `outcome_unknown` on the next startup, which is safer than
+    /// reporting a false terminal outcome.
+    async fn mark_fixed_program_run_finished(
+        &self,
+        store: Option<&dyn ProgramRunStorePort>,
+        run_id: &str,
+        outcome: ProgramOutcome,
+        exit_code: Option<i32>,
+        elapsed_ms: u64,
+        link_json: Option<String>,
+    ) {
+        let Some(store) = store else {
+            return;
+        };
+        let finished_at = OffsetDateTime::now_utc()
+            .format(&Rfc3339)
+            .unwrap_or_else(|_| "1970-01-01T00:00:00Z".to_owned());
+        if let Err(error) = store
+            .mark_finished(MarkProgramRunFinished {
+                run_id: run_id.to_owned(),
+                outcome,
+                exit_code,
+                elapsed_ms,
+                link_json,
+                finished_at,
+            })
+            .await
+        {
+            tracing::error!(
+                run_id,
+                error = %error,
+                "failed to close the managed program run ledger row"
+            );
+        }
+    }
+
+    /// Appends one journal event with a fresh sequence cursor. The event store
+    /// reallocates the cursor to `MAX(sequence_no) + 1`, so this is concurrency
+    /// safe without sharing a mutable cursor across tasks.
+    async fn append_managed_program_event(
+        &self,
+        session_id: Option<&zen_agent_domain::SessionId>,
+        kind: RuntimeEventKind,
+        payload: serde_json::Value,
+    ) -> Result<()> {
+        let Some(session_id) = session_id else {
+            return Ok(());
+        };
+        let mut next_sequence_no = 0i64;
+        self.deps
+            .journal
+            .append(session_id, &mut next_sequence_no, kind, payload.to_string())
+            .await?;
+        Ok(())
+    }
+}
+
+/// Parses `native.program.run:<program_id>:<read|write>` into the declared
+/// program identity and the approved subcommand classification.
+fn parse_fixed_program_tool_name(
+    tool_name: &str,
+) -> Result<(&str, ProgramSubcommandClass)> {
+    let rest = tool_name
+        .strip_prefix("native.program.run:")
+        .ok_or_else(|| anyhow!("approval.execution_admission_denied"))?;
+    if let Some(program_id) = rest.strip_suffix(":read") {
+        anyhow::ensure!(!program_id.is_empty(), "approval.execution_admission_denied");
+        return Ok((program_id, ProgramSubcommandClass::Read));
+    }
+    if let Some(program_id) = rest.strip_suffix(":write") {
+        anyhow::ensure!(!program_id.is_empty(), "approval.execution_admission_denied");
+        return Ok((program_id, ProgramSubcommandClass::Write));
+    }
+    Err(anyhow!("approval.execution_admission_denied"))
+}
+
+/// Conservative ledger classification of a coordinator error.
+///
+/// `StartAmbiguous` (the child may have started) becomes `outcome_unknown` and
+/// therefore blocks blind re-submission; a cancellation that never produced a
+/// process becomes `interrupted`; everything else is a definite failure.
+fn classify_fixed_program_exec_error(
+    error: &crate::sandbox_execution::CoordinatorError,
+) -> ProgramOutcome {
+    match error.reason_code() {
+        crate::sandbox_execution::REASON_START_AMBIGUOUS => ProgramOutcome::OutcomeUnknown,
+        crate::sandbox_execution::REASON_CANCELLED => ProgramOutcome::Interrupted,
+        _ => ProgramOutcome::Failed,
+    }
+}
+
+/// A recovery only closes the prior run when this run reached a definite state.
+fn is_definite_fixed_program_outcome(outcome: ProgramOutcome) -> bool {
+    !matches!(
+        outcome,
+        ProgramOutcome::OutcomeUnknown
+            | ProgramOutcome::Interrupted
+            | ProgramOutcome::LocalTimeout
+    )
+}
+
+/// Backfills the prior run's stored link with the recovery observation, the
+/// projected `nextRead`, and the server-assigned `lastRecoveryRunId`.
+fn updated_prior_link_json(
+    prior: &ProgramRunRecord,
+    projected: &serde_json::Value,
+    outcome: ProgramOutcome,
+    run_id: &str,
+) -> String {
+    let mut link = prior
+        .link_json
+        .as_deref()
+        .and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok())
+        .filter(|value| value.is_object())
+        .or_else(|| {
+            projected
+                .get("link")
+                .filter(|value| value.is_object())
+                .cloned()
+        })
+        .unwrap_or_else(|| serde_json::json!({}));
+    if let Some(object) = link.as_object_mut() {
+        if !object.contains_key("schemaVersion") {
+            if let Some(schema_version) =
+                projected.pointer("/link/schemaVersion").cloned()
+            {
+                object.insert("schemaVersion".to_owned(), schema_version);
+            }
+        }
+        object.insert(
+            "lastObservation".to_owned(),
+            serde_json::Value::String(outcome.as_str().to_owned()),
+        );
+        object.insert("nextRead".to_owned(), projected["next_read"].clone());
+        object.insert(
+            "lastRecoveryRunId".to_owned(),
+            serde_json::Value::String(run_id.to_owned()),
+        );
+    }
+    link.to_string()
 }
 
 pub(crate) fn process_backend_requires_v0200_authority(backend: &ToolBackend) -> bool {

@@ -3,7 +3,7 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_domain::{
     BackendHealth, BackendKind, PolicyDecision, PolicyDecisionOutcome, ProgramSubcommandClass,
-    ToolRuntimeContractKind, ToolRuntimeOutcome,
+    RuntimeEventKind, ToolRuntimeContractKind, ToolRuntimeOutcome,
 };
 
 use crate::{
@@ -17,7 +17,10 @@ use crate::{
             FixedProgramContinuationBinding, FixedProgramInput, PreparedFixedProgram,
             FIXED_PROGRAM_TOOL_NAME,
         },
-        program_run_recovery::{enforce_write_repeat_reason, ProgramWriteScope},
+        program_run_recovery::{
+            enforce_write_repeat_reason, evaluate_recovery_guard, ProgramWriteScope,
+            RecoveryGuardOutcome,
+        },
         scoped_approval_handoff::{ScopedApprovalAdmission, ScopedApprovalHandoffInput},
     },
     session::cancellation::TurnExecutionContext,
@@ -170,12 +173,53 @@ impl ToolService {
                     && reg.read_session_grant_allowed,
             },
         )?;
+        // Crash-recovery guard: evaluated before the write guards so an unresolved
+        // prior run produces `program.reconcile_required` (not a repeat-reason or
+        // in-flight error), and before the approval handoff so a blocked write
+        // never creates an approvable request. `recovery_of` is bound here from
+        // the durable ledger only; the model cannot supply it.
+        let recovery = match self.deps.program_run_store.as_deref() {
+            Some(store) => {
+                evaluate_recovery_guard(
+                    store,
+                    reg,
+                    &session.workspace_id,
+                    &session.session_id.0.to_string(),
+                    &prepared.subcommand,
+                    prepared.classification,
+                    input.intent_id.as_deref(),
+                )
+                .await?
+            }
+            None => RecoveryGuardOutcome::Allowed {
+                prior_unknown: None,
+            },
+        };
+        match &recovery {
+            RecoveryGuardOutcome::Blocked { prior, next_read } => {
+                self.emit_program_reconcile_required(
+                    &session.session_id,
+                    prior,
+                    next_read.as_deref(),
+                    &prepared.subcommand,
+                    prepared.classification,
+                )
+                .await?;
+                return Err(anyhow!("program.reconcile_required"));
+            }
+            RecoveryGuardOutcome::IntentRequired { .. } => {
+                return Err(anyhow!("program.intent_required"));
+            }
+            RecoveryGuardOutcome::Allowed { .. } | RecoveryGuardOutcome::Recovery { .. } => {}
+        }
         self.enforce_fixed_program_write_guards(&session, &reg.id, &prepared)
             .await?;
         let execution_summary_override = build_fixed_program_approval_summary(
             reg,
             &snapshot.registry_digest,
             &prepared,
+            recovery.prior_unknown(),
+            recovery.recovery_of(),
         )?;
         let (reusable_candidate, reusable_coverage) =
             if origin == zen_agent_domain::ExecutionOrigin::LocalInteractive
@@ -208,6 +252,42 @@ impl ToolService {
                 now: OffsetDateTime::now_utc(),
             })
             .await
+    }
+
+    /// Emits the `program.reconcile.required` audit event for a blocked write.
+    ///
+    /// The payload carries the prior run identity and the configured reconcile
+    /// hint so an operator (and Task 13's recovery flow) can reconcile without
+    /// guessing. It deliberately carries no argv, stdout, or secret material.
+    pub(crate) async fn emit_program_reconcile_required(
+        &self,
+        session_id: &zen_agent_domain::SessionId,
+        prior: &zen_agent_domain::ProgramRunRecord,
+        next_read: Option<&str>,
+        subcommand: &str,
+        classification: ProgramSubcommandClass,
+    ) -> Result<()> {
+        let payload = serde_json::json!({
+            "prior_run_id": prior.run_id,
+            "prior_intent_id": prior.intent_id,
+            "prior_started_at": prior.started_at,
+            "program_id": prior.program_id,
+            "subcommand": subcommand,
+            "classification": classification.as_str(),
+            "next_read": next_read,
+        })
+        .to_string();
+        let mut next_sequence_no = 0i64;
+        self.deps
+            .journal
+            .append(
+                session_id,
+                &mut next_sequence_no,
+                RuntimeEventKind::ProgramReconcileRequired,
+                payload,
+            )
+            .await?;
+        Ok(())
     }
 
     /// Write-only admission guards.
@@ -372,6 +452,8 @@ fn build_fixed_program_approval_summary(
     program: &zen_agent_domain::ProgramRegistration,
     registry_digest: &zen_agent_domain::SecurityDigest,
     prepared: &PreparedFixedProgram,
+    prior_unknown: Option<&zen_agent_domain::ProgramRunRecord>,
+    recovery_of: Option<&str>,
 ) -> Result<zen_agent_domain::RedactedApprovalSummary> {
     use zen_agent_domain::{
         MountAccess, ProgramSubcommandClass, RedactedApprovalSummary,
@@ -413,6 +495,13 @@ fn build_fixed_program_approval_summary(
         .repeat_reason
         .as_deref()
         .is_some_and(|reason| !reason.trim().is_empty());
+    let prior_unknown_run_id =
+        prior_unknown.map(|prior| truncate_summary_text(&prior.run_id, 128));
+    let prior_unknown_started_at =
+        prior_unknown.map(|prior| truncate_summary_text(&prior.started_at, 64));
+    let recovery_of = recovery_of.map(|run_id| truncate_summary_text(run_id, 128));
+    let reconcile_required =
+        prior_unknown.is_some() && classification == ProgramSubcommandClass::Read;
     let mut display_name = truncate_summary_text(&program.display_name, 128);
     let mut subcommand_preview = truncate_summary_text(subcommand, 128);
     let mut cwd_preview = truncate_summary_text(&cwd, 256);
@@ -440,6 +529,10 @@ fn build_fixed_program_approval_summary(
             },
             "intent_id": binding.intent_id,
             "argv_digest": binding.argv_digest.as_str(),
+            "recovery_of": recovery_of.as_deref(),
+            "prior_unknown_run_id": prior_unknown_run_id.as_deref(),
+            "prior_unknown_started_at": prior_unknown_started_at.as_deref(),
+            "reconcile_required": reconcile_required,
             "argv": argv,
             "cwd": cwd,
             "env_names": env_names,
@@ -618,9 +711,9 @@ mod tests {
         native_local_supported_controls, normalize_native_display_path,
     };
     use zen_agent_domain::{
-        ApprovalTtlPolicy, BackendGeneration, ExecutionOrigin, ProgramContractSpec,
-        ProgramRegistration, ProgramSubcommandClass, SandboxAttestation, SecurityDigest,
-        MAX_APPROVAL_SUMMARY_FIELD_BYTES,
+        ApprovalTtlPolicy, BackendGeneration, ExecutionOrigin, ProgramContractSpec, ProgramOutcome,
+        ProgramRegistration, ProgramRunRecord, ProgramRunState, ProgramSubcommandClass,
+        SandboxAttestation, SecurityDigest, MAX_APPROVAL_SUMMARY_FIELD_BYTES,
     };
 
     #[test]
@@ -718,8 +811,14 @@ mod tests {
         )
         .expect("prepare oversize");
 
-        let summary = build_fixed_program_approval_summary(&reg, &registry_digest, &prepared)
-            .expect("summary must stay under MAX_APPROVAL_SUMMARY_FIELD_BYTES");
+        let summary = build_fixed_program_approval_summary(
+            &reg,
+            &registry_digest,
+            &prepared,
+            None,
+            None,
+        )
+        .expect("summary must stay under MAX_APPROVAL_SUMMARY_FIELD_BYTES");
         assert!(summary.argument_shape_json.len() <= MAX_APPROVAL_SUMMARY_FIELD_BYTES);
         assert!(summary.network_summary_json.len() <= MAX_APPROVAL_SUMMARY_FIELD_BYTES);
         assert!(summary.environment_names_json.len() <= MAX_APPROVAL_SUMMARY_FIELD_BYTES);
@@ -735,5 +834,64 @@ mod tests {
             !summary.argument_shape_json.contains(IDEMPOTENCY_KEY),
             "approval summary must never contain the full idempotency key"
         );
+
+        let prior = ProgramRunRecord {
+            run_id: "run_prior_1".to_owned(),
+            workspace_id: "ws-oversize".to_owned(),
+            session_id: "11111111-1111-4111-8111-111111111111".to_owned(),
+            task_id: "22222222-2222-4222-8222-222222222222".to_owned(),
+            program_id: "anim".to_owned(),
+            registry_digest: registry_digest.clone(),
+            subcommand: "shot generate".to_owned(),
+            classification: ProgramSubcommandClass::Write,
+            argv_json: "[\"shot\",\"generate\"]".to_owned(),
+            argv_digest: zen_agent_domain::canonical_argv_digest(&[
+                "shot".to_owned(),
+                "generate".to_owned(),
+            ]),
+            intent_id: "intent_original".to_owned(),
+            recovery_of: None,
+            state: ProgramRunState::Finished,
+            outcome: Some(ProgramOutcome::OutcomeUnknown),
+            exit_code: Some(8),
+            elapsed_ms: Some(10),
+            link_json: None,
+            started_at: "2026-12-14T00:00:00Z".to_owned(),
+            finished_at: Some("2026-12-14T00:00:01Z".to_owned()),
+        };
+        let with_prior = build_fixed_program_approval_summary(
+            &reg,
+            &registry_digest,
+            &prepared,
+            Some(&prior),
+            Some("run_prior_1"),
+        )
+        .expect("summary with prior context");
+        assert!(
+            with_prior
+                .argument_shape_json
+                .contains("\"prior_unknown_run_id\":\"run_prior_1\""),
+            "approval summary must carry the unresolved prior run: {}",
+            with_prior.argument_shape_json
+        );
+        assert!(
+            with_prior
+                .argument_shape_json
+                .contains("\"prior_unknown_started_at\":\"2026-12-14T00:00:00Z\""),
+            "approval summary must carry the prior start time"
+        );
+        assert!(
+            with_prior
+                .argument_shape_json
+                .contains("\"recovery_of\":\"run_prior_1\""),
+            "approval summary must carry the server-bound recovery_of"
+        );
+        assert!(
+            with_prior
+                .argument_shape_json
+                .contains("\"reconcile_required\":true"),
+            "a read approval while a prior write is unresolved must flag reconcile_required"
+        );
+        assert!(with_prior.argument_shape_json.len() <= MAX_APPROVAL_SUMMARY_FIELD_BYTES);
     }
 }

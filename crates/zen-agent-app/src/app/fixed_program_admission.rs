@@ -121,8 +121,6 @@ impl FixedProgramContinuationBinding {
 
     /// Task 10 dispatch-time entry point: rebuild the binding from an approved
     /// continuation (plan + exec request + intent id) to compare with the fresh one.
-    // Wired into `execute_fixed_program_continuation` by Task 10.
-    #[allow(dead_code)]
     pub(crate) fn from_plan_exec(
         plan: &SandboxExecutionPlan,
         exec: &SandboxExecRequest,
@@ -153,14 +151,70 @@ impl FixedProgramContinuationBinding {
 
 /// Task 10 dispatch guard: the continuation being dispatched must carry exactly
 /// the facts the approver saw. Returns `program.approval_stale` on any drift.
-// Wired into `execute_fixed_program_continuation` by Task 10.
-#[allow(dead_code)]
 pub(crate) fn verify_fixed_program_continuation_binding(
     approved: &FixedProgramContinuationBinding,
     continuation: &FixedProgramContinuationBinding,
 ) -> Result<()> {
     ensure!(approved == continuation, "program.approval_stale");
     Ok(())
+}
+
+/// Rebuilds the approval-bound continuation facts from the persisted normalized
+/// input plus the *current* registry, without repeating filesystem preparation.
+///
+/// The result is compared against [`FixedProgramContinuationBinding::from_plan_exec`]
+/// with [`verify_fixed_program_continuation_binding`]. Recomputing the
+/// post-injection argv digest here (rather than reusing the continuation's own
+/// digest) makes any drift in the model argv, prepend args, server-injected
+/// idempotency key, subcommand classification, or effective timeout observable as
+/// `program.approval_stale`.
+pub(crate) fn fixed_program_continuation_binding_from_input(
+    program: &ProgramRegistration,
+    plan: &SandboxExecutionPlan,
+    input: &FixedProgramInput,
+    intent_id: &str,
+) -> Result<FixedProgramContinuationBinding> {
+    validate_intent_id(intent_id).map_err(|_| anyhow::anyhow!("program.intent_id_invalid"))?;
+    let (_, classification) = match_subcommand_for_program(program, &input.argv)?;
+    scan_denied_flags(&program.denied_flags, &input.argv)?;
+    let timeout_secs = match input.timeout_secs {
+        Some(secs) => {
+            ensure!(
+                (1..=program.timeout_secs).contains(&secs),
+                "program.timeout_invalid"
+            );
+            secs
+        }
+        None => program.timeout_secs,
+    };
+    let mut final_argv = build_final_argv(
+        plan.executable().display_path(),
+        &program.prepend_args,
+        &input.argv,
+    )?;
+    if let Some(key) = input.idempotency_key.as_deref() {
+        ensure!(program.supports_idempotency_key, "program.idempotency_unsupported");
+        validate_idempotency_key(key).map_err(|_| anyhow::anyhow!("program.idempotency_key_invalid"))?;
+        final_argv.push(IDEMPOTENCY_KEY_FLAG.to_owned());
+        final_argv.push(key.to_owned());
+        ensure!(final_argv.len() <= MAX_FINAL_ARGV_COUNT, "program.argv_invalid");
+        ensure_total_argv_bytes(
+            input
+                .argv
+                .iter()
+                .map(String::as_str)
+                .chain([IDEMPOTENCY_KEY_FLAG, key]),
+        )?;
+    }
+    if classification == ProgramSubcommandClass::Write {
+        reject_model_supplied_idempotency_flag(&input.argv)?;
+    }
+    Ok(FixedProgramContinuationBinding {
+        intent_id: intent_id.to_owned(),
+        argv_digest: canonical_argv_digest(&final_argv),
+        classification,
+        timeout_secs,
+    })
 }
 
 pub(crate) fn fixed_program_scoped_tool_name(

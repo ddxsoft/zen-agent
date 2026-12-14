@@ -4,7 +4,7 @@ pub mod document_export;
 mod output_broker;
 mod recovery;
 
-pub(crate) use contracts::REASON_ADMISSION_DENIED;
+pub(crate) use contracts::{REASON_ADMISSION_DENIED, REASON_CANCELLED, REASON_START_AMBIGUOUS};
 pub use contracts::{
     CoordinateExecutionRequest, CoordinatedOneShotResult, CoordinatedOutputApplyResult,
     CoordinatedProcessSession, CoordinatorError, CoordinatorErrorCode, ProcessSessionDisposition,

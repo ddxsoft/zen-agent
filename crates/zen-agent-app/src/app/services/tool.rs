@@ -76,7 +76,6 @@ pub(crate) struct ToolServiceDeps {
     pub program_run_store: Option<Arc<dyn zen_agent_ports::ProgramRunStorePort>>,
     pub program_write_locks: Arc<crate::app::program_run_recovery::ProgramWriteLockTable>,
     /// Task 10 subscribes progress/interrupt observers for managed writes.
-    #[allow(dead_code)]
     pub program_observer_hub: Arc<zen_agent_adapters::ProgramExecutionObserverHub>,
     pub team_enforced: bool,
     pub tool_hooks: Arc<crate::app::tool_hooks::ToolHookChain>,
@@ -92,6 +91,63 @@ pub(crate) struct ToolService {
 }
 
 impl ToolService {
+    /// Test-only entry point over the production managed-program dispatch.
+    ///
+    /// The dispatch itself runs inside `execute_allowed_tool_request`, which needs
+    /// `TurnExecutionContext`, `PolicyDecision`, and the full session/task/tool
+    /// prompt. Task 10 coverage reuses the production admission
+    /// (`admit_fixed_program`) plus the production continuation dispatch
+    /// (`execute_scoped_process_continuation`) instead, so these hooks expose exactly
+    /// the two facts a test must observe: whether the write scope is held, and
+    /// whether the continuation can be resumed.
+    #[cfg(test)]
+    pub(crate) async fn execute_scoped_process_continuation_for_test(
+        &self,
+        tool_spec: &zen_agent_domain::ToolSpec,
+        continuation: crate::app::scoped_approval_handoff::PreparedSandboxContinuation,
+        turn_context: Option<&crate::session::cancellation::TurnExecutionContext>,
+    ) -> Result<(
+        zen_agent_ports::ToolExecutionResult,
+        Option<zen_agent_domain::BrokeredOutputCandidateEvidence>,
+    )> {
+        let session_id = zen_agent_domain::SessionId(
+            uuid::Uuid::parse_str(continuation.plan().session_id())?,
+        );
+        let mut next_sequence_no = 0i64;
+        self.execute_scoped_process_continuation(
+            tool_spec,
+            continuation,
+            turn_context,
+            Some((&session_id, &mut next_sequence_no)),
+        )
+        .await
+    }
+
+    #[cfg(test)]
+    pub(crate) fn program_write_lock_held_for_test(
+        &self,
+        workspace_id: &str,
+        session_id: &str,
+        program_id: &str,
+    ) -> bool {
+        self.deps
+            .program_write_locks
+            .is_write_in_flight(workspace_id, session_id, program_id)
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn resume_registered_for_test(
+        &self,
+        request_id: &str,
+    ) -> Result<crate::app::scoped_approval_handoff::PreparedSandboxContinuation> {
+        self.deps
+            .scoped_approval_handoff
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("approval.scoped_authority_unavailable"))?
+            .resume_registered_for_test(request_id)
+            .await
+    }
+
     pub(crate) async fn session_plan_mode(&self, session: &zen_agent_domain::SessionId) -> Result<bool> {
         self.deps.interactions.plan_mode(session, self.deps.plan_mode.default_enabled()).await
     }

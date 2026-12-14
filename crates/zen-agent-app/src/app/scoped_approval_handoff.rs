@@ -644,6 +644,15 @@ impl ScopedApprovalHandoff {
     /// - Rebuilds ephemeral staging (e.g. `opaque_shell`) when missing and
     ///   verifies exact tree/executable digests; if safe rebuild fails, marks
     ///   the request `Stale`, retires the continuation, and requires re-request.
+    #[cfg(test)]
+    pub(crate) async fn resume_registered_for_test(
+        &self,
+        request_id: &str,
+    ) -> Result<PreparedSandboxContinuation> {
+        self.resume_registered(request_id, OffsetDateTime::now_utc())
+            .await
+    }
+
     pub(crate) async fn resume_registered(
         &self,
         request_id: &str,

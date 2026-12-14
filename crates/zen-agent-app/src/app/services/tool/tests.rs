@@ -5,6 +5,8 @@ use zen_agent_domain::{
 };
 use zen_agent_ports::{SessionStorePort, ToolCallStorePort};
 
+pub(crate) mod fixed_program_write_dispatch;
+
 use super::admission_gate::find_successful_shell_duplicate;
 use super::catalog_resolver::merge_registry_tools_with_snapshot;
 use super::container_dispatcher::outcome::{

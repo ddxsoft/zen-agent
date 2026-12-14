@@ -503,7 +503,7 @@ async fn e2e_envelope_all_11_exit_codes_next_actions_invalid_envelope_and_raw_mo
 }
 
 #[tokio::test]
-async fn e2e_prepend_args_denied_flags_write_disabled_tamper_and_config_dir_in_workspace(
+async fn e2e_prepend_args_denied_flags_write_dispatch_tamper_and_config_dir_in_workspace(
 ) -> Result<()> {
     let dir = tempfile::tempdir()?;
     let bin_dir = dir.path().join("bin");
@@ -694,6 +694,9 @@ async fn e2e_prepend_args_denied_flags_write_disabled_tamper_and_config_dir_in_w
         "write approvals must not advertise any reusable scope"
     );
 
+    // Task 10 wires the approved write continuation: the Once approval now
+    // dispatches the fake `anim` write and projects a successful
+    // `fixed_program_result/v1`.
     let write_approval_response = Box::pin(app.task().respond_approval_from_ingress(
         write_req_id,
         "approve".to_owned(),
@@ -705,22 +708,10 @@ async fn e2e_prepend_args_denied_flags_write_disabled_tamper_and_config_dir_in_w
         ingress.clone(),
     ))
     .await;
+    write_approval_response.expect("an approved v0.30.1 write must dispatch");
 
-    // Dispatch is still closed for `write` until Task 10 wires the approved
-    // continuation: the child is never spawned, so no write effect can happen.
-    // The foreground failure is surfaced as the approval response error...
-    let write_exec_err = write_approval_response
-        .err()
-        .expect("an approved write must stay fail-closed until Task 10")
-        .to_string();
-    assert!(
-        write_exec_err.contains("program.write_disabled")
-            || write_exec_err.contains("approval.execution_admission_denied"),
-        "write dispatch must stay fail-closed until Task 10: {write_exec_err}"
-    );
-
-    // ...and the failed tool call is still recorded, never as a successful
-    // `fixed_program_result/v1` write result.
+    // The approved write is recorded as a completed managed run with a real
+    // projection, never as the v0.30.0 fail-closed rejection.
     let post_approval_events = app
         .session()
         .list_runtime_events_after(session.session_id.clone(), 0)
@@ -741,15 +732,19 @@ async fn e2e_prepend_args_denied_flags_write_disabled_tamper_and_config_dir_in_w
     let write_payload: ToolCallCompletedPayload =
         serde_json::from_str(&write_completed.payload_json)?;
     let write_out: Value = serde_json::from_str(&write_payload.output_json)?;
-    let write_text = write_out.to_string();
+    assert_eq!(
+        write_out["contract_kind"], "fixed_program_result/v1",
+        "an approved write must project the managed result: {write_out}"
+    );
+    assert_eq!(write_out["classification"], "write");
+    assert_eq!(write_out["outcome"], "succeeded");
     assert!(
-        !write_text.contains("fixed_program_result/v1"),
-        "a rejected write must never project a fixed program result: {write_text}"
+        write_out["run_id"].as_str().is_some(),
+        "a dispatched write must persist a run_id: {write_out}"
     );
     assert!(
-        write_text.contains("program.write_disabled")
-            || write_text.contains("approval.execution_admission_denied"),
-        "the failed write tool call must record the fail-closed reason: {write_text}"
+        !write_out["intent_id"].is_null(),
+        "a dispatched write must persist its resolved intent_id: {write_out}"
     );
 
     // 4. `config_dir` inside workspace -> program.config_dir_in_workspace.

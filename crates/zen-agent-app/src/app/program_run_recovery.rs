@@ -1,16 +1,21 @@
-//! Session-scoped managed-program write serialization and duplicate-write guards.
+//! Session-scoped managed-program write serialization, duplicate-write guards,
+//! and the crash-recovery admission guard.
 //!
-//! Two mechanisms bound a session's managed `write` dispatch:
+//! Three mechanisms bound a session's managed dispatch:
 //!
 //! * [`ProgramWriteLockTable`] serializes writes per `(workspace, session,
-//!   program)` with an RAII [`ProgramWriteLockGuard`] released on drop. Today
-//!   only the admission-time pre-check ([`ProgramWriteLockTable::is_write_in_flight`])
-//!   exists; Task 10 must additionally acquire the guard around the whole
-//!   dispatch. Until then a second write is *not* structurally excluded.
+//!   program)` with an RAII [`ProgramWriteLockGuard`] released on drop. The
+//!   admission pre-check rejects a concurrent write; the dispatch path acquires
+//!   the guard for the whole execution so the check cannot be raced.
 //! * [`enforce_write_repeat_reason`] consults the durable `program_runs_v1`
 //!   ledger and demands an explicit non-blank, bounded `repeat_reason` for a
 //!   duplicate successful write argv. `read` classification never consults the
 //!   ledger.
+//! * [`evaluate_recovery_guard`] implements the fail-closed crash-recovery
+//!   matrix: an unresolved `outcome_unknown` prior blocks new non-recovery
+//!   writes (`program.reconcile_required`), mutating recovery subcommands must
+//!   repeat the prior `intent_id` (`program.intent_required`), and a genuine
+//!   recovery run receives a server-bound `recovery_of` prior `run_id`.
 
 use std::{
     collections::HashSet,
@@ -18,7 +23,10 @@ use std::{
 };
 
 use anyhow::{ensure, Result};
-use zen_agent_domain::{ProgramSubcommandClass, SecurityDigest, MAX_REPEAT_REASON_BYTES};
+use zen_agent_domain::{
+    ProgramRegistration, ProgramRunRecord, ProgramSubcommandClass, SecurityDigest,
+    MAX_REPEAT_REASON_BYTES,
+};
 use zen_agent_ports::ProgramRunStorePort;
 
 /// One serialized write scope: `(workspace_id, session_id, program_id)`.
@@ -162,6 +170,122 @@ pub(crate) async fn enforce_write_repeat_reason(
     check_write_repeat_reason(classification, prior_write_succeeded, repeat_reason)
 }
 
+/// Admission decision for one managed invocation with respect to the durable
+/// run ledger's unresolved prior runs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum RecoveryGuardOutcome {
+    /// No unresolved prior run, or a `read` that may keep polling while one
+    /// exists. `prior_unknown` carries the unresolved run for the approval card.
+    Allowed {
+        prior_unknown: Option<ProgramRunRecord>,
+    },
+    /// A genuine recovery invocation. `recovery_of` is bound to the prior run
+    /// **server-side**; it is never accepted from the model.
+    Recovery {
+        prior: ProgramRunRecord,
+        recovery_of: String,
+        resolved_intent_id: String,
+    },
+    /// A non-recovery `write` while an unresolved prior run exists.
+    Blocked {
+        prior: ProgramRunRecord,
+        next_read: Option<String>,
+    },
+    /// A mutating recovery subcommand without the prior run's `intent_id`.
+    IntentRequired {
+        prior: ProgramRunRecord,
+        next_read: Option<String>,
+    },
+}
+
+impl RecoveryGuardOutcome {
+    /// Returns the unresolved prior run this decision is about, if any.
+    pub(crate) fn prior_unknown(&self) -> Option<&ProgramRunRecord> {
+        match self {
+            Self::Allowed { prior_unknown } => prior_unknown.as_ref(),
+            Self::Recovery { prior, .. }
+            | Self::Blocked { prior, .. }
+            | Self::IntentRequired { prior, .. } => Some(prior),
+        }
+    }
+
+    /// Returns the server-bound prior `run_id` for a recovery decision.
+    pub(crate) fn recovery_of(&self) -> Option<&str> {
+        match self {
+            Self::Recovery { recovery_of, .. } => Some(recovery_of),
+            _ => None,
+        }
+    }
+}
+
+/// Evaluates the crash-recovery admission matrix against the durable ledger.
+///
+/// The rules are intentionally fail-closed:
+///
+/// * an unresolved prior run (finished `outcome_unknown`, or a write that ended
+///   `interrupted`/`local_timeout`) blocks every non-recovery `write` with
+///   [`RecoveryGuardOutcome::Blocked`];
+/// * mutating recovery subcommands must repeat the prior `intent_id` verbatim,
+///   otherwise they are [`RecoveryGuardOutcome::IntentRequired`];
+/// * a `read` — including the configured reconcile subcommand and read-only
+///   recovery subcommands — is never blocked, but the reconcile/read recovery
+///   path binds `recovery_of` to the prior run server-side and still carries the
+///   prior context so the approval card can highlight it.
+///
+/// `supplied_intent_id` must be the *raw* model-supplied intent, not the
+/// server-generated fallback: a recovery write that omitted it can never prove
+/// it is reconciling the same intent.
+pub(crate) async fn evaluate_recovery_guard(
+    store: &dyn ProgramRunStorePort,
+    registration: &ProgramRegistration,
+    workspace_id: &str,
+    session_id: &str,
+    subcommand: &str,
+    classification: ProgramSubcommandClass,
+    supplied_intent_id: Option<&str>,
+) -> Result<RecoveryGuardOutcome> {
+    let Some(prior) = store
+        .find_unresolved_unknown_run(workspace_id, session_id, &registration.id)
+        .await?
+    else {
+        return Ok(RecoveryGuardOutcome::Allowed {
+            prior_unknown: None,
+        });
+    };
+    let is_reconcile = registration.reconcile_subcommand.as_deref() == Some(subcommand);
+    let is_recovery = is_reconcile
+        || registration
+            .recovery_subcommands
+            .iter()
+            .any(|recovery| recovery == subcommand);
+    if !is_recovery {
+        if classification == ProgramSubcommandClass::Write {
+            return Ok(RecoveryGuardOutcome::Blocked {
+                prior,
+                next_read: registration.reconcile_subcommand.clone(),
+            });
+        }
+        return Ok(RecoveryGuardOutcome::Allowed {
+            prior_unknown: Some(prior),
+        });
+    }
+    // Only a mutating recovery run must repeat the prior intent. A pure read
+    // (the reconcile subcommand, or a read classified recovery subcommand) is
+    // bound to the newest unresolved run server-side.
+    let intent_matches = supplied_intent_id == Some(prior.intent_id.as_str());
+    if classification == ProgramSubcommandClass::Write && !intent_matches {
+        return Ok(RecoveryGuardOutcome::IntentRequired {
+            next_read: registration.reconcile_subcommand.clone(),
+            prior,
+        });
+    }
+    Ok(RecoveryGuardOutcome::Recovery {
+        recovery_of: prior.run_id.clone(),
+        resolved_intent_id: prior.intent_id.clone(),
+        prior,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -176,13 +300,23 @@ mod tests {
         SecurityDigest::parse(format!("sha256:{}", fill.to_string().repeat(64))).unwrap()
     }
 
-    /// Minimal ledger fake: only the duplicate-write query is meaningful here.
+    /// Minimal ledger fake: only the duplicate-write and unresolved-prior queries
+    /// are meaningful here.
     struct FakeProgramRunStore {
         successful_write: Option<(String, String, String, SecurityDigest)>,
+        unresolved: Option<ProgramRunRecord>,
         duplicate_queries: AtomicUsize,
     }
 
     impl FakeProgramRunStore {
+        fn empty() -> Self {
+            Self {
+                successful_write: None,
+                unresolved: None,
+                duplicate_queries: AtomicUsize::new(0),
+            }
+        }
+
         fn with_successful_write(
             workspace_id: &str,
             session_id: &str,
@@ -196,6 +330,15 @@ mod tests {
                     program_id.to_owned(),
                     argv_digest,
                 )),
+                unresolved: None,
+                duplicate_queries: AtomicUsize::new(0),
+            }
+        }
+
+        fn with_unresolved(record: ProgramRunRecord) -> Self {
+            Self {
+                successful_write: None,
+                unresolved: Some(record),
                 duplicate_queries: AtomicUsize::new(0),
             }
         }
@@ -228,7 +371,7 @@ mod tests {
             _session_id: &str,
             _program_id: &str,
         ) -> anyhow::Result<Option<ProgramRunRecord>> {
-            anyhow::bail!("unexpected find_unresolved_unknown_run")
+            Ok(self.unresolved.clone())
         }
 
         async fn has_succeeded_write_for_argv(
@@ -419,5 +562,180 @@ mod tests {
             error.contains("program.repeat_reason_invalid"),
             "the bound must count bytes, not characters: {error}"
         );
+    }
+
+    fn recovery_registration() -> ProgramRegistration {
+        serde_json::from_value(serde_json::json!({
+            "id": "anim",
+            "display_name": "Fake Animation CLI",
+            "executable": "anim",
+            "executable_sha256": format!("sha256:{}", "a".repeat(64)),
+            "cwd_relative": ".",
+            "allowed_origins": ["local_interactive"],
+            "timeout_secs": 5,
+            "max_output_bytes": 65536,
+            "max_stdin_bytes": 4096,
+            "max_file_size_bytes": 16777216,
+            "subcommands": {
+                "pipeline status": "read",
+                "pipeline reconcile": "read",
+                "shot generate": "write",
+                "pipeline resume": "write"
+            },
+            "reconcile_subcommand": "pipeline reconcile",
+            "recovery_subcommands": ["pipeline resume"]
+        }))
+        .expect("recovery test registration")
+    }
+
+    fn unresolved_prior(intent_id: &str) -> ProgramRunRecord {
+        ProgramRunRecord {
+            run_id: "run_prior".to_owned(),
+            workspace_id: "ws-1".to_owned(),
+            session_id: "session-1".to_owned(),
+            task_id: "task-1".to_owned(),
+            program_id: "anim".to_owned(),
+            registry_digest: digest('b'),
+            subcommand: "shot generate".to_owned(),
+            classification: ProgramSubcommandClass::Write,
+            argv_json: "[\"shot\",\"generate\"]".to_owned(),
+            argv_digest: digest('c'),
+            intent_id: intent_id.to_owned(),
+            recovery_of: None,
+            state: zen_agent_domain::ProgramRunState::Finished,
+            outcome: Some(zen_agent_domain::ProgramOutcome::OutcomeUnknown),
+            exit_code: Some(8),
+            elapsed_ms: Some(12),
+            link_json: None,
+            started_at: "2026-12-14T00:00:00Z".to_owned(),
+            finished_at: Some("2026-12-14T00:00:01Z".to_owned()),
+        }
+    }
+
+    #[tokio::test]
+    async fn recovery_guard_blocks_non_recovery_write_and_allows_read_polling() {
+        let reg = recovery_registration();
+        let store = FakeProgramRunStore::with_unresolved(unresolved_prior("intent_prior"));
+
+        let blocked = evaluate_recovery_guard(
+            &store,
+            &reg,
+            "ws-1",
+            "session-1",
+            "shot generate",
+            ProgramSubcommandClass::Write,
+            None,
+        )
+        .await
+        .expect("guard evaluation");
+        match blocked {
+            RecoveryGuardOutcome::Blocked { prior, next_read } => {
+                assert_eq!(prior.run_id, "run_prior");
+                assert_eq!(next_read.as_deref(), Some("pipeline reconcile"));
+            }
+            other => panic!("a non-recovery write must be blocked, got {other:?}"),
+        }
+
+        let poll = evaluate_recovery_guard(
+            &store,
+            &reg,
+            "ws-1",
+            "session-1",
+            "pipeline status",
+            ProgramSubcommandClass::Read,
+            None,
+        )
+        .await
+        .expect("guard evaluation");
+        match poll {
+            RecoveryGuardOutcome::Allowed {
+                prior_unknown: Some(prior),
+            } => assert_eq!(prior.run_id, "run_prior"),
+            other => panic!("read polling must stay allowed with prior context, got {other:?}"),
+        }
+
+        let no_prior = FakeProgramRunStore::empty();
+        let allowed = evaluate_recovery_guard(
+            &no_prior,
+            &reg,
+            "ws-1",
+            "session-1",
+            "shot generate",
+            ProgramSubcommandClass::Write,
+            None,
+        )
+        .await
+        .expect("guard evaluation");
+        assert_eq!(
+            allowed,
+            RecoveryGuardOutcome::Allowed {
+                prior_unknown: None
+            }
+        );
+    }
+
+    #[tokio::test]
+    async fn recovery_guard_demands_the_prior_intent_and_binds_recovery_of_server_side() {
+        let reg = recovery_registration();
+        let store = FakeProgramRunStore::with_unresolved(unresolved_prior("intent_prior"));
+
+        for supplied in [None, Some("intent_other")] {
+            let missing = evaluate_recovery_guard(
+                &store,
+                &reg,
+                "ws-1",
+                "session-1",
+                "pipeline resume",
+                ProgramSubcommandClass::Write,
+                supplied,
+            )
+            .await
+            .expect("guard evaluation");
+            match missing {
+                RecoveryGuardOutcome::IntentRequired { prior, .. } => {
+                    assert_eq!(prior.intent_id, "intent_prior");
+                }
+                other => panic!("a recovery write must demand the prior intent, got {other:?}"),
+            }
+        }
+
+        let bound = evaluate_recovery_guard(
+            &store,
+            &reg,
+            "ws-1",
+            "session-1",
+            "pipeline resume",
+            ProgramSubcommandClass::Write,
+            Some("intent_prior"),
+        )
+        .await
+        .expect("guard evaluation");
+        assert_eq!(bound.recovery_of(), Some("run_prior"));
+        match bound {
+            RecoveryGuardOutcome::Recovery {
+                prior,
+                resolved_intent_id,
+                ..
+            } => {
+                assert_eq!(prior.run_id, "run_prior");
+                assert_eq!(resolved_intent_id, "intent_prior");
+            }
+            other => panic!("a matching recovery write must be admitted, got {other:?}"),
+        }
+
+        // A pure-read reconcile is bound server-side even without an intent; the
+        // model never supplies `recovery_of`.
+        let reconcile = evaluate_recovery_guard(
+            &store,
+            &reg,
+            "ws-1",
+            "session-1",
+            "pipeline reconcile",
+            ProgramSubcommandClass::Read,
+            None,
+        )
+        .await
+        .expect("guard evaluation");
+        assert_eq!(reconcile.recovery_of(), Some("run_prior"));
     }
 }
