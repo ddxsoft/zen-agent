@@ -21,6 +21,10 @@ const FIXED_PROGRAM_STREAM_CAP_BYTES: usize = 2048;
 /// the only payload the over-budget squeeze may drop: `link` identity keys and
 /// `run_id`/`intent_id`/`recovery_of`/`next_read`/`outcome` are never trimmed.
 const FIXED_PROGRAM_LINK_FIELD_CAP_BYTES: usize = 1024;
+/// Result ceiling for one `native.program.output_read` slice. A slice is already
+/// byte-bounded and carries the `next_offset_bytes` pagination cursor, so a
+/// projection that rewrote it would corrupt continuation.
+const PROGRAM_OUTPUT_SLICE_CAP_BYTES: usize = 64 * 1024;
 
 #[derive(Debug, Default, Clone)]
 pub struct BuiltinToolOutputCompactor;
@@ -101,6 +105,23 @@ pub fn reduce_tool_output_projection(
     } else {
         8192
     };
+    // A `native.program.output_read` slice is already session-scoped and
+    // byte-bounded, and its `offset_bytes`/`next_offset_bytes` cursor is only
+    // meaningful for the exact bytes it returned. Anything at or below the
+    // 64 KiB result ceiling therefore passes through verbatim; larger payloads
+    // still fall through to the generic bounded reduction below.
+    if tool_name == "native.program.output_read"
+        && original_output_json.len() <= PROGRAM_OUTPUT_SLICE_CAP_BYTES
+        && serde_json::from_str::<serde_json::Value>(original_output_json)
+            .is_ok_and(|value| value.is_object())
+    {
+        return Ok((
+            ToolOutputReductionTier::InlineBudget,
+            ToolOutputCompactionRule::None,
+            original_output_json.to_owned(),
+            None,
+        ));
+    }
     if matches!(
         tool_name,
         "native.fs.read" | "native.fs.list" | "native.fs.glob" | "native.fs.grep"
@@ -1766,6 +1787,136 @@ mod tests {
         let content = projected["content"].as_str().unwrap();
         assert_eq!(projected["returned_bytes"].as_u64().unwrap() as usize, content.len());
         assert!(content.chars().all(|c| c == '字'));
+        Ok(())
+    }
+
+    #[test]
+    fn fixed_program_squeeze_preserves_output_artifacts_and_handle_id() -> Result<()> {
+        let mut link_fields = serde_json::Map::new();
+        for index in 0..128 {
+            link_fields.insert(
+                format!("field_{index:03}"),
+                serde_json::json!("x".repeat(1024)),
+            );
+        }
+        let artifacts = serde_json::json!({
+            "artifact_id": "run_offload_7",
+            "stdout_path": "program-outputs/run_offload_7.stdout",
+            "stderr_path": "program-outputs/run_offload_7.stderr",
+            "stdout_bytes": 132_480u64,
+            "stderr_bytes": 0u64,
+            "redacted_secret_count": 1u64,
+            "artifact_truncated": false,
+        });
+        let output = serde_json::json!({
+            "contract_kind": "fixed_program_result/v1",
+            "program_id": "anim",
+            "subcommand": "pipeline status",
+            "classification": "read",
+            "outcome": "succeeded",
+            "reason_code": null,
+            "exit_code": 0,
+            "timed_out": false,
+            "envelope": {
+                "schemaVersion": "animation.cli.result/v1",
+                "status": "succeeded",
+                "data": {"pipelineId": "pipe_7"}
+            },
+            "next_read": null,
+            "stdout_prefix": null,
+            "stderr_tail": "",
+            "stdout_bytes": 132_480u64,
+            "stdout_truncated": false,
+            "stderr_truncated": false,
+            "redacted_secret_count": 1u64,
+            "elapsed_ms": 120,
+            "network_isolation": "none",
+            "registry_digest": "sha256:abc",
+            "run_id": "run_offload_7",
+            "intent_id": "intent_7",
+            "recovery_of": null,
+            "handle_id": "handle_007",
+            "output_artifacts": artifacts.clone(),
+            "link": {
+                "schemaVersion": "animation.zen.link/v1",
+                "intentId": "intent_7",
+                "zenSessionId": "session_3",
+                "workspaceRef": "workspace_q",
+                "fields": link_fields,
+                "lastObservation": "succeeded",
+                "nextRead": null,
+                "unresolvedFields": []
+            },
+            "write_in_flight": false
+        })
+        .to_string();
+        assert!(output.len() > 128 * 1024);
+
+        let res = project(
+            "native.program.run:anim:read",
+            &output,
+            ContextReductionPolicy {
+                new_reduction_stages_enabled: true,
+                tool_result_budget_bytes: 4096,
+                deterministic_tool_rules_enabled: true,
+                ..ContextReductionPolicy::default()
+            },
+        )?;
+        assert!(
+            res.projected_output_json.len() < output.len(),
+            "the over-budget squeeze must actually shrink the projection"
+        );
+        assert_eq!(res.tier, "rule_compaction");
+        let projected: serde_json::Value = serde_json::from_str(&res.projected_output_json)?;
+        assert_eq!(
+            projected["output_artifacts"], artifacts,
+            "the offload reference must survive the squeeze verbatim"
+        );
+        assert_eq!(
+            projected["handle_id"],
+            serde_json::json!("handle_007"),
+            "the managed handle id must survive the squeeze verbatim"
+        );
+        assert_eq!(projected["run_id"], serde_json::json!("run_offload_7"));
+        assert_eq!(projected["outcome"], serde_json::json!("succeeded"));
+        Ok(())
+    }
+
+    #[test]
+    fn program_output_slice_under_the_64k_cap_passes_through_unchanged() -> Result<()> {
+        let mut content = String::new();
+        for index in 0..320 {
+            content.push_str(&format!("slice-line-{index:04}-{}\n", "z".repeat(80)));
+        }
+        let slice = serde_json::json!({
+            "contract_kind": "program_output_slice/v1",
+            "run_id": "run_offload_7",
+            "stream": "stdout",
+            "offset_bytes": 0,
+            "next_offset_bytes": 32768,
+            "total_bytes": 132_480u64,
+            "truncated": true,
+            "content": content,
+        })
+        .to_string();
+        assert!(slice.len() > 2048 && slice.len() <= 64 * 1024);
+
+        let res = project(
+            "native.program.output_read",
+            &slice,
+            ContextReductionPolicy {
+                new_reduction_stages_enabled: true,
+                tool_result_budget_bytes: 2048,
+                deterministic_tool_rules_enabled: true,
+                prefer_markdown_tool_output: true,
+                ..ContextReductionPolicy::default()
+            },
+        )?;
+        assert_eq!(res.tier, "inline_budget");
+        assert_eq!(
+            res.projected_output_json, slice,
+            "a bounded output_read slice must pass through byte-for-byte"
+        );
         Ok(())
     }
 

@@ -1295,6 +1295,14 @@ fn build_resource_limits(
     let wall_clock_ms = timeout_secs
         .checked_mul(1000)
         .context("program.timeout_invalid")?;
+    // An offload-enabled program may capture up to its per-stream artifact
+    // ceiling so the redacted bytes can be persisted in full; the domain still
+    // clamps the value to its own 16 MiB hard cap.
+    let effective_max_output_bytes = if program.offload_large_output {
+        program.program_output_offload_max_bytes
+    } else {
+        program.max_output_bytes
+    };
     let limits = ResourceLimits::new(
         defaults.cpu_millis(),
         defaults.memory_bytes(),
@@ -1305,7 +1313,7 @@ fn build_resource_limits(
         defaults.output_root_bytes(),
         wall_clock_ms,
         program.max_stdin_bytes.max(1),
-        program.max_output_bytes,
+        effective_max_output_bytes,
     )?;
     limits.with_max_file_size_bytes(program.max_file_size_bytes)
 }

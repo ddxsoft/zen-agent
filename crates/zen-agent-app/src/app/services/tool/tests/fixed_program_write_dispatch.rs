@@ -25,10 +25,10 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_adapters::{
     current_host_native_backend, inspect_native_resource_identity, normalize_native_display_path,
-    InMemoryProtectedSecretBackend, NativeAndLegacyToolExecutor, NativeLocalSandboxConfig,
-    NativeLocalSandboxRuntime, ProtectedProgramSecretResolver, ProtectedSecretBackend,
-    ProgramExecutionObserverHub, SqliteApprovalAuthorityStore, SqliteRuntimeStateStore,
-    StaticExtensionCatalog, StaticToolRegistry, StubChatModel,
+    InMemoryProtectedSecretBackend, LocalProgramOutputArtifactStore, NativeAndLegacyToolExecutor,
+    NativeLocalSandboxConfig, NativeLocalSandboxRuntime, ProtectedProgramSecretResolver,
+    ProtectedSecretBackend, ProgramExecutionObserverHub, SqliteApprovalAuthorityStore,
+    SqliteRuntimeStateStore, StaticExtensionCatalog, StaticToolRegistry, StubChatModel,
 };
 use zen_agent_domain::{
     ApprovalScope, ApprovalTtlPolicy, BackendGeneration, ExecutionOrigin, PersonalBudgetLimit,
@@ -39,8 +39,9 @@ use zen_agent_domain::{
 };
 use zen_agent_ports::{
     ApprovalAuthorityStorePort, ApprovalDecision, DecideScopedApprovalCommand,
-    MarkProgramRunFinished, ProgramRegistryPort, ProgramRunListFilter, ProgramRunStorePort,
-    RuntimeEventStorePort, SessionStorePort, TaskStorePort, ToolSpecQuery,
+    MarkProgramRunFinished, ProgramOutputArtifactPort, ProgramRegistryPort, ProgramRunListFilter,
+    ProgramRunStorePort, ReadProgramOutputSliceQuery, RuntimeEventStorePort, SessionStorePort,
+    TaskStorePort, ToolSpecQuery,
 };
 
 use crate::task::workflow::tool_calls::ParsedToolPrompt;
@@ -116,6 +117,68 @@ fn default_script(state_file: &Path) -> String {
         "[{\"command\":\"anim\",\"args\":[\"pipeline\",\"reconcile\"]}]",
         "",
     )
+}
+
+/// Line count and per-line filler of the offload fixture. 400 lines of ~330 B
+/// put stdout safely above the 120 KiB assertion while staying a single
+/// JSON-envelope document with a small projected envelope.
+const OFFLOAD_LARGE_OUTPUT_LINES: usize = 400;
+const OFFLOAD_LARGE_OUTPUT_FILLER: usize = 300;
+/// Marker on the last log line, used to prove `grep_pattern` reaches the tail.
+const OFFLOAD_LARGE_OUTPUT_TAIL_MARKER: &str = "LARGE_OUTPUT_LINE_00399";
+
+fn offload_large_output_line(index: usize) -> String {
+    format!(
+        "LARGE_OUTPUT_LINE_{index:05}_{}",
+        "x".repeat(OFFLOAD_LARGE_OUTPUT_FILLER)
+    )
+}
+
+/// Fixture that emits one large, secret-bearing JSON envelope on stdout. The
+/// `logs` array keeps the huge payload outside every contract pointer, so only
+/// the offloaded artifact (not the inline `envelope`) carries it.
+#[cfg(windows)]
+fn large_output_script(state_file: &Path) -> String {
+    let witness = toml_str(&state_file.to_string_lossy());
+    let mut script = String::new();
+    script.push_str("@echo off\r\n");
+    script.push_str(&format!("set \"{WITNESS_ENV}={witness}\"\r\n"));
+    script.push_str("for %%a in (%*) do (echo %%a >> \"%ZEN_T10_WITNESS%\")\r\n");
+    script.push_str(
+        "echo {\"schemaVersion\":\"animation.cli.result/v1\",\"status\":\"succeeded\",\"data\":{\"pipelineId\":\"pipe_7\"},\"firstBlocker\":null,\"error\":null,\"nextActions\":[{\"command\":\"anim\",\"args\":[\"pipeline\",\"reconcile\"]}],\"logs\":[\r\n",
+    );
+    for index in 0..OFFLOAD_LARGE_OUTPUT_LINES {
+        script.push_str(&format!("echo \"{}\",\r\n", offload_large_output_line(index)));
+    }
+    script.push_str("echo \"SECRET=%ANIM_TOKEN%\",\r\n");
+    script.push_str("echo \"END\"]\r\n");
+    script.push_str("echo }\r\n");
+    script.push_str("exit /b 0\r\n");
+    script
+}
+
+#[cfg(unix)]
+fn large_output_script(state_file: &Path) -> String {
+    let witness = state_file.to_string_lossy().replace('\'', "'\\''");
+    let mut script = String::new();
+    script.push_str("#!/bin/sh\n");
+    script.push_str(&format!(
+        "for a in \"$@\"; do printf '%s\\n' \"$a\" >> '{witness}'; done\n"
+    ));
+    script.push_str(&format!(
+        "printf '%s\\n' '{{\"schemaVersion\":\"animation.cli.result/v1\",\"status\":\"succeeded\",\"data\":{{\"pipelineId\":\"pipe_7\"}},\"firstBlocker\":null,\"error\":null,\"nextActions\":[{{\"command\":\"anim\",\"args\":[\"pipeline\",\"reconcile\"]}}],\"logs\":['\n"
+    ));
+    for index in 0..OFFLOAD_LARGE_OUTPUT_LINES {
+        script.push_str(&format!(
+            "printf '%s\\n' '\"{}\",'\n",
+            offload_large_output_line(index)
+        ));
+    }
+    script.push_str("printf '%s\\n' '\"SECRET='\"$ANIM_TOKEN\"'\",'\n");
+    script.push_str("printf '%s\\n' '\"END\"]'\n");
+    script.push_str("printf '%s\\n' '}'\n");
+    script.push_str("exit 0\n");
+    script
 }
 
 fn programs_toml(exe_path: &Path) -> String {
@@ -229,6 +292,18 @@ fn registration(exe_path: &Path) -> Result<ProgramRegistration> {
     })
 }
 
+/// Offload-enabled variant of [`registration`]: the same `anim` contract, with
+/// a 4 KiB inline budget, a 1 MiB per-stream artifact ceiling, and no async
+/// promotion (synchronous dispatch stays the path under test).
+fn registration_with_offload(exe_path: &Path) -> Result<ProgramRegistration> {
+    let mut registration = registration(exe_path)?;
+    registration.offload_large_output = true;
+    registration.output_inline_budget_bytes = 4 * 1024;
+    registration.program_output_offload_max_bytes = 1024 * 1024;
+    registration.async_allowed = false;
+    Ok(registration)
+}
+
 /// Registry wrapper whose snapshot can be swapped, so a test can drift the
 /// registry between approval and dispatch and prove `program.approval_stale`.
 struct SwappableProgramRegistry {
@@ -250,9 +325,11 @@ impl ProgramRegistryPort for SwappableProgramRegistry {
 struct Fixture {
     _dir: tempfile::TempDir,
     witness_file: PathBuf,
+    profile_dir: PathBuf,
     store: SqliteRuntimeStateStore,
     program_run_store: Arc<dyn ProgramRunStorePort>,
     program_registry: Arc<SwappableProgramRegistry>,
+    program_output_artifacts: Arc<dyn ProgramOutputArtifactPort>,
     observer_hub: Arc<ProgramExecutionObserverHub>,
     authority: Arc<SqliteApprovalAuthorityStore>,
     session: SessionRecord,
@@ -324,6 +401,24 @@ impl Harness {
             .store
             .list_session_events(&self.fixture.session.session_id)
             .await?)
+    }
+
+    /// Drives the production `native.program.output_read` dispatch and decodes
+    /// its `program_output_slice/v1` payload.
+    async fn read_output_slice(&self, input: serde_json::Value) -> Result<serde_json::Value> {
+        let result = self
+            .service()
+            .execute_program_output_read(&self.fixture.session, &input.to_string())
+            .await?;
+        Ok(serde_json::from_str(&result.output_json)?)
+    }
+
+    fn artifact_session_dir(&self) -> PathBuf {
+        self.fixture
+            .profile_dir
+            .join(zen_agent_adapters::RUNTIME_OUTPUTS_DIR)
+            .join(&self.fixture.session.workspace_id)
+            .join(self.fixture.session.session_id.0.to_string())
     }
 
     async fn approve(&self, snapshot: &ScopedApprovalRequestSnapshot) -> Result<()> {
@@ -527,6 +622,22 @@ struct CallResult {
 }
 
 async fn build_harness(script: impl FnOnce(&Path, &Path) -> String) -> Result<Harness> {
+    build_harness_with(script, false).await
+}
+
+/// `offload_large_output` harness variant: the same production dispatch path,
+/// but with the offload registration and a real `LocalProgramOutputArtifactStore`
+/// rooted at the fixture profile directory.
+async fn build_harness_offload(
+    script: impl FnOnce(&Path, &Path) -> String,
+) -> Result<Harness> {
+    build_harness_with(script, true).await
+}
+
+async fn build_harness_with(
+    script: impl FnOnce(&Path, &Path) -> String,
+    offload_large_output: bool,
+) -> Result<Harness> {
     let dir = tempfile::tempdir()?;
     let workspace = dir.path().join("workspace");
     let bin_dir = dir.path().join("bin");
@@ -543,10 +654,18 @@ async fn build_harness(script: impl FnOnce(&Path, &Path) -> String) -> Result<Ha
         std::fs::set_permissions(&exe_path, std::fs::Permissions::from_mode(0o755))?;
     }
     std::fs::write(profile_dir.join("programs.toml"), programs_toml(&exe_path))?;
+    let program_output_artifacts: Arc<dyn ProgramOutputArtifactPort> = Arc::new(
+        LocalProgramOutputArtifactStore::new(profile_dir.clone())?,
+    );
     let registry_digest = SecurityDigest::parse(format!("sha256:{}", "5".repeat(64)))?;
+    let registration = if offload_large_output {
+        registration_with_offload(&exe_path)?
+    } else {
+        registration(&exe_path)?
+    };
     let snapshot = ProgramRegistrySnapshot {
         registry_digest: registry_digest.clone(),
-        programs: BTreeMap::from([("anim".to_owned(), registration(&exe_path)?)]),
+        programs: BTreeMap::from([("anim".to_owned(), registration)]),
         diagnostics: Vec::new(),
     };
     let program_registry = Arc::new(SwappableProgramRegistry {
@@ -595,6 +714,7 @@ async fn build_harness(script: impl FnOnce(&Path, &Path) -> String) -> Result<Ha
         program_registry: Some(program_registry.clone()),
         program_run_store: Some(program_run_store.clone()),
         program_observer_hub: observer_hub.clone(),
+        program_output_artifacts: Some(program_output_artifacts.clone()),
         ..RuntimeOptions::default()
     };
     let architecture = build_sqlite_runtime_architecture_with_tooling(
@@ -643,9 +763,11 @@ async fn build_harness(script: impl FnOnce(&Path, &Path) -> String) -> Result<Ha
         fixture: Fixture {
             _dir: dir,
             witness_file,
+            profile_dir,
             store,
             program_run_store,
             program_registry,
+            program_output_artifacts,
             observer_hub,
             authority,
             session,
@@ -1325,5 +1447,196 @@ async fn fixed_program_ledger_argv_json_redacts_general_secrets() -> Result<()> 
     assert!(!argv_json.contains("topsecret_pass"), "argv_json: {argv_json}");
     assert!(!argv_json.contains("sk-live-secret-9876543210"), "argv_json: {argv_json}");
     assert!(argv_json.contains("[REDACTED]"), "argv_json: {argv_json}");
+    Ok(())
+}
+
+/// M2 Task 4: a read whose redacted output exceeds the inline budget is
+/// offloaded to the session-scoped artifact store, referenced from the tool
+/// result and the ledger, and can be paged back through
+/// `native.program.output_read` — while the plaintext secret never reaches the
+/// result or the disk artifact, and another session cannot read the slices.
+#[tokio::test]
+async fn fixed_program_offloads_redacted_large_output_and_reads_slices() -> Result<()> {
+    let harness = build_harness_offload(|_exe, witness| large_output_script(witness)).await?;
+    let call = harness
+        .call(&["pipeline", "status"], serde_json::json!({}), true)
+        .await?;
+    assert!(call.error.is_none(), "{:?}", call.error);
+    let output = call.output.expect("offloaded read output");
+    assert_eq!(output["classification"], "read");
+    assert_eq!(output["outcome"], "succeeded");
+
+    // 1. The inline result keeps only a bounded preview plus the artifact refs.
+    let captured_stdout_bytes = output["stdout_bytes"]
+        .as_u64()
+        .expect("captured stdout_bytes");
+    assert!(
+        captured_stdout_bytes >= 120 * 1024,
+        "the executor must capture the full offload-sized stream, got {captured_stdout_bytes} bytes"
+    );
+    let prefix_len = output["stdout_prefix"].as_str().map_or(0, str::len);
+    assert!(
+        prefix_len < 120 * 1024,
+        "the inline stdout preview must stay far below the captured stream"
+    );
+    assert!(
+        output.to_string().len() < 64 * 1024,
+        "the inline tool result must stay bounded, got {} bytes",
+        output.to_string().len()
+    );
+    assert!(
+        !output.to_string().contains(PROGRESS_SENTINEL),
+        "the tool result must never carry the plaintext secret"
+    );
+    assert_eq!(
+        output["redacted_secret_count"],
+        serde_json::json!(1),
+        "the executor must report the redacted secret literal"
+    );
+
+    let artifacts = output["output_artifacts"].clone();
+    assert!(
+        artifacts.is_object(),
+        "an over-budget offload must attach output_artifacts: {artifacts}"
+    );
+    let artifact_stdout_bytes = artifacts["stdout_bytes"]
+        .as_u64()
+        .expect("artifact stdout_bytes");
+    assert!(
+        artifact_stdout_bytes >= 120 * 1024,
+        "the redacted artifact must keep the whole stream, got {artifact_stdout_bytes} bytes"
+    );
+    assert_eq!(
+        artifacts["artifact_truncated"],
+        serde_json::json!(false),
+        "a 1 MiB ceiling must not truncate the 120 KiB stream"
+    );
+    assert_eq!(
+        artifacts["redacted_secret_count"],
+        serde_json::json!(1)
+    );
+    let run_id = output["run_id"].as_str().expect("run id").to_owned();
+    assert_eq!(artifacts["artifact_id"], run_id);
+    assert_eq!(
+        artifacts["stdout_path"],
+        serde_json::json!(format!("program-outputs/{run_id}.stdout"))
+    );
+
+    // 2. The ledger row carries the same artifact reference.
+    let runs = harness.runs().await?;
+    let run = runs
+        .iter()
+        .find(|run| run.run_id == run_id)
+        .expect("persisted run row");
+    let ledger_refs: serde_json::Value = serde_json::from_str(
+        run.artifact_refs_json
+            .as_deref()
+            .expect("artifact_refs_json must be persisted"),
+    )?;
+    assert_eq!(ledger_refs, artifacts);
+
+    // 3. The on-disk artifact holds the redacted bytes only.
+    let session_dir = harness.artifact_session_dir();
+    let stdout_text = std::fs::read_to_string(session_dir.join(format!("{run_id}.stdout")))?;
+    let stderr_text = std::fs::read_to_string(session_dir.join(format!("{run_id}.stderr")))?;
+    assert_eq!(stdout_text.len() as u64, artifact_stdout_bytes);
+    assert!(
+        !stdout_text.contains(PROGRESS_SENTINEL),
+        "the disk artifact must never contain the plaintext secret"
+    );
+    assert!(
+        stdout_text.contains("[REDACTED]"),
+        "the disk artifact must carry the executor's redaction marker"
+    );
+    assert!(!stderr_text.contains(PROGRESS_SENTINEL));
+
+    // 4. `native.program.output_read` pages the full stream back by offsets.
+    let first = harness
+        .read_output_slice(serde_json::json!({"run_id": run_id, "stream": "stdout"}))
+        .await?;
+    assert_eq!(first["contract_kind"], "program_output_slice/v1");
+    assert_eq!(first["stream"], "stdout");
+    assert_eq!(first["run_id"], serde_json::json!(run_id));
+    assert_eq!(first["offset_bytes"], serde_json::json!(0));
+    assert_eq!(first["total_bytes"].as_u64(), Some(artifact_stdout_bytes));
+    assert_eq!(first["truncated"], serde_json::json!(true));
+    let first_content = first["content"].as_str().expect("slice content");
+    assert!(!first_content.is_empty());
+    assert!(first_content.len() <= 32 * 1024, "one slice is capped at 32 KiB");
+
+    let mut assembled = String::new();
+    let mut offset = 0u64;
+    loop {
+        let slice = harness
+            .read_output_slice(serde_json::json!({
+                "run_id": run_id,
+                "stream": "stdout",
+                "offset_bytes": offset,
+                "limit_bytes": 32 * 1024,
+            }))
+            .await?;
+        assembled.push_str(slice["content"].as_str().unwrap_or_default());
+        if slice["truncated"] != serde_json::json!(true) {
+            assert_eq!(
+                slice["next_offset_bytes"].as_u64(),
+                Some(artifact_stdout_bytes)
+            );
+            break;
+        }
+        let next_offset = slice["next_offset_bytes"].as_u64().expect("next offset");
+        assert!(next_offset > offset, "pagination must advance");
+        assert!(next_offset <= artifact_stdout_bytes);
+        offset = next_offset;
+    }
+    assert_eq!(assembled.len() as u64, artifact_stdout_bytes);
+    assert!(
+        assembled.contains(OFFLOAD_LARGE_OUTPUT_TAIL_MARKER),
+        "paging must reach the tail of the offloaded stream"
+    );
+    assert!(!assembled.contains(PROGRESS_SENTINEL));
+    assert!(assembled.contains("[REDACTED]"));
+
+    // 5. `grep_pattern` reaches the same tail without paging.
+    let grep = harness
+        .read_output_slice(serde_json::json!({
+            "run_id": run_id,
+            "stream": "stdout",
+            "grep_pattern": OFFLOAD_LARGE_OUTPUT_TAIL_MARKER,
+        }))
+        .await?;
+    assert_eq!(grep["truncated"], serde_json::json!(false));
+    let grep_content = grep["content"].as_str().expect("grep content");
+    assert!(grep_content.contains(OFFLOAD_LARGE_OUTPUT_TAIL_MARKER));
+    assert!(!grep_content.contains(PROGRESS_SENTINEL));
+
+    // 6. Slices are strictly session/workspace scoped.
+    for (workspace_id, session_id) in [
+        (
+            harness.fixture.session.workspace_id.clone(),
+            Uuid::new_v4().to_string(),
+        ),
+        (
+            "ws-someone-else".to_owned(),
+            harness.fixture.session.session_id.0.to_string(),
+        ),
+    ] {
+        let cross_session = harness
+            .fixture
+            .program_output_artifacts
+            .read_slice(ReadProgramOutputSliceQuery {
+                workspace_id,
+                session_id,
+                run_id: run_id.clone(),
+                stream: zen_agent_domain::ProgramOutputStream::Stdout,
+                offset_bytes: 0,
+                limit_bytes: 1024,
+                grep_pattern: None,
+            })
+            .await;
+        assert!(
+            cross_session.is_err(),
+            "a slice read must be bound to the owning workspace and session"
+        );
+    }
     Ok(())
 }

@@ -1567,6 +1567,13 @@ async fn bootstrap_native_local_sandbox(
                 reg
             }
         };
+    // Redacted large-output artifacts live outside the workspace, under the
+    // profile directory; the tool face reads them back through the same port.
+    if runtime_options.program_output_artifacts.is_none() {
+        runtime_options.program_output_artifacts = Some(Arc::new(
+            zen_agent_adapters::LocalProgramOutputArtifactStore::new(profile_dir.clone())?,
+        ));
+    }
     let secret_resolver = program_secret_resolver
         .unwrap_or_else(|| default_program_secret_resolver(&profile_dir));
     // One hub is shared by the sandbox runtime and the tool service so approved

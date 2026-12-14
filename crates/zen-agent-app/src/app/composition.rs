@@ -173,6 +173,8 @@ pub(crate) struct RuntimeOptions {
     pub program_registry: Option<Arc<dyn zen_agent_ports::ProgramRegistryPort>>,
     /// Durable `program_runs_v1` ledger; `None` disables duplicate-write tracking.
     pub program_run_store: Option<Arc<dyn ProgramRunStorePort>>,
+    /// Session-scoped redacted large-output artifact store for managed programs.
+    pub program_output_artifacts: Option<Arc<dyn zen_agent_ports::ProgramOutputArtifactPort>>,
     /// Session-scoped serialization of managed-program write executions.
     pub program_write_locks: Arc<ProgramWriteLockTable>,
     /// Process-wide hub streaming managed-program progress and interrupts.

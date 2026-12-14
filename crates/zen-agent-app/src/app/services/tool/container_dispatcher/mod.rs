@@ -715,6 +715,12 @@ impl ToolService {
                 )
                 .await;
             (Ok(result), evidence)
+        } else if tool_call.tool_name == "native.program.output_read" {
+            (
+                self.execute_program_output_read(&session, &tool_call.input_json)
+                    .await,
+                Vec::new(),
+            )
         } else if self.session_workspace.is_some() && scoped_process_continuation.is_some() {
             (
                 Err(anyhow!("approval.session_binding_required")),
@@ -1343,4 +1349,63 @@ impl ToolService {
             },
         ))
     }
+
+    /// Serves `native.program.output_read`: one bounded slice of an
+    /// already-redacted managed program output artifact.
+    ///
+    /// The workspace/session binding always comes from the authenticated
+    /// session record; a model-supplied workspace or session id is rejected by
+    /// the input schema and never trusted here. The port enforces the
+    /// session-scoped artifact location and the 32 KiB read ceiling.
+    pub(crate) async fn execute_program_output_read(
+        &self,
+        session: &zen_agent_domain::SessionRecord,
+        input_json: &str,
+    ) -> Result<ToolExecutionResult> {
+        let input: FixedProgramOutputReadInput = serde_json::from_str(input_json)
+            .map_err(|_| anyhow!("program.output_invalid_request"))?;
+        let stream = zen_agent_domain::ProgramOutputStream::parse_canonical(&input.stream)
+            .map_err(|_| anyhow!("program.output_invalid_request"))?;
+        let artifacts = self
+            .deps
+            .program_output_artifacts
+            .as_deref()
+            .ok_or_else(|| anyhow!("program.output_unavailable"))?;
+        let slice = artifacts
+            .read_slice(zen_agent_ports::ReadProgramOutputSliceQuery {
+                workspace_id: session.workspace_id.clone(),
+                session_id: session.session_id.0.to_string(),
+                run_id: input.run_id,
+                stream,
+                offset_bytes: input.offset_bytes.unwrap_or(0),
+                limit_bytes: input
+                    .limit_bytes
+                    .unwrap_or(zen_agent_adapters::MAX_PROGRAM_OUTPUT_READ_BYTES),
+                grep_pattern: input.grep_pattern,
+            })
+            .await?;
+        Ok(ToolExecutionResult::succeeded(
+            serde_json::json!({
+                "contract_kind": "program_output_slice/v1",
+                "run_id": slice.artifact_id,
+                "stream": slice.stream.as_str(),
+                "offset_bytes": slice.offset_bytes,
+                "next_offset_bytes": slice.next_offset_bytes,
+                "total_bytes": slice.total_bytes,
+                "truncated": slice.truncated,
+                "content": slice.content,
+            })
+            .to_string(),
+        ))
+    }
+}
+
+/// Model-facing input for `native.program.output_read`.
+#[derive(Debug, Clone, Deserialize)]
+struct FixedProgramOutputReadInput {
+    run_id: String,
+    stream: String,
+    offset_bytes: Option<u64>,
+    limit_bytes: Option<u64>,
+    grep_pattern: Option<String>,
 }

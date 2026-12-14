@@ -359,7 +359,9 @@ impl ToolService {
             }
         }
         if !self.fixed_program_origin_allowed(&session.session_id).await {
-            tools.retain(|tool| tool.name != "native.program.run");
+            tools.retain(|tool| {
+                tool.name != "native.program.run" && tool.name != "native.program.output_read"
+            });
         }
         self.annotate_registered_risks(tools).await
     }

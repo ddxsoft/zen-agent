@@ -74,6 +74,8 @@ pub(crate) struct ToolServiceDeps {
     pub constrained_process_descriptor: Option<Arc<ConstrainedProcessDescriptor>>,
     pub program_registry: Option<Arc<dyn zen_agent_ports::ProgramRegistryPort>>,
     pub program_run_store: Option<Arc<dyn zen_agent_ports::ProgramRunStorePort>>,
+    /// Redacted large-output artifact store backing `native.program.output_read`.
+    pub program_output_artifacts: Option<Arc<dyn zen_agent_ports::ProgramOutputArtifactPort>>,
     pub program_write_locks: Arc<crate::app::program_run_recovery::ProgramWriteLockTable>,
     /// Task 10 subscribes progress/interrupt observers for managed writes.
     pub program_observer_hub: Arc<zen_agent_adapters::ProgramExecutionObserverHub>,

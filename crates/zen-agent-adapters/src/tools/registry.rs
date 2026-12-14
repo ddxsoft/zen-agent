@@ -60,7 +60,8 @@ fn builtin_risk(mut tool: ToolSpec) -> ToolSpec {
         | "native.history.read" | "knowledge.search" | "knowledge.fetch"
         | "knowledge.usage_report" | "memory.recall_on_demand" | "skill.discover"
         | "skill.recommend" | "skill.preview" | "skill.read_reference" | "ask_user_question" | "plan.submit"
-        | "native.agent.list" | "native.agent.wait" | "native.agent.result" => Some(Risk::ReadWorkspace),
+        | "native.agent.list" | "native.agent.wait" | "native.agent.result"
+        | "native.program.output_read" => Some(Risk::ReadWorkspace),
         "native.fs.write" | "native.fs.edit" | "native.fs.patch" | "knowledge.feedback"
         | "workspace.deliver_artifact" | "workspace.save_artifact"
         | "repository.prepare_publish" | "todo.write" | "native.agent.spawn"
@@ -955,9 +956,29 @@ pub fn fixed_program_tools(
         .with_default_compaction_rule("fixed_program_result_envelope")
         .with_availability(ToolAvailability::Available),
     );
+    let mut tools = vec![tool];
+    // Only programs that opt into redacted large-output offload produce
+    // artifacts, so the slice reader is registered only when one exists.
+    if programs.iter().any(|program| program.offload_large_output) {
+        let output_read_schema =
+            super::native_input_schema::fixed_program_output_read_input_schema()
+                .expect("static fixed program output read schema");
+        tools.push(builtin_risk(
+            ToolSpec::native(
+                "native.program.output_read",
+                "Read a byte-bounded, session-scoped slice of this session's already-redacted managed program output artifacts.",
+                output_read_schema,
+            )
+            .with_category(ToolCategory::Shell)
+            .with_permission_level(ToolPermissionLevel::Read)
+            .with_toolset("program")
+            .with_max_result_bytes(Some(64 * 1024))
+            .with_availability(ToolAvailability::Available),
+        ));
+    }
     ToolRegistrySource {
         source_name: "fixed_program".to_owned(),
-        tools: vec![tool],
+        tools,
     }
 }
 

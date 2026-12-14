@@ -108,6 +108,11 @@ impl PolicyEvaluatorPort for StaticPersonalPolicyEvaluator {
                 "managed local fixed program",
                 "FIXED_PROGRAM",
             ),
+            "native.program.output_read" => PolicyDecision::allow_with_sandbox(
+                &request.tool_name,
+                "read redacted managed program output",
+                "WORKSPACE_READ",
+            ),
             "memory.recall_on_demand" => PolicyDecision::require_approval(
                 &request.tool_name,
                 "explicit bounded memory recall",

@@ -97,6 +97,49 @@ pub fn native_tool_input_schema(name: &str) -> Result<ToolInputSchema> {
     )
 }
 
+/// Builds the model schema for `native.program.output_read`, the bounded,
+/// session-scoped slice reader for already-redacted offloaded program output.
+pub fn fixed_program_output_read_input_schema() -> Result<ToolInputSchema> {
+    ToolInputSchema::from_json_schema(json!({
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["run_id", "stream"],
+        "properties": {
+            "run_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "pattern": "^[A-Za-z0-9._-]+$",
+                "description": "Managed run id whose redacted output artifacts should be read."
+            },
+            "stream": {
+                "type": "string",
+                "enum": ["stdout", "stderr"],
+                "description": "Captured stream to read."
+            },
+            "offset_bytes": {
+                "type": "integer",
+                "minimum": 0,
+                "default": 0,
+                "description": "Continue at next_offset_bytes from the previous slice."
+            },
+            "limit_bytes": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 32768,
+                "default": 32768,
+                "description": "Requested slice size; the store clamps to 32 KiB."
+            },
+            "grep_pattern": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256,
+                "description": "Optional literal line filter applied before the byte cap."
+            }
+        }
+    }))
+}
+
 /// Builds the model schema for `native.program.run` with dynamic `program_id` allowlist.
 pub fn fixed_program_input_schema(program_ids: &[String]) -> Result<ToolInputSchema> {
     ToolInputSchema::from_json_schema(json!({

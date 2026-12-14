@@ -6,7 +6,9 @@ use zen_agent_domain::{
     canonical_argv_digest, ProgramOutcome, ProgramRunRecord, ProgramRunState,
     ProgramSubcommandClass, RuntimeEventKind, ToolBackend, ToolSpec,
 };
-use zen_agent_ports::{MarkProgramRunFinished, ProgramRunStorePort, ToolExecutionResult};
+use zen_agent_ports::{
+    MarkProgramRunFinished, ProgramRunStorePort, StoreProgramOutputCommand, ToolExecutionResult,
+};
 
 use crate::{
     app::{
@@ -569,6 +571,7 @@ impl ToolService {
                     None,
                     elapsed_ms,
                     None,
+                    None,
                 )
                 .await;
                 if let Some((session_id, next_seq)) = audit_session.as_mut() {
@@ -628,7 +631,7 @@ impl ToolService {
                 plan.session_id(),
                 &reg.id,
             );
-        let projected = project_coordinated_fixed_program_result(
+        let mut projected = project_coordinated_fixed_program_result(
             reg,
             &snapshot.registry_digest,
             &subcommand,
@@ -645,6 +648,44 @@ impl ToolService {
                 write_in_flight,
             },
         );
+        // Redacted large-output offload (v0.30.2 spec §3.2). The executor has
+        // already replaced every credential literal with `[REDACTED]`, so the
+        // bytes handed to the session-scoped store are exactly the safe
+        // projection. A store failure is logged and degrades to the bounded
+        // inline summary; it must never fail the tool call.
+        let mut artifact_refs_json = None;
+        if reg.offload_large_output
+            && (coordinated.output.stdout().len() as u64 > reg.output_inline_budget_bytes
+                || coordinated.output.stderr().len() as u64 > reg.output_inline_budget_bytes)
+        {
+            if let Some(artifacts) = self.deps.program_output_artifacts.as_deref() {
+                match artifacts
+                    .store_run_output(StoreProgramOutputCommand {
+                        workspace_id: plan.workspace_id().to_owned(),
+                        session_id: plan.session_id().to_owned(),
+                        run_id: run_id.clone(),
+                        stdout: String::from_utf8_lossy(coordinated.output.stdout()).into_owned(),
+                        stderr: String::from_utf8_lossy(coordinated.output.stderr()).into_owned(),
+                        redacted_secret_count: coordinated.output.redacted_secret_count() as u64,
+                        max_bytes: reg.program_output_offload_max_bytes,
+                    })
+                    .await
+                {
+                    Ok(stored) => {
+                        projected["output_artifacts"] = serde_json::to_value(&stored)?;
+                        artifact_refs_json = Some(serde_json::to_string(&stored)?);
+                    }
+                    Err(error) => {
+                        tracing::warn!(
+                            run_id,
+                            program_id = %reg.id,
+                            error = %error,
+                            "failed to offload managed program output; returning the bounded inline summary"
+                        );
+                    }
+                }
+            }
+        }
         let outcome = projected["outcome"]
             .as_str()
             .and_then(|value| ProgramOutcome::parse_canonical(value).ok())
@@ -661,6 +702,7 @@ impl ToolService {
             Some(coordinated.output.exit_code()),
             elapsed_ms,
             link_json,
+            artifact_refs_json,
         )
         .await;
 
@@ -766,6 +808,7 @@ impl ToolService {
     /// failure into the tool result: a stuck `STARTED` row is conservatively
     /// reconciled to `outcome_unknown` on the next startup, which is safer than
     /// reporting a false terminal outcome.
+    #[allow(clippy::too_many_arguments)]
     async fn mark_fixed_program_run_finished(
         &self,
         store: Option<&dyn ProgramRunStorePort>,
@@ -774,6 +817,7 @@ impl ToolService {
         exit_code: Option<i32>,
         elapsed_ms: u64,
         link_json: Option<String>,
+        artifact_refs_json: Option<String>,
     ) {
         let Some(store) = store else {
             return;
@@ -788,7 +832,7 @@ impl ToolService {
                 exit_code,
                 elapsed_ms,
                 link_json,
-                artifact_refs_json: None,
+                artifact_refs_json,
                 finished_at,
             })
             .await
