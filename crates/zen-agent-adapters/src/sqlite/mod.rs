@@ -51,6 +51,7 @@ pub use memory_fts_v2::FtsReadinessCounters;
 mod memory_migration;
 mod memory_store;
 mod policy_tool_approval_store;
+mod program_run_store;
 mod profile_store;
 mod provider_check_store;
 mod provider_profile_store;
@@ -227,6 +228,13 @@ impl SqliteRuntimeStateStore {
         };
         store.ensure_memory_fts_backfill_scheduled().await?;
         team_audit::recover_unfinished(&store.pool).await?;
+        // Fail closed: a run left STARTED by a previous process must become
+        // FINISHED / outcome_unknown before this process admits new work.
+        program_run_store::reconcile_leftover_started_runs(
+            &store.pool,
+            &OffsetDateTime::now_utc().format(&Rfc3339)?,
+        )
+        .await?;
         Ok(store)
     }
 

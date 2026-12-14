@@ -4166,6 +4166,41 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
     super::team_audit::install(pool).await?;
     super::team_governance::install(pool).await?;
 
+    // Additive managed fixed-program run ledger; no existing table is altered.
+    sqlx::query(
+        r#"
+        CREATE TABLE IF NOT EXISTS program_runs_v1 (
+            run_id TEXT PRIMARY KEY,
+            workspace_id TEXT NOT NULL,
+            session_id TEXT NOT NULL,
+            task_id TEXT NOT NULL,
+            program_id TEXT NOT NULL,
+            registry_digest TEXT NOT NULL,
+            subcommand TEXT NOT NULL,
+            classification TEXT NOT NULL,
+            argv_json TEXT NOT NULL,
+            argv_digest TEXT NOT NULL,
+            intent_id TEXT NOT NULL,
+            recovery_of TEXT,
+            state TEXT NOT NULL,
+            outcome TEXT,
+            exit_code INTEGER,
+            elapsed_ms INTEGER,
+            link_json TEXT,
+            started_at TEXT NOT NULL,
+            finished_at TEXT
+        );
+        CREATE INDEX IF NOT EXISTS idx_program_runs_scope_state
+            ON program_runs_v1(workspace_id, session_id, program_id, state, started_at DESC);
+        CREATE INDEX IF NOT EXISTS idx_program_runs_intent
+            ON program_runs_v1(workspace_id, intent_id, started_at DESC);
+        CREATE INDEX IF NOT EXISTS idx_program_runs_state
+            ON program_runs_v1(state);
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
     normalize_scheduler_lease_timestamps(pool).await?;
     Ok(())
 }
