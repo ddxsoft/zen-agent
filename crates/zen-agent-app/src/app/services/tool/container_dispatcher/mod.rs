@@ -1397,19 +1397,63 @@ impl ToolService {
                 grep_pattern: input.grep_pattern,
             })
             .await?;
-        Ok(ToolExecutionResult::succeeded(
-            serde_json::json!({
-                "contract_kind": "program_output_slice/v1",
-                "run_id": slice.artifact_id,
-                "stream": slice.stream.as_str(),
-                "offset_bytes": slice.offset_bytes,
-                "next_offset_bytes": slice.next_offset_bytes,
-                "total_bytes": slice.total_bytes,
-                "truncated": slice.truncated,
-                "content": slice.content,
-            })
-            .to_string(),
-        ))
+        let payload = program_output_slice_json(slice)?;
+        Ok(ToolExecutionResult::succeeded(payload))
+    }
+}
+
+/// Maximum serialized size of one `program_output_slice/v1` tool result.
+pub(crate) const MAX_PROGRAM_OUTPUT_SLICE_RESULT_BYTES: usize = 64 * 1024;
+
+/// Serializes one output slice, shrinking `content` until the JSON envelope fits
+/// the tool-result ceiling.
+///
+/// A 32 KiB slice of quote/backslash/control-heavy text (the exact shape of an
+/// offloaded JSON document) can expand past 64 KiB once JSON-escaped. Returning
+/// that would make the generic compactor hard-truncate a JSON document in the
+/// middle, so the cursor and the payload would both be lost. Shrinking here
+/// keeps every response valid JSON with a usable `next_offset_bytes`.
+pub(crate) fn program_output_slice_json(
+    slice: zen_agent_domain::ProgramOutputSlice,
+) -> Result<String> {
+    let offset_bytes = slice.offset_bytes;
+    let grep_mode = slice.next_offset_bytes == slice.total_bytes && offset_bytes == 0;
+    let mut content = slice.content;
+    let mut next_offset_bytes = slice.next_offset_bytes;
+    let mut truncated = slice.truncated;
+    loop {
+        let payload = serde_json::json!({
+            "contract_kind": "program_output_slice/v1",
+            "run_id": slice.artifact_id,
+            "stream": slice.stream.as_str(),
+            "offset_bytes": offset_bytes,
+            "next_offset_bytes": next_offset_bytes,
+            "total_bytes": slice.total_bytes,
+            "truncated": truncated,
+            "content": content,
+        });
+        let text = payload.to_string();
+        if text.len() <= MAX_PROGRAM_OUTPUT_SLICE_RESULT_BYTES {
+            return Ok(text);
+        }
+        if content.is_empty() {
+            return Err(anyhow!("program.output_unavailable"));
+        }
+        let over = text.len() - MAX_PROGRAM_OUTPUT_SLICE_RESULT_BYTES;
+        let shrink = over.saturating_add(over / 2).max(1);
+        let mut new_len = content.len().saturating_sub(shrink);
+        while new_len > 0 && !content.is_char_boundary(new_len) {
+            new_len -= 1;
+        }
+        if new_len == 0 {
+            content.clear();
+            continue;
+        }
+        content.truncate(new_len);
+        truncated = true;
+        if !grep_mode {
+            next_offset_bytes = offset_bytes + content.len() as u64;
+        }
     }
 }
 
@@ -1421,4 +1465,55 @@ struct FixedProgramOutputReadInput {
     offset_bytes: Option<u64>,
     limit_bytes: Option<u64>,
     grep_pattern: Option<String>,
+}
+
+#[cfg(test)]
+mod slice_json_tests {
+    use super::*;
+    use zen_agent_domain::{ProgramOutputStream, ProgramOutputSlice};
+
+    fn slice(content: &str, next_offset_bytes: u64, truncated: bool) -> ProgramOutputSlice {
+        ProgramOutputSlice {
+            artifact_id: "run_01".to_owned(),
+            stream: ProgramOutputStream::Stdout,
+            offset_bytes: 0,
+            next_offset_bytes,
+            total_bytes: 200_000,
+            truncated,
+            content: content.to_owned(),
+        }
+    }
+
+    #[test]
+    fn small_slice_passes_through_with_its_cursor() {
+        let text = program_output_slice_json(slice("hello\n", 6, true)).unwrap();
+        let value: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(value["contract_kind"], "program_output_slice/v1");
+        assert_eq!(value["content"], "hello\n");
+        assert_eq!(value["next_offset_bytes"], 6);
+        assert_eq!(value["truncated"], true);
+    }
+
+    #[test]
+    fn quote_heavy_slice_is_shrunk_to_valid_json_within_the_result_ceiling() {
+        // A slice of an offloaded JSON document: every quote re-escapes on the way
+        // back into the tool result, doubling its wire size.
+        let content = "\"".repeat(40_000);
+        let text = program_output_slice_json(slice(&content, 40_000, false)).unwrap();
+        assert!(
+            text.len() <= MAX_PROGRAM_OUTPUT_SLICE_RESULT_BYTES,
+            "serialized slice must stay within 64 KiB, got {}",
+            text.len()
+        );
+        let value: serde_json::Value =
+            serde_json::from_str(&text).expect("shrunk slice must stay valid JSON");
+        assert_eq!(value["truncated"], true);
+        let content_len = value["content"].as_str().unwrap().len();
+        assert!(content_len > 0 && content_len < 40_000);
+        assert_eq!(
+            value["next_offset_bytes"].as_u64().unwrap(),
+            content_len as u64,
+            "the cursor must follow the shrunk content so paging stays usable"
+        );
+    }
 }

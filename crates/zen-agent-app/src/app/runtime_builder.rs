@@ -1567,12 +1567,22 @@ async fn bootstrap_native_local_sandbox(
                 reg
             }
         };
-    // Redacted large-output artifacts live outside the workspace, under the
-    // profile directory; the tool face reads them back through the same port.
+    // Redacted large-output artifacts live under the profile directory; the tool
+    // face reads them back through the same port. A store that cannot be
+    // provisioned degrades the offload feature instead of aborting bootstrap,
+    // matching the surrounding `programs.toml` / sandbox degradations.
     if runtime_options.program_output_artifacts.is_none() {
-        runtime_options.program_output_artifacts = Some(Arc::new(
-            zen_agent_adapters::LocalProgramOutputArtifactStore::new(profile_dir.clone())?,
-        ));
+        match zen_agent_adapters::LocalProgramOutputArtifactStore::new(profile_dir.clone()) {
+            Ok(store) => {
+                runtime_options.program_output_artifacts = Some(Arc::new(store));
+            }
+            Err(error) => {
+                tracing::warn!(
+                    error = %error,
+                    "failed to provision the managed-program output artifact store; large-output offload stays unavailable"
+                );
+            }
+        }
     }
     let secret_resolver = program_secret_resolver
         .unwrap_or_else(|| default_program_secret_resolver(&profile_dir));

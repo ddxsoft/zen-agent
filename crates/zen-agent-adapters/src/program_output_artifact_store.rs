@@ -306,7 +306,9 @@ impl ProgramOutputArtifactPort for LocalProgramOutputArtifactStore {
             stdout_bytes: stdout.len() as u64,
             stderr_bytes: stderr.len() as u64,
             redacted_secret_count: command.redacted_secret_count,
-            artifact_truncated: stdout_truncated || stderr_truncated,
+            artifact_truncated: stdout_truncated
+                || stderr_truncated
+                || command.executor_truncated,
         })
     }
 

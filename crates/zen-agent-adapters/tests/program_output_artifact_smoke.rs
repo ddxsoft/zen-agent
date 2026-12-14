@@ -22,6 +22,7 @@ fn command(run_id: &str, stdout: &str, stderr: &str, max_bytes: u64) -> StorePro
         stdout: stdout.to_owned(),
         stderr: stderr.to_owned(),
         redacted_secret_count: 2,
+        executor_truncated: false,
         max_bytes,
     }
 }
@@ -113,6 +114,7 @@ async fn stores_redacted_outputs_under_runtime_outputs_with_truncation_cap_and_z
                 stdout: "nope".to_owned(),
                 stderr: String::new(),
                 redacted_secret_count: 0,
+                executor_truncated: false,
                 max_bytes: 4096,
             })
             .await;
@@ -122,6 +124,21 @@ async fn stores_redacted_outputs_under_runtime_outputs_with_truncation_cap_and_z
         );
     }
     assert!(!profile.join("escape").exists());
+
+    // An executor that already dropped output must surface that in the artifact
+    // metadata even though the persisted bytes fit the store's own ceiling.
+    let executor_capped = store(profile)
+        .store_run_output(StoreProgramOutputCommand {
+            executor_truncated: true,
+            ..command("run_03", "short", "", 4096)
+        })
+        .await
+        .expect("store executor-truncated output");
+    assert!(
+        executor_capped.artifact_truncated,
+        "executor truncation must propagate into artifact_truncated"
+    );
+    assert!(!executor_capped.stdout_path.is_empty());
     assert!(!profile.join("runtime-outputs").join("ws-1").join("sess").exists());
 }
 

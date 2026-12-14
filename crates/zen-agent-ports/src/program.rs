@@ -104,6 +104,9 @@ pub struct StoreProgramOutputCommand {
     pub stderr: String,
     /// Number of credential literals replaced before the store saw the bytes.
     pub redacted_secret_count: u64,
+    /// True when the executor already dropped output beyond its capture budget,
+    /// so the persisted artifact is incomplete even if it fits `max_bytes`.
+    pub executor_truncated: bool,
     /// Per-stream ceiling; the store additionally clamps to its own hard cap.
     pub max_bytes: u64,
 }

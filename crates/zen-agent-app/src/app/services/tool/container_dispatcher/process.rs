@@ -850,6 +850,7 @@ impl FixedProgramRunExecution {
                         stdout: String::from_utf8_lossy(coordinated.output.stdout()).into_owned(),
                         stderr: String::from_utf8_lossy(coordinated.output.stderr()).into_owned(),
                         redacted_secret_count: coordinated.output.redacted_secret_count() as u64,
+                        executor_truncated: coordinated.output.truncated(),
                         max_bytes: self.program.program_output_offload_max_bytes,
                     })
                     .await
