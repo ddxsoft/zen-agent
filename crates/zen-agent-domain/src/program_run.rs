@@ -126,6 +126,25 @@ pub fn canonical_argv_digest(argv: &[String]) -> SecurityDigest {
 mod tests {
     use super::*;
     use crate::{ProgramOutcome, RuntimeEventKind};
+    use std::collections::BTreeSet;
+
+    fn test_digest(fill: char) -> SecurityDigest {
+        SecurityDigest::parse(format!("sha256:{}", fill.to_string().repeat(64))).unwrap()
+    }
+
+    fn full_link() -> ProgramRunLink {
+        ProgramRunLink {
+            schema_version: "animation.zen.link/v1".to_owned(),
+            intent_id: "intent_31".to_owned(),
+            zen_session_id: "session_8".to_owned(),
+            workspace_ref: "workspace_qinxin".to_owned(),
+            fields: BTreeMap::from([("pipelineId".to_owned(), serde_json::json!("pipe_12"))]),
+            last_observation: ProgramOutcome::OutcomeUnknown.as_str().to_owned(),
+            next_read: Some("pipeline reconcile".to_owned()),
+            unresolved_fields: vec!["operationId".to_owned()],
+            last_recovery_run_id: Some("run_43".to_owned()),
+        }
+    }
 
     #[test]
     fn intent_id_and_idempotency_key_validation_and_argv_digest() {
@@ -167,12 +186,140 @@ mod tests {
         let encoded = serde_json::to_string(&link).unwrap();
         let decoded: ProgramRunLink = serde_json::from_str(&encoded).unwrap();
         assert_eq!(decoded, link);
-        assert_eq!(RuntimeEventKind::ProgramRunProgress.as_str(), "ProgramRunProgress");
-        assert_eq!(RuntimeEventKind::ProgramRunUnknown.as_str(), "ProgramRunUnknown");
+        assert_eq!(
+            RuntimeEventKind::ProgramRunProgress.as_str(),
+            "program.run.progress"
+        );
+        assert_eq!(
+            RuntimeEventKind::ProgramRunUnknown.as_str(),
+            "program.run.unknown"
+        );
         assert_eq!(
             RuntimeEventKind::ProgramReconcileRequired.as_str(),
-            "ProgramReconcileRequired"
+            "program.reconcile.required"
         );
-        assert_eq!(RuntimeEventKind::ProgramRunRecovered.as_str(), "ProgramRunRecovered");
+        assert_eq!(
+            RuntimeEventKind::ProgramRunRecovered.as_str(),
+            "program.run.recovered"
+        );
+    }
+
+    #[test]
+    fn program_run_link_serializes_exact_camel_case_keys_and_omits_recovery_until_backfill() {
+        const CAMEL_KEYS: [&str; 9] = [
+            "schemaVersion",
+            "intentId",
+            "zenSessionId",
+            "workspaceRef",
+            "fields",
+            "lastObservation",
+            "nextRead",
+            "unresolvedFields",
+            "lastRecoveryRunId",
+        ];
+        const SNAKE_KEYS: [&str; 8] = [
+            "schema_version",
+            "intent_id",
+            "zen_session_id",
+            "workspace_ref",
+            "last_observation",
+            "next_read",
+            "unresolved_fields",
+            "last_recovery_run_id",
+        ];
+
+        // Fully populated link (post-recovery): every camelCase key is present...
+        let populated = serde_json::to_value(full_link()).unwrap();
+        let object = populated.as_object().unwrap();
+        for key in CAMEL_KEYS {
+            assert!(object.contains_key(key), "missing camelCase key `{key}`");
+        }
+        assert_eq!(
+            populated["lastRecoveryRunId"],
+            serde_json::json!("run_43"),
+            "lastRecoveryRunId must carry the recovery run id"
+        );
+        // ...and no snake_case duplicate leaks into the wire shape.
+        for key in SNAKE_KEYS {
+            assert!(
+                !object.contains_key(key),
+                "snake_case key `{key}` must not be serialized"
+            );
+        }
+
+        // Pre-recovery link: the key is absent (spec §4.1 "absent before recovery").
+        let mut fresh = full_link();
+        fresh.last_recovery_run_id = None;
+        let fresh_value = serde_json::to_value(&fresh).unwrap();
+        assert!(
+            !fresh_value.as_object().unwrap().contains_key("lastRecoveryRunId"),
+            "lastRecoveryRunId must be absent before recovery backfill"
+        );
+        let decoded: ProgramRunLink = serde_json::from_value(fresh_value).unwrap();
+        assert_eq!(decoded, fresh);
+    }
+
+    #[test]
+    fn program_run_record_serde_covers_all_nineteen_program_runs_v1_columns() {
+        let record = ProgramRunRecord {
+            run_id: "run_42".to_owned(),
+            workspace_id: "workspace_qinxin".to_owned(),
+            session_id: "session_8".to_owned(),
+            task_id: "task_7".to_owned(),
+            program_id: "anim".to_owned(),
+            registry_digest: test_digest('a'),
+            subcommand: "shot generate".to_owned(),
+            classification: ProgramSubcommandClass::Write,
+            argv_json: "[\"--json\",\"shot\",\"generate\"]".to_owned(),
+            argv_digest: test_digest('b'),
+            intent_id: "intent_31".to_owned(),
+            recovery_of: Some("run_41".to_owned()),
+            state: ProgramRunState::Finished,
+            outcome: Some(ProgramOutcome::OutcomeUnknown),
+            exit_code: Some(7),
+            elapsed_ms: Some(1_234),
+            link_json: Some("{\"schemaVersion\":\"animation.zen.link/v1\"}".to_owned()),
+            started_at: "2026-12-14T00:00:00Z".to_owned(),
+            finished_at: Some("2026-12-14T00:00:01Z".to_owned()),
+        };
+
+        let value = serde_json::to_value(&record).unwrap();
+        let expected: BTreeSet<&str> = [
+            "run_id",
+            "workspace_id",
+            "session_id",
+            "task_id",
+            "program_id",
+            "registry_digest",
+            "subcommand",
+            "classification",
+            "argv_json",
+            "argv_digest",
+            "intent_id",
+            "recovery_of",
+            "state",
+            "outcome",
+            "exit_code",
+            "elapsed_ms",
+            "link_json",
+            "started_at",
+            "finished_at",
+        ]
+        .into_iter()
+        .collect();
+        let actual: BTreeSet<&str> = value
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(
+            actual, expected,
+            "ProgramRunRecord serde keys must equal the program_runs_v1 DDL columns"
+        );
+        assert_eq!(expected.len(), 19);
+
+        let decoded: ProgramRunRecord = serde_json::from_value(value).unwrap();
+        assert_eq!(decoded, record);
     }
 }

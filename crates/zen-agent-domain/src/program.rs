@@ -215,13 +215,8 @@ mod tests {
         assert_eq!(deserialized, ProgramSubcommandClass::Read);
     }
 
-    #[test]
-    fn program_registry_snapshot_roundtrips_via_serde() {
-        let digest = SecurityDigest::parse(
-            "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-        )
-        .unwrap();
-        let registration = ProgramRegistration {
+    fn full_registration(digest: &SecurityDigest) -> ProgramRegistration {
+        ProgramRegistration {
             id: "anim".to_owned(),
             display_name: "Animation CLI".to_owned(),
             executable: "C:/tools/anim.exe".to_owned(),
@@ -269,7 +264,16 @@ mod tests {
                 "pipelineId".to_owned(),
                 "/data/pipelineId".to_owned(),
             )]),
-        };
+        }
+    }
+
+    #[test]
+    fn program_registry_snapshot_roundtrips_via_serde() {
+        let digest = SecurityDigest::parse(
+            "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        )
+        .unwrap();
+        let registration = full_registration(&digest);
         let snapshot = ProgramRegistrySnapshot {
             registry_digest: digest,
             programs: BTreeMap::from([("anim".to_owned(), registration)]),
@@ -283,5 +287,44 @@ mod tests {
         let json = serde_json::to_string(&snapshot).unwrap();
         let decoded: ProgramRegistrySnapshot = serde_json::from_str(&json).unwrap();
         assert_eq!(decoded, snapshot);
+    }
+
+    #[test]
+    fn program_registration_deserializes_legacy_json_without_v0301_fields() {
+        let digest = SecurityDigest::parse(
+            "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        )
+        .unwrap();
+        let full = full_registration(&digest);
+        let mut legacy = serde_json::to_value(&full).unwrap();
+        let object = legacy.as_object_mut().unwrap();
+        for key in [
+            "reconcile_subcommand",
+            "recovery_subcommands",
+            "supports_idempotency_key",
+            "link_schema_version",
+            "link_fields",
+        ] {
+            assert!(
+                object.remove(key).is_some(),
+                "fixture must serialize `{key}` before removal"
+            );
+        }
+
+        let decoded: ProgramRegistration = serde_json::from_value(legacy)
+            .expect("v0.30.0 ProgramRegistration JSON without the five new keys must load");
+        assert_eq!(decoded.reconcile_subcommand, None);
+        assert!(decoded.recovery_subcommands.is_empty());
+        assert!(!decoded.supports_idempotency_key);
+        assert_eq!(decoded.link_schema_version, None);
+        assert!(decoded.link_fields.is_empty());
+        // Everything else round-trips unchanged.
+        let mut expected = full;
+        expected.reconcile_subcommand = None;
+        expected.recovery_subcommands.clear();
+        expected.supports_idempotency_key = false;
+        expected.link_schema_version = None;
+        expected.link_fields.clear();
+        assert_eq!(decoded, expected);
     }
 }

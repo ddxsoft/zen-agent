@@ -747,11 +747,12 @@ fn validate_program_entry(
         Some(version) => {
             if version.is_empty()
                 || version.len() > MAX_LINK_SCHEMA_VERSION_BYTES
+                || version.trim() != version
                 || version.chars().any(char::is_control)
             {
                 return Err(fail(
                     "program.config.link_fields_invalid",
-                    "link_schema_version must be non-empty, control-free, and <= 128 bytes",
+                    "link_schema_version must be trimmed, non-empty, control-free, and <= 128 bytes",
                 ));
             }
             Some(version)

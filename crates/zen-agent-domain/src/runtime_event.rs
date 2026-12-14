@@ -154,10 +154,10 @@ impl RuntimeEventKind {
             Self::ReactiveRetryAttemptRecorded => "ReactiveRetryAttemptRecorded",
             Self::ProgramRunStarted => "program.run.started",
             Self::ProgramRunFinished => "program.run.finished",
-            Self::ProgramRunProgress => "ProgramRunProgress",
-            Self::ProgramRunUnknown => "ProgramRunUnknown",
-            Self::ProgramReconcileRequired => "ProgramReconcileRequired",
-            Self::ProgramRunRecovered => "ProgramRunRecovered",
+            Self::ProgramRunProgress => "program.run.progress",
+            Self::ProgramRunUnknown => "program.run.unknown",
+            Self::ProgramReconcileRequired => "program.reconcile.required",
+            Self::ProgramRunRecovered => "program.run.recovered",
             Self::SkillReferenceRead => "skill.reference.read",
         }
     }

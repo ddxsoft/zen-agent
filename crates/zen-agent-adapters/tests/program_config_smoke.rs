@@ -107,6 +107,34 @@ pipelineId = "/data/pipelineId"
     )
 }
 
+#[test]
+fn legacy_v0300_placeholder_link_fields_list_fails_closed_with_parse_error() {
+    let dir = tempdir().unwrap();
+    let exe = dir.path().join("anim.exe");
+    fs::write(&exe, b"fake-anim-binary-legacy-link").unwrap();
+    let cfg_dir = dir.path().join("anim-cfg");
+    fs::create_dir_all(&cfg_dir).unwrap();
+    let digest = sha256_file(&exe);
+    let base = valid_anim_toml(&exe, &digest, &cfg_dir);
+
+    // v0.30.0 placeholder list form. v0.30.1 requires a map of
+    // `link_fields = { name = "/json/pointer" }`, so the list shape must fail
+    // the whole registry closed rather than silently accept placeholders.
+    let legacy = base
+        .replace(
+            "[programs.anim.link_fields]\npipelineId = \"/data/pipelineId\"\n",
+            "",
+        )
+        .replace(
+            "supports_idempotency_key = false",
+            "supports_idempotency_key = false\nlink_fields = [\"runId\"]",
+        );
+    assert!(!legacy.contains("[programs.anim.link_fields]"));
+    assert!(legacy.contains("link_fields = [\"runId\"]"));
+
+    assert_registry_fails_closed(&legacy, "program.config.parse_error");
+}
+
 #[tokio::test]
 async fn missing_programs_toml_returns_empty_registry_without_diagnostics() {
     let dir = tempdir().unwrap();
@@ -409,6 +437,28 @@ fn recovery_subcommands_must_reference_registered_subcommands_and_fail_closed() 
         ),
         "program.config.recovery_subcommand_invalid",
     );
+
+    // exactly 16 distinct recovery subcommands (after dedupe) is accepted
+    let mut exactly_sixteen = base.clone();
+    let recovery_names: Vec<String> = (0..16).map(|idx| format!("recovery {idx}")).collect();
+    for name in &recovery_names {
+        exactly_sixteen.push_str(&format!("\"{name}\" = \"read\"\n"));
+    }
+    let recovery_list = format!(
+        "recovery_subcommands = [{}]",
+        recovery_names
+            .iter()
+            .map(|name| format!("\"{name}\""))
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    let exactly_sixteen = exactly_sixteen.replace(
+        "recovery_subcommands = [\"pipeline reconcile\", \"pipeline resume\"]",
+        &recovery_list,
+    );
+    let snap = parse_program_registry_toml(&exactly_sixteen, ProgramRegistryLimits::default());
+    assert!(snap.diagnostics.is_empty(), "{:?}", snap.diagnostics);
+    assert_eq!(snap.programs["anim"].recovery_subcommands.len(), 16);
 }
 
 #[test]
@@ -451,6 +501,30 @@ fn link_fields_require_schema_version_valid_keys_and_rfc6901_pointers() {
         &base.replace(
             "link_schema_version = \"animation.zen.link/v1\"",
             &oversized_version,
+        ),
+        "program.config.link_fields_invalid",
+    );
+
+    // exactly 128 bytes is accepted
+    let version_128 = "v".repeat(128);
+    let snap = parse_program_registry_toml(
+        &base.replace(
+            "link_schema_version = \"animation.zen.link/v1\"",
+            &format!("link_schema_version = \"{version_128}\""),
+        ),
+        ProgramRegistryLimits::default(),
+    );
+    assert!(snap.diagnostics.is_empty(), "{:?}", snap.diagnostics);
+    assert_eq!(
+        snap.programs["anim"].link_schema_version.as_deref(),
+        Some(version_128.as_str())
+    );
+
+    // whitespace-only link_schema_version is rejected (trimmed like display_name)
+    assert_registry_fails_closed(
+        &base.replace(
+            "link_schema_version = \"animation.zen.link/v1\"",
+            "link_schema_version = \"   \"",
         ),
         "program.config.link_fields_invalid",
     );
@@ -507,6 +581,21 @@ fn link_fields_require_schema_version_valid_keys_and_rfc6901_pointers() {
         ),
         "program.config.link_fields_invalid",
     );
+
+    // exactly 32 link fields is accepted
+    let mut exactly_thirty_two = String::from("[programs.anim.link_fields]\npipelineId = \"/data/pipelineId\"\n");
+    for idx in 0..31 {
+        exactly_thirty_two.push_str(&format!("field_{idx} = \"/data/field{idx}\"\n"));
+    }
+    let snap = parse_program_registry_toml(
+        &base.replace(
+            "[programs.anim.link_fields]\npipelineId = \"/data/pipelineId\"\n",
+            &exactly_thirty_two,
+        ),
+        ProgramRegistryLimits::default(),
+    );
+    assert!(snap.diagnostics.is_empty(), "{:?}", snap.diagnostics);
+    assert_eq!(snap.programs["anim"].link_fields.len(), 32);
 
     // RFC 6901 escapes '~0' and '~1' remain valid
     let escaped = base.replace(
