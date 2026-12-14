@@ -3711,6 +3711,40 @@ message ListProgramsResponse {
   repeated ProgramDiagnostic diagnostics = 3;
 }
 
+message ListProgramRunsRequest {
+  optional string workspace_id = 1;
+  optional string session_id = 2;
+  optional string program_id = 3;
+  optional string intent_id = 4;
+  optional uint32 limit = 5;
+}
+
+message ProgramRunSummary {
+  string run_id = 1;
+  string workspace_id = 2;
+  string session_id = 3;
+  string task_id = 4;
+  string program_id = 5;
+  string registry_digest = 6;
+  string subcommand = 7;
+  string classification = 8;
+  repeated string argv = 9;
+  string argv_digest = 10;
+  string intent_id = 11;
+  optional string recovery_of = 12;
+  string state = 13;
+  optional string outcome = 14;
+  optional int32 exit_code = 15;
+  optional uint64 elapsed_ms = 16;
+  optional string link_json = 17;
+  string started_at = 18;
+  optional string finished_at = 19;
+}
+
+message ListProgramRunsResponse {
+  repeated ProgramRunSummary runs = 1;
+}
+
 message DependencyPreparationSnapshot {
   string manager = 1;
   string state = 2;
@@ -5111,6 +5145,7 @@ service RuntimeControl {
   rpc CreateRuntimeCachePruneProposal(CreateRuntimeCachePruneProposalRequest) returns (CreateRuntimeCachePruneProposalReply);
   rpc ApplyRuntimeCacheCleanup(ApplyRuntimeCacheCleanupRequest) returns (ApplyRuntimeCacheCleanupReply);
   rpc ListPrograms(ListProgramsRequest) returns (ListProgramsResponse);
+  rpc ListProgramRuns(ListProgramRunsRequest) returns (ListProgramRunsResponse);
 }
 
 service ExtensionControl {

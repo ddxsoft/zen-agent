@@ -314,7 +314,12 @@ pub async fn run_cli_typed_with_control(
     }
     if matches!(
         &canonical,
-        CanonicalCommand::Program(ProgramCommand::List { json: true })
+        CanonicalCommand::Program(
+            ProgramCommand::List { json: true }
+                | ProgramCommand::Runs { json: true, .. }
+                | ProgramCommand::RefreshDigest { json: true, .. }
+                | ProgramCommand::ValidateSchema { json: true, .. }
+        )
     ) && explicit_output.is_none()
         && !json
     {
@@ -382,6 +387,14 @@ pub async fn run_cli_typed_with_control(
             }
         };
         let result = dispatch_daemon_typed(&resolved_ep, profile_dir.as_deref(), daemon_cmd).await;
+        return RootExecution::command(result, output, color);
+    }
+    if let CanonicalCommand::Program(
+        cmd @ (ProgramCommand::RefreshDigest { .. } | ProgramCommand::ValidateSchema { .. }),
+    ) = canonical
+    {
+        let resolved_profile = profile_dir.unwrap_or_else(crate::config::default_profile_dir);
+        let result = program::dispatch_local(&resolved_profile, cmd);
         return RootExecution::command(result, output, color);
     }
     let explicit_endpoint = endpoint.is_some()

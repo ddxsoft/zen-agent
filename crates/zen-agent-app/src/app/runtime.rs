@@ -755,6 +755,20 @@ impl ZenAgentApp {
         })
     }
 
+    pub async fn list_program_runs(
+        &self,
+        filter: zen_agent_ports::ProgramRunListFilter,
+    ) -> anyhow::Result<Vec<zen_agent_domain::ProgramRunRecord>> {
+        anyhow::ensure!(
+            !self.architecture().options().team_enforced,
+            "program.team_edition_denied"
+        );
+        let Some(store) = self.architecture().options().program_run_store.as_ref() else {
+            return Ok(Vec::new());
+        };
+        store.list_runs(filter).await
+    }
+
     pub async fn read_mcp_resource_for_test(
         &self,
         request: crate::ReadMcpResourceRequest,

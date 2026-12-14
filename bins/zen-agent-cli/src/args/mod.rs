@@ -122,6 +122,37 @@ pub enum ProgramCommand {
         #[arg(long)]
         json: bool,
     },
+    /// Inspect recorded fixed managed program runs from the durable ledger.
+    Runs {
+        #[arg(long)]
+        json: bool,
+        #[arg(long, value_parser = parse_non_blank)]
+        workspace: Option<String>,
+        #[arg(long, value_parser = parse_non_blank)]
+        session: Option<String>,
+        #[arg(long, value_parser = parse_non_blank)]
+        intent: Option<String>,
+        #[arg(long, value_parser = parse_non_blank)]
+        program: Option<String>,
+        #[arg(long, default_value_t = 20, value_parser = clap::value_parser!(u32).range(1..=500))]
+        limit: u32,
+    },
+    /// Recompute a registered executable's SHA-256 and update `<profile>/programs.toml`.
+    RefreshDigest {
+        #[arg(value_parser = parse_non_blank)]
+        program_id: String,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Compare a registered program's subcommand classifications against a CLI command-schema JSON file.
+    ValidateSchema {
+        #[arg(value_parser = parse_non_blank)]
+        program_id: String,
+        #[arg(long = "schema-file")]
+        schema_file: std::path::PathBuf,
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 #[derive(Debug, Subcommand)]

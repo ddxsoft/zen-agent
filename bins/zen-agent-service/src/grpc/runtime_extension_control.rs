@@ -1,8 +1,9 @@
 #[allow(unused_imports)]
 use super::*;
 use zen_agent_proto::control::{
-    ListProgramsRequest, ListProgramsResponse, ManageWebResultCacheReply,
-    ManageWebResultCacheRequest, ProgramDiagnostic, ProgramSummary,
+    ListProgramRunsRequest, ListProgramRunsResponse, ListProgramsRequest, ListProgramsResponse,
+    ManageWebResultCacheReply, ManageWebResultCacheRequest, ProgramDiagnostic, ProgramRunSummary,
+    ProgramSummary,
 };
 
 #[tonic::async_trait]
@@ -389,6 +390,59 @@ impl RuntimeControl for ControlPlaneGrpc {
             programs,
             diagnostics,
         }))
+    }
+
+    async fn list_program_runs(
+        &self,
+        request: tonic::Request<ListProgramRunsRequest>,
+    ) -> Result<tonic::Response<ListProgramRunsResponse>, tonic::Status> {
+        if self.team_ingress.team_enforced() {
+            return Err(tonic::Status::permission_denied(
+                "program.team_edition_denied",
+            ));
+        }
+        let req = request.into_inner();
+        let filter = zen_agent_ports::ProgramRunListFilter {
+            workspace_id: req.workspace_id.and_then(optional_non_empty),
+            session_id: req.session_id.and_then(optional_non_empty),
+            program_id: req.program_id.and_then(optional_non_empty),
+            intent_id: req.intent_id.and_then(optional_non_empty),
+            limit: req.limit.unwrap_or(50),
+        };
+        let records = self
+            .app
+            .list_program_runs(filter)
+            .await
+            .map_err(internal_error)?;
+        let runs = records
+            .into_iter()
+            .map(|record| {
+                let argv = serde_json::from_str::<Vec<String>>(&record.argv_json)
+                    .unwrap_or_default();
+                ProgramRunSummary {
+                    run_id: record.run_id,
+                    workspace_id: record.workspace_id,
+                    session_id: record.session_id,
+                    task_id: record.task_id,
+                    program_id: record.program_id,
+                    registry_digest: record.registry_digest.as_str().to_owned(),
+                    subcommand: record.subcommand,
+                    classification: record.classification.as_str().to_owned(),
+                    argv,
+                    argv_digest: record.argv_digest.as_str().to_owned(),
+                    intent_id: record.intent_id,
+                    recovery_of: record.recovery_of,
+                    state: record.state.as_str().to_owned(),
+                    outcome: record.outcome.map(|o| o.as_str().to_owned()),
+                    exit_code: record.exit_code,
+                    elapsed_ms: record.elapsed_ms,
+                    link_json: record.link_json,
+                    started_at: record.started_at,
+                    finished_at: record.finished_at,
+                }
+            })
+            .collect();
+        Ok(tonic::Response::new(ListProgramRunsResponse { runs }))
     }
 }
 

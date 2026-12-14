@@ -4816,3 +4816,105 @@ pub fn format_program_list(snapshot: &client::ProgramListSnapshot) -> String {
 pub fn format_program_list_json(snapshot: &client::ProgramListSnapshot) -> anyhow::Result<String> {
     crate::output::success_envelope(serde_json::to_value(snapshot)?)
 }
+
+pub fn format_program_runs(snapshot: &client::ProgramRunListSnapshot) -> String {
+    if snapshot.runs.is_empty() {
+        return "program_runs: none\n".to_owned();
+    }
+    let mut output = String::new();
+    for run in &snapshot.runs {
+        output.push_str(&format!(
+            "run: {} program={} subcommand={} class={} intent={} recovery_of={} state={} outcome={} elapsed_ms={}\n",
+            run.run_id,
+            run.program_id,
+            run.subcommand,
+            run.classification,
+            run.intent_id,
+            run.recovery_of.as_deref().unwrap_or("none"),
+            run.state,
+            run.outcome.as_deref().unwrap_or("none"),
+            run.elapsed_ms
+                .map(|ms| ms.to_string())
+                .unwrap_or_else(|| "none".to_owned()),
+        ));
+    }
+    output
+}
+
+pub fn format_program_runs_json(snapshot: &client::ProgramRunListSnapshot) -> anyhow::Result<String> {
+    let runs: Vec<serde_json::Value> = snapshot
+        .runs
+        .iter()
+        .map(|run| {
+            let link = run
+                .link_json
+                .as_deref()
+                .and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok())
+                .map(|value| zen_agent_presentation::redact_conversation_json(&value))
+                .unwrap_or(serde_json::Value::Null);
+            let safe_argv: Vec<String> = run
+                .argv
+                .iter()
+                .map(|arg| zen_agent_presentation::redact_conversation_text(arg).0)
+                .collect();
+            serde_json::json!({
+                "run_id": run.run_id,
+                "workspace_id": run.workspace_id,
+                "session_id": run.session_id,
+                "task_id": run.task_id,
+                "program_id": run.program_id,
+                "registry_digest": run.registry_digest,
+                "subcommand": run.subcommand,
+                "classification": run.classification,
+                "argv": safe_argv,
+                "argv_digest": run.argv_digest,
+                "intent_id": run.intent_id,
+                "recovery_of": run.recovery_of,
+                "state": run.state,
+                "outcome": run.outcome,
+                "exit_code": run.exit_code,
+                "elapsed_ms": run.elapsed_ms,
+                "link": link,
+                "started_at": run.started_at,
+                "finished_at": run.finished_at,
+            })
+        })
+        .collect();
+    crate::output::success_envelope(serde_json::json!({ "runs": runs }))
+}
+
+pub fn format_program_digest_refresh(report: &crate::program_ops::ProgramDigestRefreshReport) -> String {
+    format!(
+        "program: {} changed={} old_sha256={} new_sha256={}\nnotice: {}\n",
+        report.program_id,
+        report.changed,
+        report.old_sha256,
+        report.new_sha256,
+        report.restart_notice,
+    )
+}
+
+pub fn format_program_digest_refresh_json(
+    report: &crate::program_ops::ProgramDigestRefreshReport,
+) -> anyhow::Result<String> {
+    crate::output::success_envelope(serde_json::to_value(report)?)
+}
+
+pub fn format_program_schema_validation(
+    report: &crate::program_ops::ProgramSchemaValidationReport,
+) -> String {
+    let mut output = format!(
+        "program: {} ok={} missing_in_schema=[{}] extra_in_schema=[{}]\n",
+        report.program_id,
+        report.ok,
+        report.missing_in_schema.join(", "),
+        report.extra_in_schema.join(", "),
+    );
+    for conflict in &report.classification_conflicts {
+        output.push_str(&format!(
+            "classification_conflict: subcommand={} configured={} schema_expected={}\n",
+            conflict.subcommand, conflict.configured, conflict.schema_expected,
+        ));
+    }
+    output
+}

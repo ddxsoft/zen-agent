@@ -724,6 +724,43 @@ pub struct ProgramListSnapshot {
     pub diagnostics: Vec<ProgramDiagnosticSnapshot>,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ProgramRunListQuery {
+    pub workspace_id: Option<String>,
+    pub session_id: Option<String>,
+    pub program_id: Option<String>,
+    pub intent_id: Option<String>,
+    pub limit: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ProgramRunSummarySnapshot {
+    pub run_id: String,
+    pub workspace_id: String,
+    pub session_id: String,
+    pub task_id: String,
+    pub program_id: String,
+    pub registry_digest: String,
+    pub subcommand: String,
+    pub classification: String,
+    pub argv: Vec<String>,
+    pub argv_digest: String,
+    pub intent_id: String,
+    pub recovery_of: Option<String>,
+    pub state: String,
+    pub outcome: Option<String>,
+    pub exit_code: Option<i32>,
+    pub elapsed_ms: Option<u64>,
+    pub link_json: Option<String>,
+    pub started_at: String,
+    pub finished_at: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ProgramRunListSnapshot {
+    pub runs: Vec<ProgramRunSummarySnapshot>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TypedApprovalSummarySnapshot {
     pub safe_action: String,

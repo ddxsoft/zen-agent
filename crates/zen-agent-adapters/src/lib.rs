@@ -221,7 +221,9 @@ pub use policy::{
 #[cfg(feature = "core-runtime")]
 pub use program_config::{
     load_program_registry_from_toml, normalize_native_display_path, parse_program_registry_toml,
-    InMemoryProgramRegistry, ProgramRegistryLimits,
+    refresh_program_digest_in_toml, validate_program_against_schema, InMemoryProgramRegistry,
+    ProgramDigestRefreshReport, ProgramRegistryLimits, ProgramSchemaClassificationConflict,
+    ProgramSchemaValidationReport,
 };
 #[cfg(feature = "core-runtime")]
 pub use program_secret_store::{

@@ -399,6 +399,38 @@ pub(crate) fn map_list_programs_response(
     }
 }
 
+pub(crate) fn map_list_program_runs_response(
+    reply: zen_agent_proto::control::ListProgramRunsResponse,
+) -> ProgramRunListSnapshot {
+    ProgramRunListSnapshot {
+        runs: reply
+            .runs
+            .into_iter()
+            .map(|run| ProgramRunSummarySnapshot {
+                run_id: run.run_id,
+                workspace_id: run.workspace_id,
+                session_id: run.session_id,
+                task_id: run.task_id,
+                program_id: run.program_id,
+                registry_digest: run.registry_digest,
+                subcommand: run.subcommand,
+                classification: run.classification,
+                argv: run.argv,
+                argv_digest: run.argv_digest,
+                intent_id: run.intent_id,
+                recovery_of: run.recovery_of.filter(|v| !v.is_empty()),
+                state: run.state,
+                outcome: run.outcome.filter(|v| !v.is_empty()),
+                exit_code: run.exit_code,
+                elapsed_ms: run.elapsed_ms,
+                link_json: run.link_json.filter(|v| !v.is_empty()),
+                started_at: run.started_at,
+                finished_at: run.finished_at.filter(|v| !v.is_empty()),
+            })
+            .collect(),
+    }
+}
+
 lossless_struct_mapper!(pub(crate) fn map_background_job_snapshot(job: ProtoBackgroundJobSnapshot) -> BackgroundJobSnapshot {
     background_job_id, task_id, lifecycle_state, job_type, due_at, output_json,
 });

@@ -12,6 +12,7 @@ pub mod input;
 pub mod json_output;
 pub mod launch;
 pub mod output;
+pub mod program_ops;
 pub mod skill_feedback;
 pub mod skill_review;
 
