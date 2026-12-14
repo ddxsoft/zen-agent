@@ -15,6 +15,7 @@ use crate::{
             RuntimeTaskTransitionOutcome, TaskExecutionState, TaskTransitionRecommendation,
             ToolTaskTransitionIntent,
         },
+        program_run_recovery::ProgramWriteLockTable,
         sandbox_process_bridge::SandboxProcessBridge,
         scoped_approval_handoff::ScopedApprovalHandoff,
         services::{
@@ -110,11 +111,12 @@ use zen_agent_ports::{
     McpOAuthAuthorizationWorkflowPort, McpOAuthDeviceAuthorizationStorePort,
     McpOAuthPkceAuthorizationStorePort, McpOAuthPkceCallbackListenerFactoryPort,
     McpOAuthPkceCallbackSessionPort, McpOAuthTokenStorePort, McpOperatorStorePort,
-    McpRegistryStorePort, McpToolGrantStorePort, PromptGuardPort, PromptGuardRequest,
-    ReductionMetricsStorePort, RemoteRegistryCatalogPort, RemoteRegistryEvidenceStorePort,
-    RemoteRegistryReviewStorePort, SemanticRendererPort, SessionStorePort, StewardshipStorePort,
-    TaskDelegationPlanStorePort, TaskGraphStorePort, TaskStorePort, ToolOutputCompactionRequest,
-    WorkspaceFrontierRuntimePolicyStorePort, WorkspaceReductionPolicyStorePort,
+    McpRegistryStorePort, McpToolGrantStorePort, ProgramRunStorePort, PromptGuardPort,
+    PromptGuardRequest, ReductionMetricsStorePort, RemoteRegistryCatalogPort,
+    RemoteRegistryEvidenceStorePort, RemoteRegistryReviewStorePort, SemanticRendererPort,
+    SessionStorePort, StewardshipStorePort, TaskDelegationPlanStorePort, TaskGraphStorePort,
+    TaskStorePort, ToolOutputCompactionRequest, WorkspaceFrontierRuntimePolicyStorePort,
+    WorkspaceReductionPolicyStorePort,
 };
 
 #[path = "composition_helpers.rs"]
@@ -169,6 +171,12 @@ pub(crate) struct RuntimeOptions {
         Option<Arc<super::policy_tool_approval_handoff::PolicyToolApprovalHandoff>>,
     pub constrained_process_descriptor: Option<Arc<ConstrainedProcessDescriptor>>,
     pub program_registry: Option<Arc<dyn zen_agent_ports::ProgramRegistryPort>>,
+    /// Durable `program_runs_v1` ledger; `None` disables duplicate-write tracking.
+    pub program_run_store: Option<Arc<dyn ProgramRunStorePort>>,
+    /// Session-scoped serialization of managed-program write executions.
+    pub program_write_locks: Arc<ProgramWriteLockTable>,
+    /// Process-wide hub streaming managed-program progress and interrupts.
+    pub program_observer_hub: Arc<zen_agent_adapters::ProgramExecutionObserverHub>,
     pub credential_pool: Option<Arc<dyn CredentialPoolPort>>,
     pub mcp_client: Option<Arc<dyn McpClientPort>>,
     pub mcp_operator_store: Option<Arc<dyn McpOperatorStorePort>>,

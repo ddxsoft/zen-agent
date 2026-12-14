@@ -17,6 +17,7 @@ pub(crate) mod fixed_program_admission;
 pub(crate) mod mcp_stdio_admission;
 pub(crate) mod opaque_shell_admission;
 pub(crate) mod policy_tool_approval_handoff;
+pub(crate) mod program_run_recovery;
 pub(crate) mod program_service;
 #[cfg(test)]
 mod sandbox_process_bridge_tests;

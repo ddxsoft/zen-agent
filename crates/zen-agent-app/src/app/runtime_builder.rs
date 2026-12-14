@@ -1569,9 +1569,16 @@ async fn bootstrap_native_local_sandbox(
         };
     let secret_resolver = program_secret_resolver
         .unwrap_or_else(|| default_program_secret_resolver(&profile_dir));
+    // One hub is shared by the sandbox runtime and the tool service so approved
+    // continuations can observe the exact executions this runtime dispatches.
+    let program_observer_hub = runtime_options.program_observer_hub.clone();
     let generation = BackendGeneration::new(1)?;
     let runtime = match zen_agent_adapters::NativeLocalSandboxRuntime::new(native_cfg, generation) {
-        Ok(runtime) => Arc::new(runtime.with_program_runtime(program_registry, secret_resolver)),
+        Ok(runtime) => Arc::new(
+            runtime
+                .with_program_runtime(program_registry, secret_resolver)
+                .with_program_observer_hub(program_observer_hub),
+        ),
         Err(error) => {
             let mut readiness = readiness_provider.snapshot();
             readiness.backend_state = "unavailable".to_owned();
@@ -1961,6 +1968,9 @@ where
         None
     };
     apply_sqlite_store_option_defaults(&mut runtime_options, &store);
+    // Drain (exactly once) the runs the fenced store closed during startup so
+    // each converted `outcome_unknown` row is audited after the journal exists.
+    emit_startup_program_run_unknown_events(&store, &runtime_options.program_registry).await;
     if runtime_options.semantic_fold_runtime_config.enabled
         && runtime_options.semantic_renderer.is_none()
         && !(runtime_options.team_enforced || runtime_options.team_feishu.is_some())
@@ -2146,6 +2156,10 @@ fn apply_sqlite_store_option_defaults(
 ) {
     let shared = Arc::new(store.clone());
     runtime_options.subagent_runs = Some(shared.clone());
+    if runtime_options.program_run_store.is_none() {
+        let program_run_store: Arc<dyn zen_agent_ports::ProgramRunStorePort> = shared.clone();
+        runtime_options.program_run_store = Some(program_run_store);
+    }
     if runtime_options.team_stores.is_none() {
         runtime_options.team_stores = Some(zen_agent_ports::TeamWorkspaceStoreBundle::from_store(
             shared.clone(),
@@ -2180,6 +2194,69 @@ fn apply_sqlite_store_option_defaults(
     }
     if runtime_options.session_skill_deps.is_none() {
         runtime_options.session_skill_deps = Some(SessionSkillRuntimePorts::from_store(shared));
+    }
+}
+
+/// Emits one `program.run.unknown` audit event per run that the startup
+/// reconciliation converted to `FINISHED / outcome_unknown`.
+///
+/// The fenced store reconciles leftover `STARTED` rows while it opens; the
+/// converted records are drained here exactly once, so a fresh database emits
+/// nothing and rebuilding the architecture cannot duplicate the audit. The
+/// program's registered `reconcile_subcommand` becomes `next_read`; a program
+/// that is no longer registered is still audited, but `next_read` is `null`.
+async fn emit_startup_program_run_unknown_events(
+    store: &SqliteRuntimeStateStore,
+    program_registry: &Option<Arc<dyn zen_agent_ports::ProgramRegistryPort>>,
+) {
+    let reconciled = store.take_startup_reconciled_runs().await;
+    for record in reconciled {
+        let next_read = match program_registry.as_ref() {
+            Some(registry) => registry
+                .get_program(&record.program_id)
+                .await
+                .ok()
+                .flatten()
+                .and_then(|program| program.reconcile_subcommand),
+            None => None,
+        };
+        let Ok(session_id) = uuid::Uuid::parse_str(&record.session_id) else {
+            tracing::warn!(
+                run_id = %record.run_id,
+                "startup-reconciled program run has a non-uuid session id"
+            );
+            continue;
+        };
+        let payload_json = serde_json::json!({
+            "run_id": &record.run_id,
+            "workspace_id": &record.workspace_id,
+            "session_id": &record.session_id,
+            "program_id": &record.program_id,
+            "subcommand": &record.subcommand,
+            "classification": record.classification.as_str(),
+            "intent_id": &record.intent_id,
+            "started_at": &record.started_at,
+            "finished_at": &record.finished_at,
+            "outcome": record.outcome.map(|outcome| outcome.as_str()),
+            "reason_code": "program.run.startup_reconciled",
+            "next_read": next_read,
+        })
+        .to_string();
+        let event = zen_agent_domain::RuntimeEventRecord {
+            event_id: zen_agent_domain::RuntimeEventId(uuid::Uuid::new_v4()),
+            session_id: zen_agent_domain::SessionId(session_id),
+            sequence_no: 0,
+            event_kind: zen_agent_domain::RuntimeEventKind::ProgramRunUnknown,
+            payload_json,
+            recorded_at: time::OffsetDateTime::now_utc(),
+        };
+        if let Err(error) = store.append_event(event).await {
+            tracing::warn!(
+                run_id = %record.run_id,
+                reason_code = %error,
+                "failed to audit a startup-reconciled program run"
+            );
+        }
     }
 }
 
@@ -3010,3 +3087,141 @@ mod t4_dependency_composition_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod program_run_startup_audit_tests {
+    use super::*;
+    use time::OffsetDateTime;
+    use uuid::Uuid;
+    use zen_agent_domain::{
+        ProgramRunRecord, ProgramRunState, ProgramSubcommandClass, RuntimeEventKind,
+        SecurityDigest, SessionId, SessionLifecycleState, SessionRecord, UserId,
+    };
+    use zen_agent_ports::{ProgramRunStorePort, RuntimeEventStorePort, SessionStorePort};
+
+    fn test_digest(fill: char) -> SecurityDigest {
+        SecurityDigest::parse(format!("sha256:{}", fill.to_string().repeat(64))).unwrap()
+    }
+
+    fn started_run(session_id: &SessionId) -> ProgramRunRecord {
+        ProgramRunRecord {
+            run_id: "run-t8-startup-audit".to_owned(),
+            workspace_id: "ws-t8-startup".to_owned(),
+            session_id: session_id.0.to_string(),
+            task_id: Uuid::new_v4().to_string(),
+            program_id: "anim".to_owned(),
+            registry_digest: test_digest('a'),
+            subcommand: "shot generate".to_owned(),
+            classification: ProgramSubcommandClass::Write,
+            argv_json: "[\"--json\",\"shot\",\"generate\"]".to_owned(),
+            argv_digest: test_digest('b'),
+            intent_id: "intent-t8-startup".to_owned(),
+            recovery_of: None,
+            state: ProgramRunState::Started,
+            outcome: None,
+            exit_code: None,
+            elapsed_ms: None,
+            link_json: None,
+            started_at: "2026-12-14T00:00:00Z".to_owned(),
+            finished_at: None,
+        }
+    }
+
+    async fn seeded_session(
+        store: &SqliteRuntimeStateStore,
+        root: &std::path::Path,
+    ) -> anyhow::Result<SessionId> {
+        let now = OffsetDateTime::now_utc();
+        let session = store
+            .create_session(SessionRecord {
+                owner_id: UserId::local_single_user(),
+                project_id: None,
+                repository_binding_id: None,
+                repository_binding_version: None,
+                base_sha: None,
+                head_branch: None,
+                session_id: SessionId(Uuid::new_v4()),
+                workspace_id: "ws-t8-startup".to_owned(),
+                authorization_root: root.to_path_buf(),
+                working_directory: root.to_path_buf(),
+                lifecycle_state: SessionLifecycleState::Idle,
+                created_at: now,
+                updated_at: now,
+            })
+            .await?;
+        Ok(session.session_id)
+    }
+
+    async fn fenced_store(path: &std::path::Path) -> anyhow::Result<SqliteRuntimeStateStore> {
+        let ttl = zen_agent_domain::ApprovalTtlPolicy::new(600, 28_800, 86_400)?;
+        SqliteRuntimeStateStore::connect_v0200_fenced(path, ttl).await
+    }
+
+    async fn unknown_run_events(
+        store: &SqliteRuntimeStateStore,
+        session_id: &SessionId,
+    ) -> anyhow::Result<Vec<zen_agent_domain::RuntimeEventRecord>> {
+        Ok(store
+            .list_session_events(session_id)
+            .await?
+            .into_iter()
+            .filter(|event| event.event_kind == RuntimeEventKind::ProgramRunUnknown)
+            .collect())
+    }
+
+    #[tokio::test]
+    async fn startup_reconciled_run_is_audited_once_and_a_fresh_start_stays_silent(
+    ) -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let db_path = dir.path().join("t8-startup-audit.sqlite3");
+        let first = fenced_store(&db_path).await?;
+        let session_id = seeded_session(&first, dir.path()).await?;
+        first.insert_started(started_run(&session_id)).await?;
+        // Dropping the owning store models a process that ended without closing
+        // its run: the row stays STARTED and becomes a startup orphan.
+        drop(first);
+
+        // Reopening reconciles the orphan to FINISHED / outcome_unknown and
+        // retains it once for the runtime builder's audit hand-off.
+        let reopened = fenced_store(&db_path).await?;
+        let _app = RuntimeBuilder::sqlite_defaults()
+            .with_database_url(format!(
+                "sqlite://{}",
+                db_path.to_string_lossy().replace('\\', "/")
+            ))
+            .with_workspace_root(dir.path().join("workspace"))
+            .with_sqlite_runtime_state_store(reopened.clone())
+            .build()
+            .await?;
+
+        let events = unknown_run_events(&reopened, &session_id).await?;
+        assert_eq!(
+            events.len(),
+            1,
+            "runtime bootstrap must emit exactly one ProgramRunUnknown per converted run"
+        );
+        let payload: serde_json::Value = serde_json::from_str(&events[0].payload_json)?;
+        assert_eq!(payload["run_id"], "run-t8-startup-audit");
+        assert_eq!(payload["outcome"], "outcome_unknown");
+        assert!(
+            payload["next_read"].is_null(),
+            "a no-longer-registered program must not invent next_read"
+        );
+
+        // The retained records are drained, so another startup pass is silent.
+        emit_startup_program_run_unknown_events(&reopened, &None).await;
+        assert_eq!(unknown_run_events(&reopened, &session_id).await?.len(), 1);
+
+        // A fresh database has no converted rows and therefore no audit event.
+        let fresh_path = dir.path().join("t8-fresh.sqlite3");
+        let fresh = fenced_store(&fresh_path).await?;
+        let fresh_session = seeded_session(&fresh, dir.path()).await?;
+        emit_startup_program_run_unknown_events(&fresh, &None).await;
+        assert!(
+            unknown_run_events(&fresh, &fresh_session).await?.is_empty(),
+            "a fresh start must not emit program.run.unknown"
+        );
+        Ok(())
+    }
+}
+

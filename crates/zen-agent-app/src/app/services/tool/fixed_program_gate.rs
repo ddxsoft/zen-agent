@@ -2,8 +2,8 @@ use anyhow::{anyhow, Result};
 use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_domain::{
-    BackendHealth, BackendKind, PolicyDecision, PolicyDecisionOutcome, ToolRuntimeContractKind,
-    ToolRuntimeOutcome,
+    BackendHealth, BackendKind, PolicyDecision, PolicyDecisionOutcome, ProgramSubcommandClass,
+    ToolRuntimeContractKind, ToolRuntimeOutcome,
 };
 
 use crate::{
@@ -17,6 +17,7 @@ use crate::{
             FixedProgramContinuationBinding, FixedProgramInput, PreparedFixedProgram,
             FIXED_PROGRAM_TOOL_NAME,
         },
+        program_run_recovery::{enforce_write_repeat_reason, ProgramWriteScope},
         scoped_approval_handoff::{ScopedApprovalAdmission, ScopedApprovalHandoffInput},
     },
     session::cancellation::TurnExecutionContext,
@@ -169,6 +170,8 @@ impl ToolService {
                     && reg.read_session_grant_allowed,
             },
         )?;
+        self.enforce_fixed_program_write_guards(&session, &input, &prepared)
+            .await?;
         let execution_summary_override = build_fixed_program_approval_summary(
             reg,
             &snapshot.registry_digest,
@@ -203,6 +206,47 @@ impl ToolService {
                 now: OffsetDateTime::now_utc(),
             })
             .await
+    }
+
+    /// Write-only admission guards.
+    ///
+    /// A `write` is rejected while another write for the same
+    /// `(workspace, session, program)` is in flight, and a `write` whose argv
+    /// digest already succeeded in this scope requires an explicit
+    /// `repeat_reason`. `read` never reaches either guard.
+    async fn enforce_fixed_program_write_guards(
+        &self,
+        session: &zen_agent_domain::SessionRecord,
+        input: &FixedProgramInput,
+        prepared: &PreparedFixedProgram,
+    ) -> Result<()> {
+        if prepared.classification != ProgramSubcommandClass::Write {
+            return Ok(());
+        }
+        let session_id = session.session_id.0.to_string();
+        anyhow::ensure!(
+            !self.deps.program_write_locks.is_write_in_flight(
+                &session.workspace_id,
+                &session_id,
+                &input.program_id,
+            ),
+            "program.write_in_flight"
+        );
+        let Some(store) = self.deps.program_run_store.as_deref() else {
+            return Ok(());
+        };
+        enforce_write_repeat_reason(
+            store,
+            ProgramWriteScope {
+                workspace_id: &session.workspace_id,
+                session_id: &session_id,
+                program_id: &input.program_id,
+                argv_digest: &prepared.argv_digest,
+            },
+            prepared.classification,
+            prepared.repeat_reason.as_deref(),
+        )
+        .await
     }
 
     pub(super) async fn execute_fixed_program_gate(

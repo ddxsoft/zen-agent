@@ -272,6 +272,9 @@ impl RuntimeServices {
                 scoped_approval_handoff: options.scoped_approval_handoff.clone(),
                 constrained_process_descriptor: options.constrained_process_descriptor.clone(),
                 program_registry: options.program_registry.clone(),
+                program_run_store: options.program_run_store.clone(),
+                program_write_locks: options.program_write_locks.clone(),
+                program_observer_hub: options.program_observer_hub.clone(),
                 team_enforced: options.team_enforced || options.team_feishu.is_some(),
                 tool_hooks: options
                     .tool_hooks

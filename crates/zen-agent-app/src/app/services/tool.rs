@@ -73,6 +73,11 @@ pub(crate) struct ToolServiceDeps {
     pub scoped_approval_handoff: Option<Arc<ScopedApprovalHandoff>>,
     pub constrained_process_descriptor: Option<Arc<ConstrainedProcessDescriptor>>,
     pub program_registry: Option<Arc<dyn zen_agent_ports::ProgramRegistryPort>>,
+    pub program_run_store: Option<Arc<dyn zen_agent_ports::ProgramRunStorePort>>,
+    pub program_write_locks: Arc<crate::app::program_run_recovery::ProgramWriteLockTable>,
+    /// Task 10 subscribes progress/interrupt observers for managed writes.
+    #[allow(dead_code)]
+    pub program_observer_hub: Arc<zen_agent_adapters::ProgramExecutionObserverHub>,
     pub team_enforced: bool,
     pub tool_hooks: Arc<crate::app::tool_hooks::ToolHookChain>,
     pub plan_mode: Arc<crate::app::tool_hooks::PlanModeRegistry>,
