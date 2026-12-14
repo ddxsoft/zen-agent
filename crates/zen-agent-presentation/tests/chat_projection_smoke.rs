@@ -301,3 +301,72 @@ fn unknown_malformed_and_missing_fields_never_echo_raw_input() {
         )));
     }
 }
+
+#[test]
+fn program_run_progress_projects_notice_with_program_elapsed_and_secret_redaction() {
+    let snapshot = zen_agent_client::RuntimeEventSnapshot {
+        session_id: "session-1".to_owned(),
+        sequence_no: 11,
+        event_type: "program.run.progress".to_owned(),
+        payload_json: serde_json::json!({
+            "run_id": "run_11",
+            "program_id": "anim",
+            "elapsed_ms": 1200,
+            "line_redacted": "rendering frame 12/24"
+        })
+        .to_string(),
+        recorded_at: "2026-12-14T00:00:00Z".to_owned(),
+        requested_after_sequence_no: 10,
+        latest_sequence_no: 11,
+        replay_kind: "LIVE".to_owned(),
+        stream_terminal: false,
+    };
+    let input = zen_agent_presentation::classify_runtime_event_for_safe_line(&snapshot)
+        .expect("program.run.progress should classify cleanly");
+    let mut session = ProjectionSession::new("session-1");
+    let document = project_chat_event(&input, &mut session);
+    assert_eq!(document.blocks.len(), 1);
+    match &document.blocks[0] {
+        PresentationBlock::Notice(notice) => {
+            assert_eq!(notice.code, "[anim 1200ms] rendering frame 12/24");
+            assert_eq!(
+                notice.meta.sensitivity,
+                zen_agent_presentation::Sensitivity::OperatorSafe
+            );
+        }
+        other => panic!("expected Notice block, got: {other:?}"),
+    }
+
+    let secret = "sk-live-secret-progress-token-9999";
+    let unsafe_snapshot = zen_agent_client::RuntimeEventSnapshot {
+        sequence_no: 12,
+        payload_json: serde_json::json!({
+            "run_id": "run_12",
+            "program_id": "anim",
+            "elapsed_ms": 1500,
+            "line_redacted": format!("token={secret} retrying\nnext-line")
+        })
+        .to_string(),
+        ..snapshot
+    };
+    let unsafe_input = zen_agent_presentation::classify_runtime_event_for_safe_line(&unsafe_snapshot)
+        .expect("program.run.progress with secret should still project safely");
+    let unsafe_doc = project_chat_event(&unsafe_input, &mut session);
+    let rendered = format!("{unsafe_doc:?}");
+    assert!(!rendered.contains(secret));
+    match &unsafe_doc.blocks[0] {
+        PresentationBlock::Notice(notice) => {
+            assert!(notice.code.starts_with("[anim 1500ms] "));
+            assert!(!notice.code.contains('\n'));
+            assert_eq!(
+                notice.meta.sensitivity,
+                zen_agent_presentation::Sensitivity::RestrictedOmitted
+            );
+        }
+        other => panic!("expected Notice block, got: {other:?}"),
+    }
+    assert!(unsafe_doc
+        .warnings
+        .iter()
+        .any(|w| matches!(w, ProjectionWarning::RestrictedOmitted { .. })));
+}

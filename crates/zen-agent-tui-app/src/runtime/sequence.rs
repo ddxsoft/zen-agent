@@ -204,7 +204,10 @@ impl SequenceProcessor {
 }
 
 pub fn classify_safe_runtime_event(event: &RuntimeEventSnapshot) -> ChatEventInput {
-    if event.event_type == "AssistantDelta" {
+    if matches!(
+        event.event_type.as_str(),
+        "AssistantDelta" | "program.run.progress"
+    ) {
         if let Some(input) = classify_runtime_event_for_safe_line(event) {
             return input;
         }
@@ -523,4 +526,63 @@ fn projected_blocks(
         .into_iter()
         .map(ConversationBlock::from)
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn program_run_progress_routes_to_notice_block_in_tui_sequence() {
+        let snapshot = RuntimeEventSnapshot {
+            session_id: "session-1".to_owned(),
+            sequence_no: 5,
+            event_type: "program.run.progress".to_owned(),
+            payload_json: serde_json::json!({
+                "run_id": "run_5",
+                "program_id": "anim",
+                "elapsed_ms": 950,
+                "line_redacted": "encoding shot 3"
+            })
+            .to_string(),
+            recorded_at: "2026-12-14T00:00:00Z".to_owned(),
+            requested_after_sequence_no: 4,
+            latest_sequence_no: 5,
+            replay_kind: "LIVE".to_owned(),
+            stream_terminal: false,
+        };
+
+        let classified = classify_safe_runtime_event(&snapshot);
+        assert!(matches!(
+            classified.payload,
+            ChatEventPayload::ProgramRunProgress {
+                elapsed_ms: 950,
+                ..
+            }
+        ));
+
+        let scope = EffectScope {
+            generation: 1,
+            session_id: Some("session-1".to_owned()),
+        };
+        let mut seq = SequenceProcessor::new(scope.clone(), 4);
+        let outcome = seq.push(ScopedServiceBatch {
+            effect_id: crate::effect::EffectId(1),
+            scope,
+            session_id: "session-1".to_owned(),
+            effective_mode: crate::app::WatchMode::Stream,
+            notice_code: None,
+            events: vec![classified],
+        });
+        let SequenceOutcome::Applied(batch) = outcome else {
+            panic!("expected Applied outcome, got: {outcome:?}");
+        };
+        assert_eq!(batch.conversation.len(), 1);
+        match &batch.conversation[0] {
+            ConversationBlock::Notice(notice) => {
+                assert_eq!(notice.code, "[anim 950ms] encoding shot 3");
+            }
+            other => panic!("expected Notice conversation block, got: {other:?}"),
+        }
+    }
 }

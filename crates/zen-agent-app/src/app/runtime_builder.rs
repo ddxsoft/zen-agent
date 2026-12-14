@@ -2212,15 +2212,60 @@ async fn emit_startup_program_run_unknown_events(
 ) {
     let reconciled = store.take_startup_reconciled_runs().await;
     for record in reconciled {
-        let next_read = match program_registry.as_ref() {
+        let program = match program_registry.as_ref() {
             Some(registry) => registry
                 .get_program(&record.program_id)
                 .await
                 .ok()
-                .flatten()
-                .and_then(|program| program.reconcile_subcommand),
+                .flatten(),
             None => None,
         };
+        let next_read = program
+            .as_ref()
+            .and_then(|item| item.reconcile_subcommand.clone());
+        if record.link_json.is_none() {
+            let schema_version = program
+                .as_ref()
+                .and_then(|item| item.link_schema_version.clone())
+                .unwrap_or_else(|| "zen.program.link/v1".to_owned());
+            let link = zen_agent_domain::ProgramRunLink {
+                schema_version,
+                intent_id: record.intent_id.clone(),
+                zen_session_id: record.session_id.clone(),
+                workspace_ref: record.workspace_id.clone(),
+                fields: std::collections::BTreeMap::new(),
+                last_observation: zen_agent_domain::ProgramOutcome::OutcomeUnknown
+                    .as_str()
+                    .to_owned(),
+                next_read: next_read.clone(),
+                unresolved_fields: Vec::new(),
+                last_recovery_run_id: None,
+            };
+            match serde_json::to_string(&link) {
+                Ok(link_json) => {
+                    if let Err(error) = zen_agent_ports::ProgramRunStorePort::update_prior_link_recovery(
+                        store,
+                        &record.run_id,
+                        &link_json,
+                    )
+                    .await
+                    {
+                        tracing::warn!(
+                            run_id = %record.run_id,
+                            reason_code = %error,
+                            "failed to backfill link_json for startup-reconciled program run"
+                        );
+                    }
+                }
+                Err(error) => {
+                    tracing::warn!(
+                        run_id = %record.run_id,
+                        reason_code = %error,
+                        "failed to serialize startup-reconciled link_json"
+                    );
+                }
+            }
+        }
         let Ok(session_id) = uuid::Uuid::parse_str(&record.session_id) else {
             tracing::warn!(
                 run_id = %record.run_id,

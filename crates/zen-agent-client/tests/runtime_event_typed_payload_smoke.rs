@@ -1,4 +1,7 @@
-use zen_agent_client::{AssistantDeltaSnapshot, RuntimeEventPayloadError, RuntimeEventSnapshot};
+use zen_agent_client::{
+    AssistantDeltaSnapshot, ProgramRunProgressSnapshot, RuntimeEventPayloadError,
+    RuntimeEventSnapshot,
+};
 
 fn event(payload_json: &str) -> RuntimeEventSnapshot {
     RuntimeEventSnapshot {
@@ -49,5 +52,51 @@ fn rejects_missing_delta_text() {
     assert_eq!(
         event(r#"{"stream_id":"turn-7"}"#).parse_assistant_delta(),
         Err(RuntimeEventPayloadError::MissingField("delta_text"))
+    );
+}
+
+#[test]
+fn parses_typed_program_run_progress_and_rejects_malformed_or_missing() {
+    let mut progress_event = event(
+        r#"{"run_id":"run_42","program_id":"anim","subcommand":"shot generate","elapsed_ms":1200,"line_redacted":"rendering frame 12/24"}"#,
+    );
+    progress_event.event_type = "program.run.progress".to_owned();
+    assert_eq!(
+        progress_event.parse_program_run_progress(),
+        Ok(ProgramRunProgressSnapshot {
+            run_id: "run_42".to_owned(),
+            program_id: "anim".to_owned(),
+            subcommand: Some("shot generate".to_owned()),
+            elapsed_ms: 1200,
+            line_redacted: "rendering frame 12/24".to_owned(),
+        })
+    );
+
+    let mut fallback_event =
+        event(r#"{"run_id":"run_43","program_id":"anim","redacted_line":"step 2"}"#);
+    fallback_event.event_type = "program.run.progress".to_owned();
+    assert_eq!(
+        fallback_event.parse_program_run_progress(),
+        Ok(ProgramRunProgressSnapshot {
+            run_id: "run_43".to_owned(),
+            program_id: "anim".to_owned(),
+            subcommand: None,
+            elapsed_ms: 0,
+            line_redacted: "step 2".to_owned(),
+        })
+    );
+
+    let mut missing_line = event(r#"{"run_id":"run_44","program_id":"anim"}"#);
+    missing_line.event_type = "program.run.progress".to_owned();
+    assert_eq!(
+        missing_line.parse_program_run_progress(),
+        Err(RuntimeEventPayloadError::MissingField("line_redacted"))
+    );
+
+    let mut malformed = event("not-json");
+    malformed.event_type = "program.run.progress".to_owned();
+    assert_eq!(
+        malformed.parse_program_run_progress(),
+        Err(RuntimeEventPayloadError::Malformed)
     );
 }

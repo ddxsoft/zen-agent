@@ -201,6 +201,15 @@ pub struct AssistantDeltaSnapshot {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProgramRunProgressSnapshot {
+    pub run_id: String,
+    pub program_id: String,
+    pub subcommand: Option<String>,
+    pub elapsed_ms: u64,
+    pub line_redacted: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RuntimeToolCompletionSnapshot {
     pub tool_call_id: String,
     pub task_id: String,
@@ -336,6 +345,46 @@ impl RuntimeEventSnapshot {
         Ok(AssistantDeltaSnapshot {
             stream_id: stream_id.to_owned(),
             accumulated_text: accumulated_text.to_owned(),
+        })
+    }
+
+    pub fn parse_program_run_progress(
+        &self,
+    ) -> Result<ProgramRunProgressSnapshot, RuntimeEventPayloadError> {
+        let value = serde_json::from_str::<serde_json::Value>(&self.payload_json)
+            .map_err(|_| RuntimeEventPayloadError::Malformed)?;
+        let required_str = |key: &'static str| -> Result<String, RuntimeEventPayloadError> {
+            value
+                .get(key)
+                .and_then(|item| item.as_str())
+                .filter(|text| !text.trim().is_empty())
+                .map(str::to_owned)
+                .ok_or(RuntimeEventPayloadError::MissingField(key))
+        };
+        let run_id = required_str("run_id")?;
+        let program_id = required_str("program_id")?;
+        let line_redacted = value
+            .get("line_redacted")
+            .or_else(|| value.get("redacted_line"))
+            .and_then(|item| item.as_str())
+            .filter(|text| !text.trim().is_empty())
+            .map(str::to_owned)
+            .ok_or(RuntimeEventPayloadError::MissingField("line_redacted"))?;
+        let subcommand = value
+            .get("subcommand")
+            .and_then(|item| item.as_str())
+            .filter(|text| !text.trim().is_empty())
+            .map(str::to_owned);
+        let elapsed_ms = value
+            .get("elapsed_ms")
+            .and_then(serde_json::Value::as_u64)
+            .unwrap_or(0);
+        Ok(ProgramRunProgressSnapshot {
+            run_id,
+            program_id,
+            subcommand,
+            elapsed_ms,
+            line_redacted,
         })
     }
 

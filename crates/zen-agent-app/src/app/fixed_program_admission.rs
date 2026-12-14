@@ -790,31 +790,194 @@ fn redacted_idempotency_key_prefix(key: &str) -> String {
     format!("{prefix}...")
 }
 
-/// Replaces the server-injected idempotency key value with its redacted prefix so
-/// approval presentation and digests-of-text only ever see the prefix.
+fn is_sensitive_argv_flag(flag: &str) -> bool {
+    let Some(name) = flag.strip_prefix("--") else {
+        return false;
+    };
+    if name.is_empty() {
+        return false;
+    }
+    let normalized = name.to_ascii_lowercase().replace('-', "_");
+    matches!(
+        normalized.as_str(),
+        "token"
+            | "api_key"
+            | "apikey"
+            | "secret"
+            | "password"
+            | "passwd"
+            | "access_token"
+            | "refresh_token"
+            | "client_secret"
+            | "app_secret"
+            | "authorization"
+            | "auth_token"
+    )
+}
+
+fn is_url_scheme_char(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'.' | b'-')
+}
+
+fn scrub_url_userinfo(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut rest = input;
+    while let Some(sep) = rest.find("://") {
+        let prefix = &rest[..sep];
+        let has_valid_scheme = prefix
+            .bytes()
+            .rev()
+            .take_while(|b| is_url_scheme_char(*b))
+            .last()
+            .is_some_and(|first| first.is_ascii_alphabetic());
+        let after_scheme = &rest[sep + 3..];
+        let authority_end = after_scheme
+            .find(['/', '?', '#', ' ', '\t', '\r', '\n'])
+            .unwrap_or(after_scheme.len());
+        let authority = &after_scheme[..authority_end];
+        if has_valid_scheme {
+            if let Some(at_pos) = authority.rfind('@') {
+                out.push_str(&rest[..sep + 3]);
+                out.push_str(REDACTED_IDEMPOTENCY_KEY);
+                out.push('@');
+                out.push_str(&authority[at_pos + 1..]);
+                rest = &after_scheme[authority_end..];
+                continue;
+            }
+        }
+        out.push_str(&rest[..sep + 3]);
+        rest = after_scheme;
+    }
+    out.push_str(rest);
+    out
+}
+
+fn scrub_bearer_tokens(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut pos = 0usize;
+    let bytes = input.as_bytes();
+    while pos < input.len() {
+        let at_word_start = pos == 0
+            || !(bytes[pos - 1].is_ascii_alphanumeric() || bytes[pos - 1] == b'_');
+        if at_word_start
+            && input
+                .get(pos..pos + 6)
+                .is_some_and(|s| s.eq_ignore_ascii_case("bearer"))
+        {
+            let ws_start = pos + 6;
+            let mut ws_end = ws_start;
+            while ws_end < input.len() && bytes[ws_end].is_ascii_whitespace() {
+                ws_end += 1;
+            }
+            if ws_end > ws_start && ws_end < input.len() {
+                let mut val_end = ws_end;
+                while val_end < input.len()
+                    && !bytes[val_end].is_ascii_whitespace()
+                    && !matches!(bytes[val_end], b',' | b';' | b'"' | b'\'' | b'<' | b'>')
+                {
+                    val_end += 1;
+                }
+                if val_end > ws_end {
+                    out.push_str(&input[pos..ws_end]);
+                    out.push_str(REDACTED_IDEMPOTENCY_KEY);
+                    pos = val_end;
+                    continue;
+                }
+            }
+        }
+        let ch = input[pos..].chars().next().expect("valid utf8 boundary");
+        out.push(ch);
+        pos += ch.len_utf8();
+    }
+    out
+}
+
+fn scrub_bare_api_tokens(input: &str) -> String {
+    const PREFIXES: &[&str] = &[
+        "sk-", "ghp_", "gho_", "ghu_", "ghs_", "ghr_", "xoxb-", "xoxp-", "xoxa-", "xoxr-", "xoxs-",
+    ];
+    let mut out = String::with_capacity(input.len());
+    let mut pos = 0usize;
+    let bytes = input.as_bytes();
+    while pos < input.len() {
+        let at_word_start = pos == 0
+            || !(bytes[pos - 1].is_ascii_alphanumeric() || bytes[pos - 1] == b'_');
+        if at_word_start {
+            if let Some(matched) = PREFIXES.iter().find(|p| input[pos..].starts_with(**p)) {
+                let tail_start = pos + matched.len();
+                let mut end = tail_start;
+                while end < input.len()
+                    && (bytes[end].is_ascii_alphanumeric() || matches!(bytes[end], b'_' | b'-'))
+                {
+                    end += 1;
+                }
+                if end.saturating_sub(tail_start) >= 8 {
+                    out.push_str(REDACTED_IDEMPOTENCY_KEY);
+                    pos = end;
+                    continue;
+                }
+            }
+        }
+        let ch = input[pos..].chars().next().expect("valid utf8 boundary");
+        out.push(ch);
+        pos += ch.len_utf8();
+    }
+    out
+}
+
+fn redact_argv_token_secrets(token: &str) -> String {
+    let step1 = zen_agent_domain::redact_credential_text(token);
+    let step2 = scrub_url_userinfo(&step1);
+    let step3 = scrub_bearer_tokens(&step2);
+    scrub_bare_api_tokens(&step3)
+}
+
+/// Replaces server-injected idempotency keys (retaining an approval-safe prefix
+/// when supplied) and scrubs general credentials/tokens/URL userinfo so ledger
+/// rows and approval presentations never store raw argv secrets.
 pub(crate) fn redact_fixed_program_argv_for_display(
     argv: &[String],
     idempotency_key_prefix: Option<&str>,
 ) -> Vec<String> {
-    let redacted = idempotency_key_prefix.unwrap_or(REDACTED_IDEMPOTENCY_KEY);
+    let redacted_idem = idempotency_key_prefix.unwrap_or(REDACTED_IDEMPOTENCY_KEY);
     let mut out = Vec::with_capacity(argv.len());
-    let mut redact_next = false;
+    let mut redact_next_idempotency = false;
+    let mut redact_next_secret = false;
     for token in argv {
-        if redact_next {
-            out.push(redacted.to_owned());
-            redact_next = false;
+        if redact_next_idempotency {
+            out.push(redacted_idem.to_owned());
+            redact_next_idempotency = false;
+            continue;
+        }
+        if redact_next_secret {
+            out.push(REDACTED_IDEMPOTENCY_KEY.to_owned());
+            redact_next_secret = false;
             continue;
         }
         if token == IDEMPOTENCY_KEY_FLAG {
             out.push(token.clone());
-            redact_next = true;
+            redact_next_idempotency = true;
             continue;
         }
-        if token.split_once('=').is_some_and(|(flag, _)| flag == IDEMPOTENCY_KEY_FLAG) {
-            out.push(format!("{IDEMPOTENCY_KEY_FLAG}={redacted}"));
+        if token
+            .split_once('=')
+            .is_some_and(|(flag, _)| flag == IDEMPOTENCY_KEY_FLAG)
+        {
+            out.push(format!("{IDEMPOTENCY_KEY_FLAG}={redacted_idem}"));
             continue;
         }
-        out.push(token.clone());
+        if is_sensitive_argv_flag(token) {
+            out.push(token.clone());
+            redact_next_secret = true;
+            continue;
+        }
+        if let Some((flag, _)) = token.split_once('=') {
+            if is_sensitive_argv_flag(flag) {
+                out.push(format!("{flag}={REDACTED_IDEMPOTENCY_KEY}"));
+                continue;
+            }
+        }
+        out.push(redact_argv_token_secrets(token));
     }
     out
 }
@@ -2304,5 +2467,45 @@ mod tests {
             candidate.covers(&coverage, now, false),
             GrantCoverage::Covered
         );
+    }
+
+    #[test]
+    fn redact_fixed_program_argv_scrubs_flag_values_bearer_url_and_sk_tokens() {
+        let argv = vec![
+            "--json".to_owned(),
+            "shot".to_owned(),
+            "generate".to_owned(),
+            "--project".to_owned(),
+            "qinxin-ep01".to_owned(),
+            "--idempotency-key".to_owned(),
+            "idem_0123456789abcdef".to_owned(),
+            "--token".to_owned(),
+            "tok_secret_value_1234".to_owned(),
+            "--api-key=plain_api_secret_xyz".to_owned(),
+            "--note=Authorization: Bearer bearer_secret_5678".to_owned(),
+            "https://alice:topsecret_pass@api.example.com/v1/render".to_owned(),
+            "sk-live-secret-9876543210".to_owned(),
+            "ghp_0123456789abcdef0123".to_owned(),
+            "xoxb-1234567890-abcdef".to_owned(),
+        ];
+
+        let redacted = redact_fixed_program_argv_for_display(&argv, Some("idem_0..."));
+        let joined = redacted.join(" ");
+
+        assert_eq!(redacted[3], "--project");
+        assert_eq!(redacted[4], "qinxin-ep01");
+        assert_eq!(redacted[5], "--idempotency-key");
+        assert_eq!(redacted[6], "idem_0...");
+        assert_eq!(redacted[7], "--token");
+        assert_eq!(redacted[8], "[REDACTED]");
+        assert_eq!(redacted[9], "--api-key=[REDACTED]");
+        assert!(!joined.contains("tok_secret_value_1234"), "got: {joined}");
+        assert!(!joined.contains("plain_api_secret_xyz"), "got: {joined}");
+        assert!(!joined.contains("bearer_secret_5678"), "got: {joined}");
+        assert!(!joined.contains("topsecret_pass"), "got: {joined}");
+        assert!(!joined.contains("sk-live-secret-9876543210"), "got: {joined}");
+        assert!(!joined.contains("ghp_0123456789abcdef0123"), "got: {joined}");
+        assert!(!joined.contains("xoxb-1234567890-abcdef"), "got: {joined}");
+        assert!(joined.contains("https://[REDACTED]@api.example.com/v1/render"), "got: {joined}");
     }
 }

@@ -5,8 +5,8 @@ use zen_agent_client::snapshots::{
 use crate::{
     block_id_from_parts, project_malformed_payload, project_unknown_runtime_event,
     redact_conversation_stream_text, redact_conversation_text, redact_operator_text,
-    semantic_digest_of_redacted_fields, stream_key_from_parts, ApprovalBlock, BlockMeta,
-    CollapsePosture, ErrorBlock, MessageBlock, NoticeBlock, PresentationBlock,
+    semantic_digest_of_redacted_fields, stream_key_from_parts, truncate_utf8_prefix, ApprovalBlock,
+    BlockMeta, CollapsePosture, ErrorBlock, MessageBlock, NoticeBlock, PresentationBlock,
     PresentationDocument, PresentationField, ProjectionSession, ProjectionWarning, Sensitivity,
     TaskStatusBlock, ToolCallBlock, UnknownBlock, PRESENTATION_SCHEMA_VERSION,
     UNKNOWN_PAYLOAD_OMITTED_MARKER,
@@ -66,6 +66,12 @@ pub enum ChatEventPayload {
         reason: String,
     },
     ExecutionTodoChanged(zen_agent_client::snapshots::ExecutionTodoSnapshot),
+    ProgramRunProgress {
+        program_id: String,
+        run_id: String,
+        elapsed_ms: u64,
+        line_redacted: String,
+    },
     Unknown {
         event_type: String,
     },
@@ -104,6 +110,7 @@ impl ChatEventPayload {
             Self::ToolCall { .. } => "ToolCallCompleted",
             Self::TaskStateChanged { .. } => "TaskStateChanged",
             Self::ExecutionTodoChanged(_) => "ExecutionTodoChanged",
+            Self::ProgramRunProgress { .. } => "program.run.progress",
             Self::Unknown { event_type }
             | Self::Malformed { event_type }
             | Self::MissingField { event_type, .. } => event_type,
@@ -190,6 +197,7 @@ pub fn classify_runtime_event_for_safe_line(
 ) -> Option<ChatEventInput> {
     match event.event_type.as_str() {
         "AssistantDelta" => Some(classify_assistant_delta_line(event)),
+        "program.run.progress" => Some(classify_program_run_progress_line(event)),
         ty if !TYPED_RUNTIME_EVENT_TYPES_REQUIRING_SPECIAL_SUMMARY.contains(&ty) => {
             Some(chat_event_input_from_snapshot(
                 event,
@@ -200,6 +208,25 @@ pub fn classify_runtime_event_for_safe_line(
         }
         _ => None,
     }
+}
+
+fn classify_program_run_progress_line(event: &RuntimeEventSnapshot) -> ChatEventInput {
+    let payload = match event.parse_program_run_progress() {
+        Ok(progress) => ChatEventPayload::ProgramRunProgress {
+            program_id: progress.program_id,
+            run_id: progress.run_id,
+            elapsed_ms: progress.elapsed_ms,
+            line_redacted: progress.line_redacted,
+        },
+        Err(RuntimeEventPayloadError::Malformed) => ChatEventPayload::Malformed {
+            event_type: event.event_type.clone(),
+        },
+        Err(RuntimeEventPayloadError::MissingField(field)) => ChatEventPayload::MissingField {
+            event_type: event.event_type.clone(),
+            field,
+        },
+    };
+    chat_event_input_from_snapshot(event, payload)
 }
 
 fn classify_assistant_delta_line(event: &RuntimeEventSnapshot) -> ChatEventInput {
@@ -288,6 +315,12 @@ pub fn project_chat_event(
             blocks: Vec::new(),
             warnings: Vec::new(),
         },
+        ChatEventPayload::ProgramRunProgress {
+            program_id,
+            run_id: _,
+            elapsed_ms,
+            line_redacted,
+        } => project_program_run_progress(event, program_id, *elapsed_ms, line_redacted),
         ChatEventPayload::Unknown { event_type } => {
             unknown_document(project_unknown_runtime_event(event_type, event.sequence_no))
         }
@@ -482,6 +515,34 @@ fn project_task_event(
         fields,
     };
     restricted_document(PresentationBlock::TaskStatus(block), "chat_task", false)
+}
+
+fn project_program_run_progress(
+    event: &ChatEventInput,
+    program_id: &str,
+    elapsed_ms: u64,
+    line_redacted: &str,
+) -> PresentationDocument {
+    let (safe_program, program_restricted) = redact_operator_text(program_id);
+    let (redacted_line, line_restricted) = redact_conversation_text(line_redacted);
+    let sanitized_line: String = redacted_line
+        .chars()
+        .map(|ch| if ch.is_control() { ' ' } else { ch })
+        .collect();
+    let trimmed_line = sanitized_line.trim();
+    let (bounded_line, truncated) = truncate_utf8_prefix(trimmed_line, 512);
+    let display_line = if truncated {
+        format!("{bounded_line}...")
+    } else {
+        bounded_line.to_owned()
+    };
+    let code = format!("[{safe_program} {elapsed_ms}ms] {display_line}");
+    let restricted = program_restricted || line_restricted;
+    let block = NoticeBlock {
+        meta: static_event_meta(event, &code, restricted),
+        code,
+    };
+    restricted_document(PresentationBlock::Notice(block), "chat_notice", restricted)
 }
 
 fn single_notice(event: &ChatEventInput, code: &str) -> PresentationDocument {

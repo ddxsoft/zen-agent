@@ -721,6 +721,16 @@ async fn e2e_crash_restart_started_becomes_unknown_blocks_new_write_reconciles_a
         .expect("prior run retained in ledger");
     assert_eq!(prior.state, ProgramRunState::Finished);
     assert_eq!(prior.outcome, Some(ProgramOutcome::OutcomeUnknown));
+    let prior_link: serde_json::Value = serde_json::from_str(
+        prior
+            .link_json
+            .as_deref()
+            .expect("startup reconciliation must backfill link_json with nextRead"),
+    )?;
+    assert_eq!(prior_link["lastObservation"], "outcome_unknown");
+    assert_eq!(prior_link["nextRead"], "pipeline reconcile");
+    assert_eq!(prior_link["intentId"], prior_intent_id);
+    assert!(prior_link.get("lastRecoveryRunId").is_none());
 
     let events_after_restart = app2
         .session()

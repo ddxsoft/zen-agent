@@ -103,7 +103,7 @@ fn stderr_secret_line() -> &'static str {
 
 fn hang_line() -> &'static str {
     if cfg!(windows) {
-        "ping -n 60 127.0.0.1 >nul\r\n"
+        "%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe -NoProfile -NonInteractive -Command \"Start-Sleep -Seconds 15\"\r\n"
     } else {
         "trap 'exit 130' INT TERM\nsleep 60\n"
     }
@@ -1278,5 +1278,43 @@ async fn fixed_program_write_mutex_rejects_overlapping_spawned_write() -> Result
     }
     let out_a = dispatch_a.await?;
     assert_eq!(out_a["outcome"], "interrupted");
+    Ok(())
+}
+
+/// P1-1 regression: `program_runs_v1.argv_json` must scrub general secrets
+/// (`--token <val>`, URL userinfo, bare `sk-...` tokens) before SQLite insert.
+#[tokio::test]
+async fn fixed_program_ledger_argv_json_redacts_general_secrets() -> Result<()> {
+    let harness = build_harness(|_exe, witness| go_script(witness, 0, "[]", "")).await?;
+    let pending = harness
+        .call(
+            &[
+                "shot",
+                "generate",
+                "--token",
+                "arg_token_secret_99",
+                "--url",
+                "https://alice:topsecret_pass@api.example.com/v1",
+                "sk-live-secret-9876543210",
+            ],
+            serde_json::json!({}),
+            false,
+        )
+        .await?;
+    let req_id = pending.request_id.expect("approval required");
+    harness.approve_request(&req_id).await?;
+    let cont = harness
+        .service()
+        .resume_registered_for_test(&req_id)
+        .await?;
+    harness.dispatch(cont).await?;
+
+    let runs = harness.runs().await?;
+    assert_eq!(runs.len(), 1);
+    let argv_json = &runs[0].argv_json;
+    assert!(!argv_json.contains("arg_token_secret_99"), "argv_json: {argv_json}");
+    assert!(!argv_json.contains("topsecret_pass"), "argv_json: {argv_json}");
+    assert!(!argv_json.contains("sk-live-secret-9876543210"), "argv_json: {argv_json}");
+    assert!(argv_json.contains("[REDACTED]"), "argv_json: {argv_json}");
     Ok(())
 }
