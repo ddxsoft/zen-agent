@@ -538,13 +538,14 @@ fn v0302_async_wait_and_offload_limits_fail_closed() {
     );
 
     // Inline budget must not exceed the offload ceiling.
-    assert_registry_fails_closed(
-        &base.replace(
+    let inline_over_offload = base
+        .replace("max_output_bytes = 262144", "max_output_bytes = 1024")
+        .replace(
             "offload_large_output = true",
-            "offload_large_output = true\noutput_inline_budget_bytes = 65536\nprogram_output_offload_max_bytes = 32768",
-        ),
-        "program.config.output_offload_invalid",
-    );
+            "offload_large_output = true\noutput_inline_budget_bytes = 4096\nprogram_output_offload_max_bytes = 2048",
+        );
+    assert!(inline_over_offload.contains("output_inline_budget_bytes = 4096"));
+    assert_registry_fails_closed(&inline_over_offload, "program.config.output_offload_invalid");
 }
 
 #[test]

@@ -820,6 +820,12 @@ mod tests {
             supports_idempotency_key: true,
             link_schema_version: None,
             link_fields: BTreeMap::new(),
+            async_allowed: false,
+            default_wait_secs: None,
+            offload_large_output: false,
+            output_inline_budget_bytes: 32 * 1024,
+            program_output_offload_max_bytes: 16 * 1024 * 1024,
+            trusted_session_eligible: false,
         };
         let registry_digest = SecurityDigest::parse(
             "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
@@ -904,6 +910,8 @@ mod tests {
             exit_code: Some(8),
             elapsed_ms: Some(10),
             link_json: None,
+            handle_id: None,
+            artifact_refs_json: None,
             started_at: "2026-12-14T00:00:00Z".to_owned(),
             finished_at: Some("2026-12-14T00:00:01Z".to_owned()),
         };

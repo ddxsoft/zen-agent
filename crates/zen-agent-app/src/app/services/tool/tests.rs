@@ -441,6 +441,12 @@ async fn admit_fixed_program_enforces_visibility_session_reuse_and_audit_events(
         supports_idempotency_key: false,
         link_schema_version: None,
         link_fields: BTreeMap::new(),
+        async_allowed: false,
+        default_wait_secs: None,
+        offload_large_output: false,
+        output_inline_budget_bytes: 32 * 1024,
+        program_output_offload_max_bytes: 16 * 1024 * 1024,
+        trusted_session_eligible: false,
     };
 
     let digest_a = SecurityDigest::parse(
@@ -808,6 +814,12 @@ async fn fixed_program_direct_call_without_native_backend_returns_backend_unsupp
         supports_idempotency_key: false,
         link_schema_version: None,
         link_fields: BTreeMap::new(),
+        async_allowed: false,
+        default_wait_secs: None,
+        offload_large_output: false,
+        output_inline_budget_bytes: 32 * 1024,
+        program_output_offload_max_bytes: 16 * 1024 * 1024,
+        trusted_session_eligible: false,
     };
     let program_registry = Arc::new(InMemoryProgramRegistry::new(ProgramRegistrySnapshot {
         registry_digest: sha,
@@ -972,6 +984,12 @@ async fn fixed_program_continuation_emits_finished_event_when_one_shot_execution
         supports_idempotency_key: false,
         link_schema_version: None,
         link_fields: BTreeMap::new(),
+        async_allowed: false,
+        default_wait_secs: None,
+        offload_large_output: false,
+        output_inline_budget_bytes: 32 * 1024,
+        program_output_offload_max_bytes: 16 * 1024 * 1024,
+        trusted_session_eligible: false,
     };
     let program_registry = Arc::new(InMemoryProgramRegistry::new(ProgramRegistrySnapshot {
         registry_digest: digest_a,

@@ -208,7 +208,7 @@ async fn insert_mark_finished_and_list_runs_roundtrip_all_columns_and_filters() 
     store.insert_started(record_b.clone()).await?;
     store.insert_started(record_c.clone()).await?;
 
-    // A fresh read must round-trip every one of the nineteen DDL columns.
+    // A fresh read must round-trip every one of the twenty-one DDL columns.
     let listed = store.list_runs(ProgramRunListFilter::default()).await?;
     assert_eq!(
         listed,
@@ -345,7 +345,7 @@ async fn list_runs_clamps_limit_to_default_fifty_and_cap_two_hundred() -> Result
 
 // Scenario 2: reconcile converts only leftover STARTED rows, atomically and idempotently.
 #[tokio::test]
-async fn reconcile_startup_started_closes_only_started_rows_and_is_idempotent() -> Result<()> {
+async fn reconcile_startup_started_closes_only_live_rows_and_is_idempotent() -> Result<()> {
     let (_directory, configured, store) = open_store().await?;
 
     let write_run = run_record(
@@ -1436,12 +1436,13 @@ async fn mark_running_transitions_started_to_running_with_handle_id_and_blocks_f
 
     // Terminal rows must never be reopened or re-promoted.
     assert!(
-        !store
+        store
             .mark_running(MarkProgramRunRunning {
                 run_id: record.run_id.clone(),
                 handle_id: "handle_02".to_owned(),
             })
-            .await?,
+            .await
+            .is_err(),
         "a FINISHED row must not be promoted back to RUNNING"
     );
     assert!(
@@ -1539,5 +1540,87 @@ async fn reconcile_startup_started_closes_both_started_and_running_rows_atomical
             .map(|record| record.run_id.as_str()),
         Some("run-left-started")
     );
+    Ok(())
+}
+
+// v0.30.1 ledger upgrade: a pre-existing database whose `program_runs_v1` lacks
+// the v0.30.2 columns must gain them additively, keep old rows readable with
+// NULL handle/artifact references, and stay idempotent across repeated opens.
+#[tokio::test]
+async fn legacy_v0301_ledger_gains_v0302_columns_additively_and_reads_null_as_none() -> Result<()> {
+    let (_directory, configured, store) = open_store().await?;
+    drop(store);
+
+    // Roll the ledger back to its genuine v0.30.1 shape (19 columns) and insert a
+    // row that predates the v0.30.2 lifecycle columns.
+    let pool = raw_pool(&configured).await?;
+    sqlx::query("ALTER TABLE program_runs_v1 DROP COLUMN artifact_refs_json")
+        .execute(&pool)
+        .await?;
+    sqlx::query("ALTER TABLE program_runs_v1 DROP COLUMN handle_id")
+        .execute(&pool)
+        .await?;
+    let columns: Vec<String> =
+        sqlx::query_scalar("SELECT name FROM pragma_table_info('program_runs_v1') ORDER BY cid")
+            .fetch_all(&pool)
+            .await?;
+    assert!(
+        !columns.iter().any(|column| column == "handle_id")
+            && !columns.iter().any(|column| column == "artifact_refs_json"),
+        "the fixture must model a genuine v0.30.1 ledger"
+    );
+    sqlx::query(
+        "INSERT INTO program_runs_v1 (\
+             run_id, workspace_id, session_id, task_id, program_id, registry_digest, \
+             subcommand, classification, argv_json, argv_digest, intent_id, recovery_of, \
+             state, outcome, exit_code, elapsed_ms, link_json, started_at, finished_at\
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    )
+    .bind("run-legacy")
+    .bind("ws-1")
+    .bind("session-1")
+    .bind("task-1")
+    .bind("anim")
+    .bind(test_digest('a').as_str())
+    .bind("shot generate")
+    .bind("write")
+    .bind("[\"shot\",\"generate\"]")
+    .bind(test_digest('b').as_str())
+    .bind("intent-legacy")
+    .bind(Option::<String>::None)
+    .bind("FINISHED")
+    .bind("succeeded")
+    .bind(0_i32)
+    .bind(10_i64)
+    .bind(Option::<String>::None)
+    .bind("2026-12-14T00:00:00Z")
+    .bind("2026-12-14T00:00:01Z")
+    .execute(&pool)
+    .await?;
+    pool.close().await;
+
+    let reopened = SqliteRuntimeStateStore::connect_v0200_fenced(&configured, ttl()?).await?;
+    let listed = reopened.list_runs(ProgramRunListFilter::default()).await?;
+    assert_eq!(listed.len(), 1);
+    let legacy = by_run_id(&listed, "run-legacy");
+    assert_eq!(legacy.state, ProgramRunState::Finished);
+    assert_eq!(legacy.outcome, Some(ProgramOutcome::Succeeded));
+    assert_eq!(
+        legacy.handle_id, None,
+        "a v0.30.1 row must read back with no background handle"
+    );
+    assert_eq!(
+        legacy.artifact_refs_json, None,
+        "a v0.30.1 row must read back with no artifact references"
+    );
+
+    // Re-opening applies the same additive migration again without duplicating
+    // columns or rewriting rows.
+    drop(reopened);
+    let relisted_store = SqliteRuntimeStateStore::connect_v0200_fenced(&configured, ttl()?).await?;
+    let relisted = relisted_store
+        .list_runs(ProgramRunListFilter::default())
+        .await?;
+    assert_eq!(relisted, listed, "the additive migration must be idempotent");
     Ok(())
 }

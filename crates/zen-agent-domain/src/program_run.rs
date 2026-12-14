@@ -68,7 +68,7 @@ pub struct ProgramRunLink {
     pub last_recovery_run_id: Option<String>,
 }
 
-/// One persisted `program_runs_v1` ledger row, mirroring all nineteen columns.
+/// One persisted `program_runs_v1` ledger row, mirroring all twenty-one columns.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProgramRunRecord {
     pub run_id: String,
@@ -499,6 +499,81 @@ mod tests {
             OffsetDateTime::now_utc(),
         )
         .is_err());
+        // Revoked, expired (including the exact expiry instant), stale epoch or
+        // policy revision, untrusted workspace, and unconfirmed operator all fail
+        // closed: the gate is the only thing standing between a read and no prompt.
+        let mut revoked = grant.clone();
+        revoked.revoked = true;
+        assert!(validate_fixed_program_trusted_session_eligibility(
+            &revoked,
+            ExecutionOrigin::LocalInteractive,
+            true,
+            &BTreeSet::from([RiskClass::Read, RiskClass::ProcessExecute]),
+            "epoch-1",
+            "rev-1",
+            OffsetDateTime::now_utc(),
+        )
+        .is_err());
+        let expires_at = grant.expires_at;
+        assert!(validate_fixed_program_trusted_session_eligibility(
+            &grant,
+            ExecutionOrigin::LocalInteractive,
+            true,
+            &BTreeSet::from([RiskClass::Read, RiskClass::ProcessExecute]),
+            "epoch-1",
+            "rev-1",
+            expires_at,
+        )
+        .is_err());
+        assert!(validate_fixed_program_trusted_session_eligibility(
+            &grant,
+            ExecutionOrigin::LocalInteractive,
+            true,
+            &BTreeSet::from([RiskClass::Read, RiskClass::ProcessExecute]),
+            "epoch-2",
+            "rev-1",
+            OffsetDateTime::now_utc(),
+        )
+        .is_err());
+        assert!(validate_fixed_program_trusted_session_eligibility(
+            &grant,
+            ExecutionOrigin::LocalInteractive,
+            true,
+            &BTreeSet::from([RiskClass::Read, RiskClass::ProcessExecute]),
+            "epoch-1",
+            "rev-2",
+            OffsetDateTime::now_utc(),
+        )
+        .is_err());
+        let mut untrusted = grant.clone();
+        untrusted.trusted_workspace = false;
+        assert!(validate_fixed_program_trusted_session_eligibility(
+            &untrusted,
+            ExecutionOrigin::LocalInteractive,
+            true,
+            &BTreeSet::from([RiskClass::Read, RiskClass::ProcessExecute]),
+            "epoch-1",
+            "rev-1",
+            OffsetDateTime::now_utc(),
+        )
+        .is_err());
+        let mut unconfirmed = grant.clone();
+        unconfirmed.local_operator_confirmed = false;
+        assert!(validate_fixed_program_trusted_session_eligibility(
+            &unconfirmed,
+            ExecutionOrigin::LocalInteractive,
+            true,
+            &BTreeSet::from([RiskClass::Read, RiskClass::ProcessExecute]),
+            "epoch-1",
+            "rev-1",
+            OffsetDateTime::now_utc(),
+        )
+        .is_err());
+        // A grant is only usable for the exact workspace/session pair it was
+        // issued to.
+        assert!(grant.covers_target("ws-1", "sess-1"));
+        assert!(!grant.covers_target("ws-2", "sess-1"));
+        assert!(!grant.covers_target("ws-1", "sess-2"));
     }
 
     #[test]

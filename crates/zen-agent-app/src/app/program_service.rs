@@ -531,6 +531,12 @@ mod tests {
             supports_idempotency_key: false,
             link_schema_version: None,
             link_fields: BTreeMap::new(),
+            async_allowed: false,
+            default_wait_secs: None,
+            offload_large_output: false,
+            output_inline_budget_bytes: 32 * 1024,
+            program_output_offload_max_bytes: 16 * 1024 * 1024,
+            trusted_session_eligible: false,
         }
     }
 

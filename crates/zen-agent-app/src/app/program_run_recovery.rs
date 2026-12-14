@@ -295,7 +295,7 @@ mod tests {
 
     use async_trait::async_trait;
     use zen_agent_domain::{ProgramRunRecord, SecurityDigest};
-    use zen_agent_ports::{MarkProgramRunFinished, ProgramRunListFilter, ProgramRunStorePort};
+    use zen_agent_ports::{MarkProgramRunFinished, MarkProgramRunRunning, ProgramRunListFilter, ProgramRunStorePort};
 
     use super::*;
 
@@ -359,6 +359,10 @@ mod tests {
 
         async fn mark_finished(&self, _update: MarkProgramRunFinished) -> anyhow::Result<bool> {
             anyhow::bail!("unexpected mark_finished")
+        }
+
+        async fn mark_running(&self, _update: MarkProgramRunRunning) -> anyhow::Result<bool> {
+            anyhow::bail!("unexpected mark_running")
         }
 
         async fn reconcile_startup_started(
@@ -610,6 +614,8 @@ mod tests {
             exit_code: Some(8),
             elapsed_ms: Some(12),
             link_json: None,
+            handle_id: None,
+            artifact_refs_json: None,
             started_at: "2026-12-14T00:00:00Z".to_owned(),
             finished_at: Some("2026-12-14T00:00:01Z".to_owned()),
         }

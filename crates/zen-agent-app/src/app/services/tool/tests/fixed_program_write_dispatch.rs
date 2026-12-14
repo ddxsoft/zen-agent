@@ -220,6 +220,12 @@ fn registration(exe_path: &Path) -> Result<ProgramRegistration> {
         supports_idempotency_key: false,
         link_schema_version: Some("animation.zen.link/v1".to_owned()),
         link_fields: BTreeMap::from([("pipelineId".to_owned(), "/data/pipelineId".to_owned())]),
+        async_allowed: false,
+        default_wait_secs: None,
+        offload_large_output: false,
+        output_inline_budget_bytes: 32 * 1024,
+        program_output_offload_max_bytes: 16 * 1024 * 1024,
+        trusted_session_eligible: false,
     })
 }
 
@@ -477,6 +483,8 @@ impl Harness {
             exit_code: None,
             elapsed_ms: None,
             link_json: None,
+            handle_id: None,
+            artifact_refs_json: None,
             started_at: "2026-12-14T00:00:00Z".to_owned(),
             finished_at: None,
         };

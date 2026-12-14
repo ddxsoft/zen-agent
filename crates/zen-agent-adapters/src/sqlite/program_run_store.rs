@@ -229,7 +229,7 @@ async fn reconcile(pool: &SqlitePool, finished_at: &str) -> Result<Vec<ProgramRu
         .rows_affected();
         if affected != 1 {
             bail!(
-                "program run {} left STARTED while startup reconciliation held the write lock",
+                "program run {} left a live state while startup reconciliation held the write lock",
                 record.run_id
             );
         }
@@ -275,6 +275,14 @@ impl ProgramRunStorePort for SqliteRuntimeStateStore {
                 "insert_started requires a STARTED program run; run {} is {}",
                 record.run_id,
                 record.state.as_str()
+            );
+        }
+        // A freshly admitted row can carry neither a background handle nor
+        // offloaded artifacts: both are produced only by later lifecycle steps.
+        if record.handle_id.is_some() || record.artifact_refs_json.is_some() {
+            bail!(
+                "insert_started rejects pre-populated handle/artifact fields for run {}",
+                record.run_id
             );
         }
         sqlx::query(
@@ -335,8 +343,22 @@ impl ProgramRunStorePort for SqliteRuntimeStateStore {
     }
 
     async fn mark_running(&self, update: MarkProgramRunRunning) -> Result<bool> {
-        if update.handle_id.is_empty() || update.handle_id.len() > 128 {
-            bail!("handle_id must contain 1..=128 bytes");
+        if update.handle_id.is_empty()
+            || update.handle_id.len() > 128
+            || !update
+                .handle_id
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+        {
+            bail!("handle_id must match ^[A-Za-z0-9_-]{{1,128}}$");
+        }
+        // Only a run this process actually owns may be promoted. Converting a
+        // reconciled crash orphan to RUNNING would resurrect an unknown outcome.
+        if !is_live_run(&update.run_id) {
+            bail!(
+                "program run {} is not live in this process",
+                update.run_id
+            );
         }
         let affected = sqlx::query(
             "UPDATE program_runs_v1 SET state = 'RUNNING', handle_id = ? \
