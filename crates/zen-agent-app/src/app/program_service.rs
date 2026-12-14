@@ -72,6 +72,12 @@ pub(crate) fn project_fixed_program_result(
             .copied()
             .unwrap_or(ProgramOutcome::Failed)
     };
+    let exit_outcome_is_ambiguous = outcome == ProgramOutcome::OutcomeUnknown
+        || (input.classification == ProgramSubcommandClass::Write
+            && matches!(
+                outcome,
+                ProgramOutcome::Interrupted | ProgramOutcome::LocalTimeout
+            ));
     let mut reason_code: Option<&'static str> = if input.timed_out {
         Some("program.timed_out")
     } else {
@@ -104,16 +110,20 @@ pub(crate) fn project_fixed_program_result(
                         next_read = extract_next_read(reg, &parsed);
                         parsed_envelope = Some(parsed);
                     } else {
-                        if !input.timed_out {
-                            outcome = ProgramOutcome::Failed;
+                        if !input.timed_out && !input.interrupted {
+                            if !exit_outcome_is_ambiguous {
+                                outcome = ProgramOutcome::Failed;
+                            }
                             reason_code = Some("program.invalid_envelope");
                         }
                         stdout_prefix = Some(utf8_head_prefix(input.stdout, STREAM_CAP_BYTES));
                     }
                 }
                 _ => {
-                    if !input.timed_out {
-                        outcome = ProgramOutcome::Failed;
+                    if !input.timed_out && !input.interrupted {
+                        if !exit_outcome_is_ambiguous {
+                            outcome = ProgramOutcome::Failed;
+                        }
                         reason_code = Some("program.invalid_envelope");
                     }
                     stdout_prefix = Some(utf8_head_prefix(input.stdout, STREAM_CAP_BYTES));
@@ -124,8 +134,8 @@ pub(crate) fn project_fixed_program_result(
 
     // Classification convergence: a timed-out write may already have mutated
     // remote state, so it must not masquerade as a local timeout. Cancellation
-    // converges to `interrupted` for both classes, but only a write needs a
-    // reconcile hint because only writes can leave ambiguous state behind.
+    // converges to `interrupted` for both classes, and any ambiguous write outcome
+    // preserves/supplies `reconcile_subcommand` as `next_read`.
     if input.timed_out && input.classification == ProgramSubcommandClass::Write {
         outcome = ProgramOutcome::OutcomeUnknown;
         reason_code = Some("program.timed_out");
@@ -136,6 +146,16 @@ pub(crate) fn project_fixed_program_result(
         if input.classification == ProgramSubcommandClass::Write {
             next_read = next_read.or_else(|| reg.reconcile_subcommand.clone());
         }
+    }
+    if input.classification == ProgramSubcommandClass::Write
+        && matches!(
+            outcome,
+            ProgramOutcome::OutcomeUnknown
+                | ProgramOutcome::Interrupted
+                | ProgramOutcome::LocalTimeout
+        )
+    {
+        next_read = next_read.or_else(|| reg.reconcile_subcommand.clone());
     }
 
     let link = match (
@@ -1043,6 +1063,65 @@ mod tests {
         assert!(
             read_interrupt["next_read"].is_null(),
             "read interruption must not advertise a reconcile hint"
+        );
+
+        let write_unknown_invalid_envelope =
+            project_fixed_program_result(FixedProgramProjectionInput {
+                registration: &reg,
+                registry_digest: &registry_digest(),
+                subcommand: "shot generate",
+                classification: ProgramSubcommandClass::Write,
+                exit_code: 8,
+                timed_out: false,
+                stdout: b"",
+                stderr: b"truncated before json",
+                stdout_truncated: false,
+                stderr_truncated: false,
+                redacted_secret_count: 0,
+                elapsed_ms: 420,
+                run_id: Some("run_10"),
+                intent_id: Some("intent_10"),
+                recovery_of: None,
+                session_id: Some("session_3"),
+                workspace_id: Some("workspace_q"),
+                interrupted: false,
+                write_in_flight: false,
+            });
+        assert_eq!(write_unknown_invalid_envelope["outcome"], "outcome_unknown");
+        assert_eq!(
+            write_unknown_invalid_envelope["reason_code"],
+            "program.invalid_envelope"
+        );
+        assert_eq!(
+            write_unknown_invalid_envelope["next_read"],
+            "pipeline reconcile"
+        );
+
+        let zero_invalid_envelope = project_fixed_program_result(FixedProgramProjectionInput {
+            registration: &reg,
+            registry_digest: &registry_digest(),
+            subcommand: "shot generate",
+            classification: ProgramSubcommandClass::Write,
+            exit_code: 0,
+            timed_out: false,
+            stdout: b"not-json",
+            stderr: b"",
+            stdout_truncated: false,
+            stderr_truncated: false,
+            redacted_secret_count: 0,
+            elapsed_ms: 420,
+            run_id: None,
+            intent_id: None,
+            recovery_of: None,
+            session_id: None,
+            workspace_id: None,
+            interrupted: false,
+            write_in_flight: false,
+        });
+        assert_eq!(zero_invalid_envelope["outcome"], "failed");
+        assert_eq!(
+            zero_invalid_envelope["reason_code"],
+            "program.invalid_envelope"
         );
     }
 }

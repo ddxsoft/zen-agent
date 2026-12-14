@@ -1039,8 +1039,9 @@ async fn insert_started_rejects_records_that_are_already_finished() -> Result<()
     Ok(())
 }
 
-// Scenario 8 (M2 review P2.2): closing a link is fail-closed; only a recognized
-// terminal outcome counts, never an empty or non-canonical observation.
+// Scenario 8 (M2 review P2.2 + M5 review P0-1): closing a link is fail-closed;
+// only explicit reconciliation-closing outcomes (`succeeded` or `not_found`)
+// close the prior run, never error/blocker/ambiguous/malformed observations.
 #[tokio::test]
 async fn find_unresolved_unknown_run_fails_closed_for_unrecognized_observations() -> Result<()> {
     let (_directory, _configured, store) = open_store().await?;
@@ -1053,6 +1054,32 @@ async fn find_unresolved_unknown_run_fails_closed_for_unrecognized_observations(
             "OutcomeUnknown",
             "ws-capitalized",
         ),
+        ("run-failed-observation", "failed", "ws-failed"),
+        (
+            "run-service-unavailable-observation",
+            "service_unavailable",
+            "ws-service-unavailable",
+        ),
+        ("run-auth-denied-observation", "auth_denied", "ws-auth-denied"),
+        ("run-invalid-observation", "invalid", "ws-invalid"),
+        ("run-conflict-observation", "conflict", "ws-conflict"),
+        ("run-blocked-observation", "blocked", "ws-blocked"),
+        (
+            "run-approval-required-observation",
+            "approval_required",
+            "ws-approval-required",
+        ),
+        (
+            "run-outcome-unknown-observation",
+            "outcome_unknown",
+            "ws-outcome-unknown",
+        ),
+        (
+            "run-local-timeout-observation",
+            "local_timeout",
+            "ws-local-timeout",
+        ),
+        ("run-interrupted-observation", "interrupted", "ws-interrupted"),
     ];
     for (run_id, observation, workspace) in blocking {
         let record = run_record(
@@ -1084,33 +1111,39 @@ async fn find_unresolved_unknown_run_fails_closed_for_unrecognized_observations(
         );
     }
 
-    // A canonical terminal outcome does close the link.
-    let failed_recovery = run_record(
-        "run-failed-observation",
-        "ws-failed",
-        "session-1",
-        "anim",
-        "intent-1",
-        ProgramSubcommandClass::Write,
-        test_digest('c'),
-        "2026-12-14T00:00:00Z",
-    );
-    store.insert_started(failed_recovery.clone()).await?;
-    finish(
-        &store,
-        &failed_recovery,
-        ProgramOutcome::OutcomeUnknown,
-        Some(link("failed", Some("run-recovery"))),
-        "2026-12-14T00:00:01Z",
-    )
-    .await?;
-    assert!(
-        store
-            .find_unresolved_unknown_run("ws-failed", "session-1", "anim")
-            .await?
-            .is_none(),
-        "a canonical terminal observation closes the prior link"
-    );
+    // Only `succeeded` or `not_found` (paired with a non-empty recovery run id)
+    // close the prior link.
+    for (run_id, observation, workspace) in [
+        ("run-succeeded-observation", "succeeded", "ws-succeeded"),
+        ("run-not-found-observation", "not_found", "ws-not-found"),
+    ] {
+        let closing = run_record(
+            run_id,
+            workspace,
+            "session-1",
+            "anim",
+            "intent-1",
+            ProgramSubcommandClass::Write,
+            test_digest('c'),
+            "2026-12-14T00:00:00Z",
+        );
+        store.insert_started(closing.clone()).await?;
+        finish(
+            &store,
+            &closing,
+            ProgramOutcome::OutcomeUnknown,
+            Some(link(observation, Some("run-recovery"))),
+            "2026-12-14T00:00:01Z",
+        )
+        .await?;
+        assert!(
+            store
+                .find_unresolved_unknown_run(workspace, "session-1", "anim")
+                .await?
+                .is_none(),
+            "observation {observation:?} must close the prior link"
+        );
+    }
     Ok(())
 }
 

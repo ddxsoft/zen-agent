@@ -47,8 +47,6 @@ impl ProgramWriteLockTable {
     ///
     /// The returned guard releases the scope when dropped, including on every
     /// early-return error path in the caller.
-    // Task 10 acquires this before dispatching the approved continuation.
-    #[allow(dead_code)]
     pub(crate) fn try_acquire(
         &self,
         workspace_id: &str,
@@ -269,11 +267,16 @@ pub(crate) async fn evaluate_recovery_guard(
             prior_unknown: Some(prior),
         });
     }
-    // Only a mutating recovery run must repeat the prior intent. A pure read
-    // (the reconcile subcommand, or a read classified recovery subcommand) is
-    // bound to the newest unresolved run server-side.
-    let intent_matches = supplied_intent_id == Some(prior.intent_id.as_str());
-    if classification == ProgramSubcommandClass::Write && !intent_matches {
+    // `reconcile_subcommand` (read) binds to the newest unresolved run server-side
+    // when no intent is supplied, and must still reject an explicit mismatched
+    // `intent_id`. Every other recovery subcommand (including all recovery writes)
+    // must repeat `prior.intent_id` verbatim.
+    let intent_ok = if is_reconcile && classification == ProgramSubcommandClass::Read {
+        supplied_intent_id.is_none() || supplied_intent_id == Some(prior.intent_id.as_str())
+    } else {
+        supplied_intent_id == Some(prior.intent_id.as_str())
+    };
+    if !intent_ok {
         return Ok(RecoveryGuardOutcome::IntentRequired {
             next_read: registration.reconcile_subcommand.clone(),
             prior,
@@ -723,8 +726,9 @@ mod tests {
             other => panic!("a matching recovery write must be admitted, got {other:?}"),
         }
 
-        // A pure-read reconcile is bound server-side even without an intent; the
-        // model never supplies `recovery_of`.
+        // A pure-read reconcile is bound server-side even without an intent, or
+        // when the caller echoes the prior intent; an explicit mismatched intent
+        // must fail closed with IntentRequired.
         let reconcile = evaluate_recovery_guard(
             &store,
             &reg,
@@ -737,5 +741,63 @@ mod tests {
         .await
         .expect("guard evaluation");
         assert_eq!(reconcile.recovery_of(), Some("run_prior"));
+
+        let reconcile_matching = evaluate_recovery_guard(
+            &store,
+            &reg,
+            "ws-1",
+            "session-1",
+            "pipeline reconcile",
+            ProgramSubcommandClass::Read,
+            Some("intent_prior"),
+        )
+        .await
+        .expect("guard evaluation");
+        assert_eq!(reconcile_matching.recovery_of(), Some("run_prior"));
+
+        let reconcile_mismatched = evaluate_recovery_guard(
+            &store,
+            &reg,
+            "ws-1",
+            "session-1",
+            "pipeline reconcile",
+            ProgramSubcommandClass::Read,
+            Some("intent_wrong"),
+        )
+        .await
+        .expect("guard evaluation");
+        assert!(
+            matches!(
+                reconcile_mismatched,
+                RecoveryGuardOutcome::IntentRequired { .. }
+            ),
+            "reconcile with mismatched explicit intent_id must be rejected, got {reconcile_mismatched:?}"
+        );
+
+        let mut read_recovery_reg = reg;
+        read_recovery_reg
+            .subcommands
+            .insert("pipeline verify".to_owned(), ProgramSubcommandClass::Read);
+        read_recovery_reg
+            .recovery_subcommands
+            .push("pipeline verify".to_owned());
+        let missing_recovery_read_intent = evaluate_recovery_guard(
+            &store,
+            &read_recovery_reg,
+            "ws-1",
+            "session-1",
+            "pipeline verify",
+            ProgramSubcommandClass::Read,
+            None,
+        )
+        .await
+        .expect("guard evaluation");
+        assert!(
+            matches!(
+                missing_recovery_read_intent,
+                RecoveryGuardOutcome::IntentRequired { .. }
+            ),
+            "non-reconcile recovery_subcommand must demand prior intent_id, got {missing_recovery_read_intent:?}"
+        );
     }
 }

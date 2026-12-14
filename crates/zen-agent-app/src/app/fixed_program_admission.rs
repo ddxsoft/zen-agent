@@ -72,6 +72,8 @@ pub(crate) struct FixedProgramBuildContext {
     pub ttl_policy: ApprovalTtlPolicy,
     pub now: OffsetDateTime,
     pub read_session_grant_allowed: bool,
+    /// Server-bound `intent_id` override (e.g., from `RecoveryGuardOutcome::Recovery`).
+    pub intent_id_override: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -224,6 +226,20 @@ pub(crate) fn fixed_program_scoped_tool_name(
     format!("native.program.run:{program_id}:{}", classification.as_str())
 }
 
+pub(crate) fn fixed_program_normalized_action_digest(
+    program_id: &str,
+    subcommand: &str,
+    intent_id: &str,
+    final_argv: &[String],
+) -> Result<SecurityDigest> {
+    digest_join(&[
+        "zen-agent/fixed-program-action/v1",
+        program_id,
+        subcommand,
+        intent_id,
+        &serde_json::to_string(final_argv)?,
+    ])
+}
 pub(crate) fn fixed_program_tool_descriptor_digest(
     program: &ProgramRegistration,
     registry_digest: &SecurityDigest,
@@ -456,7 +472,12 @@ pub(crate) fn prepare_fixed_program(
     scan_denied_flags(&program.denied_flags, &input.argv)?;
     let (subcommand, classification) = match_subcommand_for_program(program, &input.argv)?;
 
-    let intent_id = resolve_intent_id(input.intent_id.as_deref())?;
+    let intent_id = resolve_intent_id(
+        context
+            .intent_id_override
+            .as_deref()
+            .or(input.intent_id.as_deref()),
+    )?;
     let normalized_input_json = normalize_fixed_program_input_json(input_json, &intent_id)?;
     let repeat_reason = input.repeat_reason.clone();
     if classification == ProgramSubcommandClass::Write {
@@ -564,12 +585,12 @@ pub(crate) fn prepare_fixed_program(
 
     let scoped_tool_name = fixed_program_scoped_tool_name(&program.id, classification);
     let tool_descriptor_digest = fixed_program_tool_descriptor_digest(program, registry_digest)?;
-    let normalized_action_digest = digest_join(&[
-        "zen-agent/fixed-program-action/v1",
+    let normalized_action_digest = fixed_program_normalized_action_digest(
         &program.id,
         &subcommand,
-        &serde_json::to_string(&final_argv)?,
-    ])?;
+        &intent_id,
+        &final_argv,
+    )?;
     let (risk_classes, risk_reason_code) = match classification {
         ProgramSubcommandClass::Read => (
             BTreeSet::from([RiskClass::Read, RiskClass::ProcessExecute]),
@@ -798,7 +819,7 @@ pub(crate) fn redact_fixed_program_argv_for_display(
     out
 }
 
-fn validate_model_argv(argv: &[String]) -> Result<()> {
+pub(crate) fn validate_model_argv(argv: &[String]) -> Result<()> {
     ensure!(
         !argv.is_empty() && argv.len() <= MAX_MODEL_ARGV_COUNT,
         "program.argv_invalid"
@@ -981,7 +1002,7 @@ fn path_is_inside(candidate: &Path, root: &Path) -> bool {
     }
 }
 
-fn scan_denied_flags(denied_flags: &[String], argv: &[String]) -> Result<()> {
+pub(crate) fn scan_denied_flags(denied_flags: &[String], argv: &[String]) -> Result<()> {
     for token in argv {
         for denied in denied_flags {
             if token == denied
@@ -1238,6 +1259,7 @@ mod tests {
             ttl_policy: ApprovalTtlPolicy::new(600, 3600, 3600).expect("ttl"),
             now: OffsetDateTime::now_utc(),
             read_session_grant_allowed: true,
+            intent_id_override: None,
         }
     }
 

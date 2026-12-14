@@ -160,10 +160,12 @@ fn map_row(row: SqliteRow) -> Result<ProgramRunRecord> {
 /// Reports whether a stored link still leaves the run open for recovery.
 ///
 /// Closing a link is fail-closed: it requires a non-empty `lastRecoveryRunId`
-/// and a `lastObservation` that is a recognized canonical terminal outcome.
-/// Empty, unknown, and non-canonical observations (`pending`, `OutcomeUnknown`,
-/// ...) all keep the link unresolved so a malformed row can never silently
-/// unblock a new write.
+/// and a `lastObservation` in the explicit reconciliation-closing whitelist
+/// (`succeeded` or `not_found`). Error/blocker outcomes (`failed`,
+/// `service_unavailable`, `auth_denied`, `invalid`, `conflict`, `blocked`,
+/// `approval_required`) and ambiguous outcomes (`outcome_unknown`,
+/// `local_timeout`, `interrupted`) all keep the prior run unresolved so a
+/// failed reconcile can never silently unlock duplicate paid writes.
 fn link_is_unresolved(link_json: Option<&str>) -> bool {
     let Some(raw) = link_json else {
         return true;
@@ -183,11 +185,9 @@ fn link_is_unresolved(link_json: Option<&str>) -> bool {
         .and_then(serde_json::Value::as_str)
         .and_then(|value| ProgramOutcome::parse_canonical(value).ok())
         .is_some_and(|outcome| {
-            !matches!(
+            matches!(
                 outcome,
-                ProgramOutcome::OutcomeUnknown
-                    | ProgramOutcome::Interrupted
-                    | ProgramOutcome::LocalTimeout
+                ProgramOutcome::Succeeded | ProgramOutcome::NotFound
             )
         });
     !has_recovery_run || !observation_is_closed

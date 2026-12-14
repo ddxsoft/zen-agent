@@ -69,11 +69,44 @@ fn toml_str(raw: &str) -> String {
 /// Redirected fixture: one line per child argv token. Every fixed-program
 /// execution receives the server-prepended `--json`, so an empty witness file
 /// proves that no child process was spawned.
+#[cfg(windows)]
 fn go_script(state_file: &Path, exit_code: i32, next_actions: &str, extra_lines: &str) -> String {
     let witness = toml_str(&state_file.to_string_lossy());
     format!(
         "@echo off\r\nset \"{WITNESS_ENV}={witness}\"\r\nfor %%a in (%*) do (echo %%a >> \"%{WITNESS_ENV}%\")\r\n{extra_lines}\r\necho {{\"schemaVersion\":\"animation.cli.result/v1\",\"status\":\"succeeded\",\"data\":{{\"pipelineId\":\"pipe_7\"}},\"firstBlocker\":null,\"error\":null,\"nextActions\":{next_actions}}}\r\nexit /b {exit_code}\r\n"
     )
+}
+
+#[cfg(unix)]
+fn go_script(state_file: &Path, exit_code: i32, next_actions: &str, extra_lines: &str) -> String {
+    let witness = state_file.to_string_lossy().replace('\'', "'\\''");
+    format!(
+        "#!/bin/sh\nfor a in \"$@\"; do printf '%s\\n' \"$a\" >> '{witness}'; done\n{extra_lines}\nprintf '%s\\n' '{{\"schemaVersion\":\"animation.cli.result/v1\",\"status\":\"succeeded\",\"data\":{{\"pipelineId\":\"pipe_7\"}},\"firstBlocker\":null,\"error\":null,\"nextActions\":{next_actions}}}'\nexit {exit_code}\n"
+    )
+}
+
+fn script_exe_name() -> &'static str {
+    if cfg!(windows) {
+        "anim.cmd"
+    } else {
+        "anim.sh"
+    }
+}
+
+fn stderr_secret_line() -> &'static str {
+    if cfg!(windows) {
+        "echo %ANIM_TOKEN% 1>&2\r\n"
+    } else {
+        "printf '%s\\n' \"$ANIM_TOKEN\" >&2\n"
+    }
+}
+
+fn hang_line() -> &'static str {
+    if cfg!(windows) {
+        "ping -n 60 127.0.0.1 >nul\r\n"
+    } else {
+        "trap 'exit 130' INT TERM\nsleep 60\n"
+    }
 }
 
 fn default_script(state_file: &Path) -> String {
@@ -126,6 +159,7 @@ pipelineId = "/data/pipelineId"
 [programs.anim.exit_codes]
 "0" = "succeeded"
 "6" = "blocked"
+"7" = "service_unavailable"
 "8" = "outcome_unknown"
 "9" = "local_timeout"
 "130" = "interrupted"
@@ -176,6 +210,7 @@ fn registration(exe_path: &Path) -> Result<ProgramRegistration> {
         exit_codes: BTreeMap::from([
             (0, ProgramOutcome::Succeeded),
             (6, ProgramOutcome::Blocked),
+            (7, ProgramOutcome::ServiceUnavailable),
             (8, ProgramOutcome::OutcomeUnknown),
             (9, ProgramOutcome::LocalTimeout),
             (130, ProgramOutcome::Interrupted),
@@ -491,8 +526,13 @@ async fn build_harness(script: impl FnOnce(&Path, &Path) -> String) -> Result<Ha
     std::fs::create_dir_all(&workspace)?;
     std::fs::create_dir_all(&bin_dir)?;
     std::fs::create_dir_all(&profile_dir)?;
-    let exe_path = bin_dir.join("anim.cmd");
+    let exe_path = bin_dir.join(script_exe_name());
     std::fs::write(&exe_path, script(&exe_path, &witness_file))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&exe_path, std::fs::Permissions::from_mode(0o755))?;
+    }
     std::fs::write(profile_dir.join("programs.toml"), programs_toml(&exe_path))?;
     let registry_digest = SecurityDigest::parse(format!("sha256:{}", "5".repeat(64)))?;
     let snapshot = ProgramRegistrySnapshot {
@@ -630,6 +670,12 @@ async fn fixed_program_reconcile_guard_blocks_non_recovery_write_and_binds_recov
         "a blocked write must be rejected with program.reconcile_required: {blocked_error}"
     );
     assert!(
+        blocked_error.contains(&prior.run_id)
+            && blocked_error.contains(&prior.intent_id)
+            && blocked_error.contains("pipeline reconcile"),
+        "reconcile_required error must carry prior_run_id, intent_id, and next_read: {blocked_error}"
+    );
+    assert!(
         harness.witness_lines().is_empty(),
         "a blocked write must never spawn the child"
     );
@@ -758,6 +804,7 @@ async fn fixed_program_write_continuation_inserts_started_before_spawn_and_rejec
     assert!(success.error.is_none(), "{:?}", success.error);
     let output = success.output.expect("approved write output");
     assert_eq!(output["classification"], "write");
+    assert_eq!(output["write_in_flight"], false);
     assert_eq!(output["run_id"].as_str().is_some(), true);
     assert!(
         !harness.witness_lines().is_empty(),
@@ -916,7 +963,7 @@ async fn fixed_program_write_continuation_inserts_started_before_spawn_and_rejec
 #[tokio::test]
 async fn fixed_program_write_forwards_redacted_progress_events_to_the_journal() -> Result<()> {
     let harness = build_harness(|_exe, witness| {
-        go_script(witness, 0, "[]", "echo %ANIM_TOKEN% 1>&2\r\n")
+        go_script(witness, 0, "[]", stderr_secret_line())
     })
     .await?;
     let write = harness
@@ -960,7 +1007,7 @@ async fn fixed_program_write_forwards_redacted_progress_events_to_the_journal() 
 #[tokio::test]
 async fn fixed_program_write_cancellation_uses_the_graceful_interrupt_result() -> Result<()> {
     let harness = build_harness(|_exe, witness| {
-        go_script(witness, 0, "[]", "ping -n 60 127.0.0.1 >nul\r\n")
+        go_script(witness, 0, "[]", hang_line())
     })
     .await?;
     let pending = harness
@@ -1024,6 +1071,129 @@ async fn fixed_program_write_cancellation_uses_the_graceful_interrupt_result() -
             "anim",
         ),
         "a cancelled write must release the write lock"
+    );
+    Ok(())
+}
+
+/// M5 review regressions:
+/// 1. A failed/unavailable `reconcile` (`service_unavailable`, exit 7) must NOT
+///    close the prior unresolved run or unblock new writes.
+/// 2. An ambiguous exit (8) with non-JSON stdout must stay `outcome_unknown`.
+/// 3. Reconcile omitting `intent_id` binds `prior.intent_id` into the approval
+///    summary & persisted `normalized_input_json`, and a mismatched `intent_id`
+///    fails with `program.intent_required`.
+#[tokio::test]
+async fn fixed_program_failed_reconcile_stays_blocked_and_recovery_intent_binds_early(
+) -> Result<()> {
+    // 1. Failing reconcile (exit 7 => service_unavailable) keeps the write gate closed.
+    let failing = build_harness(|_exe, witness| go_script(witness, 7, "[]", "")).await?;
+    let prior = failing.seed_unknown_write("intent_prior").await?;
+
+    // Wrong intent_id on reconcile must fail before creating any approval.
+    let mismatched = failing
+        .call(
+            &["pipeline", "reconcile"],
+            serde_json::json!({"intent_id": "intent_wrong"}),
+            false,
+        )
+        .await?;
+    assert_eq!(mismatched.admission, "rejected");
+    assert!(
+        mismatched
+            .error
+            .as_deref()
+            .unwrap_or_default()
+            .contains("program.intent_required"),
+        "reconcile with wrong intent_id must be rejected: {:?}",
+        mismatched.error
+    );
+
+    // Reconcile omitting `intent_id` binds `prior.intent_id` on the approval
+    // card and persisted normalized input, then executes exit 7 (`service_unavailable`).
+    let pending_reconcile = failing
+        .call(&["pipeline", "reconcile"], serde_json::json!({}), false)
+        .await?;
+    assert_eq!(pending_reconcile.admission, "waiting");
+    let req_id = pending_reconcile.request_id.expect("reconcile approval");
+    let parsed_req_id = zen_agent_domain::ScopedApprovalRequestId::parse(&req_id)?;
+    let stored_req = failing
+        .fixture
+        .authority
+        .get_scoped_request(&parsed_req_id)
+        .await?
+        .expect("stored approval request");
+    let arg_shape: serde_json::Value = serde_json::from_str(
+        &stored_req.summary.execution_summary.argument_shape_json,
+    )?;
+    assert_eq!(
+        arg_shape["intent_id"], prior.intent_id,
+        "approval card for reconcile must bind prior.intent_id"
+    );
+
+    failing.approve_request(&req_id).await?;
+    let continuation = failing
+        .service()
+        .resume_registered_for_test(&req_id)
+        .await?;
+    let persisted_input: serde_json::Value = serde_json::from_str(continuation.input_json())?;
+    assert_eq!(
+        persisted_input["intent_id"], prior.intent_id,
+        "persisted normalized_input_json must bind prior.intent_id"
+    );
+    let reconcile_out = failing.dispatch(continuation).await?;
+    assert_eq!(reconcile_out["outcome"], "service_unavailable");
+    assert!(
+        !failing
+            .events()
+            .await?
+            .iter()
+            .any(|event| event.event_kind == RuntimeEventKind::ProgramRunRecovered),
+        "a failed/unavailable reconcile must not emit ProgramRunRecovered"
+    );
+
+    let still_blocked = failing
+        .call(&["shot", "generate"], serde_json::json!({}), true)
+        .await?;
+    assert_eq!(still_blocked.admission, "rejected");
+    assert!(
+        still_blocked
+            .error
+            .as_deref()
+            .unwrap_or_default()
+            .contains("program.reconcile_required"),
+        "failed reconcile must keep subsequent writes blocked: {:?}",
+        still_blocked.error
+    );
+
+    // 2. Exit 8 + non-JSON stdout on a write stays `outcome_unknown` and blocks.
+    let raw_unknown = build_harness(|_exe, witness| {
+        if cfg!(windows) {
+            let w = toml_str(&witness.to_string_lossy());
+            format!("@echo off\r\necho ran >> {w}\r\necho NOT_JSON_CRASH\r\nexit /b 8\r\n")
+        } else {
+            let w = witness.to_string_lossy().replace('\'', "'\\''");
+            format!("#!/bin/sh\necho ran >> '{w}'\necho NOT_JSON_CRASH\nexit 8\n")
+        }
+    })
+    .await?;
+    let crashed = raw_unknown
+        .call(&["shot", "generate"], serde_json::json!({}), true)
+        .await?;
+    let crashed_out = crashed.output.expect("exit 8 non-json output");
+    assert_eq!(crashed_out["outcome"], "outcome_unknown");
+    assert_eq!(crashed_out["reason_code"], "program.invalid_envelope");
+    assert_eq!(crashed_out["next_read"], "pipeline reconcile");
+
+    let blocked_after_crash = raw_unknown
+        .call(&["shot", "generate"], serde_json::json!({}), true)
+        .await?;
+    assert_eq!(blocked_after_crash.admission, "rejected");
+    assert!(
+        blocked_after_crash
+            .error
+            .as_deref()
+            .unwrap_or_default()
+            .contains("program.reconcile_required")
     );
     Ok(())
 }

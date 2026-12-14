@@ -13,7 +13,8 @@ use crate::{
             ToolCallExecutionOutcome,
         },
         fixed_program_admission::{
-            fixed_program_display_command, prepare_fixed_program, FixedProgramBuildContext,
+            fixed_program_display_command, match_subcommand_for_program, prepare_fixed_program,
+            scan_denied_flags, validate_model_argv, FixedProgramBuildContext,
             FixedProgramContinuationBinding, FixedProgramInput, PreparedFixedProgram,
             FIXED_PROGRAM_TOOL_NAME,
         },
@@ -156,6 +157,80 @@ impl ToolService {
         let origin = ingress
             .origin()
             .ok_or_else(|| anyhow!("approval.ingress.unclassified"))?;
+        anyhow::ensure!(
+            matches!(
+                origin,
+                zen_agent_domain::ExecutionOrigin::LocalInteractive
+                    | zen_agent_domain::ExecutionOrigin::Acp
+            ) && reg.allowed_origins.contains(&origin),
+            "program.origin_denied"
+        );
+        validate_model_argv(&input.argv)?;
+        scan_denied_flags(&reg.denied_flags, &input.argv)?;
+        let (matched_subcommand, matched_classification) =
+            match_subcommand_for_program(reg, &input.argv)?;
+        if matched_classification == ProgramSubcommandClass::Write
+            && self.deps.program_run_store.is_none()
+        {
+            return Err(anyhow!("program.run_store_unavailable"));
+        }
+        // Crash-recovery guard: evaluated *before* `prepare_fixed_program` and the
+        // write guards so an unresolved prior run produces `program.reconcile_required`
+        // (not a repeat-reason or in-flight error), never creates an approvable
+        // request, and binds `prior.intent_id` into the approval card, persisted
+        // `normalized_input_json`, and `normalized_action_digest` for recovery runs.
+        // `recovery_of` is bound here from the durable ledger only; the model cannot
+        // supply it.
+        let recovery = match self.deps.program_run_store.as_deref() {
+            Some(store) => {
+                evaluate_recovery_guard(
+                    store,
+                    reg,
+                    &session.workspace_id,
+                    &session.session_id.0.to_string(),
+                    &matched_subcommand,
+                    matched_classification,
+                    input.intent_id.as_deref(),
+                )
+                .await?
+            }
+            None => RecoveryGuardOutcome::Allowed {
+                prior_unknown: None,
+            },
+        };
+        match &recovery {
+            RecoveryGuardOutcome::Blocked { prior, next_read } => {
+                self.emit_program_reconcile_required(
+                    &session.session_id,
+                    prior,
+                    next_read.as_deref(),
+                    &matched_subcommand,
+                    matched_classification,
+                )
+                .await?;
+                return Err(anyhow!(
+                    "program.reconcile_required: prior_run_id={} intent_id={} next_read={}",
+                    prior.run_id,
+                    prior.intent_id,
+                    next_read.as_deref().unwrap_or("none")
+                ));
+            }
+            RecoveryGuardOutcome::IntentRequired { prior, next_read } => {
+                return Err(anyhow!(
+                    "program.intent_required: prior_run_id={} intent_id={} next_read={}",
+                    prior.run_id,
+                    prior.intent_id,
+                    next_read.as_deref().unwrap_or("none")
+                ));
+            }
+            RecoveryGuardOutcome::Allowed { .. } | RecoveryGuardOutcome::Recovery { .. } => {}
+        }
+        let intent_id_override = match &recovery {
+            RecoveryGuardOutcome::Recovery {
+                resolved_intent_id, ..
+            } => Some(resolved_intent_id.clone()),
+            _ => None,
+        };
         let prepared = prepare_fixed_program(
             reg,
             &snapshot.registry_digest,
@@ -171,47 +246,9 @@ impl ToolService {
                 now: OffsetDateTime::now_utc(),
                 read_session_grant_allowed: ingress.allows_reusable()
                     && reg.read_session_grant_allowed,
+                intent_id_override,
             },
         )?;
-        // Crash-recovery guard: evaluated before the write guards so an unresolved
-        // prior run produces `program.reconcile_required` (not a repeat-reason or
-        // in-flight error), and before the approval handoff so a blocked write
-        // never creates an approvable request. `recovery_of` is bound here from
-        // the durable ledger only; the model cannot supply it.
-        let recovery = match self.deps.program_run_store.as_deref() {
-            Some(store) => {
-                evaluate_recovery_guard(
-                    store,
-                    reg,
-                    &session.workspace_id,
-                    &session.session_id.0.to_string(),
-                    &prepared.subcommand,
-                    prepared.classification,
-                    input.intent_id.as_deref(),
-                )
-                .await?
-            }
-            None => RecoveryGuardOutcome::Allowed {
-                prior_unknown: None,
-            },
-        };
-        match &recovery {
-            RecoveryGuardOutcome::Blocked { prior, next_read } => {
-                self.emit_program_reconcile_required(
-                    &session.session_id,
-                    prior,
-                    next_read.as_deref(),
-                    &prepared.subcommand,
-                    prepared.classification,
-                )
-                .await?;
-                return Err(anyhow!("program.reconcile_required"));
-            }
-            RecoveryGuardOutcome::IntentRequired { .. } => {
-                return Err(anyhow!("program.intent_required"));
-            }
-            RecoveryGuardOutcome::Allowed { .. } | RecoveryGuardOutcome::Recovery { .. } => {}
-        }
         self.enforce_fixed_program_write_guards(&session, &reg.id, &prepared)
             .await?;
         let execution_summary_override = build_fixed_program_approval_summary(
@@ -318,9 +355,11 @@ impl ToolService {
             ),
             "program.write_in_flight"
         );
-        let Some(store) = self.deps.program_run_store.as_deref() else {
-            return Ok(());
-        };
+        let store = self
+            .deps
+            .program_run_store
+            .as_deref()
+            .ok_or_else(|| anyhow!("program.run_store_unavailable"))?;
         // Duplicate detection deliberately uses the model argv digest, not the
         // approval binding digest: a server-injected `--idempotency-key` must not
         // be able to disguise a repeated write.
@@ -807,6 +846,7 @@ mod tests {
                 ttl_policy: ApprovalTtlPolicy::new(600, 3600, 3600).expect("ttl"),
                 now: OffsetDateTime::now_utc(),
                 read_session_grant_allowed: true,
+                intent_id_override: None,
             },
         )
         .expect("prepare oversize");

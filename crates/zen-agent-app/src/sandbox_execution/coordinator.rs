@@ -480,8 +480,6 @@ impl CrashSafeExecutionCoordinator {
         // cancellation contract.
         let cooperative_interrupt = request.plan.process().operation
             == zen_agent_domain::ProcessOperationKind::FixedProgram;
-        let activation_wall_clock =
-            std::time::Duration::from_millis(request.plan.resources().wall_clock_ms());
         let prepare = self.runtime.prepare(
             request.plan,
             SandboxPrepareRequest::new(
@@ -605,11 +603,10 @@ impl CrashSafeExecutionCoordinator {
                         // performing the two-phase interrupt. Dropping the
                         // activation future here would abort that work and
                         // report `StartAmbiguous` for a process that is in fact
-                        // cleaning up; keep awaiting it, bounded by the plan
-                        // wall clock plus the interrupt grace, and use the
-                        // adapter's real result (`interrupted`, 130 vs 124).
-                        let bound = activation_wall_clock
-                            .saturating_add(CANCELLATION_ACTIVATION_GRACE);
+                        // cleaning up; keep awaiting it, bounded by the interrupt
+                        // grace period, and use the adapter's real result
+                        // (`interrupted`, 130 vs 124).
+                        let bound = CANCELLATION_ACTIVATION_GRACE;
                         match tokio::time::timeout(bound, &mut activation).await {
                             Ok(result) => result,
                             Err(_) => Err(SandboxRuntimeError::from_code(

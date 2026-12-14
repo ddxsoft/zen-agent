@@ -239,7 +239,7 @@ impl ToolService {
         bridge: &crate::app::sandbox_process_bridge::SandboxProcessBridge,
         continuation: &PreparedSandboxContinuation,
         request: crate::sandbox_execution::CoordinateExecutionRequest,
-        mut audit_session: Option<(&zen_agent_domain::SessionId, &mut i64)>,
+        audit_session: Option<(&zen_agent_domain::SessionId, &mut i64)>,
     ) -> Result<(
         ToolExecutionResult,
         Option<zen_agent_domain::BrokeredOutputCandidateEvidence>,
@@ -247,10 +247,10 @@ impl ToolService {
         use crate::app::{
             fixed_program_admission::{
                 fixed_program_continuation_binding_from_input,
-                fixed_program_scoped_tool_name, fixed_program_tool_descriptor_digest,
-                match_subcommand_for_program, redact_fixed_program_argv_for_display,
-                verify_fixed_program_continuation_binding, FixedProgramContinuationBinding,
-                FixedProgramInput,
+                fixed_program_normalized_action_digest, fixed_program_scoped_tool_name,
+                fixed_program_tool_descriptor_digest, match_subcommand_for_program,
+                redact_fixed_program_argv_for_display, verify_fixed_program_continuation_binding,
+                FixedProgramContinuationBinding, FixedProgramInput,
             },
             program_run_recovery::{
                 enforce_write_repeat_reason, evaluate_recovery_guard, ProgramWriteScope,
@@ -311,9 +311,23 @@ impl ToolService {
             continuation_intent_id,
         )?;
         verify_fixed_program_continuation_binding(&approved_binding, &recomputed_binding)?;
+        let expected_action_digest = fixed_program_normalized_action_digest(
+            &reg.id,
+            &subcommand,
+            continuation_intent_id,
+            continuation.exec().argv(),
+        )?;
+        anyhow::ensure!(
+            expected_action_digest == *plan.normalized_action_digest(),
+            "program.approval_stale"
+        );
         let model_argv_digest = canonical_argv_digest(&input.argv);
 
         let store = self.deps.program_run_store.as_deref();
+        if classification == ProgramSubcommandClass::Write && store.is_none() {
+            return Err(anyhow!("program.run_store_unavailable"));
+        }
+        let mut audit_session = audit_session;
         let audit_session_id = audit_session.as_ref().map(|entry| entry.0.clone());
 
         // Serialize the whole write dispatch (guard evaluation, ledger insert,
@@ -361,10 +375,20 @@ impl ToolService {
                     )
                     .await?;
                 }
-                return Err(anyhow!("program.reconcile_required"));
+                return Err(anyhow!(
+                    "program.reconcile_required: prior_run_id={} intent_id={} next_read={}",
+                    prior.run_id,
+                    prior.intent_id,
+                    next_read.as_deref().unwrap_or("none")
+                ));
             }
-            RecoveryGuardOutcome::IntentRequired { .. } => {
-                return Err(anyhow!("program.intent_required"));
+            RecoveryGuardOutcome::IntentRequired { prior, next_read } => {
+                return Err(anyhow!(
+                    "program.intent_required: prior_run_id={} intent_id={} next_read={}",
+                    prior.run_id,
+                    prior.intent_id,
+                    next_read.as_deref().unwrap_or("none")
+                ));
             }
             RecoveryGuardOutcome::Recovery {
                 recovery_of,
@@ -575,14 +599,16 @@ impl ToolService {
                 }
                 if outcome == ProgramOutcome::OutcomeUnknown {
                     self.append_managed_program_event(
-                        audit_session_id.as_ref(),
+                        audit_session.as_mut().map(|(s, n)| (*s, &mut **n)),
                         RuntimeEventKind::ProgramRunUnknown,
                         serde_json::json!({
                             "run_id": run_id,
+                            "intent_id": ledger_intent_id,
                             "program_id": reg.id,
                             "subcommand": subcommand,
                             "classification": classification.as_str(),
                             "outcome": outcome.as_str(),
+                            "next_read": reg.reconcile_subcommand,
                             "reason_code": err.reason_code(),
                             "elapsed_ms": elapsed_ms,
                         }),
@@ -594,11 +620,12 @@ impl ToolService {
         };
 
         let timed_out = coordinated.output.timed_out();
-        let write_in_flight = self.deps.program_write_locks.is_write_in_flight(
-            plan.workspace_id(),
-            plan.session_id(),
-            &reg.id,
-        );
+        let write_in_flight = classification == ProgramSubcommandClass::Read
+            && self.deps.program_write_locks.is_write_in_flight(
+                plan.workspace_id(),
+                plan.session_id(),
+                &reg.id,
+            );
         let projected = project_coordinated_fixed_program_result(
             reg,
             &snapshot.registry_digest,
@@ -667,14 +694,16 @@ impl ToolService {
 
         if outcome == ProgramOutcome::OutcomeUnknown {
             self.append_managed_program_event(
-                audit_session_id.as_ref(),
+                audit_session.as_mut().map(|(s, n)| (*s, &mut **n)),
                 RuntimeEventKind::ProgramRunUnknown,
                 serde_json::json!({
                     "run_id": run_id,
+                    "intent_id": ledger_intent_id,
                     "program_id": reg.id,
                     "subcommand": subcommand,
                     "classification": classification.as_str(),
                     "outcome": outcome.as_str(),
+                    "next_read": projected["next_read"],
                     "exit_code": coordinated.output.exit_code(),
                     "timed_out": timed_out,
                     "elapsed_ms": elapsed_ms,
@@ -688,14 +717,15 @@ impl ToolService {
         {
             if is_definite_fixed_program_outcome(outcome) {
                 if let Some(store) = store {
-                    let updated_link = updated_prior_link_json(prior, &projected, outcome, &run_id);
+                    let updated_link =
+                        updated_prior_link_json(reg, prior, &projected, outcome, &run_id);
                     match store
                         .update_prior_link_recovery(prior_run_id, &updated_link)
                         .await
                     {
                         Ok(true) => {
                             self.append_managed_program_event(
-                                audit_session_id.as_ref(),
+                                audit_session.as_mut().map(|(s, n)| (*s, &mut **n)),
                                 RuntimeEventKind::ProgramRunRecovered,
                                 serde_json::json!({
                                     "prior_run_id": prior_run_id,
@@ -768,22 +798,20 @@ impl ToolService {
         }
     }
 
-    /// Appends one journal event with a fresh sequence cursor. The event store
-    /// reallocates the cursor to `MAX(sequence_no) + 1`, so this is concurrency
-    /// safe without sharing a mutable cursor across tasks.
+    /// Appends one journal event, reusing the caller's sequence cursor so
+    /// subsequent events in the same continuation keep monotonic numbering.
     async fn append_managed_program_event(
         &self,
-        session_id: Option<&zen_agent_domain::SessionId>,
+        audit_session: Option<(&zen_agent_domain::SessionId, &mut i64)>,
         kind: RuntimeEventKind,
         payload: serde_json::Value,
     ) -> Result<()> {
-        let Some(session_id) = session_id else {
+        let Some((session_id, next_sequence_no)) = audit_session else {
             return Ok(());
         };
-        let mut next_sequence_no = 0i64;
         self.deps
             .journal
-            .append(session_id, &mut next_sequence_no, kind, payload.to_string())
+            .append(session_id, next_sequence_no, kind, payload.to_string())
             .await?;
         Ok(())
     }
@@ -823,19 +851,17 @@ fn classify_fixed_program_exec_error(
     }
 }
 
-/// A recovery only closes the prior run when this run reached a definite state.
+/// Explicit reconciliation-closing whitelist: only `succeeded` or `not_found`
+/// closes an unresolved prior run, matching `link_is_unresolved` in the SQLite
+/// ledger store.
 fn is_definite_fixed_program_outcome(outcome: ProgramOutcome) -> bool {
-    !matches!(
-        outcome,
-        ProgramOutcome::OutcomeUnknown
-            | ProgramOutcome::Interrupted
-            | ProgramOutcome::LocalTimeout
-    )
+    matches!(outcome, ProgramOutcome::Succeeded | ProgramOutcome::NotFound)
 }
 
 /// Backfills the prior run's stored link with the recovery observation, the
 /// projected `nextRead`, and the server-assigned `lastRecoveryRunId`.
 fn updated_prior_link_json(
+    reg: &zen_agent_domain::ProgramRegistration,
     prior: &ProgramRunRecord,
     projected: &serde_json::Value,
     outcome: ProgramOutcome,
@@ -854,13 +880,30 @@ fn updated_prior_link_json(
         })
         .unwrap_or_else(|| serde_json::json!({}));
     if let Some(object) = link.as_object_mut() {
-        if !object.contains_key("schemaVersion") {
-            if let Some(schema_version) =
-                projected.pointer("/link/schemaVersion").cloned()
-            {
-                object.insert("schemaVersion".to_owned(), schema_version);
-            }
-        }
+        let schema_version = projected
+            .pointer("/link/schemaVersion")
+            .and_then(serde_json::Value::as_str)
+            .filter(|v| !v.is_empty())
+            .or(reg.link_schema_version.as_deref())
+            .unwrap_or("zen.program.link/v1");
+        object
+            .entry("schemaVersion".to_owned())
+            .or_insert_with(|| serde_json::Value::String(schema_version.to_owned()));
+        object
+            .entry("intentId".to_owned())
+            .or_insert_with(|| serde_json::Value::String(prior.intent_id.clone()));
+        object
+            .entry("zenSessionId".to_owned())
+            .or_insert_with(|| serde_json::Value::String(prior.session_id.clone()));
+        object
+            .entry("workspaceRef".to_owned())
+            .or_insert_with(|| serde_json::Value::String(prior.workspace_id.clone()));
+        object
+            .entry("fields".to_owned())
+            .or_insert_with(|| serde_json::json!({}));
+        object
+            .entry("unresolvedFields".to_owned())
+            .or_insert_with(|| serde_json::json!([]));
         object.insert(
             "lastObservation".to_owned(),
             serde_json::Value::String(outcome.as_str().to_owned()),
