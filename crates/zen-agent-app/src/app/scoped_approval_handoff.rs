@@ -66,6 +66,9 @@ pub(crate) enum ScopedApprovalHandoffTestFault {
     None,
     DecideFails,
     ResumeFails,
+    /// Simulates the withdrawal's `Approved -> Stale/Expired/Orphaned`
+    /// transition failing, so the continuation retirement fallback is covered.
+    WithdrawTransitionFails,
 }
 
 impl fmt::Debug for ScopedApprovalHandoff {
@@ -840,32 +843,94 @@ impl ScopedApprovalHandoff {
     /// Best-effort rollback for a `trusted_session` auto-approval that could not
     /// be audited or resumed.
     ///
-    /// The request is withdrawn (`Stale`) and its persisted continuation retired,
-    /// so an un-audited or un-resumable authority can never execute later.
-    /// Failures are deliberately swallowed: the caller already fell back to the
-    /// manual path and must not hard-fail the tool call.
+    /// The request is withdrawn from an executable state
+    /// (`Stale`/`Expired`/`Orphaned`) and its persisted continuation is always
+    /// retired, so an un-audited or un-resumable authority can never execute
+    /// later. Failures are logged (never silently swallowed); the caller fails
+    /// the call closed regardless.
     pub(crate) async fn withdraw_trust_auto_approval(
         &self,
         request_id: &str,
         reason_code: &str,
         now: OffsetDateTime,
     ) {
-        if let Ok(Some(record)) = self.get_scoped_request(request_id).await {
-            if record.state == ApprovalRequestLifecycle::Approved {
-                let _ = self
-                    .authority
-                    .transition_scoped_request(TransitionScopedRequestCommand {
-                        request_id: record.request_id.clone(),
-                        expected_state: ApprovalRequestLifecycle::Approved,
-                        expected_updated_at: record.updated_at,
-                        next_state: ApprovalRequestLifecycle::Stale,
-                        reason_code: reason_code.to_owned(),
-                        now,
-                    })
-                    .await;
+        #[cfg(test)]
+        let transition_failure_injected =
+            self.test_fault == ScopedApprovalHandoffTestFault::WithdrawTransitionFails;
+        #[cfg(not(test))]
+        let transition_failure_injected = false;
+
+        if transition_failure_injected {
+            tracing::error!(
+                request_id,
+                reason_code,
+                "trust auto-approval withdrawal transition failed (test injection)"
+            );
+        } else if let Err(error) = self
+            .transition_trust_approval_out_of_executable_state(request_id, reason_code, now)
+            .await
+        {
+            tracing::error!(
+                %error,
+                request_id,
+                reason_code,
+                "trust auto-approval withdrawal could not leave the executable state"
+            );
+        }
+        // Even if the state transition failed, the continuation must not remain
+        // resumable.
+        if let Err(error) = self.discard_registered(request_id).await {
+            tracing::error!(
+                %error,
+                request_id,
+                "trust auto-approval withdrawal could not retire the continuation"
+            );
+        }
+    }
+
+    async fn transition_trust_approval_out_of_executable_state(
+        &self,
+        request_id: &str,
+        reason_code: &str,
+        now: OffsetDateTime,
+    ) -> Result<()> {
+        let Ok(Some(record)) = self.get_scoped_request(request_id).await else {
+            return Ok(());
+        };
+        if record.state != ApprovalRequestLifecycle::Approved {
+            return Ok(());
+        }
+        // `Approved` can legally move to any of these; any of them stops
+        // `resume_registered` from handing out the continuation.
+        for next_state in [
+            ApprovalRequestLifecycle::Stale,
+            ApprovalRequestLifecycle::Expired,
+            ApprovalRequestLifecycle::Orphaned,
+        ] {
+            match self
+                .authority
+                .transition_scoped_request(TransitionScopedRequestCommand {
+                    request_id: record.request_id.clone(),
+                    expected_state: ApprovalRequestLifecycle::Approved,
+                    expected_updated_at: record.updated_at,
+                    next_state,
+                    reason_code: reason_code.to_owned(),
+                    now,
+                })
+                .await
+            {
+                Ok(
+                    TransitionScopedRequestOutcome::Transitioned(_)
+                    | TransitionScopedRequestOutcome::AlreadyApplied(_),
+                ) => return Ok(()),
+                Ok(
+                    TransitionScopedRequestOutcome::Conflict
+                    | TransitionScopedRequestOutcome::IllegalTransition,
+                ) => continue,
+                Err(error) => return Err(error),
             }
         }
-        let _ = self.discard_registered(request_id).await;
+        bail!("approval.trust.withdrawal_transition_unavailable")
     }
 
     pub(crate) async fn discard_registered(&self, request_id: &str) -> Result<()> {

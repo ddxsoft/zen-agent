@@ -2737,10 +2737,9 @@ async fn trusted_session_auto_approves_read_before_async_promotion() -> Result<(
     Ok(())
 }
 
-/// M4 review P1-3: if the audit append fails after the authority transition,
-/// the approval is withdrawn (Stale + continuation retired) and the call falls
-/// back to the manual path instead of hard-failing or leaving a usable
-/// un-audited approval behind.
+/// M4 final review P1-1/P1-2: an audit append failure after the authority
+/// transition must end in an explicit rejection (never WAITING_APPROVAL on a
+/// withdrawn request), with the request made non-resumable.
 #[tokio::test]
 async fn trusted_session_fails_closed_when_audit_append_fails() -> Result<()> {
     let trust = Arc::new(InMemoryProgramSessionTrustPort::default());
@@ -2758,7 +2757,7 @@ async fn trusted_session_fails_closed_when_audit_append_fails() -> Result<()> {
         input_json: serde_json::json!({"program_id": "anim", "argv": ["doctor"]}).to_string(),
         provider_tool_call_id: Some("call-audit-fail".to_owned()),
     };
-    let admission = service
+    let error = service
         .admit_fixed_program(
             &harness.fixture.session,
             &task,
@@ -2767,13 +2766,14 @@ async fn trusted_session_fails_closed_when_audit_append_fails() -> Result<()> {
             "FIXED_PROGRAM",
             1,
         )
-        .await?;
-    let snapshot = match admission {
-        ScopedApprovalAdmission::Waiting(snapshot) => snapshot,
-        ScopedApprovalAdmission::Reusable(_) => {
-            panic!("a failed audit append must never issue a continuation")
-        }
-    };
+        .await
+        .err()
+        .expect("a failed audit append must reject the call, not return a waiting card");
+    assert_eq!(
+        error.to_string(),
+        "approval.trust.audit_unavailable",
+        "the rejection must name the audit failure"
+    );
     assert_eq!(
         journal.attempts(),
         1,
@@ -2792,14 +2792,26 @@ async fn trusted_session_fails_closed_when_audit_append_fails() -> Result<()> {
         "the failed audit append must leave no audit event"
     );
 
+    // A real rejection, not a waiting task: the task never enters
+    // WAITING_APPROVAL for a request that can no longer be approved.
+    let task_after = harness
+        .fixture
+        .store
+        .get_task(&task.task_id)
+        .await?
+        .expect("task row");
+    assert_ne!(
+        task_after.lifecycle_state,
+        TaskLifecycleState::WaitingApproval,
+        "a withdrawn auto-approval must not park the task in WAITING_APPROVAL"
+    );
+
     // The approval is retracted: `Stale` plus a retired continuation means the
     // un-audited authority can never be executed or resumed.
     let record = harness
         .fixture
         .authority
-        .get_scoped_request(&zen_agent_domain::ScopedApprovalRequestId::parse(
-            &snapshot.request_id,
-        )?)
+        .get_latest_scoped_request_for_task(&task.task_id)
         .await?
         .expect("the withdrawn request must still be visible");
     assert_eq!(
@@ -2807,18 +2819,21 @@ async fn trusted_session_fails_closed_when_audit_append_fails() -> Result<()> {
         ApprovalRequestLifecycle::Stale,
         "an un-audited auto-approval must be withdrawn"
     );
+    let resume = service
+        .resume_registered_for_test(&record.request_id.to_string())
+        .await;
     assert!(
-        service
-            .resume_registered_for_test(&snapshot.request_id)
-            .await
-            .is_err(),
+        resume.is_err(),
         "a withdrawn auto-approval must not hand out a continuation"
     );
+
+    // A late manual approve is idempotently resolved, never a conflict loop.
+    assert_manual_retry_is_not_a_conflict(&harness, &record).await?;
     Ok(())
 }
 
-/// M4 review P1-3: a decision failure leaves the request pending for a human
-/// and must neither emit the trust audit event nor hard-fail the tool call.
+/// M4 final review P1-3: a decision failure leaves the request pending for a
+/// human and must neither emit the trust audit event nor hard-fail the tool call.
 #[tokio::test]
 async fn trusted_session_decide_failure_falls_back_without_audit() -> Result<()> {
     let trust = Arc::new(InMemoryProgramSessionTrustPort::default());
@@ -2861,9 +2876,9 @@ async fn trusted_session_decide_failure_falls_back_without_audit() -> Result<()>
     Ok(())
 }
 
-/// M4 review P1-3: a resume failure after the decision is retracted (Stale) and
-/// never executes; the audit event records the real approval that was then
-/// withdrawn, not an executable un-audited grant.
+/// M4 final review P1-1: a resume failure after the decision is retracted and
+/// ends in an explicit rejection; the audit event records the real approval that
+/// was then withdrawn, and no waiting card is offered for a stale request.
 #[tokio::test]
 async fn trusted_session_resume_failure_retracts_the_approval_without_execution() -> Result<()> {
     let trust = Arc::new(InMemoryProgramSessionTrustPort::default());
@@ -2876,16 +2891,30 @@ async fn trusted_session_resume_failure_retracts_the_approval_without_execution(
     .await?;
     trust.set_grant(Some(eligible_trust_grant(&harness.fixture.session)));
 
-    let call = harness
-        .call(&["doctor"], serde_json::json!({}), false)
-        .await?;
-    assert!(
-        call.error.is_none(),
-        "a failed resume must fall back, not fail the call: {:?}",
-        call.error
+    let task = harness.new_task().await?;
+    let prompt = ParsedToolPrompt {
+        requested_tool_name: "native.program.run".to_owned(),
+        input_json: serde_json::json!({"program_id": "anim", "argv": ["doctor"]}).to_string(),
+        provider_tool_call_id: Some("call-resume-fail".to_owned()),
+    };
+    let error = harness
+        .service()
+        .admit_fixed_program(
+            &harness.fixture.session,
+            &task,
+            &prompt,
+            "tool_prompt",
+            "FIXED_PROGRAM",
+            1,
+        )
+        .await
+        .err()
+        .expect("a failed resume must reject the call, not return a waiting card");
+    assert_eq!(
+        error.to_string(),
+        "approval.trust.continuation_unavailable",
+        "the rejection must name the continuation failure"
     );
-    assert_eq!(call.admission, "waiting");
-    let request_id = call.request_id.expect("manual fallback request id");
     assert!(harness.witness_lines().is_empty());
     assert!(harness.runs().await?.is_empty());
     assert_eq!(
@@ -2893,13 +2922,22 @@ async fn trusted_session_resume_failure_retracts_the_approval_without_execution(
         1,
         "the authority decision did happen, so its audit event is truthful"
     );
+    let task_after = harness
+        .fixture
+        .store
+        .get_task(&task.task_id)
+        .await?
+        .expect("task row");
+    assert_ne!(
+        task_after.lifecycle_state,
+        TaskLifecycleState::WaitingApproval,
+        "a withdrawn auto-approval must not park the task in WAITING_APPROVAL"
+    );
 
     let record = harness
         .fixture
         .authority
-        .get_scoped_request(&zen_agent_domain::ScopedApprovalRequestId::parse(
-            &request_id,
-        )?)
+        .get_latest_scoped_request_for_task(&task.task_id)
         .await?
         .expect("the withdrawn request must exist");
     assert_eq!(
@@ -2910,6 +2948,110 @@ async fn trusted_session_resume_failure_retracts_the_approval_without_execution(
     assert!(
         record.trust_binding.is_some(),
         "the persisted binding records the (retracted) trusted decision"
+    );
+    assert!(
+        harness
+            .service()
+            .resume_registered_for_test(&record.request_id.to_string())
+            .await
+            .is_err(),
+        "a withdrawn continuation must not be resumable"
+    );
+    assert_manual_retry_is_not_a_conflict(&harness, &record).await?;
+    Ok(())
+}
+
+/// M4 final review P1-2(b): even when the withdrawal's state transition fails,
+/// the continuation is retired so no continuation can be handed out; the call
+/// still ends in an explicit rejection.
+#[tokio::test]
+async fn trusted_session_withdraw_failure_never_yields_a_resumable_continuation() -> Result<()> {
+    let trust = Arc::new(InMemoryProgramSessionTrustPort::default());
+    let harness = build_trust_harness_with_fault(
+        |_exe, witness| default_script(witness),
+        true,
+        trust.clone(),
+        ScopedApprovalHandoffTestFault::WithdrawTransitionFails,
+    )
+    .await?;
+    trust.set_grant(Some(eligible_trust_grant(&harness.fixture.session)));
+
+    let journal = Arc::new(FailingAutoApprovalJournal::new(
+        harness.service().deps.journal.clone(),
+    ));
+    let service = harness.service().with_journal_for_test(journal.clone());
+    let task = harness.new_task().await?;
+    let prompt = ParsedToolPrompt {
+        requested_tool_name: "native.program.run".to_owned(),
+        input_json: serde_json::json!({"program_id": "anim", "argv": ["doctor"]}).to_string(),
+        provider_tool_call_id: Some("call-withdraw-fail".to_owned()),
+    };
+    let error = service
+        .admit_fixed_program(
+            &harness.fixture.session,
+            &task,
+            &prompt,
+            "tool_prompt",
+            "FIXED_PROGRAM",
+            1,
+        )
+        .await
+        .err()
+        .expect("a failed withdrawal must still reject the call");
+    assert_eq!(error.to_string(), "approval.trust.audit_unavailable");
+    assert!(
+        harness.witness_lines().is_empty(),
+        "no child may be spawned"
+    );
+    assert!(harness.runs().await?.is_empty());
+
+    let record = harness
+        .fixture
+        .authority
+        .get_latest_scoped_request_for_task(&task.task_id)
+        .await?
+        .expect("the request must exist");
+    // The injected transition failure leaves the state unchanged...
+    assert_eq!(record.state, ApprovalRequestLifecycle::Approved);
+    // ...but the retired continuation makes it non-resumable anyway.
+    assert!(
+        service
+            .resume_registered_for_test(&record.request_id.to_string())
+            .await
+            .is_err(),
+        "a failed withdrawal must still retire the continuation"
+    );
+    Ok(())
+}
+
+/// A late manual approve of a withdrawn trust request must resolve
+/// idempotently (`AlreadyResolved`), never surface `approval.request.conflict`.
+async fn assert_manual_retry_is_not_a_conflict(
+    harness: &Harness,
+    record: &zen_agent_domain::ScopedApprovalRequestRecord,
+) -> Result<()> {
+    let outcome = harness
+        .fixture
+        .authority
+        .decide_scoped_request(DecideScopedApprovalCommand {
+            trusted_actor: None,
+            request_id: record.request_id.clone(),
+            expected_updated_at: record.updated_at,
+            decision: ApprovalDecision::Approve,
+            selected_scope: ApprovalScope::Once,
+            actor: "owner".to_owned(),
+            note: "manual retry after trust fallback".to_owned(),
+            trust_binding: None,
+            ttl_policy: ApprovalTtlPolicy::new(600, 3600, 3600)?,
+            now: OffsetDateTime::now_utc(),
+        })
+        .await?;
+    assert!(
+        matches!(
+            outcome,
+            zen_agent_ports::DecideScopedApprovalOutcome::AlreadyResolved(_)
+        ),
+        "a late approve must be AlreadyResolved, not a conflict: {outcome:?}"
     );
     Ok(())
 }

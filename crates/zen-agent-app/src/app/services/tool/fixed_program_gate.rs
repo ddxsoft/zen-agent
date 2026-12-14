@@ -533,7 +533,8 @@ impl ToolService {
             .is_err()
         {
             // No audit means no execution: withdraw the approval and retire its
-            // continuation, then fall back to the manual path.
+            // continuation, then reject the call. Returning a waiting card here
+            // would park the task on a request that can no longer be approved.
             handoff
                 .withdraw_trust_auto_approval(
                     &snapshot.request_id,
@@ -541,7 +542,7 @@ impl ToolService {
                     OffsetDateTime::now_utc(),
                 )
                 .await;
-            return Ok(ScopedApprovalAdmission::Waiting(snapshot));
+            return Err(anyhow!("approval.trust.audit_unavailable"));
         }
         // 3. Issue the continuation. A resume failure is retracted the same way
         //    instead of hard-failing the tool call.
@@ -559,7 +560,9 @@ impl ToolService {
                         resume_now,
                     )
                     .await;
-                Ok(ScopedApprovalAdmission::Waiting(snapshot))
+                // Fail closed with an explicit rejection instead of waiting on a
+                // request that has been withdrawn.
+                Err(anyhow!("approval.trust.continuation_unavailable"))
             }
         }
     }
