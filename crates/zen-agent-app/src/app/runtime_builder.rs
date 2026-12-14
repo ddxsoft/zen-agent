@@ -401,6 +401,12 @@ pub struct RuntimeDependencyConfig {
     session_skills: Option<SessionSkillRuntimePorts>,
     sqlite_runtime_state_store: Option<SqliteRuntimeStateStore>,
     program_secret_resolver: Option<Arc<dyn zen_agent_ports::SecretResolutionPort>>,
+    /// `v0.28.0` `trusted_session` grant resolver mounted on the runtime.
+    program_session_trust: Option<Arc<dyn zen_agent_ports::ProgramSessionTrustPort>>,
+    /// Explicit override of the runtime epoch bound into trust decisions.
+    trust_runtime_epoch: Option<String>,
+    /// Explicit override of the trust-policy revision bound into trust decisions.
+    trust_policy_revision: Option<String>,
     sandbox_runtime_bootstrap: Option<SandboxRuntimeBootstrapConfig>,
     tool_hooks: Option<crate::app::tool_hooks::ToolHookChain>,
     plan_mode_default: bool,
@@ -484,6 +490,37 @@ impl RuntimeBuilder {
         registration: ConstrainedProcessDescriptorRegistration,
     ) -> Self {
         self.test_overrides.constrained_process = Some(registration);
+        self
+    }
+
+    /// Mounts the `v0.28.0` `trusted_session` grant resolver that backs the
+    /// `trusted_session` G2 read gate (spec §4).
+    ///
+    /// This is the formal extension point for the `v0.28.0` user-state trust
+    /// store: until that store ships, callers leave it unset and the runtime
+    /// keeps [`zen_agent_ports::NoopProgramSessionTrustPort`] (fail closed, no
+    /// grant is ever resolved).
+    pub fn with_program_session_trust(
+        mut self,
+        port: Arc<dyn zen_agent_ports::ProgramSessionTrustPort>,
+    ) -> Self {
+        self.config.program_session_trust = Some(port);
+        self
+    }
+
+    /// Pins the `(runtime_epoch, trust_policy_revision)` pair a
+    /// `trusted_session` grant must match.
+    ///
+    /// Omitted values keep the production defaults: a fresh runtime epoch per
+    /// service instance (so a restart invalidates every previous grant) and the
+    /// registry-derived trust-policy revision.
+    pub fn with_trust_mode_binding(
+        mut self,
+        runtime_epoch: impl Into<String>,
+        trust_policy_revision: impl Into<String>,
+    ) -> Self {
+        self.config.trust_runtime_epoch = Some(runtime_epoch.into());
+        self.config.trust_policy_revision = Some(trust_policy_revision.into());
         self
     }
 
@@ -1454,6 +1491,9 @@ impl RuntimeBuilder {
                 .sqlite_runtime_state_store
                 .as_ref()
                 .map(|store| Arc::new(store.clone()) as Arc<dyn CalibrationStorePort>),
+            program_session_trust: self.config.program_session_trust,
+            trust_runtime_epoch: self.config.trust_runtime_epoch,
+            trust_policy_revision: self.config.trust_policy_revision,
             ..RuntimeOptions::default()
         }
     }
