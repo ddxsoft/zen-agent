@@ -1655,7 +1655,37 @@ async fn bootstrap_native_local_sandbox(
     if runtime_options.program_output_artifacts.is_none() {
         match zen_agent_adapters::LocalProgramOutputArtifactStore::new(profile_dir.clone()) {
             Ok(store) => {
-                runtime_options.program_output_artifacts = Some(Arc::new(store));
+                let store = Arc::new(store);
+                if tokio::runtime::Handle::try_current().is_ok() {
+                    let startup_store = Arc::clone(&store);
+                    let sweep_store = Arc::downgrade(&store);
+                    let ttl = std::time::Duration::from_secs(
+                        zen_agent_adapters::DEFAULT_PROGRAM_OUTPUT_ARTIFACT_TTL_SECS,
+                    );
+                    tokio::spawn(async move {
+                        let _ = startup_store.cleanup_expired(ttl).await;
+                    });
+                    tokio::spawn(async move {
+                        let mut ticks =
+                            tokio::time::interval(std::time::Duration::from_secs(15 * 60));
+                        ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+                        ticks.tick().await;
+                        loop {
+                            ticks.tick().await;
+                            let Some(store) = sweep_store.upgrade() else {
+                                break;
+                            };
+                            if let Err(error) = store.cleanup_expired(ttl).await {
+                                tracing::warn!(
+                                    reason_code = "program.output_cleanup_failed",
+                                    error = %error,
+                                    "failed to sweep expired managed-program output artifacts"
+                                );
+                            }
+                        }
+                    });
+                }
+                runtime_options.program_output_artifacts = Some(store);
             }
             Err(error) => {
                 tracing::warn!(

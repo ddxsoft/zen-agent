@@ -437,6 +437,8 @@ impl RuntimeControl for ControlPlaneGrpc {
                     exit_code: record.exit_code,
                     elapsed_ms: record.elapsed_ms,
                     link_json: record.link_json,
+                    handle_id: record.handle_id,
+                    artifact_refs_json: record.artifact_refs_json,
                     started_at: record.started_at,
                     finished_at: record.finished_at,
                 }

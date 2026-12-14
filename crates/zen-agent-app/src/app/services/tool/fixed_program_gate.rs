@@ -334,30 +334,29 @@ impl ToolService {
         // The real `ApprovalRequest` is always created first. Only a request that
         // actually reaches the manual waiting state may be auto-approved by an
         // active `trusted_session` grant.
-        let admission = handoff
-            .admit(ScopedApprovalHandoffInput {
-                ingress: ingress.clone(),
-                plan: prepared.plan,
-                exec: prepared.exec,
-                staging_spec: None,
-                turn_id: task.turn_id.clone(),
-                tool_call_id: tool_prompt
-                    .provider_tool_call_id
-                    .clone()
-                    .unwrap_or_else(|| Uuid::new_v4().to_string()),
-                // Persist the normalized input: it carries the server-resolved
-                // `intent_id` so recovery never has to re-derive it.
-                input_json: prepared.normalized_input_json,
-                completion_mode: completion_mode.to_owned(),
-                sandbox_profile_name: sandbox_profile_name.to_owned(),
-                estimated_tool_units,
-                execution_summary_override: Some(execution_summary_override),
-                reusable_candidate,
-                reusable_coverage,
-                now: OffsetDateTime::now_utc(),
-            })
-            .await?;
-        self.apply_trusted_session_gate(
+        let admission = Box::pin(handoff.admit(ScopedApprovalHandoffInput {
+            ingress: ingress.clone(),
+            plan: prepared.plan,
+            exec: prepared.exec,
+            staging_spec: None,
+            turn_id: task.turn_id.clone(),
+            tool_call_id: tool_prompt
+                .provider_tool_call_id
+                .clone()
+                .unwrap_or_else(|| Uuid::new_v4().to_string()),
+            // Persist the normalized input: it carries the server-resolved
+            // `intent_id` so recovery never has to re-derive it.
+            input_json: prepared.normalized_input_json,
+            completion_mode: completion_mode.to_owned(),
+            sandbox_profile_name: sandbox_profile_name.to_owned(),
+            estimated_tool_units,
+            execution_summary_override: Some(execution_summary_override),
+            reusable_candidate,
+            reusable_coverage,
+            now: OffsetDateTime::now_utc(),
+        }))
+        .await?;
+        Box::pin(self.apply_trusted_session_gate(
             handoff,
             &session,
             origin,
@@ -365,7 +364,7 @@ impl ToolService {
             ingress,
             trust_gate,
             admission,
-        )
+        ))
         .await
     }
 

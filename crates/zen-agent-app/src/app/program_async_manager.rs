@@ -229,21 +229,50 @@ struct ManagerState {
     reservations: HashMap<(String, String), usize>,
 }
 
-/// Counts a pre-spawn quota slot and releases it unless it is committed into a
-/// registered handle.
+trait SlotReservation {
+    fn mark_committed(&mut self);
+}
+
+/// Counts a pre-spawn quota slot held via a borrowed manager reference.
+#[cfg(test)]
 struct Reservation<'a> {
     manager: &'a ProgramAsyncRunManager,
     key: (String, String),
     released: bool,
 }
 
-impl<'a> Reservation<'a> {
+#[cfg(test)]
+impl SlotReservation for Reservation<'_> {
     fn mark_committed(&mut self) {
         self.released = true;
     }
 }
 
+#[cfg(test)]
 impl Drop for Reservation<'_> {
+    fn drop(&mut self) {
+        if !self.released {
+            let mut state = self.manager.lock_state();
+            release_reservation(&mut state, &self.key);
+        }
+    }
+}
+
+/// Owned pre-spawn quota slot acquired before inserting a `STARTED` ledger row,
+/// so an `async_limit_exceeded` rejection never creates a phantom ledger row.
+pub(crate) struct AsyncSlotReservation {
+    manager: Arc<ProgramAsyncRunManager>,
+    key: (String, String),
+    released: bool,
+}
+
+impl SlotReservation for AsyncSlotReservation {
+    fn mark_committed(&mut self) {
+        self.released = true;
+    }
+}
+
+impl Drop for AsyncSlotReservation {
     fn drop(&mut self) {
         if !self.released {
             let mut state = self.manager.lock_state();
@@ -289,9 +318,55 @@ impl ProgramAsyncRunManager {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
+    fn reserve_slot_inner(&self, key: &(String, String)) -> Result<()> {
+        let mut state = self.lock_state();
+        evict_completed_tombstones(&mut state, key);
+        let in_use = live_handles(&state, key) + reserved_slots(&state, key);
+        if in_use >= MAX_ACTIVE_ASYNC_HANDLES_PER_SESSION {
+            return Err(anyhow!("program.async_limit_exceeded"));
+        }
+        *state.reservations.entry(key.clone()).or_insert(0) += 1;
+        Ok(())
+    }
+
+    /// Reserves one session async handle quota slot before any ledger `STARTED`
+    /// row is persisted. Dropping the guard releases the slot automatically.
+    pub(crate) fn try_reserve_slot(
+        self: &Arc<Self>,
+        workspace_id: &str,
+        session_id: &str,
+    ) -> Result<AsyncSlotReservation> {
+        let key = (workspace_id.to_owned(), session_id.to_owned());
+        self.reserve_slot_inner(&key)?;
+        Ok(AsyncSlotReservation {
+            manager: Arc::clone(self),
+            key,
+            released: false,
+        })
+    }
+
+    /// Spawns a background execution using a caller-owned slot reservation
+    /// acquired prior to `insert_started`.
+    pub(crate) async fn submit_or_promote_reserved<F>(
+        &self,
+        mut reservation: AsyncSlotReservation,
+        spec: ProgramAsyncRunSpec,
+        wait_secs: u64,
+        make_future: F,
+    ) -> Result<AsyncProgramSubmitOutcome>
+    where
+        F: FnOnce(CancellationToken) -> Pin<Box<dyn Future<Output = Result<String>> + Send>>
+            + Send
+            + 'static,
+    {
+        self.submit_with_reservation(&mut reservation, spec, wait_secs, make_future)
+            .await
+    }
+
     /// Spawns the background execution and either returns its terminal result
     /// (finished inside `wait_secs`) or promotes it to a durable `RUNNING`
     /// handle.
+    #[cfg(test)]
     pub(crate) async fn submit_or_promote<F>(
         &self,
         spec: ProgramAsyncRunSpec,
@@ -299,6 +374,30 @@ impl ProgramAsyncRunManager {
         make_future: F,
     ) -> Result<AsyncProgramSubmitOutcome>
     where
+        F: FnOnce(CancellationToken) -> Pin<Box<dyn Future<Output = Result<String>> + Send>>
+            + Send
+            + 'static,
+    {
+        let key = (spec.workspace_id.clone(), spec.session_id.clone());
+        self.reserve_slot_inner(&key)?;
+        let mut reservation = Reservation {
+            manager: self,
+            key,
+            released: false,
+        };
+        self.submit_with_reservation(&mut reservation, spec, wait_secs, make_future)
+            .await
+    }
+
+    async fn submit_with_reservation<R, F>(
+        &self,
+        reservation: &mut R,
+        spec: ProgramAsyncRunSpec,
+        wait_secs: u64,
+        make_future: F,
+    ) -> Result<AsyncProgramSubmitOutcome>
+    where
+        R: SlotReservation,
         F: FnOnce(CancellationToken) -> Pin<Box<dyn Future<Output = Result<String>> + Send>>
             + Send
             + 'static,
@@ -317,23 +416,6 @@ impl ProgramAsyncRunManager {
             progress,
         } = spec;
         let key = (workspace_id.clone(), session_id.clone());
-
-        // 1) Reserve a session slot *before* spawning anything: a rejected fifth
-        //    write must never start a paid child.
-        {
-            let mut state = self.lock_state();
-            evict_completed_tombstones(&mut state, &key);
-            let in_use = live_handles(&state, &key) + reserved_slots(&state, &key);
-            if in_use >= MAX_ACTIVE_ASYNC_HANDLES_PER_SESSION {
-                return Err(anyhow!("program.async_limit_exceeded"));
-            }
-            *state.reservations.entry(key.clone()).or_insert(0) += 1;
-        }
-        let mut reservation = Reservation {
-            manager: self,
-            key: key.clone(),
-            released: false,
-        };
 
         let token = CancellationToken::new();
         let completion = Arc::new(HandleCompletion::default());
@@ -438,7 +520,7 @@ impl ProgramAsyncRunManager {
                     join,
                 },
                 &key,
-                &mut reservation,
+                reservation,
             );
             return Err(anyhow!(
                 "program.async_promotion_failed: run_id={run_id} handle_id={handle_id}"
@@ -464,17 +546,17 @@ impl ProgramAsyncRunManager {
                 join,
             },
             &key,
-            &mut reservation,
+            reservation,
         );
         Ok(AsyncProgramSubmitOutcome::Running { handle_id, run_id })
     }
 
     /// Inserts a handle and converts the reservation into it under one lock.
-    fn register_handle(
+    fn register_handle<R: SlotReservation>(
         &self,
         entry: HandleEntry,
         key: &(String, String),
-        reservation: &mut Reservation<'_>,
+        reservation: &mut R,
     ) {
         {
             let mut state = self.lock_state();

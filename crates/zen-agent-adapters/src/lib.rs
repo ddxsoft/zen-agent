@@ -233,8 +233,9 @@ pub use program_secret_store::{
 };
 #[cfg(feature = "core-runtime")]
 pub use program_output_artifact_store::{
-    LocalProgramOutputArtifactStore, MAX_PROGRAM_OUTPUT_ARTIFACT_BYTES,
-    MAX_PROGRAM_OUTPUT_READ_BYTES, PROGRAM_OUTPUT_DISPLAY_DIR, RUNTIME_OUTPUTS_DIR,
+    LocalProgramOutputArtifactStore, DEFAULT_PROGRAM_OUTPUT_ARTIFACT_TTL_SECS,
+    MAX_PROGRAM_OUTPUT_ARTIFACT_BYTES, MAX_PROGRAM_OUTPUT_READ_BYTES,
+    PROGRAM_OUTPUT_DISPLAY_DIR, RUNTIME_OUTPUTS_DIR,
 };
 #[cfg(feature = "core-runtime")]
 pub use sandbox::docker::{

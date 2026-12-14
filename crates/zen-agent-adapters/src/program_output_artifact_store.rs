@@ -28,6 +28,8 @@ pub const PROGRAM_OUTPUT_DISPLAY_DIR: &str = "program-outputs";
 pub const MAX_PROGRAM_OUTPUT_ARTIFACT_BYTES: u64 = 16 * 1024 * 1024;
 /// Hard ceiling for one `native.program.output_read` slice.
 pub const MAX_PROGRAM_OUTPUT_READ_BYTES: u64 = 32 * 1024;
+/// Default retention window before background sweep removes stale artifacts (24h).
+pub const DEFAULT_PROGRAM_OUTPUT_ARTIFACT_TTL_SECS: u64 = 24 * 60 * 60;
 
 const MAX_ID_BYTES: usize = 128;
 
@@ -210,8 +212,23 @@ fn write_artifact(dir: &Path, file_name: &str, bytes: &[u8]) -> Result<()> {
     file.write_all(bytes)?;
     file.sync_all()?;
     drop(file);
-    // `rename` replaces the directory entry itself, so a symlink planted at the
-    // target is replaced rather than followed.
+    // On Windows `fs::rename` fails with `AlreadyExists` when `target` is an
+    // existing file; verify `target` is a non-symlink regular file before
+    // replacing so idempotent rewrites work cross-platform without following links.
+    if let Ok(existing) = fs::symlink_metadata(&target) {
+        if is_symlink_or_reparse(&existing) || !existing.is_file() {
+            let _ = fs::remove_file(&temp);
+            bail!(
+                "program.output_unavailable: refusing to replace non-regular artifact {}",
+                target.display()
+            );
+        }
+        #[cfg(windows)]
+        fs::remove_file(&target)
+            .with_context(|| format!("replace existing artifact {}", target.display()))?;
+    }
+    // `rename` replaces the directory entry itself on Unix, so a symlink planted
+    // at the target cannot be followed.
     fs::rename(&temp, &target)
         .with_context(|| format!("publish artifact {}", target.display()))?;
     Ok(())
@@ -259,28 +276,40 @@ fn validate_grep_pattern(pattern: &str) -> Result<()> {
     Ok(())
 }
 
-fn grep_content(text: &str, pattern: &str, limit: usize) -> (String, bool) {
+fn grep_content(text: &str, start_offset: usize, pattern: &str, limit: usize) -> (String, usize, bool) {
+    let mut start = start_offset.min(text.len());
+    while start < text.len() && !text.is_char_boundary(start) {
+        start += 1;
+    }
     let mut matched = String::new();
+    let mut cursor = start;
     let mut truncated = false;
-    for line in text.split_inclusive('\n') {
+    for line in text[start..].split_inclusive('\n') {
+        let line_end = cursor + line.len();
         if !line.contains(pattern) {
+            cursor = line_end;
             continue;
+        }
+        if matched.is_empty() && line.len() > limit {
+            // Ensure forward progress when one single matching line exceeds `limit`.
+            let (slice, _) = truncate_utf8(line, limit as u64);
+            matched.push_str(slice);
+            cursor = line_end;
+            truncated = line_end < text.len();
+            break;
         }
         if matched.len() + line.len() > limit {
             truncated = true;
             break;
         }
         matched.push_str(line);
+        cursor = line_end;
     }
-    (matched, truncated)
+    (matched, cursor, truncated)
 }
 
-#[async_trait]
-impl ProgramOutputArtifactPort for LocalProgramOutputArtifactStore {
-    async fn store_run_output(
-        &self,
-        command: StoreProgramOutputCommand,
-    ) -> Result<ProgramOutputArtifacts> {
+impl LocalProgramOutputArtifactStore {
+    fn store_run_output_sync(&self, command: StoreProgramOutputCommand) -> Result<ProgramOutputArtifacts> {
         validate_artifact_id("run_id", &command.run_id)?;
         let dir = self.session_dir(&command.workspace_id, &command.session_id, true)?;
 
@@ -312,7 +341,7 @@ impl ProgramOutputArtifactPort for LocalProgramOutputArtifactStore {
         })
     }
 
-    async fn read_slice(&self, query: ReadProgramOutputSliceQuery) -> Result<ProgramOutputSlice> {
+    fn read_slice_sync(&self, query: ReadProgramOutputSliceQuery) -> Result<ProgramOutputSlice> {
         validate_artifact_id("run_id", &query.run_id)?;
         let dir = self.session_dir(&query.workspace_id, &query.session_id, false)?;
         let bytes = read_artifact(&dir, &query.run_id, query.stream)?;
@@ -322,26 +351,27 @@ impl ProgramOutputArtifactPort for LocalProgramOutputArtifactStore {
             .limit_bytes
             .clamp(1, MAX_PROGRAM_OUTPUT_READ_BYTES) as usize;
 
-        if let Some(pattern) = query.grep_pattern.as_deref() {
-            validate_grep_pattern(pattern)?;
-            let (content, truncated) = grep_content(&owned, pattern, limit);
-            return Ok(ProgramOutputSlice {
-                artifact_id: query.run_id,
-                stream: query.stream,
-                offset_bytes: 0,
-                next_offset_bytes: total_bytes,
-                total_bytes,
-                truncated,
-                content,
-            });
-        }
-
         let mut start = usize::try_from(query.offset_bytes)
             .unwrap_or(usize::MAX)
             .min(owned.len());
         while start < owned.len() && !owned.is_char_boundary(start) {
             start += 1;
         }
+
+        if let Some(pattern) = query.grep_pattern.as_deref() {
+            validate_grep_pattern(pattern)?;
+            let (content, next_offset, truncated) = grep_content(&owned, start, pattern, limit);
+            return Ok(ProgramOutputSlice {
+                artifact_id: query.run_id,
+                stream: query.stream,
+                offset_bytes: start as u64,
+                next_offset_bytes: next_offset as u64,
+                total_bytes,
+                truncated,
+                content,
+            });
+        }
+
         let mut end = (start + limit).min(owned.len());
         while end > start && !owned.is_char_boundary(end) {
             end -= 1;
@@ -359,7 +389,7 @@ impl ProgramOutputArtifactPort for LocalProgramOutputArtifactStore {
         })
     }
 
-    async fn cleanup_session(&self, workspace_id: &str, session_id: &str) -> Result<u64> {
+    fn cleanup_session_sync(&self, workspace_id: &str, session_id: &str) -> Result<u64> {
         validate_artifact_id("workspace_id", workspace_id)?;
         validate_artifact_id("session_id", session_id)?;
         let lexical = self
@@ -383,6 +413,94 @@ impl ProgramOutputArtifactPort for LocalProgramOutputArtifactStore {
         let removed = count_files(&dir)?;
         fs::remove_dir_all(&dir).with_context(|| format!("remove {}", dir.display()))?;
         Ok(removed)
+    }
+
+    fn cleanup_expired_sync(&self, max_age: std::time::Duration) -> Result<u64> {
+        let root = self.artifact_root();
+        let root_meta = match fs::symlink_metadata(&root) {
+            Ok(meta) => meta,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+            Err(err) => return Err(err).with_context(|| format!("stat {}", root.display())),
+        };
+        if is_symlink_or_reparse(&root_meta) || !root_meta.is_dir() {
+            bail!("program.output_unavailable: artifact root must be a regular directory");
+        }
+        let now = std::time::SystemTime::now();
+        let mut removed = 0u64;
+        for ws_entry in fs::read_dir(&root)? {
+            let ws_entry = ws_entry?;
+            let ws_path = ws_entry.path();
+            let ws_meta = fs::symlink_metadata(&ws_path)?;
+            if is_symlink_or_reparse(&ws_meta) || !ws_meta.is_dir() {
+                continue;
+            }
+            for sess_entry in fs::read_dir(&ws_path)? {
+                let sess_entry = sess_entry?;
+                let sess_path = sess_entry.path();
+                let sess_meta = fs::symlink_metadata(&sess_path)?;
+                if is_symlink_or_reparse(&sess_meta) || !sess_meta.is_dir() {
+                    continue;
+                }
+                for file_entry in fs::read_dir(&sess_path)? {
+                    let file_entry = file_entry?;
+                    let file_path = file_entry.path();
+                    let file_meta = fs::symlink_metadata(&file_path)?;
+                    if is_symlink_or_reparse(&file_meta) || !file_meta.is_file() {
+                        continue;
+                    }
+                    let modified = file_meta.modified().unwrap_or(now);
+                    let elapsed = now.duration_since(modified).unwrap_or_default();
+                    if elapsed >= max_age && fs::remove_file(&file_path).is_ok() {
+                        removed += 1;
+                    }
+                }
+                if fs::read_dir(&sess_path).is_ok_and(|mut it| it.next().is_none()) {
+                    let _ = fs::remove_dir(&sess_path);
+                }
+            }
+            if fs::read_dir(&ws_path).is_ok_and(|mut it| it.next().is_none()) {
+                let _ = fs::remove_dir(&ws_path);
+            }
+        }
+        Ok(removed)
+    }
+
+    /// Removes regular artifact files under `<profile_dir>/runtime-outputs`
+    /// older than `max_age` and prunes empty workspace/session directories.
+    pub async fn cleanup_expired(&self, max_age: std::time::Duration) -> Result<u64> {
+        let this = self.clone();
+        tokio::task::spawn_blocking(move || this.cleanup_expired_sync(max_age))
+            .await
+            .map_err(|err| anyhow!("program.output_unavailable: artifact cleanup join error: {err}"))?
+    }
+}
+
+#[async_trait]
+impl ProgramOutputArtifactPort for LocalProgramOutputArtifactStore {
+    async fn store_run_output(
+        &self,
+        command: StoreProgramOutputCommand,
+    ) -> Result<ProgramOutputArtifacts> {
+        let this = self.clone();
+        tokio::task::spawn_blocking(move || this.store_run_output_sync(command))
+            .await
+            .map_err(|err| anyhow!("program.output_unavailable: artifact store join error: {err}"))?
+    }
+
+    async fn read_slice(&self, query: ReadProgramOutputSliceQuery) -> Result<ProgramOutputSlice> {
+        let this = self.clone();
+        tokio::task::spawn_blocking(move || this.read_slice_sync(query))
+            .await
+            .map_err(|err| anyhow!("program.output_unavailable: artifact read join error: {err}"))?
+    }
+
+    async fn cleanup_session(&self, workspace_id: &str, session_id: &str) -> Result<u64> {
+        let this = self.clone();
+        let workspace_id = workspace_id.to_owned();
+        let session_id = session_id.to_owned();
+        tokio::task::spawn_blocking(move || this.cleanup_session_sync(&workspace_id, &session_id))
+            .await
+            .map_err(|err| anyhow!("program.output_unavailable: artifact cleanup join error: {err}"))?
     }
 }
 
@@ -430,11 +548,13 @@ mod tests {
     #[test]
     fn grep_helper_stops_at_the_byte_ceiling() {
         let text = "keep-1\nskip\nkeep-2\nkeep-3\n";
-        let (content, truncated) = grep_content(text, "keep", 12);
+        let (content, next_offset, truncated) = grep_content(text, 0, "keep", 12);
         assert_eq!(content, "keep-1\n");
         assert!(truncated);
-        let (all, truncated) = grep_content(text, "keep", 64);
-        assert_eq!(all, "keep-1\nkeep-2\nkeep-3\n");
-        assert!(!truncated);
+        assert_eq!(next_offset, "keep-1\nskip\n".len());
+        let (rest, next_offset2, truncated2) = grep_content(text, next_offset, "keep", 64);
+        assert_eq!(rest, "keep-2\nkeep-3\n");
+        assert_eq!(next_offset2, text.len());
+        assert!(!truncated2);
     }
 }

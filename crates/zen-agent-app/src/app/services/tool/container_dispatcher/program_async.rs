@@ -55,7 +55,7 @@ impl ToolService {
     /// Repeats the managed-program admission guards at execution time: the
     /// control tools exist only in the personal edition and for a local-capable
     /// origin, no matter how the tool was reached.
-    async fn ensure_program_async_control_allowed(
+    pub(super) async fn ensure_fixed_program_control_allowed(
         &self,
         session: &SessionRecord,
     ) -> Result<()> {
@@ -78,7 +78,7 @@ impl ToolService {
         session: &SessionRecord,
         input_json: &str,
     ) -> Result<ToolExecutionResult> {
-        self.ensure_program_async_control_allowed(session).await?;
+        self.ensure_fixed_program_control_allowed(session).await?;
         let input: FixedProgramPollInput =
             serde_json::from_str(input_json).map_err(|_| anyhow!("program.input_invalid"))?;
         validate_handle_id(&input.handle_id)?;
@@ -132,7 +132,7 @@ impl ToolService {
         session: &SessionRecord,
         input_json: &str,
     ) -> Result<ToolExecutionResult> {
-        self.ensure_program_async_control_allowed(session).await?;
+        self.ensure_fixed_program_control_allowed(session).await?;
         let input: FixedProgramCancelInput =
             serde_json::from_str(input_json).map_err(|_| anyhow!("program.input_invalid"))?;
         validate_handle_id(&input.handle_id)?;

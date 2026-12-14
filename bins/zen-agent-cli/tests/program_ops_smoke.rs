@@ -337,6 +337,19 @@ fn format_program_runs_json_outputs_required_fields_and_redacts_secrets() {
                 })
                 .to_string(),
             ),
+            handle_id: Some("handle_async_31".to_owned()),
+            artifact_refs_json: Some(
+                serde_json::json!({
+                    "artifact_id": "run_31",
+                    "stdout_path": "program-outputs/run_31.stdout",
+                    "stderr_path": "program-outputs/run_31.stderr",
+                    "stdout_bytes": 120_000,
+                    "stderr_bytes": 512,
+                    "redacted_secret_count": 1,
+                    "artifact_truncated": false
+                })
+                .to_string(),
+            ),
             started_at: "2026-12-14T00:00:00Z".to_owned(),
             finished_at: Some("2026-12-14T00:00:01Z".to_owned()),
         }],
@@ -358,6 +371,7 @@ fn format_program_runs_json_outputs_required_fields_and_redacts_secrets() {
     assert!(human.contains("run_31"));
     assert!(human.contains("intent=intent_31"));
     assert!(human.contains("recovery_of=run_unknown_30"));
+    assert!(human.contains("handle=handle_async_31"));
 
     let data = program_runs_json_data(&snapshot);
     let encoded = encode_result(&Ok(CommandOutcome::success(CommandPayload::text(
@@ -370,5 +384,8 @@ fn format_program_runs_json_outputs_required_fields_and_redacts_secrets() {
         serde_json::from_str(&encoded_text).expect("valid encoded json");
     let encoded_run = &encoded_json["data"]["runs"][0];
     assert!(encoded_run.get("link_json").is_none());
+    assert!(encoded_run.get("artifact_refs_json").is_none());
     assert_eq!(encoded_run["link"]["lastRecoveryRunId"], "run_31");
+    assert_eq!(encoded_run["handle_id"], "handle_async_31");
+    assert_eq!(encoded_run["artifact_refs"]["artifact_id"], "run_31");
 }

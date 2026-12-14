@@ -424,6 +424,8 @@ pub(crate) fn map_list_program_runs_response(
                 exit_code: run.exit_code,
                 elapsed_ms: run.elapsed_ms,
                 link_json: run.link_json.filter(|v| !v.is_empty()),
+                handle_id: run.handle_id.filter(|v| !v.is_empty()),
+                artifact_refs_json: run.artifact_refs_json.filter(|v| !v.is_empty()),
                 started_at: run.started_at,
                 finished_at: run.finished_at.filter(|v| !v.is_empty()),
             })

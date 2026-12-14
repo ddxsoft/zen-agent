@@ -119,7 +119,7 @@ fn hang_line() -> &'static str {
 /// exceeding the fixture's five-second managed-program timeout.
 fn sleep_three_secs_line() -> &'static str {
     if cfg!(windows) {
-        "ping -n 4 127.0.0.1 >nul\r\n"
+        "%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe -NoProfile -NonInteractive -Command \"Start-Sleep -Seconds 3\"\r\n"
     } else {
         "sleep 3\n"
     }
@@ -3212,6 +3212,22 @@ async fn fixed_program_async_controls_enforce_team_and_origin_guards_at_dispatch
     assert!(
         cancel_error.to_string().contains("program.origin_denied"),
         "origin cancel reason: {cancel_error}"
+    );
+    let output_read_input = serde_json::json!({
+        "run_id": run_id,
+        "stream": "stdout",
+        "offset_bytes": 0,
+        "limit_bytes": 1024
+    })
+    .to_string();
+    let output_read_error = harness
+        .service()
+        .execute_program_output_read(&harness.fixture.session, &output_read_input)
+        .await
+        .expect_err("a non-local origin must deny native.program.output_read");
+    assert!(
+        output_read_error.to_string().contains("program.origin_denied"),
+        "origin output_read reason: {output_read_error}"
     );
 
     // 3. Interrupting the session still drains the live handle and releases the

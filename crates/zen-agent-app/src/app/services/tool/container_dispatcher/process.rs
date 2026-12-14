@@ -432,6 +432,20 @@ impl ToolService {
             }
         }
 
+        // Reserve any async slot *before* inserting STARTED into the ledger, so a
+        // fifth concurrent request rejected with `program.async_limit_exceeded`
+        // never leaks a phantom `STARTED` row that would turn into `outcome_unknown`
+        // after a host restart.
+        let async_slot_reservation = if async_handle_id.is_some() {
+            Some(
+                self.deps
+                    .program_async_manager
+                    .try_reserve_slot(plan.workspace_id(), plan.session_id())?,
+            )
+        } else {
+            None
+        };
+
         let run_id = format!("run_{}", Uuid::new_v4().simple());
         let started_at = OffsetDateTime::now_utc()
             .format(&Rfc3339)
@@ -546,7 +560,9 @@ impl ToolService {
         // caller asks to return before the wall-clock timeout, leaves a handle
         // behind. Every other call keeps the v0.30.1 blocking behaviour and its
         // journal cursor semantics.
-        if let Some(handle_id) = async_handle_id.clone() {
+        if let (Some(handle_id), Some(slot_reservation)) =
+            (async_handle_id.clone(), async_slot_reservation)
+        {
             let program_id = reg.id.clone();
             let spec = ProgramAsyncRunSpec {
                 workspace_id: workspace_id.clone(),
@@ -561,17 +577,19 @@ impl ToolService {
                 observer: None,
                 progress,
             };
-            let outcome = self
-                .deps
-                .program_async_manager
-                .submit_or_promote(spec, effective_wait_secs, move |token| {
+            let outcome = Box::pin(self.deps.program_async_manager.submit_or_promote_reserved(
+                slot_reservation,
+                spec,
+                effective_wait_secs,
+                move |token| {
                     let mut execution = execution;
                     // The background handle is bounded by its own token: ending
                     // the calling turn must never interrupt it.
                     execution.adopt_cancellation_token(token);
                     Box::pin(async move { execution.run_to_completion().await })
-                })
-                .await?;
+                },
+            ))
+            .await?;
             return match outcome {
                 AsyncProgramSubmitOutcome::Finished(result_json) => {
                     Ok((ToolExecutionResult::succeeded(result_json), None))
@@ -582,9 +600,13 @@ impl ToolService {
                         &session_id,
                         &program_id,
                     );
-                    // Record the promotion in the session audit stream. A journal
-                    // failure must not revoke a handle the model can already use.
+                    // Record the promotion in the session audit stream. Include
+                    // `line_redacted` + `elapsed_ms` so CLI/TUI projection renders
+                    // a valid Notice rather than `MissingField`. A journal failure
+                    // must not revoke a handle the model can already use.
                     if let Some((audit_session_id, next_sequence_no)) = audit_session.as_mut() {
+                        let elapsed_ms =
+                            run_started_at.elapsed().as_millis().min(u64::MAX as u128) as u64;
                         let payload = serde_json::json!({
                             "execution_id": plan.execution_id().to_string(),
                             "run_id": run_id,
@@ -596,6 +618,10 @@ impl ToolService {
                             "handle_id": handle_id,
                             "wait_secs": effective_wait_secs,
                             "timeout_secs": effective_timeout_secs,
+                            "elapsed_ms": elapsed_ms,
+                            "line_redacted": format!(
+                                "promoted to background handle={handle_id} (wait_secs={effective_wait_secs}s)"
+                            ),
                         })
                         .to_string();
                         if let Err(error) = self
@@ -637,7 +663,7 @@ impl ToolService {
             };
         }
 
-        let result = execution.run_to_completion().await;
+        let result = Box::pin(execution.run_to_completion()).await;
         // Preserve the caller's journal cursor: the store reallocates it when the
         // execution wrote progress/finished events through its own copy.
         if let Some((_, next_sequence_no)) = audit_session {
@@ -900,8 +926,9 @@ impl FixedProgramRunExecution {
         // inline summary; it must never fail the tool call.
         let mut artifact_refs_json = None;
         if self.program.offload_large_output
-            && (coordinated.output.stdout().len() as u64
-                > self.program.output_inline_budget_bytes
+            && (coordinated.output.truncated()
+                || coordinated.output.stdout().len() as u64
+                    > self.program.output_inline_budget_bytes
                 || coordinated.output.stderr().len() as u64
                     > self.program.output_inline_budget_bytes)
         {

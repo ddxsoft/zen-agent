@@ -801,6 +801,10 @@ pub struct ProgramRunSummarySnapshot {
     pub exit_code: Option<i32>,
     pub elapsed_ms: Option<u64>,
     pub link_json: Option<String>,
+    #[serde(default)]
+    pub handle_id: Option<String>,
+    #[serde(default)]
+    pub artifact_refs_json: Option<String>,
     pub started_at: String,
     pub finished_at: Option<String>,
 }

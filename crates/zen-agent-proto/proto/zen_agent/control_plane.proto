@@ -3739,6 +3739,8 @@ message ProgramRunSummary {
   optional string link_json = 17;
   string started_at = 18;
   optional string finished_at = 19;
+  optional string handle_id = 20;
+  optional string artifact_refs_json = 21;
 }
 
 message ListProgramRunsResponse {

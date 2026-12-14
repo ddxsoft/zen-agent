@@ -271,3 +271,66 @@ async fn read_slice_and_cleanup_refuse_symlinked_intermediate_directories() {
         "cleanup must never delete outside the artifact root"
     );
 }
+
+#[tokio::test]
+async fn grep_paginates_with_offset_bytes_and_cleanup_expired_sweeps_stale_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = store(dir.path());
+    store
+        .store_run_output(StoreProgramOutputCommand {
+            workspace_id: "ws-1".to_owned(),
+            session_id: "sess-1".to_owned(),
+            run_id: "run_grep".to_owned(),
+            stdout: "match-1: alpha\nskip-line\nmatch-2: beta\nmatch-3: gamma\n".to_owned(),
+            stderr: String::new(),
+            redacted_secret_count: 0,
+            executor_truncated: false,
+            max_bytes: 1024,
+        })
+        .await
+        .expect("store grep payload");
+
+    let page1 = store
+        .read_slice(ReadProgramOutputSliceQuery {
+            run_id: "run_grep".to_owned(),
+            grep_pattern: Some("match-".to_owned()),
+            ..query(ProgramOutputStream::Stdout, 0, 20)
+        })
+        .await
+        .expect("grep page 1");
+    assert_eq!(page1.content, "match-1: alpha\n");
+    assert!(page1.truncated);
+    assert!(page1.next_offset_bytes > 0);
+
+    let page2 = store
+        .read_slice(ReadProgramOutputSliceQuery {
+            run_id: "run_grep".to_owned(),
+            grep_pattern: Some("match-".to_owned()),
+            ..query(ProgramOutputStream::Stdout, page1.next_offset_bytes, 40)
+        })
+        .await
+        .expect("grep page 2");
+    assert_eq!(page2.content, "match-2: beta\nmatch-3: gamma\n");
+    assert!(!page2.truncated);
+
+    // Fresh files stay when max_age is 1 hour.
+    assert_eq!(
+        store
+            .cleanup_expired(std::time::Duration::from_secs(3600))
+            .await
+            .expect("no-op sweep"),
+        0
+    );
+    assert!(dir.path().join("runtime-outputs/ws-1/sess-1/run_grep.stdout").exists());
+
+    // Zero max_age sweeps all stale regular artifacts and prunes empty session dirs.
+    assert_eq!(
+        store
+            .cleanup_expired(std::time::Duration::ZERO)
+            .await
+            .expect("expired sweep"),
+        2
+    );
+    assert!(!dir.path().join("runtime-outputs/ws-1").exists());
+    assert!(dir.path().join("runtime-outputs").exists());
+}

@@ -814,6 +814,26 @@ async fn e2e_async_wait_secs_promotes_to_running_poll_retrieves_result_and_enfor
     assert_eq!(running.state, ProgramRunState::Running);
     assert_eq!(running.handle_id.as_deref(), Some(h1_handle.as_str()));
 
+    let events_after_h1 = app
+        .session()
+        .list_runtime_events_after(session.session_id.clone(), 0)
+        .await?;
+    let promo_event = events_after_h1
+        .iter()
+        .find(|ev| ev.event_kind == "program.run.progress" && ev.payload_json.contains(&h1_handle))
+        .expect("async promotion progress event");
+    let promo_payload: Value = serde_json::from_str(&promo_event.payload_json)?;
+    assert!(
+        promo_payload["line_redacted"]
+            .as_str()
+            .is_some_and(|line| !line.trim().is_empty()),
+        "promotion progress event must populate line_redacted for CLI/TUI: {promo_payload}"
+    );
+    assert!(
+        promo_payload["elapsed_ms"].is_u64(),
+        "promotion progress event must include elapsed_ms: {promo_payload}"
+    );
+
     // --- 2. A second write for the same program is rejected while RUNNING. ---
     let blocked = run_program(
         &app,
@@ -870,6 +890,11 @@ async fn e2e_async_wait_secs_promotes_to_running_poll_retrieves_result_and_enfor
         fifth.output.as_ref().is_none_or(|out| out.get("handle_id").is_none()),
         "a quota-rejected run must not hand back a usable handle: {:?}",
         fifth.output
+    );
+    let q4_runs = program_runs(&app, &session.session_id, "anim-q4").await?;
+    assert!(
+        q4_runs.is_empty(),
+        "a quota-rejected 5th async run must not leave a phantom STARTED row: {q4_runs:?}"
     );
 
     // --- 4. Zero-wait polling is throttled to the 1s minimum window. ---------

@@ -4824,7 +4824,7 @@ pub fn format_program_runs(snapshot: &client::ProgramRunListSnapshot) -> String 
     let mut output = String::new();
     for run in &snapshot.runs {
         output.push_str(&format!(
-            "run: {} program={} subcommand={} class={} intent={} recovery_of={} state={} outcome={} elapsed_ms={}\n",
+            "run: {} program={} subcommand={} class={} intent={} recovery_of={} state={} outcome={} elapsed_ms={}{}\n",
             run.run_id,
             run.program_id,
             run.subcommand,
@@ -4836,9 +4836,19 @@ pub fn format_program_runs(snapshot: &client::ProgramRunListSnapshot) -> String 
             run.elapsed_ms
                 .map(|ms| ms.to_string())
                 .unwrap_or_else(|| "none".to_owned()),
+            run.handle_id
+                .as_deref()
+                .map(|id| format!(" handle={id}"))
+                .unwrap_or_default(),
         ));
     }
     output
+}
+
+fn parse_redacted_optional_json(raw: Option<&str>) -> serde_json::Value {
+    raw.and_then(|text| serde_json::from_str::<serde_json::Value>(text).ok())
+        .map(|value| zen_agent_presentation::redact_conversation_json(&value))
+        .unwrap_or(serde_json::Value::Null)
 }
 
 pub fn program_runs_json_data(snapshot: &client::ProgramRunListSnapshot) -> serde_json::Value {
@@ -4846,12 +4856,8 @@ pub fn program_runs_json_data(snapshot: &client::ProgramRunListSnapshot) -> serd
         .runs
         .iter()
         .map(|run| {
-            let link = run
-                .link_json
-                .as_deref()
-                .and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok())
-                .map(|value| zen_agent_presentation::redact_conversation_json(&value))
-                .unwrap_or(serde_json::Value::Null);
+            let link = parse_redacted_optional_json(run.link_json.as_deref());
+            let artifact_refs = parse_redacted_optional_json(run.artifact_refs_json.as_deref());
             let safe_argv: Vec<String> = run
                 .argv
                 .iter()
@@ -4870,11 +4876,13 @@ pub fn program_runs_json_data(snapshot: &client::ProgramRunListSnapshot) -> serd
                 "argv_digest": run.argv_digest,
                 "intent_id": run.intent_id,
                 "recovery_of": run.recovery_of,
+                "handle_id": run.handle_id,
                 "state": run.state,
                 "outcome": run.outcome,
                 "exit_code": run.exit_code,
                 "elapsed_ms": run.elapsed_ms,
                 "link": link,
+                "artifact_refs": artifact_refs,
                 "started_at": run.started_at,
                 "finished_at": run.finished_at,
             })
