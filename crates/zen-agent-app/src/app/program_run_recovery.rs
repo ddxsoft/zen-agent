@@ -1,14 +1,16 @@
 //! Session-scoped managed-program write serialization and duplicate-write guards.
 //!
-//! Two independent guards prevent a session from dispatching a second managed
-//! `write` while one is still running, and from silently repeating a `write`
-//! argv that already reached a successful terminal state:
+//! Two mechanisms bound a session's managed `write` dispatch:
 //!
 //! * [`ProgramWriteLockTable`] serializes writes per `(workspace, session,
-//!   program)` with an RAII [`ProgramWriteLockGuard`] released on drop.
+//!   program)` with an RAII [`ProgramWriteLockGuard`] released on drop. Today
+//!   only the admission-time pre-check ([`ProgramWriteLockTable::is_write_in_flight`])
+//!   exists; Task 10 must additionally acquire the guard around the whole
+//!   dispatch. Until then a second write is *not* structurally excluded.
 //! * [`enforce_write_repeat_reason`] consults the durable `program_runs_v1`
-//!   ledger and demands an explicit non-blank `repeat_reason` for a duplicate
-//!   successful write argv. `read` classification never consults the ledger.
+//!   ledger and demands an explicit non-blank, bounded `repeat_reason` for a
+//!   duplicate successful write argv. `read` classification never consults the
+//!   ledger.
 
 use std::{
     collections::HashSet,
@@ -16,7 +18,7 @@ use std::{
 };
 
 use anyhow::{ensure, Result};
-use zen_agent_domain::{ProgramSubcommandClass, SecurityDigest};
+use zen_agent_domain::{ProgramSubcommandClass, SecurityDigest, MAX_REPEAT_REASON_BYTES};
 use zen_agent_ports::ProgramRunStorePort;
 
 /// One serialized write scope: `(workspace_id, session_id, program_id)`.
@@ -85,6 +87,7 @@ impl ProgramWriteLockTable {
 }
 
 /// RAII guard returned by [`ProgramWriteLockTable::try_acquire`].
+#[must_use = "dropping the guard immediately releases the write scope"]
 #[derive(Debug)]
 pub(crate) struct ProgramWriteLockGuard {
     table: ProgramWriteLockTable,
@@ -100,6 +103,10 @@ impl Drop for ProgramWriteLockGuard {
 }
 
 /// Scope of one candidate managed-program invocation in the durable ledger.
+///
+/// `argv_digest` is the **model argv digest** (before any server-injected
+/// `--idempotency-key`), so repeat detection stays stable when only the
+/// server-side key changes.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct ProgramWriteScope<'a> {
     pub workspace_id: &'a str,
@@ -111,8 +118,9 @@ pub(crate) struct ProgramWriteScope<'a> {
 /// Allows a duplicate `write` only when the caller explains why it is repeated.
 ///
 /// `read` classification is never blocked: identical polling is normal and must
-/// stay unbounded. This pure predicate backs both the store-backed enforcement
-/// and the unit tests.
+/// stay unbounded. The reason is operator-facing prose, so it is bounded in
+/// BYTES (matching the tool input schema), never in characters. This pure
+/// predicate backs both the store-backed enforcement and the unit tests.
 pub(crate) fn check_write_repeat_reason(
     classification: ProgramSubcommandClass,
     prior_write_succeeded: bool,
@@ -121,9 +129,11 @@ pub(crate) fn check_write_repeat_reason(
     if classification != ProgramSubcommandClass::Write || !prior_write_succeeded {
         return Ok(());
     }
+    let reason = repeat_reason.filter(|reason| !reason.trim().is_empty());
+    ensure!(reason.is_some(), "program.repeat_reason_required");
     ensure!(
-        repeat_reason.is_some_and(|reason| !reason.trim().is_empty()),
-        "program.repeat_reason_required"
+        reason.is_some_and(|reason| reason.len() <= MAX_REPEAT_REASON_BYTES),
+        "program.repeat_reason_invalid"
     );
     Ok(())
 }
@@ -273,6 +283,10 @@ mod tests {
             error.to_string().contains("program.write_in_flight"),
             "unexpected error: {error}"
         );
+        assert!(
+            table.is_write_in_flight("ws", "session-1", "anim"),
+            "a failed second acquire must not release the original lock"
+        );
 
         let other_session = table
             .try_acquire("ws", "session-2", "anim")
@@ -366,5 +380,44 @@ mod tests {
         )
         .await
         .expect("a write with no prior identical success must not require repeat_reason");
+
+        // The bound is in BYTES (matching the tool input schema), not characters:
+        // 256 ASCII bytes pass, 257 do not, and 129 two-byte chars are 258 bytes.
+        let too_long = "z".repeat(257);
+        let error = enforce_write_repeat_reason(
+            &store,
+            scope,
+            ProgramSubcommandClass::Write,
+            Some(&too_long),
+        )
+        .await
+        .expect_err("a 257-byte repeat_reason must be rejected")
+        .to_string();
+        assert!(
+            error.contains("program.repeat_reason_invalid"),
+            "unexpected error: {error}"
+        );
+        enforce_write_repeat_reason(
+            &store,
+            scope,
+            ProgramSubcommandClass::Write,
+            Some(&"z".repeat(256)),
+        )
+        .await
+        .expect("a 256-byte repeat_reason is within the schema bound");
+        let multibyte_too_long = "é".repeat(129);
+        let error = enforce_write_repeat_reason(
+            &store,
+            scope,
+            ProgramSubcommandClass::Write,
+            Some(&multibyte_too_long),
+        )
+        .await
+        .expect_err("258 bytes of multi-byte text must be rejected")
+        .to_string();
+        assert!(
+            error.contains("program.repeat_reason_invalid"),
+            "the bound must count bytes, not characters: {error}"
+        );
     }
 }

@@ -1486,6 +1486,14 @@ fn validate_fixed_program_plan(input: &SandboxExecutionPlanInput) -> Result<()> 
         {
             bail!("writable fixed program authority is once-only");
         }
+        // A writable fixed program runs host-native and can modify the real
+        // workspace. The plan (and therefore the approval card) must disclose a
+        // writable `/workspace` mount; a read-only mount would misstate the risk.
+        if !input.mounts.iter().any(|mount| {
+            mount.target() == "/workspace" && mount.access() == MountAccess::ReadWrite
+        }) {
+            bail!("writable fixed program plans require a read-write /workspace mount");
+        }
     } else if input.risk.classes() != &BTreeSet::from([RiskClass::Read, RiskClass::ProcessExecute])
         || input
             .mounts
@@ -1785,4 +1793,156 @@ where
             .collect(),
     )
     .expect("validated unique string set canonicalizes")
+}
+
+#[cfg(test)]
+mod sandbox_plan_tests {
+    use super::*;
+
+    fn digest(fill: char) -> SecurityDigest {
+        SecurityDigest::parse(format!("sha256:{}", fill.to_string().repeat(64)))
+            .expect("test digest")
+    }
+
+    fn windows_binding(path: &str, id: u64) -> ResourceBinding {
+        ResourceBinding::new(
+            path,
+            ResourceIdentity::windows(42, format!("{id:032x}"), None, Some(digest('a')))
+                .expect("windows identity"),
+        )
+        .expect("windows binding")
+    }
+
+    fn native_controls() -> CapabilitySet {
+        CapabilitySet::new([
+            SandboxControl::FilesystemPolicy,
+            SandboxControl::NetworkIsolation,
+            SandboxControl::EnvironmentAllowlist,
+            SandboxControl::SuspendedStart,
+            SandboxControl::ProcessTreeContainment,
+            SandboxControl::CpuLimit,
+            SandboxControl::MemoryLimit,
+            SandboxControl::PidsLimit,
+            SandboxControl::DiskLimit,
+            SandboxControl::WritableLayerLimit,
+            SandboxControl::ScratchLimit,
+            SandboxControl::WallClockLimit,
+            SandboxControl::InputLimit,
+            SandboxControl::OutputLimit,
+            SandboxControl::ResourceIdentity,
+            SandboxControl::RestrictedIdentity,
+        ])
+    }
+
+    fn fixed_program_plan(
+        write: bool,
+        workspace_mount: MountAccess,
+    ) -> SandboxExecutionPlanInput {
+        let root = windows_binding("C:/repo", 1);
+        let executable = windows_binding("C:/tools/anim.exe", 2);
+        let (risk_classes, reason, approval_mode, legal_scopes, tool_name) = if write {
+            (
+                BTreeSet::from([RiskClass::ProcessExecute, RiskClass::WorkspaceWrite]),
+                "sandbox.fixed_program.write",
+                ApprovalMode::ApproveOnce,
+                BTreeSet::from([ApprovalScope::Once]),
+                "native.program.run:anim:write",
+            )
+        } else {
+            (
+                BTreeSet::from([RiskClass::Read, RiskClass::ProcessExecute]),
+                "sandbox.fixed_program.read",
+                ApprovalMode::Approve,
+                BTreeSet::from([ApprovalScope::Once, ApprovalScope::Session]),
+                "native.program.run:anim:read",
+            )
+        };
+        let mounts = match workspace_mount {
+            MountAccess::ReadOnly => vec![MountRule::new(
+                root.clone(),
+                "/workspace",
+                MountAccess::ReadOnly,
+                None,
+                None,
+            )
+            .expect("read-only mount")],
+            MountAccess::ReadWrite => vec![MountRule::new(
+                root.clone(),
+                "/workspace",
+                MountAccess::ReadWrite,
+                Some(64 * 1024 * 1024),
+                Some(1000),
+            )
+            .expect("read-write mount")],
+        };
+        SandboxExecutionPlanInput {
+            execution_id: ExecutionIdentity::parse("00000000-0000-4000-8000-000000000003")
+                .expect("execution id"),
+            schema_revision: 1,
+            policy_revision: if write {
+                "v0.30.1-fixed-program-write-v1".to_owned()
+            } else {
+                "v0.30.0-fixed-program-readonly-v1".to_owned()
+            },
+            workspace_id: "ws-personal".to_owned(),
+            session_id: "session-1".to_owned(),
+            task_id: "task-1".to_owned(),
+            origin: ExecutionOrigin::LocalInteractive,
+            tool_name: tool_name.to_owned(),
+            tool_descriptor_digest: digest('1'),
+            backend: BackendKind::WindowsNative,
+            backend_version: "native-local-v1".to_owned(),
+            backend_attestation_digest: digest('2'),
+            authorization_root: root.clone(),
+            working_directory: root,
+            executable,
+            inputs: Vec::new(),
+            request_identity: SandboxRequestIdentity::from_normalized(
+                &["C:/tools/anim.exe", "--json", "shot", "generate"],
+                digest('d'),
+                0,
+            )
+            .expect("request identity"),
+            mounts,
+            network: NetworkMode::None,
+            environment: EnvironmentPolicy::empty(),
+            environment_values: BTreeMap::new(),
+            resources: ResourceLimits::bounded_defaults(),
+            process: ProcessPolicy {
+                operation: ProcessOperationKind::FixedProgram,
+                mode: ExecutionMode::OneShot,
+                allow_children: true,
+                kill_process_tree: true,
+            },
+            process_session_ttl_seconds: None,
+            normalized_action_digest: digest('3'),
+            risk: RiskAssessment::new(risk_classes, [reason]).expect("risk assessment"),
+            approval_mode,
+            legal_approval_scopes: legal_scopes,
+            required_controls: native_controls(),
+        }
+    }
+
+    #[test]
+    fn sandbox_plan_accepts_read_fixed_program_with_read_only_workspace_mount() {
+        SandboxExecutionPlan::new(fixed_program_plan(false, MountAccess::ReadOnly))
+            .expect("read-only fixed program plans stay valid");
+    }
+
+    #[test]
+    fn sandbox_plan_accepts_write_fixed_program_with_read_write_workspace_mount() {
+        SandboxExecutionPlan::new(fixed_program_plan(true, MountAccess::ReadWrite))
+            .expect("writable fixed program plans require a bounded read-write /workspace mount");
+    }
+
+    #[test]
+    fn sandbox_plan_rejects_write_fixed_program_with_read_only_workspace_mount() {
+        let error = SandboxExecutionPlan::new(fixed_program_plan(true, MountAccess::ReadOnly))
+            .expect_err("a writable fixed program plan must disclose a writable /workspace mount")
+            .to_string();
+        assert!(
+            error.contains("read-write /workspace mount"),
+            "unexpected error: {error}"
+        );
+    }
 }

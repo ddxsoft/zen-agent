@@ -1968,8 +1968,9 @@ where
         None
     };
     apply_sqlite_store_option_defaults(&mut runtime_options, &store);
-    // Drain (exactly once) the runs the fenced store closed during startup so
-    // each converted `outcome_unknown` row is audited after the journal exists.
+    // Drain (exactly once) the runs the fenced store closed during startup. The
+    // store already owns the runtime event journal at this point, so each
+    // converted `outcome_unknown` row can be audited exactly once from here.
     emit_startup_program_run_unknown_events(&store, &runtime_options.program_registry).await;
     if runtime_options.semantic_fold_runtime_config.enabled
         && runtime_options.semantic_renderer.is_none()
@@ -3220,6 +3221,86 @@ mod program_run_startup_audit_tests {
         assert!(
             unknown_run_events(&fresh, &fresh_session).await?.is_empty(),
             "a fresh start must not emit program.run.unknown"
+        );
+        Ok(())
+    }
+
+    /// A program that is still registered contributes its configured
+    /// `reconcile_subcommand` as the audit payload's `next_read`; only an
+    /// unregistered program degrades to `null`.
+    #[tokio::test]
+    async fn startup_audit_reports_registered_reconcile_subcommand_as_next_read(
+    ) -> anyhow::Result<()> {
+        use std::collections::BTreeMap;
+        use std::sync::Arc;
+        use zen_agent_adapters::InMemoryProgramRegistry;
+        use zen_agent_domain::{
+            ExecutionOrigin, ProgramContractSpec, ProgramRegistration, ProgramRegistrySnapshot,
+        };
+
+        let dir = tempfile::tempdir()?;
+        let db_path = dir.path().join("t8-startup-audit-next-read.sqlite3");
+        let first = fenced_store(&db_path).await?;
+        let session_id = seeded_session(&first, dir.path()).await?;
+        let mut run = started_run(&session_id);
+        run.run_id = "run-t8-startup-audit-registered".to_owned();
+        first.insert_started(run).await?;
+        drop(first);
+
+        let reopened = fenced_store(&db_path).await?;
+        let registry: Arc<dyn zen_agent_ports::ProgramRegistryPort> =
+            Arc::new(InMemoryProgramRegistry::new(ProgramRegistrySnapshot {
+                registry_digest: test_digest('a'),
+                programs: BTreeMap::from([(
+                    "anim".to_owned(),
+                    ProgramRegistration {
+                        id: "anim".to_owned(),
+                        display_name: "Animation CLI".to_owned(),
+                        executable: "C:/tools/anim.exe".to_owned(),
+                        executable_sha256: test_digest('c'),
+                        cwd_relative: ".".to_owned(),
+                        allowed_origins: vec![ExecutionOrigin::LocalInteractive],
+                        config_dir: None,
+                        timeout_secs: 30,
+                        max_output_bytes: 65_536,
+                        max_stdin_bytes: 4_096,
+                        max_file_size_bytes: 16 * 1024 * 1024,
+                        prepend_args: Vec::new(),
+                        denied_flags: Vec::new(),
+                        pass_env_allowlist: Vec::new(),
+                        network: Vec::new(),
+                        read_session_grant_allowed: true,
+                        env: BTreeMap::new(),
+                        secret_env: BTreeMap::new(),
+                        subcommands: BTreeMap::from([(
+                            "pipeline reconcile".to_owned(),
+                            ProgramSubcommandClass::Read,
+                        )]),
+                        contract: ProgramContractSpec::default(),
+                        exit_codes: BTreeMap::new(),
+                        reconcile_subcommand: Some("pipeline reconcile".to_owned()),
+                        recovery_subcommands: Vec::new(),
+                        supports_idempotency_key: false,
+                        link_schema_version: None,
+                        link_fields: BTreeMap::new(),
+                    },
+                )]),
+                diagnostics: Vec::new(),
+            }));
+
+        emit_startup_program_run_unknown_events(&reopened, &Some(registry)).await;
+
+        let events = unknown_run_events(&reopened, &session_id).await?;
+        assert_eq!(
+            events.len(),
+            1,
+            "the registered startup orphan must be audited exactly once"
+        );
+        let payload: serde_json::Value = serde_json::from_str(&events[0].payload_json)?;
+        assert_eq!(payload["run_id"], "run-t8-startup-audit-registered");
+        assert_eq!(
+            payload["next_read"], "pipeline reconcile",
+            "a registered program must surface its reconcile_subcommand as next_read"
         );
         Ok(())
     }

@@ -19,11 +19,14 @@ use zen_agent_domain::{
     NetworkMode, ProcessOperationKind, ProcessPolicy, ProgramRegistration, ProgramSubcommandClass,
     ResourceBinding, ResourceLimits, RiskAssessment, RiskClass, SandboxAttestation,
     SandboxExecRequest, SandboxExecutionPlan, SandboxExecutionPlanInput, SandboxRequestIdentity,
-    SecurityDigest,
+    SecurityDigest, MAX_REPEAT_REASON_BYTES,
 };
 
 pub(crate) const FIXED_PROGRAM_TOOL_NAME: &str = "native.program.run";
 pub(crate) const FIXED_PROGRAM_POLICY_REVISION: &str = "v0.30.0-fixed-program-readonly-v1";
+/// Distinct policy revision for `write` plans. A write plan discloses a writable
+/// `/workspace` mount, so it must never be byte-identical to a read plan.
+pub(crate) const FIXED_PROGRAM_WRITE_POLICY_REVISION: &str = "v0.30.1-fixed-program-write-v1";
 const MAX_MODEL_ARGV_COUNT: usize = 64;
 const MAX_SINGLE_ARG_BYTES: usize = 1024;
 const MAX_TOTAL_MODEL_ARGV_BYTES: usize = 8192;
@@ -31,6 +34,12 @@ const MAX_FINAL_ARGV_COUNT: usize = 128;
 const MAX_DISPLAY_COMMAND_BYTES: usize = 256;
 const IDEMPOTENCY_KEY_FLAG: &str = "--idempotency-key";
 const IDEMPOTENCY_KEY_PREFIX_CHARS: usize = 6;
+/// Remaining characters a redacted prefix would hide. Below this, the prefix
+/// would disclose most of the key, so the whole key is masked instead.
+const IDEMPOTENCY_KEY_MIN_HIDDEN_CHARS: usize = 6;
+const REDACTED_IDEMPOTENCY_KEY: &str = "[REDACTED]";
+/// File ceiling disclosed on the writable `/workspace` mount of a write plan.
+const FIXED_PROGRAM_WRITE_MOUNT_MAX_FILES: u32 = 10_000;
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -74,7 +83,17 @@ pub(crate) struct PreparedFixedProgram {
     pub reusable_candidate: Option<GrantScope>,
     pub reusable_coverage: Option<GrantCoverageRequest>,
     pub intent_id: String,
+    /// Approval binding digest over the **post-injection** argv.
     pub argv_digest: SecurityDigest,
+    /// Digest of the **model-supplied argv only**, before any server injection
+    /// (prepend args and `--idempotency-key`). Task 10 must persist THIS digest in
+    /// `program_runs_v1.argv_digest` so `has_succeeded_write_for_argv` cannot be
+    /// bypassed by changing a server-injected idempotency key, while approval
+    /// binding keeps using [`Self::argv_digest`].
+    pub model_argv_digest: SecurityDigest,
+    /// Persisted continuation input with the server-resolved `intent_id` written
+    /// in, so recovery reads the generated intent id instead of re-deriving it.
+    pub normalized_input_json: String,
     pub idempotency_key_prefix: Option<String>,
     pub repeat_reason: Option<String>,
 }
@@ -384,10 +403,17 @@ pub(crate) fn prepare_fixed_program(
     let (subcommand, classification) = match_subcommand_for_program(program, &input.argv)?;
 
     let intent_id = resolve_intent_id(input.intent_id.as_deref())?;
+    let normalized_input_json = normalize_fixed_program_input_json(input_json, &intent_id)?;
     let repeat_reason = input.repeat_reason.clone();
     if classification == ProgramSubcommandClass::Write {
         // `--idempotency-key` is a server-side binding, never a model argument.
         reject_model_supplied_idempotency_flag(&input.argv)?;
+        if let Some(reason) = repeat_reason.as_deref() {
+            ensure!(
+                reason.len() <= MAX_REPEAT_REASON_BYTES,
+                "program.repeat_reason_invalid"
+            );
+        }
     }
     let idempotency_key = match input.idempotency_key.as_deref() {
         Some(key) => {
@@ -414,7 +440,21 @@ pub(crate) fn prepare_fixed_program(
             final_argv.len() <= MAX_FINAL_ARGV_COUNT,
             "program.argv_invalid"
         );
+        // Re-run the model-argv byte cap over the caller argv plus the injected
+        // pair so a large (still valid) key cannot push the child argv past the
+        // same budget that bounded the caller argv.
+        ensure_total_argv_bytes(
+            input
+                .argv
+                .iter()
+                .map(String::as_str)
+                .chain([IDEMPOTENCY_KEY_FLAG, key]),
+        )?;
     }
+    // Two distinct digests: the approval binds the post-injection argv, while
+    // duplicate-write detection uses the model argv so a changed server-injected
+    // idempotency key cannot hide a repeated write.
+    let model_argv_digest = canonical_argv_digest(&input.argv);
     let argv_digest = canonical_argv_digest(&final_argv);
     let (environment, environment_values) = build_environment(program)?;
 
@@ -430,13 +470,32 @@ pub(crate) fn prepare_fixed_program(
         inspect_native_resource_identity(&cwd_canonical, backend)?,
     )?;
     let executable_binding = ResourceBinding::new(exec_display, exec_identity)?;
-    let mounts = vec![MountRule::new(
-        workspace_binding.clone(),
-        "/workspace",
-        MountAccess::ReadOnly,
-        None,
-        None,
-    )?];
+    // Read plans stay byte-identical to v0.30.0: a read-only `/workspace` with no
+    // write quotas. Write plans run host-native with real workspace write
+    // capability, so the disclosed mount must be writable and bounded; otherwise
+    // the operator-facing approval card would understate the risk.
+    let (mounts, policy_revision) = match classification {
+        ProgramSubcommandClass::Read => (
+            vec![MountRule::new(
+                workspace_binding.clone(),
+                "/workspace",
+                MountAccess::ReadOnly,
+                None,
+                None,
+            )?],
+            FIXED_PROGRAM_POLICY_REVISION,
+        ),
+        ProgramSubcommandClass::Write => (
+            vec![MountRule::new(
+                workspace_binding.clone(),
+                "/workspace",
+                MountAccess::ReadWrite,
+                Some(plan_resources.scratch_bytes()),
+                Some(FIXED_PROGRAM_WRITE_MOUNT_MAX_FILES),
+            )?],
+            FIXED_PROGRAM_WRITE_POLICY_REVISION,
+        ),
+    };
 
     let exec = SandboxExecRequest::new(
         final_argv.clone(),
@@ -486,7 +545,7 @@ pub(crate) fn prepare_fixed_program(
     let plan = Arc::new(SandboxExecutionPlan::new(SandboxExecutionPlanInput {
         execution_id: ExecutionIdentity::new(),
         schema_revision: 1,
-        policy_revision: FIXED_PROGRAM_POLICY_REVISION.to_owned(),
+        policy_revision: policy_revision.to_owned(),
         workspace_id: context.workspace_id.clone(),
         session_id: context.session_id.clone(),
         task_id: context.task_id,
@@ -531,7 +590,7 @@ pub(crate) fn prepare_fixed_program(
         let candidate = GrantScope::new(
             GrantScopeInput {
                 schema_revision: 1,
-                policy_revision: FIXED_PROGRAM_POLICY_REVISION.to_owned(),
+                policy_revision: policy_revision.to_owned(),
                 scope: ApprovalScope::Session,
                 session_id: Some(context.session_id.clone()),
                 workspace_id: context.workspace_id.clone(),
@@ -559,7 +618,7 @@ pub(crate) fn prepare_fixed_program(
         let coverage = GrantCoverageRequest {
             presented_grant_scope_digest: candidate.grant_scope_digest().clone(),
             schema_revision: 1,
-            policy_revision: FIXED_PROGRAM_POLICY_REVISION.to_owned(),
+            policy_revision: policy_revision.to_owned(),
             scope: ApprovalScope::Session,
             session_id: Some(context.session_id),
             workspace_id: context.workspace_id,
@@ -594,6 +653,8 @@ pub(crate) fn prepare_fixed_program(
         reusable_coverage,
         intent_id,
         argv_digest,
+        model_argv_digest,
+        normalized_input_json,
         idempotency_key_prefix,
         repeat_reason,
     })
@@ -626,16 +687,32 @@ fn reject_model_supplied_idempotency_flag(argv: &[String]) -> Result<()> {
     Ok(())
 }
 
-/// Redacted approval-safe prefix. Keys too short to keep a partial prefix are
-/// fully masked so the complete key is never disclosed.
+/// Rewrites the input persisted for the pending continuation so the
+/// server-resolved `intent_id` (auto-generated when the model omitted it)
+/// survives into the durable approval/continuation data that Task 10 reads.
+fn normalize_fixed_program_input_json(input_json: &str, intent_id: &str) -> Result<String> {
+    let mut value: serde_json::Value =
+        serde_json::from_str(input_json).context("program.input_invalid")?;
+    let object = value
+        .as_object_mut()
+        .ok_or_else(|| anyhow::anyhow!("program.input_invalid"))?;
+    object.insert(
+        "intent_id".to_owned(),
+        serde_json::Value::String(intent_id.to_owned()),
+    );
+    serde_json::to_string(&value).context("program.input_invalid")
+}
+
+/// Redacted approval-safe prefix. Keys too short to keep a meaningful number of
+/// characters hidden are fully masked, so the complete key is never disclosed
+/// (a 7-character key would otherwise reveal 6 of its characters).
 fn redacted_idempotency_key_prefix(key: &str) -> String {
-    let mut chars = key.chars();
-    let prefix: String = chars.by_ref().take(IDEMPOTENCY_KEY_PREFIX_CHARS).collect();
-    if chars.next().is_some() {
-        format!("{prefix}...")
-    } else {
-        "...".to_owned()
+    let total_chars = key.chars().count();
+    if total_chars < IDEMPOTENCY_KEY_PREFIX_CHARS + IDEMPOTENCY_KEY_MIN_HIDDEN_CHARS {
+        return REDACTED_IDEMPOTENCY_KEY.to_owned();
     }
+    let prefix: String = key.chars().take(IDEMPOTENCY_KEY_PREFIX_CHARS).collect();
+    format!("{prefix}...")
 }
 
 /// Replaces the server-injected idempotency key value with its redacted prefix so
@@ -644,7 +721,7 @@ pub(crate) fn redact_fixed_program_argv_for_display(
     argv: &[String],
     idempotency_key_prefix: Option<&str>,
 ) -> Vec<String> {
-    let redacted = idempotency_key_prefix.unwrap_or("...");
+    let redacted = idempotency_key_prefix.unwrap_or(REDACTED_IDEMPOTENCY_KEY);
     let mut out = Vec::with_capacity(argv.len());
     let mut redact_next = false;
     for token in argv {
@@ -672,7 +749,6 @@ fn validate_model_argv(argv: &[String]) -> Result<()> {
         !argv.is_empty() && argv.len() <= MAX_MODEL_ARGV_COUNT,
         "program.argv_invalid"
     );
-    let mut total_bytes = 0usize;
     for arg in argv {
         ensure!(
             !arg.is_empty()
@@ -680,6 +756,15 @@ fn validate_model_argv(argv: &[String]) -> Result<()> {
                 && !arg.chars().any(char::is_control),
             "program.argv_invalid"
         );
+    }
+    ensure_total_argv_bytes(argv.iter().map(String::as_str))
+}
+
+/// Enforces the total model-argv byte budget. Reused after server-side argument
+/// injection so injection cannot push the child argv past the same ceiling.
+fn ensure_total_argv_bytes<'a>(args: impl IntoIterator<Item = &'a str>) -> Result<()> {
+    let mut total_bytes = 0usize;
+    for arg in args {
         total_bytes = total_bytes
             .checked_add(arg.len())
             .context("program.argv_invalid")?;
@@ -1366,7 +1451,7 @@ mod tests {
         let ttl_policy = ApprovalTtlPolicy::new(600, 3600, 3600).expect("ttl");
         let session_grant = GrantScopeInput {
             schema_revision: 1,
-            policy_revision: FIXED_PROGRAM_POLICY_REVISION.to_owned(),
+            policy_revision: FIXED_PROGRAM_WRITE_POLICY_REVISION.to_owned(),
             scope: ApprovalScope::Session,
             session_id: Some("11111111-1111-4111-8111-111111111111".to_owned()),
             workspace_id: "ws-1".to_owned(),
@@ -1550,7 +1635,8 @@ mod tests {
             "preview leaked the key: {preview:?}"
         );
 
-        // 3. Short keys are fully redacted rather than partially disclosed.
+        // 3. Keys too short to keep `IDEMPOTENCY_KEY_MIN_HIDDEN_CHARS` characters
+        //    hidden are masked entirely: a 7-character key must not disclose 6 of them.
         let short = prepare_fixed_program(
             &opted_in,
             &registry_digest(),
@@ -1558,7 +1644,7 @@ mod tests {
             build_context(&workspace),
         )
         .expect("short supported key");
-        assert_eq!(short.idempotency_key_prefix.as_deref(), Some("..."));
+        assert_eq!(short.idempotency_key_prefix.as_deref(), Some("[REDACTED]"));
         assert!(
             !redact_fixed_program_argv_for_display(
                 short.exec.argv(),
@@ -1569,7 +1655,58 @@ mod tests {
             "short keys must not be disclosed at all"
         );
 
-        // 4. The model cannot smuggle the flag through raw argv: only the server injects it.
+        let seven = prepare_fixed_program(
+            &opted_in,
+            &registry_digest(),
+            &with_key("abcdefg"),
+            build_context(&workspace),
+        )
+        .expect("seven-character supported key");
+        assert_eq!(
+            seven.idempotency_key_prefix.as_deref(),
+            Some("[REDACTED]"),
+            "a 7-character key would disclose 6 of its characters and must be fully masked"
+        );
+        let seven_preview = redact_fixed_program_argv_for_display(
+            seven.exec.argv(),
+            seven.idempotency_key_prefix.as_deref(),
+        );
+        assert!(
+            !seven_preview.iter().any(|arg| arg.contains("abcdef")),
+            "7-character key leaked a prefix: {seven_preview:?}"
+        );
+
+        let twelve = prepare_fixed_program(
+            &opted_in,
+            &registry_digest(),
+            &with_key("abcdefghijkl"),
+            build_context(&workspace),
+        )
+        .expect("twelve-character supported key");
+        assert_eq!(
+            twelve.idempotency_key_prefix.as_deref(),
+            Some("abcdef..."),
+            "keys with at least six hidden characters keep the short prefix"
+        );
+
+        // 4. A key starting with `-` could be parsed as a flag by the child CLI and
+        //    is rejected at admission without echoing its value.
+        let err = prepare_fixed_program(
+            &opted_in,
+            &registry_digest(),
+            &with_key("--token=leak"),
+            build_context(&workspace),
+        )
+        .err()
+        .expect("a flag-looking idempotency key must be rejected")
+        .to_string();
+        assert!(err.contains("program.idempotency_key_invalid"), "got: {err}");
+        assert!(
+            !err.contains("--token=leak"),
+            "rejection must not echo the key: {err}"
+        );
+
+        // 5. The model cannot smuggle the flag through raw argv: only the server injects it.
         let smuggled = serde_json::json!({
             "program_id": "anim",
             "argv": ["shot", "generate", "--idempotency-key", "model-key"],
@@ -1675,6 +1812,238 @@ mod tests {
         assert_eq!(
             repeated.repeat_reason.as_deref(),
             Some("explicit retry after local timeout")
+        );
+    }
+
+    #[test]
+    fn write_plans_disclose_read_write_workspace_mount_and_distinct_policy_revision() {
+        let (_dir, workspace, reg) = write_admission_fixture();
+        let context = build_context(&workspace);
+
+        let write = prepare_fixed_program(
+            &reg,
+            &registry_digest(),
+            &serde_json::json!({
+                "program_id": "anim",
+                "argv": ["shot", "generate", "--shot-id", "s1"]
+            })
+            .to_string(),
+            context.clone(),
+        )
+        .expect("write admission");
+        assert_eq!(write.plan.policy_revision(), FIXED_PROGRAM_WRITE_POLICY_REVISION);
+        assert_ne!(
+            FIXED_PROGRAM_WRITE_POLICY_REVISION, FIXED_PROGRAM_POLICY_REVISION,
+            "write plans must never share the read-only policy revision"
+        );
+        let write_mount = write
+            .plan
+            .mounts()
+            .iter()
+            .find(|mount| mount.target() == "/workspace")
+            .expect("write workspace mount");
+        assert_eq!(write_mount.access(), MountAccess::ReadWrite);
+        assert!(
+            write_mount.max_bytes().is_some_and(|bytes| bytes > 0),
+            "writable mounts require a nonzero byte quota"
+        );
+        assert!(
+            write_mount.max_files().is_some_and(|files| files > 0),
+            "writable mounts require a nonzero file quota"
+        );
+
+        let read = prepare_fixed_program(
+            &reg,
+            &registry_digest(),
+            &serde_json::json!({"program_id": "anim", "argv": ["doctor"]}).to_string(),
+            context,
+        )
+        .expect("read admission");
+        assert_eq!(
+            read.plan.policy_revision(),
+            "v0.30.0-fixed-program-readonly-v1",
+            "read grants must keep the existing policy revision"
+        );
+        let read_mount = read
+            .plan
+            .mounts()
+            .iter()
+            .find(|mount| mount.target() == "/workspace")
+            .expect("read workspace mount");
+        assert_eq!(read_mount.access(), MountAccess::ReadOnly);
+        assert!(read_mount.max_bytes().is_none());
+        assert!(read_mount.max_files().is_none());
+    }
+
+    #[test]
+    fn model_argv_digest_ignores_server_injected_idempotency_key() {
+        let (_dir, workspace, reg) = write_admission_fixture();
+        let mut opted_in = reg.clone();
+        opted_in.supports_idempotency_key = true;
+        let with_key = |key: &str| {
+            serde_json::json!({
+                "program_id": "anim",
+                "argv": ["shot", "generate", "--shot-id", "s1"],
+                "idempotency_key": key
+            })
+            .to_string()
+        };
+        let context = build_context(&workspace);
+        let first = prepare_fixed_program(
+            &opted_in,
+            &registry_digest(),
+            &with_key("idem-aaaaaaaaaaaa"),
+            context.clone(),
+        )
+        .expect("first write");
+        let second = prepare_fixed_program(
+            &opted_in,
+            &registry_digest(),
+            &with_key("idem-bbbbbbbbbbbb"),
+            context,
+        )
+        .expect("second write");
+
+        assert_eq!(
+            first.model_argv_digest, second.model_argv_digest,
+            "changing only the server-injected idempotency key must not change the model digest"
+        );
+        assert_ne!(
+            first.argv_digest, second.argv_digest,
+            "the approval binding digest must keep covering the injected idempotency key"
+        );
+        assert_eq!(
+            first.model_argv_digest,
+            canonical_argv_digest(&[
+                "shot".to_owned(),
+                "generate".to_owned(),
+                "--shot-id".to_owned(),
+                "s1".to_owned()
+            ]),
+            "the model digest covers the model argv only"
+        );
+        assert_ne!(
+            first.model_argv_digest, first.argv_digest,
+            "model digest and approval binding digest are distinct facts"
+        );
+    }
+
+    #[test]
+    fn normalized_continuation_input_carries_the_server_resolved_intent_id() {
+        let (_dir, workspace, reg) = write_admission_fixture();
+        let generated = prepare_fixed_program(
+            &reg,
+            &registry_digest(),
+            &write_input(serde_json::json!({})),
+            build_context(&workspace),
+        )
+        .expect("generated intent id");
+        let persisted: FixedProgramInput =
+            serde_json::from_str(&generated.normalized_input_json).expect("persisted input json");
+        assert_eq!(
+            persisted.intent_id.as_deref(),
+            Some(generated.intent_id.as_str()),
+            "the persisted continuation input must carry the auto-generated intent id"
+        );
+        assert_eq!(persisted.program_id, "anim");
+        assert_eq!(persisted.argv, ["shot", "generate", "--shot-id", "s1"]);
+
+        let supplied = prepare_fixed_program(
+            &reg,
+            &registry_digest(),
+            &write_input(serde_json::json!({"intent_id": "intent_31:shot-3.v1"})),
+            build_context(&workspace),
+        )
+        .expect("supplied intent id");
+        let persisted: FixedProgramInput =
+            serde_json::from_str(&supplied.normalized_input_json).expect("persisted input json");
+        assert_eq!(
+            persisted.intent_id.as_deref(),
+            Some("intent_31:shot-3.v1"),
+            "a supplied intent id must be preserved verbatim"
+        );
+    }
+
+    #[test]
+    fn repeat_reason_is_bounded_in_bytes_and_rejects_oversized_injection() {
+        let (_dir, workspace, reg) = write_admission_fixture();
+        let too_long = "x".repeat(257);
+        let err = prepare_fixed_program(
+            &reg,
+            &registry_digest(),
+            &write_input(serde_json::json!({"repeat_reason": too_long})),
+            build_context(&workspace),
+        )
+        .err()
+        .expect("257-byte repeat_reason must be rejected")
+        .to_string();
+        assert!(err.contains("program.repeat_reason_invalid"), "got: {err}");
+
+        // 128 multi-byte chars are 256 bytes: accepted. 129 are 258 bytes: rejected.
+        let boundary_ok = prepare_fixed_program(
+            &reg,
+            &registry_digest(),
+            &write_input(serde_json::json!({"repeat_reason": "é".repeat(128)})),
+            build_context(&workspace),
+        )
+        .expect("256-byte repeat_reason is within the schema bound");
+        assert_eq!(boundary_ok.repeat_reason.as_deref().map(str::len), Some(256));
+        let boundary_err = prepare_fixed_program(
+            &reg,
+            &registry_digest(),
+            &write_input(serde_json::json!({"repeat_reason": "é".repeat(129)})),
+            build_context(&workspace),
+        )
+        .err()
+        .expect("258-byte repeat_reason must be rejected")
+        .to_string();
+        assert!(
+            boundary_err.contains("program.repeat_reason_invalid"),
+            "got: {boundary_err}"
+        );
+    }
+
+    #[test]
+    fn idempotency_key_injection_reevaluates_the_model_argv_byte_cap() {
+        let (_dir, workspace, reg) = write_admission_fixture();
+        let mut opted_in = reg.clone();
+        opted_in.supports_idempotency_key = true;
+        // Exactly MAX_TOTAL_MODEL_ARGV_BYTES (8192) bytes of model argv.
+        let mut argv: Vec<String> = vec!["shot".to_owned(), "generate".to_owned()];
+        for _ in 0..7 {
+            argv.push("p".repeat(1024));
+        }
+        argv.push("p".repeat(1012));
+        assert_eq!(argv.iter().map(String::len).sum::<usize>(), 8192);
+
+        let without_key = serde_json::json!({"program_id": "anim", "argv": argv}).to_string();
+        prepare_fixed_program(
+            &opted_in,
+            &registry_digest(),
+            &without_key,
+            build_context(&workspace),
+        )
+        .expect("the cap itself stays inclusive");
+
+        let with_key = serde_json::json!({
+            "program_id": "anim",
+            "argv": argv,
+            "idempotency_key": "idem-key-0123456789"
+        })
+        .to_string();
+        let err = prepare_fixed_program(
+            &opted_in,
+            &registry_digest(),
+            &with_key,
+            build_context(&workspace),
+        )
+        .err()
+        .expect("server injection must not push the model argv past the byte cap")
+        .to_string();
+        assert!(err.contains("program.argv_invalid"), "got: {err}");
+        assert!(
+            !err.contains("idem-key-0123456789"),
+            "rejection must not echo the key: {err}"
         );
     }
 

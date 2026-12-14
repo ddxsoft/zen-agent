@@ -170,7 +170,7 @@ impl ToolService {
                     && reg.read_session_grant_allowed,
             },
         )?;
-        self.enforce_fixed_program_write_guards(&session, &input, &prepared)
+        self.enforce_fixed_program_write_guards(&session, &reg.id, &prepared)
             .await?;
         let execution_summary_override = build_fixed_program_approval_summary(
             reg,
@@ -196,7 +196,9 @@ impl ToolService {
                     .provider_tool_call_id
                     .clone()
                     .unwrap_or_else(|| Uuid::new_v4().to_string()),
-                input_json: tool_prompt.input_json.clone(),
+                // Persist the normalized input: it carries the server-resolved
+                // `intent_id` so recovery never has to re-derive it.
+                input_json: prepared.normalized_input_json,
                 completion_mode: completion_mode.to_owned(),
                 sandbox_profile_name: sandbox_profile_name.to_owned(),
                 estimated_tool_units,
@@ -211,13 +213,17 @@ impl ToolService {
     /// Write-only admission guards.
     ///
     /// A `write` is rejected while another write for the same
-    /// `(workspace, session, program)` is in flight, and a `write` whose argv
-    /// digest already succeeded in this scope requires an explicit
+    /// `(workspace, session, program)` is in flight, and a `write` whose model
+    /// argv digest already succeeded in this scope requires an explicit
     /// `repeat_reason`. `read` never reaches either guard.
+    ///
+    /// `program_id` must be the resolved registry id (`reg.id`), not the raw
+    /// input `program_id`, so the lock key and ledger scope always name the
+    /// same program registration the admission resolved.
     async fn enforce_fixed_program_write_guards(
         &self,
         session: &zen_agent_domain::SessionRecord,
-        input: &FixedProgramInput,
+        program_id: &str,
         prepared: &PreparedFixedProgram,
     ) -> Result<()> {
         if prepared.classification != ProgramSubcommandClass::Write {
@@ -228,20 +234,23 @@ impl ToolService {
             !self.deps.program_write_locks.is_write_in_flight(
                 &session.workspace_id,
                 &session_id,
-                &input.program_id,
+                program_id,
             ),
             "program.write_in_flight"
         );
         let Some(store) = self.deps.program_run_store.as_deref() else {
             return Ok(());
         };
+        // Duplicate detection deliberately uses the model argv digest, not the
+        // approval binding digest: a server-injected `--idempotency-key` must not
+        // be able to disguise a repeated write.
         enforce_write_repeat_reason(
             store,
             ProgramWriteScope {
                 workspace_id: &session.workspace_id,
                 session_id: &session_id,
-                program_id: &input.program_id,
-                argv_digest: &prepared.argv_digest,
+                program_id,
+                argv_digest: &prepared.model_argv_digest,
             },
             prepared.classification,
             prepared.repeat_reason.as_deref(),

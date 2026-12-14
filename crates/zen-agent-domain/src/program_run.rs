@@ -13,6 +13,10 @@ use crate::{
 const PROGRAM_RUN_ARGV_DOMAIN_V1: &str = "zen-agent/program-run-argv/v1";
 const MAX_INTENT_ID_BYTES: usize = 128;
 const MAX_IDEMPOTENCY_KEY_BYTES: usize = 128;
+/// Upper bound for the write-only `repeat_reason` text, in bytes (matching the
+/// `native.program.run` input schema). A reason is operator-facing prose, never
+/// a payload carrier.
+pub const MAX_REPEAT_REASON_BYTES: usize = 256;
 
 /// Lifecycle state persisted for one managed program run in `program_runs_v1`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -97,6 +101,9 @@ pub fn validate_idempotency_key(value: &str) -> Result<()> {
     if value.is_empty() || value.len() > MAX_IDEMPOTENCY_KEY_BYTES {
         bail!("idempotency_key must contain 1..={MAX_IDEMPOTENCY_KEY_BYTES} bytes");
     }
+    if value.starts_with('-') {
+        bail!("idempotency_key must not start with '-'");
+    }
     if value.trim() != value {
         bail!("idempotency_key must not have leading or trailing whitespace");
     }
@@ -156,6 +163,10 @@ mod tests {
         assert!(validate_idempotency_key("idem-key-001").is_ok());
         assert!(validate_idempotency_key("   ").is_err());
         assert!(validate_idempotency_key("bad\nline").is_err());
+        // A leading `-` would be parsed as a flag by the child CLI, so keys that
+        // look like flags (e.g. a leaked `--token=...`) must never be forwarded.
+        assert!(validate_idempotency_key("-k").is_err());
+        assert!(validate_idempotency_key("--token=leak").is_err());
 
         let d1 = canonical_argv_digest(&["--json".into(), "shot".into(), "generate".into()]);
         let d2 = canonical_argv_digest(&["--json".into(), "shot".into(), "generate".into()]);

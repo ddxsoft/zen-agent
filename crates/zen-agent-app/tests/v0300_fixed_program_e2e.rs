@@ -281,7 +281,12 @@ async fn run_fixed_program_with_ingress(
     };
 
     let task_id = if let Some(req_id) = submitted.approval_request_id.clone() {
-        let scope = approve_scope.expect("approval required but approve_scope was None");
+        let scope = approve_scope.unwrap_or_else(|| {
+            panic!(
+                "`{program_id}` unexpectedly required approval (argv: {argv:?}); \
+                 pass an explicit approve_scope only when a prompt is expected"
+            )
+        });
         let approved = Box::pin(app.task().respond_approval_from_ingress(
             req_id,
             "approve".to_owned(),
@@ -551,22 +556,44 @@ async fn e2e_prepend_args_denied_flags_write_disabled_tamper_and_config_dir_in_w
     let session = app.session().start_session().await?;
     let ingress = local_ingress();
 
-    // 1. prepend_args ("--json") is automatically prepended.
-    let (_, _, ok_out, err) = run_fixed_program_with_ingress(
+    // 1. prepend_args ("--json") is automatically prepended. Approving `Session`
+    //    establishes a reusable read grant in this session for the §8.1 write case.
+    let (first_submitted, _, ok_out, err) = run_fixed_program_with_ingress(
         &app,
         &session.session_id,
         ingress.clone(),
         "anim",
         vec!["doctor"],
-        Some(ApprovalScope::Once),
+        Some(ApprovalScope::Session),
     )
     .await?;
     assert!(err.is_empty(), "{err}");
+    assert!(
+        first_submitted.unwrap().approval_request_id.is_some(),
+        "the first read must ask for approval"
+    );
     let ok_out = ok_out.expect("doctor out");
     let echoed_args = ok_out["envelope"]["data"]["args"]
         .as_array()
         .expect("data.args");
     assert_eq!(echoed_args[0], "--json");
+
+    // 1b. That read `Session` grant is now active in the same session.
+    let (reuse_submitted, _, reuse_out, reuse_err) = run_fixed_program_with_ingress(
+        &app,
+        &session.session_id,
+        ingress.clone(),
+        "anim",
+        vec!["doctor"],
+        None,
+    )
+    .await?;
+    assert!(reuse_err.is_empty(), "{reuse_err}");
+    assert!(
+        reuse_submitted.unwrap().approval_request_id.is_none(),
+        "a repeated read must reuse the approved Session grant without a prompt"
+    );
+    assert_eq!(reuse_out.expect("reuse output")["outcome"], "succeeded");
 
     // 2. Denied flag after `--` -> program.flag_denied.
     let (_, _, flag_out, flag_err) = run_fixed_program_with_ingress(
@@ -581,18 +608,149 @@ async fn e2e_prepend_args_denied_flags_write_disabled_tamper_and_config_dir_in_w
     let flag_text = format!("{flag_out:?} {flag_err}");
     assert!(flag_text.contains("program.flag_denied"), "{flag_text}");
 
-    // 3. Write subcommand (`shot generate`) -> program.write_disabled.
-    let (_, _, write_out, write_err) = run_fixed_program_with_ingress(
-        &app,
-        &session.session_id,
+    // 3. Spec §8.1: with an existing read `Session` grant in this same session, a
+    //    `write` must still raise a FRESH `Once`-only approval — no Session scope
+    //    is offered and no reusable grant is reused.
+    let pending_write = Box::pin(app.session().submit_prompt_from_ingress(
+        SubmitPromptInput {
+            session_id: session.session_id.clone(),
+            turn_id: None,
+            prompt_text: format!(
+                "tool:native.program.run {}",
+                json!({"program_id": "anim", "argv": ["shot", "generate"]})
+            ),
+            skill_names: vec![],
+        },
         ingress.clone(),
-        "anim",
-        vec!["shot", "generate"],
-        None,
-    )
+    ))
     .await?;
-    let write_text = format!("{write_out:?} {write_err}");
-    assert!(write_text.contains("program.write_disabled"), "{write_text}");
+    assert_eq!(
+        pending_write.task_lifecycle_state, "WAITING_APPROVAL",
+        "a write must never be auto-approved by a read Session grant"
+    );
+    let write_req_id = pending_write
+        .approval_request_id
+        .clone()
+        .expect("write admission must request approval");
+    let write_snapshot = app
+        .task()
+        .get_approval_request(write_req_id.clone())
+        .await?
+        .expect("persisted write approval request");
+    let write_approval = write_snapshot
+        .sandbox_approval
+        .as_ref()
+        .expect("sandbox approval protocol");
+    // `ApproveOnce` mode is what makes `Session` illegal here: `Approve` would
+    // advertise it. Assert the runtime-visible consequences of that mode.
+    assert_eq!(write_approval.requested_scope, ApprovalScope::Once);
+    assert_eq!(
+        write_approval.legal_scopes,
+        BTreeSet::from([ApprovalScope::Once]),
+        "write approvals must be Once-only"
+    );
+    assert!(
+        !write_approval.legal_scopes.contains(&ApprovalScope::Session),
+        "write approvals must never offer a Session scope"
+    );
+    assert!(
+        write_approval
+            .risks
+            .iter()
+            .any(|risk| risk == "workspace_write"),
+        "the approval card must disclose WorkspaceWrite: {:?}",
+        write_approval.risks
+    );
+    assert_eq!(
+        write_approval.policy_revision, "v0.30.1-fixed-program-write-v1",
+        "write approvals must use the writable policy revision"
+    );
+    assert!(
+        write_approval
+            .execution_summary
+            .argument_shape_json
+            .contains("\"classification\":\"write\""),
+        "approval summary must bind classification=write: {}",
+        write_approval.execution_summary.argument_shape_json
+    );
+    assert!(
+        write_approval
+            .execution_summary
+            .mount_summary_json
+            .contains("read_write"),
+        "write approval must disclose a writable /workspace mount: {}",
+        write_approval.execution_summary.mount_summary_json
+    );
+    assert!(
+        !write_approval
+            .execution_summary
+            .mount_summary_json
+            .contains("read_only"),
+        "write approval must not claim a read-only mount: {}",
+        write_approval.execution_summary.mount_summary_json
+    );
+    assert!(
+        write_approval.reusable_scope_summary.is_none(),
+        "write approvals must not advertise any reusable scope"
+    );
+
+    let write_approval_response = Box::pin(app.task().respond_approval_from_ingress(
+        write_req_id,
+        "approve".to_owned(),
+        "e2e approve write once".to_owned(),
+        RespondApprovalOptions {
+            requested_scope: Some(ApprovalScope::Once),
+            ..Default::default()
+        },
+        ingress.clone(),
+    ))
+    .await;
+
+    // Dispatch is still closed for `write` until Task 10 wires the approved
+    // continuation: the child is never spawned, so no write effect can happen.
+    // The foreground failure is surfaced as the approval response error...
+    let write_exec_err = write_approval_response
+        .err()
+        .expect("an approved write must stay fail-closed until Task 10")
+        .to_string();
+    assert!(
+        write_exec_err.contains("program.write_disabled")
+            || write_exec_err.contains("approval.execution_admission_denied"),
+        "write dispatch must stay fail-closed until Task 10: {write_exec_err}"
+    );
+
+    // ...and the failed tool call is still recorded, never as a successful
+    // `fixed_program_result/v1` write result.
+    let post_approval_events = app
+        .session()
+        .list_runtime_events_after(session.session_id.clone(), 0)
+        .await?;
+    let write_completed = post_approval_events
+        .into_iter()
+        .rev()
+        .find(|event| {
+            event.event_kind == "ToolCallCompleted"
+                && serde_json::from_str::<ToolCallCompletedPayload>(&event.payload_json).is_ok_and(
+                    |payload| {
+                        payload.task_id == pending_write.task_id
+                            && payload.tool_name.starts_with("native.program.run")
+                    },
+                )
+        })
+        .expect("approved write must record a ToolCallCompleted outcome");
+    let write_payload: ToolCallCompletedPayload =
+        serde_json::from_str(&write_completed.payload_json)?;
+    let write_out: Value = serde_json::from_str(&write_payload.output_json)?;
+    let write_text = write_out.to_string();
+    assert!(
+        !write_text.contains("fixed_program_result/v1"),
+        "a rejected write must never project a fixed program result: {write_text}"
+    );
+    assert!(
+        write_text.contains("program.write_disabled")
+            || write_text.contains("approval.execution_admission_denied"),
+        "the failed write tool call must record the fail-closed reason: {write_text}"
+    );
 
     // 4. `config_dir` inside workspace -> program.config_dir_in_workspace.
     let (_, _, cfg_out, cfg_err) = run_fixed_program_with_ingress(
