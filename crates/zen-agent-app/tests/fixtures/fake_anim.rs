@@ -1,3 +1,18 @@
+//! Zero-dependency fake `anim` CLI fixture for the `FixedProgram` E2E suites.
+//!
+//! On top of the original v0.30.0/v0.30.1 behavior this fixture accepts:
+//!
+//! * `--emit-bytes <N>`: emits exactly `N` bytes of deterministic,
+//!   greppable `anim-bulk-line-<n>` text. On the JSON-envelope paths the bulk
+//!   text lands in `data.output` (so the envelope stays valid JSON); on
+//!   `raw-echo` it is written verbatim to stdout.
+//! * `--emit-secret-sentinel`: mixes the fixed sentinel
+//!   [`OFFLOAD_SECRET_SENTINEL`] into two stdout bulk lines (when
+//!   `--emit-bytes` is used) and one stderr line. A v0.30.2 large-output
+//!   offload test registers that literal as the `animation.token` secret so
+//!   the redaction path has a known value to scrub before the 500 KiB
+//!   artifact is persisted.
+
 use std::env;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
@@ -5,6 +20,11 @@ use std::path::Path;
 use std::process;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
+
+/// Known secret sentinel used by the v0.30.2 large-output offload E2E test.
+const OFFLOAD_SECRET_SENTINEL: &str = "zen-v0302-offload-secret-sentinel";
+/// Fixed opening marker of every bulk line.
+const BULK_MARKER: &str = "anim-bulk-line";
 
 fn json_escape(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len() + 2);
@@ -36,6 +56,63 @@ fn json_string_array(items: &[String]) -> String {
     }
     out.push(']');
     out
+}
+
+/// Builds exactly `total` bytes of verifiable bulk text.
+///
+/// The content is ASCII-only, so `String::len()` is the byte length. When a
+/// `sentinel` is supplied it is injected into the first two lines (the bulk is
+/// never truncated below them). Without a sentinel the returned string is
+/// exactly `total` bytes long and newline-terminated whenever `total >= 2`.
+fn bulk_text(total: u64, sentinel: Option<&str>) -> String {
+    if total == 0 {
+        return String::new();
+    }
+    let mut out = String::with_capacity(total as usize + 160);
+    let mut idx: u64 = 0;
+    let sentinel_end = if let Some(sentinel) = sentinel {
+        for _ in 0..2 {
+            out.push_str(&format!("{BULK_MARKER}-{idx:06} secret={sentinel}\n"));
+            idx += 1;
+        }
+        out.len() as u64
+    } else {
+        0
+    };
+    while (out.len() as u64) < total {
+        out.push_str(&format!(
+            "{BULK_MARKER}-{idx:06} payload=0123456789abcdef0123456789abcdef\n"
+        ));
+        idx += 1;
+    }
+    let target = total.max(sentinel_end);
+    if (out.len() as u64) > target {
+        out.truncate(target as usize);
+        if !out.ends_with('\n') {
+            out.pop();
+            out.push('\n');
+        }
+    }
+    out
+}
+
+/// Writes raw bytes to stdout, ignoring a closed consumer (broken pipe).
+fn write_stdout_raw(text: &str) {
+    let stdout = io::stdout();
+    let mut lock = stdout.lock();
+    let _ = lock.write_all(text.as_bytes());
+    let _ = lock.flush();
+}
+
+/// Optional `data.output` JSON member carrying the `--emit-bytes` bulk text.
+fn output_field(emit_bytes: u64, sentinel: Option<&str>) -> String {
+    if emit_bytes == 0 {
+        return String::new();
+    }
+    format!(
+        ",\"output\":{}",
+        json_escape(&bulk_text(emit_bytes, sentinel))
+    )
 }
 
 fn status_for_exit_code(code: i32) -> &'static str {
@@ -199,6 +276,8 @@ fn main() {
     let mut status_override: Option<String> = None;
     let mut string_next = false;
     let mut hang_ms: u64 = 0;
+    let mut emit_bytes: u64 = 0;
+    let mut emit_secret_sentinel = false;
     let mut has_idempotency_key = false;
     let mut positional: Vec<String> = Vec::new();
 
@@ -239,6 +318,17 @@ fn main() {
             } else {
                 idx += 1;
             }
+        } else if arg == "--emit-secret-sentinel" {
+            emit_secret_sentinel = true;
+            idx += 1;
+        } else if let Some(val) = arg.strip_prefix("--emit-bytes=") {
+            emit_bytes = val.parse::<u64>().unwrap_or(0);
+            idx += 1;
+        } else if arg == "--emit-bytes" {
+            if let Some(next) = raw_args.get(idx + 1) {
+                emit_bytes = next.parse::<u64>().unwrap_or(0);
+            }
+            idx += 2;
         } else if arg.starts_with("--idempotency-key=") {
             has_idempotency_key = true;
             idx += 1;
@@ -253,9 +343,23 @@ fn main() {
 
     let sub0 = positional.first().map(String::as_str).unwrap_or_default();
     let sub1 = positional.get(1).map(String::as_str).unwrap_or_default();
+    let sentinel = if emit_secret_sentinel {
+        Some(OFFLOAD_SECRET_SENTINEL)
+    } else {
+        None
+    };
+    // One stderr occurrence of the known sentinel, independent of the chosen
+    // subcommand, so the offload redaction test always has a stderr sample.
+    if let Some(sentinel) = sentinel {
+        eprintln!("stderr-secret={sentinel}");
+        let _ = io::stderr().flush();
+    }
 
     if sub0 == "raw-echo" {
         println!("PLAIN_NON_JSON_OUTPUT");
+        if emit_bytes > 0 {
+            write_stdout_raw(&bulk_text(emit_bytes, sentinel));
+        }
         let _ = io::stdout().flush();
         process::exit(exit_code);
     }
@@ -266,9 +370,10 @@ fn main() {
         let _ = io::stderr().flush();
         if has_json {
             let envelope = format!(
-                "{{\"schemaVersion\":\"animation.cli.result/v1\",\"status\":\"succeeded\",\"data\":{{\"echo\":{},\"args\":{}}},\"firstBlocker\":null,\"error\":null,\"nextActions\":[{{\"command\":\"anim\",\"args\":[\"pipeline\",\"status\"]}}]}}",
+                "{{\"schemaVersion\":\"animation.cli.result/v1\",\"status\":\"succeeded\",\"data\":{{\"echo\":{},\"args\":{}{}}},\"firstBlocker\":null,\"error\":null,\"nextActions\":[{{\"command\":\"anim\",\"args\":[\"pipeline\",\"status\"]}}]}}",
                 json_escape(&secret),
                 json_string_array(&raw_args),
+                output_field(emit_bytes, sentinel),
             );
             println!("{envelope}");
             let _ = io::stdout().flush();
@@ -331,12 +436,13 @@ fn main() {
             std::thread::sleep(Duration::from_millis(hang_ms));
         }
         let envelope = format!(
-            "{{\"schemaVersion\":\"animation.cli.result/v1\",\"status\":\"succeeded\",\"data\":{{\"pipelineId\":{},\"localOperationId\":{},\"paidSubmitCount\":{},\"idempotencyKeyProvided\":{},\"args\":{}}},\"firstBlocker\":null,\"error\":null,\"nextActions\":[{{\"command\":\"anim\",\"args\":[\"pipeline\",\"reconcile\"]}}]}}",
+            "{{\"schemaVersion\":\"animation.cli.result/v1\",\"status\":\"succeeded\",\"data\":{{\"pipelineId\":{},\"localOperationId\":{},\"paidSubmitCount\":{},\"idempotencyKeyProvided\":{},\"args\":{}{}}},\"firstBlocker\":null,\"error\":null,\"nextActions\":[{{\"command\":\"anim\",\"args\":[\"pipeline\",\"reconcile\"]}}]}}",
             json_escape(&state.pipeline_id),
             json_escape(&state.local_operation_id),
             state.paid_submit_count,
             state.idempotency_key_provided,
             json_string_array(&raw_args),
+            output_field(emit_bytes, sentinel),
         );
         println!("{envelope}");
         let _ = io::stdout().flush();
@@ -400,10 +506,11 @@ fn main() {
         "[{\"command\":\"anim\",\"args\":[\"pipeline\",\"status\"]}]"
     };
     let envelope = format!(
-        "{{\"schemaVersion\":\"animation.cli.result/v1\",\"status\":{},\"data\":{{\"args\":{},\"exitCode\":{}}},\"firstBlocker\":{},\"error\":{},\"nextActions\":{}}}",
+        "{{\"schemaVersion\":\"animation.cli.result/v1\",\"status\":{},\"data\":{{\"args\":{},\"exitCode\":{}{}}},\"firstBlocker\":{},\"error\":{},\"nextActions\":{}}}",
         json_escape(status),
         json_string_array(&raw_args),
         exit_code,
+        output_field(emit_bytes, sentinel),
         first_blocker,
         error_json,
         next_actions,
