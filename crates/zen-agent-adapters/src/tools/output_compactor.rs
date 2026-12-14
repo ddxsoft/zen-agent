@@ -17,6 +17,10 @@ const ENVELOPE_FIELD_CAP_BYTES: usize = 8 * 1024;
 const ENVELOPE_METADATA_CAP_BYTES: usize = 4 * 1024;
 /// Cap for `fixed_program_result/v1` `stdout_prefix` and `stderr_tail`.
 const FIXED_PROGRAM_STREAM_CAP_BYTES: usize = 2048;
+/// Cap for one `fixed_program_result/v1` `link.fields` value. Larger values are
+/// the only payload the over-budget squeeze may drop: `link` identity keys and
+/// `run_id`/`intent_id`/`recovery_of`/`next_read`/`outcome` are never trimmed.
+const FIXED_PROGRAM_LINK_FIELD_CAP_BYTES: usize = 1024;
 
 #[derive(Debug, Default, Clone)]
 pub struct BuiltinToolOutputCompactor;
@@ -133,7 +137,7 @@ pub fn reduce_tool_output_projection(
     if tool_name == "native.program.run" || tool_name.starts_with("native.program.run:") {
         if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(original_output_json) {
             if let Some((tier, rule, compacted)) =
-                fixed_program_result_envelope(original_output_json, &parsed)
+                fixed_program_result_envelope(original_output_json, &parsed, budget)
             {
                 return Ok((tier, rule, compacted, None));
             }
@@ -484,6 +488,7 @@ fn truncate_utf8_tail_bytes(value: &str, max_bytes: usize) -> String {
 fn fixed_program_result_envelope(
     original_output_json: &str,
     parsed: &serde_json::Value,
+    budget: usize,
 ) -> Option<(ToolOutputReductionTier, ToolOutputCompactionRule, String)> {
     if parsed.get("contract_kind").and_then(|v| v.as_str()) != Some("fixed_program_result/v1") {
         return None;
@@ -537,6 +542,12 @@ fn fixed_program_result_envelope(
         _ => {}
     }
 
+    // Over-budget squeeze: `link.fields` is the only mutable payload. The link
+    // identity keys and the run/outcome fields must survive verbatim.
+    if trim_fixed_program_link_fields(&mut out, budget) {
+        changed = true;
+    }
+
     if changed {
         Some((
             ToolOutputReductionTier::RuleCompaction,
@@ -550,6 +561,55 @@ fn fixed_program_result_envelope(
             original_output_json.to_owned(),
         ))
     }
+}
+
+fn fixed_program_result_serialized_len(out: &serde_json::Map<String, serde_json::Value>) -> usize {
+    serde_json::to_string(out).map_or(usize::MAX, |text| text.len())
+}
+
+/// Trims only `link.fields` when a `fixed_program_result/v1` projection exceeds
+/// the configured budget. `run_id`, `intent_id`, `recovery_of`,
+/// `write_in_flight`, and the `link` identity keys (`schemaVersion`, `intentId`,
+/// `lastObservation`, `nextRead`) are retained.
+fn trim_fixed_program_link_fields(
+    out: &mut serde_json::Map<String, serde_json::Value>,
+    budget: usize,
+) -> bool {
+    if fixed_program_result_serialized_len(out) <= budget {
+        return false;
+    }
+    let mut trimmed = false;
+    {
+        let Some(serde_json::Value::Object(link)) = out.get_mut("link") else {
+            return false;
+        };
+        let Some(serde_json::Value::Object(fields)) = link.get_mut("fields") else {
+            return false;
+        };
+        if fields.is_empty() {
+            return false;
+        }
+        let oversized: Vec<String> = fields
+            .iter()
+            .filter(|(_, value)| value.to_string().len() > FIXED_PROGRAM_LINK_FIELD_CAP_BYTES)
+            .map(|(key, _)| key.clone())
+            .collect();
+        for key in oversized {
+            fields.remove(&key);
+            trimmed = true;
+        }
+    }
+    if fixed_program_result_serialized_len(out) > budget {
+        if let Some(serde_json::Value::Object(link)) = out.get_mut("link") {
+            if let Some(serde_json::Value::Object(fields)) = link.get_mut("fields") {
+                if !fields.is_empty() {
+                    fields.clear();
+                    trimmed = true;
+                }
+            }
+        }
+    }
+    trimmed
 }
 
 fn skill_reference_result_envelope(
@@ -1706,6 +1766,105 @@ mod tests {
         let content = projected["content"].as_str().unwrap();
         assert_eq!(projected["returned_bytes"].as_u64().unwrap() as usize, content.len());
         assert!(content.chars().all(|c| c == '字'));
+        Ok(())
+    }
+
+    #[test]
+    fn fixed_program_result_retains_run_link_and_outcome_fields_when_squeezed() -> Result<()> {
+        let mut link_fields = serde_json::Map::new();
+        for index in 0..128 {
+            link_fields.insert(
+                format!("field_{index:03}"),
+                serde_json::json!("x".repeat(1024)),
+            );
+        }
+        let output = serde_json::json!({
+            "contract_kind": "fixed_program_result/v1",
+            "program_id": "anim",
+            "subcommand": "shot generate",
+            "classification": "write",
+            "outcome": "outcome_unknown",
+            "reason_code": "program.timed_out",
+            "exit_code": 124,
+            "timed_out": true,
+            "envelope": {"schemaVersion": "animation.cli.result/v1", "status": "ok"},
+            "next_read": "pipeline reconcile",
+            "stdout_prefix": null,
+            "stderr_tail": "",
+            "stdout_bytes": 0,
+            "stdout_truncated": false,
+            "stderr_truncated": false,
+            "redacted_secret_count": 0,
+            "elapsed_ms": 60_000,
+            "network_isolation": "none",
+            "registry_digest": "sha256:abc",
+            "run_id": "run_9",
+            "intent_id": "intent_9",
+            "recovery_of": "run_8",
+            "link": {
+                "schemaVersion": "animation.zen.link/v1",
+                "intentId": "intent_9",
+                "zenSessionId": "session_3",
+                "workspaceRef": "workspace_q",
+                "fields": link_fields,
+                "lastObservation": "outcome_unknown",
+                "nextRead": "pipeline reconcile",
+                "unresolvedFields": []
+            },
+            "write_in_flight": true
+        })
+        .to_string();
+        assert!(output.len() > 128 * 1024);
+
+        let res = project(
+            "native.program.run:anim:write",
+            &output,
+            ContextReductionPolicy {
+                new_reduction_stages_enabled: true,
+                tool_result_budget_bytes: 4096,
+                deterministic_tool_rules_enabled: true,
+                ..ContextReductionPolicy::default()
+            },
+        )?;
+        assert!(
+            res.projected_output_json.len() < output.len(),
+            "over-budget projection must actually shrink"
+        );
+        assert_eq!(res.tier, "rule_compaction");
+        let projected: serde_json::Value = serde_json::from_str(&res.projected_output_json)?;
+        assert_eq!(
+            projected["contract_kind"],
+            serde_json::json!("fixed_program_result/v1")
+        );
+        assert_eq!(projected["run_id"], serde_json::json!("run_9"));
+        assert_eq!(projected["intent_id"], serde_json::json!("intent_9"));
+        assert_eq!(projected["recovery_of"], serde_json::json!("run_8"));
+        assert_eq!(projected["write_in_flight"], serde_json::json!(true));
+        assert_eq!(projected["outcome"], serde_json::json!("outcome_unknown"));
+        assert_eq!(
+            projected["next_read"],
+            serde_json::json!("pipeline reconcile")
+        );
+        assert_eq!(
+            projected["link"]["schemaVersion"],
+            serde_json::json!("animation.zen.link/v1")
+        );
+        assert_eq!(projected["link"]["intentId"], serde_json::json!("intent_9"));
+        assert_eq!(
+            projected["link"]["lastObservation"],
+            serde_json::json!("outcome_unknown")
+        );
+        assert_eq!(
+            projected["link"]["nextRead"],
+            serde_json::json!("pipeline reconcile")
+        );
+        assert!(
+            projected["link"]["fields"]
+                .as_object()
+                .expect("trimmed fields object")
+                .is_empty(),
+            "over-budget squeeze may trim link.fields but must keep the link identity"
+        );
         Ok(())
     }
 }

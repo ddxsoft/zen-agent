@@ -1,10 +1,11 @@
 //! Declarative stdout envelope projection, exit code mapping, and `nextActions` extraction.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use zen_agent_domain::{
-    ProgramEnvelopeMode, ProgramOutcome, ProgramRegistration, ProgramSubcommandClass,
-    SecurityDigest,
+    ProgramEnvelopeMode, ProgramOutcome, ProgramRegistration, ProgramRunLink,
+    ProgramSubcommandClass, SecurityDigest,
 };
 
 use crate::{
@@ -25,6 +26,20 @@ pub(crate) struct FixedProgramProjectionInput<'a> {
     pub stderr_truncated: bool,
     pub redacted_secret_count: usize,
     pub elapsed_ms: u64,
+    /// Managed run identifier, absent for unmanaged projections.
+    pub run_id: Option<&'a str>,
+    /// Caller-declared intent that a recovery run must repeat verbatim.
+    pub intent_id: Option<&'a str>,
+    /// Prior ambiguous run this execution reconciles, when applicable.
+    pub recovery_of: Option<&'a str>,
+    /// Session that owns the run, required to synthesize a `ProgramRunLink`.
+    pub session_id: Option<&'a str>,
+    /// Workspace that owns the run, required to synthesize a `ProgramRunLink`.
+    pub workspace_id: Option<&'a str>,
+    /// True when cancellation interrupted the child execution.
+    pub interrupted: bool,
+    /// True when a write execution was still in flight at projection time.
+    pub write_in_flight: bool,
 }
 
 const STREAM_CAP_BYTES: usize = 2048;
@@ -49,6 +64,7 @@ pub(crate) fn project_fixed_program_result(
     };
 
     let mut envelope = serde_json::Value::Null;
+    let mut parsed_envelope: Option<serde_json::Value> = None;
     let mut next_read: Option<String> = None;
     let mut stdout_prefix: Option<String> = None;
 
@@ -71,6 +87,7 @@ pub(crate) fn project_fixed_program_result(
                     if schema_ok {
                         envelope = extract_projected_envelope(&parsed, contract);
                         next_read = extract_next_read(reg, &parsed);
+                        parsed_envelope = Some(parsed);
                     } else {
                         if !input.timed_out {
                             outcome = ProgramOutcome::Failed;
@@ -89,6 +106,42 @@ pub(crate) fn project_fixed_program_result(
             }
         }
     }
+
+    // Classification convergence: a timed-out write may already have mutated
+    // remote state, so it must not masquerade as a local timeout. Cancellation
+    // converges to `interrupted` for both classes, but only a write needs a
+    // reconcile hint because only writes can leave ambiguous state behind.
+    if input.timed_out && input.classification == ProgramSubcommandClass::Write {
+        outcome = ProgramOutcome::OutcomeUnknown;
+        reason_code = Some("program.timed_out");
+        next_read = reg.reconcile_subcommand.clone();
+    } else if input.interrupted {
+        outcome = ProgramOutcome::Interrupted;
+        reason_code = Some("program.interrupted");
+        if input.classification == ProgramSubcommandClass::Write {
+            next_read = next_read.or_else(|| reg.reconcile_subcommand.clone());
+        }
+    }
+
+    let link = match (
+        parsed_envelope.as_ref(),
+        input.intent_id,
+        input.session_id,
+        input.workspace_id,
+    ) {
+        (Some(parsed), Some(intent_id), Some(session_id), Some(workspace_id)) => {
+            extract_program_run_link(
+                reg,
+                Some(parsed),
+                intent_id,
+                session_id,
+                workspace_id,
+                outcome,
+                next_read.as_deref(),
+            )
+        }
+        _ => None,
+    };
 
     let stderr_tail = utf8_tail_suffix(input.stderr, STREAM_CAP_BYTES);
 
@@ -112,6 +165,73 @@ pub(crate) fn project_fixed_program_result(
         "elapsed_ms": input.elapsed_ms,
         "network_isolation": "none",
         "registry_digest": input.registry_digest.as_str(),
+        "run_id": input.run_id,
+        "intent_id": input.intent_id,
+        "recovery_of": input.recovery_of,
+        "link": link,
+        "write_in_flight": input.write_in_flight,
+    })
+}
+
+/// Synthesizes the declarative `ProgramRunLink` for one managed run.
+///
+/// Configured RFC 6901 pointers are resolved against the raw JSON envelope.
+/// Only `String`, `Number`, and `Bool` values are copied verbatim; missing
+/// pointers and `Null`/array/object values are never guessed or coerced. Those
+/// fields project as `null` and their names are recorded in `unresolved_fields`
+/// in `link_fields` iteration order.
+pub(crate) fn extract_program_run_link(
+    registration: &ProgramRegistration,
+    envelope: Option<&serde_json::Value>,
+    intent_id: &str,
+    zen_session_id: &str,
+    workspace_ref: &str,
+    last_observation: ProgramOutcome,
+    next_read: Option<&str>,
+) -> Option<ProgramRunLink> {
+    if registration.contract.envelope_mode != ProgramEnvelopeMode::JsonEnvelope {
+        return None;
+    }
+    let schema_version = registration.link_schema_version.as_deref()?;
+    if registration.link_fields.is_empty() {
+        return None;
+    }
+    let parsed = envelope?;
+
+    let mut fields = BTreeMap::new();
+    let mut unresolved_fields: Vec<String> = Vec::new();
+    for (name, pointer) in &registration.link_fields {
+        let resolved = parsed.pointer(pointer).filter(|value| {
+            matches!(
+                value,
+                serde_json::Value::String(_)
+                    | serde_json::Value::Number(_)
+                    | serde_json::Value::Bool(_)
+            )
+        });
+        match resolved {
+            Some(value) => {
+                fields.insert(name.clone(), value.clone());
+            }
+            None => {
+                if !unresolved_fields.contains(name) {
+                    unresolved_fields.push(name.clone());
+                }
+                fields.insert(name.clone(), serde_json::Value::Null);
+            }
+        }
+    }
+
+    Some(ProgramRunLink {
+        schema_version: schema_version.to_owned(),
+        intent_id: intent_id.to_owned(),
+        zen_session_id: zen_session_id.to_owned(),
+        workspace_ref: workspace_ref.to_owned(),
+        fields,
+        last_observation: last_observation.as_str().to_owned(),
+        next_read: next_read.map(ToOwned::to_owned),
+        unresolved_fields,
+        last_recovery_run_id: None,
     })
 }
 
@@ -298,6 +418,13 @@ pub(crate) fn project_coordinated_fixed_program_result(
         stderr_truncated: coordinated.output.truncated(),
         redacted_secret_count: coordinated.output.redacted_secret_count(),
         elapsed_ms,
+        run_id: None,
+        intent_id: None,
+        recovery_of: None,
+        session_id: None,
+        workspace_id: None,
+        interrupted: coordinated.output.interrupted(),
+        write_in_flight: false,
     })
 }
 
@@ -406,6 +533,13 @@ mod tests {
             stderr_truncated: false,
             redacted_secret_count: 1,
             elapsed_ms: 42,
+            run_id: None,
+            intent_id: None,
+            recovery_of: None,
+            session_id: None,
+            workspace_id: None,
+            interrupted: false,
+            write_in_flight: false,
         });
 
         assert_eq!(projected["contract_kind"], "fixed_program_result/v1");
@@ -441,6 +575,13 @@ mod tests {
             stderr_truncated: false,
             redacted_secret_count: 0,
             elapsed_ms: 10,
+            run_id: None,
+            intent_id: None,
+            recovery_of: None,
+            session_id: None,
+            workspace_id: None,
+            interrupted: false,
+            write_in_flight: false,
         });
 
         assert_eq!(projected["outcome"], "approval_required");
@@ -475,6 +616,13 @@ mod tests {
                 stderr_truncated: false,
                 redacted_secret_count: 0,
                 elapsed_ms: 5,
+                run_id: None,
+                intent_id: None,
+                recovery_of: None,
+                session_id: None,
+                workspace_id: None,
+                interrupted: false,
+                write_in_flight: false,
             });
             assert_eq!(projected["outcome"], expected, "exit_code={code}");
         }
@@ -492,6 +640,13 @@ mod tests {
             stderr_truncated: false,
             redacted_secret_count: 0,
             elapsed_ms: 60_000,
+            run_id: None,
+            intent_id: None,
+            recovery_of: None,
+            session_id: None,
+            workspace_id: None,
+            interrupted: false,
+            write_in_flight: false,
         });
         assert_eq!(timed_out["outcome"], "local_timeout");
         assert_eq!(timed_out["timed_out"], true);
@@ -513,6 +668,13 @@ mod tests {
             stderr_truncated: false,
             redacted_secret_count: 0,
             elapsed_ms: 8,
+            run_id: None,
+            intent_id: None,
+            recovery_of: None,
+            session_id: None,
+            workspace_id: None,
+            interrupted: false,
+            write_in_flight: false,
         });
         assert_eq!(non_json["outcome"], "failed");
         assert_eq!(non_json["reason_code"], "program.invalid_envelope");
@@ -537,6 +699,13 @@ mod tests {
             stderr_truncated: false,
             redacted_secret_count: 0,
             elapsed_ms: 8,
+            run_id: None,
+            intent_id: None,
+            recovery_of: None,
+            session_id: None,
+            workspace_id: None,
+            interrupted: false,
+            write_in_flight: false,
         });
         assert_eq!(mismatch["outcome"], "failed");
         assert_eq!(mismatch["reason_code"], "program.invalid_envelope");
@@ -564,6 +733,13 @@ mod tests {
             stderr_truncated: true,
             redacted_secret_count: 0,
             elapsed_ms: 12,
+            run_id: None,
+            intent_id: None,
+            recovery_of: None,
+            session_id: None,
+            workspace_id: None,
+            interrupted: false,
+            write_in_flight: false,
         });
 
         assert_eq!(projected["outcome"], "succeeded");
@@ -601,7 +777,256 @@ mod tests {
             stderr_truncated: false,
             redacted_secret_count: 0,
             elapsed_ms: 4,
+            run_id: None,
+            intent_id: None,
+            recovery_of: None,
+            session_id: None,
+            workspace_id: None,
+            interrupted: false,
+            write_in_flight: false,
         });
         assert_eq!(projected["next_read"], "doctor");
+    }
+
+    #[test]
+    fn extract_program_run_link_preserves_scalars_and_lists_missing_or_non_scalar_in_unresolved_fields(
+    ) {
+        let mut reg = anim_registration(ProgramEnvelopeMode::JsonEnvelope);
+        reg.link_schema_version = Some("animation.zen.link/v1".to_owned());
+        reg.link_fields = BTreeMap::from([
+            ("pipelineId".to_owned(), "/data/pipelineId".to_owned()),
+            ("shotCount".to_owned(), "/data/shotCount".to_owned()),
+            ("approved".to_owned(), "/data/approved".to_owned()),
+            ("escapedField".to_owned(), "/data/a~1b".to_owned()),
+            ("missing".to_owned(), "/data/missing".to_owned()),
+            ("nullField".to_owned(), "/data/nullField".to_owned()),
+            ("objectField".to_owned(), "/data/objectField".to_owned()),
+            ("arrayField".to_owned(), "/data/arrayField".to_owned()),
+        ]);
+        let parsed = serde_json::json!({
+            "data": {
+                "pipelineId": "pipe_7",
+                "shotCount": 12,
+                "approved": true,
+                "a/b": "escaped-value",
+                "nullField": null,
+                "objectField": {"nested": "never-guessed"},
+                "arrayField": ["never", "guessed"]
+            }
+        });
+
+        let link = extract_program_run_link(
+            &reg,
+            Some(&parsed),
+            "intent_9",
+            "session_3",
+            "workspace_q",
+            ProgramOutcome::OutcomeUnknown,
+            Some("pipeline reconcile"),
+        )
+        .expect("configured link");
+
+        assert_eq!(link.schema_version, "animation.zen.link/v1");
+        assert_eq!(link.intent_id, "intent_9");
+        assert_eq!(link.zen_session_id, "session_3");
+        assert_eq!(link.workspace_ref, "workspace_q");
+        assert_eq!(link.last_observation, "outcome_unknown");
+        assert_eq!(link.next_read.as_deref(), Some("pipeline reconcile"));
+        assert_eq!(link.last_recovery_run_id, None);
+        assert_eq!(link.fields["pipelineId"], serde_json::json!("pipe_7"));
+        assert_eq!(link.fields["shotCount"], serde_json::json!(12));
+        assert_eq!(link.fields["approved"], serde_json::json!(true));
+        assert_eq!(
+            link.fields["escapedField"],
+            serde_json::json!("escaped-value")
+        );
+        for unresolved in ["missing", "nullField", "objectField", "arrayField"] {
+            assert!(
+                link.fields[unresolved].is_null(),
+                "{unresolved} must not be guessed"
+            );
+        }
+        assert_eq!(
+            link.unresolved_fields,
+            vec![
+                "arrayField".to_owned(),
+                "missing".to_owned(),
+                "nullField".to_owned(),
+                "objectField".to_owned(),
+            ],
+            "unresolved fields must preserve link_fields iteration order"
+        );
+
+        // A raw envelope has no JSON document to resolve pointers against.
+        let mut raw = anim_registration(ProgramEnvelopeMode::Raw);
+        raw.link_schema_version = Some("animation.zen.link/v1".to_owned());
+        raw.link_fields =
+            BTreeMap::from([("pipelineId".to_owned(), "/data/pipelineId".to_owned())]);
+        assert!(extract_program_run_link(
+            &raw,
+            Some(&parsed),
+            "i",
+            "s",
+            "w",
+            ProgramOutcome::Succeeded,
+            None
+        )
+        .is_none());
+        // No parsed envelope: extraction stays disabled instead of guessing.
+        assert!(extract_program_run_link(
+            &reg,
+            None,
+            "i",
+            "s",
+            "w",
+            ProgramOutcome::Succeeded,
+            None
+        )
+        .is_none());
+        // Declaring fields without a schema version is not a configured link.
+        reg.link_fields.clear();
+        assert!(extract_program_run_link(
+            &reg,
+            Some(&parsed),
+            "i",
+            "s",
+            "w",
+            ProgramOutcome::Succeeded,
+            None
+        )
+        .is_none());
+    }
+
+    #[test]
+    fn write_timeout_maps_to_outcome_unknown_while_read_timeout_maps_to_local_timeout() {
+        let mut reg = anim_registration(ProgramEnvelopeMode::JsonEnvelope);
+        reg.reconcile_subcommand = Some("pipeline reconcile".to_owned());
+        reg.link_schema_version = Some("animation.zen.link/v1".to_owned());
+        reg.link_fields =
+            BTreeMap::from([("pipelineId".to_owned(), "/data/pipelineId".to_owned())]);
+        let valid_stdout = serde_json::json!({
+            "schemaVersion": "animation.cli.result/v1",
+            "status": "ok",
+            "data": {"pipelineId": "pipe_7"}
+        })
+        .to_string();
+
+        let write_timeout = project_fixed_program_result(FixedProgramProjectionInput {
+            registration: &reg,
+            registry_digest: &registry_digest(),
+            subcommand: "shot generate",
+            classification: ProgramSubcommandClass::Write,
+            exit_code: 124,
+            timed_out: true,
+            stdout: b"",
+            stderr: b"",
+            stdout_truncated: false,
+            stderr_truncated: false,
+            redacted_secret_count: 0,
+            elapsed_ms: 60_000,
+            run_id: Some("run_9"),
+            intent_id: Some("intent_9"),
+            recovery_of: Some("run_8"),
+            session_id: Some("session_3"),
+            workspace_id: Some("workspace_q"),
+            interrupted: false,
+            write_in_flight: true,
+        });
+        assert_eq!(write_timeout["outcome"], "outcome_unknown");
+        assert_eq!(write_timeout["reason_code"], "program.timed_out");
+        assert_eq!(write_timeout["next_read"], "pipeline reconcile");
+        assert_eq!(write_timeout["timed_out"], true);
+        assert_eq!(write_timeout["run_id"], "run_9");
+        assert_eq!(write_timeout["intent_id"], "intent_9");
+        assert_eq!(write_timeout["recovery_of"], "run_8");
+        assert_eq!(write_timeout["write_in_flight"], true);
+        assert!(write_timeout["link"].is_null());
+
+        let read_timeout = project_fixed_program_result(FixedProgramProjectionInput {
+            registration: &reg,
+            registry_digest: &registry_digest(),
+            subcommand: "pipeline status",
+            classification: ProgramSubcommandClass::Read,
+            exit_code: 124,
+            timed_out: true,
+            stdout: b"",
+            stderr: b"",
+            stdout_truncated: false,
+            stderr_truncated: false,
+            redacted_secret_count: 0,
+            elapsed_ms: 60_000,
+            run_id: None,
+            intent_id: None,
+            recovery_of: None,
+            session_id: None,
+            workspace_id: None,
+            interrupted: false,
+            write_in_flight: false,
+        });
+        assert_eq!(read_timeout["outcome"], "local_timeout");
+        assert_eq!(read_timeout["reason_code"], "program.timed_out");
+        assert!(read_timeout["next_read"].is_null());
+
+        let write_interrupt = project_fixed_program_result(FixedProgramProjectionInput {
+            registration: &reg,
+            registry_digest: &registry_digest(),
+            subcommand: "shot generate",
+            classification: ProgramSubcommandClass::Write,
+            exit_code: 130,
+            timed_out: false,
+            stdout: valid_stdout.as_bytes(),
+            stderr: b"",
+            stdout_truncated: false,
+            stderr_truncated: false,
+            redacted_secret_count: 0,
+            elapsed_ms: 900,
+            run_id: Some("run_9"),
+            intent_id: Some("intent_9"),
+            recovery_of: Some("run_8"),
+            session_id: Some("session_3"),
+            workspace_id: Some("workspace_q"),
+            interrupted: true,
+            write_in_flight: false,
+        });
+        assert_eq!(write_interrupt["outcome"], "interrupted");
+        assert_eq!(write_interrupt["reason_code"], "program.interrupted");
+        assert_eq!(write_interrupt["next_read"], "pipeline reconcile");
+        assert_eq!(
+            write_interrupt["link"]["schemaVersion"],
+            "animation.zen.link/v1"
+        );
+        assert_eq!(write_interrupt["link"]["intentId"], "intent_9");
+        assert_eq!(write_interrupt["link"]["fields"]["pipelineId"], "pipe_7");
+        assert_eq!(write_interrupt["link"]["lastObservation"], "interrupted");
+        assert_eq!(write_interrupt["link"]["nextRead"], "pipeline reconcile");
+        assert_eq!(write_interrupt["write_in_flight"], false);
+
+        let read_interrupt = project_fixed_program_result(FixedProgramProjectionInput {
+            registration: &reg,
+            registry_digest: &registry_digest(),
+            subcommand: "pipeline status",
+            classification: ProgramSubcommandClass::Read,
+            exit_code: 130,
+            timed_out: false,
+            stdout: valid_stdout.as_bytes(),
+            stderr: b"",
+            stdout_truncated: false,
+            stderr_truncated: false,
+            redacted_secret_count: 0,
+            elapsed_ms: 900,
+            run_id: None,
+            intent_id: None,
+            recovery_of: None,
+            session_id: None,
+            workspace_id: None,
+            interrupted: true,
+            write_in_flight: false,
+        });
+        assert_eq!(read_interrupt["outcome"], "interrupted");
+        assert_eq!(read_interrupt["reason_code"], "program.interrupted");
+        assert!(
+            read_interrupt["next_read"].is_null(),
+            "read interruption must not advertise a reconcile hint"
+        );
     }
 }
