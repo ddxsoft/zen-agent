@@ -10,7 +10,8 @@ use zen_agent_adapters::{
     current_host_native_backend, default_native_shell_executable,
     inspect_native_resource_identity, native_local_supported_controls, normalize_native_display_path,
     InMemoryProgramRegistry, InMemoryProtectedSecretBackend, NativeLocalSandboxConfig,
-    NativeLocalSandboxRuntime, ProgramExecutionObserverHub, ProtectedProgramSecretResolver,
+    NativeLocalSandboxRuntime, ProgramExecutionObserverGuard, ProgramExecutionObserverHub,
+    ProtectedProgramSecretResolver,
 };
 use zen_agent_domain::{
     ApprovalMode, ApprovalScope, BackendGeneration, EnvironmentPolicy, ExecutionIdentity,
@@ -18,7 +19,8 @@ use zen_agent_domain::{
     NetworkMode, ProcessOperationKind, ProcessPolicy, ProgramContractSpec, ProgramEnvelopeMode,
     ProgramRegistration, ProgramRegistrySnapshot, ProgramSubcommandClass, ResourceBinding,
     ResourceLimits, RiskAssessment, RiskClass, SandboxErrorCode,
-    SandboxExecRequest, SandboxExecutionPlan, SandboxExecutionPlanInput, SandboxLeaseId,
+    SandboxExecRequest, SandboxExecutionPlan, SandboxExecutionPlanInput, SandboxLease,
+    SandboxLeaseId,
     SandboxPrepareRequest, SandboxRequestIdentity, SecurityDigest,
 };
 use zen_agent_ports::SandboxRuntimePort;
@@ -716,11 +718,26 @@ fn streaming_progress_argv(exec_display: &str) -> Vec<String> {
     }
 }
 
-/// Rebuilds the fixture plan so its approved request identity matches a custom argv.
-fn rebuild_plan_with_argv(
+/// Rebuilds the fixture plan so its approved request identity and environment match
+/// a custom argv (and optional extra non-secret environment variables).
+fn rebuild_plan_with_argv_and_env(
     plan: &SandboxExecutionPlan,
     argv: &[String],
+    extra_env: &[(&str, &str)],
 ) -> (SandboxExecRequest, SandboxExecutionPlan) {
+    let mut environment_values = plan.environment_values().clone();
+    for (name, value) in extra_env {
+        environment_values.insert((*name).to_owned(), (*value).to_owned());
+    }
+    let environment = EnvironmentPolicy::new(
+        environment_values.keys().cloned().collect::<Vec<_>>(),
+        plan.environment()
+            .secret_references()
+            .iter()
+            .cloned()
+            .collect::<Vec<_>>(),
+    )
+    .unwrap();
     let exec = SandboxExecRequest::new(
         argv.to_vec(),
         Vec::new(),
@@ -749,8 +766,8 @@ fn rebuild_plan_with_argv(
         request_identity,
         mounts: plan.mounts().to_vec(),
         network: plan.network(),
-        environment: plan.environment().clone(),
-        environment_values: plan.environment_values().clone(),
+        environment,
+        environment_values,
         resources: plan.resources().clone(),
         process: plan.process().clone(),
         process_session_ttl_seconds: plan.process_session_ttl_seconds(),
@@ -762,6 +779,13 @@ fn rebuild_plan_with_argv(
     })
     .unwrap();
     (exec, rebuilt)
+}
+
+fn rebuild_plan_with_argv(
+    plan: &SandboxExecutionPlan,
+    argv: &[String],
+) -> (SandboxExecRequest, SandboxExecutionPlan) {
+    rebuild_plan_with_argv_and_env(plan, argv, &[])
 }
 
 #[tokio::test]
@@ -944,4 +968,382 @@ async fn fixed_program_streams_redacted_stderr_progress_without_splitting_stdout
 
     drop(guard);
     assert!(!hub.is_registered(&execution_id), "observer guard did not unregister");
+}
+
+// ---------------------------------------------------------------------------
+// Task 6: two-phase graceful interrupt (SIGINT / CTRL_BREAK -> grace -> kill)
+// ---------------------------------------------------------------------------
+
+const INTERRUPT_HELPER_ENV: &str = "ZEN_FIXED_PROGRAM_INTERRUPT_HELPER";
+const INTERRUPT_HELPER_TEST_NAME: &str = "fixed_program_interrupt_helper_child";
+
+/// Copies the running test binary into the fixed-program tools directory; the
+/// copied binary is re-invoked through the managed runtime in helper mode.
+fn copy_interrupt_helper_executable(dir: &Path) -> PathBuf {
+    let source = std::env::current_exe().expect("current test executable");
+    let filename = if cfg!(windows) {
+        "fixed_program_interrupt_helper.exe"
+    } else {
+        "fixed_program_interrupt_helper"
+    };
+    let target = dir.join(filename);
+    fs::copy(&source, &target).expect("copy test executable as fixed-program interrupt helper");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mut perms = fs::metadata(&target).unwrap().permissions();
+        perms.set_mode(0o755);
+        fs::set_permissions(&target, perms).unwrap();
+    }
+    target
+}
+
+fn interrupt_helper_argv(exec_display: &str) -> Vec<String> {
+    vec![
+        exec_display.to_owned(),
+        "--ignored".to_owned(),
+        "--exact".to_owned(),
+        INTERRUPT_HELPER_TEST_NAME.to_owned(),
+    ]
+}
+
+async fn wait_for_file(path: &Path, timeout: Duration) -> bool {
+    let deadline = std::time::Instant::now() + timeout;
+    loop {
+        if path.is_file() {
+            return true;
+        }
+        if std::time::Instant::now() >= deadline {
+            return false;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+fn process_is_alive(pid: u32) -> bool {
+    #[cfg(windows)]
+    {
+        use interrupt_helper_win32::*;
+        let handle = unsafe { OpenProcess(SYNCHRONIZE, 0, pid) };
+        if handle.is_null() {
+            return false;
+        }
+        let wait = unsafe { WaitForSingleObject(handle, 0) };
+        unsafe { CloseHandle(handle) };
+        wait == WAIT_TIMEOUT
+    }
+    #[cfg(unix)]
+    {
+        extern "C" {
+            fn kill(pid: std::os::raw::c_int, signal: std::os::raw::c_int) -> std::os::raw::c_int;
+        }
+        unsafe { kill(pid as std::os::raw::c_int, 0) == 0 }
+    }
+}
+
+#[cfg(windows)]
+mod interrupt_helper_win32 {
+    use std::ffi::c_void;
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        pub fn SetConsoleCtrlHandler(
+            handler: Option<unsafe extern "system" fn(u32) -> i32>,
+            add: i32,
+        ) -> i32;
+        pub fn ExitProcess(exit_code: u32);
+        pub fn OpenProcess(access: u32, inherit: i32, process_id: u32) -> *mut c_void;
+        pub fn WaitForSingleObject(handle: *mut c_void, milliseconds: u32) -> u32;
+        pub fn CloseHandle(handle: *mut c_void) -> i32;
+    }
+
+    pub const SYNCHRONIZE: u32 = 0x0010_0000;
+    pub const WAIT_TIMEOUT: u32 = 0x0000_0102;
+}
+
+#[cfg(unix)]
+mod interrupt_helper_unix {
+    use std::os::raw::{c_int, c_void};
+    use std::sync::atomic::{AtomicI32, Ordering};
+
+    pub const SIGINT: c_int = 2;
+
+    static MARKER_FD: AtomicI32 = AtomicI32::new(-1);
+
+    extern "C" {
+        fn signal(signal: c_int, handler: extern "C" fn(c_int)) -> usize;
+        fn write(fd: c_int, buffer: *const c_void, count: usize) -> isize;
+        fn _exit(status: c_int) -> !;
+    }
+
+    pub fn install(sigint_handler: extern "C" fn(c_int), marker_path: &str) {
+        use std::os::unix::io::IntoRawFd;
+        let marker = std::fs::File::create(marker_path).expect("create interrupt marker");
+        MARKER_FD.store(marker.into_raw_fd(), Ordering::SeqCst);
+        unsafe {
+            signal(SIGINT, sigint_handler);
+        }
+    }
+
+    pub fn write_marker(bytes: &[u8]) {
+        let fd = MARKER_FD.load(Ordering::SeqCst);
+        if fd >= 0 {
+            unsafe { write(fd, bytes.as_ptr().cast(), bytes.len()) };
+        }
+    }
+
+    pub fn exit(code: c_int) -> ! {
+        unsafe { _exit(code) }
+    }
+}
+
+#[cfg(unix)]
+extern "C" fn interrupt_helper_graceful_sigint(_signal: std::os::raw::c_int) {
+    interrupt_helper_unix::write_marker(b"mode=graceful\n");
+    interrupt_helper_unix::exit(130);
+}
+
+#[cfg(unix)]
+extern "C" fn interrupt_helper_unresponsive_sigint(_signal: std::os::raw::c_int) {
+    interrupt_helper_unix::write_marker(b"ignored\n");
+}
+
+#[cfg(windows)]
+unsafe extern "system" fn interrupt_helper_graceful_ctrl(ctrl_type: u32) -> i32 {
+    let _ = fs::write(
+        "helper-cleanup",
+        format!("mode=graceful ctrl_type={ctrl_type}\n"),
+    );
+    interrupt_helper_win32::ExitProcess(130);
+    130
+}
+
+#[cfg(windows)]
+unsafe extern "system" fn interrupt_helper_unresponsive_ctrl(ctrl_type: u32) -> i32 {
+    let _ = fs::write(
+        "helper-interrupt-received",
+        format!("ignored ctrl_type={ctrl_type}\n"),
+    );
+    1
+}
+
+/// Subprocess helper: installs a graceful (persist state, exit 130) or an
+/// unresponsive (persist marker, keep running) console interrupt handler, then
+/// waits to be signalled. It only acts when re-invoked through
+/// [`interrupt_helper_argv`] with [`INTERRUPT_HELPER_ENV`] set.
+#[test]
+#[ignore = "subprocess helper for the fixed-program interrupt tests"]
+fn fixed_program_interrupt_helper_child() {
+    let Some(mode) = std::env::var_os(INTERRUPT_HELPER_ENV) else {
+        return;
+    };
+    let mode = mode.to_string_lossy().into_owned();
+    fs::write("helper-pid", std::process::id().to_string()).unwrap();
+    #[cfg(windows)]
+    {
+        let handler: unsafe extern "system" fn(u32) -> i32 = match mode.as_str() {
+            "graceful" => interrupt_helper_graceful_ctrl,
+            "unresponsive" => interrupt_helper_unresponsive_ctrl,
+            _ => return,
+        };
+        unsafe {
+            interrupt_helper_win32::SetConsoleCtrlHandler(Some(handler), 1);
+        }
+    }
+    #[cfg(unix)]
+    {
+        match mode.as_str() {
+            "graceful" => {
+                interrupt_helper_unix::install(interrupt_helper_graceful_sigint, "helper-cleanup")
+            }
+            "unresponsive" => interrupt_helper_unix::install(
+                interrupt_helper_unresponsive_sigint,
+                "helper-interrupt-received",
+            ),
+            _ => return,
+        }
+    }
+    // Written only after the handler is installed so the parent cannot signal
+    // before the child is ready to persist state.
+    fs::write("helper-started", mode.as_bytes()).unwrap();
+    loop {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+struct FixedProgramInterruptFixture {
+    runtime: NativeLocalSandboxRuntime,
+    lease: SandboxLease,
+    exec: SandboxExecRequest,
+    cancel_token: CancellationToken,
+    workspace: PathBuf,
+    _observer_guard: ProgramExecutionObserverGuard,
+    _tempdir: tempfile::TempDir,
+}
+
+async fn build_fixed_program_interrupt_fixture(
+    mode: &str,
+    graceful_interrupt_timeout: Duration,
+) -> FixedProgramInterruptFixture {
+    let tempdir = tempfile::tempdir().unwrap();
+    let workspace = tempdir.path().join("workspace");
+    let tools_dir = tempdir.path().join("tools");
+    fs::create_dir_all(&workspace).unwrap();
+    fs::create_dir_all(&tools_dir).unwrap();
+    let exe_path = copy_interrupt_helper_executable(&tools_dir);
+
+    let base_runtime = NativeLocalSandboxRuntime::new(
+        NativeLocalSandboxConfig {
+            backend: current_host_native_backend(),
+            timeout: Duration::from_secs(30),
+            max_input_bytes: 1_048_576,
+            max_output_bytes: 65_536,
+        },
+        BackendGeneration::new(1).unwrap(),
+    )
+    .unwrap();
+    let (registration, base_plan, _) =
+        build_fixed_program_fixture(&base_runtime, &workspace, &exe_path, false, false);
+    let exec_display = normalize_native_display_path(&fs::canonicalize(&exe_path).unwrap());
+    let argv = interrupt_helper_argv(&exec_display);
+    let (exec, plan) =
+        rebuild_plan_with_argv_and_env(&base_plan, &argv, &[(INTERRUPT_HELPER_ENV, mode)]);
+    let execution_id = plan.execution_id().to_string();
+
+    let hub = Arc::new(ProgramExecutionObserverHub::new());
+    let (progress_tx, _progress_rx) = tokio::sync::mpsc::channel(16);
+    let cancel_token = CancellationToken::new();
+    let observer_guard = hub.register(execution_id, cancel_token.clone(), progress_tx);
+
+    let snapshot = ProgramRegistrySnapshot {
+        registry_digest: digest_str("reg"),
+        programs: BTreeMap::from([("anim".to_owned(), registration)]),
+        diagnostics: Vec::new(),
+    };
+    let runtime = base_runtime
+        .with_program_runtime(
+            Arc::new(InMemoryProgramRegistry::new(snapshot)),
+            Arc::new(ProtectedProgramSecretResolver::new(
+                InMemoryProtectedSecretBackend::default(),
+            )),
+        )
+        .with_program_observer_hub(hub)
+        .with_graceful_interrupt_timeout(graceful_interrupt_timeout);
+
+    let lease = runtime.prepare(plan, prepare_request()).await.unwrap();
+    FixedProgramInterruptFixture {
+        runtime,
+        lease,
+        exec,
+        cancel_token,
+        workspace,
+        _observer_guard: observer_guard,
+        _tempdir: tempdir,
+    }
+}
+
+#[tokio::test]
+async fn fixed_program_graceful_interrupt_allows_clean_exit_130() {
+    let fixture = build_fixed_program_interrupt_fixture("graceful", Duration::from_millis(2500)).await;
+    let FixedProgramInterruptFixture {
+        runtime,
+        mut lease,
+        exec,
+        cancel_token,
+        workspace,
+        _observer_guard,
+        _tempdir,
+    } = fixture;
+    let activation = tokio::spawn(async move { runtime.activate_one_shot(&mut lease, exec).await });
+
+    assert!(
+        wait_for_file(&workspace.join("helper-started"), Duration::from_secs(15)).await,
+        "interrupt helper child never started"
+    );
+    cancel_token.cancel();
+    let result = tokio::time::timeout(Duration::from_secs(20), activation)
+        .await
+        .expect("graceful interrupt did not return within 20s")
+        .expect("activate task panicked")
+        .expect("activate returned a sandbox error");
+
+    assert_eq!(
+        result.exit_code(),
+        130,
+        "child's own graceful exit code must be preserved"
+    );
+    assert!(result.interrupted(), "cancel path must set interrupted");
+    assert!(!result.timed_out(), "cancel path must not set timed_out");
+    let cleanup = fs::read_to_string(workspace.join("helper-cleanup"))
+        .expect("child did not persist its state before exiting");
+    assert!(
+        cleanup.contains("graceful"),
+        "unexpected persisted cleanup marker: {cleanup}"
+    );
+}
+
+#[tokio::test]
+async fn fixed_program_unresponsive_process_is_force_killed_after_grace_period() {
+    let fixture =
+        build_fixed_program_interrupt_fixture("unresponsive", Duration::from_millis(300)).await;
+    let FixedProgramInterruptFixture {
+        runtime,
+        mut lease,
+        exec,
+        cancel_token,
+        workspace,
+        _observer_guard,
+        _tempdir,
+    } = fixture;
+    let activation = tokio::spawn(async move { runtime.activate_one_shot(&mut lease, exec).await });
+
+    assert!(
+        wait_for_file(&workspace.join("helper-started"), Duration::from_secs(15)).await,
+        "interrupt helper child never started"
+    );
+    let cancel_at = std::time::Instant::now();
+    cancel_token.cancel();
+    let result = tokio::time::timeout(Duration::from_secs(20), activation)
+        .await
+        .expect("unresponsive process was not force-killed within 20s")
+        .expect("activate task panicked")
+        .expect("activate returned a sandbox error");
+    let elapsed = cancel_at.elapsed();
+
+    assert!(result.interrupted(), "cancel path must set interrupted");
+    assert!(!result.timed_out(), "cancel path must not set timed_out");
+    assert_eq!(result.exit_code(), 130, "cancelled force kill exit code");
+    assert!(
+        elapsed >= Duration::from_millis(300),
+        "configured 300ms grace period was not honored: {elapsed:?}"
+    );
+    assert!(
+        elapsed < Duration::from_secs(10),
+        "force kill took far longer than the grace period: {elapsed:?}"
+    );
+    let interrupt_marker = fs::metadata(workspace.join("helper-interrupt-received"))
+        .map(|metadata| metadata.len())
+        .unwrap_or(0);
+    assert!(
+        interrupt_marker > 0,
+        "graceful interrupt never reached the unresponsive child"
+    );
+
+    let pid: u32 = fs::read_to_string(workspace.join("helper-pid"))
+        .expect("helper pid file missing")
+        .trim()
+        .parse()
+        .expect("helper pid is not a number");
+    let mut alive = process_is_alive(pid);
+    for _ in 0..40 {
+        if !alive {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+        alive = process_is_alive(pid);
+    }
+    assert!(
+        !alive,
+        "force-killed fixed-program child pid {pid} is still running"
+    );
 }

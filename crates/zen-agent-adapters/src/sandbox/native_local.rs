@@ -45,6 +45,9 @@ use crate::{
 const DEFAULT_NATIVE_TIMEOUT_SECS: u64 = 120;
 const DEFAULT_NATIVE_MAX_INPUT_BYTES: u64 = 1_048_576;
 const DEFAULT_NATIVE_MAX_OUTPUT_BYTES: u64 = 1_048_576;
+/// How long a cancelled or timed-out fixed program gets to persist state and exit
+/// after the graceful interrupt before its process tree is force-killed.
+const DEFAULT_GRACEFUL_INTERRUPT_TIMEOUT: Duration = Duration::from_millis(2500);
 #[cfg(unix)]
 const MINIMAL_UNIX_PATH: &str = "/usr/local/bin:/usr/bin:/bin";
 
@@ -578,6 +581,7 @@ pub struct NativeLocalSandboxRuntime {
     program_registry: Option<Arc<dyn ProgramRegistryPort>>,
     secret_resolver: Option<Arc<dyn SecretResolutionPort>>,
     program_observer_hub: Option<Arc<ProgramExecutionObserverHub>>,
+    graceful_interrupt_timeout: Duration,
 }
 
 impl NativeLocalSandboxRuntime {
@@ -617,6 +621,7 @@ impl NativeLocalSandboxRuntime {
             program_registry: None,
             secret_resolver: None,
             program_observer_hub: None,
+            graceful_interrupt_timeout: DEFAULT_GRACEFUL_INTERRUPT_TIMEOUT,
         })
     }
 
@@ -634,6 +639,14 @@ impl NativeLocalSandboxRuntime {
     /// redacted `stderr` progress for managed `FixedProgram` runs.
     pub fn with_program_observer_hub(mut self, hub: Arc<ProgramExecutionObserverHub>) -> Self {
         self.program_observer_hub = Some(hub);
+        self
+    }
+
+    /// Overrides how long a cancelled or timed-out fixed program is given to
+    /// persist state and exit after the graceful interrupt before the process
+    /// tree is force-killed (default 2500ms).
+    pub fn with_graceful_interrupt_timeout(mut self, timeout: Duration) -> Self {
+        self.graceful_interrupt_timeout = timeout;
         self
     }
 
@@ -960,6 +973,34 @@ fn terminate_process_group(pid: u32) {
 #[cfg(not(unix))]
 fn terminate_process_group(_pid: u32) {}
 
+/// Delivers the first-phase (graceful) interrupt to the process group led by `pid`.
+///
+/// The child is spawned as its own process-group leader — `setpgid(0, 0)` on Unix
+/// and `CREATE_NEW_PROCESS_GROUP` on Windows — so the signal reaches the child and
+/// its descendants without touching the parent service itself.
+fn send_graceful_interrupt(pid: u32) {
+    #[cfg(unix)]
+    {
+        if pid <= 1 || pid > libc::pid_t::MAX as u32 {
+            return;
+        }
+        unsafe {
+            libc::kill(-(pid as libc::pid_t), libc::SIGINT);
+        }
+    }
+    #[cfg(windows)]
+    {
+        windows_job::send_console_ctrl_break(pid);
+    }
+}
+
+/// Trigger that ended the first wait phase of a one-shot execution.
+enum OneShotWaitOutcome {
+    Exited(std::io::Result<std::process::ExitStatus>),
+    TimedOut,
+    Cancelled,
+}
+
 #[cfg(windows)]
 mod windows_job {
     use std::ffi::c_void;
@@ -968,6 +1009,7 @@ mod windows_job {
 
     const JOB_OBJECT_EXTENDED_LIMIT_INFORMATION_CLASS: u32 = 9;
     const JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE: u32 = 0x0000_2000;
+    const CTRL_BREAK_EVENT: u32 = 1;
 
     #[repr(C)]
     #[derive(Default)]
@@ -1017,6 +1059,26 @@ mod windows_job {
         fn AssignProcessToJobObject(h_job: Handle, h_process: Handle) -> i32;
         fn TerminateJobObject(h_job: Handle, u_exit_code: u32) -> i32;
         fn CloseHandle(h_object: Handle) -> i32;
+        fn GenerateConsoleCtrlEvent(dw_ctrl_event: u32, dw_process_group_id: u32) -> i32;
+        fn GetConsoleProcessList(lpdw_process_list: *mut u32, dw_process_count: u32) -> u32;
+    }
+
+    /// Whether the current service process is attached to a console. A child that
+    /// inherits the console is required for `GenerateConsoleCtrlEvent` to reach it.
+    /// `GetConsoleProcessList` also reports consoles without a window (ConPTY), so it
+    /// is preferred over `GetConsoleWindow` for this capability check.
+    pub(super) fn current_process_has_console() -> bool {
+        let mut process_ids = [0u32; 2];
+        unsafe { GetConsoleProcessList(process_ids.as_mut_ptr(), process_ids.len() as u32) > 0 }
+    }
+
+    /// Sends `CTRL_BREAK_EVENT` to one process group. `CTRL_C_EVENT` cannot be
+    /// limited to a group, so break is the only console control that is safe to
+    /// target at a single managed child.
+    pub(super) fn send_console_ctrl_break(process_group_id: u32) {
+        unsafe {
+            GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, process_group_id);
+        }
     }
 
     pub(super) struct WindowsJobGuard {
@@ -1439,8 +1501,16 @@ impl SandboxRuntimePort for NativeLocalSandboxRuntime {
         }
         #[cfg(windows)]
         {
-            // CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW
-            cmd.creation_flags(0x0000_0200 | 0x0800_0000);
+            // CREATE_NEW_PROCESS_GROUP makes the child pid its process-group id so a
+            // graceful CTRL_BREAK_EVENT reaches only this execution. CREATE_NO_WINDOW
+            // is retained only when the service has no console to share: a console-less
+            // child cannot receive console control events, so sharing is required for
+            // the graceful phase to work at all.
+            let mut creation_flags = 0x0000_0200u32;
+            if !windows_job::current_process_has_console() {
+                creation_flags |= 0x0800_0000;
+            }
+            cmd.creation_flags(creation_flags);
         }
 
         let mut child = cmd
@@ -1482,6 +1552,11 @@ impl SandboxRuntimePort for NativeLocalSandboxRuntime {
         } else {
             None
         };
+        // Task 5 registers the token next to the progress sink; Task 6 makes it the
+        // authoritative cancellation signal for the running one-shot execution.
+        let cancel_token = observer
+            .as_ref()
+            .map(|observer| observer.cancel_token().clone());
         let stdout_handle = child
             .stdout
             .take()
@@ -1515,27 +1590,83 @@ impl SandboxRuntimePort for NativeLocalSandboxRuntime {
             })
         });
 
-        let wait_outcome = tokio::time::timeout(wall_clock, child.wait()).await;
+        // Wait for natural exit while staying responsive to the wall-clock deadline
+        // and to the execution's observer cancellation token.
+        let wait_outcome = {
+            let cancel_token = cancel_token.clone();
+            tokio::select! {
+                biased;
+                status = child.wait() => OneShotWaitOutcome::Exited(status),
+                _ = tokio::time::sleep(wall_clock) => OneShotWaitOutcome::TimedOut,
+                _ = async move {
+                    match cancel_token {
+                        Some(token) => token.cancelled().await,
+                        None => std::future::pending::<()>().await,
+                    }
+                } => OneShotWaitOutcome::Cancelled,
+            }
+        };
         let kill_tree = plan.process().kill_process_tree;
-        let (exit_code, timed_out) = match wait_outcome {
-            Ok(Ok(status)) => (status.code().unwrap_or(-1), false),
-            Ok(Err(_)) => (-1, false),
-            Err(_) => {
-                #[cfg(windows)]
-                if let Some(ref job) = windows_job_guard {
-                    job.terminate();
+        let (exit_code, timed_out, interrupted, force_killed) = match wait_outcome {
+            OneShotWaitOutcome::Exited(Ok(status)) => {
+                (status.code().unwrap_or(-1), false, false, false)
+            }
+            OneShotWaitOutcome::Exited(Err(_)) => (-1, false, false, false),
+            interrupted_outcome => {
+                let (timed_out, interrupted) = match interrupted_outcome {
+                    OneShotWaitOutcome::TimedOut => (true, false),
+                    OneShotWaitOutcome::Cancelled => (false, true),
+                    OneShotWaitOutcome::Exited(_) => {
+                        unreachable!("exited outcome handled above")
+                    }
+                };
+                // Phase 1: ask the child to persist state and exit on its own, then
+                // wait up to the configured grace period for it to do so.
+                let graceful_exit = match child_pid {
+                    Some(pid) => {
+                        send_graceful_interrupt(pid);
+                        match tokio::time::timeout(
+                            self.graceful_interrupt_timeout,
+                            child.wait(),
+                        )
+                        .await
+                        {
+                            Ok(Ok(status)) => Some(status.code().unwrap_or(-1)),
+                            Ok(Err(_)) => Some(-1),
+                            Err(_) => None,
+                        }
+                    }
+                    None => None,
+                };
+                match (graceful_exit, timed_out) {
+                    // Wall-clock expiry keeps the historical timeout contract even
+                    // when the child reacts to the graceful interrupt in time.
+                    (Some(_), true) => (124, true, false, false),
+                    // Cancellation preserves the child's own graceful exit code.
+                    (Some(code), false) => (code, false, true, false),
+                    // Phase 2: the grace period expired; force kill the process tree.
+                    (None, _) => {
+                        #[cfg(windows)]
+                        if let Some(ref job) = windows_job_guard {
+                            job.terminate();
+                        }
+                        if let Some(pid) = child_pid {
+                            let _ = tokio::task::spawn_blocking(move || {
+                                terminate_process_group(pid)
+                            })
+                            .await;
+                        }
+                        let _ = child.kill().await;
+                        let _ = child.wait().await;
+                        (if timed_out { 124 } else { 130 }, timed_out, interrupted, true)
+                    }
                 }
-                if let Some(pid) = child_pid {
-                    let _ = tokio::task::spawn_blocking(move || terminate_process_group(pid)).await;
-                }
-                let _ = child.kill().await;
-                let _ = child.wait().await;
-                (124, true)
             }
         };
 
-        // Ensure no background child processes outlive the one-shot execution even on clean exit.
-        if !timed_out && kill_tree {
+        // Ensure no background child processes outlive the one-shot execution even on a
+        // natural or graceful exit; a force kill already removed the whole tree.
+        if !force_killed && kill_tree {
             #[cfg(windows)]
             if let Some(ref job) = windows_job_guard {
                 job.terminate();
@@ -1630,6 +1761,7 @@ impl SandboxRuntimePort for NativeLocalSandboxRuntime {
         .map(|res| {
             res.with_redacted_secret_count(redacted_secret_count)
                 .with_timed_out(timed_out)
+                .with_interrupted(interrupted)
         })
     }
 
