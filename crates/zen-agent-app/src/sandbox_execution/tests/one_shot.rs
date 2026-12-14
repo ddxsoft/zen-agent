@@ -1000,6 +1000,7 @@ async fn reconstructed_coordinator_with_real_sqlite_duplicate_start_never_activa
     };
     let now = time::OffsetDateTime::UNIX_EPOCH;
     let approval = ScopedApprovalRequestRecord {
+        trust_binding: None,
         request_id: request_id.clone(),
         requested_execution_id: fixture.request.plan.execution_id().clone(),
         task_id: TaskId(uuid::Uuid::new_v4()),
@@ -1046,6 +1047,7 @@ async fn reconstructed_coordinator_with_real_sqlite_duplicate_start_never_activa
     assert!(matches!(
         store
             .decide_scoped_request(DecideScopedApprovalCommand {
+                trust_binding: None,
                 trusted_actor: None,
                 request_id: request_id.clone(),
                 expected_updated_at: approval.updated_at,

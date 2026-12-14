@@ -34,6 +34,7 @@ pub(super) async fn approve_candidate(
     store.create_task(task.clone()).await?;
     let digest = SecurityDigest::parse(format!("sha256:{}", "a".repeat(64)))?;
     let request = ScopedApprovalRequestRecord {
+        trust_binding: None,
         request_id: ScopedApprovalRequestId::new(),
         requested_execution_id: ExecutionIdentity::new(),
         task_id: task.task_id,
@@ -80,6 +81,7 @@ pub(super) async fn approve_candidate(
     );
     match authority
         .decide_scoped_request(DecideScopedApprovalCommand {
+            trust_binding: None,
             trusted_actor: Some(actor.clone()),
             request_id: request.request_id,
             expected_updated_at: now,

@@ -67,6 +67,7 @@ fn workspace_grant(now: OffsetDateTime, expires_at: OffsetDateTime) -> GrantScop
 fn reusable_request(now: OffsetDateTime) -> ScopedApprovalRequestRecord {
     let grant = workspace_grant(now, now + Duration::hours(2));
     ScopedApprovalRequestRecord {
+        trust_binding: None,
         request_id: ScopedApprovalRequestId::parse("550e8400-e29b-41d4-a716-446655440001").unwrap(),
         requested_execution_id: ExecutionIdentity::parse("550e8400-e29b-41d4-a716-446655440000")
             .unwrap(),

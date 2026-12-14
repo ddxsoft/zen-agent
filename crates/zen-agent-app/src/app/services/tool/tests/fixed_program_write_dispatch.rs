@@ -54,7 +54,8 @@ use crate::{
         composition::{RuntimeArchitecture, RuntimeOptions},
         runtime_builder::build_sqlite_runtime_architecture_with_tooling,
         scoped_approval_handoff::{
-            PreparedSandboxContinuation, ScopedApprovalAdmission, ScopedApprovalRequestSnapshot,
+            PreparedSandboxContinuation, ScopedApprovalAdmission, ScopedApprovalHandoffTestFault,
+            ScopedApprovalRequestSnapshot,
         },
         services::tool::ToolService,
     },
@@ -506,6 +507,7 @@ impl Harness {
         self.fixture
             .authority
             .decide_scoped_request(DecideScopedApprovalCommand {
+                trust_binding: None,
                 trusted_actor: None,
                 request_id: record.request_id.clone(),
                 expected_updated_at: record.updated_at,
@@ -710,12 +712,30 @@ async fn build_trust_harness(
     trusted_session_eligible: bool,
     trust: Arc<InMemoryProgramSessionTrustPort>,
 ) -> Result<Harness> {
+    build_trust_harness_with_fault(
+        script,
+        trusted_session_eligible,
+        trust,
+        ScopedApprovalHandoffTestFault::None,
+    )
+    .await
+}
+
+/// Trust harness with a deterministic handoff failure injected, so the
+/// "decide failed" and "resume failed" fail-closed paths are observable.
+async fn build_trust_harness_with_fault(
+    script: impl FnOnce(&Path, &Path) -> String,
+    trusted_session_eligible: bool,
+    trust: Arc<InMemoryProgramSessionTrustPort>,
+    fault: ScopedApprovalHandoffTestFault,
+) -> Result<Harness> {
     build_harness_inner(
         script,
         false,
         false,
         trusted_session_eligible,
         Some(trust),
+        fault,
     )
     .await
 }
@@ -725,7 +745,15 @@ async fn build_harness_with(
     offload_large_output: bool,
     async_allowed: bool,
 ) -> Result<Harness> {
-    build_harness_inner(script, offload_large_output, async_allowed, false, None).await
+    build_harness_inner(
+        script,
+        offload_large_output,
+        async_allowed,
+        false,
+        None,
+        ScopedApprovalHandoffTestFault::None,
+    )
+    .await
 }
 
 /// Trust gate on the M3 async path: the same G2 decision is made during
@@ -735,7 +763,15 @@ async fn build_trust_async_harness(
     trusted_session_eligible: bool,
     trust: Arc<InMemoryProgramSessionTrustPort>,
 ) -> Result<Harness> {
-    build_harness_inner(script, false, true, trusted_session_eligible, Some(trust)).await
+    build_harness_inner(
+        script,
+        false,
+        true,
+        trusted_session_eligible,
+        Some(trust),
+        ScopedApprovalHandoffTestFault::None,
+    )
+    .await
 }
 
 async fn build_harness_inner(
@@ -744,6 +780,7 @@ async fn build_harness_inner(
     async_allowed: bool,
     trusted_session_eligible: bool,
     trust: Option<Arc<InMemoryProgramSessionTrustPort>>,
+    handoff_fault: ScopedApprovalHandoffTestFault,
 ) -> Result<Harness> {
     let dir = tempfile::tempdir()?;
     let workspace = dir.path().join("workspace");
@@ -817,10 +854,10 @@ async fn build_harness_inner(
         Arc::new(zen_agent_adapters::NativeLocalOutputBroker),
     )
     .await?;
-    let handoff = Arc::new(crate::app::scoped_approval_handoff::ScopedApprovalHandoff::new(
-        authority.clone(),
-        ttl,
-    ));
+    let handoff = Arc::new(
+        crate::app::scoped_approval_handoff::ScopedApprovalHandoff::new(authority.clone(), ttl)
+            .with_test_fault(handoff_fault),
+    );
     let options = RuntimeOptions {
         sandbox_process_bridge: Some(bridge),
         scoped_approval_handoff: Some(handoff),
@@ -2092,12 +2129,22 @@ const TRUST_POLICY_REVISION: &str = "trust-policy-m4-test";
 /// never echo it.
 const TRUST_ARGV_SENTINEL: &str = "TRUSTED_SESSION_ARGV_SENTINEL_9f3c";
 
-/// Test `ProgramSessionTrustPort`: one injectable grant, a `None` mode, and an
-/// injectable store error, so every fail-closed branch is reachable.
+/// One queued `ProgramSessionTrustPort` response, used to model a grant that
+/// changes between the pre-check and the pre-decision re-validation.
+enum TrustPortResponse {
+    Grant(TrustedSessionProgramGrant),
+    None,
+    Error(String),
+}
+
+/// Test `ProgramSessionTrustPort`: one injectable grant, a `None` mode, an
+/// injectable store error, and an optional per-call response queue, so every
+/// fail-closed branch (including TOCTOU) is reachable.
 #[derive(Default)]
 struct InMemoryProgramSessionTrustPort {
     grant: std::sync::Mutex<Option<TrustedSessionProgramGrant>>,
     error: std::sync::Mutex<Option<String>>,
+    queued: std::sync::Mutex<std::collections::VecDeque<TrustPortResponse>>,
     calls: AtomicUsize,
 }
 
@@ -2114,6 +2161,12 @@ impl InMemoryProgramSessionTrustPort {
         *self.error.lock().expect("trust error lock") = None;
     }
 
+    fn queue_responses(&self, responses: Vec<TrustPortResponse>) {
+        let mut queued = self.queued.lock().expect("trust queue lock");
+        queued.clear();
+        queued.extend(responses);
+    }
+
     fn calls(&self) -> usize {
         self.calls.load(Ordering::SeqCst)
     }
@@ -2127,6 +2180,14 @@ impl ProgramSessionTrustPort for InMemoryProgramSessionTrustPort {
         _session_id: &str,
     ) -> Result<Option<TrustedSessionProgramGrant>> {
         self.calls.fetch_add(1, Ordering::SeqCst);
+        let queued = self.queued.lock().expect("trust queue lock").pop_front();
+        if let Some(response) = queued {
+            return match response {
+                TrustPortResponse::Grant(grant) => Ok(Some(grant)),
+                TrustPortResponse::None => Ok(None),
+                TrustPortResponse::Error(message) => Err(anyhow::anyhow!(message)),
+            };
+        }
         if let Some(message) = self.error.lock().expect("trust error lock").clone() {
             return Err(anyhow::anyhow!(message));
         }
@@ -2274,6 +2335,22 @@ async fn trusted_session_auto_approves_eligible_read_with_once_record_and_audit(
     assert_eq!(payload["program_id"], "anim");
     assert_eq!(payload["subcommand"], "doctor");
     assert_eq!(payload["classification"], "read");
+    // P2-1: the audit payload names its source, the exact scoped tool, the
+    // sorted risk set, and the execution identity it binds.
+    assert_eq!(payload["source"], "trusted_session");
+    assert_eq!(payload["tool"], "native.program.run:anim:read");
+    assert_eq!(
+        payload["risk_classes"],
+        serde_json::json!(["read", "process_execute"]),
+        "risk classes must be a deterministic sorted array: {payload}"
+    );
+    assert!(
+        !payload["execution_id"]
+            .as_str()
+            .unwrap_or_default()
+            .is_empty(),
+        "the audit payload must bind the execution identity: {payload}"
+    );
     assert_eq!(
         payload["workspace_id"],
         harness.fixture.session.workspace_id.as_str()
@@ -2324,6 +2401,11 @@ async fn trusted_session_auto_approves_eligible_read_with_once_record_and_audit(
         "trusted_session must approve with Once, never a reusable Session grant"
     );
     assert_eq!(record.origin, ExecutionOrigin::LocalInteractive);
+    assert_eq!(
+        payload["execution_id"],
+        record.requested_execution_id.to_string(),
+        "the audit execution id must equal the approved request's execution id"
+    );
     assert!(
         record.tool_name.ends_with(":read"),
         "only read subcommands are auto-approved: {}",
@@ -2338,7 +2420,127 @@ async fn trusted_session_auto_approves_eligible_read_with_once_record_and_audit(
         "the approval note must record the trusted_session origin: {:?}",
         record.decision_note
     );
-    assert_eq!(trust.calls(), 1, "the gate must resolve the grant once");
+    // 4. The typed trust binding is persisted on the authority record, not just
+    //    embedded in the free-form decision note.
+    let binding = record
+        .trust_binding
+        .as_ref()
+        .expect("the auto-approved record must persist a typed trust binding");
+    assert_eq!(binding.trust_id, "trust-m4-test");
+    assert_eq!(binding.runtime_epoch, TRUST_RUNTIME_EPOCH);
+    assert_eq!(binding.trust_policy_revision, TRUST_POLICY_REVISION);
+    assert_eq!(
+        binding.program_registry_digest,
+        harness.fixture.registry_digest
+    );
+    let registration = harness
+        .fixture
+        .program_registry
+        .inner
+        .read()
+        .await
+        .programs
+        .get("anim")
+        .expect("anim registration")
+        .clone();
+    assert_eq!(binding.executable_sha256, registration.executable_sha256);
+    assert_eq!(
+        binding.run_approval_digest.as_str(),
+        payload["run_approval_digest"]
+            .as_str()
+            .expect("audit payload carries the run approval digest")
+    );
+    assert_eq!(trust.calls(), 2, "the gate must resolve the grant twice");
+    Ok(())
+}
+
+/// M4 review P1-4: the gate re-resolves and re-validates the grant with a fresh
+/// clock immediately before the authority decision, so a grant that disappears
+/// or is revoked between the pre-check and the decision cannot auto-approve.
+#[tokio::test]
+async fn trusted_session_revalidates_the_grant_before_deciding() -> Result<()> {
+    let trust = Arc::new(InMemoryProgramSessionTrustPort::default());
+    let harness =
+        build_trust_harness(|_exe, witness| default_script(witness), true, trust.clone()).await?;
+    let session = harness.fixture.session.clone();
+
+    // 1. The grant vanished between the two lookups: manual fallback.
+    let first_valid = eligible_trust_grant(&session);
+    trust.queue_responses(vec![
+        TrustPortResponse::Grant(first_valid),
+        TrustPortResponse::None,
+    ]);
+    let vanished = harness
+        .call(&["doctor"], serde_json::json!({}), false)
+        .await?;
+    assert!(
+        vanished.error.is_none(),
+        "a failed re-validation must fall back, not fail the call: {:?}",
+        vanished.error
+    );
+    assert_eq!(vanished.admission, "waiting");
+    assert_eq!(trust.calls(), 2, "the gate must resolve the grant twice");
+    let request_id = vanished.request_id.expect("manual fallback request id");
+    let record = harness
+        .fixture
+        .authority
+        .get_scoped_request(&zen_agent_domain::ScopedApprovalRequestId::parse(
+            &request_id,
+        )?)
+        .await?
+        .expect("fallback request");
+    assert_eq!(record.state, ApprovalRequestLifecycle::Pending);
+    assert!(record.trust_binding.is_none());
+    assert!(harness.witness_lines().is_empty());
+    assert!(harness.runs().await?.is_empty());
+    assert!(
+        auto_approved_events(&harness).await?.is_empty(),
+        "a grant that fails re-validation must produce no auto-approval audit"
+    );
+
+    // 2. The grant is revoked between the two lookups: manual fallback.
+    let second_valid = eligible_trust_grant(&session);
+    let revoked = eligible_trust_grant_with(&session, |grant| grant.revoked = true);
+    trust.queue_responses(vec![
+        TrustPortResponse::Grant(second_valid),
+        TrustPortResponse::Grant(revoked),
+    ]);
+    let revoked_race = harness
+        .call(&["doctor"], serde_json::json!({}), false)
+        .await?;
+    assert!(revoked_race.error.is_none(), "{:?}", revoked_race.error);
+    assert_eq!(revoked_race.admission, "waiting");
+    assert_eq!(trust.calls(), 4);
+    assert!(harness.witness_lines().is_empty());
+    assert!(harness.runs().await?.is_empty());
+    assert!(auto_approved_events(&harness).await?.is_empty());
+    Ok(())
+}
+
+/// A human `Once` approval must never fabricate a trust binding; the new column
+/// stays NULL for every non-trust decision.
+#[tokio::test]
+async fn human_approval_leaves_the_persisted_trust_binding_null() -> Result<()> {
+    let harness = build_harness(|_exe, witness| default_script(witness)).await?;
+    let call = harness
+        .call(&["doctor"], serde_json::json!({}), true)
+        .await?;
+    assert!(call.error.is_none(), "{:?}", call.error);
+    assert_eq!(call.admission, "approved");
+    let request_id = call.request_id.expect("manual approval request id");
+    let record = harness
+        .fixture
+        .authority
+        .get_scoped_request(&zen_agent_domain::ScopedApprovalRequestId::parse(
+            &request_id,
+        )?)
+        .await?
+        .expect("the manually approved request must exist");
+    assert!(
+        record.trust_binding.is_none(),
+        "a human decision must leave trust_binding NULL: {:?}",
+        record.trust_binding
+    );
     Ok(())
 }
 
@@ -2352,35 +2554,39 @@ async fn trusted_session_never_bypasses_write_acp_ineligible_revoked_expired_or_
         build_trust_harness(|_exe, witness| default_script(witness), true, trust.clone()).await?;
     trust.set_grant(Some(eligible_trust_grant(&harness.fixture.session)));
 
-    // 1. `write` is never auto-approved, even under a fully active trust.
+    // 1. `write` is never auto-approved, even under a fully active trust, and
+    //    never even consults the trust store.
     let write = harness
         .call(&["shot", "generate"], serde_json::json!({}), false)
         .await?;
     assert_manual_waiting(&harness, &write, "write").await?;
+    assert_eq!(
+        trust.calls(),
+        0,
+        "a write must not query the trusted_session trust store at all"
+    );
 
-    // 2. A registration that did not opt into the G2 gate.
-    {
-        let mut snapshot = harness.fixture.program_registry.inner.read().await.clone();
-        snapshot
-            .programs
-            .get_mut("anim")
-            .expect("anim registration")
-            .trusted_session_eligible = false;
-        *harness.fixture.program_registry.inner.write().await = snapshot;
-    }
-    let ineligible = harness
+    // 2. A registration that did not opt into the G2 gate is built as its own
+    //    snapshot, so its registry digest stays consistent with its contents.
+    let ineligible_trust = Arc::new(InMemoryProgramSessionTrustPort::default());
+    let ineligible_harness = build_trust_harness(
+        |_exe, witness| default_script(witness),
+        false,
+        ineligible_trust.clone(),
+    )
+    .await?;
+    ineligible_trust.set_grant(Some(eligible_trust_grant(
+        &ineligible_harness.fixture.session,
+    )));
+    let ineligible = ineligible_harness
         .call(&["doctor"], serde_json::json!({}), false)
         .await?;
-    assert_manual_waiting(&harness, &ineligible, "trusted_session_eligible=false").await?;
-    {
-        let mut snapshot = harness.fixture.program_registry.inner.read().await.clone();
-        snapshot
-            .programs
-            .get_mut("anim")
-            .expect("anim registration")
-            .trusted_session_eligible = true;
-        *harness.fixture.program_registry.inner.write().await = snapshot;
-    }
+    assert_manual_waiting(
+        &ineligible_harness,
+        &ineligible,
+        "trusted_session_eligible=false",
+    )
+    .await?;
 
     // 3. Revoked grant.
     trust.set_grant(Some(eligible_trust_grant_with(
@@ -2531,9 +2737,10 @@ async fn trusted_session_auto_approves_read_before_async_promotion() -> Result<(
     Ok(())
 }
 
-/// M4 Task 7 case 3: if the audit append fails, the gate must not issue the
-/// continuation. The request stays pending for a human instead of being
-/// silently auto-approved.
+/// M4 review P1-3: if the audit append fails after the authority transition,
+/// the approval is withdrawn (Stale + continuation retired) and the call falls
+/// back to the manual path instead of hard-failing or leaving a usable
+/// un-audited approval behind.
 #[tokio::test]
 async fn trusted_session_fails_closed_when_audit_append_fails() -> Result<()> {
     let trust = Arc::new(InMemoryProgramSessionTrustPort::default());
@@ -2570,7 +2777,7 @@ async fn trusted_session_fails_closed_when_audit_append_fails() -> Result<()> {
     assert_eq!(
         journal.attempts(),
         1,
-        "the gate must attempt the audit append before issuing"
+        "the gate must attempt the audit append after approving"
     );
     assert!(
         harness.witness_lines().is_empty(),
@@ -2585,7 +2792,8 @@ async fn trusted_session_fails_closed_when_audit_append_fails() -> Result<()> {
         "the failed audit append must leave no audit event"
     );
 
-    // The request remains pending for a human instead of silently succeeding.
+    // The approval is retracted: `Stale` plus a retired continuation means the
+    // un-audited authority can never be executed or resumed.
     let record = harness
         .fixture
         .authority
@@ -2593,9 +2801,116 @@ async fn trusted_session_fails_closed_when_audit_append_fails() -> Result<()> {
             &snapshot.request_id,
         )?)
         .await?
+        .expect("the withdrawn request must still be visible");
+    assert_eq!(
+        record.state,
+        ApprovalRequestLifecycle::Stale,
+        "an un-audited auto-approval must be withdrawn"
+    );
+    assert!(
+        service
+            .resume_registered_for_test(&snapshot.request_id)
+            .await
+            .is_err(),
+        "a withdrawn auto-approval must not hand out a continuation"
+    );
+    Ok(())
+}
+
+/// M4 review P1-3: a decision failure leaves the request pending for a human
+/// and must neither emit the trust audit event nor hard-fail the tool call.
+#[tokio::test]
+async fn trusted_session_decide_failure_falls_back_without_audit() -> Result<()> {
+    let trust = Arc::new(InMemoryProgramSessionTrustPort::default());
+    let harness = build_trust_harness_with_fault(
+        |_exe, witness| default_script(witness),
+        true,
+        trust.clone(),
+        ScopedApprovalHandoffTestFault::DecideFails,
+    )
+    .await?;
+    trust.set_grant(Some(eligible_trust_grant(&harness.fixture.session)));
+
+    let call = harness
+        .call(&["doctor"], serde_json::json!({}), false)
+        .await?;
+    assert!(
+        call.error.is_none(),
+        "a failed auto-approval must fall back, not fail the call: {:?}",
+        call.error
+    );
+    assert_eq!(call.admission, "waiting");
+    let request_id = call.request_id.expect("manual fallback request id");
+    assert!(harness.witness_lines().is_empty());
+    assert!(harness.runs().await?.is_empty());
+    assert!(
+        auto_approved_events(&harness).await?.is_empty(),
+        "no approval happened, so no auto-approval audit may exist"
+    );
+
+    let record = harness
+        .fixture
+        .authority
+        .get_scoped_request(&zen_agent_domain::ScopedApprovalRequestId::parse(
+            &request_id,
+        )?)
+        .await?
         .expect("the fallback request must exist");
     assert_eq!(record.state, ApprovalRequestLifecycle::Pending);
-    assert_eq!(record.effective_scope, None);
+    assert!(record.trust_binding.is_none());
+    Ok(())
+}
+
+/// M4 review P1-3: a resume failure after the decision is retracted (Stale) and
+/// never executes; the audit event records the real approval that was then
+/// withdrawn, not an executable un-audited grant.
+#[tokio::test]
+async fn trusted_session_resume_failure_retracts_the_approval_without_execution() -> Result<()> {
+    let trust = Arc::new(InMemoryProgramSessionTrustPort::default());
+    let harness = build_trust_harness_with_fault(
+        |_exe, witness| default_script(witness),
+        true,
+        trust.clone(),
+        ScopedApprovalHandoffTestFault::ResumeFails,
+    )
+    .await?;
+    trust.set_grant(Some(eligible_trust_grant(&harness.fixture.session)));
+
+    let call = harness
+        .call(&["doctor"], serde_json::json!({}), false)
+        .await?;
+    assert!(
+        call.error.is_none(),
+        "a failed resume must fall back, not fail the call: {:?}",
+        call.error
+    );
+    assert_eq!(call.admission, "waiting");
+    let request_id = call.request_id.expect("manual fallback request id");
+    assert!(harness.witness_lines().is_empty());
+    assert!(harness.runs().await?.is_empty());
+    assert_eq!(
+        auto_approved_events(&harness).await?.len(),
+        1,
+        "the authority decision did happen, so its audit event is truthful"
+    );
+
+    let record = harness
+        .fixture
+        .authority
+        .get_scoped_request(&zen_agent_domain::ScopedApprovalRequestId::parse(
+            &request_id,
+        )?)
+        .await?
+        .expect("the withdrawn request must exist");
+    assert_eq!(
+        record.state,
+        ApprovalRequestLifecycle::Stale,
+        "a continuation that could not be issued must be withdrawn"
+    );
+    assert!(
+        record.trust_binding.is_some(),
+        "the persisted binding records the (retracted) trusted decision"
+    );
     Ok(())
 }
 

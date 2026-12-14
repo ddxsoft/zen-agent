@@ -300,6 +300,7 @@ async fn policy_tool_revocation_rebinding_input_mutation_duplicate_and_ambiguous
         let plan_digest = digest('d');
         let desc_digest = digest('e');
         let request = ScopedApprovalRequestRecord {
+            trust_binding: None,
             request_id: ScopedApprovalRequestId::new(),
             requested_execution_id: ExecutionIdentity::new(),
             task_id: task.task_id.clone(),
@@ -422,6 +423,7 @@ async fn policy_tool_revocation_rebinding_input_mutation_duplicate_and_ambiguous
     ));
     let DecideScopedApprovalOutcome::Resolved(approved_a) = authority
         .decide_scoped_request(DecideScopedApprovalCommand {
+            trust_binding: None,
             trusted_actor: Some(maint_actor.clone()),
             request_id: req_a.request_id.clone(),
             expected_updated_at: req_a.updated_at,
@@ -440,6 +442,7 @@ async fn policy_tool_revocation_rebinding_input_mutation_duplicate_and_ambiguous
     assert!(matches!(
         authority
             .decide_scoped_request(DecideScopedApprovalCommand {
+                trust_binding: None,
                 trusted_actor: Some(maint_actor.clone()),
                 request_id: req_a.request_id.clone(),
                 expected_updated_at: req_a.updated_at,
@@ -540,6 +543,7 @@ async fn policy_tool_revocation_rebinding_input_mutation_duplicate_and_ambiguous
     authority.create_policy_tool_request(req_b.clone(), bind_b.clone()).await?;
     let DecideScopedApprovalOutcome::Resolved(approved_b) = authority
         .decide_scoped_request(DecideScopedApprovalCommand {
+            trust_binding: None,
             trusted_actor: Some(maint_actor.clone()),
             request_id: req_b.request_id.clone(),
             expected_updated_at: req_b.updated_at,
@@ -604,6 +608,7 @@ async fn policy_tool_revocation_rebinding_input_mutation_duplicate_and_ambiguous
     authority.create_policy_tool_request(req_c.clone(), bind_c).await?;
     let DecideScopedApprovalOutcome::Resolved(approved_c) = authority
         .decide_scoped_request(DecideScopedApprovalCommand {
+            trust_binding: None,
             trusted_actor: Some(maint_actor.clone()),
             request_id: req_c.request_id.clone(),
             expected_updated_at: req_c.updated_at,

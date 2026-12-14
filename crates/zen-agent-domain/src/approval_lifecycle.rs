@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 use std::fmt;
 
-use anyhow::{bail, Result};
+use anyhow::{anyhow, bail, Result};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -474,6 +474,53 @@ impl ApproverRoute {
     }
 }
 
+/// Typed `v0.28.0` `trusted_session` binding persisted with an auto-approved
+/// scoped approval decision (spec §4.4). Only the trust identity and the digests
+/// that bind it to the exact run are recorded; no argv, secret, or output.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TrustedSessionApprovalBinding {
+    pub trust_id: String,
+    pub trust_policy_revision: String,
+    pub runtime_epoch: String,
+    pub program_registry_digest: SecurityDigest,
+    pub executable_sha256: SecurityDigest,
+    pub run_approval_digest: SecurityDigest,
+}
+
+impl TrustedSessionApprovalBinding {
+    pub fn validate(&self) -> Result<()> {
+        validate_text(
+            "trust id",
+            self.trust_id.as_str(),
+            MAX_APPROVAL_IDENTITY_BYTES,
+        )?;
+        validate_text(
+            "trust policy revision",
+            self.trust_policy_revision.as_str(),
+            MAX_APPROVAL_IDENTITY_BYTES,
+        )?;
+        validate_text(
+            "trust runtime epoch",
+            self.runtime_epoch.as_str(),
+            MAX_APPROVAL_IDENTITY_BYTES,
+        )?;
+        Ok(())
+    }
+
+    pub fn to_persistence_json(&self) -> Result<String> {
+        self.validate()?;
+        Ok(serde_json::to_string(self)?)
+    }
+
+    pub fn from_persistence_json(raw: &str) -> Result<Self> {
+        let binding: Self =
+            serde_json::from_str(raw).map_err(|_| anyhow!("approval.trust_binding_invalid"))?;
+        binding.validate()?;
+        Ok(binding)
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct ScopedApprovalRequestRecord {
     pub request_id: ScopedApprovalRequestId,
@@ -503,6 +550,8 @@ pub struct ScopedApprovalRequestRecord {
     pub expires_at: OffsetDateTime,
     pub decision_actor: Option<String>,
     pub decision_note: Option<String>,
+    /// Present only when a `trusted_session` grant auto-approved this request.
+    pub trust_binding: Option<TrustedSessionApprovalBinding>,
     pub created_at: OffsetDateTime,
     pub updated_at: OffsetDateTime,
 }
@@ -560,6 +609,9 @@ impl ScopedApprovalRequestRecord {
             self.decision_note.as_deref(),
             MAX_APPROVAL_NOTE_BYTES,
         )?;
+        if let Some(binding) = self.trust_binding.as_ref() {
+            binding.validate()?;
+        }
         if self.risk_classes.is_empty() || self.legal_scopes.is_empty() {
             bail!("request risk classes and legal scopes must not be empty");
         }

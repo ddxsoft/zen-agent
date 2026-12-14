@@ -285,6 +285,38 @@ pub(crate) fn effective_trust_runtime_epoch(configured: Option<String>) -> Strin
 pub(crate) fn effective_trust_policy_revision(configured: Option<String>) -> String {
     configured.unwrap_or_else(|| DEFAULT_TRUST_POLICY_REVISION.to_owned())
 }
+
+/// Derives the trust-policy revision from the resolved `programs.toml` registry
+/// digest and the approval/trust policy inputs.
+///
+/// The digest is domain separated (`zen-agent/trust-policy-revision/v1`), so a
+/// configuration change that alters the program registry (or the approval TTL
+/// policy) rotates the revision and invalidates every `trusted_session` grant
+/// issued under the previous revision.
+pub(crate) fn derive_trust_policy_revision(
+    program_registry_digest: &str,
+    request_ttl_seconds: u64,
+    session_grant_ttl_seconds: u64,
+    exact_rule_grant_ttl_seconds: u64,
+) -> String {
+    use sha2::{Digest, Sha256};
+
+    let mut hasher = Sha256::new();
+    hasher.update(b"zen-agent/trust-policy-revision/v1\0");
+    hasher.update(DEFAULT_TRUST_POLICY_REVISION.as_bytes());
+    hasher.update(b"\0");
+    hasher.update(zen_agent_domain::APPROVAL_AUTHORITY_RUNTIME_EPOCH.as_bytes());
+    hasher.update(b"\0");
+    hasher.update(program_registry_digest.as_bytes());
+    for ttl_seconds in [
+        request_ttl_seconds,
+        session_grant_ttl_seconds,
+        exact_rule_grant_ttl_seconds,
+    ] {
+        hasher.update(ttl_seconds.to_be_bytes());
+    }
+    format!("sha256:{:x}", hasher.finalize())
+}
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RuntimeOptionsSnapshot {
     pub maintenance_backend_configured: bool,
@@ -724,9 +756,38 @@ mod team_risk_catalog_tests {
 #[cfg(test)]
 mod program_trust_runtime_config_tests {
     use super::{
-        effective_trust_policy_revision, effective_trust_runtime_epoch,
-        DEFAULT_TRUST_POLICY_REVISION,
+        derive_trust_policy_revision, effective_trust_policy_revision,
+        effective_trust_runtime_epoch, DEFAULT_TRUST_POLICY_REVISION,
     };
+
+    const DIGEST_A: &str =
+        "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    const DIGEST_B: &str =
+        "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+    /// The derived revision must move with the program registry (and approval
+    /// policy inputs) and stay stable for identical inputs.
+    #[test]
+    fn derived_trust_policy_revision_tracks_configuration_and_is_stable() {
+        let first = derive_trust_policy_revision(DIGEST_A, 600, 3600, 3600);
+        let same = derive_trust_policy_revision(DIGEST_A, 600, 3600, 3600);
+        let changed_registry = derive_trust_policy_revision(DIGEST_B, 600, 3600, 3600);
+        let changed_ttl = derive_trust_policy_revision(DIGEST_A, 601, 3600, 3600);
+        assert!(
+            first.starts_with("sha256:") && first.len() == 71,
+            "derived revision must be a security digest: {first}"
+        );
+        assert_ne!(first, DEFAULT_TRUST_POLICY_REVISION);
+        assert_eq!(first, same, "identical policy inputs must be stable");
+        assert_ne!(
+            first, changed_registry,
+            "a programs.toml registry change must rotate the policy revision"
+        );
+        assert_ne!(
+            first, changed_ttl,
+            "a trust TTL change must rotate the policy revision"
+        );
+    }
 
     /// A service restart must mint a different `runtime_epoch`, so every grant
     /// issued by the previous process instance fails the G2 epoch comparison

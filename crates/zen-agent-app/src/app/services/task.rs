@@ -1246,6 +1246,7 @@ mod pending_output_process_tests {
         let expires_at = created_at + time::Duration::minutes(10);
         let digest = SecurityDigest::parse(format!("sha256:{}", "a".repeat(64)))?;
         let request = ScopedApprovalRequestRecord {
+            trust_binding: None,
             request_id: request_id.clone(),
             requested_execution_id: candidate.source_execution_id().clone(),
             task_id: task.task_id.clone(),

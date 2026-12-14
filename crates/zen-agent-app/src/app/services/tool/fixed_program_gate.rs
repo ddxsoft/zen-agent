@@ -44,10 +44,40 @@ struct TrustedSessionGateContext {
     executable_sha256: SecurityDigest,
     trusted_session_eligible: bool,
     classification: ProgramSubcommandClass,
+    tool_name: String,
     subcommand: String,
     intent_id: String,
     execution_plan_digest: SecurityDigest,
+    execution_id: String,
     risk_classes: BTreeSet<RiskClass>,
+}
+
+/// Computes the `run_approval_digest` for a trusted-session auto-approval.
+///
+/// The digest is domain separated (`zen-agent/trusted-session-run-approval/v1`)
+/// and binds the trust identity to the exact program, intent, plan, execution,
+/// and approval request. It never reuses a tool-input digest domain.
+fn trusted_session_run_approval_digest(
+    trust_id: &str,
+    gate: &TrustedSessionGateContext,
+    request_id: &str,
+) -> Result<SecurityDigest> {
+    use sha2::{Digest, Sha256};
+
+    let mut hasher = Sha256::new();
+    hasher.update(b"zen-agent/trusted-session-run-approval/v1\0");
+    for part in [
+        trust_id,
+        gate.program_id.as_str(),
+        gate.intent_id.as_str(),
+        gate.execution_plan_digest.as_str(),
+        gate.execution_id.as_str(),
+        request_id,
+    ] {
+        hasher.update(part.as_bytes());
+        hasher.update(b"\0");
+    }
+    SecurityDigest::parse(format!("sha256:{:x}", hasher.finalize()))
 }
 
 impl ToolService {
@@ -286,9 +316,11 @@ impl ToolService {
             executable_sha256: reg.executable_sha256.clone(),
             trusted_session_eligible: reg.trusted_session_eligible,
             classification: prepared.classification,
+            tool_name: prepared.plan.tool_name().to_owned(),
             subcommand: prepared.subcommand.clone(),
             intent_id: prepared.intent_id.clone(),
             execution_plan_digest: prepared.plan.execution_plan_digest().clone(),
+            execution_id: prepared.plan.execution_id().to_string(),
             risk_classes: prepared.plan.risk().classes().clone(),
         };
         let (reusable_candidate, reusable_coverage) =
@@ -400,20 +432,45 @@ impl ToolService {
         {
             return Ok(ScopedApprovalAdmission::Waiting(snapshot));
         }
+        // TOCTOU guard: re-resolve and re-validate with a fresh clock immediately
+        // before the authority decision, so a grant revoked, expired, or rotated
+        // between the pre-check and here can never be auto-approved.
+        let now = OffsetDateTime::now_utc();
+        let grant = match self
+            .deps
+            .program_session_trust
+            .resolve_active_grant(&workspace_id, &session_id)
+            .await
+        {
+            Ok(Some(grant)) => grant,
+            Ok(None) | Err(_) => return Ok(ScopedApprovalAdmission::Waiting(snapshot)),
+        };
+        if !grant.covers_target(&workspace_id, &session_id) {
+            return Ok(ScopedApprovalAdmission::Waiting(snapshot));
+        }
+        if zen_agent_domain::validate_fixed_program_trusted_session_eligibility(
+            &grant,
+            origin,
+            gate.trusted_session_eligible,
+            &gate.risk_classes,
+            &self.deps.trust_runtime_epoch,
+            &self.deps.trust_policy_revision,
+            now,
+        )
+        .is_err()
+        {
+            return Ok(ScopedApprovalAdmission::Waiting(snapshot));
+        }
         // The approval and the run are bound by a digest over the trust
         // identity, the program, the intent, and the plan. No argv, secret, or
         // program output is ever recorded here.
-        let run_approval_digest = zen_agent_domain::canonical_json_digest(
-            &serde_json::json!({
-                "trust_id": grant.trust_id.as_str(),
-                "program_id": gate.program_id.as_str(),
-                "intent_id": gate.intent_id.as_str(),
-                "execution_plan_digest": gate.execution_plan_digest.as_str(),
-                "approval_request_id": snapshot.request_id.as_str(),
-            })
-            .to_string(),
-        )?;
+        let Ok(run_approval_digest) =
+            trusted_session_run_approval_digest(&grant.trust_id, &gate, &snapshot.request_id)
+        else {
+            return Ok(ScopedApprovalAdmission::Waiting(snapshot));
+        };
         let payload = serde_json::json!({
+            "source": "trusted_session",
             "trust_id": grant.trust_id.as_str(),
             "program_registry_digest": gate.registry_digest.as_str(),
             "executable_sha256": gate.executable_sha256.as_str(),
@@ -422,13 +479,46 @@ impl ToolService {
             "intent_id": gate.intent_id.as_str(),
             "run_approval_digest": run_approval_digest.as_str(),
             "program_id": gate.program_id.as_str(),
+            "tool": gate.tool_name.as_str(),
             "subcommand": gate.subcommand.as_str(),
             "classification": gate.classification.as_str(),
+            "risk_classes": gate
+                .risk_classes
+                .iter()
+                .map(|risk| risk.as_str())
+                .collect::<Vec<_>>(),
+            "execution_id": gate.execution_id.as_str(),
             "workspace_id": workspace_id.as_str(),
             "session_id": session_id.as_str(),
             "request_id": snapshot.request_id.as_str(),
         })
         .to_string();
+        let note = format!("trusted_session auto-approved: trust_id={}", grant.trust_id);
+        let trust_binding = zen_agent_domain::TrustedSessionApprovalBinding {
+            trust_id: grant.trust_id.clone(),
+            trust_policy_revision: grant.trust_policy_revision.clone(),
+            runtime_epoch: grant.runtime_epoch.clone(),
+            program_registry_digest: gate.registry_digest.clone(),
+            executable_sha256: gate.executable_sha256.clone(),
+            run_approval_digest: run_approval_digest.clone(),
+        };
+        // 1. Persist the real authority decision first. If the decision cannot be
+        //    recorded the request stays pending and the manual path takes over.
+        if handoff
+            .auto_approve_once(
+                &snapshot.request_id,
+                ingress,
+                restriction,
+                note,
+                now,
+                trust_binding,
+            )
+            .await
+            .is_err()
+        {
+            return Ok(ScopedApprovalAdmission::Waiting(snapshot));
+        }
+        // 2. Audit the real approval before any continuation is issued.
         let mut next_sequence_no = 0i64;
         if self
             .deps
@@ -442,16 +532,36 @@ impl ToolService {
             .await
             .is_err()
         {
-            // Fail closed: the request stays pending so a human can decide it,
-            // and no continuation is issued.
+            // No audit means no execution: withdraw the approval and retire its
+            // continuation, then fall back to the manual path.
+            handoff
+                .withdraw_trust_auto_approval(
+                    &snapshot.request_id,
+                    "approval.trust.audit_unavailable",
+                    OffsetDateTime::now_utc(),
+                )
+                .await;
             return Ok(ScopedApprovalAdmission::Waiting(snapshot));
         }
-        let note = format!("trusted_session auto-approved: trust_id={}", grant.trust_id);
-        handoff
-            .auto_approve_once(&snapshot.request_id, ingress, restriction, note, now)
-            .await?;
-        let continuation = handoff.resume_registered(&snapshot.request_id, now).await?;
-        Ok(ScopedApprovalAdmission::Reusable(continuation))
+        // 3. Issue the continuation. A resume failure is retracted the same way
+        //    instead of hard-failing the tool call.
+        let resume_now = OffsetDateTime::now_utc();
+        match handoff
+            .resume_registered(&snapshot.request_id, resume_now)
+            .await
+        {
+            Ok(continuation) => Ok(ScopedApprovalAdmission::Reusable(continuation)),
+            Err(_) => {
+                handoff
+                    .withdraw_trust_auto_approval(
+                        &snapshot.request_id,
+                        "approval.trust.continuation_unavailable",
+                        resume_now,
+                    )
+                    .await;
+                Ok(ScopedApprovalAdmission::Waiting(snapshot))
+            }
+        }
     }
 
     /// Emits the `program.reconcile.required` audit event for a blocked write.

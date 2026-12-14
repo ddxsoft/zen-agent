@@ -845,6 +845,7 @@ async fn reopened_sqlite_intent_is_aborted_only_after_startup_inventory_succeeds
     };
     let now = time::OffsetDateTime::UNIX_EPOCH;
     let approval = ScopedApprovalRequestRecord {
+        trust_binding: None,
         request_id: request_id.clone(),
         requested_execution_id: fixture.request.plan.execution_id().clone(),
         task_id: TaskId(uuid::Uuid::new_v4()),
@@ -891,6 +892,7 @@ async fn reopened_sqlite_intent_is_aborted_only_after_startup_inventory_succeeds
     assert!(matches!(
         store
             .decide_scoped_request(DecideScopedApprovalCommand {
+                trust_binding: None,
                 trusted_actor: None,
                 request_id,
                 expected_updated_at: approval.updated_at,

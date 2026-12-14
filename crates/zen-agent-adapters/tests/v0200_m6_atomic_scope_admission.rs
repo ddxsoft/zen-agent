@@ -74,6 +74,7 @@ fn security_digest(fill: char) -> SecurityDigest {
 fn request_fixture(now: time::OffsetDateTime) -> ScopedApprovalRequestRecord {
     let call_identity = uuid::Uuid::new_v4();
     ScopedApprovalRequestRecord {
+        trust_binding: None,
         request_id: ScopedApprovalRequestId::new(),
         requested_execution_id: ExecutionIdentity::new(),
         task_id: TaskId(uuid::Uuid::new_v4()),
@@ -209,6 +210,7 @@ async fn approve_once(
     store.create_scoped_request(request.clone()).await?;
     let outcome = store
         .decide_scoped_request(DecideScopedApprovalCommand {
+            trust_binding: None,
             trusted_actor: None,
             request_id: request.request_id.clone(),
             expected_updated_at: request.updated_at,
@@ -239,6 +241,7 @@ async fn approve_reusable(
     store.create_scoped_request(request.clone()).await?;
     let approved = match store
         .decide_scoped_request(DecideScopedApprovalCommand {
+            trust_binding: None,
             trusted_actor: None,
             request_id: request.request_id,
             expected_updated_at: request.updated_at,
@@ -329,6 +332,7 @@ async fn explicit_once_does_not_silently_issue_requested_session_grant() -> Resu
     store.create_scoped_request(request.clone()).await?;
     let outcome = store
         .decide_scoped_request(DecideScopedApprovalCommand {
+            trust_binding: None,
             trusted_actor: None,
             request_id: request.request_id.clone(),
             expected_updated_at: request.updated_at,
@@ -541,6 +545,7 @@ async fn once_default_can_offer_one_candidate_but_not_a_third_scope() -> Result<
     request.requested_scope = ApprovalScope::Once;
     store.create_scoped_request(request.clone()).await?;
     let command = DecideScopedApprovalCommand {
+        trust_binding: None,
         trusted_actor: None,
         request_id: request.request_id.clone(),
         expected_updated_at: request.updated_at,
@@ -592,6 +597,7 @@ async fn once_rejects_reusable_coverage_and_missing_candidate_selection() -> Res
     assert!(matches!(
         store
             .decide_scoped_request(DecideScopedApprovalCommand {
+                trust_binding: None,
                 trusted_actor: None,
                 request_id: pending.request_id.clone(),
                 expected_updated_at: pending.updated_at,
@@ -865,6 +871,7 @@ async fn exact_rule_selection_uses_only_the_offered_normalized_action() -> Resul
     store.create_scoped_request(request.clone()).await?;
     let approved = match store
         .decide_scoped_request(DecideScopedApprovalCommand {
+            trust_binding: None,
             trusted_actor: None,
             request_id: request.request_id,
             expected_updated_at: request.updated_at,

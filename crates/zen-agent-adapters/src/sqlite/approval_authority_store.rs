@@ -780,6 +780,20 @@ impl ApprovalAuthorityStorePort for SqliteApprovalAuthorityStore {
                 command.now,
             )
             .await?;
+            // A `trusted_session` auto-approval persists its typed binding with
+            // the decision. Human/team decisions pass `None` and the additive
+            // column stays NULL.
+            if let (ApprovalRequestLifecycle::Approved, Some(binding)) =
+                (next_state, command.trust_binding.as_ref())
+            {
+                sqlx::query(
+                    "UPDATE scoped_approval_requests_v1 SET trust_binding_json=? WHERE request_id=?",
+                )
+                .bind(binding.to_persistence_json()?)
+                .bind(current.request_id.to_string())
+                .execute(&mut *connection)
+                .await?;
+            }
             let sequence = next_approval_sequence(&mut connection, &current.request_id).await?;
             insert_approval_event(
                 &mut connection,
@@ -2343,7 +2357,12 @@ pub(crate) fn map_scoped_request_row(
     let summary: zen_agent_domain::ApprovalPresentationV1 =
         canonical_json(&summary_json, "approval presentation")?;
     summary.validate()?;
+    let trust_binding = row
+        .try_get::<Option<String>, _>("trust_binding_json")?
+        .map(|raw| zen_agent_domain::TrustedSessionApprovalBinding::from_persistence_json(&raw))
+        .transpose()?;
     let record = ScopedApprovalRequestRecord {
+        trust_binding,
         request_id: ScopedApprovalRequestId::parse(row.try_get::<&str, _>("request_id")?)?,
         requested_execution_id: ExecutionIdentity::parse(
             row.try_get::<&str, _>("requested_execution_id")?,

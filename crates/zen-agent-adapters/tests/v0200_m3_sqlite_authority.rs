@@ -380,6 +380,7 @@ fn security_digest(fill: char) -> SecurityDigest {
 fn request_fixture(now: time::OffsetDateTime) -> ScopedApprovalRequestRecord {
     let call_identity = uuid::Uuid::new_v4();
     ScopedApprovalRequestRecord {
+        trust_binding: None,
         request_id: ScopedApprovalRequestId::new(),
         requested_execution_id: ExecutionIdentity::new(),
         task_id: TaskId(uuid::Uuid::new_v4()),
@@ -648,6 +649,7 @@ async fn request_terminal_transition_is_cas_idempotent_and_consumption_stays_pri
     store.create_scoped_request(approved.clone()).await?;
     let resolved = store
         .decide_scoped_request(DecideScopedApprovalCommand {
+            trust_binding: None,
             trusted_actor: None,
             request_id: approved.request_id.clone(),
             expected_updated_at: approved.updated_at,
@@ -690,6 +692,7 @@ async fn request_approve_deny_race_resolves_once_and_expiry_boundary_fails_close
     let request = request_fixture(time::OffsetDateTime::UNIX_EPOCH);
     store.create_scoped_request(request.clone()).await?;
     let approve = DecideScopedApprovalCommand {
+        trust_binding: None,
         trusted_actor: None,
         request_id: request.request_id.clone(),
         expected_updated_at: request.updated_at,
@@ -701,6 +704,7 @@ async fn request_approve_deny_race_resolves_once_and_expiry_boundary_fails_close
         now: request.created_at + time::Duration::seconds(1),
     };
     let deny = DecideScopedApprovalCommand {
+        trust_binding: None,
         trusted_actor: None,
         decision: ApprovalDecision::Deny,
         actor: "operator-b".to_owned(),
@@ -733,6 +737,7 @@ async fn request_approve_deny_race_resolves_once_and_expiry_boundary_fails_close
     store.create_scoped_request(expiring.clone()).await?;
     let outcome = store
         .decide_scoped_request(DecideScopedApprovalCommand {
+            trust_binding: None,
             trusted_actor: None,
             request_id: expiring.request_id,
             expected_updated_at: expiring.updated_at,
@@ -758,6 +763,7 @@ async fn grant_lookup_enforces_structured_coverage_shortened_ttl_and_revocation(
     store.create_scoped_request(request.clone()).await?;
     store
         .decide_scoped_request(DecideScopedApprovalCommand {
+            trust_binding: None,
             trusted_actor: None,
             request_id: request.request_id,
             expected_updated_at: request.updated_at,
@@ -832,6 +838,7 @@ async fn grant_shortened_ttl_expires_previously_valid_row() -> Result<()> {
     store.create_scoped_request(request.clone()).await?;
     store
         .decide_scoped_request(DecideScopedApprovalCommand {
+            trust_binding: None,
             trusted_actor: None,
             request_id: request.request_id,
             expected_updated_at: request.updated_at,
@@ -1123,6 +1130,7 @@ async fn approve_once(
     store.create_scoped_request(request.clone()).await?;
     let outcome = store
         .decide_scoped_request(DecideScopedApprovalCommand {
+            trust_binding: None,
             trusted_actor: None,
             request_id: request.request_id.clone(),
             expected_updated_at: request.updated_at,
@@ -1152,6 +1160,7 @@ async fn approve_reusable(
     store.create_scoped_request(request.clone()).await?;
     let approved = match store
         .decide_scoped_request(DecideScopedApprovalCommand {
+            trust_binding: None,
             trusted_actor: None,
             request_id: request.request_id,
             expected_updated_at: request.updated_at,

@@ -479,6 +479,21 @@ mod tests {
             OffsetDateTime::now_utc(),
         )
         .is_err());
+        // A read widened with any additional risk class is not a trusted read.
+        assert!(validate_fixed_program_trusted_session_eligibility(
+            &grant,
+            ExecutionOrigin::LocalInteractive,
+            true,
+            &BTreeSet::from([
+                RiskClass::Read,
+                RiskClass::ProcessExecute,
+                RiskClass::Network,
+            ]),
+            "epoch-1",
+            "rev-1",
+            OffsetDateTime::now_utc(),
+        )
+        .is_err());
         assert!(validate_fixed_program_trusted_session_eligibility(
             &grant,
             ExecutionOrigin::Acp,
@@ -574,6 +589,79 @@ mod tests {
         assert!(grant.covers_target("ws-1", "sess-1"));
         assert!(!grant.covers_target("ws-2", "sess-1"));
         assert!(!grant.covers_target("ws-1", "sess-2"));
+    }
+
+    #[test]
+    fn trusted_session_grant_expiry_is_exclusive_at_the_exact_instant() {
+        use crate::{ExecutionOrigin, RiskClass};
+        use time::{Duration, OffsetDateTime};
+
+        let now = OffsetDateTime::from_unix_timestamp(1_800_000_000).expect("fixed instant");
+        let grant = TrustedSessionProgramGrant {
+            trust_id: "trust_boundary".to_owned(),
+            workspace_id: "ws-1".to_owned(),
+            session_id: "sess-1".to_owned(),
+            runtime_epoch: "epoch-1".to_owned(),
+            trust_policy_revision: "rev-1".to_owned(),
+            trusted_workspace: true,
+            local_operator_confirmed: true,
+            revoked: false,
+            expires_at: now,
+        };
+        let risks = BTreeSet::from([RiskClass::Read, RiskClass::ProcessExecute]);
+        // The instant before expiry is valid; expiry is exclusive, including the
+        // exact `now == expires_at` boundary.
+        assert!(validate_fixed_program_trusted_session_eligibility(
+            &grant,
+            ExecutionOrigin::LocalInteractive,
+            true,
+            &risks,
+            "epoch-1",
+            "rev-1",
+            now - Duration::nanoseconds(1),
+        )
+        .is_ok());
+        assert!(validate_fixed_program_trusted_session_eligibility(
+            &grant,
+            ExecutionOrigin::LocalInteractive,
+            true,
+            &risks,
+            "epoch-1",
+            "rev-1",
+            now,
+        )
+        .is_err());
+        assert!(validate_fixed_program_trusted_session_eligibility(
+            &grant,
+            ExecutionOrigin::LocalInteractive,
+            true,
+            &risks,
+            "epoch-1",
+            "rev-1",
+            now + Duration::seconds(1),
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn trusted_session_approval_binding_roundtrips_via_persistence_json() {
+        let binding = crate::TrustedSessionApprovalBinding {
+            trust_id: "trust_01".to_owned(),
+            trust_policy_revision: "rev-1".to_owned(),
+            runtime_epoch: "epoch-1".to_owned(),
+            program_registry_digest: test_digest('a'),
+            executable_sha256: test_digest('b'),
+            run_approval_digest: test_digest('c'),
+        };
+        assert!(binding.validate().is_ok());
+        let encoded = binding.to_persistence_json().unwrap();
+        let decoded =
+            crate::TrustedSessionApprovalBinding::from_persistence_json(&encoded).unwrap();
+        assert_eq!(decoded, binding);
+        assert!(
+            crate::TrustedSessionApprovalBinding::from_persistence_json("{}").is_err(),
+            "a partial trust binding must never deserialize"
+        );
     }
 
     #[test]

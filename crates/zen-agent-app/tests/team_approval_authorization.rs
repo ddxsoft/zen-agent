@@ -78,6 +78,7 @@ async fn team_execution_requires_current_owner_through_once_and_resume() -> Resu
         .create_policy_tool_request(request.clone(), binding)
         .await?;
     let command = DecideScopedApprovalCommand {
+        trust_binding: None,
         trusted_actor: None,
         request_id: request.request_id.clone(),
         expected_updated_at: now,
@@ -241,6 +242,7 @@ async fn team_execution_requires_current_owner_through_once_and_resume() -> Resu
                 .decide(
                     a,
                     DecideScopedApprovalCommand {
+                        trust_binding: None,
                         trusted_actor: None,
                         request_id: old.request_id.clone(),
                         expected_updated_at: now,
@@ -320,6 +322,7 @@ fn scoped_request_fixture(
 ) -> ScopedApprovalRequestRecord {
     let call_identity = uuid::Uuid::new_v4();
     ScopedApprovalRequestRecord {
+        trust_binding: None,
         request_id: ScopedApprovalRequestId::new(),
         requested_execution_id: ExecutionIdentity::new(),
         task_id: TaskId(uuid::Uuid::new_v4()),

@@ -51,7 +51,8 @@ use zen_agent_ports::{
 use crate::readiness::snapshot::SandboxReadinessProvider;
 use crate::{
     app::composition::{
-        RuntimeArchitecture, RuntimeOptions, RuntimeServicePorts, TaskGraphRuntimeStore,
+        derive_trust_policy_revision, RuntimeArchitecture, RuntimeOptions, RuntimeServicePorts,
+        TaskGraphRuntimeStore,
     },
     app::constrained_process_descriptor::constrained_process_tool_spec_for_test,
     app::policy_tool_approval_handoff::PolicyToolApprovalHandoff,
@@ -1567,6 +1568,46 @@ async fn bootstrap_native_local_sandbox(
                 reg
             }
         };
+    // The `v0.28.0` trust-policy revision follows the resolved `programs.toml`
+    // registry plus the approval TTL policy: any configuration change rotates it
+    // and therefore invalidates every grant issued under the old revision. An
+    // explicit `RuntimeOptions` override always wins.
+    if runtime_options.trust_policy_revision.is_none() {
+        let registry_digest = match program_registry.snapshot().await {
+            Ok(snapshot) => snapshot.registry_digest.as_str().to_owned(),
+            Err(error) => {
+                tracing::warn!(
+                    error = %error,
+                    "program registry digest unavailable; trust policy revision derives from an empty registry"
+                );
+                "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855".to_owned()
+            }
+        };
+        let (request_ttl, session_ttl, exact_ttl) = match runtime_options
+            .scoped_approval_handoff
+            .as_ref()
+            .map(|handoff| handoff.ttl_policy().clone())
+        {
+            Some(ttl) => (
+                ttl.request_ttl_seconds(),
+                ttl.max_grant_ttl_seconds(zen_agent_domain::ApprovalScope::Session)
+                    .unwrap_or(0),
+                ttl.max_grant_ttl_seconds(zen_agent_domain::ApprovalScope::ExactRule)
+                    .unwrap_or(0),
+            ),
+            None => (
+                zen_agent_domain::DEFAULT_APPROVAL_REQUEST_TTL_SECONDS,
+                zen_agent_domain::MAX_SESSION_GRANT_TTL_SECONDS,
+                zen_agent_domain::MAX_EXACT_RULE_GRANT_TTL_SECONDS,
+            ),
+        };
+        runtime_options.trust_policy_revision = Some(derive_trust_policy_revision(
+            &registry_digest,
+            request_ttl,
+            session_ttl,
+            exact_ttl,
+        ));
+    }
     // Redacted large-output artifacts live under the profile directory; the tool
     // face reads them back through the same port. A store that cannot be
     // provisioned degrades the offload feature instead of aborting bootstrap,

@@ -645,6 +645,7 @@ async fn admit_fixed_program_enforces_visibility_session_reuse_and_audit_events(
         .expect("scoped request");
     authority
         .decide_scoped_request(DecideScopedApprovalCommand {
+            trust_binding: None,
             trusted_actor: None,
             request_id: record1.request_id.clone(),
             expected_updated_at: record1.updated_at,
@@ -1122,6 +1123,7 @@ async fn fixed_program_continuation_emits_finished_event_when_one_shot_execution
         .expect("record");
     authority
         .decide_scoped_request(DecideScopedApprovalCommand {
+            trust_binding: None,
             trusted_actor: None,
             request_id: rec.request_id.clone(),
             expected_updated_at: rec.updated_at,

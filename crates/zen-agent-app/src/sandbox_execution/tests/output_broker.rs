@@ -300,6 +300,7 @@ async fn approved_store(
     };
     let now = OffsetDateTime::now_utc();
     let approval = ScopedApprovalRequestRecord {
+        trust_binding: None,
         request_id: request_id.clone(),
         requested_execution_id: request.execution_id.clone(),
         task_id: TaskId(uuid::Uuid::new_v4()),
@@ -373,6 +374,7 @@ async fn approved_store(
     assert!(matches!(
         store
             .decide_scoped_request(DecideScopedApprovalCommand {
+                trust_binding: None,
                 trusted_actor: None,
                 request_id: request_id.clone(),
                 expected_updated_at: approval.updated_at,

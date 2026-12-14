@@ -380,6 +380,7 @@ async fn r2_session_grant_reuses_only_the_same_owner_session_and_configuration()
     let now = time::OffsetDateTime::now_utc();
     let approved = match authority
         .decide_scoped_request(zen_agent_ports::DecideScopedApprovalCommand {
+            trust_binding: None,
             trusted_actor: Some(actor.clone()),
             request_id: pending.request_id.clone(),
             expected_updated_at: pending.updated_at,
@@ -894,6 +895,7 @@ async fn r4_publication_requires_another_target_maintainer_and_executes_as_owner
         .unwrap();
     let approved = match authority
         .decide_scoped_request(zen_agent_ports::DecideScopedApprovalCommand {
+            trust_binding: None,
             trusted_actor: Some(reviewer.clone()),
             request_id: pending.request_id.clone(),
             expected_updated_at: pending.updated_at,
@@ -1216,6 +1218,7 @@ async fn feishu_cards_and_cli_share_one_execution_and_delivery_failures_preserve
         if iteration == 3 {
             let expired = authority
                 .decide_scoped_request(zen_agent_ports::DecideScopedApprovalCommand {
+                    trust_binding: None,
                     trusted_actor: Some(actor.clone()),
                     request_id: request.request_id.clone(),
                     expected_updated_at: request.updated_at,

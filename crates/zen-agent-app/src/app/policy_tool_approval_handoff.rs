@@ -348,6 +348,7 @@ impl PolicyToolApprovalHandoff {
             POLICY_TOOL_ONCE_REASON_CODE
         };
         let mut record = ScopedApprovalRequestRecord {
+            trust_binding: None,
             request_id,
             requested_execution_id: ExecutionIdentity::new(),
             task_id: input.task.task_id.clone(),
@@ -493,6 +494,7 @@ impl PolicyToolApprovalHandoff {
         }
         self.authority
             .decide_scoped_request(zen_agent_ports::DecideScopedApprovalCommand {
+                trust_binding: None,
                 trusted_actor,
                 request_id: record.request_id.clone(),
                 expected_updated_at: record.updated_at,

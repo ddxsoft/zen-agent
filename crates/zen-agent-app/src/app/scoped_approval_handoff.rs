@@ -53,6 +53,19 @@ pub(crate) fn output_approval_tool_call_id(
 pub(crate) struct ScopedApprovalHandoff {
     authority: Arc<dyn ApprovalAuthorityStorePort>,
     ttl_policy: ApprovalTtlPolicy,
+    #[cfg(test)]
+    test_fault: ScopedApprovalHandoffTestFault,
+}
+
+/// Deterministic failure injection for the `trusted_session` transactional
+/// paths. Only compiled in tests, so production has no failure switch.
+#[cfg(test)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum ScopedApprovalHandoffTestFault {
+    #[default]
+    None,
+    DecideFails,
+    ResumeFails,
 }
 
 impl fmt::Debug for ScopedApprovalHandoff {
@@ -196,7 +209,15 @@ impl ScopedApprovalHandoff {
         Self {
             authority,
             ttl_policy,
+            #[cfg(test)]
+            test_fault: ScopedApprovalHandoffTestFault::None,
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_test_fault(mut self, fault: ScopedApprovalHandoffTestFault) -> Self {
+        self.test_fault = fault;
+        self
     }
 
     pub(crate) fn ttl_policy(&self) -> &ApprovalTtlPolicy {
@@ -292,6 +313,7 @@ impl ScopedApprovalHandoff {
         let expires_at =
             input.now + Duration::seconds(self.ttl_policy.request_ttl_seconds() as i64);
         let request = ScopedApprovalRequestRecord {
+            trust_binding: None,
             request_id,
             requested_execution_id: input.plan.execution_id().clone(),
             task_id: TaskId(Uuid::parse_str(input.plan.task_id())?),
@@ -447,6 +469,7 @@ impl ScopedApprovalHandoff {
             input.prepared.candidate.source_execution_id(),
         );
         let request = ScopedApprovalRequestRecord {
+            trust_binding: None,
             request_id,
             requested_execution_id: input.prepared.execution_id.clone(),
             task_id: TaskId(Uuid::parse_str(&input.prepared.task_id)?),
@@ -658,6 +681,10 @@ impl ScopedApprovalHandoff {
         request_id: &str,
         now: OffsetDateTime,
     ) -> Result<PreparedSandboxContinuation> {
+        #[cfg(test)]
+        if self.test_fault == ScopedApprovalHandoffTestFault::ResumeFails {
+            bail!("approval.trust.test_resume_failed");
+        }
         let parsed_id = ScopedApprovalRequestId::parse(request_id)?;
         let record = self
             .authority
@@ -808,6 +835,37 @@ impl ScopedApprovalHandoff {
             sandbox_profile_name: persisted.sandbox_profile_name,
             estimated_tool_units: persisted.estimated_tool_units,
         })
+    }
+
+    /// Best-effort rollback for a `trusted_session` auto-approval that could not
+    /// be audited or resumed.
+    ///
+    /// The request is withdrawn (`Stale`) and its persisted continuation retired,
+    /// so an un-audited or un-resumable authority can never execute later.
+    /// Failures are deliberately swallowed: the caller already fell back to the
+    /// manual path and must not hard-fail the tool call.
+    pub(crate) async fn withdraw_trust_auto_approval(
+        &self,
+        request_id: &str,
+        reason_code: &str,
+        now: OffsetDateTime,
+    ) {
+        if let Ok(Some(record)) = self.get_scoped_request(request_id).await {
+            if record.state == ApprovalRequestLifecycle::Approved {
+                let _ = self
+                    .authority
+                    .transition_scoped_request(TransitionScopedRequestCommand {
+                        request_id: record.request_id.clone(),
+                        expected_state: ApprovalRequestLifecycle::Approved,
+                        expected_updated_at: record.updated_at,
+                        next_state: ApprovalRequestLifecycle::Stale,
+                        reason_code: reason_code.to_owned(),
+                        now,
+                    })
+                    .await;
+            }
+        }
+        let _ = self.discard_registered(request_id).await;
     }
 
     pub(crate) async fn discard_registered(&self, request_id: &str) -> Result<()> {
@@ -1272,6 +1330,33 @@ impl ScopedApprovalHandoff {
         note: String,
         now: OffsetDateTime,
     ) -> Result<DecideScopedApprovalOutcome> {
+        self.decide_with_scope_and_trust_binding(
+            record,
+            decision,
+            selected_scope,
+            ingress,
+            session_restriction,
+            note,
+            now,
+            None,
+        )
+        .await
+    }
+
+    /// Decision path that can persist a typed `trusted_session` binding with
+    /// the approval. Every other decision passes `None`.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn decide_with_scope_and_trust_binding(
+        &self,
+        record: &ScopedApprovalRequestRecord,
+        decision: ApprovalDecision,
+        selected_scope: ApprovalScope,
+        ingress: TrustedIngressContext,
+        session_restriction: SessionAuthorityRestriction,
+        note: String,
+        now: OffsetDateTime,
+        trust_binding: Option<zen_agent_domain::TrustedSessionApprovalBinding>,
+    ) -> Result<DecideScopedApprovalOutcome> {
         if record.tool_name == "document.export" {
             ensure!(
                 ingress.origin() == Some(ExecutionOrigin::LocalInteractive)
@@ -1291,6 +1376,7 @@ impl ScopedApprovalHandoff {
         let actor = format!("{}:control-plane", origin.as_str());
         self.authority
             .decide_scoped_request(DecideScopedApprovalCommand {
+                trust_binding,
                 trusted_actor: ingress.actor().cloned(),
                 request_id: record.request_id.clone(),
                 expected_updated_at: record.updated_at,
@@ -1310,8 +1396,9 @@ impl ScopedApprovalHandoff {
     /// The caller has already enforced the G2 eligibility gate and durably
     /// recorded `approval.trust.auto_approved`. This method performs the real
     /// authority transition, always with [`ApprovalScope::Once`], so a trust
-    /// grant can never mint a reusable `Session` authority. Any transition that
-    /// does not end `Approved`/`Once` fails closed; no continuation is issued.
+    /// grant can never mint a reusable `Session` authority, and persists the
+    /// typed trust binding with the decision. Any transition that does not end
+    /// `Approved`/`Once` fails closed; no continuation is issued.
     pub(crate) async fn auto_approve_once(
         &self,
         request_id: &str,
@@ -1319,13 +1406,18 @@ impl ScopedApprovalHandoff {
         session_restriction: SessionAuthorityRestriction,
         note: String,
         now: OffsetDateTime,
+        trust_binding: zen_agent_domain::TrustedSessionApprovalBinding,
     ) -> Result<ScopedApprovalRequestRecord> {
+        #[cfg(test)]
+        if self.test_fault == ScopedApprovalHandoffTestFault::DecideFails {
+            bail!("approval.trust.test_decide_failed");
+        }
         let record = self
             .get_scoped_request(request_id)
             .await?
             .ok_or_else(|| anyhow!("approval.trust.request_missing"))?;
         match self
-            .decide_with_scope(
+            .decide_with_scope_and_trust_binding(
                 &record,
                 ApprovalDecision::Approve,
                 ApprovalScope::Once,
@@ -1333,6 +1425,7 @@ impl ScopedApprovalHandoff {
                 session_restriction,
                 note,
                 now,
+                Some(trust_binding),
             )
             .await?
         {
@@ -1796,6 +1889,7 @@ fn prompt_request_record(
     let tool_call_id =
         Uuid::new_v5(&PROMPT_TOOL_CALL_ID_NAMESPACE, digest_material.as_bytes()).to_string();
     let record = ScopedApprovalRequestRecord {
+        trust_binding: None,
         request_id,
         requested_execution_id: zen_agent_domain::ExecutionIdentity::new(),
         task_id: task.task_id.clone(),

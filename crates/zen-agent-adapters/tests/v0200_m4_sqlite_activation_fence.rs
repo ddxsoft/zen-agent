@@ -67,6 +67,7 @@ async fn setup(database_url: &str) -> Result<(SqlitePool, SqliteApprovalAuthorit
 fn request_fixture(now: time::OffsetDateTime) -> ScopedApprovalRequestRecord {
     let call_identity = uuid::Uuid::new_v4();
     ScopedApprovalRequestRecord {
+        trust_binding: None,
         request_id: ScopedApprovalRequestId::new(),
         requested_execution_id: ExecutionIdentity::new(),
         task_id: TaskId(uuid::Uuid::new_v4()),
@@ -115,6 +116,7 @@ async fn create_prepared_once(
     ));
     let approved = match store
         .decide_scoped_request(DecideScopedApprovalCommand {
+            trust_binding: None,
             trusted_actor: None,
             request_id: request.request_id.clone(),
             expected_updated_at: request.updated_at,

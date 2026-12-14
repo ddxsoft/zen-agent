@@ -12,6 +12,7 @@ fn approved(request: &CoordinateExecutionRequest) -> ScopedApprovalRequestRecord
     };
     let now = OffsetDateTime::now_utc() - Duration::seconds(2);
     ScopedApprovalRequestRecord {
+        trust_binding: None,
         request_id: request_id.clone(),
         requested_execution_id: plan.execution_id().clone(),
         task_id: TaskId(uuid::Uuid::parse_str(plan.task_id()).unwrap()),

@@ -96,6 +96,7 @@ async fn approved_output_binding_remains_readable_until_apply() -> Result<()> {
     assert!(matches!(
         store
             .decide_scoped_request(DecideScopedApprovalCommand {
+                trust_binding: None,
                 trusted_actor: None,
                 request_id: request.request_id.clone(),
                 expected_updated_at: request.updated_at,
@@ -166,6 +167,7 @@ async fn recovery_lists_only_unexpired_pending_or_approved_output_bindings() -> 
         .await?;
     store
         .decide_scoped_request(DecideScopedApprovalCommand {
+            trust_binding: None,
             trusted_actor: None,
             request_id: approved.request_id.clone(),
             expected_updated_at: approved.updated_at,
@@ -295,6 +297,7 @@ fn output_request(now: OffsetDateTime) -> Result<ScopedApprovalRequestRecord> {
     let request_id = ScopedApprovalRequestId::new();
     let plan = digest('b');
     Ok(ScopedApprovalRequestRecord {
+        trust_binding: None,
         request_id: request_id.clone(),
         requested_execution_id: ExecutionIdentity::new(),
         task_id: TaskId(uuid::Uuid::new_v4()),

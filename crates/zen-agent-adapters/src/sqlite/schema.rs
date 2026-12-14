@@ -4406,6 +4406,16 @@ pub(crate) async fn apply_v0200_authority_schema(pool: &SqlitePool) -> Result<()
         "TEXT NOT NULL DEFAULT 'SANDBOX_PROCESS' CHECK(effect_kind IN ('SANDBOX_PROCESS','BROKERED_OUTPUT_APPLY'))",
     )
     .await?;
+    // v0.30.2 additive column: the typed `v0.28.0` `trusted_session` binding for
+    // an auto-approved scoped request. NULL for every human/team decision, so
+    // existing v0.20.0 authority databases keep loading unchanged.
+    ensure_column(
+        pool,
+        "scoped_approval_requests_v1",
+        "trust_binding_json",
+        "TEXT",
+    )
+    .await?;
     super::team_execution::install(pool).await?;
     super::team_governance::install(pool).await?;
     Ok(())

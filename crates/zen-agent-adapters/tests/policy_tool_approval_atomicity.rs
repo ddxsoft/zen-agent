@@ -120,6 +120,7 @@ fn scoped_request_fixture(
 ) -> ScopedApprovalRequestRecord {
     let call_identity = uuid::Uuid::new_v4();
     ScopedApprovalRequestRecord {
+        trust_binding: None,
         request_id: ScopedApprovalRequestId::new(),
         requested_execution_id: ExecutionIdentity::new(),
         task_id: TaskId(uuid::Uuid::new_v4()),
@@ -427,6 +428,7 @@ async fn approve(
 ) -> Result<ScopedApprovalRequestRecord> {
     match store
         .decide_scoped_request(DecideScopedApprovalCommand {
+            trust_binding: None,
             trusted_actor: None,
             request_id: request.request_id.clone(),
             expected_updated_at: request.updated_at,
@@ -905,6 +907,7 @@ async fn current_fenced_upgrade_preserves_existing_authority() -> Result<()> {
     let session_approval = match harness
         .store
         .decide_scoped_request(DecideScopedApprovalCommand {
+            trust_binding: None,
             trusted_actor: None,
             request_id: reusable_request.request_id.clone(),
             expected_updated_at: reusable_request.updated_at,
@@ -1190,6 +1193,7 @@ async fn policy_tool_store_accepts_workspace_session_candidate_and_finds_grant()
     let decided = store
         .store
         .decide_scoped_request(DecideScopedApprovalCommand {
+            trust_binding: None,
             trusted_actor: None,
             request_id: request.request_id.clone(),
             expected_updated_at: request.updated_at,
@@ -1273,6 +1277,7 @@ async fn workspace_session_grant_authorizes_second_request_without_approval() ->
     let decided = store
         .store
         .decide_scoped_request(DecideScopedApprovalCommand {
+            trust_binding: None,
             trusted_actor: None,
             request_id: first.request_id.clone(),
             expected_updated_at: first.updated_at,
@@ -1354,6 +1359,7 @@ async fn revoked_workspace_session_grant_requires_new_approval() -> Result<()> {
     store
         .store
         .decide_scoped_request(DecideScopedApprovalCommand {
+            trust_binding: None,
             trusted_actor: None,
             request_id: first.request_id.clone(),
             expected_updated_at: first.updated_at,
@@ -1424,6 +1430,7 @@ async fn revoked_workspace_session_grant_requires_new_approval() -> Result<()> {
     let decided = store
         .store
         .decide_scoped_request(DecideScopedApprovalCommand {
+            trust_binding: None,
             trusted_actor: None,
             request_id: pending.request_id.clone(),
             expected_updated_at: pending.updated_at,
@@ -1483,6 +1490,7 @@ async fn expired_workspace_session_grant_requires_new_approval() -> Result<()> {
     store
         .store
         .decide_scoped_request(DecideScopedApprovalCommand {
+            trust_binding: None,
             trusted_actor: None,
             request_id: first.request_id.clone(),
             expected_updated_at: first.updated_at,

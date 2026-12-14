@@ -166,6 +166,9 @@ pub struct DecideScopedApprovalCommand {
     pub selected_scope: ApprovalScope,
     pub actor: String,
     pub note: String,
+    /// Present only for a `v0.28.0` `trusted_session` auto-approval; persisted
+    /// with the decision so the trust binding is durable and typed.
+    pub trust_binding: Option<zen_agent_domain::TrustedSessionApprovalBinding>,
     pub ttl_policy: ApprovalTtlPolicy,
     pub now: OffsetDateTime,
 }
