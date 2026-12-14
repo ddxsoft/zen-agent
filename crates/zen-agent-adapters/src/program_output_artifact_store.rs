@@ -76,18 +76,45 @@ impl LocalProgramOutputArtifactStore {
     ) -> Result<PathBuf> {
         validate_artifact_id("workspace_id", workspace_id)?;
         validate_artifact_id("session_id", session_id)?;
-        let root = if create {
-            self.ensure_artifact_root()?
-        } else {
-            self.artifact_root()
-        };
-        let dir = root.join(workspace_id).join(session_id);
         if create {
+            let root = self.ensure_artifact_root()?;
             create_private_dir(&root.join(workspace_id))?;
+            let dir = root.join(workspace_id).join(session_id);
             create_private_dir(&dir)?;
+            return Ok(dir);
+        }
+        // Read and cleanup paths must not follow a symlinked/junctioned
+        // intermediate component: verify every level is a real directory and
+        // that the resolved path still lives under the artifact root.
+        let root = self.artifact_root();
+        let dir = verify_directory_chain(&root, &[workspace_id, session_id])?;
+        let canonical_root = fs::canonicalize(&root)
+            .map_err(|err| anyhow!("program.output_unavailable: {err}"))?;
+        let canonical_dir =
+            fs::canonicalize(&dir).map_err(|err| anyhow!("program.output_unavailable: {err}"))?;
+        if !canonical_dir.starts_with(&canonical_root) {
+            bail!("program.output_unavailable: artifact path escapes the artifact root");
         }
         Ok(dir)
     }
+}
+
+fn verify_directory_chain(root: &Path, components: &[&str]) -> Result<PathBuf> {
+    let mut current = root.to_path_buf();
+    for component in components {
+        current.push(component);
+        let meta = fs::symlink_metadata(&current).map_err(|err| {
+            if err.kind() == std::io::ErrorKind::NotFound {
+                anyhow!("program.output_not_found: artifact directory is missing")
+            } else {
+                anyhow!("program.output_unavailable: {err}")
+            }
+        })?;
+        if is_symlink_or_reparse(&meta) || !meta.is_dir() {
+            bail!("program.output_unavailable: artifact path component must be a regular directory");
+        }
+    }
+    Ok(current)
 }
 
 fn validate_artifact_id(kind: &str, value: &str) -> Result<()> {
@@ -111,6 +138,13 @@ fn create_private_dir(path: &Path) -> Result<()> {
         Ok(meta) => {
             if is_symlink_or_reparse(&meta) || !meta.is_dir() {
                 bail!("program.output_unavailable: {} must be a regular directory", path.display());
+            }
+            // Pre-existing directories may have been created with a wider mode
+            // (older build, manual creation), so tighten them on every use.
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                fs::set_permissions(path, fs::Permissions::from_mode(DIR_MODE))?;
             }
         }
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
@@ -324,12 +358,23 @@ impl ProgramOutputArtifactPort for LocalProgramOutputArtifactStore {
     }
 
     async fn cleanup_session(&self, workspace_id: &str, session_id: &str) -> Result<u64> {
-        let dir = self.session_dir(workspace_id, session_id, false)?;
-        let meta = match fs::symlink_metadata(&dir) {
-            Ok(meta) => meta,
+        validate_artifact_id("workspace_id", workspace_id)?;
+        validate_artifact_id("session_id", session_id)?;
+        let lexical = self
+            .artifact_root()
+            .join(workspace_id)
+            .join(session_id);
+        match fs::symlink_metadata(&lexical) {
+            Ok(_) => {}
+            // Cleanup is idempotent: an already-removed session is not an error.
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(0),
-            Err(err) => return Err(err).with_context(|| format!("stat {}", dir.display())),
-        };
+            Err(err) => {
+                return Err(err).with_context(|| format!("stat {}", lexical.display()))
+            }
+        }
+        let dir = self.session_dir(workspace_id, session_id, false)?;
+        let meta = fs::symlink_metadata(&dir)
+            .with_context(|| format!("stat {}", dir.display()))?;
         if is_symlink_or_reparse(&meta) || !meta.is_dir() {
             bail!("program.output_unavailable: session artifact path must be a regular directory");
         }
@@ -343,10 +388,12 @@ fn count_files(dir: &Path) -> Result<u64> {
     let mut count = 0;
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
-        let meta = entry.metadata()?;
-        if meta.is_dir() {
+        // `file_type` never follows a link, so a planted symlink cannot make the
+        // cleanup walk outside its own session directory.
+        let file_type = entry.file_type()?;
+        if file_type.is_dir() {
             count += count_files(&entry.path())?;
-        } else if meta.is_file() {
+        } else if file_type.is_file() {
             count += 1;
         }
     }

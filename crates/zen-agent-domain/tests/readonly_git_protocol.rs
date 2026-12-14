@@ -109,6 +109,12 @@ fn v0220_git_paths_are_literal_and_share_sensitive_rules() {
         "CONFIG/.SSH/key",
         "config/token",
         "secret/secrets.key",
+        // v0.30.2: offloaded program output is only readable through the
+        // managed output-read tool, never through generic workspace tools.
+        ".zen-agent/runtime-outputs/ws-1/sess-1/run_01.stdout",
+        ".zen-agent\\runtime-outputs\\ws-1\\sess-1\\run_01.stderr",
+        ".zen-agent/runtime-outputs",
+        "project/.zen-agent/runtime-outputs/ws/session/run.stdout",
     ] {
         assert!(is_sensitive_workspace_path(value), "{value}");
     }
@@ -117,6 +123,9 @@ fn v0220_git_paths_are_literal_and_share_sensitive_rules() {
         "docs/env.md",
         ".editorconfig",
         "config/.env-example",
+        // Other `.zen-agent` subtrees stay readable for the workspace tools.
+        ".zen-agent/skills/demo/SKILL.md",
+        "runtime-outputs/ws-1/sess-1/run_01.stdout",
     ] {
         assert!(!is_sensitive_workspace_path(value), "{value}");
     }

@@ -226,3 +226,31 @@ async fn read_slice_enforces_session_ownership_32k_cap_and_grep_filter() {
         0
     );
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn read_slice_and_cleanup_refuse_symlinked_intermediate_directories() {
+    use std::os::unix::fs::symlink;
+
+    let dir = tempfile::tempdir().unwrap();
+    let profile = dir.path();
+    let outside = profile.join("outside-target");
+    fs::create_dir_all(outside.join("sess-1")).unwrap();
+    fs::write(outside.join("sess-1").join("run_01.stdout"), "leaked").unwrap();
+    fs::create_dir_all(profile.join("runtime-outputs")).unwrap();
+    // A hostile layout: `<root>/ws-1` is a symlink to a directory outside the
+    // artifact root. Slice reads and cleanups must refuse it instead of
+    // following the parent component.
+    symlink(&outside, profile.join("runtime-outputs").join("ws-1")).unwrap();
+
+    let store = store(profile);
+    assert!(store
+        .read_slice(query(ProgramOutputStream::Stdout, 0, 64))
+        .await
+        .is_err());
+    assert!(store.cleanup_session("ws-1", "sess-1").await.is_err());
+    assert!(
+        outside.join("sess-1").join("run_01.stdout").exists(),
+        "cleanup must never delete outside the artifact root"
+    );
+}

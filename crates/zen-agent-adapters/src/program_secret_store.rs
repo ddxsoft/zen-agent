@@ -140,11 +140,36 @@ fn collect_sorted_redaction_needles(
     for (key, value) in env_values {
         if is_proxy_env_name(key) {
             collect_proxy_credential_needles(value, &mut needles);
+        } else {
+            // v0.30.2: any allowlisted value that carries URL userinfo, or whose
+            // variable name still denotes a credential, must be redacted before
+            // the output can be offloaded to disk.
+            collect_proxy_credential_needles(value, &mut needles);
+            if is_credential_env_name(key) && value.len() >= MIN_CREDENTIAL_VALUE_BYTES {
+                needles.push(Zeroizing::new(value.as_bytes().to_vec()));
+            }
         }
     }
     needles.sort_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.as_slice().cmp(b.as_slice())));
     needles.dedup_by(|a, b| a.as_slice() == b.as_slice());
     needles
+}
+
+/// Minimum length before a credential-shaped environment value is redacted
+/// verbatim, so short non-secret values cannot mangle ordinary output.
+const MIN_CREDENTIAL_VALUE_BYTES: usize = 8;
+
+fn is_credential_env_name(name: &str) -> bool {
+    let upper = name.to_ascii_uppercase();
+    upper.contains("AUTHORIZATION")
+        || upper.contains("APIKEY")
+        || upper.ends_with("_AUTH")
+        || upper.ends_with("_KEY")
+        || upper.ends_with("_COOKIE")
+        || upper.ends_with("_SESSION")
+        || upper.ends_with("_SIGNATURE")
+        || upper.ends_with("_BEARER")
+        || upper.ends_with("_PAT")
 }
 
 fn is_proxy_env_name(name: &str) -> bool {
@@ -292,6 +317,25 @@ mod tests {
             .unwrap_err();
         assert!(backend_err.to_string().contains("program.secret_unavailable"));
         assert!(!backend_err.to_string().contains("tok_live_secret_98765"));
+    }
+
+    #[test]
+    fn redact_sensitive_bytes_scrubs_credential_named_allowlist_values() {
+        let env_values = BTreeMap::from([
+            (
+                "HTTP_AUTHORIZATION".to_owned(),
+                "Bearer sk-live-abcdef123456".to_owned(),
+            ),
+            ("SSH_AUTH_SOCK".to_owned(), "/tmp/agent.1234".to_owned()),
+        ]);
+        let input = b"hdr=Bearer sk-live-abcdef123456 sock=/tmp/agent.1234";
+        let (out, count) = redact_sensitive_bytes(input, &[], &env_values);
+        let text = String::from_utf8(out).unwrap();
+        assert!(text.contains("hdr=[REDACTED]"), "{text}");
+        // A non-credential allowlist value is left untouched so ordinary output
+        // (paths, feature flags) stays readable.
+        assert!(text.contains("sock=/tmp/agent.1234"), "{text}");
+        assert_eq!(count, 1);
     }
 
     #[test]

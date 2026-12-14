@@ -171,6 +171,14 @@ pub fn is_sensitive_workspace_path(path: &str) -> bool {
             continue;
         }
         let tail = &parts[idx + 1..];
+        // v0.30.2: offloaded program output artifacts live under
+        // `.zen-agent/runtime-outputs/` and are only readable through the
+        // managed `native.program.output_read` tool. Generic workspace tools
+        // must never expose one session's (or workspace's) artifacts to
+        // another, so the entire subtree stays sensitive.
+        if tail.first().is_some_and(|next| *next == "runtime-outputs") {
+            return true;
+        }
         if tail.first().is_some_and(|next| *next != "skills")
             && tail.iter().any(|comp| {
                 comp.ends_with(".toml")
