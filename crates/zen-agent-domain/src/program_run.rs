@@ -6,8 +6,8 @@ use anyhow::{bail, Result};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    canonical_bytes, domain_digest, CanonicalJsonValue, ProgramOutcome, ProgramSubcommandClass,
-    SecurityDigest,
+    canonical_bytes, domain_digest, CanonicalJsonValue, ExecutionOrigin, ProgramOutcome,
+    ProgramSubcommandClass, RiskClass, SecurityDigest,
 };
 
 const PROGRAM_RUN_ARGV_DOMAIN_V1: &str = "zen-agent/program-run-argv/v1";
@@ -23,6 +23,7 @@ pub const MAX_REPEAT_REASON_BYTES: usize = 256;
 #[serde(rename_all = "UPPERCASE")]
 pub enum ProgramRunState {
     Started,
+    Running,
     Finished,
 }
 
@@ -30,6 +31,7 @@ impl ProgramRunState {
     pub fn parse_canonical(value: &str) -> Result<Self> {
         match value {
             "STARTED" => Ok(Self::Started),
+            "RUNNING" => Ok(Self::Running),
             "FINISHED" => Ok(Self::Finished),
             _ => bail!("unknown ProgramRunState value"),
         }
@@ -38,8 +40,15 @@ impl ProgramRunState {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Started => "STARTED",
+            Self::Running => "RUNNING",
             Self::Finished => "FINISHED",
         }
+    }
+
+    /// Reports whether the run is still owned by a live process and may still
+    /// be promoted (`STARTED -> RUNNING`) or closed (`-> FINISHED`).
+    pub const fn is_live(self) -> bool {
+        matches!(self, Self::Started | Self::Running)
     }
 }
 
@@ -79,8 +88,147 @@ pub struct ProgramRunRecord {
     pub exit_code: Option<i32>,
     pub elapsed_ms: Option<u64>,
     pub link_json: Option<String>,
+    #[serde(default)]
+    pub handle_id: Option<String>,
+    #[serde(default)]
+    pub artifact_refs_json: Option<String>,
     pub started_at: String,
     pub finished_at: Option<String>,
+}
+
+/// One captured output stream of a managed program run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProgramOutputStream {
+    Stdout,
+    Stderr,
+}
+
+impl ProgramOutputStream {
+    pub fn parse_canonical(value: &str) -> Result<Self> {
+        match value {
+            "stdout" => Ok(Self::Stdout),
+            "stderr" => Ok(Self::Stderr),
+            _ => bail!("unknown ProgramOutputStream value"),
+        }
+    }
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Stdout => "stdout",
+            Self::Stderr => "stderr",
+        }
+    }
+}
+
+/// Bounded reference to the redacted on-disk artifacts of one program run
+/// (v0.30.2 spec §3.2). Display paths are logical, never absolute host paths.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProgramOutputArtifacts {
+    pub artifact_id: String,
+    pub stdout_path: String,
+    pub stderr_path: String,
+    pub stdout_bytes: u64,
+    pub stderr_bytes: u64,
+    pub redacted_secret_count: u64,
+    pub artifact_truncated: bool,
+}
+
+impl ProgramOutputArtifacts {
+    /// Returns the logical display path for one stream.
+    pub fn path_for(&self, stream: ProgramOutputStream) -> &str {
+        match stream {
+            ProgramOutputStream::Stdout => &self.stdout_path,
+            ProgramOutputStream::Stderr => &self.stderr_path,
+        }
+    }
+
+    /// Returns the captured byte count for one stream.
+    pub fn bytes_for(&self, stream: ProgramOutputStream) -> u64 {
+        match stream {
+            ProgramOutputStream::Stdout => self.stdout_bytes,
+            ProgramOutputStream::Stderr => self.stderr_bytes,
+        }
+    }
+}
+
+/// One bounded UTF-8-safe slice of a persisted program output stream.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProgramOutputSlice {
+    pub artifact_id: String,
+    pub stream: ProgramOutputStream,
+    pub offset_bytes: u64,
+    pub next_offset_bytes: u64,
+    pub total_bytes: u64,
+    pub truncated: bool,
+    pub content: String,
+}
+
+/// Maximum byte length accepted for a `grep_pattern` output filter.
+pub const MAX_PROGRAM_OUTPUT_GREP_PATTERN_BYTES: usize = 256;
+
+/// Active `v0.28.0` `trusted_session` grant resolved by the service runtime.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TrustedSessionProgramGrant {
+    pub trust_id: String,
+    pub workspace_id: String,
+    pub session_id: String,
+    pub runtime_epoch: String,
+    pub trust_policy_revision: String,
+    pub trusted_workspace: bool,
+    pub local_operator_confirmed: bool,
+    pub revoked: bool,
+    #[serde(with = "time::serde::rfc3339")]
+    pub expires_at: time::OffsetDateTime,
+}
+
+impl TrustedSessionProgramGrant {
+    /// Reports whether this grant covers the supplied workspace/session pair.
+    pub fn covers_target(&self, workspace_id: &str, session_id: &str) -> bool {
+        self.workspace_id == workspace_id && self.session_id == session_id
+    }
+}
+
+/// Enforces the `v0.28.0` G2 eligibility gate for a `trusted_session`
+/// auto-approval (spec §4). Any unmet invariant fails closed.
+pub fn validate_fixed_program_trusted_session_eligibility(
+    grant: &TrustedSessionProgramGrant,
+    origin: ExecutionOrigin,
+    program_trusted_session_eligible: bool,
+    risk_classes: &std::collections::BTreeSet<RiskClass>,
+    current_runtime_epoch: &str,
+    current_trust_policy_revision: &str,
+    now: time::OffsetDateTime,
+) -> Result<()> {
+    if !grant.trusted_workspace {
+        bail!("trusted_session grant requires a trusted_workspace profile");
+    }
+    if !grant.local_operator_confirmed {
+        bail!("trusted_session grant requires local operator confirmation");
+    }
+    if grant.revoked {
+        bail!("trusted_session grant is revoked");
+    }
+    if now >= grant.expires_at {
+        bail!("trusted_session grant is expired");
+    }
+    if grant.runtime_epoch != current_runtime_epoch {
+        bail!("trusted_session grant runtime_epoch is stale");
+    }
+    if grant.trust_policy_revision != current_trust_policy_revision {
+        bail!("trusted_session grant trust_policy_revision is stale");
+    }
+    if origin != ExecutionOrigin::LocalInteractive {
+        bail!("trusted_session grants apply to local_interactive origin only");
+    }
+    if !program_trusted_session_eligible {
+        bail!("program is not trusted_session_eligible");
+    }
+    let expected = std::collections::BTreeSet::from([RiskClass::Read, RiskClass::ProcessExecute]);
+    if risk_classes != &expected {
+        bail!("trusted_session reads require exactly {{Read, ProcessExecute}} risk classes");
+    }
+    Ok(())
 }
 
 /// Validates a caller-supplied intent identifier before it enters the run ledger.
@@ -271,7 +419,90 @@ mod tests {
     }
 
     #[test]
-    fn program_run_record_serde_covers_all_nineteen_program_runs_v1_columns() {
+    fn running_state_artifact_ref_and_trusted_session_eligibility_enforce_boundaries() {
+        use crate::{ExecutionOrigin, RiskClass};
+        use time::OffsetDateTime;
+
+        assert_eq!(ProgramRunState::Running.as_str(), "RUNNING");
+        assert_eq!(
+            ProgramRunState::parse_canonical("RUNNING").unwrap(),
+            ProgramRunState::Running
+        );
+        assert_eq!(
+            RuntimeEventKind::ApprovalTrustAutoApproved.as_str(),
+            "approval.trust.auto_approved"
+        );
+
+        let artifacts = ProgramOutputArtifacts {
+            artifact_id: "run_01".to_owned(),
+            stdout_path: "program-outputs/run_01.stdout".to_owned(),
+            stderr_path: "program-outputs/run_01.stderr".to_owned(),
+            stdout_bytes: 512_000,
+            stderr_bytes: 128,
+            redacted_secret_count: 1,
+            artifact_truncated: false,
+        };
+        let encoded = serde_json::to_string(&artifacts).unwrap();
+        let decoded: ProgramOutputArtifacts = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(decoded, artifacts);
+
+        let grant = TrustedSessionProgramGrant {
+            trust_id: "trust_01".to_owned(),
+            workspace_id: "ws-1".to_owned(),
+            session_id: "sess-1".to_owned(),
+            runtime_epoch: "epoch-1".to_owned(),
+            trust_policy_revision: "rev-1".to_owned(),
+            trusted_workspace: true,
+            local_operator_confirmed: true,
+            revoked: false,
+            expires_at: OffsetDateTime::now_utc() + time::Duration::minutes(15),
+        };
+        assert!(validate_fixed_program_trusted_session_eligibility(
+            &grant,
+            ExecutionOrigin::LocalInteractive,
+            true,
+            &BTreeSet::from([RiskClass::Read, RiskClass::ProcessExecute]),
+            "epoch-1",
+            "rev-1",
+            OffsetDateTime::now_utc(),
+        )
+        .is_ok());
+
+        // Write / ACP / non-eligible / revoked / expired / epoch mismatch MUST fail closed.
+        assert!(validate_fixed_program_trusted_session_eligibility(
+            &grant,
+            ExecutionOrigin::LocalInteractive,
+            true,
+            &BTreeSet::from([RiskClass::ProcessExecute, RiskClass::WorkspaceWrite]),
+            "epoch-1",
+            "rev-1",
+            OffsetDateTime::now_utc(),
+        )
+        .is_err());
+        assert!(validate_fixed_program_trusted_session_eligibility(
+            &grant,
+            ExecutionOrigin::Acp,
+            true,
+            &BTreeSet::from([RiskClass::Read, RiskClass::ProcessExecute]),
+            "epoch-1",
+            "rev-1",
+            OffsetDateTime::now_utc(),
+        )
+        .is_err());
+        assert!(validate_fixed_program_trusted_session_eligibility(
+            &grant,
+            ExecutionOrigin::LocalInteractive,
+            false,
+            &BTreeSet::from([RiskClass::Read, RiskClass::ProcessExecute]),
+            "epoch-1",
+            "rev-1",
+            OffsetDateTime::now_utc(),
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn program_run_record_serde_covers_all_twenty_one_program_runs_v1_columns() {
         let record = ProgramRunRecord {
             run_id: "run_42".to_owned(),
             workspace_id: "workspace_qinxin".to_owned(),
@@ -290,6 +521,8 @@ mod tests {
             exit_code: Some(7),
             elapsed_ms: Some(1_234),
             link_json: Some("{\"schemaVersion\":\"animation.zen.link/v1\"}".to_owned()),
+            handle_id: Some("handle_01".to_owned()),
+            artifact_refs_json: Some("{\"artifact_id\":\"run_42\"}".to_owned()),
             started_at: "2026-12-14T00:00:00Z".to_owned(),
             finished_at: Some("2026-12-14T00:00:01Z".to_owned()),
         };
@@ -313,6 +546,8 @@ mod tests {
             "exit_code",
             "elapsed_ms",
             "link_json",
+            "handle_id",
+            "artifact_refs_json",
             "started_at",
             "finished_at",
         ]
@@ -328,7 +563,7 @@ mod tests {
             actual, expected,
             "ProgramRunRecord serde keys must equal the program_runs_v1 DDL columns"
         );
-        assert_eq!(expected.len(), 19);
+        assert_eq!(expected.len(), 21);
 
         let decoded: ProgramRunRecord = serde_json::from_value(value).unwrap();
         assert_eq!(decoded, record);

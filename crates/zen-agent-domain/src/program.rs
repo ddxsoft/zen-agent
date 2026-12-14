@@ -153,6 +153,37 @@ pub struct ProgramRegistration {
     pub link_schema_version: Option<String>,
     #[serde(default)]
     pub link_fields: BTreeMap<String, String>,
+    /// v0.30.2: permits `wait_secs` promotion to a managed background handle.
+    #[serde(default)]
+    pub async_allowed: bool,
+    /// v0.30.2: default `wait_secs` used when the caller omits one.
+    #[serde(default)]
+    pub default_wait_secs: Option<u64>,
+    /// v0.30.2: permits redacted large-output offload + `output_read`.
+    #[serde(default)]
+    pub offload_large_output: bool,
+    /// v0.30.2: inline output budget before offload kicks in (default 32 KiB).
+    #[serde(default = "default_output_inline_budget_bytes")]
+    pub output_inline_budget_bytes: u64,
+    /// v0.30.2: artifact size ceiling per stream (default 16 MiB).
+    #[serde(default = "default_program_output_offload_max_bytes")]
+    pub program_output_offload_max_bytes: u64,
+    /// v0.30.2: opt-in for the `v0.28.0` `trusted_session` G2 read gate.
+    #[serde(default)]
+    pub trusted_session_eligible: bool,
+}
+
+/// Default inline output budget before redacted offload (32 KiB).
+pub const DEFAULT_PROGRAM_OUTPUT_INLINE_BUDGET_BYTES: u64 = 32 * 1024;
+/// Default per-stream artifact ceiling for redacted offload (16 MiB).
+pub const DEFAULT_PROGRAM_OUTPUT_OFFLOAD_MAX_BYTES: u64 = 16 * 1024 * 1024;
+
+const fn default_output_inline_budget_bytes() -> u64 {
+    DEFAULT_PROGRAM_OUTPUT_INLINE_BUDGET_BYTES
+}
+
+const fn default_program_output_offload_max_bytes() -> u64 {
+    DEFAULT_PROGRAM_OUTPUT_OFFLOAD_MAX_BYTES
 }
 
 const fn default_read_session_grant_allowed() -> bool {
@@ -264,6 +295,12 @@ mod tests {
                 "pipelineId".to_owned(),
                 "/data/pipelineId".to_owned(),
             )]),
+            async_allowed: true,
+            default_wait_secs: Some(30),
+            offload_large_output: true,
+            output_inline_budget_bytes: DEFAULT_PROGRAM_OUTPUT_INLINE_BUDGET_BYTES,
+            program_output_offload_max_bytes: DEFAULT_PROGRAM_OUTPUT_OFFLOAD_MAX_BYTES,
+            trusted_session_eligible: true,
         }
     }
 

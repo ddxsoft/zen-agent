@@ -152,6 +152,10 @@ fn map_row(row: SqliteRow) -> Result<ProgramRunRecord> {
             .map(u64::try_from)
             .transpose()?,
         link_json: row.try_get("link_json")?,
+        // v0.30.2 columns are wired in the following task; the ledger stays
+        // readable until the additive migration lands.
+        handle_id: None,
+        artifact_refs_json: None,
         started_at: row.try_get("started_at")?,
         finished_at: row.try_get("finished_at")?,
     })

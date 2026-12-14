@@ -895,6 +895,7 @@ fn assemble_replay_messages_with_trace_and_sections(
             | RuntimeEventKind::ProgramRunUnknown
             | RuntimeEventKind::ProgramReconcileRequired
             | RuntimeEventKind::ProgramRunRecovered
+            | RuntimeEventKind::ApprovalTrustAutoApproved
             | RuntimeEventKind::SkillReferenceRead => {}
             RuntimeEventKind::UserPromptSubmitted => {
                 let payload: UserPromptSubmittedPayload =

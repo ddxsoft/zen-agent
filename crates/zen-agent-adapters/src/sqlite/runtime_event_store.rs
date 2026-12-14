@@ -642,6 +642,7 @@ fn parse_event_kind(value: &str) -> Result<RuntimeEventKind> {
         "program.reconcile.required" => Ok(RuntimeEventKind::ProgramReconcileRequired),
         "program.run.recovered" => Ok(RuntimeEventKind::ProgramRunRecovered),
         "skill.reference.read" => Ok(RuntimeEventKind::SkillReferenceRead),
+        "approval.trust.auto_approved" => Ok(RuntimeEventKind::ApprovalTrustAutoApproved),
         _ => Err(anyhow!("unknown event_kind: {value}")),
     }
 }

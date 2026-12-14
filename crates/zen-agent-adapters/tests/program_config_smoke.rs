@@ -347,6 +347,207 @@ fn programs_toml_validation_matrix_fails_closed_with_exact_reason_codes() {
 }
 
 #[test]
+fn v0302_async_offload_and_trust_fields_activate_and_change_registry_digest() {
+    let dir = tempdir().unwrap();
+    let exe = dir.path().join("anim.exe");
+    fs::write(&exe, b"fake-anim-binary-async").unwrap();
+    let cfg_dir = dir.path().join("anim-cfg");
+    fs::create_dir_all(&cfg_dir).unwrap();
+    let digest = sha256_file(&exe);
+    let base = valid_anim_toml(&exe, &digest, &cfg_dir);
+
+    let baseline = parse_program_registry_toml(&base, ProgramRegistryLimits::default());
+    assert!(baseline.diagnostics.is_empty(), "{:?}", baseline.diagnostics);
+    let registration = &baseline.programs["anim"];
+    assert!(registration.async_allowed);
+    assert_eq!(registration.default_wait_secs, Some(30));
+    assert!(registration.offload_large_output);
+    assert!(registration.trusted_session_eligible);
+    assert_eq!(registration.output_inline_budget_bytes, 32 * 1024);
+    assert_eq!(
+        registration.program_output_offload_max_bytes,
+        16 * 1024 * 1024
+    );
+
+    // Explicit values are honored instead of the defaults.
+    let explicit = parse_program_registry_toml(
+        &base.replace(
+            "offload_large_output = true",
+            "offload_large_output = true\noutput_inline_budget_bytes = 4096\nprogram_output_offload_max_bytes = 4194304",
+        ),
+        ProgramRegistryLimits::default(),
+    );
+    assert!(explicit.diagnostics.is_empty(), "{:?}", explicit.diagnostics);
+    assert_eq!(explicit.programs["anim"].output_inline_budget_bytes, 4096);
+    assert_eq!(
+        explicit.programs["anim"].program_output_offload_max_bytes,
+        4 * 1024 * 1024
+    );
+
+    let variants = [
+        (
+            "async_allowed",
+            base.replace("async_allowed = true\n", "")
+                .replace("default_wait_secs = 30\n", ""),
+        ),
+        (
+            "default_wait_secs",
+            base.replace("default_wait_secs = 30", "default_wait_secs = 60"),
+        ),
+        (
+            "offload_large_output",
+            base.replace("offload_large_output = true", "offload_large_output = false"),
+        ),
+        (
+            "trusted_session_eligible",
+            base.replace(
+                "trusted_session_eligible = true",
+                "trusted_session_eligible = false",
+            ),
+        ),
+        (
+            "output_inline_budget_bytes",
+            base.replace(
+                "offload_large_output = true",
+                "offload_large_output = true\noutput_inline_budget_bytes = 4096",
+            ),
+        ),
+        (
+            "program_output_offload_max_bytes",
+            base.replace(
+                "offload_large_output = true",
+                "offload_large_output = true\nprogram_output_offload_max_bytes = 4194304",
+            ),
+        ),
+    ];
+
+    let mut digests = HashSet::from([baseline.registry_digest.clone()]);
+    for (field, raw) in variants {
+        let snap = parse_program_registry_toml(&raw, ProgramRegistryLimits::default());
+        assert!(
+            snap.diagnostics.is_empty(),
+            "variant {field} should load: {:?}",
+            snap.diagnostics
+        );
+        assert_ne!(
+            snap.registry_digest, baseline.registry_digest,
+            "changing {field} must change registry_digest"
+        );
+        assert!(
+            digests.insert(snap.registry_digest),
+            "variant {field} must not collide with another registry_digest"
+        );
+    }
+}
+
+#[test]
+fn v0302_async_wait_and_offload_limits_fail_closed() {
+    let dir = tempdir().unwrap();
+    let exe = dir.path().join("anim.exe");
+    fs::write(&exe, b"fake-anim-binary-async-limits").unwrap();
+    let cfg_dir = dir.path().join("anim-cfg");
+    fs::create_dir_all(&cfg_dir).unwrap();
+    let digest = sha256_file(&exe);
+    let base = valid_anim_toml(&exe, &digest, &cfg_dir);
+
+    // default_wait_secs must be non-zero and no greater than timeout_secs.
+    assert_registry_fails_closed(
+        &base.replace("default_wait_secs = 30", "default_wait_secs = 121"),
+        "program.config.async_wait_invalid",
+    );
+    assert_registry_fails_closed(
+        &base.replace("default_wait_secs = 30", "default_wait_secs = 0"),
+        "program.config.async_wait_invalid",
+    );
+
+    // A wait budget is meaningless without async_allowed.
+    assert_registry_fails_closed(
+        &base.replace("async_allowed = true\n", ""),
+        "program.config.async_wait_invalid",
+    );
+
+    // Declaring async_allowed without a default wait budget is allowed and
+    // defaults to no explicit wait (blocking run semantics).
+    let blocked_only = parse_program_registry_toml(
+        &base.replace("default_wait_secs = 30\n", ""),
+        ProgramRegistryLimits::default(),
+    );
+    assert!(
+        blocked_only.diagnostics.is_empty(),
+        "{:?}",
+        blocked_only.diagnostics
+    );
+    assert!(blocked_only.programs["anim"].async_allowed);
+    assert_eq!(blocked_only.programs["anim"].default_wait_secs, None);
+
+    // default_wait_secs == timeout_secs is accepted.
+    let equal_wait = parse_program_registry_toml(
+        &base.replace("default_wait_secs = 30", "default_wait_secs = 120"),
+        ProgramRegistryLimits::default(),
+    );
+    assert!(equal_wait.diagnostics.is_empty(), "{:?}", equal_wait.diagnostics);
+
+    // timeout_secs keeps the hard 1800s ceiling even when the host allows more.
+    let permissive_limits = ProgramRegistryLimits {
+        max_timeout_secs: 7200,
+        ..ProgramRegistryLimits::default()
+    };
+    let over_ceiling = parse_program_registry_toml(
+        &base.replace("timeout_secs = 120", "timeout_secs = 1801"),
+        permissive_limits,
+    );
+    assert!(over_ceiling.programs.is_empty());
+    assert!(over_ceiling
+        .diagnostics
+        .iter()
+        .any(|d| d.reason_code == "program.config.timeout_invalid"));
+    let at_ceiling = parse_program_registry_toml(
+        &base.replace("timeout_secs = 120", "timeout_secs = 1800"),
+        permissive_limits,
+    );
+    assert!(at_ceiling.diagnostics.is_empty(), "{:?}", at_ceiling.diagnostics);
+
+    // Offload budgets stay inside the 16 MiB artifact ceiling.
+    assert_registry_fails_closed(
+        &base.replace(
+            "offload_large_output = true",
+            "offload_large_output = true\nprogram_output_offload_max_bytes = 16777217",
+        ),
+        "program.config.output_offload_invalid",
+    );
+    assert_registry_fails_closed(
+        &base.replace(
+            "offload_large_output = true",
+            "offload_large_output = true\nprogram_output_offload_max_bytes = 1024",
+        ),
+        "program.config.output_offload_invalid",
+    );
+    assert_registry_fails_closed(
+        &base.replace(
+            "offload_large_output = true",
+            "offload_large_output = true\noutput_inline_budget_bytes = 0",
+        ),
+        "program.config.output_offload_invalid",
+    );
+    assert_registry_fails_closed(
+        &base.replace(
+            "offload_large_output = true",
+            "offload_large_output = true\noutput_inline_budget_bytes = 2097152",
+        ),
+        "program.config.output_offload_invalid",
+    );
+
+    // Inline budget must not exceed the offload ceiling.
+    assert_registry_fails_closed(
+        &base.replace(
+            "offload_large_output = true",
+            "offload_large_output = true\noutput_inline_budget_bytes = 65536\nprogram_output_offload_max_bytes = 32768",
+        ),
+        "program.config.output_offload_invalid",
+    );
+}
+
+#[test]
 fn large_program_registry_over_64kib_hashes_without_truncation_limit() {
     let dir = tempdir().unwrap();
     let exe = dir.path().join("anim.exe");

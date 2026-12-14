@@ -455,6 +455,8 @@ impl ToolService {
                     exit_code: None,
                     elapsed_ms: None,
                     link_json: None,
+                    handle_id: None,
+                    artifact_refs_json: None,
                     started_at: started_at.clone(),
                     finished_at: None,
                 })

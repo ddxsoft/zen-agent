@@ -25,6 +25,9 @@ const MIN_TIMEOUT_SECS: u64 = 1;
 const MAX_TIMEOUT_SECS: u64 = 1800;
 const MIN_OUTPUT_BYTES: u64 = 1024;
 const MAX_OUTPUT_BYTES: u64 = 1_048_576;
+const MIN_INLINE_OUTPUT_BUDGET_BYTES: u64 = 1024;
+const MAX_INLINE_OUTPUT_BUDGET_BYTES: u64 = 1_048_576;
+const MAX_OFFLOAD_OUTPUT_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_STDIN_BYTES: u64 = 1_048_576;
 const DEFAULT_FILE_SIZE_BYTES: u64 = 256 * 1024 * 1024;
 const MAX_FILE_SIZE_BYTES: u64 = 2 * 1024 * 1024 * 1024;
@@ -168,18 +171,18 @@ struct RawProgramEntry {
     link_schema_version: Option<String>,
     #[serde(default)]
     link_fields: BTreeMap<String, String>,
-    // Forward-compatible v0.30.2 fields (parsed for upgrade safety, inactive in v0.30.1)
+    // v0.30.2 fields: validated below and bound into the registry digest
     #[serde(default)]
-    #[allow(dead_code)]
     async_allowed: Option<bool>,
     #[serde(default)]
-    #[allow(dead_code)]
     default_wait_secs: Option<u64>,
     #[serde(default)]
-    #[allow(dead_code)]
     offload_large_output: Option<bool>,
     #[serde(default)]
-    #[allow(dead_code)]
+    output_inline_budget_bytes: Option<u64>,
+    #[serde(default)]
+    program_output_offload_max_bytes: Option<u64>,
+    #[serde(default)]
     trusted_session_eligible: Option<bool>,
 }
 
@@ -536,6 +539,55 @@ fn validate_program_entry(
         ));
     }
 
+    // v0.30.2 async wait budget: only meaningful for async-enabled programs and
+    // always bounded by the program's own wall-clock timeout.
+    let async_allowed = entry.async_allowed.unwrap_or(false);
+    let default_wait_secs = entry.default_wait_secs;
+    if let Some(wait_secs) = default_wait_secs {
+        if !async_allowed {
+            return Err(fail(
+                "program.config.async_wait_invalid",
+                "default_wait_secs requires async_allowed = true",
+            ));
+        }
+        if wait_secs == 0 || wait_secs > entry.timeout_secs {
+            return Err(fail(
+                "program.config.async_wait_invalid",
+                "default_wait_secs must be within 1..=timeout_secs",
+            ));
+        }
+    }
+
+    // v0.30.2 redacted output offload budgets.
+    let output_inline_budget_bytes = entry
+        .output_inline_budget_bytes
+        .unwrap_or(zen_agent_domain::DEFAULT_PROGRAM_OUTPUT_INLINE_BUDGET_BYTES);
+    let program_output_offload_max_bytes = entry
+        .program_output_offload_max_bytes
+        .unwrap_or(zen_agent_domain::DEFAULT_PROGRAM_OUTPUT_OFFLOAD_MAX_BYTES);
+    if !(MIN_INLINE_OUTPUT_BUDGET_BYTES..=MAX_INLINE_OUTPUT_BUDGET_BYTES)
+        .contains(&output_inline_budget_bytes)
+    {
+        return Err(fail(
+            "program.config.output_offload_invalid",
+            "output_inline_budget_bytes must be within 1KiB..=1MiB",
+        ));
+    }
+    if !(entry.max_output_bytes..=MAX_OFFLOAD_OUTPUT_BYTES)
+        .contains(&program_output_offload_max_bytes)
+    {
+        return Err(fail(
+            "program.config.output_offload_invalid",
+            "program_output_offload_max_bytes must be within max_output_bytes..=16MiB",
+        ));
+    }
+    if output_inline_budget_bytes > program_output_offload_max_bytes {
+        return Err(fail(
+            "program.config.output_offload_invalid",
+            "output_inline_budget_bytes must not exceed program_output_offload_max_bytes",
+        ));
+    }
+
     for flag in &entry.denied_flags {
         if flag.is_empty()
             || flag.len() > 128
@@ -852,6 +904,12 @@ fn validate_program_entry(
         supports_idempotency_key: entry.supports_idempotency_key.unwrap_or(false),
         link_schema_version,
         link_fields: entry.link_fields,
+        async_allowed,
+        default_wait_secs,
+        offload_large_output: entry.offload_large_output.unwrap_or(false),
+        output_inline_budget_bytes,
+        program_output_offload_max_bytes,
+        trusted_session_eligible: entry.trusted_session_eligible.unwrap_or(false),
     })
 }
 

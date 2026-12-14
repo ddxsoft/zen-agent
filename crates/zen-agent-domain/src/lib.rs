@@ -447,6 +447,7 @@ pub use profile::{
 pub use program::{
     ProgramContractSpec, ProgramEnvelopeMode, ProgramOutcome, ProgramRegistration,
     ProgramRegistryDiagnostic, ProgramRegistrySnapshot, ProgramSubcommandClass,
+    DEFAULT_PROGRAM_OUTPUT_INLINE_BUDGET_BYTES, DEFAULT_PROGRAM_OUTPUT_OFFLOAD_MAX_BYTES,
 };
 pub use program_run::*;
 pub use provider_error::NormalizedProviderError;
