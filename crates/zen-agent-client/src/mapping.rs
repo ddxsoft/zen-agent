@@ -347,6 +347,13 @@ fn map_typed_approval_summary(
                 isolation: fp.isolation,
                 timeout_secs: fp.timeout_secs,
                 registry_digest: fp.registry_digest,
+                intent_id: fp.intent_id.filter(|v| !v.trim().is_empty()),
+                recovery_of: fp.recovery_of.filter(|v| !v.trim().is_empty()),
+                prior_unknown_run_id: fp.prior_unknown_run_id.filter(|v| !v.trim().is_empty()),
+                prior_unknown_started_at: fp
+                    .prior_unknown_started_at
+                    .filter(|v| !v.trim().is_empty()),
+                idempotency_key_prefix: fp.idempotency_key_prefix.filter(|v| !v.trim().is_empty()),
             }
         }),
     }

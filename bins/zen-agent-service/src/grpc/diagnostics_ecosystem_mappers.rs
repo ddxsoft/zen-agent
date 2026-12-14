@@ -1388,6 +1388,13 @@ pub(super) fn map_typed_approval_summary(
                 .unwrap_or_default()
                 .to_owned()
         };
+        let opt_str_field = |key: &str| {
+            arguments
+                .get(key)
+                .and_then(serde_json::Value::as_str)
+                .filter(|value| !value.trim().is_empty())
+                .map(str::to_owned)
+        };
         let str_list = |key: &str| {
             arguments
                 .get(key)
@@ -1425,6 +1432,11 @@ pub(super) fn map_typed_approval_summary(
                 .and_then(serde_json::Value::as_u64)
                 .unwrap_or_default(),
             registry_digest: str_field("registry_digest"),
+            intent_id: opt_str_field("intent_id"),
+            recovery_of: opt_str_field("recovery_of"),
+            prior_unknown_run_id: opt_str_field("prior_unknown_run_id"),
+            prior_unknown_started_at: opt_str_field("prior_unknown_started_at"),
+            idempotency_key_prefix: opt_str_field("idempotency_key_prefix"),
         }
     });
 

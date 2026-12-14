@@ -682,6 +682,11 @@ pub struct FixedProgramApprovalPresentationSnapshot {
     pub isolation: String,
     pub timeout_secs: u64,
     pub registry_digest: String,
+    pub intent_id: Option<String>,
+    pub recovery_of: Option<String>,
+    pub prior_unknown_run_id: Option<String>,
+    pub prior_unknown_started_at: Option<String>,
+    pub idempotency_key_prefix: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

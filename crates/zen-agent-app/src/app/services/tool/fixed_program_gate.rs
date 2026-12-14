@@ -571,6 +571,7 @@ fn build_fixed_program_approval_summary(
             "recovery_of": recovery_of.as_deref(),
             "prior_unknown_run_id": prior_unknown_run_id.as_deref(),
             "prior_unknown_started_at": prior_unknown_started_at.as_deref(),
+            "idempotency_key_prefix": prepared.idempotency_key_prefix.as_deref(),
             "reconcile_required": reconcile_required,
             "argv": argv,
             "cwd": cwd,
@@ -869,6 +870,13 @@ mod tests {
         assert!(
             summary.argument_shape_json.contains("\"argv_digest\""),
             "approval summary must bind the continuation argv digest"
+        );
+        assert!(
+            summary
+                .argument_shape_json
+                .contains("\"idempotency_key_prefix\":\"sentin...\""),
+            "approval summary must carry the redacted idempotency_key_prefix: {}",
+            summary.argument_shape_json
         );
         assert!(
             !summary.argument_shape_json.contains(IDEMPOTENCY_KEY),

@@ -444,16 +444,41 @@ pub(crate) fn fixed_program_envelope_is_informed(block: &ApprovalBlock) -> bool 
             .iter()
             .any(|field| field.key == key && !field.value.trim().is_empty())
     };
+    let write_ok = !fixed_program_is_write(block) || nonempty("intent_id");
     block.meta.sensitivity == zen_agent_presentation::Sensitivity::OperatorSafe
         && has("operation_family", "fixed_program")
         && has("isolation", "host native, no network namespace")
         && nonempty("program_id")
         && nonempty("subcommand")
         && nonempty("registry_digest")
+        && write_ok
+}
+
+fn fixed_program_is_write(block: &ApprovalBlock) -> bool {
+    let is_fixed_program = block.fields.iter().any(|field| {
+        (field.key == "operation_family" && field.value == "fixed_program")
+            || (matches!(field.key, "action" | "requested_tool")
+                && field.value.starts_with("native.program.run:"))
+    });
+    if !is_fixed_program {
+        return false;
+    }
+    block
+        .fields
+        .iter()
+        .any(|field| field.key == "classification" && field.value == "write")
+        || block.fields.iter().any(|field| {
+            matches!(field.key, "action" | "requested_tool") && field.value.ends_with(":write")
+        })
 }
 
 impl ApprovalUiState {
     pub(crate) fn can_approve(&self) -> bool {
+        if fixed_program_is_write(&self.block) {
+            return fixed_program_envelope_is_informed(&self.block)
+                && self.selected_scope == zen_agent_client::ApprovalScopeSnapshot::Once
+                && self.legal_scopes == [zen_agent_client::ApprovalScopeSnapshot::Once];
+        }
         approval_block_is_informed(&self.block)
             || (self.selected_scope == zen_agent_client::ApprovalScopeSnapshot::Session
                 && session_program_envelope_is_informed(&self.block))
@@ -1099,5 +1124,80 @@ mod tests {
             };
             assert!(!invalid.can_approve());
         }
+    }
+
+    #[test]
+    fn fixed_program_write_requires_once_only_scope_and_intent_id_in_tui_state() {
+        let mut write_block = ApprovalBlock {
+            meta: BlockMeta {
+                id: BlockId("approval-fp-write-1".to_owned()),
+                revision: 1,
+                stream_key: None,
+                sequence_no: None,
+                occurred_at: None,
+                sensitivity: zen_agent_presentation::Sensitivity::OperatorSafe,
+                collapse: zen_agent_presentation::CollapsePosture::Expanded,
+            },
+            request_digest: "req-fp-write-1".to_owned(),
+            state: "pending".to_owned(),
+            summary: "action=native.program.run:anim:write | program=anim shot generate | isolation=host native, no network namespace | once-only write".to_owned(),
+            reason_code: Some("sandbox.fixed_program.write".to_owned()),
+            fields: vec![
+                zen_agent_presentation::PresentationField {
+                    key: "action",
+                    value: "native.program.run:anim:write".to_owned(),
+                },
+                zen_agent_presentation::PresentationField {
+                    key: "target",
+                    value: "bound sandbox operation".to_owned(),
+                },
+                zen_agent_presentation::PresentationField {
+                    key: "operation_family",
+                    value: "fixed_program".to_owned(),
+                },
+                zen_agent_presentation::PresentationField {
+                    key: "isolation",
+                    value: "host native, no network namespace".to_owned(),
+                },
+                zen_agent_presentation::PresentationField {
+                    key: "program_id",
+                    value: "anim".to_owned(),
+                },
+                zen_agent_presentation::PresentationField {
+                    key: "subcommand",
+                    value: "shot generate".to_owned(),
+                },
+                zen_agent_presentation::PresentationField {
+                    key: "classification",
+                    value: "write".to_owned(),
+                },
+                zen_agent_presentation::PresentationField {
+                    key: "intent_id",
+                    value: "intent_write_1".to_owned(),
+                },
+                zen_agent_presentation::PresentationField {
+                    key: "registry_digest",
+                    value: "sha256:abc".to_owned(),
+                },
+            ],
+        };
+
+        let valid_once = ApprovalUiState::once_only(write_block.clone(), ApprovalChoice::Approve);
+        assert!(valid_once.can_approve());
+
+        // If `Session` mistakenly appeared in `legal_scopes`, `can_approve` must fail closed.
+        let leaked_session_scope = ApprovalUiState {
+            legal_scopes: vec![
+                zen_agent_client::ApprovalScopeSnapshot::Once,
+                zen_agent_client::ApprovalScopeSnapshot::Session,
+            ],
+            ..valid_once.clone()
+        };
+        assert!(!leaked_session_scope.can_approve());
+
+        // Missing `intent_id` must block `write` approval.
+        write_block.fields.retain(|field| field.key != "intent_id");
+        let missing_intent = ApprovalUiState::once_only(write_block, ApprovalChoice::Approve);
+        assert!(!missing_intent.can_approve());
     }
 }

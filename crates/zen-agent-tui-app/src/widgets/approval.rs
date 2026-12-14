@@ -72,6 +72,11 @@ pub(crate) fn render(
                 "display_name",
                 "subcommand",
                 "classification",
+                "intent_id",
+                "recovery_of",
+                "prior_unknown_run_id",
+                "prior_unknown_started_at",
+                "idempotency_key_prefix",
                 "argv",
                 "cwd",
                 "secret_names",
@@ -340,5 +345,124 @@ mod tests {
     #[test]
     fn emoji_grapheme_requires_its_full_display_width() {
         assert!(wrapped_command_lines("©️", 10).is_none());
+    }
+
+    #[test]
+    fn fixed_program_write_recovery_fields_render_at_top_in_priority_order() {
+        use ratatui::backend::TestBackend;
+        use ratatui::Terminal;
+        use zen_agent_presentation::{
+            ApprovalBlock, BlockId, BlockMeta, CollapsePosture, PresentationField, Sensitivity,
+        };
+        use crate::app::{AppState, ApprovalChoice, ApprovalUiState};
+        use crate::input::ActionRegistry;
+        use crate::terminal::{BorderSet, TerminalCapabilities};
+        use crate::theme::{ColorDepth, Theme};
+
+        let block = ApprovalBlock {
+            meta: BlockMeta {
+                id: BlockId("approval-fp-render-1".to_owned()),
+                revision: 1,
+                stream_key: None,
+                sequence_no: None,
+                occurred_at: None,
+                sensitivity: Sensitivity::OperatorSafe,
+                collapse: CollapsePosture::Expanded,
+            },
+            request_digest: "req-fp-render-1".to_owned(),
+            state: "pending".to_owned(),
+            summary: "action=native.program.run:anim:write | once-only write".to_owned(),
+            reason_code: Some("sandbox.fixed_program.write".to_owned()),
+            fields: vec![
+                PresentationField {
+                    key: "workspace",
+                    value: "ws-1".to_owned(),
+                },
+                PresentationField {
+                    key: "operation_family",
+                    value: "fixed_program".to_owned(),
+                },
+                PresentationField {
+                    key: "program_id",
+                    value: "anim".to_owned(),
+                },
+                PresentationField {
+                    key: "subcommand",
+                    value: "pipeline resume".to_owned(),
+                },
+                PresentationField {
+                    key: "classification",
+                    value: "write".to_owned(),
+                },
+                PresentationField {
+                    key: "registry_digest",
+                    value: "sha256:abc".to_owned(),
+                },
+                PresentationField {
+                    key: "intent_id",
+                    value: "intent_31".to_owned(),
+                },
+                PresentationField {
+                    key: "recovery_of",
+                    value: "run_prior_1".to_owned(),
+                },
+                PresentationField {
+                    key: "prior_unknown_run_id",
+                    value: "run_prior_1".to_owned(),
+                },
+                PresentationField {
+                    key: "prior_unknown_started_at",
+                    value: "2026-12-14T00:00:00Z".to_owned(),
+                },
+                PresentationField {
+                    key: "idempotency_key_prefix",
+                    value: "idem01...".to_owned(),
+                },
+                PresentationField {
+                    key: "isolation",
+                    value: "host native, no network namespace".to_owned(),
+                },
+            ],
+        };
+        let mut state = AppState::default();
+        state.approval = Some(ApprovalUiState::once_only(block, ApprovalChoice::Approve));
+        let backend = TestBackend::new(100, 30);
+        let mut terminal = Terminal::new(backend).expect("terminal");
+        let registry = ActionRegistry;
+        let ctx = super::RenderContext {
+            capabilities: TerminalCapabilities {
+                stdout_is_terminal: true,
+                unicode: false,
+                border_set: BorderSet::Ascii,
+                color_depth: ColorDepth::NoColor,
+            },
+            theme: Theme::default_dark(),
+            registry: &registry,
+            workspace_label: "current",
+            endpoint_label: "local service",
+        };
+        terminal
+            .draw(|frame| super::render(frame, frame.area(), &state, &ctx))
+            .expect("draw approval overlay");
+        let buffer = terminal.backend().buffer();
+        let text = (0..buffer.area.height)
+            .map(|y| {
+                (0..buffer.area.width)
+                    .map(|x| buffer[(x, y)].symbol())
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        let classification_pos = text.find("classification: write").expect("classification");
+        let intent_pos = text.find("intent_id: intent_31").expect("intent_id");
+        let recovery_pos = text.find("recovery_of: run_prior_1").expect("recovery_of");
+        let prior_pos = text
+            .find("prior_unknown_run_id: run_prior_1")
+            .expect("prior_unknown_run_id");
+        let workspace_pos = text.find("workspace: ws-1").expect("workspace");
+        assert!(classification_pos < intent_pos);
+        assert!(intent_pos < recovery_pos);
+        assert!(recovery_pos < prior_pos);
+        assert!(prior_pos < workspace_pos);
     }
 }

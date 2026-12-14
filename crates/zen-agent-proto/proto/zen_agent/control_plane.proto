@@ -2497,6 +2497,11 @@ message FixedProgramApprovalPresentation {
   string isolation = 10;
   uint64 timeout_secs = 11;
   string registry_digest = 12;
+  optional string intent_id = 13;
+  optional string recovery_of = 14;
+  optional string prior_unknown_run_id = 15;
+  optional string prior_unknown_started_at = 16;
+  optional string idempotency_key_prefix = 17;
 }
 
 message TypedApprovalSummarySnapshot {

@@ -357,10 +357,30 @@ fn typed_approval_projection(
         summary.push_str(&format!(
             " | program={program_id} {subcommand} | isolation={isolation}"
         ));
+        if fp.classification == "write" {
+            summary.push_str(" | once-only write");
+        }
         fields.push(field("program_id", program_id));
         fields.push(field("display_name", display_name));
         fields.push(field("subcommand", subcommand));
         fields.push(field("classification", classification));
+        for (key, maybe_value) in [
+            ("intent_id", fp.intent_id.as_deref()),
+            ("recovery_of", fp.recovery_of.as_deref()),
+            ("prior_unknown_run_id", fp.prior_unknown_run_id.as_deref()),
+            (
+                "prior_unknown_started_at",
+                fp.prior_unknown_started_at.as_deref(),
+            ),
+            (
+                "idempotency_key_prefix",
+                fp.idempotency_key_prefix.as_deref(),
+            ),
+        ] {
+            if let Some(raw) = maybe_value.filter(|value| !value.trim().is_empty()) {
+                fields.push(field(key, safe_fixed_program_text(raw, &mut restricted)));
+            }
+        }
         fields.push(field("argv", argv));
         fields.push(field("cwd", cwd));
         fields.push(field("env_names", env_names));
@@ -640,6 +660,11 @@ mod tests {
                         isolation: "host native, no network namespace".to_owned(),
                         timeout_secs: 30,
                         registry_digest: "sha256:regdigest".to_owned(),
+                        intent_id: None,
+                        recovery_of: None,
+                        prior_unknown_run_id: None,
+                        prior_unknown_started_at: None,
+                        idempotency_key_prefix: None,
                     }),
                 }),
                 reusable_scope_summary: None,
@@ -752,6 +777,11 @@ mod tests {
                         isolation: "host native, no network namespace".to_owned(),
                         timeout_secs: 30,
                         registry_digest: "sha256:regdigest".to_owned(),
+                        intent_id: None,
+                        recovery_of: None,
+                        prior_unknown_run_id: None,
+                        prior_unknown_started_at: None,
+                        idempotency_key_prefix: None,
                     }),
                 }),
                 reusable_scope_summary: None,
@@ -804,5 +834,116 @@ mod tests {
             Sensitivity::RestrictedOmitted
         );
         assert!(!format!("{tainted_block:?}").contains("sk-secret123"));
+    }
+
+    #[test]
+    fn fixed_program_write_and_recovery_fields_project_as_operator_safe() {
+        let mut session = ProjectionSession::new("fixed-program-write-recovery");
+        let snapshot = ApprovalRequestSnapshot {
+            approval_request_id: "req-write-1".to_owned(),
+            task_id: "task-write-1".to_owned(),
+            approval_state: "pending".to_owned(),
+            requested_action: "native.program.run:anim:write".to_owned(),
+            reason: "sandbox.fixed_program.write".to_owned(),
+            resolution_note: String::new(),
+            command: None,
+            path: None,
+            workspace_root: Some("/workspace".to_owned()),
+            authorization_root: Some("/workspace".to_owned()),
+            working_directory: Some("/workspace".to_owned()),
+            sandbox_profile_name: "windows_native".to_owned(),
+            estimated_tool_units: 1,
+            risk_reason: "process_execute,workspace_write".to_owned(),
+            pattern_key: String::new(),
+            operator_explanation: String::new(),
+            remembered_decision_state: String::new(),
+            sandbox_approval: Some(SandboxApprovalProtocolSnapshot {
+                execution_summary: Some(TypedApprovalSummarySnapshot {
+                    safe_action: "native.program.run:anim:write".to_owned(),
+                    target: "bound sandbox operation".to_owned(),
+                    workspace_id: "ws-1".to_owned(),
+                    operation_family: "fixed_program".to_owned(),
+                    risks: vec![
+                        "process_execute".to_owned(),
+                        "workspace_write".to_owned(),
+                    ],
+                    policy_revision: "v0.30.1-fixed-program-write-v1".to_owned(),
+                    backend: "windows_native".to_owned(),
+                    bounded_attestation: "sha256:plan".to_owned(),
+                    resource_identity_changed: false,
+                    mounts: vec![ApprovalMountSnapshot {
+                        target: "/workspace".to_owned(),
+                        access: "read_write".to_owned(),
+                    }],
+                    network_mode: "none".to_owned(),
+                    environment_policy: Some(ApprovalEnvironmentPolicySnapshot {
+                        name: "names_only".to_owned(),
+                        digest: "sha256:env".to_owned(),
+                    }),
+                    resource_ceilings: Some(ApprovalResourceCeilingsSnapshot {
+                        memory_bytes: 512 * 1024 * 1024,
+                        cpu_millis: 1000,
+                        process_count: 32,
+                        timeout_millis: 30_000,
+                    }),
+                    expires_at: "2030-01-01T00:00:00Z".to_owned(),
+                    execution_state: "pending".to_owned(),
+                    breaker_state: "closed".to_owned(),
+                    fixed_program: Some(FixedProgramApprovalPresentationSnapshot {
+                        program_id: "anim".to_owned(),
+                        display_name: "Animation CLI".to_owned(),
+                        subcommand: "pipeline resume".to_owned(),
+                        classification: "write".to_owned(),
+                        argv: vec![
+                            "anim".to_owned(),
+                            "--json".to_owned(),
+                            "pipeline".to_owned(),
+                            "resume".to_owned(),
+                        ],
+                        cwd: "/workspace".to_owned(),
+                        env_names: vec!["ANIMATION_ENV".to_owned()],
+                        secret_names: vec!["ANIMATION_TOKEN".to_owned()],
+                        network: "none".to_owned(),
+                        isolation: "host native, no network namespace".to_owned(),
+                        timeout_secs: 30,
+                        registry_digest: "sha256:regdigest".to_owned(),
+                        intent_id: Some("intent_31".to_owned()),
+                        recovery_of: Some("run_unknown_1".to_owned()),
+                        prior_unknown_run_id: Some("run_unknown_1".to_owned()),
+                        prior_unknown_started_at: Some("2026-12-14T00:00:00Z".to_owned()),
+                        idempotency_key_prefix: Some("idem01...".to_owned()),
+                    }),
+                }),
+                reusable_scope_summary: None,
+                legal_scopes: vec![ApprovalScopeSnapshot::Once],
+                requested_scope: ApprovalScopeSnapshot::Once,
+                effective_scope: ApprovalScopeSnapshot::Unspecified,
+                origin: "local_interactive".to_owned(),
+                sandbox_readiness: None,
+            }),
+        };
+
+        let doc = project_approval(&snapshot, &mut session);
+        let PresentationBlock::Approval(block) = &doc.blocks[0] else {
+            panic!("expected approval block");
+        };
+        assert_eq!(block.meta.sensitivity, Sensitivity::OperatorSafe);
+        assert!(block.summary.contains("once-only write"));
+        let get = |k| {
+            block
+                .fields
+                .iter()
+                .find(|f| f.key == k)
+                .map(|f| f.value.as_str())
+        };
+        assert_eq!(get("classification"), Some("write"));
+        assert_eq!(get("intent_id"), Some("intent_31"));
+        assert_eq!(get("recovery_of"), Some("run_unknown_1"));
+        assert_eq!(get("prior_unknown_run_id"), Some("run_unknown_1"));
+        assert_eq!(
+            get("prior_unknown_started_at"),
+            Some("2026-12-14T00:00:00Z")
+        );
+        assert_eq!(get("idempotency_key_prefix"), Some("idem01..."));
     }
 }
