@@ -5,11 +5,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use sha2::{Digest, Sha256};
+use tokio_util::sync::CancellationToken;
 use zen_agent_adapters::{
     current_host_native_backend, default_native_shell_executable,
     inspect_native_resource_identity, native_local_supported_controls, normalize_native_display_path,
     InMemoryProgramRegistry, InMemoryProtectedSecretBackend, NativeLocalSandboxConfig,
-    NativeLocalSandboxRuntime, ProtectedProgramSecretResolver,
+    NativeLocalSandboxRuntime, ProgramExecutionObserverHub, ProtectedProgramSecretResolver,
 };
 use zen_agent_domain::{
     ApprovalMode, ApprovalScope, BackendGeneration, EnvironmentPolicy, ExecutionIdentity,
@@ -661,4 +662,286 @@ async fn fixed_program_respects_32mib_rlimit_fsize_on_unix() {
     let res = runtime.activate_one_shot(&mut lease, exec).await.unwrap();
     assert_eq!(res.exit_code(), 0);
     assert_eq!(fs::metadata(&out_file).unwrap().len(), 20 * 1024 * 1024);
+}
+
+const STREAM_PROGRESS_SECRET: &str = "tok_stream_secret_xyz";
+const STREAM_STDERR_FIXED_LINES: usize = 5;
+const STREAM_MULTIBYTE_LINE: &str = "MULTI=";
+const STREAM_MULTIBYTE_CHARS: usize = 400;
+const STREAM_STDERR_LOOP_LINES: usize = 40;
+const STREAM_STDERR_TOTAL_LINES: usize = STREAM_STDERR_FIXED_LINES + STREAM_STDERR_LOOP_LINES;
+const STREAM_PROGRESS_LINE_MAX_BYTES: usize = 512;
+const STREAM_STDOUT_ENVELOPE: &str = r#"{"schema":"zen.program.v1","status":"ok"}"#;
+
+/// Builds a cross-platform shell argv for the copied host shell used by the other
+/// fixed-program smoke tests: several `stderr` batches (including a plaintext
+/// injected secret, a raw control byte and >512-byte ASCII/multibyte lines) plus
+/// one complete `stdout` JSON envelope.
+fn streaming_progress_argv(exec_display: &str) -> Vec<String> {
+    // The host shell is cmd.exe on Windows, whose argument quoting mangles embedded
+    // double quotes, so the JSON envelope is copied verbatim from a workspace file.
+    let long_line = format!("LONG=%s{}", "A".repeat(700));
+    let (secret_head, secret_tail) = STREAM_PROGRESS_SECRET.split_at(14);
+    if cfg!(windows) {
+        let mut commands = vec!["type envelope.json".to_owned()];
+        commands.push(format!("echo {long_line} 1>&2").replace("%s", "%ANIMATION_CLI_TOKEN%"));
+        commands.push("type multibyte.txt 1>&2".to_owned());
+        commands.push(format!(
+            "echo CTRL{}CHAR SEC=%ANIMATION_CLI_TOKEN% 1>&2",
+            '\u{8}'
+        ));
+        commands.push("echo PROXY=%HTTPS_PROXY% 1>&2".to_owned());
+        commands.push(format!(
+            "echo EVASION={secret_head}{}{secret_tail} 1>&2",
+            '\u{8}'
+        ));
+        commands.push(format!(
+            "for /L %i in (1,1,{STREAM_STDERR_LOOP_LINES}) do @echo LINE%i ERR=%ANIMATION_CLI_TOKEN% 1>&2"
+        ));
+        vec![exec_display.to_owned(), "/C".to_owned(), commands.join(" & ")]
+    } else {
+        let script = format!(
+            "cat envelope.json; \
+             printf '{long_line}\\n' \"$ANIMATION_CLI_TOKEN\" >&2; \
+             cat multibyte.txt >&2; \
+             printf 'CTRL\\bCHAR SEC=%s\\n' \"$ANIMATION_CLI_TOKEN\" >&2; \
+             printf 'PROXY=%s\\n' \"$HTTPS_PROXY\" >&2; \
+             printf 'EVASION={secret_head}\\b{secret_tail}\\n' >&2; \
+             i=1; while [ $i -le {STREAM_STDERR_LOOP_LINES} ]; do \
+                 printf 'LINE%s ERR=%s\\n' \"$i\" \"$ANIMATION_CLI_TOKEN\" >&2; \
+                 i=$((i+1)); \
+             done"
+        );
+        vec![exec_display.to_owned(), "-c".to_owned(), script]
+    }
+}
+
+/// Rebuilds the fixture plan so its approved request identity matches a custom argv.
+fn rebuild_plan_with_argv(
+    plan: &SandboxExecutionPlan,
+    argv: &[String],
+) -> (SandboxExecRequest, SandboxExecutionPlan) {
+    let exec = SandboxExecRequest::new(
+        argv.to_vec(),
+        Vec::new(),
+        plan.resources().max_output_bytes(),
+    )
+    .unwrap();
+    let request_identity =
+        SandboxRequestIdentity::from_normalized(argv, digest_str(""), 0).unwrap();
+    let rebuilt = SandboxExecutionPlan::new(SandboxExecutionPlanInput {
+        execution_id: plan.execution_id().clone(),
+        schema_revision: plan.schema_revision(),
+        policy_revision: plan.policy_revision().to_owned(),
+        workspace_id: plan.workspace_id().to_owned(),
+        session_id: plan.session_id().to_owned(),
+        task_id: plan.task_id().to_owned(),
+        origin: plan.origin(),
+        tool_name: plan.tool_name().to_owned(),
+        tool_descriptor_digest: plan.tool_descriptor_digest().clone(),
+        backend: plan.backend(),
+        backend_version: plan.backend_version().to_owned(),
+        backend_attestation_digest: plan.backend_attestation_digest().clone(),
+        authorization_root: plan.authorization_root().clone(),
+        working_directory: plan.working_directory().clone(),
+        executable: plan.executable().clone(),
+        inputs: plan.inputs().to_vec(),
+        request_identity,
+        mounts: plan.mounts().to_vec(),
+        network: plan.network(),
+        environment: plan.environment().clone(),
+        environment_values: plan.environment_values().clone(),
+        resources: plan.resources().clone(),
+        process: plan.process().clone(),
+        process_session_ttl_seconds: plan.process_session_ttl_seconds(),
+        normalized_action_digest: plan.normalized_action_digest().clone(),
+        risk: plan.risk().clone(),
+        approval_mode: plan.approval_mode(),
+        legal_approval_scopes: plan.legal_approval_scopes().clone(),
+        required_controls: plan.required_controls().clone(),
+    })
+    .unwrap();
+    (exec, rebuilt)
+}
+
+#[tokio::test]
+async fn fixed_program_streams_redacted_stderr_progress_without_splitting_stdout() {
+    let dir = tempfile::tempdir().unwrap();
+    let workspace = dir.path().join("workspace");
+    let tools_dir = dir.path().join("tools");
+    fs::create_dir_all(&workspace).unwrap();
+    fs::create_dir_all(&tools_dir).unwrap();
+    fs::write(workspace.join("envelope.json"), STREAM_STDOUT_ENVELOPE.as_bytes()).unwrap();
+    let multibyte_line = format!(
+        "{STREAM_MULTIBYTE_LINE}{}\n",
+        "é".repeat(STREAM_MULTIBYTE_CHARS)
+    );
+    fs::write(workspace.join("multibyte.txt"), multibyte_line.as_bytes()).unwrap();
+    let exe_path = copy_test_executable(&tools_dir);
+
+    let secret_resolver = Arc::new(ProtectedProgramSecretResolver::new(
+        InMemoryProtectedSecretBackend::default(),
+    ));
+    secret_resolver
+        .store_secret("animation.token", STREAM_PROGRESS_SECRET)
+        .await
+        .unwrap();
+
+    let base_runtime = NativeLocalSandboxRuntime::new(
+        NativeLocalSandboxConfig {
+            backend: current_host_native_backend(),
+            timeout: Duration::from_secs(10),
+            max_input_bytes: 1_048_576,
+            max_output_bytes: 65_536,
+        },
+        BackendGeneration::new(1).unwrap(),
+    )
+    .unwrap();
+    let (reg, base_plan, _) =
+        build_fixed_program_fixture(&base_runtime, &workspace, &exe_path, true, false);
+    let exec_display =
+        normalize_native_display_path(&fs::canonicalize(&exe_path).unwrap());
+    let argv = streaming_progress_argv(&exec_display);
+    let (exec, plan) = rebuild_plan_with_argv(&base_plan, &argv);
+    let execution_id = plan.execution_id().to_string();
+
+    let hub = Arc::new(ProgramExecutionObserverHub::new());
+    let (progress_tx, mut progress_rx) = tokio::sync::mpsc::channel(64);
+    let guard = hub.register(
+        execution_id.clone(),
+        CancellationToken::new(),
+        progress_tx,
+    );
+    assert!(hub.is_registered(&execution_id));
+
+    let snapshot = ProgramRegistrySnapshot {
+        registry_digest: digest_str("reg"),
+        programs: BTreeMap::from([("anim".to_owned(), reg)]),
+        diagnostics: Vec::new(),
+    };
+    let runtime = base_runtime
+        .with_program_runtime(
+            Arc::new(InMemoryProgramRegistry::new(snapshot)),
+            secret_resolver,
+        )
+        .with_program_observer_hub(hub.clone());
+
+    let mut lease = runtime.prepare(plan, prepare_request()).await.unwrap();
+    let result = runtime
+        .activate_one_shot(&mut lease, exec)
+        .await
+        .expect("activate fixed program with streaming observer");
+
+    // Final stdout must be the complete, unsplit JSON envelope.
+    let stdout = String::from_utf8(result.stdout().to_vec()).expect("stdout is valid utf8");
+    assert_eq!(stdout, STREAM_STDOUT_ENVELOPE, "stdout envelope corrupted: {stdout}");
+    assert_eq!(stdout.lines().count(), 1, "stdout envelope was split: {stdout}");
+
+    // Buffered stderr keeps all lines but is redacted exactly like before this change.
+    let stderr = String::from_utf8_lossy(result.stderr());
+    assert!(!stderr.contains(STREAM_PROGRESS_SECRET), "secret leaked: {stderr}");
+    assert!(!stderr.contains("proxysecret99"), "proxy secret leaked: {stderr}");
+    assert_eq!(
+        stderr.lines().count(),
+        STREAM_STDERR_TOTAL_LINES,
+        "buffered stderr line count changed: {stderr}"
+    );
+    assert!(!result.truncated(), "streaming progress must not consume the final budget");
+    assert_eq!(result.exit_code(), 0);
+
+    // Collect every progress event that survived the non-blocking rate limiter.
+    let mut events = Vec::new();
+    while let Ok(event) = progress_rx.try_recv() {
+        events.push(event);
+    }
+    assert!(
+        events.len() >= 5,
+        "expected the initial burst of progress events, got {}",
+        events.len()
+    );
+    assert!(
+        events.len() < STREAM_STDERR_TOTAL_LINES,
+        "rate limiter did not drop any of {} stderr lines (got {})",
+        STREAM_STDERR_TOTAL_LINES,
+        events.len()
+    );
+    let max_elapsed_ms = events.last().unwrap().elapsed_ms();
+    let rate_limit_ceiling = 5 + max_elapsed_ms / 200 + 1;
+    assert!(
+        (events.len() as u64) <= rate_limit_ceiling,
+        "rate limit exceeded: {} events within {}ms",
+        events.len(),
+        max_elapsed_ms
+    );
+    for event in &events {
+        assert_eq!(event.execution_id(), execution_id);
+        let line = event.line_redacted();
+        assert!(!line.contains(STREAM_PROGRESS_SECRET), "secret leaked into progress: {line}");
+        assert!(!line.contains("proxysecret99"), "proxy secret leaked into progress: {line}");
+        assert!(
+            !line.chars().any(char::is_control),
+            "control character leaked into progress: {line:?}"
+        );
+        assert!(
+            line.len() <= STREAM_PROGRESS_LINE_MAX_BYTES,
+            "progress line exceeded {} bytes: {}",
+            STREAM_PROGRESS_LINE_MAX_BYTES,
+            line.len()
+        );
+    }
+    assert!(
+        events.iter().any(|event| event.line_redacted().contains("[REDACTED]")),
+        "no redacted progress line observed"
+    );
+    let long_line = &events[0];
+    assert!(
+        long_line.line_redacted().starts_with("LONG=[REDACTED]"),
+        "first progress line not redacted: {}",
+        long_line.line_redacted()
+    );
+    assert_eq!(
+        long_line.line_redacted().len(),
+        STREAM_PROGRESS_LINE_MAX_BYTES,
+        "long progress line was not utf8-safely truncated"
+    );
+    let multibyte = &events[1];
+    assert!(
+        multibyte.line_redacted().starts_with(STREAM_MULTIBYTE_LINE),
+        "multibyte progress line lost its prefix: {}",
+        multibyte.line_redacted()
+    );
+    assert_eq!(
+        multibyte.line_redacted().len(),
+        STREAM_PROGRESS_LINE_MAX_BYTES,
+        "multibyte progress line was not truncated at the byte ceiling"
+    );
+    assert!(
+        multibyte.line_redacted().ends_with('é'),
+        "multibyte progress line was split mid-codepoint"
+    );
+    assert_eq!(
+        multibyte.line_redacted().chars().count(),
+        STREAM_MULTIBYTE_LINE.len()
+            + (STREAM_PROGRESS_LINE_MAX_BYTES - STREAM_MULTIBYTE_LINE.len()) / 2,
+        "multibyte truncation did not land on a codepoint boundary"
+    );
+    assert!(
+        events
+            .iter()
+            .any(|event| event.line_redacted().starts_with("CTRLCHAR")),
+        "control characters were not cleaned from progress lines"
+    );
+    assert!(
+        events
+            .iter()
+            .any(|event| event.line_redacted().contains("EVASION=[REDACTED]")),
+        "control-byte secret evasion was not redacted: {:?}",
+        events
+            .iter()
+            .map(|event| event.line_redacted())
+            .collect::<Vec<_>>()
+    );
+
+    drop(guard);
+    assert!(!hub.is_registered(&execution_id), "observer guard did not unregister");
 }

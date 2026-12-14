@@ -11,13 +11,14 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, Result};
 use async_trait::async_trait;
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
-use tokio::sync::Mutex;
+use tokio::sync::{mpsc, Mutex};
+use tokio_util::sync::CancellationToken;
 use zen_agent_domain::{
     BackendFinding, BackendGeneration, BackendHealth, BackendKind, BoundedStdioExchange,
     BoundedStdioReply, BrokeredOutputApplyPlan, BrokeredOutputCandidateEvidence,
@@ -305,6 +306,258 @@ pub fn current_host_native_backend() -> BackendKind {
     }
 }
 
+/// A single redacted, rate-limited `stderr` progress line emitted by a running
+/// [`ProcessOperationKind::FixedProgram`] execution.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProgramProgressEvent {
+    execution_id: String,
+    elapsed_ms: u64,
+    line_redacted: String,
+}
+
+impl ProgramProgressEvent {
+    pub fn new(
+        execution_id: impl Into<String>,
+        elapsed_ms: u64,
+        line_redacted: impl Into<String>,
+    ) -> Self {
+        Self {
+            execution_id: execution_id.into(),
+            elapsed_ms,
+            line_redacted: line_redacted.into(),
+        }
+    }
+
+    pub fn execution_id(&self) -> &str {
+        &self.execution_id
+    }
+
+    pub fn elapsed_ms(&self) -> u64 {
+        self.elapsed_ms
+    }
+
+    pub fn line_redacted(&self) -> &str {
+        &self.line_redacted
+    }
+}
+
+/// In-process subscription for one fixed-program execution: the shared cancellation
+/// token reserved for graceful interrupt plus the non-blocking progress sink.
+#[derive(Debug, Clone)]
+pub struct ProgramExecutionObserver {
+    cancel_token: CancellationToken,
+    progress_tx: mpsc::Sender<ProgramProgressEvent>,
+}
+
+impl ProgramExecutionObserver {
+    /// Returns the cancellation token shared with the execution that owns this observer.
+    pub fn cancel_token(&self) -> &CancellationToken {
+        &self.cancel_token
+    }
+
+    fn try_send_progress(&self, event: ProgramProgressEvent) {
+        let _ = self.progress_tx.try_send(event);
+    }
+}
+
+/// Registry of live [`ProgramExecutionObserver`]s keyed by execution identity.
+///
+/// Injected into [`NativeLocalSandboxRuntime`] through
+/// [`NativeLocalSandboxRuntime::with_program_observer_hub`] so the
+/// [`SandboxRuntimePort`] contract stays untouched.
+#[derive(Debug, Clone, Default)]
+pub struct ProgramExecutionObserverHub {
+    observers: Arc<std::sync::Mutex<HashMap<String, ProgramExecutionObserver>>>,
+}
+
+impl ProgramExecutionObserverHub {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Registers the observer for `execution_id`; the returned guard unregisters it on drop.
+    pub fn register(
+        &self,
+        execution_id: impl Into<String>,
+        cancel_token: CancellationToken,
+        progress_tx: mpsc::Sender<ProgramProgressEvent>,
+    ) -> ProgramExecutionObserverGuard {
+        let execution_id = execution_id.into();
+        self.lock_observers().insert(
+            execution_id.clone(),
+            ProgramExecutionObserver {
+                cancel_token,
+                progress_tx: progress_tx.clone(),
+            },
+        );
+        ProgramExecutionObserverGuard {
+            hub: self.clone(),
+            execution_id,
+            progress_tx,
+        }
+    }
+
+    /// Returns a cheap clone of the observer registered for `execution_id`, if any.
+    pub fn observer(&self, execution_id: &str) -> Option<ProgramExecutionObserver> {
+        self.lock_observers().get(execution_id).cloned()
+    }
+
+    pub fn is_registered(&self, execution_id: &str) -> bool {
+        self.lock_observers().contains_key(execution_id)
+    }
+
+    pub fn len(&self) -> usize {
+        self.lock_observers().len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    fn lock_observers(
+        &self,
+    ) -> std::sync::MutexGuard<'_, HashMap<String, ProgramExecutionObserver>> {
+        self.observers
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+}
+
+/// RAII guard returned by [`ProgramExecutionObserverHub::register`].
+#[derive(Debug)]
+pub struct ProgramExecutionObserverGuard {
+    hub: ProgramExecutionObserverHub,
+    execution_id: String,
+    progress_tx: mpsc::Sender<ProgramProgressEvent>,
+}
+
+impl ProgramExecutionObserverGuard {
+    pub fn execution_id(&self) -> &str {
+        &self.execution_id
+    }
+}
+
+impl Drop for ProgramExecutionObserverGuard {
+    fn drop(&mut self) {
+        let mut observers = self.hub.lock_observers();
+        // Only unregister the observer this guard created; a later registration for
+        // the same execution id must not be removed by a stale guard.
+        if observers
+            .get(&self.execution_id)
+            .is_some_and(|observer| observer.progress_tx.same_channel(&self.progress_tx))
+        {
+            observers.remove(&self.execution_id);
+        }
+    }
+}
+
+const PROGRESS_LINE_MAX_BYTES: usize = 512;
+const PROGRESS_BURST_LINES: f64 = 5.0;
+const PROGRESS_REFILL_INTERVAL: Duration = Duration::from_millis(200);
+
+/// Non-blocking token bucket: a burst of `PROGRESS_BURST_LINES` then one line per
+/// `PROGRESS_REFILL_INTERVAL`. Lines that arrive without a token are dropped instead
+/// of delaying the `stderr` reader.
+struct ProgressRateLimiter {
+    tokens: f64,
+    last_refill: Instant,
+}
+
+impl ProgressRateLimiter {
+    fn new(now: Instant) -> Self {
+        Self {
+            tokens: PROGRESS_BURST_LINES,
+            last_refill: now,
+        }
+    }
+
+    fn try_acquire(&mut self, now: Instant) -> bool {
+        let elapsed = now.saturating_duration_since(self.last_refill);
+        if !elapsed.is_zero() {
+            self.tokens = (self.tokens
+                + elapsed.as_secs_f64() / PROGRESS_REFILL_INTERVAL.as_secs_f64())
+            .min(PROGRESS_BURST_LINES);
+            self.last_refill = now;
+        }
+        if self.tokens >= 1.0 {
+            self.tokens -= 1.0;
+            true
+        } else {
+            false
+        }
+    }
+}
+
+struct StderrProgressContext {
+    execution_id: String,
+    observer: ProgramExecutionObserver,
+    resolved_secrets: Arc<Vec<(String, Zeroizing<String>)>>,
+    env_values: BTreeMap<String, String>,
+    started_at: Instant,
+    limiter: ProgressRateLimiter,
+}
+
+impl StderrProgressContext {
+    fn new(
+        execution_id: String,
+        observer: ProgramExecutionObserver,
+        resolved_secrets: Arc<Vec<(String, Zeroizing<String>)>>,
+        env_values: BTreeMap<String, String>,
+        started_at: Instant,
+    ) -> Self {
+        Self {
+            execution_id,
+            observer,
+            resolved_secrets,
+            env_values,
+            started_at,
+            limiter: ProgressRateLimiter::new(Instant::now()),
+        }
+    }
+
+    /// Redacts and control-cleans one complete `stderr` line, then rate-limits,
+    /// UTF-8-safely truncates and emits it. Never blocks: a full or closed progress
+    /// channel drops the line instead of delaying the reader.
+    fn emit_line(&mut self, line: &[u8]) {
+        if line.is_empty() {
+            return;
+        }
+        let secret_values: Vec<&str> = self
+            .resolved_secrets
+            .iter()
+            .map(|(_, value)| value.as_str())
+            .collect();
+        // Redact the raw line, then clean control characters and redact again: the
+        // second pass prevents a control byte from hiding a plaintext secret that
+        // becomes contiguous again once the control character is removed.
+        let (raw_redacted, _) = redact_sensitive_bytes(line, &secret_values, &self.env_values);
+        let cleaned: String = String::from_utf8_lossy(&raw_redacted)
+            .chars()
+            .filter(|ch| !ch.is_control())
+            .collect();
+        let (cleaned_redacted, _) =
+            redact_sensitive_bytes(cleaned.as_bytes(), &secret_values, &self.env_values);
+        let line_redacted = String::from_utf8_lossy(&cleaned_redacted).into_owned();
+        if line_redacted.trim().is_empty() {
+            return;
+        }
+        let now = Instant::now();
+        if !self.limiter.try_acquire(now) {
+            return;
+        }
+        let end = utf8_safe_head_end(line_redacted.as_bytes(), PROGRESS_LINE_MAX_BYTES);
+        let elapsed_ms = now
+            .saturating_duration_since(self.started_at)
+            .as_millis()
+            .min(u64::MAX as u128) as u64;
+        self.observer.try_send_progress(ProgramProgressEvent::new(
+            self.execution_id.clone(),
+            elapsed_ms,
+            line_redacted[..end].to_owned(),
+        ));
+    }
+}
+
 struct PreparedNativeLease {
     plan: SandboxExecutionPlan,
     working_directory: PathBuf,
@@ -324,6 +577,7 @@ pub struct NativeLocalSandboxRuntime {
     leases: Arc<Mutex<HashMap<SandboxLeaseId, PreparedNativeLease>>>,
     program_registry: Option<Arc<dyn ProgramRegistryPort>>,
     secret_resolver: Option<Arc<dyn SecretResolutionPort>>,
+    program_observer_hub: Option<Arc<ProgramExecutionObserverHub>>,
 }
 
 impl NativeLocalSandboxRuntime {
@@ -362,6 +616,7 @@ impl NativeLocalSandboxRuntime {
             leases: Arc::new(Mutex::new(HashMap::new())),
             program_registry: None,
             secret_resolver: None,
+            program_observer_hub: None,
         })
     }
 
@@ -372,6 +627,13 @@ impl NativeLocalSandboxRuntime {
     ) -> Self {
         self.program_registry = Some(program_registry);
         self.secret_resolver = Some(secret_resolver);
+        self
+    }
+
+    /// Injects the process-wide [`ProgramExecutionObserverHub`] used to stream
+    /// redacted `stderr` progress for managed `FixedProgram` runs.
+    pub fn with_program_observer_hub(mut self, hub: Arc<ProgramExecutionObserverHub>) -> Self {
+        self.program_observer_hub = Some(hub);
         self
     }
 
@@ -812,6 +1074,38 @@ mod windows_job {
     }
 }
 
+/// Atomically reserves up to `requested` bytes from the shared `stdout`/`stderr`
+/// output budget, marking the capture truncated when the budget is exhausted or
+/// only partially available. Returns the number of bytes the caller may store.
+fn consume_output_budget(
+    budget_remaining: &AtomicUsize,
+    truncated: &AtomicBool,
+    requested: usize,
+) -> usize {
+    let mut rem = budget_remaining.load(Ordering::Acquire);
+    loop {
+        if rem == 0 {
+            truncated.store(true, Ordering::Release);
+            return 0;
+        }
+        let take = requested.min(rem);
+        match budget_remaining.compare_exchange_weak(
+            rem,
+            rem - take,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        ) {
+            Ok(_) => {
+                if take < requested {
+                    truncated.store(true, Ordering::Release);
+                }
+                return take;
+            }
+            Err(actual) => rem = actual,
+        }
+    }
+}
+
 async fn read_bounded_stream<R: AsyncRead + Unpin>(
     mut reader: R,
     budget_remaining: Arc<AtomicUsize>,
@@ -823,32 +1117,49 @@ async fn read_bounded_stream<R: AsyncRead + Unpin>(
         match reader.read(&mut buf).await {
             Ok(0) => break,
             Ok(n) => {
-                let mut rem = budget_remaining.load(Ordering::Acquire);
-                loop {
-                    if rem == 0 {
-                        truncated.store(true, Ordering::Release);
-                        break;
-                    }
-                    let take = n.min(rem);
-                    match budget_remaining.compare_exchange_weak(
-                        rem,
-                        rem - take,
-                        Ordering::AcqRel,
-                        Ordering::Acquire,
-                    ) {
-                        Ok(_) => {
-                            out.extend_from_slice(&buf[..take]);
-                            if take < n {
-                                truncated.store(true, Ordering::Release);
-                            }
-                            break;
-                        }
-                        Err(actual) => rem = actual,
-                    }
-                }
+                let take = consume_output_budget(&budget_remaining, &truncated, n);
+                out.extend_from_slice(&buf[..take]);
             }
             Err(_) => break,
         }
+    }
+    out
+}
+
+/// Reads bounded `stderr` exactly like [`read_bounded_stream`] (same shared budget and
+/// truncation semantics) while streaming complete lines through [`StderrProgressContext`].
+/// `stdout` is never involved, so the JSON envelope cannot be split.
+async fn read_bounded_stderr_with_progress<R: AsyncRead + Unpin>(
+    mut reader: R,
+    budget_remaining: Arc<AtomicUsize>,
+    truncated: Arc<AtomicBool>,
+    mut progress: StderrProgressContext,
+) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut line = Vec::new();
+    let mut buf = [0u8; 8192];
+    loop {
+        match reader.read(&mut buf).await {
+            Ok(0) => break,
+            Ok(n) => {
+                let take = consume_output_budget(&budget_remaining, &truncated, n);
+                out.extend_from_slice(&buf[..take]);
+                let mut line_start = 0;
+                for index in 0..take {
+                    if buf[index] == b'\n' {
+                        line.extend_from_slice(&buf[line_start..index]);
+                        progress.emit_line(&line);
+                        line.clear();
+                        line_start = index + 1;
+                    }
+                }
+                line.extend_from_slice(&buf[line_start..take]);
+            }
+            Err(_) => break,
+        }
+    }
+    if !line.is_empty() {
+        progress.emit_line(&line);
     }
     out
 }
@@ -1021,6 +1332,8 @@ impl SandboxRuntimePort for NativeLocalSandboxRuntime {
             } else {
                 Vec::new()
             };
+        // Shared with the streaming `stderr` task so progress redaction never duplicates secrets.
+        let resolved_secrets = Arc::new(resolved_secrets);
 
         // Final TOCTOU re-check immediately before spawning child process.
         let (re_auth, re_work, re_exec) = self.verify_and_resolve_paths(&plan)?;
@@ -1161,14 +1474,36 @@ impl SandboxRuntimePort for NativeLocalSandboxRuntime {
         ));
         let truncated = Arc::new(AtomicBool::new(false));
 
+        let started_at = Instant::now();
+        let observer = if plan.process().operation == ProcessOperationKind::FixedProgram {
+            self.program_observer_hub
+                .as_ref()
+                .and_then(|hub| hub.observer(&plan.execution_id().to_string()))
+        } else {
+            None
+        };
         let stdout_handle = child
             .stdout
             .take()
             .map(|out| tokio::spawn(read_bounded_stream(out, budget.clone(), truncated.clone())));
-        let stderr_handle = child
-            .stderr
-            .take()
-            .map(|err| tokio::spawn(read_bounded_stream(err, budget.clone(), truncated.clone())));
+        let stderr_handle = child.stderr.take().map(|err| match observer {
+            Some(observer) => {
+                let progress = StderrProgressContext::new(
+                    plan.execution_id().to_string(),
+                    observer,
+                    resolved_secrets.clone(),
+                    plan.environment_values().clone(),
+                    started_at,
+                );
+                tokio::spawn(read_bounded_stderr_with_progress(
+                    err,
+                    budget.clone(),
+                    truncated.clone(),
+                    progress,
+                ))
+            }
+            None => tokio::spawn(read_bounded_stream(err, budget.clone(), truncated.clone())),
+        });
 
         let stdin_bytes = request.stdin().to_vec();
         let stdin_handle = child.stdin.take().map(|mut stdin| {

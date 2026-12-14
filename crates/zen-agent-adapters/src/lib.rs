@@ -68,7 +68,8 @@ mod sandbox;
 pub use sandbox::native_local::{
     current_host_native_backend, default_native_shell_executable, inspect_native_resource_identity,
     native_local_enforced_controls, native_local_supported_controls, NativeLocalOutputBroker,
-    NativeLocalSandboxConfig, NativeLocalSandboxRuntime,
+    NativeLocalSandboxConfig, NativeLocalSandboxRuntime, ProgramExecutionObserver,
+    ProgramExecutionObserverGuard, ProgramExecutionObserverHub, ProgramProgressEvent,
 };
 #[cfg(feature = "core-runtime")]
 pub use sandbox::session_container::{
