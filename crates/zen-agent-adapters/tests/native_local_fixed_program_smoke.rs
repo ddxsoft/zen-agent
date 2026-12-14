@@ -68,6 +68,28 @@ fn build_fixed_program_fixture(
     include_secret_ref: bool,
     with_fsize_32m: bool,
 ) -> (ProgramRegistration, SandboxExecutionPlan, SandboxExecRequest) {
+    build_fixed_program_fixture_with(
+        runtime,
+        workspace,
+        executable_path,
+        include_secret_ref,
+        with_fsize_32m,
+        None,
+        None,
+    )
+}
+
+/// Fixture variant that widens the output budget for redacted-offload coverage
+/// and optionally replaces the child command line.
+fn build_fixed_program_fixture_with(
+    runtime: &NativeLocalSandboxRuntime,
+    workspace: &Path,
+    executable_path: &Path,
+    include_secret_ref: bool,
+    with_fsize_32m: bool,
+    max_output_bytes: Option<u64>,
+    command_line: Option<&str>,
+) -> (ProgramRegistration, SandboxExecutionPlan, SandboxExecRequest) {
     let backend = runtime.backend();
     let attestation = runtime.attestation();
     let auth_canon = fs::canonicalize(workspace).unwrap();
@@ -133,17 +155,36 @@ fn build_fixed_program_fixture(
         vec![
             exec_display,
             "/C".to_owned(),
-            "echo TOK=%ANIMATION_CLI_TOKEN% CFG=%ANIMATION_CLI_CONFIG_DIR% PROXY=%HTTPS_PROXY% && echo ERR=%ANIMATION_CLI_TOKEN% 1>&2".to_owned(),
+            command_line
+                .unwrap_or("echo TOK=%ANIMATION_CLI_TOKEN% CFG=%ANIMATION_CLI_CONFIG_DIR% PROXY=%HTTPS_PROXY% && echo ERR=%ANIMATION_CLI_TOKEN% 1>&2")
+                .to_owned(),
         ]
     } else {
         vec![
             exec_display,
             "-c".to_owned(),
-            "printf 'TOK=%s CFG=%s PROXY=%s' \"$ANIMATION_CLI_TOKEN\" \"$ANIMATION_CLI_CONFIG_DIR\" \"$HTTPS_PROXY\" && printf 'ERR=%s' \"$ANIMATION_CLI_TOKEN\" >&2".to_owned(),
+            command_line
+                .unwrap_or("printf 'TOK=%s CFG=%s PROXY=%s' \"$ANIMATION_CLI_TOKEN\" \"$ANIMATION_CLI_CONFIG_DIR\" \"$HTTPS_PROXY\" && printf 'ERR=%s' \"$ANIMATION_CLI_TOKEN\" >&2")
+                .to_owned(),
         ]
     };
 
-    let mut resources = ResourceLimits::bounded_defaults();
+    let mut resources = match max_output_bytes {
+        Some(bytes) => ResourceLimits::new(
+            1000,
+            512 * 1024 * 1024,
+            32,
+            64 * 1024 * 1024,
+            64 * 1024 * 1024,
+            512 * 1024 * 1024,
+            64 * 1024 * 1024,
+            120_000,
+            1024 * 1024,
+            bytes,
+        )
+        .unwrap(),
+        None => ResourceLimits::bounded_defaults(),
+    };
     if with_fsize_32m {
         resources = resources
             .with_max_file_size_bytes(32 * 1024 * 1024)
@@ -1739,4 +1780,84 @@ fn fixed_program_observer_hub_reregistration_survives_a_stale_guard_drop() {
     // The current guard still owns cleanup of the registration it created.
     drop(current);
     assert!(!hub.is_registered("exec-a"));
+}
+
+#[tokio::test]
+async fn fixed_program_captures_beyond_default_one_mib_when_requested() {
+    let dir = tempfile::tempdir().unwrap();
+    let workspace = dir.path().join("workspace");
+    let tools_dir = dir.path().join("tools");
+    fs::create_dir_all(&workspace).unwrap();
+    fs::create_dir_all(&tools_dir).unwrap();
+    let exe_path = copy_test_executable(&tools_dir);
+
+    // ~1.5 MiB payload produced without a huge argv.
+    let payload = "0123456789abcdef".repeat(96 * 1024);
+    fs::write(workspace.join("big.txt"), &payload).unwrap();
+
+    let secret_resolver = Arc::new(ProtectedProgramSecretResolver::new(
+        InMemoryProtectedSecretBackend::default(),
+    ));
+    secret_resolver
+        .store_secret("animation.token", "tok_super_secret_xyz")
+        .await
+        .unwrap();
+
+    // Host-wide default stays at 1 MiB: only the FixedProgram offload budget may
+    // climb above it, and only up to the 16 MiB domain ceiling.
+    let base_runtime = NativeLocalSandboxRuntime::new(
+        NativeLocalSandboxConfig {
+            backend: current_host_native_backend(),
+            timeout: Duration::from_secs(20),
+            max_input_bytes: 1_048_576,
+            max_output_bytes: 65_536,
+        },
+        BackendGeneration::new(1).unwrap(),
+    )
+    .unwrap();
+
+    let command_line = if cfg!(windows) {
+        "type big.txt"
+    } else {
+        "cat big.txt"
+    };
+    let (reg, plan, exec) = build_fixed_program_fixture_with(
+        &base_runtime,
+        &workspace,
+        &exe_path,
+        false,
+        false,
+        Some(2 * 1024 * 1024),
+        Some(command_line),
+    );
+    let snapshot = ProgramRegistrySnapshot {
+        registry_digest: digest_str("reg-offload"),
+        programs: BTreeMap::from([("anim".to_owned(), reg)]),
+        diagnostics: Vec::new(),
+    };
+    let runtime = base_runtime.with_program_runtime(
+        Arc::new(InMemoryProgramRegistry::new(snapshot)),
+        secret_resolver,
+    );
+    let mut lease = runtime
+        .prepare(plan, prepare_request())
+        .await
+        .expect("prepare fixed program lease");
+    let result = runtime
+        .activate_one_shot(&mut lease, exec)
+        .await
+        .expect("activate fixed program");
+
+    assert_eq!(result.exit_code(), 0);
+    assert!(
+        result.stdout().len() > 1_048_576,
+        "FixedProgram capture must exceed the 1 MiB default when the request asks for it, got {} bytes",
+        result.stdout().len()
+    );
+    assert!(!result.truncated(), "the 2 MiB request must not truncate 1.5 MiB");
+    assert_eq!(
+        String::from_utf8_lossy(result.stdout()),
+        payload,
+        "the captured bytes must match the child output exactly"
+    );
 }

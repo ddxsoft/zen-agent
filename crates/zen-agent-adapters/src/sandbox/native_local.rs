@@ -45,6 +45,9 @@ use crate::{
 const DEFAULT_NATIVE_TIMEOUT_SECS: u64 = 120;
 const DEFAULT_NATIVE_MAX_INPUT_BYTES: u64 = 1_048_576;
 const DEFAULT_NATIVE_MAX_OUTPUT_BYTES: u64 = 1_048_576;
+/// v0.30.2: fixed-program runs that opt into redacted output offload may capture
+/// up to the domain's 16 MiB ceiling even when the host default stays at 1 MiB.
+const MAX_FIXED_PROGRAM_OFFLOAD_OUTPUT_BYTES: u64 = 16 * 1024 * 1024;
 /// How long a cancelled or timed-out fixed program gets to persist state and exit
 /// after the graceful interrupt before its process tree is force-killed.
 const DEFAULT_GRACEFUL_INTERRUPT_TIMEOUT: Duration = Duration::from_millis(2500);
@@ -1545,9 +1548,20 @@ impl SandboxRuntimePort for NativeLocalSandboxRuntime {
             entry.running_pid = child_pid;
         }
 
+        // A fixed program may request a larger capture budget (up to 16 MiB) so
+        // redacted offload can persist the full output; every other process
+        // operation stays capped by the host configuration.
+        let capture_ceiling =
+            if plan.process().operation == ProcessOperationKind::FixedProgram {
+                self.config
+                    .max_output_bytes
+                    .max(MAX_FIXED_PROGRAM_OFFLOAD_OUTPUT_BYTES)
+            } else {
+                self.config.max_output_bytes
+            };
         let authorized_max_output = request
             .max_output_bytes()
-            .min(self.config.max_output_bytes)
+            .min(capture_ceiling)
             .max(1);
         let overlap_headroom = if plan.process().operation == ProcessOperationKind::FixedProgram {
             let secret_values: Vec<&str> = resolved_secrets

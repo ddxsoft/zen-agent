@@ -60,6 +60,7 @@ mod mcp_stdio_session;
 mod policy;
 #[cfg(feature = "core-runtime")]
 mod program_config;
+mod program_output_artifact_store;
 #[cfg(feature = "core-runtime")]
 mod program_secret_store;
 #[cfg(feature = "core-runtime")]
@@ -229,6 +230,11 @@ pub use program_config::{
 pub use program_secret_store::{
     program_secret_account_key, redact_sensitive_bytes, ProtectedProgramSecretResolver,
     PROGRAM_SECRET_ACCOUNT_PREFIX,
+};
+#[cfg(feature = "core-runtime")]
+pub use program_output_artifact_store::{
+    LocalProgramOutputArtifactStore, MAX_PROGRAM_OUTPUT_ARTIFACT_BYTES,
+    MAX_PROGRAM_OUTPUT_READ_BYTES, PROGRAM_OUTPUT_DISPLAY_DIR, RUNTIME_OUTPUTS_DIR,
 };
 #[cfg(feature = "core-runtime")]
 pub use sandbox::docker::{
