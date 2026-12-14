@@ -128,6 +128,24 @@ pub fn fixed_program_input_schema(program_ids: &[String]) -> Result<ToolInputSch
             "stdin": {
                 "type": "string",
                 "description": "Optional UTF-8 stdin payload, bounded by registration max_stdin_bytes."
+            },
+            "intent_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "description": "Optional run intent id matching [A-Za-z0-9._:-]. A server-generated intent_<uuid> is used when omitted."
+            },
+            "repeat_reason": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256,
+                "description": "Required when intentionally repeating an identical write command."
+            },
+            "idempotency_key": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "description": "Optional idempotency key, accepted only for programs whose registration declares supports_idempotency_key."
             }
         }
     }))

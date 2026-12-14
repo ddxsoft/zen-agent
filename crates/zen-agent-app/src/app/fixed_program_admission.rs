@@ -10,14 +10,16 @@ use anyhow::{bail, ensure, Context, Result};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use time::{Duration, OffsetDateTime};
+use uuid::Uuid;
 use zen_agent_adapters::{inspect_native_resource_identity, normalize_native_display_path};
 use zen_agent_domain::{
-    ApprovalMode, ApprovalScope, ApprovalTtlPolicy, BackendKind, EnvironmentPolicy,
-    ExecutionIdentity, ExecutionMode, ExecutionOrigin, GrantCoverageRequest, GrantScope,
-    GrantScopeInput, MountAccess, MountRule, NetworkMode, ProcessOperationKind, ProcessPolicy,
-    ProgramRegistration, ProgramSubcommandClass, ResourceBinding, ResourceLimits, RiskAssessment,
-    RiskClass, SandboxAttestation, SandboxExecRequest, SandboxExecutionPlan,
-    SandboxExecutionPlanInput, SandboxRequestIdentity, SecurityDigest,
+    canonical_argv_digest, validate_idempotency_key, validate_intent_id, ApprovalMode, ApprovalScope,
+    ApprovalTtlPolicy, BackendKind, EnvironmentPolicy, ExecutionIdentity, ExecutionMode,
+    ExecutionOrigin, GrantCoverageRequest, GrantScope, GrantScopeInput, MountAccess, MountRule,
+    NetworkMode, ProcessOperationKind, ProcessPolicy, ProgramRegistration, ProgramSubcommandClass,
+    ResourceBinding, ResourceLimits, RiskAssessment, RiskClass, SandboxAttestation,
+    SandboxExecRequest, SandboxExecutionPlan, SandboxExecutionPlanInput, SandboxRequestIdentity,
+    SecurityDigest,
 };
 
 pub(crate) const FIXED_PROGRAM_TOOL_NAME: &str = "native.program.run";
@@ -25,7 +27,10 @@ pub(crate) const FIXED_PROGRAM_POLICY_REVISION: &str = "v0.30.0-fixed-program-re
 const MAX_MODEL_ARGV_COUNT: usize = 64;
 const MAX_SINGLE_ARG_BYTES: usize = 1024;
 const MAX_TOTAL_MODEL_ARGV_BYTES: usize = 8192;
+const MAX_FINAL_ARGV_COUNT: usize = 128;
 const MAX_DISPLAY_COMMAND_BYTES: usize = 256;
+const IDEMPOTENCY_KEY_FLAG: &str = "--idempotency-key";
+const IDEMPOTENCY_KEY_PREFIX_CHARS: usize = 6;
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -36,6 +41,15 @@ pub(crate) struct FixedProgramInput {
     pub timeout_secs: Option<u64>,
     #[serde(default)]
     pub stdin: Option<String>,
+    /// Caller intent identifier for the run ledger; auto-generated when omitted.
+    #[serde(default)]
+    pub intent_id: Option<String>,
+    /// Why an identical write command is being repeated. Validated by Task 8.
+    #[serde(default)]
+    pub repeat_reason: Option<String>,
+    /// Explicit idempotency key, accepted only when the registration opts in.
+    #[serde(default)]
+    pub idempotency_key: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -59,6 +73,75 @@ pub(crate) struct PreparedFixedProgram {
     pub classification: ProgramSubcommandClass,
     pub reusable_candidate: Option<GrantScope>,
     pub reusable_coverage: Option<GrantCoverageRequest>,
+    pub intent_id: String,
+    pub argv_digest: SecurityDigest,
+    pub idempotency_key_prefix: Option<String>,
+    pub repeat_reason: Option<String>,
+}
+
+/// Approval-bound continuation facts. Task 10 recomputes these at dispatch time
+/// and calls [`verify_fixed_program_continuation_binding`]; any drift between the
+/// approval and the dispatched command is `program.approval_stale`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct FixedProgramContinuationBinding {
+    pub intent_id: String,
+    pub argv_digest: SecurityDigest,
+    pub classification: ProgramSubcommandClass,
+    pub timeout_secs: u64,
+}
+
+impl FixedProgramContinuationBinding {
+    pub(crate) fn from_prepared(prepared: &PreparedFixedProgram) -> Self {
+        Self {
+            intent_id: prepared.intent_id.clone(),
+            argv_digest: prepared.argv_digest.clone(),
+            classification: prepared.classification,
+            timeout_secs: prepared.plan.resources().wall_clock_ms() / 1000,
+        }
+    }
+
+    /// Task 10 dispatch-time entry point: rebuild the binding from an approved
+    /// continuation (plan + exec request + intent id) to compare with the fresh one.
+    // Wired into `execute_fixed_program_continuation` by Task 10.
+    #[allow(dead_code)]
+    pub(crate) fn from_plan_exec(
+        plan: &SandboxExecutionPlan,
+        exec: &SandboxExecRequest,
+        intent_id: &str,
+    ) -> Result<Self> {
+        validate_intent_id(intent_id).map_err(|_| anyhow::anyhow!("program.intent_id_invalid"))?;
+        Ok(Self {
+            intent_id: intent_id.to_owned(),
+            argv_digest: canonical_argv_digest(exec.argv()),
+            classification: plan
+                .tool_name()
+                .strip_prefix(FIXED_PROGRAM_TOOL_NAME)
+                .filter(|suffix| suffix.starts_with(':'))
+                .and_then(|suffix| {
+                    if suffix.ends_with(":read") {
+                        Some(ProgramSubcommandClass::Read)
+                    } else if suffix.ends_with(":write") {
+                        Some(ProgramSubcommandClass::Write)
+                    } else {
+                        None
+                    }
+                })
+                .ok_or_else(|| anyhow::anyhow!("program.classification_invalid"))?,
+            timeout_secs: plan.resources().wall_clock_ms() / 1000,
+        })
+    }
+}
+
+/// Task 10 dispatch guard: the continuation being dispatched must carry exactly
+/// the facts the approver saw. Returns `program.approval_stale` on any drift.
+// Wired into `execute_fixed_program_continuation` by Task 10.
+#[allow(dead_code)]
+pub(crate) fn verify_fixed_program_continuation_binding(
+    approved: &FixedProgramContinuationBinding,
+    continuation: &FixedProgramContinuationBinding,
+) -> Result<()> {
+    ensure!(approved == continuation, "program.approval_stale");
+    Ok(())
 }
 
 pub(crate) fn fixed_program_scoped_tool_name(
@@ -299,12 +382,40 @@ pub(crate) fn prepare_fixed_program(
 
     scan_denied_flags(&program.denied_flags, &input.argv)?;
     let (subcommand, classification) = match_subcommand_for_program(program, &input.argv)?;
+
+    let intent_id = resolve_intent_id(input.intent_id.as_deref())?;
+    let repeat_reason = input.repeat_reason.clone();
     if classification == ProgramSubcommandClass::Write {
-        bail!("program.write_disabled");
+        // `--idempotency-key` is a server-side binding, never a model argument.
+        reject_model_supplied_idempotency_flag(&input.argv)?;
     }
+    let idempotency_key = match input.idempotency_key.as_deref() {
+        Some(key) => {
+            ensure!(
+                program.supports_idempotency_key,
+                "program.idempotency_unsupported"
+            );
+            validate_idempotency_key(key)
+                .map_err(|_| anyhow::anyhow!("program.idempotency_key_invalid"))?;
+            Some(key.to_owned())
+        }
+        None => None,
+    };
+    let idempotency_key_prefix = idempotency_key.as_deref().map(redacted_idempotency_key_prefix);
 
     let exec_display = normalize_native_display_path(&exec_canonical);
-    let final_argv = build_final_argv(&exec_display, &program.prepend_args, &input.argv)?;
+    let mut final_argv = build_final_argv(&exec_display, &program.prepend_args, &input.argv)?;
+    if let Some(key) = idempotency_key.as_deref() {
+        // Appended after the model denied-flag/subcommand checks: the validated key is
+        // supplied by the server only, and the digest below covers the injected argv.
+        final_argv.push(IDEMPOTENCY_KEY_FLAG.to_owned());
+        final_argv.push(key.to_owned());
+        ensure!(
+            final_argv.len() <= MAX_FINAL_ARGV_COUNT,
+            "program.argv_invalid"
+        );
+    }
+    let argv_digest = canonical_argv_digest(&final_argv);
     let (environment, environment_values) = build_environment(program)?;
 
     let ceiling_resources = build_resource_limits(program, program.timeout_secs)?;
@@ -346,12 +457,21 @@ pub(crate) fn prepare_fixed_program(
         &subcommand,
         &serde_json::to_string(&final_argv)?,
     ])?;
-    let risk_classes = BTreeSet::from([RiskClass::Read, RiskClass::ProcessExecute]);
+    let (risk_classes, risk_reason_code) = match classification {
+        ProgramSubcommandClass::Read => (
+            BTreeSet::from([RiskClass::Read, RiskClass::ProcessExecute]),
+            "sandbox.fixed_program.read",
+        ),
+        ProgramSubcommandClass::Write => (
+            BTreeSet::from([RiskClass::ProcessExecute, RiskClass::WorkspaceWrite]),
+            "sandbox.fixed_program.write",
+        ),
+    };
 
-    let read_session_grant_allowed =
-        program.read_session_grant_allowed
-            && context.read_session_grant_allowed
-            && context.origin == ExecutionOrigin::LocalInteractive;
+    let read_session_grant_allowed = classification == ProgramSubcommandClass::Read
+        && program.read_session_grant_allowed
+        && context.read_session_grant_allowed
+        && context.origin == ExecutionOrigin::LocalInteractive;
     let approval_mode = if read_session_grant_allowed {
         ApprovalMode::Approve
     } else {
@@ -394,7 +514,7 @@ pub(crate) fn prepare_fixed_program(
         },
         process_session_ttl_seconds: None,
         normalized_action_digest,
-        risk: RiskAssessment::new(risk_classes.clone(), ["sandbox.fixed_program.read"])?,
+        risk: RiskAssessment::new(risk_classes.clone(), [risk_reason_code])?,
         approval_mode,
         legal_approval_scopes,
         required_controls: context.attestation.supported_controls().clone(),
@@ -472,7 +592,79 @@ pub(crate) fn prepare_fixed_program(
         classification,
         reusable_candidate,
         reusable_coverage,
+        intent_id,
+        argv_digest,
+        idempotency_key_prefix,
+        repeat_reason,
     })
+}
+
+/// Resolves the caller intent id, generating a server-side `intent_<uuid>` when
+/// the model omitted it. Invalid supplied ids never echo their value.
+fn resolve_intent_id(supplied: Option<&str>) -> Result<String> {
+    match supplied {
+        Some(value) => {
+            validate_intent_id(value).map_err(|_| anyhow::anyhow!("program.intent_id_invalid"))?;
+            Ok(value.to_owned())
+        }
+        None => Ok(format!("intent_{}", Uuid::new_v4().simple())),
+    }
+}
+
+/// Rejects any model-supplied `--idempotency-key` form: the server is the only
+/// injector, after the model argv was scanned and the subcommand classified.
+fn reject_model_supplied_idempotency_flag(argv: &[String]) -> Result<()> {
+    for token in argv {
+        if token == IDEMPOTENCY_KEY_FLAG
+            || token
+                .split_once('=')
+                .is_some_and(|(flag, _)| flag == IDEMPOTENCY_KEY_FLAG)
+        {
+            bail!("program.flag_denied");
+        }
+    }
+    Ok(())
+}
+
+/// Redacted approval-safe prefix. Keys too short to keep a partial prefix are
+/// fully masked so the complete key is never disclosed.
+fn redacted_idempotency_key_prefix(key: &str) -> String {
+    let mut chars = key.chars();
+    let prefix: String = chars.by_ref().take(IDEMPOTENCY_KEY_PREFIX_CHARS).collect();
+    if chars.next().is_some() {
+        format!("{prefix}...")
+    } else {
+        "...".to_owned()
+    }
+}
+
+/// Replaces the server-injected idempotency key value with its redacted prefix so
+/// approval presentation and digests-of-text only ever see the prefix.
+pub(crate) fn redact_fixed_program_argv_for_display(
+    argv: &[String],
+    idempotency_key_prefix: Option<&str>,
+) -> Vec<String> {
+    let redacted = idempotency_key_prefix.unwrap_or("...");
+    let mut out = Vec::with_capacity(argv.len());
+    let mut redact_next = false;
+    for token in argv {
+        if redact_next {
+            out.push(redacted.to_owned());
+            redact_next = false;
+            continue;
+        }
+        if token == IDEMPOTENCY_KEY_FLAG {
+            out.push(token.clone());
+            redact_next = true;
+            continue;
+        }
+        if token.split_once('=').is_some_and(|(flag, _)| flag == IDEMPOTENCY_KEY_FLAG) {
+            out.push(format!("{IDEMPOTENCY_KEY_FLAG}={redacted}"));
+            continue;
+        }
+        out.push(token.clone());
+    }
+    out
 }
 
 fn validate_model_argv(argv: &[String]) -> Result<()> {
@@ -732,7 +924,7 @@ fn build_final_argv(
         final_argv.push(token.clone());
     }
 
-    ensure!(final_argv.len() <= 128, "program.argv_invalid");
+    ensure!(final_argv.len() <= MAX_FINAL_ARGV_COUNT, "program.argv_invalid");
     Ok(final_argv)
 }
 
@@ -915,6 +1107,19 @@ mod tests {
             "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         )
         .expect("digest")
+    }
+
+    fn write_admission_fixture() -> (tempfile::TempDir, PathBuf, ProgramRegistration) {
+        let dir = tempfile::tempdir().expect("dir");
+        let workspace = dir.path().join("ws");
+        let bin_dir = dir.path().join("bin");
+        let cfg_dir = dir.path().join("cfg");
+        std::fs::create_dir_all(&workspace).expect("ws");
+        std::fs::create_dir_all(&bin_dir).expect("bin");
+        std::fs::create_dir_all(&cfg_dir).expect("cfg");
+        let (exe, sha) = write_dummy_exec(&bin_dir);
+        let reg = test_registration(&exe, sha, Some(cfg_dir));
+        (dir, workspace, reg)
     }
 
     #[test]
@@ -1117,27 +1322,412 @@ mod tests {
     }
 
     #[test]
-    fn write_subcommand_is_disabled_in_v0300() {
-        let dir = tempfile::tempdir().expect("dir");
-        let workspace = dir.path().join("ws");
-        let bin_dir = dir.path().join("bin");
-        let cfg_dir = dir.path().join("cfg");
-        std::fs::create_dir_all(&workspace).expect("ws");
-        std::fs::create_dir_all(&bin_dir).expect("bin");
-        std::fs::create_dir_all(&cfg_dir).expect("cfg");
-        let (exe, sha) = write_dummy_exec(&bin_dir);
-        let reg = test_registration(&exe, sha, Some(cfg_dir));
+    fn write_subcommand_requires_once_approval_and_never_builds_session_grant() {
+        let (_dir, workspace, reg) = write_admission_fixture();
+        let prepared = prepare_fixed_program(
+            &reg,
+            &registry_digest(),
+            &serde_json::json!({
+                "program_id": "anim",
+                "argv": ["shot", "generate", "--shot-id", "s1"]
+            })
+            .to_string(),
+            build_context(&workspace),
+        )
+        .expect("write admission must be enabled");
 
-        let input = serde_json::json!({
+        assert_eq!(prepared.classification, ProgramSubcommandClass::Write);
+        assert_eq!(prepared.plan.approval_mode(), ApprovalMode::ApproveOnce);
+        assert_eq!(
+            prepared.plan.risk().classes(),
+            &BTreeSet::from([RiskClass::ProcessExecute, RiskClass::WorkspaceWrite])
+        );
+        assert_eq!(
+            prepared.plan.risk().reason_codes(),
+            ["sandbox.fixed_program.write".to_owned()]
+        );
+        assert_eq!(prepared.plan.tool_name(), "native.program.run:anim:write");
+        assert_eq!(
+            prepared.plan.legal_approval_scopes(),
+            &BTreeSet::from([ApprovalScope::Once])
+        );
+        assert!(
+            prepared.reusable_candidate.is_none(),
+            "write admission must never build a reusable grant candidate"
+        );
+        assert!(
+            prepared.reusable_coverage.is_none(),
+            "write admission must never build reusable grant coverage"
+        );
+
+        // Defence in depth: even a hand-built Session grant for this write plan is
+        // rejected by the authoritative approval-authority validator.
+        let now = OffsetDateTime::now_utc();
+        let ttl_policy = ApprovalTtlPolicy::new(600, 3600, 3600).expect("ttl");
+        let session_grant = GrantScopeInput {
+            schema_revision: 1,
+            policy_revision: FIXED_PROGRAM_POLICY_REVISION.to_owned(),
+            scope: ApprovalScope::Session,
+            session_id: Some("11111111-1111-4111-8111-111111111111".to_owned()),
+            workspace_id: "ws-1".to_owned(),
+            allowed_tool_family: prepared.plan.tool_name().to_owned(),
+            allowed_tool_family_digest: prepared.plan.tool_descriptor_digest().clone(),
+            process_operation: Some(ProcessOperationKind::FixedProgram),
+            process_executable: Some(prepared.plan.executable().clone()),
+            process_contract_digest: Some(registry_digest()),
+            allowed_risk_classes: prepared.plan.risk().classes().clone(),
+            approval_ceiling: ApprovalMode::Approve,
+            backend: prepared.plan.backend(),
+            backend_trust_revision: prepared.plan.backend_attestation_digest().as_str().to_owned(),
+            authorization_root: prepared.plan.authorization_root().clone(),
+            mount_ceiling: prepared.plan.mounts().to_vec(),
+            network_ceiling: NetworkMode::None,
+            environment_ceiling: prepared.plan.environment().clone(),
+            resource_ceiling: prepared.plan.resources().clone(),
+            brokered_writeback: false,
+            normalized_action_digest: None,
+            expires_at: now + Duration::seconds(60),
+        };
+        assert!(
+            GrantScope::new(session_grant, now, &ttl_policy).is_err(),
+            "WorkspaceWrite must never be expressible as a Session-scoped grant"
+        );
+    }
+
+    #[test]
+    fn fixed_program_schema_never_exposes_recovery_of() {
+        let schema = zen_agent_adapters::fixed_program_input_schema(&["anim".to_owned()])
+            .expect("fixed program schema");
+        let raw = schema.raw_json_schema.as_ref().expect("raw json schema");
+        assert_eq!(raw["type"], "object");
+        assert_eq!(raw["additionalProperties"], serde_json::json!(false));
+
+        let required: BTreeSet<&str> = schema
+            .required_fields
+            .iter()
+            .map(|field| field.name.as_str())
+            .collect();
+        assert_eq!(required, BTreeSet::from(["program_id", "argv"]));
+
+        let properties = raw["properties"].as_object().expect("properties");
+        for (name, max_length) in [
+            ("intent_id", 128),
+            ("repeat_reason", 256),
+            ("idempotency_key", 128),
+        ] {
+            let property = properties
+                .get(name)
+                .unwrap_or_else(|| panic!("schema must expose `{name}`"));
+            assert_eq!(property["type"], "string", "`{name}` must be a string");
+            assert_eq!(property["minLength"], 1, "`{name}` must be non-empty");
+            assert_eq!(property["maxLength"], max_length, "`{name}` byte bound");
+            assert!(
+                schema.optional_fields.iter().any(|field| field.name == name),
+                "`{name}` must stay optional"
+            );
+            assert!(
+                !schema.required_fields.iter().any(|field| field.name == name),
+                "`{name}` must not become required"
+            );
+        }
+
+        for name in ["recovery_of", "recoveryOf"] {
+            assert!(
+                !properties.contains_key(name),
+                "schema must not expose `{name}`"
+            );
+        }
+        let encoded = serde_json::to_string(raw).expect("encode schema");
+        let lowered = encoded.to_ascii_lowercase();
+        assert!(
+            !lowered.contains("recovery_of"),
+            "schema must never mention recovery_of: {encoded}"
+        );
+        assert!(
+            !lowered.contains("recoveryof"),
+            "schema must never mention recoveryOf: {encoded}"
+        );
+    }
+
+    fn write_input(extra: serde_json::Value) -> String {
+        let mut value = serde_json::json!({
             "program_id": "anim",
             "argv": ["shot", "generate", "--shot-id", "s1"]
+        });
+        if let Some(extra) = extra.as_object() {
+            for (key, field) in extra {
+                value[key.as_str()] = field.clone();
+            }
+        }
+        value.to_string()
+    }
+
+    #[test]
+    fn idempotency_key_rejected_when_unsupported_and_appended_when_supported() {
+        let (_dir, workspace, reg) = write_admission_fixture();
+        const KEY: &str = "idem-key-0123456789";
+        let with_key = |key: &str| {
+            serde_json::json!({
+                "program_id": "anim",
+                "argv": ["shot", "generate", "--shot-id", "s1"],
+                "idempotency_key": key
+            })
+            .to_string()
+        };
+
+        // 1. Opt-in is mandatory: supplying a key to a program that did not declare
+        //    `supports_idempotency_key` is rejected without echoing the key.
+        let err = prepare_fixed_program(
+            &reg,
+            &registry_digest(),
+            &with_key(KEY),
+            build_context(&workspace),
+        )
+        .err()
+        .expect("idempotency_key must be rejected when unsupported")
+        .to_string();
+        assert!(err.contains("program.idempotency_unsupported"), "got: {err}");
+        assert!(
+            !err.contains(KEY),
+            "rejection must not echo the key: {err}"
+        );
+
+        // 2. Opted-in program: exactly one server-side injection appended after the
+        //    model argv. `--idempotency-key` is deliberately listed as a denied flag
+        //    to prove the append happens after the model argv denied-flag scan.
+        let mut opted_in = reg.clone();
+        opted_in.supports_idempotency_key = true;
+        opted_in
+            .denied_flags
+            .push("--idempotency-key".to_owned());
+        let prepared = prepare_fixed_program(
+            &opted_in,
+            &registry_digest(),
+            &with_key(KEY),
+            build_context(&workspace),
+        )
+        .expect("supported idempotency key must be injected server-side");
+        let argv = prepared.exec.argv();
+        assert_eq!(
+            &argv[argv.len() - 2..],
+            &["--idempotency-key", KEY],
+            "the validated key pair must be appended after the model argv"
+        );
+        assert_eq!(
+            argv.iter()
+                .filter(|arg| *arg == "--idempotency-key")
+                .count(),
+            1,
+            "the server must be the only injector of --idempotency-key"
+        );
+        assert_eq!(
+            prepared.argv_digest,
+            canonical_argv_digest(argv),
+            "the continuation argv digest must cover the post-injection argv"
+        );
+        assert_eq!(
+            prepared.idempotency_key_prefix.as_deref(),
+            Some("idem-k..."),
+            "approval presentation must only see the redacted prefix"
+        );
+
+        // The approval display paths never receive the raw key.
+        let display = fixed_program_display_command(&with_key(KEY)).expect("display command");
+        assert!(
+            !display.contains(KEY),
+            "display command leaked the key: {display}"
+        );
+        let preview = redact_fixed_program_argv_for_display(
+            argv,
+            prepared.idempotency_key_prefix.as_deref(),
+        );
+        assert!(
+            preview.iter().any(|arg| arg == "idem-k..."),
+            "preview must show the redacted prefix: {preview:?}"
+        );
+        assert!(
+            !preview.iter().any(|arg| arg.contains(KEY)),
+            "preview leaked the key: {preview:?}"
+        );
+
+        // 3. Short keys are fully redacted rather than partially disclosed.
+        let short = prepare_fixed_program(
+            &opted_in,
+            &registry_digest(),
+            &with_key("abc"),
+            build_context(&workspace),
+        )
+        .expect("short supported key");
+        assert_eq!(short.idempotency_key_prefix.as_deref(), Some("..."));
+        assert!(
+            !redact_fixed_program_argv_for_display(
+                short.exec.argv(),
+                short.idempotency_key_prefix.as_deref()
+            )
+            .iter()
+            .any(|arg| arg == "abc"),
+            "short keys must not be disclosed at all"
+        );
+
+        // 4. The model cannot smuggle the flag through raw argv: only the server injects it.
+        let smuggled = serde_json::json!({
+            "program_id": "anim",
+            "argv": ["shot", "generate", "--idempotency-key", "model-key"],
+            "idempotency_key": KEY
         })
         .to_string();
-        let err = prepare_fixed_program(&reg, &registry_digest(), &input, build_context(&workspace))
-            .err()
-            .expect("write disabled")
-            .to_string();
-        assert!(err.contains("program.write_disabled"), "got: {err}");
+        let err = prepare_fixed_program(
+            &reg,
+            &registry_digest(),
+            &smuggled,
+            build_context(&workspace),
+        )
+        .err()
+        .expect("raw --idempotency-key in model argv must be rejected")
+        .to_string();
+        assert!(err.contains("program.flag_denied"), "got: {err}");
+    }
+
+    #[test]
+    fn intent_id_auto_generated_when_omitted_and_validated_when_supplied() {
+        let (_dir, workspace, reg) = write_admission_fixture();
+
+        let generated = prepare_fixed_program(
+            &reg,
+            &registry_digest(),
+            &write_input(serde_json::json!({})),
+            build_context(&workspace),
+        )
+        .expect("omitted intent_id is auto-generated");
+        let suffix = generated
+            .intent_id
+            .strip_prefix("intent_")
+            .expect("generated intent ids use the intent_ prefix")
+            .to_owned();
+        assert_eq!(suffix.len(), 32, "generated intent ids embed a simple UUID");
+        assert!(
+            suffix.chars().all(|ch| ch.is_ascii_hexdigit()),
+            "generated intent id suffix is not a UUID: {suffix}"
+        );
+
+        let second = prepare_fixed_program(
+            &reg,
+            &registry_digest(),
+            &write_input(serde_json::json!({})),
+            build_context(&workspace),
+        )
+        .expect("second omitted intent_id");
+        assert_ne!(
+            second.intent_id, generated.intent_id,
+            "auto-generated intent ids must be unique per admission"
+        );
+
+        let supplied = prepare_fixed_program(
+            &reg,
+            &registry_digest(),
+            &write_input(serde_json::json!({"intent_id": "intent_31:shot-3.v1"})),
+            build_context(&workspace),
+        )
+        .expect("supplied valid intent_id");
+        assert_eq!(supplied.intent_id, "intent_31:shot-3.v1");
+
+        let err = prepare_fixed_program(
+            &reg,
+            &registry_digest(),
+            &write_input(serde_json::json!({"intent_id": "bad space"})),
+            build_context(&workspace),
+        )
+        .err()
+        .expect("invalid supplied intent_id")
+        .to_string();
+        assert!(err.contains("program.intent_id_invalid"), "got: {err}");
+        assert!(
+            !err.contains("bad space"),
+            "rejection must not echo the intent id: {err}"
+        );
+
+        // `recovery_of` is server-side only and can never be expressed through tool input.
+        let err = prepare_fixed_program(
+            &reg,
+            &registry_digest(),
+            &write_input(serde_json::json!({"recovery_of": "run_1"})),
+            build_context(&workspace),
+        )
+        .err()
+        .expect("recovery_of must not be expressible through tool input")
+        .to_string();
+        assert!(err.contains("program.input_invalid"), "got: {err}");
+        assert!(
+            !err.contains("run_1"),
+            "rejection must not echo the value: {err}"
+        );
+
+        // repeat_reason is carried through for Task 8 enforcement, not enforced here.
+        let repeated = prepare_fixed_program(
+            &reg,
+            &registry_digest(),
+            &write_input(
+                serde_json::json!({"repeat_reason": "explicit retry after local timeout"}),
+            ),
+            build_context(&workspace),
+        )
+        .expect("repeat_reason is not enforced by Task 7");
+        assert_eq!(
+            repeated.repeat_reason.as_deref(),
+            Some("explicit retry after local timeout")
+        );
+    }
+
+    #[test]
+    fn approval_binding_drift_reports_approval_stale() {
+        let (_dir, workspace, reg) = write_admission_fixture();
+        let prepared = prepare_fixed_program(
+            &reg,
+            &registry_digest(),
+            &write_input(serde_json::json!({"intent_id": "intent_77"})),
+            build_context(&workspace),
+        )
+        .expect("prepared write");
+
+        let approved = FixedProgramContinuationBinding::from_prepared(&prepared);
+        assert_eq!(approved.intent_id, "intent_77");
+        assert_eq!(approved.classification, ProgramSubcommandClass::Write);
+        assert_eq!(
+            approved.timeout_secs,
+            prepared.plan.resources().wall_clock_ms() / 1000
+        );
+        assert_eq!(approved.argv_digest, canonical_argv_digest(prepared.exec.argv()));
+
+        let recomputed =
+            FixedProgramContinuationBinding::from_plan_exec(&prepared.plan, &prepared.exec, "intent_77")
+                .expect("recompute binding from plan and exec");
+        assert_eq!(approved, recomputed);
+        verify_fixed_program_continuation_binding(&approved, &recomputed)
+            .expect("identical continuation facts must stay bound");
+
+        for drift in [
+            FixedProgramContinuationBinding {
+                intent_id: "intent_78".to_owned(),
+                ..approved.clone()
+            },
+            FixedProgramContinuationBinding {
+                argv_digest: canonical_argv_digest(&["shot".to_owned(), "generate".to_owned()]),
+                ..approved.clone()
+            },
+            FixedProgramContinuationBinding {
+                classification: ProgramSubcommandClass::Read,
+                ..approved.clone()
+            },
+            FixedProgramContinuationBinding {
+                timeout_secs: approved.timeout_secs + 1,
+                ..approved.clone()
+            },
+        ] {
+            let err = verify_fixed_program_continuation_binding(&approved, &drift)
+                .expect_err("binding drift must be rejected")
+                .to_string();
+            assert!(err.contains("program.approval_stale"), "got: {err}");
+        }
     }
 
     #[test]

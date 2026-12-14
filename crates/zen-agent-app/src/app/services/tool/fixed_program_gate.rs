@@ -14,7 +14,8 @@ use crate::{
         },
         fixed_program_admission::{
             fixed_program_display_command, prepare_fixed_program, FixedProgramBuildContext,
-            FixedProgramInput, FIXED_PROGRAM_TOOL_NAME,
+            FixedProgramContinuationBinding, FixedProgramInput, PreparedFixedProgram,
+            FIXED_PROGRAM_TOOL_NAME,
         },
         scoped_approval_handoff::{ScopedApprovalAdmission, ScopedApprovalHandoffInput},
     },
@@ -171,10 +172,7 @@ impl ToolService {
         let execution_summary_override = build_fixed_program_approval_summary(
             reg,
             &snapshot.registry_digest,
-            &prepared.subcommand,
-            prepared.classification,
-            &prepared.plan,
-            &prepared.exec,
+            &prepared,
         )?;
         let (reusable_candidate, reusable_coverage) =
             if origin == zen_agent_domain::ExecutionOrigin::LocalInteractive
@@ -320,15 +318,18 @@ impl ToolService {
 fn build_fixed_program_approval_summary(
     program: &zen_agent_domain::ProgramRegistration,
     registry_digest: &zen_agent_domain::SecurityDigest,
-    subcommand: &str,
-    classification: zen_agent_domain::ProgramSubcommandClass,
-    plan: &zen_agent_domain::SandboxExecutionPlan,
-    exec: &zen_agent_domain::SandboxExecRequest,
+    prepared: &PreparedFixedProgram,
 ) -> Result<zen_agent_domain::RedactedApprovalSummary> {
     use zen_agent_domain::{
         MountAccess, ProgramSubcommandClass, RedactedApprovalSummary,
         MAX_APPROVAL_SUMMARY_FIELD_BYTES,
     };
+
+    let plan = &prepared.plan;
+    let exec = &prepared.exec;
+    let subcommand = prepared.subcommand.as_str();
+    let classification = prepared.classification;
+    let binding = FixedProgramContinuationBinding::from_prepared(prepared);
 
     let safe_action = format!("native.program.run:{}:{}", program.id, classification.as_str());
     let mut env_names: Vec<String> = plan.environment().variable_names().iter().cloned().collect();
@@ -347,12 +348,18 @@ fn build_fixed_program_approval_summary(
     };
     let timeout_secs = plan.resources().wall_clock_ms() / 1000;
     let cwd = plan.working_directory().display_path().to_owned();
-
-    let mut preview_argv: Vec<String> = exec
-        .argv()
+    let display_argv = crate::app::fixed_program_admission::redact_fixed_program_argv_for_display(
+        exec.argv(),
+        prepared.idempotency_key_prefix.as_deref(),
+    );
+    let mut preview_argv: Vec<String> = display_argv
         .iter()
         .map(|arg| truncate_summary_text(arg, 256))
         .collect();
+    let repeat_reason_present = prepared
+        .repeat_reason
+        .as_deref()
+        .is_some_and(|reason| !reason.trim().is_empty());
     let mut display_name = truncate_summary_text(&program.display_name, 128);
     let mut subcommand_preview = truncate_summary_text(subcommand, 128);
     let mut cwd_preview = truncate_summary_text(&cwd, 256);
@@ -378,6 +385,8 @@ fn build_fixed_program_approval_summary(
                 ProgramSubcommandClass::Read => "read",
                 ProgramSubcommandClass::Write => "write",
             },
+            "intent_id": binding.intent_id,
+            "argv_digest": binding.argv_digest.as_str(),
             "argv": argv,
             "cwd": cwd,
             "env_names": env_names,
@@ -385,6 +394,7 @@ fn build_fixed_program_approval_summary(
             "network": network,
             "isolation": "host native, no network namespace",
             "timeout_secs": timeout_secs,
+            "repeat_reason_present": repeat_reason_present,
             "registry_digest": registry_digest.as_str(),
         })
         .to_string()
@@ -621,7 +631,7 @@ mod tests {
             exit_codes: BTreeMap::new(),
             reconcile_subcommand: None,
             recovery_subcommands: Vec::new(),
-            supports_idempotency_key: false,
+            supports_idempotency_key: true,
             link_schema_version: None,
             link_fields: BTreeMap::new(),
         };
@@ -629,9 +639,12 @@ mod tests {
             "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
         )
         .expect("digest");
+        const IDEMPOTENCY_KEY: &str = "sentinel-idempotency-key-0123456789";
         let input_json = serde_json::json!({
             "program_id": "anim",
             "argv": ["doctor", "a".repeat(256), "b".repeat(256)],
+            "intent_id": "intent_oversize",
+            "idempotency_key": IDEMPOTENCY_KEY,
         })
         .to_string();
         let prepared = prepare_fixed_program(
@@ -652,17 +665,22 @@ mod tests {
         )
         .expect("prepare oversize");
 
-        let summary = build_fixed_program_approval_summary(
-            &reg,
-            &registry_digest,
-            &prepared.subcommand,
-            prepared.classification,
-            &prepared.plan,
-            &prepared.exec,
-        )
-        .expect("summary must stay under MAX_APPROVAL_SUMMARY_FIELD_BYTES");
+        let summary = build_fixed_program_approval_summary(&reg, &registry_digest, &prepared)
+            .expect("summary must stay under MAX_APPROVAL_SUMMARY_FIELD_BYTES");
         assert!(summary.argument_shape_json.len() <= MAX_APPROVAL_SUMMARY_FIELD_BYTES);
         assert!(summary.network_summary_json.len() <= MAX_APPROVAL_SUMMARY_FIELD_BYTES);
         assert!(summary.environment_names_json.len() <= MAX_APPROVAL_SUMMARY_FIELD_BYTES);
+        assert!(
+            summary.argument_shape_json.contains("\"intent_id\""),
+            "approval summary must bind the run intent id"
+        );
+        assert!(
+            summary.argument_shape_json.contains("\"argv_digest\""),
+            "approval summary must bind the continuation argv digest"
+        );
+        assert!(
+            !summary.argument_shape_json.contains(IDEMPOTENCY_KEY),
+            "approval summary must never contain the full idempotency key"
+        );
     }
 }
