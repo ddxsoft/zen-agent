@@ -5,10 +5,10 @@ use clap::Parser;
 use sha2::{Digest, Sha256};
 use zen_agent_cli::args::{into_canonical, CanonicalCommand, Cli, ProgramCommand};
 use zen_agent_cli::client::{ProgramRunListSnapshot, ProgramRunSummarySnapshot};
-use zen_agent_cli::dispatch::{route_command, DispatchRoute};
+use zen_agent_cli::dispatch::{route_command, CommandOutcome, CommandPayload, DispatchRoute};
 use zen_agent_cli::output::{
-    format_program_digest_refresh, format_program_runs, format_program_runs_json,
-    format_program_schema_validation,
+    encode_result, format_program_digest_refresh, format_program_runs, format_program_runs_json,
+    format_program_schema_validation, program_runs_json_data,
 };
 use zen_agent_cli::program_ops::{
     refresh_program_digest_in_toml, validate_program_against_schema,
@@ -88,6 +88,10 @@ fn cli_parses_program_runs_refresh_digest_and_validate_schema_and_routes() {
     assert_eq!(
         route_command(&validate_cmd),
         Some(DispatchRoute::new("program", "validate_schema"))
+    );
+    assert!(
+        Cli::try_parse_from(["zen", "program", "runs", "--limit", "201"]).is_err(),
+        "--limit above SQLite MAX_LIST_LIMIT (200) must be rejected"
     );
     match validate_cmd {
         CanonicalCommand::Program(ProgramCommand::ValidateSchema {
@@ -267,6 +271,33 @@ fn validate_program_against_schema_detects_classification_conflict_and_passes_va
     assert!(ok_report.classification_conflicts.is_empty());
     assert!(ok_report.missing_in_schema.is_empty());
     assert!(ok_report.extra_in_schema.is_empty());
+
+    let dup_toml = dir.path().join("programs-dup.toml");
+    fs::write(
+        &dup_toml,
+        r#"
+[programs.anim.subcommands]
+"shot generate" = "read"
+"shot   generate" = "write"
+"#,
+    )
+    .expect("write dup toml");
+    let dup_toml_err = validate_program_against_schema(&dup_toml, "anim", &schema_path)
+        .expect_err("duplicate normalized subcommands in TOML must fail");
+    assert!(dup_toml_err.to_string().contains("duplicate"));
+
+    let dup_schema = dir.path().join("schema-dup.json");
+    fs::write(
+        &dup_schema,
+        r#"{"commands":[
+            {"path":["shot","generate"],"sideEffects":"write"},
+            {"path":["shot","generate"],"sideEffects":"read"}
+        ]}"#,
+    )
+    .expect("write dup schema");
+    let dup_schema_err = validate_program_against_schema(&good_toml, "anim", &dup_schema)
+        .expect_err("duplicate schema subcommands must fail");
+    assert!(dup_schema_err.to_string().contains("duplicate"));
 }
 
 #[test]
@@ -327,4 +358,17 @@ fn format_program_runs_json_outputs_required_fields_and_redacts_secrets() {
     assert!(human.contains("run_31"));
     assert!(human.contains("intent=intent_31"));
     assert!(human.contains("recovery_of=run_unknown_30"));
+
+    let data = program_runs_json_data(&snapshot);
+    let encoded = encode_result(&Ok(CommandOutcome::success(CommandPayload::text(
+        data, human,
+    ))))
+    .expect("encode runs outcome");
+    let encoded_text = String::from_utf8(encoded).expect("utf8 json");
+    assert!(!encoded_text.contains(sentinel));
+    let encoded_json: serde_json::Value =
+        serde_json::from_str(&encoded_text).expect("valid encoded json");
+    let encoded_run = &encoded_json["data"]["runs"][0];
+    assert!(encoded_run.get("link_json").is_none());
+    assert_eq!(encoded_run["link"]["lastRecoveryRunId"], "run_31");
 }

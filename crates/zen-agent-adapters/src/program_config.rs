@@ -1320,13 +1320,22 @@ pub fn validate_program_against_schema(
     );
     let toml_raw =
         read_regular_non_symlink_text(toml_path, "programs.toml", MAX_PROGRAMS_TOML_BYTES)?;
-    let parsed_toml: ProgramsTomlFile = toml::from_str(&toml_raw)?;
-    let entry = parsed_toml
-        .programs
-        .get(program_id)
+    let doc: toml::Table = toml_raw.parse()?;
+    let entry = doc
+        .get("programs")
+        .and_then(toml::Value::as_table)
+        .and_then(|programs| programs.get(program_id))
+        .and_then(toml::Value::as_table)
         .ok_or_else(|| anyhow::anyhow!("program `{program_id}` is not registered"))?;
+    let subcommands_table = entry
+        .get("subcommands")
+        .and_then(toml::Value::as_table)
+        .ok_or_else(|| anyhow::anyhow!("program `{program_id}` has no subcommands table"))?;
     let mut configured: BTreeMap<String, &'static str> = BTreeMap::new();
-    for (raw_cmd, raw_class) in &entry.subcommands {
+    for (raw_cmd, raw_val) in subcommands_table {
+        let raw_class = raw_val
+            .as_str()
+            .ok_or_else(|| anyhow::anyhow!("configured subcommand `{raw_cmd}` must be a string"))?;
         let cmd = normalize_subcommand_key(raw_cmd)
             .ok_or_else(|| anyhow::anyhow!("configured subcommand `{raw_cmd}` is invalid"))?;
         let class = match raw_class.trim().to_ascii_lowercase().as_str() {
@@ -1334,7 +1343,9 @@ pub fn validate_program_against_schema(
             "write" => "write",
             other => anyhow::bail!("configured subcommand `{cmd}` has invalid class `{other}`"),
         };
-        configured.insert(cmd, class);
+        if configured.insert(cmd.clone(), class).is_some() {
+            anyhow::bail!("duplicate configured subcommand `{cmd}`");
+        }
     }
 
     let schema_raw =
@@ -1354,7 +1365,9 @@ pub fn validate_program_against_schema(
             .ok_or_else(|| anyhow::anyhow!("schema command entry must be a JSON object"))?;
         let name = parse_schema_subcommand_path(obj)?;
         let expected = parse_schema_side_effect_class(obj, &name)?;
-        schema_map.insert(name, expected);
+        if schema_map.insert(name.clone(), expected).is_some() {
+            anyhow::bail!("duplicate schema subcommand `{name}`");
+        }
     }
 
     let mut missing_in_schema = Vec::new();

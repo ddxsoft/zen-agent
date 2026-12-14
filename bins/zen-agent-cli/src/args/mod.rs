@@ -134,7 +134,7 @@ pub enum ProgramCommand {
         intent: Option<String>,
         #[arg(long, value_parser = parse_non_blank)]
         program: Option<String>,
-        #[arg(long, default_value_t = 20, value_parser = clap::value_parser!(u32).range(1..=500))]
+        #[arg(long, default_value_t = 20, value_parser = clap::value_parser!(u32).range(1..=200))]
         limit: u32,
     },
     /// Recompute a registered executable's SHA-256 and update `<profile>/programs.toml`.

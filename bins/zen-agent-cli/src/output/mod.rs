@@ -4841,7 +4841,7 @@ pub fn format_program_runs(snapshot: &client::ProgramRunListSnapshot) -> String 
     output
 }
 
-pub fn format_program_runs_json(snapshot: &client::ProgramRunListSnapshot) -> anyhow::Result<String> {
+pub fn program_runs_json_data(snapshot: &client::ProgramRunListSnapshot) -> serde_json::Value {
     let runs: Vec<serde_json::Value> = snapshot
         .runs
         .iter()
@@ -4880,7 +4880,11 @@ pub fn format_program_runs_json(snapshot: &client::ProgramRunListSnapshot) -> an
             })
         })
         .collect();
-    crate::output::success_envelope(serde_json::json!({ "runs": runs }))
+    serde_json::json!({ "runs": runs })
+}
+
+pub fn format_program_runs_json(snapshot: &client::ProgramRunListSnapshot) -> anyhow::Result<String> {
+    crate::output::success_envelope(program_runs_json_data(snapshot))
 }
 
 pub fn format_program_digest_refresh(report: &crate::program_ops::ProgramDigestRefreshReport) -> String {

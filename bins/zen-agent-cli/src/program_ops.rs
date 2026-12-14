@@ -313,7 +313,9 @@ pub fn validate_program_against_schema(
             "write" => "write",
             other => anyhow::bail!("configured subcommand `{cmd}` has invalid class `{other}`"),
         };
-        configured.insert(cmd, class);
+        if configured.insert(cmd.clone(), class).is_some() {
+            anyhow::bail!("duplicate configured subcommand `{cmd}`");
+        }
     }
 
     let schema_raw = read_regular_non_symlink_text(schema_path, "schema file")?;
@@ -332,7 +334,9 @@ pub fn validate_program_against_schema(
             .ok_or_else(|| anyhow::anyhow!("schema command entry must be a JSON object"))?;
         let name = parse_schema_subcommand_path(obj)?;
         let expected = parse_schema_side_effect_class(obj, &name)?;
-        schema_map.insert(name, expected);
+        if schema_map.insert(name.clone(), expected).is_some() {
+            anyhow::bail!("duplicate schema subcommand `{name}`");
+        }
     }
 
     let mut missing_in_schema = Vec::new();
