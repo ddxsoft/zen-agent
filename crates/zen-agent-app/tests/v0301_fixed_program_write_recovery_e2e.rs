@@ -173,6 +173,77 @@ next_actions_pointer = "/nextActions"
     )
 }
 
+fn write_action_link_program_toml(
+    section: &str,
+    display_name: &str,
+    exe_path: &Path,
+    sha256: &str,
+    config_dir: &Path,
+    project: &str,
+    actor: &str,
+) -> String {
+    let exe_lit = toml_str(&exe_path.to_string_lossy());
+    let config_lit = toml_str(&config_dir.to_string_lossy());
+    let project_lit = toml_str(project);
+    let actor_lit = toml_str(actor);
+    format!(
+        r#"
+[programs.{section}]
+display_name = {display_lit}
+executable = {exe_lit}
+executable_sha256 = "{sha256}"
+cwd_relative = "."
+allowed_origins = ["local_interactive", "acp"]
+config_dir = {config_lit}
+timeout_secs = 30
+max_output_bytes = 262144
+max_stdin_bytes = 65536
+max_file_size_bytes = 33554432
+prepend_args = ["--json"]
+denied_flags = ["--endpoint", "--actor", "--context", "--config-dir", "--token", "--allow-insecure", "--insecure", "--api-key", "--password"]
+pass_env_allowlist = []
+network = []
+read_session_grant_allowed = true
+supports_idempotency_key = true
+reconcile_subcommand = "pipeline reconcile"
+recovery_subcommands = ["pipeline resume", "pipeline recover"]
+link_schema_version = "animation.zen.link/v1"
+
+[programs.{section}.env]
+ANIMATION_CLI_CONFIG_DIR = "{{config_dir}}"
+ANIMATION_CLI_PROJECT = {project_lit}
+ANIMATION_CLI_ACTOR_ID = {actor_lit}
+ANIMATION_ACTION_EXPECTED_VERSION = "7"
+ANIMATION_ACTION_EXECUTION_GENERATION = "3"
+
+[programs.{section}.link_fields]
+pipelineId = "/data/pipelineId"
+localOperationId = "/data/localOperationId"
+
+[programs.{section}.subcommands]
+"doctor" = "read"
+"pipeline status" = "read"
+"pipeline reconcile" = "read"
+"shot generate" = "write"
+"pipeline resume" = "write"
+"pipeline recover" = "write"
+
+[programs.{section}.contract]
+envelope_mode = "json_envelope"
+schema_version_pointer = "/schemaVersion"
+expected_schema_prefix = "animation.cli."
+status_pointer = "/status"
+data_pointer = "/data"
+blocker_pointer = "/firstBlocker"
+error_pointer = "/error"
+next_actions_pointer = "/nextActions"
+{exit_codes}
+"#,
+        display_lit = toml_str(display_name),
+        exit_codes = exit_codes_toml(section),
+    )
+}
+
 fn local_ingress() -> TrustedIngressContext {
     let addr = "127.0.0.1:50051".parse().unwrap();
     let peer = "127.0.0.1:50052".parse().unwrap();
@@ -365,6 +436,43 @@ async fn e2e_write_requires_once_approval_even_with_read_session_grant_and_zero_
     assert!(err.is_empty(), "{err}");
     assert_eq!(read_out.unwrap()["outcome"], "succeeded");
 
+    for (field, value) in [
+        ("action_id", json!("action_from_model")),
+        ("actionId", json!("action_from_model")),
+        ("execution_generation", json!(4)),
+        ("recovery_of", json!("run_from_model")),
+        ("recoveryOf", json!("run_from_model")),
+    ] {
+        let mut payload = json!({"program_id": "anim", "argv": ["shot", "generate"]});
+        payload[field] = value;
+        let (_, _, secret_out, secret_err) =
+            run_program(&app, &session.session_id, ingress.clone(), payload, None).await?;
+        let text = format!("{secret_out:?} {secret_err}");
+        assert!(
+            text.contains("program.input_invalid"),
+            "model-supplied {field} must be rejected, got: {text}"
+        );
+        assert_eq!(read_paid_submit_count(&workspace), 0);
+    }
+    let (_, _, model_key_out, model_key_err) = run_program(
+        &app,
+        &session.session_id,
+        ingress.clone(),
+        json!({
+            "program_id": "anim",
+            "argv": ["shot", "generate"],
+            "idempotency_key": IDEM_KEY_SENTINEL
+        }),
+        None,
+    )
+    .await?;
+    let model_key_text = format!("{model_key_out:?} {model_key_err}");
+    assert!(
+        model_key_text.contains("program.idempotency_unsupported"),
+        "model-supplied idempotency key must be rejected, got: {model_key_text}"
+    );
+    assert_eq!(read_paid_submit_count(&workspace), 0);
+
     // 2. Write still demands Once-only approval despite Session read grant.
     let pending = Box::pin(app.session().submit_prompt_from_ingress(
         SubmitPromptInput {
@@ -459,6 +567,212 @@ async fn e2e_write_requires_once_approval_even_with_read_session_grant_and_zero_
         write_runs_after_ok[0].classification,
         ProgramSubcommandClass::Write
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn e2e_action_link_persisted_before_confirmation_and_activated_only_after_approval(
+) -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let bin_dir = dir.path().join("bin");
+    let workspace = dir.path().join("workspace");
+    let profile_dir = dir.path().join("profile");
+    let config_dir = dir.path().join("trusted-config");
+    std::fs::create_dir_all(&bin_dir)?;
+    std::fs::create_dir_all(&profile_dir)?;
+    std::fs::create_dir_all(&config_dir)?;
+    std::fs::write(
+        config_dir.join("contexts.json"),
+        serde_json::to_vec(&json!({
+            "active": "studio_local",
+            "contexts": {
+                "studio_local": {
+                    "id": "studio_local",
+                    "name": "studio_local",
+                    "endpoint": "http://127.0.0.1:8010",
+                    "actorRef": "ANIMATION_CLI_ACTOR_ID",
+                    "tokenRef": null,
+                    "webBaseUrl": null
+                }
+            }
+        }))?,
+    )?;
+    let exe = copy_fake_anim(&bin_dir, "anim");
+    let sha = sha256_file_hex(&exe);
+    std::fs::write(
+        profile_dir.join("programs.toml"),
+        write_action_link_program_toml(
+            "anim",
+            "Fake Anim",
+            &exe,
+            &sha,
+            &config_dir,
+            "project_m3",
+            "actor_m3",
+        ),
+    )?;
+
+    let app = build_personal_app(
+        &dir.path().join("db"),
+        &profile_dir,
+        &workspace,
+        InMemoryProtectedSecretBackend::default(),
+    )
+    .await?;
+    let session = app.session().start_session().await?;
+    let ingress = local_ingress();
+    let active_path = config_dir.join("action-links");
+
+    let pending = Box::pin(app.session().submit_prompt_from_ingress(
+        SubmitPromptInput {
+            session_id: session.session_id.clone(),
+            turn_id: None,
+            prompt_text: format!(
+                "tool:native.program.run {}",
+                json!({
+                    "program_id": "anim",
+                    "argv": ["shot", "generate"],
+                    "intent_id": "intent_m3"
+                })
+            ),
+            skill_names: vec![],
+        },
+        ingress.clone(),
+    ))
+    .await?;
+    let request_id = pending
+        .approval_request_id
+        .expect("controlled write must require approval");
+    let pending_path = config_dir
+        .join("pending-action-links")
+        .join(format!("{request_id}.json"));
+    assert!(
+        pending_path.is_file(),
+        "pending action link must be persisted before the confirmation is shown"
+    );
+    let link: Value = serde_json::from_slice(&std::fs::read(&pending_path)?)?;
+    assert_eq!(link["schemaVersion"], "animation.zen.link/v1");
+    assert_eq!(link["intentId"], "intent_m3");
+    let pending_action_id = link["actionId"].as_str().expect("actionId").to_owned();
+    assert!(pending_action_id.starts_with("action_"));
+    let session_id_string = session.session_id.to_string();
+    assert_eq!(link["zenSessionId"].as_str(), Some(session_id_string.as_str()));
+    assert_eq!(
+        link["workspaceRef"],
+        std::fs::canonicalize(&workspace)?.to_string_lossy().as_ref()
+    );
+    assert_eq!(link["contextId"], "studio_local");
+    assert_eq!(link["actorRef"], "actor_m3");
+    assert_eq!(link["projectId"], "project_m3");
+    assert_eq!(link["expectedVersion"], 7);
+    assert_eq!(link["executionGeneration"], 3);
+    assert_eq!(link["authorizationRef"].as_str(), Some(request_id.as_str()));
+    assert_eq!(link["revision"], 1);
+    assert!(link.get("recoveryOf").is_none());
+    assert!(
+        !active_path.exists(),
+        "approval must be granted before the link is active"
+    );
+
+    let _denied = Box::pin(app.task().respond_approval_from_ingress(
+        request_id,
+        "deny".to_owned(),
+        "operator denied controlled write".to_owned(),
+        RespondApprovalOptions::default(),
+        ingress.clone(),
+    ))
+    .await?;
+    assert_eq!(read_paid_submit_count(&workspace), 0);
+    assert!(
+        !active_path.exists(),
+        "denied approval must never activate the action link"
+    );
+
+    let pending = Box::pin(app.session().submit_prompt_from_ingress(
+        SubmitPromptInput {
+            session_id: session.session_id.clone(),
+            turn_id: None,
+            prompt_text: format!(
+                "tool:native.program.run {}",
+                json!({
+                    "program_id": "anim",
+                    "argv": ["shot", "generate"],
+                    "intent_id": "intent_m3_approved"
+                })
+            ),
+            skill_names: vec![],
+        },
+        ingress.clone(),
+    ))
+    .await?;
+    let approved_request_id = pending
+        .approval_request_id
+        .expect("approved controlled write needs approval");
+    let approved_pending_path = config_dir
+        .join("pending-action-links")
+        .join(format!("{approved_request_id}.json"));
+    let approved_pending: Value =
+        serde_json::from_slice(&std::fs::read(&approved_pending_path)?)?;
+    let approved_action_id = approved_pending["actionId"]
+        .as_str()
+        .expect("approved actionId")
+        .to_owned();
+    assert!(!active_path.exists());
+
+    Box::pin(app.task().respond_approval_from_ingress(
+        approved_request_id.clone(),
+        "approve".to_owned(),
+        "operator approved controlled write".to_owned(),
+        RespondApprovalOptions {
+            requested_scope: Some(ApprovalScope::Once),
+            ..Default::default()
+        },
+        ingress.clone(),
+    ))
+    .await?;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while read_paid_submit_count(&workspace) == 0 && tokio::time::Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(read_paid_submit_count(&workspace), 1);
+    assert!(!config_dir.join("action-link.json").exists());
+    let active_path = std::fs::read_dir(active_path)?.next().unwrap()?.path();
+    assert!(
+        active_path.is_file(),
+        "approved continuation must activate the injected action link"
+    );
+    let active: Value = serde_json::from_slice(&std::fs::read(&active_path)?)?;
+    assert_eq!(active["schemaVersion"], "animation.zen.link/v1");
+    assert_eq!(active["actionId"], approved_action_id.as_str());
+    assert_eq!(active["intentId"], "intent_m3_approved");
+    assert_eq!(
+        active["authorizationRef"].as_str(),
+        Some(approved_request_id.as_str())
+    );
+    assert_eq!(active["revision"], 2);
+    assert!(active["zenProgramRunId"]
+        .as_str()
+        .is_some_and(|run_id| run_id.starts_with("run_")));
+
+    let (_, _, denied_key_out, denied_key_err) = run_program(
+        &app,
+        &session.session_id,
+        ingress,
+        json!({
+            "program_id": "anim",
+            "argv": ["shot", "generate"],
+            "intent_id": "intent_m3_model_key",
+            "idempotency_key": "model-key-never-accepted"
+        }),
+        None,
+    )
+    .await?;
+    let denied_key_text = format!("{denied_key_out:?} {denied_key_err}");
+    assert!(
+        denied_key_text.contains("program.idempotency_key_denied"),
+        "controlled link must reject model idempotency keys, got: {denied_key_text}"
+    );
+    assert_eq!(read_paid_submit_count(&workspace), 1);
     Ok(())
 }
 
@@ -1351,5 +1665,330 @@ data_pointer = "/data"
     .await?;
     assert!(err2.is_empty(), "{err2}");
     assert_eq!(doc2.unwrap()["outcome"], "succeeded");
+    Ok(())
+}
+
+
+fn m3_journal_receipt_count(workspace: &Path, operation_id: &str) -> Result<u64> {
+    let directory = workspace.join(".animation").join("operations");
+    let mut count = 0u64;
+    for entry in std::fs::read_dir(directory)? {
+        let path = entry?.path();
+        if path.extension().and_then(|ext| ext.to_str()) != Some("jsonl") {
+            continue;
+        }
+        let text = std::fs::read_to_string(path)?;
+        for line in text.lines() {
+            let Ok(entry) = serde_json::from_str::<Value>(line) else {
+                continue;
+            };
+            if entry["recordType"] == "receipt" && entry["localOperationId"] == operation_id {
+                count += 1;
+            }
+        }
+    }
+    Ok(count)
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated M3 stack, real anim binary, and a pipeline workspace"]
+async fn e2e_m3_real_anim_recovery_binds_prior_intent_and_fills_receipt() -> Result<()> {
+    let supplied_anim = PathBuf::from(std::env::var("ZEN_E2E_ACTION_ANIM")?);
+    let endpoint = std::env::var("ZEN_E2E_ACTION_ENDPOINT")?;
+    let workspace = PathBuf::from(std::env::var("ZEN_E2E_ACTION_WORKSPACE")?).canonicalize()?;
+    let project = std::env::var("ZEN_E2E_ACTION_PROJECT")?;
+    let actor = std::env::var("ZEN_E2E_ACTION_ACTOR")?;
+    let pipeline = std::env::var("ZEN_E2E_ACTION_PIPELINE")?;
+    let operation_id = std::env::var("ZEN_E2E_ACTION_OPERATION")?;
+    let evidence_path = PathBuf::from(std::env::var("ZEN_E2E_ACTION_EVIDENCE")?);
+    anyhow::ensure!(
+        endpoint.starts_with("http://127.0.0.1:"),
+        "isolated recovery requires a dedicated loopback endpoint"
+    );
+    let endpoint_port = endpoint
+        .rsplit(':')
+        .next()
+        .and_then(|value| value.parse::<u16>().ok())
+        .ok_or_else(|| anyhow::anyhow!("loopback endpoint is missing a port"))?;
+
+    let dir = tempfile::tempdir()?;
+    let bin_dir = dir.path().join("bin");
+    let profile_dir = dir.path().join("profile");
+    let config_dir = dir.path().join("trusted-config");
+    let db_dir = dir.path().join("db");
+    std::fs::create_dir_all(&bin_dir)?;
+    std::fs::create_dir_all(&profile_dir)?;
+    std::fs::create_dir_all(&config_dir)?;
+    let anim = bin_dir.join("anim");
+    std::fs::copy(&supplied_anim, &anim)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mut permissions = std::fs::metadata(&anim)?.permissions();
+        permissions.set_mode(0o755);
+        std::fs::set_permissions(&anim, permissions)?;
+    }
+    let sha = sha256_file_hex(&anim);
+    std::fs::write(
+        config_dir.join("contexts.json"),
+        serde_json::to_vec(&json!({
+            "active": "default",
+            "contexts": {
+                "default": {
+                    "id": "default",
+                    "name": "default",
+                    "endpoint": endpoint,
+                    "actorRef": "M3_FIXTURE_ACTOR",
+                    "tokenRef": "M3_FIXTURE_TOKEN",
+                    "webBaseUrl": null
+                }
+            }
+        }))?,
+    )?;
+    let config_lit = toml_str(config_dir.to_string_lossy().as_ref());
+    let project_lit = toml_str(&project);
+    let program_toml = format!(
+        r#"
+[programs.anim]
+display_name = "Real Anim Recovery"
+executable = {exe}
+executable_sha256 = "{sha}"
+cwd_relative = "."
+allowed_origins = ["local_interactive"]
+timeout_secs = 60
+max_output_bytes = 262144
+max_stdin_bytes = 0
+prepend_args = ["--json", "--non-interactive"]
+denied_flags = ["--endpoint", "--actor", "--context", "--config-dir", "--token", "--allow-insecure", "--insecure", "--api-key", "--password", "--project", "--batch"]
+network = ["127.0.0.1:{endpoint_port}"]
+read_session_grant_allowed = true
+reconcile_subcommand = "pipeline reconcile"
+recovery_subcommands = ["pipeline recover"]
+
+[programs.anim.env]
+ANIMATION_CLI_CONFIG_DIR = {config_lit}
+ANIMATION_CLI_PROJECT = {project_lit}
+
+[programs.anim.secret_env]
+M3_FIXTURE_ACTOR = "animation.m3.actor"
+M3_FIXTURE_TOKEN = "animation.m3.token"
+
+[programs.anim.subcommands]
+"pipeline status" = "read"
+"pipeline reconcile" = "read"
+"pipeline recover" = "write"
+
+[programs.anim.contract]
+envelope_mode = "json_envelope"
+schema_version_pointer = "/schemaVersion"
+expected_schema_prefix = "animation.cli."
+status_pointer = "/status"
+data_pointer = "/data"
+blocker_pointer = "/firstBlocker"
+error_pointer = "/error"
+next_actions_pointer = "/nextActions"
+
+{exit_codes}
+"#,
+        exe = toml_str(anim.to_string_lossy().as_ref()),
+        exit_codes = exit_codes_toml("anim"),
+    );
+    std::fs::write(profile_dir.join("programs.toml"), program_toml)?;
+
+    let secrets = InMemoryProtectedSecretBackend::default();
+    let resolver = ProtectedProgramSecretResolver::new(secrets.clone());
+    resolver.store_secret("animation.m3.actor", &actor).await?;
+    resolver.store_secret("animation.m3.token", "m3-zen-token").await?;
+
+    let app1 = build_personal_app(&db_dir, &profile_dir, &workspace, secrets.clone()).await?;
+    let session = app1.session().start_session().await?;
+    let session_rec = app1
+        .session()
+        .get_session(session.session_id.clone())
+        .await?
+        .expect("started session");
+    let registry = load_program_registry_from_toml(
+        &profile_dir.join("programs.toml"),
+        ProgramRegistryLimits::default(),
+    )?;
+    anyhow::ensure!(
+        registry.diagnostics.is_empty(),
+        "program registry diagnostics: {:?}",
+        registry.diagnostics
+    );
+    let prior_run_id = "run_m3_prior_recovery";
+    let prior_intent_id = "intent_m3_recovery";
+    let sqlite_file = db_dir.join("runtime-v0200.sqlite3");
+    let mut raw_conn =
+        SqliteConnection::connect_with(&SqliteConnectOptions::new().filename(&sqlite_file)).await?;
+    let argv_digest =
+        zen_agent_domain::canonical_argv_digest(&["pipeline".to_owned(), "recover".to_owned(), pipeline.clone()]);
+    sqlx::query(
+        "INSERT INTO program_runs_v1 (\
+            run_id, workspace_id, session_id, task_id, program_id, registry_digest, \
+            subcommand, classification, argv_json, argv_digest, intent_id, recovery_of, \
+            state, outcome, exit_code, elapsed_ms, link_json, started_at, finished_at\
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 'STARTED', NULL, NULL, NULL, NULL, ?, NULL)",
+    )
+    .bind(prior_run_id)
+    .bind(&session_rec.workspace_id)
+    .bind(&session.session_id)
+    .bind("task-m3-prior")
+    .bind("anim")
+    .bind(registry.registry_digest.as_str())
+    .bind("pipeline recover")
+    .bind("write")
+    .bind(json!(["anim", "--json", "--non-interactive", "pipeline", "recover", pipeline]).to_string())
+    .bind(argv_digest.as_str())
+    .bind(prior_intent_id)
+    .bind("2026-12-15T00:00:00Z")
+    .execute(&mut raw_conn)
+    .await?;
+    drop(raw_conn);
+    drop(app1);
+
+    let app2 = build_personal_app(&db_dir, &profile_dir, &workspace, secrets).await?;
+    let runs = app2
+        .list_program_runs(ProgramRunListFilter {
+            workspace_id: Some(session_rec.workspace_id.clone()),
+            session_id: Some(session.session_id.clone()),
+            program_id: Some("anim".to_owned()),
+            limit: 20,
+            ..ProgramRunListFilter::default()
+        })
+        .await?;
+    let prior = runs
+        .iter()
+        .find(|run| run.run_id == prior_run_id)
+        .expect("seeded prior run");
+    assert_eq!(prior.state, ProgramRunState::Finished);
+    assert_eq!(prior.outcome, Some(ProgramOutcome::OutcomeUnknown));
+    assert_eq!(prior.intent_id, prior_intent_id);
+
+    let ingress = local_ingress();
+    let receipts_before = m3_journal_receipt_count(&workspace, &operation_id)?;
+    assert_eq!(receipts_before, 0, "fixture must start with an unresolved receipt");
+    for payload in [
+        json!({"program_id": "anim", "argv": ["pipeline", "recover", pipeline]}),
+        json!({
+            "program_id": "anim",
+            "argv": ["pipeline", "recover", pipeline],
+            "intent_id": "intent_m3_wrong"
+        }),
+    ] {
+        let (_, _, output, err) =
+            run_program(&app2, &session.session_id, ingress.clone(), payload, None).await?;
+        let text = format!("{output:?} {err}");
+        assert!(
+            text.contains("program.intent_required"),
+            "expected program.intent_required, got: {text}"
+        );
+    }
+    assert_eq!(m3_journal_receipt_count(&workspace, &operation_id)?, 0);
+
+    let (_, _, recovered, recovered_err) = run_program(
+        &app2,
+        &session.session_id,
+        ingress,
+        json!({
+            "program_id": "anim",
+            "argv": ["pipeline", "recover", pipeline],
+            "intent_id": prior_intent_id
+        }),
+        Some(ApprovalScope::Once),
+    )
+    .await?;
+    assert!(recovered_err.is_empty(), "{recovered_err}");
+    let recovered = recovered.expect("real recover output");
+    assert_eq!(recovered["exit_code"], 0, "{recovered}");
+    assert_eq!(recovered["outcome"], "succeeded", "{recovered}");
+    assert_eq!(recovered["intent_id"], prior_intent_id);
+    assert_eq!(recovered["recovery_of"], prior_run_id);
+    assert_eq!(recovered["envelope"]["data"]["pipelineId"], pipeline);
+    let recovery_run_id = recovered["run_id"].as_str().expect("recovery run id");
+    let runs_after = app2
+        .list_program_runs(ProgramRunListFilter {
+            workspace_id: Some(session_rec.workspace_id.clone()),
+            session_id: Some(session.session_id.clone()),
+            program_id: Some("anim".to_owned()),
+            limit: 20,
+            ..ProgramRunListFilter::default()
+        })
+        .await?;
+    let recovery_record = runs_after
+        .iter()
+        .find(|run| run.run_id == recovery_run_id)
+        .expect("matching recovery run record");
+    assert_eq!(recovery_record.recovery_of.as_deref(), Some(prior_run_id));
+    assert_eq!(recovery_record.intent_id, prior_intent_id);
+    let receipts_after = m3_journal_receipt_count(&workspace, &operation_id)?;
+    assert_eq!(receipts_after, 1, "matching recovery must append exactly one receipt");
+
+    let evidence = json!({
+        "pipelineId": pipeline,
+        "expectedIntentId": prior_intent_id,
+        "intentId": recovered["intent_id"],
+        "recoveryOf": recovered["recovery_of"],
+        "priorRunId": prior_run_id,
+        "recoveryRunId": recovery_run_id,
+        "wrongIntentRejected": true,
+        "receiptsBefore": receipts_before,
+        "receiptsAfter": receipts_after,
+        "exitCode": recovered["exit_code"],
+        "outcome": recovered["outcome"]
+    });
+    std::fs::write(evidence_path, serde_json::to_vec_pretty(&evidence)?)?;
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "started by animation-agent-cli m3_zen_controlled_recovery_reuses_the_original_request"]
+async fn e2e_m3_controlled_anim_recovery() -> Result<()> {
+    let workspace = PathBuf::from(std::env::var("ZEN_E2E_ACTION_WORKSPACE")?).canonicalize()?;
+    let endpoint = std::env::var("ZEN_E2E_ACTION_ENDPOINT")?;
+    let port = endpoint.strip_prefix("http://127.0.0.1:").expect("loopback endpoint").parse::<u16>()?;
+    let dir = tempfile::tempdir()?;
+    let profile = dir.path().join("profile");
+    let config = dir.path().join("config");
+    std::fs::create_dir_all(&profile)?;
+    std::fs::create_dir_all(&config)?;
+    let exe = dir.path().join("anim");
+    std::fs::copy(std::env::var("ZEN_E2E_ACTION_ANIM")?, &exe)?;
+    std::fs::write(config.join("contexts.json"), serde_json::to_vec(&json!({
+        "active":"default","contexts":{"default":{"id":"default","name":"default",
+        "endpoint":endpoint,"actorRef":"ANIMATION_CLI_ACTOR_ID","tokenRef":null,"webBaseUrl":null}}
+    }))?)?;
+    let registration = write_action_link_program_toml("anim","Anim",&exe,&sha256_file_hex(&exe),&config,"p1","owner")
+        .replace("network = []",&format!("network = [\"127.0.0.1:{port}\"]"))
+        .replace("supports_idempotency_key = true","supports_idempotency_key = false")
+        .replace("\"shot generate\" = \"write\"", "\"pipeline run\" = \"write\"");
+    std::fs::write(profile.join("programs.toml"),registration)?;
+    let app = build_personal_app(&dir.path().join("db"), &profile, &workspace,
+        InMemoryProtectedSecretBackend::default()).await?;
+    let session = app.session().start_session().await?;
+    let run = |argv: Value| run_program(&app, &session.session_id, local_ingress(), json!({
+        "program_id":"anim","intent_id":"intent_m3_bound","argv":argv
+    }), Some(ApprovalScope::Once));
+    let (_,_,first,err) = run(json!(["pipeline","run","--file","animation.yaml"])).await?;
+    let first = first.unwrap_or_else(||panic!("missing first output {err}"));
+    assert_eq!(first["exit_code"],8,"{first}");
+    let pipeline = std::fs::read_dir(workspace.join(".animation/sessions"))?
+        .flatten().filter_map(|f|f.file_name().to_str().map(str::to_owned))
+        .find_map(|name|name.strip_suffix(".lock.json").map(str::to_owned)).unwrap();
+    let (_,_,second,err) = run(json!(["pipeline","recover",pipeline])).await?;
+    let second = second.unwrap_or_else(||panic!("missing recovery output {err}"));
+    assert_eq!(second["exit_code"],0,"{second}");
+    assert_eq!(second["recovery_of"],first["run_id"]);
+    let link = |output: &Value| -> Result<Value> {
+        let id = output["run_id"].as_str().unwrap();
+        Ok(serde_json::from_slice(&std::fs::read(config.join("action-links").join(format!("{id}.json")))?)?)
+    };
+    let original = link(&first)?;
+    let recovered = link(&second)?;
+    for field in ["intentId","actionId","inputFingerprint","authorizationRef","executionGeneration","workspaceRef"] {
+        assert_eq!(original[field],recovered[field],"{field}");
+    }
+    assert_eq!(recovered["recoveryOf"],first["run_id"]);
+    assert!(!config.join("action-link.json").exists());
     Ok(())
 }

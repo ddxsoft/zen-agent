@@ -565,7 +565,10 @@ pub(crate) fn prepare_fixed_program(
     // idempotency key cannot hide a repeated write.
     let model_argv_digest = canonical_argv_digest(&input.argv);
     let argv_digest = canonical_argv_digest(&final_argv);
-    let (environment, environment_values) = build_environment(program)?;
+    let execution_id = ExecutionIdentity::new();
+    let run_selector = (crate::app::action_link::enabled(program) && classification == ProgramSubcommandClass::Write)
+        .then(|| format!("run_{}", execution_id.to_string().replace('-', "")));
+    let (environment, environment_values) = build_environment(program, run_selector)?;
 
     let ceiling_resources = build_resource_limits(program, program.timeout_secs)?;
     let plan_resources = build_resource_limits(program, effective_timeout_secs)?;
@@ -652,7 +655,7 @@ pub(crate) fn prepare_fixed_program(
     };
 
     let plan = Arc::new(SandboxExecutionPlan::new(SandboxExecutionPlanInput {
-        execution_id: ExecutionIdentity::new(),
+        execution_id,
         schema_revision: 1,
         policy_revision: policy_revision.to_owned(),
         workspace_id: context.workspace_id.clone(),
@@ -1287,10 +1290,16 @@ fn build_final_argv(
 
 fn build_environment(
     program: &ProgramRegistration,
+    run_selector: Option<String>,
 ) -> Result<(EnvironmentPolicy, BTreeMap<String, String>)> {
     let mut non_secret_names: Vec<String> = program.env.keys().cloned().collect();
     non_secret_names.extend(program.pass_env_allowlist.iter().cloned());
     let secret_names: Vec<String> = program.secret_env.keys().cloned().collect();
+    let selector = crate::app::action_link::RUN_SELECTOR;
+    if run_selector.is_some() {
+        ensure!(!non_secret_names.iter().chain(&secret_names).any(|key| key.eq_ignore_ascii_case(selector)), "program.env_invalid");
+        non_secret_names.push(selector.to_owned());
+    }
     let environment = EnvironmentPolicy::new(non_secret_names, secret_names)?;
 
     let mut values = BTreeMap::new();
@@ -1317,6 +1326,9 @@ fn build_environment(
             );
             values.insert(name.clone(), val);
         }
+    }
+    if let Some(run) = run_selector {
+        values.insert(selector.to_owned(), run);
     }
     Ok((environment, values))
 }

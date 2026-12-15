@@ -446,7 +446,22 @@ impl ToolService {
             None
         };
 
-        let run_id = format!("run_{}", Uuid::new_v4().simple());
+        let run_id = if crate::app::action_link::enabled(reg)
+            && classification == ProgramSubcommandClass::Write
+        {
+            let request_id = match continuation.authority() {
+                zen_agent_ports::ExecutionAuthority::Once { request_id }
+                | zen_agent_ports::ExecutionAuthority::Reusable { request_id, .. } => {
+                    request_id.to_string()
+                }
+            };
+            let run_id = plan.environment_values().get(crate::app::action_link::RUN_SELECTOR)
+                .ok_or_else(|| anyhow::anyhow!("program.action_link_missing"))?;
+            crate::app::action_link::activate(reg, &request_id, run_id, recovery_of.as_deref(), &ledger_intent_id)?;
+            run_id.clone()
+        } else {
+            format!("run_{}", Uuid::new_v4().simple())
+        };
         let started_at = OffsetDateTime::now_utc()
             .format(&Rfc3339)
             .unwrap_or_else(|_| "1970-01-01T00:00:00Z".to_owned());

@@ -224,6 +224,12 @@ impl ToolService {
         {
             return Err(anyhow!("program.run_store_unavailable"));
         }
+        if matched_classification == ProgramSubcommandClass::Write
+            && crate::app::action_link::enabled(reg)
+            && input.idempotency_key.is_some()
+        {
+            return Err(anyhow!("program.idempotency_key_denied"));
+        }
         // Crash-recovery guard: evaluated *before* `prepare_fixed_program` and the
         // write guards so an unresolved prior run produces `program.reconcile_required`
         // (not a repeat-reason or in-flight error), never creates an approvable
@@ -331,6 +337,20 @@ impl ToolService {
             } else {
                 (None, None)
             };
+        let action_identity = if crate::app::action_link::enabled(reg)
+            && matched_classification == ProgramSubcommandClass::Write
+        {
+            Some(crate::app::action_link::build_identity(
+                reg,
+                &session.authorization_root,
+                &session.session_id.0.to_string(),
+                &prepared.intent_id,
+                prepared.plan.normalized_action_digest().as_str(),
+                recovery.recovery_of(),
+            )?)
+        } else {
+            None
+        };
         // The real `ApprovalRequest` is always created first. Only a request that
         // actually reaches the manual waiting state may be auto-approved by an
         // active `trusted_session` grant.
@@ -356,6 +376,11 @@ impl ToolService {
             now: OffsetDateTime::now_utc(),
         }))
         .await?;
+        if let (Some(identity), ScopedApprovalAdmission::Waiting(snapshot)) =
+            (&action_identity, &admission)
+        {
+            crate::app::action_link::write_pending(reg, &snapshot.request_id, identity)?;
+        }
         Box::pin(self.apply_trusted_session_gate(
             handoff,
             &session,
