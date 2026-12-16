@@ -196,6 +196,8 @@ struct RawContractSpec {
     #[serde(default)]
     expected_schema_prefix: Option<String>,
     #[serde(default)]
+    expected_schema_version: Option<String>,
+    #[serde(default)]
     status_pointer: Option<String>,
     #[serde(default)]
     data_pointer: Option<String>,
@@ -423,7 +425,12 @@ fn validate_program_entry(
             &format!("executable cannot be canonicalized: {err}"),
         )
     })?;
-    let normalized_executable = normalize_native_display_path(&exec_canonical);
+    let normalized_executable = canonical_program_path(&exec_canonical).ok_or_else(|| {
+        fail(
+            "program.config.executable_invalid",
+            "executable canonical path cannot be represented as a fixed-program path",
+        )
+    })?;
 
     let declared_sha = SecurityDigest::parse(entry.executable_sha256.clone()).map_err(|_| {
         fail(
@@ -503,7 +510,12 @@ fn validate_program_entry(
                     "config_dir cannot be canonicalized",
                 )
             })?;
-            Some(normalize_native_display_path(&dir_canon))
+            Some(canonical_program_path(&dir_canon).ok_or_else(|| {
+                fail(
+                    "program.config.config_dir_invalid",
+                    "config_dir canonical path cannot be represented as a fixed-program path",
+                )
+            })?)
         }
         None => None,
     };
@@ -936,22 +948,26 @@ fn validate_contract(
             }
         }
     }
-    if let Some(prefix) = &raw.expected_schema_prefix {
+    if raw.expected_schema_prefix.is_some() && raw.expected_schema_version.is_some() {
+        return Err("configure only one of expected_schema_version and expected_schema_prefix");
+    }
+    if let Some(version) = raw.expected_schema_version.as_ref().or(raw.expected_schema_prefix.as_ref()) {
         if raw.schema_version_pointer.is_none() {
-            return Err("contract.expected_schema_prefix requires contract.schema_version_pointer");
+            return Err("an expected contract schema requires contract.schema_version_pointer");
         }
-        if prefix.is_empty()
-            || prefix.len() > 128
-            || prefix.trim() != prefix
-            || prefix.chars().any(char::is_control)
+        if version.is_empty()
+            || version.len() > 128
+            || version.trim() != version
+            || version.chars().any(char::is_control)
         {
-            return Err("contract.expected_schema_prefix must be trimmed, non-empty, and control-free");
+            return Err("expected contract schema must be trimmed, non-empty, and control-free");
         }
     }
     Ok(ProgramContractSpec {
         envelope_mode,
         schema_version_pointer: raw.schema_version_pointer,
         expected_schema_prefix: raw.expected_schema_prefix,
+        expected_schema_version: raw.expected_schema_version,
         status_pointer: raw.status_pointer,
         data_pointer: raw.data_pointer,
         blocker_pointer: raw.blocker_pointer,
@@ -960,7 +976,22 @@ fn validate_contract(
     })
 }
 
-/// Normalizes a canonical host path into forward-slash uppercase-drive display format.
+fn canonical_program_path(path: &Path) -> Option<String> {
+    path.to_str()?;
+    let normalized = normalize_native_display_path(path);
+    // Fixed-program bindings use forward-slash paths. On Unix a literal
+    // backslash names a file component, so it cannot be translated safely.
+    (!normalized.contains('\\')).then_some(normalized)
+}
+
+/// Preserves the canonical Unix path for binding and display.
+#[cfg(not(windows))]
+pub fn normalize_native_display_path(path: &Path) -> String {
+    path.to_string_lossy().into_owned()
+}
+
+/// Normalizes a canonical Windows path into forward-slash uppercase-drive format.
+#[cfg(windows)]
 pub fn normalize_native_display_path(path: &Path) -> String {
     let raw = path.to_string_lossy();
     let stripped = if let Some(unc) = raw.strip_prefix(r"\\?\UNC\") {

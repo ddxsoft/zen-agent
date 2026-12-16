@@ -93,17 +93,29 @@ pub(crate) fn project_fixed_program_result(
         ProgramEnvelopeMode::Raw => {
             stdout_prefix = Some(utf8_head_prefix(input.stdout, STREAM_CAP_BYTES));
         }
+        ProgramEnvelopeMode::JsonEnvelope if input.stdout_truncated => {
+            if !input.timed_out && !input.interrupted {
+                if !exit_outcome_is_ambiguous {
+                    outcome = ProgramOutcome::Failed;
+                }
+                reason_code = Some("program.incomplete_envelope");
+            }
+        }
         ProgramEnvelopeMode::JsonEnvelope => {
             match serde_json::from_slice::<serde_json::Value>(input.stdout) {
                 Ok(parsed) if parsed.is_object() => {
-                    let schema_ok = match contract.expected_schema_prefix.as_deref() {
-                        Some(expected_prefix) => contract
-                            .schema_version_pointer
-                            .as_deref()
-                            .and_then(|ptr| parsed.pointer(ptr))
-                            .and_then(|v| v.as_str())
-                            .is_some_and(|version| version.starts_with(expected_prefix)),
-                        None => true,
+                    let version = contract
+                        .schema_version_pointer
+                        .as_deref()
+                        .and_then(|ptr| parsed.pointer(ptr))
+                        .and_then(|value| value.as_str());
+                    let schema_ok = match (
+                        contract.expected_schema_version.as_deref(),
+                        contract.expected_schema_prefix.as_deref(),
+                    ) {
+                        (Some(expected), _) => version == Some(expected),
+                        (None, Some(prefix)) => version.is_some_and(|v| v.starts_with(prefix)),
+                        (None, None) => true,
                     };
                     if schema_ok {
                         envelope = extract_projected_envelope(&parsed, contract);
@@ -519,6 +531,7 @@ mod tests {
                 envelope_mode,
                 schema_version_pointer: Some("/schemaVersion".to_owned()),
                 expected_schema_prefix: Some("animation.cli.result/".to_owned()),
+                expected_schema_version: None,
                 status_pointer: Some("/status".to_owned()),
                 data_pointer: Some("/data".to_owned()),
                 blocker_pointer: Some("/firstBlocker".to_owned()),
@@ -752,6 +765,51 @@ mod tests {
         assert_eq!(mismatch["outcome"], "failed");
         assert_eq!(mismatch["reason_code"], "program.invalid_envelope");
         assert!(mismatch["envelope"].is_null());
+    }
+
+    #[test]
+    fn exact_schema_and_complete_stdout_are_required_for_receipt() {
+        let mut reg = anim_registration(ProgramEnvelopeMode::JsonEnvelope);
+        reg.contract.expected_schema_prefix = None;
+        reg.contract.expected_schema_version = Some("animation.cli.result/v1".to_owned());
+        for (version, truncated, reason) in [
+            ("animation.cli.result/v1", false, None),
+            ("animation.cli.result/v10", false, Some("program.invalid_envelope")),
+            ("animation.cli.result/v1", true, Some("program.incomplete_envelope")),
+        ] {
+            let stdout = serde_json::json!({
+                "schemaVersion": version,
+                "status": "succeeded",
+                "nextActions": ["anim doctor"]
+            }).to_string();
+            let receipt = project_fixed_program_result(FixedProgramProjectionInput {
+                registration: &reg,
+                registry_digest: &registry_digest(),
+                subcommand: "doctor",
+                classification: ProgramSubcommandClass::Read,
+                exit_code: 0,
+                timed_out: false,
+                stdout: stdout.as_bytes(),
+                stderr: b"",
+                stdout_truncated: truncated,
+                stderr_truncated: false,
+                redacted_secret_count: 0,
+                elapsed_ms: 10,
+                run_id: None,
+                intent_id: None,
+                recovery_of: None,
+                session_id: None,
+                workspace_id: None,
+                interrupted: false,
+                write_in_flight: false,
+            });
+            assert_eq!(receipt["reason_code"].as_str(), reason);
+            assert_eq!(receipt["envelope"].is_null(), reason.is_some());
+            if reason.is_some() {
+                assert_eq!(receipt["outcome"], "failed");
+                assert!(receipt["next_read"].is_null());
+            }
+        }
     }
 
     #[test]

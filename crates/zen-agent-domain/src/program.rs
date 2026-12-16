@@ -97,6 +97,8 @@ pub struct ProgramContractSpec {
     pub schema_version_pointer: Option<String>,
     #[serde(default)]
     pub expected_schema_prefix: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_schema_version: Option<String>,
     #[serde(default)]
     pub status_pointer: Option<String>,
     #[serde(default)]
@@ -277,6 +279,7 @@ mod tests {
                 envelope_mode: ProgramEnvelopeMode::JsonEnvelope,
                 schema_version_pointer: Some("/schemaVersion".to_owned()),
                 expected_schema_prefix: Some("1.".to_owned()),
+                expected_schema_version: None,
                 status_pointer: Some("/status".to_owned()),
                 data_pointer: Some("/data".to_owned()),
                 blocker_pointer: Some("/blocker".to_owned()),

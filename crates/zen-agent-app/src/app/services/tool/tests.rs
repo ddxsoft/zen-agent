@@ -429,6 +429,7 @@ async fn admit_fixed_program_enforces_visibility_session_reuse_and_audit_events(
             envelope_mode: ProgramEnvelopeMode::JsonEnvelope,
             schema_version_pointer: Some("/schemaVersion".to_owned()),
             expected_schema_prefix: Some("animation.cli.result/".to_owned()),
+            expected_schema_version: None,
             status_pointer: Some("/status".to_owned()),
             data_pointer: Some("/data".to_owned()),
             blocker_pointer: Some("/firstBlocker".to_owned()),

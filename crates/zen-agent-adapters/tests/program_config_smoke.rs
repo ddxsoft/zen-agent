@@ -324,15 +324,14 @@ fn programs_toml_validation_matrix_fails_closed_with_exact_reason_codes() {
         "program.config.cwd_invalid",
     );
 
-    // 2b. Executable path normalized cleanly (backslashes/dot-segments normalized)
-    let unnormalized = format!(
-        "{}\\/.\\/{}",
-        dir.path().to_string_lossy(),
-        "anim.exe"
-    )
-    .replace('\\', "\\\\");
+    // Canonicalize dot segments using the host's native separators.
+    #[cfg(windows)]
+    let unnormalized = dir.path().join(r".\anim.exe");
+    #[cfg(not(windows))]
+    let unnormalized = dir.path().join("./anim.exe");
+    let unnormalized = serde_json::to_string(unnormalized.to_str().unwrap()).unwrap();
     let norm_snap = parse_program_registry_toml(
-        &base.replace(&format!("\"{}\"", toml_path(&exe)), &format!("\"{unnormalized}\"")),
+        &base.replace(&format!("\"{}\"", toml_path(&exe)), &unnormalized),
         ProgramRegistryLimits::default(),
     );
     assert!(norm_snap.diagnostics.is_empty(), "{:?}", norm_snap.diagnostics);
@@ -344,6 +343,33 @@ fn programs_toml_validation_matrix_fails_closed_with_exact_reason_codes() {
         "{base}\n[programs.broken]\nexecutable = \"relative/path\"\nexecutable_sha256 = \"{digest}\"\nallowed_origins = [\"local_interactive\"]\ntimeout_secs = 30\nmax_output_bytes = 4096\nmax_stdin_bytes = 0\ndenied_flags = [\"--endpoint\", \"--actor\", \"--context\", \"--config-dir\", \"--token\", \"--allow-insecure\", \"--insecure\", \"--api-key\", \"--password\"]\n[programs.broken.subcommands]\n\"doctor\" = \"read\"\n"
     );
     assert_code(&mixed, "program.config.executable_invalid");
+}
+
+#[cfg(not(windows))]
+#[test]
+fn linux_registration_rejects_paths_that_would_change_file_identity() {
+    let dir = tempdir().unwrap();
+    let exe = dir.path().join("anim");
+    let cfg_dir = dir.path().join("config");
+    fs::write(&exe, b"valid-anim-fixture").unwrap();
+    fs::create_dir(&cfg_dir).unwrap();
+    let base = valid_anim_toml(&exe, &sha256_file(&exe), &cfg_dir);
+
+    let aliased_exe = dir.path().join(r"工具\anim");
+    fs::copy(&exe, &aliased_exe).unwrap();
+    let aliased_exe_toml = serde_json::to_string(aliased_exe.to_str().unwrap()).unwrap();
+    assert_registry_fails_closed(
+        &base.replace(&format!("\"{}\"", toml_path(&exe)), &aliased_exe_toml),
+        "program.config.executable_invalid",
+    );
+
+    let aliased_config = dir.path().join(r"设置\绑定");
+    fs::create_dir(&aliased_config).unwrap();
+    let aliased_config_toml = serde_json::to_string(aliased_config.to_str().unwrap()).unwrap();
+    assert_registry_fails_closed(
+        &base.replace(&format!("\"{}\"", toml_path(&cfg_dir)), &aliased_config_toml),
+        "program.config.config_dir_invalid",
+    );
 }
 
 #[test]

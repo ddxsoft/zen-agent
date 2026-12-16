@@ -208,6 +208,19 @@ async fn build_personal_native_app_with_store(
     skills_root: Option<&Path>,
     secret_backend: InMemoryProtectedSecretBackend,
 ) -> Result<ZenAgentApp> {
+    build_personal_native_app_with_model(
+        db_path, profile_dir, workspace_root, skills_root, secret_backend, StubChatModel,
+    ).await
+}
+
+async fn build_personal_native_app_with_model<M: ChatModelPort + Clone + 'static>(
+    db_path: &Path,
+    profile_dir: &Path,
+    workspace_root: &Path,
+    skills_root: Option<&Path>,
+    secret_backend: InMemoryProtectedSecretBackend,
+    model: M,
+) -> Result<ZenAgentApp> {
     std::fs::create_dir_all(profile_dir)?;
     std::fs::create_dir_all(workspace_root)?;
     let ttl = ApprovalTtlPolicy::new(600, 28_800, 86_400)?;
@@ -229,9 +242,9 @@ async fn build_personal_native_app_with_store(
 
     if let Some(skills_dir) = skills_root {
         let catalog = FilesystemSkillCatalog::new(profile_dir.join("skills"), skills_dir.to_path_buf());
-        Box::pin(builder.build_with_chat_model_and_extension_catalog(StubChatModel, catalog)).await
+        Box::pin(builder.build_with_chat_model_and_extension_catalog(model, catalog)).await
     } else {
-        Box::pin(builder.build_with_chat_model(StubChatModel)).await
+        Box::pin(builder.build_with_chat_model(model)).await
     }
 }
 
@@ -1202,49 +1215,27 @@ async fn e2e_skill_references_read_and_escape_rejection() -> Result<()> {
     })
     .await?;
 
-    let run_read_ref = |skill_name: &str, relative_path: &str| {
-        let app = &app;
-        let sid = session.session_id.clone();
-        let skill = skill_name.to_owned();
-        let path = relative_path.to_owned();
-        async move {
-            let prompt = format!(
-                "tool:skill.read_reference {}",
-                json!({"skill_name": skill, "relative_path": path})
-            );
-            let sub = app.session().submit_prompt(sid.clone(), prompt).await?;
-            let events = app.session().list_runtime_events_after(sid, 0).await?;
-            let completed = events
-                .into_iter()
-                .rev()
-                .find(|e| {
-                    e.event_kind == "ToolCallCompleted"
-                        && serde_json::from_str::<ToolCallCompletedPayload>(&e.payload_json)
-                            .is_ok_and(|p| p.task_id == sub.task_id && p.tool_name == "skill.read_reference")
-                })
-                .expect("skill.read_reference ToolCallCompleted");
-            let payload: ToolCallCompletedPayload = serde_json::from_str(&completed.payload_json)?;
-            Ok::<Value, anyhow::Error>(serde_json::from_str(&payload.output_json)?)
-        }
-    };
-
-    let common = run_read_ref("animation-cli", "references/common.md").await?;
+    let common = run_read_ref(&app, &session.session_id, "animation-cli", "references/common.md").await?;
     assert_eq!(common["contract_kind"], "skill_reference/v1");
     assert_eq!(
         common["content"],
         "Use anim --json pipeline status for read-only inspection.\n"
     );
 
-    let traversal = run_read_ref("animation-cli", "../secrets.txt").await?;
+    let missing = run_read_ref(&app, &session.session_id, "animation-cli", "references/production.md").await?;
+    assert_eq!(missing["reason_code"], "skill.reference_not_allowed");
+    assert!(missing["content"].is_null());
+
+    let traversal = run_read_ref(&app, &session.session_id, "animation-cli", "../secrets.txt").await?;
     assert_eq!(traversal["state"], "degraded");
     assert_eq!(traversal["reason_code"], "skill.reference_invalid_request");
 
-    let script = run_read_ref("animation-cli", "scripts/hack.sh").await?;
+    let script = run_read_ref(&app, &session.session_id, "animation-cli", "scripts/hack.sh").await?;
     assert_eq!(script["state"], "degraded");
     assert_eq!(script["reason_code"], "skill.reference_not_allowed");
 
     if symlink_created {
-        let escaped = run_read_ref("symlink-skill", "references/escape.md").await?;
+        let escaped = run_read_ref(&app, &session.session_id, "symlink-skill", "references/escape.md").await?;
         assert_eq!(escaped["state"], "degraded");
         assert_eq!(escaped["reason_code"], "skill.reference_not_allowed");
         assert!(!escaped.to_string().contains("SKILL_SECRET_DO_NOT_LEAK"));
@@ -1256,13 +1247,49 @@ async fn e2e_skill_references_read_and_escape_rejection() -> Result<()> {
         #[cfg(windows)]
         let swapped = std::os::windows::fs::symlink_file(&target, &toctou_path).is_ok();
         assert!(swapped);
-        let toctou = run_read_ref("animation-cli", "references/toctou.md").await?;
+        let toctou = run_read_ref(&app, &session.session_id, "animation-cli", "references/toctou.md").await?;
         assert_eq!(toctou["state"], "degraded");
-        assert_eq!(toctou["reason_code"], "skill.reference_blocked");
+        // The new package identity fails the attachment check before reference I/O.
+        assert_eq!(toctou["reason_code"], "skill.reference_not_allowed");
         assert!(!toctou.to_string().contains("SKILL_SECRET_DO_NOT_LEAK"));
     }
     Ok(())
 }
+
+async fn run_read_ref(
+    app: &ZenAgentApp,
+    session_id: &str,
+    skill: &str,
+    relative_path: &str,
+) -> Result<Value> {
+    let prompt = format!(
+        "tool:skill.read_reference {}",
+        json!({"skill_name": skill, "relative_path": relative_path})
+    );
+    let sub = Box::pin(app.session().submit_prompt_from_ingress(
+        SubmitPromptInput {
+            session_id: session_id.to_owned(),
+            turn_id: None,
+            prompt_text: prompt,
+            skill_names: vec![],
+        },
+        local_ingress(),
+    ))
+    .await?;
+    let events = app.session().list_runtime_events_after(session_id.to_owned(), 0).await?;
+    let completed = events
+        .into_iter()
+        .rev()
+        .find(|e| {
+            e.event_kind == "ToolCallCompleted"
+                && serde_json::from_str::<ToolCallCompletedPayload>(&e.payload_json)
+                    .is_ok_and(|p| p.task_id == sub.task_id && p.tool_name == "skill.read_reference")
+        })
+        .expect("skill.read_reference ToolCallCompleted");
+    let payload: ToolCallCompletedPayload = serde_json::from_str(&completed.payload_json)?;
+    Ok(serde_json::from_str(&payload.output_json)?)
+}
+
 
 #[derive(Clone, Default)]
 struct RecordingToolsModel {
@@ -1751,5 +1778,667 @@ async fn e2e_linux_large_file_write_under_32mib_fsize() -> Result<()> {
     assert_eq!(out["exit_code"], 0);
     let meta = std::fs::metadata(workspace.join("big.bin"))?;
     assert_eq!(meta.len(), 18 * 1024 * 1024);
+    Ok(())
+}
+
+
+#[cfg(target_os = "linux")]
+#[derive(Clone)]
+struct M1RealModel {
+    provider: zen_agent_adapters::OpenAiCompatibleChatModel,
+    decision: Arc<Mutex<Option<M1Decision>>>,
+}
+
+#[cfg(target_os = "linux")]
+#[derive(Clone)]
+struct M1Decision {
+    pipeline_id: String,
+    status: Value,
+    recovery_rules: String,
+    proposed: Option<ModelToolCall>,
+    final_report: Option<String>,
+}
+
+#[cfg(target_os = "linux")]
+#[async_trait]
+impl ChatModelPort for M1RealModel {
+    async fn complete(&self, request: ChatCompletionRequest) -> Result<ChatCompletionResult> {
+        let decision = self.decision.lock().unwrap().clone();
+        let Some(decision) = decision else {
+            return StubChatModel.complete(request).await;
+        };
+        let tool = request.tools.into_iter()
+            .find(|tool| tool.name == "native.program.run" || tool.name.starts_with("native_program_run__"))
+            .context("Zen did not expose the registered fixed program tool")?;
+        let zen_tool_name = tool.name.clone();
+        let mut provider_tool = tool;
+        provider_tool.name = "run_registered_program".into();
+        provider_tool.description = "Run an allowlisted Animation CLI read. The project, identity, endpoint and workspace are already bound. Provide the command as argv without project, identity or context overrides.".into();
+        provider_tool.input_schema.raw_json_schema = Some(json!({
+            "type": "object",
+            "properties": {
+                "program_id": {"type": "string", "enum": ["anim"]},
+                "argv": {"type": "array", "items": {"type": "string"}}
+            },
+            "required": ["program_id", "argv"],
+            "additionalProperties": false
+        }));
+        // This opt-in validation sends only the synthetic status, the resulting
+        // receipt projection and the fixed program tool schema to the provider.
+        let mut messages = vec![
+            ModelMessage::system(format!(
+                "你在一个只读 Animation 工作区。每个原操作只查询一次，每轮最多调用一个只读工具。已有状态回执来自刚完成的查询。项目已绑定，禁止附加项目覆盖参数。若查证仍未解决，报告阻塞代码和未解决数量，然后停止。
+已加载的技能引用节选：
+{}",
+                decision.recovery_rules
+            )),
+            ModelMessage::user(format!("状态已查过。上次制作启动的回执丢了，请先查清原操作是否有结果，再告诉我卡在哪里。
+已有机器回执 {}", decision.status)),
+        ];
+        if let Some(mut call) = decision.proposed.clone() {
+            let receipt = request.messages.iter().rev()
+                .filter_map(|message| serde_json::from_str::<Value>(&message.content).ok())
+                .find(|value| value["subcommand"] == "pipeline reconcile")
+                .context("Zen did not return the original reconcile receipt to the model")?;
+            call.tool_name = provider_tool.name.clone();
+            let call_id = call.tool_call_id.clone();
+            messages.push(ModelMessage::assistant_tool_calls(vec![call]));
+            messages.push(ModelMessage::tool(call_id, Some(provider_tool.name.clone()), json!({
+                "exitCode": receipt["exit_code"],
+                "pipelineId": receipt["envelope"]["data"]["pipelineId"],
+                "unresolved": receipt["envelope"]["data"]["unresolved"],
+                "firstBlocker": receipt["envelope"]["firstBlocker"],
+                "nextRead": receipt["next_read"],
+            }).to_string()));
+        }
+
+        let route = zen_agent_ports::ModelRouteDescriptor::from_metadata(self.provider.capability_metadata());
+        let attempt = ModelAttemptContext::for_route("m1", "m1", 1, 1, None, &route);
+        let mut response = self.provider.complete_bounded_attempt(
+            ChatCompletionRequest { messages, tools: vec![provider_tool] },
+            &attempt,
+            512,
+        ).await?;
+        println!("provider usage {:?}", response.usage);
+        let mut state = self.decision.lock().unwrap();
+        let current = state.as_mut().context("M1 model validation state missing")?;
+        match (&mut response.completion.outcome, decision.proposed.is_some()) {
+            (ChatCompletionOutcome::ToolCalls { tool_calls }, false) => {
+                let [call] = tool_calls.as_mut_slice() else {
+                    anyhow::bail!("expected one model-selected read, got {}", tool_calls.len());
+                };
+                let args: Value = serde_json::from_str(&call.arguments_json)?;
+                anyhow::ensure!(
+                    call.tool_name == "run_registered_program" && args == json!({
+                        "program_id": "anim",
+                        "argv": ["pipeline", "reconcile", decision.pipeline_id]
+                    }),
+                    "real model proposed a different command: {args}"
+                );
+                call.tool_name = zen_tool_name;
+                current.proposed = Some(call.clone());
+            }
+            (ChatCompletionOutcome::FinalAssistantMessage { assistant_message }, true) => {
+                current.final_report = Some(assistant_message.content.clone());
+            }
+            _ => anyhow::bail!("real model did not choose one read and then stop"),
+        }
+        Ok(response.completion)
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "requires a real Animation CLI binary and a loopback client-info fixture"]
+fn e2e_linux_real_anim_binds_trusted_context() -> Result<()> {
+    std::thread::Builder::new()
+        .name("animation-read-only-session".into())
+        .stack_size(16 * 1024 * 1024)
+        .spawn(|| {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()?
+                .block_on(Box::pin(linux_real_anim_binds_trusted_context()))
+        })?
+        .join()
+        .map_err(|_| anyhow::anyhow!("Animation CLI integration test thread panicked"))?
+}
+
+#[cfg(target_os = "linux")]
+async fn linux_real_anim_binds_trusted_context() -> Result<()> {
+    let supplied_binary = std::env::var_os("ZEN_E2E_ANIM_BINARY")
+        .context("set ZEN_E2E_ANIM_BINARY to a built Animation CLI binary")?;
+    let endpoint = std::env::var("ZEN_E2E_ANIM_ENDPOINT")
+        .context("set ZEN_E2E_ANIM_ENDPOINT to a loopback client-info fixture")?;
+    let url = url::Url::parse(&endpoint)?;
+    anyhow::ensure!(
+        url.scheme() == "http"
+            && url.host_str() == Some("127.0.0.1")
+            && url.port().is_some()
+            && url.path() == "/"
+            && url.username().is_empty()
+            && url.password().is_none()
+            && url.query().is_none()
+            && url.fragment().is_none(),
+        "use a dedicated loopback HTTP fixture"
+    );
+    let expected_exit = std::env::var("ZEN_E2E_ANIM_DOCTOR_EXIT")
+        .unwrap_or_else(|_| "0".into())
+        .parse::<i32>()?;
+
+    let dir = tempfile::tempdir()?;
+    let bin = dir.path().join("程序 路径");
+    let config = dir.path().join("可信 配置");
+    let profile = dir.path().join("zen");
+    let fixture_workspace = dir.path().join("动画 工程");
+    let live = std::env::var("ZEN_E2E_ANIM_PROJECT").ok();
+    let workspace = match live {
+        Some(_) => PathBuf::from(std::env::var("ZEN_E2E_ANIM_WORKSPACE")?).canonicalize()?,
+        None => fixture_workspace.clone(),
+    };
+    for path in [&bin, &config, &profile, &fixture_workspace] {
+        std::fs::create_dir(path)?;
+    }
+    let anim = bin.join("anim");
+    std::fs::copy(supplied_binary, &anim)?;
+    let digest = sha256_file_hex(&anim);
+    let actor =
+        std::env::var("ZEN_E2E_ANIM_ACTOR").unwrap_or_else(|_| "m1-fixture-operator".into());
+    let context_id = if live.is_some() { "default" } else { "m1" };
+    let bound_project = live
+        .as_ref()
+        .map(|p| format!("ANIMATION_CLI_PROJECT = {}", toml_str(p)))
+        .unwrap_or_default();
+    let token = "m1-fixture-secret";
+    std::fs::write(
+        config.join("contexts.json"),
+        serde_json::to_vec(&json!({
+            "active": context_id,
+            "contexts": {(context_id): {
+                "id": context_id,
+                "name": context_id,
+                "endpoint": endpoint,
+                "actorRef": "M1_FIXTURE_ACTOR",
+                "tokenRef": "M1_FIXTURE_TOKEN"
+            }}
+        }))?,
+    )?;
+    let endpoint_port = url.port().unwrap();
+    let registration = format!(
+        r#"
+[programs.anim]
+executable = {}
+executable_sha256 = "{}"
+cwd_relative = "."
+allowed_origins = ["local_interactive"]
+config_dir = {}
+timeout_secs = 30
+max_output_bytes = 262144
+offload_large_output = true
+output_inline_budget_bytes = 4096
+max_stdin_bytes = 0
+prepend_args = ["--json", "--non-interactive"]
+denied_flags = ["--endpoint", "--actor", "--context", "--config-dir", "--token", "--allow-insecure", "--insecure", "--api-key", "--password", "--project", "--batch"]
+network = ["127.0.0.1:{endpoint_port}"]
+read_session_grant_allowed = true
+
+[programs.anim.env]
+ANIMATION_CLI_CONFIG_DIR = "{{config_dir}}"
+{bound_project}
+
+[programs.anim.secret_env]
+M1_FIXTURE_ACTOR = "animation.m1.actor"
+M1_FIXTURE_TOKEN = "animation.m1.token"
+
+[programs.anim.subcommands]
+"doctor" = "read"
+"schema" = "read"
+"project show" = "read"
+"pipeline status" = "read"
+"pipeline reconcile" = "read"
+
+[programs.anim.contract]
+envelope_mode = "json_envelope"
+schema_version_pointer = "/schemaVersion"
+expected_schema_version = "animation.cli.result/v1"
+status_pointer = "/status"
+data_pointer = "/data"
+blocker_pointer = "/firstBlocker"
+error_pointer = "/error"
+next_actions_pointer = "/nextActions"
+
+{}
+"#,
+        toml_str(anim.to_str().unwrap()),
+        digest,
+        toml_str(config.to_str().unwrap()),
+        exit_codes_toml()
+    );
+    let escaped_workspace = fixture_workspace.join("escape");
+    if live.is_none() {
+        std::os::unix::fs::symlink(&config, &escaped_workspace)?;
+    }
+    let escape_registration = registration
+        .replace("[programs.anim", "[programs.anim-escape")
+        .replace(r#"cwd_relative = ".""#, r#"cwd_relative = "escape""#);
+    std::fs::write(
+        profile.join("programs.toml"),
+        format!("{registration}\n{escape_registration}"),
+    )?;
+    let secrets = InMemoryProtectedSecretBackend::default();
+    let resolver = ProtectedProgramSecretResolver::new(secrets.clone());
+    resolver.store_secret("animation.m1.actor", &actor).await?;
+    resolver.store_secret("animation.m1.token", token).await?;
+    let skills_root = if let Some(source) = std::env::var_os("ZEN_E2E_ANIM_SKILLS") {
+        let source = PathBuf::from(source).join("animation-cli");
+        let root = dir.path().join("skills");
+        let package = root.join("animation-cli");
+        std::fs::create_dir_all(package.join("references"))?;
+        std::fs::copy(source.join("SKILL.md"), package.join("SKILL.md"))?;
+        for file in std::fs::read_dir(source.join("references"))? {
+            let file = file?;
+            if file.file_type()?.is_file() && file.path().extension().is_some_and(|ext| ext == "md") {
+                std::fs::copy(file.path(), package.join("references").join(file.file_name()))?;
+            }
+        }
+        Some(root)
+    } else {
+        None
+    };
+    let db = dir.path().join("runtime.sqlite3");
+    let real_model = if std::env::var_os("ZEN_E2E_ANIM_REAL_MODEL").is_some() {
+        anyhow::ensure!(live.as_deref() == Some("p1") && std::env::var_os("ZEN_E2E_ANIM_RECONCILE").is_some(),
+                        "real model opt-in requires the synthetic production recovery fixture");
+        Some(M1RealModel {
+            provider: zen_agent_adapters::OpenAiCompatibleChatModel::new(
+                "https://api.siliconflow.cn/v1".into(), "deepseek-ai/DeepSeek-V4.1-Flash".into(),
+                std::env::var("SILICONFLOW_API_KEY").context("configured provider credential unavailable")?,
+                Duration::from_secs(60),
+            )?,
+            decision: Arc::new(Mutex::new(None)),
+        })
+    } else {
+        None
+    };
+    let app = if let Some(model) = real_model.clone() {
+        build_personal_native_app_with_model(&db, &profile, &workspace, skills_root.as_deref(), secrets, model).await?
+    } else {
+        build_personal_native_app_with_store(&db, &profile, &workspace, skills_root.as_deref(), secrets).await?
+    };
+    let registry = app.list_registered_programs().await?;
+    assert!(
+        registry.diagnostics.is_empty(),
+        "{:?}",
+        registry.diagnostics
+    );
+    let registered = &registry.programs["anim"];
+    assert_eq!(registered.executable, anim.to_str().unwrap());
+    assert_eq!(registered.executable_sha256.as_str(), digest);
+    assert_eq!(registered.config_dir.as_deref(), config.to_str());
+    assert!(registry.programs.contains_key("anim-escape"));
+
+    let session = app.session().start_session().await?;
+    let ingress = local_ingress();
+    let (submitted, _, output, err) = run_fixed_program_with_ingress(
+        &app,
+        &session.session_id,
+        ingress.clone(),
+        "anim",
+        vec!["doctor"],
+        Some(ApprovalScope::Session),
+    )
+    .await?;
+    assert!(err.is_empty(), "{err}");
+    let approval_id = submitted
+        .unwrap()
+        .approval_request_id
+        .expect("first invocation requires approval");
+    let approval = app
+        .task()
+        .get_approval_request(approval_id)
+        .await?
+        .expect("approval record");
+    let approval = approval.sandbox_approval.expect("sandbox approval");
+    assert_eq!(approval.backend, BackendKind::LinuxNative);
+    let approval_json = approval.execution_summary.argument_shape_json;
+    let approval_args: Value = serde_json::from_str(&approval_json)?;
+    assert_eq!(approval_args["cwd"], workspace.to_str().unwrap());
+    assert_eq!(
+        approval_args["network"],
+        format!("127.0.0.1:{endpoint_port}")
+    );
+    assert_eq!(
+        approval_args["argv"],
+        json!([
+            anim.to_str().unwrap(),
+            "--json",
+            "--non-interactive",
+            "doctor"
+        ])
+    );
+    assert!(!approval_json.contains(token) && !approval_json.contains(&actor));
+    let output = output.expect("real doctor tool result");
+    assert_eq!(output["contract_kind"], "fixed_program_result/v1");
+    assert_eq!(output["program_id"], "anim");
+    assert_eq!(output["exit_code"], expected_exit, "{output}");
+    assert_eq!(
+        output["envelope"]["schemaVersion"],
+        "animation.cli.result/v1"
+    );
+    if expected_exit == 7 {
+        assert!(output["envelope"]["data"]["clientInfo"].is_null());
+        return Ok(());
+    }
+    let info = &output["envelope"]["data"]["clientInfo"];
+    assert_eq!(info["schemaVersion"], "animation.cli.client-info/v1");
+    assert_eq!(info["contract"]["package"], "animation.v1");
+    assert_eq!(
+        info["contract"]["schemaVersion"],
+        "animation.control.contract/v1"
+    );
+    if expected_exit == 3 {
+        assert_eq!(info["preflight"]["actorAuthorized"], "forbidden");
+        return Ok(());
+    }
+    assert_eq!(info["preflight"]["actorAuthorized"], "authorized");
+    assert!(!output["envelope"]["data"]["blockers"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+    println!(
+        "doctor receipt {}",
+        json!({
+            "exitCode": expected_exit, "runId": output["run_id"],
+            "projectId": output["envelope"]["context"]["projectId"],
+            "blockers": output["envelope"]["data"]["blockers"],
+            "firstBlocker": output["envelope"]["firstBlocker"],
+        })
+    );
+    assert!(output["envelope"]["data"]["blockers"].is_array());
+    assert_eq!(output["envelope"]["data"]["directories"]["config"], true);
+
+    let (submitted, _, output, err) = run_fixed_program_with_ingress(
+        &app,
+        &session.session_id,
+        ingress.clone(),
+        "anim",
+        vec!["schema", "--command", "pipeline run"],
+        Some(ApprovalScope::Once),
+    )
+    .await?;
+    assert!(err.is_empty(), "{err}");
+    assert!(submitted.is_some());
+    let output = output.expect("real schema tool result");
+    assert_eq!(output["exit_code"], 0, "{output}");
+    assert_eq!(output["envelope"]["data"]["commandPath"], "pipeline run");
+    for flag in [
+        "--endpoint",
+        "--actor",
+        "--context",
+        "--config-dir",
+        "--token",
+        "--project",
+        "--batch",
+    ] {
+        let argv = format!("{flag}=untrusted");
+        let (submitted, _, output, err) = run_fixed_program_with_ingress(
+            &app,
+            &session.session_id,
+            ingress.clone(),
+            "anim",
+            vec!["doctor", &argv],
+            None,
+        )
+        .await?;
+        assert!(submitted.is_none() || submitted.unwrap().approval_request_id.is_none());
+        assert!(
+            format!("{output:?} {err}").contains("program.flag_denied"),
+            "{err} {output:?}"
+        );
+    }
+    let (_, _, output, err) = run_fixed_program_with_ingress(
+        &app,
+        &session.session_id,
+        ingress.clone(),
+        "anim",
+        vec!["shot", "generate"],
+        None,
+    )
+    .await?;
+    let denied = format!("{output:?} {err}");
+    assert!(denied.contains("program.subcommand_unknown"), "{denied}");
+    if let Some(project) = live {
+        let pipeline = std::env::var("ZEN_E2E_ANIM_PIPELINE")?;
+        let mut reads = Vec::new();
+        for argv in [
+            vec!["project", "show"],
+            vec!["pipeline", "status", &pipeline],
+        ] {
+            let (_, _, output, err) = run_fixed_program_with_ingress(
+                &app,
+                &session.session_id,
+                ingress.clone(),
+                "anim",
+                argv,
+                Some(ApprovalScope::Once),
+            )
+            .await?;
+            assert!(err.is_empty(), "{err}");
+            let output = output.expect("real project or pipeline tool result");
+            assert_eq!(output["exit_code"], 0, "{output}");
+            assert_eq!(output["stdout_truncated"], false);
+            assert_eq!(
+                output["envelope"]["schemaVersion"],
+                "animation.cli.result/v1"
+            );
+            assert_eq!(output["envelope"]["data"]["projectId"], project);
+            reads.push(output);
+        }
+        assert!(reads[0]["envelope"]["data"]["version"].is_number());
+        assert_eq!(reads[1]["envelope"]["data"]["pipelineId"], pipeline);
+        assert_eq!(reads[1]["envelope"]["context"]["projectId"], project);
+        for field in ["stage", "completedThrough"] {
+            assert_eq!(
+                reads[1]["envelope"]["data"][field],
+                reads[1]["envelope"]["context"][field]
+            );
+        }
+        for output in &reads {
+            let envelope = &output["envelope"];
+            for field in [
+                "schemaVersion",
+                "command",
+                "status",
+                "context",
+                "data",
+                "firstBlocker",
+                "error",
+                "nextActions",
+            ] {
+                assert!(envelope.get(field).is_some(), "missing {field}");
+            }
+            println!(
+                "read receipt {}",
+                json!({
+                    "runId": output["run_id"], "exitCode": output["exit_code"],
+                    "command": envelope["command"], "status": envelope["status"],
+                    "projectId": envelope["data"]["projectId"], "version": envelope["data"]["version"],
+                    "pipelineId": envelope["data"]["pipelineId"], "stage": envelope["context"]["stage"],
+                    "completedThrough": envelope["context"]["completedThrough"], "firstBlocker": envelope["firstBlocker"],
+                })
+            );
+        }
+        if let Some(skills_root) = skills_root {
+            app.attach_session_skill_direct_for_test(AttachSessionSkillDirectRequest {
+                session_id: session.session_id.clone(),
+                skill_name: "animation-cli".to_owned(),
+                expected_revision: 0,
+                operator_source: SessionSkillOperatorSource::Api,
+            }).await?;
+            let package = skills_root.join("animation-cli");
+            let manifest_digest = sha256_file_hex(&package.join("SKILL.md"));
+            let mut recovery_rules = None;
+            for path in ["references/common.md", "references/production.md"] {
+                let reference = run_read_ref(&app, &session.session_id, "animation-cli", path).await?;
+                assert_eq!(reference["contract_kind"], "skill_reference/v1");
+                let digest = sha256_file_hex(&package.join(path));
+                assert_eq!(reference["content_digest"], digest, "{reference}");
+                assert_eq!(reference["content"], std::fs::read_to_string(package.join(path))?);
+                if path == "references/common.md" {
+                    let body = reference["content"].as_str().context("common reference content")?;
+                    recovery_rules = Some(body.lines().filter(|line| {
+                        line.starts_with("For unknown8,") || line.starts_with("If reconcile reports unresolved")
+                    }).collect::<Vec<_>>().join("\n"));
+                }
+                println!("skill receipt {}", json!({
+                    "manifestDigest": manifest_digest, "path": path, "contentDigest": digest
+                }));
+            }
+            if std::env::var_os("ZEN_E2E_ANIM_RECONCILE").is_some() {
+                let status = &reads[1];
+                assert_eq!(status["next_read"], "pipeline reconcile");
+                let original_args = json!(["pipeline", "reconcile", pipeline]);
+                assert!(status["envelope"]["nextActions"]
+                    .as_array()
+                    .is_some_and(|actions| actions.iter().any(|action| action["args"] == original_args)));
+
+                let reply = if let Some(model) = &real_model {
+                    let envelope = &status["envelope"];
+                    *model.decision.lock().unwrap() = Some(M1Decision {
+                        pipeline_id: pipeline.clone(),
+                        status: json!({
+                            "schemaVersion": envelope["schemaVersion"],
+                            "command": envelope["command"],
+                            "context": {"projectId": project, "stage": envelope["context"]["stage"]},
+                            "data": {"pipelineId": pipeline},
+                            "firstBlocker": envelope["firstBlocker"],
+                            "nextActions": envelope["nextActions"],
+                        }),
+                        recovery_rules: recovery_rules.context("read-only recovery skill rules absent")?,
+                        proposed: None,
+                        final_report: None,
+                    });
+                    let prompt = Box::pin(app.session().submit_prompt_from_ingress(SubmitPromptInput {
+                        session_id: session.session_id.clone(),
+                        turn_id: None,
+                        prompt_text: "状态已查过。上次制作启动的回执丢了，请先查清原操作是否有结果，再告诉我卡在哪里。".into(),
+                        skill_names: vec![],
+                    }, ingress.clone())).await?;
+                    if let Some(approval_id) = prompt.approval_request_id {
+                        Box::pin(app.task().respond_approval_from_ingress(
+                            approval_id, "approve".into(), "approve the verified original read".into(),
+                            RespondApprovalOptions::default(), ingress.clone(),
+                        )).await?;
+                    }
+                    let decision = model.decision.lock().unwrap().take().context("missing model decision")?;
+                    let report = decision.final_report.context("real model did not report the final blocker")?;
+                    assert!(report.contains("original_operation_unresolved") && report.contains('1'), "{report}");
+                    assert!(!report.contains("pipeline resume"), "write advice in a read-only report: {report}");
+                    println!("model report {}", json!({"model": "deepseek-ai/DeepSeek-V4.1-Flash", "text": report}));
+                    let events = app.session().list_runtime_events_after(session.session_id.clone(), 0).await?;
+                    events.into_iter().rev().find_map(|event| {
+                        if event.event_kind != "ToolCallCompleted" {
+                            return None;
+                        }
+                        let payload: ToolCallCompletedPayload = serde_json::from_str(&event.payload_json).ok()?;
+                        let result: Value = serde_json::from_str(&payload.output_json).ok()?;
+                        (result["subcommand"] == "pipeline reconcile").then_some(result)
+                    }).context("original pipeline reconcile did not run in Zen")?
+                } else {
+                    let (_, _, reply, err) = run_fixed_program_with_ingress(
+                        &app, &session.session_id, ingress.clone(), "anim",
+                        vec!["pipeline", "reconcile", &pipeline], Some(ApprovalScope::Once),
+                    ).await?;
+                    assert!(err.is_empty(), "{err}");
+                    reply.expect("original pipeline reconcile receipt")
+                };
+                assert_eq!(reply["exit_code"], 0);
+                assert_eq!(reply["stdout_truncated"], false);
+                assert!(reply["next_read"].is_null(), "only a write was suggested");
+                let envelope = &reply["envelope"];
+                assert_eq!(envelope["context"]["projectId"], project);
+                assert_eq!(envelope["data"]["pipelineId"], pipeline);
+                assert_eq!(envelope["data"]["unresolved"], 1);
+                assert_eq!(envelope["firstBlocker"]["code"], "original_operation_unresolved");
+                println!("reconcile receipt {}", json!({
+                    "runId": reply["run_id"],
+                    "pipelineId": envelope["data"]["pipelineId"],
+                    "unresolved": envelope["data"]["unresolved"],
+                    "firstBlocker": envelope["firstBlocker"],
+                    "nextRead": reply["next_read"],
+                }));
+            }
+            let common = run_read_ref(&app, &session.session_id, "animation-cli", "references/common.md").await?;
+            assert_eq!(common["content_digest"], sha256_file_hex(&package.join("references/common.md")));
+            std::fs::remove_file(package.join("references/production.md"))?;
+            let missing = run_read_ref(&app, &session.session_id, "animation-cli", "references/production.md").await?;
+            assert_eq!(missing["reason_code"], "skill.reference_not_allowed");
+            assert!(missing["content"].is_null());
+            println!("skill denial {}", json!({
+                "path": "references/production.md", "reasonCode": missing["reason_code"],
+                "contentReturned": false, "repeatedCommonDigest": common["content_digest"]
+            }));
+        }
+        return Ok(());
+    }
+    let (_, _, output, err) = run_fixed_program_with_ingress(
+        &app,
+        &session.session_id,
+        ingress.clone(),
+        "anim-escape",
+        vec!["doctor"],
+        None,
+    )
+    .await?;
+    let escaped = format!("{output:?} {err}");
+    assert!(escaped.contains("program.cwd_escape"), "{escaped}");
+    std::fs::remove_file(escaped_workspace)?;
+
+    for decision in ["deny", "approve"] {
+        let session = app.session().start_session().await?;
+        let pending = Box::pin(app.session().submit_prompt_from_ingress(
+            SubmitPromptInput {
+                session_id: session.session_id.clone(),
+                turn_id: None,
+                prompt_text: format!(
+                    "tool:native.program.run {}",
+                    json!({"program_id": "anim", "argv": ["doctor"]}),
+                ),
+                skill_names: vec![],
+            },
+            ingress.clone(),
+        ))
+        .await?;
+        if decision == "approve" {
+            use std::io::Write;
+
+            let replacement = bin.join("replacement");
+            std::fs::copy(&anim, &replacement)?;
+            std::fs::OpenOptions::new()
+                .append(true)
+                .open(&replacement)?
+                .write_all(b"replaced after approval request")?;
+            std::fs::rename(replacement, &anim)?;
+        }
+        let response = Box::pin(
+            app.task().respond_approval_from_ingress(
+                pending
+                    .approval_request_id
+                    .expect("fresh session requires approval"),
+                decision.to_owned(),
+                "Linux binding regression".to_owned(),
+                RespondApprovalOptions::default(),
+                ingress.clone(),
+            ),
+        )
+        .await;
+        if decision == "deny" {
+            assert_eq!(response?.approval_state, "DENIED");
+        } else {
+            let error = response.expect_err("replacement must block approval continuation");
+            assert_eq!(error.to_string(), "execution.runtime_failed");
+        }
+    }
+    assert_eq!(std::fs::read_dir(&workspace)?.count(), 0);
     Ok(())
 }
