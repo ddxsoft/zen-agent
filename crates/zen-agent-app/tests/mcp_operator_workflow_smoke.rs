@@ -3179,3 +3179,58 @@ async fn mcp_inspect_and_check_reflect_persisted_trust_policy_state() -> Result<
     assert_eq!(evidence.runtime_state, "ready");
     Ok(())
 }
+
+#[tokio::test]
+async fn approved_stdio_session_records_sanitized_catalog_digest() -> Result<()> {
+    let service = RuntimeTestBuilder::sqlite()
+        .with_workspace_root(unique_workspace("mcp-stdio-catalog-digest")?)
+        .build_mcp_operator()
+        .await?;
+
+    let evidence = service
+        .diagnostics()
+        .check_mcp_server_for_operator("docs")
+        .await?;
+    assert_eq!(evidence.runtime_state, "blocked");
+    assert_eq!(evidence.reason_code, "mcp.stdio_session_context_required");
+
+    let inspected_before = service
+        .extensions()
+        .inspect_mcp_server_for_operator("docs".to_owned())
+        .await?;
+    assert!(inspected_before.catalog_digest.is_empty());
+
+    service
+        .extensions()
+        .record_approved_stdio_catalog_snapshot_for_test(
+            "docs".to_owned(),
+            vec![McpToolDescriptor {
+                name: "search_docs".to_owned(),
+                description: "Search docs".to_owned(),
+                input_schema_json: r#"{"type":"object"}"#.to_owned(),
+                read_only: true,
+                read_only_hint: None,
+            }],
+        )
+        .await?;
+
+    let inspected = service
+        .extensions()
+        .inspect_mcp_server_for_operator("docs".to_owned())
+        .await?;
+    assert!(inspected.catalog_digest.starts_with("sha256:"));
+    assert_eq!(inspected.catalog_digest.len(), "sha256:".len() + 64);
+    let listed = service.extensions().list_mcp_servers_for_operator().await?;
+    let listed_docs = listed
+        .iter()
+        .find(|server| server.server_id == "docs")
+        .expect("docs server");
+    assert_eq!(listed_docs.catalog_digest, inspected.catalog_digest);
+
+    let evidence_after = service
+        .diagnostics()
+        .check_mcp_server_for_operator("docs")
+        .await?;
+    assert_eq!(evidence_after.reason_code, "mcp.stdio_session_context_required");
+    Ok(())
+}

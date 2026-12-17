@@ -271,6 +271,7 @@ impl ToolService {
                 pending: Vec::new(),
                 tools: Vec::new(),
             };
+            let mut raw_catalog_snapshot_tools = Vec::new();
             let initialized = async {
                 let result = self
                     .session_stdio_rpc(
@@ -328,6 +329,7 @@ impl ToolService {
                     }
                 }
                 retain_stdio_catalog_descriptors(&config, &mut descriptors);
+                raw_catalog_snapshot_tools = descriptors.clone();
                 let catalog = zen_agent_adapters::normalize_mcp_catalog(McpCatalogInput {
                     server_id: server.clone(),
                     display_name: config.display_name.clone(),
@@ -352,6 +354,18 @@ impl ToolService {
                     .stop_session_container(actor, &session.session_id)
                     .await;
                 return Err(error);
+            }
+            if let Some(registry) = self.deps.mcp_catalog_registry.as_ref() {
+                if let Err(error) = registry
+                    .record_approved_stdio_catalog_snapshot(&config, raw_catalog_snapshot_tools)
+                    .await
+                {
+                    tracing::warn!(
+                        server_id = %config.server_id,
+                        error = %error,
+                        "failed to persist approved stdio MCP catalog snapshot"
+                    );
+                }
             }
             let names = entry
                 .tools
