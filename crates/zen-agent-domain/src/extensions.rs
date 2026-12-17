@@ -941,6 +941,7 @@ pub enum SkillAuthoringDiagnosticReasonCode {
     SkillAttachabilityUnclear,
     LinkedFileUnsafe,
     LinkedFileOversized,
+    RequiredReferenceMissing,
     ScriptFilePresent,
     ExecutableManifestInvalid,
     ExecutableManifestMissingToolMetadata,
@@ -973,6 +974,9 @@ impl SkillAuthoringDiagnosticReasonCode {
             Self::SkillAttachabilityUnclear => "skill.authoring.attachability.unclear",
             Self::LinkedFileUnsafe => "skill.authoring.linked_file.unsafe",
             Self::LinkedFileOversized => "skill.authoring.linked_file.oversized",
+            Self::RequiredReferenceMissing => {
+                "skill.authoring.linked_file.required_reference_missing"
+            }
             Self::ScriptFilePresent => "skill.authoring.linked_file.script_present",
             Self::ExecutableManifestInvalid => "skill.authoring.executable.manifest_invalid",
             Self::ExecutableManifestMissingToolMetadata => {

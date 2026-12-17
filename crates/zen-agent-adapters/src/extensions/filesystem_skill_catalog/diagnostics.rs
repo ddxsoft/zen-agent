@@ -137,7 +137,18 @@ impl FilesystemSkillCatalog {
                     "A script file is present in the skill package.",
                     "Review the script and executable manifest before enabling tool execution.",
                 ));
-            } else if (reason.contains("symlink") || reason.contains("prompt injection pattern"))
+            } else if let Some(required_path) = reason.strip_prefix("missing required reference: ")
+            {
+                issues.push(Self::skill_authoring_issue(
+                    SkillAuthoringDiagnosticSeverity::Error,
+                    SkillAuthoringDiagnosticReasonCode::RequiredReferenceMissing,
+                    Some(required_path.to_owned()),
+                    "Skill package declares a required reference that is missing or not safely readable.",
+                    "Restore the required reference under references/, templates/, or an allowlisted contract path.",
+                ));
+            } else if (reason.contains("symlink")
+                || reason.contains("prompt injection pattern")
+                || reason.contains("invalid JSON"))
                 && !package
                     .linked_files
                     .iter()
@@ -187,6 +198,7 @@ impl FilesystemSkillCatalog {
                     ));
                 } else if reason.contains("symlink")
                     || reason.contains("prompt injection pattern")
+                    || reason.contains("invalid JSON")
                     || reason.contains("invalid UTF-8")
                     || reason.contains("unreadable linked file")
                 {

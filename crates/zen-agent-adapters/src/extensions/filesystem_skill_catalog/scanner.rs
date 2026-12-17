@@ -1,7 +1,11 @@
 use super::*;
 
 fn is_allowlisted_contract_json(relative_path: &str) -> bool {
-    if relative_path.starts_with('.') || relative_path.contains("..") {
+    if relative_path.starts_with('.')
+        || relative_path.contains("..")
+        || relative_path.contains(':')
+        || relative_path.contains('\\')
+    {
         return false;
     }
     if !relative_path.contains('/') {
@@ -25,9 +29,10 @@ fn is_allowlisted_contract_json(relative_path: &str) -> bool {
         return false;
     }
     let segments: Vec<&str> = relative_path.split('/').collect();
-    if segments
-        .iter()
-        .any(|segment| segment.is_empty() || segment.starts_with('.'))
+    if segments.len() != 2
+        || segments
+            .iter()
+            .any(|segment| segment.is_empty() || segment.starts_with('.'))
     {
         return false;
     }
@@ -38,8 +43,11 @@ fn is_allowlisted_contract_json(relative_path: &str) -> bool {
 }
 
 fn is_allowlisted_example_markdown(relative_path: &str) -> bool {
+    if relative_path.contains(':') || relative_path.contains('\\') {
+        return false;
+    }
     let segments: Vec<&str> = relative_path.split('/').collect();
-    segments.len() >= 2
+    segments.len() == 2
         && segments[0] == "examples"
         && !segments
             .iter()
@@ -137,6 +145,20 @@ impl FilesystemSkillCatalog {
         .any(|pattern| normalized.contains(pattern))
     }
 
+    fn json_value_contains_prompt_injection(value: &serde_json::Value) -> bool {
+        match value {
+            serde_json::Value::String(text) => Self::contains_prompt_injection_pattern(text),
+            serde_json::Value::Array(items) => {
+                items.iter().any(Self::json_value_contains_prompt_injection)
+            }
+            serde_json::Value::Object(map) => map.iter().any(|(key, value)| {
+                Self::contains_prompt_injection_pattern(key)
+                    || Self::json_value_contains_prompt_injection(value)
+            }),
+            _ => false,
+        }
+    }
+
     pub(super) fn scan_linked_file(
         package_dir: &Path,
         file_path: &Path,
@@ -194,11 +216,20 @@ impl FilesystemSkillCatalog {
                 if Self::contains_prompt_injection_pattern(content) {
                     scan_state = SkillLinkedFileScanState::Block;
                     reasons.push(format!("prompt injection pattern in {relative_path}"));
-                } else if is_allowlisted_contract_json(&relative_path)
-                    && serde_json::from_str::<serde_json::Value>(content).is_err()
-                {
-                    scan_state = SkillLinkedFileScanState::Block;
-                    reasons.push(format!("invalid JSON schema/example file: {relative_path}"));
+                } else if is_allowlisted_contract_json(&relative_path) {
+                    match serde_json::from_str::<serde_json::Value>(content) {
+                        Err(_) => {
+                            scan_state = SkillLinkedFileScanState::Block;
+                            reasons.push(format!(
+                                "invalid JSON schema/example file: {relative_path}"
+                            ));
+                        }
+                        Ok(value) if Self::json_value_contains_prompt_injection(&value) => {
+                            scan_state = SkillLinkedFileScanState::Block;
+                            reasons.push(format!("prompt injection pattern in {relative_path}"));
+                        }
+                        Ok(_) => {}
+                    }
                 }
             } else if kind != SkillLinkedFileKind::Asset {
                 scan_state = SkillLinkedFileScanState::Block;
@@ -682,5 +713,48 @@ impl FilesystemSkillCatalog {
             }
         }
         incomplete
+    }
+}
+
+#[cfg(test)]
+mod allowlist_tests {
+    use super::*;
+
+    #[test]
+    fn linked_file_kind_rejects_nested_hidden_uppercase_and_colon_paths() {
+        for path in [
+            "examples/foo:bar.md",
+            "schemas/foo:bar.json",
+            "schemas/sub/nested.json",
+            "examples/sub/nested.md",
+            "Upper.schema.json",
+            ".hidden.schema.json",
+            "a..b.schema.json",
+            "config.json",
+            "secret.json",
+            "examples/ok.txt",
+            "README.md",
+        ] {
+            assert_eq!(
+                FilesystemSkillCatalog::linked_file_kind(path),
+                SkillLinkedFileKind::Other,
+                "path={path}"
+            );
+        }
+        for path in [
+            "input.schema.json",
+            "output.schema.json",
+            "examples.json",
+            "foo-bar_1.schema.json",
+            "schemas/ok.json",
+            "examples/ok.json",
+            "examples/ok.md",
+        ] {
+            assert_eq!(
+                FilesystemSkillCatalog::linked_file_kind(path),
+                SkillLinkedFileKind::Reference,
+                "path={path}"
+            );
+        }
     }
 }

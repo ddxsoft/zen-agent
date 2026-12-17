@@ -798,3 +798,21 @@ fn remote_registry_m3_reason_codes_are_stable() {
         "remote_registry.plugin_executable.staging_deferred"
     );
 }
+
+#[test]
+fn skill_package_readiness_keeps_legacy_json_and_serializes_required_references() {
+    let legacy: SkillPackageReadiness = serde_json::from_str(
+        r#"{"required_environment_variables":["OPENAI_API_KEY"],"required_config_keys":["model.default"]}"#,
+    )
+    .expect("legacy readiness without required_references");
+    assert!(legacy.required_references.is_empty());
+    let serialized = serde_json::to_value(&legacy).expect("serialize legacy readiness");
+    assert!(serialized.get("required_references").is_none());
+
+    let with_refs = SkillPackageReadiness {
+        required_references: vec!["references/common.md".to_owned()],
+        ..legacy
+    };
+    let serialized = serde_json::to_value(&with_refs).expect("serialize readiness");
+    assert_eq!(serialized["required_references"][0], "references/common.md");
+}

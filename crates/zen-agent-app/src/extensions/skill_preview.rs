@@ -977,6 +977,13 @@ pub fn derive_package_content_hash_v2(package: &SkillPackageDescriptor) -> Strin
     ] {
         hash_string_set(&mut hasher, field, values);
     }
+    if !package.readiness.required_references.is_empty() {
+        hash_string_set(
+            &mut hasher,
+            "required_references",
+            &package.readiness.required_references,
+        );
+    }
     let mut files = package.linked_files.iter().collect::<Vec<_>>();
     files.sort_by(|left, right| left.relative_path.cmp(&right.relative_path));
     hash_part(&mut hasher, &(files.len() as u64).to_be_bytes());
@@ -1025,6 +1032,13 @@ fn derive_package_content_hash(package: &SkillPackageDescriptor) -> String {
         hash_part(
             &mut hasher,
             Sha256::digest(block.content.as_bytes()).as_slice(),
+        );
+    }
+    if !package.readiness.required_references.is_empty() {
+        hash_string_set(
+            &mut hasher,
+            "required_references",
+            &package.readiness.required_references,
         );
     }
     let mut files = package.linked_files.iter().collect::<Vec<_>>();
@@ -1082,6 +1096,7 @@ fn derive_decision_digest(
         .required_environment_variables
         .iter()
         .chain(package.readiness.required_config_keys.iter())
+        .chain(package.readiness.required_references.iter())
         .chain(package.conditions.requires_tools.iter())
         .chain(package.conditions.requires_toolsets.iter())
         .cloned()
@@ -1269,4 +1284,54 @@ fn truncate_requirement_lists(
 }
 fn unsafe_field(field: &str) -> SkillPreviewBuildError {
     SkillPreviewBuildError::UnsafeProjection(format!("{field} is not safe to project"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use zen_agent_domain::{
+        SkillPackageConditionSummary, SkillPackageFormat, SkillPackageMetadata,
+        SkillPackageReadiness, SkillPackageScanReport, SkillPackageSource,
+    };
+
+    fn package_with_required_references(required: Vec<String>) -> SkillPackageDescriptor {
+        SkillPackageDescriptor {
+            metadata: SkillPackageMetadata {
+                name: "skill.test".to_owned(),
+                description: "Test package.".to_owned(),
+                version: "1.0.0".to_owned(),
+                category: "test".to_owned(),
+                tags: vec![],
+            },
+            source: SkillPackageSource {
+                kind: SkillPackageSourceKind::Workspace,
+                root_label: "workspace".to_owned(),
+                relative_package_path: Some("skills/test".to_owned()),
+            },
+            format: SkillPackageFormat::DirectorySkillPackage,
+            conditions: SkillPackageConditionSummary::default(),
+            readiness: SkillPackageReadiness {
+                required_environment_variables: vec![],
+                required_config_keys: vec![],
+                required_references: required,
+            },
+            context_blocks: vec![],
+            linked_files: vec![],
+            scan: SkillPackageScanReport {
+                verdict: SkillPackageScanVerdict::Allow,
+                reasons: vec![],
+            },
+            is_attachable: true,
+            may_be_runtime_owner: false,
+        }
+    }
+
+    #[test]
+    fn package_content_hash_changes_when_required_references_change() {
+        let baseline = derive_package_content_hash_v2(&package_with_required_references(vec![]));
+        let with_required = derive_package_content_hash_v2(&package_with_required_references(
+            vec!["references/guide.md".to_owned()],
+        ));
+        assert_ne!(baseline, with_required);
+    }
 }

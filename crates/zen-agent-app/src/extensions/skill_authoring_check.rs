@@ -292,7 +292,8 @@ fn map_diagnostic_reason(value: SkillAuthoringDiagnosticReasonCode) -> SkillAuth
         SkillAuthoringDiagnosticReasonCode::SkillMdMissing
         | SkillAuthoringDiagnosticReasonCode::SkillMdFrontmatterInvalid
         | SkillAuthoringDiagnosticReasonCode::SkillMetadataMissing
-        | SkillAuthoringDiagnosticReasonCode::SkillDescriptionMissing => {
+        | SkillAuthoringDiagnosticReasonCode::SkillDescriptionMissing
+        | SkillAuthoringDiagnosticReasonCode::RequiredReferenceMissing => {
             SkillAuthoringIssueCode::MetadataMissing
         }
         SkillAuthoringDiagnosticReasonCode::SkillStableNameInvalid => {
