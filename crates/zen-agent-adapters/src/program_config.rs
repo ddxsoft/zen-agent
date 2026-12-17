@@ -12,9 +12,8 @@ use async_trait::async_trait;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use zen_agent_domain::{
-    ExecutionOrigin, ProgramContractSpec, ProgramEnvelopeMode, ProgramOutcome,
-    ProgramRegistration, ProgramRegistryDiagnostic, ProgramRegistrySnapshot,
-    ProgramSubcommandClass, SecurityDigest,
+    ExecutionOrigin, ProgramContractSpec, ProgramEnvelopeMode, ProgramOutcome, ProgramRegistration,
+    ProgramRegistryDiagnostic, ProgramRegistrySnapshot, ProgramSubcommandClass, SecurityDigest,
 };
 use zen_agent_ports::ProgramRegistryPort;
 
@@ -637,18 +636,18 @@ fn validate_program_entry(
         ));
     }
     for arg in &entry.prepend_args {
-        if arg.is_empty()
-            || arg.len() > MAX_PREPEND_ARG_BYTES
-            || arg.chars().any(char::is_control)
+        if arg.is_empty() || arg.len() > MAX_PREPEND_ARG_BYTES || arg.chars().any(char::is_control)
         {
             return Err(fail(
                 "program.config.prepend_args_invalid",
                 "prepend_args item must be control-free and 1..=256 bytes",
             ));
         }
-        if entry.denied_flags.iter().any(|denied| {
-            arg == denied || arg.starts_with(&format!("{denied}="))
-        }) {
+        if entry
+            .denied_flags
+            .iter()
+            .any(|denied| arg == denied || arg.starts_with(&format!("{denied}=")))
+        {
             return Err(fail(
                 "program.config.prepend_args_invalid",
                 "prepend_args contains a denied flag",
@@ -861,9 +860,8 @@ fn validate_program_entry(
         }
     }
 
-    let contract = validate_contract(entry.contract).map_err(|msg| {
-        fail("program.config.contract_invalid", msg)
-    })?;
+    let contract = validate_contract(entry.contract)
+        .map_err(|msg| fail("program.config.contract_invalid", msg))?;
 
     let mut exit_codes = BTreeMap::new();
     for (code_str, outcome_str) in entry.exit_codes {
@@ -963,13 +961,19 @@ fn validate_contract(
     }
     for code in &raw.stop_blocker_codes {
         if code.is_empty() || code.len() > 128 || code.chars().any(char::is_control) {
-            return Err("contract.stop_blocker_codes entries must be non-empty control-free strings");
+            return Err(
+                "contract.stop_blocker_codes entries must be non-empty control-free strings",
+            );
         }
     }
     if raw.expected_schema_prefix.is_some() && raw.expected_schema_version.is_some() {
         return Err("configure only one of expected_schema_version and expected_schema_prefix");
     }
-    if let Some(version) = raw.expected_schema_version.as_ref().or(raw.expected_schema_prefix.as_ref()) {
+    if let Some(version) = raw
+        .expected_schema_version
+        .as_ref()
+        .or(raw.expected_schema_prefix.as_ref())
+    {
         if raw.schema_version_pointer.is_none() {
             return Err("an expected contract schema requires contract.schema_version_pointer");
         }
@@ -1199,9 +1203,9 @@ fn is_valid_secret_ref(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 128
         && !value.contains("..")
-        && value
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'.' | b'_' | b'-'))
+        && value.bytes().all(|b| {
+            b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'.' | b'_' | b'-')
+        })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -1328,25 +1332,42 @@ pub fn refresh_program_digest_in_toml(
         new_sha256,
         changed,
         toml_path: toml_path.display().to_string(),
-        restart_notice: "Restart zen-personal daemon for the updated executable digest to take effect.".to_owned(),
+        restart_notice:
+            "Restart zen-personal daemon for the updated executable digest to take effect."
+                .to_owned(),
     })
 }
 
-fn parse_schema_subcommand_path(entry: &serde_json::Map<String, serde_json::Value>) -> Result<String> {
-    let raw = match entry.get("path").or_else(|| entry.get("name")) {
+fn parse_schema_subcommand_path(
+    entry: &serde_json::Map<String, serde_json::Value>,
+) -> Result<Option<String>> {
+    let raw = match entry
+        .get("path")
+        .or_else(|| entry.get("name"))
+        .or_else(|| entry.get("commandPath"))
+    {
         Some(serde_json::Value::String(text)) => text.clone(),
         Some(serde_json::Value::Array(items)) => items
             .iter()
             .map(|item| {
-                item.as_str()
-                    .map(str::to_owned)
-                    .ok_or_else(|| anyhow::anyhow!("schema command path array must contain strings"))
+                item.as_str().map(str::to_owned).ok_or_else(|| {
+                    anyhow::anyhow!("schema command path array must contain strings")
+                })
             })
             .collect::<Result<Vec<_>>>()?
             .join(" "),
-        _ => anyhow::bail!("schema command entry missing string/array `path` or `name`"),
+        _ => anyhow::bail!(
+            "schema command entry missing string/array `path`, `name`, or `commandPath`"
+        ),
     };
+    if raw
+        .split_ascii_whitespace()
+        .any(|token| token.starts_with('-'))
+    {
+        return Ok(None);
+    }
     normalize_subcommand_key(&raw)
+        .map(Some)
         .ok_or_else(|| anyhow::anyhow!("schema command `{raw}` is not a valid subcommand"))
 }
 
@@ -1398,10 +1419,22 @@ fn parse_schema_side_effect_class(
                 }
                 return Ok(if is_write { "write" } else { "read" });
             }
-            _ => anyhow::bail!(
-                "schema command `{command_name}` has invalid sideEffects field"
-            ),
+            _ => anyhow::bail!("schema command `{command_name}` has invalid sideEffects field"),
         }
+    }
+    if let Some(raw) = entry.get("sideEffect") {
+        return match raw {
+            serde_json::Value::String(text) => match text.trim().to_ascii_lowercase().as_str() {
+                "none" | "read" | "read_only" | "readonly" | "preview" => Ok("read"),
+                "write" | "mutating" | "external_write" | "state_changing" | "local_write"
+                | "commit" | "approve" | "generate" | "delete" | "orchestrate" => Ok("write"),
+                other => anyhow::bail!(
+                    "schema command `{command_name}` has unrecognized sideEffect `{other}`"
+                ),
+            },
+            serde_json::Value::Bool(mutating) => Ok(if *mutating { "write" } else { "read" }),
+            _ => anyhow::bail!("schema command `{command_name}` has invalid sideEffect field"),
+        };
     }
     if let Some(mutating) = entry.get("mutating").and_then(serde_json::Value::as_bool) {
         return Ok(if mutating { "write" } else { "read" });
@@ -1413,7 +1446,9 @@ fn parse_schema_side_effect_class(
     {
         return Ok(if read_only { "read" } else { "write" });
     }
-    anyhow::bail!("schema command `{command_name}` lacks classification/sideEffects/mutating/readOnly")
+    anyhow::bail!(
+        "schema command `{command_name}` lacks classification/sideEffects/mutating/readOnly"
+    )
 }
 
 /// Validates a declared `[programs.<program_id>].subcommands` map against a
@@ -1466,14 +1501,19 @@ pub fn validate_program_against_schema(
         .and_then(serde_json::Value::as_array)
         .or_else(|| schema_json.as_array())
         .ok_or_else(|| anyhow::anyhow!("schema JSON must contain a `commands` array"))?;
-    anyhow::ensure!(!commands.is_empty(), "schema `commands` array must not be empty");
+    anyhow::ensure!(
+        !commands.is_empty(),
+        "schema `commands` array must not be empty"
+    );
 
     let mut schema_map: BTreeMap<String, &'static str> = BTreeMap::new();
     for item in commands {
         let obj = item
             .as_object()
             .ok_or_else(|| anyhow::anyhow!("schema command entry must be a JSON object"))?;
-        let name = parse_schema_subcommand_path(obj)?;
+        let Some(name) = parse_schema_subcommand_path(obj)? else {
+            continue;
+        };
         let expected = parse_schema_side_effect_class(obj, &name)?;
         if schema_map.insert(name.clone(), expected).is_some() {
             anyhow::bail!("duplicate schema subcommand `{name}`");

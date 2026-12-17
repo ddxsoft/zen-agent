@@ -10,9 +10,7 @@ use zen_agent_cli::output::{
     encode_result, format_program_digest_refresh, format_program_runs, format_program_runs_json,
     format_program_schema_validation, program_runs_json_data,
 };
-use zen_agent_cli::program_ops::{
-    refresh_program_digest_in_toml, validate_program_against_schema,
-};
+use zen_agent_cli::program_ops::{refresh_program_digest_in_toml, validate_program_against_schema};
 
 fn sha256_prefixed(bytes: &[u8]) -> String {
     let mut hasher = Sha256::new();
@@ -163,10 +161,7 @@ prepend_args = ["--json"]
     );
     assert_eq!(anim["display_name"].as_str(), Some("Animation CLI"));
     assert_eq!(anim["timeout_secs"].as_integer(), Some(30));
-    assert_eq!(
-        anim["subcommands"]["shot generate"].as_str(),
-        Some("write")
-    );
+    assert_eq!(anim["subcommands"]["shot generate"].as_str(), Some("write"));
 
     // Unregistered program_id fails closed.
     assert!(
@@ -298,6 +293,43 @@ fn validate_program_against_schema_detects_classification_conflict_and_passes_va
     let dup_schema_err = validate_program_against_schema(&good_toml, "anim", &dup_schema)
         .expect_err("duplicate schema subcommands must fail");
     assert!(dup_schema_err.to_string().contains("duplicate"));
+}
+
+#[test]
+fn validate_program_against_schema_accepts_command_path_and_single_side_effect_shape() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let schema_path = dir.path().join("command-schema.json");
+    fs::write(
+        &schema_path,
+        serde_json::json!({
+            "commands": [
+                {"commandPath": "doctor", "sideEffect": "read"},
+                {"commandPath": "operation reconcile", "sideEffect": "read"},
+                {"commandPath": "pipeline recover", "sideEffect": "commit"},
+                {"commandPath": "workspace push --preview", "sideEffect": "preview"},
+                {"commandPath": "workspace push --plan", "sideEffect": "commit"}
+            ]
+        })
+        .to_string(),
+    )
+    .expect("write schema json");
+    let toml_path = dir.path().join("programs.toml");
+    fs::write(
+        &toml_path,
+        r#"
+[programs.anim.subcommands]
+"doctor" = "read"
+"operation reconcile" = "write"
+"pipeline recover" = "write"
+"#,
+    )
+    .expect("write toml");
+    let report = validate_program_against_schema(&toml_path, "anim", &schema_path)
+        .expect("real schema shape parses");
+    assert!(report.ok, "{report:?}");
+    assert!(report.extra_in_schema.is_empty(), "{report:?}");
+    assert!(report.missing_in_schema.is_empty(), "{report:?}");
+    assert!(report.classification_conflicts.is_empty(), "{report:?}");
 }
 
 #[test]

@@ -60,6 +60,7 @@ mod mcp_stdio_session;
 mod policy;
 #[cfg(any(feature = "core-runtime", feature = "program-config"))]
 mod program_config;
+#[cfg(feature = "core-runtime")]
 mod program_output_artifact_store;
 #[cfg(feature = "core-runtime")]
 mod program_secret_store;

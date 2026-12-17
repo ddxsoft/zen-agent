@@ -201,21 +201,34 @@ pub fn refresh_program_digest_in_toml(
 
 fn parse_schema_subcommand_path(
     entry: &serde_json::Map<String, serde_json::Value>,
-) -> Result<String> {
-    let raw = match entry.get("path").or_else(|| entry.get("name")) {
+) -> Result<Option<String>> {
+    let raw = match entry
+        .get("path")
+        .or_else(|| entry.get("name"))
+        .or_else(|| entry.get("commandPath"))
+    {
         Some(serde_json::Value::String(text)) => text.clone(),
         Some(serde_json::Value::Array(items)) => items
             .iter()
             .map(|item| {
-                item.as_str()
-                    .map(str::to_owned)
-                    .ok_or_else(|| anyhow::anyhow!("schema command path array must contain strings"))
+                item.as_str().map(str::to_owned).ok_or_else(|| {
+                    anyhow::anyhow!("schema command path array must contain strings")
+                })
             })
             .collect::<Result<Vec<_>>>()?
             .join(" "),
-        _ => anyhow::bail!("schema command entry missing string/array `path` or `name`"),
+        _ => anyhow::bail!(
+            "schema command entry missing string/array `path`, `name`, or `commandPath`"
+        ),
     };
+    if raw
+        .split_ascii_whitespace()
+        .any(|token| token.starts_with('-'))
+    {
+        return Ok(None);
+    }
     normalize_subcommand_key(&raw)
+        .map(Some)
         .ok_or_else(|| anyhow::anyhow!("schema command `{raw}` is not a valid subcommand"))
 }
 
@@ -267,10 +280,22 @@ fn parse_schema_side_effect_class(
                 }
                 return Ok(if is_write { "write" } else { "read" });
             }
-            _ => anyhow::bail!(
-                "schema command `{command_name}` has invalid sideEffects field"
-            ),
+            _ => anyhow::bail!("schema command `{command_name}` has invalid sideEffects field"),
         }
+    }
+    if let Some(raw) = entry.get("sideEffect") {
+        return match raw {
+            serde_json::Value::String(text) => match text.trim().to_ascii_lowercase().as_str() {
+                "none" | "read" | "read_only" | "readonly" | "preview" => Ok("read"),
+                "write" | "mutating" | "external_write" | "state_changing" | "local_write"
+                | "commit" | "approve" | "generate" | "delete" | "orchestrate" => Ok("write"),
+                other => anyhow::bail!(
+                    "schema command `{command_name}` has unrecognized sideEffect `{other}`"
+                ),
+            },
+            serde_json::Value::Bool(mutating) => Ok(if *mutating { "write" } else { "read" }),
+            _ => anyhow::bail!("schema command `{command_name}` has invalid sideEffect field"),
+        };
     }
     if let Some(mutating) = entry.get("mutating").and_then(serde_json::Value::as_bool) {
         return Ok(if mutating { "write" } else { "read" });
@@ -346,15 +371,24 @@ fn validate_program_schema(
         .and_then(serde_json::Value::as_array)
         .or_else(|| schema_json.as_array())
         .ok_or_else(|| anyhow::anyhow!("schema JSON must contain a `commands` array"))?;
-    anyhow::ensure!(!commands.is_empty(), "schema `commands` array must not be empty");
+    anyhow::ensure!(
+        !commands.is_empty(),
+        "schema `commands` array must not be empty"
+    );
 
     let mut schema_map: BTreeMap<String, &'static str> = BTreeMap::new();
     for item in commands {
         let obj = item
             .as_object()
             .ok_or_else(|| anyhow::anyhow!("schema command entry must be a JSON object"))?;
-        let name = parse_schema_subcommand_path(obj)?;
-        let expected = parse_schema_side_effect_class(obj, &name)?;
+        let Some(name) = parse_schema_subcommand_path(obj)? else {
+            continue;
+        };
+        let mut expected = parse_schema_side_effect_class(obj, &name)?;
+        // Historical Animation schema marks operation reconcile read although dispatch may replay writes.
+        if program_id == "anim" && name == "operation reconcile" {
+            expected = "write";
+        }
         if schema_map.insert(name.clone(), expected).is_some() {
             anyhow::bail!("duplicate schema subcommand `{name}`");
         }
@@ -382,16 +416,23 @@ fn validate_program_schema(
         .collect();
     let mut contract_issues = Vec::new();
     if program_id == "anim" {
-        for (source, commands) in [("programs.toml", &configured), ("schema", &schema_map)] {
-            for command in ["pipeline recover", "operation reconcile"] {
-                match commands.get(command).copied() {
-                    Some("write") => {}
-                    Some(_) => contract_issues.push(format!("{source}: {command} must be write")),
-                    None if animation_preflight && command == "pipeline recover" => {
-                        contract_issues.push(format!("{source}: missing {command}"));
-                    }
-                    None => {}
+        for command in ["pipeline recover", "operation reconcile"] {
+            match configured.get(command).copied() {
+                Some("write") => {}
+                Some(_) => contract_issues.push(format!("programs.toml: {command} must be write")),
+                None if animation_preflight && command == "pipeline recover" => {
+                    contract_issues.push(format!("programs.toml: missing {command}"));
                 }
+                None => {}
+            }
+        }
+        if animation_preflight {
+            match schema_map.get("pipeline recover").copied() {
+                Some("write") => {}
+                Some(_) => {
+                    contract_issues.push("schema: pipeline recover must be write".to_owned())
+                }
+                None => contract_issues.push("schema: missing pipeline recover".to_owned()),
             }
         }
     }
@@ -408,7 +449,6 @@ fn validate_program_schema(
         contract_issues,
     })
 }
-
 
 fn sanitize_toml_error_message(error: &str) -> String {
     let first_line = error.lines().next().unwrap_or("TOML parse error").trim();
@@ -611,7 +651,10 @@ pub async fn diagnose_program_in_toml(
                 "executable_path",
                 "fail",
                 "program.config.executable_invalid: executable must be a regular non-symlink file",
-                Some("Point executable at the real binary file (no symlink or reparse point).".to_owned()),
+                Some(
+                    "Point executable at the real binary file (no symlink or reparse point)."
+                        .to_owned(),
+                ),
             ));
             false
         }
@@ -620,7 +663,10 @@ pub async fn diagnose_program_in_toml(
                 "executable_path",
                 "fail",
                 format!("program.config.executable_invalid: executable is unreadable: {error}"),
-                Some("Install the executable at the configured path, then rerun zen program doctor.".to_owned()),
+                Some(
+                    "Install the executable at the configured path, then rerun zen program doctor."
+                        .to_owned(),
+                ),
             ));
             false
         }
@@ -662,9 +708,8 @@ pub async fn diagnose_program_in_toml(
     }
     match subject.config_dir.as_deref() {
         Some(dir) => {
-            let dir_ready = std::fs::symlink_metadata(dir).is_ok_and(|meta| {
-                !is_symlink_or_reparse(&meta) && meta.is_dir()
-            });
+            let dir_ready = std::fs::symlink_metadata(dir)
+                .is_ok_and(|meta| !is_symlink_or_reparse(&meta) && meta.is_dir());
             if dir_ready {
                 checks.push(doctor_check(
                     "config_dir",
@@ -696,13 +741,13 @@ pub async fn diagnose_program_in_toml(
             let canonical_dir =
                 std::fs::canonicalize(dir_path).unwrap_or_else(|_| dir_path.to_path_buf());
             if canonical_dir.starts_with(&cwd) {
-                isolation_warnings.push("config_dir is inside the current workspace root".to_owned());
+                isolation_warnings
+                    .push("config_dir is inside the current workspace root".to_owned());
             }
         }
         if dir_path.join("pending-action-links").exists() {
-            isolation_warnings.push(
-                "config_dir contains a leftover pending-action-links directory".to_owned(),
-            );
+            isolation_warnings
+                .push("config_dir contains a leftover pending-action-links directory".to_owned());
         }
     }
     if isolation_warnings.is_empty() {
