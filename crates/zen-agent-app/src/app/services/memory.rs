@@ -597,6 +597,8 @@ fn build_memory_snapshot(memory: MemoryRecord) -> MemorySnapshot {
     MemorySnapshot {
         memory_id: memory.memory_id.0.to_string(),
         scope: memory.scope.as_str().to_owned(),
+        authority_level: memory.authority_level.as_str().to_owned(),
+        external_scope: memory.external_scope,
         workspace_id: memory.workspace_id,
         session_id: memory.session_id.map(|id| id.0.to_string()),
         source_task_id: memory.source_task_id.map(|id| id.0.to_string()),
