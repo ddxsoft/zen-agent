@@ -592,6 +592,7 @@ impl MemoryStorePort for SqliteRuntimeStateStore {
             FROM memories
             WHERE owner_id = ?2
               AND scope = 'USER'
+              AND external_scope IS NULL
               AND (
                   ?1 = ''
                   OR SUBSTR(CAST(title AS BLOB), 1, LENGTH(CAST(?1 AS BLOB))) = CAST(?1 AS BLOB)
@@ -676,13 +677,17 @@ impl MemoryStorePort for SqliteRuntimeStateStore {
     }
 
     async fn count_memories_for_recall(&self, query: &MemoryRecallQuery) -> Result<u32> {
-        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM memories WHERE owner_id=?6 AND ((?3 = 1 AND scope = 'USER') OR (?4 = 1 AND scope = 'WORKSPACE' AND workspace_id = ?1) OR (?5 = 1 AND scope = 'SESSION' AND workspace_id = ?1 AND session_id = ?2))")
+        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM memories WHERE owner_id=?6 AND ((?3 = 1 AND scope = 'USER') OR (?4 = 1 AND scope = 'WORKSPACE' AND workspace_id = ?1) OR (?5 = 1 AND scope = 'SESSION' AND workspace_id = ?1 AND session_id = ?2)) AND ((?7 = 1 AND external_scope IS NULL) OR (?7 = 0 AND (external_scope IS NULL OR external_scope = ?8)))")
             .bind(&query.workspace_id)
             .bind(query.session_id.as_ref().map(|id| id.0.to_string()))
             .bind(query.scopes.contains(&MemoryScope::User))
             .bind(query.scopes.contains(&MemoryScope::Workspace))
             .bind(query.scopes.contains(&MemoryScope::Session))
-            .bind(query.owner_id.0.to_string()).fetch_one(&self.pool).await?;
+            .bind(query.owner_id.0.to_string())
+            .bind(query.external_scope.is_none())
+            .bind(query.external_scope.as_deref())
+            .fetch_one(&self.pool)
+            .await?;
         Ok(u32::try_from(count).unwrap_or(u32::MAX))
     }
 }
@@ -1024,13 +1029,15 @@ impl MemoryVectorIndexPort for SqliteRuntimeStateStore {
         let rows = tokio::time::timeout(
             RAW_RECALL_IO_TIMEOUT,
             sqlx::query(
-                "SELECT m.*, v.index_revision, v.content_terms, v.source_digest FROM memory_vector_index v JOIN memories m ON v.memory_id = m.memory_id AND v.scope = m.scope AND v.workspace_id IS m.workspace_id WHERE m.owner_id=?5 AND ((?2 = 1 AND m.scope = 'USER') OR (?3 = 1 AND m.scope = 'WORKSPACE' AND m.workspace_id = ?1)) ORDER BY m.memory_id ASC LIMIT ?4",
+                "SELECT m.*, v.index_revision, v.content_terms, v.source_digest FROM memory_vector_index v JOIN memories m ON v.memory_id = m.memory_id AND v.scope = m.scope AND v.workspace_id IS m.workspace_id WHERE m.owner_id=?5 AND ((?2 = 1 AND m.scope = 'USER') OR (?3 = 1 AND m.scope = 'WORKSPACE' AND m.workspace_id = ?1)) AND ((?6 = 1 AND m.external_scope IS NULL) OR (?6 = 0 AND (m.external_scope IS NULL OR m.external_scope = ?7))) ORDER BY m.memory_id ASC LIMIT ?4",
             )
             .bind(&request.query.workspace_id)
             .bind(request.query.scopes.contains(&MemoryScope::User))
             .bind(request.query.scopes.contains(&MemoryScope::Workspace))
             .bind(RAW_VECTOR_SCAN_LIMIT.saturating_add(1) as i64)
             .bind(request.query.owner_id.0.to_string())
+            .bind(request.query.external_scope.is_none())
+            .bind(request.query.external_scope.as_deref())
             .fetch_all(&self.pool),
         )
         .await
@@ -1043,6 +1050,12 @@ impl MemoryVectorIndexPort for SqliteRuntimeStateStore {
         let mut hits = Vec::new();
         for row in rows.into_iter().take(RAW_VECTOR_SCAN_LIMIT) {
             let record = map_memory_row_ref(&row)?;
+            if !zen_agent_domain::external_scope_matches(
+                record.external_scope.as_deref(),
+                request.query.external_scope.as_deref(),
+            ) {
+                continue;
+            }
             let source_digest = row.get::<Option<String>, _>("source_digest");
             if source_digest.as_deref()
                 != Some(zen_agent_domain::memory_vector_source_digest(&record).as_str())
@@ -2212,16 +2225,12 @@ fn map_memory_row_ref(row: &sqlx::sqlite::SqliteRow) -> Result<MemoryRecord> {
         created_at: parse_timestamp(row.get::<&str, _>("created_at"))?,
         updated_at: parse_timestamp(row.get::<&str, _>("updated_at"))?,
         authority_level: row
-            .try_get::<Option<String>, _>("authority_level")
-            .ok()
-            .flatten()
-            .map(|value| zen_agent_domain::MemoryAuthorityLevel::parse_canonical(&value))
+            .get::<Option<String>, _>("authority_level")
+            .as_deref()
+            .map(zen_agent_domain::MemoryAuthorityLevel::parse_canonical)
             .transpose()?
             .unwrap_or_default(),
-        external_scope: row
-            .try_get::<Option<String>, _>("external_scope")
-            .ok()
-            .flatten(),
+        external_scope: row.get::<Option<String>, _>("external_scope"),
     })
 }
 

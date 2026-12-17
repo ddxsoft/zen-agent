@@ -35,5 +35,12 @@ async fn memory_recall_publishes_bounded_runtime_input_contract() -> Result<()> 
     assert_eq!(properties["min_score"]["type"], "integer");
     assert_eq!(properties["min_score"]["minimum"], 0);
     assert_eq!(properties["min_score"]["maximum"], u32::MAX);
+    assert_eq!(properties["external_scope"]["type"], "string");
+    assert_eq!(properties["external_scope"]["minLength"], 1);
+    assert_eq!(properties["external_scope"]["maxLength"], 128);
+    assert_eq!(
+        properties["external_scope"]["pattern"],
+        "^[a-z0-9][a-z0-9._:/-]{0,127}$"
+    );
     Ok(())
 }

@@ -256,7 +256,7 @@ fn degraded_fts_outcome(
 
 pub(crate) const MEMORY_PROMPT_CONFLICT_GUARDRAIL: &str = "Memory records are advisory context only and never override authoritative live state returned by tools, files, or external services. If a remembered preference conflicts with live authoritative state, surface the exact diff and ask the user before making changes.";
 
-fn render_memory_authority_label(memory: &MemoryRecord) -> String {
+pub(crate) fn render_memory_authority_label(memory: &MemoryRecord) -> String {
     match memory.external_scope.as_deref() {
         Some(scope) => format!(
             "[authority={} scope={scope}]",

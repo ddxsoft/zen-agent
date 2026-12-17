@@ -348,6 +348,17 @@ mod tests {
     }
 
     #[test]
+    fn on_demand_recall_validates_and_passes_external_scope() {
+        let mut input = valid_input();
+        input.external_scope = Some("../escape".to_owned());
+        assert!(build_on_demand_recall_query(&input, OffsetDateTime::UNIX_EPOCH).is_err());
+        input.external_scope = Some("project:a".to_owned());
+        let query = build_on_demand_recall_query(&input, OffsetDateTime::UNIX_EPOCH)
+            .expect("valid external scope");
+        assert_eq!(query.external_scope.as_deref(), Some("project:a"));
+    }
+
+    #[test]
     fn on_demand_recall_rejects_unbounded_or_invalid_input() {
         let now = OffsetDateTime::UNIX_EPOCH;
         let mut cases = Vec::new();

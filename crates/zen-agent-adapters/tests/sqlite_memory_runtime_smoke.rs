@@ -382,6 +382,53 @@ async fn memory_external_scope_isolates_all_recall_channels_and_listing() -> Res
         .collect();
     resolved_ids.sort();
     assert_eq!(resolved_ids, expected_ids);
+    assert_eq!(
+        store.count_memories_for_recall(&unscoped_query).await?,
+        1
+    );
+    assert_eq!(store.count_memories_for_recall(&scoped_query).await?, 2);
+
+    store
+        .rebuild_committed_memory_vectors(&local_vector_scope("default"))
+        .await?;
+    let unscoped_vector = store
+        .load_vector_recall_channel(
+            RecallChannelRequest::for_query(unscoped_query.clone()),
+            &local_vector_query_context(),
+        )
+        .await?;
+    assert_eq!(unscoped_vector.hits.len(), 1);
+    assert_eq!(unscoped_vector.hits[0].identity.0, unscoped.memory_id);
+    let scoped_vector = store
+        .load_vector_recall_channel(
+            RecallChannelRequest::for_query(scoped_query.clone()),
+            &local_vector_query_context(),
+        )
+        .await?;
+    let mut vector_ids: Vec<_> = scoped_vector
+        .hits
+        .iter()
+        .map(|hit| hit.identity.0 .0.to_string())
+        .collect();
+    vector_ids.sort();
+    assert_eq!(vector_ids, expected_ids);
+    Ok(())
+}
+
+#[tokio::test]
+async fn memory_title_prefix_working_query_excludes_external_scoped_records() -> Result<()> {
+    let store = SqliteRuntimeStateStore::connect(&temp_sqlite_database_url("working-scope"))
+        .await?;
+    let unscoped = make_user_memory("wm:unscoped", "shared preference");
+    let mut scoped = make_user_memory("wm:scoped", "project preference");
+    scoped.external_scope = Some("project:a".to_owned());
+    store.create_memory(unscoped.clone()).await?;
+    store.create_memory(scoped).await?;
+    let records = store
+        .list_user_memories_by_title_prefix("default", None, "wm:")
+        .await?;
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].memory_id, unscoped.memory_id);
     Ok(())
 }
 

@@ -230,7 +230,11 @@ impl PromptContextService {
                 OPTIONAL_RECALL_TIMEOUT,
                 self.deps
                     .memories
-                    .list_memories_for_context(&query.workspace_id, query.session_id.as_ref()),
+                    .list_memories_for_context_scoped(
+                        &query.workspace_id,
+                        query.session_id.as_ref(),
+                        query.external_scope.as_deref(),
+                    ),
             )
             .await
             {
@@ -1075,6 +1079,9 @@ impl PromptContextService {
             .into_iter()
             .filter(|record| record.scope == MemoryScope::User)
             .filter(|record| record.title.starts_with(prefix))
+            .filter(|record| {
+                zen_agent_domain::external_scope_matches(record.external_scope.as_deref(), None)
+            })
             .collect::<Vec<_>>();
         candidates.sort_by(|left, right| {
             right
@@ -1424,7 +1431,12 @@ impl PromptContextService {
         let mut memories = Vec::new();
         for id in unique_ids {
             if let Some(memory) = by_id.remove(&id) {
-                if memory.workspace_id.as_deref() == Some(workspace_id) {
+                if memory.workspace_id.as_deref() == Some(workspace_id)
+                    && zen_agent_domain::external_scope_matches(
+                        memory.external_scope.as_deref(),
+                        None,
+                    )
+                {
                     memories.push(memory);
                 }
             }
@@ -3756,10 +3768,19 @@ mod tests {
             "Should be excluded".to_string(),
             OffsetDateTime::UNIX_EPOCH,
         );
+        let mut scoped_rule = MemoryRecord::new_workspace(
+            "workspace-1".to_string(),
+            "scoped-rule".to_string(),
+            "Scoped rule should be excluded from unscoped prompt".to_string(),
+            OffsetDateTime::UNIX_EPOCH,
+        );
+        scoped_rule.external_scope = Some("project:other".to_string());
         let mut query_ids = accepted_ids.clone();
         query_ids.push(accepted_ids[2].clone());
         query_ids.push(foreign.memory_id.clone());
+        query_ids.push(scoped_rule.memory_id.clone());
         memories.push(foreign);
+        memories.push(scoped_rule);
 
         let store = Arc::new(FakeMemoryStore {
             memories: memories.clone(),
@@ -3870,6 +3891,12 @@ mod tests {
             "fits budget".to_string(),
             t0 + time::Duration::seconds(5),
         );
+        let mut scoped_user = MemoryRecord::new_user(
+            "wm:scoped".to_string(),
+            "scoped working memory".to_string(),
+            t0 + time::Duration::seconds(40),
+        );
+        scoped_user.external_scope = Some("project:other".to_string());
 
         let store = Arc::new(FakeMemoryStore {
             memories: vec![
@@ -3879,6 +3906,7 @@ mod tests {
                 dup_new.clone(),
                 oversized,
                 fitting_later.clone(),
+                scoped_user,
             ],
             ..FakeMemoryStore::default()
         });
@@ -3920,6 +3948,10 @@ mod tests {
                 (fitting_later.memory_id.clone(), "fits budget"),
             ]
         );
+        assert!(data
+            .memories
+            .iter()
+            .all(|memory| memory.external_scope.is_none()));
         let expected_chars = (dup_new.title.len()
             + dup_new.content.len()
             + dup_new.memory_id.0.to_string().len()
