@@ -5121,6 +5121,21 @@ pub fn format_ops_metrics(report: &client::OpsMetricsReport) -> String {
         managed.async_promotions,
         managed.program_elapsed_ms_total,
     ));
+    for row in &report.by_skill_version {
+        let manifest_prefix = row.manifest_sha256.chars().take(19).collect::<String>();
+        output.push_str(&format!(
+            "  skill_version: {}@{} ({}) {}/{} tasks={} tokens={} succeeded={} failed_or_unknown={}\n",
+            row.skill_name,
+            row.package_version,
+            manifest_prefix,
+            row.provider,
+            row.model,
+            row.task_count,
+            row.total_tokens,
+            row.program_runs_succeeded,
+            row.program_runs_failed_or_unknown,
+        ));
+    }
     output.push_str(&format!("truncated={}\n", report.truncated));
     output
 }
@@ -5211,5 +5226,30 @@ mod ops_metrics_output_tests {
         assert_eq!(value["data"]["llm_usage"]["total_tokens"], 350);
         assert_eq!(value["data"]["managed_programs"]["recovered"], 1);
         Ok(())
+    }
+
+    #[test]
+    fn format_ops_metrics_renders_skill_version_attribution_rows() {
+        let mut report = sample_report();
+        report.by_skill_version = vec![zen_agent_domain::SkillVersionAttributionSummary {
+            skill_name: "reviewer".to_owned(),
+            package_version: "0.8.0".to_owned(),
+            manifest_sha256: "sha256:0123456789abcdef".to_owned(),
+            provider: "p1".to_owned(),
+            model: "m1".to_owned(),
+            task_count: 2,
+            total_tokens: 1200,
+            program_runs_succeeded: 1,
+            program_runs_failed_or_unknown: 1,
+        }];
+        let rendered = format_ops_metrics(&report);
+        assert!(
+            rendered.contains(
+                "skill_version: reviewer@0.8.0 (sha256:0123456789ab) p1/m1 tasks=2 tokens=1200 succeeded=1 failed_or_unknown=1"
+            ),
+            "{rendered}"
+        );
+        let empty = format_ops_metrics(&sample_report());
+        assert!(!empty.contains("skill_version:"), "{empty}");
     }
 }
