@@ -108,6 +108,7 @@ impl ToolService {
                 "elapsed_ms": elapsed_ms,
                 "progress_tail": progress_tail,
                 "throttled": throttled,
+                "content_trust": "untrusted_external_tool_output",
             }),
             AsyncProgramPollResult::Finished { result_json } => {
                 // The terminal projection is handed back verbatim so the model
@@ -119,6 +120,7 @@ impl ToolService {
                     "outcome": "finished",
                     "handle_id": input.handle_id,
                     "result": result,
+                    "content_trust": "untrusted_external_tool_output",
                 })
             }
         };

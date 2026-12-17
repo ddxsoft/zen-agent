@@ -590,6 +590,13 @@ fn fixed_program_result_envelope(
     if trim_fixed_program_link_fields(&mut out, budget) {
         changed = true;
     }
+    // Safety directives and the untrusted-content boundary marker are never
+    // trimmed or rewritten by any compaction stage.
+    for protected in ["stop_directive", "content_trust"] {
+        if let Some(value) = parsed.get(protected) {
+            out.insert(protected.to_owned(), value.clone());
+        }
+    }
 
     if changed {
         Some((
@@ -677,6 +684,20 @@ fn fixed_program_async_control_envelope(
         if let Some(serde_json::Value::Object(result)) = out.get_mut("result") {
             if trim_fixed_program_link_fields(result, budget) {
                 changed = true;
+            }
+        }
+    }
+    if let Some(value) = parsed.get("content_trust") {
+        out.insert("content_trust".to_owned(), value.clone());
+    }
+    if let (Some(parsed_result), Some(result)) = (
+        parsed.get("result").and_then(|value| value.as_object()),
+        out.get_mut("result")
+            .and_then(|value| value.as_object_mut()),
+    ) {
+        for protected in ["stop_directive", "content_trust"] {
+            if let Some(value) = parsed_result.get(protected) {
+                result.insert(protected.to_owned(), value.clone());
             }
         }
     }
@@ -2279,6 +2300,70 @@ mod tests {
             },
         )?;
         assert_eq!(res.projected_output_json, cancel);
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod v0303_tests {
+    use super::reduce_tool_output_projection;
+    use anyhow::Result;
+    use serde_json::json;
+    use zen_agent_domain::ContextReductionPolicy;
+
+    #[test]
+    fn fixed_program_result_retains_stop_directive_and_content_trust_under_tight_budget(
+    ) -> Result<()> {
+        let big = "x".repeat(150 * 1024);
+        let original = json!({
+            "contract_kind": "fixed_program_result/v1",
+            "program_id": "demo",
+            "outcome": "blocked",
+            "next_read": null,
+            "content_trust": "untrusted_external_tool_output",
+            "stop_directive": {
+                "must_stop": true,
+                "category": "blocker_stop",
+                "allowed_next_action": "report_and_wait_for_human",
+                "prohibit_write_suggestions": true,
+                "reason": "External program reported a configured stop blocker."
+            },
+            "stdout_prefix": big,
+            "stderr_tail": big,
+            "envelope": {
+                "status": "blocked",
+                "data": big,
+                "firstBlocker": {"code": "budget_overrun_frozen"}
+            },
+            "link": {
+                "schemaVersion": "animation.zen.link/v1",
+                "intentId": "intent_1",
+                "lastObservation": "blocked",
+                "nextRead": null,
+                "fields": {"pipelineId": "pipe_1", "huge": big}
+            },
+            "run_id": "run_1",
+            "intent_id": "intent_1",
+            "recovery_of": null,
+            "write_in_flight": false
+        });
+        let original_text = original.to_string();
+        let policy = ContextReductionPolicy {
+            new_reduction_stages_enabled: true,
+            tool_result_budget_bytes: 4096,
+            ..ContextReductionPolicy::default()
+        };
+        let (_, _, compacted, _) =
+            reduce_tool_output_projection("native.program.run", &original_text, &policy)?;
+        let value: serde_json::Value = serde_json::from_str(&compacted)?;
+        assert_eq!(value["stop_directive"]["must_stop"], true);
+        assert_eq!(
+            value["stop_directive"]["prohibit_write_suggestions"],
+            true
+        );
+        assert_eq!(value["stop_directive"]["category"], "blocker_stop");
+        assert_eq!(value["content_trust"], "untrusted_external_tool_output");
+        assert!(compacted.len() < original_text.len());
         Ok(())
     }
 }

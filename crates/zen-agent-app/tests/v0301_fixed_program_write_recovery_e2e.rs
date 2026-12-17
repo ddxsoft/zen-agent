@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use sqlx::{sqlite::SqliteConnectOptions, Connection, SqliteConnection};
@@ -2143,5 +2143,98 @@ async fn e2e_windows_action_link_and_pipeline_recover() -> Result<()> {
         .is_some_and(|action_id| action_id.starts_with("action_")));
     assert_eq!(recover_link["zenProgramRunId"], recover_run_id);
     assert_eq!(recover_link["revision"], 2);
+    Ok(())
+}
+
+#[tokio::test]
+async fn e2e_v0303_presigned_url_redaction_and_m7_budget_stop_directive() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let bin_dir = dir.path().join("bin");
+    let workspace = dir.path().join("workspace");
+    let profile_dir = dir.path().join("profile");
+    let db_dir = dir.path().join("db");
+    std::fs::create_dir_all(&bin_dir)?;
+    std::fs::create_dir_all(&profile_dir)?;
+    let exe = copy_fake_anim(&bin_dir, "anim");
+    let sha = sha256_file_hex(&exe);
+    let registration = write_recovery_program_toml("anim", "Fake Anim", &exe, &sha, 30, false, false)
+        .replace(
+            "denied_flags = [\"--endpoint\"",
+            "denied_flags = [\"--project\", \"--endpoint\"",
+        )
+        .replace(
+            "network = []",
+            "network = []\noffload_large_output = true\noutput_inline_budget_bytes = 4096\nprogram_output_offload_max_bytes = 16777216",
+        )
+        .replace(
+            "next_actions_pointer = \"/nextActions\"",
+            "next_actions_pointer = \"/nextActions\"\nunresolved_count_pointer = \"/data/unresolved\"\nblocker_code_pointer = \"/firstBlocker/code\"\nstop_blocker_codes = [\"execution_paused\", \"budget_exhausted\", \"budget_overrun_frozen\"]",
+        );
+    std::fs::write(profile_dir.join("programs.toml"), registration)?;
+    let app = build_personal_app(
+        &db_dir,
+        &profile_dir,
+        &workspace,
+        InMemoryProtectedSecretBackend::default(),
+    )
+    .await?;
+    let session = app.session().start_session().await?;
+    let session_rec = app
+        .session()
+        .get_session(session.session_id.clone())
+        .await?
+        .expect("started session");
+
+    let (_, _, output, err) = run_program(
+        &app,
+        &session.session_id,
+        local_ingress(),
+        json!({
+            "program_id": "anim",
+            "argv": ["doctor", "--emit-bytes", "200000", "--m7-budget-stop"]
+        }),
+        Some(ApprovalScope::Once),
+    )
+    .await?;
+    assert!(err.is_empty(), "{err}");
+    let output = output.expect("m7 output");
+    assert_eq!(output["contract_kind"], "fixed_program_result/v1");
+    assert_eq!(output["content_trust"], "untrusted_external_tool_output");
+    assert_eq!(output["stop_directive"]["must_stop"], true);
+    assert_eq!(output["stop_directive"]["prohibit_write_suggestions"], true);
+    assert_eq!(output["stop_directive"]["category"], "blocker_stop");
+    assert!(output["next_read"].is_null());
+    let projected_actions = output["envelope"]["nextActions"]
+        .as_array()
+        .expect("projected nextActions");
+    assert!(projected_actions.iter().all(|item| {
+        item["filtered_denied_flag"] == true
+    }));
+    let output_text = serde_json::to_string(&output)?;
+    assert!(!output_text.contains("LTAI5tXXXX"), "{output_text}");
+    assert!(!output_text.contains("abc%2Fdef%3D"), "{output_text}");
+    assert!(!output_text.contains("Signature=abc"), "{output_text}");
+    assert!(output_text.contains("Signature=[REDACTED]"));
+
+    let artifacts = output
+        .get("output_artifacts")
+        .filter(|value| value.is_object())
+        .expect("large output must be offloaded to an artifact");
+    let artifact_id = artifacts["artifact_id"]
+        .as_str()
+        .expect("artifact_id")
+        .to_owned();
+    let artifact_path = profile_dir
+        .join("runtime-outputs")
+        .join(&session_rec.workspace_id)
+        .join(&session.session_id)
+        .join(format!("{artifact_id}.stdout"));
+    let artifact_text = std::fs::read_to_string(&artifact_path)
+        .with_context(|| format!("read artifact {}", artifact_path.display()))?;
+    assert!(!artifact_text.contains("LTAI5tXXXX"));
+    assert!(!artifact_text.contains("abc%2Fdef%3D"));
+    assert!(!artifact_text.contains("Signature=abc"));
+    assert!(artifact_text.contains("Signature=[REDACTED]"));
+    assert!(artifact_text.contains("x-oss-process=video"));
     Ok(())
 }
