@@ -2984,3 +2984,248 @@ async fn e2e_v0304_auto_resume_delivery_failure_downgrades_and_releases_budget()
     );
     Ok(())
 }
+
+fn generic_pre_confirm_link_program_toml(
+    exe_path: &Path,
+    sha256: &str,
+    config_dir: &Path,
+) -> String {
+    let exe_lit = toml_str(&exe_path.to_string_lossy());
+    let config_lit = toml_str(&config_dir.to_string_lossy());
+    format!(
+        r#"
+[programs.gh]
+display_name = "GitHub CLI (generic pre_confirm_link)"
+executable = {exe_lit}
+executable_sha256 = "{sha256}"
+cwd_relative = "."
+allowed_origins = ["local_interactive"]
+config_dir = {config_lit}
+timeout_secs = 60
+max_output_bytes = 1048576
+max_stdin_bytes = 0
+max_file_size_bytes = 67108864
+prepend_args = []
+denied_flags = ["--endpoint", "--actor", "--context", "--config-dir", "--token", "--allow-insecure", "--insecure", "--api-key", "--password", "--hostname", "-H"]
+pass_env_allowlist = []
+network = []
+read_session_grant_allowed = true
+async_allowed = false
+offload_large_output = false
+trusted_session_eligible = false
+
+[programs.gh.env]
+GH_CONFIG_DIR = "{{config_dir}}"
+GH_PROBE_ACTOR = "probe_actor"
+GH_EXPECTED_VERSION = "9"
+
+[programs.gh.secret_env]
+GH_TOKEN = "github.token"
+
+[programs.gh.trace_env]
+intent_id = "ZEN_INTENT_ID"
+action_id = "ZEN_ACTION_ID"
+run_id = "ZEN_RUN_ID"
+
+[programs.gh.pre_confirm_link]
+enabled = true
+schema_version = "gh.zen.link/v1"
+run_selector_env = "GH_ACTION_RUN_ID"
+pending_dir = "pending-action-links"
+active_dir = "action-links"
+action_id_domain = "zen-agent/gh-action/v1"
+
+[programs.gh.pre_confirm_link.string_env_fields]
+actorRef = "env:GH_PROBE_ACTOR"
+
+[programs.gh.pre_confirm_link.u64_env_fields]
+expectedVersion = "GH_EXPECTED_VERSION"
+
+[programs.gh.subcommands]
+"issue list" = "read"
+"issue create" = "write"
+
+[programs.gh.contract]
+envelope_mode = "raw"
+
+[programs.gh.exit_codes]
+"0" = "succeeded"
+"1" = "failed"
+"2" = "invalid"
+"4" = "auth_denied"
+"#
+    )
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn e2e_v0304_generic_cli_uses_pre_confirm_link_and_trace_env_with_zero_hardcode() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let bin_dir = dir.path().join("bin");
+    let workspace = dir.path().join("workspace");
+    let profile_dir = dir.path().join("profile");
+    let config_dir = dir.path().join("gh-config");
+    let db_dir = dir.path().join("db");
+    std::fs::create_dir_all(&bin_dir)?;
+    std::fs::create_dir_all(&profile_dir)?;
+    std::fs::create_dir_all(&config_dir)?;
+    let exe = copy_fixture(compiled_fake_gh(), &bin_dir, "fake_gh");
+    let sha = sha256_file_hex(&exe);
+    std::fs::write(
+        profile_dir.join("programs.toml"),
+        generic_pre_confirm_link_program_toml(&exe, &sha, &config_dir),
+    )?;
+    assert_registry_ok(&profile_dir);
+
+    let secret_backend = InMemoryProtectedSecretBackend::default();
+    let resolver = ProtectedProgramSecretResolver::new(secret_backend.clone());
+    resolver.store_secret("github.token", GH_TOKEN_SENTINEL).await?;
+    let app = build_personal_app(&db_dir, &profile_dir, &workspace, secret_backend, None).await?;
+    let session = app.session().start_session().await?;
+    let ingress = local_ingress();
+
+    let submit_write = |intent_id: &'static str| {
+        let app = &app;
+        let session_id = session.session_id.clone();
+        let ingress = ingress.clone();
+        async move {
+            let prompt_text = format!(
+                "tool:native.program.run {}",
+                json!({
+                    "program_id": "gh",
+                    "argv": ["issue", "create", "--trace-probe", "--link-check"],
+                    "intent_id": intent_id
+                })
+            );
+            Box::pin(app.session().submit_prompt_from_ingress(
+                SubmitPromptInput {
+                    session_id,
+                    turn_id: None,
+                    prompt_text,
+                    skill_names: Vec::new(),
+                },
+                ingress,
+            ))
+            .await
+        }
+    };
+
+    // --- Pending link persisted before the approval card is shown. ------------
+    let pending = submit_write("intent_gh_denied").await?;
+    let request_id = pending
+        .approval_request_id
+        .clone()
+        .expect("generic write must require an approval request");
+    let pending_path = config_dir
+        .join("pending-action-links")
+        .join(format!("{request_id}.json"));
+    assert!(
+        pending_path.is_file(),
+        "pending link must be persisted before confirmation"
+    );
+    let pending_link: Value = serde_json::from_slice(&std::fs::read(&pending_path)?)?;
+    assert_eq!(pending_link["schemaVersion"], "gh.zen.link/v1");
+    assert_eq!(pending_link["intentId"], "intent_gh_denied");
+    assert_eq!(pending_link["actorRef"], "probe_actor");
+    assert_eq!(pending_link["expectedVersion"], 9);
+    assert_eq!(pending_link["revision"], 1);
+    assert!(pending_link["actionId"]
+        .as_str()
+        .is_some_and(|value| value.starts_with("action_")));
+    assert!(
+        !config_dir.join("action-links").exists(),
+        "pending link must not be active before approval"
+    );
+
+    // --- Denied approval activates nothing. -----------------------------------
+    Box::pin(app.task().respond_approval_from_ingress(
+        request_id,
+        "deny".to_owned(),
+        "operator denied generic link write".to_owned(),
+        RespondApprovalOptions::default(),
+        ingress.clone(),
+    ))
+    .await?;
+    assert!(
+        !config_dir.join("action-links").exists(),
+        "denied approval must never activate the generic action link"
+    );
+
+    // --- Approved write activates and injects trace_env + selector. -----------
+    let pending = submit_write("intent_gh_approved").await?;
+    let request_id = pending
+        .approval_request_id
+        .clone()
+        .expect("second generic write must require approval");
+    let pending_path = config_dir
+        .join("pending-action-links")
+        .join(format!("{request_id}.json"));
+    let pending_link: Value = serde_json::from_slice(&std::fs::read(&pending_path)?)?;
+    let expected_action_id = pending_link["actionId"]
+        .as_str()
+        .expect("pending actionId")
+        .to_owned();
+    let approved = Box::pin(app.task().respond_approval_from_ingress(
+        request_id.clone(),
+        "approve".to_owned(),
+        "operator approved generic link write".to_owned(),
+        RespondApprovalOptions {
+            requested_scope: Some(ApprovalScope::Once),
+            ..Default::default()
+        },
+        ingress,
+    ))
+    .await?;
+
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let output = loop {
+        if let Some(output) =
+            latest_tool_output(&app, &session.session_id, Some(&approved.task_id), "native.program.run")
+                .await?
+        {
+            break output;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "approved generic write must produce a tool projection"
+        );
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    };
+    assert_eq!(output["outcome"], "succeeded", "{output}");
+    let run_id = output["run_id"].as_str().expect("run_id").to_owned();
+    let stdout_prefix = output["stdout_prefix"]
+        .as_str()
+        .expect("raw contract must expose stdout_prefix");
+    assert!(
+        stdout_prefix.contains(&format!(
+            "trace_probe intent_id=intent_gh_approved action_id={expected_action_id} run_id={run_id} selector={run_id}"
+        )),
+        "trace_env and selector env must reach the child: {stdout_prefix}"
+    );
+    assert!(
+        stdout_prefix.contains("link_check=ok"),
+        "child must read the activated action link: {stdout_prefix}"
+    );
+    assert!(
+        stdout_prefix.contains("\"gh.zen.link/v1\"")
+            && stdout_prefix.contains("\"probe_actor\""),
+        "activated link must carry the generic schema and dynamic fields: {stdout_prefix}"
+    );
+    assert!(
+        !stdout_prefix.contains(GH_TOKEN_SENTINEL),
+        "child output must never leak the registered secret"
+    );
+
+    let active_path = config_dir
+        .join("action-links")
+        .join(format!("{run_id}.json"));
+    assert!(active_path.is_file(), "approved run must activate its action link");
+    let active: Value = serde_json::from_slice(&std::fs::read(&active_path)?)?;
+    assert_eq!(active["schemaVersion"], "gh.zen.link/v1");
+    assert_eq!(active["intentId"], "intent_gh_approved");
+    assert_eq!(active["actionId"], expected_action_id.as_str());
+    assert_eq!(active["zenProgramRunId"], run_id.as_str());
+    assert_eq!(active["revision"], 2);
+    assert_eq!(active["actorRef"], "probe_actor");
+    assert_eq!(active["expectedVersion"], 9);
+    Ok(())
+}

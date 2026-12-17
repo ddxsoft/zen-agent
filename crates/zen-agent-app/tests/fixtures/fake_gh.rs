@@ -49,7 +49,9 @@
 //! is never written to stdout or stderr ([REDACTED] / length only).
 
 use std::env;
+use std::fs;
 use std::io::{self, Write};
+use std::path::Path;
 use std::process;
 use std::thread;
 use std::time::Duration;
@@ -68,6 +70,8 @@ struct Options {
     hang_ms: u64,
     fail: bool,
     invalid: bool,
+    trace_probe: bool,
+    link_check: bool,
     title: Option<String>,
     body: Option<String>,
 }
@@ -103,6 +107,12 @@ fn parse_args(raw: &[String]) -> Result<Options, String> {
             idx += 1;
         } else if arg == "--unknown-flag-sentinel" || arg == "--json" {
             // Accepted no-ops: see the module docs.
+            idx += 1;
+        } else if arg == "--trace-probe" {
+            opts.trace_probe = true;
+            idx += 1;
+        } else if arg == "--link-check" {
+            opts.link_check = true;
             idx += 1;
         } else if let Some(val) = arg.strip_prefix("--title=") {
             opts.title = Some(val.to_owned());
@@ -362,7 +372,38 @@ fn main() {
         }
     }
 
-    write_stdout(&body);
+    let probe = if opts.trace_probe || opts.link_check {
+        let mut lines = String::new();
+        if opts.trace_probe {
+            lines.push_str(&format!(
+                "trace_probe intent_id={} action_id={} run_id={} selector={}\n",
+                env::var("ZEN_INTENT_ID").unwrap_or_default(),
+                env::var("ZEN_ACTION_ID").unwrap_or_default(),
+                env::var("ZEN_RUN_ID").unwrap_or_default(),
+                env::var("GH_ACTION_RUN_ID").unwrap_or_default(),
+            ));
+        }
+        if opts.link_check {
+            let selector = env::var("GH_ACTION_RUN_ID").unwrap_or_default();
+            let config_dir = env::var("GH_CONFIG_DIR").unwrap_or_default();
+            let path = Path::new(&config_dir)
+                .join("action-links")
+                .join(format!("{selector}.json"));
+            match fs::read_to_string(&path) {
+                Ok(raw) => lines.push_str(&format!(
+                    "link_check=ok selector_len={} raw={}\n",
+                    selector.len(),
+                    raw.replace('\n', " ")
+                )),
+                Err(_) => lines.push_str("link_check=missing\n"),
+            }
+        }
+        lines
+    } else {
+        String::new()
+    };
+
+    write_stdout(&format!("{body}{probe}"));
     write_bulk(opts.emit_bytes);
     process::exit(0);
 }
