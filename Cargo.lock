@@ -6189,6 +6189,7 @@ dependencies = [
  "zen-agent-adapters",
  "zen-agent-client",
  "zen-agent-core",
+ "zen-agent-domain",
  "zen-agent-presentation",
  "zen-agent-proto",
  "zen-agent-service",

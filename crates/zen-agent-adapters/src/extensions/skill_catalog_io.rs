@@ -234,6 +234,10 @@ pub(crate) fn read_skill_file(path: &Path, limit: u64) -> Result<Vec<u8>, SkillI
     read_file_with(path, limit, |_| {})
 }
 
+pub(crate) fn read_verified_skill_file(path: &Path, limit: u64) -> Result<Vec<u8>, SkillIoError> {
+    read_file_with(path, limit, |_| {})
+}
+
 pub(crate) fn read_budgeted_skill_file(
     path: &Path,
     root: &Path,

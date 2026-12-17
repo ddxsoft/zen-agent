@@ -11,10 +11,9 @@ use zen_agent_domain::{
     SkillEvalSkillSummary, SkillPackageDescriptor, SkillPackageFormat, SkillPackageScanVerdict,
     SKILL_EVAL_SCHEMA_VERSION,
 };
-use zen_agent_ports::ExtensionCatalogPort;
 
 use crate::extensions::skill_catalog_io::{
-    is_symlink_or_reparse_point, open_regular_nofollow, read_capped_bytes, SkillIoError,
+    is_symlink_or_reparse_point, read_verified_skill_file, SkillIoError,
 };
 use crate::FilesystemSkillCatalog;
 
@@ -111,17 +110,24 @@ impl SkillEvalContext {
                     output.latency_ms,
                     output.total_tokens,
                 ),
-                None => SkillEvalCaseResult {
-                    name: case.name.clone(),
-                    passed: false,
-                    input_schema_valid: false,
-                    output_schema_valid: false,
-                    assertions_passed: 0,
-                    assertions_failed: 0,
-                    failure_reasons: vec!["prediction missing for case".to_owned()],
-                    latency_ms: 0,
-                    total_tokens: 0,
-                },
+                None => {
+                    let input_failures = self.validate_input(&case.input);
+                    let input_schema_valid = input_failures.is_empty();
+                    let mut failure_reasons = input_failures;
+                    failure_reasons.push("prediction missing for case".to_owned());
+                    let assertions_required = effective_assertions(case, SkillEvalMode::Predictions);
+                    SkillEvalCaseResult {
+                        name: sanitize_failure_reason(&case.name),
+                        passed: false,
+                        input_schema_valid,
+                        output_schema_valid: false,
+                        assertions_passed: 0,
+                        assertions_failed: assertions_required.len() as u32,
+                        failure_reasons,
+                        latency_ms: 0,
+                        total_tokens: 0,
+                    }
+                }
             })
             .collect())
     }
@@ -147,7 +153,7 @@ impl SkillEvalContext {
         failure_reasons.extend(outcome.failure_reasons);
         let passed = input_schema_valid && output_schema_valid && outcome.assertions_failed == 0;
         SkillEvalCaseResult {
-            name: case.name.clone(),
+            name: sanitize_failure_reason(&case.name),
             passed,
             input_schema_valid,
             output_schema_valid,
@@ -173,7 +179,7 @@ impl SkillEvalContext {
         failure_reasons.extend(input_failures);
         let Some(output) = output else {
             return SkillEvalCaseResult {
-                name: case.name.clone(),
+                name: sanitize_failure_reason(&case.name),
                 passed: false,
                 input_schema_valid,
                 output_schema_valid: false,
@@ -201,7 +207,7 @@ impl SkillEvalContext {
         failure_reasons.extend(outcome.failure_reasons);
         let passed = input_schema_valid && output_schema_valid && outcome.assertions_failed == 0;
         SkillEvalCaseResult {
-            name: case.name.clone(),
+            name: sanitize_failure_reason(&case.name),
             passed,
             input_schema_valid,
             output_schema_valid,
@@ -286,7 +292,12 @@ fn collect_schema_failures(validator: &Validator, instance: &Value, label: &str)
     validator
         .iter_errors(instance)
         .take(3)
-        .map(|error| sanitize_failure_reason(&format!("{label} schema violation: {error}")))
+        .map(|error| {
+            sanitize_failure_reason(&format!(
+                "{label} schema violation: {}",
+                error.masked_with("[REDACTED]")
+            ))
+        })
         .collect()
 }
 
@@ -304,7 +315,7 @@ impl Retrieve for OfflineSchemaRetriever {
 fn reject_external_refs(document: &Value) -> Result<(), SkillEvalError> {
     match document {
         Value::Object(map) => {
-            for key in ["$ref", "$dynamicRef"] {
+            for key in ["$ref", "$dynamicRef", "$recursiveRef"] {
                 if let Some(Value::String(reference)) = map.get(key) {
                     if !reference.starts_with('#') {
                         return Err(SkillEvalError::new(
@@ -314,7 +325,13 @@ fn reject_external_refs(document: &Value) -> Result<(), SkillEvalError> {
                     }
                 }
             }
-            for value in map.values() {
+            for (key, value) in map {
+                if matches!(
+                    key.as_str(),
+                    "const" | "default" | "enum" | "examples"
+                ) {
+                    continue;
+                }
                 reject_external_refs(value)?;
             }
         }
@@ -376,18 +393,15 @@ fn read_bounded_regular_file(
     if metadata.len() > limit {
         return Err(SkillEvalError::new(error_code, "file exceeds the size limit"));
     }
-    let file = open_regular_nofollow(path)
-        .map_err(|_| SkillEvalError::new(error_code, "file cannot be safely opened"))?;
-    let opened = file
-        .metadata()
-        .map_err(|_| SkillEvalError::new(error_code, "file metadata is unavailable"))?;
-    if !opened.is_file() || opened.len() != metadata.len() {
-        return Err(SkillEvalError::new(error_code, "file changed while reading"));
-    }
-    read_capped_bytes(&file, limit).map_err(|error| match error {
-        SkillIoError::TooLarge => {
-            SkillEvalError::new(error_code, "file exceeds the size limit")
+    read_verified_skill_file(path, limit).map_err(|error| match error {
+        SkillIoError::Io(io_error) if io_error.kind() == std::io::ErrorKind::NotFound => {
+            SkillEvalError::new(error_code, "file not found")
         }
+        SkillIoError::TooLarge => SkillEvalError::new(error_code, "file exceeds the size limit"),
+        SkillIoError::NonRegular => {
+            SkillEvalError::new(error_code, "symlink or reparse point is not allowed")
+        }
+        SkillIoError::Changed => SkillEvalError::new(error_code, "file changed while reading"),
         _ => SkillEvalError::new(error_code, "file cannot be safely read"),
     })
 }
@@ -425,45 +439,14 @@ async fn scan_package(
             "skill package directory cannot be resolved",
         )
     })?;
-    let parent = canonical_dir.parent().ok_or_else(|| {
-        SkillEvalError::new(
-            "skill.eval.package_not_found",
-            "skill package directory has no parent root",
-        )
-    })?;
-    let dir_name = canonical_dir
-        .file_name()
-        .and_then(|name| name.to_str())
-        .ok_or_else(|| {
+    let descriptor = FilesystemSkillCatalog::scan_directory_package_at(&canonical_dir).map_err(
+        |error| {
             SkillEvalError::new(
-                "skill.eval.package_not_found",
-                "skill package directory name is not valid UTF-8",
+                "skill.eval.scan_failed",
+                format!("skill package scan failed: {error}"),
             )
-        })?;
-    let catalog = FilesystemSkillCatalog::new(
-        parent.to_path_buf(),
-        parent.join(".zen-eval-absent-workspace"),
-    );
-    let packages = catalog.list_skill_packages().await.map_err(|error| {
-        SkillEvalError::new(
-            "skill.eval.scan_failed",
-            format!("skill package scan failed: {error}"),
-        )
-    })?;
-    let expected_relative = format!(".zen-agent/skills/{dir_name}");
-    let descriptor = packages
-        .into_iter()
-        .find(|package| {
-            package.source.root_label == "profile"
-                && package.source.relative_package_path.as_deref()
-                    == Some(expected_relative.as_str())
-        })
-        .ok_or_else(|| {
-            SkillEvalError::new(
-                "skill.eval.package_not_found",
-                "skill package was not discovered by the catalog scanner",
-            )
-        })?;
+        },
+    )?;
     if descriptor.format != SkillPackageFormat::DirectorySkillPackage {
         return Err(SkillEvalError::new(
             "skill.eval.package_blocked",
@@ -563,8 +546,7 @@ fn parse_predictions(
                 let name = map
                     .get("name")
                     .and_then(Value::as_str)
-                    .map(str::trim)
-                    .filter(|name| !name.is_empty())
+                    .filter(|name| !name.trim().is_empty())
                     .ok_or_else(|| {
                         SkillEvalError::new(
                             "skill.eval.invalid_predictions",

@@ -268,8 +268,26 @@ fn write_eval_report_file(path: &Path, data: &serde_json::Value) -> Result<(), C
         .file_name()
         .and_then(|name| name.to_str())
         .ok_or_else(write_failed)?;
-    let temp_path = path.with_file_name(format!(".{file_name}.tmp-{}", std::process::id()));
-    std::fs::write(&temp_path, &bytes).map_err(|_| write_failed())?;
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or(0);
+    let temp_path = path.with_file_name(format!(
+        ".{file_name}.tmp-{}-{nonce}",
+        std::process::id()
+    ));
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&temp_path)
+        .map_err(|_| write_failed())?;
+    use std::io::Write as _;
+    if file.write_all(&bytes).is_err() {
+        drop(file);
+        let _ = std::fs::remove_file(&temp_path);
+        return Err(write_failed());
+    }
+    drop(file);
     if std::fs::rename(&temp_path, path).is_err() {
         let _ = std::fs::remove_file(&temp_path);
         return Err(write_failed());

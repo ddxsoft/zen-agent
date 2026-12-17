@@ -97,6 +97,23 @@ impl FilesystemSkillCatalog {
         self.runtime_config = Some(config);
         self
     }
+
+    pub(crate) fn scan_directory_package_at(
+        package_dir: &Path,
+    ) -> Result<SkillPackageDescriptor> {
+        let entry_name = package_dir
+            .file_name()
+            .and_then(|name| name.to_str())
+            .ok_or_else(|| anyhow!("skill package directory name is not valid UTF-8"))?;
+        let budget = &mut SkillScanBudget::default();
+        Self::load_directory_package(
+            package_dir,
+            entry_name,
+            SkillPackageSourceKind::Profile,
+            "profile",
+            budget,
+        )
+    }
 }
 
 #[async_trait]

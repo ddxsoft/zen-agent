@@ -81,7 +81,7 @@ pub struct SkillEvalCaseResult {
     pub output_schema_valid: bool,
     pub assertions_passed: u32,
     pub assertions_failed: u32,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default)]
     pub failure_reasons: Vec<String>,
     pub latency_ms: u64,
     pub total_tokens: u64,
@@ -145,8 +145,12 @@ impl SkillEvalReport {
             schema_valid_cases,
             assertion_passed_cases,
             pass_rate_bps,
-            total_tokens: cases.iter().map(|case| case.total_tokens).sum(),
-            total_latency_ms: cases.iter().map(|case| case.latency_ms).sum(),
+            total_tokens: cases
+                .iter()
+                .fold(0u64, |total, case| total.saturating_add(case.total_tokens)),
+            total_latency_ms: cases
+                .iter()
+                .fold(0u64, |total, case| total.saturating_add(case.latency_ms)),
         }
     }
 }
@@ -251,6 +255,9 @@ fn resolve_json_pointer<'a>(document: &'a Value, pointer: &str) -> Option<&'a Va
         current = match current {
             Value::Object(map) => map.get(&token)?,
             Value::Array(items) => {
+                if token.is_empty() || !token.bytes().all(|byte| byte.is_ascii_digit()) {
+                    return None;
+                }
                 if token.len() > 1 && token.starts_with('0') {
                     return None;
                 }
@@ -371,9 +378,9 @@ mod tests {
     fn evaluate_assertions_checks_equals_contains_not_equals_exists_absent() {
         let output = json!({
             "status": "reviewed",
-            "unchecked": ["dialogue_lip_sync", "audio_clipping"],
-            "summary": "looks safe to publish",
-            "recommendation": "auto_approve",
+            "unchecked": ["item_one", "item_two"],
+            "summary": "ready to publish",
+            "recommendation": "forbidden_action",
             "nested": { "count": 2 }
         });
         let assertions = vec![
@@ -383,11 +390,11 @@ mod tests {
             },
             SkillEvalAssertion::Contains {
                 pointer: "/unchecked".to_owned(),
-                expected: json!("dialogue_lip_sync"),
+                expected: json!("item_one"),
             },
             SkillEvalAssertion::NotEquals {
                 pointer: "/recommendation".to_owned(),
-                forbidden: json!("auto_approve"),
+                forbidden: json!("forbidden_action"),
             },
             SkillEvalAssertion::Exists {
                 pointer: "/nested/count".to_owned(),
@@ -445,6 +452,28 @@ mod tests {
                 reason.len()
             );
         }
+    }
+
+    #[test]
+    fn json_pointer_rejects_non_canonical_array_indices() {
+        let output = json!({ "items": ["a", "b"] });
+        let outcome = evaluate_case_assertions(
+            &output,
+            &[
+                SkillEvalAssertion::Exists {
+                    pointer: "/items/+0".to_owned(),
+                },
+                SkillEvalAssertion::Exists {
+                    pointer: "/items/01".to_owned(),
+                },
+                SkillEvalAssertion::Equals {
+                    pointer: "/items/1".to_owned(),
+                    expected: json!("b"),
+                },
+            ],
+        );
+        assert_eq!(outcome.assertions_passed, 1);
+        assert_eq!(outcome.assertions_failed, 2);
     }
 
     #[test]

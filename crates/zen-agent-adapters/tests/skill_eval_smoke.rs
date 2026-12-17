@@ -117,7 +117,7 @@ async fn offline_contract_eval_passes_valid_package_with_schemas_and_examples() 
 async fn offline_eval_fails_on_schema_violation_and_remote_ref_is_blocked() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let skills_root = temp.path().join("skills");
-    let bad_examples = r#"[{"name":"case_1","input":{"topic":"alpha"},"output":{"status":42}}]"#;
+    let bad_examples = r#"[{"name":"case_1","input":{"topic":"alpha"},"output":{"status":{"secret":"sk-live-secret-value"}}}]"#;
     let package_dir = write_package(
         &skills_root,
         "bad-output",
@@ -133,6 +133,9 @@ async fn offline_eval_fails_on_schema_violation_and_remote_ref_is_blocked() -> R
     assert!(!case.output_schema_valid);
     assert!(!case.passed);
     assert!(!case.failure_reasons.is_empty());
+    let serialized = serde_json::to_string(&report)?;
+    assert!(serialized.contains("[REDACTED]"), "{serialized}");
+    assert!(!serialized.contains("sk-live-secret-value"), "{serialized}");
 
     let remote_schema = r#"{
         "type": "object",
@@ -149,6 +152,23 @@ async fn offline_eval_fails_on_schema_violation_and_remote_ref_is_blocked() -> R
     let error = evaluate_skill_package_offline(&remote_dir, None, None, None)
         .await
         .expect_err("remote ref must fail closed");
+    assert_eq!(error.code, "skill.eval.remote_ref_denied");
+
+    let recursive_schema = r#"{
+        "type": "object",
+        "properties": { "status": { "$recursiveRef": "https://example.invalid/evil.json" } }
+    }"#;
+    let recursive_dir = write_package(
+        &skills_root,
+        "recursive-ref",
+        "skill.recursive-ref",
+        r#"[{"name":"case_1","input":{"topic":"alpha"},"output":{"status":"reviewed"}}]"#,
+        INPUT_SCHEMA,
+        recursive_schema,
+    )?;
+    let error = evaluate_skill_package_offline(&recursive_dir, None, None, None)
+        .await
+        .expect_err("recursive ref must fail closed");
     assert_eq!(error.code, "skill.eval.remote_ref_denied");
     Ok(())
 }
@@ -235,7 +255,75 @@ async fn offline_predictions_mode_scores_external_outputs_and_redacts_secrets() 
             .await?;
     assert_eq!(map_report.summary.total_cases, 2);
     assert_eq!(map_report.summary.passed_cases, 1);
+
+    let missing_predictions_path = temp.path().join("missing-prediction.json");
+    std::fs::write(
+        &missing_predictions_path,
+        r#"[{"name":"case_1","output":{"status":"reviewed"}}]"#,
+    )?;
+    let missing_report = evaluate_skill_package_offline(
+        &package_dir,
+        None,
+        Some(&missing_predictions_path),
+        None,
+    )
+    .await?;
+    assert_eq!(missing_report.summary.assertion_passed_cases, 0);
+    let missing_case = missing_report
+        .cases
+        .iter()
+        .find(|case| case.name == "case_2")
+        .expect("case_2");
+    assert!(!missing_case.passed);
+    assert!(missing_case.input_schema_valid);
+    assert!(missing_case
+        .failure_reasons
+        .iter()
+        .any(|reason| reason.contains("prediction missing")));
     Ok(())
+}
+
+#[tokio::test]
+async fn offline_eval_rejects_symlinked_dataset_file() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let skills_root = temp.path().join("skills");
+    let package_dir = write_package(
+        &skills_root,
+        "symlink-dataset",
+        "skill.symlink-dataset",
+        r#"[{"name":"case_1","input":{"topic":"alpha"},"output":{"status":"reviewed"}}]"#,
+        INPUT_SCHEMA,
+        OUTPUT_SCHEMA,
+    )?;
+    let outside = temp.path().join("outside-dataset.json");
+    std::fs::write(
+        &outside,
+        r#"[{"name":"case_1","input":{"topic":"alpha"},"output":{"status":"reviewed"}}]"#,
+    )?;
+    let link = temp.path().join("dataset-link.json");
+    if let Err(error) = create_file_symlink(&outside, &link) {
+        if cfg!(windows) && error.raw_os_error() == Some(1314) {
+            eprintln!("dataset symlink test unavailable: Windows symlink privilege required");
+            return Ok(());
+        }
+        return Err(error.into());
+    }
+    let error = evaluate_skill_package_offline(&package_dir, Some(&link), None, None)
+        .await
+        .expect_err("symlinked dataset must be rejected");
+    assert_eq!(error.code, "skill.eval.invalid_dataset");
+    Ok(())
+}
+
+fn create_file_symlink(original: &Path, link: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(original, link)
+    }
+    #[cfg(windows)]
+    {
+        std::os::windows::fs::symlink_file(original, link)
+    }
 }
 
 #[tokio::test]

@@ -93,7 +93,7 @@ pub enum SkillCommand {
         /// Write the sanitized report JSON atomically to this path.
         #[arg(long, value_parser = super::parse_non_blank)]
         write_report: Option<String>,
-        /// Fail with exit code 6 on failing cases, baseline regressions, or manifest drift.
+        /// Fail with exit code 6 on failing cases, baseline regressions, manifest drift, lower pass rate, or token increase.
         #[arg(long)]
         fail_on_regression: bool,
         #[arg(long)]
