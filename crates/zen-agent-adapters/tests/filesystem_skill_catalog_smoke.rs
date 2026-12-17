@@ -3072,3 +3072,42 @@ async fn malformed_contract_json_blocks_skill_package() -> anyhow::Result<()> {
     assert!(loaded.scan.reasons.iter().any(|r| r.contains("invalid JSON")));
     Ok(())
 }
+
+#[tokio::test]
+async fn missing_required_reference_blocks_package_at_scan_time() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let profile_dir = dir.path().join("profile");
+    let workspace_dir = dir.path().join("skills");
+    let pkg = workspace_dir.join("required-refs");
+    std::fs::create_dir_all(pkg.join("references"))?;
+    std::fs::write(
+        pkg.join("SKILL.md"),
+        "---\nname: required-refs\ndescription: Required refs\nversion: 0.8.0\ncategory: production\nrequired_references: [references/common.md, output.schema.json]\n---\n\nBody\n",
+    )?;
+    std::fs::write(pkg.join("references/common.md"), "Common rules.\n")?;
+    std::fs::write(pkg.join("output.schema.json"), r#"{"type":"object"}"#)?;
+
+    let catalog = FilesystemSkillCatalog::new(profile_dir, workspace_dir);
+    let packages = catalog.list_skill_packages().await?;
+    let loaded = packages
+        .iter()
+        .find(|p| p.metadata.name == "required-refs")
+        .expect("pkg");
+    assert_eq!(loaded.scan.verdict, SkillPackageScanVerdict::Allow);
+    assert!(loaded.is_attachable);
+
+    std::fs::remove_file(pkg.join("references/common.md"))?;
+    let packages = catalog.list_skill_packages().await?;
+    let loaded = packages
+        .iter()
+        .find(|p| p.metadata.name == "required-refs")
+        .expect("pkg after deletion");
+    assert_eq!(loaded.scan.verdict, SkillPackageScanVerdict::Block);
+    assert!(!loaded.is_attachable);
+    assert!(loaded
+        .scan
+        .reasons
+        .iter()
+        .any(|r| r == "missing required reference: references/common.md"));
+    Ok(())
+}

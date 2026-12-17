@@ -64,6 +64,14 @@ pub fn render_skill_reference_index(package: &SkillPackageDescriptor) -> String 
     for path in paths {
         rendered.push_str("- ");
         rendered.push_str(path);
+        if package
+            .readiness
+            .required_references
+            .iter()
+            .any(|required| required == path)
+        {
+            rendered.push_str(" [required]");
+        }
         rendered.push('\n');
     }
     rendered
@@ -390,5 +398,26 @@ mod tests {
             .filter(|line| line.starts_with("- "))
             .collect();
         assert_eq!(entry_lines.len(), 64);
+    }
+
+    #[test]
+    fn render_skill_reference_index_marks_required_references() {
+        let mut pkg = test_skill_package(vec![
+            linked(
+                "references/common.md",
+                SkillLinkedFileKind::Reference,
+                SkillLinkedFileScanState::Allow,
+            ),
+            linked(
+                "references/production.md",
+                SkillLinkedFileKind::Reference,
+                SkillLinkedFileScanState::Allow,
+            ),
+        ]);
+        pkg.readiness.required_references = vec!["references/common.md".to_owned()];
+        let rendered = render_skill_reference_index(&pkg);
+        assert!(rendered.contains("- references/common.md [required]\n"));
+        assert!(rendered.contains("- references/production.md\n"));
+        assert!(!rendered.contains("- references/production.md [required]"));
     }
 }

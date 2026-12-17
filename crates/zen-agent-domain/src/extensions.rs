@@ -826,6 +826,8 @@ pub struct SkillPackageConditionSummary {
 pub struct SkillPackageReadiness {
     pub required_environment_variables: Vec<String>,
     pub required_config_keys: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub required_references: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

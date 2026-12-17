@@ -455,6 +455,7 @@ fn package(
                 vec![]
             },
             required_config_keys: vec![],
+            required_references: vec![],
         },
         context_blocks: vec![SkillContextBlock::new(
             "Safe execution",

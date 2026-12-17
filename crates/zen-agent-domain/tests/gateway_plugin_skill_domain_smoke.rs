@@ -63,6 +63,7 @@ fn skill_package_descriptor_freezes_v054_m1_package_contract() {
         readiness: SkillPackageReadiness {
             required_environment_variables: vec!["OPENAI_API_KEY".to_owned()],
             required_config_keys: vec!["model.default".to_owned()],
+            required_references: vec![],
         },
         context_blocks: vec![SkillContextBlock::new(
             "Workspace Research",

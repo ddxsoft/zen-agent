@@ -368,6 +368,14 @@ impl FilesystemSkillCatalog {
         if name.len() > zen_agent_domain::MAX_SESSION_SKILL_NAME_BYTES {
             return Ok(invalid_main(INVALID_STABLE_NAME_REASON));
         }
+        let mut required_references: Vec<String> = frontmatter
+            .required_references
+            .iter()
+            .map(|value| value.trim().to_owned())
+            .filter(|value| !value.is_empty())
+            .collect();
+        required_references.sort();
+        required_references.dedup();
         let (linked_files, mut scan) = match Self::collect_linked_files(entry_path, budget) {
             Ok(value) => value,
             Err(error)
@@ -400,6 +408,24 @@ impl FilesystemSkillCatalog {
             scan.verdict = SkillPackageScanVerdict::Block;
             scan.reasons
                 .push("prompt injection pattern in SKILL.md".to_owned());
+            scan.reasons.sort();
+            scan.reasons.dedup();
+        }
+        for req in &required_references {
+            let satisfied = linked_files.iter().any(|file| {
+                file.relative_path == *req
+                    && file.scan_state == SkillLinkedFileScanState::Allow
+                    && matches!(
+                        file.kind,
+                        SkillLinkedFileKind::Reference | SkillLinkedFileKind::Template
+                    )
+            });
+            if !satisfied {
+                scan.verdict = Self::stronger_verdict(scan.verdict, SkillPackageScanVerdict::Block);
+                scan.reasons.push(format!("missing required reference: {req}"));
+            }
+        }
+        if !required_references.is_empty() {
             scan.reasons.sort();
             scan.reasons.dedup();
         }
@@ -447,6 +473,7 @@ impl FilesystemSkillCatalog {
             readiness: SkillPackageReadiness {
                 required_environment_variables: frontmatter.required_environment_variables,
                 required_config_keys: frontmatter.required_config_keys,
+                required_references,
             },
             context_blocks: if !is_attachable {
                 vec![]

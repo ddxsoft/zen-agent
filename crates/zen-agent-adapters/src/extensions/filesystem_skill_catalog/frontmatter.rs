@@ -22,6 +22,8 @@ pub(super) struct SkillPackageFrontmatter {
     pub(super) required_environment_variables: Vec<String>,
     #[serde(default, rename = "required_config")]
     pub(super) required_config_keys: Vec<String>,
+    #[serde(default)]
+    pub(super) required_references: Vec<String>,
 }
 
 impl FilesystemSkillCatalog {
