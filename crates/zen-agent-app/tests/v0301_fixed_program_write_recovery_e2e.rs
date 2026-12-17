@@ -1952,7 +1952,7 @@ async fn e2e_m3_controlled_anim_recovery() -> Result<()> {
     let config = dir.path().join("config");
     std::fs::create_dir_all(&profile)?;
     std::fs::create_dir_all(&config)?;
-    let exe = dir.path().join("anim");
+    let exe = dir.path().join(if cfg!(windows) { "anim.exe" } else { "anim" });
     std::fs::copy(std::env::var("ZEN_E2E_ACTION_ANIM")?, &exe)?;
     std::fs::write(config.join("contexts.json"), serde_json::to_vec(&json!({
         "active":"default","contexts":{"default":{"id":"default","name":"default",
@@ -2235,6 +2235,7 @@ async fn e2e_v0303_presigned_url_redaction_and_m7_budget_stop_directive() -> Res
     assert!(!artifact_text.contains("abc%2Fdef%3D"));
     assert!(!artifact_text.contains("Signature=abc"));
     assert!(artifact_text.contains("Signature=[REDACTED]"));
+    assert!(artifact_text.contains("/shot(3).mp4?"));
     assert!(artifact_text.contains("x-oss-process=video"));
     Ok(())
 }

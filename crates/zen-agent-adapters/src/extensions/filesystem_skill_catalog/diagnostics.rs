@@ -137,6 +137,14 @@ impl FilesystemSkillCatalog {
                     "A script file is present in the skill package.",
                     "Review the script and executable manifest before enabling tool execution.",
                 ));
+            } else if reason == "invalid required reference path" {
+                issues.push(Self::skill_authoring_issue(
+                    SkillAuthoringDiagnosticSeverity::Error,
+                    SkillAuthoringDiagnosticReasonCode::RequiredReferenceMissing,
+                    None,
+                    "Skill package declares an invalid required reference path.",
+                    "Specify a non-empty, safely readable relative path within the package.",
+                ));
             } else if let Some(required_path) = reason.strip_prefix("missing required reference: ")
             {
                 issues.push(Self::skill_authoring_issue(
@@ -199,13 +207,15 @@ impl FilesystemSkillCatalog {
                 } else if reason.contains("symlink")
                     || reason.contains("prompt injection pattern")
                     || reason.contains("invalid JSON")
+                    || reason == "unsafe linked file path"
                     || reason.contains("invalid UTF-8")
                     || reason.contains("unreadable linked file")
                 {
                     issues.push(Self::skill_authoring_issue(
                         SkillAuthoringDiagnosticSeverity::Error,
                         SkillAuthoringDiagnosticReasonCode::LinkedFileUnsafe,
-                        Some(linked_file.relative_path.clone()),
+                        zen_agent_domain::is_valid_skill_reference_path(&linked_file.relative_path)
+                            .then(|| linked_file.relative_path.clone()),
                         "A linked skill file failed safety scanning.",
                         "Remove or rewrite the unsafe linked file.",
                     ));

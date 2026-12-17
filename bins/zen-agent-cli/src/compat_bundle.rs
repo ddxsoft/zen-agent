@@ -1,10 +1,6 @@
 //! Redacted compatibility bundle collection for `zen ops compat-bundle`.
 
-use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
-
-use anyhow::{anyhow, ensure, Result};
-use sha2::{Digest, Sha256};
+use anyhow::Result;
 use zen_agent_client::{
     ControlPlaneStatusSnapshot, McpServerOperatorSnapshot, ProgramListSnapshot,
     SkillPackageSummarySnapshot,
@@ -119,17 +115,22 @@ pub fn mcp_entries_from_snapshot(
 pub fn skill_entries_from_packages(
     packages: &[SkillPackageSummarySnapshot],
     skill_filter: Option<&str>,
-    profile_dir: &Path,
-) -> Result<Vec<CompatSkillEntry>> {
+) -> Vec<CompatSkillEntry> {
     let mut entries = Vec::new();
     for package in packages {
         if skill_filter.is_some_and(|filter| package.name != filter) {
             continue;
         }
-        let manifest_sha256 = match resolve_skill_directory(profile_dir, &package.name) {
-            Some(dir) => skill_manifest_sha256(&dir)?.0,
-            None => "sha256:unavailable".to_owned(),
-        };
+        let manifest_sha256 = package
+            .manifest_sha256
+            .as_ref()
+            .filter(|digest| {
+                digest.strip_prefix("sha256:").is_some_and(|hex| {
+                    hex.len() == 64 && hex.bytes().all(|byte| byte.is_ascii_hexdigit())
+                })
+            })
+            .cloned()
+            .unwrap_or_else(|| "sha256:unavailable".to_owned());
         entries.push(CompatSkillEntry {
             name: package.name.clone(),
             version: package.version.clone(),
@@ -140,98 +141,11 @@ pub fn skill_entries_from_packages(
         });
     }
     entries.sort_by(|left, right| left.name.cmp(&right.name));
-    Ok(entries)
-}
-
-fn resolve_skill_directory(profile_dir: &Path, name: &str) -> Option<PathBuf> {
-    let mut candidates = vec![
-        profile_dir.join("skills").join(name),
-        profile_dir.join(".zen-agent").join("skills").join(name),
-    ];
-    if let Ok(cwd) = std::env::current_dir() {
-        candidates.push(cwd.join("skills").join(name));
-        candidates.push(cwd.join(".zen-agent").join("skills").join(name));
-    }
-    candidates.into_iter().find(|candidate| candidate.is_dir())
-}
-
-pub fn skill_manifest_sha256(skill_dir: &Path) -> Result<(String, usize)> {
-    let meta = std::fs::symlink_metadata(skill_dir)?;
-    ensure!(
-        meta.is_dir() && !is_symlink_or_reparse(&meta),
-        "skill manifest directory is invalid"
-    );
-    let mut files = BTreeMap::<String, PathBuf>::new();
-    collect_manifest_files(skill_dir, skill_dir, &mut files)?;
-    let mut manifest = String::new();
-    for (relative, path) in &files {
-        let bytes = std::fs::read(path)?;
-        let hex = format!("{:x}", Sha256::digest(&bytes));
-        manifest.push_str(&hex);
-        manifest.push_str("  ");
-        manifest.push_str(relative);
-        manifest.push('\n');
-    }
-    let digest = format!("sha256:{:x}", Sha256::digest(manifest.as_bytes()));
-    Ok((digest, files.len()))
-}
-
-fn collect_manifest_files(
-    root: &Path,
-    current: &Path,
-    files: &mut BTreeMap<String, PathBuf>,
-) -> Result<()> {
-    let mut entries = std::fs::read_dir(current)?
-        .collect::<std::io::Result<Vec<_>>>()?;
-    entries.sort_by_key(|entry| entry.file_name());
-    for entry in entries {
-        let path = entry.path();
-        let meta = std::fs::symlink_metadata(&path)?;
-        let relative = path
-            .strip_prefix(root)?
-            .components()
-            .map(|component| {
-                component
-                    .as_os_str()
-                    .to_str()
-                    .map(str::to_owned)
-                    .ok_or_else(|| anyhow!("skill manifest requires UTF-8 relative paths"))
-            })
-            .collect::<Result<Vec<_>>>()?
-            .join("/");
-        if is_symlink_or_reparse(&meta) {
-            return Err(anyhow!("skill manifest rejected symlink: {relative}"));
-        }
-        if meta.is_dir() {
-            collect_manifest_files(root, &path, files)?;
-        } else if meta.is_file() {
-            files.insert(relative, path);
-        } else {
-            return Err(anyhow!(
-                "skill manifest rejected unsupported entry: {relative}"
-            ));
-        }
-    }
-    Ok(())
-}
-
-fn is_symlink_or_reparse(meta: &std::fs::Metadata) -> bool {
-    if meta.file_type().is_symlink() {
-        return true;
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        if (meta.file_attributes() & 0x0400) != 0 {
-            return true;
-        }
-    }
-    false
+    entries
 }
 
 pub async fn collect_compat_bundle(
     endpoint: String,
-    profile_dir: &Path,
     program_filter: Option<&str>,
     skill_filter: Option<&str>,
 ) -> Result<CompatBundleReport> {
@@ -239,15 +153,14 @@ pub async fn collect_compat_bundle(
     let programs_snapshot = crate::client::list_programs(endpoint.clone()).await?;
     let mcp_servers = crate::client::list_mcp_servers(endpoint.clone()).await?;
     let skill_packages = crate::client::list_skill_packages(endpoint).await?;
-    build_compat_bundle_from_snapshots(
+    Ok(build_compat_bundle_from_snapshots(
         &status,
         &programs_snapshot,
         &mcp_servers,
         &skill_packages,
-        profile_dir,
         program_filter,
         skill_filter,
-    )
+    ))
 }
 
 pub fn build_compat_bundle_from_snapshots(
@@ -255,18 +168,17 @@ pub fn build_compat_bundle_from_snapshots(
     programs_snapshot: &ProgramListSnapshot,
     mcp_servers: &[McpServerOperatorSnapshot],
     skill_packages: &[SkillPackageSummarySnapshot],
-    profile_dir: &Path,
     program_filter: Option<&str>,
     skill_filter: Option<&str>,
-) -> Result<CompatBundleReport> {
-    Ok(build_compat_bundle_report(
+) -> CompatBundleReport {
+    build_compat_bundle_report(
         platform_label(),
         env!("CARGO_PKG_VERSION"),
         &status.crate_version,
         program_entries_from_snapshot(programs_snapshot, program_filter),
         mcp_entries_from_snapshot(mcp_servers),
-        skill_entries_from_packages(skill_packages, skill_filter, profile_dir)?,
-    ))
+        skill_entries_from_packages(skill_packages, skill_filter),
+    )
 }
 
 pub fn render_compat_bundle_human(report: &CompatBundleReport) -> String {
@@ -328,28 +240,41 @@ mod tests {
     use zen_agent_client::{ProgramListSnapshot, ProgramSummarySnapshot};
 
     #[test]
-    fn compat_bundle_computes_deterministic_skill_manifest_and_omits_secrets() -> Result<()> {
-        let dir = tempfile::tempdir()?;
-        let skill_dir = dir.path().join("demo-skill");
-        std::fs::create_dir_all(skill_dir.join("references"))?;
-        let skill_md = b"---\nname: demo-skill\ndescription: Demo\nversion: 1.0.0\ncategory: test\n---\nBody\n";
-        let common = b"Common reference body\n";
-        std::fs::write(skill_dir.join("SKILL.md"), skill_md)?;
-        std::fs::write(skill_dir.join("references/common.md"), common)?;
-
-        let expected_manifest = format!(
-            "{:x}  SKILL.md\n{:x}  references/common.md\n",
-            Sha256::digest(skill_md),
-            Sha256::digest(common)
-        );
-        let expected_hash = format!(
-            "sha256:{:x}",
-            Sha256::digest(expected_manifest.as_bytes())
-        );
-        let (manifest_hash, file_count) = skill_manifest_sha256(&skill_dir)?;
-        assert_eq!(manifest_hash, expected_hash);
-        assert_eq!(file_count, 2);
-        assert_eq!(skill_manifest_sha256(&skill_dir)?, (manifest_hash.clone(), 2));
+    fn compat_bundle_uses_server_manifest_and_omits_secrets() -> Result<()> {
+        let expected_hash = format!("sha256:{}", "ab".repeat(32));
+        let mut skill = SkillPackageSummarySnapshot {
+            manifest_sha256: Some(expected_hash.clone()),
+            name: "demo-skill".to_owned(),
+            description: "Common reference body".to_owned(),
+            version: "1.0.0".to_owned(),
+            category: "test".to_owned(),
+            tags: vec![],
+            source: "Workspace".to_owned(),
+            format: "DirectorySkillPackage".to_owned(),
+            runtime_state: "enabled".to_owned(),
+            disabled_reason: String::new(),
+            scan_verdict: "Allow".to_owned(),
+            is_attachable: true,
+            readiness_state: "ready".to_owned(),
+            linked_file_count: 1,
+            latest_evidence_kind: String::new(),
+            latest_evidence_reason_code: String::new(),
+            latest_evidence_reason: String::new(),
+            reason_code: String::new(),
+            attach_decision: "attachable".to_owned(),
+            script_warning_count: 0,
+            unsafe_linked_file_count: 0,
+            oversized_linked_file_count: 0,
+            redaction_marker: "names_only".to_owned(),
+            authoring_status: "clean".to_owned(),
+            authoring_issue_count: 0,
+            authoring_error_count: 0,
+            authoring_warning_count: 0,
+        };
+        let skills = skill_entries_from_packages(std::slice::from_ref(&skill), None);
+        skill.manifest_sha256 = None;
+        let old_service = skill_entries_from_packages(&[skill], None);
+        assert_eq!(old_service[0].manifest_sha256, "sha256:unavailable");
 
         let program_snapshot = ProgramListSnapshot {
             registry_digest: "sha256:registry".to_owned(),
@@ -388,14 +313,7 @@ mod tests {
                 tool_count: Some(3),
                 read_only_source: "remote_hint".to_owned(),
             }],
-            vec![CompatSkillEntry {
-                name: "demo-skill".to_owned(),
-                version: "1.0.0".to_owned(),
-                scan_verdict: "Allow".to_owned(),
-                is_attachable: true,
-                manifest_sha256: manifest_hash,
-                linked_file_count: 1,
-            }],
+            skills,
         );
         let value = serde_json::to_value(&report)?;
         let object = value.as_object().expect("bundle object");

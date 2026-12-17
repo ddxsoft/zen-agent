@@ -533,7 +533,7 @@ fn main() {
         "[{\"command\":\"anim\",\"args\":[\"pipeline\",\"status\"]}]"
     };
     let m7_data = if m7_budget_stop {
-        ",\"unresolved\":0,\"downloadUrl\":\"https://bucket.oss-cn-beijing.aliyuncs.com/shot3.mp4?OSSAccessKeyId=LTAI5tXXXX&Expires=1799999999&Signature=abc%2Fdef%3D&x-oss-process=video\""
+        ",\"unresolved\":0,\"downloadUrl\":\"https://bucket.oss-cn-beijing.aliyuncs.com/shot(3).mp4?OSSAccessKeyId=LTAI5tXXXX&Expires=1799999999&Signature=abc%2Fdef%3D&x-oss-process=video\""
     } else {
         ""
     };

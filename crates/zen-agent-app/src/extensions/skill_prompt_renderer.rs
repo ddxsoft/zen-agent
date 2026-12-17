@@ -29,17 +29,6 @@ pub fn render_skill_context(blocks: &[SkillContextBlock]) -> String {
     rendered
 }
 
-fn is_safe_reference_index_path(path: &str) -> bool {
-    !path.is_empty()
-        && !path.chars().any(char::is_control)
-        && !path.contains('\\')
-        && !path.contains(':')
-        && !path.starts_with('/')
-        && !path
-            .split('/')
-            .any(|segment| segment.is_empty() || segment == "." || segment == "..")
-}
-
 pub fn render_skill_reference_index(package: &SkillPackageDescriptor) -> String {
     let mut paths: Vec<&str> = package
         .linked_files
@@ -50,7 +39,7 @@ pub fn render_skill_reference_index(package: &SkillPackageDescriptor) -> String 
                     file.kind,
                     SkillLinkedFileKind::Reference | SkillLinkedFileKind::Template
                 )
-                && is_safe_reference_index_path(&file.relative_path)
+                && zen_agent_domain::is_valid_skill_reference_path(&file.relative_path)
         })
         .map(|file| file.relative_path.as_str())
         .collect();
@@ -275,6 +264,7 @@ mod tests {
                 kind: SkillPackageSourceKind::Workspace,
                 root_label: "workspace".to_owned(),
                 relative_package_path: Some(".zen-agent/skills/animation-cli".to_owned()),
+                manifest_sha256: None,
             },
             format: SkillPackageFormat::DirectorySkillPackage,
             conditions: SkillPackageConditionSummary::default(),

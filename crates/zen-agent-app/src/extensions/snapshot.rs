@@ -241,6 +241,7 @@ pub struct SkillAuthoringDiagnosticsSnapshot {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SkillPackageSummarySnapshot {
+    pub manifest_sha256: Option<String>,
     pub name: String,
     pub description: String,
     pub version: String,

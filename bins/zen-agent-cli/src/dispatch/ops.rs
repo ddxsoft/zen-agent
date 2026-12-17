@@ -51,13 +51,8 @@ pub(crate) async fn dispatch_typed(context: &CommandContext, command: OpsCommand
             skill,
             json,
         } => {
-            let profile_dir = context
-                .profile_dir
-                .clone()
-                .unwrap_or_else(crate::config::default_profile_dir);
             let report = crate::compat_bundle::collect_compat_bundle(
                 context.client.endpoint().to_owned(),
-                &profile_dir,
                 program.as_deref(),
                 skill.as_deref(),
             )

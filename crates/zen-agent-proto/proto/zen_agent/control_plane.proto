@@ -672,6 +672,7 @@ message SkillPackageSummary {
   uint32 authoring_issue_count = 24;
   uint32 authoring_error_count = 25;
   uint32 authoring_warning_count = 26;
+  optional string manifest_sha256 = 27;
 }
 
 message SkillPackageLinkedFile {

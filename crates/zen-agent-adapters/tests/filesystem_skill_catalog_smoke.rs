@@ -3269,3 +3269,50 @@ async fn required_reference_rejects_non_reference_kinds_and_normalizes_entries()
         .any(|r| r == "missing required reference: references/common.md"));
     Ok(())
 }
+
+#[tokio::test]
+async fn catalog_manifest_hashes_the_scanned_package_in_ordinal_order() -> Result<()> {
+    use sha2::{Digest, Sha256};
+
+    let dir = tempfile::tempdir()?;
+    let workspace = dir.path().join("skills");
+    let package = workspace.join("manifest-demo");
+    std::fs::create_dir_all(package.join("references"))?;
+    let main = b"---\nname: manifest-demo\ndescription: Manifest demo\nversion: 1.0.0\ncategory: production\n---\n\nBody\n";
+    let reference = b"Reference contents\n";
+    std::fs::write(package.join("SKILL.md"), main)?;
+    std::fs::write(package.join("references/镜头.md"), reference)?;
+    let catalog = FilesystemSkillCatalog::new(dir.path().join("profile"), workspace);
+    let packages = catalog.list_skill_packages().await?;
+    let package = packages.iter().find(|package| package.metadata.name == "manifest-demo").expect("test package");
+    let manifest = format!(
+        "{:x}  SKILL.md\n{:x}  references/镜头.md\n",
+        Sha256::digest(main),
+        Sha256::digest(reference),
+    );
+    assert_eq!(
+        package.source.manifest_sha256,
+        Some(format!("sha256:{:x}", Sha256::digest(manifest.as_bytes()))),
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn invalid_required_reference_declarations_block_admission() -> Result<()> {
+    for declaration in ["' '", "'references/common:notes.md'"] {
+        let dir = tempfile::tempdir()?;
+        let workspace = dir.path().join("skills");
+        let package = workspace.join("required-refs");
+        std::fs::create_dir_all(&package)?;
+        std::fs::write(
+            package.join("SKILL.md"),
+            format!("---\nname: required-refs\ndescription: Contract refs\nversion: 1.0.0\ncategory: production\nrequired_references: [{declaration}]\n---\n\nBody\n"),
+        )?;
+        let catalog = FilesystemSkillCatalog::new(dir.path().join("profile"), workspace);
+        let packages = catalog.list_skill_packages().await?;
+        let package = packages.iter().find(|package| package.metadata.name == "required-refs").expect("test package");
+        assert!(!package.is_attachable);
+        assert!(package.scan.reasons.iter().any(|reason| reason == "invalid required reference path"));
+    }
+    Ok(())
+}

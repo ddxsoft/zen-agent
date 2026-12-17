@@ -296,6 +296,40 @@ mod presigned_url_tests {
     }
 
     #[test]
+    fn redacts_signatures_in_media_urls_with_parentheses_and_encoded_keys() {
+        for (input, expected) in [
+            (
+                "https://media.test/scene(1).mp4?sig=fixture",
+                "https://media.test/scene(1).mp4?sig=[REDACTED]",
+            ),
+            (
+                "https://media.test/scene.mp4?sig=fixture(1)&format=mp4",
+                "https://media.test/scene.mp4?sig=[REDACTED]&format=mp4",
+            ),
+            (
+                "https://media.test/scene.mp4?%73ig=fixture&se=tomorrow",
+                "https://media.test/scene.mp4?%73ig=[REDACTED]&se=[REDACTED]",
+            ),
+        ] {
+            let (redacted, count) = redact_presigned_urls(input);
+            assert_eq!(redacted, expected);
+            assert!(count > 0);
+            assert_eq!(redact_presigned_urls(&redacted), (redacted.clone(), 0));
+        }
+    }
+
+    #[test]
+    fn preserves_markdown_link_boundaries() {
+        let input = "[one](https://media.test/scene(1).mp4?sig=fixture#frame)[two](https://media.test/scene-2.mp4?sig=fixture)";
+        let (redacted, count) = redact_presigned_urls(input);
+        assert_eq!(
+            redacted,
+            "[one](https://media.test/scene(1).mp4?sig=[REDACTED]#frame)[two](https://media.test/scene-2.mp4?sig=[REDACTED])",
+        );
+        assert_eq!(count, 2);
+    }
+
+    #[test]
     fn unicode_whitespace_separates_adjacent_urls() {
         let input = "https://a/p\u{00A0}https://alice:hunter2@b/x";
         let (redacted, count) = redact_presigned_urls(input);
@@ -387,7 +421,7 @@ fn url_scheme_len_at(bytes: &[u8], index: usize) -> Option<usize> {
 }
 
 fn is_url_delimiter_char(ch: char) -> bool {
-    ch.is_whitespace() || matches!(ch, '}' | ')' | '"' | '\'' | '<' | '>' | '`' | '\\')
+    ch.is_whitespace() || matches!(ch, '}' | '"' | '\'' | '<' | '>' | '`' | '\\')
 }
 
 fn char_at(bytes: &[u8], index: usize) -> Option<(char, usize)> {
@@ -436,8 +470,22 @@ fn split_once_byte(slice: &[u8], needle: u8) -> Option<(&[u8], &[u8])> {
     Some((&slice[..index], &slice[index + 1..]))
 }
 
-fn ascii_lowercase(bytes: &[u8]) -> Vec<u8> {
-    bytes.iter().map(u8::to_ascii_lowercase).collect()
+fn normalized_query_key(mut bytes: &[u8]) -> Vec<u8> {
+    let mut key = Vec::with_capacity(bytes.len());
+    while let Some((&byte, rest)) = bytes.split_first() {
+        if let (b'%', [high, low, remaining @ ..]) = (byte, rest) {
+            if let (Some(high), Some(low)) =
+                ((*high as char).to_digit(16), (*low as char).to_digit(16))
+            {
+                key.push(((high * 16 + low) as u8).to_ascii_lowercase());
+                bytes = remaining;
+                continue;
+            }
+        }
+        key.push(byte.to_ascii_lowercase());
+        bytes = rest;
+    }
+    key
 }
 
 fn looks_like_query_param(bytes: &[u8]) -> bool {
@@ -531,14 +579,14 @@ fn redact_single_url_bytes(url: &[u8], depth: usize) -> (Vec<u8>, usize) {
         raw_pairs.push((query[pair_start..].to_vec(), 0));
         let has_azure_sig = raw_pairs.iter().any(|(pair, _)| {
             split_once_byte(pair, b'=')
-                .is_some_and(|(key, _)| key.eq_ignore_ascii_case(b"sig"))
+                .is_some_and(|(key, _)| normalized_query_key(key) == b"sig")
         });
         let mut changed = false;
         let mut pairs: Vec<(Vec<u8>, u8)> = Vec::new();
         for (pair, separator) in &raw_pairs {
             let mut replaced = false;
             if let Some((raw_key, value)) = split_once_byte(pair, b'=') {
-                let key = ascii_lowercase(raw_key);
+                let key = normalized_query_key(raw_key);
                 let sensitive = PRESIGNED_SENSITIVE_QUERY_KEYS
                     .iter()
                     .any(|candidate| candidate.as_bytes() == key.as_slice())
@@ -603,6 +651,8 @@ fn redact_presigned_urls_bytes_depth(bytes: &[u8], depth: usize) -> (Vec<u8>, us
     let mut count = 0usize;
     while let Some(start) = find_next_url_start(bytes, search) {
         let mut end = start;
+        let wrapped = start > 0 && bytes[start - 1] == b'(';
+        let mut parentheses = 0usize;
         while end < bytes.len() {
             let Some((ch, width)) = char_at(bytes, end) else {
                 end += 1;
@@ -610,6 +660,19 @@ fn redact_presigned_urls_bytes_depth(bytes: &[u8], depth: usize) -> (Vec<u8>, us
             };
             if is_url_delimiter_char(ch) {
                 break;
+            }
+            if wrapped {
+                if ch == '(' {
+                    parentheses += 1;
+                } else if ch == ')' && parentheses > 0 {
+                    parentheses -= 1;
+                } else if ch == ')'
+                    && char_at(bytes, end + width).is_none_or(|(next, _)| {
+                        is_url_delimiter_char(next) || matches!(next, '[' | ')')
+                    })
+                {
+                    break;
+                }
             }
             end += width;
         }

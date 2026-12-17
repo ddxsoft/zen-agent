@@ -445,6 +445,7 @@ fn package(
             kind: SkillPackageSourceKind::Workspace,
             root_label: "ABSOLUTE_PATH_SENTINEL_017_M2".to_owned(),
             relative_package_path: Some("skills/safe-execution".to_owned()),
+            manifest_sha256: None,
         },
         format: SkillPackageFormat::DirectorySkillPackage,
         conditions: SkillPackageConditionSummary::default(),

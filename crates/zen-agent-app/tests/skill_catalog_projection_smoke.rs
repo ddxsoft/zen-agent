@@ -1273,6 +1273,7 @@ fn package(
             kind: source_kind,
             root_label: root_label.to_owned(),
             relative_package_path: Some(format!("skills/{name}")),
+            manifest_sha256: None,
         },
         format: SkillPackageFormat::DirectorySkillPackage,
         conditions: SkillPackageConditionSummary::default(),

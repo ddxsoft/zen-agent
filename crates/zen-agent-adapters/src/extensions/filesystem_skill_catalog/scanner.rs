@@ -122,7 +122,15 @@ impl FilesystemSkillCatalog {
         Ok(path
             .strip_prefix(base)?
             .components()
-            .map(|component| component.as_os_str().to_string_lossy())
+            .map(|component| {
+                let value = component.as_os_str();
+                match value.to_str() {
+                    Some(text) => std::borrow::Cow::Borrowed(text),
+                    // NUL cannot occur in a real path. Preserve that distinction
+                    // in scan cache keys and prevent admission of lossy paths.
+                    None => std::borrow::Cow::Owned(format!("{}\0", value.to_string_lossy())),
+                }
+            })
             .collect::<Vec<_>>()
             .join("/"))
     }
@@ -206,9 +214,17 @@ impl FilesystemSkillCatalog {
             reasons.push(format!("script file present: {relative_path}"));
         }
 
-        if relative_path.chars().any(char::is_control) || relative_path.contains('\\') {
+        if relative_path.chars().any(char::is_control)
+            || relative_path.contains('\\')
+            || (matches!(kind, SkillLinkedFileKind::Reference | SkillLinkedFileKind::Template)
+                && !zen_agent_domain::is_valid_skill_reference_path(&relative_path))
+        {
             scan_state = SkillLinkedFileScanState::Block;
-            reasons.push(format!("unsafe control character in relative path: {relative_path}"));
+            reasons.push("unsafe linked file path".to_owned());
+        }
+        if Self::contains_prompt_injection_pattern(&relative_path) {
+            scan_state = SkillLinkedFileScanState::Block;
+            reasons.push("prompt injection pattern in linked file name".to_owned());
         }
 
         if let Some(bytes) = bytes {
@@ -399,12 +415,19 @@ impl FilesystemSkillCatalog {
         if name.len() > zen_agent_domain::MAX_SESSION_SKILL_NAME_BYTES {
             return Ok(invalid_main(INVALID_STABLE_NAME_REASON));
         }
-        let mut required_references: Vec<String> = frontmatter
-            .required_references
-            .iter()
-            .map(|value| value.trim().to_owned())
-            .filter(|value| !value.is_empty())
-            .collect();
+        let mut invalid_required_reference = false;
+        let mut required_references = Vec::new();
+        for value in &frontmatter.required_references {
+            let path = value.trim();
+            if value.chars().any(char::is_control)
+                || !zen_agent_domain::is_valid_skill_reference_path(path)
+                || Self::contains_prompt_injection_pattern(path)
+            {
+                invalid_required_reference = true;
+            } else {
+                required_references.push(path.to_owned());
+            }
+        }
         required_references.sort();
         required_references.dedup();
         let (linked_files, mut scan) = match Self::collect_linked_files(entry_path, budget) {
@@ -442,6 +465,10 @@ impl FilesystemSkillCatalog {
             scan.reasons.sort();
             scan.reasons.dedup();
         }
+        if invalid_required_reference {
+            scan.verdict = SkillPackageScanVerdict::Block;
+            scan.reasons.push("invalid required reference path".to_owned());
+        }
         for req in &required_references {
             let satisfied = linked_files.iter().any(|file| {
                 file.relative_path == *req
@@ -461,6 +488,9 @@ impl FilesystemSkillCatalog {
             scan.reasons.dedup();
         }
         let is_attachable = scan.verdict != SkillPackageScanVerdict::Block;
+        let manifest_sha256 = is_attachable
+            .then(|| package_manifest_sha256(raw.as_bytes(), &linked_files))
+            .flatten();
         Ok(SkillPackageDescriptor {
             metadata: SkillPackageMetadata {
                 name: name.clone(),
@@ -492,6 +522,7 @@ impl FilesystemSkillCatalog {
                 kind: source_kind,
                 root_label: root_label.to_owned(),
                 relative_package_path: Some(relative_package_path),
+                manifest_sha256,
             },
             format: SkillPackageFormat::DirectorySkillPackage,
             conditions: SkillPackageConditionSummary {
@@ -757,4 +788,25 @@ mod allowlist_tests {
             );
         }
     }
+}
+
+// Hash the exact bytes inspected by the catalog, in ordinal path order.
+fn package_manifest_sha256(main: &[u8], linked_files: &[SkillLinkedFileDescriptor]) -> Option<String> {
+    use std::fmt::Write as _;
+
+    let mut entries = vec![("SKILL.md", format!("{:x}", Sha256::digest(main)))];
+    for file in linked_files {
+        let digest = file.content_digest.strip_prefix("sha256:")?;
+        if digest.len() != 64 || file.relative_path.chars().any(char::is_control) {
+            return None;
+        }
+        entries.push((&file.relative_path, digest.to_owned()));
+    }
+    // Match StringComparer.Ordinal used by the PowerShell evidence command.
+    entries.sort_unstable_by(|left, right| left.0.encode_utf16().cmp(right.0.encode_utf16()));
+    let mut manifest = String::new();
+    for (path, digest) in entries {
+        writeln!(manifest, "{digest}  {path}").ok()?;
+    }
+    Some(format!("sha256:{:x}", Sha256::digest(manifest.as_bytes())))
 }

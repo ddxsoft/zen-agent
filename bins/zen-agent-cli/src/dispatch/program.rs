@@ -487,6 +487,49 @@ next_actions_pointer = "/nextActions"
         );
     }
 
+    #[tokio::test]
+    async fn animation_doctor_checks_recovery_coverage_and_classification() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let exe = dir.path().join("anim.bin");
+        let bytes = b"fake-anim-binary-v1";
+        std::fs::write(&exe, bytes)?;
+        let digest = format!("sha256:{:x}", Sha256::digest(bytes));
+        let toml_path = dir.path().join("programs.toml");
+        let schema_path = dir.path().join("schema.json");
+        let fixture = doctor_fixture(&exe, dir.path(), &digest);
+
+        for class in [None, Some("read"), Some("write")] {
+            let config = match class {
+                Some(class) => fixture.replace(
+                    "\"pipeline resume\" = \"write\"",
+                    &format!("\"pipeline resume\" = \"write\"\n\"pipeline recover\" = \"{class}\""),
+                ),
+                None => fixture.clone(),
+            };
+            std::fs::write(&toml_path, config)?;
+            std::fs::write(
+                &schema_path,
+                serde_json::to_vec(&serde_json::json!({"commands": [
+                    {"name": "pipeline status", "classification": "read"},
+                    {"name": "pipeline reconcile", "classification": "read"},
+                    {"name": "pipeline resume", "classification": "write"},
+                    {"name": "pipeline recover", "classification": class.unwrap_or("write")},
+                    {"name": "shot generate", "classification": "read"}
+                ]}))?,
+            )?;
+            let report = crate::program_ops::diagnose_program_in_toml(
+                &toml_path, "anim", Some(&schema_path), &FailingSecretProbe,
+            ).await?;
+            let check = report.checks.iter().find(|check| check.name == "schema").expect("schema check");
+            match class {
+                None => assert!(check.message.contains("programs.toml: missing pipeline recover")),
+                Some("read") => assert!(check.message.contains("pipeline recover must be write")),
+                Some(_) => assert_eq!(check.status, "pass"),
+            }
+        }
+        Ok(())
+    }
+
     struct FailingSecretProbe;
 
     #[async_trait::async_trait]
@@ -494,6 +537,40 @@ next_actions_pointer = "/nextActions"
         async fn secret_available(&self, _secret_ref: &str) -> Result<bool> {
             Err(anyhow::anyhow!("backend error with SENTINEL_SECRET_VALUE"))
         }
+    }
+
+    #[tokio::test]
+    async fn doctor_does_not_probe_or_report_unvalidated_credential_values() -> Result<()> {
+        struct UnexpectedProbe;
+        #[async_trait::async_trait]
+        impl crate::program_ops::ProgramDoctorSecretProbe for UnexpectedProbe {
+            async fn secret_available(&self, _: &str) -> Result<bool> {
+                panic!("configuration did not pass validation");
+            }
+        }
+
+        let dir = tempfile::tempdir()?;
+        let exe = dir.path().join("anim.bin");
+        let toml_path = dir.path().join("programs.toml");
+        let invalid_ref = "Invalid!Fixture";
+        let bytes = b"fake-anim-binary-v1";
+        std::fs::write(&exe, bytes)?;
+        let digest = format!("sha256:{:x}", Sha256::digest(bytes));
+        std::fs::write(
+            &toml_path,
+            format!(
+                "{}\n[programs.anim.secret_env]\nFIXTURE_TOKEN = \"{invalid_ref}\"\n",
+                doctor_fixture(&exe, dir.path(), &digest),
+            ),
+        )?;
+        let report = crate::program_ops::diagnose_program_in_toml(
+            &toml_path, "anim", None, &UnexpectedProbe,
+        ).await?;
+        assert!(!report.ok);
+        let rendered = serde_json::to_string(&report)?;
+        assert!(rendered.contains("program.config.secret_ref_invalid"));
+        assert!(!rendered.contains(invalid_ref));
+        Ok(())
     }
 
     #[tokio::test]

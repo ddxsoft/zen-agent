@@ -317,12 +317,27 @@ async fn http_mcp_evicts_cached_session_on_401_and_404_session_expired() -> Resu
     let status = client.connection_status("docs_http").await?;
     assert_eq!(status.state, "degraded");
 
-    let status = client
-        .initialize(McpInitializeRequest {
+    fixture.set_next_status(Some(503));
+    let reconnect_error = client
+        .invoke_tool(McpInvokeToolRequest {
             server_id: "docs_http".to_owned(),
+            raw_tool_name: "search_docs".to_owned(),
+            input_json: serde_json::json!({ "query": "mcp" }).to_string(),
+            max_result_bytes: 128,
+        })
+        .await
+        .expect_err("temporary service outage should fail this call");
+    assert_eq!(reconnect_error.to_string(), "mcp.operator.transport.connect_failed");
+
+    client
+        .invoke_tool(McpInvokeToolRequest {
+            server_id: "docs_http".to_owned(),
+            raw_tool_name: "search_docs".to_owned(),
+            input_json: serde_json::json!({ "query": "mcp" }).to_string(),
+            max_result_bytes: 128,
         })
         .await?;
-    assert_eq!(status.state, "ready");
+    assert_eq!(client.connection_status("docs_http").await?.state, "ready");
     assert_eq!(fixture.latest_session_id().as_deref(), Some("mcp-session-2"));
 
     fixture.set_next_status(Some(404));
@@ -344,12 +359,15 @@ async fn http_mcp_evicts_cached_session_on_401_and_404_session_expired() -> Resu
     let status = client.connection_status("docs_http").await?;
     assert_eq!(status.state, "degraded");
 
-    let status = client
-        .initialize(McpInitializeRequest {
+    client
+        .invoke_tool(McpInvokeToolRequest {
             server_id: "docs_http".to_owned(),
+            raw_tool_name: "search_docs".to_owned(),
+            input_json: serde_json::json!({ "query": "mcp" }).to_string(),
+            max_result_bytes: 128,
         })
         .await?;
-    assert_eq!(status.state, "ready");
+    assert_eq!(client.connection_status("docs_http").await?.state, "ready");
     assert_eq!(fixture.latest_session_id().as_deref(), Some("mcp-session-3"));
 
     fixture.set_next_status(Some(410));
@@ -371,12 +389,15 @@ async fn http_mcp_evicts_cached_session_on_401_and_404_session_expired() -> Resu
     let status = client.connection_status("docs_http").await?;
     assert_eq!(status.state, "degraded");
 
-    let status = client
-        .initialize(McpInitializeRequest {
+    client
+        .invoke_tool(McpInvokeToolRequest {
             server_id: "docs_http".to_owned(),
+            raw_tool_name: "search_docs".to_owned(),
+            input_json: serde_json::json!({ "query": "mcp" }).to_string(),
+            max_result_bytes: 128,
         })
         .await?;
-    assert_eq!(status.state, "ready");
+    assert_eq!(client.connection_status("docs_http").await?.state, "ready");
     assert_eq!(fixture.latest_session_id().as_deref(), Some("mcp-session-4"));
 
     let initializes: Vec<_> = fixture
@@ -384,7 +405,7 @@ async fn http_mcp_evicts_cached_session_on_401_and_404_session_expired() -> Resu
         .into_iter()
         .filter(|request| request.rpc_method == "initialize")
         .collect();
-    assert_eq!(initializes.len(), 4);
+    assert_eq!(initializes.len(), 5);
     assert!(initializes.iter().all(|request| request.session_id.is_none()));
     Ok(())
 }

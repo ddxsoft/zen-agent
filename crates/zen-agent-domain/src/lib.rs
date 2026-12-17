@@ -313,6 +313,7 @@ pub use ecosystem::{
     LocalEcosystemSnapshot,
 };
 pub use extensions::{
+    is_valid_skill_reference_path, MAX_SKILL_REFERENCE_PATH_BYTES,
     ExecutableSourceLifecycleAction, ExecutableSourceLifecycleEvidence,
     ExecutableSourceLifecycleReasonCode, ExecutableSourceLifecycleSnapshot, ExtensionAccessMode,
     GatewayDescriptor, InstallReviewDecision, LocalExecutableEntrypointRef,

@@ -66,6 +66,7 @@ impl ControlPlaneGrpc {
             packages: packages
                 .into_iter()
                 .map(|package| SkillPackageSummary {
+                    manifest_sha256: package.manifest_sha256,
                     name: package.name,
                     description: package.description,
                     version: package.version,

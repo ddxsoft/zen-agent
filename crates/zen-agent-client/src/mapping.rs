@@ -1933,6 +1933,7 @@ pub(crate) fn map_skill_package_summary_snapshot(
     package: ProtoSkillPackageSummary,
 ) -> SkillPackageSummarySnapshot {
     SkillPackageSummarySnapshot {
+        manifest_sha256: package.manifest_sha256,
         name: package.name,
         description: package.description,
         version: package.version,

@@ -320,6 +320,7 @@ pub(crate) fn build_skill_package_summary_snapshot(
     };
     let authoring_counts = authoring_counts(authoring_diagnostics.as_ref());
     SkillPackageSummarySnapshot {
+        manifest_sha256: package.source.manifest_sha256,
         name: package.metadata.name,
         description: package.metadata.description,
         version: package.metadata.version,

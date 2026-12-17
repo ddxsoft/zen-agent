@@ -40,6 +40,8 @@ pub struct ProgramSchemaValidationReport {
     pub missing_in_schema: Vec<String>,
     pub extra_in_schema: Vec<String>,
     pub classification_conflicts: Vec<ProgramSchemaClassificationConflict>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub contract_issues: Vec<String>,
 }
 
 fn is_symlink_or_reparse(meta: &std::fs::Metadata) -> bool {
@@ -290,6 +292,15 @@ pub fn validate_program_against_schema(
     program_id: &str,
     schema_path: &Path,
 ) -> Result<ProgramSchemaValidationReport> {
+    validate_program_schema(toml_path, program_id, schema_path, false)
+}
+
+fn validate_program_schema(
+    toml_path: &Path,
+    program_id: &str,
+    schema_path: &Path,
+    animation_preflight: bool,
+) -> Result<ProgramSchemaValidationReport> {
     anyhow::ensure!(
         is_valid_program_id(program_id),
         "program_id `{program_id}` is invalid"
@@ -369,7 +380,24 @@ pub fn validate_program_against_schema(
         .filter(|cmd| !configured.contains_key(*cmd))
         .cloned()
         .collect();
-    let ok = missing_in_schema.is_empty() && classification_conflicts.is_empty();
+    let mut contract_issues = Vec::new();
+    if program_id == "anim" {
+        for (source, commands) in [("programs.toml", &configured), ("schema", &schema_map)] {
+            for command in ["pipeline recover", "operation reconcile"] {
+                match commands.get(command).copied() {
+                    Some("write") => {}
+                    Some(_) => contract_issues.push(format!("{source}: {command} must be write")),
+                    None if animation_preflight && command == "pipeline recover" => {
+                        contract_issues.push(format!("{source}: missing {command}"));
+                    }
+                    None => {}
+                }
+            }
+        }
+    }
+    let ok = missing_in_schema.is_empty()
+        && classification_conflicts.is_empty()
+        && contract_issues.is_empty();
 
     Ok(ProgramSchemaValidationReport {
         program_id: program_id.to_owned(),
@@ -377,6 +405,7 @@ pub fn validate_program_against_schema(
         missing_in_schema,
         extra_in_schema,
         classification_conflicts,
+        contract_issues,
     })
 }
 
@@ -452,25 +481,12 @@ impl DoctorProgramSubject {
                 .and_then(toml::Value::as_str)
                 .map(str::to_owned)
         };
-        let secret_env = entry
-            .and_then(|table| table.get("secret_env"))
-            .and_then(toml::Value::as_table)
-            .map(|table| {
-                table
-                    .iter()
-                    .filter_map(|(name, value)| {
-                        value
-                            .as_str()
-                            .map(|secret_ref| (name.clone(), secret_ref.to_owned()))
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
         Self {
             executable: string_field("executable").unwrap_or_default(),
             declared_sha256: string_field("executable_sha256").unwrap_or_default(),
             config_dir: string_field("config_dir"),
-            secret_env,
+            // Raw TOML is only used for non-credential diagnostics.
+            secret_env: Vec::new(),
         }
     }
 }
@@ -704,7 +720,14 @@ pub async fn diagnose_program_in_toml(
             Some("Consider moving config_dir outside the workspace and clearing stale pending-action-links.".to_owned()),
         ));
     }
-    if subject.secret_env.is_empty() {
+    if !snapshot.diagnostics.is_empty() {
+        checks.push(doctor_check(
+            "secret_env",
+            "warn",
+            "credential check skipped until programs.toml passes validation",
+            None,
+        ));
+    } else if subject.secret_env.is_empty() {
         checks.push(doctor_check(
             "secret_env",
             "pass",
@@ -751,7 +774,7 @@ pub async fn diagnose_program_in_toml(
         }
     }
     if let Some(schema_path) = schema_file {
-        match validate_program_against_schema(toml_path, program_id, schema_path) {
+        match validate_program_schema(toml_path, program_id, schema_path, true) {
             Ok(report) if report.ok => checks.push(doctor_check(
                 "schema",
                 "pass",
@@ -762,7 +785,7 @@ pub async fn diagnose_program_in_toml(
                 "schema",
                 "fail",
                 format!(
-                    "PROGRAM_SCHEMA_VALIDATION_FAILED: missing_in_schema=[{}] conflicts=[{}]",
+                    "PROGRAM_SCHEMA_VALIDATION_FAILED: missing_in_schema=[{}] conflicts=[{}] contract_issues=[{}]",
                     report.missing_in_schema.join(", "),
                     report
                         .classification_conflicts
@@ -773,6 +796,7 @@ pub async fn diagnose_program_in_toml(
                         ))
                         .collect::<Vec<_>>()
                         .join(", "),
+                    report.contract_issues.join(", "),
                 ),
                 Some("Reconcile programs.toml subcommand classifications with the schema file.".to_owned()),
             )),

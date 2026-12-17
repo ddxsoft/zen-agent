@@ -4922,6 +4922,9 @@ pub fn format_program_schema_validation(
         report.missing_in_schema.join(", "),
         report.extra_in_schema.join(", "),
     );
+    for issue in &report.contract_issues {
+        output.push_str(&format!("contract issue: {issue}\n"));
+    }
     for conflict in &report.classification_conflicts {
         output.push_str(&format!(
             "classification_conflict: subcommand={} configured={} schema_expected={}\n",

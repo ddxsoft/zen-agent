@@ -17,7 +17,7 @@ pub const SKILL_READ_REFERENCE_TOOL_NAME: &str = "skill.read_reference";
 pub const MAX_SKILL_REFERENCE_BYTES: u64 = 16 * 1024;
 pub const MAX_SKILL_REFERENCE_SOURCE_BYTES: u64 = 64 * 1024;
 pub const MAX_SKILL_REFERENCE_RESULT_BYTES: usize = 24 * 1024;
-pub const MAX_SKILL_REFERENCE_PATH_BYTES: usize = 512;
+pub use zen_agent_domain::MAX_SKILL_REFERENCE_PATH_BYTES;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReadSkillReferenceRequest {
@@ -110,18 +110,8 @@ impl ReadSkillReferenceRequest {
         let skill_name = SessionSkillName::new(self.skill_name.trim().to_owned())
             .map_err(|_| SkillReferenceReadError::new("skill.reference_invalid_request"))?;
         let trimmed_path = self.relative_path.trim();
-        if trimmed_path.is_empty()
-            || trimmed_path.len() > MAX_SKILL_REFERENCE_PATH_BYTES
-            || trimmed_path.chars().any(char::is_control)
-            || trimmed_path.contains('\\')
-            || trimmed_path.contains(':')
-            || trimmed_path.starts_with('/')
-        {
-            return Err(SkillReferenceReadError::new("skill.reference_invalid_request"));
-        }
-        if trimmed_path
-            .split('/')
-            .any(|segment| segment.is_empty() || segment == "." || segment == "..")
+        if self.relative_path.chars().any(char::is_control)
+            || !zen_agent_domain::is_valid_skill_reference_path(trimmed_path)
         {
             return Err(SkillReferenceReadError::new("skill.reference_invalid_request"));
         }
@@ -428,6 +418,7 @@ mod tests {
                 kind: SkillPackageSourceKind::Workspace,
                 root_label: "workspace".to_owned(),
                 relative_package_path: Some("animation-cli".to_owned()),
+                manifest_sha256: None,
             },
             format: SkillPackageFormat::DirectorySkillPackage,
             conditions: SkillPackageConditionSummary::default(),
@@ -557,6 +548,7 @@ mod tests {
                 kind: SkillPackageSourceKind::Workspace,
                 root_label: "workspace".to_owned(),
                 relative_package_path: Some("animation-cli".to_owned()),
+                manifest_sha256: None,
             },
             format: SkillPackageFormat::DirectorySkillPackage,
             conditions: SkillPackageConditionSummary::default(),

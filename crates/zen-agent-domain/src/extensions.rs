@@ -781,6 +781,19 @@ pub enum SkillPackageScanVerdict {
     Block,
 }
 
+pub const MAX_SKILL_REFERENCE_PATH_BYTES: usize = 512;
+
+pub fn is_valid_skill_reference_path(path: &str) -> bool {
+    !path.is_empty()
+        && path.len() <= MAX_SKILL_REFERENCE_PATH_BYTES
+        && path.trim() == path
+        && !path.contains(['\\', ':'])
+        && !path.chars().any(char::is_control)
+        && !path
+            .split('/')
+            .any(|segment| segment.is_empty() || segment == "." || segment == "..")
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SkillLinkedFileKind {
     Reference,
@@ -802,6 +815,8 @@ pub struct SkillPackageSource {
     pub kind: SkillPackageSourceKind,
     pub root_label: String,
     pub relative_package_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub manifest_sha256: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
