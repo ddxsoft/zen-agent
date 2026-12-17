@@ -1165,3 +1165,252 @@ fn contract_stop_directive_fields_validate_and_change_registry_digest() {
         );
     }
 }
+
+fn v0304_trace_and_pre_confirm_link_toml(base: &str) -> String {
+    format!(
+        r#"{base}
+[programs.anim.trace_env]
+intent_id = "ZEN_INTENT_ID"
+action_id = "ZEN_ACTION_ID"
+run_id = "ZEN_RUN_ID"
+session_id = "ZEN_SESSION_ID"
+recovery_of = "ZEN_RECOVERY_OF"
+
+[programs.anim.pre_confirm_link]
+enabled = true
+schema_version = "mycli.zen.link/v1"
+run_selector_env = "MYCLI_ACTION_RUN_ID"
+pending_dir = "pending-links"
+active_dir = "active-links"
+action_id_domain = "zen-agent/custom-action/v1"
+context_file = "contexts.json"
+
+[programs.anim.pre_confirm_link.string_env_fields]
+contextId = "context_active"
+actorRef = "env:MYCLI_ACTOR_ID|context_field:actorRef"
+projectId = "env:MYCLI_PROJECT"
+
+[programs.anim.pre_confirm_link.u64_env_fields]
+expectedVersion = "MYCLI_EXPECTED_VERSION"
+executionGeneration = "MYCLI_EXECUTION_GENERATION"
+"#
+    )
+}
+
+#[test]
+fn program_config_parses_and_validates_trace_env_and_pre_confirm_link() {
+    let dir = tempdir().unwrap();
+    let exe = dir.path().join("anim.exe");
+    fs::write(&exe, b"fake-anim-binary-v0304-link").unwrap();
+    let cfg_dir = dir.path().join("anim-cfg");
+    fs::create_dir_all(&cfg_dir).unwrap();
+    let digest = sha256_file(&exe);
+    let base = valid_anim_toml(&exe, &digest, &cfg_dir);
+    let valid = v0304_trace_and_pre_confirm_link_toml(&base);
+
+    let snap = parse_program_registry_toml(&valid, ProgramRegistryLimits::default());
+    assert!(snap.diagnostics.is_empty(), "{:?}", snap.diagnostics);
+    let registration = &snap.programs["anim"];
+    assert_eq!(registration.trace_env.intent_id.as_deref(), Some("ZEN_INTENT_ID"));
+    assert_eq!(registration.trace_env.action_id.as_deref(), Some("ZEN_ACTION_ID"));
+    assert_eq!(registration.trace_env.run_id.as_deref(), Some("ZEN_RUN_ID"));
+    assert_eq!(registration.trace_env.session_id.as_deref(), Some("ZEN_SESSION_ID"));
+    assert_eq!(registration.trace_env.recovery_of.as_deref(), Some("ZEN_RECOVERY_OF"));
+    let spec = registration
+        .effective_pre_confirm_link()
+        .expect("explicit pre_confirm_link must be effective");
+    assert!(spec.enabled);
+    assert_eq!(spec.schema_version.as_deref(), Some("mycli.zen.link/v1"));
+    assert_eq!(spec.run_selector_env.as_deref(), Some("MYCLI_ACTION_RUN_ID"));
+    assert_eq!(spec.pending_dir, "pending-links");
+    assert_eq!(spec.active_dir, "active-links");
+    assert_eq!(spec.action_id_domain, "zen-agent/custom-action/v1");
+    assert_eq!(spec.context_file.as_deref(), Some("contexts.json"));
+    assert_eq!(
+        spec.string_env_fields.get("contextId").map(String::as_str),
+        Some("context_active")
+    );
+    assert_eq!(
+        spec.string_env_fields.get("actorRef").map(String::as_str),
+        Some("env:MYCLI_ACTOR_ID|context_field:actorRef")
+    );
+    assert_eq!(
+        spec.u64_env_fields.get("expectedVersion").map(String::as_str),
+        Some("MYCLI_EXPECTED_VERSION")
+    );
+
+    // Both new sections participate in registry_digest.
+    let variants = [
+        (
+            "trace_env",
+            valid.replace("ZEN_RUN_ID", "ZEN_RUN_ID_2"),
+        ),
+        (
+            "trace_env_action",
+            valid.replace("ZEN_ACTION_ID", "ZEN_ACTION_ID_2"),
+        ),
+        (
+            "pre_confirm_link_schema_version",
+            valid.replace("mycli.zen.link/v1", "mycli.zen.link/v2"),
+        ),
+        (
+            "pre_confirm_link_run_selector_env",
+            valid.replace("MYCLI_ACTION_RUN_ID", "MYCLI_ACTION_RUN_ID_2"),
+        ),
+        (
+            "pre_confirm_link_pending_dir",
+            valid.replace("pending_dir = \"pending-links\"", "pending_dir = \"pending-links-2\""),
+        ),
+        (
+            "pre_confirm_link_active_dir",
+            valid.replace("active_dir = \"active-links\"", "active_dir = \"active-links-2\""),
+        ),
+        (
+            "pre_confirm_link_action_id_domain",
+            valid.replace("zen-agent/custom-action/v1", "zen-agent/custom-action/v2"),
+        ),
+        (
+            "pre_confirm_link_string_env_fields",
+            valid.replace("env:MYCLI_PROJECT", "env:MYCLI_PROJECT_2"),
+        ),
+        (
+            "pre_confirm_link_u64_env_fields",
+            valid.replace("MYCLI_EXPECTED_VERSION", "MYCLI_EXPECTED_VERSION_2"),
+        ),
+    ];
+    for (label, raw) in variants {
+        let changed = parse_program_registry_toml(&raw, ProgramRegistryLimits::default());
+        assert!(changed.diagnostics.is_empty(), "variant {label}: {:?}", changed.diagnostics);
+        assert_ne!(
+            changed.registry_digest, snap.registry_digest,
+            "changing {label} must change registry_digest"
+        );
+    }
+
+    // Illegal trace_env source key.
+    assert_registry_fails_closed(
+        &valid.replace(
+            "intent_id = \"ZEN_INTENT_ID\"",
+            "intent_id = \"ZEN_INTENT_ID\"\nunknown_source = \"ZEN_OTHER\"",
+        ),
+        "program.config.trace_env_invalid",
+    );
+    // Sensitive target name.
+    assert_registry_fails_closed(
+        &valid.replace("intent_id = \"ZEN_INTENT_ID\"", "intent_id = \"API_KEY\""),
+        "program.config.trace_env_invalid",
+    );
+    // Conflict with env / secret_env / pass_env_allowlist.
+    for conflicting in ["ANIMATION_CLI_CONFIG_DIR", "ANIMATION_CLI_TOKEN", "HTTPS_PROXY"] {
+        assert_registry_fails_closed(
+            &valid.replace(
+                "intent_id = \"ZEN_INTENT_ID\"",
+                &format!("intent_id = \"{conflicting}\""),
+            ),
+            "program.config.env_conflict",
+        );
+    }
+
+    // Unsafe pre_confirm_link paths.
+    assert_registry_fails_closed(
+        &valid.replace("pending_dir = \"pending-links\"", "pending_dir = \"../escape\""),
+        "program.config.pre_confirm_link_invalid",
+    );
+    assert_registry_fails_closed(
+        &valid.replace("active_dir = \"active-links\"", "active_dir = \"/abs/active\""),
+        "program.config.pre_confirm_link_invalid",
+    );
+    assert_registry_fails_closed(
+        &valid.replace("context_file = \"contexts.json\"", "context_file = \"../contexts.json\""),
+        "program.config.pre_confirm_link_invalid",
+    );
+    // Missing config_dir for an enabled pre_confirm_link.
+    let no_config_dir = valid
+        .replace(&format!("config_dir = \"{}\"\n", toml_path(&cfg_dir)), "")
+        .replace(
+            "ANIMATION_CLI_CONFIG_DIR = \"{config_dir}\"",
+            "ANIMATION_CLI_CONFIG_DIR = \"/fixed/cfg\"",
+        );
+    assert!(!no_config_dir.contains("config_dir = \""), "fixture must drop config_dir");
+    assert_registry_fails_closed(&no_config_dir, "program.config.pre_confirm_link_invalid");
+    // string_env_fields must never reference secret_env or unknown sources.
+    assert_registry_fails_closed(
+        &valid.replace(
+            "contextId = \"context_active\"",
+            "contextId = \"env:ANIMATION_CLI_TOKEN\"",
+        ),
+        "program.config.pre_confirm_link_invalid",
+    );
+    assert_registry_fails_closed(
+        &valid.replace("contextId = \"context_active\"", "contextId = \"literal:foo\""),
+        "program.config.pre_confirm_link_invalid",
+    );
+    // run_selector_env conflicts with an existing env var.
+    assert_registry_fails_closed(
+        &valid.replace("run_selector_env = \"MYCLI_ACTION_RUN_ID\"", "run_selector_env = \"HTTPS_PROXY\""),
+        "program.config.env_conflict",
+    );
+}
+
+#[test]
+fn program_config_preserves_legacy_link_schema_compatibility() {
+    let dir = tempdir().unwrap();
+    let exe = dir.path().join("anim.exe");
+    fs::write(&exe, b"fake-anim-binary-legacy-preset").unwrap();
+    let cfg_dir = dir.path().join("anim-cfg");
+    fs::create_dir_all(&cfg_dir).unwrap();
+    let digest = sha256_file(&exe);
+    let base = valid_anim_toml(&exe, &digest, &cfg_dir);
+
+    let snap = parse_program_registry_toml(&base, ProgramRegistryLimits::default());
+    assert!(snap.diagnostics.is_empty(), "{:?}", snap.diagnostics);
+    let spec = snap.programs["anim"]
+        .effective_pre_confirm_link()
+        .expect("legacy config_dir + link_schema_version must expand to an effective spec");
+    assert!(spec.enabled);
+    assert_eq!(spec.schema_version.as_deref(), Some("animation.zen.link/v1"));
+    assert_eq!(
+        spec.run_selector_env.as_deref(),
+        Some("ANIMATION_CLI_ACTION_RUN_ID")
+    );
+    assert_eq!(spec.pending_dir, "pending-action-links");
+    assert_eq!(spec.active_dir, "action-links");
+    assert_eq!(spec.action_id_domain, "zen-agent/animation-action/v1");
+    assert_eq!(spec.context_file.as_deref(), Some("contexts.json"));
+    assert_eq!(
+        spec.string_env_fields,
+        std::collections::BTreeMap::from([
+            ("contextId".to_owned(), "context_active".to_owned()),
+            (
+                "actorRef".to_owned(),
+                "env:ANIMATION_CLI_ACTOR_ID|context_field:actorRef".to_owned(),
+            ),
+            ("projectId".to_owned(), "env:ANIMATION_CLI_PROJECT".to_owned()),
+        ])
+    );
+    assert_eq!(
+        spec.u64_env_fields,
+        std::collections::BTreeMap::from([
+            (
+                "expectedVersion".to_owned(),
+                "ANIMATION_ACTION_EXPECTED_VERSION".to_owned()
+            ),
+            (
+                "executionGeneration".to_owned(),
+                "ANIMATION_ACTION_EXECUTION_GENERATION".to_owned()
+            ),
+        ])
+    );
+
+    // A different legacy schema version is not expanded by the preset.
+    let other_schema = base.replace(
+        "link_schema_version = \"animation.zen.link/v1\"",
+        "link_schema_version = \"other.zen.link/v1\"",
+    );
+    let snap_other = parse_program_registry_toml(&other_schema, ProgramRegistryLimits::default());
+    assert!(snap_other.diagnostics.is_empty(), "{:?}", snap_other.diagnostics);
+    assert!(
+        snap_other.programs["anim"].effective_pre_confirm_link().is_none(),
+        "only the legacy schema version may expand through the compatibility preset"
+    );
+}

@@ -78,6 +78,56 @@ const fn default_max_concurrent_writes() -> u32 {
     DEFAULT_MAX_CONCURRENT_WRITES
 }
 
+/// Declarative mapping from Zen runtime trace identifiers to child env vars.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProgramTraceEnvSpec {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub intent_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub action_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recovery_of: Option<String>,
+}
+
+fn default_pending_link_dir() -> String {
+    "pending-action-links".to_owned()
+}
+
+fn default_active_link_dir() -> String {
+    "action-links".to_owned()
+}
+
+fn default_action_id_domain() -> String {
+    "zen-agent/pre-confirm-action/v1".to_owned()
+}
+
+/// Declarative pre-confirmation action-link engine contract.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PreConfirmLinkSpec {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub schema_version: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_selector_env: Option<String>,
+    #[serde(default = "default_pending_link_dir")]
+    pub pending_dir: String,
+    #[serde(default = "default_active_link_dir")]
+    pub active_dir: String,
+    #[serde(default = "default_action_id_domain")]
+    pub action_id_domain: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_file: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub string_env_fields: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub u64_env_fields: BTreeMap<String, String>,
+}
+
 /// Canonical normalized execution outcome across fixed managed programs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -248,6 +298,20 @@ pub struct ProgramRegistration {
     /// v0.30.4: concurrent write ceiling under `arg_key` scope.
     #[serde(default = "default_max_concurrent_writes")]
     pub max_concurrent_writes: u32,
+    /// v0.30.4: declarative trace env injection.
+    #[serde(default)]
+    pub trace_env: ProgramTraceEnvSpec,
+    /// v0.30.4: effective declarative pre-confirm action-link spec (including
+    /// the legacy preset expansion performed by the config loader).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pre_confirm_link: Option<PreConfirmLinkSpec>,
+}
+
+impl ProgramRegistration {
+    /// Returns the effective enabled pre-confirm link spec, if any.
+    pub fn effective_pre_confirm_link(&self) -> Option<&PreConfirmLinkSpec> {
+        self.pre_confirm_link.as_ref().filter(|spec| spec.enabled)
+    }
 }
 
 /// Default inline output budget before redacted offload (32 KiB).
@@ -387,6 +451,10 @@ mod tests {
             write_lock_scope: ProgramWriteLockScope::Program,
             write_lock_arg_flags: Vec::new(),
             max_concurrent_writes: DEFAULT_MAX_CONCURRENT_WRITES,
+            trace_env: ProgramTraceEnvSpec::default(),
+            pre_confirm_link: None,
+            trace_env: ProgramTraceEnvSpec::default(),
+            pre_confirm_link: None,
         }
     }
 

@@ -12,10 +12,11 @@ use async_trait::async_trait;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use zen_agent_domain::{
-    ExecutionOrigin, ProgramAsyncWakeupMode, ProgramContractSpec, ProgramEnvelopeMode,
-    ProgramOutcome, ProgramRegistration, ProgramRegistryDiagnostic, ProgramRegistrySnapshot,
-    ProgramSubcommandClass, ProgramWriteLockScope, SecurityDigest, DEFAULT_MAX_AUTO_RESUME_PER_SESSION,
-    DEFAULT_MAX_CONCURRENT_WRITES, MAX_AUTO_RESUME_PER_SESSION, MAX_CONCURRENT_WRITES,
+    ExecutionOrigin, PreConfirmLinkSpec, ProgramAsyncWakeupMode, ProgramContractSpec,
+    ProgramEnvelopeMode, ProgramOutcome, ProgramRegistration, ProgramRegistryDiagnostic,
+    ProgramRegistrySnapshot, ProgramSubcommandClass, ProgramTraceEnvSpec, ProgramWriteLockScope,
+    SecurityDigest, DEFAULT_MAX_AUTO_RESUME_PER_SESSION, DEFAULT_MAX_CONCURRENT_WRITES,
+    MAX_AUTO_RESUME_PER_SESSION, MAX_CONCURRENT_WRITES,
 };
 use zen_agent_ports::ProgramRegistryPort;
 
@@ -198,6 +199,34 @@ struct RawProgramEntry {
     write_lock_arg_flags: Vec<String>,
     #[serde(default)]
     max_concurrent_writes: Option<u32>,
+    // v0.30.4 declarative trace env and pre-confirm link configuration
+    #[serde(default)]
+    trace_env: BTreeMap<String, String>,
+    #[serde(default)]
+    pre_confirm_link: Option<RawPreConfirmLinkSpec>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawPreConfirmLinkSpec {
+    #[serde(default)]
+    enabled: Option<bool>,
+    #[serde(default)]
+    schema_version: Option<String>,
+    #[serde(default)]
+    run_selector_env: Option<String>,
+    #[serde(default)]
+    pending_dir: Option<String>,
+    #[serde(default)]
+    active_dir: Option<String>,
+    #[serde(default)]
+    action_id_domain: Option<String>,
+    #[serde(default)]
+    context_file: Option<String>,
+    #[serde(default)]
+    string_env_fields: BTreeMap<String, String>,
+    #[serde(default)]
+    u64_env_fields: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -827,6 +856,52 @@ fn validate_program_entry(
         }
     }
 
+    let trace_env = {
+        let mut spec = ProgramTraceEnvSpec::default();
+        let mut target_seen = BTreeSet::new();
+        for (source, target) in entry.trace_env {
+            let slot = match source.as_str() {
+                "intent_id" => &mut spec.intent_id,
+                "action_id" => &mut spec.action_id,
+                "run_id" => &mut spec.run_id,
+                "session_id" => &mut spec.session_id,
+                "recovery_of" => &mut spec.recovery_of,
+                _ => {
+                    return Err(fail(
+                        "program.config.trace_env_invalid",
+                        "trace_env source keys must be intent_id, action_id, run_id, session_id, or recovery_of",
+                    ));
+                }
+            };
+            if !is_valid_env_name(&target) {
+                return Err(fail(
+                    "program.config.trace_env_invalid",
+                    "trace_env target must match ^[A-Z_][A-Z0-9_]{0,127}$",
+                ));
+            }
+            if env_seen.contains(&target) {
+                return Err(fail(
+                    "program.config.env_conflict",
+                    "trace_env target conflicts with env, secret_env, or pass_env_allowlist",
+                ));
+            }
+            if is_sensitive_env_name(&target) {
+                return Err(fail(
+                    "program.config.trace_env_invalid",
+                    "trace_env target must not be a sensitive environment variable name",
+                ));
+            }
+            if !target_seen.insert(target.clone()) {
+                return Err(fail(
+                    "program.config.trace_env_invalid",
+                    "trace_env targets must be unique",
+                ));
+            }
+            *slot = Some(target);
+        }
+        spec
+    };
+
     if entry.subcommands.is_empty() {
         return Err(fail(
             "program.config.subcommand_invalid",
@@ -967,6 +1042,19 @@ fn validate_program_entry(
         }
     }
 
+    let pre_confirm_link = match entry.pre_confirm_link {
+        Some(raw) => Some(
+            validate_pre_confirm_link(
+                raw,
+                validated_config_dir.is_some(),
+                &entry.secret_env,
+                &env_seen,
+            )
+            .map_err(|(code, message)| fail(code, message))?,
+        ),
+        None => None,
+    };
+
     let contract = validate_contract(entry.contract)
         .map_err(|msg| fail("program.config.contract_invalid", msg))?;
 
@@ -1002,7 +1090,8 @@ fn validate_program_entry(
         }
     }
 
-    Ok(ProgramRegistration {
+    Ok({
+        let mut registration = ProgramRegistration {
         id: id.to_owned(),
         display_name,
         executable: normalized_executable,
@@ -1040,6 +1129,13 @@ fn validate_program_entry(
         write_lock_scope,
         write_lock_arg_flags: entry.write_lock_arg_flags,
         max_concurrent_writes,
+        trace_env,
+        pre_confirm_link,
+        };
+        if registration.pre_confirm_link.is_none() {
+            registration.pre_confirm_link = legacy_pre_confirm_link_preset(&registration);
+        }
+        registration
     })
 }
 
@@ -1318,6 +1414,254 @@ fn is_valid_secret_ref(value: &str) -> bool {
         && value.bytes().all(|b| {
             b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'.' | b'_' | b'-')
         })
+}
+
+fn is_valid_link_schema_version(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= MAX_LINK_SCHEMA_VERSION_BYTES
+        && value.trim() == value
+        && !value.chars().any(char::is_control)
+}
+
+fn is_safe_config_relative_path(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    let has_drive_prefix = bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':';
+    if value.is_empty()
+        || value.len() > 256
+        || value.trim() != value
+        || value.chars().any(char::is_control)
+        || value.contains('\\')
+        || value.starts_with('/')
+        || has_drive_prefix
+        || Path::new(value).is_absolute()
+    {
+        return false;
+    }
+    !value
+        .split('/')
+        .any(|segment| segment.is_empty() || segment == "." || segment == "..")
+}
+
+fn is_valid_string_env_source(source: &str, secret_env: &BTreeMap<String, String>) -> bool {
+    if source.is_empty() || source.len() > 512 {
+        return false;
+    }
+    for segment in source.split('|') {
+        if segment == "context_active" {
+            continue;
+        }
+        if let Some(var_name) = segment.strip_prefix("env:") {
+            if !is_valid_env_name(var_name) || secret_env.contains_key(var_name) {
+                return false;
+            }
+        } else if let Some(field_key) = segment.strip_prefix("context_field:") {
+            if !is_valid_link_field_name(field_key) {
+                return false;
+            }
+        } else {
+            return false;
+        }
+    }
+    true
+}
+
+fn validate_pre_confirm_link(
+    raw: RawPreConfirmLinkSpec,
+    has_config_dir: bool,
+    secret_env: &BTreeMap<String, String>,
+    env_seen: &BTreeSet<String>,
+) -> std::result::Result<PreConfirmLinkSpec, (&'static str, &'static str)> {
+    const INVALID: (&str, &str) = (
+        "program.config.pre_confirm_link_invalid",
+        "pre_confirm_link configuration is invalid",
+    );
+    const CORE_FIELDS: &[&str] = &[
+        "schemaVersion",
+        "intentId",
+        "actionId",
+        "zenSessionId",
+        "zenProgramRunId",
+        "recoveryOf",
+        "workspaceRef",
+        "inputFingerprint",
+        "authorizationRef",
+        "revision",
+        "linkFields",
+        "lastObservation",
+        "nextRead",
+    ];
+    let enabled = raw.enabled.unwrap_or(false);
+    if enabled && !has_config_dir {
+        return Err((
+            "program.config.pre_confirm_link_invalid",
+            "pre_confirm_link requires config_dir",
+        ));
+    }
+    let schema_version = match raw.schema_version {
+        Some(version) => {
+            if !is_valid_link_schema_version(&version) {
+                return Err(INVALID);
+            }
+            Some(version)
+        }
+        None => {
+            if enabled {
+                return Err((
+                    "program.config.pre_confirm_link_invalid",
+                    "enabled pre_confirm_link requires schema_version",
+                ));
+            }
+            None
+        }
+    };
+    let run_selector_env = match raw.run_selector_env {
+        Some(name) => {
+            if !is_valid_env_name(&name) || is_sensitive_env_name(&name) {
+                return Err((
+                    "program.config.pre_confirm_link_invalid",
+                    "run_selector_env must be a valid non-sensitive env var name",
+                ));
+            }
+            if env_seen.contains(&name) {
+                return Err((
+                    "program.config.env_conflict",
+                    "pre_confirm_link run_selector_env conflicts with env, secret_env, or pass_env_allowlist",
+                ));
+            }
+            Some(name)
+        }
+        None => {
+            if enabled {
+                return Err((
+                    "program.config.pre_confirm_link_invalid",
+                    "enabled pre_confirm_link requires run_selector_env",
+                ));
+            }
+            None
+        }
+    };
+    let defaults = PreConfirmLinkSpec::default();
+    let pending_dir = raw.pending_dir.unwrap_or(defaults.pending_dir);
+    let active_dir = raw.active_dir.unwrap_or(defaults.active_dir);
+    let action_id_domain = raw.action_id_domain.unwrap_or(defaults.action_id_domain);
+    if !is_safe_config_relative_path(&pending_dir) || !is_safe_config_relative_path(&active_dir) {
+        return Err((
+            "program.config.pre_confirm_link_invalid",
+            "pending_dir and active_dir must be relative paths inside config_dir",
+        ));
+    }
+    if let Some(context_file) = raw.context_file.as_deref() {
+        if !is_safe_config_relative_path(context_file) {
+            return Err((
+                "program.config.pre_confirm_link_invalid",
+                "context_file must be a relative path inside config_dir",
+            ));
+        }
+    }
+    if action_id_domain.is_empty()
+        || action_id_domain.len() > 128
+        || action_id_domain.trim() != action_id_domain
+        || action_id_domain.chars().any(char::is_control)
+    {
+        return Err(INVALID);
+    }
+    if raw.string_env_fields.len() > MAX_LINK_FIELDS || raw.u64_env_fields.len() > MAX_LINK_FIELDS {
+        return Err((
+            "program.config.pre_confirm_link_invalid",
+            "pre_confirm_link field maps exceed 32 entries",
+        ));
+    }
+    let mut field_names = BTreeSet::new();
+    for (field, source) in &raw.string_env_fields {
+        if !is_valid_link_field_name(field)
+            || CORE_FIELDS.contains(&field.as_str())
+            || !field_names.insert(field.clone())
+        {
+            return Err((
+                "program.config.pre_confirm_link_invalid",
+                "string_env_fields keys must be unique non-core identifiers",
+            ));
+        }
+        if !is_valid_string_env_source(source, secret_env) {
+            return Err((
+                "program.config.pre_confirm_link_invalid",
+                "string_env_fields source must be context_active, env:<VAR>, context_field:<key>, or pipe-separated alternatives and never reference secret_env",
+            ));
+        }
+    }
+    for (field, env_name) in &raw.u64_env_fields {
+        if !is_valid_link_field_name(field)
+            || CORE_FIELDS.contains(&field.as_str())
+            || !field_names.insert(field.clone())
+        {
+            return Err((
+                "program.config.pre_confirm_link_invalid",
+                "u64_env_fields keys must be unique non-core identifiers",
+            ));
+        }
+        if !is_valid_env_name(env_name)
+            || is_sensitive_env_name(env_name)
+            || secret_env.contains_key(env_name)
+        {
+            return Err((
+                "program.config.pre_confirm_link_invalid",
+                "u64_env_fields values must be valid non-sensitive env var names never referencing secret_env",
+            ));
+        }
+    }
+    Ok(PreConfirmLinkSpec {
+        enabled,
+        schema_version,
+        run_selector_env,
+        pending_dir,
+        active_dir,
+        action_id_domain,
+        context_file: raw.context_file,
+        string_env_fields: raw.string_env_fields,
+        u64_env_fields: raw.u64_env_fields,
+    })
+}
+
+/// Thin legacy compatibility preset for pre-existing configurations that only
+/// declare `config_dir` + the legacy link schema version. All legacy-specific
+/// literals stay isolated inside this single transition function.
+fn legacy_pre_confirm_link_preset(registration: &ProgramRegistration) -> Option<PreConfirmLinkSpec> {
+    const LEGACY_SCHEMA_VERSION: &str = "animation.zen.link/v1";
+    if registration.config_dir.is_none()
+        || registration.link_schema_version.as_deref() != Some(LEGACY_SCHEMA_VERSION)
+    {
+        return None;
+    }
+    Some(PreConfirmLinkSpec {
+        enabled: true,
+        schema_version: Some(LEGACY_SCHEMA_VERSION.to_owned()),
+        run_selector_env: Some("ANIMATION_CLI_ACTION_RUN_ID".to_owned()),
+        pending_dir: "pending-action-links".to_owned(),
+        active_dir: "action-links".to_owned(),
+        action_id_domain: "zen-agent/animation-action/v1".to_owned(),
+        context_file: Some("contexts.json".to_owned()),
+        string_env_fields: BTreeMap::from([
+            ("contextId".to_owned(), "context_active".to_owned()),
+            (
+                "actorRef".to_owned(),
+                "env:ANIMATION_CLI_ACTOR_ID|context_field:actorRef".to_owned(),
+            ),
+            (
+                "projectId".to_owned(),
+                "env:ANIMATION_CLI_PROJECT".to_owned(),
+            ),
+        ]),
+        u64_env_fields: BTreeMap::from([
+            (
+                "expectedVersion".to_owned(),
+                "ANIMATION_ACTION_EXPECTED_VERSION".to_owned(),
+            ),
+            (
+                "executionGeneration".to_owned(),
+                "ANIMATION_ACTION_EXECUTION_GENERATION".to_owned(),
+            ),
+        ]),
+    })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

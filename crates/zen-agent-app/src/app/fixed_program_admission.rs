@@ -1537,6 +1537,8 @@ mod tests {
             write_lock_scope: zen_agent_domain::ProgramWriteLockScope::Program,
             write_lock_arg_flags: Vec::new(),
             max_concurrent_writes: zen_agent_domain::DEFAULT_MAX_CONCURRENT_WRITES,
+            trace_env: zen_agent_domain::ProgramTraceEnvSpec::default(),
+            pre_confirm_link: None,
         }
     }
 
