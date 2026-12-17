@@ -199,6 +199,7 @@ async fn capture_real_lexical_baseline() -> anyhow::Result<()> {
                 workspace_id: "eval".into(),
                 session_id: None,
                 scopes: vec![MemoryScope::Workspace],
+                external_scope: None,
                 prompt: case.query.clone(),
                 limit: 5,
                 char_budget: 16_384,

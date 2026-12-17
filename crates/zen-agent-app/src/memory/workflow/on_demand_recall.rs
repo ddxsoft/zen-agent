@@ -240,6 +240,7 @@ pub fn build_on_demand_recall_query(
         workspace_id: input.workspace_id.trim().to_owned(),
         session_id,
         scopes,
+        external_scope: None,
         prompt: query_text.to_owned(),
         limit: input.limit,
         char_budget: input.char_budget,

@@ -10,6 +10,7 @@ fn request(text: &str) -> RecallChannelRequest {
         workspace_id: "eval".into(),
         session_id: None,
         scopes: vec![MemoryScope::Workspace],
+        external_scope: None,
         prompt: text.into(),
         limit: 5,
         char_budget: 4096,

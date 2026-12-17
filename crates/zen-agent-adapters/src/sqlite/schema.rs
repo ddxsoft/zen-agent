@@ -2165,6 +2165,20 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
     .execute(pool)
     .await?;
 
+    ensure_column(
+        pool,
+        "memories",
+        "authority_level",
+        "TEXT NOT NULL DEFAULT 'advisory_preference'",
+    )
+    .await?;
+    ensure_column(pool, "memories", "external_scope", "TEXT").await?;
+    sqlx::query(
+        "CREATE INDEX IF NOT EXISTS idx_memories_workspace_external_scope ON memories(workspace_id, external_scope)",
+    )
+    .execute(pool)
+    .await?;
+
     sqlx::query(
         r#"
         CREATE TABLE IF NOT EXISTS memory_evidence_chunks (

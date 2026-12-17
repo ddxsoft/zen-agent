@@ -184,6 +184,7 @@ fn query(owner: UserId, scopes: Vec<MemoryScope>) -> MemoryRecallQuery {
         workspace_id: "shared".into(),
         session_id: None,
         scopes,
+        external_scope: None,
         prompt: "target".into(),
         limit: 20,
         char_budget: 8192,

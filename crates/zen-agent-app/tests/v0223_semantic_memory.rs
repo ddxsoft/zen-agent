@@ -420,6 +420,7 @@ fn query(prompt: &str) -> MemoryRecallQuery {
         workspace_id: "own".into(),
         session_id: None,
         scopes: vec![MemoryScope::User, MemoryScope::Workspace],
+        external_scope: None,
         prompt: prompt.into(),
         limit: 5,
         char_budget: 8192,

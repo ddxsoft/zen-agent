@@ -127,6 +127,7 @@ fn query_with_limit(limit: usize) -> MemoryRecallQuery {
         workspace_id: "default".to_owned(),
         session_id: None,
         scopes: vec![MemoryScope::Workspace],
+        external_scope: None,
         prompt: "release".to_owned(),
         limit,
         char_budget: 1_024,

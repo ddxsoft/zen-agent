@@ -1070,6 +1070,7 @@ fn hybrid_recall_planner_preserves_fts_when_gate_denied_and_combines_when_allowe
         workspace_id: "default".to_owned(),
         session_id: None,
         scopes: vec![MemoryScope::Workspace],
+        external_scope: None,
         prompt: "release plan".to_owned(),
         limit: 4,
         char_budget: 1024,

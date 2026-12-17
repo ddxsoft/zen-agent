@@ -70,6 +70,7 @@ async fn real_sqlite_labeled_corpus() -> Result<()> {
             workspace_id: case.workspace_id,
             session_id: None,
             scopes: vec![MemoryScope::User, MemoryScope::Workspace],
+            external_scope: None,
             prompt: case.query,
             limit: case.top_k,
             char_budget: case.char_budget,

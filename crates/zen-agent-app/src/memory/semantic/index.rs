@@ -316,6 +316,7 @@ impl MemoryVectorIndexPort for SemanticMemoryIndex {
                     .filter(|s| **s != MemoryScope::Session)
                     .cloned()
                     .collect(),
+                external_scope: None,
                 prompt: "index count".into(),
                 limit: 1,
                 char_budget: 1,
