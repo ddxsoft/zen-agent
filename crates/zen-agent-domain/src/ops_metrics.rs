@@ -90,6 +90,20 @@ pub struct ManagedProgramMetrics {
     pub program_elapsed_ms_total: u64,
 }
 
+/// Per `(skill, package version, manifest, provider, model)` attribution row.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SkillVersionAttributionSummary {
+    pub skill_name: String,
+    pub package_version: String,
+    pub manifest_sha256: String,
+    pub provider: String,
+    pub model: String,
+    pub task_count: u64,
+    pub total_tokens: u64,
+    pub program_runs_succeeded: u64,
+    pub program_runs_failed_or_unknown: u64,
+}
+
 /// Complete `zen.ops.metrics/v1` report.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OpsMetricsReport {
@@ -100,6 +114,8 @@ pub struct OpsMetricsReport {
     pub human_interaction: HumanInteractionMetrics,
     pub autonomy: AutonomyMetrics,
     pub managed_programs: ManagedProgramMetrics,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub by_skill_version: Vec<SkillVersionAttributionSummary>,
     #[serde(default)]
     pub truncated: bool,
 }

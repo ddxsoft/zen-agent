@@ -455,7 +455,7 @@ pub use profile::{
 pub use ops_metrics::{
     AutonomyMetrics, HumanInteractionMetrics, LlmUsageMetrics, ManagedProgramMetrics,
     OpsMetricsFilter, OpsMetricsReport, PauseReasonBreakdown, ProviderModelUsageSummary,
-    OPS_METRICS_SCHEMA_VERSION,
+    SkillVersionAttributionSummary, OPS_METRICS_SCHEMA_VERSION,
 };
 pub use program::{
     PreConfirmLinkSpec, ProgramAsyncWakeupMode, ProgramContractSpec, ProgramEnvelopeMode,

@@ -1,7 +1,7 @@
 //! Read-only operational metrics aggregation over runtime events and the
 //! managed-program ledger (v0.30.4).
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use anyhow::Result;
 use time::{
@@ -11,7 +11,8 @@ use zen_agent_domain::{
     AutonomyMetrics, HumanInteractionMetrics, LlmUsageMetrics, ManagedProgramMetrics,
     OpsMetricsFilter, OpsMetricsReport, PauseReasonBreakdown, ProgramOutcome, ProgramRunRecord,
     ProgramSubcommandClass, ProviderModelUsageSummary, ProviderUsageRecordedPayload,
-    RuntimeEventKind, RuntimeEventRecord, OPS_METRICS_SCHEMA_VERSION,
+    RuntimeEventKind, RuntimeEventRecord, SkillContextAttachedPayload,
+    SkillVersionAttributionSummary, OPS_METRICS_SCHEMA_VERSION,
 };
 use zen_agent_ports::{
     ProgramRunListFilter, ProgramRunStorePort, RuntimeEventStorePort, SessionStorePort,
@@ -448,9 +449,28 @@ pub(crate) fn compute_ops_metrics(
     let mut autonomy = AutonomyMetrics::default();
     let mut pause_reasons = PauseReasonBreakdown::default();
     let mut managed = ManagedProgramMetrics::default();
+    let mut skill_tasks: BTreeMap<String, BTreeSet<(String, String, String)>> = BTreeMap::new();
+    let mut task_usage: BTreeMap<String, BTreeMap<(String, String), u64>> = BTreeMap::new();
 
     for event in &matching_events {
         match event.event_kind {
+            RuntimeEventKind::SkillContextAttached => {
+                if let Ok(payload) =
+                    serde_json::from_str::<SkillContextAttachedPayload>(&event.payload_json)
+                {
+                    if let (Some(version), Some(manifest)) =
+                        (payload.package_version, payload.manifest_sha256)
+                    {
+                        if !version.trim().is_empty() && !manifest.trim().is_empty() {
+                            skill_tasks.entry(payload.task_id).or_default().insert((
+                                sanitize_metric_label(&payload.skill_name),
+                                sanitize_metric_label(&version),
+                                sanitize_metric_label(&manifest),
+                            ));
+                        }
+                    }
+                }
+            }
             RuntimeEventKind::ProviderUsageRecorded => {
                 if let Ok(payload) = serde_json::from_str::<ProviderUsageRecordedPayload>(
                     &event.payload_json,
@@ -465,14 +485,19 @@ pub(crate) fn compute_ops_metrics(
                     llm_usage.input_tokens = llm_usage.input_tokens.saturating_add(input);
                     llm_usage.output_tokens = llm_usage.output_tokens.saturating_add(output);
                     llm_usage.total_tokens = llm_usage.total_tokens.saturating_add(total);
+                    let provider = sanitize_metric_label(&payload.provider);
+                    let model = sanitize_metric_label(&payload.model);
                     let entry = provider_models
-                        .entry((
-                            sanitize_metric_label(&payload.provider),
-                            sanitize_metric_label(&payload.model),
-                        ))
+                        .entry((provider.clone(), model.clone()))
                         .or_insert((0, 0));
                     entry.0 = entry.0.saturating_add(1);
                     entry.1 = entry.1.saturating_add(total);
+                    let task_entry = task_usage
+                        .entry(payload.task_id)
+                        .or_default()
+                        .entry((provider, model))
+                        .or_insert(0);
+                    *task_entry = task_entry.saturating_add(total);
                 }
             }
             RuntimeEventKind::ApprovalRequired => {
@@ -605,6 +630,7 @@ pub(crate) fn compute_ops_metrics(
         })
         .collect();
 
+    let mut task_runs: BTreeMap<String, (u64, u64)> = BTreeMap::new();
     for run in runs.iter().filter(|run| run_matches_filter(run, &filter, since, until)) {
         managed.runs_total = managed.runs_total.saturating_add(1);
         match run.classification {
@@ -618,11 +644,19 @@ pub(crate) fn compute_ops_metrics(
         match run.outcome {
             Some(ProgramOutcome::Succeeded) => {
                 managed.succeeded = managed.succeeded.saturating_add(1);
+                let entry = task_runs.entry(run.task_id.clone()).or_default();
+                entry.0 = entry.0.saturating_add(1);
             }
             Some(ProgramOutcome::OutcomeUnknown) => {
                 managed.outcome_unknown = managed.outcome_unknown.saturating_add(1);
+                let entry = task_runs.entry(run.task_id.clone()).or_default();
+                entry.1 = entry.1.saturating_add(1);
             }
-            _ => {}
+            Some(_) => {
+                let entry = task_runs.entry(run.task_id.clone()).or_default();
+                entry.1 = entry.1.saturating_add(1);
+            }
+            None => {}
         }
         if run.recovery_of.is_some() {
             managed.recovered = managed.recovered.saturating_add(1);
@@ -643,6 +677,70 @@ pub(crate) fn compute_ops_metrics(
         }
     }
 
+    #[derive(Default)]
+    struct AttributionAccumulator {
+        tasks: BTreeSet<String>,
+        total_tokens: u64,
+        program_runs_succeeded: u64,
+        program_runs_failed_or_unknown: u64,
+    }
+    let mut attribution_rows: BTreeMap<
+        (String, String, String, String, String),
+        AttributionAccumulator,
+    > = BTreeMap::new();
+    for (task_id, skills) in &skill_tasks {
+        let usage_entries = match task_usage.get(task_id) {
+            Some(usage) if !usage.is_empty() => usage
+                .iter()
+                .map(|((provider, model), tokens)| {
+                    (provider.clone(), model.clone(), *tokens)
+                })
+                .collect::<Vec<_>>(),
+            _ => vec![("unknown".to_owned(), "unknown".to_owned(), 0u64)],
+        };
+        let (succeeded, failed_or_unknown) = task_runs.get(task_id).copied().unwrap_or((0, 0));
+        for (skill_name, package_version, manifest_sha256) in skills {
+            for (provider, model, tokens) in &usage_entries {
+                let accumulator = attribution_rows
+                    .entry((
+                        skill_name.clone(),
+                        package_version.clone(),
+                        manifest_sha256.clone(),
+                        provider.clone(),
+                        model.clone(),
+                    ))
+                    .or_default();
+                accumulator.tasks.insert(task_id.clone());
+                accumulator.total_tokens = accumulator.total_tokens.saturating_add(*tokens);
+                accumulator.program_runs_succeeded = accumulator
+                    .program_runs_succeeded
+                    .saturating_add(succeeded);
+                accumulator.program_runs_failed_or_unknown = accumulator
+                    .program_runs_failed_or_unknown
+                    .saturating_add(failed_or_unknown);
+            }
+        }
+    }
+    let by_skill_version = attribution_rows
+        .into_iter()
+        .map(
+            |(
+                (skill_name, package_version, manifest_sha256, provider, model),
+                accumulator,
+            )| SkillVersionAttributionSummary {
+                skill_name,
+                package_version,
+                manifest_sha256,
+                provider,
+                model,
+                task_count: accumulator.tasks.len() as u64,
+                total_tokens: accumulator.total_tokens,
+                program_runs_succeeded: accumulator.program_runs_succeeded,
+                program_runs_failed_or_unknown: accumulator.program_runs_failed_or_unknown,
+            },
+        )
+        .collect();
+
     OpsMetricsReport {
         schema_version: OPS_METRICS_SCHEMA_VERSION.to_owned(),
         generated_at: now
@@ -653,6 +751,7 @@ pub(crate) fn compute_ops_metrics(
         human_interaction: human,
         autonomy,
         managed_programs: managed,
+        by_skill_version,
         truncated: false,
     }
 }
@@ -1177,5 +1276,142 @@ mod tests {
             .expect_err("since after until must fail closed");
         assert!(reversed.to_string().contains("ops_metrics.filter_invalid"));
         Ok(())
+    }
+
+    #[test]
+    fn aggregates_skill_and_model_version_attribution_by_task_id() {
+        let session_id = SessionId(Uuid::parse_str("11111111-1111-4111-8111-111111111111").unwrap());
+        let attach = |task_id: &str, version: &str, manifest: &str| {
+            serde_json::json!({
+                "task_id": task_id,
+                "skill_name": "reviewer",
+                "source": "session_confirmed",
+                "package_version": version,
+                "manifest_sha256": manifest,
+            })
+        };
+        let events = vec![
+            event(
+                &session_id,
+                0,
+                RuntimeEventKind::SkillContextAttached,
+                attach("task_1", "0.8.0", "sha256:aaa"),
+                0,
+            ),
+            event(
+                &session_id,
+                1,
+                RuntimeEventKind::ProviderUsageRecorded,
+                serde_json::json!({
+                    "task_id": "task_1",
+                    "provider": "p1",
+                    "model": "m1",
+                    "input_tokens": 1000,
+                    "output_tokens": 200,
+                }),
+                1,
+            ),
+            event(
+                &session_id,
+                2,
+                RuntimeEventKind::SkillContextAttached,
+                attach("task_2", "0.9.0", "sha256:bbb"),
+                2,
+            ),
+            event(
+                &session_id,
+                3,
+                RuntimeEventKind::ProviderUsageRecorded,
+                serde_json::json!({
+                    "task_id": "task_2",
+                    "provider": "p1",
+                    "model": "m2",
+                    "total_tokens": 800,
+                }),
+                3,
+            ),
+        ];
+        let mut task_1_run = run_record(
+            "run_1",
+            ProgramSubcommandClass::Read,
+            ProgramRunState::Finished,
+            Some(ProgramOutcome::Succeeded),
+            None,
+            Some(10),
+        );
+        task_1_run.task_id = "task_1".to_owned();
+        let mut task_2_run = run_record(
+            "run_2",
+            ProgramSubcommandClass::Read,
+            ProgramRunState::Finished,
+            Some(ProgramOutcome::OutcomeUnknown),
+            None,
+            Some(20),
+        );
+        task_2_run.task_id = "task_2".to_owned();
+
+        let report = compute_ops_metrics(
+            &events,
+            &[task_1_run, task_2_run],
+            OpsMetricsFilter::default(),
+            OffsetDateTime::now_utc(),
+        );
+        assert_eq!(report.by_skill_version.len(), 2);
+        let first = &report.by_skill_version[0];
+        assert_eq!(first.skill_name, "reviewer");
+        assert_eq!(first.package_version, "0.8.0");
+        assert_eq!(first.manifest_sha256, "sha256:aaa");
+        assert_eq!(first.provider, "p1");
+        assert_eq!(first.model, "m1");
+        assert_eq!(first.task_count, 1);
+        assert_eq!(first.total_tokens, 1200);
+        assert_eq!(first.program_runs_succeeded, 1);
+        assert_eq!(first.program_runs_failed_or_unknown, 0);
+        let second = &report.by_skill_version[1];
+        assert_eq!(second.skill_name, "reviewer");
+        assert_eq!(second.package_version, "0.9.0");
+        assert_eq!(second.manifest_sha256, "sha256:bbb");
+        assert_eq!(second.provider, "p1");
+        assert_eq!(second.model, "m2");
+        assert_eq!(second.task_count, 1);
+        assert_eq!(second.total_tokens, 800);
+        assert_eq!(second.program_runs_succeeded, 0);
+        assert_eq!(second.program_runs_failed_or_unknown, 1);
+
+        let duplicate_events = vec![
+            event(
+                &session_id,
+                0,
+                RuntimeEventKind::SkillContextAttached,
+                attach("task_1", "0.8.0", "sha256:aaa"),
+                0,
+            ),
+            event(
+                &session_id,
+                1,
+                RuntimeEventKind::SkillContextAttached,
+                attach("task_1", "0.8.0", "sha256:aaa"),
+                1,
+            ),
+        ];
+        let deduplicated = compute_ops_metrics(
+            &duplicate_events,
+            &[],
+            OpsMetricsFilter::default(),
+            OffsetDateTime::now_utc(),
+        );
+        assert_eq!(deduplicated.by_skill_version.len(), 1);
+        assert_eq!(deduplicated.by_skill_version[0].task_count, 1);
+        assert_eq!(deduplicated.by_skill_version[0].total_tokens, 0);
+
+        let empty = compute_ops_metrics(
+            &[],
+            &[],
+            OpsMetricsFilter::default(),
+            OffsetDateTime::now_utc(),
+        );
+        assert!(empty.by_skill_version.is_empty());
+        let serialized = serde_json::to_string(&empty).expect("json");
+        assert!(!serialized.contains("by_skill_version"), "{serialized}");
     }
 }
