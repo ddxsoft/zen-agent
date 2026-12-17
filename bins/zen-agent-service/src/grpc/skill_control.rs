@@ -427,6 +427,22 @@ impl SkillControl for ControlPlaneGrpc {
         self.handle_get_session_skill_state(request).await
     }
 
+    async fn set_session_skill_stage(
+        &self,
+        request: tonic::Request<SetSessionSkillStageRequest>,
+    ) -> Result<tonic::Response<SetSessionSkillStageReply>, tonic::Status> {
+        let session_id = request.get_ref().session_id.clone();
+        let actor = self
+            .require_skill_session_owner(&request, &session_id)
+            .await?;
+        let reply = self.handle_set_session_skill_stage(request).await?;
+        if let Some(actor) = actor.as_ref() {
+            self.record_team_skill_audit(actor, "skill.session.stage_updated", Some(&session_id))
+                .await;
+        }
+        Ok(reply)
+    }
+
     async fn create_skill_package(
         &self,
         request: tonic::Request<CreateSkillPackageRequest>,

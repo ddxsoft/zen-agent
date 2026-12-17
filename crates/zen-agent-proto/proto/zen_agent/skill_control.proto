@@ -48,6 +48,7 @@ service SkillControl {
   rpc AttachSessionSkill(AttachSessionSkillRequest) returns (AttachSessionSkillReply);
   rpc DetachSessionSkill(DetachSessionSkillRequest) returns (DetachSessionSkillReply);
   rpc GetSessionSkillState(GetSessionSkillStateRequest) returns (GetSessionSkillStateReply);
+  rpc SetSessionSkillStage(SetSessionSkillStageRequest) returns (SetSessionSkillStageReply);
 
   // Authoring
   rpc CreateSkillPackage(CreateSkillPackageRequest) returns (CreateSkillPackageReply);

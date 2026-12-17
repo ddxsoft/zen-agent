@@ -867,6 +867,7 @@ recording_skill_control! {
         attach_session_skill(AttachSessionSkillRequest) -> AttachSessionSkillReply;
         detach_session_skill(DetachSessionSkillRequest) -> DetachSessionSkillReply;
         get_session_skill_state(GetSessionSkillStateRequest) -> GetSessionSkillStateReply;
+        set_session_skill_stage(SetSessionSkillStageRequest) -> SetSessionSkillStageReply;
         list_skill_candidates(ListSkillCandidatesRequest) -> ListSkillCandidatesReply;
         get_skill_candidate(GetSkillCandidateRequest) -> GetSkillCandidateReply;
         review_skill_candidate(ReviewSkillCandidateRequest) -> ReviewSkillCandidateReply;

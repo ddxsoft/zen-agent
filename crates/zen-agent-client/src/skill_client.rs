@@ -339,6 +339,32 @@ impl SkillClient {
         })?)
     }
 
+    pub async fn set_session_skill_stage(
+        &self,
+        session_id: String,
+        stage: Option<String>,
+        expected_revision: u64,
+        operator_source: String,
+    ) -> Result<SessionSkillMutationSnapshot, ClientError> {
+        let reply = self
+            .rpc()
+            .set_session_skill_stage(wire::SetSessionSkillStageRequest {
+                session_id,
+                stage,
+                expected_revision,
+                operator_source,
+            })
+            .await
+            .map_err(crate::map_status)?
+            .into_inner();
+        map_session_skill_mutation_snapshot(reply.snapshot.ok_or_else(|| {
+            ClientError::RpcFailed {
+                code: "MISSING_FIELD".to_owned(),
+                message: "snapshot missing from set session skill stage response".to_owned(),
+            }
+        })?)
+    }
+
     pub async fn list_skill_packages(
         &self,
         workspace_id: Option<String>,

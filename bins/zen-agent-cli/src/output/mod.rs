@@ -4954,6 +4954,40 @@ pub fn format_program_doctor_json(
     crate::output::success_envelope(serde_json::to_value(report)?)
 }
 
+pub fn format_skill_stage_status(snapshot: &client::SessionSkillStateSnapshot) -> String {
+    let stage = snapshot.active_stage.as_deref().unwrap_or("-");
+    let active = snapshot
+        .active
+        .iter()
+        .map(|attachment| attachment.stable_skill_name.as_str())
+        .collect::<Vec<_>>();
+    let active_label = if active.is_empty() {
+        "-".to_owned()
+    } else {
+        active.join(",")
+    };
+    format!(
+        "skill_stage: session_id={} revision={} active_stage={} active_skills={} pending={}\n",
+        snapshot.session_id,
+        snapshot.revision,
+        stage,
+        active_label,
+        snapshot.pending.len(),
+    )
+}
+
+pub fn format_skill_stage_update(snapshot: &client::SessionSkillMutationSnapshot) -> String {
+    format!(
+        "skill_stage: session_id={} revision={} active_stage={} posture={} reason_code={} summary={}\n",
+        snapshot.state.session_id,
+        snapshot.state.revision,
+        snapshot.state.active_stage.as_deref().unwrap_or("-"),
+        snapshot.posture.as_str(),
+        snapshot.reason_code,
+        snapshot.human_summary,
+    )
+}
+
 pub fn format_skill_eval_report(report: &zen_agent_domain::SkillEvalReport) -> String {
     let mode = match report.mode {
         zen_agent_domain::SkillEvalMode::ContractOnly => "contract_only",

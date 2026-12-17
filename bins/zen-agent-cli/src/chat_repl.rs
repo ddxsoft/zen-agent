@@ -1668,6 +1668,7 @@ mod tests {
                 revision: 0,
                 active: Vec::new(),
                 pending: Vec::new(),
+                active_stage: None,
                 updated_at_unix_secs: 0,
             },
             event_mode: super::ChatEventMode::Stream,

@@ -267,6 +267,7 @@ fn session_skill_state_proto_round_trips_active_and_pending_entries() {
                     reason_codes: vec!["skill.preview.ready".to_owned()],
                 },
             ],
+            active_stage: None,
             updated_at_unix_secs: 3,
         }),
     };

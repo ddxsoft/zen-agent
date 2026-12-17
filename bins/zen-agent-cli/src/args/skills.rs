@@ -100,6 +100,42 @@ pub enum SkillCommand {
         json: bool,
     },
     Extensions,
+    /// Manage the active workflow stage for a session.
+    Stage {
+        #[command(subcommand)]
+        command: SkillStageCommand,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum SkillStageCommand {
+    /// Set the active workflow stage for a session.
+    Set {
+        #[arg(value_parser = super::parse_non_blank)]
+        stage: String,
+        #[arg(long, value_parser = super::parse_non_blank)]
+        session_id: String,
+        #[arg(long)]
+        expected_revision: Option<u64>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Clear the active workflow stage for a session.
+    Clear {
+        #[arg(long, value_parser = super::parse_non_blank)]
+        session_id: String,
+        #[arg(long)]
+        expected_revision: Option<u64>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Show session skill state including the active workflow stage.
+    Status {
+        #[arg(long, value_parser = super::parse_non_blank)]
+        session_id: String,
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 #[cfg(test)]
@@ -174,6 +210,52 @@ mod tests {
             ])
             .expect_err("out-of-range max cases must be rejected");
             assert_eq!(error.kind(), clap::error::ErrorKind::ValueValidation);
+        }
+    }
+
+    #[test]
+    fn cli_skill_stage_parses_set_clear_and_status() {
+        match parse_eval(&[
+            "zen",
+            "skill",
+            "stage",
+            "set",
+            "review",
+            "--session-id",
+            "sid-1",
+        ])
+        .expect("stage set")
+        {
+            SkillCommand::Stage {
+                command:
+                    SkillStageCommand::Set {
+                        stage,
+                        session_id,
+                        expected_revision,
+                        ..
+                    },
+            } => {
+                assert_eq!(stage, "review");
+                assert_eq!(session_id, "sid-1");
+                assert_eq!(expected_revision, None);
+            }
+            other => panic!("unexpected command: {other:?}"),
+        }
+        match parse_eval(&["zen", "skill", "stage", "clear", "--session-id", "sid-2"])
+            .expect("stage clear")
+        {
+            SkillCommand::Stage {
+                command: SkillStageCommand::Clear { session_id, .. },
+            } => assert_eq!(session_id, "sid-2"),
+            other => panic!("unexpected command: {other:?}"),
+        }
+        match parse_eval(&["zen", "skill", "stage", "status", "--session-id", "sid-3"])
+            .expect("stage status")
+        {
+            SkillCommand::Stage {
+                command: SkillStageCommand::Status { session_id, .. },
+            } => assert_eq!(session_id, "sid-3"),
+            other => panic!("unexpected command: {other:?}"),
         }
     }
 }

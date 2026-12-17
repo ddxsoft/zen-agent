@@ -401,6 +401,30 @@ impl ControlPlaneGrpc {
         ))
     }
 
+    pub(super) async fn handle_set_session_skill_stage(
+        &self,
+        request: tonic::Request<zen_agent_proto::control::SetSessionSkillStageRequest>,
+    ) -> Result<tonic::Response<zen_agent_proto::control::SetSessionSkillStageReply>, tonic::Status>
+    {
+        let request = request.into_inner();
+        let _operator_source = parse_session_skill_operator_source(&request.operator_source)?;
+        let stage = request
+            .stage
+            .map(|value| value.trim().to_owned())
+            .filter(|value| !value.is_empty());
+        let snapshot = self
+            .app
+            .extensions()
+            .set_session_skill_stage(request.session_id, stage, request.expected_revision)
+            .await
+            .map_err(map_session_skill_attachment_error)?;
+        Ok(tonic::Response::new(
+            zen_agent_proto::control::SetSessionSkillStageReply {
+                snapshot: Some(map_session_skill_mutation_snapshot(&snapshot)),
+            },
+        ))
+    }
+
     pub(super) async fn handle_record_explicit_skill_feedback(
         &self,
         request: tonic::Request<zen_agent_proto::control::RecordExplicitSkillFeedbackRequest>,

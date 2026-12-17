@@ -11,11 +11,11 @@ impl RuntimeArchitecture {
         next_sequence_no: &mut i64,
         skill_section_selected: Option<bool>,
     ) -> anyhow::Result<()> {
-        for skipped in skill_resolution
-            .skipped
-            .iter()
-            .filter(|_| skill_section_selected.is_none())
-        {
+        for skipped in skill_resolution.skipped.iter().filter(|skipped| {
+            skill_section_selected.is_none()
+                || skipped.reason_code
+                    == crate::session::workflow::skill_context::SKILL_STAGE_INACTIVE_REASON_CODE
+        }) {
             self.repos
                 .core
                 .runtime_events

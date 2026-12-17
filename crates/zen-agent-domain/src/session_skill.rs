@@ -220,6 +220,7 @@ bounded_string_code!(SessionSkillReasonCode {
     SessionRevisionConflict => "skill.session.revision_conflict",
     SessionActiveLimitReached => "skill.session.active_limit_reached",
     SessionLegacyTurnOverride => "skill.session.legacy_turn_override",
+    SessionStageInactive => "skill.stage_inactive",
 });
 
 bounded_string_code!(SkillAttachmentProposalStatus {

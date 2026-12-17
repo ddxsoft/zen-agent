@@ -18,7 +18,7 @@ pub use root::{
     into_canonical, CanonicalCommand, RepositoryCommand, SessionCommand, TaskCommand,
     WorkspaceFileCommand,
 };
-pub use skills::SkillCommand;
+pub use skills::{SkillCommand, SkillStageCommand};
 
 #[derive(Debug, Parser)]
 #[command(name = "zen", version = env!("CARGO_PKG_VERSION"))]

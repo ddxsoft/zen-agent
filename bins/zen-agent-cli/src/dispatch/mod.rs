@@ -322,6 +322,12 @@ pub async fn run_cli_typed_with_control(
                 | ProgramCommand::Doctor { json: true, .. }
         ) | CanonicalCommand::Ops(OpsCommand::CompatBundle { json: true, .. })
             | CanonicalCommand::Skill(SkillCommand::Eval { json: true, .. })
+            | CanonicalCommand::Skill(SkillCommand::Stage {
+                command:
+                    SkillStageCommand::Set { json: true, .. }
+                    | SkillStageCommand::Clear { json: true, .. }
+                    | SkillStageCommand::Status { json: true, .. },
+            })
     ) && explicit_output.is_none()
         && !json
     {

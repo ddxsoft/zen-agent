@@ -7,6 +7,7 @@ impl ExtensionService {
         legacy_skill_names: &[String],
     ) -> Result<SkillAttachmentResolution> {
         let mut requests = BTreeMap::<String, EffectiveSkillRequest>::new();
+        let mut active_stage = None;
         if self.deps.session_skill_prompt_inheritance_enabled {
             let state = self
                 .deps
@@ -14,6 +15,7 @@ impl ExtensionService {
                 .get_state(&session.session_id, OffsetDateTime::now_utc())
                 .await
                 .map_err(anyhow::Error::new)?;
+            active_stage = state.active_stage.clone();
             for attachment in state.active_attachments {
                 requests.insert(
                     attachment
@@ -50,10 +52,11 @@ impl ExtensionService {
             )
         };
         for (skill_name, effective) in requests {
-            let source = match effective {
+            let source = match &effective {
                 EffectiveSkillRequest::Confirmed(_) => "session_confirmed",
                 EffectiveSkillRequest::Legacy => "legacy_explicit",
             };
+            let is_confirmed = matches!(&effective, EffectiveSkillRequest::Confirmed(_));
             let Ok(validated) = (PreviewSkillForSessionRequest {
                 session_id: session.session_id.0.to_string(),
                 skill_name: skill_name.clone(),
@@ -131,6 +134,20 @@ impl ExtensionService {
                     seen.insert(skill_name);
                     continue;
                 }
+            }
+            if is_confirmed
+                && !crate::session::workflow::skill_context::skill_stage_is_active(
+                    active_stage.as_deref(),
+                    &current.package.conditions.stages,
+                )
+            {
+                resolution
+                    .skipped
+                    .push(crate::session::workflow::skill_context::stage_inactive_skipped(
+                        &skill_name, source,
+                    ));
+                seen.insert(skill_name);
+                continue;
             }
             if matches!(
                 current.snapshot.posture(),

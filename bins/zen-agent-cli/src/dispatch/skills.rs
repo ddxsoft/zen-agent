@@ -6,7 +6,7 @@ use zen_agent_ports::ChatModelPort;
 
 use crate::args::{
     LearningIntentCommand, SkillCandidateCommand, SkillCommand, SkillLifecycleCommand,
-    SkillPackageCommand, SkillsCommand,
+    SkillPackageCommand, SkillStageCommand, SkillsCommand,
 };
 
 use super::{
@@ -25,6 +25,7 @@ pub(crate) fn route(command: &SkillCommand) -> DispatchRoute {
         SkillCommand::LearningIntents { .. } => "learning-intents",
         SkillCommand::Lifecycle { .. } => "lifecycle",
         SkillCommand::Eval { .. } => "eval",
+        SkillCommand::Stage { .. } => "stage",
         SkillCommand::Extensions => "extensions",
     };
     DispatchRoute::new("skill", action)
@@ -113,6 +114,7 @@ pub(crate) async fn dispatch_typed(
                 .unwrap_or_else(crate::config::default_profile_dir);
             dispatch_local_skill_eval(&profile_dir, command).await
         }
+        SkillCommand::Stage { command } => dispatch_skill_stage(context, command).await,
         SkillCommand::Extensions => super::rendered_outcome(
             crate::run_extensions_command(context.client.endpoint().to_owned()).await,
         ),
@@ -289,20 +291,56 @@ fn parse_eval_provider_api_format(value: &str) -> Option<zen_agent_domain::Provi
     }
 }
 
+#[derive(Debug, Default, serde::Deserialize)]
+struct LocalServiceProfileConfig {
+    #[serde(default)]
+    chat_model: Option<LocalChatModelProfileConfig>,
+}
+
+#[derive(Debug, Default, serde::Deserialize)]
+struct LocalChatModelProfileConfig {
+    #[serde(default)]
+    provider: Option<String>,
+    #[serde(default)]
+    base_url: Option<String>,
+    #[serde(default)]
+    model: Option<String>,
+    #[serde(default)]
+    api_key_env: Option<String>,
+    #[serde(default)]
+    timeout_secs: Option<u64>,
+}
+
+fn load_local_chat_model_profile(
+    path: &Path,
+) -> Result<Option<LocalChatModelProfileConfig>, CliError> {
+    match std::fs::read_to_string(path) {
+        Ok(raw) if raw.trim().is_empty() => Ok(None),
+        Ok(raw) => {
+            let profile: LocalServiceProfileConfig = serde_json::from_str(&raw).map_err(|_| {
+                CliError::config(
+                    "SKILL_EVAL_PROVIDER_CONFIG_INVALID",
+                    "service profile provider configuration is invalid",
+                )
+            })?;
+            Ok(profile.chat_model)
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(_) => Err(CliError::config(
+            "SKILL_EVAL_PROVIDER_CONFIG_INVALID",
+            "service profile provider configuration is unreadable",
+        )),
+    }
+}
+
 async fn resolve_live_eval_model(
     profile_dir: &Path,
     provider_override: Option<&str>,
     model_override: Option<&str>,
 ) -> Result<ResolvedLiveEvalModel, CliError> {
     let layout = zen_agent_client::LocalProfileLayout::from_profile_dir(profile_dir);
-    let profile = zen_agent_core::load_service_profile_config(&layout.service_config_path)
-        .map_err(|_| {
-            CliError::config(
-                "SKILL_EVAL_PROVIDER_CONFIG_INVALID",
-                "service profile provider configuration is invalid",
-            )
-        })?;
-    let chat_model = profile.as_ref().map(|config| &config.chat_model);
+    let chat_model = load_local_chat_model_profile(&layout.service_config_path)?;
+    let chat_model = chat_model.as_ref();
     let timeout_secs = resolve_eval_timeout_secs(chat_model)?;
     let saved_profiles = zen_agent_adapters::read_provider_profiles_readonly(
         &layout.database_url(),
@@ -325,7 +363,7 @@ async fn resolve_live_eval_model(
         )
     })?;
     let bootstrap_provider = env_non_blank("ZEN_AGENT_MODEL_PROVIDER")
-        .or_else(|| chat_model.map(|config| config.provider.clone()))
+        .or_else(|| chat_model.and_then(|config| config.provider.clone()))
         .unwrap_or_else(|| "stub".to_owned());
     let bootstrap_api_key_env = env_non_blank("ZEN_AGENT_MODEL_API_KEY_ENV")
         .or_else(|| chat_model.and_then(|config| config.api_key_env.clone()));
@@ -407,7 +445,7 @@ async fn resolve_live_eval_model(
 }
 
 fn resolve_eval_timeout_secs(
-    chat_model: Option<&zen_agent_core::ChatModelProfileConfig>,
+    chat_model: Option<&LocalChatModelProfileConfig>,
 ) -> Result<u64, CliError> {
     let value = match env_non_blank("ZEN_AGENT_MODEL_TIMEOUT_SECS") {
         Some(raw) => raw.parse::<u64>().map_err(|_| {
@@ -663,6 +701,75 @@ fn write_eval_report_file(path: &Path, data: &serde_json::Value) -> Result<(), C
         return Err(write_failed());
     }
     Ok(())
+}
+
+async fn dispatch_skill_stage(
+    context: &CommandContext,
+    command: SkillStageCommand,
+) -> CommandResult {
+    let skills = context.client.skills();
+    match command {
+        SkillStageCommand::Status { session_id, json: _ } => {
+            let snapshot = skills
+                .get_session_skill_state(session_id)
+                .await
+                .map_err(|error| CliError::from_client(&error))?;
+            let rendered = crate::output::format_skill_stage_status(&snapshot);
+            let data = serde_json::to_value(&snapshot)
+                .map_err(|_| CliError::output_write_failed())?;
+            Ok(CommandOutcome::success(CommandPayload::text(data, rendered)))
+        }
+        SkillStageCommand::Set {
+            stage,
+            session_id,
+            expected_revision,
+            json: _,
+        } => {
+            let revision = match expected_revision {
+                Some(revision) => revision,
+                None => skills
+                    .get_session_skill_state(session_id.clone())
+                    .await
+                    .map_err(|error| CliError::from_client(&error))?
+                    .revision,
+            };
+            let snapshot = skills
+                .set_session_skill_stage(
+                    session_id,
+                    Some(stage),
+                    revision,
+                    "operator_cli".to_owned(),
+                )
+                .await
+                .map_err(|error| CliError::from_client(&error))?;
+            let rendered = crate::output::format_skill_stage_update(&snapshot);
+            let data = serde_json::to_value(&snapshot)
+                .map_err(|_| CliError::output_write_failed())?;
+            Ok(CommandOutcome::success(CommandPayload::text(data, rendered)))
+        }
+        SkillStageCommand::Clear {
+            session_id,
+            expected_revision,
+            json: _,
+        } => {
+            let revision = match expected_revision {
+                Some(revision) => revision,
+                None => skills
+                    .get_session_skill_state(session_id.clone())
+                    .await
+                    .map_err(|error| CliError::from_client(&error))?
+                    .revision,
+            };
+            let snapshot = skills
+                .set_session_skill_stage(session_id, None, revision, "operator_cli".to_owned())
+                .await
+                .map_err(|error| CliError::from_client(&error))?;
+            let rendered = crate::output::format_skill_stage_update(&snapshot);
+            let data = serde_json::to_value(&snapshot)
+                .map_err(|_| CliError::output_write_failed())?;
+            Ok(CommandOutcome::success(CommandPayload::text(data, rendered)))
+        }
+    }
 }
 
 async fn dispatch_catalog(context: &CommandContext, command: SkillsCommand) -> CommandResult {

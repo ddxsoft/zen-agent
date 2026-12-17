@@ -79,6 +79,7 @@ pub(crate) fn map_session_skill_state_snapshot(
             .map(map_session_skill_pending_proposal_snapshot)
             .collect(),
         updated_at_unix_secs: snapshot.updated_at_unix_secs(),
+        active_stage: snapshot.active_stage().map(str::to_owned),
     }
 }
 

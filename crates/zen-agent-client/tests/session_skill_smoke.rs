@@ -178,6 +178,7 @@ fn daily_skill_mutation_requires_state_bound_to_the_same_session() {
             revision: 0,
             active: vec![],
             pending: vec![],
+            active_stage: None,
             updated_at_unix_secs: 0,
         }),
         reason_codes: vec!["skill.usage.feature_disabled".into()],

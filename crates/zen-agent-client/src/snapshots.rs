@@ -3515,6 +3515,7 @@ skill_catalog_wire_enum!(SessionSkillMutationPostureSnapshot {
     RevisionConflict => "revision_conflict",
     ProposalConflict => "proposal_conflict",
     ActiveLimitReached => "active_limit_reached",
+    Updated => "updated",
 });
 skill_catalog_wire_enum!(SessionSkillNextActionSnapshot {
     None => "none",
@@ -3562,6 +3563,8 @@ pub struct SessionSkillStateSnapshot {
     pub revision: u64,
     pub active: Vec<SessionSkillAttachmentSnapshot>,
     pub pending: Vec<SessionSkillPendingProposalSnapshot>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_stage: Option<String>,
     pub updated_at_unix_secs: i64,
 }
 

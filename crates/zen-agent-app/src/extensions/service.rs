@@ -405,6 +405,38 @@ impl<'a> ExtensionsAppService<'a> {
         self.service.get_session_skill_state(request).await
     }
 
+    pub async fn set_session_skill_stage(
+        &self,
+        session_id: String,
+        stage: Option<String>,
+        expected_revision: u64,
+    ) -> std::result::Result<
+        crate::SessionSkillMutationSnapshot,
+        crate::SessionSkillAttachmentServiceError,
+    > {
+        let session_id = zen_agent_domain::SessionId(
+            uuid::Uuid::parse_str(session_id.trim()).map_err(|_| {
+                crate::SessionSkillAttachmentServiceError::new(
+                    crate::SessionSkillAttachmentServiceErrorKind::InvalidArgument,
+                    "skill.session.invalid_id",
+                )
+            })?,
+        );
+        let execution = match stage {
+            Some(stage) => {
+                self.service
+                    .set_session_skill_stage(session_id, stage, expected_revision)
+                    .await?
+            }
+            None => {
+                self.service
+                    .clear_session_skill_stage(session_id, expected_revision)
+                    .await?
+            }
+        };
+        Ok(execution.snapshot)
+    }
+
     pub async fn list_skill_packages(&self) -> Result<Vec<SkillPackageSummarySnapshot>> {
         self.service.list_skill_packages().await
     }

@@ -2314,6 +2314,7 @@ pub(crate) fn map_session_skill_state_snapshot(
             .into_iter()
             .map(map_session_skill_pending_proposal_snapshot)
             .collect(),
+        active_stage: snapshot.active_stage,
         updated_at_unix_secs: snapshot.updated_at_unix_secs,
     })
 }
@@ -2775,6 +2776,7 @@ mod tests {
                             reason_codes: vec![],
                         },
                     ],
+                    active_stage: None,
                     updated_at_unix_secs: 4,
                 }),
                 proposal: None,

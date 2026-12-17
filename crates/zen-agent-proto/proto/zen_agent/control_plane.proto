@@ -1173,6 +1173,7 @@ message SessionSkillStateSnapshot {
   repeated SessionSkillAttachmentSnapshot active = 3;
   repeated SessionSkillPendingProposalSnapshot pending = 4;
   int64 updated_at_unix_secs = 5;
+  optional string active_stage = 6;
 }
 
 message SessionSkillMutationSnapshot {
@@ -1188,6 +1189,15 @@ message ResolveSkillAttachmentProposalReply { SessionSkillMutationSnapshot snaps
 message AttachSessionSkillReply { SessionSkillMutationSnapshot snapshot = 1; }
 message DetachSessionSkillReply { SessionSkillMutationSnapshot snapshot = 1; }
 message GetSessionSkillStateReply { SessionSkillStateSnapshot snapshot = 1; }
+
+message SetSessionSkillStageRequest {
+  string session_id = 1;
+  optional string stage = 2;
+  uint64 expected_revision = 3;
+  string operator_source = 4;
+}
+
+message SetSessionSkillStageReply { SessionSkillMutationSnapshot snapshot = 1; }
 
 message PrepareSkillUseRequest {
   string session_id = 1;
