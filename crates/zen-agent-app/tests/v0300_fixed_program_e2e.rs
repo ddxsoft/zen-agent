@@ -2526,3 +2526,102 @@ next_actions_pointer = "/nextActions"
     assert_eq!(std::fs::read_dir(&workspace)?.count(), 0);
     Ok(())
 }
+
+#[cfg(windows)]
+#[tokio::test]
+async fn e2e_windows_cjk_space_path_and_junction_cwd_escape() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let base = dir.path().join("动画 工作 区");
+    let bin_dir = base.join("可执行 目录");
+    let workspace = base.join("workspace root");
+    let config = base.join("配置 目录");
+    let profile_dir = base.join("profile");
+    std::fs::create_dir_all(&bin_dir)?;
+    std::fs::create_dir_all(&workspace)?;
+    std::fs::create_dir_all(&config)?;
+    std::fs::create_dir_all(&profile_dir)?;
+    let exe_path = copy_fake_anim(&bin_dir, "anim");
+    let exe_sha = sha256_file_hex(&exe_path);
+
+    let entry = anim_program_entry_toml(
+        "anim",
+        "CJK Space Anim",
+        &exe_path,
+        &exe_sha,
+        Some(&config),
+        true,
+        true,
+        false,
+        32 * 1024 * 1024,
+    )
+    .replace(
+        r#"denied_flags = ["--endpoint""#,
+        r#"denied_flags = ["--project", "--endpoint""#,
+    );
+    let junction = workspace.join("escape");
+    let status = std::process::Command::new("cmd")
+        .args(["/C", "mklink", "/J"])
+        .arg(&junction)
+        .arg(&config)
+        .status()?;
+    anyhow::ensure!(status.success(), "failed to create Windows junction");
+    let escape_registration = entry
+        .replace("[programs.anim", "[programs.anim-escape")
+        .replace(r#"cwd_relative = ".""#, r#"cwd_relative = "escape""#);
+    let toml_text = format!("{entry}\n{escape_registration}\n{}", exit_codes_toml());
+    std::fs::write(profile_dir.join("programs.toml"), toml_text)?;
+
+    let app = build_personal_native_app_with_store(
+        &base.join("runtime.sqlite3"),
+        &profile_dir,
+        &workspace,
+        None,
+        InMemoryProtectedSecretBackend::default(),
+    )
+    .await?;
+    let registry = app.list_registered_programs().await?;
+    assert!(registry.diagnostics.is_empty(), "{:?}", registry.diagnostics);
+    let session = app.session().start_session().await?;
+    let ingress = local_ingress();
+
+    let (_, _, output, err) = run_fixed_program_with_ingress(
+        &app,
+        &session.session_id,
+        ingress.clone(),
+        "anim",
+        vec!["doctor"],
+        Some(ApprovalScope::Session),
+    )
+    .await?;
+    assert!(err.is_empty(), "{err}");
+    let output = output.expect("doctor output");
+    assert_eq!(output["outcome"], "succeeded");
+    assert_eq!(output["exit_code"], 0);
+
+    let (_, _, denied_out, denied_err) = run_fixed_program_with_ingress(
+        &app,
+        &session.session_id,
+        ingress.clone(),
+        "anim",
+        vec!["doctor", "--project", "evil"],
+        None,
+    )
+    .await?;
+    let denied_text = format!("{denied_out:?} {denied_err}");
+    assert!(denied_text.contains("program.flag_denied"), "{denied_text}");
+
+    let (_, _, escaped_out, escaped_err) = run_fixed_program_with_ingress(
+        &app,
+        &session.session_id,
+        ingress,
+        "anim-escape",
+        vec!["doctor"],
+        None,
+    )
+    .await?;
+    let escaped_text = format!("{escaped_out:?} {escaped_err}");
+    assert!(escaped_text.contains("program.cwd_escape"), "{escaped_text}");
+
+    let _ = std::fs::remove_dir(&junction);
+    Ok(())
+}

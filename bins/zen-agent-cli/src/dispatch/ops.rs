@@ -9,6 +9,7 @@ pub(crate) fn route(command: &OpsCommand) -> DispatchRoute {
         OpsCommand::Status { .. } => "status",
         OpsCommand::Doctor { .. } => "doctor",
         OpsCommand::Compatibility => "compatibility",
+        OpsCommand::CompatBundle { .. } => "compat_bundle",
         OpsCommand::Readiness { .. } => "readiness",
         OpsCommand::Diagnostics { .. } => "diagnostics",
         OpsCommand::Approval { .. } => "approval",
@@ -45,6 +46,34 @@ pub(crate) async fn dispatch_typed(context: &CommandContext, command: OpsCommand
         OpsCommand::Compatibility => super::rendered_outcome(
             crate::run_compatibility_command(context.client.endpoint().to_owned()).await,
         ),
+        OpsCommand::CompatBundle {
+            program,
+            skill,
+            json,
+        } => {
+            let profile_dir = context
+                .profile_dir
+                .clone()
+                .unwrap_or_else(crate::config::default_profile_dir);
+            let report = crate::compat_bundle::collect_compat_bundle(
+                context.client.endpoint().to_owned(),
+                &profile_dir,
+                program.as_deref(),
+                skill.as_deref(),
+            )
+            .await
+            .map_err(super::map_anyhow_error)?;
+            let human = crate::compat_bundle::render_compat_bundle_human(&report);
+            let legacy = if json {
+                Some(
+                    crate::compat_bundle::render_compat_bundle_json(&report)
+                        .map_err(super::map_anyhow_error)?,
+                )
+            } else {
+                None
+            };
+            super::snapshot_outcome(&report, human, legacy)
+        }
         OpsCommand::Readiness {
             session_id,
             prompt_text,

@@ -80,3 +80,12 @@ zen skill lifecycle export-package <skill_registry_entry_id> --note "v0.8.0 comp
 - `animation.cli.version` 与 `animation.contract.version` 属于 Animation 仓命令，本仓无法验证，需在 Animation 仓采集后回填（`contract.version` 取 `doctor` 的 `data.clientInfo.contract.schemaVersion`）。
 
 服务恢复后按上表字段重采，并只保留版本、digest 与计数字段。
+
+## v0.30.3 更新（2026-12-17）
+
+- `zen --version` / `zen -V` 已启用：根命令直接离线输出 CLI 版本，兼容记录中的 `zen_version` 既可从 `zen --version` 读取，也可继续从 `zen ops status --json` 的 `data.runtime.crate_version` 读取。
+- 新增一键脱敏兼容采集：`zen ops compat-bundle --json [--skill <name>] [--program <id>]`，输出 `schema_version = "zen.compat.bundle/v1"`、`platform`、`zen_cli_version`、`zen_runtime_version`、`programs[]`、`mcp_servers[]` 与 `skills[]`（仅版本、digest 与计数，绝不含凭据值、配置正文或工具输出正文）。
+- `skills[].manifest_sha256` 由技能包目录逐文件按 `/` 归一化相对路径排序后生成清单（每行 `<sha256>  <relative-path>`，LF 换行）再对清单计算 SHA-256；跨平台路径分隔符与排序确定性可复现。若本地找不到技能包目录则输出 `sha256:unavailable`，不再手工拼 PowerShell 脚本。
+- 已获批的上下文 stdio MCP 会话在工具发现成功后，会以 best-effort 方式持久化脱敏目录快照；此后 `zen mcp inspect` / `zen mcp list --json` 对该 stdio 服务器可显示稳定的 `sha256:...` `catalog_digest`。`zen mcp check` 对未建立审批会话的 stdio 服务器仍严格返回 `mcp.stdio_session_context_required`，不放松安全门禁。
+- 新增离线预检命令 `zen program doctor <program_id> [--schema-file <path>] [--json]`：校验 programs.toml 语法与字段、可执行路径、SHA-256 摘要、`config_dir` 隔离提示、`secret_env` 存在性探针（仅检查存在且非空，永不打印明文或摘要）及可选 schema 冲突；摘要漂移时给出 `zen program refresh-digest <program_id>` 建议。
+- Windows 原生 M1/M3 准入回归已落地到 `zen-agent-app` 测试：`e2e_windows_cjk_space_path_and_junction_cwd_escape` 覆盖中文/空格路径只读成功、目录 junction 越界报 `program.cwd_escape` 与 `--project` 报 `program.flag_denied`；`e2e_windows_action_link_and_pipeline_recover` 覆盖受控写 `action_link` 预写/激活与 `pipeline recover` 不重复提交。旧版本“`zen --version` 未实现”的说明自 v0.30.3 起不再适用。

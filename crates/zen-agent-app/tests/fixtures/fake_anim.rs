@@ -479,6 +479,19 @@ fn main() {
         process::exit(exit_code);
     }
 
+    if sub0 == "pipeline" && sub1 == "recover" {
+        let state = read_state();
+        let envelope = format!(
+            "{{\"schemaVersion\":\"animation.cli.result/v1\",\"status\":\"succeeded\",\"data\":{{\"pipelineId\":{},\"localOperationId\":{},\"paidSubmitCount\":{},\"recovered\":true}},\"firstBlocker\":null,\"error\":null,\"nextActions\":[]}}",
+            json_escape(&state.pipeline_id),
+            json_escape(&state.local_operation_id),
+            state.paid_submit_count,
+        );
+        println!("{envelope}");
+        let _ = io::stdout().flush();
+        process::exit(exit_code);
+    }
+
     if !has_json {
         println!("PLAIN_NON_JSON_OUTPUT");
         let _ = io::stdout().flush();

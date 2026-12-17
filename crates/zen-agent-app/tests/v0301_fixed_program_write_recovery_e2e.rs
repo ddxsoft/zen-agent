@@ -1992,3 +1992,149 @@ async fn e2e_m3_controlled_anim_recovery() -> Result<()> {
     assert!(!config.join("action-link.json").exists());
     Ok(())
 }
+
+#[cfg(windows)]
+#[tokio::test]
+async fn e2e_windows_action_link_and_pipeline_recover() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let bin_dir = dir.path().join("bin");
+    let workspace = dir.path().join("workspace");
+    let profile_dir = dir.path().join("profile");
+    let config_dir = dir.path().join("trusted-config");
+    std::fs::create_dir_all(&bin_dir)?;
+    std::fs::create_dir_all(&profile_dir)?;
+    std::fs::create_dir_all(&config_dir)?;
+    std::fs::write(
+        config_dir.join("contexts.json"),
+        serde_json::to_vec(&json!({
+            "active": "studio_local",
+            "contexts": {
+                "studio_local": {
+                    "id": "studio_local",
+                    "name": "studio_local",
+                    "endpoint": "http://127.0.0.1:8010",
+                    "actorRef": "actor_m3",
+                    "tokenRef": null,
+                    "webBaseUrl": null
+                }
+            }
+        }))?,
+    )?;
+    let exe = copy_fake_anim(&bin_dir, "anim");
+    let sha = sha256_file_hex(&exe);
+    std::fs::write(
+        profile_dir.join("programs.toml"),
+        write_action_link_program_toml(
+            "anim",
+            "Fake Anim",
+            &exe,
+            &sha,
+            &config_dir,
+            "project_m3",
+            "actor_m3",
+        ),
+    )?;
+    let app = build_personal_app(
+        &dir.path().join("db"),
+        &profile_dir,
+        &workspace,
+        InMemoryProtectedSecretBackend::default(),
+    )
+    .await?;
+    let session = app.session().start_session().await?;
+    let ingress = local_ingress();
+
+    let pending = Box::pin(app.session().submit_prompt_from_ingress(
+        SubmitPromptInput {
+            session_id: session.session_id.clone(),
+            turn_id: None,
+            prompt_text: format!(
+                "tool:native.program.run {}",
+                json!({
+                    "program_id": "anim",
+                    "argv": ["shot", "generate"],
+                    "intent_id": "intent_win_m3"
+                })
+            ),
+            skill_names: vec![],
+        },
+        ingress.clone(),
+    ))
+    .await?;
+    let request_id = pending
+        .approval_request_id
+        .expect("controlled write must require approval");
+    let pending_path = config_dir
+        .join("pending-action-links")
+        .join(format!("{request_id}.json"));
+    assert!(pending_path.is_file(), "pending action link must exist");
+    let pending_link: Value = serde_json::from_slice(&std::fs::read(&pending_path)?)?;
+    let action_id = pending_link["actionId"]
+        .as_str()
+        .expect("pending actionId")
+        .to_owned();
+    Box::pin(app.task().respond_approval_from_ingress(
+        request_id,
+        "approve".to_owned(),
+        "Windows M3 action link approval".to_owned(),
+        RespondApprovalOptions {
+            requested_scope: Some(ApprovalScope::Once),
+            ..Default::default()
+        },
+        ingress.clone(),
+    ))
+    .await?;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while read_paid_submit_count(&workspace) == 0 && tokio::time::Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(read_paid_submit_count(&workspace), 1);
+    let active_dir = config_dir.join("action-links");
+    let first_active: Value = serde_json::from_slice(&std::fs::read(
+        std::fs::read_dir(&active_dir)?
+            .next()
+            .expect("active link")
+            .expect("active link entry")
+            .path(),
+    )?)?;
+    assert_eq!(first_active["schemaVersion"], "animation.zen.link/v1");
+    assert_eq!(first_active["actionId"], action_id.as_str());
+    assert_eq!(first_active["intentId"], "intent_win_m3");
+    assert_eq!(first_active["revision"], 2);
+
+    let (_, _, recovered, recovered_err) = run_program(
+        &app,
+        &session.session_id,
+        ingress,
+        json!({
+            "program_id": "anim",
+            "argv": ["pipeline", "recover", "pipe_win"],
+            "intent_id": "intent_win_recover"
+        }),
+        Some(ApprovalScope::Once),
+    )
+    .await?;
+    assert!(recovered_err.is_empty(), "{recovered_err}");
+    let recovered = recovered.expect("pipeline recover output");
+    assert_eq!(recovered["exit_code"], 0, "{recovered}");
+    assert_eq!(recovered["outcome"], "succeeded", "{recovered}");
+    assert_eq!(recovered["envelope"]["data"]["recovered"], true);
+    assert_eq!(recovered["intent_id"], "intent_win_recover");
+    assert_eq!(
+        read_paid_submit_count(&workspace),
+        1,
+        "pipeline recover must not double-submit the paid write"
+    );
+    let recover_run_id = recovered["run_id"].as_str().expect("recover run id");
+    let recover_link: Value = serde_json::from_slice(&std::fs::read(
+        active_dir.join(format!("{recover_run_id}.json")),
+    )?)?;
+    assert_eq!(recover_link["schemaVersion"], "animation.zen.link/v1");
+    assert_eq!(recover_link["intentId"], "intent_win_recover");
+    assert!(recover_link["actionId"]
+        .as_str()
+        .is_some_and(|action_id| action_id.starts_with("action_")));
+    assert_eq!(recover_link["zenProgramRunId"], recover_run_id);
+    assert_eq!(recover_link["revision"], 2);
+    Ok(())
+}

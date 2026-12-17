@@ -458,6 +458,7 @@ pub async fn run_cli_typed_with_control(
     };
     context.cancellation = cancellation;
     context.event_sender = event_sender;
+    context.profile_dir = profile_dir;
     if target == crate::launch::LaunchTarget::PlainRepl {
         let CanonicalCommand::Chat(args) = canonical else {
             unreachable!("plain REPL launch target is only valid for chat --plain")

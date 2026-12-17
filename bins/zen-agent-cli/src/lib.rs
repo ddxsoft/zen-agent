@@ -3,6 +3,7 @@ pub mod call;
 pub mod chat_repl;
 pub mod client;
 pub mod commands;
+pub mod compat_bundle;
 pub mod config;
 pub mod daemon;
 pub mod dispatch;

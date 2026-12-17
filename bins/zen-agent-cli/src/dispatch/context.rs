@@ -10,6 +10,7 @@ pub struct CommandContext {
     pub color: ColorMode,
     pub cancellation: CancellationToken,
     pub event_sender: Option<tokio::sync::mpsc::Sender<super::CommandEvent>>,
+    pub profile_dir: Option<std::path::PathBuf>,
 }
 
 impl CommandContext {
@@ -28,6 +29,7 @@ impl CommandContext {
             color,
             cancellation: CancellationToken::new(),
             event_sender: None,
+            profile_dir: None,
         })
     }
 }
