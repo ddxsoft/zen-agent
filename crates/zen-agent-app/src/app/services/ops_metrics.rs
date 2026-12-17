@@ -1414,4 +1414,102 @@ mod tests {
         let serialized = serde_json::to_string(&empty).expect("json");
         assert!(!serialized.contains("by_skill_version"), "{serialized}");
     }
+
+    #[test]
+    fn attributes_multiple_skills_and_models_and_ignores_legacy_or_unfinished_evidence() {
+        let session_id = SessionId(Uuid::parse_str("11111111-1111-4111-8111-111111111111").unwrap());
+        let attach = |task_id: &str, skill_name: &str, version: &str, manifest: &str| {
+            serde_json::json!({
+                "task_id": task_id,
+                "skill_name": skill_name,
+                "source": "session_confirmed",
+                "package_version": version,
+                "manifest_sha256": manifest,
+            })
+        };
+        let events = vec![
+            event(
+                &session_id,
+                0,
+                RuntimeEventKind::SkillContextAttached,
+                attach("task_1", "skill-a", "1.0.0", "sha256:aaa"),
+                0,
+            ),
+            event(
+                &session_id,
+                1,
+                RuntimeEventKind::SkillContextAttached,
+                attach("task_1", "skill-b", "1.0.0", "sha256:bbb"),
+                1,
+            ),
+            event(
+                &session_id,
+                2,
+                RuntimeEventKind::ProviderUsageRecorded,
+                serde_json::json!({
+                    "task_id": "task_1",
+                    "provider": "p1",
+                    "model": "m1",
+                    "total_tokens": 100,
+                }),
+                2,
+            ),
+            event(
+                &session_id,
+                3,
+                RuntimeEventKind::ProviderUsageRecorded,
+                serde_json::json!({
+                    "task_id": "task_1",
+                    "provider": "p2",
+                    "model": "m2",
+                    "total_tokens": 200,
+                }),
+                3,
+            ),
+            event(
+                &session_id,
+                4,
+                RuntimeEventKind::SkillContextAttached,
+                serde_json::json!({
+                    "task_id": "task_legacy",
+                    "skill_name": "skill-legacy",
+                    "source": "session_confirmed",
+                }),
+                4,
+            ),
+        ];
+        let mut unfinished = run_record(
+            "run_unfinished",
+            ProgramSubcommandClass::Read,
+            ProgramRunState::Running,
+            None,
+            None,
+            None,
+        );
+        unfinished.task_id = "task_1".to_owned();
+        let report = compute_ops_metrics(
+            &events,
+            &[unfinished],
+            OpsMetricsFilter::default(),
+            OffsetDateTime::now_utc(),
+        );
+        assert_eq!(report.by_skill_version.len(), 4);
+        for row in &report.by_skill_version {
+            assert_eq!(row.task_count, 1);
+            assert_eq!(row.program_runs_succeeded, 0);
+            assert_eq!(row.program_runs_failed_or_unknown, 0);
+            match (row.skill_name.as_str(), row.provider.as_str()) {
+                ("skill-a" | "skill-b", "p1") => {
+                    assert_eq!(row.model, "m1");
+                    assert_eq!(row.total_tokens, 100);
+                }
+                ("skill-a" | "skill-b", "p2") => {
+                    assert_eq!(row.model, "m2");
+                    assert_eq!(row.total_tokens, 200);
+                }
+                other => panic!("unexpected attribution row: {other:?}"),
+            }
+            assert_ne!(row.skill_name, "skill-legacy");
+        }
+    }
 }

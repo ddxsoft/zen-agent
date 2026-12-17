@@ -170,6 +170,23 @@ async fn offline_eval_fails_on_schema_violation_and_remote_ref_is_blocked() -> R
         .await
         .expect_err("recursive ref must fail closed");
     assert_eq!(error.code, "skill.eval.remote_ref_denied");
+
+    let nested_remote_schema = r#"{
+        "type": "object",
+        "properties": { "const": { "$ref": "https://example.invalid/evil.json" } }
+    }"#;
+    let nested_dir = write_package(
+        &skills_root,
+        "nested-remote-ref",
+        "skill.nested-remote-ref",
+        r#"[{"name":"case_1","input":{"topic":"alpha"},"output":{"const":"value"}}]"#,
+        INPUT_SCHEMA,
+        nested_remote_schema,
+    )?;
+    let error = evaluate_skill_package_offline(&nested_dir, None, None, None)
+        .await
+        .expect_err("nested remote ref must fail closed");
+    assert_eq!(error.code, "skill.eval.remote_ref_denied");
     Ok(())
 }
 

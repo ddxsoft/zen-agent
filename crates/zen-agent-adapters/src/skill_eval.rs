@@ -325,13 +325,7 @@ fn reject_external_refs(document: &Value) -> Result<(), SkillEvalError> {
                     }
                 }
             }
-            for (key, value) in map {
-                if matches!(
-                    key.as_str(),
-                    "const" | "default" | "enum" | "examples"
-                ) {
-                    continue;
-                }
+            for value in map.values() {
                 reject_external_refs(value)?;
             }
         }

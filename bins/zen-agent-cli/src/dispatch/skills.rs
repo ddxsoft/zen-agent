@@ -366,8 +366,7 @@ async fn resolve_live_eval_model(
         )
     })?;
     let bootstrap_provider = env_non_blank("ZEN_AGENT_MODEL_PROVIDER")
-        .or_else(|| chat_model.map(|config| config.provider.clone()))
-        .unwrap_or_else(|| "stub".to_owned());
+        .or_else(|| chat_model.map(|config| config.provider.clone()));
     let bootstrap_api_key_env = env_non_blank("ZEN_AGENT_MODEL_API_KEY_ENV")
         .or_else(|| chat_model.and_then(|config| config.api_key_env.clone()));
     let bootstrap_model = model_override
@@ -417,7 +416,14 @@ async fn resolve_live_eval_model(
         }
         None => {
             use zen_agent_domain::ProviderApiFormat;
-            let format_label = provider_override.unwrap_or(bootstrap_provider.as_str());
+            let format_label = provider_override
+                .or(bootstrap_provider.as_deref())
+                .ok_or_else(|| {
+                    CliError::config(
+                        "SKILL_EVAL_PROVIDER_NOT_CONFIGURED",
+                        "no chat model provider is configured; pass --provider stub for offline replay",
+                    )
+                })?;
             let api_format = parse_eval_provider_api_format(format_label).ok_or_else(|| {
                 CliError::config(
                     "SKILL_EVAL_PROVIDER_UNSUPPORTED",
@@ -1397,6 +1403,23 @@ mod tests {
         assert_eq!(outcome.payload.data["mode"], "live_model");
         assert_eq!(outcome.payload.data["model"]["provider"], "stub");
         assert_eq!(outcome.payload.data["summary"]["total_cases"], 0);
+    }
+
+    #[tokio::test]
+    async fn dispatch_local_skill_eval_live_model_requires_configured_provider() {
+        if std::env::var("ZEN_AGENT_MODEL_PROVIDER").is_ok() {
+            return;
+        }
+        let temp = tempfile::tempdir().expect("tempdir");
+        let package = write_eval_skill(temp.path(), "live-unconfigured", "[]");
+        let mut command = eval_command(&package);
+        if let SkillCommand::Eval { live_model, .. } = &mut command {
+            *live_model = true;
+        }
+        let error = dispatch_local_skill_eval(temp.path(), command)
+            .await
+            .expect_err("unconfigured provider must fail closed");
+        assert_eq!(error.code, "SKILL_EVAL_PROVIDER_NOT_CONFIGURED");
     }
 
     #[tokio::test]
