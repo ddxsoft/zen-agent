@@ -879,6 +879,12 @@ fn validate_program_entry(
                     "trace_env target must match ^[A-Z_][A-Z0-9_]{0,127}$",
                 ));
             }
+            if !target_seen.insert(target.clone()) {
+                return Err(fail(
+                    "program.config.trace_env_invalid",
+                    "trace_env targets must be unique",
+                ));
+            }
             if env_seen.contains(&target) {
                 return Err(fail(
                     "program.config.env_conflict",
@@ -891,12 +897,7 @@ fn validate_program_entry(
                     "trace_env target must not be a sensitive environment variable name",
                 ));
             }
-            if !target_seen.insert(target.clone()) {
-                return Err(fail(
-                    "program.config.trace_env_invalid",
-                    "trace_env targets must be unique",
-                ));
-            }
+            env_seen.insert(target.clone());
             *slot = Some(target);
         }
         spec
@@ -1439,7 +1440,13 @@ fn is_safe_config_relative_path(value: &str) -> bool {
     }
     !value
         .split('/')
-        .any(|segment| segment.is_empty() || segment == "." || segment == "..")
+        .any(|segment| {
+            segment.is_empty()
+                || segment == "."
+                || segment == ".."
+                || segment.ends_with('.')
+                || segment.ends_with(' ')
+        })
 }
 
 fn is_valid_string_env_source(source: &str, secret_env: &BTreeMap<String, String>) -> bool {
@@ -1451,7 +1458,10 @@ fn is_valid_string_env_source(source: &str, secret_env: &BTreeMap<String, String
             continue;
         }
         if let Some(var_name) = segment.strip_prefix("env:") {
-            if !is_valid_env_name(var_name) || secret_env.contains_key(var_name) {
+            if !is_valid_env_name(var_name)
+                || is_sensitive_env_name(var_name)
+                || secret_env.contains_key(var_name)
+            {
                 return false;
             }
         } else if let Some(field_key) = segment.strip_prefix("context_field:") {

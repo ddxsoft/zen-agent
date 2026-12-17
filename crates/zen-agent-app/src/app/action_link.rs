@@ -104,6 +104,20 @@ fn parse_positive_env(registration: &ProgramRegistration, name: &str) -> Result<
     Ok(value)
 }
 
+fn is_sensitive_env_name(value: &str) -> bool {
+    let upper = value.to_ascii_uppercase();
+    upper.contains("TOKEN")
+        || upper.contains("SECRET")
+        || upper.contains("PASSWORD")
+        || upper.contains("API_KEY")
+        || upper.contains("CREDENTIAL")
+        || upper.contains("PRIVATE")
+        || upper.starts_with("AWS_")
+        || upper.starts_with("OPENAI_")
+        || upper.starts_with("ANTHROPIC_")
+        || upper.starts_with("ZEN_AGENT_")
+}
+
 fn resolve_string_source(
     source: &str,
     registration: &ProgramRegistration,
@@ -115,7 +129,7 @@ fn resolve_string_source(
             return Some(context_id.to_owned());
         }
         if let Some(var_name) = segment.strip_prefix("env:") {
-            if registration.secret_env.contains_key(var_name) {
+            if is_sensitive_env_name(var_name) || registration.secret_env.contains_key(var_name) {
                 continue;
             }
             if let Some(value) = registration
@@ -126,16 +140,42 @@ fn resolve_string_source(
                 return Some(value.clone());
             }
         } else if let Some(field_key) = segment.strip_prefix("context_field:") {
-            if let Some(value) = active_context
+            if let Some(raw_value) = active_context
                 .and_then(|context| context.get(field_key))
                 .and_then(serde_json::Value::as_str)
                 .filter(|value| !value.trim().is_empty())
             {
-                return Some(value.to_owned());
+                if registration.secret_env.contains_key(raw_value) {
+                    continue;
+                }
+                if let Some(env_value) = registration
+                    .env
+                    .get(raw_value)
+                    .filter(|value| !value.trim().is_empty())
+                {
+                    return Some(env_value.clone());
+                }
+                if is_valid_env_like_name(raw_value) && !is_sensitive_env_name(raw_value) {
+                    if let Ok(host_value) = std::env::var(raw_value) {
+                        if !host_value.trim().is_empty() {
+                            return Some(host_value);
+                        }
+                    }
+                }
+                return Some(raw_value.to_owned());
             }
         }
     }
     None
+}
+
+fn is_valid_env_like_name(value: &str) -> bool {
+    if value.is_empty() || value.len() > 128 {
+        return false;
+    }
+    let mut bytes = value.bytes();
+    matches!(bytes.next(), Some(b'A'..=b'Z' | b'_'))
+        && bytes.all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit() || byte == b'_')
 }
 
 fn is_symlink_or_reparse(meta: &fs::Metadata) -> bool {
@@ -167,7 +207,13 @@ fn validate_relative_action_path(value: &str) -> Result<()> {
             && !Path::new(value).is_absolute()
             && !value
                 .split('/')
-                .any(|segment| segment.is_empty() || segment == "." || segment == ".."),
+                .any(|segment| {
+                    segment.is_empty()
+                        || segment == "."
+                        || segment == ".."
+                        || segment.ends_with('.')
+                        || segment.ends_with(' ')
+                }),
         "program.action_link_invalid"
     );
     Ok(())
@@ -201,6 +247,12 @@ fn ensure_safe_directory(config_dir: &Path, relative: &str) -> Result<PathBuf> {
             },
             Err(error) => return Err(error.into()),
         }
+        let meta = fs::symlink_metadata(&current)
+            .map_err(|_| anyhow!("program.action_link_invalid"))?;
+        ensure!(
+            !is_symlink_or_reparse(&meta) && meta.is_dir(),
+            "program.action_link_invalid"
+        );
     }
     let canonical = fs::canonicalize(&current).map_err(|_| anyhow!("program.action_link_invalid"))?;
     ensure!(canonical.starts_with(&root), "program.action_link_invalid");
@@ -703,6 +755,151 @@ mod tests {
         assert_eq!(active_json["projectId"], "project_1");
         assert_eq!(active_json["expectedVersion"], 5);
         assert_eq!(active_json["executionGeneration"], 2);
+        Ok(())
+    }
+
+    #[test]
+    fn context_field_resolves_env_reference_and_refuses_secret_names() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let config_dir = dir.path().join("cli-config");
+        let workspace = dir.path().join("workspace");
+        fs::create_dir_all(&config_dir)?;
+        fs::create_dir_all(&workspace)?;
+        fs::write(
+            config_dir.join("contexts.json"),
+            serde_json::to_vec(&serde_json::json!({
+                "active": "context_custom",
+                "contexts": {
+                    "context_custom": { "actorRef": "CUSTOM_ACTOR_REF" }
+                }
+            }))?,
+        )?;
+        let mut registration = custom_registration(&config_dir);
+        registration.env.remove("CUSTOM_CLI_ACTOR_ID");
+        registration
+            .env
+            .insert("CUSTOM_ACTOR_REF".to_owned(), "actor_indirect".to_owned());
+        let identity = build_identity(
+            &registration,
+            &workspace,
+            "session_custom",
+            "intent_custom",
+            "sha256:fingerprint",
+            None,
+        )?;
+        assert_eq!(identity.string_fields["actorRef"], "actor_indirect");
+
+        registration
+            .secret_env
+            .insert("CUSTOM_SECRET_ACTOR".to_owned(), "custom.secret".to_owned());
+        fs::write(
+            config_dir.join("contexts.json"),
+            serde_json::to_vec(&serde_json::json!({
+                "active": "context_custom",
+                "contexts": {
+                    "context_custom": { "actorRef": "CUSTOM_SECRET_ACTOR" }
+                }
+            }))?,
+        )?;
+        let error = build_identity(
+            &registration,
+            &workspace,
+            "session_custom",
+            "intent_custom",
+            "sha256:fingerprint",
+            None,
+        )
+        .expect_err("a secret_env key must never resolve into the action link");
+        assert!(
+            error.to_string().contains("program.action_context_missing: actorRef"),
+            "unexpected error: {error}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn generic_pre_confirm_link_recovery_inherits_and_rejects_dynamic_mismatch() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let config_dir = dir.path().join("cli-config");
+        let workspace = dir.path().join("workspace");
+        fs::create_dir_all(&config_dir)?;
+        fs::create_dir_all(&workspace)?;
+        fs::write(
+            config_dir.join("contexts.json"),
+            serde_json::to_vec(&serde_json::json!({
+                "active": "context_custom",
+                "contexts": {
+                    "context_custom": { "actorRef": "ignored_context_value" }
+                }
+            }))?,
+        )?;
+        let registration = custom_registration(&config_dir);
+        let identity = build_identity(
+            &registration,
+            &workspace,
+            "session_custom",
+            "intent_recovery",
+            "sha256:fingerprint_1",
+            None,
+        )?;
+        write_pending(&registration, "request_recovery_1", &identity)?;
+        let first_active = activate(
+            &registration,
+            "request_recovery_1",
+            "run_recovery_1",
+            None,
+            "intent_recovery",
+        )?;
+        let recovery_identity = build_identity(
+            &registration,
+            &workspace,
+            "session_custom",
+            "intent_recovery",
+            "sha256:fingerprint_2",
+            Some("run_recovery_1"),
+        )?;
+        let pending = write_pending(&registration, "request_recovery_2", &recovery_identity)?;
+        assert_eq!(pending.recovery_of.as_deref(), Some("run_recovery_1"));
+        assert_eq!(pending.extra_fields, first_active.extra_fields);
+        let second_active = activate(
+            &registration,
+            "request_recovery_2",
+            "run_recovery_2",
+            Some("run_recovery_1"),
+            "intent_recovery",
+        )?;
+        assert_eq!(second_active.recovery_of.as_deref(), Some("run_recovery_1"));
+        assert_eq!(
+            second_active.zen_program_run_id.as_deref(),
+            Some("run_recovery_2")
+        );
+        assert_eq!(
+            second_active.extra_fields.get("actorRef"),
+            Some(&serde_json::Value::String("actor_1".to_owned()))
+        );
+        assert!(config_dir
+            .join("custom-active")
+            .join("run_recovery_2.json")
+            .is_file());
+
+        let mut mismatched = registration.clone();
+        mismatched
+            .env
+            .insert("CUSTOM_CLI_ACTOR_ID".to_owned(), "actor_other".to_owned());
+        let bad_identity = build_identity(
+            &mismatched,
+            &workspace,
+            "session_custom",
+            "intent_recovery",
+            "sha256:fingerprint_3",
+            Some("run_recovery_1"),
+        )?;
+        let error = write_pending(&mismatched, "request_recovery_3", &bad_identity)
+            .expect_err("dynamic field drift must fail closed");
+        assert!(
+            error.to_string().contains("program.action_binding_conflict"),
+            "unexpected error: {error}"
+        );
         Ok(())
     }
 

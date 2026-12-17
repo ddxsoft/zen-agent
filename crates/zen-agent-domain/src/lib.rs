@@ -450,7 +450,8 @@ pub use program::{
     PreConfirmLinkSpec, ProgramAsyncWakeupMode, ProgramContractSpec, ProgramEnvelopeMode,
     ProgramOutcome, ProgramRegistration, ProgramRegistryDiagnostic, ProgramRegistrySnapshot,
     ProgramSubcommandClass, ProgramTraceEnvSpec, ProgramWriteLockScope,
-    DEFAULT_MAX_AUTO_RESUME_PER_SESSION, DEFAULT_MAX_CONCURRENT_WRITES,
+    DEFAULT_ACTION_ID_DOMAIN, DEFAULT_ACTIVE_LINK_DIR, DEFAULT_MAX_AUTO_RESUME_PER_SESSION,
+    DEFAULT_MAX_CONCURRENT_WRITES, DEFAULT_PENDING_LINK_DIR,
     DEFAULT_PROGRAM_OUTPUT_INLINE_BUDGET_BYTES, DEFAULT_PROGRAM_OUTPUT_OFFLOAD_MAX_BYTES,
     MAX_AUTO_RESUME_PER_SESSION, MAX_CONCURRENT_WRITES,
 };

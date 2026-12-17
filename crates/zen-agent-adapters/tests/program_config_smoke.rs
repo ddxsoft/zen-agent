@@ -1350,6 +1350,45 @@ fn program_config_parses_and_validates_trace_env_and_pre_confirm_link() {
         &valid.replace("run_selector_env = \"MYCLI_ACTION_RUN_ID\"", "run_selector_env = \"HTTPS_PROXY\""),
         "program.config.env_conflict",
     );
+    // run_selector_env conflicts with a trace_env target.
+    assert_registry_fails_closed(
+        &valid.replace(
+            "run_selector_env = \"MYCLI_ACTION_RUN_ID\"",
+            "run_selector_env = \"ZEN_RUN_ID\"",
+        ),
+        "program.config.env_conflict",
+    );
+    // Sensitive env references are rejected in string_env_fields.
+    assert_registry_fails_closed(
+        &valid.replace(
+            "actorRef = \"env:MYCLI_ACTOR_ID|context_field:actorRef\"",
+            "actorRef = \"env:OPENAI_API_KEY\"",
+        ),
+        "program.config.pre_confirm_link_invalid",
+    );
+    // Windows trailing-dot/space path segments are rejected.
+    assert_registry_fails_closed(
+        &valid.replace("pending_dir = \"pending-links\"", "pending_dir = \"pending-links.\""),
+        "program.config.pre_confirm_link_invalid",
+    );
+    assert_registry_fails_closed(
+        &valid.replace("active_dir = \"active-links\"", "active_dir = \"active-links \""),
+        "program.config.pre_confirm_link_invalid",
+    );
+
+    // Omitted pre_confirm_link defaults materialize real default values.
+    let with_defaults = valid
+        .replace("pending_dir = \"pending-links\"\n", "")
+        .replace("active_dir = \"active-links\"\n", "")
+        .replace("action_id_domain = \"zen-agent/custom-action/v1\"\n", "");
+    let defaulted = parse_program_registry_toml(&with_defaults, ProgramRegistryLimits::default());
+    assert!(defaulted.diagnostics.is_empty(), "{:?}", defaulted.diagnostics);
+    let spec = defaulted.programs["anim"]
+        .effective_pre_confirm_link()
+        .expect("defaulted pre_confirm_link");
+    assert_eq!(spec.pending_dir, "pending-action-links");
+    assert_eq!(spec.active_dir, "action-links");
+    assert_eq!(spec.action_id_domain, "zen-agent/pre-confirm-action/v1");
 }
 
 #[test]

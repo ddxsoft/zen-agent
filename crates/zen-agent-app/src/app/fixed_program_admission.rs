@@ -653,35 +653,35 @@ pub(crate) fn prepare_fixed_program(
             let run_id = run_id
                 .as_deref()
                 .ok_or_else(|| anyhow::anyhow!("program.action_link_invalid"))?;
-            injected_env.insert(selector.to_owned(), run_id.to_owned());
+            insert_injected_env(&mut injected_env, selector, run_id)?;
         }
     }
     if let Some(target) = program.trace_env.intent_id.as_deref() {
-        injected_env.insert(target.to_owned(), intent_id.clone());
+        insert_injected_env(&mut injected_env, target, &intent_id)?;
     }
     if let Some(target) = program.trace_env.session_id.as_deref() {
-        injected_env.insert(target.to_owned(), context.session_id.clone());
+        insert_injected_env(&mut injected_env, target, &context.session_id)?;
     }
     if let Some(target) = program.trace_env.recovery_of.as_deref() {
         if let Some(recovery_of) = context.recovery_of.as_deref() {
-            injected_env.insert(target.to_owned(), recovery_of.to_owned());
+            insert_injected_env(&mut injected_env, target, recovery_of)?;
         }
     }
     if let Some(target) = program.trace_env.run_id.as_deref() {
         if let Some(run_id) = run_id.as_deref() {
-            injected_env.insert(target.to_owned(), run_id.to_owned());
+            insert_injected_env(&mut injected_env, target, run_id)?;
         }
     }
     if let Some(target) = program.trace_env.action_id.as_deref() {
         let action_id_domain = pre_confirm_link
             .map(|spec| spec.action_id_domain.as_str())
-            .unwrap_or("zen-agent/pre-confirm-action/v1");
+            .unwrap_or(zen_agent_domain::DEFAULT_ACTION_ID_DOMAIN);
         let action_id = crate::app::action_link::derive_action_id(
             action_id_domain,
             &intent_id,
             normalized_action_digest.as_str(),
         );
-        injected_env.insert(target.to_owned(), action_id);
+        insert_injected_env(&mut injected_env, target, &action_id)?;
     }
     let (environment, environment_values) = build_environment(program, &injected_env)?;
 
@@ -1395,6 +1395,19 @@ fn build_final_argv(
 
     ensure!(final_argv.len() <= MAX_FINAL_ARGV_COUNT, "program.argv_invalid");
     Ok(final_argv)
+}
+
+fn insert_injected_env(
+    injected_env: &mut BTreeMap<String, String>,
+    name: &str,
+    value: &str,
+) -> Result<()> {
+    ensure!(
+        !injected_env.contains_key(name),
+        "program.env_invalid"
+    );
+    injected_env.insert(name.to_owned(), value.to_owned());
+    Ok(())
 }
 
 fn build_environment(
@@ -2813,7 +2826,7 @@ mod tests {
             Some("run_prior_123")
         );
         let expected_action_id = crate::app::action_link::derive_action_id(
-            "zen-agent/pre-confirm-action/v1",
+            zen_agent_domain::DEFAULT_ACTION_ID_DOMAIN,
             "intent_resolved",
             prepared.plan.normalized_action_digest().as_str(),
         );
@@ -2829,6 +2842,33 @@ mod tests {
         assert!(
             !env.values().any(|value| value.contains("animation.token")),
             "secret_env references must never leak into environment_values"
+        );
+    }
+
+    #[test]
+    fn programmatic_trace_env_target_collision_fails_closed() {
+        let (_dir, workspace, mut registration) = write_admission_fixture();
+        registration.trace_env = zen_agent_domain::ProgramTraceEnvSpec {
+            intent_id: Some("ZEN_DUPLICATE".to_owned()),
+            action_id: Some("ZEN_DUPLICATE".to_owned()),
+            run_id: None,
+            session_id: None,
+            recovery_of: None,
+        };
+        let error = prepare_fixed_program(
+            &registration,
+            &registry_digest(),
+            &serde_json::json!({
+                "program_id": "anim",
+                "argv": ["shot", "generate"]
+            })
+            .to_string(),
+            build_context(&workspace),
+        )
+        .expect_err("duplicate injected env names must fail closed");
+        assert!(
+            error.to_string().contains("program.env_invalid"),
+            "unexpected error: {error}"
         );
     }
 }

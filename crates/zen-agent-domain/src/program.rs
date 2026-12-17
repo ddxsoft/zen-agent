@@ -94,19 +94,26 @@ pub struct ProgramTraceEnvSpec {
 }
 
 fn default_pending_link_dir() -> String {
-    "pending-action-links".to_owned()
+    DEFAULT_PENDING_LINK_DIR.to_owned()
 }
 
 fn default_active_link_dir() -> String {
-    "action-links".to_owned()
+    DEFAULT_ACTIVE_LINK_DIR.to_owned()
 }
 
 fn default_action_id_domain() -> String {
-    "zen-agent/pre-confirm-action/v1".to_owned()
+    DEFAULT_ACTION_ID_DOMAIN.to_owned()
 }
 
+/// Default directory for pending pre-confirm action links.
+pub const DEFAULT_PENDING_LINK_DIR: &str = "pending-action-links";
+/// Default directory for activated pre-confirm action links.
+pub const DEFAULT_ACTIVE_LINK_DIR: &str = "action-links";
+/// Default action-id hash domain for the generic pre-confirm link engine.
+pub const DEFAULT_ACTION_ID_DOMAIN: &str = "zen-agent/pre-confirm-action/v1";
+
 /// Declarative pre-confirmation action-link engine contract.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PreConfirmLinkSpec {
     #[serde(default)]
     pub enabled: bool,
@@ -126,6 +133,22 @@ pub struct PreConfirmLinkSpec {
     pub string_env_fields: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub u64_env_fields: BTreeMap<String, String>,
+}
+
+impl Default for PreConfirmLinkSpec {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            schema_version: None,
+            run_selector_env: None,
+            pending_dir: default_pending_link_dir(),
+            active_dir: default_active_link_dir(),
+            action_id_domain: default_action_id_domain(),
+            context_file: None,
+            string_env_fields: BTreeMap::new(),
+            u64_env_fields: BTreeMap::new(),
+        }
+    }
 }
 
 /// Canonical normalized execution outcome across fixed managed programs.
@@ -451,8 +474,6 @@ mod tests {
             write_lock_scope: ProgramWriteLockScope::Program,
             write_lock_arg_flags: Vec::new(),
             max_concurrent_writes: DEFAULT_MAX_CONCURRENT_WRITES,
-            trace_env: ProgramTraceEnvSpec::default(),
-            pre_confirm_link: None,
             trace_env: ProgramTraceEnvSpec::default(),
             pre_confirm_link: None,
         }
