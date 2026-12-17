@@ -31,7 +31,7 @@
 //!   never interrupt a background handle.
 
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     future::Future,
     pin::Pin,
     sync::{
@@ -42,11 +42,19 @@ use std::{
 };
 
 use anyhow::{anyhow, Result};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
-use zen_agent_domain::ProgramOutcome;
-use zen_agent_ports::{MarkProgramRunFinished, MarkProgramRunRunning, ProgramRunStorePort};
+use zen_agent_domain::{
+    ApprovalRequestState, ExecutionOrigin, ProgramAsyncWakeupMode, ProgramOutcome,
+    SessionAuthorityRestriction, SessionId, SessionLifecycleState, TaskLifecycleState,
+};
+use zen_agent_ports::{
+    LegacyApprovalHistoryReader, MarkProgramRunFinished, MarkProgramRunRunning,
+    ProgramRunStorePort, SessionStorePort, TaskStorePort, TurnInteractionStorePort,
+};
 
 use crate::app::program_run_recovery::ProgramWriteLockGuard;
 
@@ -65,6 +73,210 @@ pub(crate) const MAX_PROGRESS_TAIL_LINES: usize = 20;
 /// Completed-but-unpolled handles retained per session so a late `poll` can
 /// still read the terminal result. Oldest tombstones are evicted lazily.
 pub(crate) const MAX_COMPLETED_HANDLES_PER_SESSION: usize = 8;
+/// Bounded per-session FIFO of undelivered terminal wakeup notices.
+pub(crate) const MAX_PENDING_WAKEUPS_PER_SESSION: usize = 16;
+
+/// Sanitized terminal wakeup notice queued for the next user turn.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AsyncWakeupNotice {
+    pub run_id: String,
+    pub handle_id: String,
+    pub program_id: String,
+    pub subcommand: String,
+    pub outcome: String,
+    pub has_stop_directive: bool,
+    pub summary_digest: String,
+    pub recorded_at: String,
+}
+
+impl AsyncWakeupNotice {
+    pub(crate) fn new(
+        run_id: &str,
+        handle_id: &str,
+        program_id: &str,
+        subcommand: &str,
+        outcome: ProgramOutcome,
+        has_stop_directive: bool,
+        recorded_at: String,
+    ) -> Self {
+        let mut hasher = Sha256::new();
+        hasher.update(b"zen-agent/program-wakeup-summary/v1\0");
+        for part in [
+            run_id,
+            handle_id,
+            program_id,
+            subcommand,
+            outcome.as_str(),
+            if has_stop_directive { "stop" } else { "continue" },
+        ] {
+            hasher.update(part.as_bytes());
+            hasher.update(b"\0");
+        }
+        Self {
+            run_id: run_id.to_owned(),
+            handle_id: handle_id.to_owned(),
+            program_id: program_id.to_owned(),
+            subcommand: subcommand.to_owned(),
+            outcome: outcome.as_str().to_owned(),
+            has_stop_directive,
+            summary_digest: format!("sha256:{:x}", hasher.finalize()),
+            recorded_at,
+        }
+    }
+}
+
+/// Why an `auto_resume` wakeup was downgraded to `notify_only`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AutoResumeSuppressionReason {
+    NotifyOnly,
+    SessionIneligible,
+    StopDirectiveActive,
+    SessionBusyOrPendingApproval,
+    BudgetExhausted,
+}
+
+impl AutoResumeSuppressionReason {
+    pub(crate) const fn as_str(self) -> &'static str {
+        match self {
+            Self::NotifyOnly => "wakeup.notify_only",
+            Self::SessionIneligible => "wakeup.session_ineligible",
+            Self::StopDirectiveActive => "wakeup.stop_directive_active",
+            Self::SessionBusyOrPendingApproval => "wakeup.session_busy_or_pending_approval",
+            Self::BudgetExhausted => "wakeup.budget_exhausted",
+        }
+    }
+}
+
+/// Inputs to the fail-closed `auto_resume` gate matrix.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct AutoResumeGateInput {
+    pub wakeup_mode: ProgramAsyncWakeupMode,
+    pub workspace_id: String,
+    pub session_id: String,
+    pub run_id: String,
+    pub max_auto_resume_per_session: u32,
+    pub session_eligible: bool,
+    pub outcome: ProgramOutcome,
+    pub has_stop_directive: bool,
+    pub session_busy_or_pending_approval: bool,
+}
+
+/// Result of evaluating the `auto_resume` gate matrix.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AutoResumeGateDecision {
+    Allow,
+    Suppress { reason: AutoResumeSuppressionReason },
+}
+
+/// One controlled resume request handed to a registered auto-resume hook.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProgramAutoResumeRequest {
+    pub workspace_id: String,
+    pub session_id: String,
+    pub notice: AsyncWakeupNotice,
+}
+
+pub type ProgramAutoResumeHook = Arc<dyn Fn(ProgramAutoResumeRequest) + Send + Sync>;
+
+/// Snapshot of session eligibility / occupancy for wakeup gate evaluation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) struct ProgramWakeupProbeSnapshot {
+    pub session_eligible: bool,
+    pub session_busy_or_pending_approval: bool,
+}
+
+/// Read-only probes needed to evaluate session eligibility and occupancy gates.
+pub(crate) struct ProgramWakeupProbe {
+    pub sessions: Arc<dyn SessionStorePort>,
+    pub approval_requests: Arc<dyn LegacyApprovalHistoryReader>,
+    pub tasks: Arc<dyn TaskStorePort>,
+    pub interactions: Arc<dyn TurnInteractionStorePort>,
+    pub plan_mode_default: bool,
+    pub team_enforced: bool,
+}
+
+impl ProgramWakeupProbe {
+    pub(crate) async fn snapshot(
+        &self,
+        workspace_id: &str,
+        session_id: &str,
+    ) -> ProgramWakeupProbeSnapshot {
+        let Ok(session_uuid) = uuid::Uuid::parse_str(session_id) else {
+            return ProgramWakeupProbeSnapshot {
+                session_eligible: false,
+                session_busy_or_pending_approval: true,
+            };
+        };
+        let session_id = SessionId(session_uuid);
+        let session_eligible = if self.team_enforced {
+            false
+        } else {
+            match self.sessions.get_session(&session_id).await {
+                Ok(Some(session))
+                    if session.workspace_id == workspace_id
+                        && session.lifecycle_state == SessionLifecycleState::Idle =>
+                {
+                    let origin_ok = matches!(
+                        self.sessions.session_authority_restriction(&session_id).await,
+                        Ok(SessionAuthorityRestriction::LocalCapable
+                            | SessionAuthorityRestriction::Restricted(
+                                ExecutionOrigin::LocalInteractive | ExecutionOrigin::Acp
+                            ))
+                    );
+                    let plan_mode = self
+                        .interactions
+                        .plan_mode(&session_id, self.plan_mode_default)
+                        .await
+                        .unwrap_or(true);
+                    origin_ok && !plan_mode
+                }
+                _ => false,
+            }
+        };
+        let latest_approval = self
+            .approval_requests
+            .get_latest_approval_for_session(&session_id)
+            .await;
+        let pending_approval = match &latest_approval {
+            Ok(Some(record)) => record.approval_state == ApprovalRequestState::Pending,
+            Ok(None) => false,
+            Err(_) => true,
+        };
+        let active_task = match self.tasks.list_session_tasks(&session_id).await {
+            Ok(tasks) => tasks.iter().any(|task| {
+                matches!(
+                    task.lifecycle_state,
+                    TaskLifecycleState::Queued
+                        | TaskLifecycleState::Planned
+                        | TaskLifecycleState::Executing
+                        | TaskLifecycleState::WaitingTool
+                        | TaskLifecycleState::WaitingApproval
+                        | TaskLifecycleState::WaitingInteraction
+                )
+            }),
+            Err(_) => true,
+        };
+        ProgramWakeupProbeSnapshot {
+            session_eligible,
+            session_busy_or_pending_approval: pending_approval || active_task,
+        }
+    }
+}
+
+/// Renders drained wakeup notices as an untrusted external context block.
+pub(crate) fn render_wakeup_notices_context(notices: &[AsyncWakeupNotice]) -> Option<String> {
+    if notices.is_empty() {
+        return None;
+    }
+    Some(
+        serde_json::json!({
+            "contract_kind": "program_wakeup_summary/v1",
+            "content_trust": "untrusted_external_tool_output",
+            "wakeup_notices": notices,
+        })
+        .to_string(),
+    )
+}
 /// Grace period granted to a cancelled background run before `cancel` reports
 /// `program.async_cancel_timeout` (the handle and quota are kept).
 const CANCEL_GRACE: Duration = Duration::from_secs(5);
@@ -248,11 +460,21 @@ struct HandleEntry {
 }
 
 #[derive(Default)]
+struct WakeupState {
+    pending: HashMap<(String, String), VecDeque<AsyncWakeupNotice>>,
+    dropped: HashMap<(String, String), u64>,
+    auto_resume_counts: HashMap<(String, String), usize>,
+    auto_resumed_runs: HashSet<String>,
+    terminal_runs: HashSet<String>,
+}
+
+#[derive(Default)]
 struct ManagerState {
     handles: HashMap<String, HandleEntry>,
     /// Submissions between the quota pre-check and the promotion decision.
     /// Counting them prevents concurrent submissions from over-booking a slot.
     reservations: HashMap<(String, String), usize>,
+    wakeups: WakeupState,
 }
 
 trait SlotReservation {
@@ -343,6 +565,7 @@ pub(crate) struct ProgramAsyncRunManager {
     /// lets a reservation release itself in `Drop` without blocking a runtime
     /// thread.
     state: StdMutex<ManagerState>,
+    auto_resume_hook: StdMutex<Option<ProgramAutoResumeHook>>,
 }
 
 impl Default for ProgramAsyncRunManager {
@@ -355,7 +578,176 @@ impl ProgramAsyncRunManager {
     pub(crate) fn new() -> Self {
         Self {
             state: StdMutex::new(ManagerState::default()),
+            auto_resume_hook: StdMutex::new(None),
         }
+    }
+
+    pub(crate) fn set_auto_resume_hook(&self, hook: ProgramAutoResumeHook) {
+        *self
+            .auto_resume_hook
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(hook);
+    }
+
+    fn has_auto_resume_hook(&self) -> bool {
+        self.auto_resume_hook
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .is_some()
+    }
+
+    pub(crate) fn deliver_auto_resume(&self, request: ProgramAutoResumeRequest) -> bool {
+        let hook = self
+            .auto_resume_hook
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
+        match hook {
+            Some(hook) => {
+                hook(request);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Returns whether a handle id is currently registered (live or tombstone)
+    /// for the exact session scope.
+    pub(crate) fn is_handle_registered(
+        &self,
+        workspace_id: &str,
+        session_id: &str,
+        handle_id: &str,
+    ) -> bool {
+        let state = self.lock_state();
+        state.handles.get(handle_id).is_some_and(|entry| {
+            entry.workspace_id == workspace_id && entry.session_id == session_id
+        })
+    }
+
+    /// Marks a terminal run as handled exactly once; duplicate terminal reports
+    /// return `false` and must not re-trigger wakeup delivery or auditing.
+    pub(crate) fn register_terminal_wakeup_once(&self, run_id: &str) -> bool {
+        let mut state = self.lock_state();
+        state.wakeups.terminal_runs.insert(run_id.to_owned())
+    }
+
+    /// Evaluates the fail-closed `auto_resume` gate matrix. On `Allow` the
+    /// per-session budget and per-run idempotency slot are reserved atomically.
+    pub(crate) fn evaluate_auto_resume_gate(
+        &self,
+        input: AutoResumeGateInput,
+    ) -> AutoResumeGateDecision {
+        if input.wakeup_mode != ProgramAsyncWakeupMode::AutoResume {
+            return AutoResumeGateDecision::Suppress {
+                reason: AutoResumeSuppressionReason::NotifyOnly,
+            };
+        }
+        if !input.session_eligible || !self.has_auto_resume_hook() {
+            return AutoResumeGateDecision::Suppress {
+                reason: AutoResumeSuppressionReason::SessionIneligible,
+            };
+        }
+        if input.has_stop_directive
+            || matches!(
+                input.outcome,
+                ProgramOutcome::OutcomeUnknown
+                    | ProgramOutcome::ApprovalRequired
+                    | ProgramOutcome::Conflict
+                    | ProgramOutcome::Interrupted
+            )
+        {
+            return AutoResumeGateDecision::Suppress {
+                reason: AutoResumeSuppressionReason::StopDirectiveActive,
+            };
+        }
+        if input.session_busy_or_pending_approval {
+            return AutoResumeGateDecision::Suppress {
+                reason: AutoResumeSuppressionReason::SessionBusyOrPendingApproval,
+            };
+        }
+        let mut state = self.lock_state();
+        if state.wakeups.auto_resumed_runs.contains(&input.run_id) {
+            return AutoResumeGateDecision::Suppress {
+                reason: AutoResumeSuppressionReason::BudgetExhausted,
+            };
+        }
+        let key = (input.workspace_id.clone(), input.session_id.clone());
+        let count = state
+            .wakeups
+            .auto_resume_counts
+            .get(&key)
+            .copied()
+            .unwrap_or(0);
+        if count >= input.max_auto_resume_per_session as usize {
+            return AutoResumeGateDecision::Suppress {
+                reason: AutoResumeSuppressionReason::BudgetExhausted,
+            };
+        }
+        state
+            .wakeups
+            .auto_resumed_runs
+            .insert(input.run_id.clone());
+        *state.wakeups.auto_resume_counts.entry(key).or_insert(0) += 1;
+        AutoResumeGateDecision::Allow
+    }
+
+    /// Pushes one notice into the bounded per-session FIFO, evicting the oldest
+    /// entry (and counting the drop) when full.
+    pub(crate) fn enqueue_pending_wakeup(
+        &self,
+        workspace_id: &str,
+        session_id: &str,
+        notice: AsyncWakeupNotice,
+    ) {
+        let mut state = self.lock_state();
+        let key = (workspace_id.to_owned(), session_id.to_owned());
+        let mut evicted = 0u64;
+        {
+            let queue = state.wakeups.pending.entry(key.clone()).or_default();
+            queue.push_back(notice);
+            while queue.len() > MAX_PENDING_WAKEUPS_PER_SESSION {
+                queue.pop_front();
+                evicted += 1;
+            }
+        }
+        if evicted > 0 {
+            *state.wakeups.dropped.entry(key).or_insert(0) += evicted;
+        }
+    }
+
+    /// Drains and clears every pending wakeup notice for the session.
+    pub(crate) fn drain_pending_wakeups(
+        &self,
+        workspace_id: &str,
+        session_id: &str,
+    ) -> Vec<AsyncWakeupNotice> {
+        let mut state = self.lock_state();
+        state
+            .wakeups
+            .pending
+            .remove(&(workspace_id.to_owned(), session_id.to_owned()))
+            .map(|queue| queue.into_iter().collect())
+            .unwrap_or_default()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn dropped_wakeup_count(&self, workspace_id: &str, session_id: &str) -> u64 {
+        self.lock_state()
+            .wakeups
+            .dropped
+            .get(&(workspace_id.to_owned(), session_id.to_owned()))
+            .copied()
+            .unwrap_or(0)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn pending_wakeup_count(&self, workspace_id: &str, session_id: &str) -> usize {
+        self.lock_state()
+            .wakeups
+            .pending
+            .get(&(workspace_id.to_owned(), session_id.to_owned()))
+            .map_or(0, VecDeque::len)
     }
 
     fn lock_state(&self) -> std::sync::MutexGuard<'_, ManagerState> {
@@ -2285,5 +2677,152 @@ mod tests {
             .drain_session_handles("ws-async", "session-async")
             .await?;
         Ok(())
+    }
+
+    #[test]
+    fn auto_resume_gate_enforces_stop_busy_budget_and_run_id_idempotency() {
+        let manager = ProgramAsyncRunManager::new();
+        let base = || AutoResumeGateInput {
+            wakeup_mode: ProgramAsyncWakeupMode::AutoResume,
+            workspace_id: "ws".to_owned(),
+            session_id: "s1".to_owned(),
+            run_id: "run_1".to_owned(),
+            max_auto_resume_per_session: 2,
+            session_eligible: true,
+            outcome: ProgramOutcome::Succeeded,
+            has_stop_directive: false,
+            session_busy_or_pending_approval: false,
+        };
+
+        assert_eq!(
+            manager.evaluate_auto_resume_gate(base()),
+            AutoResumeGateDecision::Suppress {
+                reason: AutoResumeSuppressionReason::SessionIneligible
+            },
+            "auto_resume fails closed when no resume hook is installed"
+        );
+
+        manager.set_auto_resume_hook(Arc::new(|_request: ProgramAutoResumeRequest| {}));
+
+        let mut notify_only = base();
+        notify_only.wakeup_mode = ProgramAsyncWakeupMode::NotifyOnly;
+        assert_eq!(
+            manager.evaluate_auto_resume_gate(notify_only),
+            AutoResumeGateDecision::Suppress {
+                reason: AutoResumeSuppressionReason::NotifyOnly
+            }
+        );
+
+        let mut ineligible = base();
+        ineligible.session_eligible = false;
+        assert_eq!(
+            manager.evaluate_auto_resume_gate(ineligible),
+            AutoResumeGateDecision::Suppress {
+                reason: AutoResumeSuppressionReason::SessionIneligible
+            }
+        );
+
+        let mut stop = base();
+        stop.has_stop_directive = true;
+        assert_eq!(
+            manager.evaluate_auto_resume_gate(stop),
+            AutoResumeGateDecision::Suppress {
+                reason: AutoResumeSuppressionReason::StopDirectiveActive
+            }
+        );
+        let mut unknown = base();
+        unknown.outcome = ProgramOutcome::OutcomeUnknown;
+        assert_eq!(
+            manager.evaluate_auto_resume_gate(unknown),
+            AutoResumeGateDecision::Suppress {
+                reason: AutoResumeSuppressionReason::StopDirectiveActive
+            }
+        );
+        for outcome in [
+            ProgramOutcome::ApprovalRequired,
+            ProgramOutcome::Conflict,
+            ProgramOutcome::Interrupted,
+        ] {
+            let mut input = base();
+            input.outcome = outcome;
+            assert_eq!(
+                manager.evaluate_auto_resume_gate(input),
+                AutoResumeGateDecision::Suppress {
+                    reason: AutoResumeSuppressionReason::StopDirectiveActive
+                }
+            );
+        }
+
+        let mut busy = base();
+        busy.session_busy_or_pending_approval = true;
+        assert_eq!(
+            manager.evaluate_auto_resume_gate(busy),
+            AutoResumeGateDecision::Suppress {
+                reason: AutoResumeSuppressionReason::SessionBusyOrPendingApproval
+            }
+        );
+
+        assert_eq!(manager.evaluate_auto_resume_gate(base()), AutoResumeGateDecision::Allow);
+        assert_eq!(
+            manager.evaluate_auto_resume_gate(base()),
+            AutoResumeGateDecision::Suppress {
+                reason: AutoResumeSuppressionReason::BudgetExhausted
+            },
+            "the same run_id may only ever be auto-resumed once"
+        );
+        let mut second = base();
+        second.run_id = "run_2".to_owned();
+        assert_eq!(manager.evaluate_auto_resume_gate(second), AutoResumeGateDecision::Allow);
+        let mut third = base();
+        third.run_id = "run_3".to_owned();
+        assert_eq!(
+            manager.evaluate_auto_resume_gate(third),
+            AutoResumeGateDecision::Suppress {
+                reason: AutoResumeSuppressionReason::BudgetExhausted
+            },
+            "the session-wide auto-resume budget is enforced"
+        );
+        assert!(manager.register_terminal_wakeup_once("run_1"));
+        assert!(!manager.register_terminal_wakeup_once("run_1"));
+    }
+
+    #[test]
+    fn pending_wakeup_queue_evicts_oldest_fifo_and_drains_clean() {
+        let manager = ProgramAsyncRunManager::new();
+        for index in 0..(MAX_PENDING_WAKEUPS_PER_SESSION + 2) {
+            manager.enqueue_pending_wakeup(
+                "ws",
+                "s1",
+                AsyncWakeupNotice::new(
+                    &format!("run_{index}"),
+                    &format!("handle_{index}"),
+                    "prog",
+                    "sub",
+                    ProgramOutcome::Succeeded,
+                    false,
+                    "2026-12-17T00:00:00Z".to_owned(),
+                ),
+            );
+        }
+        assert_eq!(
+            manager.pending_wakeup_count("ws", "s1"),
+            MAX_PENDING_WAKEUPS_PER_SESSION
+        );
+        assert_eq!(manager.dropped_wakeup_count("ws", "s1"), 2);
+        let notices = manager.drain_pending_wakeups("ws", "s1");
+        assert_eq!(notices.len(), MAX_PENDING_WAKEUPS_PER_SESSION);
+        assert_eq!(notices.first().expect("oldest retained").run_id, "run_2");
+        assert_eq!(
+            notices.last().expect("newest retained").run_id,
+            format!("run_{}", MAX_PENDING_WAKEUPS_PER_SESSION + 1)
+        );
+        assert_eq!(manager.pending_wakeup_count("ws", "s1"), 0);
+        assert!(manager.drain_pending_wakeups("ws", "s1").is_empty());
+
+        let block = render_wakeup_notices_context(&notices).expect("non-empty block");
+        let parsed: serde_json::Value = serde_json::from_str(&block).expect("valid block json");
+        assert_eq!(parsed["content_trust"], "untrusted_external_tool_output");
+        assert_eq!(parsed["wakeup_notices"].as_array().map(Vec::len), Some(notices.len()));
+        assert!(render_wakeup_notices_context(&[]).is_none());
     }
 }

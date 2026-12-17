@@ -6,8 +6,8 @@ use time::OffsetDateTime;
 use zen_agent_domain::{McpApprovalBindingDigest, PersonalBudgetLimit, PolicyDecisionOutcome};
 use zen_agent_ports::{
     BudgetLedgerPort, LegacyApprovalHistoryReader, McpToolGrantStorePort, PolicyEvaluatorPort,
-    SandboxProfileCatalogPort, SessionStorePort, ToolCallStorePort, ToolExecutorPort,
-    ToolOutputCompactorPort, ToolRegistryPort,
+    SandboxProfileCatalogPort, SessionStorePort, TaskStorePort, ToolCallStorePort,
+    ToolExecutorPort, ToolOutputCompactorPort, ToolRegistryPort,
 };
 
 use crate::{
@@ -51,6 +51,7 @@ pub(crate) struct ToolServiceDeps {
     pub skill_discovery: Arc<dyn SkillDiscoveryToolRuntime>,
     pub tool_calls: Arc<dyn ToolCallStorePort>,
     pub sessions: Arc<dyn SessionStorePort>,
+    pub tasks: Arc<dyn TaskStorePort>,
     pub policy: Arc<dyn PolicyEvaluatorPort>,
     pub sandbox_profiles: Arc<dyn SandboxProfileCatalogPort>,
     pub budget: Arc<dyn BudgetLedgerPort>,

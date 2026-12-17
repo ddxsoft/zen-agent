@@ -6,6 +6,11 @@ impl RuntimeArchitecture {
     pub(crate) fn feedback_sessions(&self) -> Arc<dyn SessionStorePort> {
         self.repos.core.sessions.clone()
     }
+    pub(crate) fn program_async_manager(
+        &self,
+    ) -> Option<Arc<crate::app::program_async_manager::ProgramAsyncRunManager>> {
+        self.options.program_async_manager.clone()
+    }
     pub(crate) fn retrieval_state(&self) -> crate::retrieval::runtime::RetrievalState {
         self.options.retrieval_state.clone().unwrap_or_default()
     }
@@ -26,6 +31,11 @@ impl RuntimeArchitecture {
         session_tool_budget_limit: PersonalBudgetLimit,
     ) -> Self {
         options.retrieval_state = Some(options.retrieval_state.unwrap_or_default());
+        if options.program_async_manager.is_none() {
+            options.program_async_manager = Some(Arc::new(
+                crate::app::program_async_manager::ProgramAsyncRunManager::new(),
+            ));
+        }
         if options.team_enforced || options.team_feishu.is_some() {
             if let Some(semantic) = &options.semantic_memory {
                 semantic.enable_team_budget(repos.core.budget.clone());

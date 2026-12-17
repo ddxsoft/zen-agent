@@ -260,6 +260,7 @@ impl RuntimeServices {
                 skill_discovery: extensions.clone(),
                 tool_calls: repos.core.tool_calls.clone(),
                 sessions: repos.core.sessions.clone(),
+                tasks: repos.core.tasks.clone(),
                 policy: adapters.policy.clone(),
                 sandbox_profiles: adapters.sandbox_profiles.clone(),
                 budget: repos.core.budget.clone(),

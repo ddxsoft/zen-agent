@@ -38,12 +38,13 @@ use zen_agent_adapters::{
     ProtectedProgramSecretResolver, SqliteRuntimeStateStore, StubChatModel,
 };
 use zen_agent_app::{
-    RespondApprovalOptions, RuntimeBuilder, SandboxRuntimeBootstrapConfig, SubmitPromptInput,
-    SubmitPromptResult, TrustedIngressContext, ZenAgentApp,
+    ProgramAutoResumeRequest, RespondApprovalOptions, RuntimeBuilder,
+    SandboxRuntimeBootstrapConfig, SubmitPromptInput, SubmitPromptResult, TrustedIngressContext,
+    ZenAgentApp,
 };
 use zen_agent_core::{ApprovalProfileConfig, SandboxProfileConfig};
 use zen_agent_domain::{
-    ApprovalScope, ApprovalTtlPolicy, ProgramOutcome, ProgramRunRecord, ProgramRunState,
+    ApprovalScope, ApprovalTtlPolicy, ProgramOutcome, ProgramRunRecord, ProgramRunState, SessionId,
     ToolCallCompletedPayload, TrustedSessionProgramGrant,
 };
 use zen_agent_ports::{ProgramRunListFilter, ProgramSessionTrustPort};
@@ -143,6 +144,11 @@ struct AnimConfig {
     output_inline_budget_bytes: Option<u64>,
     trusted_session_eligible: bool,
     with_secret: bool,
+    async_wakeup: Option<&'static str>,
+    max_auto_resume_per_session: Option<u32>,
+    write_lock_scope: Option<&'static str>,
+    write_lock_arg_flags: Vec<&'static str>,
+    max_concurrent_writes: Option<u32>,
 }
 
 impl AnimConfig {
@@ -158,11 +164,34 @@ impl AnimConfig {
             output_inline_budget_bytes: None,
             trusted_session_eligible: false,
             with_secret: false,
+            async_wakeup: None,
+            max_auto_resume_per_session: None,
+            write_lock_scope: None,
+            write_lock_arg_flags: Vec::new(),
+            max_concurrent_writes: None,
         }
     }
 
     fn async_allowed(mut self) -> Self {
         self.async_allowed = true;
+        self
+    }
+
+    fn auto_resume(mut self, max_per_session: u32) -> Self {
+        self.async_allowed = true;
+        self.async_wakeup = Some("auto_resume");
+        self.max_auto_resume_per_session = Some(max_per_session);
+        self
+    }
+
+    fn arg_key_writes(
+        mut self,
+        flags: &[&'static str],
+        max_concurrent_writes: u32,
+    ) -> Self {
+        self.write_lock_scope = Some("arg_key");
+        self.write_lock_arg_flags = flags.to_vec();
+        self.max_concurrent_writes = Some(max_concurrent_writes);
         self
     }
 
@@ -203,6 +232,34 @@ fn anim_program_toml(config: &AnimConfig, exe_path: &Path, sha256: &str) -> Stri
         .output_inline_budget_bytes
         .map(|bytes| format!("output_inline_budget_bytes = {bytes}\n"))
         .unwrap_or_default();
+    let wakeup_lines = match (config.async_wakeup, config.max_auto_resume_per_session) {
+        (Some(mode), Some(max)) => format!(
+            "async_wakeup = {mode_lit}\nmax_auto_resume_per_session = {max}\n",
+            mode_lit = toml_str(mode)
+        ),
+        (Some(mode), None) => format!("async_wakeup = {}\n", toml_str(mode)),
+        (None, Some(max)) => format!("max_auto_resume_per_session = {max}\n"),
+        (None, None) => String::new(),
+    };
+    let write_lock_lines = {
+        let mut lines = String::new();
+        if let Some(scope) = config.write_lock_scope {
+            lines.push_str(&format!("write_lock_scope = {}\n", toml_str(scope)));
+        }
+        if !config.write_lock_arg_flags.is_empty() {
+            let flags = config
+                .write_lock_arg_flags
+                .iter()
+                .map(|flag| toml_str(flag))
+                .collect::<Vec<_>>()
+                .join(", ");
+            lines.push_str(&format!("write_lock_arg_flags = [{flags}]\n"));
+        }
+        if let Some(max) = config.max_concurrent_writes {
+            lines.push_str(&format!("max_concurrent_writes = {max}\n"));
+        }
+        lines
+    };
     let secret_block = if config.with_secret {
         format!(
             r#"
@@ -238,6 +295,7 @@ link_schema_version = "animation.zen.link/v1"
 async_allowed = {async_allowed}
 {default_wait}offload_large_output = {offload}
 {inline_budget}trusted_session_eligible = {trusted_session}
+{wakeup_lines}{write_lock_lines}
 
 [programs.{section}.link_fields]
 pipelineId = "/data/pipelineId"
@@ -2317,5 +2375,515 @@ async fn e2e_second_cli_fake_gh_zero_rust_code_generalization_raw_async_and_offl
     assert!(!serde_json::to_string(&list_out)?.contains(GH_TOKEN_SENTINEL));
 
     eprintln!("test5: bulk_run={bulk_run} bytes={bulk_bytes} total={:?}", started.elapsed());
+    Ok(())
+}
+
+// ===========================================================================
+// v0.30.4 — async push wakeup, auto_resume gates, arg_key parallel writes and
+// multi-handle wait_any polling.
+// ===========================================================================
+
+async fn wait_for_finished_payload(
+    app: &ZenAgentApp,
+    session_id: &str,
+    run_id: &str,
+) -> Result<Value> {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let payloads = event_payloads(app, session_id, "program.run.finished").await?;
+        if let Some(payload) = payloads.into_iter().find(|payload| payload["run_id"] == run_id) {
+            return Ok(payload);
+        }
+        if Instant::now() >= deadline {
+            return Err(anyhow!("program.run.finished for {run_id} never arrived"));
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+}
+
+async fn wait_for_suppressed_payload(
+    app: &ZenAgentApp,
+    session_id: &str,
+    run_id: &str,
+) -> Result<Value> {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let payloads = event_payloads(app, session_id, "program.wakeup.suppressed").await?;
+        if let Some(payload) = payloads.into_iter().find(|payload| payload["run_id"] == run_id) {
+            return Ok(payload);
+        }
+        if Instant::now() >= deadline {
+            return Err(anyhow!("program.wakeup.suppressed for {run_id} never arrived"));
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+}
+
+async fn promote_background_write(
+    app: &ZenAgentApp,
+    session_id: &str,
+    ingress: TrustedIngressContext,
+    program_id: &str,
+    argv: Value,
+) -> Result<(String, String)> {
+    let call = run_program(
+        app,
+        session_id,
+        ingress,
+        json!({
+            "program_id": program_id,
+            "argv": argv,
+            "wait_secs": 1
+        }),
+        Some(ApprovalScope::Once),
+    )
+    .await?;
+    assert!(
+        call.error.is_empty() && call.pending_approval_request_id.is_none(),
+        "{program_id} background promotion failed: {call:?}"
+    );
+    let out = call.output();
+    assert_eq!(
+        out["contract_kind"], "fixed_program_async_handle/v1",
+        "{program_id} must promote to a background handle: {out}"
+    );
+    assert_eq!(out["outcome"], "running", "{program_id}: {out}");
+    Ok((
+        out["handle_id"].as_str().expect("handle_id").to_owned(),
+        out["run_id"].as_str().expect("run_id").to_owned(),
+    ))
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn e2e_v0304_async_notify_only_queues_wakeup_notice_without_auto_resume() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let bin_dir = dir.path().join("bin");
+    let workspace = dir.path().join("workspace");
+    let profile_dir = dir.path().join("profile");
+    let db_dir = dir.path().join("db");
+    std::fs::create_dir_all(&bin_dir)?;
+    std::fs::create_dir_all(&profile_dir)?;
+    let exe = copy_fixture(compiled_fake_anim(), &bin_dir, "anim");
+    let sha = sha256_file_hex(&exe);
+    let toml_text = anim_program_toml(
+        &AnimConfig::new("anim", "Wakeup Notify Anim").async_allowed(),
+        &exe,
+        &sha,
+    );
+    std::fs::write(profile_dir.join("programs.toml"), toml_text)?;
+    assert_registry_ok(&profile_dir);
+
+    let app = build_personal_app(
+        &db_dir,
+        &profile_dir,
+        &workspace,
+        InMemoryProtectedSecretBackend::default(),
+        None,
+    )
+    .await?;
+    let session = app.session().start_session().await?;
+    let ingress = local_ingress();
+
+    let resume_calls = Arc::new(AtomicUsize::new(0));
+    let calls = resume_calls.clone();
+    app.set_program_auto_resume_hook_for_test(Arc::new(
+        move |_request: ProgramAutoResumeRequest| {
+            calls.fetch_add(1, Ordering::SeqCst);
+        },
+    ));
+
+    let (handle_id, run_id) = promote_background_write(
+        &app,
+        &session.session_id,
+        ingress,
+        "anim",
+        json!(["shot", "generate", "--hang-ms", "1500"]),
+    )
+    .await?;
+
+    let finished = wait_for_finished_payload(&app, &session.session_id, &run_id).await?;
+    assert_eq!(
+        finished["wakeup_disposition"], "notified",
+        "default notify_only must mark the finished event notified: {finished}"
+    );
+    assert_eq!(finished["outcome"], "succeeded");
+    assert_eq!(
+        resume_calls.load(Ordering::SeqCst),
+        0,
+        "notify_only must never trigger an auto-resume callback"
+    );
+    let suppressed = event_payloads(&app, &session.session_id, "program.wakeup.suppressed").await?;
+    assert!(
+        suppressed.is_empty(),
+        "notify_only must not emit suppression audit events: {suppressed:?}"
+    );
+
+    let notices = app.drain_program_wakeups_for_test(&session.session_id).await?;
+    assert_eq!(notices.len(), 1, "one terminal notice must be queued: {notices:?}");
+    let notice = &notices[0];
+    assert_eq!(notice.run_id, run_id);
+    assert_eq!(notice.handle_id, handle_id);
+    assert_eq!(notice.program_id, "anim");
+    assert_eq!(notice.subcommand, "shot generate");
+    assert_eq!(notice.outcome, "succeeded");
+    assert!(!notice.has_stop_directive);
+    assert!(notice.summary_digest.starts_with("sha256:"));
+    assert!(!notice.recorded_at.is_empty());
+    let serialized = serde_json::to_string(notice)?;
+    assert!(
+        !serialized.contains("pipelineId") && !serialized.contains("pipe_v0301"),
+        "queued wakeup notice must be a redacted summary: {serialized}"
+    );
+    let drained_again = app.drain_program_wakeups_for_test(&session.session_id).await?;
+    assert!(drained_again.is_empty(), "drain must clear the queue: {drained_again:?}");
+    Ok(())
+}
+
+async fn assert_auto_resume_suppressed(
+    app: &ZenAgentApp,
+    session_id: &str,
+    run_id: &str,
+    expected_reason: &str,
+) -> Result<()> {
+    let finished = wait_for_finished_payload(app, session_id, run_id).await?;
+    assert_eq!(
+        finished["wakeup_disposition"], "suppressed",
+        "run {run_id} must downgrade to suppressed: {finished}"
+    );
+    let suppressed = wait_for_suppressed_payload(app, session_id, run_id).await?;
+    assert_eq!(
+        suppressed["reason_code"], expected_reason,
+        "run {run_id} suppression reason: {suppressed}"
+    );
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn e2e_v0304_async_auto_resume_respects_all_six_safety_gates() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let bin_dir = dir.path().join("bin");
+    let workspace = dir.path().join("workspace");
+    let profile_dir = dir.path().join("profile");
+    let db_dir = dir.path().join("db");
+    std::fs::create_dir_all(&bin_dir)?;
+    std::fs::create_dir_all(&profile_dir)?;
+    let exe = copy_fixture(compiled_fake_anim(), &bin_dir, "anim");
+    let sha = sha256_file_hex(&exe);
+    let mut toml_text = String::new();
+    for section in [
+        "anim-auto",
+        "anim-unk",
+        "anim-appr",
+        "anim-plan",
+        "anim-busy",
+        "anim-budget",
+    ] {
+        toml_text.push_str(&anim_program_toml(
+            &AnimConfig::new(section, "Wakeup Gate Anim").auto_resume(1),
+            &exe,
+            &sha,
+        ));
+    }
+    std::fs::write(profile_dir.join("programs.toml"), toml_text)?;
+    assert_registry_ok(&profile_dir);
+
+    let app = build_personal_app(
+        &db_dir,
+        &profile_dir,
+        &workspace,
+        InMemoryProtectedSecretBackend::default(),
+        None,
+    )
+    .await?;
+    let session = app.session().start_session().await?;
+    let ingress = local_ingress();
+
+    let resume_requests = Arc::new(Mutex::new(Vec::<ProgramAutoResumeRequest>::new()));
+    let recorded = resume_requests.clone();
+    app.set_program_auto_resume_hook_for_test(Arc::new(
+        move |request: ProgramAutoResumeRequest| {
+            recorded.lock().expect("resume lock").push(request);
+        },
+    ));
+
+    // --- Gate pass: normal terminal + idle session -> exactly one callback. --
+    let (_, run_auto) = promote_background_write(
+        &app,
+        &session.session_id,
+        ingress.clone(),
+        "anim-auto",
+        json!(["shot", "generate", "--hang-ms", "1500"]),
+    )
+    .await?;
+    let finished = wait_for_finished_payload(&app, &session.session_id, &run_auto).await?;
+    assert_eq!(
+        finished["wakeup_disposition"], "auto_resumed",
+        "normal idle terminal must auto-resume: {finished}"
+    );
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    {
+        let requests = resume_requests.lock().expect("resume lock");
+        assert_eq!(requests.len(), 1, "exactly one controlled resume callback");
+        assert_eq!(requests[0].session_id, session.session_id);
+        assert_eq!(requests[0].notice.run_id, run_auto);
+    }
+    assert!(
+        app.drain_program_wakeups_for_test(&session.session_id)
+            .await?
+            .is_empty(),
+        "an auto_resumed terminal must not also queue a notify_only notice"
+    );
+
+    // --- Gate 5: per-session auto-resume budget exhausted suppresses. --------
+    let (_, run_budget) = promote_background_write(
+        &app,
+        &session.session_id,
+        ingress.clone(),
+        "anim-budget",
+        json!(["shot", "generate", "--hang-ms", "1500"]),
+    )
+    .await?;
+    assert_auto_resume_suppressed(
+        &app,
+        &session.session_id,
+        &run_budget,
+        "wakeup.budget_exhausted",
+    )
+    .await?;
+
+    // --- Gate 3: outcome_unknown / stop_directive.must_stop suppresses. ------
+    let (_, run_unknown) = promote_background_write(
+        &app,
+        &session.session_id,
+        ingress.clone(),
+        "anim-unk",
+        json!(["shot", "generate", "--hang-ms", "1500", "--exit-code", "8"]),
+    )
+    .await?;
+    assert_auto_resume_suppressed(
+        &app,
+        &session.session_id,
+        &run_unknown,
+        "wakeup.stop_directive_active",
+    )
+    .await?;
+    let suppressed = wait_for_suppressed_payload(&app, &session.session_id, &run_unknown).await?;
+    assert_eq!(
+        suppressed["has_stop_directive"], true,
+        "outcome_unknown projection must carry must_stop: {suppressed}"
+    );
+
+    // --- Gate 3: approval_required suppresses. -------------------------------
+    let (_, run_approval) = promote_background_write(
+        &app,
+        &session.session_id,
+        ingress.clone(),
+        "anim-appr",
+        json!(["shot", "generate", "--hang-ms", "1500", "--exit-code", "10"]),
+    )
+    .await?;
+    assert_auto_resume_suppressed(
+        &app,
+        &session.session_id,
+        &run_approval,
+        "wakeup.stop_directive_active",
+    )
+    .await?;
+
+    // --- Gate 2: plan mode active when the handle finishes suppresses. -------
+    let (_, run_plan) = promote_background_write(
+        &app,
+        &session.session_id,
+        ingress.clone(),
+        "anim-plan",
+        json!(["shot", "generate", "--hang-ms", "2200"]),
+    )
+    .await?;
+    let session_uuid = uuid::Uuid::parse_str(&session.session_id)?;
+    app.set_session_plan_mode(&SessionId(session_uuid), true).await?;
+    assert_auto_resume_suppressed(
+        &app,
+        &session.session_id,
+        &run_plan,
+        "wakeup.session_ineligible",
+    )
+    .await?;
+    app.set_session_plan_mode(&SessionId(session_uuid), false).await?;
+
+    // --- Gate 4: session busy / pending approval suppresses. -----------------
+    let (_, run_busy) = promote_background_write(
+        &app,
+        &session.session_id,
+        ingress.clone(),
+        "anim-busy",
+        json!(["shot", "generate", "--hang-ms", "2200"]),
+    )
+    .await?;
+    let pending = Box::pin(app.session().submit_prompt_from_ingress(
+        SubmitPromptInput {
+            session_id: session.session_id.clone(),
+            turn_id: None,
+            prompt_text: "approval:supervised".to_owned(),
+            skill_names: Vec::new(),
+        },
+        ingress.clone(),
+    ))
+    .await?;
+    assert!(
+        pending
+            .approval_request_id
+            .as_deref()
+            .is_some_and(|id| !id.is_empty()),
+        "pending approval prompt must return an approval request id: {pending:?}"
+    );
+    assert_auto_resume_suppressed(
+        &app,
+        &session.session_id,
+        &run_busy,
+        "wakeup.session_busy_or_pending_approval",
+    )
+    .await?;
+
+    // Only the first normal terminal ever triggered the resume callback.
+    assert_eq!(
+        resume_requests.lock().expect("resume lock").len(),
+        1,
+        "suppressed wakeups must never invoke the resume callback"
+    );
+
+    let mut drained = app.drain_program_wakeups_for_test(&session.session_id).await?;
+    let mut run_ids: Vec<String> = drained.drain(..).map(|notice| notice.run_id).collect();
+    run_ids.sort();
+    let mut expected = vec![
+        run_unknown.clone(),
+        run_approval.clone(),
+        run_plan.clone(),
+        run_busy.clone(),
+        run_budget.clone(),
+    ];
+    expected.sort();
+    assert_eq!(
+        run_ids, expected,
+        "every suppressed wakeup must downgrade into the notify_only queue"
+    );
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn e2e_v0304_arg_key_parallel_writes_and_wait_any_poll() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let bin_dir = dir.path().join("bin");
+    let workspace = dir.path().join("workspace");
+    let profile_dir = dir.path().join("profile");
+    let db_dir = dir.path().join("db");
+    std::fs::create_dir_all(&bin_dir)?;
+    std::fs::create_dir_all(&profile_dir)?;
+    let exe = copy_fixture(compiled_fake_anim(), &bin_dir, "anim");
+    let sha = sha256_file_hex(&exe);
+    let toml_text = anim_program_toml(
+        &AnimConfig::new("anim", "ArgKey Parallel Anim")
+            .async_allowed()
+            .arg_key_writes(&["--item-id"], 2),
+        &exe,
+        &sha,
+    );
+    std::fs::write(profile_dir.join("programs.toml"), toml_text)?;
+    assert_registry_ok(&profile_dir);
+
+    let app = build_personal_app(
+        &db_dir,
+        &profile_dir,
+        &workspace,
+        InMemoryProtectedSecretBackend::default(),
+        None,
+    )
+    .await?;
+    let session = app.session().start_session().await?;
+    let ingress = local_ingress();
+
+    let (handle_a, run_a) = promote_background_write(
+        &app,
+        &session.session_id,
+        ingress.clone(),
+        "anim",
+        json!(["shot", "generate", "--item-id", "item_1", "--hang-ms", "3200"]),
+    )
+    .await?;
+    let (handle_b, run_b) = promote_background_write(
+        &app,
+        &session.session_id,
+        ingress.clone(),
+        "anim",
+        json!(["shot", "generate", "--item-id", "item_2", "--hang-ms", "4800"]),
+    )
+    .await?;
+
+    let same_key = run_program(
+        &app,
+        &session.session_id,
+        ingress.clone(),
+        json!({
+            "program_id": "anim",
+            "argv": ["shot", "generate", "--item-id", "item_1", "--hang-ms", "100"]
+        }),
+        None,
+    )
+    .await?;
+    assert!(
+        same_key.text().contains("program.write_in_flight"),
+        "same resource key must stay serialized: {}",
+        same_key.text()
+    );
+
+    let poll_started = Instant::now();
+    let batch = run_tool(
+        &app,
+        &session.session_id,
+        ingress.clone(),
+        "native.program.poll",
+        json!({"handle_ids": [handle_a, handle_b], "wait_secs": 10}),
+        None,
+    )
+    .await?;
+    let poll_elapsed = poll_started.elapsed();
+    let batch_out = batch.output();
+    assert_eq!(
+        batch_out["contract_kind"], "fixed_program_poll_batch/v1",
+        "batch poll must use the batch contract: {batch_out}"
+    );
+    assert_eq!(
+        batch_out["content_trust"], "untrusted_external_tool_output"
+    );
+    assert!(
+        poll_elapsed < Duration::from_millis(2500),
+        "wait_any must return as soon as the faster handle finishes, waited {poll_elapsed:?}"
+    );
+    let completed = batch_out["completed"]
+        .as_array()
+        .expect("batch completed array");
+    assert_eq!(completed.len(), 1, "exactly one handle should be terminal: {batch_out}");
+    assert_eq!(completed[0]["handle_id"], handle_a.as_str());
+    assert_eq!(completed[0]["run_id"], run_a.as_str());
+    assert_eq!(completed[0]["result"]["outcome"], "succeeded");
+    let running = batch_out["running"]
+        .as_array()
+        .expect("batch running array");
+    assert_eq!(running.len(), 1, "the slower handle should still be running: {batch_out}");
+    assert_eq!(running[0]["handle_id"], handle_b.as_str());
+    assert_eq!(running[0]["run_id"], run_b.as_str());
+
+    // Let the slower handle finish so its write lock and ledger row close.
+    let finish_b = run_tool(
+        &app,
+        &session.session_id,
+        ingress,
+        "native.program.poll",
+        json!({"handle_id": handle_b, "wait_secs": 10}),
+        None,
+    )
+    .await?;
+    let finish_b_out = finish_b.output();
+    assert_eq!(finish_b_out["outcome"], "finished", "{finish_b_out}");
+    assert_eq!(finish_b_out["result"]["outcome"], "succeeded");
     Ok(())
 }
