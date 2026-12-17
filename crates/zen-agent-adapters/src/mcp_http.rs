@@ -158,6 +158,45 @@ impl McpHttpClient {
             .expect("mcp status")
             .insert(session_key.to_owned(), status);
     }
+    fn invalidate_session(&self, server_id: &str, session_key: &str, reason: &str) {
+        self.sessions
+            .lock()
+            .expect("mcp sessions")
+            .remove(session_key);
+        if self.configs.contains_key(session_key) {
+            self.set_status(
+                session_key,
+                McpConnectionStatus {
+                    server_id: server_id.to_owned(),
+                    state: "degraded".into(),
+                    message: reason.to_owned(),
+                },
+            );
+        } else {
+            self.statuses.lock().expect("mcp status").remove(session_key);
+        }
+    }
+    fn invalidate_if_session_error(
+        &self,
+        server_id: &str,
+        session_key: &str,
+        error: anyhow::Error,
+    ) -> anyhow::Error {
+        let message = error.to_string();
+        if message == "mcp.operator.transport.unauthorized"
+            || message == "mcp.operator.transport.session_expired"
+        {
+            self.invalidate_session(server_id, session_key, &message);
+        }
+        error
+    }
+    fn has_session_id(&self, session_key: &str) -> bool {
+        self.sessions
+            .lock()
+            .expect("mcp sessions")
+            .get(session_key)
+            .is_some_and(|session| session.session_id.is_some())
+    }
     fn evict_excess_sessions(&self) {
         let mut sessions = self.sessions.lock().expect("mcp sessions");
         while sessions.len() > MAX_SCOPED_HTTP_SESSIONS {
@@ -240,6 +279,7 @@ impl McpHttpClient {
             .next_id
             .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
             .map_err(|_| anyhow!("mcp.operator.transport.protocol_invalid"))?;
+        let has_session_id = self.has_session_id(session_key);
         let mut response = self
             .request_builder(server_id, session_key, reqwest::Method::POST)
             .await?
@@ -247,7 +287,9 @@ impl McpHttpClient {
             .send()
             .await
             .map_err(http_network_error)?;
-        check_status(response.status())?;
+        if let Err(error) = check_status(response.status(), has_session_id) {
+            return Err(self.invalidate_if_session_error(server_id, session_key, error));
+        }
         if method == "initialize" {
             if let Some(value) = response.headers().get("MCP-Session-Id") {
                 let value = value
@@ -325,6 +367,7 @@ impl McpHttpClient {
         )
     }
     async fn initialized_notification(&self, server_id: &str, session_key: &str) -> Result<()> {
+        let has_session_id = self.has_session_id(session_key);
         let mut response = self
             .request_builder(server_id, session_key, reqwest::Method::POST)
             .await?
@@ -335,7 +378,9 @@ impl McpHttpClient {
             .send()
             .await
             .map_err(http_network_error)?;
-        check_status(response.status())?;
+        if let Err(error) = check_status(response.status(), has_session_id) {
+            return Err(self.invalidate_if_session_error(server_id, session_key, error));
+        }
         let mut received = 0u64;
         while let Some(chunk) = response.chunk().await.map_err(http_network_error)? {
             received += chunk.len() as u64;
@@ -549,8 +594,11 @@ impl McpClientPort for McpHttpClient {
             .expect("mcp sessions")
             .get(&key)
             .cloned();
+        let has_session_id = session
+            .as_ref()
+            .is_some_and(|session| session.session_id.is_some());
         let result = async {
-            if session.is_some_and(|session| session.session_id.is_some()) {
+            if has_session_id {
                 let response = self
                     .request_builder(id, &key, reqwest::Method::DELETE)
                     .await?
@@ -558,7 +606,7 @@ impl McpClientPort for McpHttpClient {
                     .await
                     .map_err(http_network_error)?;
                 if !matches!(response.status().as_u16(), 404 | 405 | 501) {
-                    check_status(response.status())?;
+                    check_status(response.status(), has_session_id)?;
                 }
             }
             Ok(())
@@ -569,9 +617,20 @@ impl McpClientPort for McpHttpClient {
         result
     }
 }
-fn check_status(status: reqwest::StatusCode) -> Result<()> {
+fn check_status(status: reqwest::StatusCode, has_session_id: bool) -> Result<()> {
     if status == reqwest::StatusCode::UNAUTHORIZED {
         return Err(anyhow!("mcp.operator.transport.unauthorized"));
+    }
+    if status == reqwest::StatusCode::FORBIDDEN {
+        return Err(anyhow!("mcp.operator.transport.forbidden"));
+    }
+    if has_session_id
+        && matches!(
+            status,
+            reqwest::StatusCode::NOT_FOUND | reqwest::StatusCode::GONE
+        )
+    {
+        return Err(anyhow!("mcp.operator.transport.session_expired"));
     }
     ensure!(status.is_success(), "mcp.operator.transport.connect_failed");
     Ok(())
