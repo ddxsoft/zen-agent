@@ -101,3 +101,79 @@ pub enum SkillCommand {
     },
     Extensions,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::args::Cli;
+    use clap::Parser;
+
+    fn parse_eval(args: &[&str]) -> Result<SkillCommand, clap::Error> {
+        let cli = Cli::try_parse_from(args)?;
+        match cli.command {
+            Some(crate::args::Command::Skill { command }) => Ok(command),
+            other => panic!("unexpected command: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn cli_skill_eval_rejects_live_model_combined_with_predictions() {
+        let error = parse_eval(&[
+            "zen",
+            "skill",
+            "eval",
+            "./pkg",
+            "--live-model",
+            "--predictions",
+            "p.json",
+        ])
+        .expect_err("live model and predictions must conflict");
+        assert_eq!(error.kind(), clap::error::ErrorKind::ArgumentConflict);
+    }
+
+    #[test]
+    fn cli_skill_eval_parses_live_model_options_and_bounds_max_cases() {
+        let command = parse_eval(&[
+            "zen",
+            "skill",
+            "eval",
+            "./pkg",
+            "--live-model",
+            "--provider",
+            "demo",
+            "--model",
+            "m1",
+            "--max-cases",
+            "5",
+        ])
+        .expect("valid live model options");
+        match command {
+            SkillCommand::Eval {
+                live_model,
+                provider,
+                model,
+                max_cases,
+                ..
+            } => {
+                assert!(live_model);
+                assert_eq!(provider.as_deref(), Some("demo"));
+                assert_eq!(model.as_deref(), Some("m1"));
+                assert_eq!(max_cases, Some(5));
+            }
+            other => panic!("unexpected command: {other:?}"),
+        }
+        for bad in ["51", "0"] {
+            let error = parse_eval(&[
+                "zen",
+                "skill",
+                "eval",
+                "./pkg",
+                "--live-model",
+                "--max-cases",
+                bad,
+            ])
+            .expect_err("out-of-range max cases must be rejected");
+            assert_eq!(error.kind(), clap::error::ErrorKind::ValueValidation);
+        }
+    }
+}

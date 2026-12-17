@@ -1,6 +1,8 @@
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use anyhow::Result;
+use zen_agent_ports::ChatModelPort;
 
 use crate::args::{
     LearningIntentCommand, SkillCandidateCommand, SkillCommand, SkillLifecycleCommand,
@@ -134,9 +136,9 @@ pub(crate) async fn dispatch_local_skill_eval(
         predictions,
         baseline,
         live_model,
-        provider: _,
-        model: _,
-        max_cases: _,
+        provider,
+        model,
+        max_cases,
         write_report,
         fail_on_regression,
         json: _,
@@ -144,21 +146,39 @@ pub(crate) async fn dispatch_local_skill_eval(
     else {
         unreachable!("dispatch_local_skill_eval only handles skill eval");
     };
-    if live_model {
+    if live_model && predictions.is_some() {
         return Err(CliError::usage(
-            "SKILL_EVAL_LIVE_MODEL_UNSUPPORTED",
-            "--live-model is not wired in this milestone",
+            "SKILL_EVAL_ARGUMENT_CONFLICT",
+            "--live-model cannot be combined with --predictions",
         ));
     }
     let package_dir = resolve_skill_eval_target(&target, profile_dir)?;
-    let report = zen_agent_adapters::skill_eval::evaluate_skill_package_offline(
-        &package_dir,
-        dataset.as_deref().map(Path::new),
-        predictions.as_deref().map(Path::new),
-        baseline.as_deref().map(Path::new),
-    )
-    .await
-    .map_err(map_skill_eval_error)?;
+    let report = if live_model {
+        let resolved = resolve_live_eval_model(profile_dir, provider.as_deref(), model.as_deref())?;
+        let options = zen_agent_app::LiveSkillEvalOptions {
+            max_cases: max_cases.map(|value| value as usize),
+            provider: resolved.provider_label.clone(),
+            model: resolved.model_label.clone(),
+        };
+        zen_agent_app::run_skill_eval_live_with_model(
+            &package_dir,
+            dataset.as_deref().map(Path::new),
+            baseline.as_deref().map(Path::new),
+            resolved.model.as_ref(),
+            &options,
+        )
+        .await
+        .map_err(map_skill_eval_error)?
+    } else {
+        zen_agent_adapters::skill_eval::evaluate_skill_package_offline(
+            &package_dir,
+            dataset.as_deref().map(Path::new),
+            predictions.as_deref().map(Path::new),
+            baseline.as_deref().map(Path::new),
+        )
+        .await
+        .map_err(map_skill_eval_error)?
+    };
     let data = serde_json::to_value(&report).map_err(|_| CliError::output_write_failed())?;
     if let Some(path) = write_report.as_deref() {
         write_eval_report_file(Path::new(path), &data)?;
@@ -234,6 +254,153 @@ fn map_skill_eval_error(error: zen_agent_adapters::skill_eval::SkillEvalError) -
         }
         _ => CliError::usage(error.code, error.message),
     }
+}
+
+struct ResolvedLiveEvalModel {
+    model: Arc<dyn ChatModelPort>,
+    provider_label: String,
+    model_label: String,
+}
+
+fn resolve_live_eval_model(
+    profile_dir: &Path,
+    provider_override: Option<&str>,
+    model_override: Option<&str>,
+) -> Result<ResolvedLiveEvalModel, CliError> {
+    let layout = zen_agent_client::LocalProfileLayout::from_profile_dir(profile_dir);
+    let profile = zen_agent_core::load_service_profile_config(&layout.service_config_path)
+        .map_err(|_| {
+            CliError::config(
+                "SKILL_EVAL_PROVIDER_CONFIG_INVALID",
+                "service profile provider configuration is invalid",
+            )
+        })?;
+    let chat_model = profile.as_ref().map(|config| &config.chat_model);
+    let provider = provider_override
+        .map(str::to_owned)
+        .or_else(|| env_non_blank("ZEN_AGENT_MODEL_PROVIDER"))
+        .or_else(|| chat_model.map(|config| config.provider.clone()))
+        .unwrap_or_else(|| "stub".to_owned());
+    let normalized_provider = provider.trim().to_ascii_lowercase().replace('-', "_");
+    let model_name = model_override
+        .map(|value| value.trim().to_owned())
+        .or_else(|| env_non_blank("ZEN_AGENT_MODEL_NAME"))
+        .or_else(|| chat_model.and_then(|config| config.model.clone()))
+        .unwrap_or_else(|| "stub".to_owned());
+    let timeout_secs = chat_model
+        .and_then(|config| config.timeout_secs)
+        .unwrap_or(30)
+        .max(1);
+    match normalized_provider.as_str() {
+        "stub" => Ok(ResolvedLiveEvalModel {
+            model: Arc::new(zen_agent_adapters::StubChatModel),
+            provider_label: "stub".to_owned(),
+            model_label: if model_name.trim().is_empty() {
+                "stub".to_owned()
+            } else {
+                model_name
+            },
+        }),
+        "openai_compatible" | "openai" => {
+            let base_url = env_non_blank("ZEN_AGENT_MODEL_BASE_URL")
+                .or_else(|| chat_model.and_then(|config| config.base_url.clone()))
+                .filter(|value| !value.trim().is_empty())
+                .ok_or_else(|| {
+                    CliError::config(
+                        "SKILL_EVAL_PROVIDER_NOT_CONFIGURED",
+                        "chat model provider base_url is not configured",
+                    )
+                })?;
+            let api_key_env = env_non_blank("ZEN_AGENT_MODEL_API_KEY_ENV")
+                .or_else(|| chat_model.and_then(|config| config.api_key_env.clone()))
+                .filter(|value| !value.trim().is_empty())
+                .ok_or_else(|| {
+                    CliError::config(
+                        "SKILL_EVAL_PROVIDER_NOT_CONFIGURED",
+                        "chat model api_key_env is not configured",
+                    )
+                })?;
+            let api_key = resolve_provider_api_key(&api_key_env)?;
+            let model = zen_agent_adapters::OpenAiCompatibleChatModel::new(
+                base_url,
+                model_name.clone(),
+                api_key,
+                std::time::Duration::from_secs(timeout_secs),
+            )
+            .map_err(|_| {
+                CliError::config(
+                    "SKILL_EVAL_PROVIDER_INVALID",
+                    "chat model provider configuration is invalid",
+                )
+            })?;
+            Ok(ResolvedLiveEvalModel {
+                model: Arc::new(model),
+                provider_label: "openai-compatible".to_owned(),
+                model_label: model_name,
+            })
+        }
+        "anthropic_compatible" | "anthropic" => {
+            let base_url = env_non_blank("ZEN_AGENT_MODEL_BASE_URL")
+                .or_else(|| chat_model.and_then(|config| config.base_url.clone()))
+                .filter(|value| !value.trim().is_empty())
+                .unwrap_or_else(|| "https://api.anthropic.com".to_owned());
+            let api_key_env = env_non_blank("ZEN_AGENT_MODEL_API_KEY_ENV")
+                .or_else(|| chat_model.and_then(|config| config.api_key_env.clone()))
+                .filter(|value| !value.trim().is_empty())
+                .ok_or_else(|| {
+                    CliError::config(
+                        "SKILL_EVAL_PROVIDER_NOT_CONFIGURED",
+                        "chat model api_key_env is not configured",
+                    )
+                })?;
+            let api_key = resolve_provider_api_key(&api_key_env)?;
+            let api_version = env_non_blank("ZEN_AGENT_MODEL_API_VERSION")
+                .unwrap_or_else(|| "2023-06-01".to_owned());
+            let model = zen_agent_adapters::AnthropicCompatibleChatModel::new(
+                base_url,
+                model_name.clone(),
+                api_key,
+                api_version,
+                std::time::Duration::from_secs(timeout_secs),
+            )
+            .map_err(|_| {
+                CliError::config(
+                    "SKILL_EVAL_PROVIDER_INVALID",
+                    "chat model provider configuration is invalid",
+                )
+            })?;
+            Ok(ResolvedLiveEvalModel {
+                model: Arc::new(model),
+                provider_label: "anthropic-compatible".to_owned(),
+                model_label: model_name,
+            })
+        }
+        other => Err(CliError::config(
+            "SKILL_EVAL_PROVIDER_UNSUPPORTED",
+            format!("unsupported chat model provider: {other}"),
+        )),
+    }
+}
+
+fn env_non_blank(name: &str) -> Option<String> {
+    std::env::var(name)
+        .ok()
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty())
+}
+
+fn resolve_provider_api_key(api_key_env: &str) -> Result<String, CliError> {
+    let env_key = api_key_env.trim();
+    std::env::var(env_key)
+        .ok()
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| {
+            CliError::config(
+                "SKILL_EVAL_PROVIDER_AUTH_MISSING",
+                format!("missing api key env value for {env_key}"),
+            )
+        })
 }
 
 fn eval_gate_triggered(
@@ -895,6 +1062,28 @@ mod tests {
         .expect("report json");
         assert_eq!(written["schema_version"], "zen.skill.eval/v1");
         assert_eq!(written["summary"]["total_cases"], 1);
+    }
+
+    #[tokio::test]
+    async fn dispatch_local_skill_eval_live_model_uses_local_provider_path() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let package = write_eval_skill(temp.path(), "live-empty", "[]");
+        let mut command = eval_command(&package);
+        if let SkillCommand::Eval {
+            live_model,
+            provider,
+            ..
+        } = &mut command
+        {
+            *live_model = true;
+            *provider = Some("stub".to_owned());
+        }
+        let outcome = dispatch_local_skill_eval(temp.path(), command)
+            .await
+            .expect("empty live eval with stub provider should succeed offline");
+        assert_eq!(outcome.payload.data["mode"], "live_model");
+        assert_eq!(outcome.payload.data["model"]["provider"], "stub");
+        assert_eq!(outcome.payload.data["summary"]["total_cases"], 0);
     }
 
     #[tokio::test]
