@@ -196,7 +196,7 @@ impl SessionSkillStateStorePort for SqliteRuntimeStateStore {
         let updated = sqlx::query(
             r#"
             UPDATE session_skill_states
-            SET revision = ?3, updated_at = ?4
+            SET revision = ?3, updated_at = ?4, active_stage = ?5
             WHERE session_id = ?1 AND revision = ?2
             "#,
         )
@@ -204,6 +204,7 @@ impl SessionSkillStateStorePort for SqliteRuntimeStateStore {
         .bind(expected_revision)
         .bind(next_revision)
         .bind(format_timestamp(request.replacement.updated_at)?)
+        .bind(request.replacement.active_stage.as_deref())
         .execute(&mut *tx)
         .await?
         .rows_affected();
@@ -213,14 +214,15 @@ impl SessionSkillStateStorePort for SqliteRuntimeStateStore {
         } else if request.expected_revision == 0 {
             sqlx::query(
                 r#"
-                INSERT INTO session_skill_states (session_id, revision, updated_at)
-                VALUES (?1, ?2, ?3)
+                INSERT INTO session_skill_states (session_id, revision, updated_at, active_stage)
+                VALUES (?1, ?2, ?3, ?4)
                 ON CONFLICT(session_id) DO NOTHING
                 "#,
             )
             .bind(request.session_id.0.to_string())
             .bind(next_revision)
             .bind(format_timestamp(request.replacement.updated_at)?)
+            .bind(request.replacement.active_stage.as_deref())
             .execute(&mut *tx)
             .await?
             .rows_affected()
@@ -835,7 +837,7 @@ async fn load_state_tx(
     session_id: &SessionId,
 ) -> Result<Option<SessionSkillState>> {
     let row = sqlx::query(
-        "SELECT session_id, revision, updated_at FROM session_skill_states WHERE session_id = ?1",
+        "SELECT session_id, revision, updated_at, active_stage FROM session_skill_states WHERE session_id = ?1",
     )
     .bind(session_id.0.to_string())
     .fetch_optional(&mut **tx)
@@ -855,10 +857,12 @@ fn map_state_row(
     if revision < 0 {
         return Err(anyhow!("persisted session skill revision is negative"));
     }
-    SessionSkillState::from_persisted_parts(
+    let active_stage = row.try_get::<Option<String>, _>("active_stage")?;
+    SessionSkillState::from_persisted_parts_with_stage(
         SessionId(Uuid::parse_str(row.get::<&str, _>("session_id"))?),
         revision as u64,
         attachments,
+        active_stage,
         parse_timestamp(row.get::<&str, _>("updated_at"))?,
     )
 }
@@ -942,21 +946,23 @@ async fn replace_state_tx(
     let next_revision = i64::try_from(replacement.revision)?;
     if expected_revision == 0 && load_state_tx(tx, session_id).await?.is_none() {
         sqlx::query(
-            "INSERT INTO session_skill_states (session_id, revision, updated_at) VALUES (?1, ?2, ?3)",
+            "INSERT INTO session_skill_states (session_id, revision, updated_at, active_stage) VALUES (?1, ?2, ?3, ?4)",
         )
         .bind(session_id.0.to_string())
         .bind(next_revision)
         .bind(format_timestamp(replacement.updated_at)?)
+        .bind(replacement.active_stage.as_deref())
         .execute(&mut **tx)
         .await?;
     } else {
         let affected = sqlx::query(
-            "UPDATE session_skill_states SET revision = ?3, updated_at = ?4 WHERE session_id = ?1 AND revision = ?2",
+            "UPDATE session_skill_states SET revision = ?3, updated_at = ?4, active_stage = ?5 WHERE session_id = ?1 AND revision = ?2",
         )
         .bind(session_id.0.to_string())
         .bind(i64::try_from(expected_revision)?)
         .bind(next_revision)
         .bind(format_timestamp(replacement.updated_at)?)
+        .bind(replacement.active_stage.as_deref())
         .execute(&mut **tx)
         .await?
         .rows_affected();
@@ -1052,4 +1058,103 @@ where
     Ok(serde_json::from_value(serde_json::Value::String(
         value.to_owned(),
     ))?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use time::OffsetDateTime;
+
+    #[tokio::test]
+    async fn session_skill_state_persists_active_stage_and_migrates_legacy_rows() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let url = format!(
+            "sqlite://{}",
+            dir.path()
+                .join("skill-state-v0305.db")
+                .to_string_lossy()
+                .replace('\\', "/")
+        );
+        let store = SqliteRuntimeStateStore::connect(&url).await?;
+        sqlx::query("ALTER TABLE session_skill_states DROP COLUMN active_stage")
+            .execute(&store.pool)
+            .await?;
+        let session_id = SessionId(Uuid::new_v4());
+        let now = OffsetDateTime::now_utc();
+        let timestamp = format_timestamp(now)?;
+        sqlx::query(
+            "INSERT INTO sessions (session_id, owner_id, workspace_id, lifecycle_state, created_at, updated_at) VALUES (?1, ?2, ?3, 'active', ?4, ?5)",
+        )
+        .bind(session_id.0.to_string())
+        .bind(zen_agent_domain::UserId::local_single_user().0.to_string())
+        .bind("default")
+        .bind(&timestamp)
+        .bind(&timestamp)
+        .execute(&store.pool)
+        .await?;
+        sqlx::query(
+            "INSERT INTO session_skill_states (session_id, revision, updated_at) VALUES (?1, 0, ?2)",
+        )
+        .bind(session_id.0.to_string())
+        .bind(&timestamp)
+        .execute(&store.pool)
+        .await?;
+        drop(store);
+
+        let reopened = SqliteRuntimeStateStore::connect(&url).await?;
+        let legacy = reopened
+            .get_session_skill_state(&session_id)
+            .await?
+            .expect("legacy state");
+        assert_eq!(legacy.active_stage, None);
+
+        let replacement = SessionSkillState::try_from_parts_with_stage(
+            session_id.clone(),
+            1,
+            Vec::new(),
+            Some("review".to_owned()),
+            now,
+        )?;
+        let outcome = reopened
+            .compare_and_swap_session_skill_state(CompareAndSwapSessionSkillStateRequest {
+                session_id: session_id.clone(),
+                expected_revision: 0,
+                replacement,
+            })
+            .await?;
+        assert!(matches!(
+            outcome,
+            CompareAndSwapSessionSkillStateOutcome::Applied(_)
+        ));
+        let loaded = reopened
+            .get_session_skill_state(&session_id)
+            .await?
+            .expect("updated state");
+        assert_eq!(loaded.active_stage.as_deref(), Some("review"));
+
+        let cleared = SessionSkillState::try_from_parts_with_stage(
+            session_id.clone(),
+            2,
+            Vec::new(),
+            None,
+            now,
+        )?;
+        let outcome = reopened
+            .compare_and_swap_session_skill_state(CompareAndSwapSessionSkillStateRequest {
+                session_id: session_id.clone(),
+                expected_revision: 1,
+                replacement: cleared,
+            })
+            .await?;
+        assert!(matches!(
+            outcome,
+            CompareAndSwapSessionSkillStateOutcome::Applied(_)
+        ));
+        let cleared_loaded = reopened
+            .get_session_skill_state(&session_id)
+            .await?
+            .expect("cleared state");
+        assert_eq!(cleared_loaded.active_stage, None);
+        Ok(())
+    }
 }

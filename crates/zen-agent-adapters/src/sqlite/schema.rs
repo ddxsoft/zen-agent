@@ -769,6 +769,8 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
     .execute(pool)
     .await?;
 
+    ensure_column(pool, "session_skill_states", "active_stage", "TEXT").await?;
+
     sqlx::query(
         r#"
         CREATE TABLE IF NOT EXISTS mcp_server_state_overrides (

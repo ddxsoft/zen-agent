@@ -117,14 +117,16 @@ pub use knowledge::{
     MAX_KNOWLEDGE_URI_BYTES,
 };
 pub use session_skill::{
-    SessionSkillAttachedBy, SessionSkillAttachment, SessionSkillIdentityValue, SessionSkillName,
-    SessionSkillReasonCode, SessionSkillSourceKind, SessionSkillState,
-    SkillAttachmentBudgetPosture, SkillAttachmentBudgetProjection, SkillAttachmentContentIdentity,
-    SkillAttachmentProposal, SkillAttachmentProposalId, SkillAttachmentProposalStatus,
-    SkillAttachmentResolutionSource, DEFAULT_SKILL_ATTACHMENT_PROPOSAL_TTL_SECONDS,
-    MAX_ACTIVE_SESSION_SKILLS, MAX_PENDING_SKILL_PROPOSALS_PER_SESSION,
-    MAX_SESSION_SKILL_IDENTITY_BYTES, MAX_SESSION_SKILL_NAME_BYTES, MAX_SESSION_SKILL_REASON_CODES,
+    is_valid_session_skill_stage, SessionSkillAttachedBy, SessionSkillAttachment,
+    SessionSkillIdentityValue, SessionSkillName, SessionSkillReasonCode, SessionSkillSourceKind,
+    SessionSkillState, SkillAttachmentBudgetPosture, SkillAttachmentBudgetProjection,
+    SkillAttachmentContentIdentity, SkillAttachmentProposal, SkillAttachmentProposalId,
+    SkillAttachmentProposalStatus, SkillAttachmentResolutionSource,
+    DEFAULT_SKILL_ATTACHMENT_PROPOSAL_TTL_SECONDS, MAX_ACTIVE_SESSION_SKILLS,
+    MAX_PENDING_SKILL_PROPOSALS_PER_SESSION, MAX_SESSION_SKILL_IDENTITY_BYTES,
+    MAX_SESSION_SKILL_NAME_BYTES, MAX_SESSION_SKILL_REASON_CODES,
     MAX_SESSION_SKILL_REASON_CODE_BYTES, MAX_SESSION_SKILL_REVISION,
+    MAX_SESSION_SKILL_STAGE_BYTES,
 };
 
 pub use approval::{

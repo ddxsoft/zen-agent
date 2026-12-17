@@ -178,9 +178,11 @@ use crate::{
     },
     session::session_skill_state::{
         ConfirmValidatedProposalInput, ConfirmValidatedProposalOutcome,
-        CreateSkillAttachmentProposalInput, CreateSkillAttachmentProposalOutcome,
-        DetachSessionSkillOutcome, ResolveProposalForM1Decision, ResolveProposalForM1Input,
-        SessionSkillStateService, UpsertSessionSkillOutcome, ValidatedSessionSkillAttachment,
+        ConfirmValidatedProposalResult, CreateSkillAttachmentProposalInput,
+        CreateSkillAttachmentProposalOutcome, DetachSessionSkillOutcome,
+        ResolveProposalForM1Decision, ResolveProposalForM1Input, SessionSkillStateService,
+        SetSessionSkillStageOutcome, UpsertSessionSkillOutcome, UpsertSessionSkillResult,
+        ValidatedSessionSkillAttachment,
     },
     session::workflow::skill_attachment::{
         build_skill_runtime_environment, build_skill_runtime_environment_from_tools,
@@ -1000,6 +1002,25 @@ impl ExtensionService {
     ) -> Result<SkillEvaluationSnapshot, SkillPreviewServiceError> {
         self.load_skill_evaluation_snapshot_with_refresh(session, false)
             .await
+    }
+
+    pub(super) async fn exclusive_group_map_for_session(
+        &self,
+        session: &SessionRecord,
+    ) -> Result<BTreeMap<String, String>, SkillPreviewServiceError> {
+        let evaluation = self.load_skill_evaluation_snapshot(session).await?;
+        Ok(evaluation
+            .packages
+            .packages
+            .iter()
+            .filter_map(|package| {
+                package
+                    .conditions
+                    .exclusive_group
+                    .clone()
+                    .map(|group| (package.metadata.name.clone(), group))
+            })
+            .collect())
     }
 
     async fn load_skill_evaluation_snapshot_with_refresh(

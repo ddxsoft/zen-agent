@@ -290,6 +290,8 @@ pub struct SessionSkillStateSnapshot {
     revision: u64,
     active: Vec<SessionSkillAttachmentSnapshot>,
     pending: Vec<SessionSkillPendingProposalSnapshot>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    active_stage: Option<String>,
     updated_at_unix_secs: i64,
 }
 
@@ -310,6 +312,7 @@ impl SessionSkillStateSnapshot {
                 .iter()
                 .map(SessionSkillPendingProposalSnapshot::from)
                 .collect(),
+            active_stage: state.active_stage.clone(),
             updated_at_unix_secs: state.updated_at.unix_timestamp(),
         }
     }
@@ -325,6 +328,9 @@ impl SessionSkillStateSnapshot {
     }
     pub fn pending(&self) -> &[SessionSkillPendingProposalSnapshot] {
         &self.pending
+    }
+    pub fn active_stage(&self) -> Option<&str> {
+        self.active_stage.as_deref()
     }
     pub fn updated_at_unix_secs(&self) -> i64 {
         self.updated_at_unix_secs

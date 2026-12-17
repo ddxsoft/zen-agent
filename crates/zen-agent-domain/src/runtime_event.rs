@@ -859,6 +859,8 @@ pub struct SessionSkillMutationEventPayload {
     pub source: String,
     pub reason_code: String,
     pub occurred_at_unix_secs: i64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub replaced_skills: Vec<String>,
 }
 
 impl SessionSkillMutationEventPayload {
@@ -885,7 +887,13 @@ impl SessionSkillMutationEventPayload {
             source: attachment.attached_by.as_str().to_owned(),
             reason_code: reason_code.as_str().to_owned(),
             occurred_at_unix_secs: occurred_at.unix_timestamp(),
+            replaced_skills: Vec::new(),
         }
+    }
+
+    pub fn with_replaced_skills(mut self, replaced_skills: Vec<String>) -> Self {
+        self.replaced_skills = replaced_skills;
+        self
     }
 }
 

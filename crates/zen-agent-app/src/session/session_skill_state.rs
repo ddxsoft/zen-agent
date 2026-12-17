@@ -1,4 +1,9 @@
-use std::{collections::BTreeSet, fmt, sync::Arc, time::Duration};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt,
+    sync::Arc,
+    time::Duration,
+};
 
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -147,6 +152,14 @@ pub(crate) struct ConfirmValidatedProposalInput {
     pub attachment: SessionSkillAttachment,
     pub expected_revision: u64,
     pub now: OffsetDateTime,
+    pub exclusive_group: Option<String>,
+    pub existing_exclusive_groups: BTreeMap<String, String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ConfirmValidatedProposalResult {
+    pub outcome: ConfirmValidatedProposalOutcome,
+    pub replaced_skills: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -171,6 +184,18 @@ pub(crate) enum ConfirmValidatedProposalOutcome {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct UpsertSessionSkillResult {
+    pub outcome: UpsertSessionSkillOutcome,
+    pub replaced_skills: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum SetSessionSkillStageOutcome {
+    Updated(SessionSkillState),
+    RevisionConflict(SessionSkillState),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum DetachSessionSkillOutcome {
     Detached(SessionSkillState),
     NotAttached(SessionSkillState),
@@ -180,6 +205,8 @@ pub(crate) enum DetachSessionSkillOutcome {
 pub(crate) struct ValidatedSessionSkillAttachment {
     pub session_id: SessionId,
     pub attachment: SessionSkillAttachment,
+    pub exclusive_group: Option<String>,
+    pub existing_exclusive_groups: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -445,7 +472,7 @@ impl SessionSkillStateService {
     pub(crate) async fn confirm_validated_proposal(
         &self,
         input: ConfirmValidatedProposalInput,
-    ) -> Result<ConfirmValidatedProposalOutcome, SessionSkillStateServiceError> {
+    ) -> Result<ConfirmValidatedProposalResult, SessionSkillStateServiceError> {
         let session_id = input.proposal.session_id.clone();
         if input.proposal.status != SkillAttachmentProposalStatus::Pending
             || input.attachment.proposal_id.as_ref() != Some(&input.proposal.proposal_id)
@@ -462,18 +489,39 @@ impl SessionSkillStateService {
         }
         let current = self.get_state(&session_id, input.now).await?;
         if current.revision != input.expected_revision {
-            return Ok(ConfirmValidatedProposalOutcome::RevisionConflict { state: current });
+            return Ok(ConfirmValidatedProposalResult {
+                outcome: ConfirmValidatedProposalOutcome::RevisionConflict { state: current },
+                replaced_skills: Vec::new(),
+            });
         }
 
         let stable_name = &input.attachment.skill_identity.stable_skill_name;
         let replacing_existing = current.attachment(stable_name).is_some();
-        if !replacing_existing && current.active_attachments.len() >= MAX_ACTIVE_SESSION_SKILLS {
-            return Ok(ConfirmValidatedProposalOutcome::ActiveLimitReached { state: current });
+        let replaced_skills = exclusive_group_replacements(
+            &current,
+            stable_name,
+            input.exclusive_group.as_deref(),
+            &input.existing_exclusive_groups,
+        );
+        let retained = current
+            .active_attachments
+            .len()
+            .saturating_sub(usize::from(replacing_existing))
+            .saturating_sub(replaced_skills.len());
+        if retained + 1 > MAX_ACTIVE_SESSION_SKILLS {
+            return Ok(ConfirmValidatedProposalResult {
+                outcome: ConfirmValidatedProposalOutcome::ActiveLimitReached { state: current },
+                replaced_skills: Vec::new(),
+            });
         }
         let mut attachments = current
             .active_attachments
             .iter()
-            .filter(|attachment| attachment.skill_identity.stable_skill_name != *stable_name)
+            .filter(|attachment| {
+                let name = attachment.skill_identity.stable_skill_name.as_str();
+                attachment.skill_identity.stable_skill_name != *stable_name
+                    && !replaced_skills.iter().any(|replaced| replaced == name)
+            })
             .cloned()
             .collect::<Vec<_>>();
         attachments.push(input.attachment.clone());
@@ -484,10 +532,11 @@ impl SessionSkillStateService {
                 session_id.0.to_string(),
             )
         })?;
-        let replacement_state = SessionSkillState::try_from_parts(
+        let replacement_state = SessionSkillState::try_from_parts_with_stage(
             session_id.clone(),
             next_revision,
             attachments,
+            current.active_stage.clone(),
             input.now,
         )
         .map_err(|_| {
@@ -545,10 +594,16 @@ impl SessionSkillStateService {
             .map_err(|_| self.persistence_error(&session_id))?
         {
             ConfirmSessionSkillAttachmentOutcome::Applied { proposal, state } => {
-                Ok(ConfirmValidatedProposalOutcome::Accepted { proposal, state })
+                Ok(ConfirmValidatedProposalResult {
+                    outcome: ConfirmValidatedProposalOutcome::Accepted { proposal, state },
+                    replaced_skills,
+                })
             }
             ConfirmSessionSkillAttachmentOutcome::Idempotent { proposal, state } => {
-                Ok(ConfirmValidatedProposalOutcome::AlreadyAccepted { proposal, state })
+                Ok(ConfirmValidatedProposalResult {
+                    outcome: ConfirmValidatedProposalOutcome::AlreadyAccepted { proposal, state },
+                    replaced_skills: Vec::new(),
+                })
             }
             ConfirmSessionSkillAttachmentOutcome::ProposalNotFound => {
                 Err(SessionSkillStateServiceError::new(
@@ -558,12 +613,20 @@ impl SessionSkillStateService {
                 ))
             }
             ConfirmSessionSkillAttachmentOutcome::ProposalConflict { current } => {
-                Ok(ConfirmValidatedProposalOutcome::ProposalConflict { proposal: current })
+                Ok(ConfirmValidatedProposalResult {
+                    outcome: ConfirmValidatedProposalOutcome::ProposalConflict {
+                        proposal: current,
+                    },
+                    replaced_skills: Vec::new(),
+                })
             }
             ConfirmSessionSkillAttachmentOutcome::StateConflict { current } => {
-                Ok(ConfirmValidatedProposalOutcome::RevisionConflict {
-                    state: current
-                        .unwrap_or_else(|| SessionSkillState::empty(session_id, input.now)),
+                Ok(ConfirmValidatedProposalResult {
+                    outcome: ConfirmValidatedProposalOutcome::RevisionConflict {
+                        state: current
+                            .unwrap_or_else(|| SessionSkillState::empty(session_id, input.now)),
+                    },
+                    replaced_skills: Vec::new(),
                 })
             }
         }
@@ -573,12 +636,15 @@ impl SessionSkillStateService {
         &self,
         input: ValidatedSessionSkillAttachment,
         expected_revision: u64,
-    ) -> Result<UpsertSessionSkillOutcome, SessionSkillStateServiceError> {
+    ) -> Result<UpsertSessionSkillResult, SessionSkillStateServiceError> {
         let current = self
             .get_state(&input.session_id, input.attachment.attached_at)
             .await?;
         if current.revision != expected_revision {
-            return Ok(UpsertSessionSkillOutcome::RevisionConflict(current));
+            return Ok(UpsertSessionSkillResult {
+                outcome: UpsertSessionSkillOutcome::RevisionConflict(current),
+                replaced_skills: Vec::new(),
+            });
         }
         let existing = current.active_attachments.iter().find(|attachment| {
             attachment.skill_identity.stable_skill_name
@@ -589,23 +655,42 @@ impl SessionSkillStateService {
                 .skill_identity
                 .same_binding(&input.attachment.skill_identity)
         }) {
-            return Ok(UpsertSessionSkillOutcome::AlreadyAttached(current));
+            return Ok(UpsertSessionSkillResult {
+                outcome: UpsertSessionSkillOutcome::AlreadyAttached(current),
+                replaced_skills: Vec::new(),
+            });
         }
-        if existing.is_none() && current.active_attachments.len() >= MAX_ACTIVE_SESSION_SKILLS {
-            return Ok(UpsertSessionSkillOutcome::ActiveLimitReached(current));
+        let replaced_skills = exclusive_group_replacements(
+            &current,
+            &input.attachment.skill_identity.stable_skill_name,
+            input.exclusive_group.as_deref(),
+            &input.existing_exclusive_groups,
+        );
+        let retained = current
+            .active_attachments
+            .len()
+            .saturating_sub(usize::from(existing.is_some()))
+            .saturating_sub(replaced_skills.len());
+        if retained + 1 > MAX_ACTIVE_SESSION_SKILLS {
+            return Ok(UpsertSessionSkillResult {
+                outcome: UpsertSessionSkillOutcome::ActiveLimitReached(current),
+                replaced_skills: Vec::new(),
+            });
         }
         let reattached = existing.is_some();
         let mut attachments = current
             .active_attachments
             .iter()
             .filter(|attachment| {
+                let name = attachment.skill_identity.stable_skill_name.as_str();
                 attachment.skill_identity.stable_skill_name
                     != input.attachment.skill_identity.stable_skill_name
+                    && !replaced_skills.iter().any(|replaced| replaced == name)
             })
             .cloned()
             .collect::<Vec<_>>();
         attachments.push(input.attachment.clone());
-        let replacement = SessionSkillState::try_from_parts(
+        let replacement = SessionSkillState::try_from_parts_with_stage(
             input.session_id.clone(),
             expected_revision.checked_add(1).ok_or_else(|| {
                 SessionSkillStateServiceError::new(
@@ -615,6 +700,7 @@ impl SessionSkillStateService {
                 )
             })?,
             attachments,
+            current.active_stage.clone(),
             input.attachment.attached_at,
         )
         .map_err(|_| {
@@ -634,18 +720,93 @@ impl SessionSkillStateService {
             .await
             .map_err(|_| self.persistence_error(&input.session_id))?
         {
-            CompareAndSwapSessionSkillStateOutcome::Applied(state) => {
-                if reattached {
-                    Ok(UpsertSessionSkillOutcome::Reattached(state))
+            CompareAndSwapSessionSkillStateOutcome::Applied(state) => Ok(UpsertSessionSkillResult {
+                outcome: if reattached {
+                    UpsertSessionSkillOutcome::Reattached(state)
                 } else {
-                    Ok(UpsertSessionSkillOutcome::Attached(state))
-                }
+                    UpsertSessionSkillOutcome::Attached(state)
+                },
+                replaced_skills,
+            }),
+            CompareAndSwapSessionSkillStateOutcome::Conflict { current } => {
+                Ok(UpsertSessionSkillResult {
+                    outcome: UpsertSessionSkillOutcome::RevisionConflict(
+                        current.unwrap_or_else(|| {
+                            SessionSkillState::empty(input.session_id, input.attachment.attached_at)
+                        }),
+                    ),
+                    replaced_skills: Vec::new(),
+                })
             }
-            CompareAndSwapSessionSkillStateOutcome::Conflict { current } => Ok(
-                UpsertSessionSkillOutcome::RevisionConflict(current.unwrap_or_else(|| {
-                    SessionSkillState::empty(input.session_id, input.attachment.attached_at)
-                })),
-            ),
+        }
+    }
+
+    pub(crate) async fn set_session_skill_stage(
+        &self,
+        session_id: SessionId,
+        stage: Option<String>,
+        expected_revision: u64,
+        now: OffsetDateTime,
+    ) -> Result<SetSessionSkillStageOutcome, SessionSkillStateServiceError> {
+        let stage = match stage {
+            Some(raw) => {
+                let normalized = raw.trim().to_ascii_lowercase();
+                if !zen_agent_domain::is_valid_session_skill_stage(&normalized) {
+                    return Err(SessionSkillStateServiceError::new(
+                        SessionSkillStateServiceErrorKind::InvalidArgument,
+                        "skill.session.invalid_stage",
+                        session_id.0.to_string(),
+                    ));
+                }
+                Some(normalized)
+            }
+            None => None,
+        };
+        let current = self.get_state(&session_id, now).await?;
+        if current.revision != expected_revision {
+            return Ok(SetSessionSkillStageOutcome::RevisionConflict(current));
+        }
+        if current.active_stage == stage {
+            return Ok(SetSessionSkillStageOutcome::Updated(current));
+        }
+        let replacement = SessionSkillState::try_from_parts_with_stage(
+            session_id.clone(),
+            expected_revision.checked_add(1).ok_or_else(|| {
+                SessionSkillStateServiceError::new(
+                    SessionSkillStateServiceErrorKind::InvalidArgument,
+                    "skill.session.revision_overflow",
+                    session_id.0.to_string(),
+                )
+            })?,
+            current.active_attachments.clone(),
+            stage,
+            now,
+        )
+        .map_err(|_| {
+            SessionSkillStateServiceError::new(
+                SessionSkillStateServiceErrorKind::InvalidArgument,
+                "skill.session.invalid_state",
+                session_id.0.to_string(),
+            )
+        })?;
+        match self
+            .store
+            .compare_and_swap_session_skill_state(CompareAndSwapSessionSkillStateRequest {
+                session_id: session_id.clone(),
+                expected_revision,
+                replacement,
+            })
+            .await
+            .map_err(|_| self.persistence_error(&session_id))?
+        {
+            CompareAndSwapSessionSkillStateOutcome::Applied(state) => {
+                Ok(SetSessionSkillStageOutcome::Updated(state))
+            }
+            CompareAndSwapSessionSkillStateOutcome::Conflict { current } => {
+                Ok(SetSessionSkillStageOutcome::RevisionConflict(
+                    current.unwrap_or_else(|| SessionSkillState::empty(session_id, now)),
+                ))
+            }
         }
     }
 
@@ -673,7 +834,7 @@ impl SessionSkillStateService {
             .filter(|attachment| attachment.skill_identity.stable_skill_name != stable_skill_name)
             .cloned()
             .collect();
-        let replacement = SessionSkillState::try_from_parts(
+        let replacement = SessionSkillState::try_from_parts_with_stage(
             session_id.clone(),
             expected_revision.checked_add(1).ok_or_else(|| {
                 SessionSkillStateServiceError::new(
@@ -683,6 +844,7 @@ impl SessionSkillStateService {
                 )
             })?,
             attachments,
+            current.active_stage.clone(),
             now,
         )
         .map_err(|_| {
@@ -786,6 +948,35 @@ impl SessionSkillStateService {
             session_id.0.to_string(),
         )
     }
+}
+
+fn exclusive_group_replacements(
+    current: &SessionSkillState,
+    incoming_name: &SessionSkillName,
+    incoming_group: Option<&str>,
+    existing_groups: &BTreeMap<String, String>,
+) -> Vec<String> {
+    let Some(group) = incoming_group else {
+        return Vec::new();
+    };
+    let mut replaced = current
+        .active_attachments
+        .iter()
+        .filter(|attachment| {
+            let name = attachment.skill_identity.stable_skill_name.as_str();
+            name != incoming_name.as_str()
+                && existing_groups.get(name).map(String::as_str) == Some(group)
+        })
+        .map(|attachment| {
+            attachment
+                .skill_identity
+                .stable_skill_name
+                .as_str()
+                .to_owned()
+        })
+        .collect::<Vec<_>>();
+    replaced.sort();
+    replaced
 }
 
 #[cfg(test)]
@@ -1115,6 +1306,8 @@ mod tests {
                 attached_by: SessionSkillAttachedBy::OperatorCli,
                 attached_at: now,
             },
+            exclusive_group: None,
+            existing_exclusive_groups: BTreeMap::new(),
         })
     }
 
@@ -1344,7 +1537,7 @@ mod tests {
         let attached = service
             .upsert_validated_attachment(validated(&session_id, "docs", "sha256:a", now)?, 0)
             .await?;
-        let UpsertSessionSkillOutcome::Attached(state) = attached else {
+        let UpsertSessionSkillOutcome::Attached(state) = attached.outcome else {
             panic!("first attach must apply")
         };
         assert_eq!(state.revision, 1);
@@ -1353,14 +1546,16 @@ mod tests {
         assert!(matches!(
             service
                 .upsert_validated_attachment(validated(&session_id, "docs", "sha256:a", now)?, 1)
-                .await?,
+                .await?
+                .outcome,
             UpsertSessionSkillOutcome::AlreadyAttached(_)
         ));
         assert_eq!(state_store.write_count(), 1);
         assert!(matches!(
             service
                 .upsert_validated_attachment(validated(&session_id, "docs", "sha256:b", now)?, 1)
-                .await?,
+                .await?
+                .outcome,
             UpsertSessionSkillOutcome::Reattached(_)
         ));
         let reattached_state = service.get_state(&session_id, now).await?;
@@ -1368,7 +1563,8 @@ mod tests {
         assert!(matches!(
             service
                 .upsert_validated_attachment(validated(&session_id, "other", "sha256:o", now)?, 0)
-                .await?,
+                .await?
+                .outcome,
             UpsertSessionSkillOutcome::RevisionConflict(_)
         ));
         assert_eq!(state_store.write_count(), 2);
@@ -1385,7 +1581,8 @@ mod tests {
                     )?,
                     revision,
                 )
-                .await?;
+                .await?
+                .outcome;
             let UpsertSessionSkillOutcome::Attached(state) = outcome else {
                 panic!("bounded attach must apply")
             };
@@ -1397,7 +1594,8 @@ mod tests {
                     validated(&session_id, "overflow", "sha256:x", now)?,
                     revision
                 )
-                .await?,
+                .await?
+                .outcome,
             UpsertSessionSkillOutcome::ActiveLimitReached(_)
         ));
 
@@ -1465,11 +1663,105 @@ mod tests {
                 attachment,
                 expected_revision: 0,
                 now: now + time::Duration::seconds(1),
+                exclusive_group: None,
+                existing_exclusive_groups: BTreeMap::new(),
             })
             .await?;
         assert!(matches!(
-            outcome,
+            outcome.outcome,
             ConfirmValidatedProposalOutcome::Accepted { state, .. } if state.revision == 1
+        ));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn attaching_skill_in_same_exclusive_group_atomically_replaces_prior_member_and_keeps_ungrouped()
+    -> Result<()> {
+        let store = Arc::new(FakeSessionSkillStore::default());
+        let service = SessionSkillStateService::new(store.clone());
+        let session_id = SessionId(Uuid::new_v4());
+        let now = OffsetDateTime::now_utc();
+
+        let base = service
+            .upsert_validated_attachment(validated(&session_id, "base-cli", "sha256:base", now)?, 0)
+            .await?;
+        assert!(base.replaced_skills.is_empty());
+        assert!(matches!(base.outcome, UpsertSessionSkillOutcome::Attached(_)));
+
+        let mut role_a = validated(
+            &session_id,
+            "role-a",
+            "sha256:role-a",
+            now + time::Duration::seconds(1),
+        )?;
+        role_a.exclusive_group = Some("role".to_owned());
+        let role_a_result = service.upsert_validated_attachment(role_a, 1).await?;
+        assert!(role_a_result.replaced_skills.is_empty());
+        assert_eq!(store.write_count(), 2);
+
+        let mut role_b = validated(
+            &session_id,
+            "role-b",
+            "sha256:role-b",
+            now + time::Duration::seconds(2),
+        )?;
+        role_b.exclusive_group = Some("role".to_owned());
+        role_b
+            .existing_exclusive_groups
+            .insert("role-a".to_owned(), "role".to_owned());
+        let result = service.upsert_validated_attachment(role_b, 2).await?;
+        assert_eq!(result.replaced_skills, vec!["role-a".to_owned()]);
+        let UpsertSessionSkillOutcome::Attached(state) = result.outcome else {
+            panic!("exclusive group swap must apply in one CAS");
+        };
+        assert_eq!(store.write_count(), 3);
+        assert_eq!(state.revision, 3);
+        let active_names = state
+            .active_attachments
+            .iter()
+            .map(|attachment| attachment.skill_identity.stable_skill_name.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(active_names, vec!["base-cli", "role-b"]);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn set_and_clear_session_skill_stage_updates_revision_and_preserves_attachments() -> Result<()>
+    {
+        let store = Arc::new(FakeSessionSkillStore::default());
+        let service = SessionSkillStateService::new(store.clone());
+        let session_id = SessionId(Uuid::new_v4());
+        let now = OffsetDateTime::now_utc();
+        let attached = service
+            .upsert_validated_attachment(validated(&session_id, "base-cli", "sha256:base", now)?, 0)
+            .await?;
+        assert!(matches!(attached.outcome, UpsertSessionSkillOutcome::Attached(_)));
+
+        let SetSessionSkillStageOutcome::Updated(staged) = service
+            .set_session_skill_stage(session_id.clone(), Some("Review".to_owned()), 1, now)
+            .await?
+        else {
+            panic!("stage set must apply");
+        };
+        assert_eq!(staged.active_stage.as_deref(), Some("review"));
+        assert_eq!(staged.revision, 2);
+        assert_eq!(staged.active_attachments.len(), 1);
+
+        let SetSessionSkillStageOutcome::Updated(cleared) = service
+            .set_session_skill_stage(session_id.clone(), None, 2, now)
+            .await?
+        else {
+            panic!("stage clear must apply");
+        };
+        assert_eq!(cleared.active_stage, None);
+        assert_eq!(cleared.revision, 3);
+        assert_eq!(cleared.active_attachments.len(), 1);
+
+        assert!(matches!(
+            service
+                .set_session_skill_stage(session_id, Some("bad stage".to_owned()), 3, now)
+                .await,
+            Err(error) if error.reason_code() == "skill.session.invalid_stage"
         ));
         Ok(())
     }

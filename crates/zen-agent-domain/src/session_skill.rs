@@ -16,6 +16,18 @@ pub const MAX_SESSION_SKILL_IDENTITY_BYTES: usize = 128;
 pub const MAX_SESSION_SKILL_REASON_CODES: usize = 16;
 pub const MAX_SESSION_SKILL_REASON_CODE_BYTES: usize = 128;
 pub const MAX_SESSION_SKILL_REVISION: u64 = i64::MAX as u64;
+pub const MAX_SESSION_SKILL_STAGE_BYTES: usize = 48;
+
+pub fn is_valid_session_skill_stage(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    (1..=MAX_SESSION_SKILL_STAGE_BYTES).contains(&bytes.len())
+        && (bytes[0].is_ascii_lowercase() || bytes[0].is_ascii_digit())
+        && bytes[1..].iter().all(|byte| {
+            byte.is_ascii_lowercase()
+                || byte.is_ascii_digit()
+                || matches!(byte, b'.' | b'_' | b'-')
+        })
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct SkillAttachmentProposalId(pub Uuid);
@@ -473,6 +485,8 @@ pub struct SessionSkillState {
     pub session_id: SessionId,
     pub revision: u64,
     pub active_attachments: Vec<SessionSkillAttachment>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_stage: Option<String>,
     pub updated_at: OffsetDateTime,
 }
 
@@ -482,6 +496,7 @@ impl SessionSkillState {
             session_id,
             revision: 0,
             active_attachments: Vec::new(),
+            active_stage: None,
             updated_at: now,
         }
     }
@@ -492,7 +507,30 @@ impl SessionSkillState {
         active_attachments: Vec<SessionSkillAttachment>,
         updated_at: OffsetDateTime,
     ) -> Result<Self> {
-        Self::from_parts(session_id, revision, active_attachments, updated_at, false)
+        Self::try_from_parts_with_stage(
+            session_id,
+            revision,
+            active_attachments,
+            None,
+            updated_at,
+        )
+    }
+
+    pub fn try_from_parts_with_stage(
+        session_id: SessionId,
+        revision: u64,
+        active_attachments: Vec<SessionSkillAttachment>,
+        active_stage: Option<String>,
+        updated_at: OffsetDateTime,
+    ) -> Result<Self> {
+        Self::from_parts(
+            session_id,
+            revision,
+            active_attachments,
+            active_stage,
+            updated_at,
+            false,
+        )
     }
 
     pub fn from_persisted_parts(
@@ -501,18 +539,47 @@ impl SessionSkillState {
         active_attachments: Vec<SessionSkillAttachment>,
         updated_at: OffsetDateTime,
     ) -> Result<Self> {
-        Self::from_parts(session_id, revision, active_attachments, updated_at, true)
+        Self::from_persisted_parts_with_stage(
+            session_id,
+            revision,
+            active_attachments,
+            None,
+            updated_at,
+        )
+    }
+
+    pub fn from_persisted_parts_with_stage(
+        session_id: SessionId,
+        revision: u64,
+        active_attachments: Vec<SessionSkillAttachment>,
+        active_stage: Option<String>,
+        updated_at: OffsetDateTime,
+    ) -> Result<Self> {
+        Self::from_parts(
+            session_id,
+            revision,
+            active_attachments,
+            active_stage,
+            updated_at,
+            true,
+        )
     }
 
     fn from_parts(
         session_id: SessionId,
         revision: u64,
         mut active_attachments: Vec<SessionSkillAttachment>,
+        active_stage: Option<String>,
         updated_at: OffsetDateTime,
         allow_unknown: bool,
     ) -> Result<Self> {
         if revision > MAX_SESSION_SKILL_REVISION {
             return Err(anyhow!("session skill revision exceeds SQLite range"));
+        }
+        if let Some(stage) = active_stage.as_deref() {
+            if !is_valid_session_skill_stage(stage) {
+                return Err(anyhow!("session skill active_stage is invalid"));
+            }
         }
         if active_attachments.len() > MAX_ACTIVE_SESSION_SKILLS {
             return Err(anyhow!(
@@ -546,6 +613,7 @@ impl SessionSkillState {
             session_id,
             revision,
             active_attachments,
+            active_stage,
             updated_at,
         })
     }

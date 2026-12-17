@@ -414,6 +414,11 @@ impl ExtensionService {
             attached_by: request.operator_source.attached_by(),
             attached_at: now,
         };
+        let exclusive_group = current.package.conditions.exclusive_group.clone();
+        let existing_exclusive_groups = self
+            .exclusive_group_map_for_session(&current.session)
+            .await
+            .map_err(map_preview_mutation_error)?;
         let outcome = self
             .deps
             .session_skill_state
@@ -422,9 +427,15 @@ impl ExtensionService {
                 attachment: attachment.clone(),
                 expected_revision: request.expected_revision,
                 now,
+                exclusive_group,
+                existing_exclusive_groups,
             })
             .await
             .map_err(map_session_skill_state_error)?;
+        let ConfirmValidatedProposalResult {
+            outcome,
+            replaced_skills,
+        } = outcome;
         let (posture, reason, next_action, proposal, state, emit) = match outcome {
             ConfirmValidatedProposalOutcome::Accepted { proposal, state } => (
                 "accepted",
@@ -502,7 +513,8 @@ impl ExtensionService {
                     &attachment,
                     SessionSkillReasonCode::SessionAttached,
                     now,
-                ),
+                )
+                .with_replaced_skills(replaced_skills.clone()),
             )?);
         }
         Ok(SessionSkillMutationExecution {
@@ -603,6 +615,11 @@ impl ExtensionService {
             attached_by: request.operator_source.attached_by(),
             attached_at: now,
         };
+        let exclusive_group = current.package.conditions.exclusive_group.clone();
+        let existing_exclusive_groups = self
+            .exclusive_group_map_for_session(&current.session)
+            .await
+            .map_err(map_preview_mutation_error)?;
         let outcome = self
             .deps
             .session_skill_state
@@ -610,11 +627,17 @@ impl ExtensionService {
                 ValidatedSessionSkillAttachment {
                     session_id: request.session_id.clone(),
                     attachment: attachment.clone(),
+                    exclusive_group,
+                    existing_exclusive_groups,
                 },
                 request.expected_revision,
             )
             .await
             .map_err(map_session_skill_state_error)?;
+        let UpsertSessionSkillResult {
+            outcome,
+            replaced_skills,
+        } = outcome;
         let (posture, reason, state, emit) = match outcome {
             UpsertSessionSkillOutcome::Attached(state) => {
                 ("attached", "skill.session.attached", state, true)
@@ -679,7 +702,8 @@ impl ExtensionService {
                     &attachment,
                     SessionSkillReasonCode::SessionAttached,
                     now,
-                ),
+                )
+                .with_replaced_skills(replaced_skills.clone()),
             )?]
         } else {
             Vec::new()
@@ -784,6 +808,58 @@ impl ExtensionService {
         self.ensure_session_exists(&session_id).await?;
         self.state_snapshot(&session_id, OffsetDateTime::now_utc())
             .await
+    }
+
+    pub(crate) async fn set_session_skill_stage(
+        &self,
+        session_id: zen_agent_domain::SessionId,
+        stage: String,
+        expected_revision: u64,
+    ) -> Result<SessionSkillMutationExecution, SessionSkillAttachmentServiceError> {
+        self.mutate_session_skill_stage(session_id, Some(stage), expected_revision)
+            .await
+    }
+
+    pub(crate) async fn clear_session_skill_stage(
+        &self,
+        session_id: zen_agent_domain::SessionId,
+        expected_revision: u64,
+    ) -> Result<SessionSkillMutationExecution, SessionSkillAttachmentServiceError> {
+        self.mutate_session_skill_stage(session_id, None, expected_revision)
+            .await
+    }
+
+    async fn mutate_session_skill_stage(
+        &self,
+        session_id: zen_agent_domain::SessionId,
+        stage: Option<String>,
+        expected_revision: u64,
+    ) -> Result<SessionSkillMutationExecution, SessionSkillAttachmentServiceError> {
+        self.ensure_session_exists(&session_id).await?;
+        let now = OffsetDateTime::now_utc();
+        let outcome = self
+            .deps
+            .session_skill_state
+            .set_session_skill_stage(session_id.clone(), stage, expected_revision, now)
+            .await
+            .map_err(map_session_skill_state_error)?;
+        match outcome {
+            SetSessionSkillStageOutcome::Updated(state) => Ok(SessionSkillMutationExecution {
+                session_id,
+                snapshot: SessionSkillMutationSnapshot::new(
+                    "updated",
+                    "skill.session.stage_updated",
+                    "none",
+                    "session skill stage updated",
+                    self.state_snapshot_from(state).await?,
+                    None,
+                )?,
+                evidence: Vec::new(),
+            }),
+            SetSessionSkillStageOutcome::RevisionConflict(state) => {
+                self.conflict_execution(session_id, state, now).await
+            }
+        }
     }
 
     pub(super) async fn ensure_session_exists(
