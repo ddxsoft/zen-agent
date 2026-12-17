@@ -408,6 +408,7 @@ fn query(min_score: Option<u32>) -> MemoryRecallQuery {
         workspace_id: "default".to_owned(),
         session_id: None,
         scopes: vec![MemoryScope::Workspace],
+        external_scope: None,
         prompt: "signal".to_owned(),
         limit: 10,
         char_budget: 10_000,

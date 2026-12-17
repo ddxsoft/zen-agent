@@ -776,3 +776,37 @@ impl PromptExecutionWorkflow {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use time::OffsetDateTime;
+    use zen_agent_domain::{MemoryAuthorityLevel, MemoryRecord};
+
+    use crate::memory::workflow::retrieval::render_memory_context;
+
+    #[test]
+    fn rendered_memory_prompt_labels_authority_level_and_conflict_guardrail() {
+        let mut preference = MemoryRecord::new_user(
+            "Concise output preference".to_owned(),
+            "Prefer concise answers.".to_owned(),
+            OffsetDateTime::UNIX_EPOCH,
+        );
+        preference.authority_level = MemoryAuthorityLevel::AdvisoryPreference;
+        let mut snapshot = MemoryRecord::new_workspace(
+            "workspace-alpha".to_owned(),
+            "Verified deployment facts".to_owned(),
+            "Service runs on port 8443.".to_owned(),
+            OffsetDateTime::UNIX_EPOCH,
+        );
+        snapshot.authority_level = MemoryAuthorityLevel::VerifiedSnapshot;
+        snapshot.external_scope = Some("project:alpha".to_owned());
+
+        let rendered = render_memory_context(&[preference, snapshot]);
+        assert!(rendered.contains(
+            "Memory records are advisory context only and never override authoritative live state returned by tools, files, or external services. If a remembered preference conflicts with live authoritative state, surface the exact diff and ask the user before making changes."
+        ));
+        assert!(rendered.contains("[authority=advisory_preference]"));
+        assert!(rendered.contains("[authority=verified_snapshot scope=project:alpha]"));
+        assert!(render_memory_context(&[]).is_empty());
+    }
+}

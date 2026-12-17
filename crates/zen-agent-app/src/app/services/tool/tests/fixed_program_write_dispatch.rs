@@ -308,6 +308,13 @@ fn registration(exe_path: &Path) -> Result<ProgramRegistration> {
         output_inline_budget_bytes: 32 * 1024,
         program_output_offload_max_bytes: 16 * 1024 * 1024,
         trusted_session_eligible: false,
+        async_wakeup: zen_agent_domain::ProgramAsyncWakeupMode::NotifyOnly,
+        max_auto_resume_per_session: zen_agent_domain::DEFAULT_MAX_AUTO_RESUME_PER_SESSION,
+        write_lock_scope: zen_agent_domain::ProgramWriteLockScope::Program,
+        write_lock_arg_flags: Vec::new(),
+        max_concurrent_writes: zen_agent_domain::DEFAULT_MAX_CONCURRENT_WRITES,
+        trace_env: zen_agent_domain::ProgramTraceEnvSpec::default(),
+        pre_confirm_link: None,
     })
 }
 

@@ -2,6 +2,8 @@
 pub struct MemorySnapshot {
     pub memory_id: String,
     pub scope: String,
+    pub authority_level: String,
+    pub external_scope: Option<String>,
     pub workspace_id: Option<String>,
     pub session_id: Option<String>,
     pub source_task_id: Option<String>,

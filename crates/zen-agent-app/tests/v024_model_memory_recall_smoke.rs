@@ -329,6 +329,7 @@ async fn v024_t23_unicode_diagnostics_match_final_budget() -> Result<()> {
         workspace_id: "default".into(),
         session_id: None,
         scopes: vec![MemoryScope::User],
+        external_scope: None,
         prompt: "P314".into(),
         limit: 1,
         char_budget: budget,
@@ -440,6 +441,7 @@ fn v024_t22_operator_projection_never_contains_body() -> Result<()> {
                 scopes: vec!["USER".into()],
                 limit: 5,
                 min_score: None,
+                external_scope: None,
                 char_budget: 4096,
             })
             .await?;
@@ -565,6 +567,7 @@ async fn v024_t21_channel_denial_prevents_authoritative_resolution() -> Result<(
         workspace_id: "default".into(),
         session_id: None,
         scopes: vec![MemoryScope::User],
+        external_scope: None,
         prompt: "P314".into(),
         limit: 5,
         char_budget: 4096,
@@ -782,6 +785,7 @@ fn v024_t21_revocation_and_denial_are_not_unavailable() -> Result<()> {
                 scopes: vec!["USER".into()],
                 limit: 5,
                 min_score: None,
+                external_scope: None,
                 char_budget: 4096,
             })
             .await;

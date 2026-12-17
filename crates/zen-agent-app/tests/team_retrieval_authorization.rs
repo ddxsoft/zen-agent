@@ -150,6 +150,7 @@ async fn retrieval_never_crosses_owner_or_target_project() -> Result<()> {
             MemoryScope::Workspace,
             MemoryScope::Session,
         ],
+        external_scope: None,
         prompt: "shared term".into(),
         limit: 1,
         char_budget: 8192,

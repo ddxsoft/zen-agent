@@ -14,6 +14,7 @@ pub(crate) mod model_loop_context;
 pub(crate) mod model_loop_control;
 pub(crate) mod model_tool_call;
 pub(crate) mod model_turn_loop;
+pub(crate) mod ops_metrics;
 pub(crate) mod prompt_context;
 pub(crate) mod prompt_continuation;
 pub(crate) mod prompt_execution;

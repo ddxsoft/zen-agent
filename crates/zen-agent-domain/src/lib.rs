@@ -50,6 +50,7 @@ mod mcp;
 mod memory;
 mod memory_recall;
 mod model_reliability;
+mod ops_metrics;
 mod policy;
 mod policy_tool_approval;
 mod policy_tool_workspace;
@@ -401,7 +402,8 @@ pub use memory::{
     MemoryEvidenceIngestBatch, MemoryEvidenceIngestReceipt, MemoryEvidenceLifecycleState,
     MemoryEvidenceProvenance, MemoryEvidenceQuery, MemoryEvidenceRetrievalScope,
     MemoryEvidenceReviewState, MemoryEvidenceSourceKind, MemoryEvidenceSourceLink,
-    MemoryFailureCategory, MemoryFtsBackfillStatus, MemoryId, MemoryImportanceRecord,
+    MemoryFailureCategory, MemoryFtsBackfillStatus, MemoryId, MemoryAuthorityLevel,
+    MemoryImportanceRecord,
     MemoryImportanceReviewState, MemoryImportanceSignal, MemoryImportanceSource,
     MemoryImportanceTag, MemoryQualityMetrics, MemoryQualitySnapshot, MemoryRecallAdapterPath,
     MemoryRecallDegradedReason, MemoryRecallDiagnostics, MemoryRecallExecutionStatus,
@@ -409,6 +411,7 @@ pub use memory::{
     MemoryRecallScoreBreakdown, MemoryRecallStateRate, MemoryRecallZeroMatchBucket, MemoryRecord,
     MemoryRuntimeState, MemoryScope, MemoryVectorCandidate, MemoryVectorIndexScope,
     MemoryVectorIndexState, MemoryVectorQueryContext, MemoryZeroMatchBucketRate,
+    validate_external_scope, external_scope_matches, MAX_EXTERNAL_SCOPE_BYTES,
     VectorCandidateReadiness,
 };
 pub use memory_recall::{
@@ -446,10 +449,19 @@ pub use policy_tool_workspace::{
 pub use profile::{
     ProfileFact, ProfileFactId, ProfileFactKind, ProfileFactScope, ProfileFactState,
 };
+pub use ops_metrics::{
+    AutonomyMetrics, HumanInteractionMetrics, LlmUsageMetrics, ManagedProgramMetrics,
+    OpsMetricsFilter, OpsMetricsReport, PauseReasonBreakdown, ProviderModelUsageSummary,
+    OPS_METRICS_SCHEMA_VERSION,
+};
 pub use program::{
-    ProgramContractSpec, ProgramEnvelopeMode, ProgramOutcome, ProgramRegistration,
-    ProgramRegistryDiagnostic, ProgramRegistrySnapshot, ProgramSubcommandClass,
+    PreConfirmLinkSpec, ProgramAsyncWakeupMode, ProgramContractSpec, ProgramEnvelopeMode,
+    ProgramOutcome, ProgramRegistration, ProgramRegistryDiagnostic, ProgramRegistrySnapshot,
+    ProgramSubcommandClass, ProgramTraceEnvSpec, ProgramWriteLockScope,
+    DEFAULT_ACTION_ID_DOMAIN, DEFAULT_ACTIVE_LINK_DIR, DEFAULT_MAX_AUTO_RESUME_PER_SESSION,
+    DEFAULT_MAX_CONCURRENT_WRITES, DEFAULT_PENDING_LINK_DIR,
     DEFAULT_PROGRAM_OUTPUT_INLINE_BUDGET_BYTES, DEFAULT_PROGRAM_OUTPUT_OFFLOAD_MAX_BYTES,
+    MAX_AUTO_RESUME_PER_SESSION, MAX_CONCURRENT_WRITES,
 };
 pub use program_run::*;
 pub use provider_error::NormalizedProviderError;

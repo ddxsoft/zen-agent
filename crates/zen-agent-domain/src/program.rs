@@ -24,6 +24,133 @@ impl ProgramSubcommandClass {
     }
 }
 
+/// Push wakeup mode for a managed background handle that reached a terminal
+/// state.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProgramAsyncWakeupMode {
+    #[default]
+    NotifyOnly,
+    AutoResume,
+}
+
+impl ProgramAsyncWakeupMode {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::NotifyOnly => "notify_only",
+            Self::AutoResume => "auto_resume",
+        }
+    }
+}
+
+/// Resource granularity for managed-program write serialization.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProgramWriteLockScope {
+    #[default]
+    Program,
+    ArgKey,
+}
+
+impl ProgramWriteLockScope {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Program => "program",
+            Self::ArgKey => "arg_key",
+        }
+    }
+}
+
+/// Default per-session cap on automatically resumed turns.
+pub const DEFAULT_MAX_AUTO_RESUME_PER_SESSION: u32 = 4;
+/// Hard ceiling for `max_auto_resume_per_session`.
+pub const MAX_AUTO_RESUME_PER_SESSION: u32 = 16;
+/// Default concurrent write ceiling (program scope).
+pub const DEFAULT_MAX_CONCURRENT_WRITES: u32 = 1;
+/// Hard ceiling for `max_concurrent_writes`.
+pub const MAX_CONCURRENT_WRITES: u32 = 4;
+
+const fn default_max_auto_resume_per_session() -> u32 {
+    DEFAULT_MAX_AUTO_RESUME_PER_SESSION
+}
+
+const fn default_max_concurrent_writes() -> u32 {
+    DEFAULT_MAX_CONCURRENT_WRITES
+}
+
+/// Declarative mapping from Zen runtime trace identifiers to child env vars.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProgramTraceEnvSpec {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub intent_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub action_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recovery_of: Option<String>,
+}
+
+fn default_pending_link_dir() -> String {
+    DEFAULT_PENDING_LINK_DIR.to_owned()
+}
+
+fn default_active_link_dir() -> String {
+    DEFAULT_ACTIVE_LINK_DIR.to_owned()
+}
+
+fn default_action_id_domain() -> String {
+    DEFAULT_ACTION_ID_DOMAIN.to_owned()
+}
+
+/// Default directory for pending pre-confirm action links.
+pub const DEFAULT_PENDING_LINK_DIR: &str = "pending-action-links";
+/// Default directory for activated pre-confirm action links.
+pub const DEFAULT_ACTIVE_LINK_DIR: &str = "action-links";
+/// Default action-id hash domain for the generic pre-confirm link engine.
+pub const DEFAULT_ACTION_ID_DOMAIN: &str = "zen-agent/pre-confirm-action/v1";
+
+/// Declarative pre-confirmation action-link engine contract.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PreConfirmLinkSpec {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub schema_version: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_selector_env: Option<String>,
+    #[serde(default = "default_pending_link_dir")]
+    pub pending_dir: String,
+    #[serde(default = "default_active_link_dir")]
+    pub active_dir: String,
+    #[serde(default = "default_action_id_domain")]
+    pub action_id_domain: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_file: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub string_env_fields: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub u64_env_fields: BTreeMap<String, String>,
+}
+
+impl Default for PreConfirmLinkSpec {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            schema_version: None,
+            run_selector_env: None,
+            pending_dir: default_pending_link_dir(),
+            active_dir: default_active_link_dir(),
+            action_id_domain: default_action_id_domain(),
+            context_file: None,
+            string_env_fields: BTreeMap::new(),
+            u64_env_fields: BTreeMap::new(),
+        }
+    }
+}
+
 /// Canonical normalized execution outcome across fixed managed programs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -179,6 +306,35 @@ pub struct ProgramRegistration {
     /// v0.30.2: opt-in for the `v0.28.0` `trusted_session` G2 read gate.
     #[serde(default)]
     pub trusted_session_eligible: bool,
+    /// v0.30.4: push wakeup mode for finished background handles.
+    #[serde(default)]
+    pub async_wakeup: ProgramAsyncWakeupMode,
+    /// v0.30.4: per-session cap on automatically resumed wakeup turns.
+    #[serde(default = "default_max_auto_resume_per_session")]
+    pub max_auto_resume_per_session: u32,
+    /// v0.30.4: write lock granularity.
+    #[serde(default)]
+    pub write_lock_scope: ProgramWriteLockScope,
+    /// v0.30.4: model argv flags carrying the resource key under `arg_key` scope.
+    #[serde(default)]
+    pub write_lock_arg_flags: Vec<String>,
+    /// v0.30.4: concurrent write ceiling under `arg_key` scope.
+    #[serde(default = "default_max_concurrent_writes")]
+    pub max_concurrent_writes: u32,
+    /// v0.30.4: declarative trace env injection.
+    #[serde(default)]
+    pub trace_env: ProgramTraceEnvSpec,
+    /// v0.30.4: effective declarative pre-confirm action-link spec (including
+    /// the legacy preset expansion performed by the config loader).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pre_confirm_link: Option<PreConfirmLinkSpec>,
+}
+
+impl ProgramRegistration {
+    /// Returns the effective enabled pre-confirm link spec, if any.
+    pub fn effective_pre_confirm_link(&self) -> Option<&PreConfirmLinkSpec> {
+        self.pre_confirm_link.as_ref().filter(|spec| spec.enabled)
+    }
 }
 
 /// Default inline output budget before redacted offload (32 KiB).
@@ -313,6 +469,13 @@ mod tests {
             output_inline_budget_bytes: DEFAULT_PROGRAM_OUTPUT_INLINE_BUDGET_BYTES,
             program_output_offload_max_bytes: DEFAULT_PROGRAM_OUTPUT_OFFLOAD_MAX_BYTES,
             trusted_session_eligible: true,
+            async_wakeup: ProgramAsyncWakeupMode::NotifyOnly,
+            max_auto_resume_per_session: DEFAULT_MAX_AUTO_RESUME_PER_SESSION,
+            write_lock_scope: ProgramWriteLockScope::Program,
+            write_lock_arg_flags: Vec::new(),
+            max_concurrent_writes: DEFAULT_MAX_CONCURRENT_WRITES,
+            trace_env: ProgramTraceEnvSpec::default(),
+            pre_confirm_link: None,
         }
     }
 

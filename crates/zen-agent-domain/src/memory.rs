@@ -73,6 +73,76 @@ impl MemoryScope {
     }
 }
 
+/// Authority tier of a long-term memory record.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MemoryAuthorityLevel {
+    /// User preferences, habits, and historical subjective feedback (default).
+    #[default]
+    AdvisoryPreference,
+    /// Facts verified by an external tool/system (still re-query live state).
+    VerifiedSnapshot,
+}
+
+impl MemoryAuthorityLevel {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::AdvisoryPreference => "advisory_preference",
+            Self::VerifiedSnapshot => "verified_snapshot",
+        }
+    }
+
+    pub fn parse_canonical(value: &str) -> Result<Self> {
+        match value {
+            "advisory_preference" => Ok(Self::AdvisoryPreference),
+            "verified_snapshot" => Ok(Self::VerifiedSnapshot),
+            _ => Err(anyhow!("unknown MemoryAuthorityLevel value")),
+        }
+    }
+}
+
+/// Maximum UTF-8 byte length of an `external_scope` identifier.
+pub const MAX_EXTERNAL_SCOPE_BYTES: usize = 128;
+
+/// Validates a bounded external project/domain scope key.
+///
+/// Allowed shape: starts with a lowercase ASCII letter or digit, followed by
+/// lowercase letters/digits and `. _ : - /`, at most 128 bytes, never `..`.
+pub fn validate_external_scope(value: &str) -> Result<()> {
+    ensure!(
+        !value.is_empty() && value.len() <= MAX_EXTERNAL_SCOPE_BYTES,
+        "memory.external_scope_invalid: length must be within 1..=128 bytes"
+    );
+    ensure!(
+        !value.contains(".."),
+        "memory.external_scope_invalid: traversal segment is not allowed"
+    );
+    let bytes = value.as_bytes();
+    ensure!(
+        matches!(bytes.first(), Some(b'a'..=b'z' | b'0'..=b'9')),
+        "memory.external_scope_invalid: scope must start with a lowercase letter or digit"
+    );
+    ensure!(
+        bytes.iter().all(|byte| {
+            byte.is_ascii_lowercase()
+                || byte.is_ascii_digit()
+                || matches!(byte, b'.' | b'_' | b':' | b'-' | b'/')
+        }),
+        "memory.external_scope_invalid: scope contains unsupported characters"
+    );
+    Ok(())
+}
+
+/// Returns whether a record with `record_scope` is visible to a recall bound
+/// to `query_scope`. Unscoped queries only see unscoped records; a scoped
+/// query sees unscoped preferences plus records bound to that exact scope.
+pub fn external_scope_matches(record_scope: Option<&str>, query_scope: Option<&str>) -> bool {
+    match query_scope {
+        None => record_scope.is_none(),
+        Some(scope) => record_scope.is_none() || record_scope == Some(scope),
+    }
+}
+
 /// Trusted per-query policy and actual provider transport, never model JSON.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MemoryVectorQueryContext {
@@ -149,6 +219,10 @@ pub struct MemoryRecord {
     pub content: String,
     pub created_at: OffsetDateTime,
     pub updated_at: OffsetDateTime,
+    #[serde(default)]
+    pub authority_level: MemoryAuthorityLevel,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub external_scope: Option<String>,
 }
 
 impl MemoryRecord {
@@ -163,6 +237,8 @@ impl MemoryRecord {
             content,
             created_at: now,
             updated_at: now,
+            authority_level: MemoryAuthorityLevel::AdvisoryPreference,
+            external_scope: None,
         }
     }
 
@@ -182,6 +258,8 @@ impl MemoryRecord {
             content,
             created_at: now,
             updated_at: now,
+            authority_level: MemoryAuthorityLevel::AdvisoryPreference,
+            external_scope: None,
         }
     }
 
@@ -203,10 +281,15 @@ impl MemoryRecord {
             content,
             created_at: now,
             updated_at: now,
+            authority_level: MemoryAuthorityLevel::AdvisoryPreference,
+            external_scope: None,
         }
     }
 
     pub fn validate(&self) -> Result<()> {
+        if let Some(scope) = self.external_scope.as_deref() {
+            validate_external_scope(scope)?;
+        }
         match self.scope {
             MemoryScope::User => {
                 if self.workspace_id.is_some() || self.session_id.is_some() {
@@ -301,6 +384,8 @@ pub struct MemoryRecallQuery {
     pub workspace_id: String,
     pub session_id: Option<SessionId>,
     pub scopes: Vec<MemoryScope>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub external_scope: Option<String>,
     pub prompt: String,
     pub limit: usize,
     pub char_budget: usize,
@@ -323,6 +408,9 @@ impl MemoryRecallQuery {
             self.char_budget > 0,
             "memory recall char_budget must be > 0"
         );
+        if let Some(scope) = self.external_scope.as_deref() {
+            validate_external_scope(scope)?;
+        }
         Ok(())
     }
 }
@@ -1910,4 +1998,67 @@ fn hex_lower(bytes: &[u8]) -> String {
         out.push(HEX[(byte & 0x0f) as usize] as char);
     }
     out
+}
+
+#[cfg(test)]
+mod v0304_memory_scope_tests {
+    use super::*;
+
+    #[test]
+    fn validate_external_scope_accepts_safe_keys_and_rejects_control_or_traversal() {
+        for valid in [
+            "project:p_01",
+            "repo:org/app",
+            "workspace-a",
+            "x",
+        ] {
+            assert!(
+                validate_external_scope(valid).is_ok(),
+                "expected `{valid}` to be accepted"
+            );
+        }
+        let oversized = format!("project:{}", "a".repeat(121));
+        for invalid in [
+            "",
+            "..",
+            "project:..",
+            "project:../escape",
+            "project:alpha beta",
+            "project:alpha\nbeta",
+            "project:alpha\u{0007}",
+            "Project:Upper",
+            "-leading",
+            "/absolute",
+            oversized.as_str(),
+        ] {
+            assert!(
+                validate_external_scope(invalid).is_err(),
+                "expected `{invalid}` to be rejected"
+            );
+        }
+        let mut record = MemoryRecord::new_user(
+            "preference".to_owned(),
+            "content".to_owned(),
+            OffsetDateTime::UNIX_EPOCH,
+        );
+        assert_eq!(record.authority_level, MemoryAuthorityLevel::AdvisoryPreference);
+        assert_eq!(record.external_scope, None);
+        record.external_scope = Some("project:p_01".to_owned());
+        assert!(record.validate().is_ok());
+        record.external_scope = Some("../bad".to_owned());
+        assert!(record.validate().is_err());
+        let legacy_source = MemoryRecord::new_user(
+            "legacy".to_owned(),
+            "legacy".to_owned(),
+            OffsetDateTime::UNIX_EPOCH,
+        );
+        let mut legacy_value = serde_json::to_value(&legacy_source).expect("serialize legacy");
+        let object = legacy_value.as_object_mut().expect("object");
+        assert!(object.remove("authority_level").is_some());
+        assert!(!object.contains_key("external_scope"));
+        let legacy: MemoryRecord =
+            serde_json::from_value(legacy_value).expect("legacy memory record must deserialize with defaults");
+        assert_eq!(legacy.authority_level, MemoryAuthorityLevel::AdvisoryPreference);
+        assert_eq!(legacy.external_scope, None);
+    }
 }

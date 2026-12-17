@@ -103,6 +103,34 @@ fn proto_contains_memory_importance_review_surface() {
 }
 
 #[test]
+fn proto_contains_read_only_export_ops_metrics_contract() {
+    let proto = include_str!("../proto/zen_agent/control_plane.proto");
+    assert!(proto.contains(
+        "rpc ExportOpsMetrics(ExportOpsMetricsRequest) returns (ExportOpsMetricsReply);"
+    ));
+    let request = proto
+        .split("message ExportOpsMetricsRequest {")
+        .nth(1)
+        .and_then(|tail| tail.split('}').next())
+        .expect("ExportOpsMetricsRequest message");
+    for field in [
+        "optional string workspace_id = 1;",
+        "optional string session_id = 2;",
+        "optional string intent_id = 3;",
+        "optional string since = 4;",
+        "optional string until = 5;",
+    ] {
+        assert!(request.contains(field), "missing `{field}` in {request}");
+    }
+    let reply = proto
+        .split("message ExportOpsMetricsReply {")
+        .nth(1)
+        .and_then(|tail| tail.split('}').next())
+        .expect("ExportOpsMetricsReply message");
+    assert!(reply.contains("string report_json = 1;"));
+}
+
+#[test]
 fn skill_preview_proto_contract_is_additive_and_scope_safe() {
     let source = include_str!("../proto/zen_agent/control_plane.proto");
     let skill_service = include_str!("../proto/zen_agent/skill_control.proto");

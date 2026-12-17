@@ -1,4 +1,5 @@
 use anyhow::{anyhow, Result};
+use std::sync::atomic::{AtomicBool, Ordering};
 use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 use uuid::Uuid;
 use zen_agent_adapters::ProgramProgressEvent;
@@ -12,6 +13,11 @@ use zen_agent_ports::{
 
 use crate::{
     app::{
+        program_async_manager::{
+            AsyncWakeupNotice, AutoResumeGateDecision, AutoResumeGateInput,
+            AutoResumeSuppressionReason, ProgramAsyncRunManager, ProgramAutoResumeRequest,
+            ProgramWakeupProbe,
+        },
         sandbox_process_bridge::McpProcessSessionContext,
         scoped_approval_handoff::PreparedSandboxContinuation,
     },
@@ -345,11 +351,16 @@ impl ToolService {
         // every early return; on the async path the guard moves into the
         // background task so it outlives this call and is dropped only after
         // `mark_finished`.
+        let write_lock_key =
+            crate::app::fixed_program_admission::resolve_write_lock_key(reg, &input.argv);
+        let max_concurrent_writes = reg.max_concurrent_writes.max(1) as usize;
         let mut write_guard = if classification == ProgramSubcommandClass::Write {
-            Some(self.deps.program_write_locks.try_acquire(
+            Some(self.deps.program_write_locks.try_acquire_scoped(
                 plan.workspace_id(),
                 plan.session_id(),
                 &reg.id,
+                &write_lock_key,
+                max_concurrent_writes,
             )?)
         } else {
             None
@@ -455,10 +466,30 @@ impl ToolService {
                     request_id.to_string()
                 }
             };
-            let run_id = plan.environment_values().get(crate::app::action_link::RUN_SELECTOR)
+            let spec = reg
+                .effective_pre_confirm_link()
                 .ok_or_else(|| anyhow::anyhow!("program.action_link_missing"))?;
-            crate::app::action_link::activate(reg, &request_id, run_id, recovery_of.as_deref(), &ledger_intent_id)?;
+            let selector = spec
+                .run_selector_env
+                .as_deref()
+                .ok_or_else(|| anyhow::anyhow!("program.action_link_missing"))?;
+            let run_id = plan
+                .environment_values()
+                .get(selector)
+                .ok_or_else(|| anyhow::anyhow!("program.action_link_missing"))?;
+            crate::app::action_link::activate(
+                reg,
+                &request_id,
+                run_id,
+                recovery_of.as_deref(),
+                &ledger_intent_id,
+            )?;
             run_id.clone()
+        } else if let Some(run_var) = reg.trace_env.run_id.as_deref() {
+            plan.environment_values()
+                .get(run_var)
+                .cloned()
+                .ok_or_else(|| anyhow::anyhow!("program.trace_env_missing"))?
         } else {
             format!("run_{}", Uuid::new_v4().simple())
         };
@@ -544,6 +575,7 @@ impl ToolService {
         // Real start of the child execution; `native.program.poll` reports
         // elapsed from here rather than from the promotion.
         let run_started_at = std::time::Instant::now();
+        let promoted_marker = std::sync::Arc::new(AtomicBool::new(false));
         let mut execution = FixedProgramRunExecution {
             bridge: bridge.clone(),
             request: Some(request),
@@ -569,6 +601,16 @@ impl ToolService {
                 ((*session_id).clone(), **next_sequence_no)
             }),
             prior_unknown: recovery.prior_unknown().cloned(),
+            program_async_manager: self.deps.program_async_manager.clone(),
+            wakeup_probe: ProgramWakeupProbe {
+                sessions: self.deps.sessions.clone(),
+                approval_requests: self.deps.approval_requests.clone(),
+                tasks: self.deps.tasks.clone(),
+                interactions: self.deps.interactions.clone(),
+                plan_mode_default: self.deps.plan_mode.default_enabled(),
+                team_enforced: self.deps.team_enforced,
+            },
+            promoted_marker: promoted_marker.clone(),
         };
 
         // Only a program that opted into async promotion, and only when the
@@ -591,6 +633,7 @@ impl ToolService {
                 write_lock: write_guard.take(),
                 observer: None,
                 progress,
+                promoted_marker: promoted_marker.clone(),
             };
             let outcome = Box::pin(self.deps.program_async_manager.submit_or_promote_reserved(
                 slot_reservation,
@@ -721,6 +764,14 @@ struct FixedProgramRunExecution {
     progress: std::sync::Arc<std::sync::Mutex<std::collections::VecDeque<String>>>,
     audit_session: Option<(zen_agent_domain::SessionId, i64)>,
     prior_unknown: Option<ProgramRunRecord>,
+    program_async_manager: std::sync::Arc<ProgramAsyncRunManager>,
+    wakeup_probe: ProgramWakeupProbe,
+    promoted_marker: std::sync::Arc<AtomicBool>,
+}
+
+struct ProgramWakeupOutcome {
+    disposition: &'static str,
+    suppressed_payload: Option<serde_json::Value>,
 }
 
 impl FixedProgramRunExecution {
@@ -822,6 +873,144 @@ impl FixedProgramRunExecution {
         })
     }
 
+    fn suppressed_wakeup_payload(
+        &self,
+        handle_id: &str,
+        outcome: ProgramOutcome,
+        has_stop_directive: bool,
+        reason: AutoResumeSuppressionReason,
+        notice: &AsyncWakeupNotice,
+    ) -> serde_json::Value {
+        serde_json::json!({
+            "run_id": self.run_id,
+            "handle_id": handle_id,
+            "program_id": self.program.id,
+            "subcommand": self.subcommand,
+            "intent_id": self.ledger_intent_id,
+            "outcome": outcome.as_str(),
+            "reason_code": reason.as_str(),
+            "has_stop_directive": has_stop_directive,
+            "summary_digest": notice.summary_digest,
+        })
+    }
+
+    async fn handle_program_wakeup(
+        &mut self,
+        outcome: ProgramOutcome,
+        has_stop_directive: bool,
+    ) -> Option<ProgramWakeupOutcome> {
+        let handle_id = self.handle_id.clone()?;
+        if !self.program.async_allowed {
+            return None;
+        }
+        if !self.promoted_marker.load(Ordering::SeqCst) {
+            return None;
+        }
+        if !self
+            .program_async_manager
+            .register_terminal_wakeup_once(&self.run_id)
+        {
+            return None;
+        }
+        let recorded_at = OffsetDateTime::now_utc()
+            .format(&Rfc3339)
+            .unwrap_or_else(|_| "1970-01-01T00:00:00Z".to_owned());
+        let notice = AsyncWakeupNotice::new(
+            &self.run_id,
+            &handle_id,
+            &self.program.id,
+            &self.subcommand,
+            outcome,
+            has_stop_directive,
+            recorded_at,
+        );
+        let probe = self
+            .wakeup_probe
+            .snapshot(&self.workspace_id, &self.session_id)
+            .await;
+        let gate_input = AutoResumeGateInput {
+            wakeup_mode: self.program.async_wakeup,
+            workspace_id: self.workspace_id.clone(),
+            session_id: self.session_id.clone(),
+            run_id: self.run_id.clone(),
+            max_auto_resume_per_session: self.program.max_auto_resume_per_session,
+            session_eligible: probe.session_eligible,
+            outcome,
+            has_stop_directive,
+            session_busy_or_pending_approval: probe.session_busy_or_pending_approval,
+        };
+        match self.program_async_manager.evaluate_auto_resume_gate(gate_input) {
+            AutoResumeGateDecision::Allow => {
+                let request = ProgramAutoResumeRequest {
+                    workspace_id: self.workspace_id.clone(),
+                    session_id: self.session_id.clone(),
+                    notice: notice.clone(),
+                };
+                match self.program_async_manager.deliver_auto_resume(request).await {
+                    Ok(()) => Some(ProgramWakeupOutcome {
+                        disposition: "auto_resumed",
+                        suppressed_payload: None,
+                    }),
+                    Err(error) => {
+                        self.program_async_manager
+                            .rollback_auto_resume_reservation(
+                                &self.workspace_id,
+                                &self.session_id,
+                                &self.run_id,
+                            );
+                        let reason = if error.to_string().contains("prompt.turn_busy") {
+                            AutoResumeSuppressionReason::SessionBusyOrPendingApproval
+                        } else {
+                            AutoResumeSuppressionReason::SessionIneligible
+                        };
+                        let suppressed_payload = self.suppressed_wakeup_payload(
+                            &handle_id,
+                            outcome,
+                            has_stop_directive,
+                            reason,
+                            &notice,
+                        );
+                        self.program_async_manager.enqueue_pending_wakeup(
+                            &self.workspace_id,
+                            &self.session_id,
+                            notice,
+                        );
+                        Some(ProgramWakeupOutcome {
+                            disposition: "suppressed",
+                            suppressed_payload: Some(suppressed_payload),
+                        })
+                    }
+                }
+            }
+            AutoResumeGateDecision::Suppress { reason } => {
+                let disposition = if reason == AutoResumeSuppressionReason::NotifyOnly {
+                    "notified"
+                } else {
+                    "suppressed"
+                };
+                let suppressed_payload = (reason != AutoResumeSuppressionReason::NotifyOnly)
+                    .then(|| {
+                        self.suppressed_wakeup_payload(
+                            &handle_id,
+                            outcome,
+                            has_stop_directive,
+                            reason,
+                            &notice,
+                        )
+                    });
+                self.program_async_manager.enqueue_pending_wakeup(
+                    &self.workspace_id,
+                    &self.session_id,
+                    notice,
+                );
+                Some(ProgramWakeupOutcome {
+                    disposition,
+                    suppressed_payload,
+                })
+            }
+        }
+    }
+
     async fn run_to_completion(&mut self) -> Result<String> {
         let request = self
             .request
@@ -865,7 +1054,8 @@ impl FixedProgramRunExecution {
                     None,
                 )
                 .await;
-                let finished_payload = serde_json::json!({
+                let wakeup = self.handle_program_wakeup(outcome, false).await;
+                let mut finished_payload = serde_json::json!({
                     "execution_id": self.execution_id,
                     "run_id": self.run_id,
                     "program_id": self.program.id,
@@ -882,11 +1072,23 @@ impl FixedProgramRunExecution {
                     "elapsed_ms": elapsed_ms,
                     "registry_digest": self.registry_digest.as_str(),
                 });
+                if let Some(wakeup) = &wakeup {
+                    finished_payload["wakeup_disposition"] =
+                        serde_json::Value::String(wakeup.disposition.to_owned());
+                }
                 self.append_terminal_event_best_effort(
                     RuntimeEventKind::ProgramRunFinished,
                     finished_payload,
                 )
                 .await;
+                if let Some(suppressed_payload) = wakeup.and_then(|wakeup| wakeup.suppressed_payload)
+                {
+                    self.append_terminal_event_best_effort(
+                        RuntimeEventKind::ProgramWakeupSuppressed,
+                        suppressed_payload,
+                    )
+                    .await;
+                }
                 if outcome == ProgramOutcome::OutcomeUnknown {
                     let unknown_payload = serde_json::json!({
                         "run_id": self.run_id,
@@ -996,7 +1198,15 @@ impl FixedProgramRunExecution {
         )
         .await;
 
-        let finished_payload = serde_json::json!({
+        let has_stop_directive = projected
+            .get("stop_directive")
+            .and_then(|directive| directive.get("must_stop"))
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false);
+        let wakeup = self
+            .handle_program_wakeup(outcome, has_stop_directive)
+            .await;
+        let mut finished_payload = serde_json::json!({
             "execution_id": self.execution_id,
             "run_id": self.run_id,
             "program_id": self.program.id,
@@ -1014,11 +1224,22 @@ impl FixedProgramRunExecution {
             "elapsed_ms": elapsed_ms,
             "registry_digest": self.registry_digest.as_str(),
         });
+        if let Some(wakeup) = &wakeup {
+            finished_payload["wakeup_disposition"] =
+                serde_json::Value::String(wakeup.disposition.to_owned());
+        }
         self.append_terminal_event_best_effort(
             RuntimeEventKind::ProgramRunFinished,
             finished_payload,
         )
         .await;
+        if let Some(suppressed_payload) = wakeup.and_then(|wakeup| wakeup.suppressed_payload) {
+            self.append_terminal_event_best_effort(
+                RuntimeEventKind::ProgramWakeupSuppressed,
+                suppressed_payload,
+            )
+            .await;
+        }
 
         if outcome == ProgramOutcome::OutcomeUnknown {
             let unknown_payload = serde_json::json!({

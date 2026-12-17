@@ -1,9 +1,9 @@
 #[allow(unused_imports)]
 use super::*;
 use zen_agent_proto::control::{
-    ListProgramRunsRequest, ListProgramRunsResponse, ListProgramsRequest, ListProgramsResponse,
-    ManageWebResultCacheReply, ManageWebResultCacheRequest, ProgramDiagnostic, ProgramRunSummary,
-    ProgramSummary,
+    ExportOpsMetricsReply, ExportOpsMetricsRequest, ListProgramRunsRequest, ListProgramRunsResponse,
+    ListProgramsRequest, ListProgramsResponse, ManageWebResultCacheReply,
+    ManageWebResultCacheRequest, ProgramDiagnostic, ProgramRunSummary, ProgramSummary,
 };
 
 #[tonic::async_trait]
@@ -446,6 +446,103 @@ impl RuntimeControl for ControlPlaneGrpc {
             .collect();
         Ok(tonic::Response::new(ListProgramRunsResponse { runs }))
     }
+
+    async fn export_ops_metrics(
+        &self,
+        request: tonic::Request<ExportOpsMetricsRequest>,
+    ) -> Result<tonic::Response<ExportOpsMetricsReply>, tonic::Status> {
+        if self.team_ingress.team_enforced() {
+            return Err(tonic::Status::permission_denied(
+                "ops_metrics.team_edition_denied",
+            ));
+        }
+        let req = request.into_inner();
+        let workspace_id = validate_ops_metrics_identifier("workspace_id", req.workspace_id)?;
+        let session_id = match validate_ops_metrics_identifier("session_id", req.session_id)? {
+            Some(value) => {
+                let parsed = uuid::Uuid::parse_str(&value).map_err(|_| {
+                    tonic::Status::invalid_argument("session_id must be a UUID")
+                })?;
+                Some(parsed.to_string())
+            }
+            None => None,
+        };
+        let intent_id = validate_ops_metrics_identifier("intent_id", req.intent_id)?;
+        let since = validate_ops_metrics_timestamp("since", req.since)?;
+        let until = validate_ops_metrics_timestamp("until", req.until)?;
+        let lower = since
+            .as_deref()
+            .map(|value| parse_ops_metrics_timestamp("since", value))
+            .transpose()?;
+        let upper = until
+            .as_deref()
+            .map(|value| parse_ops_metrics_timestamp("until", value))
+            .transpose()?;
+        if let (Some(lower), Some(upper)) = (lower, upper) {
+            if lower > upper {
+                return Err(tonic::Status::invalid_argument(
+                    "since must not be after until",
+                ));
+            }
+        }
+        let report = self
+            .app
+            .export_ops_metrics(zen_agent_domain::OpsMetricsFilter {
+                workspace_id,
+                session_id,
+                intent_id,
+                since,
+                until,
+            })
+            .await
+            .map_err(internal_error)?;
+        let report_json = serde_json::to_string(&report)
+            .map_err(|error| tonic::Status::internal(error.to_string()))?;
+        Ok(tonic::Response::new(ExportOpsMetricsReply { report_json }))
+    }
+}
+
+fn validate_ops_metrics_identifier(
+    label: &str,
+    value: Option<String>,
+) -> Result<Option<String>, tonic::Status> {
+    let Some(value) = value.and_then(optional_non_empty) else {
+        return Ok(None);
+    };
+    let valid = value.len() <= 128
+        && value.trim() == value
+        && !value.is_empty()
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b':' | b'-'));
+    if !valid {
+        return Err(tonic::Status::invalid_argument(format!(
+            "{label} must contain 1..=128 bytes of [A-Za-z0-9._:-]"
+        )));
+    }
+    Ok(Some(value))
+}
+
+fn validate_ops_metrics_timestamp(
+    label: &str,
+    value: Option<String>,
+) -> Result<Option<String>, tonic::Status> {
+    let Some(value) = value.and_then(optional_non_empty) else {
+        return Ok(None);
+    };
+    parse_ops_metrics_timestamp(label, &value)?;
+    Ok(Some(value))
+}
+
+fn parse_ops_metrics_timestamp(
+    label: &str,
+    value: &str,
+) -> Result<time::OffsetDateTime, tonic::Status> {
+    time::OffsetDateTime::parse(
+        value,
+        &time::format_description::well_known::Rfc3339,
+    )
+    .map_err(|_| tonic::Status::invalid_argument(format!("{label} must be an RFC3339 timestamp")))
 }
 
 #[tonic::async_trait]

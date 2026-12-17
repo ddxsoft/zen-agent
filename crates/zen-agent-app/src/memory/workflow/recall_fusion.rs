@@ -184,6 +184,12 @@ pub fn merge_recall_fusion_shadow(input: RecallFusionShadowInput) -> RecallFusio
     let unique_identity_count = saturating_u32(scores.len());
     let mut records = BTreeMap::<MemoryIdentity, MemoryRecord>::new();
     for record in input.authoritative_records {
+        if !zen_agent_domain::external_scope_matches(
+            record.external_scope.as_deref(),
+            input.request.query.external_scope.as_deref(),
+        ) {
+            continue;
+        }
         let identity = MemoryIdentity(record.memory_id.clone());
         records
             .entry(identity)

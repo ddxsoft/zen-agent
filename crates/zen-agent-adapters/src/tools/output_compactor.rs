@@ -646,11 +646,72 @@ fn fixed_program_result_envelope(
     }
 }
 
+/// Caps one `progress_tail` array to the newest
+/// [`FIXED_PROGRAM_PROGRESS_TAIL_CAP`] entries.
+fn cap_fixed_program_progress_tail(
+    object: &mut serde_json::Map<String, serde_json::Value>,
+    changed: &mut bool,
+) {
+    if let Some(serde_json::Value::Array(lines)) = object.get("progress_tail") {
+        if lines.len() > FIXED_PROGRAM_PROGRESS_TAIL_CAP {
+            let retained = lines
+                .iter()
+                .skip(lines.len() - FIXED_PROGRAM_PROGRESS_TAIL_CAP)
+                .cloned()
+                .collect::<Vec<_>>();
+            object.insert(
+                "progress_tail".to_owned(),
+                serde_json::Value::Array(retained),
+            );
+            *changed = true;
+        }
+    }
+}
+
+/// Caps the heavy `stdout_prefix` / `stderr_tail` fields of one terminal
+/// managed-program result object.
+fn cap_fixed_program_result_streams(
+    result: &mut serde_json::Map<String, serde_json::Value>,
+    changed: &mut bool,
+) {
+    if let Some(serde_json::Value::String(text)) = result.get("stdout_prefix") {
+        if text.len() > FIXED_PROGRAM_STREAM_CAP_BYTES {
+            let suffix = "... [truncated]";
+            let head_cap = FIXED_PROGRAM_STREAM_CAP_BYTES.saturating_sub(suffix.len());
+            result.insert(
+                "stdout_prefix".to_owned(),
+                serde_json::Value::String(format!(
+                    "{}{}",
+                    truncate_utf8_bytes(text, head_cap),
+                    suffix
+                )),
+            );
+            *changed = true;
+        }
+    }
+    if let Some(serde_json::Value::String(text)) = result.get("stderr_tail") {
+        if text.len() > FIXED_PROGRAM_STREAM_CAP_BYTES {
+            let prefix = "[truncated] ...";
+            let tail_cap = FIXED_PROGRAM_STREAM_CAP_BYTES.saturating_sub(prefix.len());
+            result.insert(
+                "stderr_tail".to_owned(),
+                serde_json::Value::String(format!(
+                    "{}{}",
+                    prefix,
+                    truncate_utf8_tail_bytes(text, tail_cap)
+                )),
+            );
+            *changed = true;
+        }
+    }
+}
+
 /// Bounds a managed-async control envelope (`fixed_program_async_handle/v1`,
-/// `fixed_program_poll/v1`, `fixed_program_cancel/v1`) without dropping the
-/// continuation tokens: `handle_id`, `run_id`, `outcome`, and the terminal
-/// `result` identity fields survive verbatim. Only the newest progress tail and
-/// the heavy terminal stream fields may be capped.
+/// `fixed_program_poll/v1`, `fixed_program_poll_batch/v1`,
+/// `fixed_program_cancel/v1`) without dropping the continuation tokens:
+/// `handle_id`, `run_id`, `outcome`, and the terminal `result` identity fields
+/// survive verbatim. Only the newest progress tail and the heavy terminal stream
+/// fields may be capped.
 fn fixed_program_async_control_envelope(
     original_output_json: &str,
     parsed: &serde_json::Value,
@@ -659,78 +720,71 @@ fn fixed_program_async_control_envelope(
     let contract_kind = parsed.get("contract_kind")?.as_str()?;
     if !matches!(
         contract_kind,
-        "fixed_program_async_handle/v1" | "fixed_program_poll/v1" | "fixed_program_cancel/v1"
+        "fixed_program_async_handle/v1"
+            | "fixed_program_poll/v1"
+            | "fixed_program_poll_batch/v1"
+            | "fixed_program_cancel/v1"
     ) {
         return None;
     }
     let mut out = parsed.as_object()?.clone();
     let mut changed = false;
+    let is_batch = contract_kind == "fixed_program_poll_batch/v1";
 
-    if let Some(serde_json::Value::Array(lines)) = out.get("progress_tail") {
-        if lines.len() > FIXED_PROGRAM_PROGRESS_TAIL_CAP {
-            let retained = lines
-                .iter()
-                .skip(lines.len() - FIXED_PROGRAM_PROGRESS_TAIL_CAP)
-                .cloned()
-                .collect::<Vec<_>>();
-            out.insert(
-                "progress_tail".to_owned(),
-                serde_json::Value::Array(retained),
-            );
-            changed = true;
-        }
-    }
-
-    if let Some(serde_json::Value::Object(result)) = out.get_mut("result") {
-        if let Some(serde_json::Value::String(text)) = result.get("stdout_prefix") {
-            if text.len() > FIXED_PROGRAM_STREAM_CAP_BYTES {
-                let suffix = "... [truncated]";
-                let head_cap = FIXED_PROGRAM_STREAM_CAP_BYTES.saturating_sub(suffix.len());
-                result.insert(
-                    "stdout_prefix".to_owned(),
-                    serde_json::Value::String(format!(
-                        "{}{}",
-                        truncate_utf8_bytes(text, head_cap),
-                        suffix
-                    )),
-                );
-                changed = true;
+    if is_batch {
+        if let Some(serde_json::Value::Array(completed)) = out.get_mut("completed") {
+            for item in completed {
+                if let Some(serde_json::Value::Object(result)) = item.get_mut("result") {
+                    cap_fixed_program_result_streams(result, &mut changed);
+                }
             }
         }
-        if let Some(serde_json::Value::String(text)) = result.get("stderr_tail") {
-            if text.len() > FIXED_PROGRAM_STREAM_CAP_BYTES {
-                let prefix = "[truncated] ...";
-                let tail_cap = FIXED_PROGRAM_STREAM_CAP_BYTES.saturating_sub(prefix.len());
-                result.insert(
-                    "stderr_tail".to_owned(),
-                    serde_json::Value::String(format!(
-                        "{}{}",
-                        prefix,
-                        truncate_utf8_tail_bytes(text, tail_cap)
-                    )),
-                );
-                changed = true;
+        if let Some(serde_json::Value::Array(running)) = out.get_mut("running") {
+            for item in running {
+                if let Some(entry) = item.as_object_mut() {
+                    cap_fixed_program_progress_tail(entry, &mut changed);
+                }
             }
         }
-    }
-    if serde_json::to_string(&out).map_or(usize::MAX, |text| text.len()) > budget {
+        if serde_json::to_string(&out).map_or(usize::MAX, |text| text.len()) > budget {
+            if let Some(serde_json::Value::Array(completed)) = out.get_mut("completed") {
+                for item in completed.iter_mut() {
+                    if let Some(serde_json::Value::Object(result)) = item.get_mut("result") {
+                        if trim_fixed_program_link_fields(result, budget) {
+                            changed = true;
+                        }
+                    }
+                }
+            }
+        }
+    } else {
+        if let Some(serde_json::Value::Array(_)) = out.get("progress_tail") {
+            cap_fixed_program_progress_tail(&mut out, &mut changed);
+        }
         if let Some(serde_json::Value::Object(result)) = out.get_mut("result") {
-            if trim_fixed_program_link_fields(result, budget) {
-                changed = true;
+            cap_fixed_program_result_streams(result, &mut changed);
+        }
+        if serde_json::to_string(&out).map_or(usize::MAX, |text| text.len()) > budget {
+            if let Some(serde_json::Value::Object(result)) = out.get_mut("result") {
+                if trim_fixed_program_link_fields(result, budget) {
+                    changed = true;
+                }
             }
         }
     }
     if let Some(value) = parsed.get("content_trust") {
         out.insert("content_trust".to_owned(), value.clone());
     }
-    if let (Some(parsed_result), Some(result)) = (
-        parsed.get("result").and_then(|value| value.as_object()),
-        out.get_mut("result")
-            .and_then(|value| value.as_object_mut()),
-    ) {
-        for protected in ["stop_directive", "content_trust"] {
-            if let Some(value) = parsed_result.get(protected) {
-                result.insert(protected.to_owned(), value.clone());
+    if !is_batch {
+        if let (Some(parsed_result), Some(result)) = (
+            parsed.get("result").and_then(|value| value.as_object()),
+            out.get_mut("result")
+                .and_then(|value| value.as_object_mut()),
+        ) {
+            for protected in ["stop_directive", "content_trust"] {
+                if let Some(value) = parsed_result.get(protected) {
+                    result.insert(protected.to_owned(), value.clone());
+                }
             }
         }
     }
@@ -2279,6 +2333,83 @@ mod tests {
                 .is_empty(),
             "over-budget squeeze may trim link.fields but must keep the link identity"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn fixed_program_poll_batch_preserves_envelope_and_content_trust_under_tight_budget() -> Result<()> {
+        let mut progress = Vec::new();
+        for index in 0..40 {
+            progress.push(serde_json::json!(format!("progress-line-{index:02}")));
+        }
+        let batch = serde_json::json!({
+            "contract_kind": "fixed_program_poll_batch/v1",
+            "outcome": "wait_any",
+            "completed": [{
+                "handle_id": "handle_fast_001",
+                "run_id": "run_fast_1",
+                "result": {
+                    "contract_kind": "fixed_program_result/v1",
+                    "program_id": "anim",
+                    "outcome": "succeeded",
+                    "run_id": "run_fast_1",
+                    "stdout_prefix": "x".repeat(20_000),
+                    "stderr_tail": "y".repeat(20_000),
+                }
+            }],
+            "running": [{
+                "handle_id": "handle_slow_002",
+                "run_id": "run_slow_2",
+                "elapsed_ms": 1500u64,
+                "throttled": false,
+                "progress_tail": progress,
+            }],
+            "content_trust": "untrusted_external_tool_output",
+        })
+        .to_string();
+        assert!(batch.len() > 8 * 1024);
+        let res = project(
+            "native.program.poll",
+            &batch,
+            ContextReductionPolicy {
+                new_reduction_stages_enabled: true,
+                tool_result_budget_bytes: 4096,
+                deterministic_tool_rules_enabled: true,
+                ..ContextReductionPolicy::default()
+            },
+        )?;
+        let projected: serde_json::Value = serde_json::from_str(&res.projected_output_json)?;
+        assert_eq!(
+            projected["contract_kind"],
+            serde_json::json!("fixed_program_poll_batch/v1")
+        );
+        assert_eq!(
+            projected["content_trust"],
+            serde_json::json!("untrusted_external_tool_output")
+        );
+        assert_eq!(
+            projected["completed"][0]["handle_id"],
+            serde_json::json!("handle_fast_001")
+        );
+        assert_eq!(
+            projected["completed"][0]["result"]["outcome"],
+            serde_json::json!("succeeded")
+        );
+        assert!(
+            projected["completed"][0]["result"]["stdout_prefix"]
+                .as_str()
+                .is_some_and(|text| text.len() <= 2048),
+            "batch completed stdout prefix must stay bounded"
+        );
+        assert_eq!(
+            projected["running"][0]["handle_id"],
+            serde_json::json!("handle_slow_002")
+        );
+        let tail = projected["running"][0]["progress_tail"]
+            .as_array()
+            .expect("batch running progress tail array");
+        assert_eq!(tail.len(), 20, "batch progress tails keep only the newest lines");
+        assert_eq!(tail[19], serde_json::json!("progress-line-39"));
         Ok(())
     }
 

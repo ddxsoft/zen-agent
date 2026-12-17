@@ -13,7 +13,7 @@ pub use auth::AuthCommand;
 pub use call::CallArgs;
 pub use chat::{AskArgs, ChatArgs, SubagentPresetArg};
 pub use config::{ConfigCommand, ConfigModelCommand, ProviderCommand};
-pub use ops::{ApprovalCommand, ApprovalScopeArg, OpsCommand};
+pub use ops::{ApprovalCommand, ApprovalScopeArg, OpsCommand, OpsMetricsCommand};
 pub use root::{
     into_canonical, CanonicalCommand, RepositoryCommand, SessionCommand, TaskCommand,
     WorkspaceFileCommand,

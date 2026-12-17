@@ -157,6 +157,7 @@ async fn v024_t32_service_uses_scoped_semantic_index() -> Result<()> {
         workspace_id: "shared".into(),
         session_id: None,
         scopes: vec![MemoryScope::Workspace],
+        external_scope: None,
         prompt: "release code".into(),
         limit: 5,
         char_budget: 4096,

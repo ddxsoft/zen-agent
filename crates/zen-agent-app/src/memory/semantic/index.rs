@@ -199,10 +199,28 @@ impl SemanticMemoryIndex {
                         .store
                         .vector_page(generation, cursor.as_deref(), 128)
                         .await?;
+                    let page_identities = page
+                        .rows
+                        .iter()
+                        .map(|row| MemoryIdentity(row.memory_id.clone()))
+                        .collect::<Vec<_>>();
+                    let visible_ids = if page_identities.is_empty() {
+                        Default::default()
+                    } else {
+                        self.memory
+                            .resolve_recall_records(query, &page_identities)
+                            .await?
+                            .into_iter()
+                            .map(|record| record.memory_id)
+                            .collect::<std::collections::HashSet<_>>()
+                    };
                     for row in page.rows {
                         observed += 1;
                         scanned += 1;
                         ensure!(scanned <= 10000, "semantic.index_capacity_exceeded");
+                        if !visible_ids.contains(&row.memory_id) {
+                            continue;
+                        }
                         let cosine = vector
                             .iter()
                             .zip(&row.vector)
@@ -316,6 +334,7 @@ impl MemoryVectorIndexPort for SemanticMemoryIndex {
                     .filter(|s| **s != MemoryScope::Session)
                     .cloned()
                     .collect(),
+                external_scope: None,
                 prompt: "index count".into(),
                 limit: 1,
                 char_budget: 1,

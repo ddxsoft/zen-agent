@@ -14,6 +14,7 @@ tokio-util = { workspace = true, features = ["io"] }
 tower.workspace = true
 url.workspace = true
 zen-agent-proto = { path = "../zen-agent-proto" }
+zen-agent-domain = { path = "../zen-agent-domain" }
 http.workspace = true
 futures.workspace = true
 serde.workspace = true

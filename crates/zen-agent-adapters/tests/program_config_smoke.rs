@@ -8,7 +8,9 @@ use zen_agent_adapters::{
     load_program_registry_from_toml, parse_program_registry_toml, InMemoryProgramRegistry,
     ProgramRegistryLimits,
 };
-use zen_agent_domain::{ProgramOutcome, ProgramSubcommandClass};
+use zen_agent_domain::{
+    ProgramAsyncWakeupMode, ProgramOutcome, ProgramSubcommandClass, ProgramWriteLockScope,
+};
 use zen_agent_ports::ProgramRegistryPort;
 
 fn sha256_file(path: &Path) -> String {
@@ -936,6 +938,174 @@ fn valid_recovery_and_link_fields_load_and_each_field_changes_registry_digest() 
 
 
 #[test]
+fn program_config_defaults_wakeup_to_notify_only_and_write_lock_to_program() {
+    let dir = tempdir().unwrap();
+    let exe = dir.path().join("anim.exe");
+    fs::write(&exe, b"fake-anim-binary-wakeup-defaults").unwrap();
+    let cfg_dir = dir.path().join("anim-cfg");
+    fs::create_dir_all(&cfg_dir).unwrap();
+    let digest = sha256_file(&exe);
+    let base = valid_anim_toml(&exe, &digest, &cfg_dir);
+
+    let snap = parse_program_registry_toml(&base, ProgramRegistryLimits::default());
+    assert!(snap.diagnostics.is_empty(), "{:?}", snap.diagnostics);
+    let registration = &snap.programs["anim"];
+    assert_eq!(registration.async_wakeup, ProgramAsyncWakeupMode::NotifyOnly);
+    assert_eq!(registration.max_auto_resume_per_session, 4);
+    assert_eq!(registration.write_lock_scope, ProgramWriteLockScope::Program);
+    assert!(registration.write_lock_arg_flags.is_empty());
+    assert_eq!(registration.max_concurrent_writes, 1);
+}
+
+#[test]
+fn program_config_validates_arg_key_write_lock_and_wakeup_bounds() {
+    let dir = tempdir().unwrap();
+    let exe = dir.path().join("anim.exe");
+    fs::write(&exe, b"fake-anim-binary-wakeup-bounds").unwrap();
+    let cfg_dir = dir.path().join("anim-cfg");
+    fs::create_dir_all(&cfg_dir).unwrap();
+    let digest = sha256_file(&exe);
+    let base = valid_anim_toml(&exe, &digest, &cfg_dir);
+
+    let anchor = "async_allowed = true\n";
+    let with_extra = |extra: &str| base.replace(anchor, &format!("{anchor}{extra}"));
+
+    // arg_key without declared resource flags fails closed.
+    assert_registry_fails_closed(
+        &with_extra("write_lock_scope = \"arg_key\"\n"),
+        "program.config.write_lock_invalid",
+    );
+
+    // program scope cannot allow concurrent writes.
+    assert_registry_fails_closed(
+        &with_extra("write_lock_scope = \"program\"\nmax_concurrent_writes = 2\n"),
+        "program.config.write_lock_invalid",
+    );
+
+    // max_concurrent_writes bounds: 1..=4 in arg_key mode.
+    assert_registry_fails_closed(
+        &with_extra(
+            "write_lock_scope = \"arg_key\"\nwrite_lock_arg_flags = [\"--item-id\"]\nmax_concurrent_writes = 5\n",
+        ),
+        "program.config.write_lock_invalid",
+    );
+    assert_registry_fails_closed(
+        &with_extra(
+            "write_lock_scope = \"arg_key\"\nwrite_lock_arg_flags = [\"--item-id\"]\nmax_concurrent_writes = 0\n",
+        ),
+        "program.config.write_lock_invalid",
+    );
+
+    // write_lock_arg_flags must be safe flags and never hit denied flags.
+    assert_registry_fails_closed(
+        &with_extra(
+            "write_lock_scope = \"arg_key\"\nwrite_lock_arg_flags = [\"item-id\"]\n",
+        ),
+        "program.config.write_lock_invalid",
+    );
+    assert_registry_fails_closed(
+        &with_extra(
+            "write_lock_scope = \"arg_key\"\nwrite_lock_arg_flags = [\"--token\"]\n",
+        ),
+        "program.config.write_lock_invalid",
+    );
+
+    // Unknown scope / wakeup mode values fail closed.
+    assert_registry_fails_closed(
+        &with_extra("write_lock_scope = \"global\"\n"),
+        "program.config.write_lock_invalid",
+    );
+    assert_registry_fails_closed(
+        &with_extra("async_wakeup = \"always\"\n"),
+        "program.config.wakeup_invalid",
+    );
+
+    // max_auto_resume_per_session bounds: 1..=16.
+    assert_registry_fails_closed(
+        &with_extra("max_auto_resume_per_session = 17\n"),
+        "program.config.wakeup_invalid",
+    );
+    assert_registry_fails_closed(
+        &with_extra("max_auto_resume_per_session = 0\n"),
+        "program.config.wakeup_invalid",
+    );
+
+    // auto_resume requires async_allowed = true.
+    let auto_resume_without_async = base
+        .replace("async_allowed = true\ndefault_wait_secs = 30\n", "")
+        .replace(
+            "offload_large_output = true",
+            "offload_large_output = true\nasync_wakeup = \"auto_resume\"",
+        );
+    assert!(!auto_resume_without_async.contains("async_allowed = true"));
+    assert_registry_fails_closed(
+        &auto_resume_without_async,
+        "program.config.wakeup_invalid",
+    );
+
+    // Valid arg_key + auto_resume config passes and binds every field into the digest.
+    let valid = with_extra(
+        "write_lock_scope = \"arg_key\"\nwrite_lock_arg_flags = [\"--item-id\"]\nmax_concurrent_writes = 1\nasync_wakeup = \"auto_resume\"\n",
+    );
+    let baseline = parse_program_registry_toml(&valid, ProgramRegistryLimits::default());
+    assert!(baseline.diagnostics.is_empty(), "{:?}", baseline.diagnostics);
+    let registration = &baseline.programs["anim"];
+    assert_eq!(registration.write_lock_scope, ProgramWriteLockScope::ArgKey);
+    assert_eq!(
+        registration.write_lock_arg_flags,
+        vec!["--item-id".to_owned()]
+    );
+    assert_eq!(registration.max_concurrent_writes, 1);
+    assert_eq!(registration.async_wakeup, ProgramAsyncWakeupMode::AutoResume);
+    assert_eq!(registration.max_auto_resume_per_session, 4);
+
+    let variants = [
+        (
+            "write_lock_scope",
+            valid.replace("write_lock_scope = \"arg_key\"", "write_lock_scope = \"program\""),
+        ),
+        (
+            "write_lock_arg_flags",
+            valid.replace("[\"--item-id\"]", "[\"--shot-id\"]"),
+        ),
+        (
+            "max_concurrent_writes",
+            valid.replace("max_concurrent_writes = 1", "max_concurrent_writes = 2"),
+        ),
+        (
+            "async_wakeup",
+            valid.replace("async_wakeup = \"auto_resume\"", "async_wakeup = \"notify_only\""),
+        ),
+        (
+            "max_auto_resume_per_session",
+            valid.replace(
+                "async_wakeup = \"auto_resume\"\n",
+                "async_wakeup = \"auto_resume\"\nmax_auto_resume_per_session = 8\n",
+            ),
+        ),
+    ];
+
+    let mut digests = HashSet::from([baseline.registry_digest.clone()]);
+    for (field, raw) in variants {
+        let snap = parse_program_registry_toml(&raw, ProgramRegistryLimits::default());
+        assert!(
+            snap.diagnostics.is_empty(),
+            "variant {field} should load: {:?}",
+            snap.diagnostics
+        );
+        assert_ne!(
+            snap.registry_digest, baseline.registry_digest,
+            "changing {field} must change registry_digest"
+        );
+        assert!(
+            digests.insert(snap.registry_digest),
+            "variant {field} must not collide with another registry_digest"
+        );
+    }
+}
+
+
+#[test]
 fn contract_stop_directive_fields_validate_and_change_registry_digest() {
     let dir = tempdir().unwrap();
     let exe = dir.path().join("anim");
@@ -994,4 +1164,292 @@ fn contract_stop_directive_fields_validate_and_change_registry_digest() {
             failed.diagnostics
         );
     }
+}
+
+fn v0304_trace_and_pre_confirm_link_toml(base: &str) -> String {
+    format!(
+        r#"{base}
+[programs.anim.trace_env]
+intent_id = "ZEN_INTENT_ID"
+action_id = "ZEN_ACTION_ID"
+run_id = "ZEN_RUN_ID"
+session_id = "ZEN_SESSION_ID"
+recovery_of = "ZEN_RECOVERY_OF"
+
+[programs.anim.pre_confirm_link]
+enabled = true
+schema_version = "mycli.zen.link/v1"
+run_selector_env = "MYCLI_ACTION_RUN_ID"
+pending_dir = "pending-links"
+active_dir = "active-links"
+action_id_domain = "zen-agent/custom-action/v1"
+context_file = "contexts.json"
+
+[programs.anim.pre_confirm_link.string_env_fields]
+contextId = "context_active"
+actorRef = "env:MYCLI_ACTOR_ID|context_field:actorRef"
+projectId = "env:MYCLI_PROJECT"
+
+[programs.anim.pre_confirm_link.u64_env_fields]
+expectedVersion = "MYCLI_EXPECTED_VERSION"
+executionGeneration = "MYCLI_EXECUTION_GENERATION"
+"#
+    )
+}
+
+#[test]
+fn program_config_parses_and_validates_trace_env_and_pre_confirm_link() {
+    let dir = tempdir().unwrap();
+    let exe = dir.path().join("anim.exe");
+    fs::write(&exe, b"fake-anim-binary-v0304-link").unwrap();
+    let cfg_dir = dir.path().join("anim-cfg");
+    fs::create_dir_all(&cfg_dir).unwrap();
+    let digest = sha256_file(&exe);
+    let base = valid_anim_toml(&exe, &digest, &cfg_dir);
+    let valid = v0304_trace_and_pre_confirm_link_toml(&base);
+
+    let snap = parse_program_registry_toml(&valid, ProgramRegistryLimits::default());
+    assert!(snap.diagnostics.is_empty(), "{:?}", snap.diagnostics);
+    let registration = &snap.programs["anim"];
+    assert_eq!(registration.trace_env.intent_id.as_deref(), Some("ZEN_INTENT_ID"));
+    assert_eq!(registration.trace_env.action_id.as_deref(), Some("ZEN_ACTION_ID"));
+    assert_eq!(registration.trace_env.run_id.as_deref(), Some("ZEN_RUN_ID"));
+    assert_eq!(registration.trace_env.session_id.as_deref(), Some("ZEN_SESSION_ID"));
+    assert_eq!(registration.trace_env.recovery_of.as_deref(), Some("ZEN_RECOVERY_OF"));
+    let spec = registration
+        .effective_pre_confirm_link()
+        .expect("explicit pre_confirm_link must be effective");
+    assert!(spec.enabled);
+    assert_eq!(spec.schema_version.as_deref(), Some("mycli.zen.link/v1"));
+    assert_eq!(spec.run_selector_env.as_deref(), Some("MYCLI_ACTION_RUN_ID"));
+    assert_eq!(spec.pending_dir, "pending-links");
+    assert_eq!(spec.active_dir, "active-links");
+    assert_eq!(spec.action_id_domain, "zen-agent/custom-action/v1");
+    assert_eq!(spec.context_file.as_deref(), Some("contexts.json"));
+    assert_eq!(
+        spec.string_env_fields.get("contextId").map(String::as_str),
+        Some("context_active")
+    );
+    assert_eq!(
+        spec.string_env_fields.get("actorRef").map(String::as_str),
+        Some("env:MYCLI_ACTOR_ID|context_field:actorRef")
+    );
+    assert_eq!(
+        spec.u64_env_fields.get("expectedVersion").map(String::as_str),
+        Some("MYCLI_EXPECTED_VERSION")
+    );
+
+    // Both new sections participate in registry_digest.
+    let variants = [
+        (
+            "trace_env",
+            valid.replace("ZEN_RUN_ID", "ZEN_RUN_ID_2"),
+        ),
+        (
+            "trace_env_action",
+            valid.replace("ZEN_ACTION_ID", "ZEN_ACTION_ID_2"),
+        ),
+        (
+            "pre_confirm_link_schema_version",
+            valid.replace("mycli.zen.link/v1", "mycli.zen.link/v2"),
+        ),
+        (
+            "pre_confirm_link_run_selector_env",
+            valid.replace("MYCLI_ACTION_RUN_ID", "MYCLI_ACTION_RUN_ID_2"),
+        ),
+        (
+            "pre_confirm_link_pending_dir",
+            valid.replace("pending_dir = \"pending-links\"", "pending_dir = \"pending-links-2\""),
+        ),
+        (
+            "pre_confirm_link_active_dir",
+            valid.replace("active_dir = \"active-links\"", "active_dir = \"active-links-2\""),
+        ),
+        (
+            "pre_confirm_link_action_id_domain",
+            valid.replace("zen-agent/custom-action/v1", "zen-agent/custom-action/v2"),
+        ),
+        (
+            "pre_confirm_link_string_env_fields",
+            valid.replace("env:MYCLI_PROJECT", "env:MYCLI_PROJECT_2"),
+        ),
+        (
+            "pre_confirm_link_u64_env_fields",
+            valid.replace("MYCLI_EXPECTED_VERSION", "MYCLI_EXPECTED_VERSION_2"),
+        ),
+    ];
+    for (label, raw) in variants {
+        let changed = parse_program_registry_toml(&raw, ProgramRegistryLimits::default());
+        assert!(changed.diagnostics.is_empty(), "variant {label}: {:?}", changed.diagnostics);
+        assert_ne!(
+            changed.registry_digest, snap.registry_digest,
+            "changing {label} must change registry_digest"
+        );
+    }
+
+    // Illegal trace_env source key.
+    assert_registry_fails_closed(
+        &valid.replace(
+            "intent_id = \"ZEN_INTENT_ID\"",
+            "intent_id = \"ZEN_INTENT_ID\"\nunknown_source = \"ZEN_OTHER\"",
+        ),
+        "program.config.trace_env_invalid",
+    );
+    // Sensitive target name.
+    assert_registry_fails_closed(
+        &valid.replace("intent_id = \"ZEN_INTENT_ID\"", "intent_id = \"API_KEY\""),
+        "program.config.trace_env_invalid",
+    );
+    // Conflict with env / secret_env / pass_env_allowlist.
+    for conflicting in ["ANIMATION_CLI_CONFIG_DIR", "ANIMATION_CLI_TOKEN", "HTTPS_PROXY"] {
+        assert_registry_fails_closed(
+            &valid.replace(
+                "intent_id = \"ZEN_INTENT_ID\"",
+                &format!("intent_id = \"{conflicting}\""),
+            ),
+            "program.config.env_conflict",
+        );
+    }
+
+    // Unsafe pre_confirm_link paths.
+    assert_registry_fails_closed(
+        &valid.replace("pending_dir = \"pending-links\"", "pending_dir = \"../escape\""),
+        "program.config.pre_confirm_link_invalid",
+    );
+    assert_registry_fails_closed(
+        &valid.replace("active_dir = \"active-links\"", "active_dir = \"/abs/active\""),
+        "program.config.pre_confirm_link_invalid",
+    );
+    assert_registry_fails_closed(
+        &valid.replace("context_file = \"contexts.json\"", "context_file = \"../contexts.json\""),
+        "program.config.pre_confirm_link_invalid",
+    );
+    // Missing config_dir for an enabled pre_confirm_link.
+    let no_config_dir = valid
+        .replace(&format!("config_dir = \"{}\"\n", toml_path(&cfg_dir)), "")
+        .replace(
+            "ANIMATION_CLI_CONFIG_DIR = \"{config_dir}\"",
+            "ANIMATION_CLI_CONFIG_DIR = \"/fixed/cfg\"",
+        );
+    assert!(!no_config_dir.contains("config_dir = \""), "fixture must drop config_dir");
+    assert_registry_fails_closed(&no_config_dir, "program.config.pre_confirm_link_invalid");
+    // string_env_fields must never reference secret_env or unknown sources.
+    assert_registry_fails_closed(
+        &valid.replace(
+            "contextId = \"context_active\"",
+            "contextId = \"env:ANIMATION_CLI_TOKEN\"",
+        ),
+        "program.config.pre_confirm_link_invalid",
+    );
+    assert_registry_fails_closed(
+        &valid.replace("contextId = \"context_active\"", "contextId = \"literal:foo\""),
+        "program.config.pre_confirm_link_invalid",
+    );
+    // run_selector_env conflicts with an existing env var.
+    assert_registry_fails_closed(
+        &valid.replace("run_selector_env = \"MYCLI_ACTION_RUN_ID\"", "run_selector_env = \"HTTPS_PROXY\""),
+        "program.config.env_conflict",
+    );
+    // run_selector_env conflicts with a trace_env target.
+    assert_registry_fails_closed(
+        &valid.replace(
+            "run_selector_env = \"MYCLI_ACTION_RUN_ID\"",
+            "run_selector_env = \"ZEN_RUN_ID\"",
+        ),
+        "program.config.env_conflict",
+    );
+    // Sensitive env references are rejected in string_env_fields.
+    assert_registry_fails_closed(
+        &valid.replace(
+            "actorRef = \"env:MYCLI_ACTOR_ID|context_field:actorRef\"",
+            "actorRef = \"env:OPENAI_API_KEY\"",
+        ),
+        "program.config.pre_confirm_link_invalid",
+    );
+    // Windows trailing-dot/space path segments are rejected.
+    assert_registry_fails_closed(
+        &valid.replace("pending_dir = \"pending-links\"", "pending_dir = \"pending-links.\""),
+        "program.config.pre_confirm_link_invalid",
+    );
+    assert_registry_fails_closed(
+        &valid.replace("active_dir = \"active-links\"", "active_dir = \"active-links \""),
+        "program.config.pre_confirm_link_invalid",
+    );
+
+    // Omitted pre_confirm_link defaults materialize real default values.
+    let with_defaults = valid
+        .replace("pending_dir = \"pending-links\"\n", "")
+        .replace("active_dir = \"active-links\"\n", "")
+        .replace("action_id_domain = \"zen-agent/custom-action/v1\"\n", "");
+    let defaulted = parse_program_registry_toml(&with_defaults, ProgramRegistryLimits::default());
+    assert!(defaulted.diagnostics.is_empty(), "{:?}", defaulted.diagnostics);
+    let spec = defaulted.programs["anim"]
+        .effective_pre_confirm_link()
+        .expect("defaulted pre_confirm_link");
+    assert_eq!(spec.pending_dir, "pending-action-links");
+    assert_eq!(spec.active_dir, "action-links");
+    assert_eq!(spec.action_id_domain, "zen-agent/pre-confirm-action/v1");
+}
+
+#[test]
+fn program_config_preserves_legacy_link_schema_compatibility() {
+    let dir = tempdir().unwrap();
+    let exe = dir.path().join("anim.exe");
+    fs::write(&exe, b"fake-anim-binary-legacy-preset").unwrap();
+    let cfg_dir = dir.path().join("anim-cfg");
+    fs::create_dir_all(&cfg_dir).unwrap();
+    let digest = sha256_file(&exe);
+    let base = valid_anim_toml(&exe, &digest, &cfg_dir);
+
+    let snap = parse_program_registry_toml(&base, ProgramRegistryLimits::default());
+    assert!(snap.diagnostics.is_empty(), "{:?}", snap.diagnostics);
+    let spec = snap.programs["anim"]
+        .effective_pre_confirm_link()
+        .expect("legacy config_dir + link_schema_version must expand to an effective spec");
+    assert!(spec.enabled);
+    assert_eq!(spec.schema_version.as_deref(), Some("animation.zen.link/v1"));
+    assert_eq!(
+        spec.run_selector_env.as_deref(),
+        Some("ANIMATION_CLI_ACTION_RUN_ID")
+    );
+    assert_eq!(spec.pending_dir, "pending-action-links");
+    assert_eq!(spec.active_dir, "action-links");
+    assert_eq!(spec.action_id_domain, "zen-agent/animation-action/v1");
+    assert_eq!(spec.context_file.as_deref(), Some("contexts.json"));
+    assert_eq!(
+        spec.string_env_fields,
+        std::collections::BTreeMap::from([
+            ("contextId".to_owned(), "context_active".to_owned()),
+            (
+                "actorRef".to_owned(),
+                "env:ANIMATION_CLI_ACTOR_ID|context_field:actorRef".to_owned(),
+            ),
+            ("projectId".to_owned(), "env:ANIMATION_CLI_PROJECT".to_owned()),
+        ])
+    );
+    assert_eq!(
+        spec.u64_env_fields,
+        std::collections::BTreeMap::from([
+            (
+                "expectedVersion".to_owned(),
+                "ANIMATION_ACTION_EXPECTED_VERSION".to_owned()
+            ),
+            (
+                "executionGeneration".to_owned(),
+                "ANIMATION_ACTION_EXECUTION_GENERATION".to_owned()
+            ),
+        ])
+    );
+
+    // A different legacy schema version is not expanded by the preset.
+    let other_schema = base.replace(
+        "link_schema_version = \"animation.zen.link/v1\"",
+        "link_schema_version = \"other.zen.link/v1\"",
+    );
+    let snap_other = parse_program_registry_toml(&other_schema, ProgramRegistryLimits::default());
+    assert!(snap_other.diagnostics.is_empty(), "{:?}", snap_other.diagnostics);
+    assert!(
+        snap_other.programs["anim"].effective_pre_confirm_link().is_none(),
+        "only the legacy schema version may expand through the compatibility preset"
+    );
 }

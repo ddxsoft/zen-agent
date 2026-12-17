@@ -420,6 +420,7 @@ fn query(prompt: &str) -> MemoryRecallQuery {
         workspace_id: "own".into(),
         session_id: None,
         scopes: vec![MemoryScope::User, MemoryScope::Workspace],
+        external_scope: None,
         prompt: prompt.into(),
         limit: 5,
         char_budget: 8192,
@@ -812,6 +813,7 @@ async fn product_on_demand_preserves_caller_limit_with_semantic_backend() -> Res
             scopes: vec!["WORKSPACE".into()],
             limit: 5,
             min_score: Some(1),
+            external_scope: None,
             char_budget: 8192,
         })
         .await?;
@@ -937,6 +939,81 @@ async fn product_nonce_change_requires_expected_generation_for_every_rebuild_ent
             .desired_nonce,
         5
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn semantic_vector_recall_isolates_external_scopes() -> Result<()> {
+    let (_dir, store, embedding) = setup().await?;
+    let unscoped = store.create_memory(memory("target unscoped fact")).await?;
+    let mut project_a_record = memory("target project alpha fact");
+    project_a_record.external_scope = Some("project:a".into());
+    let project_a = store.create_memory(project_a_record).await?;
+    let mut project_b_record = memory("target project beta fact");
+    project_b_record.external_scope = Some("project:b".into());
+    let project_b = store.create_memory(project_b_record).await?;
+    let index = SemanticMemoryIndex::new(
+        store.clone(),
+        store.clone(),
+        embedding,
+        SemanticRecallPolicy {
+            enabled: true,
+            calibration: calibration(),
+        },
+    )?;
+    index
+        .rebuild_committed_memory_vectors(&local_vector_scope("own"))
+        .await?;
+
+    let unscoped_query = query("target");
+    let unscoped_candidates = index
+        .query_memory_vector_candidates(unscoped_query.clone(), &local_vector_query_context())
+        .await?;
+    let mut unscoped_ids: Vec<_> = unscoped_candidates
+        .iter()
+        .map(|candidate| candidate.memory_id.0.to_string())
+        .collect();
+    unscoped_ids.sort();
+    assert_eq!(unscoped_ids, vec![unscoped.memory_id.0.to_string()]);
+    let unscoped_channel = index
+        .load_vector_recall_channel(
+            RecallChannelRequest::for_query(unscoped_query),
+            &local_vector_query_context(),
+        )
+        .await?;
+    assert_eq!(unscoped_channel.hits.len(), 1);
+    assert_eq!(unscoped_channel.hits[0].identity.0, unscoped.memory_id);
+
+    let mut scoped_query = query("target");
+    scoped_query.external_scope = Some("project:a".into());
+    let scoped_candidates = index
+        .query_memory_vector_candidates(scoped_query.clone(), &local_vector_query_context())
+        .await?;
+    let mut scoped_ids: Vec<_> = scoped_candidates
+        .iter()
+        .map(|candidate| candidate.memory_id.0.to_string())
+        .collect();
+    scoped_ids.sort();
+    let mut expected = vec![
+        unscoped.memory_id.0.to_string(),
+        project_a.memory_id.0.to_string(),
+    ];
+    expected.sort();
+    assert_eq!(scoped_ids, expected);
+    assert!(!scoped_ids.contains(&project_b.memory_id.0.to_string()));
+    let scoped_channel = index
+        .load_vector_recall_channel(
+            RecallChannelRequest::for_query(scoped_query),
+            &local_vector_query_context(),
+        )
+        .await?;
+    let mut channel_ids: Vec<_> = scoped_channel
+        .hits
+        .iter()
+        .map(|hit| hit.identity.0 .0.to_string())
+        .collect();
+    channel_ids.sort();
+    assert_eq!(channel_ids, expected);
     Ok(())
 }
 

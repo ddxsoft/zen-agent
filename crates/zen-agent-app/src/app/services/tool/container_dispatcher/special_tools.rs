@@ -42,7 +42,10 @@ impl ToolService {
                             cause.to_string().contains(".denied")
                                 || cause.to_string().contains("scope_mismatch")
                         });
-                        let invalid = error.to_string().starts_with("memory recall");
+                        let invalid = error.to_string().starts_with("memory recall")
+                            || error
+                                .to_string()
+                                .starts_with("memory.external_scope_invalid");
                         degraded_memory_recall_projection(if denied {
                             "team.retrieval.denied"
                         } else if invalid {

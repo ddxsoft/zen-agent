@@ -545,7 +545,14 @@ impl StaticNativeToolRegistry {
                     },
                     "limit": {"type": "integer", "minimum": 1, "maximum": 20},
                     "min_score": {"type": "integer", "minimum": 0, "maximum": u32::MAX},
-                    "char_budget": {"type": "integer", "minimum": 1, "maximum": 8192}
+                    "char_budget": {"type": "integer", "minimum": 1, "maximum": 8192},
+                    "external_scope": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128,
+                        "pattern": "^[a-z0-9][a-z0-9._:/-]{0,127}$",
+                        "description": "Optional caller-selected project/domain scope filter. Returns only unscoped memories and memories bound to this exact scope."
+                    }
                 }
             }))
             .expect("static bounded memory recall schema"),

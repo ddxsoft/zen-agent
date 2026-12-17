@@ -92,7 +92,9 @@ impl MemoryStorePort for SqliteRuntimeStateStore {
                 source_task_id = ?5,
                 title = ?6,
                 content = ?7,
-                updated_at = ?8
+                updated_at = ?8,
+                authority_level = ?9,
+                external_scope = ?10
             WHERE memory_id = ?1 AND owner_id='00000000-0000-0000-0000-000000000000'
             "#,
         )
@@ -104,6 +106,8 @@ impl MemoryStorePort for SqliteRuntimeStateStore {
         .bind(memory.title.clone())
         .bind(memory.content.clone())
         .bind(format_timestamp(memory.updated_at)?)
+        .bind(memory.authority_level.as_str())
+        .bind(memory.external_scope.clone())
         .execute(&mut *tx)
         .await?;
 
@@ -121,7 +125,7 @@ impl MemoryStorePort for SqliteRuntimeStateStore {
     async fn get_memory(&self, memory_id: &MemoryId) -> Result<Option<MemoryRecord>> {
         let row = sqlx::query(
             r#"
-            SELECT memory_id, workspace_id, scope, session_id, source_task_id, title, content, created_at, updated_at
+            SELECT memory_id, workspace_id, scope, session_id, source_task_id, title, content, created_at, updated_at, authority_level, external_scope
             FROM memories
             WHERE memory_id = ?1 AND owner_id='00000000-0000-0000-0000-000000000000'
             "#,
@@ -155,7 +159,7 @@ impl MemoryStorePort for SqliteRuntimeStateStore {
         }
 
         let mut builder = QueryBuilder::new(
-            "SELECT memory_id, workspace_id, scope, session_id, source_task_id, title, content, created_at, updated_at FROM memories WHERE owner_id=",
+            "SELECT memory_id, workspace_id, scope, session_id, source_task_id, title, content, created_at, updated_at, authority_level, external_scope FROM memories WHERE owner_id=",
         );
         builder.push_bind(owner.0.to_string());
         builder.push(" AND memory_id IN (");
@@ -214,6 +218,8 @@ impl MemoryStorePort for SqliteRuntimeStateStore {
                      OR (?5 = 1 AND memories.scope = 'WORKSPACE' AND memories.workspace_id = ?2)
                      OR (?6 = 1 AND memories.scope = 'SESSION' AND memories.workspace_id = ?2
                          AND memories.session_id = ?3))
+                   AND ((?9 = 1 AND memories.external_scope IS NULL)
+                     OR (?9 = 0 AND (memories.external_scope IS NULL OR memories.external_scope = ?10)))
                  ORDER BY rank ASC, memories.memory_id ASC LIMIT ?7",
             )
             .bind(zen_agent_domain::literal_fts_query(&request.query.prompt).unwrap_or_default())
@@ -224,6 +230,8 @@ impl MemoryStorePort for SqliteRuntimeStateStore {
             .bind(request.query.scopes.contains(&MemoryScope::Session))
             .bind(request.hit_limit.saturating_add(1) as i64)
             .bind(request.query.owner_id.0.to_string())
+            .bind(request.query.external_scope.is_none())
+            .bind(request.query.external_scope.as_deref())
             .fetch_all(&mut *tx)
             .await?;
             tx.commit().await?;
@@ -304,7 +312,7 @@ impl MemoryStorePort for SqliteRuntimeStateStore {
         let rows = tokio::time::timeout(
             RAW_RECALL_IO_TIMEOUT,
             sqlx::query(
-                "SELECT memory_id, title, content FROM memories WHERE owner_id=?7 AND ((?3 = 1 AND scope = 'USER') OR (?4 = 1 AND scope = 'WORKSPACE' AND workspace_id = ?1) OR (?5 = 1 AND scope = 'SESSION' AND workspace_id = ?1 AND session_id = ?2)) ORDER BY memory_id ASC LIMIT ?6",
+                "SELECT memory_id, title, content FROM memories WHERE owner_id=?7 AND ((?3 = 1 AND scope = 'USER') OR (?4 = 1 AND scope = 'WORKSPACE' AND workspace_id = ?1) OR (?5 = 1 AND scope = 'SESSION' AND workspace_id = ?1 AND session_id = ?2)) AND ((?8 = 1 AND external_scope IS NULL) OR (?8 = 0 AND (external_scope IS NULL OR external_scope = ?9))) ORDER BY memory_id ASC LIMIT ?6",
             )
             .bind(&request.query.workspace_id)
             .bind(request.query.session_id.as_ref().map(|id| id.0.to_string()))
@@ -313,6 +321,8 @@ impl MemoryStorePort for SqliteRuntimeStateStore {
             .bind(request.query.scopes.contains(&MemoryScope::Session))
             .bind(RAW_KEYWORD_SCAN_LIMIT.saturating_add(1) as i64)
             .bind(request.query.owner_id.0.to_string())
+            .bind(request.query.external_scope.is_none())
+            .bind(request.query.external_scope.as_deref())
             .fetch_all(&self.pool),
         )
         .await
@@ -389,7 +399,7 @@ impl MemoryStorePort for SqliteRuntimeStateStore {
         }
 
         let mut builder = QueryBuilder::new(
-            "SELECT memory_id, workspace_id, scope, session_id, source_task_id, title, content, created_at, updated_at FROM memories WHERE memory_id IN (",
+            "SELECT memory_id, workspace_id, scope, session_id, source_task_id, title, content, created_at, updated_at, authority_level, external_scope FROM memories WHERE memory_id IN (",
         );
         {
             let mut separated = builder.separated(", ");
@@ -413,7 +423,13 @@ impl MemoryStorePort for SqliteRuntimeStateStore {
             .push_bind(&query.workspace_id)
             .push(" AND session_id = ")
             .push_bind(query.session_id.as_ref().map(|id| id.0.to_string()))
-            .push(")) ORDER BY memory_id ASC");
+            .push(")) AND ((")
+            .push_bind(query.external_scope.is_none())
+            .push(" = 1 AND external_scope IS NULL) OR (")
+            .push_bind(query.external_scope.is_none())
+            .push(" = 0 AND (external_scope IS NULL OR external_scope = ")
+            .push_bind(query.external_scope.as_deref())
+            .push("))) ORDER BY memory_id ASC");
         let rows =
             tokio::time::timeout(RAW_RECALL_IO_TIMEOUT, builder.build().fetch_all(&self.pool))
                 .await
@@ -425,7 +441,12 @@ impl MemoryStorePort for SqliteRuntimeStateStore {
         for record in &records {
             record.validate()?;
             anyhow::ensure!(
-                query.scopes.contains(&record.scope) && memory_matches_query_scope(record, query),
+                query.scopes.contains(&record.scope)
+                    && memory_matches_query_scope(record, query)
+                    && zen_agent_domain::external_scope_matches(
+                        record.external_scope.as_deref(),
+                        query.external_scope.as_deref(),
+                    ),
                 "authoritative recall record escaped query scope"
             );
         }
@@ -501,14 +522,26 @@ impl MemoryStorePort for SqliteRuntimeStateStore {
         workspace_id: &str,
         session_id: Option<&SessionId>,
     ) -> Result<Vec<MemoryRecord>> {
+        self.list_memories_for_context_scoped(workspace_id, session_id, None)
+            .await
+    }
+
+    async fn list_memories_for_context_scoped(
+        &self,
+        workspace_id: &str,
+        session_id: Option<&SessionId>,
+        external_scope: Option<&str>,
+    ) -> Result<Vec<MemoryRecord>> {
         let rows = sqlx::query(
             r#"
-            SELECT memory_id, workspace_id, scope, session_id, source_task_id, title, content, created_at, updated_at
+            SELECT memory_id, workspace_id, scope, session_id, source_task_id, title, content, created_at, updated_at, authority_level, external_scope
             FROM memories
             WHERE owner_id='00000000-0000-0000-0000-000000000000' AND (
                 scope = 'USER'
                 OR (scope = 'WORKSPACE' AND workspace_id = ?1)
                 OR (scope = 'SESSION' AND workspace_id = ?1 AND session_id = ?2))
+              AND ((?3 = 1 AND external_scope IS NULL)
+                OR (?3 = 0 AND (external_scope IS NULL OR external_scope = ?4)))
             ORDER BY
                 CASE scope
                     WHEN 'USER' THEN 0
@@ -522,6 +555,8 @@ impl MemoryStorePort for SqliteRuntimeStateStore {
         )
         .bind(workspace_id)
         .bind(session_id.map(|id| id.0.to_string()))
+        .bind(external_scope.is_none())
+        .bind(external_scope)
         .fetch_all(&self.pool)
         .await?;
 
@@ -553,10 +588,11 @@ impl MemoryStorePort for SqliteRuntimeStateStore {
         // BLOB slicing preserves embedded NULs, which SQLite's text LENGTH ignores.
         let rows = sqlx::query(
             r#"
-            SELECT memory_id, workspace_id, scope, session_id, source_task_id, title, content, created_at, updated_at
+            SELECT memory_id, workspace_id, scope, session_id, source_task_id, title, content, created_at, updated_at, authority_level, external_scope
             FROM memories
             WHERE owner_id = ?2
               AND scope = 'USER'
+              AND external_scope IS NULL
               AND (
                   ?1 = ''
                   OR SUBSTR(CAST(title AS BLOB), 1, LENGTH(CAST(?1 AS BLOB))) = CAST(?1 AS BLOB)
@@ -641,13 +677,17 @@ impl MemoryStorePort for SqliteRuntimeStateStore {
     }
 
     async fn count_memories_for_recall(&self, query: &MemoryRecallQuery) -> Result<u32> {
-        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM memories WHERE owner_id=?6 AND ((?3 = 1 AND scope = 'USER') OR (?4 = 1 AND scope = 'WORKSPACE' AND workspace_id = ?1) OR (?5 = 1 AND scope = 'SESSION' AND workspace_id = ?1 AND session_id = ?2))")
+        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM memories WHERE owner_id=?6 AND ((?3 = 1 AND scope = 'USER') OR (?4 = 1 AND scope = 'WORKSPACE' AND workspace_id = ?1) OR (?5 = 1 AND scope = 'SESSION' AND workspace_id = ?1 AND session_id = ?2)) AND ((?7 = 1 AND external_scope IS NULL) OR (?7 = 0 AND (external_scope IS NULL OR external_scope = ?8)))")
             .bind(&query.workspace_id)
             .bind(query.session_id.as_ref().map(|id| id.0.to_string()))
             .bind(query.scopes.contains(&MemoryScope::User))
             .bind(query.scopes.contains(&MemoryScope::Workspace))
             .bind(query.scopes.contains(&MemoryScope::Session))
-            .bind(query.owner_id.0.to_string()).fetch_one(&self.pool).await?;
+            .bind(query.owner_id.0.to_string())
+            .bind(query.external_scope.is_none())
+            .bind(query.external_scope.as_deref())
+            .fetch_one(&self.pool)
+            .await?;
         Ok(u32::try_from(count).unwrap_or(u32::MAX))
     }
 }
@@ -694,7 +734,7 @@ impl SqliteRuntimeStateStore {
         &self,
         query: &MemoryRecallQuery,
     ) -> Result<Vec<MemoryRecord>> {
-        let rows=sqlx::query("SELECT * FROM memories WHERE owner_id=?1 AND ((?4 AND scope='USER') OR (?5 AND scope='WORKSPACE' AND workspace_id=?2) OR (?6 AND scope='SESSION' AND workspace_id=?2 AND session_id=?3)) ORDER BY memory_id").bind(query.owner_id.0.to_string()).bind(&query.workspace_id).bind(query.session_id.as_ref().map(|id|id.0.to_string())).bind(query.scopes.contains(&MemoryScope::User)).bind(query.scopes.contains(&MemoryScope::Workspace)).bind(query.scopes.contains(&MemoryScope::Session)).fetch_all(&self.pool).await?;
+        let rows=sqlx::query("SELECT * FROM memories WHERE owner_id=?1 AND ((?4 AND scope='USER') OR (?5 AND scope='WORKSPACE' AND workspace_id=?2) OR (?6 AND scope='SESSION' AND workspace_id=?2 AND session_id=?3)) AND ((?7 = 1 AND external_scope IS NULL) OR (?7 = 0 AND (external_scope IS NULL OR external_scope = ?8))) ORDER BY memory_id").bind(query.owner_id.0.to_string()).bind(&query.workspace_id).bind(query.session_id.as_ref().map(|id|id.0.to_string())).bind(query.scopes.contains(&MemoryScope::User)).bind(query.scopes.contains(&MemoryScope::Workspace)).bind(query.scopes.contains(&MemoryScope::Session)).bind(query.external_scope.is_none()).bind(query.external_scope.as_deref()).fetch_all(&self.pool).await?;
         rows.into_iter().map(map_memory_row).collect()
     }
 
@@ -719,6 +759,12 @@ impl SqliteRuntimeStateStore {
         let mut results = records
             .into_iter()
             .filter(|record| query.scopes.contains(&record.scope))
+            .filter(|record| {
+                zen_agent_domain::external_scope_matches(
+                    record.external_scope.as_deref(),
+                    query.external_scope.as_deref(),
+                )
+            })
             .filter_map(|record| score_memory_recall_candidate(record, &query, &terms, min_score))
             .collect::<Vec<_>>();
 
@@ -779,18 +825,23 @@ impl SqliteRuntimeStateStore {
         let rows = sqlx::query(
             "SELECT memories.memory_id, memories.workspace_id, memories.scope, memories.session_id,
                     memories.source_task_id, memories.title, memories.content, memories.created_at,
-                    memories.updated_at, bm25(memory_fts_v2, 0.0, 4.0, 1.0) AS rank
+                    memories.updated_at, memories.authority_level, memories.external_scope,
+                    bm25(memory_fts_v2, 0.0, 4.0, 1.0) AS rank
              FROM memory_fts_v2 JOIN memories ON memory_fts_v2.memory_id = memories.memory_id
              WHERE memories.owner_id = ?4 AND memory_fts_v2 MATCH ?1
                AND (memories.scope = 'USER'
                  OR (memories.scope = 'WORKSPACE' AND memories.workspace_id = ?2)
                  OR (memories.scope = 'SESSION' AND memories.workspace_id = ?2
-                     AND memories.session_id = ?3))",
+                     AND memories.session_id = ?3))
+               AND ((?5 = 1 AND memories.external_scope IS NULL)
+                 OR (?5 = 0 AND (memories.external_scope IS NULL OR memories.external_scope = ?6)))",
         )
         .bind(zen_agent_domain::literal_fts_query(&query.prompt).unwrap_or_default())
         .bind(&query.workspace_id)
         .bind(query.session_id.as_ref().map(|id| id.0.to_string()))
         .bind(query.owner_id.0.to_string())
+        .bind(query.external_scope.is_none())
+        .bind(query.external_scope.as_deref())
         .fetch_all(&mut *tx)
         .await?;
         tx.commit().await?;
@@ -801,6 +852,10 @@ impl SqliteRuntimeStateStore {
                 let record = map_memory_row(row).ok()?;
                 (query.scopes.contains(&record.scope)
                     && memory_matches_query_scope(&record, query)
+                    && zen_agent_domain::external_scope_matches(
+                        record.external_scope.as_deref(),
+                        query.external_scope.as_deref(),
+                    )
                     && zen_agent_domain::matches_literal_constraints(
                         &format!("{} {}", record.title, record.content),
                         &query.prompt,
@@ -882,7 +937,7 @@ impl MemoryVectorIndexPort for SqliteRuntimeStateStore {
             .execute(&mut *tx)
             .await?;
         let rows = sqlx::query(
-            "SELECT memory_id, workspace_id, scope, session_id, source_task_id, title, content, created_at, updated_at FROM memories WHERE owner_id=?1 AND ((?2 AND scope = 'USER') OR (?3 AND scope = 'WORKSPACE' AND workspace_id = ?4)) ORDER BY memory_id ASC",
+            "SELECT memory_id, workspace_id, scope, session_id, source_task_id, title, content, created_at, updated_at, authority_level, external_scope FROM memories WHERE owner_id=?1 AND ((?2 AND scope = 'USER') OR (?3 AND scope = 'WORKSPACE' AND workspace_id = ?4)) ORDER BY memory_id ASC",
         )
         .bind(scope.owner_id.0.to_string()).bind(scope.scopes.contains(&MemoryScope::User))
         .bind(scope.scopes.contains(&MemoryScope::Workspace)).bind(&scope.workspace_id)
@@ -974,13 +1029,15 @@ impl MemoryVectorIndexPort for SqliteRuntimeStateStore {
         let rows = tokio::time::timeout(
             RAW_RECALL_IO_TIMEOUT,
             sqlx::query(
-                "SELECT m.*, v.index_revision, v.content_terms, v.source_digest FROM memory_vector_index v JOIN memories m ON v.memory_id = m.memory_id AND v.scope = m.scope AND v.workspace_id IS m.workspace_id WHERE m.owner_id=?5 AND ((?2 = 1 AND m.scope = 'USER') OR (?3 = 1 AND m.scope = 'WORKSPACE' AND m.workspace_id = ?1)) ORDER BY m.memory_id ASC LIMIT ?4",
+                "SELECT m.*, v.index_revision, v.content_terms, v.source_digest FROM memory_vector_index v JOIN memories m ON v.memory_id = m.memory_id AND v.scope = m.scope AND v.workspace_id IS m.workspace_id WHERE m.owner_id=?5 AND ((?2 = 1 AND m.scope = 'USER') OR (?3 = 1 AND m.scope = 'WORKSPACE' AND m.workspace_id = ?1)) AND ((?6 = 1 AND m.external_scope IS NULL) OR (?6 = 0 AND (m.external_scope IS NULL OR m.external_scope = ?7))) ORDER BY m.memory_id ASC LIMIT ?4",
             )
             .bind(&request.query.workspace_id)
             .bind(request.query.scopes.contains(&MemoryScope::User))
             .bind(request.query.scopes.contains(&MemoryScope::Workspace))
             .bind(RAW_VECTOR_SCAN_LIMIT.saturating_add(1) as i64)
             .bind(request.query.owner_id.0.to_string())
+            .bind(request.query.external_scope.is_none())
+            .bind(request.query.external_scope.as_deref())
             .fetch_all(&self.pool),
         )
         .await
@@ -993,6 +1050,12 @@ impl MemoryVectorIndexPort for SqliteRuntimeStateStore {
         let mut hits = Vec::new();
         for row in rows.into_iter().take(RAW_VECTOR_SCAN_LIMIT) {
             let record = map_memory_row_ref(&row)?;
+            if !zen_agent_domain::external_scope_matches(
+                record.external_scope.as_deref(),
+                request.query.external_scope.as_deref(),
+            ) {
+                continue;
+            }
             let source_digest = row.get::<Option<String>, _>("source_digest");
             if source_digest.as_deref()
                 != Some(zen_agent_domain::memory_vector_source_digest(&record).as_str())
@@ -2161,6 +2224,13 @@ fn map_memory_row_ref(row: &sqlx::sqlite::SqliteRow) -> Result<MemoryRecord> {
         content: row.get("content"),
         created_at: parse_timestamp(row.get::<&str, _>("created_at"))?,
         updated_at: parse_timestamp(row.get::<&str, _>("updated_at"))?,
+        authority_level: row
+            .get::<Option<String>, _>("authority_level")
+            .as_deref()
+            .map(zen_agent_domain::MemoryAuthorityLevel::parse_canonical)
+            .transpose()?
+            .unwrap_or_default(),
+        external_scope: row.get::<Option<String>, _>("external_scope"),
     })
 }
 
@@ -2585,9 +2655,11 @@ async fn insert_memory_tx_for_owner(
                 content,
                 created_at,
                 updated_at,
-                owner_id
+                owner_id,
+                authority_level,
+                external_scope
             )
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
             "#,
     )
     .bind(memory.memory_id.0.to_string())
@@ -2600,6 +2672,8 @@ async fn insert_memory_tx_for_owner(
     .bind(format_timestamp(memory.created_at)?)
     .bind(format_timestamp(memory.updated_at)?)
     .bind(owner.0.to_string())
+    .bind(memory.authority_level.as_str())
+    .bind(memory.external_scope.clone())
     .execute(&mut **tx)
     .await?;
 
@@ -2846,4 +2920,76 @@ fn map_archivist_progress(
         revision: u64::try_from(row.get::<i64, _>("revision"))?,
         updated_at: parse_timestamp(row.get::<&str, _>("updated_at"))?,
     })
+}
+
+#[cfg(test)]
+mod v0304_memory_tests {
+    use super::*;
+    use zen_agent_domain::{MemoryAuthorityLevel, MemoryId};
+
+    #[tokio::test]
+    async fn memory_store_persists_authority_level_and_external_scope_and_migrates_legacy_rows(
+    ) -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let url = format!(
+            "sqlite://{}",
+            dir.path()
+                .join("memory-v0304.db")
+                .to_string_lossy()
+                .replace('\\', "/")
+        );
+        let store = SqliteRuntimeStateStore::connect(&url).await?;
+        sqlx::query("DROP INDEX IF EXISTS idx_memories_workspace_external_scope")
+            .execute(&store.pool)
+            .await?;
+        sqlx::query("ALTER TABLE memories DROP COLUMN authority_level")
+            .execute(&store.pool)
+            .await?;
+        sqlx::query("ALTER TABLE memories DROP COLUMN external_scope")
+            .execute(&store.pool)
+            .await?;
+        let legacy_id = Uuid::new_v4();
+        let now = format_timestamp(OffsetDateTime::UNIX_EPOCH)?;
+        sqlx::query(
+            "INSERT INTO memories (memory_id, workspace_id, scope, session_id, source_task_id, title, content, created_at, updated_at, owner_id) VALUES (?1, NULL, 'USER', NULL, NULL, 'legacy', 'legacy body', ?2, ?3, ?4)",
+        )
+        .bind(legacy_id.to_string())
+        .bind(&now)
+        .bind(&now)
+        .bind(zen_agent_domain::UserId::local_single_user().0.to_string())
+        .execute(&store.pool)
+        .await?;
+        drop(store);
+
+        let reopened = SqliteRuntimeStateStore::connect(&url).await?;
+        let legacy = reopened
+            .get_memory(&MemoryId(legacy_id))
+            .await?
+            .expect("legacy row must remain readable after migration");
+        assert_eq!(
+            legacy.authority_level,
+            MemoryAuthorityLevel::AdvisoryPreference
+        );
+        assert_eq!(legacy.external_scope, None);
+
+        let mut memory = MemoryRecord::new_workspace(
+            "default".to_owned(),
+            "verified".to_owned(),
+            "snapshot".to_owned(),
+            OffsetDateTime::now_utc(),
+        );
+        memory.authority_level = MemoryAuthorityLevel::VerifiedSnapshot;
+        memory.external_scope = Some("project:alpha".to_owned());
+        let created = reopened.create_memory(memory).await?;
+        let loaded = reopened
+            .get_memory(&created.memory_id)
+            .await?
+            .expect("created row must round-trip");
+        assert_eq!(
+            loaded.authority_level,
+            MemoryAuthorityLevel::VerifiedSnapshot
+        );
+        assert_eq!(loaded.external_scope.as_deref(), Some("project:alpha"));
+        Ok(())
+    }
 }

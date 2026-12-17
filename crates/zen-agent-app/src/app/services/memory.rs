@@ -15,7 +15,7 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_domain::{
     BackgroundJobId, BackgroundJobLifecycleState, BackgroundJobRecord, ContextSignalEmittedPayload,
-    MemoryDepositionPolicy, MemoryEvidenceChunk, MemoryEvidenceQuery, MemoryEvidenceRetrievalScope,
+    MemoryAuthorityLevel, MemoryDepositionPolicy, MemoryEvidenceChunk, MemoryEvidenceQuery, MemoryEvidenceRetrievalScope,
     MemoryEvidenceSourceKind, MemoryFailureCategory, MemoryQualitySnapshot, MemoryRecord,
     MemoryRuntimeState, RuntimeEventKind, RuntimeEventRecord, SessionId, SessionRecord,
     StewardshipGoalId, TaskId,
@@ -118,8 +118,28 @@ impl MemoryService {
         title: String,
         content: String,
     ) -> Result<MemorySnapshot> {
+        self.remember_workspace_memory_with_metadata(
+            workspace_id,
+            title,
+            content,
+            MemoryAuthorityLevel::AdvisoryPreference,
+            None,
+        )
+        .await
+    }
+
+    pub(crate) async fn remember_workspace_memory_with_metadata(
+        &self,
+        workspace_id: String,
+        title: String,
+        content: String,
+        authority_level: MemoryAuthorityLevel,
+        external_scope: Option<String>,
+    ) -> Result<MemorySnapshot> {
         let now = OffsetDateTime::now_utc();
-        let record = MemoryRecord::new_workspace(workspace_id, title, content, now);
+        let mut record = MemoryRecord::new_workspace(workspace_id, title, content, now);
+        record.authority_level = authority_level;
+        record.external_scope = external_scope;
         let admission = admit_memory_record_write(record);
         let stored = self.deps.memories.create_memory(admission.record).await?;
         Ok(build_memory_snapshot(stored))
@@ -577,6 +597,8 @@ fn build_memory_snapshot(memory: MemoryRecord) -> MemorySnapshot {
     MemorySnapshot {
         memory_id: memory.memory_id.0.to_string(),
         scope: memory.scope.as_str().to_owned(),
+        authority_level: memory.authority_level.as_str().to_owned(),
+        external_scope: memory.external_scope,
         workspace_id: memory.workspace_id,
         session_id: memory.session_id.map(|id| id.0.to_string()),
         source_task_id: memory.source_task_id.map(|id| id.0.to_string()),

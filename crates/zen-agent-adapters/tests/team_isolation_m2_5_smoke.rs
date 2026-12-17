@@ -135,6 +135,7 @@ async fn memory_deposition_attributes_team_session_owner_and_isolates_recall() -
         workspace_id: ws_a.into(),
         session_id: Some(sess_a.clone()),
         scopes: vec![MemoryScope::Workspace, MemoryScope::Session],
+        external_scope: None,
         prompt: "alpha99".into(),
         limit: 8,
         char_budget: 2048,

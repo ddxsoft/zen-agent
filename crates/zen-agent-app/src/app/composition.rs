@@ -492,6 +492,7 @@ pub(crate) struct RuntimeServices {
     pub extensions: Arc<ExtensionService>,
     pub readiness: Arc<ReadinessService>,
     pub diagnostics: Arc<DiagnosticsService>,
+    pub ops_metrics: Arc<crate::app::services::ops_metrics::OpsMetricsService>,
 }
 #[derive(Clone)]
 struct RuntimeSideEffectBridgeDeps {

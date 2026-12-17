@@ -106,6 +106,7 @@ impl MemoryEvidenceControl for ControlPlaneGrpc {
                 scopes: request.scopes,
                 limit: request.limit as usize,
                 min_score: request.min_score,
+                external_scope: None,
                 char_budget: request.char_budget.unwrap_or(4096) as usize,
             })
             .await

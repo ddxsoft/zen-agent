@@ -8,6 +8,8 @@ pub use zen_agent_client::extension::*;
 pub use zen_agent_client::health::*;
 pub use zen_agent_client::knowledge::*;
 pub use zen_agent_client::mcp::*;
+pub use zen_agent_client::ops_metrics::*;
+pub use zen_agent_client::{OpsMetricsFilter, OpsMetricsReport};
 pub use zen_agent_client::memory::*;
 pub use zen_agent_client::probe;
 pub use zen_agent_client::profile::*;

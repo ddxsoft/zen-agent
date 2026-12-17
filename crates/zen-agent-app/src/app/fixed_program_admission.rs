@@ -17,10 +17,12 @@ use zen_agent_domain::{
     ApprovalTtlPolicy, BackendKind, EnvironmentPolicy, ExecutionIdentity, ExecutionMode,
     ExecutionOrigin, GrantCoverageRequest, GrantScope, GrantScopeInput, MountAccess, MountRule,
     NetworkMode, ProcessOperationKind, ProcessPolicy, ProgramRegistration, ProgramSubcommandClass,
-    ResourceBinding, ResourceLimits, RiskAssessment, RiskClass, SandboxAttestation,
-    SandboxExecRequest, SandboxExecutionPlan, SandboxExecutionPlanInput, SandboxRequestIdentity,
-    SecurityDigest, MAX_REPEAT_REASON_BYTES,
+    ProgramWriteLockScope, ResourceBinding, ResourceLimits, RiskAssessment, RiskClass,
+    SandboxAttestation, SandboxExecRequest, SandboxExecutionPlan, SandboxExecutionPlanInput,
+    SandboxRequestIdentity, SecurityDigest, MAX_REPEAT_REASON_BYTES,
 };
+
+use crate::app::program_run_recovery::GLOBAL_WRITE_LOCK_KEY;
 
 pub(crate) const FIXED_PROGRAM_TOOL_NAME: &str = "native.program.run";
 pub(crate) const FIXED_PROGRAM_POLICY_REVISION: &str = "v0.30.0-fixed-program-readonly-v1";
@@ -78,6 +80,8 @@ pub(crate) struct FixedProgramBuildContext {
     pub read_session_grant_allowed: bool,
     /// Server-bound `intent_id` override (e.g., from `RecoveryGuardOutcome::Recovery`).
     pub intent_id_override: Option<String>,
+    /// Server-bound prior run id when this invocation is a recovery run.
+    pub recovery_of: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -447,6 +451,68 @@ pub(crate) fn resolve_effective_wait_secs(
         .min(effective_timeout_secs))
 }
 
+/// Resolves the declarative write-lock resource key from the model argv.
+///
+/// Only `write_lock_scope = "arg_key"` scopes writes by resource; every other
+/// registration uses the global exclusive `"*"` key. Extraction scans argv
+/// before a standalone `--` for the first declared `write_lock_arg_flags`
+/// occurrence (`--flag value` or `--flag=value`). Any missing, ambiguous,
+/// duplicate, or unsafe value fails closed to `"*"` so a partial write can never
+/// escape the global exclusive lock.
+pub(crate) fn resolve_write_lock_key(
+    registration: &ProgramRegistration,
+    model_argv: &[String],
+) -> String {
+    if registration.write_lock_scope != ProgramWriteLockScope::ArgKey
+        || registration.write_lock_arg_flags.is_empty()
+    {
+        return GLOBAL_WRITE_LOCK_KEY.to_owned();
+    }
+    let mut extracted: Option<String> = None;
+    let mut index = 0;
+    while index < model_argv.len() {
+        let token = &model_argv[index];
+        if token == "--" {
+            break;
+        }
+        for flag in &registration.write_lock_arg_flags {
+            if token == flag {
+                let Some(value) = model_argv.get(index + 1) else {
+                    return GLOBAL_WRITE_LOCK_KEY.to_owned();
+                };
+                if value == "--" || value.starts_with('-') {
+                    return GLOBAL_WRITE_LOCK_KEY.to_owned();
+                }
+                if extracted.replace(value.clone()).is_some() {
+                    return GLOBAL_WRITE_LOCK_KEY.to_owned();
+                }
+                index += 1;
+                break;
+            }
+            if let Some(value) = token.strip_prefix(&format!("{flag}=")) {
+                if extracted.replace(value.to_owned()).is_some() {
+                    return GLOBAL_WRITE_LOCK_KEY.to_owned();
+                }
+                break;
+            }
+        }
+        index += 1;
+    }
+    match extracted {
+        Some(value) if is_safe_write_lock_resource_key(&value) => value,
+        _ => GLOBAL_WRITE_LOCK_KEY.to_owned(),
+    }
+}
+
+fn is_safe_write_lock_resource_key(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 128
+        && !value.starts_with('-')
+        && value.bytes().all(|byte| {
+            byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.' | b':')
+        })
+}
+
 pub(crate) fn prepare_fixed_program(
     program: &ProgramRegistration,
     registry_digest: &SecurityDigest,
@@ -566,9 +632,58 @@ pub(crate) fn prepare_fixed_program(
     let model_argv_digest = canonical_argv_digest(&input.argv);
     let argv_digest = canonical_argv_digest(&final_argv);
     let execution_id = ExecutionIdentity::new();
-    let run_selector = (crate::app::action_link::enabled(program) && classification == ProgramSubcommandClass::Write)
-        .then(|| format!("run_{}", execution_id.to_string().replace('-', "")));
-    let (environment, environment_values) = build_environment(program, run_selector)?;
+    let normalized_action_digest = fixed_program_normalized_action_digest(
+        &program.id,
+        &subcommand,
+        &intent_id,
+        &final_argv,
+    )?;
+    let pre_confirm_link = program.effective_pre_confirm_link();
+    let action_link_write =
+        pre_confirm_link.is_some() && classification == ProgramSubcommandClass::Write;
+    let needs_run_id = action_link_write || program.trace_env.run_id.is_some();
+    let run_id = needs_run_id.then(|| format!("run_{}", execution_id.to_string().replace('-', "")));
+    let mut injected_env: BTreeMap<String, String> = BTreeMap::new();
+    if action_link_write {
+        if let Some(spec) = pre_confirm_link {
+            let selector = spec
+                .run_selector_env
+                .as_deref()
+                .ok_or_else(|| anyhow::anyhow!("program.action_link_invalid"))?;
+            let run_id = run_id
+                .as_deref()
+                .ok_or_else(|| anyhow::anyhow!("program.action_link_invalid"))?;
+            insert_injected_env(&mut injected_env, selector, run_id)?;
+        }
+    }
+    if let Some(target) = program.trace_env.intent_id.as_deref() {
+        insert_injected_env(&mut injected_env, target, &intent_id)?;
+    }
+    if let Some(target) = program.trace_env.session_id.as_deref() {
+        insert_injected_env(&mut injected_env, target, &context.session_id)?;
+    }
+    if let Some(target) = program.trace_env.recovery_of.as_deref() {
+        if let Some(recovery_of) = context.recovery_of.as_deref() {
+            insert_injected_env(&mut injected_env, target, recovery_of)?;
+        }
+    }
+    if let Some(target) = program.trace_env.run_id.as_deref() {
+        if let Some(run_id) = run_id.as_deref() {
+            insert_injected_env(&mut injected_env, target, run_id)?;
+        }
+    }
+    if let Some(target) = program.trace_env.action_id.as_deref() {
+        let action_id_domain = pre_confirm_link
+            .map(|spec| spec.action_id_domain.as_str())
+            .unwrap_or(zen_agent_domain::DEFAULT_ACTION_ID_DOMAIN);
+        let action_id = crate::app::action_link::derive_action_id(
+            action_id_domain,
+            &intent_id,
+            normalized_action_digest.as_str(),
+        );
+        insert_injected_env(&mut injected_env, target, &action_id)?;
+    }
+    let (environment, environment_values) = build_environment(program, &injected_env)?;
 
     let ceiling_resources = build_resource_limits(program, program.timeout_secs)?;
     let plan_resources = build_resource_limits(program, effective_timeout_secs)?;
@@ -622,12 +737,6 @@ pub(crate) fn prepare_fixed_program(
 
     let scoped_tool_name = fixed_program_scoped_tool_name(&program.id, classification);
     let tool_descriptor_digest = fixed_program_tool_descriptor_digest(program, registry_digest)?;
-    let normalized_action_digest = fixed_program_normalized_action_digest(
-        &program.id,
-        &subcommand,
-        &intent_id,
-        &final_argv,
-    )?;
     let (risk_classes, risk_reason_code) = match classification {
         ProgramSubcommandClass::Read => (
             BTreeSet::from([RiskClass::Read, RiskClass::ProcessExecute]),
@@ -1288,17 +1397,37 @@ fn build_final_argv(
     Ok(final_argv)
 }
 
+fn insert_injected_env(
+    injected_env: &mut BTreeMap<String, String>,
+    name: &str,
+    value: &str,
+) -> Result<()> {
+    ensure!(
+        !injected_env.contains_key(name),
+        "program.env_invalid"
+    );
+    injected_env.insert(name.to_owned(), value.to_owned());
+    Ok(())
+}
+
 fn build_environment(
     program: &ProgramRegistration,
-    run_selector: Option<String>,
+    injected_env: &BTreeMap<String, String>,
 ) -> Result<(EnvironmentPolicy, BTreeMap<String, String>)> {
     let mut non_secret_names: Vec<String> = program.env.keys().cloned().collect();
     non_secret_names.extend(program.pass_env_allowlist.iter().cloned());
     let secret_names: Vec<String> = program.secret_env.keys().cloned().collect();
-    let selector = crate::app::action_link::RUN_SELECTOR;
-    if run_selector.is_some() {
-        ensure!(!non_secret_names.iter().chain(&secret_names).any(|key| key.eq_ignore_ascii_case(selector)), "program.env_invalid");
-        non_secret_names.push(selector.to_owned());
+    for name in injected_env.keys() {
+        ensure!(
+            !program
+                .env
+                .keys()
+                .chain(program.secret_env.keys())
+                .chain(program.pass_env_allowlist.iter())
+                .any(|existing| existing.eq_ignore_ascii_case(name)),
+            "program.env_invalid"
+        );
+        non_secret_names.push(name.clone());
     }
     let environment = EnvironmentPolicy::new(non_secret_names, secret_names)?;
 
@@ -1327,8 +1456,8 @@ fn build_environment(
             values.insert(name.clone(), val);
         }
     }
-    if let Some(run) = run_selector {
-        values.insert(selector.to_owned(), run);
+    for (name, value) in injected_env {
+        values.insert(name.clone(), value.clone());
     }
     Ok((environment, values))
 }
@@ -1468,6 +1597,13 @@ mod tests {
             output_inline_budget_bytes: 32 * 1024,
             program_output_offload_max_bytes: 16 * 1024 * 1024,
             trusted_session_eligible: false,
+            async_wakeup: zen_agent_domain::ProgramAsyncWakeupMode::NotifyOnly,
+            max_auto_resume_per_session: zen_agent_domain::DEFAULT_MAX_AUTO_RESUME_PER_SESSION,
+            write_lock_scope: zen_agent_domain::ProgramWriteLockScope::Program,
+            write_lock_arg_flags: Vec::new(),
+            max_concurrent_writes: zen_agent_domain::DEFAULT_MAX_CONCURRENT_WRITES,
+            trace_env: zen_agent_domain::ProgramTraceEnvSpec::default(),
+            pre_confirm_link: None,
         }
     }
 
@@ -1483,6 +1619,7 @@ mod tests {
             now: OffsetDateTime::now_utc(),
             read_session_grant_allowed: true,
             intent_id_override: None,
+            recovery_of: None,
         }
     }
 
@@ -2567,5 +2704,171 @@ mod tests {
         assert!(!joined.contains("ghp_0123456789abcdef0123"), "got: {joined}");
         assert!(!joined.contains("xoxb-1234567890-abcdef"), "got: {joined}");
         assert!(joined.contains("https://[REDACTED]@api.example.com/v1/render"), "got: {joined}");
+    }
+
+    #[test]
+    fn resolve_write_lock_key_extracts_unique_safe_key_and_falls_back_to_global() {
+        let mut registration: ProgramRegistration = serde_json::from_value(serde_json::json!({
+            "id": "cli",
+            "display_name": "CLI",
+            "executable": "/bin/cli",
+            "executable_sha256": format!("sha256:{}", "a".repeat(64)),
+            "cwd_relative": ".",
+            "allowed_origins": ["local_interactive"],
+            "timeout_secs": 30,
+            "max_output_bytes": 4096,
+            "max_stdin_bytes": 0,
+            "max_file_size_bytes": 4096,
+            "subcommands": { "run": "write" },
+            "write_lock_scope": "arg_key",
+            "write_lock_arg_flags": ["--item-id"]
+        }))
+        .expect("registration");
+        let argv = |items: &[&str]| {
+            items
+                .iter()
+                .map(|item| (*item).to_owned())
+                .collect::<Vec<String>>()
+        };
+        assert_eq!(
+            resolve_write_lock_key(
+                &registration,
+                &argv(&["run", "--item-id", "item_1"])
+            ),
+            "item_1"
+        );
+        assert_eq!(
+            resolve_write_lock_key(&registration, &argv(&["run", "--item-id=item_2"])),
+            "item_2"
+        );
+        assert_eq!(
+            resolve_write_lock_key(&registration, &argv(&["run"])),
+            "*",
+            "a missing resource flag must fail closed to the global lock"
+        );
+        assert_eq!(
+            resolve_write_lock_key(&registration, &argv(&["run", "--item-id"])),
+            "*",
+            "a missing flag value must fail closed"
+        );
+        assert_eq!(
+            resolve_write_lock_key(
+                &registration,
+                &argv(&["run", "--item-id", "item_1", "--item-id", "item_2"])
+            ),
+            "*",
+            "repeated resource flags are ambiguous and must fail closed"
+        );
+        assert_eq!(
+            resolve_write_lock_key(
+                &registration,
+                &argv(&["run", "--item-id", "bad key"])
+            ),
+            "*",
+            "unsafe resource keys must fail closed"
+        );
+        assert_eq!(
+            resolve_write_lock_key(
+                &registration,
+                &argv(&["run", "--", "--item-id", "item_3"])
+            ),
+            "*",
+            "flags after '--' are positional and must not unlock scoped writes"
+        );
+        registration.write_lock_scope = ProgramWriteLockScope::Program;
+        assert_eq!(
+            resolve_write_lock_key(
+                &registration,
+                &argv(&["run", "--item-id", "item_1"])
+            ),
+            "*",
+            "program scope always uses the global exclusive lock"
+        );
+    }
+
+    #[test]
+    fn trace_env_injects_intent_action_run_session_recovery_without_leaking_secrets() {
+        let (_dir, workspace, mut registration) = write_admission_fixture();
+        registration.trace_env = zen_agent_domain::ProgramTraceEnvSpec {
+            intent_id: Some("ZEN_INTENT_ID".to_owned()),
+            action_id: Some("ZEN_ACTION_ID".to_owned()),
+            run_id: Some("ZEN_RUN_ID".to_owned()),
+            session_id: Some("ZEN_SESSION_ID".to_owned()),
+            recovery_of: Some("ZEN_RECOVERY_OF".to_owned()),
+        };
+        let mut context = build_context(&workspace);
+        context.intent_id_override = Some("intent_resolved".to_owned());
+        context.recovery_of = Some("run_prior_123".to_owned());
+        let prepared = prepare_fixed_program(
+            &registration,
+            &registry_digest(),
+            &serde_json::json!({
+                "program_id": "anim",
+                "argv": ["shot", "generate"]
+            })
+            .to_string(),
+            context,
+        )
+        .expect("prepare trace env");
+        let env = prepared.plan.environment_values();
+        assert_eq!(
+            env.get("ZEN_INTENT_ID").map(String::as_str),
+            Some("intent_resolved")
+        );
+        let run_id = env.get("ZEN_RUN_ID").expect("injected run id");
+        assert!(run_id.starts_with("run_"), "run id must use the run_ prefix: {run_id}");
+        assert_eq!(
+            env.get("ZEN_SESSION_ID").map(String::as_str),
+            Some("11111111-1111-4111-8111-111111111111")
+        );
+        assert_eq!(
+            env.get("ZEN_RECOVERY_OF").map(String::as_str),
+            Some("run_prior_123")
+        );
+        let expected_action_id = crate::app::action_link::derive_action_id(
+            zen_agent_domain::DEFAULT_ACTION_ID_DOMAIN,
+            "intent_resolved",
+            prepared.plan.normalized_action_digest().as_str(),
+        );
+        assert_eq!(
+            env.get("ZEN_ACTION_ID"),
+            Some(&expected_action_id),
+            "trace action id must derive from the generic action-link domain + intent + fingerprint"
+        );
+        assert!(
+            !env.contains_key("ANIMATION_CLI_TOKEN"),
+            "secret_env variable names must never be injected into environment_values"
+        );
+        assert!(
+            !env.values().any(|value| value.contains("animation.token")),
+            "secret_env references must never leak into environment_values"
+        );
+    }
+
+    #[test]
+    fn programmatic_trace_env_target_collision_fails_closed() {
+        let (_dir, workspace, mut registration) = write_admission_fixture();
+        registration.trace_env = zen_agent_domain::ProgramTraceEnvSpec {
+            intent_id: Some("ZEN_DUPLICATE".to_owned()),
+            action_id: Some("ZEN_DUPLICATE".to_owned()),
+            run_id: None,
+            session_id: None,
+            recovery_of: None,
+        };
+        let error = prepare_fixed_program(
+            &registration,
+            &registry_digest(),
+            &serde_json::json!({
+                "program_id": "anim",
+                "argv": ["shot", "generate"]
+            })
+            .to_string(),
+            build_context(&workspace),
+        )
+        .expect_err("duplicate injected env names must fail closed");
+        assert!(
+            error.to_string().contains("program.env_invalid"),
+            "unexpected error: {error}"
+        );
     }
 }

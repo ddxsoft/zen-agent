@@ -49,9 +49,21 @@ pub fn plan_legacy_hybrid_memory_recall(input: HybridRecallPlannerInput) -> Memo
     let records_by_id = input
         .candidate_records
         .into_iter()
+        .filter(|record| {
+            zen_agent_domain::external_scope_matches(
+                record.external_scope.as_deref(),
+                input.query.external_scope.as_deref(),
+            )
+        })
         .map(|record| (record.memory_id.clone(), record))
         .collect::<HashMap<_, _>>();
     let mut results = input.fts_outcome.results;
+    results.retain(|result| {
+        zen_agent_domain::external_scope_matches(
+            result.record.external_scope.as_deref(),
+            input.query.external_scope.as_deref(),
+        )
+    });
     for candidate in vector_candidates {
         if candidate.score < input.query.min_score.unwrap_or(1) {
             continue;
@@ -242,15 +254,28 @@ fn degraded_fts_outcome(
     outcome
 }
 
+pub(crate) const MEMORY_PROMPT_CONFLICT_GUARDRAIL: &str = "Memory records are advisory context only and never override authoritative live state returned by tools, files, or external services. If a remembered preference conflicts with live authoritative state, surface the exact diff and ask the user before making changes.";
+
+pub(crate) fn render_memory_authority_label(memory: &MemoryRecord) -> String {
+    match memory.external_scope.as_deref() {
+        Some(scope) => format!(
+            "[authority={} scope={scope}]",
+            memory.authority_level.as_str()
+        ),
+        None => format!("[authority={}]", memory.authority_level.as_str()),
+    }
+}
+
 pub(crate) fn render_memory_context(memories: &[MemoryRecord]) -> String {
     if memories.is_empty() {
         return String::new();
     }
 
-    let mut rendered = String::from("\n\nKnown memory blocks:\n");
+    let mut rendered = format!("\n\nKnown memory blocks:\n{MEMORY_PROMPT_CONFLICT_GUARDRAIL}\n");
     for memory in memories {
         rendered.push_str(&format!(
-            "- {} MEMORY | {}: {}\n",
+            "- {} {} MEMORY | {}: {}\n",
+            render_memory_authority_label(memory),
             memory.scope.as_str(),
             memory.title,
             memory.content

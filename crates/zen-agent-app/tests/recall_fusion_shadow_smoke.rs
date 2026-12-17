@@ -206,6 +206,7 @@ fn request() -> RecallChannelRequest {
         workspace_id: "default".to_owned(),
         session_id: None,
         scopes: vec![MemoryScope::Workspace],
+        external_scope: None,
         prompt: "signal".to_owned(),
         limit: usize::MAX,
         char_budget: 1,

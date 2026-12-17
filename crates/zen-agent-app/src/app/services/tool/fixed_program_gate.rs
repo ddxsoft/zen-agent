@@ -17,9 +17,9 @@ use crate::{
         },
         fixed_program_admission::{
             fixed_program_display_command, match_subcommand_for_program, prepare_fixed_program,
-            scan_denied_flags, validate_model_argv, FixedProgramBuildContext,
-            FixedProgramContinuationBinding, FixedProgramInput, PreparedFixedProgram,
-            FIXED_PROGRAM_TOOL_NAME,
+            resolve_write_lock_key, scan_denied_flags, validate_model_argv,
+            FixedProgramBuildContext, FixedProgramContinuationBinding, FixedProgramInput,
+            PreparedFixedProgram, FIXED_PROGRAM_TOOL_NAME,
         },
         program_run_recovery::{
             enforce_write_repeat_reason, evaluate_recovery_guard, ProgramWriteScope,
@@ -303,10 +303,18 @@ impl ToolService {
                 read_session_grant_allowed: ingress.allows_reusable()
                     && reg.read_session_grant_allowed,
                 intent_id_override,
+                recovery_of: recovery.recovery_of().map(str::to_owned),
             },
         )?;
-        self.enforce_fixed_program_write_guards(&session, &reg.id, &prepared)
-            .await?;
+        let write_lock_key = resolve_write_lock_key(reg, &input.argv);
+        self.enforce_fixed_program_write_guards(
+            &session,
+            &reg.id,
+            &prepared,
+            &write_lock_key,
+            reg.max_concurrent_writes,
+        )
+        .await?;
         let execution_summary_override = build_fixed_program_approval_summary(
             reg,
             &snapshot.registry_digest,
@@ -629,10 +637,11 @@ impl ToolService {
 
     /// Write-only admission guards.
     ///
-    /// A `write` is rejected while another write for the same
-    /// `(workspace, session, program)` is in flight, and a `write` whose model
-    /// argv digest already succeeded in this scope requires an explicit
-    /// `repeat_reason`. `read` never reaches either guard.
+    /// A `write` is rejected while a conflicting write for the same
+    /// `(workspace, session, program)` skeleton is in flight (same resource
+    /// key, a global `"*"` lock, or the `max_concurrent_writes` ceiling), and a
+    /// `write` whose model argv digest already succeeded in this scope requires
+    /// an explicit `repeat_reason`. `read` never reaches either guard.
     ///
     /// `program_id` must be the resolved registry id (`reg.id`), not the raw
     /// input `program_id`, so the lock key and ledger scope always name the
@@ -642,19 +651,20 @@ impl ToolService {
         session: &zen_agent_domain::SessionRecord,
         program_id: &str,
         prepared: &PreparedFixedProgram,
+        write_lock_key: &str,
+        max_concurrent_writes: u32,
     ) -> Result<()> {
         if prepared.classification != ProgramSubcommandClass::Write {
             return Ok(());
         }
         let session_id = session.session_id.0.to_string();
-        anyhow::ensure!(
-            !self.deps.program_write_locks.is_write_in_flight(
-                &session.workspace_id,
-                &session_id,
-                program_id,
-            ),
-            "program.write_in_flight"
-        );
+        self.deps.program_write_locks.ensure_scoped_available(
+            &session.workspace_id,
+            &session_id,
+            program_id,
+            write_lock_key,
+            max_concurrent_writes.max(1) as usize,
+        )?;
         let store = self
             .deps
             .program_run_store
@@ -1126,6 +1136,13 @@ mod tests {
             output_inline_budget_bytes: 32 * 1024,
             program_output_offload_max_bytes: 16 * 1024 * 1024,
             trusted_session_eligible: false,
+            async_wakeup: zen_agent_domain::ProgramAsyncWakeupMode::NotifyOnly,
+            max_auto_resume_per_session: zen_agent_domain::DEFAULT_MAX_AUTO_RESUME_PER_SESSION,
+            write_lock_scope: zen_agent_domain::ProgramWriteLockScope::Program,
+            write_lock_arg_flags: Vec::new(),
+            max_concurrent_writes: zen_agent_domain::DEFAULT_MAX_CONCURRENT_WRITES,
+            trace_env: zen_agent_domain::ProgramTraceEnvSpec::default(),
+            pre_confirm_link: None,
         };
         let registry_digest = SecurityDigest::parse(
             "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
@@ -1154,6 +1171,7 @@ mod tests {
                 now: OffsetDateTime::now_utc(),
                 read_session_grant_allowed: true,
                 intent_id_override: None,
+                recovery_of: None,
             },
         )
         .expect("prepare oversize");

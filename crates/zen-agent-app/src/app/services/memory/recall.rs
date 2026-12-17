@@ -152,6 +152,7 @@ impl MemoryRecallToolRuntime for MemoryService {
             limit: args.limit,
             min_score: args.min_score,
             char_budget: args.char_budget,
+            external_scope: args.external_scope,
         };
         let mut query = build_on_demand_recall_query(&input, OffsetDateTime::now_utc())?;
         query.owner_id = session.owner_id;

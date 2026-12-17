@@ -1,6 +1,6 @@
 use anyhow::Result;
 
-use crate::args::OpsCommand;
+use crate::args::{OpsCommand, OpsMetricsCommand};
 
 use super::{CommandContext, CommandResult, DispatchRoute};
 
@@ -17,6 +17,7 @@ pub(crate) fn route(command: &OpsCommand) -> DispatchRoute {
         OpsCommand::Stewardship { .. } => "stewardship",
         OpsCommand::MemoryEvidence { .. } => "memory-evidence",
         OpsCommand::Memory { .. } => "memory",
+        OpsCommand::Metrics { .. } => "metrics",
     };
     DispatchRoute::new("ops", action)
 }
@@ -127,6 +128,39 @@ pub(crate) async fn dispatch_typed(context: &CommandContext, command: OpsCommand
             super::memory::evidence(context, workspace_id, goal_id, session_id, scope, limit).await
         }
         OpsCommand::Memory { command } => super::memory::dispatch_typed(context, command).await,
+        OpsCommand::Metrics { command } => match command {
+            OpsMetricsCommand::Export {
+                workspace,
+                session,
+                intent,
+                since,
+                until,
+                json,
+            } => {
+                let report = zen_agent_client::export_ops_metrics(
+                    context.client.endpoint().to_owned(),
+                    zen_agent_client::OpsMetricsFilter {
+                        workspace_id: workspace,
+                        session_id: session,
+                        intent_id: intent,
+                        since,
+                        until,
+                    },
+                )
+                .await
+                .map_err(|error| crate::output::CliError::from_client(&error))?;
+                let human = crate::output::format_ops_metrics(&report);
+                let legacy = if json {
+                    Some(
+                        crate::output::format_ops_metrics_json(&report)
+                            .map_err(super::map_anyhow_error)?,
+                    )
+                } else {
+                    None
+                };
+                super::snapshot_outcome(&report, human, legacy)
+            }
+        },
     }
 }
 

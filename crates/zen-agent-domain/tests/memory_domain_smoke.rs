@@ -266,6 +266,7 @@ fn memory_recall_query_validates_required_budget_and_scope_fields() {
         workspace_id: "default".to_owned(),
         session_id: None,
         scopes: vec![MemoryScope::User, MemoryScope::Workspace],
+        external_scope: None,
         prompt: "remember concise plans".to_owned(),
         limit: 8,
         char_budget: 2048,

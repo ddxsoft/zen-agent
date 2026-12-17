@@ -248,6 +248,21 @@ impl TrustedIngressContext {
         }
     }
 
+    /// Server-generated ingress for a controlled auto-resume wakeup turn.
+    ///
+    /// It never grants reusable local-history/tool authority and admits the
+    /// turn with ack-on-accept so the background terminal path only awaits
+    /// prompt admission (never the resumed turn itself).
+    pub(crate) fn program_wakeup(
+        restriction: zen_agent_domain::SessionAuthorityRestriction,
+    ) -> Self {
+        let mut context = Self::from_session_restriction(restriction);
+        context.local_reusable = false;
+        context.history_local_provenance = false;
+        context.acp_ack = true;
+        context
+    }
+
     pub(crate) fn approval_source(&self) -> zen_agent_domain::ApprovalSource {
         if self
             .origin

@@ -306,6 +306,7 @@ async fn v024_t32_remote_permission_does_not_relabel_local_backend() -> Result<(
             scopes: vec!["WORKSPACE".into()],
             limit: 1,
             min_score: Some(1),
+            external_scope: None,
             char_budget: 4096,
         })
         .await?;

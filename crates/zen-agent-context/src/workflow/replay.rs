@@ -320,7 +320,8 @@ pub fn project_transcript(events: &[RuntimeEventRecord]) -> Result<Vec<Transcrip
             | RuntimeEventKind::ProgramReconcileRequired
             | RuntimeEventKind::ProgramRunRecovered
             | RuntimeEventKind::ApprovalTrustAutoApproved
-            | RuntimeEventKind::SkillReferenceRead => {}
+            | RuntimeEventKind::SkillReferenceRead
+            | RuntimeEventKind::ProgramWakeupSuppressed => {}
             RuntimeEventKind::UserPromptSubmitted => {
                 let payload: UserPromptSubmittedPayload =
                     serde_json::from_str(&event.payload_json)?;

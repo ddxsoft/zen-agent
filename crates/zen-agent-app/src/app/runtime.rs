@@ -17,7 +17,67 @@ use crate::{
 
 #[derive(Clone, Debug)]
 pub struct ZenAgentApp {
-    architecture: RuntimeArchitecture,
+    architecture: std::sync::Arc<RuntimeArchitecture>,
+}
+
+struct WeakRuntimeAutoResumeHook {
+    architecture: std::sync::Weak<RuntimeArchitecture>,
+}
+
+#[async_trait::async_trait]
+impl crate::app::program_async_manager::ProgramAutoResumeHook for WeakRuntimeAutoResumeHook {
+    async fn deliver(
+        &self,
+        request: crate::app::program_async_manager::ProgramAutoResumeRequest,
+    ) -> anyhow::Result<()> {
+        let architecture = self
+            .architecture
+            .upgrade()
+            .ok_or_else(|| anyhow::anyhow!("program.wakeup_runtime_unavailable"))?;
+        submit_auto_resume_wakeup(architecture, request).await
+    }
+}
+
+async fn submit_auto_resume_wakeup(
+    architecture: std::sync::Arc<RuntimeArchitecture>,
+    request: crate::app::program_async_manager::ProgramAutoResumeRequest,
+) -> anyhow::Result<()> {
+    use crate::app::program_async_manager::render_wakeup_notices_context;
+    let session_uuid = uuid::Uuid::parse_str(&request.session_id)?;
+    let session_uuid = zen_agent_domain::SessionId(session_uuid);
+    let session = architecture
+        .feedback_sessions()
+        .get_session(&session_uuid)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("session.not_found"))?;
+    anyhow::ensure!(
+        session.workspace_id == request.workspace_id,
+        "session.scope_mismatch"
+    );
+    let restriction = architecture
+        .feedback_sessions()
+        .session_authority_restriction(&session_uuid)
+        .await?;
+    let ingress = crate::session::api::TrustedIngressContext::program_wakeup(restriction);
+    let prompt_text = render_wakeup_notices_context(std::slice::from_ref(&request.notice))
+        .ok_or_else(|| anyhow::anyhow!("program.wakeup_summary_unavailable"))?;
+    let input = crate::session::api::SubmitPromptInput {
+        session_id: request.session_id.clone(),
+        turn_id: None,
+        prompt_text,
+        skill_names: Vec::new(),
+    };
+    let arch_ref: &RuntimeArchitecture = architecture.as_ref();
+    let result = arch_ref
+        .submit_prompt_from_ingress(arch_ref, input, ingress)
+        .await?;
+    tracing::info!(
+        session_id = %request.session_id,
+        run_id = %request.notice.run_id,
+        task_id = %result.task_id,
+        "program auto_resume wakeup submitted"
+    );
+    Ok(())
 }
 
 impl ZenAgentApp {
@@ -208,15 +268,58 @@ impl ZenAgentApp {
         Ok(())
     }
     pub(crate) fn from_architecture(architecture: RuntimeArchitecture) -> Self {
+        let architecture = std::sync::Arc::new(architecture);
+        if let Some(manager) = architecture.program_async_manager() {
+            manager.set_auto_resume_hook_if_absent(std::sync::Arc::new(
+                WeakRuntimeAutoResumeHook {
+                    architecture: std::sync::Arc::downgrade(&architecture),
+                },
+            ));
+        }
         Self { architecture }
     }
 
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn set_program_auto_resume_hook_for_test(
+        &self,
+        hook: std::sync::Arc<
+            dyn Fn(crate::ProgramAutoResumeRequest) -> anyhow::Result<()> + Send + Sync,
+        >,
+    ) {
+        if let Some(manager) = self.architecture.program_async_manager() {
+            manager.set_auto_resume_hook(std::sync::Arc::new(
+                crate::app::program_async_manager::ClosureProgramAutoResumeHook::new(hook),
+            ));
+        }
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub async fn drain_program_wakeups_for_test(
+        &self,
+        session_id: &str,
+    ) -> anyhow::Result<Vec<crate::AsyncWakeupNotice>> {
+        let session_uuid = uuid::Uuid::parse_str(session_id)?;
+        let session = self
+            .architecture
+            .feedback_sessions()
+            .get_session(&zen_agent_domain::SessionId(session_uuid))
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("session.not_found"))?;
+        let manager = self
+            .architecture
+            .program_async_manager()
+            .ok_or_else(|| anyhow::anyhow!("program.async_manager_unavailable"))?;
+        Ok(manager.drain_pending_wakeups(&session.workspace_id, session_id))
+    }
+
     pub(crate) fn architecture(&self) -> &RuntimeArchitecture {
-        &self.architecture
+        self.architecture.as_ref()
     }
 
     pub(crate) fn architecture_mut(&mut self) -> &mut RuntimeArchitecture {
-        &mut self.architecture
+        std::sync::Arc::make_mut(&mut self.architecture)
     }
 
     pub fn tool_execution_gate(
@@ -767,6 +870,17 @@ impl ZenAgentApp {
             return Ok(Vec::new());
         };
         store.list_runs(filter).await
+    }
+
+    /// Exports the read-only `zen.ops.metrics/v1` unit-economics report.
+    pub async fn export_ops_metrics(
+        &self,
+        filter: zen_agent_domain::OpsMetricsFilter,
+    ) -> anyhow::Result<zen_agent_domain::OpsMetricsReport> {
+        self.architecture()
+            .ops_metrics_service()
+            .export_ops_metrics(filter)
+            .await
     }
 
     #[doc(hidden)]

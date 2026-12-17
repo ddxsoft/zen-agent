@@ -25,6 +25,8 @@ pub(crate) struct ModelMemoryRecallArgs {
     pub min_score: Option<u32>,
     #[serde(default = "model_recall_budget")]
     pub char_budget: usize,
+    #[serde(default)]
+    pub external_scope: Option<String>,
 }
 fn model_recall_budget() -> usize {
     4096
@@ -170,6 +172,8 @@ pub struct MemoryOnDemandRecallInput {
     pub limit: usize,
     pub min_score: Option<u32>,
     pub char_budget: usize,
+    #[serde(default)]
+    pub external_scope: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -240,6 +244,7 @@ pub fn build_on_demand_recall_query(
         workspace_id: input.workspace_id.trim().to_owned(),
         session_id,
         scopes,
+        external_scope: input.external_scope.clone(),
         prompt: query_text.to_owned(),
         limit: input.limit,
         char_budget: input.char_budget,
@@ -337,8 +342,20 @@ mod tests {
             scopes: vec!["USER".to_owned(), "WORKSPACE".to_owned()],
             limit: 5,
             min_score: Some(1),
+            external_scope: None,
             char_budget: 2048,
         }
+    }
+
+    #[test]
+    fn on_demand_recall_validates_and_passes_external_scope() {
+        let mut input = valid_input();
+        input.external_scope = Some("../escape".to_owned());
+        assert!(build_on_demand_recall_query(&input, OffsetDateTime::UNIX_EPOCH).is_err());
+        input.external_scope = Some("project:a".to_owned());
+        let query = build_on_demand_recall_query(&input, OffsetDateTime::UNIX_EPOCH)
+            .expect("valid external scope");
+        assert_eq!(query.external_scope.as_deref(), Some("project:a"));
     }
 
     #[test]

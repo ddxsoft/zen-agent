@@ -156,6 +156,7 @@ fn fused_recall_fixture() -> (MemoryRecallQuery, zen_agent_app::RecallFusionShad
         workspace_id: "workspace-m6".to_owned(),
         session_id: None,
         scopes: vec![MemoryScope::Workspace],
+        external_scope: None,
         prompt: "preserve qualified decision".to_owned(),
         limit: 4,
         char_budget: 1_024,

@@ -141,19 +141,32 @@ pub fn fixed_program_output_read_input_schema() -> Result<ToolInputSchema> {
 }
 
 /// Builds the model schema for `native.program.poll`, the bounded waiter over
-/// one managed asynchronous program handle owned by the calling session.
+/// one managed asynchronous program handle (or up to four via `handle_ids`)
+/// owned by the calling session.
 pub fn fixed_program_poll_input_schema() -> Result<ToolInputSchema> {
     ToolInputSchema::from_json_schema(json!({
         "type": "object",
         "additionalProperties": false,
-        "required": ["handle_id"],
         "properties": {
             "handle_id": {
                 "type": "string",
                 "minLength": 1,
                 "maxLength": 128,
                 "pattern": "^[A-Za-z0-9_-]+$",
-                "description": "Background handle id returned by a promoted native.program.run call."
+                "description": "Background handle id returned by a promoted native.program.run call. Provide exactly one of handle_id or handle_ids."
+            },
+            "handle_ids": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 4,
+                "uniqueItems": true,
+                "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128,
+                    "pattern": "^[A-Za-z0-9_-]+$"
+                },
+                "description": "Up to four background handle ids to wait on; returns as soon as any handle reaches a terminal state."
             },
             "wait_secs": {
                 "type": "integer",

@@ -24,11 +24,16 @@ use super::super::ToolService;
 
 /// Maximum accepted `handle_id` length, matching the port-side validation.
 const MAX_HANDLE_ID_BYTES: usize = 128;
+/// Maximum handles accepted by one `handle_ids` wait-any poll.
+const MAX_POLL_BATCH_HANDLES: usize = 4;
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct FixedProgramPollInput {
-    handle_id: String,
+    #[serde(default)]
+    handle_id: Option<String>,
+    #[serde(default)]
+    handle_ids: Option<Vec<String>>,
     #[serde(default)]
     wait_secs: Option<u64>,
 }
@@ -49,6 +54,31 @@ fn validate_handle_id(handle_id: &str) -> Result<()> {
         "program.handle_invalid"
     );
     Ok(())
+}
+
+/// Resolves the poll input into either the single-handle or batch wait form.
+/// Returns `(handle_ids, is_batch)`; missing/both-duplicate arguments fail with
+/// `program.input_invalid`.
+fn resolve_poll_handles(input: &FixedProgramPollInput) -> Result<(Vec<String>, bool)> {
+    match (&input.handle_id, &input.handle_ids) {
+        (Some(handle_id), None) => {
+            validate_handle_id(handle_id)?;
+            Ok((vec![handle_id.clone()], false))
+        }
+        (None, Some(handle_ids)) => {
+            anyhow::ensure!(
+                !handle_ids.is_empty() && handle_ids.len() <= MAX_POLL_BATCH_HANDLES,
+                "program.input_invalid"
+            );
+            let mut seen = std::collections::HashSet::with_capacity(handle_ids.len());
+            for handle_id in handle_ids {
+                validate_handle_id(handle_id)?;
+                anyhow::ensure!(seen.insert(handle_id.as_str()), "program.input_invalid");
+            }
+            Ok((handle_ids.clone(), true))
+        }
+        _ => Err(anyhow!("program.input_invalid")),
+    }
 }
 
 impl ToolService {
@@ -72,7 +102,9 @@ impl ToolService {
     }
 
     /// Serves `native.program.poll`: one bounded wait over a handle owned by the
-    /// calling session, with the newest redacted progress lines.
+    /// calling session, with the newest redacted progress lines. Passing
+    /// `handle_ids` waits on up to four handles and returns as soon as any one
+    /// reaches a terminal state.
     pub(crate) async fn execute_program_poll(
         &self,
         session: &SessionRecord,
@@ -81,47 +113,94 @@ impl ToolService {
         self.ensure_fixed_program_control_allowed(session).await?;
         let input: FixedProgramPollInput =
             serde_json::from_str(input_json).map_err(|_| anyhow!("program.input_invalid"))?;
-        validate_handle_id(&input.handle_id)?;
+        let (handles, is_batch) = resolve_poll_handles(&input)?;
         let wait_secs = input
             .wait_secs
             .unwrap_or(DEFAULT_POLL_WAIT_SECS)
             .min(MAX_POLL_WAIT_SECS);
         let workspace_id = session.workspace_id.clone();
         let session_id = session.session_id.0.to_string();
-        let polled = self
-            .deps
-            .program_async_manager
-            .poll_handle(&workspace_id, &session_id, &input.handle_id, wait_secs)
-            .await?;
-        let payload = match polled {
-            AsyncProgramPollResult::Running {
-                handle_id,
-                run_id,
-                elapsed_ms,
-                progress_tail,
-                throttled,
-            } => serde_json::json!({
-                "contract_kind": "fixed_program_poll/v1",
-                "outcome": "running",
-                "handle_id": handle_id,
-                "run_id": run_id,
-                "elapsed_ms": elapsed_ms,
-                "progress_tail": progress_tail,
-                "throttled": throttled,
-                "content_trust": "untrusted_external_tool_output",
-            }),
-            AsyncProgramPollResult::Finished { result_json } => {
-                // The terminal projection is handed back verbatim so the model
-                // sees exactly the documented `fixed_program_result/v1` shape.
-                let result = serde_json::from_str::<serde_json::Value>(&result_json)
-                    .unwrap_or(serde_json::Value::String(result_json));
-                serde_json::json!({
-                    "contract_kind": "fixed_program_poll/v1",
-                    "outcome": "finished",
-                    "handle_id": input.handle_id,
-                    "result": result,
-                    "content_trust": "untrusted_external_tool_output",
+        let payload = if is_batch {
+            let snapshot = self
+                .deps
+                .program_async_manager
+                .poll_handles_wait_any(&workspace_id, &session_id, &handles, wait_secs)
+                .await?;
+            let completed = snapshot
+                .completed
+                .iter()
+                .map(|entry| {
+                    let mut item = serde_json::json!({
+                        "handle_id": entry.handle_id,
+                        "run_id": entry.run_id,
+                    });
+                    if let Some(result_json) = entry.result_json.as_deref() {
+                        item["result"] = serde_json::from_str::<serde_json::Value>(result_json)
+                            .unwrap_or(serde_json::Value::String(result_json.to_owned()));
+                    }
+                    if let Some(error) = entry.error.as_deref() {
+                        item["error"] = serde_json::Value::String(error.to_owned());
+                    }
+                    item
                 })
+                .collect::<Vec<_>>();
+            let running = snapshot
+                .running
+                .iter()
+                .map(|entry| {
+                    serde_json::json!({
+                        "handle_id": entry.handle_id,
+                        "run_id": entry.run_id,
+                        "elapsed_ms": entry.elapsed_ms,
+                        "progress_tail": entry.progress_tail,
+                        "throttled": entry.throttled,
+                    })
+                })
+                .collect::<Vec<_>>();
+            serde_json::json!({
+                "contract_kind": "fixed_program_poll_batch/v1",
+                "outcome": if snapshot.completed.is_empty() { "running" } else { "finished" },
+                "completed": completed,
+                "running": running,
+                "content_trust": "untrusted_external_tool_output",
+            })
+        } else {
+            let handle_id = &handles[0];
+            let polled = self
+                .deps
+                .program_async_manager
+                .poll_handle(&workspace_id, &session_id, handle_id, wait_secs)
+                .await?;
+            match polled {
+                AsyncProgramPollResult::Running {
+                    handle_id,
+                    run_id,
+                    elapsed_ms,
+                    progress_tail,
+                    throttled,
+                } => serde_json::json!({
+                    "contract_kind": "fixed_program_poll/v1",
+                    "outcome": "running",
+                    "handle_id": handle_id,
+                    "run_id": run_id,
+                    "elapsed_ms": elapsed_ms,
+                    "progress_tail": progress_tail,
+                    "throttled": throttled,
+                    "content_trust": "untrusted_external_tool_output",
+                }),
+                AsyncProgramPollResult::Finished { result_json } => {
+                    // The terminal projection is handed back verbatim so the model
+                    // sees exactly the documented `fixed_program_result/v1` shape.
+                    let result = serde_json::from_str::<serde_json::Value>(&result_json)
+                        .unwrap_or(serde_json::Value::String(result_json));
+                    serde_json::json!({
+                        "contract_kind": "fixed_program_poll/v1",
+                        "outcome": "finished",
+                        "handle_id": handle_id,
+                        "result": result,
+                        "content_trust": "untrusted_external_tool_output",
+                    })
+                }
             }
         };
         Ok(ToolExecutionResult::succeeded(payload.to_string()))
