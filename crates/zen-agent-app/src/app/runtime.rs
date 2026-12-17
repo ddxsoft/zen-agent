@@ -20,6 +20,24 @@ pub struct ZenAgentApp {
     architecture: std::sync::Arc<RuntimeArchitecture>,
 }
 
+struct WeakRuntimeAutoResumeHook {
+    architecture: std::sync::Weak<RuntimeArchitecture>,
+}
+
+#[async_trait::async_trait]
+impl crate::app::program_async_manager::ProgramAutoResumeHook for WeakRuntimeAutoResumeHook {
+    async fn deliver(
+        &self,
+        request: crate::app::program_async_manager::ProgramAutoResumeRequest,
+    ) -> anyhow::Result<()> {
+        let architecture = self
+            .architecture
+            .upgrade()
+            .ok_or_else(|| anyhow::anyhow!("program.wakeup_runtime_unavailable"))?;
+        submit_auto_resume_wakeup(architecture, request).await
+    }
+}
+
 async fn submit_auto_resume_wakeup(
     architecture: std::sync::Arc<RuntimeArchitecture>,
     request: crate::app::program_async_manager::ProgramAutoResumeRequest,
@@ -40,8 +58,7 @@ async fn submit_auto_resume_wakeup(
         .feedback_sessions()
         .session_authority_restriction(&session_uuid)
         .await?;
-    let ingress =
-        crate::session::api::TrustedIngressContext::from_session_restriction(restriction);
+    let ingress = crate::session::api::TrustedIngressContext::program_wakeup(restriction);
     let prompt_text = render_wakeup_notices_context(std::slice::from_ref(&request.notice))
         .ok_or_else(|| anyhow::anyhow!("program.wakeup_summary_unavailable"))?;
     let input = crate::session::api::SubmitPromptInput {
@@ -253,29 +270,27 @@ impl ZenAgentApp {
     pub(crate) fn from_architecture(architecture: RuntimeArchitecture) -> Self {
         let architecture = std::sync::Arc::new(architecture);
         if let Some(manager) = architecture.program_async_manager() {
-            let weak = std::sync::Arc::downgrade(&architecture);
-            manager.set_auto_resume_hook(std::sync::Arc::new(move |request| {
-                let Some(architecture) = weak.upgrade() else {
-                    return;
-                };
-                tokio::spawn(async move {
-                    if let Err(error) = submit_auto_resume_wakeup(architecture, request).await {
-                        tracing::warn!(
-                            error = %error,
-                            "program auto_resume wakeup prompt failed"
-                        );
-                    }
-                });
-            }));
+            manager.set_auto_resume_hook_if_absent(std::sync::Arc::new(
+                WeakRuntimeAutoResumeHook {
+                    architecture: std::sync::Arc::downgrade(&architecture),
+                },
+            ));
         }
         Self { architecture }
     }
 
     #[cfg(any(test, feature = "test-support"))]
     #[doc(hidden)]
-    pub fn set_program_auto_resume_hook_for_test(&self, hook: crate::ProgramAutoResumeHook) {
+    pub fn set_program_auto_resume_hook_for_test(
+        &self,
+        hook: std::sync::Arc<
+            dyn Fn(crate::ProgramAutoResumeRequest) -> anyhow::Result<()> + Send + Sync,
+        >,
+    ) {
         if let Some(manager) = self.architecture.program_async_manager() {
-            manager.set_auto_resume_hook(hook);
+            manager.set_auto_resume_hook(std::sync::Arc::new(
+                crate::app::program_async_manager::ClosureProgramAutoResumeHook::new(hook),
+            ));
         }
     }
 

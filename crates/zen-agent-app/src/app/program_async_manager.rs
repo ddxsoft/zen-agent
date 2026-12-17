@@ -176,7 +176,30 @@ pub struct ProgramAutoResumeRequest {
     pub notice: AsyncWakeupNotice,
 }
 
-pub type ProgramAutoResumeHook = Arc<dyn Fn(ProgramAutoResumeRequest) + Send + Sync>;
+/// Asynchronous delivery hook for one controlled auto-resume turn. The hook
+/// must return `Ok(())` only after the resume turn was actually admitted.
+#[async_trait::async_trait]
+pub trait ProgramAutoResumeHook: Send + Sync {
+    async fn deliver(&self, request: ProgramAutoResumeRequest) -> Result<()>;
+}
+
+/// Adapter turning a synchronous test/embedder callback into a hook.
+pub struct ClosureProgramAutoResumeHook {
+    handler: Arc<dyn Fn(ProgramAutoResumeRequest) -> Result<()> + Send + Sync>,
+}
+
+impl ClosureProgramAutoResumeHook {
+    pub fn new(handler: Arc<dyn Fn(ProgramAutoResumeRequest) -> Result<()> + Send + Sync>) -> Self {
+        Self { handler }
+    }
+}
+
+#[async_trait::async_trait]
+impl ProgramAutoResumeHook for ClosureProgramAutoResumeHook {
+    async fn deliver(&self, request: ProgramAutoResumeRequest) -> Result<()> {
+        (self.handler)(request)
+    }
+}
 
 /// Snapshot of session eligibility / occupancy for wakeup gate evaluation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -306,6 +329,10 @@ pub(crate) struct ProgramAsyncRunSpec {
     pub observer: Option<zen_agent_adapters::ProgramExecutionObserverGuard>,
     /// Newest redacted progress lines, written by the continuation's forwarder.
     pub progress: Arc<StdMutex<VecDeque<String>>>,
+    /// Set once the submit path commits to promotion, so a run that finishes
+    /// after the wait window (even before handle registration) still wakes up,
+    /// while a run that finished inside the foreground window never does.
+    pub promoted_marker: Arc<AtomicBool>,
 }
 
 /// Result of one `submit_or_promote` call.
@@ -565,7 +592,7 @@ pub(crate) struct ProgramAsyncRunManager {
     /// lets a reservation release itself in `Drop` without blocking a runtime
     /// thread.
     state: StdMutex<ManagerState>,
-    auto_resume_hook: StdMutex<Option<ProgramAutoResumeHook>>,
+    auto_resume_hook: StdMutex<Option<Arc<dyn ProgramAutoResumeHook>>>,
 }
 
 impl Default for ProgramAsyncRunManager {
@@ -582,11 +609,26 @@ impl ProgramAsyncRunManager {
         }
     }
 
-    pub(crate) fn set_auto_resume_hook(&self, hook: ProgramAutoResumeHook) {
+    pub(crate) fn set_auto_resume_hook(&self, hook: Arc<dyn ProgramAutoResumeHook>) {
         *self
             .auto_resume_hook
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(hook);
+    }
+
+    /// Installs the hook only when none is present, so a cloned app wrapper can
+    /// never replace the canonical hook with a short-lived weak reference.
+    pub(crate) fn set_auto_resume_hook_if_absent(
+        &self,
+        hook: Arc<dyn ProgramAutoResumeHook>,
+    ) {
+        let mut slot = self
+            .auto_resume_hook
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if slot.is_none() {
+            *slot = Some(hook);
+        }
     }
 
     fn has_auto_resume_hook(&self) -> bool {
@@ -596,33 +638,38 @@ impl ProgramAsyncRunManager {
             .is_some()
     }
 
-    pub(crate) fn deliver_auto_resume(&self, request: ProgramAutoResumeRequest) -> bool {
+    pub(crate) async fn deliver_auto_resume(
+        &self,
+        request: ProgramAutoResumeRequest,
+    ) -> Result<()> {
         let hook = self
             .auto_resume_hook
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .clone();
-        match hook {
-            Some(hook) => {
-                hook(request);
-                true
-            }
-            None => false,
-        }
+            .clone()
+            .ok_or_else(|| anyhow!("program.wakeup_hook_unavailable"))?;
+        hook.deliver(request).await
     }
 
-    /// Returns whether a handle id is currently registered (live or tombstone)
-    /// for the exact session scope.
-    pub(crate) fn is_handle_registered(
+    /// Releases an auto-resume budget/idempotency reservation when delivery
+    /// failed, so the wakeup can downgrade into the notify-only queue and the
+    /// session budget is not consumed by an undelivered turn.
+    pub(crate) fn rollback_auto_resume_reservation(
         &self,
         workspace_id: &str,
         session_id: &str,
-        handle_id: &str,
-    ) -> bool {
-        let state = self.lock_state();
-        state.handles.get(handle_id).is_some_and(|entry| {
-            entry.workspace_id == workspace_id && entry.session_id == session_id
-        })
+        run_id: &str,
+    ) {
+        let mut state = self.lock_state();
+        if state.wakeups.auto_resumed_runs.remove(run_id) {
+            let key = (workspace_id.to_owned(), session_id.to_owned());
+            if let Some(count) = state.wakeups.auto_resume_counts.get_mut(&key) {
+                *count = count.saturating_sub(1);
+                if *count == 0 {
+                    state.wakeups.auto_resume_counts.remove(&key);
+                }
+            }
+        }
     }
 
     /// Marks a terminal run as handled exactly once; duplicate terminal reports
@@ -852,6 +899,7 @@ impl ProgramAsyncRunManager {
             write_lock,
             observer,
             progress,
+            promoted_marker,
         } = spec;
         let key = (workspace_id.clone(), session_id.clone());
 
@@ -902,7 +950,11 @@ impl ProgramAsyncRunManager {
         }
 
         // 2) Promote without holding the pool lock: a slow ledger write must not
-        //    serialize unrelated poll/cancel calls.
+        //    serialize unrelated poll/cancel calls. The run now belongs to the
+        //    background-handle contract: mark promotion intent immediately so a
+        //    terminal wakeup is never lost even if the run finishes before the
+        //    handle registration below.
+        promoted_marker.store(true, Ordering::SeqCst);
         let promotion = match store.as_ref() {
             Some(store) => {
                 store
@@ -1165,11 +1217,17 @@ impl ProgramAsyncRunManager {
             for handle_id in handle_ids {
                 let entry = state
                     .handles
-                    .get_mut(handle_id)
+                    .get(handle_id)
                     .ok_or_else(|| anyhow!("program.handle_not_found"))?;
                 if entry.workspace_id != workspace_id || entry.session_id != session_id {
                     return Err(anyhow!("program.handle_not_found"));
                 }
+            }
+            for handle_id in handle_ids {
+                let entry = state
+                    .handles
+                    .get_mut(handle_id)
+                    .expect("every handle id was validated above");
                 let mut handle_delay = Duration::ZERO;
                 if wait_secs == 0 {
                     let minimum = Duration::from_millis(MIN_POLL_ZERO_INTERVAL_MS);
@@ -1851,6 +1909,7 @@ mod tests {
             write_lock: None,
             observer: None,
             progress: Arc::new(Mutex::new(VecDeque::new())),
+            promoted_marker: Arc::new(AtomicBool::new(false)),
         }
     }
 
@@ -2702,7 +2761,9 @@ mod tests {
             "auto_resume fails closed when no resume hook is installed"
         );
 
-        manager.set_auto_resume_hook(Arc::new(|_request: ProgramAutoResumeRequest| {}));
+        manager.set_auto_resume_hook(Arc::new(ClosureProgramAutoResumeHook::new(Arc::new(
+            |_request: ProgramAutoResumeRequest| Ok(()),
+        ))));
 
         let mut notify_only = base();
         notify_only.wakeup_mode = ProgramAsyncWakeupMode::NotifyOnly;
@@ -2787,6 +2848,67 @@ mod tests {
     }
 
     #[test]
+    fn auto_resume_hook_install_is_sticky_and_reservation_rolls_back() {
+        let manager = ProgramAsyncRunManager::new();
+        let deliveries = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let first = deliveries.clone();
+        manager.set_auto_resume_hook_if_absent(Arc::new(ClosureProgramAutoResumeHook::new(
+            Arc::new(move |_request: ProgramAutoResumeRequest| {
+                first.fetch_add(1, Ordering::SeqCst);
+                Ok(())
+            }),
+        )));
+        // A second installer (e.g. a cloned app wrapper) must not overwrite it.
+        manager.set_auto_resume_hook_if_absent(Arc::new(ClosureProgramAutoResumeHook::new(
+            Arc::new(|_request: ProgramAutoResumeRequest| Ok(())),
+        )));
+        let input = AutoResumeGateInput {
+            wakeup_mode: ProgramAsyncWakeupMode::AutoResume,
+            workspace_id: "ws".to_owned(),
+            session_id: "s1".to_owned(),
+            run_id: "run_rollback".to_owned(),
+            max_auto_resume_per_session: 1,
+            session_eligible: true,
+            outcome: ProgramOutcome::Succeeded,
+            has_stop_directive: false,
+            session_busy_or_pending_approval: false,
+        };
+        assert_eq!(
+            manager.evaluate_auto_resume_gate(input.clone()),
+            AutoResumeGateDecision::Allow
+        );
+        let notice = AsyncWakeupNotice::new(
+            "run_rollback",
+            "handle_rollback",
+            "prog",
+            "sub",
+            ProgramOutcome::Succeeded,
+            false,
+            "2026-12-17T00:00:00Z".to_owned(),
+        );
+        let request = ProgramAutoResumeRequest {
+            workspace_id: "ws".to_owned(),
+            session_id: "s1".to_owned(),
+            notice,
+        };
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime")
+            .block_on(manager.deliver_auto_resume(request))
+            .expect("sticky hook must still deliver");
+        assert_eq!(deliveries.load(Ordering::SeqCst), 1);
+
+        manager.rollback_auto_resume_reservation("ws", "s1", "run_rollback");
+        // The failed delivery must release both the run id and the budget.
+        assert_eq!(
+            manager.evaluate_auto_resume_gate(input),
+            AutoResumeGateDecision::Allow,
+            "rolled back reservation must be reusable"
+        );
+    }
+
+    #[test]
     fn pending_wakeup_queue_evicts_oldest_fifo_and_drains_clean() {
         let manager = ProgramAsyncRunManager::new();
         for index in 0..(MAX_PENDING_WAKEUPS_PER_SESSION + 2) {
@@ -2824,5 +2946,55 @@ mod tests {
         assert_eq!(parsed["content_trust"], "untrusted_external_tool_output");
         assert_eq!(parsed["wakeup_notices"].as_array().map(Vec::len), Some(notices.len()));
         assert!(render_wakeup_notices_context(&[]).is_none());
+    }
+
+    #[tokio::test]
+    async fn poll_handles_wait_any_rejects_foreign_handles_atomically() -> Result<()> {
+        let manager = ProgramAsyncRunManager::new();
+        let outcome = manager
+            .submit_or_promote(spec("run_foreign"), 0, |token| {
+                Box::pin(async move {
+                    token.cancelled().await;
+                    Ok(INTERRUPTED_JSON.to_owned())
+                })
+            })
+            .await?;
+        let handle_id = running_handle(&outcome).0.to_owned();
+
+        for (workspace_id, session_id) in [
+            ("ws-other", "session-async"),
+            ("ws-async", "session-other"),
+        ] {
+            let error = manager
+                .poll_handles_wait_any(workspace_id, session_id, &[handle_id.clone()], 10)
+                .await
+                .expect_err("cross-session batch poll must fail closed");
+            assert!(error.to_string().contains("program.handle_not_found"));
+        }
+        let error = manager
+            .poll_handles_wait_any(
+                "ws-async",
+                "session-async",
+                &[handle_id.clone(), "handle_missing".to_owned()],
+                0,
+            )
+            .await
+            .expect_err("an invalid batch must fail as a whole");
+        assert!(error.to_string().contains("program.handle_not_found"));
+
+        // The rejected batch must not have consumed the zero-wait throttle for
+        // the valid earlier handle.
+        let snapshot = manager
+            .poll_handles_wait_any("ws-async", "session-async", &[handle_id], 0)
+            .await?;
+        assert_eq!(snapshot.running.len(), 1);
+        assert!(
+            !snapshot.running[0].throttled,
+            "a rejected batch must not mutate throttle state of valid handles"
+        );
+        manager
+            .drain_session_handles("ws-async", "session-async")
+            .await?;
+        Ok(())
     }
 }

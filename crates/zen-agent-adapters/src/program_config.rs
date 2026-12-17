@@ -590,6 +590,28 @@ fn validate_program_entry(
         }
     }
 
+    for flag in &entry.denied_flags {
+        if flag.is_empty()
+            || flag.len() > 128
+            || flag.trim() != flag
+            || flag.chars().any(char::is_control)
+            || flag.contains('=')
+        {
+            return Err(fail(
+                "program.config.denied_flags_incomplete",
+                "denied_flags entries must be trimmed, control-free flag names",
+            ));
+        }
+    }
+    for mandatory in MANDATORY_DENIED_FLAGS {
+        if !entry.denied_flags.iter().any(|flag| flag == mandatory) {
+            return Err(fail(
+                "program.config.denied_flags_incomplete",
+                &format!("denied_flags is missing mandatory flag {mandatory}"),
+            ));
+        }
+    }
+
     // v0.30.4 async push wakeup mode and per-session auto-resume budget.
     let async_wakeup = match entry.async_wakeup.as_deref() {
         None | Some("notify_only") => ProgramAsyncWakeupMode::NotifyOnly,
@@ -643,11 +665,13 @@ fn validate_program_entry(
             "max_concurrent_writes above 1 requires write_lock_scope = 'arg_key'",
         ));
     }
+    let mut seen_write_lock_flags = BTreeSet::new();
     for flag in &entry.write_lock_arg_flags {
         if flag.is_empty()
             || flag.len() > 128
             || flag.trim() != flag
             || flag.chars().any(char::is_control)
+            || flag.chars().any(char::is_whitespace)
             || flag.contains('=')
             || !flag.starts_with('-')
             || flag == "-"
@@ -656,6 +680,12 @@ fn validate_program_entry(
             return Err(fail(
                 "program.config.write_lock_invalid",
                 "write_lock_arg_flags entries must be trimmed, control-free flag names starting with '-'",
+            ));
+        }
+        if !seen_write_lock_flags.insert(flag.clone()) {
+            return Err(fail(
+                "program.config.write_lock_invalid",
+                "write_lock_arg_flags contains a duplicate flag",
             ));
         }
         if entry
@@ -704,28 +734,6 @@ fn validate_program_entry(
             "program.config.output_offload_invalid",
             "output_inline_budget_bytes must not exceed program_output_offload_max_bytes",
         ));
-    }
-
-    for flag in &entry.denied_flags {
-        if flag.is_empty()
-            || flag.len() > 128
-            || flag.trim() != flag
-            || flag.chars().any(char::is_control)
-            || flag.contains('=')
-        {
-            return Err(fail(
-                "program.config.denied_flags_incomplete",
-                "denied_flags entries must be trimmed, control-free flag names",
-            ));
-        }
-    }
-    for mandatory in MANDATORY_DENIED_FLAGS {
-        if !entry.denied_flags.iter().any(|flag| flag == mandatory) {
-            return Err(fail(
-                "program.config.denied_flags_incomplete",
-                &format!("denied_flags is missing mandatory flag {mandatory}"),
-            ));
-        }
     }
 
     if entry.prepend_args.len() > MAX_PREPEND_ARGS {

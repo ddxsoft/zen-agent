@@ -306,7 +306,8 @@ pub use app::core_types::{
 #[cfg(any(test, feature = "test-support"))]
 #[doc(hidden)]
 pub use app::program_async_manager::{
-    AsyncWakeupNotice, ProgramAutoResumeHook, ProgramAutoResumeRequest,
+    AsyncWakeupNotice, ClosureProgramAutoResumeHook, ProgramAutoResumeHook,
+    ProgramAutoResumeRequest,
 };
 pub use app::recall_rollout::{
     resolve_recall_runtime_decision, RecallProductionPath, RecallRuntimeDecision,

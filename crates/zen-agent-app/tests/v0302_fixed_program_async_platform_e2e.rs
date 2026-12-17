@@ -2487,8 +2487,9 @@ async fn e2e_v0304_async_notify_only_queues_wakeup_notice_without_auto_resume() 
     let resume_calls = Arc::new(AtomicUsize::new(0));
     let calls = resume_calls.clone();
     app.set_program_auto_resume_hook_for_test(Arc::new(
-        move |_request: ProgramAutoResumeRequest| {
+        move |_request: ProgramAutoResumeRequest| -> Result<()> {
             calls.fetch_add(1, Ordering::SeqCst);
+            Ok(())
         },
     ));
 
@@ -2601,8 +2602,9 @@ async fn e2e_v0304_async_auto_resume_respects_all_six_safety_gates() -> Result<(
     let resume_requests = Arc::new(Mutex::new(Vec::<ProgramAutoResumeRequest>::new()));
     let recorded = resume_requests.clone();
     app.set_program_auto_resume_hook_for_test(Arc::new(
-        move |request: ProgramAutoResumeRequest| {
+        move |request: ProgramAutoResumeRequest| -> Result<()> {
             recorded.lock().expect("resume lock").push(request);
+            Ok(())
         },
     ));
 
@@ -2885,5 +2887,100 @@ async fn e2e_v0304_arg_key_parallel_writes_and_wait_any_poll() -> Result<()> {
     let finish_b_out = finish_b.output();
     assert_eq!(finish_b_out["outcome"], "finished", "{finish_b_out}");
     assert_eq!(finish_b_out["result"]["outcome"], "succeeded");
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn e2e_v0304_auto_resume_delivery_failure_downgrades_and_releases_budget() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let bin_dir = dir.path().join("bin");
+    let workspace = dir.path().join("workspace");
+    let profile_dir = dir.path().join("profile");
+    let db_dir = dir.path().join("db");
+    std::fs::create_dir_all(&bin_dir)?;
+    std::fs::create_dir_all(&profile_dir)?;
+    let exe = copy_fixture(compiled_fake_anim(), &bin_dir, "anim");
+    let sha = sha256_file_hex(&exe);
+    let mut toml_text = String::new();
+    for section in ["anim-fail", "anim-after"] {
+        toml_text.push_str(&anim_program_toml(
+            &AnimConfig::new(section, "Wakeup Failure Anim").auto_resume(1),
+            &exe,
+            &sha,
+        ));
+    }
+    std::fs::write(profile_dir.join("programs.toml"), toml_text)?;
+    assert_registry_ok(&profile_dir);
+
+    let app = build_personal_app(
+        &db_dir,
+        &profile_dir,
+        &workspace,
+        InMemoryProtectedSecretBackend::default(),
+        None,
+    )
+    .await?;
+    let session = app.session().start_session().await?;
+    let ingress = local_ingress();
+
+    let attempts = Arc::new(AtomicUsize::new(0));
+    let attempt_counter = attempts.clone();
+    app.set_program_auto_resume_hook_for_test(Arc::new(
+        move |_request: ProgramAutoResumeRequest| -> Result<()> {
+            attempt_counter.fetch_add(1, Ordering::SeqCst);
+            Err(anyhow!("prompt.turn_busy: simulated admission race"))
+        },
+    ));
+
+    let (_, run_fail) = promote_background_write(
+        &app,
+        &session.session_id,
+        ingress.clone(),
+        "anim-fail",
+        json!(["shot", "generate", "--hang-ms", "1500"]),
+    )
+    .await?;
+    assert_auto_resume_suppressed(
+        &app,
+        &session.session_id,
+        &run_fail,
+        "wakeup.session_busy_or_pending_approval",
+    )
+    .await?;
+    assert_eq!(attempts.load(Ordering::SeqCst), 1);
+    let queued = app.drain_program_wakeups_for_test(&session.session_id).await?;
+    assert_eq!(queued.len(), 1, "failed delivery must queue the notice: {queued:?}");
+    assert_eq!(queued[0].run_id, run_fail);
+
+    // The failed delivery released the session budget, so a later successful
+    // auto-resume still fits within max_auto_resume_per_session = 1.
+    let delivered = Arc::new(AtomicUsize::new(0));
+    let delivered_counter = delivered.clone();
+    app.set_program_auto_resume_hook_for_test(Arc::new(
+        move |_request: ProgramAutoResumeRequest| -> Result<()> {
+            delivered_counter.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        },
+    ));
+    let (_, run_after) = promote_background_write(
+        &app,
+        &session.session_id,
+        ingress,
+        "anim-after",
+        json!(["shot", "generate", "--hang-ms", "1500"]),
+    )
+    .await?;
+    let finished = wait_for_finished_payload(&app, &session.session_id, &run_after).await?;
+    assert_eq!(
+        finished["wakeup_disposition"], "auto_resumed",
+        "budget must be available after the failed delivery rolled back: {finished}"
+    );
+    assert_eq!(delivered.load(Ordering::SeqCst), 1);
+    assert!(
+        app.drain_program_wakeups_for_test(&session.session_id)
+            .await?
+            .is_empty(),
+        "auto_resumed delivery must not queue a notice"
+    );
     Ok(())
 }
