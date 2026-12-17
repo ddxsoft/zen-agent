@@ -424,6 +424,9 @@ fn contains_secret_like_value(value: &str) -> bool {
         || lower.contains("access_token=")
         || lower.contains("bearer ")
         || lower.contains("sk-")
+        || lower.contains("ossaccesskeyid=")
+        || lower.contains("x-amz-signature=")
+        || lower.contains("signature=")
 }
 
 fn animation_cli_envelope(parsed: &serde_json::Value) -> Option<String> {

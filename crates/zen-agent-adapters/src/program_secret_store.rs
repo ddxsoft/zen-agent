@@ -93,10 +93,6 @@ pub fn redact_sensitive_bytes(
         return (bytes.to_vec(), 0);
     }
     let needles = collect_sorted_redaction_needles(secrets, env_values);
-    if needles.is_empty() {
-        return (bytes.to_vec(), 0);
-    }
-
     let mut out = Vec::with_capacity(bytes.len());
     let mut pos = 0;
     let mut count = 0;
@@ -112,6 +108,12 @@ pub fn redact_sensitive_bytes(
         } else {
             out.push(bytes[pos]);
             pos += 1;
+        }
+    }
+    if let Ok(text) = std::str::from_utf8(&out) {
+        let (redacted, url_count) = zen_agent_domain::redact_presigned_urls(text);
+        if url_count > 0 {
+            return (redacted.into_bytes(), count + url_count);
         }
     }
     (out, count)
@@ -395,5 +397,36 @@ mod tests {
         let resolver = ProtectedProgramSecretResolver::new(InMemoryProtectedSecretBackend::default());
         assert!(resolver.store_secret("animation.token", "abc\0def").await.is_err());
         assert!(resolver.store_secret("animation.token", "abc\ndef").await.is_err());
+    }
+}
+
+#[cfg(test)]
+mod presigned_url_tests {
+    use super::*;
+
+    #[test]
+    fn redact_sensitive_bytes_redacts_presigned_urls_without_secret_needles() {
+        let input = b"url=https://bucket.oss-cn-beijing.aliyuncs.com/shot3.mp4?OSSAccessKeyId=LTAI5tXXXX&Expires=1799999999&Signature=abc%2Fdef%3D&x-oss-process=video";
+        let env = BTreeMap::new();
+        let (out, count) = redact_sensitive_bytes(input, &[], &env);
+        let text = String::from_utf8(out.clone()).expect("utf8");
+        assert_eq!(count, 3);
+        assert_eq!(
+            text,
+            "url=https://bucket.oss-cn-beijing.aliyuncs.com/shot3.mp4?OSSAccessKeyId=[REDACTED]&Expires=[REDACTED]&Signature=[REDACTED]&x-oss-process=video"
+        );
+        let (again, second_count) = redact_sensitive_bytes(&out, &[], &env);
+        assert_eq!(again, out);
+        assert_eq!(second_count, 0);
+    }
+
+    #[test]
+    fn redact_sensitive_bytes_merges_literal_secret_and_presigned_url_counts() {
+        let input = b"token LITERAL_SECRET_VALUE https://alice:hunter2@media.internal/clip.mp4";
+        let env = BTreeMap::new();
+        let (out, count) = redact_sensitive_bytes(input, &["LITERAL_SECRET_VALUE"], &env);
+        let text = String::from_utf8(out).expect("utf8");
+        assert_eq!(count, 2);
+        assert_eq!(text, "token [REDACTED] https://[REDACTED]@media.internal/clip.mp4");
     }
 }

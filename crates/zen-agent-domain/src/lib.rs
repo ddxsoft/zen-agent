@@ -627,4 +627,4 @@ mod team_quotas;
 pub use team_quotas::*;
 
 mod credential_redaction;
-pub use credential_redaction::redact_credential_text;
+pub use credential_redaction::{redact_credential_text, redact_presigned_urls};
