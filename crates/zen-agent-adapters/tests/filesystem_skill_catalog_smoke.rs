@@ -3013,3 +3013,62 @@ async fn evaluation_snapshot_and_source_revisions_share_unified_fingerprints_and
     assert_eq!(updated_pkg.metadata.description, "Cached v2 updated");
     Ok(())
 }
+
+#[tokio::test]
+async fn root_schema_and_examples_json_are_classified_as_references_while_other_root_files_stay_other()
+-> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let pkg = dir.path().join("skills").join("quality-reviewer");
+    std::fs::create_dir_all(pkg.join("schemas"))?;
+    std::fs::create_dir_all(pkg.join("examples"))?;
+    std::fs::write(
+        pkg.join("SKILL.md"),
+        "---\nname: quality-reviewer\ndescription: Review shots\nversion: 0.8.0\ncategory: production\n---\n\nRead [input](input.schema.json).\n",
+    )?;
+    std::fs::write(pkg.join("input.schema.json"), r#"{"type":"object"}"#)?;
+    std::fs::write(pkg.join("output.schema.json"), r#"{"type":"object"}"#)?;
+    std::fs::write(pkg.join("examples.json"), r#"[{"id":"ex1"}]"#)?;
+    std::fs::write(pkg.join("schemas/extra.schema.json"), r#"{"type":"object"}"#)?;
+    std::fs::write(pkg.join("examples/case.md"), "# Case\n")?;
+    std::fs::write(pkg.join("notes.txt"), "private notes")?;
+    std::fs::write(pkg.join(".env"), "SECRET=1")?;
+    std::fs::write(pkg.join("run.ps1"), "Write-Host hi")?;
+
+    let catalog = FilesystemSkillCatalog::new(dir.path().join("profile"), dir.path().join("skills"));
+    let pkgs = catalog.list_skill_packages().await?;
+    let loaded = pkgs.iter().find(|p| p.metadata.name == "quality-reviewer").expect("pkg");
+    assert_eq!(loaded.scan.verdict, SkillPackageScanVerdict::Allow);
+
+    let kind_of = |rel: &str| {
+        loaded.linked_files.iter().find(|f| f.relative_path == rel).map(|f| f.kind.clone())
+    };
+    assert_eq!(kind_of("input.schema.json"), Some(SkillLinkedFileKind::Reference));
+    assert_eq!(kind_of("output.schema.json"), Some(SkillLinkedFileKind::Reference));
+    assert_eq!(kind_of("examples.json"), Some(SkillLinkedFileKind::Reference));
+    assert_eq!(kind_of("schemas/extra.schema.json"), Some(SkillLinkedFileKind::Reference));
+    assert_eq!(kind_of("examples/case.md"), Some(SkillLinkedFileKind::Reference));
+    assert_eq!(kind_of("notes.txt"), Some(SkillLinkedFileKind::Other));
+    assert_eq!(kind_of(".env"), Some(SkillLinkedFileKind::Other));
+    assert_eq!(kind_of("run.ps1"), Some(SkillLinkedFileKind::Other));
+    Ok(())
+}
+
+#[tokio::test]
+async fn malformed_contract_json_blocks_skill_package() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let pkg = dir.path().join("skills").join("broken-schema");
+    std::fs::create_dir_all(&pkg)?;
+    std::fs::write(
+        pkg.join("SKILL.md"),
+        "---\nname: broken-schema\ndescription: Broken\nversion: 0.8.0\ncategory: production\n---\n\nBody\n",
+    )?;
+    std::fs::write(pkg.join("input.schema.json"), "{not-valid-json")?;
+
+    let catalog = FilesystemSkillCatalog::new(dir.path().join("profile"), dir.path().join("skills"));
+    let pkgs = catalog.list_skill_packages().await?;
+    let loaded = pkgs.iter().find(|p| p.metadata.name == "broken-schema").expect("pkg");
+    assert_eq!(loaded.scan.verdict, SkillPackageScanVerdict::Block);
+    assert!(!loaded.is_attachable);
+    assert!(loaded.scan.reasons.iter().any(|r| r.contains("invalid JSON")));
+    Ok(())
+}

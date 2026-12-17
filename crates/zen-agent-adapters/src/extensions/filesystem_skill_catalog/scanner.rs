@@ -1,5 +1,52 @@
 use super::*;
 
+fn is_allowlisted_contract_json(relative_path: &str) -> bool {
+    if relative_path.starts_with('.') || relative_path.contains("..") {
+        return false;
+    }
+    if !relative_path.contains('/') {
+        if matches!(
+            relative_path,
+            "input.schema.json" | "output.schema.json" | "examples.json"
+        ) {
+            return true;
+        }
+        if let Some(stem) = relative_path.strip_suffix(".schema.json") {
+            return !stem.is_empty()
+                && stem.len() <= 64
+                && stem
+                    .bytes()
+                    .next()
+                    .is_some_and(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+                && stem.bytes().all(|b| {
+                    b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'.' | b'_' | b'-')
+                });
+        }
+        return false;
+    }
+    let segments: Vec<&str> = relative_path.split('/').collect();
+    if segments
+        .iter()
+        .any(|segment| segment.is_empty() || segment.starts_with('.'))
+    {
+        return false;
+    }
+    match segments[0] {
+        "schemas" | "examples" => relative_path.ends_with(".json"),
+        _ => false,
+    }
+}
+
+fn is_allowlisted_example_markdown(relative_path: &str) -> bool {
+    let segments: Vec<&str> = relative_path.split('/').collect();
+    segments.len() >= 2
+        && segments[0] == "examples"
+        && !segments
+            .iter()
+            .any(|segment| segment.is_empty() || segment.starts_with('.'))
+        && relative_path.ends_with(".md")
+}
+
 impl FilesystemSkillCatalog {
     pub(super) fn bounded_directory_entries(
         path: &Path,
@@ -32,7 +79,10 @@ impl FilesystemSkillCatalog {
     }
 
     pub(super) fn linked_file_kind(relative_path: &str) -> SkillLinkedFileKind {
-        if relative_path.starts_with("references/") {
+        if relative_path.starts_with("references/")
+            || is_allowlisted_contract_json(relative_path)
+            || is_allowlisted_example_markdown(relative_path)
+        {
             SkillLinkedFileKind::Reference
         } else if relative_path.starts_with("templates/") {
             SkillLinkedFileKind::Template
@@ -144,6 +194,11 @@ impl FilesystemSkillCatalog {
                 if Self::contains_prompt_injection_pattern(content) {
                     scan_state = SkillLinkedFileScanState::Block;
                     reasons.push(format!("prompt injection pattern in {relative_path}"));
+                } else if is_allowlisted_contract_json(&relative_path)
+                    && serde_json::from_str::<serde_json::Value>(content).is_err()
+                {
+                    scan_state = SkillLinkedFileScanState::Block;
+                    reasons.push(format!("invalid JSON schema/example file: {relative_path}"));
                 }
             } else if kind != SkillLinkedFileKind::Asset {
                 scan_state = SkillLinkedFileScanState::Block;
