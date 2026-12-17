@@ -293,14 +293,12 @@ fn parse_eval_provider_api_format(value: &str) -> Option<zen_agent_domain::Provi
 
 #[derive(Debug, Default, serde::Deserialize)]
 struct LocalServiceProfileConfig {
-    #[serde(default)]
     chat_model: Option<LocalChatModelProfileConfig>,
 }
 
 #[derive(Debug, Default, serde::Deserialize)]
 struct LocalChatModelProfileConfig {
-    #[serde(default)]
-    provider: Option<String>,
+    provider: String,
     #[serde(default)]
     base_url: Option<String>,
     #[serde(default)]
@@ -323,7 +321,12 @@ fn load_local_chat_model_profile(
                     "service profile provider configuration is invalid",
                 )
             })?;
-            Ok(profile.chat_model)
+            profile.chat_model.map(Some).ok_or_else(|| {
+                CliError::config(
+                    "SKILL_EVAL_PROVIDER_CONFIG_INVALID",
+                    "service profile provider configuration is invalid",
+                )
+            })
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(_) => Err(CliError::config(
@@ -363,7 +366,7 @@ async fn resolve_live_eval_model(
         )
     })?;
     let bootstrap_provider = env_non_blank("ZEN_AGENT_MODEL_PROVIDER")
-        .or_else(|| chat_model.and_then(|config| config.provider.clone()))
+        .or_else(|| chat_model.map(|config| config.provider.clone()))
         .unwrap_or_else(|| "stub".to_owned());
     let bootstrap_api_key_env = env_non_blank("ZEN_AGENT_MODEL_API_KEY_ENV")
         .or_else(|| chat_model.and_then(|config| config.api_key_env.clone()));

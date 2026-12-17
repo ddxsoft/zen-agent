@@ -22,6 +22,16 @@ pub(crate) fn stage_inactive_skipped(skill_name: &str, source: &str) -> SkippedS
     }
 }
 
+pub(crate) fn retain_packages_for_stage(
+    packages: Vec<zen_agent_domain::SkillPackageDescriptor>,
+    active_stage: Option<&str>,
+) -> Vec<zen_agent_domain::SkillPackageDescriptor> {
+    packages
+        .into_iter()
+        .filter(|package| skill_stage_is_active(active_stage, &package.conditions.stages))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -73,5 +83,56 @@ mod tests {
             .map(|(name, _)| *name)
             .collect();
         assert_eq!(unscoped, vec!["universal", "planner", "reviewer"]);
+    }
+
+    #[test]
+    fn stage_inactive_packages_are_filtered_from_skill_index_inputs() {
+        use zen_agent_domain::{
+            SkillPackageConditionSummary, SkillPackageDescriptor, SkillPackageFormat,
+            SkillPackageMetadata, SkillPackageReadiness, SkillPackageScanReport,
+            SkillPackageScanVerdict, SkillPackageSource, SkillPackageSourceKind,
+        };
+
+        let package = |name: &str, stages: Vec<String>| SkillPackageDescriptor {
+            metadata: SkillPackageMetadata {
+                name: name.to_owned(),
+                description: "fixture".to_owned(),
+                version: "1.0.0".to_owned(),
+                category: "workflow".to_owned(),
+                tags: vec![],
+            },
+            source: SkillPackageSource {
+                kind: SkillPackageSourceKind::Workspace,
+                root_label: "workspace".to_owned(),
+                relative_package_path: Some(format!("skills/{name}")),
+                manifest_sha256: None,
+            },
+            format: SkillPackageFormat::DirectorySkillPackage,
+            conditions: SkillPackageConditionSummary {
+                stages,
+                ..Default::default()
+            },
+            readiness: SkillPackageReadiness::default(),
+            context_blocks: vec![],
+            linked_files: vec![],
+            scan: SkillPackageScanReport {
+                verdict: SkillPackageScanVerdict::Allow,
+                reasons: vec![],
+            },
+            is_attachable: true,
+            may_be_runtime_owner: false,
+        };
+
+        let packages = vec![
+            package("universal", vec![]),
+            package("planner", vec!["planning".to_owned()]),
+            package("reviewer", vec!["review".to_owned()]),
+        ];
+        let retained = retain_packages_for_stage(packages.clone(), Some("review"))
+            .into_iter()
+            .map(|item| item.metadata.name)
+            .collect::<Vec<_>>();
+        assert_eq!(retained, vec!["universal", "reviewer"]);
+        assert_eq!(retain_packages_for_stage(packages, None).len(), 3);
     }
 }

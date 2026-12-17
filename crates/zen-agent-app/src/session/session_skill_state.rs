@@ -1711,6 +1711,7 @@ mod tests {
             .insert("role-a".to_owned(), "role".to_owned());
         let result = service.upsert_validated_attachment(role_b, 2).await?;
         assert_eq!(result.replaced_skills, vec!["role-a".to_owned()]);
+        let replaced_skills = result.replaced_skills.clone();
         let UpsertSessionSkillOutcome::Attached(state) = result.outcome else {
             panic!("exclusive group swap must apply in one CAS");
         };
@@ -1722,6 +1723,23 @@ mod tests {
             .map(|attachment| attachment.skill_identity.stable_skill_name.as_str())
             .collect::<Vec<_>>();
         assert_eq!(active_names, vec!["base-cli", "role-b"]);
+        let attached_event = state
+            .active_attachments
+            .iter()
+            .find(|attachment| attachment.skill_identity.stable_skill_name.as_str() == "role-b")
+            .expect("role-b attachment");
+        let payload = zen_agent_domain::SessionSkillMutationEventPayload::from_state(
+            &state,
+            attached_event,
+            SessionSkillReasonCode::SessionAttached,
+            now + time::Duration::seconds(2),
+        )
+        .with_replaced_skills(replaced_skills);
+        let serialized = serde_json::to_string(&payload)?;
+        assert!(
+            serialized.contains("\"replaced_skills\":[\"role-a\"]"),
+            "{serialized}"
+        );
         Ok(())
     }
 

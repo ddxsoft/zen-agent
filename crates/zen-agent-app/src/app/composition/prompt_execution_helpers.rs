@@ -244,10 +244,7 @@ impl RuntimeArchitecture {
         let skill_index = self
             .services
             .extensions
-            .load_skill_index_entries_with_tools_for_workspace(
-                &zen_agent_domain::WorkspaceId(session.workspace_id.clone()),
-                &visible_tools,
-            )
+            .load_skill_index_entries_with_tools_for_session(session, &visible_tools)
             .await;
         let mut recovery_note = build_recovery_note(
             &prompt_context,

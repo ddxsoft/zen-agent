@@ -302,14 +302,47 @@ impl ExtensionService {
             .await
     }
 
+    pub(crate) async fn load_skill_index_entries_with_tools_for_session(
+        &self,
+        session: &SessionRecord,
+        tools: &[ToolSpec],
+    ) -> Vec<SkillIndexEntry> {
+        let active_stage = self
+            .deps
+            .session_skill_state
+            .read_persisted_state(&session.session_id)
+            .await
+            .ok()
+            .flatten()
+            .and_then(|state| state.active_stage);
+        self.load_skill_index_entries_with_tools_for_workspace_and_stage(
+            &WorkspaceId(session.workspace_id.clone()),
+            tools,
+            active_stage.as_deref(),
+        )
+        .await
+    }
+
     pub(crate) async fn load_skill_index_entries_with_tools_for_workspace(
         &self,
         workspace_id: &WorkspaceId,
         tools: &[ToolSpec],
     ) -> Vec<SkillIndexEntry> {
+        self.load_skill_index_entries_with_tools_for_workspace_and_stage(workspace_id, tools, None)
+            .await
+    }
+
+    async fn load_skill_index_entries_with_tools_for_workspace_and_stage(
+        &self,
+        workspace_id: &WorkspaceId,
+        tools: &[ToolSpec],
+        active_stage: Option<&str>,
+    ) -> Vec<SkillIndexEntry> {
         let Ok(packages) = self.deps.catalog.list_skill_packages().await else {
             return Vec::new();
         };
+        let packages =
+            crate::session::workflow::skill_context::retain_packages_for_stage(packages, active_stage);
         let Ok(disabled_skill_names) = self
             .deps
             .package_state

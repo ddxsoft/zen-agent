@@ -295,11 +295,20 @@ impl TurnService {
             .flat_map(|attachment| attachment.blocks.clone())
             .collect::<Vec<_>>();
         let visible_tools = self.deps.tool.list_visible_tools_for_model().await?;
-        let skill_index = self
-            .deps
-            .extensions
-            .load_skill_index_entries_with_tools(&visible_tools)
-            .await;
+        let skill_index = match session {
+            Some(session) => {
+                self.deps
+                    .extensions
+                    .load_skill_index_entries_with_tools_for_session(session, &visible_tools)
+                    .await
+            }
+            None => {
+                self.deps
+                    .extensions
+                    .load_skill_index_entries_with_tools(&visible_tools)
+                    .await
+            }
+        };
         let memory_evidence_chunks = match session {
             Some(session) => self
                 .retrieve_memory_evidence_for_prompt(session, 8)
