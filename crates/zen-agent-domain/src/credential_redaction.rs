@@ -276,6 +276,23 @@ mod presigned_url_tests {
             );
             assert_eq!(count, 1);
         }
+        for input in [
+            "https://h/p?Signature=abc,def",
+            "https://h/p?Signature=abc;def",
+            "https://h/p?token=abc,def",
+        ] {
+            let (redacted, count) = redact_presigned_urls(input);
+            assert!(!redacted.contains("abc,def"), "{redacted}");
+            assert!(!redacted.contains("abc;def"), "{redacted}");
+            assert!(redacted.contains("[REDACTED]"), "{redacted}");
+            assert_eq!(count, 1);
+        }
+        let raw = b"https://h/p?x=\xff&Signature=abc";
+        let (bytes, byte_count) = redact_presigned_urls_bytes(raw);
+        let lossy = String::from_utf8_lossy(&bytes);
+        assert_eq!(byte_count, 1);
+        assert!(lossy.contains("Signature=[REDACTED]"), "{lossy}");
+        assert!(!lossy.contains("Signature=abc"), "{lossy}");
     }
 
     #[test]
@@ -423,6 +440,17 @@ fn ascii_lowercase(bytes: &[u8]) -> Vec<u8> {
     bytes.iter().map(u8::to_ascii_lowercase).collect()
 }
 
+fn looks_like_query_param(bytes: &[u8]) -> bool {
+    let mut index = 0usize;
+    while index < bytes.len()
+        && (bytes[index].is_ascii_alphanumeric()
+            || matches!(bytes[index], b'_' | b'-' | b'.' | b'%'))
+    {
+        index += 1;
+    }
+    index > 0 && bytes.get(index) == Some(&b'=')
+}
+
 fn join_query_pairs_with_separators(pairs: &[(Vec<u8>, u8)]) -> Vec<u8> {
     let mut joined = Vec::with_capacity(pairs.iter().map(|(pair, _)| pair.len() + 1).sum());
     for (pair, separator) in pairs {
@@ -475,15 +503,30 @@ fn redact_single_url_bytes(url: &[u8], depth: usize) -> (Vec<u8>, usize) {
         ),
         None => (path_and_query, None),
     };
+    let mut redacted_path = path.to_vec();
+    if depth < 4 && find_scheme_in_bytes(&redacted_path).is_some() {
+        let (nested_path, nested_path_count) =
+            redact_presigned_urls_bytes_depth(&redacted_path, depth + 1);
+        if nested_path_count > 0 {
+            redacted_path = nested_path;
+            count += nested_path_count;
+        }
+    }
     let mut redacted_query: Option<Vec<u8>> = None;
     if let Some(query) = query {
         let mut raw_pairs: Vec<(Vec<u8>, u8)> = Vec::new();
         let mut pair_start = 0usize;
-        for (index, byte) in query.iter().enumerate() {
-            if matches!(byte, b'&' | b';' | b',') {
-                raw_pairs.push((query[pair_start..index].to_vec(), *byte));
+        let mut index = 0usize;
+        while index < query.len() {
+            let byte = query[index];
+            let separator = byte == b'&'
+                || ((byte == b';' || byte == b',')
+                    && looks_like_query_param(&query[index + 1..]));
+            if separator {
+                raw_pairs.push((query[pair_start..index].to_vec(), byte));
                 pair_start = index + 1;
             }
+            index += 1;
         }
         raw_pairs.push((query[pair_start..].to_vec(), 0));
         let has_azure_sig = raw_pairs.iter().any(|(pair, _)| {
@@ -538,7 +581,7 @@ fn redact_single_url_bytes(url: &[u8], depth: usize) -> (Vec<u8>, usize) {
     out.extend_from_slice(scheme);
     out.extend_from_slice(b"://");
     out.extend_from_slice(&redacted_authority);
-    out.extend_from_slice(path);
+    out.extend_from_slice(&redacted_path);
     if let Some(query) = redacted_query.as_deref().or(query) {
         out.push(b'?');
         out.extend_from_slice(query);
@@ -562,7 +605,8 @@ fn redact_presigned_urls_bytes_depth(bytes: &[u8], depth: usize) -> (Vec<u8>, us
         let mut end = start;
         while end < bytes.len() {
             let Some((ch, width)) = char_at(bytes, end) else {
-                break;
+                end += 1;
+                continue;
             };
             if is_url_delimiter_char(ch) {
                 break;
