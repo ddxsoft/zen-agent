@@ -3748,6 +3748,18 @@ message ListProgramRunsResponse {
   repeated ProgramRunSummary runs = 1;
 }
 
+message ExportOpsMetricsRequest {
+  optional string workspace_id = 1;
+  optional string session_id = 2;
+  optional string intent_id = 3;
+  optional string since = 4;
+  optional string until = 5;
+}
+
+message ExportOpsMetricsReply {
+  string report_json = 1;
+}
+
 message DependencyPreparationSnapshot {
   string manager = 1;
   string state = 2;
@@ -5149,6 +5161,7 @@ service RuntimeControl {
   rpc ApplyRuntimeCacheCleanup(ApplyRuntimeCacheCleanupRequest) returns (ApplyRuntimeCacheCleanupReply);
   rpc ListPrograms(ListProgramsRequest) returns (ListProgramsResponse);
   rpc ListProgramRuns(ListProgramRunsRequest) returns (ListProgramRunsResponse);
+  rpc ExportOpsMetrics(ExportOpsMetricsRequest) returns (ExportOpsMetricsReply);
 }
 
 service ExtensionControl {
