@@ -81,6 +81,7 @@ mod session_skill;
 mod skill_candidate;
 mod skill_catalog;
 mod skill_effectiveness;
+mod skill_eval;
 mod skill_lifecycle;
 mod skill_name;
 pub mod skill_safety;
@@ -567,6 +568,13 @@ pub use skill_effectiveness::{
     MAX_SKILL_FEEDBACK_IDEMPOTENCY_KEY_BYTES, MAX_SKILL_FEEDBACK_IDENTIFIER_BYTES,
     MAX_SKILL_FEEDBACK_NEGATIVE_EVIDENCE, MAX_SKILL_FEEDBACK_POSITIVE_EVIDENCE,
     MAX_SKILL_FEEDBACK_REASON_HISTOGRAM,
+};
+pub use skill_eval::{
+    compare_eval_baseline, evaluate_case_assertions, extract_strict_json_object,
+    SkillEvalAssertion, SkillEvalAssertionOutcome, SkillEvalBaselineDiff, SkillEvalCaseInput,
+    SkillEvalCaseResult, SkillEvalMode, SkillEvalModelIdentity, SkillEvalReport,
+    SkillEvalSkillSummary, SkillEvalSummary, MAX_SKILL_EVAL_FAILURE_REASON_BYTES,
+    SKILL_EVAL_SCHEMA_VERSION,
 };
 pub use skill_lifecycle::{
     SkillFilesystemProvenance, SkillFilesystemProvenanceKind, SkillLifecycleReadinessReasonCode,
