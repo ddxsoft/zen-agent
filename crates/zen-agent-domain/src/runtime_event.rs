@@ -1021,6 +1021,8 @@ pub struct ApprovalResolvedPayload {
     pub expires_at: Option<String>,
     pub decision: String,
     pub note: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effective_scope: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

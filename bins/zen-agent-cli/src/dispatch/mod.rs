@@ -326,6 +326,16 @@ pub async fn run_cli_typed_with_control(
     {
         output = OutputMode::Json;
     }
+    if matches!(
+        &canonical,
+        CanonicalCommand::Ops(OpsCommand::Metrics {
+            command: OpsMetricsCommand::Export { json: true, .. }
+        })
+    ) && explicit_output.is_none()
+        && !json
+    {
+        output = OutputMode::Json;
+    }
     if let CanonicalCommand::Ops(OpsCommand::Doctor {
         json: doctor_json,
         continue_on_failure,

@@ -188,6 +188,7 @@ fn v0_15_2_m1_approval_events_roundtrip_identity_state_and_deadline() -> anyhow:
         expires_at: required.expires_at.clone(),
         decision: "DENIED".to_owned(),
         note: "operator rejected".to_owned(),
+        effective_scope: None,
     };
 
     let required: ApprovalRequiredPayload =
@@ -409,6 +410,7 @@ fn assert_runtime_event_domain_smoke() {
         expires_at: None,
         decision: "APPROVED".to_owned(),
         note: "ok".to_owned(),
+        effective_scope: None,
     };
 
     assert_eq!(interrupted.reason, "operator request");
@@ -934,6 +936,7 @@ fn current_approval_resolution_roundtrips_explicit_correlation() -> anyhow::Resu
         expires_at: Some("2026-07-19T12:01:00Z".to_owned()),
         decision: "DENIED".to_owned(),
         note: "acp_v0150_fail_closed".to_owned(),
+        effective_scope: None,
     };
 
     let encoded = serde_json::to_string(&payload)?;

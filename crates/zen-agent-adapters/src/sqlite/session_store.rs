@@ -287,6 +287,38 @@ impl SessionStorePort for SqliteRuntimeStateStore {
         rows.into_iter().map(map_session_row).collect()
     }
 
+    async fn list_user_sessions_for_workspace(
+        &self,
+        workspace_id: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<SessionRecord>> {
+        let limit = i64::try_from(limit.clamp(1, 128))?;
+        let rows = sqlx::query(
+            r#"
+            SELECT s.owner_id,s.project_id,s.repository_binding_id,s.repository_binding_version,s.base_sha,s.head_branch,s.session_id, s.workspace_id, s.lifecycle_state, s.created_at, s.updated_at,
+                   s.authorization_root, s.working_directory
+            FROM sessions s
+            LEFT JOIN (
+                SELECT session_id, MAX(recorded_at) AS latest_event_at
+                FROM runtime_events
+                GROUP BY session_id
+            ) e ON e.session_id = s.session_id
+            WHERE s.session_kind = 'user'
+              AND (?1 IS NULL OR s.workspace_id = ?1)
+            ORDER BY COALESCE(e.latest_event_at, s.updated_at) DESC,
+                     s.updated_at DESC,
+                     s.created_at DESC,
+                     s.session_id DESC
+            LIMIT ?2
+            "#,
+        )
+        .bind(workspace_id)
+        .bind(limit)
+        .fetch_all(&self.read_pool)
+        .await?;
+        rows.into_iter().map(map_session_row).collect()
+    }
+
     async fn rollback_unprepared_session(
         &self,
         owner: &zen_agent_domain::UserId,

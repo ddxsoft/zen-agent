@@ -14,14 +14,15 @@ use zen_agent_domain::{
     RuntimeEventKind, RuntimeEventRecord, OPS_METRICS_SCHEMA_VERSION,
 };
 use zen_agent_ports::{
-    ProgramRunListFilter, ProgramRunStorePort, RuntimeEventStorePort, SessionListQuery,
-    SessionStorePort,
+    ProgramRunListFilter, ProgramRunStorePort, RuntimeEventStorePort, SessionStorePort,
 };
 
 /// Hard cap on events scanned by one export to bound memory usage.
 pub(crate) const MAX_OPS_METRICS_EVENTS: usize = 10_000;
 /// Hard cap on program-run ledger rows scanned by one export.
 pub(crate) const MAX_OPS_METRICS_RUNS: u32 = 200;
+/// Hard cap on sessions enumerated for an event scan.
+pub(crate) const MAX_OPS_METRICS_SESSIONS: usize = 100;
 const EVENT_PAGE_SIZE: usize = 500;
 
 pub(crate) struct OpsMetricsServiceDeps {
@@ -57,6 +58,11 @@ impl OpsMetricsService {
         filter: OpsMetricsFilter,
         now: OffsetDateTime,
     ) -> Result<OpsMetricsReport> {
+        let since = validate_filter_timestamp("since", filter.since.as_deref())?;
+        let until = validate_filter_timestamp("until", filter.until.as_deref())?;
+        if let (Some(since), Some(until)) = (since, until) {
+            anyhow::ensure!(since <= until, "ops_metrics.filter_invalid: since after until");
+        }
         let mut truncated = false;
         let runs = match self.deps.program_runs.as_ref() {
             Some(store) => {
@@ -69,7 +75,7 @@ impl OpsMetricsService {
                         ..ProgramRunListFilter::default()
                     })
                     .await?;
-                if runs.len() as u32 >= MAX_OPS_METRICS_RUNS {
+                if runs.len() >= MAX_OPS_METRICS_RUNS as usize {
                     truncated = true;
                 }
                 runs
@@ -77,9 +83,10 @@ impl OpsMetricsService {
             None => Vec::new(),
         };
 
-        let session_ids = self
-            .candidate_session_ids(&filter, &runs)
-            .await?;
+        let (session_ids, sessions_truncated) = self.candidate_session_ids(&filter, &runs).await?;
+        if sessions_truncated {
+            truncated = true;
+        }
         let mut events = Vec::new();
         for session_id in session_ids {
             let mut cursor = 0i64;
@@ -123,12 +130,12 @@ impl OpsMetricsService {
         &self,
         filter: &OpsMetricsFilter,
         runs: &[ProgramRunRecord],
-    ) -> Result<Vec<zen_agent_domain::SessionId>> {
+    ) -> Result<(Vec<zen_agent_domain::SessionId>, bool)> {
         let mut session_ids = Vec::new();
         let mut seen = HashSet::new();
         if let Some(session_id) = filter.session_id.as_deref() {
             let Ok(uuid) = uuid::Uuid::parse_str(session_id) else {
-                return Ok(Vec::new());
+                return Ok((Vec::new(), false));
             };
             let session_id = zen_agent_domain::SessionId(uuid);
             if let Some(workspace_id) = filter.workspace_id.as_deref() {
@@ -139,10 +146,10 @@ impl OpsMetricsService {
                     .await?
                     .is_some_and(|session| session.workspace_id == workspace_id);
                 if !matches_workspace {
-                    return Ok(Vec::new());
+                    return Ok((Vec::new(), false));
                 }
             }
-            return Ok(vec![session_id]);
+            return Ok((vec![session_id], false));
         }
         for run in runs {
             if let Ok(uuid) = uuid::Uuid::parse_str(&run.session_id) {
@@ -152,32 +159,57 @@ impl OpsMetricsService {
                 }
             }
         }
-        if filter.intent_id.is_none() {
-            let listed = self
-                .deps
-                .sessions
-                .list_sessions(SessionListQuery {
-                    limit: 100,
-                    status_filter: None,
-                })
-                .await?;
-            for session in listed {
-                if let Some(workspace_id) = filter.workspace_id.as_deref() {
-                    if session.workspace_id != workspace_id {
-                        continue;
-                    }
-                }
-                if seen.insert(session.session_id.0.to_string()) {
-                    session_ids.push(session.session_id);
-                }
+        let listed = self
+            .deps
+            .sessions
+            .list_user_sessions_for_workspace(
+                filter.workspace_id.as_deref(),
+                MAX_OPS_METRICS_SESSIONS + 1,
+            )
+            .await?;
+        let listed_truncated = listed.len() > MAX_OPS_METRICS_SESSIONS;
+        for session in listed.into_iter().take(MAX_OPS_METRICS_SESSIONS) {
+            if seen.insert(session.session_id.0.to_string()) {
+                session_ids.push(session.session_id);
             }
         }
-        Ok(session_ids)
+        Ok((session_ids, listed_truncated))
     }
 }
 
 fn parse_rfc3339(value: &str) -> Option<OffsetDateTime> {
     OffsetDateTime::parse(value, &Rfc3339).ok()
+}
+
+fn validate_filter_timestamp(label: &str, value: Option<&str>) -> Result<Option<OffsetDateTime>> {
+    let Some(value) = value else {
+        return Ok(None);
+    };
+    let parsed = parse_rfc3339(value)
+        .ok_or_else(|| anyhow::anyhow!("ops_metrics.filter_invalid: {label} is not RFC3339"))?;
+    Ok(Some(parsed))
+}
+
+fn sanitize_metric_label(raw: &str) -> String {
+    let filtered: String = raw
+        .chars()
+        .filter(|ch| {
+            ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_' | ':' | '/' | '-')
+        })
+        .take(128)
+        .collect();
+    if filtered.is_empty() {
+        "unknown".to_owned()
+    } else {
+        filtered
+    }
+}
+
+fn session_matches_filter(candidate: &str, filter: &str) -> bool {
+    match (uuid::Uuid::parse_str(candidate), uuid::Uuid::parse_str(filter)) {
+        (Ok(candidate), Ok(filter)) => candidate == filter,
+        _ => candidate == filter,
+    }
 }
 
 fn in_time_window(
@@ -194,7 +226,9 @@ fn event_matches_filter(
     since: Option<OffsetDateTime>,
     until: Option<OffsetDateTime>,
 ) -> bool {
-    if session_filter.is_some_and(|filter| event.session_id.0.to_string() != filter) {
+    if session_filter.is_some_and(|filter| {
+        !session_matches_filter(&event.session_id.0.to_string(), filter)
+    }) {
         return false;
     }
     in_time_window(event.recorded_at, since, until)
@@ -216,7 +250,7 @@ fn run_matches_filter(
     if filter
         .session_id
         .as_deref()
-        .is_some_and(|session| run.session_id != session)
+        .is_some_and(|session| !session_matches_filter(&run.session_id, session))
     {
         return false;
     }
@@ -263,9 +297,14 @@ fn median(values: &mut [u64]) -> u64 {
     }
 }
 
-fn approval_decision_bucket(decision: &str, approval_state: Option<&str>) -> &'static str {
+fn approval_decision_bucket(
+    decision: &str,
+    approval_state: Option<&str>,
+    effective_scope: Option<&str>,
+) -> &'static str {
     let decision = decision.to_ascii_lowercase();
     let state = approval_state.unwrap_or_default().to_ascii_lowercase();
+    let scope = effective_scope.unwrap_or_default().to_ascii_lowercase();
     if decision.contains("deny")
         || decision.contains("denied")
         || decision.contains("reject")
@@ -274,10 +313,14 @@ fn approval_decision_bucket(decision: &str, approval_state: Option<&str>) -> &'s
     {
         return "denied";
     }
-    if decision.contains("session") || state.contains("session") {
+    if scope.contains("session") || decision.contains("session") || state.contains("session") {
         return "session";
     }
-    if decision.contains("once") || state.contains("once") {
+    if scope.contains("once")
+        || scope.contains("exact")
+        || decision.contains("once")
+        || state.contains("once")
+    {
         return "once";
     }
     if decision.contains("approve")
@@ -290,13 +333,87 @@ fn approval_decision_bucket(decision: &str, approval_state: Option<&str>) -> &'s
     "other"
 }
 
-fn payload_value(event: &RuntimeEventRecord) -> Option<serde_json::Value> {
-    serde_json::from_str(&event.payload_json).ok()
+fn compute_turn_autonomy(events: &[&RuntimeEventRecord]) -> (u64, u64) {
+    let mut by_session: BTreeMap<String, Vec<&RuntimeEventRecord>> = BTreeMap::new();
+    for event in events {
+        by_session
+            .entry(event.session_id.0.to_string())
+            .or_default()
+            .push(*event);
+    }
+    let mut total_ms = 0u64;
+    let mut max_ms = 0u64;
+    for (_, mut session_events) in by_session {
+        session_events.sort_by_key(|event| event.sequence_no);
+        let mut active = false;
+        let mut in_approval = false;
+        let mut last_tick: Option<OffsetDateTime> = None;
+        let mut accum_ms = 0u64;
+        for event in session_events {
+            let now = event.recorded_at;
+            if active && !in_approval {
+                if let Some(previous) = last_tick {
+                    accum_ms =
+                        accum_ms.saturating_add(millis_between_saturating(previous, now));
+                }
+            }
+            match event.event_kind {
+                RuntimeEventKind::UserPromptSubmitted | RuntimeEventKind::ModelCallStarted => {
+                    if !active {
+                        active = true;
+                        in_approval = false;
+                        accum_ms = 0;
+                    }
+                }
+                RuntimeEventKind::TaskStateChanged => {
+                    if !active {
+                        let executing = payload_value(event)
+                            .and_then(|payload| {
+                                payload
+                                    .get("to_state")
+                                    .and_then(serde_json::Value::as_str)
+                                    .map(|state| state.eq_ignore_ascii_case("EXECUTING"))
+                            })
+                            .unwrap_or(false);
+                        if executing {
+                            active = true;
+                            in_approval = false;
+                            accum_ms = 0;
+                        }
+                    }
+                }
+                RuntimeEventKind::ApprovalRequired => {
+                    if active {
+                        in_approval = true;
+                    }
+                }
+                RuntimeEventKind::ApprovalResolved => {
+                    if active && in_approval {
+                        in_approval = false;
+                    }
+                }
+                RuntimeEventKind::AssistantTurnCompleted
+                | RuntimeEventKind::AssistantTurnInterrupted
+                | RuntimeEventKind::AssistantTurnFailed
+                | RuntimeEventKind::TurnCancelled => {
+                    if active {
+                        total_ms = total_ms.saturating_add(accum_ms);
+                        max_ms = max_ms.max(accum_ms);
+                        active = false;
+                        in_approval = false;
+                        accum_ms = 0;
+                    }
+                }
+                _ => {}
+            }
+            last_tick = active.then_some(now);
+        }
+    }
+    (total_ms, max_ms)
 }
 
-fn payload_u64(payload: &serde_json::Value, keys: &[&str]) -> Option<u64> {
-    keys.iter()
-        .find_map(|key| payload.get(*key).and_then(serde_json::Value::as_u64))
+fn payload_value(event: &RuntimeEventRecord) -> Option<serde_json::Value> {
+    serde_json::from_str(&event.payload_json).ok()
 }
 
 /// Pure read-only aggregation of runtime events and managed-program runs.
@@ -325,7 +442,8 @@ pub(crate) fn compute_ops_metrics(
     let mut llm_usage = LlmUsageMetrics::default();
     let mut provider_models: BTreeMap<(String, String), (u64, u64)> = BTreeMap::new();
     let mut required_at: HashMap<String, OffsetDateTime> = HashMap::new();
-    let mut resolved: HashMap<String, (OffsetDateTime, String, Option<String>)> = HashMap::new();
+    let mut resolved: HashMap<String, (OffsetDateTime, String, Option<String>, Option<String>)> =
+        HashMap::new();
     let mut human = HumanInteractionMetrics::default();
     let mut autonomy = AutonomyMetrics::default();
     let mut pause_reasons = PauseReasonBreakdown::default();
@@ -348,7 +466,10 @@ pub(crate) fn compute_ops_metrics(
                     llm_usage.output_tokens = llm_usage.output_tokens.saturating_add(output);
                     llm_usage.total_tokens = llm_usage.total_tokens.saturating_add(total);
                     let entry = provider_models
-                        .entry((payload.provider, payload.model))
+                        .entry((
+                            sanitize_metric_label(&payload.provider),
+                            sanitize_metric_label(&payload.model),
+                        ))
                         .or_insert((0, 0));
                     entry.0 = entry.0.saturating_add(1);
                     entry.1 = entry.1.saturating_add(total);
@@ -381,9 +502,13 @@ pub(crate) fn compute_ops_metrics(
                             .get("approval_state")
                             .and_then(serde_json::Value::as_str)
                             .map(str::to_owned);
-                        resolved
-                            .entry(id.to_owned())
-                            .or_insert_with(|| (event.recorded_at, decision, approval_state));
+                        let effective_scope = payload
+                            .get("effective_scope")
+                            .and_then(serde_json::Value::as_str)
+                            .map(str::to_owned);
+                        resolved.entry(id.to_owned()).or_insert_with(|| {
+                            (event.recorded_at, decision, approval_state, effective_scope)
+                        });
                     }
                 }
             }
@@ -394,39 +519,15 @@ pub(crate) fn compute_ops_metrics(
             }
             RuntimeEventKind::AssistantTurnCompleted => {
                 autonomy.turns_completed = autonomy.turns_completed.saturating_add(1);
-                if let Some(payload) = payload_value(event) {
-                    if let Some(elapsed) = payload_u64(&payload, &["elapsed_ms", "duration_ms"]) {
-                        autonomy.autonomous_active_ms_total =
-                            autonomy.autonomous_active_ms_total.saturating_add(elapsed);
-                        autonomy.max_continuous_autonomous_ms =
-                            autonomy.max_continuous_autonomous_ms.max(elapsed);
-                    }
-                }
             }
             RuntimeEventKind::AssistantTurnInterrupted => {
                 autonomy.turns_interrupted_or_cancelled =
                     autonomy.turns_interrupted_or_cancelled.saturating_add(1);
-                if let Some(payload) = payload_value(event) {
-                    if let Some(elapsed) = payload_u64(&payload, &["elapsed_ms", "duration_ms"]) {
-                        autonomy.autonomous_active_ms_total =
-                            autonomy.autonomous_active_ms_total.saturating_add(elapsed);
-                        autonomy.max_continuous_autonomous_ms =
-                            autonomy.max_continuous_autonomous_ms.max(elapsed);
-                    }
-                }
             }
             RuntimeEventKind::TurnCancelled => {
                 autonomy.turns_interrupted_or_cancelled =
                     autonomy.turns_interrupted_or_cancelled.saturating_add(1);
                 pause_reasons.user_cancel = pause_reasons.user_cancel.saturating_add(1);
-                if let Some(payload) = payload_value(event) {
-                    if let Some(elapsed) = payload_u64(&payload, &["elapsed_ms", "duration_ms"]) {
-                        autonomy.autonomous_active_ms_total =
-                            autonomy.autonomous_active_ms_total.saturating_add(elapsed);
-                        autonomy.max_continuous_autonomous_ms =
-                            autonomy.max_continuous_autonomous_ms.max(elapsed);
-                    }
-                }
             }
             RuntimeEventKind::AssistantTurnFailed => {
                 autonomy.turns_failed = autonomy.turns_failed.saturating_add(1);
@@ -461,30 +562,37 @@ pub(crate) fn compute_ops_metrics(
         .filter(|id| !resolved.contains_key(*id))
         .count() as u64;
     let mut waits = Vec::new();
-    for (id, (responded_at, decision, approval_state)) in resolved.iter() {
+    for (id, (responded_at, decision, approval_state, effective_scope)) in resolved.iter() {
         if let Some(required) = required_at.get(id) {
             let wait_ms = millis_between_saturating(*required, *responded_at);
             human.approval_wait_ms_total =
                 human.approval_wait_ms_total.saturating_add(wait_ms);
             human.approval_wait_ms_max = human.approval_wait_ms_max.max(wait_ms);
             waits.push(wait_ms);
-        }
-        match approval_decision_bucket(decision, approval_state.as_deref()) {
-            "session" => {
-                human.approval_approved_session =
-                    human.approval_approved_session.saturating_add(1);
+            match approval_decision_bucket(
+                decision,
+                approval_state.as_deref(),
+                effective_scope.as_deref(),
+            ) {
+                "session" => {
+                    human.approval_approved_session =
+                        human.approval_approved_session.saturating_add(1);
+                }
+                "once" => {
+                    human.approval_approved_once =
+                        human.approval_approved_once.saturating_add(1);
+                }
+                "denied" => {
+                    human.approval_denied = human.approval_denied.saturating_add(1);
+                }
+                _ => {}
             }
-            "once" => {
-                human.approval_approved_once =
-                    human.approval_approved_once.saturating_add(1);
-            }
-            "denied" => {
-                human.approval_denied = human.approval_denied.saturating_add(1);
-            }
-            _ => {}
         }
     }
     human.approval_wait_ms_p50 = median(&mut waits);
+    let (turn_active_total_ms, turn_active_max_ms) = compute_turn_autonomy(&matching_events);
+    autonomy.autonomous_active_ms_total = turn_active_total_ms;
+    autonomy.max_continuous_autonomous_ms = turn_active_max_ms;
     pause_reasons.approval_gate = human.approval_requests_total;
     autonomy.pause_reasons = pause_reasons;
     llm_usage.by_provider_model = provider_models
@@ -525,12 +633,14 @@ pub(crate) fn compute_ops_metrics(
         managed.program_elapsed_ms_total = managed
             .program_elapsed_ms_total
             .saturating_add(run.elapsed_ms.unwrap_or(0));
-        autonomy.autonomous_active_ms_total = autonomy
-            .autonomous_active_ms_total
-            .saturating_add(run.elapsed_ms.unwrap_or(0));
-        autonomy.max_continuous_autonomous_ms = autonomy
-            .max_continuous_autonomous_ms
-            .max(run.elapsed_ms.unwrap_or(0));
+        if run.handle_id.is_some() {
+            let elapsed = run.elapsed_ms.unwrap_or(0);
+            autonomy.autonomous_active_ms_total = autonomy
+                .autonomous_active_ms_total
+                .saturating_add(elapsed);
+            autonomy.max_continuous_autonomous_ms =
+                autonomy.max_continuous_autonomous_ms.max(elapsed);
+        }
     }
 
     OpsMetricsReport {
@@ -610,6 +720,28 @@ mod tests {
         }
     }
 
+    fn resolved_payload(
+        approval_request_id: &str,
+        approval_state: &str,
+        decision: &str,
+        effective_scope: Option<&str>,
+        note: &str,
+    ) -> serde_json::Value {
+        serde_json::to_value(zen_agent_domain::ApprovalResolvedPayload {
+            approval_request_id: approval_request_id.to_owned(),
+            task_id: "task_1".to_owned(),
+            session_id: "11111111-1111-4111-8111-111111111111".to_owned(),
+            turn_id: "turn_1".to_owned(),
+            tool_call_id: "tool_1".to_owned(),
+            approval_state: approval_state.to_owned(),
+            expires_at: None,
+            decision: decision.to_owned(),
+            note: note.to_owned(),
+            effective_scope: effective_scope.map(str::to_owned),
+        })
+        .expect("resolved payload")
+    }
+
     #[test]
     fn aggregates_llm_tokens_approval_wait_autonomy_and_program_runs_without_leaking_text() {
         let session_id = SessionId(Uuid::parse_str("11111111-1111-4111-8111-111111111111").unwrap());
@@ -617,6 +749,13 @@ mod tests {
         let secret_output = "tool output zen-sentinel-output";
         let secret_credential = "sk-live-sentinel-credential";
         let events = vec![
+            event(
+                &session_id,
+                0,
+                RuntimeEventKind::UserPromptSubmitted,
+                serde_json::json!({"prompt_text": secret_prompt}),
+                0,
+            ),
             event(
                 &session_id,
                 1,
@@ -663,12 +802,13 @@ mod tests {
                 &session_id,
                 4,
                 RuntimeEventKind::ApprovalResolved,
-                serde_json::json!({
-                    "approval_request_id": "approval_1",
-                    "task_id": "task_1",
-                    "decision": "approve_once",
-                    "note": secret_output
-                }),
+                resolved_payload(
+                    "approval_1",
+                    "CONSUMED",
+                    "CONSUMED",
+                    Some("once"),
+                    secret_output,
+                ),
                 20,
             ),
             event(
@@ -686,12 +826,13 @@ mod tests {
                 &session_id,
                 6,
                 RuntimeEventKind::ApprovalResolved,
-                serde_json::json!({
-                    "approval_request_id": "approval_2",
-                    "task_id": "task_2",
-                    "decision": "approve_session",
-                    "note": secret_credential
-                }),
+                resolved_payload(
+                    "approval_2",
+                    "CONSUMED",
+                    "CONSUMED",
+                    Some("session"),
+                    secret_credential,
+                ),
                 60,
             ),
             event(
@@ -723,14 +864,20 @@ mod tests {
                 serde_json::json!({
                     "task_id": "task_1",
                     "turn_id": "turn_1",
-                    "assistant_text": secret_output,
-                    "elapsed_ms": 5000
+                    "assistant_text": secret_output
                 }),
                 90,
             ),
             event(
                 &session_id,
-                10,
+                11,
+                RuntimeEventKind::UserPromptSubmitted,
+                serde_json::json!({"prompt_text": secret_prompt}),
+                95,
+            ),
+            event(
+                &session_id,
+                12,
                 RuntimeEventKind::TurnCancelled,
                 serde_json::json!({
                     "session_id": "11111111-1111-4111-8111-111111111111",
@@ -791,6 +938,8 @@ mod tests {
         assert_eq!(report.autonomy.turns_completed, 1);
         assert_eq!(report.autonomy.turns_interrupted_or_cancelled, 1);
         assert_eq!(report.autonomy.pause_reasons.user_cancel, 1);
+        assert_eq!(report.autonomy.autonomous_active_ms_total, 35_000);
+        assert_eq!(report.autonomy.max_continuous_autonomous_ms, 30_000);
         assert_eq!(report.managed_programs.runs_total, 3);
         assert_eq!(report.managed_programs.read_runs, 1);
         assert_eq!(report.managed_programs.write_runs, 2);
@@ -1010,6 +1159,23 @@ mod tests {
         assert_eq!(report.schema_version, "zen.ops.metrics/v1");
         assert!(!report.truncated);
         assert_eq!(report.managed_programs.runs_total, 0);
+        let invalid = service
+            .export_ops_metrics(OpsMetricsFilter {
+                since: Some("not-a-timestamp".to_owned()),
+                ..OpsMetricsFilter::default()
+            })
+            .await
+            .expect_err("invalid since must fail closed");
+        assert!(invalid.to_string().contains("ops_metrics.filter_invalid"));
+        let reversed = service
+            .export_ops_metrics(OpsMetricsFilter {
+                since: Some("2026-12-17T00:00:00Z".to_owned()),
+                until: Some("2026-12-01T00:00:00Z".to_owned()),
+                ..OpsMetricsFilter::default()
+            })
+            .await
+            .expect_err("since after until must fail closed");
+        assert!(reversed.to_string().contains("ops_metrics.filter_invalid"));
         Ok(())
     }
 }

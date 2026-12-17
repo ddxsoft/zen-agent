@@ -114,6 +114,30 @@ pub trait SessionStorePort: Send + Sync {
 
     async fn list_sessions(&self, query: SessionListQuery) -> Result<Vec<SessionRecord>>;
 
+    /// Lists user sessions for one optional workspace bounded by `limit`.
+    ///
+    /// The default implementation filters the ordinary session listing; stores
+    /// that can query by workspace override it to avoid a global pre-limit.
+    async fn list_user_sessions_for_workspace(
+        &self,
+        workspace_id: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<SessionRecord>> {
+        let sessions = self
+            .list_sessions(SessionListQuery {
+                limit,
+                status_filter: None,
+            })
+            .await?;
+        Ok(sessions
+            .into_iter()
+            .filter(|session| {
+                workspace_id.is_none_or(|workspace| session.workspace_id == workspace)
+            })
+            .take(limit.clamp(1, SESSION_LIST_LIMIT_MAX))
+            .collect())
+    }
+
     async fn session_authority_restriction(
         &self,
         session_id: &SessionId,

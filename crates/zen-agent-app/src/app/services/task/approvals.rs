@@ -840,6 +840,9 @@ impl TaskService {
                     ),
                     decision: scoped_lifecycle_label(approval.state).to_owned(),
                     note,
+                    effective_scope: approval
+                        .effective_scope
+                        .map(|scope| scope.as_str().to_owned()),
                 })?,
             )
             .await?;
@@ -920,6 +923,7 @@ impl TaskService {
                     }),
                     decision: approval.approval_state.as_str().to_owned(),
                     note,
+                    effective_scope: None,
                 })?,
             )
             .await?;

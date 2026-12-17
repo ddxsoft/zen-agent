@@ -451,9 +451,22 @@ impl RuntimeControl for ControlPlaneGrpc {
         &self,
         request: tonic::Request<ExportOpsMetricsRequest>,
     ) -> Result<tonic::Response<ExportOpsMetricsReply>, tonic::Status> {
+        if self.team_ingress.team_enforced() {
+            return Err(tonic::Status::permission_denied(
+                "ops_metrics.team_edition_denied",
+            ));
+        }
         let req = request.into_inner();
         let workspace_id = validate_ops_metrics_identifier("workspace_id", req.workspace_id)?;
-        let session_id = validate_ops_metrics_identifier("session_id", req.session_id)?;
+        let session_id = match validate_ops_metrics_identifier("session_id", req.session_id)? {
+            Some(value) => {
+                let parsed = uuid::Uuid::parse_str(&value).map_err(|_| {
+                    tonic::Status::invalid_argument("session_id must be a UUID")
+                })?;
+                Some(parsed.to_string())
+            }
+            None => None,
+        };
         let intent_id = validate_ops_metrics_identifier("intent_id", req.intent_id)?;
         let since = validate_ops_metrics_timestamp("since", req.since)?;
         let until = validate_ops_metrics_timestamp("until", req.until)?;
