@@ -110,13 +110,49 @@ pub fn redact_sensitive_bytes(
             pos += 1;
         }
     }
-    if let Ok(text) = std::str::from_utf8(&out) {
-        let (redacted, url_count) = zen_agent_domain::redact_presigned_urls(text);
-        if url_count > 0 {
-            return (redacted.into_bytes(), count + url_count);
+    let (url_redacted, url_count) = zen_agent_domain::redact_presigned_urls_bytes(&out);
+    out = url_redacted;
+    count += url_count;
+    if let Ok(mut value) = serde_json::from_slice::<serde_json::Value>(&out) {
+        let mut json_url_count = 0usize;
+        if redact_json_url_strings(&mut value, &mut json_url_count) {
+            if let Ok(serialized) = serde_json::to_vec(&value) {
+                out = serialized;
+                count += json_url_count;
+            }
         }
     }
     (out, count)
+}
+
+fn redact_json_url_strings(value: &mut serde_json::Value, count: &mut usize) -> bool {
+    match value {
+        serde_json::Value::String(text) => {
+            let (redacted, url_count) = zen_agent_domain::redact_presigned_urls(text);
+            if url_count > 0 {
+                *text = redacted;
+                *count += url_count;
+                true
+            } else {
+                false
+            }
+        }
+        serde_json::Value::Array(items) => {
+            let mut changed = false;
+            for item in items {
+                changed |= redact_json_url_strings(item, count);
+            }
+            changed
+        }
+        serde_json::Value::Object(map) => {
+            let mut changed = false;
+            for item in map.values_mut() {
+                changed |= redact_json_url_strings(item, count);
+            }
+            changed
+        }
+        _ => false,
+    }
 }
 
 pub(crate) fn max_redaction_needle_len(
@@ -428,5 +464,30 @@ mod presigned_url_tests {
         let text = String::from_utf8(out).expect("utf8");
         assert_eq!(count, 2);
         assert_eq!(text, "token [REDACTED] https://[REDACTED]@media.internal/clip.mp4");
+    }
+
+    #[test]
+    fn redact_sensitive_bytes_handles_non_utf8_streams_and_json_escaped_urls() {
+        let env = BTreeMap::new();
+        let raw = b"\xff https://bucket.oss-cn-beijing.aliyuncs.com/shot3.mp4?Signature=abc \xfe";
+        let (out, count) = redact_sensitive_bytes(raw, &[], &env);
+        let lossy = String::from_utf8_lossy(&out);
+        assert_eq!(count, 1);
+        assert!(!lossy.contains("Signature=abc"), "{lossy}");
+        assert!(lossy.contains("Signature=[REDACTED]"));
+        assert_eq!(out.first().copied(), Some(0xff));
+
+        let json_input = br#"{"download":"https:\/\/bucket.oss-cn-beijing.aliyuncs.com\/shot3.mp4?OSSAccessKeyId=LTAI5tXXXX\u0026Signature=abc%2Fdef%3D\u0026x-oss-process=video"}"#;
+        let (out, count) = redact_sensitive_bytes(json_input, &[], &env);
+        let value: serde_json::Value = serde_json::from_slice(&out).expect("json");
+        let url = value["download"].as_str().expect("download url");
+        assert!(count >= 2);
+        assert!(url.contains("OSSAccessKeyId=[REDACTED]"), "{url}");
+        assert!(url.contains("Signature=[REDACTED]"), "{url}");
+        assert!(url.contains("x-oss-process=video"), "{url}");
+        assert!(!String::from_utf8_lossy(&out).contains("LTAI5tXXXX"));
+        let (again, second_count) = redact_sensitive_bytes(&out, &[], &env);
+        assert_eq!(again, out);
+        assert_eq!(second_count, 0);
     }
 }

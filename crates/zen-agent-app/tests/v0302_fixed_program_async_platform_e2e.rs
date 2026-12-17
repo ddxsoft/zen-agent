@@ -1362,6 +1362,10 @@ async fn e2e_async_running_crash_restart_becomes_unknown_and_cancel_triggers_gra
     let cancelled_out = cancelled.output();
     assert_eq!(cancelled_out["contract_kind"], "fixed_program_cancel/v1");
     assert_eq!(
+        cancelled_out["content_trust"],
+        "untrusted_external_tool_output"
+    );
+    assert_eq!(
         cancelled_out["outcome"], "interrupted",
         "cancel must observe an interrupt, got {cancelled_out}"
     );

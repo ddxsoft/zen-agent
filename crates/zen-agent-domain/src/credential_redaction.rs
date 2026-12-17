@@ -246,6 +246,47 @@ mod presigned_url_tests {
             .contains("https://bucket.oss-cn-beijing.aliyuncs.com/shot3.mp4?Signature=[REDACTED]&x-oss-process=video"));
         assert!(!once.contains("abc%2Fdef%3D"));
     }
+
+    #[test]
+    fn preserves_semicolon_and_comma_url_characters_while_redacting_signature() {
+        let input = "https://h/p;v?Signature=abc&x=1,2";
+        let (redacted, count) = redact_presigned_urls(input);
+        assert_eq!(redacted, "https://h/p;v?Signature=[REDACTED]&x=1,2");
+        assert_eq!(count, 1);
+    }
+
+    #[test]
+    fn redacts_nested_url_query_values_and_handles_non_utf8_bytes() {
+        let nested = "https://redirect.local/?next=https://bucket.oss-cn-beijing.aliyuncs.com/shot3.mp4?Signature=abc&page=2";
+        let (redacted, count) = redact_presigned_urls(nested);
+        assert!(!redacted.contains("Signature=abc"), "{redacted}");
+        assert!(redacted.contains("Signature=[REDACTED]"), "{redacted}");
+        assert!(count >= 1);
+
+        let raw = b"\xff https://bucket.oss-cn-beijing.aliyuncs.com/shot3.mp4?Signature=abc \xfe";
+        let (bytes, byte_count) = redact_presigned_urls_bytes(raw);
+        let lossy = String::from_utf8_lossy(&bytes);
+        assert_eq!(byte_count, 1);
+        assert!(!lossy.contains("Signature=abc"), "{lossy}");
+        assert!(lossy.contains("Signature=[REDACTED]"));
+        assert_eq!(bytes.first().copied(), Some(0xff));
+        assert_eq!(bytes.last().copied(), Some(0xfe));
+    }
+
+    #[test]
+    fn credential_text_redaction_covers_json_escaped_presigned_urls() {
+        let input = r#"{"url":"https:\/\/bucket.oss-cn-beijing.aliyuncs.com\/shot3.mp4?OSSAccessKeyId=LTAI5tXXXX\u0026Signature=abc%2Fdef%3D\u0026x-oss-process=video"}"#;
+        let once = redact_credential_text(input);
+        let twice = redact_credential_text(&once);
+        assert_eq!(once, twice);
+        let value: serde_json::Value = serde_json::from_str(&once).expect("json");
+        let url = value["url"].as_str().expect("url");
+        assert!(url.contains("OSSAccessKeyId=[REDACTED]"), "{url}");
+        assert!(url.contains("Signature=[REDACTED]"), "{url}");
+        assert!(url.contains("x-oss-process=video"), "{url}");
+        assert!(!once.contains("LTAI5tXXXX"));
+        assert!(!once.contains("abc%2Fdef%3D"));
+    }
 }
 
 const PRESIGNED_SENSITIVE_QUERY_KEYS: &[&str] = &[
@@ -280,11 +321,11 @@ fn url_scheme_len_at(bytes: &[u8], index: usize) -> Option<usize> {
     }
 }
 
-fn is_url_delimiter(ch: char) -> bool {
-    ch.is_whitespace()
+fn is_url_delimiter_byte(byte: u8) -> bool {
+    byte.is_ascii_whitespace()
         || matches!(
-            ch,
-            ',' | ';' | '}' | ')' | '"' | '\'' | '<' | '>' | '`' | '\\'
+            byte,
+            b'}' | b')' | b'"' | b'\'' | b'<' | b'>' | b'`' | b'\\'
         )
 }
 
@@ -301,95 +342,176 @@ fn find_next_url_start(bytes: &[u8], from: usize) -> Option<usize> {
     None
 }
 
-fn redact_single_url(url: &str) -> (String, usize) {
-    let Some((scheme, after_scheme)) = url.split_once("://") else {
-        return (url.to_owned(), 0);
+fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    if needle.is_empty() || haystack.len() < needle.len() {
+        return None;
+    }
+    haystack.windows(needle.len()).position(|window| window == needle)
+}
+
+fn split_once_byte(slice: &[u8], needle: u8) -> Option<(&[u8], &[u8])> {
+    let index = slice.iter().position(|byte| *byte == needle)?;
+    Some((&slice[..index], &slice[index + 1..]))
+}
+
+fn ascii_lowercase(bytes: &[u8]) -> Vec<u8> {
+    bytes.iter().map(u8::to_ascii_lowercase).collect()
+}
+
+fn join_query_pairs(pairs: &[Vec<u8>]) -> Vec<u8> {
+    let mut joined = Vec::with_capacity(pairs.iter().map(Vec::len).sum::<usize>() + pairs.len());
+    for (index, pair) in pairs.iter().enumerate() {
+        if index > 0 {
+            joined.push(b'&');
+        }
+        joined.extend_from_slice(pair);
+    }
+    joined
+}
+
+fn redact_single_url_bytes(url: &[u8], depth: usize) -> (Vec<u8>, usize) {
+    let Some(sep) = find_subslice(url, b"://") else {
+        return (url.to_vec(), 0);
     };
     let mut count = 0usize;
-    let (authority, after_authority) = match after_scheme.find(['/', '?', '#']) {
-        Some(index) => (&after_scheme[..index], &after_scheme[index..]),
-        None => (after_scheme, ""),
-    };
-    let mut redacted_authority = authority.to_owned();
-    if let Some((userinfo, host)) = authority.rsplit_once('@') {
-        if !userinfo.is_empty() && userinfo != REDACTED {
-            redacted_authority = format!("{REDACTED}@{host}");
+    let scheme = &url[..sep];
+    let after_scheme = &url[sep + 3..];
+    let authority_end = after_scheme
+        .iter()
+        .position(|byte| matches!(byte, b'/' | b'?' | b'#'))
+        .unwrap_or(after_scheme.len());
+    let (authority, after_authority) = after_scheme.split_at(authority_end);
+    let mut redacted_authority = authority.to_vec();
+    if let Some(at) = authority.iter().rposition(|byte| *byte == b'@') {
+        let userinfo = &authority[..at];
+        if !userinfo.is_empty() && userinfo != REDACTED.as_bytes() {
+            let mut rebuilt = Vec::new();
+            rebuilt.extend_from_slice(REDACTED.as_bytes());
+            rebuilt.push(b'@');
+            rebuilt.extend_from_slice(&authority[at + 1..]);
+            redacted_authority = rebuilt;
             count += 1;
         }
     }
-    let (path_and_query, fragment) = match after_authority.find('#') {
+    let (path_and_query, fragment) = match after_authority
+        .iter()
+        .position(|byte| *byte == b'#')
+    {
         Some(index) => (&after_authority[..index], Some(&after_authority[index..])),
         None => (after_authority, None),
     };
-    let (path, query) = match path_and_query.find('?') {
-        Some(index) => (&path_and_query[..index], Some(&path_and_query[index + 1..])),
+    let (path, query) = match path_and_query
+        .iter()
+        .position(|byte| *byte == b'?')
+    {
+        Some(index) => (
+            &path_and_query[..index],
+            Some(&path_and_query[index + 1..]),
+        ),
         None => (path_and_query, None),
     };
-    let mut redacted_query = None;
+    let mut redacted_query: Option<Vec<u8>> = None;
     if let Some(query) = query {
-        let has_azure_sig = query.split('&').any(|pair| {
-            pair.split_once('=')
-                .is_some_and(|(key, _)| key.eq_ignore_ascii_case("sig"))
+        let has_azure_sig = query.split(|byte| *byte == b'&').any(|pair| {
+            split_once_byte(pair, b'=').is_some_and(|(key, _)| {
+                key.eq_ignore_ascii_case(b"sig")
+            })
         });
         let mut changed = false;
-        let mut pairs = Vec::new();
-        for pair in query.split('&') {
-            if let Some((raw_key, value)) = pair.split_once('=') {
-                let key = raw_key.to_ascii_lowercase();
-                let sensitive = PRESIGNED_SENSITIVE_QUERY_KEYS.contains(&key.as_str())
-                    || (has_azure_sig && matches!(key.as_str(), "se" | "sp" | "sv"));
-                if sensitive && value != REDACTED {
-                    pairs.push(format!("{raw_key}={REDACTED}"));
+        let mut pairs: Vec<Vec<u8>> = Vec::new();
+        for pair in query.split(|byte| *byte == b'&') {
+            let mut replaced = false;
+            if let Some((raw_key, value)) = split_once_byte(pair, b'=') {
+                let key = ascii_lowercase(raw_key);
+                let sensitive = PRESIGNED_SENSITIVE_QUERY_KEYS
+                    .iter()
+                    .any(|candidate| candidate.as_bytes() == key.as_slice())
+                    || (has_azure_sig
+                        && (key.as_slice() == b"se"
+                            || key.as_slice() == b"sp"
+                            || key.as_slice() == b"sv"));
+                if sensitive && value != REDACTED.as_bytes() {
+                    let mut replacement = Vec::new();
+                    replacement.extend_from_slice(raw_key);
+                    replacement.push(b'=');
+                    replacement.extend_from_slice(REDACTED.as_bytes());
+                    pairs.push(replacement);
                     count += 1;
                     changed = true;
-                    continue;
+                    replaced = true;
+                } else if !sensitive && depth < 4 && find_scheme_in_bytes(value).is_some() {
+                    let (nested, nested_count) = redact_presigned_urls_bytes_depth(value, depth + 1);
+                    if nested_count > 0 {
+                        let mut replacement = Vec::new();
+                        replacement.extend_from_slice(raw_key);
+                        replacement.push(b'=');
+                        replacement.extend_from_slice(&nested);
+                        pairs.push(replacement);
+                        count += nested_count;
+                        changed = true;
+                        replaced = true;
+                    }
                 }
             }
-            pairs.push(pair.to_owned());
+            if !replaced {
+                pairs.push(pair.to_vec());
+            }
         }
         if changed {
-            redacted_query = Some(pairs.join("&"));
+            redacted_query = Some(join_query_pairs(&pairs));
         }
     }
-    let mut out = String::with_capacity(url.len() + 32);
-    out.push_str(scheme);
-    out.push_str("://");
-    out.push_str(&redacted_authority);
-    out.push_str(path);
+    let mut out = Vec::with_capacity(url.len() + 32);
+    out.extend_from_slice(scheme);
+    out.extend_from_slice(b"://");
+    out.extend_from_slice(&redacted_authority);
+    out.extend_from_slice(path);
     if let Some(query) = redacted_query.as_deref().or(query) {
-        out.push('?');
-        out.push_str(query);
+        out.push(b'?');
+        out.extend_from_slice(query);
     }
     if let Some(fragment) = fragment {
-        out.push_str(fragment);
+        out.extend_from_slice(fragment);
     }
     (out, count)
 }
 
-pub fn redact_presigned_urls(text: &str) -> (String, usize) {
-    let bytes = text.as_bytes();
-    let mut output = String::with_capacity(text.len());
+fn find_scheme_in_bytes(bytes: &[u8]) -> Option<usize> {
+    (0..bytes.len()).find(|index| url_scheme_len_at(bytes, *index).is_some())
+}
+
+fn redact_presigned_urls_bytes_depth(bytes: &[u8], depth: usize) -> (Vec<u8>, usize) {
+    let mut output = Vec::with_capacity(bytes.len());
     let mut copied = 0usize;
     let mut search = 0usize;
     let mut count = 0usize;
     while let Some(start) = find_next_url_start(bytes, search) {
         let mut end = start;
-        for ch in text[start..].chars() {
-            if is_url_delimiter(ch) {
-                break;
-            }
-            end += ch.len_utf8();
+        while end < bytes.len() && !is_url_delimiter_byte(bytes[end]) {
+            end += 1;
         }
         if end <= start {
             break;
         }
-        output.push_str(&text[copied..start]);
-        let (redacted_url, url_count) = redact_single_url(&text[start..end]);
-        output.push_str(&redacted_url);
+        output.extend_from_slice(&bytes[copied..start]);
+        let (redacted, url_count) = redact_single_url_bytes(&bytes[start..end], depth);
+        output.extend_from_slice(&redacted);
         count += url_count;
         copied = end;
         search = end;
     }
-    output.push_str(&text[copied..]);
+    output.extend_from_slice(&bytes[copied..]);
+    (output, count)
+}
+
+pub fn redact_presigned_urls_bytes(bytes: &[u8]) -> (Vec<u8>, usize) {
+    redact_presigned_urls_bytes_depth(bytes, 0)
+}
+
+pub fn redact_presigned_urls(text: &str) -> (String, usize) {
+    let (bytes, count) = redact_presigned_urls_bytes(text.as_bytes());
+    let output = String::from_utf8(bytes).unwrap_or_else(|error| {
+        String::from_utf8_lossy(error.as_bytes()).into_owned()
+    });
     (output, count)
 }

@@ -183,6 +183,15 @@ pub fn reduce_tool_output_projection(
             }
         }
     }
+    if tool_name.starts_with("mcp.") {
+        if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(original_output_json) {
+            if let Some((tier, rule, compacted)) =
+                mcp_tool_output_envelope(original_output_json, &parsed, budget)
+            {
+                return Ok((tier, rule, compacted, None));
+            }
+        }
+    }
     if tool_name == "skill.read_reference" {
         if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(original_output_json) {
             if let Some((tier, rule, compacted)) =
@@ -427,6 +436,30 @@ fn contains_secret_like_value(value: &str) -> bool {
         || lower.contains("ossaccesskeyid=")
         || lower.contains("x-amz-signature=")
         || lower.contains("signature=")
+        || lower.contains("security-token=")
+        || lower.contains("x-oss-credential=")
+        || lower.contains("x-amz-credential=")
+        || lower.contains("sig=")
+        || contains_url_userinfo(value)
+}
+
+fn contains_url_userinfo(value: &str) -> bool {
+    let mut search = 0usize;
+    while let Some(relative) = value[search..].find("://") {
+        let after_scheme = search + relative + 3;
+        let rest = &value[after_scheme..];
+        let authority_end = rest
+            .find(['/', '?', '#', ' ', '"'])
+            .unwrap_or(rest.len());
+        let authority = &rest[..authority_end];
+        if let Some((userinfo, _)) = authority.rsplit_once('@') {
+            if userinfo.contains(':') {
+                return true;
+            }
+        }
+        search = after_scheme;
+    }
+    false
 }
 
 fn animation_cli_envelope(parsed: &serde_json::Value) -> Option<String> {
@@ -764,6 +797,103 @@ fn trim_fixed_program_link_fields(
         }
     }
     trimmed
+}
+
+fn mcp_tool_output_envelope(
+    original_output_json: &str,
+    parsed: &serde_json::Value,
+    budget: usize,
+) -> Option<(ToolOutputReductionTier, ToolOutputCompactionRule, String)> {
+    if parsed.get("contract_kind").and_then(|v| v.as_str()) != Some("mcp_tool_output") {
+        return None;
+    }
+    let mut out = parsed.as_object()?.clone();
+    let mut changed = false;
+    let fits = |out: &serde_json::Map<String, serde_json::Value>| {
+        serde_json::to_string(out).map_or(usize::MAX, |text| text.len()) <= budget
+    };
+    if !fits(&out) {
+        if let Some(serde_json::Value::String(text)) = out.get("output_json").cloned() {
+            let cap = ENVELOPE_FIELD_CAP_BYTES.saturating_sub(16);
+            if text.len() > cap {
+                out.insert(
+                    "output_json".to_owned(),
+                    serde_json::Value::String(format!(
+                        "{}... [truncated]",
+                        truncate_utf8_bytes(&text, cap)
+                    )),
+                );
+                changed = true;
+            }
+        }
+        if let Some(serde_json::Value::Object(preview)) = out.get_mut("mcp_preview") {
+            for key in ["summary_json", "rollback_hint"] {
+                if let Some(serde_json::Value::String(text)) = preview.get(key) {
+                    if text.len() > ENVELOPE_METADATA_CAP_BYTES {
+                        preview.insert(
+                            key.to_owned(),
+                            serde_json::Value::String(truncate_utf8_bytes(
+                                text,
+                                ENVELOPE_METADATA_CAP_BYTES,
+                            )),
+                        );
+                        changed = true;
+                    }
+                }
+            }
+        }
+        let mut guard = 0usize;
+        while !fits(&out) && guard < 8 {
+            guard += 1;
+            let Some(serde_json::Value::String(text)) = out.get("output_json").cloned() else {
+                break;
+            };
+            if text.len() <= 64 {
+                break;
+            }
+            let overflow = serde_json::to_string(&out)
+                .map_or(0, |encoded| encoded.len())
+                .saturating_sub(budget)
+                .max(64);
+            let keep = text.len().saturating_sub(overflow).max(32);
+            let mut keep = keep.min(text.len());
+            while keep > 0 && !text.is_char_boundary(keep) {
+                keep -= 1;
+            }
+            if keep == 0 {
+                break;
+            }
+            out.insert(
+                "output_json".to_owned(),
+                serde_json::Value::String(format!(
+                    "{}... [truncated]",
+                    truncate_utf8_bytes(
+                        &text,
+                        keep.min(ENVELOPE_FIELD_CAP_BYTES.saturating_sub(16))
+                    )
+                )),
+            );
+            changed = true;
+        }
+    }
+    for protected in ["content_trust", "stop_directive"] {
+        if let Some(value) = parsed.get(protected) {
+            out.insert(protected.to_owned(), value.clone());
+        }
+    }
+    if changed {
+        Some((
+            ToolOutputReductionTier::RuleCompaction,
+            ToolOutputCompactionRule::JsonFieldPrune,
+            serde_json::Value::Object(out).to_string(),
+        ))
+    } else {
+        Some((
+            ToolOutputReductionTier::InlineBudget,
+            ToolOutputCompactionRule::None,
+            original_output_json.to_owned(),
+        ))
+    }
 }
 
 fn skill_reference_result_envelope(
@@ -2365,5 +2495,66 @@ mod v0303_tests {
         assert_eq!(value["content_trust"], "untrusted_external_tool_output");
         assert!(compacted.len() < original_text.len());
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod mcp_compactor_tests {
+    use super::{contains_secret_like_value, reduce_tool_output_projection};
+    use anyhow::Result;
+    use serde_json::json;
+    use zen_agent_domain::ContextReductionPolicy;
+
+    #[test]
+    fn mcp_tool_output_compaction_preserves_content_trust_and_stop_directive() -> Result<()> {
+        let large = "y".repeat(120 * 1024);
+        let original = json!({
+            "contract_kind": "mcp_tool_output",
+            "backend": "mcp",
+            "transport": "http",
+            "server_id": "demo",
+            "normalized_tool_name": "mcp.demo.search",
+            "raw_tool_name": "search",
+            "content_trust": "untrusted_external_tool_output",
+            "stop_directive": {
+                "must_stop": true,
+                "category": "blocker_stop",
+                "prohibit_write_suggestions": true
+            },
+            "output_json": large,
+            "truncated": false
+        });
+        let text = original.to_string();
+        let policy = ContextReductionPolicy {
+            new_reduction_stages_enabled: true,
+            tool_result_budget_bytes: 4096,
+            ..ContextReductionPolicy::default()
+        };
+        let (_, _, compacted, _) =
+            reduce_tool_output_projection("mcp.demo.search", &text, &policy)?;
+        let value: serde_json::Value = serde_json::from_str(&compacted)?;
+        assert_eq!(value["content_trust"], "untrusted_external_tool_output");
+        assert_eq!(value["stop_directive"]["must_stop"], true);
+        assert_eq!(value["stop_directive"]["category"], "blocker_stop");
+        assert!(value["output_json"]
+            .as_str()
+            .is_some_and(|output| output.len() < large.len()));
+        Ok(())
+    }
+
+    #[test]
+    fn secret_like_preview_heuristic_detects_cloud_tokens_and_userinfo() {
+        for value in [
+            "sig=abc",
+            "security-token=abc",
+            "x-oss-credential=abc",
+            "x-amz-credential=abc",
+            "https://alice:hunter2@host/path",
+        ] {
+            assert!(contains_secret_like_value(value), "{value}");
+        }
+        assert!(!contains_secret_like_value(
+            "https://host/path?page=2&sp=1"
+        ));
     }
 }

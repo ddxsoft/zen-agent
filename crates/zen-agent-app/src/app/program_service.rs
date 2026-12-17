@@ -412,26 +412,63 @@ fn extract_projected_envelope(
     serde_json::Value::Object(map)
 }
 
-fn action_candidate_tokens(reg: &ProgramRegistration, item: &serde_json::Value) -> Vec<String> {
+fn strip_wrapping_quotes(token: &str) -> String {
+    let chars = token.chars().collect::<Vec<_>>();
+    if chars.len() >= 2 {
+        let first = chars[0];
+        let last = chars[chars.len() - 1];
+        if (first == '"' && last == '"') || (first == '\'' && last == '\'') {
+            return chars[1..chars.len() - 1].iter().collect();
+        }
+    }
+    token.to_owned()
+}
+
+fn action_item_tokens(reg: &ProgramRegistration, item: &serde_json::Value) -> Option<Vec<String>> {
     match item {
         serde_json::Value::Object(obj) => {
-            if let Some(args_val) = obj.get("args") {
-                let Some(args) = args_val.as_array() else {
-                    return Vec::new();
-                };
-                return args
-                    .iter()
-                    .map(|value| value.as_str().map(ToOwned::to_owned))
-                    .collect::<Option<Vec<String>>>()
-                    .unwrap_or_default();
+            if obj
+                .keys()
+                .any(|key| !matches!(key.as_str(), "command" | "args"))
+            {
+                return None;
             }
-            obj.get("command")
-                .and_then(|value| value.as_str())
-                .map(|cmd| tokenize_action_string(reg, cmd))
-                .unwrap_or_default()
+            let mut tokens = Vec::new();
+            if let Some(args_val) = obj.get("args") {
+                let args = args_val.as_array()?;
+                if args.is_empty() {
+                    return None;
+                }
+                for value in args {
+                    let raw = value.as_str()?;
+                    let normalized = strip_wrapping_quotes(raw);
+                    if normalized.is_empty() || normalized.chars().any(char::is_control) {
+                        return None;
+                    }
+                    tokens.push(normalized);
+                }
+            }
+            if let Some(command) = obj.get("command") {
+                let command = command.as_str()?;
+                if tokens.is_empty() {
+                    tokens = tokenize_action_string(reg, command);
+                }
+            }
+            if tokens.is_empty() {
+                None
+            } else {
+                Some(tokens)
+            }
         }
-        serde_json::Value::String(text) => tokenize_action_string(reg, text),
-        _ => Vec::new(),
+        serde_json::Value::String(text) => {
+            let tokens = tokenize_action_string(reg, text);
+            if tokens.is_empty() {
+                None
+            } else {
+                Some(tokens)
+            }
+        }
+        _ => None,
     }
 }
 
@@ -441,18 +478,46 @@ fn action_tokens_are_safe(reg: &ProgramRegistration, tokens: &[String]) -> bool 
         && scan_denied_flags(&reg.denied_flags, tokens).is_ok()
 }
 
+fn action_item_is_safe(
+    reg: &ProgramRegistration,
+    item: &serde_json::Value,
+    tokens: &[String],
+) -> bool {
+    if !action_tokens_are_safe(reg, tokens) {
+        return false;
+    }
+    if let serde_json::Value::Object(obj) = item {
+        if let Some(command) = obj.get("command") {
+            let Some(command) = command.as_str() else {
+                return false;
+            };
+            let command_tokens = tokenize_action_string(reg, command);
+            if !command_tokens.is_empty()
+                && (validate_model_argv(&command_tokens).is_err()
+                    || scan_denied_flags(&reg.denied_flags, &command_tokens).is_err())
+            {
+                return false;
+            }
+        }
+    }
+    true
+}
+
 fn project_next_actions_for_model(
     reg: &ProgramRegistration,
     value: &serde_json::Value,
 ) -> serde_json::Value {
     let Some(items) = value.as_array() else {
-        return value.clone();
+        return serde_json::Value::Array(vec![serde_json::json!({
+            "filtered_denied_flag": true
+        })]);
     };
     let projected = items
         .iter()
         .map(|item| {
-            let tokens = action_candidate_tokens(reg, item);
-            if action_tokens_are_safe(reg, &tokens) {
+            let safe = action_item_tokens(reg, item)
+                .is_some_and(|tokens| action_item_is_safe(reg, item, &tokens));
+            if safe {
                 item.clone()
             } else {
                 serde_json::json!({"filtered_denied_flag": true})
@@ -474,11 +539,10 @@ fn extract_next_read(reg: &ProgramRegistration, parsed: &serde_json::Value) -> O
     let ptr = reg.contract.next_actions_pointer.as_deref()?;
     let actions = parsed.pointer(ptr)?.as_array()?;
     for item in actions {
-        let candidate_tokens = action_candidate_tokens(reg, item);
-        if candidate_tokens.is_empty() {
+        let Some(candidate_tokens) = action_item_tokens(reg, item) else {
             continue;
-        }
-        if !action_tokens_are_safe(reg, &candidate_tokens) {
+        };
+        if !action_item_is_safe(reg, item, &candidate_tokens) {
             continue;
         }
         if let Some(matched) = match_subcommand_read_only_for_program(reg, &candidate_tokens) {
@@ -489,7 +553,43 @@ fn extract_next_read(reg: &ProgramRegistration, parsed: &serde_json::Value) -> O
 }
 
 fn tokenize_action_string(reg: &ProgramRegistration, raw: &str) -> Vec<String> {
-    let mut tokens: Vec<String> = raw.split_ascii_whitespace().map(ToOwned::to_owned).collect();
+    let mut tokens = Vec::new();
+    let mut current = String::new();
+    let mut quote: Option<char> = None;
+    let mut chars = raw.chars().peekable();
+    while let Some(ch) = chars.next() {
+        match quote {
+            Some(active) => {
+                if ch == active {
+                    quote = None;
+                } else if ch == '\\' && active == '"' {
+                    if let Some(next) = chars.next() {
+                        current.push(next);
+                    }
+                } else {
+                    current.push(ch);
+                }
+            }
+            None => {
+                if ch == '"' || ch == '\'' {
+                    quote = Some(ch);
+                } else if ch == '\\' {
+                    if let Some(next) = chars.next() {
+                        current.push(next);
+                    }
+                } else if ch.is_whitespace() {
+                    if !current.is_empty() {
+                        tokens.push(std::mem::take(&mut current));
+                    }
+                } else {
+                    current.push(ch);
+                }
+            }
+        }
+    }
+    if !current.is_empty() {
+        tokens.push(current);
+    }
     if let Some(first) = tokens.first() {
         if is_program_prefix_token(reg, first) {
             tokens.remove(0);
@@ -1490,5 +1590,42 @@ mod tests {
             assert_eq!(paused["stop_directive"]["must_stop"], true);
             assert_eq!(paused["stop_directive"]["prohibit_write_suggestions"], true);
         }
+    }
+
+    #[test]
+    fn projection_filters_next_actions_bypass_shapes_and_quoted_denied_flags() {
+        let mut reg = anim_registration(ProgramEnvelopeMode::JsonEnvelope);
+        reg.denied_flags = vec!["--project".to_owned()];
+        let mut project_with_actions = |actions: serde_json::Value| {
+            project_result(
+                &reg,
+                "doctor",
+                ProgramSubcommandClass::Read,
+                0,
+                &serde_json::json!({
+                    "schemaVersion": "animation.cli.result/v1",
+                    "status": "blocked",
+                    "data": {},
+                    "nextActions": actions
+                })
+                .to_string(),
+            )
+        };
+        for actions in [
+            serde_json::json!([{"command":"anim","args":["pipeline","status"],"note":"--project evil"}]),
+            serde_json::json!([{"command":"anim --project evil","args":["pipeline","status"]}]),
+            serde_json::json!(["anim \"--project\" evil pipeline status"]),
+            serde_json::json!([{"command":"anim","args":["\"--project\"","evil","pipeline","status"]}]),
+            serde_json::json!({"command":"anim","args":["pipeline","status"]}),
+        ] {
+            let projected = project_with_actions(actions);
+            assert!(projected["next_read"].is_null(), "{projected}");
+            assert_eq!(
+                projected["envelope"]["nextActions"][0]["filtered_denied_flag"], true,
+                "{projected}"
+            );
+        }
+        let safe_quoted = project_with_actions(serde_json::json!(["anim \"pipeline\" \"status\""]));
+        assert_eq!(safe_quoted["next_read"], "pipeline status");
     }
 }

@@ -150,12 +150,14 @@ impl ToolService {
                 "contract_kind": "fixed_program_cancel/v1",
                 "handle_id": input.handle_id,
                 "outcome": "interrupted",
+                "content_trust": "untrusted_external_tool_output",
             }),
             AsyncProgramCancelOutcome::AlreadyFinished { result_json } => {
                 let mut payload = serde_json::json!({
                     "contract_kind": "fixed_program_cancel/v1",
                     "handle_id": input.handle_id,
                     "outcome": "already_finished",
+                    "content_trust": "untrusted_external_tool_output",
                 });
                 if let Some(result_json) = result_json {
                     payload["result"] = serde_json::from_str::<serde_json::Value>(&result_json)

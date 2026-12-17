@@ -365,6 +365,7 @@ impl ToolExecutorPort for McpToolExecutor {
             "server_id": server_id,
             "normalized_tool_name": normalized_tool_name,
             "raw_tool_name": raw_tool_name,
+            "content_trust": "untrusted_external_tool_output",
             "input_bytes": input_bytes,
             "original_bytes": result.original_bytes,
             "returned_bytes": result.returned_bytes,
