@@ -169,7 +169,8 @@ fn bearer_token_range(text: &str, index: usize) -> Option<(usize, usize)> {
         return None;
     }
     let rest = text.get(index..)?;
-    if rest.len() < 7 || !rest[..6].eq_ignore_ascii_case("bearer") {
+    let bytes = rest.as_bytes();
+    if bytes.len() < 7 || !bytes[..6].eq_ignore_ascii_case(b"bearer") {
         return None;
     }
     let next = rest[6..].chars().next()?;
@@ -404,6 +405,9 @@ mod presigned_url_tests {
         assert!(redacted.contains("Bearer [REDACTED]"), "{redacted}");
         assert!(!redacted.contains("abc.def-ghi"), "{redacted}");
         assert!(redacted.contains("trailing"), "{redacted}");
+        let cjk = redact_credential_text("中文路径前缀 Bearer tok-123 后缀");
+        assert!(cjk.contains("Bearer [REDACTED]"), "{cjk}");
+        assert!(!cjk.contains("tok-123"), "{cjk}");
     }
 
     #[test]
