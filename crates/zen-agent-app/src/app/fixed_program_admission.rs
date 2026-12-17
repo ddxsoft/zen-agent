@@ -80,6 +80,8 @@ pub(crate) struct FixedProgramBuildContext {
     pub read_session_grant_allowed: bool,
     /// Server-bound `intent_id` override (e.g., from `RecoveryGuardOutcome::Recovery`).
     pub intent_id_override: Option<String>,
+    /// Server-bound prior run id when this invocation is a recovery run.
+    pub recovery_of: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -630,9 +632,58 @@ pub(crate) fn prepare_fixed_program(
     let model_argv_digest = canonical_argv_digest(&input.argv);
     let argv_digest = canonical_argv_digest(&final_argv);
     let execution_id = ExecutionIdentity::new();
-    let run_selector = (crate::app::action_link::enabled(program) && classification == ProgramSubcommandClass::Write)
-        .then(|| format!("run_{}", execution_id.to_string().replace('-', "")));
-    let (environment, environment_values) = build_environment(program, run_selector)?;
+    let normalized_action_digest = fixed_program_normalized_action_digest(
+        &program.id,
+        &subcommand,
+        &intent_id,
+        &final_argv,
+    )?;
+    let pre_confirm_link = program.effective_pre_confirm_link();
+    let action_link_write =
+        pre_confirm_link.is_some() && classification == ProgramSubcommandClass::Write;
+    let needs_run_id = action_link_write || program.trace_env.run_id.is_some();
+    let run_id = needs_run_id.then(|| format!("run_{}", execution_id.to_string().replace('-', "")));
+    let mut injected_env: BTreeMap<String, String> = BTreeMap::new();
+    if action_link_write {
+        if let Some(spec) = pre_confirm_link {
+            let selector = spec
+                .run_selector_env
+                .as_deref()
+                .ok_or_else(|| anyhow::anyhow!("program.action_link_invalid"))?;
+            let run_id = run_id
+                .as_deref()
+                .ok_or_else(|| anyhow::anyhow!("program.action_link_invalid"))?;
+            injected_env.insert(selector.to_owned(), run_id.to_owned());
+        }
+    }
+    if let Some(target) = program.trace_env.intent_id.as_deref() {
+        injected_env.insert(target.to_owned(), intent_id.clone());
+    }
+    if let Some(target) = program.trace_env.session_id.as_deref() {
+        injected_env.insert(target.to_owned(), context.session_id.clone());
+    }
+    if let Some(target) = program.trace_env.recovery_of.as_deref() {
+        if let Some(recovery_of) = context.recovery_of.as_deref() {
+            injected_env.insert(target.to_owned(), recovery_of.to_owned());
+        }
+    }
+    if let Some(target) = program.trace_env.run_id.as_deref() {
+        if let Some(run_id) = run_id.as_deref() {
+            injected_env.insert(target.to_owned(), run_id.to_owned());
+        }
+    }
+    if let Some(target) = program.trace_env.action_id.as_deref() {
+        let action_id_domain = pre_confirm_link
+            .map(|spec| spec.action_id_domain.as_str())
+            .unwrap_or("zen-agent/pre-confirm-action/v1");
+        let action_id = crate::app::action_link::derive_action_id(
+            action_id_domain,
+            &intent_id,
+            normalized_action_digest.as_str(),
+        );
+        injected_env.insert(target.to_owned(), action_id);
+    }
+    let (environment, environment_values) = build_environment(program, &injected_env)?;
 
     let ceiling_resources = build_resource_limits(program, program.timeout_secs)?;
     let plan_resources = build_resource_limits(program, effective_timeout_secs)?;
@@ -686,12 +737,6 @@ pub(crate) fn prepare_fixed_program(
 
     let scoped_tool_name = fixed_program_scoped_tool_name(&program.id, classification);
     let tool_descriptor_digest = fixed_program_tool_descriptor_digest(program, registry_digest)?;
-    let normalized_action_digest = fixed_program_normalized_action_digest(
-        &program.id,
-        &subcommand,
-        &intent_id,
-        &final_argv,
-    )?;
     let (risk_classes, risk_reason_code) = match classification {
         ProgramSubcommandClass::Read => (
             BTreeSet::from([RiskClass::Read, RiskClass::ProcessExecute]),
@@ -1354,15 +1399,22 @@ fn build_final_argv(
 
 fn build_environment(
     program: &ProgramRegistration,
-    run_selector: Option<String>,
+    injected_env: &BTreeMap<String, String>,
 ) -> Result<(EnvironmentPolicy, BTreeMap<String, String>)> {
     let mut non_secret_names: Vec<String> = program.env.keys().cloned().collect();
     non_secret_names.extend(program.pass_env_allowlist.iter().cloned());
     let secret_names: Vec<String> = program.secret_env.keys().cloned().collect();
-    let selector = crate::app::action_link::RUN_SELECTOR;
-    if run_selector.is_some() {
-        ensure!(!non_secret_names.iter().chain(&secret_names).any(|key| key.eq_ignore_ascii_case(selector)), "program.env_invalid");
-        non_secret_names.push(selector.to_owned());
+    for name in injected_env.keys() {
+        ensure!(
+            !program
+                .env
+                .keys()
+                .chain(program.secret_env.keys())
+                .chain(program.pass_env_allowlist.iter())
+                .any(|existing| existing.eq_ignore_ascii_case(name)),
+            "program.env_invalid"
+        );
+        non_secret_names.push(name.clone());
     }
     let environment = EnvironmentPolicy::new(non_secret_names, secret_names)?;
 
@@ -1391,8 +1443,8 @@ fn build_environment(
             values.insert(name.clone(), val);
         }
     }
-    if let Some(run) = run_selector {
-        values.insert(selector.to_owned(), run);
+    for (name, value) in injected_env {
+        values.insert(name.clone(), value.clone());
     }
     Ok((environment, values))
 }
@@ -1554,6 +1606,7 @@ mod tests {
             now: OffsetDateTime::now_utc(),
             read_session_grant_allowed: true,
             intent_id_override: None,
+            recovery_of: None,
         }
     }
 
@@ -2717,6 +2770,65 @@ mod tests {
             ),
             "*",
             "program scope always uses the global exclusive lock"
+        );
+    }
+
+    #[test]
+    fn trace_env_injects_intent_action_run_session_recovery_without_leaking_secrets() {
+        let (_dir, workspace, mut registration) = write_admission_fixture();
+        registration.trace_env = zen_agent_domain::ProgramTraceEnvSpec {
+            intent_id: Some("ZEN_INTENT_ID".to_owned()),
+            action_id: Some("ZEN_ACTION_ID".to_owned()),
+            run_id: Some("ZEN_RUN_ID".to_owned()),
+            session_id: Some("ZEN_SESSION_ID".to_owned()),
+            recovery_of: Some("ZEN_RECOVERY_OF".to_owned()),
+        };
+        let mut context = build_context(&workspace);
+        context.intent_id_override = Some("intent_resolved".to_owned());
+        context.recovery_of = Some("run_prior_123".to_owned());
+        let prepared = prepare_fixed_program(
+            &registration,
+            &registry_digest(),
+            &serde_json::json!({
+                "program_id": "anim",
+                "argv": ["shot", "generate"]
+            })
+            .to_string(),
+            context,
+        )
+        .expect("prepare trace env");
+        let env = prepared.plan.environment_values();
+        assert_eq!(
+            env.get("ZEN_INTENT_ID").map(String::as_str),
+            Some("intent_resolved")
+        );
+        let run_id = env.get("ZEN_RUN_ID").expect("injected run id");
+        assert!(run_id.starts_with("run_"), "run id must use the run_ prefix: {run_id}");
+        assert_eq!(
+            env.get("ZEN_SESSION_ID").map(String::as_str),
+            Some("11111111-1111-4111-8111-111111111111")
+        );
+        assert_eq!(
+            env.get("ZEN_RECOVERY_OF").map(String::as_str),
+            Some("run_prior_123")
+        );
+        let expected_action_id = crate::app::action_link::derive_action_id(
+            "zen-agent/pre-confirm-action/v1",
+            "intent_resolved",
+            prepared.plan.normalized_action_digest().as_str(),
+        );
+        assert_eq!(
+            env.get("ZEN_ACTION_ID"),
+            Some(&expected_action_id),
+            "trace action id must derive from the generic action-link domain + intent + fingerprint"
+        );
+        assert!(
+            !env.contains_key("ANIMATION_CLI_TOKEN"),
+            "secret_env variable names must never be injected into environment_values"
+        );
+        assert!(
+            !env.values().any(|value| value.contains("animation.token")),
+            "secret_env references must never leak into environment_values"
         );
     }
 }

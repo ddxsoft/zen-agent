@@ -303,6 +303,7 @@ impl ToolService {
                 read_session_grant_allowed: ingress.allows_reusable()
                     && reg.read_session_grant_allowed,
                 intent_id_override,
+                recovery_of: recovery.recovery_of().map(str::to_owned),
             },
         )?;
         let write_lock_key = resolve_write_lock_key(reg, &input.argv);
@@ -1170,6 +1171,7 @@ mod tests {
                 now: OffsetDateTime::now_utc(),
                 read_session_grant_allowed: true,
                 intent_id_override: None,
+                recovery_of: None,
             },
         )
         .expect("prepare oversize");

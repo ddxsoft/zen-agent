@@ -466,10 +466,30 @@ impl ToolService {
                     request_id.to_string()
                 }
             };
-            let run_id = plan.environment_values().get(crate::app::action_link::RUN_SELECTOR)
+            let spec = reg
+                .effective_pre_confirm_link()
                 .ok_or_else(|| anyhow::anyhow!("program.action_link_missing"))?;
-            crate::app::action_link::activate(reg, &request_id, run_id, recovery_of.as_deref(), &ledger_intent_id)?;
+            let selector = spec
+                .run_selector_env
+                .as_deref()
+                .ok_or_else(|| anyhow::anyhow!("program.action_link_missing"))?;
+            let run_id = plan
+                .environment_values()
+                .get(selector)
+                .ok_or_else(|| anyhow::anyhow!("program.action_link_missing"))?;
+            crate::app::action_link::activate(
+                reg,
+                &request_id,
+                run_id,
+                recovery_of.as_deref(),
+                &ledger_intent_id,
+            )?;
             run_id.clone()
+        } else if let Some(run_var) = reg.trace_env.run_id.as_deref() {
+            plan.environment_values()
+                .get(run_var)
+                .cloned()
+                .ok_or_else(|| anyhow::anyhow!("program.trace_env_missing"))?
         } else {
             format!("run_{}", Uuid::new_v4().simple())
         };
