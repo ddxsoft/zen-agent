@@ -58,6 +58,7 @@ mod tests {
                     version: None,
                     provenance: None,
                     package_source_kind: None,
+                    manifest_sha256: None,
                 });
             } else {
                 skipped.push(stage_inactive_skipped(name, "session_confirmed"));

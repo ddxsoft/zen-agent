@@ -154,6 +154,8 @@ impl PromptExecutionWorkflow {
             skill_name: attachment.skill_name.clone(),
             skill_version_id: attachment.skill_version_id.clone(),
             source: Some(attachment.source.clone()),
+            package_version: attachment.version.clone(),
+            manifest_sha256: attachment.manifest_sha256.clone(),
         }
     }
 
@@ -808,5 +810,25 @@ mod tests {
         assert!(rendered.contains("[authority=advisory_preference]"));
         assert!(rendered.contains("[authority=verified_snapshot scope=project:alpha]"));
         assert!(render_memory_context(&[]).is_empty());
+    }
+
+    #[test]
+    fn skill_context_attached_payload_records_package_version_and_manifest() {
+        let attachment = crate::session::workflow::skill_attachment::ResolvedSkillAttachment {
+            skill_name: "skill.docs".to_owned(),
+            blocks: Vec::new(),
+            skill_version_id: None,
+            source: "session_confirmed".to_owned(),
+            version: Some("0.8.0".to_owned()),
+            provenance: None,
+            package_source_kind: None,
+            manifest_sha256: Some("sha256:abc".to_owned()),
+        };
+        let payload = super::PromptExecutionWorkflow::skill_context_attached_payload(
+            "task-1".to_owned(),
+            &attachment,
+        );
+        assert_eq!(payload.package_version.as_deref(), Some("0.8.0"));
+        assert_eq!(payload.manifest_sha256.as_deref(), Some("sha256:abc"));
     }
 }

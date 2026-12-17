@@ -172,6 +172,7 @@ impl ExtensionService {
                         version: Some(current.package.metadata.version),
                         provenance: None,
                         package_source_kind: Some(current.package.source.kind),
+                        manifest_sha256: current.package.source.manifest_sha256.clone(),
                     },
                 );
             } else {

@@ -27,6 +27,7 @@ pub struct ResolvedSkillAttachment {
     pub version: Option<String>,
     pub provenance: Option<String>,
     pub(crate) package_source_kind: Option<SkillPackageSourceKind>,
+    pub manifest_sha256: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -119,6 +120,7 @@ pub fn evaluate_lifecycle_skill_attachment(
         version: None,
         provenance: Some(version.skill_registry_entry_id.0.to_string()),
         package_source_kind: None,
+        manifest_sha256: None,
     })
 }
 
@@ -254,6 +256,7 @@ pub fn evaluate_skill_package_attachment(
         version: Some(package.metadata.version),
         provenance: package.source.relative_package_path,
         package_source_kind: Some(package.source.kind),
+        manifest_sha256: package.source.manifest_sha256,
     })
 }
 

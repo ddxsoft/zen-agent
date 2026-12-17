@@ -692,6 +692,10 @@ pub struct SkillContextAttachedPayload {
     pub skill_version_id: Option<String>,
     #[serde(default)]
     pub source: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub package_version: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub manifest_sha256: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1168,5 +1172,34 @@ mod tests {
             serde_json::from_value::<KnowledgeRetrievalCompletedPayload>(legacy).unwrap(),
             payload
         );
+    }
+
+    #[test]
+    fn skill_context_attached_payload_migrates_legacy_json_and_persists_version_fields() {
+        let legacy = serde_json::json!({
+            "task_id": "task-1",
+            "skill_name": "skill.docs",
+            "skill_version_id": null,
+            "source": "session_confirmed"
+        });
+        let decoded: super::SkillContextAttachedPayload =
+            serde_json::from_value(legacy).expect("legacy payload");
+        assert_eq!(decoded.package_version, None);
+        assert_eq!(decoded.manifest_sha256, None);
+
+        let current = super::SkillContextAttachedPayload {
+            task_id: "task-1".to_owned(),
+            skill_name: "skill.docs".to_owned(),
+            skill_version_id: None,
+            source: Some("session_confirmed".to_owned()),
+            package_version: Some("0.8.0".to_owned()),
+            manifest_sha256: Some("sha256:abc".to_owned()),
+        };
+        let encoded = serde_json::to_string(&current).expect("encode");
+        assert!(encoded.contains("\"package_version\":\"0.8.0\""));
+        assert!(encoded.contains("\"manifest_sha256\":\"sha256:abc\""));
+        let round_trip: super::SkillContextAttachedPayload =
+            serde_json::from_str(&encoded).expect("round trip");
+        assert_eq!(round_trip, current);
     }
 }
