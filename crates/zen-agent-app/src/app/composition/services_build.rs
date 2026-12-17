@@ -368,6 +368,15 @@ impl RuntimeServices {
         let session_skill_metrics = crate::SessionSkillMetricsInspector::new(
             service_ports.session_skills.operations_store.clone(),
         );
+        let ops_metrics = Arc::new(
+            crate::app::services::ops_metrics::OpsMetricsService::new(
+                crate::app::services::ops_metrics::OpsMetricsServiceDeps {
+                    sessions: repos.core.sessions.clone(),
+                    runtime_events: repos.core.runtime_events.clone(),
+                    program_runs: options.program_run_store.clone(),
+                },
+            ),
+        );
 
         Self {
             session,
@@ -388,6 +397,7 @@ impl RuntimeServices {
             extensions,
             readiness,
             diagnostics,
+            ops_metrics,
         }
     }
 

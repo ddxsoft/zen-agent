@@ -872,6 +872,17 @@ impl ZenAgentApp {
         store.list_runs(filter).await
     }
 
+    /// Exports the read-only `zen.ops.metrics/v1` unit-economics report.
+    pub async fn export_ops_metrics(
+        &self,
+        filter: zen_agent_domain::OpsMetricsFilter,
+    ) -> anyhow::Result<zen_agent_domain::OpsMetricsReport> {
+        self.architecture()
+            .ops_metrics_service()
+            .export_ops_metrics(filter)
+            .await
+    }
+
     #[doc(hidden)]
     pub fn hold_program_write_lock_for_test(
         &self,

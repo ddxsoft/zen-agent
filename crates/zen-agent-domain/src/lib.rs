@@ -50,6 +50,7 @@ mod mcp;
 mod memory;
 mod memory_recall;
 mod model_reliability;
+mod ops_metrics;
 mod policy;
 mod policy_tool_approval;
 mod policy_tool_workspace;
@@ -445,6 +446,11 @@ pub use policy_tool_workspace::{
 };
 pub use profile::{
     ProfileFact, ProfileFactId, ProfileFactKind, ProfileFactScope, ProfileFactState,
+};
+pub use ops_metrics::{
+    AutonomyMetrics, HumanInteractionMetrics, LlmUsageMetrics, ManagedProgramMetrics,
+    OpsMetricsFilter, OpsMetricsReport, PauseReasonBreakdown, ProviderModelUsageSummary,
+    OPS_METRICS_SCHEMA_VERSION,
 };
 pub use program::{
     PreConfirmLinkSpec, ProgramAsyncWakeupMode, ProgramContractSpec, ProgramEnvelopeMode,
