@@ -3316,3 +3316,108 @@ async fn invalid_required_reference_declarations_block_admission() -> Result<()>
     }
     Ok(())
 }
+
+fn write_stage_fixture(
+    root: &std::path::Path,
+    dir_name: &str,
+    name: &str,
+    extra_frontmatter: &str,
+) -> Result<()> {
+    let package = root.join("skills").join(dir_name);
+    std::fs::create_dir_all(&package)?;
+    std::fs::write(
+        package.join("SKILL.md"),
+        format!(
+            "---\nname: {name}\ndescription: Stage fixture.\nversion: 1.0.0\ncategory: workflow\n{extra_frontmatter}---\n\nBody\n"
+        ),
+    )?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn frontmatter_parses_normalized_stages_and_exclusive_group_with_empty_defaults() -> Result<()>
+{
+    let dir = tempfile::tempdir()?;
+    write_stage_fixture(
+        dir.path(),
+        "staged-valid",
+        "staged-valid",
+        "stages:\n  - Planning\n  - review\n  - planning\nexclusive_group: workflow_role\n",
+    )?;
+    write_stage_fixture(dir.path(), "legacy-valid", "legacy-valid", "")?;
+    let catalog =
+        FilesystemSkillCatalog::new(dir.path().join("profile"), dir.path().join("skills"));
+    let staged = catalog
+        .get_skill_package("staged-valid")
+        .await?
+        .expect("staged package");
+    assert_eq!(staged.scan.verdict, SkillPackageScanVerdict::Allow);
+    assert_eq!(
+        staged.conditions.stages,
+        vec!["planning".to_owned(), "review".to_owned()]
+    );
+    assert_eq!(
+        staged.conditions.exclusive_group.as_deref(),
+        Some("workflow_role")
+    );
+    let legacy = catalog
+        .get_skill_package("legacy-valid")
+        .await?
+        .expect("legacy package");
+    assert!(legacy.conditions.stages.is_empty());
+    assert_eq!(legacy.conditions.exclusive_group, None);
+    Ok(())
+}
+
+#[tokio::test]
+async fn frontmatter_rejects_invalid_stage_or_exclusive_group_identifiers() -> Result<()> {
+    let long_stage = "a".repeat(49);
+    let long_group = "g".repeat(49);
+    let many_stages = (0..17)
+        .map(|index| format!("\"stage_{index}\""))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let cases = [
+        (
+            "invalid-stage-space",
+            "stages: [\"planning phase\"]\n".to_owned(),
+        ),
+        (
+            "invalid-stage-control",
+            "stages: [\"plan\\u0001ning\"]\n".to_owned(),
+        ),
+        (
+            "invalid-stage-long",
+            format!("stages: [\"{long_stage}\"]\n"),
+        ),
+        (
+            "invalid-stage-count",
+            format!("stages: [{many_stages}]\n"),
+        ),
+        (
+            "invalid-group-space",
+            "exclusive_group: \"workflow role\"\n".to_owned(),
+        ),
+        (
+            "invalid-group-control",
+            "exclusive_group: \"role\\u0001x\"\n".to_owned(),
+        ),
+        (
+            "invalid-group-long",
+            format!("exclusive_group: \"{long_group}\"\n"),
+        ),
+    ];
+    let dir = tempfile::tempdir()?;
+    for (name, frontmatter) in &cases {
+        write_stage_fixture(dir.path(), name, name, frontmatter)?;
+    }
+    let catalog =
+        FilesystemSkillCatalog::new(dir.path().join("profile"), dir.path().join("skills"));
+    for (name, _) in &cases {
+        let package = catalog.get_skill_package(name).await?.expect("package");
+        assert_eq!(package.scan.verdict, SkillPackageScanVerdict::Block, "{name}");
+        assert!(!package.is_attachable, "{name}");
+        assert!(package.context_blocks.is_empty(), "{name}");
+    }
+    Ok(())
+}

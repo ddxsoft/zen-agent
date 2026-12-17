@@ -24,9 +24,60 @@ pub(super) struct SkillPackageFrontmatter {
     pub(super) required_config_keys: Vec<String>,
     #[serde(default)]
     pub(super) required_references: Vec<String>,
+    #[serde(default)]
+    pub(super) stages: Vec<String>,
+    #[serde(default)]
+    pub(super) exclusive_group: Option<String>,
 }
 
+const MAX_SKILL_STAGES: usize = 16;
+const MAX_SKILL_STAGE_TOKEN_BYTES: usize = 48;
+
 impl FilesystemSkillCatalog {
+    pub(super) fn validate_skill_stage_token(value: &str) -> bool {
+        let bytes = value.as_bytes();
+        (1..=MAX_SKILL_STAGE_TOKEN_BYTES).contains(&bytes.len())
+            && (bytes[0].is_ascii_lowercase() || bytes[0].is_ascii_digit())
+            && bytes[1..].iter().all(|byte| {
+                byte.is_ascii_lowercase()
+                    || byte.is_ascii_digit()
+                    || matches!(byte, b'.' | b'_' | b'-')
+            })
+    }
+
+    pub(super) fn normalize_skill_stages(
+        raw: &[String],
+    ) -> std::result::Result<Vec<String>, &'static str> {
+        if raw.len() > MAX_SKILL_STAGES {
+            return Err("skill.authoring.frontmatter.too_many_stages");
+        }
+        let mut stages = Vec::with_capacity(raw.len());
+        for value in raw {
+            let normalized = value.to_ascii_lowercase();
+            if !Self::validate_skill_stage_token(&normalized) {
+                return Err("skill.authoring.frontmatter.invalid_stage");
+            }
+            stages.push(normalized);
+        }
+        stages.sort();
+        stages.dedup();
+        Ok(stages)
+    }
+
+    pub(super) fn normalize_exclusive_group(
+        raw: Option<String>,
+    ) -> std::result::Result<Option<String>, &'static str> {
+        let Some(raw) = raw else {
+            return Ok(None);
+        };
+        if raw.is_empty() {
+            return Ok(None);
+        }
+        if !Self::validate_skill_stage_token(&raw) {
+            return Err("skill.authoring.frontmatter.invalid_exclusive_group");
+        }
+        Ok(Some(raw))
+    }
     pub(super) fn invalid_package(
         source_kind: SkillPackageSourceKind,
         root_label: &str,

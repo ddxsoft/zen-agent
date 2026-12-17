@@ -415,6 +415,22 @@ impl FilesystemSkillCatalog {
         if name.len() > zen_agent_domain::MAX_SESSION_SKILL_NAME_BYTES {
             return Ok(invalid_main(INVALID_STABLE_NAME_REASON));
         }
+        let mut condition_issues = Vec::new();
+        let stages = match Self::normalize_skill_stages(&frontmatter.stages) {
+            Ok(stages) => stages,
+            Err(reason) => {
+                condition_issues.push(reason.to_owned());
+                Vec::new()
+            }
+        };
+        let exclusive_group = match Self::normalize_exclusive_group(frontmatter.exclusive_group.clone())
+        {
+            Ok(group) => group,
+            Err(reason) => {
+                condition_issues.push(reason.to_owned());
+                None
+            }
+        };
         let mut invalid_required_reference = false;
         let mut required_references = Vec::new();
         for value in &frontmatter.required_references {
@@ -468,6 +484,12 @@ impl FilesystemSkillCatalog {
         if invalid_required_reference {
             scan.verdict = SkillPackageScanVerdict::Block;
             scan.reasons.push("invalid required reference path".to_owned());
+        }
+        if !condition_issues.is_empty() {
+            scan.verdict = SkillPackageScanVerdict::Block;
+            scan.reasons.extend(condition_issues);
+            scan.reasons.sort();
+            scan.reasons.dedup();
         }
         for req in &required_references {
             let satisfied = linked_files.iter().any(|file| {
@@ -531,6 +553,8 @@ impl FilesystemSkillCatalog {
                 fallback_for_toolsets: frontmatter.fallback_for_toolsets,
                 requires_tools: frontmatter.requires_tools,
                 fallback_for_tools: frontmatter.fallback_for_tools,
+                stages,
+                exclusive_group,
             },
             readiness: SkillPackageReadiness {
                 required_environment_variables: frontmatter.required_environment_variables,

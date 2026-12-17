@@ -60,6 +60,8 @@ fn skill_package_descriptor_freezes_v054_m1_package_contract() {
             fallback_for_toolsets: vec![],
             requires_tools: vec![],
             fallback_for_tools: vec![],
+            stages: vec![],
+            exclusive_group: None,
         },
         readiness: SkillPackageReadiness {
             required_environment_variables: vec!["OPENAI_API_KEY".to_owned()],

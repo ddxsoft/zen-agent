@@ -835,6 +835,10 @@ pub struct SkillPackageConditionSummary {
     pub fallback_for_toolsets: Vec<String>,
     pub requires_tools: Vec<String>,
     pub fallback_for_tools: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stages: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exclusive_group: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
