@@ -24,6 +24,60 @@ impl ProgramSubcommandClass {
     }
 }
 
+/// Push wakeup mode for a managed background handle that reached a terminal
+/// state.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProgramAsyncWakeupMode {
+    #[default]
+    NotifyOnly,
+    AutoResume,
+}
+
+impl ProgramAsyncWakeupMode {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::NotifyOnly => "notify_only",
+            Self::AutoResume => "auto_resume",
+        }
+    }
+}
+
+/// Resource granularity for managed-program write serialization.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProgramWriteLockScope {
+    #[default]
+    Program,
+    ArgKey,
+}
+
+impl ProgramWriteLockScope {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Program => "program",
+            Self::ArgKey => "arg_key",
+        }
+    }
+}
+
+/// Default per-session cap on automatically resumed turns.
+pub const DEFAULT_MAX_AUTO_RESUME_PER_SESSION: u32 = 4;
+/// Hard ceiling for `max_auto_resume_per_session`.
+pub const MAX_AUTO_RESUME_PER_SESSION: u32 = 16;
+/// Default concurrent write ceiling (program scope).
+pub const DEFAULT_MAX_CONCURRENT_WRITES: u32 = 1;
+/// Hard ceiling for `max_concurrent_writes`.
+pub const MAX_CONCURRENT_WRITES: u32 = 4;
+
+const fn default_max_auto_resume_per_session() -> u32 {
+    DEFAULT_MAX_AUTO_RESUME_PER_SESSION
+}
+
+const fn default_max_concurrent_writes() -> u32 {
+    DEFAULT_MAX_CONCURRENT_WRITES
+}
+
 /// Canonical normalized execution outcome across fixed managed programs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -179,6 +233,21 @@ pub struct ProgramRegistration {
     /// v0.30.2: opt-in for the `v0.28.0` `trusted_session` G2 read gate.
     #[serde(default)]
     pub trusted_session_eligible: bool,
+    /// v0.30.4: push wakeup mode for finished background handles.
+    #[serde(default)]
+    pub async_wakeup: ProgramAsyncWakeupMode,
+    /// v0.30.4: per-session cap on automatically resumed wakeup turns.
+    #[serde(default = "default_max_auto_resume_per_session")]
+    pub max_auto_resume_per_session: u32,
+    /// v0.30.4: write lock granularity.
+    #[serde(default)]
+    pub write_lock_scope: ProgramWriteLockScope,
+    /// v0.30.4: model argv flags carrying the resource key under `arg_key` scope.
+    #[serde(default)]
+    pub write_lock_arg_flags: Vec<String>,
+    /// v0.30.4: concurrent write ceiling under `arg_key` scope.
+    #[serde(default = "default_max_concurrent_writes")]
+    pub max_concurrent_writes: u32,
 }
 
 /// Default inline output budget before redacted offload (32 KiB).
@@ -313,6 +382,11 @@ mod tests {
             output_inline_budget_bytes: DEFAULT_PROGRAM_OUTPUT_INLINE_BUDGET_BYTES,
             program_output_offload_max_bytes: DEFAULT_PROGRAM_OUTPUT_OFFLOAD_MAX_BYTES,
             trusted_session_eligible: true,
+            async_wakeup: ProgramAsyncWakeupMode::NotifyOnly,
+            max_auto_resume_per_session: DEFAULT_MAX_AUTO_RESUME_PER_SESSION,
+            write_lock_scope: ProgramWriteLockScope::Program,
+            write_lock_arg_flags: Vec::new(),
+            max_concurrent_writes: DEFAULT_MAX_CONCURRENT_WRITES,
         }
     }
 

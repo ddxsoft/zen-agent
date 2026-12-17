@@ -84,6 +84,7 @@ pub enum RuntimeEventKind {
     ProgramRunUnknown,
     ProgramReconcileRequired,
     ProgramRunRecovered,
+    ProgramWakeupSuppressed,
     SkillReferenceRead,
 }
 
@@ -160,6 +161,7 @@ impl RuntimeEventKind {
             Self::ProgramRunUnknown => "program.run.unknown",
             Self::ProgramReconcileRequired => "program.reconcile.required",
             Self::ProgramRunRecovered => "program.run.recovered",
+            Self::ProgramWakeupSuppressed => "program.wakeup.suppressed",
             Self::SkillReferenceRead => "skill.reference.read",
         }
     }

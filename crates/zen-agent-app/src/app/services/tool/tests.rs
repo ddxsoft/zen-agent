@@ -451,6 +451,11 @@ async fn admit_fixed_program_enforces_visibility_session_reuse_and_audit_events(
         output_inline_budget_bytes: 32 * 1024,
         program_output_offload_max_bytes: 16 * 1024 * 1024,
         trusted_session_eligible: false,
+        async_wakeup: zen_agent_domain::ProgramAsyncWakeupMode::NotifyOnly,
+        max_auto_resume_per_session: zen_agent_domain::DEFAULT_MAX_AUTO_RESUME_PER_SESSION,
+        write_lock_scope: zen_agent_domain::ProgramWriteLockScope::Program,
+        write_lock_arg_flags: Vec::new(),
+        max_concurrent_writes: zen_agent_domain::DEFAULT_MAX_CONCURRENT_WRITES,
     };
 
     let digest_a = SecurityDigest::parse(
@@ -825,6 +830,11 @@ async fn fixed_program_direct_call_without_native_backend_returns_backend_unsupp
         output_inline_budget_bytes: 32 * 1024,
         program_output_offload_max_bytes: 16 * 1024 * 1024,
         trusted_session_eligible: false,
+        async_wakeup: zen_agent_domain::ProgramAsyncWakeupMode::NotifyOnly,
+        max_auto_resume_per_session: zen_agent_domain::DEFAULT_MAX_AUTO_RESUME_PER_SESSION,
+        write_lock_scope: zen_agent_domain::ProgramWriteLockScope::Program,
+        write_lock_arg_flags: Vec::new(),
+        max_concurrent_writes: zen_agent_domain::DEFAULT_MAX_CONCURRENT_WRITES,
     };
     let program_registry = Arc::new(InMemoryProgramRegistry::new(ProgramRegistrySnapshot {
         registry_digest: sha,
@@ -995,6 +1005,11 @@ async fn fixed_program_continuation_emits_finished_event_when_one_shot_execution
         output_inline_budget_bytes: 32 * 1024,
         program_output_offload_max_bytes: 16 * 1024 * 1024,
         trusted_session_eligible: false,
+        async_wakeup: zen_agent_domain::ProgramAsyncWakeupMode::NotifyOnly,
+        max_auto_resume_per_session: zen_agent_domain::DEFAULT_MAX_AUTO_RESUME_PER_SESSION,
+        write_lock_scope: zen_agent_domain::ProgramWriteLockScope::Program,
+        write_lock_arg_flags: Vec::new(),
+        max_concurrent_writes: zen_agent_domain::DEFAULT_MAX_CONCURRENT_WRITES,
     };
     let program_registry = Arc::new(InMemoryProgramRegistry::new(ProgramRegistrySnapshot {
         registry_digest: digest_a,

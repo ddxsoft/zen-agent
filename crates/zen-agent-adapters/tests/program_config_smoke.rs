@@ -8,7 +8,9 @@ use zen_agent_adapters::{
     load_program_registry_from_toml, parse_program_registry_toml, InMemoryProgramRegistry,
     ProgramRegistryLimits,
 };
-use zen_agent_domain::{ProgramOutcome, ProgramSubcommandClass};
+use zen_agent_domain::{
+    ProgramAsyncWakeupMode, ProgramOutcome, ProgramSubcommandClass, ProgramWriteLockScope,
+};
 use zen_agent_ports::ProgramRegistryPort;
 
 fn sha256_file(path: &Path) -> String {
@@ -911,6 +913,174 @@ fn valid_recovery_and_link_fields_load_and_each_field_changes_registry_digest() 
             base.replace(
                 "pipelineId = \"/data/pipelineId\"",
                 "pipelineId = \"/data/otherPipelineId\"",
+            ),
+        ),
+    ];
+
+    let mut digests = HashSet::from([baseline.registry_digest.clone()]);
+    for (field, raw) in variants {
+        let snap = parse_program_registry_toml(&raw, ProgramRegistryLimits::default());
+        assert!(
+            snap.diagnostics.is_empty(),
+            "variant {field} should load: {:?}",
+            snap.diagnostics
+        );
+        assert_ne!(
+            snap.registry_digest, baseline.registry_digest,
+            "changing {field} must change registry_digest"
+        );
+        assert!(
+            digests.insert(snap.registry_digest),
+            "variant {field} must not collide with another registry_digest"
+        );
+    }
+}
+
+
+#[test]
+fn program_config_defaults_wakeup_to_notify_only_and_write_lock_to_program() {
+    let dir = tempdir().unwrap();
+    let exe = dir.path().join("anim.exe");
+    fs::write(&exe, b"fake-anim-binary-wakeup-defaults").unwrap();
+    let cfg_dir = dir.path().join("anim-cfg");
+    fs::create_dir_all(&cfg_dir).unwrap();
+    let digest = sha256_file(&exe);
+    let base = valid_anim_toml(&exe, &digest, &cfg_dir);
+
+    let snap = parse_program_registry_toml(&base, ProgramRegistryLimits::default());
+    assert!(snap.diagnostics.is_empty(), "{:?}", snap.diagnostics);
+    let registration = &snap.programs["anim"];
+    assert_eq!(registration.async_wakeup, ProgramAsyncWakeupMode::NotifyOnly);
+    assert_eq!(registration.max_auto_resume_per_session, 4);
+    assert_eq!(registration.write_lock_scope, ProgramWriteLockScope::Program);
+    assert!(registration.write_lock_arg_flags.is_empty());
+    assert_eq!(registration.max_concurrent_writes, 1);
+}
+
+#[test]
+fn program_config_validates_arg_key_write_lock_and_wakeup_bounds() {
+    let dir = tempdir().unwrap();
+    let exe = dir.path().join("anim.exe");
+    fs::write(&exe, b"fake-anim-binary-wakeup-bounds").unwrap();
+    let cfg_dir = dir.path().join("anim-cfg");
+    fs::create_dir_all(&cfg_dir).unwrap();
+    let digest = sha256_file(&exe);
+    let base = valid_anim_toml(&exe, &digest, &cfg_dir);
+
+    let anchor = "async_allowed = true\n";
+    let with_extra = |extra: &str| base.replace(anchor, &format!("{anchor}{extra}"));
+
+    // arg_key without declared resource flags fails closed.
+    assert_registry_fails_closed(
+        &with_extra("write_lock_scope = \"arg_key\"\n"),
+        "program.config.write_lock_invalid",
+    );
+
+    // program scope cannot allow concurrent writes.
+    assert_registry_fails_closed(
+        &with_extra("write_lock_scope = \"program\"\nmax_concurrent_writes = 2\n"),
+        "program.config.write_lock_invalid",
+    );
+
+    // max_concurrent_writes bounds: 1..=4 in arg_key mode.
+    assert_registry_fails_closed(
+        &with_extra(
+            "write_lock_scope = \"arg_key\"\nwrite_lock_arg_flags = [\"--item-id\"]\nmax_concurrent_writes = 5\n",
+        ),
+        "program.config.write_lock_invalid",
+    );
+    assert_registry_fails_closed(
+        &with_extra(
+            "write_lock_scope = \"arg_key\"\nwrite_lock_arg_flags = [\"--item-id\"]\nmax_concurrent_writes = 0\n",
+        ),
+        "program.config.write_lock_invalid",
+    );
+
+    // write_lock_arg_flags must be safe flags and never hit denied flags.
+    assert_registry_fails_closed(
+        &with_extra(
+            "write_lock_scope = \"arg_key\"\nwrite_lock_arg_flags = [\"item-id\"]\n",
+        ),
+        "program.config.write_lock_invalid",
+    );
+    assert_registry_fails_closed(
+        &with_extra(
+            "write_lock_scope = \"arg_key\"\nwrite_lock_arg_flags = [\"--token\"]\n",
+        ),
+        "program.config.write_lock_invalid",
+    );
+
+    // Unknown scope / wakeup mode values fail closed.
+    assert_registry_fails_closed(
+        &with_extra("write_lock_scope = \"global\"\n"),
+        "program.config.write_lock_invalid",
+    );
+    assert_registry_fails_closed(
+        &with_extra("async_wakeup = \"always\"\n"),
+        "program.config.wakeup_invalid",
+    );
+
+    // max_auto_resume_per_session bounds: 1..=16.
+    assert_registry_fails_closed(
+        &with_extra("max_auto_resume_per_session = 17\n"),
+        "program.config.wakeup_invalid",
+    );
+    assert_registry_fails_closed(
+        &with_extra("max_auto_resume_per_session = 0\n"),
+        "program.config.wakeup_invalid",
+    );
+
+    // auto_resume requires async_allowed = true.
+    let auto_resume_without_async = base
+        .replace("async_allowed = true\ndefault_wait_secs = 30\n", "")
+        .replace(
+            "offload_large_output = true",
+            "offload_large_output = true\nasync_wakeup = \"auto_resume\"",
+        );
+    assert!(!auto_resume_without_async.contains("async_allowed = true"));
+    assert_registry_fails_closed(
+        &auto_resume_without_async,
+        "program.config.wakeup_invalid",
+    );
+
+    // Valid arg_key + auto_resume config passes and binds every field into the digest.
+    let valid = with_extra(
+        "write_lock_scope = \"arg_key\"\nwrite_lock_arg_flags = [\"--item-id\"]\nmax_concurrent_writes = 1\nasync_wakeup = \"auto_resume\"\n",
+    );
+    let baseline = parse_program_registry_toml(&valid, ProgramRegistryLimits::default());
+    assert!(baseline.diagnostics.is_empty(), "{:?}", baseline.diagnostics);
+    let registration = &baseline.programs["anim"];
+    assert_eq!(registration.write_lock_scope, ProgramWriteLockScope::ArgKey);
+    assert_eq!(
+        registration.write_lock_arg_flags,
+        vec!["--item-id".to_owned()]
+    );
+    assert_eq!(registration.max_concurrent_writes, 1);
+    assert_eq!(registration.async_wakeup, ProgramAsyncWakeupMode::AutoResume);
+    assert_eq!(registration.max_auto_resume_per_session, 4);
+
+    let variants = [
+        (
+            "write_lock_scope",
+            valid.replace("write_lock_scope = \"arg_key\"", "write_lock_scope = \"program\""),
+        ),
+        (
+            "write_lock_arg_flags",
+            valid.replace("[\"--item-id\"]", "[\"--shot-id\"]"),
+        ),
+        (
+            "max_concurrent_writes",
+            valid.replace("max_concurrent_writes = 1", "max_concurrent_writes = 2"),
+        ),
+        (
+            "async_wakeup",
+            valid.replace("async_wakeup = \"auto_resume\"", "async_wakeup = \"notify_only\""),
+        ),
+        (
+            "max_auto_resume_per_session",
+            valid.replace(
+                "async_wakeup = \"auto_resume\"\n",
+                "async_wakeup = \"auto_resume\"\nmax_auto_resume_per_session = 8\n",
             ),
         ),
     ];

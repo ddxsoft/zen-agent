@@ -12,8 +12,10 @@ use async_trait::async_trait;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use zen_agent_domain::{
-    ExecutionOrigin, ProgramContractSpec, ProgramEnvelopeMode, ProgramOutcome, ProgramRegistration,
-    ProgramRegistryDiagnostic, ProgramRegistrySnapshot, ProgramSubcommandClass, SecurityDigest,
+    ExecutionOrigin, ProgramAsyncWakeupMode, ProgramContractSpec, ProgramEnvelopeMode,
+    ProgramOutcome, ProgramRegistration, ProgramRegistryDiagnostic, ProgramRegistrySnapshot,
+    ProgramSubcommandClass, ProgramWriteLockScope, SecurityDigest, DEFAULT_MAX_AUTO_RESUME_PER_SESSION,
+    DEFAULT_MAX_CONCURRENT_WRITES, MAX_AUTO_RESUME_PER_SESSION, MAX_CONCURRENT_WRITES,
 };
 use zen_agent_ports::ProgramRegistryPort;
 
@@ -185,6 +187,17 @@ struct RawProgramEntry {
     program_output_offload_max_bytes: Option<u64>,
     #[serde(default)]
     trusted_session_eligible: Option<bool>,
+    // v0.30.4 fields: validated below and bound into the registry digest
+    #[serde(default)]
+    async_wakeup: Option<String>,
+    #[serde(default)]
+    max_auto_resume_per_session: Option<u32>,
+    #[serde(default)]
+    write_lock_scope: Option<String>,
+    #[serde(default)]
+    write_lock_arg_flags: Vec<String>,
+    #[serde(default)]
+    max_concurrent_writes: Option<u32>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -577,6 +590,92 @@ fn validate_program_entry(
         }
     }
 
+    // v0.30.4 async push wakeup mode and per-session auto-resume budget.
+    let async_wakeup = match entry.async_wakeup.as_deref() {
+        None | Some("notify_only") => ProgramAsyncWakeupMode::NotifyOnly,
+        Some("auto_resume") => ProgramAsyncWakeupMode::AutoResume,
+        Some(_) => {
+            return Err(fail(
+                "program.config.wakeup_invalid",
+                "async_wakeup must be 'notify_only' or 'auto_resume'",
+            ));
+        }
+    };
+    let max_auto_resume_per_session = entry
+        .max_auto_resume_per_session
+        .unwrap_or(DEFAULT_MAX_AUTO_RESUME_PER_SESSION);
+    if !(1..=MAX_AUTO_RESUME_PER_SESSION).contains(&max_auto_resume_per_session) {
+        return Err(fail(
+            "program.config.wakeup_invalid",
+            "max_auto_resume_per_session must be within 1..=16",
+        ));
+    }
+    if async_wakeup == ProgramAsyncWakeupMode::AutoResume && !async_allowed {
+        return Err(fail(
+            "program.config.wakeup_invalid",
+            "async_wakeup = 'auto_resume' requires async_allowed = true",
+        ));
+    }
+
+    // v0.30.4 declarative write-lock scope.
+    let write_lock_scope = match entry.write_lock_scope.as_deref() {
+        None | Some("program") => ProgramWriteLockScope::Program,
+        Some("arg_key") => ProgramWriteLockScope::ArgKey,
+        Some(_) => {
+            return Err(fail(
+                "program.config.write_lock_invalid",
+                "write_lock_scope must be 'program' or 'arg_key'",
+            ));
+        }
+    };
+    let max_concurrent_writes = entry
+        .max_concurrent_writes
+        .unwrap_or(DEFAULT_MAX_CONCURRENT_WRITES);
+    if !(1..=MAX_CONCURRENT_WRITES).contains(&max_concurrent_writes) {
+        return Err(fail(
+            "program.config.write_lock_invalid",
+            "max_concurrent_writes must be within 1..=4",
+        ));
+    }
+    if write_lock_scope == ProgramWriteLockScope::Program && max_concurrent_writes > 1 {
+        return Err(fail(
+            "program.config.write_lock_invalid",
+            "max_concurrent_writes above 1 requires write_lock_scope = 'arg_key'",
+        ));
+    }
+    for flag in &entry.write_lock_arg_flags {
+        if flag.is_empty()
+            || flag.len() > 128
+            || flag.trim() != flag
+            || flag.chars().any(char::is_control)
+            || flag.contains('=')
+            || !flag.starts_with('-')
+            || flag == "-"
+            || flag == "--"
+        {
+            return Err(fail(
+                "program.config.write_lock_invalid",
+                "write_lock_arg_flags entries must be trimmed, control-free flag names starting with '-'",
+            ));
+        }
+        if entry
+            .denied_flags
+            .iter()
+            .any(|denied| flag == denied || flag.starts_with(&format!("{denied}=")))
+        {
+            return Err(fail(
+                "program.config.write_lock_invalid",
+                "write_lock_arg_flags contains a denied flag",
+            ));
+        }
+    }
+    if write_lock_scope == ProgramWriteLockScope::ArgKey && entry.write_lock_arg_flags.is_empty() {
+        return Err(fail(
+            "program.config.write_lock_invalid",
+            "write_lock_scope = 'arg_key' requires write_lock_arg_flags",
+        ));
+    }
+
     // v0.30.2 redacted output offload budgets.
     let output_inline_budget_bytes = entry
         .output_inline_budget_bytes
@@ -928,6 +1027,11 @@ fn validate_program_entry(
         output_inline_budget_bytes,
         program_output_offload_max_bytes,
         trusted_session_eligible: entry.trusted_session_eligible.unwrap_or(false),
+        async_wakeup,
+        max_auto_resume_per_session,
+        write_lock_scope,
+        write_lock_arg_flags: entry.write_lock_arg_flags,
+        max_concurrent_writes,
     })
 }
 

@@ -447,9 +447,11 @@ pub use profile::{
     ProfileFact, ProfileFactId, ProfileFactKind, ProfileFactScope, ProfileFactState,
 };
 pub use program::{
-    ProgramContractSpec, ProgramEnvelopeMode, ProgramOutcome, ProgramRegistration,
-    ProgramRegistryDiagnostic, ProgramRegistrySnapshot, ProgramSubcommandClass,
+    ProgramAsyncWakeupMode, ProgramContractSpec, ProgramEnvelopeMode, ProgramOutcome,
+    ProgramRegistration, ProgramRegistryDiagnostic, ProgramRegistrySnapshot, ProgramSubcommandClass,
+    ProgramWriteLockScope, DEFAULT_MAX_AUTO_RESUME_PER_SESSION, DEFAULT_MAX_CONCURRENT_WRITES,
     DEFAULT_PROGRAM_OUTPUT_INLINE_BUDGET_BYTES, DEFAULT_PROGRAM_OUTPUT_OFFLOAD_MAX_BYTES,
+    MAX_AUTO_RESUME_PER_SESSION, MAX_CONCURRENT_WRITES,
 };
 pub use program_run::*;
 pub use provider_error::NormalizedProviderError;
