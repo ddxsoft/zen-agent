@@ -184,16 +184,19 @@ pub trait ProgramAutoResumeHook: Send + Sync {
 }
 
 /// Adapter turning a synchronous test/embedder callback into a hook.
+#[cfg(any(test, feature = "test-support"))]
 pub struct ClosureProgramAutoResumeHook {
     handler: Arc<dyn Fn(ProgramAutoResumeRequest) -> Result<()> + Send + Sync>,
 }
 
+#[cfg(any(test, feature = "test-support"))]
 impl ClosureProgramAutoResumeHook {
     pub fn new(handler: Arc<dyn Fn(ProgramAutoResumeRequest) -> Result<()> + Send + Sync>) -> Self {
         Self { handler }
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
 #[async_trait::async_trait]
 impl ProgramAutoResumeHook for ClosureProgramAutoResumeHook {
     async fn deliver(&self, request: ProgramAutoResumeRequest) -> Result<()> {
@@ -609,6 +612,7 @@ impl ProgramAsyncRunManager {
         }
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn set_auto_resume_hook(&self, hook: Arc<dyn ProgramAutoResumeHook>) {
         *self
             .auto_resume_hook

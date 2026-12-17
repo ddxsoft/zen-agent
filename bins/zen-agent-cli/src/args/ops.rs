@@ -50,6 +50,25 @@ pub enum ApprovalCommand {
 }
 
 #[derive(Debug, Subcommand)]
+pub enum OpsMetricsCommand {
+    /// Export the read-only zen.ops.metrics/v1 telemetry report.
+    Export {
+        #[arg(long, value_parser = parse_non_blank)]
+        workspace: Option<String>,
+        #[arg(long, value_parser = parse_non_blank)]
+        session: Option<String>,
+        #[arg(long, value_parser = parse_non_blank)]
+        intent: Option<String>,
+        #[arg(long, value_parser = parse_non_blank)]
+        since: Option<String>,
+        #[arg(long, value_parser = parse_non_blank)]
+        until: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+#[derive(Debug, Subcommand)]
 pub enum OpsCommand {
     Status {
         #[arg(long)]
@@ -118,4 +137,59 @@ pub enum OpsCommand {
         #[command(subcommand)]
         command: OperatorMemoryCommand,
     },
+    /// Read-only operational metrics export (tokens, approval wait, autonomy, managed programs).
+    Metrics {
+        #[command(subcommand)]
+        command: OpsMetricsCommand,
+    },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::Parser;
+    use crate::args::{Cli, Command};
+
+    #[test]
+    fn cli_parses_ops_metrics_export_flags() {
+        let cli = Cli::try_parse_from([
+            "zen",
+            "ops",
+            "metrics",
+            "export",
+            "--workspace",
+            "ws1",
+            "--intent",
+            "intent_1",
+            "--since",
+            "2026-12-01T00:00:00Z",
+            "--until",
+            "2026-12-17T00:00:00Z",
+            "--json",
+        ])
+        .expect("ops metrics export flags must parse");
+        let Some(Command::Ops {
+            command:
+                OpsCommand::Metrics {
+                    command:
+                        OpsMetricsCommand::Export {
+                            workspace,
+                            session,
+                            intent,
+                            since,
+                            until,
+                            json,
+                        },
+                },
+        }) = cli.command
+        else {
+            panic!("expected ops metrics export command");
+        };
+        assert_eq!(workspace.as_deref(), Some("ws1"));
+        assert_eq!(session, None);
+        assert_eq!(intent.as_deref(), Some("intent_1"));
+        assert_eq!(since.as_deref(), Some("2026-12-01T00:00:00Z"));
+        assert_eq!(until.as_deref(), Some("2026-12-17T00:00:00Z"));
+        assert!(json);
+    }
 }

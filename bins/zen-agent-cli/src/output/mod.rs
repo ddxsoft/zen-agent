@@ -4953,3 +4953,165 @@ pub fn format_program_doctor_json(
 ) -> anyhow::Result<String> {
     crate::output::success_envelope(serde_json::to_value(report)?)
 }
+
+pub fn format_ops_metrics(report: &client::OpsMetricsReport) -> String {
+    let filter = &report.filter;
+    let mut output = format!(
+        "Ops metrics ({}) generated_at={}\n",
+        report.schema_version, report.generated_at
+    );
+    output.push_str(&format!(
+        "filter: workspace={} session={} intent={} since={} until={}\n",
+        filter.workspace_id.as_deref().unwrap_or("-"),
+        filter.session_id.as_deref().unwrap_or("-"),
+        filter.intent_id.as_deref().unwrap_or("-"),
+        filter.since.as_deref().unwrap_or("-"),
+        filter.until.as_deref().unwrap_or("-"),
+    ));
+    output.push_str(&format!(
+        "llm_usage: model_calls={} input_tokens={} output_tokens={} total_tokens={}\n",
+        report.llm_usage.model_calls,
+        report.llm_usage.input_tokens,
+        report.llm_usage.output_tokens,
+        report.llm_usage.total_tokens,
+    ));
+    for row in &report.llm_usage.by_provider_model {
+        output.push_str(&format!(
+            "  provider_model: provider={} model={} calls={} total_tokens={}\n",
+            row.provider, row.model, row.calls, row.total_tokens
+        ));
+    }
+    let human = &report.human_interaction;
+    output.push_str(&format!(
+        "human_interaction: approval_requests_total={} approved_once={} approved_session={} denied={} reused_or_auto={} approval_wait_ms_total={} approval_wait_ms_p50={} approval_wait_ms_max={} pending_approvals={}\n",
+        human.approval_requests_total,
+        human.approval_approved_once,
+        human.approval_approved_session,
+        human.approval_denied,
+        human.approval_reused_or_auto,
+        human.approval_wait_ms_total,
+        human.approval_wait_ms_p50,
+        human.approval_wait_ms_max,
+        human.pending_approvals,
+    ));
+    let autonomy = &report.autonomy;
+    output.push_str(&format!(
+        "autonomy: turns_completed={} turns_interrupted_or_cancelled={} turns_failed={} autonomous_active_ms_total={} max_continuous_autonomous_ms={}\n",
+        autonomy.turns_completed,
+        autonomy.turns_interrupted_or_cancelled,
+        autonomy.turns_failed,
+        autonomy.autonomous_active_ms_total,
+        autonomy.max_continuous_autonomous_ms,
+    ));
+    output.push_str(&format!(
+        "pause_reasons: approval_gate={} stop_directive={} user_cancel={} runtime_error={}\n",
+        autonomy.pause_reasons.approval_gate,
+        autonomy.pause_reasons.stop_directive,
+        autonomy.pause_reasons.user_cancel,
+        autonomy.pause_reasons.runtime_error,
+    ));
+    let managed = &report.managed_programs;
+    output.push_str(&format!(
+        "managed_programs: runs_total={} read_runs={} write_runs={} succeeded={} outcome_unknown={} recovered={} reconcile_blocked_writes={} async_promotions={} program_elapsed_ms_total={}\n",
+        managed.runs_total,
+        managed.read_runs,
+        managed.write_runs,
+        managed.succeeded,
+        managed.outcome_unknown,
+        managed.recovered,
+        managed.reconcile_blocked_writes,
+        managed.async_promotions,
+        managed.program_elapsed_ms_total,
+    ));
+    output.push_str(&format!("truncated={}\n", report.truncated));
+    output
+}
+
+pub fn format_ops_metrics_json(report: &client::OpsMetricsReport) -> anyhow::Result<String> {
+    crate::output::success_envelope(serde_json::to_value(report)?)
+}
+
+#[cfg(test)]
+mod ops_metrics_output_tests {
+    use super::*;
+
+    fn sample_report() -> client::OpsMetricsReport {
+        serde_json::from_value(serde_json::json!({
+            "schema_version": "zen.ops.metrics/v1",
+            "generated_at": "2026-12-17T08:00:00Z",
+            "filter": {"workspace_id": "ws1", "session_id": null, "intent_id": null, "since": null, "until": null},
+            "llm_usage": {
+                "model_calls": 2,
+                "input_tokens": 300,
+                "output_tokens": 50,
+                "total_tokens": 350,
+                "by_provider_model": [{"provider": "provider-a", "model": "model-x", "calls": 2, "total_tokens": 350}]
+            },
+            "human_interaction": {
+                "approval_requests_total": 3,
+                "approval_approved_once": 1,
+                "approval_approved_session": 1,
+                "approval_denied": 0,
+                "approval_reused_or_auto": 1,
+                "approval_wait_ms_total": 40000,
+                "approval_wait_ms_p50": 20000,
+                "approval_wait_ms_max": 30000,
+                "pending_approvals": 1
+            },
+            "autonomy": {
+                "turns_completed": 2,
+                "turns_interrupted_or_cancelled": 1,
+                "turns_failed": 0,
+                "autonomous_active_ms_total": 9000,
+                "max_continuous_autonomous_ms": 5000,
+                "pause_reasons": {"approval_gate": 3, "stop_directive": 1, "user_cancel": 1, "runtime_error": 0}
+            },
+            "managed_programs": {
+                "runs_total": 3,
+                "read_runs": 1,
+                "write_runs": 2,
+                "succeeded": 2,
+                "outcome_unknown": 1,
+                "recovered": 1,
+                "reconcile_blocked_writes": 1,
+                "async_promotions": 1,
+                "program_elapsed_ms_total": 6000
+            },
+            "truncated": false
+        }))
+        .expect("sample report")
+    }
+
+    #[test]
+    fn format_ops_metrics_renders_human_summary_without_sensitive_fields() {
+        let report = sample_report();
+        let rendered = format_ops_metrics(&report);
+        for expected in [
+            "zen.ops.metrics/v1",
+            "total_tokens=350",
+            "approval_wait_ms_total=40000",
+            "autonomous_active_ms_total=9000",
+            "runs_total=3",
+            "recovered=1",
+            "provider-a",
+            "model-x",
+        ] {
+            assert!(rendered.contains(expected), "missing `{expected}` in:\n{rendered}");
+        }
+        assert!(!rendered.to_ascii_lowercase().contains("prompt"));
+        assert!(!rendered.contains("password"));
+        assert!(!rendered.contains("secret"));
+    }
+
+    #[test]
+    fn format_ops_metrics_json_emits_success_envelope_with_report() -> anyhow::Result<()> {
+        let report = sample_report();
+        let rendered = format_ops_metrics_json(&report)?;
+        let value: serde_json::Value = serde_json::from_str(&rendered)?;
+        assert_eq!(value["ok"], true);
+        assert_eq!(value["data"]["schema_version"], "zen.ops.metrics/v1");
+        assert_eq!(value["data"]["llm_usage"]["total_tokens"], 350);
+        assert_eq!(value["data"]["managed_programs"]["recovered"], 1);
+        Ok(())
+    }
+}
