@@ -320,7 +320,7 @@ pub async fn run_cli_typed_with_control(
                 | ProgramCommand::RefreshDigest { json: true, .. }
                 | ProgramCommand::ValidateSchema { json: true, .. }
                 | ProgramCommand::Doctor { json: true, .. }
-        )
+        ) | CanonicalCommand::Ops(OpsCommand::CompatBundle { json: true, .. })
     ) && explicit_output.is_none()
         && !json
     {

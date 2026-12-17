@@ -6186,6 +6186,7 @@ dependencies = [
  "toml",
  "tonic",
  "uuid",
+ "zen-agent-adapters",
  "zen-agent-client",
  "zen-agent-core",
  "zen-agent-presentation",

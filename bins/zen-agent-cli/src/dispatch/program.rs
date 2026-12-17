@@ -170,7 +170,11 @@ pub(crate) async fn dispatch_typed(
         other @ (ProgramCommand::RefreshDigest { .. }
         | ProgramCommand::ValidateSchema { .. }
         | ProgramCommand::Doctor { .. }) => {
-            dispatch_local(&crate::config::default_profile_dir(), other).await
+            let profile_dir = context
+                .profile_dir
+                .clone()
+                .unwrap_or_else(crate::config::default_profile_dir);
+            dispatch_local(&profile_dir, other).await
         }
     }
 }
@@ -299,6 +303,16 @@ FIXTURE_CONFIG_DIR = "{{config_dir}}"
 "pipeline reconcile" = "read"
 "pipeline resume" = "write"
 "shot generate" = "read"
+
+[programs.anim.contract]
+envelope_mode = "json_envelope"
+schema_version_pointer = "/schemaVersion"
+expected_schema_prefix = "animation.cli."
+status_pointer = "/status"
+data_pointer = "/data"
+blocker_pointer = "/firstBlocker"
+error_pointer = "/error"
+next_actions_pointer = "/nextActions"
 "#
         )
     }
@@ -407,5 +421,118 @@ FIXTURE_CONFIG_DIR = "{{config_dir}}"
             .find(|check| check["name"] == "schema")
             .expect("schema check");
         assert_eq!(schema_check["status"], "fail");
+    }
+
+    #[tokio::test]
+    async fn dispatch_local_doctor_sanitizes_malformed_toml_without_leaking_config_body() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let toml_path = dir.path().join("programs.toml");
+        std::fs::write(
+            &toml_path,
+            "[programs.anim]\nexecutable = \"/bin/true\"\nFIXTURE_MODE = \"SENTINEL_SECRET_CONFIG_BODY_DO_NOT_LEAK\n",
+        )
+        .expect("write malformed programs.toml");
+        let err = dispatch_local(
+            dir.path(),
+            ProgramCommand::Doctor {
+                program_id: "anim".to_owned(),
+                schema_file: None,
+                json: true,
+            },
+        )
+        .await
+        .expect_err("malformed TOML should fail doctor");
+        assert_eq!(err.code, "PROGRAM_DOCTOR_FAILED");
+        let rendered = format!(
+            "{} {}",
+            err.message,
+            err.details
+                .as_ref()
+                .map(serde_json::Value::to_string)
+                .unwrap_or_default()
+        );
+        assert!(
+            !rendered.contains("SENTINEL_SECRET_CONFIG_BODY_DO_NOT_LEAK"),
+            "doctor leaked malformed TOML source body: {rendered}"
+        );
+
+        let schema_path = dir.path().join("schema.json");
+        std::fs::write(
+            &schema_path,
+            r#"{"commands":[{"path":["doctor"],"sideEffects":"none"}]}"#,
+        )
+        .expect("schema");
+        let schema_err = dispatch_local(
+            dir.path(),
+            ProgramCommand::ValidateSchema {
+                program_id: "anim".to_owned(),
+                schema_file: schema_path,
+                json: true,
+            },
+        )
+        .await
+        .expect_err("malformed TOML should fail schema validation");
+        let schema_rendered = format!(
+            "{} {}",
+            schema_err.message,
+            schema_err
+                .details
+                .as_ref()
+                .map(serde_json::Value::to_string)
+                .unwrap_or_default()
+        );
+        assert!(
+            !schema_rendered.contains("SENTINEL_SECRET_CONFIG_BODY_DO_NOT_LEAK"),
+            "schema validation leaked malformed TOML source body: {schema_rendered}"
+        );
+    }
+
+    struct FailingSecretProbe;
+
+    #[async_trait::async_trait]
+    impl crate::program_ops::ProgramDoctorSecretProbe for FailingSecretProbe {
+        async fn secret_available(&self, _secret_ref: &str) -> Result<bool> {
+            Err(anyhow::anyhow!("backend error with SENTINEL_SECRET_VALUE"))
+        }
+    }
+
+    #[tokio::test]
+    async fn doctor_reports_secret_probe_failure_without_leaking_values() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let config_dir = dir.path().join("config_dir");
+        std::fs::create_dir_all(&config_dir)?;
+        let exe_path = dir.path().join("fake-anim.bin");
+        let bytes = b"fake-anim-binary-v1";
+        std::fs::write(&exe_path, bytes)?;
+        let digest = format!("sha256:{:x}", Sha256::digest(bytes));
+        let toml_path = dir.path().join("programs.toml");
+        let fixture = format!(
+            "{}\n[programs.anim.secret_env]\nFIXTURE_TOKEN = \"fixture.token\"\n",
+            doctor_fixture(&exe_path, &config_dir, &digest)
+        );
+        std::fs::write(&toml_path, fixture)?;
+
+        let report = crate::program_ops::diagnose_program_in_toml(
+            &toml_path,
+            "anim",
+            None,
+            &FailingSecretProbe,
+        )
+        .await?;
+        assert!(!report.ok);
+        let secret_check = report
+            .checks
+            .iter()
+            .find(|check| check.name == "secret_env")
+            .expect("secret_env check");
+        assert_eq!(secret_check.status, "fail");
+        assert!(secret_check
+            .message
+            .contains("protected credential backend unavailable"));
+        assert!(secret_check.message.contains("fixture.token"));
+        let rendered = serde_json::to_string(&report)?;
+        assert!(!rendered.contains("SENTINEL_SECRET_VALUE"));
+        assert!(!rendered.contains("backend error"));
+        Ok(())
     }
 }

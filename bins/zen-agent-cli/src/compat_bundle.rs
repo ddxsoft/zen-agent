@@ -38,7 +38,6 @@ pub struct CompatMcpServerEntry {
     pub trust_state: String,
     pub config_digest: String,
     pub catalog_digest: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool_count: Option<u32>,
     pub read_only_source: String,
 }
@@ -421,6 +420,19 @@ mod tests {
         assert!(!rendered.contains("sentinel-secret-value"));
         assert!(!rendered.contains("SECRET_TOKEN_ENV"));
         assert!(!rendered.contains("Common reference body"));
+        let empty_tool_count = serde_json::to_value(CompatMcpServerEntry {
+            server_id: "demo_mcp".to_owned(),
+            transport: "http".to_owned(),
+            trust_state: "trusted".to_owned(),
+            config_digest: String::new(),
+            catalog_digest: String::new(),
+            tool_count: None,
+            read_only_source: "none".to_owned(),
+        })?;
+        assert!(empty_tool_count
+            .as_object()
+            .is_some_and(|object| object.contains_key("tool_count")));
+        assert!(empty_tool_count["tool_count"].is_null());
         Ok(())
     }
 }

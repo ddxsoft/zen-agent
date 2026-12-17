@@ -58,7 +58,7 @@ mod mcp_stdio;
 mod mcp_stdio_session;
 #[cfg(feature = "core-runtime")]
 mod policy;
-#[cfg(feature = "core-runtime")]
+#[cfg(any(feature = "core-runtime", feature = "program-config"))]
 mod program_config;
 mod program_output_artifact_store;
 #[cfg(feature = "core-runtime")]
@@ -219,7 +219,7 @@ pub use policy::{
     BuiltinPromptInjectionGuard, StaticPersonalPolicyEvaluator, StaticSandboxProfileCatalog,
     TomlRiskPolicyEvaluator,
 };
-#[cfg(feature = "core-runtime")]
+#[cfg(any(feature = "core-runtime", feature = "program-config"))]
 pub use program_config::{
     load_program_registry_from_toml, normalize_native_display_path, parse_program_registry_toml,
     refresh_program_digest_in_toml, validate_program_against_schema, InMemoryProgramRegistry,

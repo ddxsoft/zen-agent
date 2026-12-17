@@ -2090,13 +2090,20 @@ async fn e2e_windows_action_link_and_pipeline_recover() -> Result<()> {
     }
     assert_eq!(read_paid_submit_count(&workspace), 1);
     let active_dir = config_dir.join("action-links");
-    let first_active: Value = serde_json::from_slice(&std::fs::read(
-        std::fs::read_dir(&active_dir)?
-            .next()
-            .expect("active link")
-            .expect("active link entry")
-            .path(),
-    )?)?;
+    let active_deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    let first_active_path = loop {
+        if let Ok(mut entries) = std::fs::read_dir(&active_dir) {
+            if let Some(entry) = entries.next().and_then(Result::ok) {
+                break entry.path();
+            }
+        }
+        assert!(
+            tokio::time::Instant::now() < active_deadline,
+            "active action link was not created"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    };
+    let first_active: Value = serde_json::from_slice(&std::fs::read(first_active_path)?)?;
     assert_eq!(first_active["schemaVersion"], "animation.zen.link/v1");
     assert_eq!(first_active["actionId"], action_id.as_str());
     assert_eq!(first_active["intentId"], "intent_win_m3");

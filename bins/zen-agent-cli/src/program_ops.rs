@@ -112,7 +112,12 @@ pub fn refresh_program_digest_in_toml(
         "program_id `{program_id}` is invalid"
     );
     let raw = read_regular_non_symlink_text(toml_path, "programs.toml")?;
-    let mut doc: toml::Table = raw.parse()?;
+    let mut doc: toml::Table = raw.parse().map_err(|error: toml::de::Error| {
+        anyhow::anyhow!(
+            "programs.toml parse error: {}",
+            sanitize_toml_error_message(&error.to_string())
+        )
+    })?;
     let programs_table = doc
         .get_mut("programs")
         .and_then(toml::Value::as_table_mut)
@@ -290,7 +295,12 @@ pub fn validate_program_against_schema(
         "program_id `{program_id}` is invalid"
     );
     let toml_raw = read_regular_non_symlink_text(toml_path, "programs.toml")?;
-    let doc: toml::Table = toml_raw.parse()?;
+    let doc: toml::Table = toml_raw.parse().map_err(|error: toml::de::Error| {
+        anyhow::anyhow!(
+            "programs.toml parse error: {}",
+            sanitize_toml_error_message(&error.to_string())
+        )
+    })?;
     let entry = doc
         .get("programs")
         .and_then(toml::Value::as_table)
@@ -370,6 +380,16 @@ pub fn validate_program_against_schema(
     })
 }
 
+
+fn sanitize_toml_error_message(error: &str) -> String {
+    let first_line = error.lines().next().unwrap_or("TOML parse error").trim();
+    if first_line.is_empty() {
+        "TOML parse error".to_owned()
+    } else {
+        first_line.chars().take(240).collect()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ProgramDoctorCheck {
     pub name: String,
@@ -405,28 +425,54 @@ impl ProgramDoctorSecretProbe for ProtectedProgramDoctorSecretProbe {
         let account = format!("program:{secret_ref}");
         match backend.get_secret(&account).await {
             Ok(Some(value)) => Ok(!value.trim().is_empty()),
-            Ok(None) | Err(_) => Ok(false),
+            Ok(None) => Ok(false),
+            Err(_) => Err(anyhow::anyhow!("protected credential backend unavailable")),
         }
     }
 }
 
-const DOCTOR_MANDATORY_DENIED_FLAGS: &[&str] = &[
-    "--endpoint", "--actor", "--context", "--config-dir", "--token",
-    "--allow-insecure", "--insecure", "--api-key", "--password",
-];
-
 #[derive(Debug, Clone)]
-struct DoctorConfigEntry {
+struct DoctorProgramSubject {
     executable: String,
-    executable_sha256: String,
+    declared_sha256: String,
     config_dir: Option<String>,
     secret_env: Vec<(String, String)>,
 }
 
-type DoctorConfigError = (String, String);
-
-fn doctor_config_error(code: &str, message: impl Into<String>) -> DoctorConfigError {
-    (code.to_owned(), message.into())
+impl DoctorProgramSubject {
+    fn from_raw_toml(doc: &toml::Table, program_id: &str) -> Self {
+        let entry = doc
+            .get("programs")
+            .and_then(toml::Value::as_table)
+            .and_then(|programs| programs.get(program_id))
+            .and_then(toml::Value::as_table);
+        let string_field = |key: &str| {
+            entry
+                .and_then(|table| table.get(key))
+                .and_then(toml::Value::as_str)
+                .map(str::to_owned)
+        };
+        let secret_env = entry
+            .and_then(|table| table.get("secret_env"))
+            .and_then(toml::Value::as_table)
+            .map(|table| {
+                table
+                    .iter()
+                    .filter_map(|(name, value)| {
+                        value
+                            .as_str()
+                            .map(|secret_ref| (name.clone(), secret_ref.to_owned()))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        Self {
+            executable: string_field("executable").unwrap_or_default(),
+            declared_sha256: string_field("executable_sha256").unwrap_or_default(),
+            config_dir: string_field("config_dir"),
+            secret_env,
+        }
+    }
 }
 
 fn doctor_check(
@@ -441,524 +487,6 @@ fn doctor_check(
         message: message.into(),
         suggestion,
     }
-}
-
-fn is_sha256_digest_value(value: &str) -> bool {
-    value.strip_prefix("sha256:").is_some_and(|hex| {
-        hex.len() == 64
-            && hex
-                .bytes()
-                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-    })
-}
-
-fn is_valid_cwd_relative(value: &str) -> bool {
-    let bytes = value.as_bytes();
-    let has_drive_prefix = bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':';
-    if value.is_empty()
-        || value.len() > 256
-        || value.trim() != value
-        || value.chars().any(char::is_control)
-        || value.contains('\\')
-        || value.starts_with('/')
-        || has_drive_prefix
-        || Path::new(value).is_absolute()
-    {
-        return false;
-    }
-    !value.split('/').any(|segment| segment.is_empty() || segment == "..")
-}
-
-fn is_valid_env_name(value: &str) -> bool {
-    if value.is_empty() || value.len() > 128 {
-        return false;
-    }
-    let mut bytes = value.bytes();
-    matches!(bytes.next(), Some(b'A'..=b'Z' | b'_'))
-        && bytes.all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit() || byte == b'_')
-}
-
-fn is_sensitive_env_name(value: &str) -> bool {
-    let upper = value.to_ascii_uppercase();
-    upper.contains("TOKEN")
-        || upper.contains("SECRET")
-        || upper.contains("PASSWORD")
-        || upper.contains("API_KEY")
-        || upper.contains("CREDENTIAL")
-        || upper.contains("PRIVATE")
-        || upper.starts_with("AWS_")
-        || upper.starts_with("OPENAI_")
-        || upper.starts_with("ANTHROPIC_")
-        || upper.starts_with("ZEN_AGENT_")
-}
-
-fn is_valid_secret_ref(value: &str) -> bool {
-    !value.is_empty()
-        && value.len() <= 128
-        && !value.contains("..")
-        && value.bytes().all(|byte| {
-            byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'.' | b'_' | b'-')
-        })
-}
-
-fn doctor_u64(table: &toml::Table, key: &str, default: u64, code: &str) -> Result<u64, DoctorConfigError> {
-    match table.get(key) {
-        None => Ok(default),
-        Some(value) => value
-            .as_integer()
-            .filter(|raw| *raw >= 0)
-            .map(|raw| raw as u64)
-            .ok_or_else(|| doctor_config_error(code, format!("{key} must be a non-negative integer"))),
-    }
-}
-
-fn validate_doctor_program_entry(
-    program_id: &str,
-    entry: &toml::Table,
-) -> std::result::Result<DoctorConfigEntry, DoctorConfigError> {
-    if !is_valid_program_id(program_id) {
-        return Err(doctor_config_error(
-            "program.config.id_invalid",
-            "program id must match ^[a-z0-9_-]{1,64}$",
-        ));
-    }
-    if let Some(display_name) = entry.get("display_name") {
-        let name = display_name.as_str().ok_or_else(|| {
-            doctor_config_error("program.config.id_invalid", "display_name must be a string")
-        })?;
-        if name.is_empty() || name.len() > 128 || name.trim() != name || name.chars().any(char::is_control) {
-            return Err(doctor_config_error(
-                "program.config.id_invalid",
-                "display_name must be trimmed, control-free, and 1..=128 bytes",
-            ));
-        }
-    }
-    let executable = entry
-        .get("executable")
-        .and_then(toml::Value::as_str)
-        .unwrap_or_default();
-    if executable.is_empty() || executable.chars().any(char::is_control) || !Path::new(executable).is_absolute() {
-        return Err(doctor_config_error(
-            "program.config.executable_invalid",
-            "executable must be a valid absolute path",
-        ));
-    }
-    let executable_sha256 = entry
-        .get("executable_sha256")
-        .and_then(toml::Value::as_str)
-        .unwrap_or_default();
-    if !is_sha256_digest_value(executable_sha256) {
-        return Err(doctor_config_error(
-            "program.config.executable_digest_invalid",
-            "executable_sha256 must use sha256:<64hex> format",
-        ));
-    }
-    if let Some(cwd) = entry.get("cwd_relative") {
-        let cwd = cwd.as_str().ok_or_else(|| {
-            doctor_config_error("program.config.cwd_invalid", "cwd_relative must be a string")
-        })?;
-        if !is_valid_cwd_relative(cwd) {
-            return Err(doctor_config_error(
-                "program.config.cwd_invalid",
-                "cwd_relative must be relative, forward-slash normalized, and contain no '..'",
-            ));
-        }
-    }
-    if let Some(origins) = entry.get("allowed_origins") {
-        let origins = origins.as_array().ok_or_else(|| {
-            doctor_config_error("program.config.origin_invalid", "allowed_origins must be an array")
-        })?;
-        if origins.is_empty() {
-            return Err(doctor_config_error(
-                "program.config.origin_invalid",
-                "allowed_origins must include at least one allowed local origin",
-            ));
-        }
-        for origin in origins {
-            let origin = origin.as_str().ok_or_else(|| {
-                doctor_config_error("program.config.origin_invalid", "allowed_origins entries must be strings")
-            })?;
-            if !matches!(origin, "local_interactive" | "acp") {
-                return Err(doctor_config_error(
-                    "program.config.origin_invalid",
-                    "allowed_origins may only contain 'local_interactive' and 'acp'",
-                ));
-            }
-        }
-    }
-    let timeout_secs = doctor_u64(entry, "timeout_secs", 120, "program.config.timeout_invalid")?;
-    if !(1..=1800).contains(&timeout_secs) {
-        return Err(doctor_config_error(
-            "program.config.timeout_invalid",
-            "timeout_secs must be within 1..=1800",
-        ));
-    }
-    let max_output_bytes = doctor_u64(
-        entry,
-        "max_output_bytes",
-        262_144,
-        "program.config.output_limit_invalid",
-    )?;
-    if !(1024..=1_048_576).contains(&max_output_bytes) {
-        return Err(doctor_config_error(
-            "program.config.output_limit_invalid",
-            "max_output_bytes is outside 1024..=1MiB",
-        ));
-    }
-    let max_stdin_bytes = doctor_u64(
-        entry,
-        "max_stdin_bytes",
-        65_536,
-        "program.config.stdin_limit_invalid",
-    )?;
-    if max_stdin_bytes > 1_048_576 {
-        return Err(doctor_config_error(
-            "program.config.stdin_limit_invalid",
-            "max_stdin_bytes exceeds 1MiB",
-        ));
-    }
-    let max_file_size_bytes = doctor_u64(
-        entry,
-        "max_file_size_bytes",
-        256 * 1024 * 1024,
-        "program.config.file_size_limit_invalid",
-    )?;
-    if max_file_size_bytes < max_output_bytes || max_file_size_bytes > 2 * 1024 * 1024 * 1024 {
-        return Err(doctor_config_error(
-            "program.config.file_size_limit_invalid",
-            "max_file_size_bytes must be within max_output_bytes..=2GiB",
-        ));
-    }
-    let config_dir = match entry.get("config_dir") {
-        None => None,
-        Some(value) => {
-            let dir = value.as_str().ok_or_else(|| {
-                doctor_config_error("program.config.config_dir_invalid", "config_dir must be a string path")
-            })?;
-            if dir.is_empty() || dir.trim() != dir || dir.chars().any(char::is_control) || !Path::new(dir).is_absolute() {
-                return Err(doctor_config_error(
-                    "program.config.config_dir_invalid",
-                    "config_dir must be a trimmed absolute path",
-                ));
-            }
-            let dir_meta = std::fs::symlink_metadata(dir).map_err(|_| {
-                doctor_config_error("program.config.config_dir_invalid", "config_dir does not exist")
-            })?;
-            if is_symlink_or_reparse(&dir_meta) || !dir_meta.is_dir() {
-                return Err(doctor_config_error(
-                    "program.config.config_dir_invalid",
-                    "config_dir must be an existing non-symlink directory",
-                ));
-            }
-            std::fs::canonicalize(dir).map_err(|_| {
-                doctor_config_error("program.config.config_dir_invalid", "config_dir cannot be canonicalized")
-            })?;
-            Some(dir.to_owned())
-        }
-    };
-    if let Some(prepend_args) = entry.get("prepend_args") {
-        let args = prepend_args.as_array().ok_or_else(|| {
-            doctor_config_error("program.config.prepend_args_invalid", "prepend_args must be an array")
-        })?;
-        if args.len() > 16 {
-            return Err(doctor_config_error(
-                "program.config.prepend_args_invalid",
-                "prepend_args exceeds 16 items",
-            ));
-        }
-        for arg in args {
-            let arg = arg.as_str().ok_or_else(|| {
-                doctor_config_error("program.config.prepend_args_invalid", "prepend_args entries must be strings")
-            })?;
-            if arg.is_empty() || arg.len() > 256 || arg.chars().any(char::is_control) {
-                return Err(doctor_config_error(
-                    "program.config.prepend_args_invalid",
-                    "prepend_args item must be control-free and 1..=256 bytes",
-                ));
-            }
-        }
-    }
-    let denied_flags = entry
-        .get("denied_flags")
-        .and_then(toml::Value::as_array)
-        .ok_or_else(|| {
-            doctor_config_error(
-                "program.config.denied_flags_incomplete",
-                "denied_flags must be declared",
-            )
-        })?;
-    let mut denied_flag_names = Vec::new();
-    for flag in denied_flags {
-        let flag = flag.as_str().ok_or_else(|| {
-            doctor_config_error(
-                "program.config.denied_flags_incomplete",
-                "denied_flags entries must be strings",
-            )
-        })?;
-        if flag.is_empty()
-            || flag.len() > 128
-            || flag.trim() != flag
-            || flag.chars().any(char::is_control)
-            || flag.contains('=')
-        {
-            return Err(doctor_config_error(
-                "program.config.denied_flags_incomplete",
-                "denied_flags entries must be trimmed, control-free flag names",
-            ));
-        }
-        denied_flag_names.push(flag);
-    }
-    for mandatory in DOCTOR_MANDATORY_DENIED_FLAGS {
-        if !denied_flag_names.iter().any(|flag| flag == mandatory) {
-            return Err(doctor_config_error(
-                "program.config.denied_flags_incomplete",
-                format!("denied_flags is missing mandatory flag {mandatory}"),
-            ));
-        }
-    }
-    let mut env_names = std::collections::BTreeSet::new();
-    if let Some(allowlist) = entry.get("pass_env_allowlist") {
-        let allowlist = allowlist.as_array().ok_or_else(|| {
-            doctor_config_error("program.config.pass_env_invalid", "pass_env_allowlist must be an array")
-        })?;
-        for name in allowlist {
-            let name = name.as_str().ok_or_else(|| {
-                doctor_config_error("program.config.pass_env_invalid", "pass_env_allowlist entries must be strings")
-            })?;
-            if !is_valid_env_name(name) || is_sensitive_env_name(name) {
-                return Err(doctor_config_error(
-                    "program.config.pass_env_invalid",
-                    "pass_env_allowlist contains an invalid or sensitive environment variable name",
-                ));
-            }
-            if !env_names.insert(name.to_owned()) {
-                return Err(doctor_config_error(
-                    "program.config.pass_env_invalid",
-                    "duplicate entry in pass_env_allowlist",
-                ));
-            }
-        }
-    }
-    if let Some(env) = entry.get("env") {
-        let env = env.as_table().ok_or_else(|| {
-            doctor_config_error("program.config.env_name_invalid", "env must be a table")
-        })?;
-        for (name, raw_value) in env {
-            if !is_valid_env_name(name) || is_sensitive_env_name(name) {
-                return Err(doctor_config_error(
-                    "program.config.env_name_invalid",
-                    "env contains an invalid or sensitive environment variable name",
-                ));
-            }
-            if env_names.contains(name) {
-                return Err(doctor_config_error(
-                    "program.config.env_conflict",
-                    "environment variable cannot appear in both env and pass_env_allowlist",
-                ));
-            }
-            let value = raw_value.as_str().ok_or_else(|| {
-                doctor_config_error("program.config.env_value_invalid", "env values must be strings")
-            })?;
-            if value.contains("{config_dir}") && config_dir.is_none() {
-                return Err(doctor_config_error(
-                    "program.config.config_dir_invalid",
-                    "env uses {config_dir} placeholder without config_dir configured",
-                ));
-            }
-            if value.len() > 4096 || value.chars().any(char::is_control) {
-                return Err(doctor_config_error(
-                    "program.config.env_value_invalid",
-                    "env value must be control-free and <= 4096 bytes",
-                ));
-            }
-            env_names.insert(name.clone());
-        }
-    }
-    let mut secret_env = Vec::new();
-    if let Some(table) = entry.get("secret_env") {
-        let table = table.as_table().ok_or_else(|| {
-            doctor_config_error("program.config.secret_ref_invalid", "secret_env must be a table")
-        })?;
-        for (name, raw_ref) in table {
-            let secret_ref = raw_ref.as_str().ok_or_else(|| {
-                doctor_config_error("program.config.secret_ref_invalid", "secret_env values must be strings")
-            })?;
-            if !is_valid_env_name(name) || !is_valid_secret_ref(secret_ref) {
-                return Err(doctor_config_error(
-                    "program.config.secret_ref_invalid",
-                    "secret_env requires a valid env var name and [a-z0-9._-]{1,128} secret_ref",
-                ));
-            }
-            if !env_names.insert(name.clone()) {
-                return Err(doctor_config_error(
-                    "program.config.env_conflict",
-                    "secret_env variable conflicts with env or pass_env_allowlist",
-                ));
-            }
-            secret_env.push((name.clone(), secret_ref.to_owned()));
-        }
-    }
-    let subcommands = entry
-        .get("subcommands")
-        .and_then(toml::Value::as_table)
-        .ok_or_else(|| {
-            doctor_config_error("program.config.subcommand_invalid", "at least one subcommand must be declared")
-        })?;
-    if subcommands.is_empty() {
-        return Err(doctor_config_error(
-            "program.config.subcommand_invalid",
-            "at least one subcommand must be declared",
-        ));
-    }
-    let mut normalized_classes = BTreeMap::<String, String>::new();
-    for (raw_sub, raw_class) in subcommands {
-        let normalized = normalize_subcommand_key(raw_sub).ok_or_else(|| {
-            doctor_config_error(
-                "program.config.subcommand_invalid",
-                "subcommand key must be non-empty non-flag tokens",
-            )
-        })?;
-        if normalized_classes.contains_key(&normalized) {
-            return Err(doctor_config_error(
-                "program.config.subcommand_duplicate",
-                "duplicate subcommand after whitespace normalization",
-            ));
-        }
-        let class = raw_class.as_str().ok_or_else(|| {
-            doctor_config_error(
-                "program.config.subcommand_invalid",
-                "subcommand classification must be 'read' or 'write'",
-            )
-        })?;
-        if !matches!(class, "read" | "write") {
-            return Err(doctor_config_error(
-                "program.config.subcommand_invalid",
-                "subcommand classification must be 'read' or 'write'",
-            ));
-        }
-        normalized_classes.insert(normalized, class.to_owned());
-    }
-    if let Some(reconcile) = entry.get("reconcile_subcommand") {
-        let raw = reconcile.as_str().ok_or_else(|| {
-            doctor_config_error("program.config.recovery_subcommand_invalid", "reconcile_subcommand must be a string")
-        })?;
-        let normalized = normalize_subcommand_key(raw).ok_or_else(|| {
-            doctor_config_error(
-                "program.config.recovery_subcommand_invalid",
-                "reconcile_subcommand must be non-empty non-flag tokens",
-            )
-        })?;
-        match normalized_classes.get(&normalized).map(String::as_str) {
-            Some("read") => {}
-            _ => {
-                return Err(doctor_config_error(
-                    "program.config.recovery_subcommand_invalid",
-                    "reconcile_subcommand must reference a registered 'read' subcommand",
-                ));
-            }
-        }
-    }
-    if let Some(recovery) = entry.get("recovery_subcommands") {
-        let recovery = recovery.as_array().ok_or_else(|| {
-            doctor_config_error("program.config.recovery_subcommand_invalid", "recovery_subcommands must be an array")
-        })?;
-        if recovery.len() > 16 {
-            return Err(doctor_config_error(
-                "program.config.recovery_subcommand_invalid",
-                "recovery_subcommands must declare at most 16 entries",
-            ));
-        }
-        for raw in recovery {
-            let raw = raw.as_str().ok_or_else(|| {
-                doctor_config_error("program.config.recovery_subcommand_invalid", "recovery_subcommands entries must be strings")
-            })?;
-            let normalized = normalize_subcommand_key(raw).ok_or_else(|| {
-                doctor_config_error(
-                    "program.config.recovery_subcommand_invalid",
-                    "recovery_subcommands entries must be non-empty non-flag tokens",
-                )
-            })?;
-            if !normalized_classes.contains_key(&normalized) {
-                return Err(doctor_config_error(
-                    "program.config.recovery_subcommand_invalid",
-                    "recovery_subcommands entries must reference registered subcommands",
-                ));
-            }
-        }
-    }
-    let async_allowed = match entry.get("async_allowed") {
-        None => false,
-        Some(value) => value.as_bool().ok_or_else(|| {
-            doctor_config_error("program.config.async_wait_invalid", "async_allowed must be a boolean")
-        })?,
-    };
-    if entry.get("default_wait_secs").is_some() {
-        let wait_secs = doctor_u64(entry, "default_wait_secs", 0, "program.config.async_wait_invalid")?;
-        if !async_allowed || wait_secs == 0 || wait_secs > timeout_secs {
-            return Err(doctor_config_error(
-                "program.config.async_wait_invalid",
-                "default_wait_secs requires async_allowed = true and 1..=timeout_secs",
-            ));
-        }
-    }
-    if let Some(contract) = entry.get("contract") {
-        let contract = contract.as_table().ok_or_else(|| {
-            doctor_config_error("program.config.contract_invalid", "contract must be a table")
-        })?;
-        let envelope_mode = contract
-            .get("envelope_mode")
-            .and_then(toml::Value::as_str)
-            .unwrap_or("raw");
-        if !matches!(envelope_mode, "raw" | "json_envelope") {
-            return Err(doctor_config_error(
-                "program.config.contract_invalid",
-                "contract.envelope_mode must be 'raw' or 'json_envelope'",
-            ));
-        }
-        for key in [
-            "schema_version_pointer",
-            "status_pointer",
-            "data_pointer",
-            "blocker_pointer",
-            "error_pointer",
-            "next_actions_pointer",
-        ] {
-            if let Some(pointer) = contract.get(key) {
-                let pointer = pointer.as_str().ok_or_else(|| {
-                    doctor_config_error("program.config.contract_invalid", format!("{key} must be a string"))
-                })?;
-                if !pointer.starts_with('/') || pointer.len() > 256 || pointer.chars().any(char::is_control) {
-                    return Err(doctor_config_error(
-                        "program.config.contract_invalid",
-                        format!("{key} must be a control-free JSON Pointer starting with '/'"),
-                    ));
-                }
-            }
-        }
-        if contract.get("expected_schema_prefix").is_some()
-            && contract.get("expected_schema_version").is_some()
-        {
-            return Err(doctor_config_error(
-                "program.config.contract_invalid",
-                "configure only one of expected_schema_version and expected_schema_prefix",
-            ));
-        }
-        if (contract.get("expected_schema_prefix").is_some()
-            || contract.get("expected_schema_version").is_some())
-            && contract.get("schema_version_pointer").is_none()
-        {
-            return Err(doctor_config_error(
-                "program.config.contract_invalid",
-                "an expected contract schema requires contract.schema_version_pointer",
-            ));
-        }
-    }
-    Ok(DoctorConfigEntry {
-        executable: executable.to_owned(),
-        executable_sha256: executable_sha256.to_owned(),
-        config_dir,
-        secret_env,
-    })
 }
 
 pub async fn diagnose_program_in_toml(
@@ -984,65 +512,70 @@ pub async fn diagnose_program_in_toml(
         ));
         return Ok(finish(checks));
     }
-    let raw = match read_regular_non_symlink_text(toml_path, "programs.toml") {
-        Ok(raw) => raw,
-        Err(error) => {
+    let snapshot = zen_agent_adapters::load_program_registry_from_toml(
+        toml_path,
+        zen_agent_adapters::ProgramRegistryLimits::default(),
+    )
+    .map_err(|error| {
+        anyhow::anyhow!(
+            "programs.toml load failed: {}",
+            sanitize_toml_error_message(&error.to_string())
+        )
+    })?;
+    let subject = if snapshot.diagnostics.is_empty() {
+        let Some(registration) = snapshot.programs.get(program_id) else {
             checks.push(doctor_check(
                 "config",
                 "fail",
-                format!("program.config.parse_error: {error}"),
-                Some("Ensure <profile>/programs.toml is a regular non-symlink file within 1 MiB.".to_owned()),
+                format!("program.config.program_missing: program `{program_id}` is not registered"),
+                Some(format!("Declare [programs.{program_id}] in programs.toml.")),
             ));
             return Ok(finish(checks));
+        };
+        checks.push(doctor_check(
+            "config",
+            "pass",
+            "programs.toml parsed and validated by the shared registry validator",
+            None,
+        ));
+        DoctorProgramSubject {
+            executable: registration.executable.clone(),
+            declared_sha256: registration.executable_sha256.as_str().to_owned(),
+            config_dir: registration.config_dir.clone(),
+            secret_env: registration
+                .secret_env
+                .iter()
+                .map(|(name, secret_ref)| (name.clone(), secret_ref.clone()))
+                .collect(),
         }
-    };
-    let doc: toml::Table = match raw.parse() {
-        Ok(doc) => doc,
-        Err(error) => {
-            checks.push(doctor_check(
-                "config",
-                "fail",
-                format!("program.config.parse_error: invalid programs.toml syntax: {error}"),
-                Some("Fix programs.toml TOML syntax and unknown fields, then rerun zen program doctor.".to_owned()),
-            ));
-            return Ok(finish(checks));
-        }
-    };
-    let entry = doc
-        .get("programs")
-        .and_then(toml::Value::as_table)
-        .and_then(|programs| programs.get(program_id))
-        .and_then(toml::Value::as_table);
-    let Some(entry) = entry else {
+    } else {
+        let diagnostic = snapshot
+            .diagnostics
+            .iter()
+            .find(|diagnostic| diagnostic.program_id.as_deref() == Some(program_id))
+            .or_else(|| snapshot.diagnostics.first())
+            .expect("non-empty diagnostics");
         checks.push(doctor_check(
             "config",
             "fail",
-            format!("program.config.program_missing: program `{program_id}` is not registered"),
-            Some(format!("Declare [programs.{program_id}] in programs.toml.")),
+            format!(
+                "{}: {}",
+                diagnostic.reason_code,
+                sanitize_toml_error_message(&diagnostic.message)
+            ),
+            Some("Fix the reported programs.toml validation error(s), then rerun zen program doctor.".to_owned()),
         ));
-        return Ok(finish(checks));
-    };
-    let validated = match validate_doctor_program_entry(program_id, entry) {
-        Ok(validated) => {
-            checks.push(doctor_check(
-                "config",
-                "pass",
-                "programs.toml parsed and target program configuration is valid",
-                None,
-            ));
-            validated
-        }
-        Err((code, message)) => {
-            checks.push(doctor_check(
-                "config",
-                "fail",
-                format!("{code}: {message}"),
-                Some("Fix the reported programs.toml validation error, then rerun zen program doctor.".to_owned()),
-            ));
-            return Ok(finish(checks));
+        let raw = match read_regular_non_symlink_text(toml_path, "programs.toml") {
+            Ok(raw) => raw,
+            Err(_) => return Ok(finish(checks)),
+        };
+        match raw.parse::<toml::Table>() {
+            Ok(doc) => DoctorProgramSubject::from_raw_toml(&doc, program_id),
+            Err(_) => return Ok(finish(checks)),
         }
     };
-    let exe_path = Path::new(&validated.executable);
+
+    let exe_path = Path::new(&subject.executable);
     let exe_ready = match std::fs::symlink_metadata(exe_path) {
         Ok(meta)
             if !is_symlink_or_reparse(&meta)
@@ -1078,7 +611,7 @@ pub async fn diagnose_program_in_toml(
     };
     if exe_ready {
         match sha256_file_digest_string(exe_path) {
-            Ok(actual) if actual == validated.executable_sha256 => checks.push(doctor_check(
+            Ok(actual) if actual == subject.declared_sha256 => checks.push(doctor_check(
                 "executable_digest",
                 "pass",
                 "executable SHA-256 matches executable_sha256",
@@ -1111,13 +644,27 @@ pub async fn diagnose_program_in_toml(
             )),
         ));
     }
-    match validated.config_dir.as_deref() {
-        Some(dir) => checks.push(doctor_check(
-            "config_dir",
-            "pass",
-            format!("config_dir `{dir}` exists as a non-symlink directory"),
-            None,
-        )),
+    match subject.config_dir.as_deref() {
+        Some(dir) => {
+            let dir_ready = std::fs::symlink_metadata(dir).is_ok_and(|meta| {
+                !is_symlink_or_reparse(&meta) && meta.is_dir()
+            });
+            if dir_ready {
+                checks.push(doctor_check(
+                    "config_dir",
+                    "pass",
+                    format!("config_dir `{dir}` exists as a non-symlink directory"),
+                    None,
+                ));
+            } else {
+                checks.push(doctor_check(
+                    "config_dir",
+                    "fail",
+                    "program.config.config_dir_invalid: config_dir must be an existing non-symlink directory",
+                    Some("Create the configured config_dir outside any symlink or reparse point.".to_owned()),
+                ));
+            }
+        }
         None => checks.push(doctor_check(
             "config_dir",
             "pass",
@@ -1126,7 +673,7 @@ pub async fn diagnose_program_in_toml(
         )),
     }
     let mut isolation_warnings = Vec::new();
-    if let Some(dir) = validated.config_dir.as_deref() {
+    if let Some(dir) = subject.config_dir.as_deref() {
         let dir_path = Path::new(dir);
         if let Ok(cwd) = std::env::current_dir() {
             let cwd = std::fs::canonicalize(&cwd).unwrap_or(cwd);
@@ -1157,7 +704,7 @@ pub async fn diagnose_program_in_toml(
             Some("Consider moving config_dir outside the workspace and clearing stale pending-action-links.".to_owned()),
         ));
     }
-    if validated.secret_env.is_empty() {
+    if subject.secret_env.is_empty() {
         checks.push(doctor_check(
             "secret_env",
             "pass",
@@ -1166,28 +713,40 @@ pub async fn diagnose_program_in_toml(
         ));
     } else {
         let mut unavailable = Vec::new();
-        for (_, secret_ref) in &validated.secret_env {
-            let available = matches!(secret_probe.secret_available(secret_ref).await, Ok(true));
-            if !available {
-                unavailable.push(secret_ref.clone());
+        let mut backend_failed = Vec::new();
+        for (_, secret_ref) in &subject.secret_env {
+            match secret_probe.secret_available(secret_ref).await {
+                Ok(true) => {}
+                Ok(false) => unavailable.push(secret_ref.clone()),
+                Err(_) => backend_failed.push(secret_ref.clone()),
             }
         }
-        if unavailable.is_empty() {
+        if !backend_failed.is_empty() {
             checks.push(doctor_check(
                 "secret_env",
-                "pass",
+                "fail",
                 format!(
-                    "all {} secret_env references are available",
-                    validated.secret_env.len()
+                    "program.secret_unavailable: protected credential backend unavailable for {}",
+                    backend_failed.join(", ")
                 ),
-                None,
+                Some("Verify the protected credential backend is available, then rerun zen program doctor.".to_owned()),
             ));
-        } else {
+        } else if !unavailable.is_empty() {
             checks.push(doctor_check(
                 "secret_env",
                 "fail",
                 format!("program.secret_unavailable: {}", unavailable.join(", ")),
                 Some("Configure the protected credential for the listed secret_ref values, then rerun zen program doctor.".to_owned()),
+            ));
+        } else {
+            checks.push(doctor_check(
+                "secret_env",
+                "pass",
+                format!(
+                    "all {} secret_env references are available",
+                    subject.secret_env.len()
+                ),
+                None,
             ));
         }
     }
@@ -1220,7 +779,10 @@ pub async fn diagnose_program_in_toml(
             Err(error) => checks.push(doctor_check(
                 "schema",
                 "fail",
-                format!("PROGRAM_SCHEMA_LOAD_FAILED: {error}"),
+                format!(
+                    "PROGRAM_SCHEMA_LOAD_FAILED: {}",
+                    sanitize_toml_error_message(&error.to_string())
+                ),
                 Some("Verify the --schema-file path and JSON shape.".to_owned()),
             )),
         }

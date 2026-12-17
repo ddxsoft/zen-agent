@@ -2565,6 +2565,13 @@ async fn e2e_windows_cjk_space_path_and_junction_cwd_escape() -> Result<()> {
         .arg(&config)
         .status()?;
     anyhow::ensure!(status.success(), "failed to create Windows junction");
+    struct JunctionGuard(std::path::PathBuf);
+    impl Drop for JunctionGuard {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir(&self.0);
+        }
+    }
+    let _junction_guard = JunctionGuard(junction.clone());
     let escape_registration = entry
         .replace("[programs.anim", "[programs.anim-escape")
         .replace(r#"cwd_relative = ".""#, r#"cwd_relative = "escape""#);
@@ -2622,6 +2629,6 @@ async fn e2e_windows_cjk_space_path_and_junction_cwd_escape() -> Result<()> {
     let escaped_text = format!("{escaped_out:?} {escaped_err}");
     assert!(escaped_text.contains("program.cwd_escape"), "{escaped_text}");
 
-    let _ = std::fs::remove_dir(&junction);
+    drop(_junction_guard);
     Ok(())
 }

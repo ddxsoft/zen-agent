@@ -18,6 +18,7 @@ use zen_agent_domain::{
 };
 use zen_agent_ports::ProgramRegistryPort;
 
+#[cfg(feature = "core-runtime")]
 use crate::NativeLocalSandboxConfig;
 
 const MAX_PROGRAMS_TOML_BYTES: u64 = 1024 * 1024;
@@ -73,6 +74,7 @@ impl Default for ProgramRegistryLimits {
     }
 }
 
+#[cfg(feature = "core-runtime")]
 impl From<&NativeLocalSandboxConfig> for ProgramRegistryLimits {
     fn from(config: &NativeLocalSandboxConfig) -> Self {
         Self {
