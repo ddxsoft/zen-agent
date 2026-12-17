@@ -355,6 +355,25 @@ impl ToolService {
                     .await;
                 return Err(error);
             }
+            let names = entry
+                .tools
+                .iter()
+                .map(|t| t.name.clone())
+                .collect::<Vec<_>>();
+            let _ = evict_stale_entries(&self.session_mcp).await;
+            {
+                let mut pool = self.session_mcp.lock().await;
+                ensure_mcp(
+                    pool.len() < 80
+                        && pool
+                            .keys()
+                            .filter(|(sid, _)| sid == &session.session_id.0)
+                            .count()
+                            < 8,
+                    "mcp.stdio.capacity",
+                )?;
+                pool.insert(key, Arc::new(Mutex::new(entry)));
+            }
             if let Some(registry) = self.deps.mcp_catalog_registry.as_ref() {
                 if let Err(error) = registry
                     .record_approved_stdio_catalog_snapshot(&config, raw_catalog_snapshot_tools)
@@ -367,23 +386,6 @@ impl ToolService {
                     );
                 }
             }
-            let names = entry
-                .tools
-                .iter()
-                .map(|t| t.name.clone())
-                .collect::<Vec<_>>();
-            let _ = evict_stale_entries(&self.session_mcp).await;
-            let mut pool = self.session_mcp.lock().await;
-            ensure_mcp(
-                pool.len() < 80
-                    && pool
-                        .keys()
-                        .filter(|(sid, _)| sid == &session.session_id.0)
-                        .count()
-                        < 8,
-                "mcp.stdio.capacity",
-            )?;
-            pool.insert(key, Arc::new(Mutex::new(entry)));
             return Ok(ToolExecutionResult::succeeded(
                 serde_json::json!({"state":"ready","tools":names}).to_string(),
             ));

@@ -605,7 +605,7 @@ impl McpClientPort for McpHttpClient {
                     .send()
                     .await
                     .map_err(http_network_error)?;
-                if !matches!(response.status().as_u16(), 404 | 405 | 501) {
+                if !matches!(response.status().as_u16(), 404 | 405 | 410 | 501) {
                     check_status(response.status(), has_session_id)?;
                 }
             }

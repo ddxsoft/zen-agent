@@ -352,13 +352,89 @@ async fn http_mcp_evicts_cached_session_on_401_and_404_session_expired() -> Resu
     assert_eq!(status.state, "ready");
     assert_eq!(fixture.latest_session_id().as_deref(), Some("mcp-session-3"));
 
+    fixture.set_next_status(Some(410));
+    let error = client
+        .invoke_tool(McpInvokeToolRequest {
+            server_id: "docs_http".to_owned(),
+            raw_tool_name: "search_docs".to_owned(),
+            input_json: serde_json::json!({ "query": "mcp" }).to_string(),
+            max_result_bytes: 128,
+        })
+        .await
+        .expect_err("410 with session id should fail as expired");
+    assert!(
+        error
+            .to_string()
+            .contains("mcp.operator.transport.session_expired"),
+        "{error}"
+    );
+    let status = client.connection_status("docs_http").await?;
+    assert_eq!(status.state, "degraded");
+
+    let status = client
+        .initialize(McpInitializeRequest {
+            server_id: "docs_http".to_owned(),
+        })
+        .await?;
+    assert_eq!(status.state, "ready");
+    assert_eq!(fixture.latest_session_id().as_deref(), Some("mcp-session-4"));
+
     let initializes: Vec<_> = fixture
         .requests()
         .into_iter()
         .filter(|request| request.rpc_method == "initialize")
         .collect();
-    assert_eq!(initializes.len(), 3);
+    assert_eq!(initializes.len(), 4);
     assert!(initializes.iter().all(|request| request.session_id.is_none()));
+    Ok(())
+}
+
+#[tokio::test]
+async fn http_mcp_evicts_session_on_initialized_notification_401_and_close_treats_410_as_idempotent(
+) -> Result<()> {
+    let fixture = ScriptedHttpMcpFixture::spawn().await?;
+    let client = scripted_http_client(&fixture)?;
+
+    fixture.set_initialized_notification_status(Some(401));
+    let error = client
+        .initialize(McpInitializeRequest {
+            server_id: "docs_http".to_owned(),
+        })
+        .await
+        .expect_err("401 on initialized notification should fail");
+    assert!(
+        error.to_string().contains("mcp.operator.transport.unauthorized"),
+        "{error}"
+    );
+    let status = client.connection_status("docs_http").await?;
+    assert_eq!(status.state, "degraded");
+
+    let requests = fixture.requests();
+    let notification = requests
+        .iter()
+        .find(|request| request.rpc_method == "notifications/initialized")
+        .expect("notification request");
+    assert_eq!(notification.session_id.as_deref(), Some("mcp-session-1"));
+
+    let status = client
+        .initialize(McpInitializeRequest {
+            server_id: "docs_http".to_owned(),
+        })
+        .await?;
+    assert_eq!(status.state, "ready");
+    assert_eq!(fixture.latest_session_id().as_deref(), Some("mcp-session-2"));
+    let second_initialize = fixture
+        .requests()
+        .into_iter()
+        .filter(|request| request.rpc_method == "initialize")
+        .nth(1)
+        .expect("second initialize");
+    assert!(second_initialize.session_id.is_none());
+
+    fixture.set_delete_status(Some(410));
+    client.close("docs_http").await?;
+    let closed = client.connection_status("docs_http").await?;
+    assert_eq!(closed.state, "not_started");
     Ok(())
 }
 
@@ -545,6 +621,8 @@ struct RecordedHttpRequest {
 struct ScriptedHttpMcpState {
     next_session_seq: u64,
     next_status: Option<u16>,
+    initialized_notification_status: Option<u16>,
+    delete_status: Option<u16>,
     latest_session_id: Option<String>,
     requests: Vec<RecordedHttpRequest>,
 }
@@ -590,6 +668,17 @@ impl ScriptedHttpMcpFixture {
         self.state.lock().expect("scripted state").next_status = status;
     }
 
+    fn set_initialized_notification_status(&self, status: Option<u16>) {
+        self.state
+            .lock()
+            .expect("scripted state")
+            .initialized_notification_status = status;
+    }
+
+    fn set_delete_status(&self, status: Option<u16>) {
+        self.state.lock().expect("scripted state").delete_status = status;
+    }
+
     fn latest_session_id(&self) -> Option<String> {
         self.state
             .lock()
@@ -609,7 +698,19 @@ fn scripted_http_response(
     request: serde_json::Value,
 ) -> String {
     if headers.starts_with("DELETE ") {
-        return http_response(405, "Method Not Allowed", String::new());
+        let status = state
+            .lock()
+            .expect("scripted state")
+            .delete_status
+            .take()
+            .unwrap_or(405);
+        let reason = match status {
+            404 => "Not Found",
+            410 => "Gone",
+            405 => "Method Not Allowed",
+            _ => "Error",
+        };
+        return http_response(status, reason, String::new());
     }
     let session_header = headers.lines().find_map(|line| {
         let (name, value) = line.split_once(':')?;
@@ -626,6 +727,12 @@ fn scripted_http_response(
         rpc_method: rpc_method.clone(),
         session_id: session_header,
     });
+    if rpc_method == "notifications/initialized" {
+        if let Some(status) = state.initialized_notification_status.take() {
+            return http_response(status, "Unauthorized", String::new());
+        }
+        return http_response(202, "Accepted", String::new());
+    }
     if let Some(status) = state.next_status.take() {
         let reason = match status {
             401 => "Unauthorized",
@@ -635,9 +742,6 @@ fn scripted_http_response(
             _ => "Error",
         };
         return http_response(status, reason, String::new());
-    }
-    if rpc_method == "notifications/initialized" {
-        return http_response(202, "Accepted", String::new());
     }
     let result = match rpc_method.as_str() {
         "initialize" => {
