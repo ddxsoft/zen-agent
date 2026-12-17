@@ -912,6 +912,10 @@ async fn e2e_async_wait_secs_promotes_to_running_poll_retrieves_result_and_enfor
     assert_eq!(first_poll_out["contract_kind"], "fixed_program_poll/v1");
     assert_eq!(first_poll_out["outcome"], "running");
     assert_eq!(first_poll_out["throttled"], false);
+    assert_eq!(
+        first_poll_out["content_trust"],
+        "untrusted_external_tool_output"
+    );
 
     let second_started = Instant::now();
     let second_poll = run_tool(
@@ -947,8 +951,13 @@ async fn e2e_async_wait_secs_promotes_to_running_poll_retrieves_result_and_enfor
     let terminal_out = terminal.output();
     assert_eq!(terminal_out["contract_kind"], "fixed_program_poll/v1");
     assert_eq!(terminal_out["outcome"], "finished");
+    assert_eq!(
+        terminal_out["content_trust"],
+        "untrusted_external_tool_output"
+    );
     let result = &terminal_out["result"];
     assert_eq!(result["contract_kind"], "fixed_program_result/v1");
+    assert_eq!(result["content_trust"], "untrusted_external_tool_output");
     assert_eq!(result["outcome"], "succeeded");
     assert_eq!(result["run_id"], h1_run);
     assert_eq!(result["envelope"]["status"], "succeeded");
@@ -1352,6 +1361,10 @@ async fn e2e_async_running_crash_restart_becomes_unknown_and_cancel_triggers_gra
     .await?;
     let cancelled_out = cancelled.output();
     assert_eq!(cancelled_out["contract_kind"], "fixed_program_cancel/v1");
+    assert_eq!(
+        cancelled_out["content_trust"],
+        "untrusted_external_tool_output"
+    );
     assert_eq!(
         cancelled_out["outcome"], "interrupted",
         "cancel must observe an interrupt, got {cancelled_out}"

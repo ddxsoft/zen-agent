@@ -2,7 +2,7 @@
 
 use clap::Subcommand;
 
-use super::{DiagnosticsCommand, OperatorMemoryCommand, StewardshipCommand};
+use super::{parse_non_blank, DiagnosticsCommand, OperatorMemoryCommand, StewardshipCommand};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, clap::ValueEnum)]
 pub enum ApprovalScopeArg {
@@ -62,6 +62,15 @@ pub enum OpsCommand {
         continue_on_failure: bool,
     },
     Compatibility,
+    /// Emit a redacted compatibility snapshot with versions, digests, and counts only.
+    CompatBundle {
+        #[arg(long, value_parser = parse_non_blank)]
+        program: Option<String>,
+        #[arg(long, value_parser = parse_non_blank)]
+        skill: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
     Readiness {
         #[arg(long = "session")]
         session_id: Option<String>,

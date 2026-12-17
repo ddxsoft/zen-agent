@@ -285,6 +285,9 @@ fn registration(exe_path: &Path) -> Result<ProgramRegistration> {
             blocker_pointer: Some("/firstBlocker".to_owned()),
             error_pointer: Some("/error".to_owned()),
             next_actions_pointer: Some("/nextActions".to_owned()),
+            unresolved_count_pointer: None,
+            blocker_code_pointer: None,
+            stop_blocker_codes: Vec::new(),
         },
         exit_codes: BTreeMap::from([
             (0, ProgramOutcome::Succeeded),

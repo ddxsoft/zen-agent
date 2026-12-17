@@ -4922,6 +4922,9 @@ pub fn format_program_schema_validation(
         report.missing_in_schema.join(", "),
         report.extra_in_schema.join(", "),
     );
+    for issue in &report.contract_issues {
+        output.push_str(&format!("contract issue: {issue}\n"));
+    }
     for conflict in &report.classification_conflicts {
         output.push_str(&format!(
             "classification_conflict: subcommand={} configured={} schema_expected={}\n",
@@ -4929,4 +4932,24 @@ pub fn format_program_schema_validation(
         ));
     }
     output
+}
+
+pub fn format_program_doctor(report: &crate::program_ops::ProgramDoctorReport) -> String {
+    let mut output = format!("program: {} ok={}\n", report.program_id, report.ok);
+    for check in &report.checks {
+        output.push_str(&format!(
+            "check: {} status={} message={}\n",
+            check.name, check.status, check.message,
+        ));
+        if let Some(suggestion) = &check.suggestion {
+            output.push_str(&format!("suggestion: {suggestion}\n"));
+        }
+    }
+    output
+}
+
+pub fn format_program_doctor_json(
+    report: &crate::program_ops::ProgramDoctorReport,
+) -> anyhow::Result<String> {
+    crate::output::success_envelope(serde_json::to_value(report)?)
 }

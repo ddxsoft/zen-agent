@@ -785,6 +785,9 @@ fn check_status(status: reqwest::StatusCode) -> Result<()> {
     if status == reqwest::StatusCode::UNAUTHORIZED {
         return Err(anyhow!("mcp.operator.transport.unauthorized"));
     }
+    if status == reqwest::StatusCode::FORBIDDEN {
+        return Err(anyhow!("mcp.operator.transport.forbidden"));
+    }
     ensure!(status.is_success(), "mcp.sse.stream_closed");
     Ok(())
 }

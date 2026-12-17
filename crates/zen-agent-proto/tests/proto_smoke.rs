@@ -1753,6 +1753,7 @@ fn proto_exposes_v054_m3_skill_package_management_contract() {
     let _ = std::any::type_name::<ExplainSkillPackageRequest>();
 
     let summary = SkillPackageSummary {
+        manifest_sha256: None,
         name: "skill.workspace-research".to_owned(),
         description: "Workspace research guidance.".to_owned(),
         version: "1.0.0".to_owned(),

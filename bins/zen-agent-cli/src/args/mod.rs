@@ -21,6 +21,7 @@ pub use root::{
 pub use skills::SkillCommand;
 
 #[derive(Debug, Parser)]
+#[command(name = "zen", version = env!("CARGO_PKG_VERSION"))]
 pub struct Cli {
     #[arg(long)]
     pub endpoint: Option<String>,
@@ -150,6 +151,15 @@ pub enum ProgramCommand {
         program_id: String,
         #[arg(long = "schema-file")]
         schema_file: std::path::PathBuf,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Run offline preflight diagnostics for a registered managed program.
+    Doctor {
+        #[arg(value_parser = parse_non_blank)]
+        program_id: String,
+        #[arg(long = "schema-file")]
+        schema_file: Option<std::path::PathBuf>,
         #[arg(long)]
         json: bool,
     },
@@ -1426,3 +1436,15 @@ pub use team::{
     TeamAuditCommand, TeamCommand, TeamProjectCommand, TeamProjectMemberCommand, TeamQuotaCommand,
     TeamQuotaScope, TeamUserCommand,
 };
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cli_supports_version_flag() {
+        let err = Cli::try_parse_from(["zen", "--version"]).expect_err("--version prints version");
+        assert_eq!(err.kind(), clap::error::ErrorKind::DisplayVersion);
+        assert!(err.to_string().contains(env!("CARGO_PKG_VERSION")));
+    }
+}

@@ -109,6 +109,12 @@ pub struct ProgramContractSpec {
     pub error_pointer: Option<String>,
     #[serde(default)]
     pub next_actions_pointer: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unresolved_count_pointer: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blocker_code_pointer: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stop_blocker_codes: Vec<String>,
 }
 
 /// Validated registration of one managed fixed program from declarative configuration.
@@ -285,6 +291,9 @@ mod tests {
                 blocker_pointer: Some("/blocker".to_owned()),
                 error_pointer: Some("/error".to_owned()),
                 next_actions_pointer: Some("/nextActions".to_owned()),
+                unresolved_count_pointer: None,
+                blocker_code_pointer: None,
+                stop_blocker_codes: Vec::new(),
             },
             exit_codes: BTreeMap::from([(0, ProgramOutcome::Succeeded), (7, ProgramOutcome::ServiceUnavailable)]),
             reconcile_subcommand: Some("pipeline reconcile".to_owned()),

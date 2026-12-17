@@ -29,17 +29,6 @@ pub fn render_skill_context(blocks: &[SkillContextBlock]) -> String {
     rendered
 }
 
-fn is_safe_reference_index_path(path: &str) -> bool {
-    !path.is_empty()
-        && !path.chars().any(char::is_control)
-        && !path.contains('\\')
-        && !path.contains(':')
-        && !path.starts_with('/')
-        && !path
-            .split('/')
-            .any(|segment| segment.is_empty() || segment == "." || segment == "..")
-}
-
 pub fn render_skill_reference_index(package: &SkillPackageDescriptor) -> String {
     let mut paths: Vec<&str> = package
         .linked_files
@@ -50,11 +39,22 @@ pub fn render_skill_reference_index(package: &SkillPackageDescriptor) -> String 
                     file.kind,
                     SkillLinkedFileKind::Reference | SkillLinkedFileKind::Template
                 )
-                && is_safe_reference_index_path(&file.relative_path)
+                && zen_agent_domain::is_valid_skill_reference_path(&file.relative_path)
         })
         .map(|file| file.relative_path.as_str())
         .collect();
-    paths.sort_unstable();
+    let is_required = |path: &str| {
+        package
+            .readiness
+            .required_references
+            .iter()
+            .any(|required| required == path)
+    };
+    paths.sort_unstable_by(|left, right| {
+        is_required(right)
+            .cmp(&is_required(left))
+            .then_with(|| left.cmp(right))
+    });
     paths.dedup();
     paths.truncate(MAX_SKILL_REFERENCE_INDEX_ENTRIES);
     if paths.is_empty() {
@@ -64,6 +64,9 @@ pub fn render_skill_reference_index(package: &SkillPackageDescriptor) -> String 
     for path in paths {
         rendered.push_str("- ");
         rendered.push_str(path);
+        if is_required(path) {
+            rendered.push_str(" [required]");
+        }
         rendered.push('\n');
     }
     rendered
@@ -261,6 +264,7 @@ mod tests {
                 kind: SkillPackageSourceKind::Workspace,
                 root_label: "workspace".to_owned(),
                 relative_package_path: Some(".zen-agent/skills/animation-cli".to_owned()),
+                manifest_sha256: None,
             },
             format: SkillPackageFormat::DirectorySkillPackage,
             conditions: SkillPackageConditionSummary::default(),
@@ -390,5 +394,54 @@ mod tests {
             .filter(|line| line.starts_with("- "))
             .collect();
         assert_eq!(entry_lines.len(), 64);
+    }
+
+    #[test]
+    fn render_skill_reference_index_marks_required_references() {
+        let mut pkg = test_skill_package(vec![
+            linked(
+                "references/common.md",
+                SkillLinkedFileKind::Reference,
+                SkillLinkedFileScanState::Allow,
+            ),
+            linked(
+                "references/production.md",
+                SkillLinkedFileKind::Reference,
+                SkillLinkedFileScanState::Allow,
+            ),
+        ]);
+        pkg.readiness.required_references = vec!["references/common.md".to_owned()];
+        let rendered = render_skill_reference_index(&pkg);
+        assert!(rendered.contains("- references/common.md [required]\n"));
+        assert!(rendered.contains("- references/production.md\n"));
+        assert!(!rendered.contains("- references/production.md [required]"));
+    }
+
+    #[test]
+    fn render_skill_reference_index_prioritizes_required_entries_before_cap() {
+        let mut files = Vec::new();
+        for i in 0..70 {
+            files.push(linked(
+                &format!("references/a-{i:03}.md"),
+                SkillLinkedFileKind::Reference,
+                SkillLinkedFileScanState::Allow,
+            ));
+        }
+        files.push(linked(
+            "references/zz-required.md",
+            SkillLinkedFileKind::Reference,
+            SkillLinkedFileScanState::Allow,
+        ));
+        let mut pkg = test_skill_package(files);
+        pkg.readiness.required_references = vec!["references/zz-required.md".to_owned()];
+        let rendered = render_skill_reference_index(&pkg);
+        let entry_lines: Vec<_> = rendered
+            .lines()
+            .filter(|line| line.starts_with("- "))
+            .collect();
+        assert_eq!(entry_lines.len(), 64);
+        assert!(entry_lines
+            .iter()
+            .any(|line| *line == "- references/zz-required.md [required]"));
     }
 }

@@ -111,6 +111,7 @@ async fn mcp_tool_executor_invokes_raw_tool_from_normalized_name() -> Result<()>
     assert_eq!(output["server_id"], "docs");
     assert_eq!(output["normalized_tool_name"], "mcp.docs.search_docs");
     assert_eq!(output["raw_tool_name"], "search_docs");
+    assert_eq!(output["content_trust"], "untrusted_external_tool_output");
     assert_eq!(output["truncated"], false);
     Ok(())
 }

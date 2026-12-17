@@ -22,6 +22,8 @@ pub(super) struct SkillPackageFrontmatter {
     pub(super) required_environment_variables: Vec<String>,
     #[serde(default, rename = "required_config")]
     pub(super) required_config_keys: Vec<String>,
+    #[serde(default)]
+    pub(super) required_references: Vec<String>,
 }
 
 impl FilesystemSkillCatalog {
@@ -48,6 +50,7 @@ impl FilesystemSkillCatalog {
                 kind: source_kind,
                 root_label: root_label.to_owned(),
                 relative_package_path: Some(relative_package_path),
+                manifest_sha256: None,
             },
             format,
             conditions: SkillPackageConditionSummary::default(),
@@ -344,6 +347,7 @@ impl FilesystemSkillCatalog {
                 kind: source_kind,
                 root_label: root_label.to_owned(),
                 relative_package_path: Some(relative_package_path),
+                manifest_sha256: None,
             },
             format: SkillPackageFormat::LegacyJsonDescriptor,
             conditions: SkillPackageConditionSummary::default(),

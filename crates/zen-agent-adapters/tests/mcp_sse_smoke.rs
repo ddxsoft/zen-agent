@@ -14,7 +14,8 @@ use zen_agent_adapters::{
 };
 use zen_agent_domain::{CredentialKind, CredentialReference, CredentialScope};
 use zen_agent_ports::{
-    McpClientPort, McpInitializeRequest, McpInvokeToolRequest, McpListToolsRequest,
+    McpClientPort, McpInitializeRequest, McpInvokeToolRequest, McpListResourcesRequest,
+    McpListToolsRequest,
 };
 
 const RAW_SSE_SENTINEL: &str = "RAW_SSE_EVENT_M2_SENTINEL";
@@ -78,6 +79,40 @@ async fn sse_authenticates_get_and_post_and_rechecks_credentials_before_send() -
         .unwrap_err();
     assert!(!error.to_string().contains(TOKEN_SENTINEL));
     assert_eq!(fixture.post_count(), sent);
+    client.close("docs_sse").await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn sse_distinguishes_403_forbidden_without_closing_healthy_stream() -> Result<()> {
+    let _fixture_guard = sse_fixture_lock().lock().await;
+    let fixture = SseMcpFixture::spawn(FixtureMode::ForbiddenPost).await?;
+    let client = sse_client(&fixture, 65_536)?;
+
+    let status = client
+        .initialize(McpInitializeRequest {
+            server_id: "docs_sse".to_owned(),
+        })
+        .await?;
+    assert_eq!(status.state, "ready");
+
+    let error = client
+        .list_tools(McpListToolsRequest {
+            server_id: "docs_sse".to_owned(),
+        })
+        .await
+        .unwrap_err();
+    assert!(
+        error.to_string().contains("mcp.operator.transport.forbidden"),
+        "{error}"
+    );
+
+    let resources = client
+        .list_resources(McpListResourcesRequest {
+            server_id: "docs_sse".to_owned(),
+        })
+        .await?;
+    assert!(resources.is_empty());
     client.close("docs_sse").await?;
     Ok(())
 }
@@ -269,6 +304,7 @@ enum FixtureMode {
     Delayed,
     RequireBearer,
     CrossOrigin,
+    ForbiddenPost,
 }
 
 struct SseMcpFixture {
@@ -320,6 +356,7 @@ impl SseMcpFixture {
                                     | FixtureMode::Delayed
                                     | FixtureMode::UnmatchedResponse
                                     | FixtureMode::RequireBearer
+                                    | FixtureMode::ForbiddenPost
                             ) {
                                 let _ = socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n").await;
                                 for chunk in b": heartbeat\r\n\r\nevent: endpoint\r\ndata: /message?session=session-1\r\n\r\n".chunks(7) {let _=socket.write_all(chunk).await; tokio::task::yield_now().await;}
@@ -339,19 +376,25 @@ impl SseMcpFixture {
                                 )));
                             }
                             let request: serde_json::Value = serde_json::from_str(&body).unwrap();
-                            if request["method"] != "notifications/initialized" {
-                                let response = sse_json_rpc_response(mode, body).await;
-                                let event = response.split_once("\r\n\r\n").unwrap().1;
-                                if let Some(receiver) = stream.lock().await.as_mut() {
-                                    for chunk in event.as_bytes().chunks(5) {
-                                        let _ = receiver.write_all(chunk).await;
-                                        tokio::task::yield_now().await;
-                                    }
-                                }
+                            if matches!(mode, FixtureMode::ForbiddenPost)
+                                && request["method"] == "tools/list"
+                            {
+                                http_response(403, "Forbidden", "text/plain", String::new())
                             } else {
-                                assert!(request.get("id").is_none());
+                                if request["method"] != "notifications/initialized" {
+                                    let response = sse_json_rpc_response(mode, body).await;
+                                    let event = response.split_once("\r\n\r\n").unwrap().1;
+                                    if let Some(receiver) = stream.lock().await.as_mut() {
+                                        for chunk in event.as_bytes().chunks(5) {
+                                            let _ = receiver.write_all(chunk).await;
+                                            tokio::task::yield_now().await;
+                                        }
+                                    }
+                                } else {
+                                    assert!(request.get("id").is_none());
+                                }
+                                http_response(202, "Accepted", "text/plain", String::new())
                             }
-                            http_response(202, "Accepted", "text/plain", String::new())
                         }
                         Ok(_) => http_response(404, "Not Found", "text/plain", String::new()),
                         Err(error) => {

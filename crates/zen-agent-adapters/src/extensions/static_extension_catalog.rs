@@ -291,6 +291,7 @@ impl StaticExtensionCatalog {
                 kind: SkillPackageSourceKind::Static,
                 root_label: "static".to_owned(),
                 relative_package_path: None,
+                manifest_sha256: None,
             },
             format: SkillPackageFormat::StaticCompatibility,
             conditions: SkillPackageConditionSummary::default(),

@@ -40,6 +40,8 @@ pub struct ProgramSchemaValidationReport {
     pub missing_in_schema: Vec<String>,
     pub extra_in_schema: Vec<String>,
     pub classification_conflicts: Vec<ProgramSchemaClassificationConflict>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub contract_issues: Vec<String>,
 }
 
 fn is_symlink_or_reparse(meta: &std::fs::Metadata) -> bool {
@@ -112,7 +114,12 @@ pub fn refresh_program_digest_in_toml(
         "program_id `{program_id}` is invalid"
     );
     let raw = read_regular_non_symlink_text(toml_path, "programs.toml")?;
-    let mut doc: toml::Table = raw.parse()?;
+    let mut doc: toml::Table = raw.parse().map_err(|error: toml::de::Error| {
+        anyhow::anyhow!(
+            "programs.toml parse error: {}",
+            sanitize_toml_error_message(&error.to_string())
+        )
+    })?;
     let programs_table = doc
         .get_mut("programs")
         .and_then(toml::Value::as_table_mut)
@@ -285,12 +292,26 @@ pub fn validate_program_against_schema(
     program_id: &str,
     schema_path: &Path,
 ) -> Result<ProgramSchemaValidationReport> {
+    validate_program_schema(toml_path, program_id, schema_path, false)
+}
+
+fn validate_program_schema(
+    toml_path: &Path,
+    program_id: &str,
+    schema_path: &Path,
+    animation_preflight: bool,
+) -> Result<ProgramSchemaValidationReport> {
     anyhow::ensure!(
         is_valid_program_id(program_id),
         "program_id `{program_id}` is invalid"
     );
     let toml_raw = read_regular_non_symlink_text(toml_path, "programs.toml")?;
-    let doc: toml::Table = toml_raw.parse()?;
+    let doc: toml::Table = toml_raw.parse().map_err(|error: toml::de::Error| {
+        anyhow::anyhow!(
+            "programs.toml parse error: {}",
+            sanitize_toml_error_message(&error.to_string())
+        )
+    })?;
     let entry = doc
         .get("programs")
         .and_then(toml::Value::as_table)
@@ -359,7 +380,24 @@ pub fn validate_program_against_schema(
         .filter(|cmd| !configured.contains_key(*cmd))
         .cloned()
         .collect();
-    let ok = missing_in_schema.is_empty() && classification_conflicts.is_empty();
+    let mut contract_issues = Vec::new();
+    if program_id == "anim" {
+        for (source, commands) in [("programs.toml", &configured), ("schema", &schema_map)] {
+            for command in ["pipeline recover", "operation reconcile"] {
+                match commands.get(command).copied() {
+                    Some("write") => {}
+                    Some(_) => contract_issues.push(format!("{source}: {command} must be write")),
+                    None if animation_preflight && command == "pipeline recover" => {
+                        contract_issues.push(format!("{source}: missing {command}"));
+                    }
+                    None => {}
+                }
+            }
+        }
+    }
+    let ok = missing_in_schema.is_empty()
+        && classification_conflicts.is_empty()
+        && contract_issues.is_empty();
 
     Ok(ProgramSchemaValidationReport {
         program_id: program_id.to_owned(),
@@ -367,5 +405,411 @@ pub fn validate_program_against_schema(
         missing_in_schema,
         extra_in_schema,
         classification_conflicts,
+        contract_issues,
     })
+}
+
+
+fn sanitize_toml_error_message(error: &str) -> String {
+    let first_line = error.lines().next().unwrap_or("TOML parse error").trim();
+    if first_line.is_empty() {
+        "TOML parse error".to_owned()
+    } else {
+        first_line.chars().take(240).collect()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ProgramDoctorCheck {
+    pub name: String,
+    pub status: String,
+    pub message: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suggestion: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ProgramDoctorReport {
+    pub program_id: String,
+    pub ok: bool,
+    pub checks: Vec<ProgramDoctorCheck>,
+    pub toml_path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub schema_file: Option<String>,
+}
+
+#[async_trait::async_trait]
+pub trait ProgramDoctorSecretProbe: Send + Sync {
+    async fn secret_available(&self, secret_ref: &str) -> Result<bool>;
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ProtectedProgramDoctorSecretProbe;
+
+#[async_trait::async_trait]
+impl ProgramDoctorSecretProbe for ProtectedProgramDoctorSecretProbe {
+    async fn secret_available(&self, secret_ref: &str) -> Result<bool> {
+        use zen_agent_client::ProtectedSecretBackend;
+        let backend = zen_agent_client::KeyringProtectedSecretBackend;
+        let account = format!("program:{secret_ref}");
+        match backend.get_secret(&account).await {
+            Ok(Some(value)) => Ok(!value.trim().is_empty()),
+            Ok(None) => Ok(false),
+            Err(_) => Err(anyhow::anyhow!("protected credential backend unavailable")),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+struct DoctorProgramSubject {
+    executable: String,
+    declared_sha256: String,
+    config_dir: Option<String>,
+    secret_env: Vec<(String, String)>,
+}
+
+impl DoctorProgramSubject {
+    fn from_raw_toml(doc: &toml::Table, program_id: &str) -> Self {
+        let entry = doc
+            .get("programs")
+            .and_then(toml::Value::as_table)
+            .and_then(|programs| programs.get(program_id))
+            .and_then(toml::Value::as_table);
+        let string_field = |key: &str| {
+            entry
+                .and_then(|table| table.get(key))
+                .and_then(toml::Value::as_str)
+                .map(str::to_owned)
+        };
+        Self {
+            executable: string_field("executable").unwrap_or_default(),
+            declared_sha256: string_field("executable_sha256").unwrap_or_default(),
+            config_dir: string_field("config_dir"),
+            // Raw TOML is only used for non-credential diagnostics.
+            secret_env: Vec::new(),
+        }
+    }
+}
+
+fn doctor_check(
+    name: &str,
+    status: &str,
+    message: impl Into<String>,
+    suggestion: Option<String>,
+) -> ProgramDoctorCheck {
+    ProgramDoctorCheck {
+        name: name.to_owned(),
+        status: status.to_owned(),
+        message: message.into(),
+        suggestion,
+    }
+}
+
+pub async fn diagnose_program_in_toml(
+    toml_path: &Path,
+    program_id: &str,
+    schema_file: Option<&Path>,
+    secret_probe: &dyn ProgramDoctorSecretProbe,
+) -> Result<ProgramDoctorReport> {
+    let mut checks = Vec::new();
+    let finish = |checks: Vec<ProgramDoctorCheck>| ProgramDoctorReport {
+        program_id: program_id.to_owned(),
+        ok: checks.iter().all(|check| check.status != "fail"),
+        checks,
+        toml_path: toml_path.display().to_string(),
+        schema_file: schema_file.map(|path| path.display().to_string()),
+    };
+    if !is_valid_program_id(program_id) {
+        checks.push(doctor_check(
+            "config",
+            "fail",
+            "program.config.id_invalid: program_id is invalid",
+            None,
+        ));
+        return Ok(finish(checks));
+    }
+    let snapshot = zen_agent_adapters::load_program_registry_from_toml(
+        toml_path,
+        zen_agent_adapters::ProgramRegistryLimits::default(),
+    )
+    .map_err(|error| {
+        anyhow::anyhow!(
+            "programs.toml load failed: {}",
+            sanitize_toml_error_message(&error.to_string())
+        )
+    })?;
+    let subject = if snapshot.diagnostics.is_empty() {
+        let Some(registration) = snapshot.programs.get(program_id) else {
+            checks.push(doctor_check(
+                "config",
+                "fail",
+                format!("program.config.program_missing: program `{program_id}` is not registered"),
+                Some(format!("Declare [programs.{program_id}] in programs.toml.")),
+            ));
+            return Ok(finish(checks));
+        };
+        checks.push(doctor_check(
+            "config",
+            "pass",
+            "programs.toml parsed and validated by the shared registry validator",
+            None,
+        ));
+        DoctorProgramSubject {
+            executable: registration.executable.clone(),
+            declared_sha256: registration.executable_sha256.as_str().to_owned(),
+            config_dir: registration.config_dir.clone(),
+            secret_env: registration
+                .secret_env
+                .iter()
+                .map(|(name, secret_ref)| (name.clone(), secret_ref.clone()))
+                .collect(),
+        }
+    } else {
+        let diagnostic = snapshot
+            .diagnostics
+            .iter()
+            .find(|diagnostic| diagnostic.program_id.as_deref() == Some(program_id))
+            .or_else(|| snapshot.diagnostics.first())
+            .expect("non-empty diagnostics");
+        checks.push(doctor_check(
+            "config",
+            "fail",
+            format!(
+                "{}: {}",
+                diagnostic.reason_code,
+                sanitize_toml_error_message(&diagnostic.message)
+            ),
+            Some("Fix the reported programs.toml validation error(s), then rerun zen program doctor.".to_owned()),
+        ));
+        let raw = match read_regular_non_symlink_text(toml_path, "programs.toml") {
+            Ok(raw) => raw,
+            Err(_) => return Ok(finish(checks)),
+        };
+        match raw.parse::<toml::Table>() {
+            Ok(doc) => DoctorProgramSubject::from_raw_toml(&doc, program_id),
+            Err(_) => return Ok(finish(checks)),
+        }
+    };
+
+    let exe_path = Path::new(&subject.executable);
+    let exe_ready = match std::fs::symlink_metadata(exe_path) {
+        Ok(meta)
+            if !is_symlink_or_reparse(&meta)
+                && meta.is_file()
+                && std::fs::canonicalize(exe_path).is_ok() =>
+        {
+            checks.push(doctor_check(
+                "executable_path",
+                "pass",
+                "executable is an existing regular non-symlink absolute file",
+                None,
+            ));
+            true
+        }
+        Ok(_) => {
+            checks.push(doctor_check(
+                "executable_path",
+                "fail",
+                "program.config.executable_invalid: executable must be a regular non-symlink file",
+                Some("Point executable at the real binary file (no symlink or reparse point).".to_owned()),
+            ));
+            false
+        }
+        Err(error) => {
+            checks.push(doctor_check(
+                "executable_path",
+                "fail",
+                format!("program.config.executable_invalid: executable is unreadable: {error}"),
+                Some("Install the executable at the configured path, then rerun zen program doctor.".to_owned()),
+            ));
+            false
+        }
+    };
+    if exe_ready {
+        match sha256_file_digest_string(exe_path) {
+            Ok(actual) if actual == subject.declared_sha256 => checks.push(doctor_check(
+                "executable_digest",
+                "pass",
+                "executable SHA-256 matches executable_sha256",
+                None,
+            )),
+            Ok(_) => checks.push(doctor_check(
+                "executable_digest",
+                "fail",
+                "program.config.executable_digest_invalid: executable SHA-256 digest does not match executable_sha256",
+                Some(format!(
+                    "Run `zen program refresh-digest {program_id}` to update executable_sha256, then restart the daemon."
+                )),
+            )),
+            Err(error) => checks.push(doctor_check(
+                "executable_digest",
+                "fail",
+                format!("program.config.executable_digest_invalid: failed to hash executable: {error}"),
+                Some(format!(
+                    "Verify executable readability, then run `zen program refresh-digest {program_id}`."
+                )),
+            )),
+        }
+    } else {
+        checks.push(doctor_check(
+            "executable_digest",
+            "fail",
+            "program.config.executable_digest_invalid: executable is unavailable for hashing",
+            Some(format!(
+                "Restore the executable, then run `zen program refresh-digest {program_id}` if the binary changed."
+            )),
+        ));
+    }
+    match subject.config_dir.as_deref() {
+        Some(dir) => {
+            let dir_ready = std::fs::symlink_metadata(dir).is_ok_and(|meta| {
+                !is_symlink_or_reparse(&meta) && meta.is_dir()
+            });
+            if dir_ready {
+                checks.push(doctor_check(
+                    "config_dir",
+                    "pass",
+                    format!("config_dir `{dir}` exists as a non-symlink directory"),
+                    None,
+                ));
+            } else {
+                checks.push(doctor_check(
+                    "config_dir",
+                    "fail",
+                    "program.config.config_dir_invalid: config_dir must be an existing non-symlink directory",
+                    Some("Create the configured config_dir outside any symlink or reparse point.".to_owned()),
+                ));
+            }
+        }
+        None => checks.push(doctor_check(
+            "config_dir",
+            "pass",
+            "config_dir is not configured",
+            None,
+        )),
+    }
+    let mut isolation_warnings = Vec::new();
+    if let Some(dir) = subject.config_dir.as_deref() {
+        let dir_path = Path::new(dir);
+        if let Ok(cwd) = std::env::current_dir() {
+            let cwd = std::fs::canonicalize(&cwd).unwrap_or(cwd);
+            let canonical_dir =
+                std::fs::canonicalize(dir_path).unwrap_or_else(|_| dir_path.to_path_buf());
+            if canonical_dir.starts_with(&cwd) {
+                isolation_warnings.push("config_dir is inside the current workspace root".to_owned());
+            }
+        }
+        if dir_path.join("pending-action-links").exists() {
+            isolation_warnings.push(
+                "config_dir contains a leftover pending-action-links directory".to_owned(),
+            );
+        }
+    }
+    if isolation_warnings.is_empty() {
+        checks.push(doctor_check(
+            "config_dir_isolation",
+            "pass",
+            "config_dir isolation checks passed",
+            None,
+        ));
+    } else {
+        checks.push(doctor_check(
+            "config_dir_isolation",
+            "warn",
+            isolation_warnings.join("; "),
+            Some("Consider moving config_dir outside the workspace and clearing stale pending-action-links.".to_owned()),
+        ));
+    }
+    if !snapshot.diagnostics.is_empty() {
+        checks.push(doctor_check(
+            "secret_env",
+            "warn",
+            "credential check skipped until programs.toml passes validation",
+            None,
+        ));
+    } else if subject.secret_env.is_empty() {
+        checks.push(doctor_check(
+            "secret_env",
+            "pass",
+            "no secret_env configured",
+            None,
+        ));
+    } else {
+        let mut unavailable = Vec::new();
+        let mut backend_failed = Vec::new();
+        for (_, secret_ref) in &subject.secret_env {
+            match secret_probe.secret_available(secret_ref).await {
+                Ok(true) => {}
+                Ok(false) => unavailable.push(secret_ref.clone()),
+                Err(_) => backend_failed.push(secret_ref.clone()),
+            }
+        }
+        if !backend_failed.is_empty() {
+            checks.push(doctor_check(
+                "secret_env",
+                "fail",
+                format!(
+                    "program.secret_unavailable: protected credential backend unavailable for {}",
+                    backend_failed.join(", ")
+                ),
+                Some("Verify the protected credential backend is available, then rerun zen program doctor.".to_owned()),
+            ));
+        } else if !unavailable.is_empty() {
+            checks.push(doctor_check(
+                "secret_env",
+                "fail",
+                format!("program.secret_unavailable: {}", unavailable.join(", ")),
+                Some("Configure the protected credential for the listed secret_ref values, then rerun zen program doctor.".to_owned()),
+            ));
+        } else {
+            checks.push(doctor_check(
+                "secret_env",
+                "pass",
+                format!(
+                    "all {} secret_env references are available",
+                    subject.secret_env.len()
+                ),
+                None,
+            ));
+        }
+    }
+    if let Some(schema_path) = schema_file {
+        match validate_program_schema(toml_path, program_id, schema_path, true) {
+            Ok(report) if report.ok => checks.push(doctor_check(
+                "schema",
+                "pass",
+                "program subcommand classifications match the schema file",
+                None,
+            )),
+            Ok(report) => checks.push(doctor_check(
+                "schema",
+                "fail",
+                format!(
+                    "PROGRAM_SCHEMA_VALIDATION_FAILED: missing_in_schema=[{}] conflicts=[{}] contract_issues=[{}]",
+                    report.missing_in_schema.join(", "),
+                    report
+                        .classification_conflicts
+                        .iter()
+                        .map(|conflict| format!(
+                            "{} configured={} schema_expected={}",
+                            conflict.subcommand, conflict.configured, conflict.schema_expected
+                        ))
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                    report.contract_issues.join(", "),
+                ),
+                Some("Reconcile programs.toml subcommand classifications with the schema file.".to_owned()),
+            )),
+            Err(error) => checks.push(doctor_check(
+                "schema",
+                "fail",
+                format!(
+                    "PROGRAM_SCHEMA_LOAD_FAILED: {}",
+                    sanitize_toml_error_message(&error.to_string())
+                ),
+                Some("Verify the --schema-file path and JSON shape.".to_owned()),
+            )),
+        }
+    }
+    Ok(finish(checks))
 }

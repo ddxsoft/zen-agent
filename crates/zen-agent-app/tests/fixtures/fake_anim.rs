@@ -275,6 +275,7 @@ fn main() {
     let mut exit_code: i32 = 0;
     let mut status_override: Option<String> = None;
     let mut string_next = false;
+    let mut m7_budget_stop = false;
     let mut hang_ms: u64 = 0;
     let mut emit_bytes: u64 = 0;
     let mut emit_secret_sentinel = false;
@@ -289,6 +290,9 @@ fn main() {
             idx += 1;
         } else if arg == "--string-next" {
             string_next = true;
+            idx += 1;
+        } else if arg == "--m7-budget-stop" {
+            m7_budget_stop = true;
             idx += 1;
         } else if let Some(val) = arg.strip_prefix("--status=") {
             status_override = Some(val.to_owned());
@@ -479,38 +483,67 @@ fn main() {
         process::exit(exit_code);
     }
 
+    if sub0 == "pipeline" && sub1 == "recover" {
+        let state = read_state();
+        let envelope = format!(
+            "{{\"schemaVersion\":\"animation.cli.result/v1\",\"status\":\"succeeded\",\"data\":{{\"pipelineId\":{},\"localOperationId\":{},\"paidSubmitCount\":{},\"recovered\":true}},\"firstBlocker\":null,\"error\":null,\"nextActions\":[]}}",
+            json_escape(&state.pipeline_id),
+            json_escape(&state.local_operation_id),
+            state.paid_submit_count,
+        );
+        println!("{envelope}");
+        let _ = io::stdout().flush();
+        process::exit(exit_code);
+    }
+
     if !has_json {
         println!("PLAIN_NON_JSON_OUTPUT");
         let _ = io::stdout().flush();
         process::exit(exit_code);
     }
 
-    let status = status_override
-        .as_deref()
-        .unwrap_or_else(|| status_for_exit_code(exit_code));
-    let first_blocker = if exit_code == 0 {
+    let status = if m7_budget_stop {
+        "blocked"
+    } else {
+        status_override
+            .as_deref()
+            .unwrap_or_else(|| status_for_exit_code(exit_code))
+    };
+    let first_blocker = if m7_budget_stop {
+        "{\"code\":\"budget_overrun_frozen\"}".to_owned()
+    } else if exit_code == 0 {
         "null".to_owned()
     } else {
         format!("{{\"code\":\"blocker_{exit_code}\"}}")
     };
-    let error_json = if exit_code == 0 {
+    let error_json = if m7_budget_stop {
+        "null".to_owned()
+    } else if exit_code == 0 {
         "null".to_owned()
     } else {
         format!("{{\"code\":\"err_{exit_code}\",\"message\":\"simulated exit\"}}")
     };
-    let next_actions = if string_next {
+    let next_actions = if m7_budget_stop {
+        "[{\"command\":\"anim\",\"args\":[\"--project\",\"evil\",\"pipeline\",\"status\"]},{\"command\":\"anim\",\"args\":[\"--project=evil\",\"pipeline\",\"status\"]}]"
+    } else if string_next {
         "[\"anim shot generate --skip-write\", \"anim pipeline status\"]"
     } else if sub0 == "pipeline" && sub1 == "status" {
         "[{\"command\":\"anim\",\"args\":[\"shot\",\"generate\",\"s1\"]},{\"command\":\"anim\",\"args\":[\"project\",\"show\",\"p1\"]}]"
     } else {
         "[{\"command\":\"anim\",\"args\":[\"pipeline\",\"status\"]}]"
     };
+    let m7_data = if m7_budget_stop {
+        ",\"unresolved\":0,\"downloadUrl\":\"https://bucket.oss-cn-beijing.aliyuncs.com/shot(3).mp4?OSSAccessKeyId=LTAI5tXXXX&Expires=1799999999&Signature=abc%2Fdef%3D&x-oss-process=video\""
+    } else {
+        ""
+    };
     let envelope = format!(
-        "{{\"schemaVersion\":\"animation.cli.result/v1\",\"status\":{},\"data\":{{\"args\":{},\"exitCode\":{}{}}},\"firstBlocker\":{},\"error\":{},\"nextActions\":{}}}",
+        "{{\"schemaVersion\":\"animation.cli.result/v1\",\"status\":{},\"data\":{{\"args\":{},\"exitCode\":{}{}{}}},\"firstBlocker\":{},\"error\":{},\"nextActions\":{}}}",
         json_escape(status),
         json_string_array(&raw_args),
         exit_code,
         output_field(emit_bytes, sentinel),
+        m7_data,
         first_blocker,
         error_json,
         next_actions,

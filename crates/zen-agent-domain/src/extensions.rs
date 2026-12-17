@@ -781,6 +781,19 @@ pub enum SkillPackageScanVerdict {
     Block,
 }
 
+pub const MAX_SKILL_REFERENCE_PATH_BYTES: usize = 512;
+
+pub fn is_valid_skill_reference_path(path: &str) -> bool {
+    !path.is_empty()
+        && path.len() <= MAX_SKILL_REFERENCE_PATH_BYTES
+        && path.trim() == path
+        && !path.contains(['\\', ':'])
+        && !path.chars().any(char::is_control)
+        && !path
+            .split('/')
+            .any(|segment| segment.is_empty() || segment == "." || segment == "..")
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SkillLinkedFileKind {
     Reference,
@@ -802,6 +815,8 @@ pub struct SkillPackageSource {
     pub kind: SkillPackageSourceKind,
     pub root_label: String,
     pub relative_package_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub manifest_sha256: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -826,6 +841,8 @@ pub struct SkillPackageConditionSummary {
 pub struct SkillPackageReadiness {
     pub required_environment_variables: Vec<String>,
     pub required_config_keys: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub required_references: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -939,6 +956,7 @@ pub enum SkillAuthoringDiagnosticReasonCode {
     SkillAttachabilityUnclear,
     LinkedFileUnsafe,
     LinkedFileOversized,
+    RequiredReferenceMissing,
     ScriptFilePresent,
     ExecutableManifestInvalid,
     ExecutableManifestMissingToolMetadata,
@@ -971,6 +989,9 @@ impl SkillAuthoringDiagnosticReasonCode {
             Self::SkillAttachabilityUnclear => "skill.authoring.attachability.unclear",
             Self::LinkedFileUnsafe => "skill.authoring.linked_file.unsafe",
             Self::LinkedFileOversized => "skill.authoring.linked_file.oversized",
+            Self::RequiredReferenceMissing => {
+                "skill.authoring.linked_file.required_reference_missing"
+            }
             Self::ScriptFilePresent => "skill.authoring.linked_file.script_present",
             Self::ExecutableManifestInvalid => "skill.authoring.executable.manifest_invalid",
             Self::ExecutableManifestMissingToolMetadata => {

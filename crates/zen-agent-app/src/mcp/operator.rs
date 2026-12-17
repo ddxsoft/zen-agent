@@ -241,6 +241,24 @@ pub(crate) fn mcp_operator_next_action(
             .unwrap_or("the configured MCP credential environment variable");
         return format!("Set {env_key}, then run mcp check.");
     }
+    if reason_code == McpOperatorReasonCode::TransportUnauthorized.as_str() {
+        return format!(
+            "Renew or reissue the credential for {}, then run mcp check.",
+            config.server_id
+        );
+    }
+    if reason_code == McpOperatorReasonCode::TransportForbidden.as_str() {
+        return format!(
+            "Check the server-side principal permissions and allowed project scope for {}, then run mcp check.",
+            config.server_id
+        );
+    }
+    if reason_code == McpOperatorReasonCode::TransportSessionExpired.as_str() {
+        return format!(
+            "Reinitialize the MCP session for {} and run mcp check.",
+            config.server_id
+        );
+    }
     "check".to_owned()
 }
 
@@ -259,6 +277,16 @@ pub(crate) fn classify_mcp_operator_transport_error(
         (
             McpOperatorReasonCode::TransportUnauthorized,
             "unauthorized".to_owned(),
+        )
+    } else if message.contains("forbidden") || message.contains("403") {
+        (
+            McpOperatorReasonCode::TransportForbidden,
+            "forbidden".to_owned(),
+        )
+    } else if message.contains("session_expired") || message.contains("session expired") {
+        (
+            McpOperatorReasonCode::TransportSessionExpired,
+            "session_expired".to_owned(),
         )
     } else if message.contains("timeout") {
         (
@@ -350,5 +378,27 @@ mod tests {
         config.tool_execution_timeout_secs = 300;
         let d2 = digest_mcp_config(&config);
         assert_ne!(d1, d2);
+    }
+
+    #[test]
+    fn transport_error_classification_distinguishes_forbidden_and_session_expired() {
+        let forbidden = anyhow::anyhow!("mcp.operator.transport.forbidden");
+        let (reason, category) = classify_mcp_operator_transport_error(&forbidden);
+        assert_eq!(reason, McpOperatorReasonCode::TransportForbidden);
+        assert_eq!(category, "forbidden");
+
+        let expired = anyhow::anyhow!("mcp.operator.transport.session_expired");
+        let (reason, category) = classify_mcp_operator_transport_error(&expired);
+        assert_eq!(reason, McpOperatorReasonCode::TransportSessionExpired);
+        assert_eq!(category, "session_expired");
+
+        let config = sample_operator_config();
+        assert!(mcp_operator_next_action(&config, true, reason.as_str()).contains("Reinitialize"));
+        assert!(mcp_operator_next_action(
+            &config,
+            true,
+            McpOperatorReasonCode::TransportForbidden.as_str()
+        )
+        .contains("principal permissions"));
     }
 }

@@ -392,6 +392,7 @@ fn package(name: &str) -> zen_agent_domain::SkillPackageDescriptor {
             kind: zen_agent_domain::SkillPackageSourceKind::Workspace,
             root_label: "workspace".to_owned(),
             relative_package_path: Some(format!("skills/{name}")),
+            manifest_sha256: None,
         },
         format: zen_agent_domain::SkillPackageFormat::DirectorySkillPackage,
         conditions: zen_agent_domain::SkillPackageConditionSummary::default(),

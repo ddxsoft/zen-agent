@@ -1,5 +1,60 @@
 use super::*;
 
+fn is_allowlisted_contract_json(relative_path: &str) -> bool {
+    if relative_path.starts_with('.')
+        || relative_path.contains("..")
+        || relative_path.contains(':')
+        || relative_path.contains('\\')
+    {
+        return false;
+    }
+    if !relative_path.contains('/') {
+        if matches!(
+            relative_path,
+            "input.schema.json" | "output.schema.json" | "examples.json"
+        ) {
+            return true;
+        }
+        if let Some(stem) = relative_path.strip_suffix(".schema.json") {
+            return !stem.is_empty()
+                && stem.len() <= 64
+                && stem
+                    .bytes()
+                    .next()
+                    .is_some_and(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+                && stem.bytes().all(|b| {
+                    b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'.' | b'_' | b'-')
+                });
+        }
+        return false;
+    }
+    let segments: Vec<&str> = relative_path.split('/').collect();
+    if segments.len() != 2
+        || segments
+            .iter()
+            .any(|segment| segment.is_empty() || segment.starts_with('.'))
+    {
+        return false;
+    }
+    match segments[0] {
+        "schemas" | "examples" => relative_path.ends_with(".json"),
+        _ => false,
+    }
+}
+
+fn is_allowlisted_example_markdown(relative_path: &str) -> bool {
+    if relative_path.contains(':') || relative_path.contains('\\') {
+        return false;
+    }
+    let segments: Vec<&str> = relative_path.split('/').collect();
+    segments.len() == 2
+        && segments[0] == "examples"
+        && !segments
+            .iter()
+            .any(|segment| segment.is_empty() || segment.starts_with('.'))
+        && relative_path.ends_with(".md")
+}
+
 impl FilesystemSkillCatalog {
     pub(super) fn bounded_directory_entries(
         path: &Path,
@@ -32,7 +87,10 @@ impl FilesystemSkillCatalog {
     }
 
     pub(super) fn linked_file_kind(relative_path: &str) -> SkillLinkedFileKind {
-        if relative_path.starts_with("references/") {
+        if relative_path.starts_with("references/")
+            || is_allowlisted_contract_json(relative_path)
+            || is_allowlisted_example_markdown(relative_path)
+        {
             SkillLinkedFileKind::Reference
         } else if relative_path.starts_with("templates/") {
             SkillLinkedFileKind::Template
@@ -64,7 +122,15 @@ impl FilesystemSkillCatalog {
         Ok(path
             .strip_prefix(base)?
             .components()
-            .map(|component| component.as_os_str().to_string_lossy())
+            .map(|component| {
+                let value = component.as_os_str();
+                match value.to_str() {
+                    Some(text) => std::borrow::Cow::Borrowed(text),
+                    // NUL cannot occur in a real path. Preserve that distinction
+                    // in scan cache keys and prevent admission of lossy paths.
+                    None => std::borrow::Cow::Owned(format!("{}\0", value.to_string_lossy())),
+                }
+            })
             .collect::<Vec<_>>()
             .join("/"))
     }
@@ -85,6 +151,20 @@ impl FilesystemSkillCatalog {
         ]
         .iter()
         .any(|pattern| normalized.contains(pattern))
+    }
+
+    fn json_value_contains_prompt_injection(value: &serde_json::Value) -> bool {
+        match value {
+            serde_json::Value::String(text) => Self::contains_prompt_injection_pattern(text),
+            serde_json::Value::Array(items) => {
+                items.iter().any(Self::json_value_contains_prompt_injection)
+            }
+            serde_json::Value::Object(map) => map.iter().any(|(key, value)| {
+                Self::contains_prompt_injection_pattern(key)
+                    || Self::json_value_contains_prompt_injection(value)
+            }),
+            _ => false,
+        }
     }
 
     pub(super) fn scan_linked_file(
@@ -134,9 +214,17 @@ impl FilesystemSkillCatalog {
             reasons.push(format!("script file present: {relative_path}"));
         }
 
-        if relative_path.chars().any(char::is_control) || relative_path.contains('\\') {
+        if relative_path.chars().any(char::is_control)
+            || relative_path.contains('\\')
+            || (matches!(kind, SkillLinkedFileKind::Reference | SkillLinkedFileKind::Template)
+                && !zen_agent_domain::is_valid_skill_reference_path(&relative_path))
+        {
             scan_state = SkillLinkedFileScanState::Block;
-            reasons.push(format!("unsafe control character in relative path: {relative_path}"));
+            reasons.push("unsafe linked file path".to_owned());
+        }
+        if Self::contains_prompt_injection_pattern(&relative_path) {
+            scan_state = SkillLinkedFileScanState::Block;
+            reasons.push("prompt injection pattern in linked file name".to_owned());
         }
 
         if let Some(bytes) = bytes {
@@ -144,6 +232,20 @@ impl FilesystemSkillCatalog {
                 if Self::contains_prompt_injection_pattern(content) {
                     scan_state = SkillLinkedFileScanState::Block;
                     reasons.push(format!("prompt injection pattern in {relative_path}"));
+                } else if is_allowlisted_contract_json(&relative_path) {
+                    match serde_json::from_str::<serde_json::Value>(content) {
+                        Err(_) => {
+                            scan_state = SkillLinkedFileScanState::Block;
+                            reasons.push(format!(
+                                "invalid JSON schema/example file: {relative_path}"
+                            ));
+                        }
+                        Ok(value) if Self::json_value_contains_prompt_injection(&value) => {
+                            scan_state = SkillLinkedFileScanState::Block;
+                            reasons.push(format!("prompt injection pattern in {relative_path}"));
+                        }
+                        Ok(_) => {}
+                    }
                 }
             } else if kind != SkillLinkedFileKind::Asset {
                 scan_state = SkillLinkedFileScanState::Block;
@@ -313,6 +415,21 @@ impl FilesystemSkillCatalog {
         if name.len() > zen_agent_domain::MAX_SESSION_SKILL_NAME_BYTES {
             return Ok(invalid_main(INVALID_STABLE_NAME_REASON));
         }
+        let mut invalid_required_reference = false;
+        let mut required_references = Vec::new();
+        for value in &frontmatter.required_references {
+            let path = value.trim();
+            if value.chars().any(char::is_control)
+                || !zen_agent_domain::is_valid_skill_reference_path(path)
+                || Self::contains_prompt_injection_pattern(path)
+            {
+                invalid_required_reference = true;
+            } else {
+                required_references.push(path.to_owned());
+            }
+        }
+        required_references.sort();
+        required_references.dedup();
         let (linked_files, mut scan) = match Self::collect_linked_files(entry_path, budget) {
             Ok(value) => value,
             Err(error)
@@ -348,7 +465,32 @@ impl FilesystemSkillCatalog {
             scan.reasons.sort();
             scan.reasons.dedup();
         }
+        if invalid_required_reference {
+            scan.verdict = SkillPackageScanVerdict::Block;
+            scan.reasons.push("invalid required reference path".to_owned());
+        }
+        for req in &required_references {
+            let satisfied = linked_files.iter().any(|file| {
+                file.relative_path == *req
+                    && file.scan_state == SkillLinkedFileScanState::Allow
+                    && matches!(
+                        file.kind,
+                        SkillLinkedFileKind::Reference | SkillLinkedFileKind::Template
+                    )
+            });
+            if !satisfied {
+                scan.verdict = Self::stronger_verdict(scan.verdict, SkillPackageScanVerdict::Block);
+                scan.reasons.push(format!("missing required reference: {req}"));
+            }
+        }
+        if !required_references.is_empty() {
+            scan.reasons.sort();
+            scan.reasons.dedup();
+        }
         let is_attachable = scan.verdict != SkillPackageScanVerdict::Block;
+        let manifest_sha256 = is_attachable
+            .then(|| package_manifest_sha256(raw.as_bytes(), &linked_files))
+            .flatten();
         Ok(SkillPackageDescriptor {
             metadata: SkillPackageMetadata {
                 name: name.clone(),
@@ -380,6 +522,7 @@ impl FilesystemSkillCatalog {
                 kind: source_kind,
                 root_label: root_label.to_owned(),
                 relative_package_path: Some(relative_package_path),
+                manifest_sha256,
             },
             format: SkillPackageFormat::DirectorySkillPackage,
             conditions: SkillPackageConditionSummary {
@@ -392,6 +535,7 @@ impl FilesystemSkillCatalog {
             readiness: SkillPackageReadiness {
                 required_environment_variables: frontmatter.required_environment_variables,
                 required_config_keys: frontmatter.required_config_keys,
+                required_references,
             },
             context_blocks: if !is_attachable {
                 vec![]
@@ -601,4 +745,68 @@ impl FilesystemSkillCatalog {
         }
         incomplete
     }
+}
+
+#[cfg(test)]
+mod allowlist_tests {
+    use super::*;
+
+    #[test]
+    fn linked_file_kind_rejects_nested_hidden_uppercase_and_colon_paths() {
+        for path in [
+            "examples/foo:bar.md",
+            "schemas/foo:bar.json",
+            "schemas/sub/nested.json",
+            "examples/sub/nested.md",
+            "Upper.schema.json",
+            ".hidden.schema.json",
+            "a..b.schema.json",
+            "config.json",
+            "secret.json",
+            "examples/ok.txt",
+            "README.md",
+        ] {
+            assert_eq!(
+                FilesystemSkillCatalog::linked_file_kind(path),
+                SkillLinkedFileKind::Other,
+                "path={path}"
+            );
+        }
+        for path in [
+            "input.schema.json",
+            "output.schema.json",
+            "examples.json",
+            "foo-bar_1.schema.json",
+            "schemas/ok.json",
+            "examples/ok.json",
+            "examples/ok.md",
+        ] {
+            assert_eq!(
+                FilesystemSkillCatalog::linked_file_kind(path),
+                SkillLinkedFileKind::Reference,
+                "path={path}"
+            );
+        }
+    }
+}
+
+// Hash the exact bytes inspected by the catalog, in ordinal path order.
+fn package_manifest_sha256(main: &[u8], linked_files: &[SkillLinkedFileDescriptor]) -> Option<String> {
+    use std::fmt::Write as _;
+
+    let mut entries = vec![("SKILL.md", format!("{:x}", Sha256::digest(main)))];
+    for file in linked_files {
+        let digest = file.content_digest.strip_prefix("sha256:")?;
+        if digest.len() != 64 || file.relative_path.chars().any(char::is_control) {
+            return None;
+        }
+        entries.push((&file.relative_path, digest.to_owned()));
+    }
+    // Match StringComparer.Ordinal used by the PowerShell evidence command.
+    entries.sort_unstable_by(|left, right| left.0.encode_utf16().cmp(right.0.encode_utf16()));
+    let mut manifest = String::new();
+    for (path, digest) in entries {
+        writeln!(manifest, "{digest}  {path}").ok()?;
+    }
+    Some(format!("sha256:{:x}", Sha256::digest(manifest.as_bytes())))
 }

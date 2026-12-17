@@ -209,6 +209,14 @@ fn mcp_operator_reason_codes_are_stable() {
         "mcp.operator.transport.unauthorized"
     );
     assert_eq!(
+        McpOperatorReasonCode::TransportForbidden.as_str(),
+        "mcp.operator.transport.forbidden"
+    );
+    assert_eq!(
+        McpOperatorReasonCode::TransportSessionExpired.as_str(),
+        "mcp.operator.transport.session_expired"
+    );
+    assert_eq!(
         McpOperatorReasonCode::TransportTimeout.as_str(),
         "mcp.operator.transport.timeout"
     );

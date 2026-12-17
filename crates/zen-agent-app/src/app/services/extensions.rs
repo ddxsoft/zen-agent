@@ -2344,6 +2344,14 @@ impl McpCatalogRegistryReader for ExtensionService {
         }
         Ok(configs)
     }
+
+    async fn record_approved_stdio_catalog_snapshot(
+        &self,
+        config: &McpOperatorConfigInput,
+        raw_tools: Vec<zen_agent_ports::McpToolDescriptor>,
+    ) -> Result<()> {
+        ExtensionService::persist_approved_stdio_catalog_snapshot(self, config, raw_tools).await
+    }
 }
 
 fn revision_for_package_states(records: &[SkillPackageStateRecord]) -> String {

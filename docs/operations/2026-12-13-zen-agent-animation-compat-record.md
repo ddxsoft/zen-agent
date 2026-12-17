@@ -31,17 +31,23 @@ git -C <animation-repo> rev-parse HEAD
 在 Animation 仓根目录执行，清单直接写进 Zen 侧证据目录 `docs/plans/v0.29.0/skill-files.sha256`，再记录清单文件自身的 SHA-256：
 
 ```powershell
-$skillDir = 'animation-agent-cli/skills/animation-cli'            # Animation 源包（相对 Animation 仓根目录），或已安装的 <workspace>/.zen-agent/skills/animation-cli
-$evidenceDir = 'E:\taiyi-soft\zen-agent\docs\plans\v0.29.0'       # Zen 侧证据目录
-$manifest = Join-Path $evidenceDir 'skill-files.sha256'           # 纯文本清单
+$skillDir = (Resolve-Path 'animation-agent-cli/skills/animation-cli').Path
+$evidenceDir = 'E:\taiyi-soft\zen-agent\docs\plans\v0.29.0'
+$manifest = Join-Path $evidenceDir 'skill-files.sha256'
 New-Item -ItemType Directory -Force $evidenceDir | Out-Null
-Get-ChildItem -Recurse -File $skillDir | Sort-Object FullName | ForEach-Object { $h = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower(); $rel = $_.FullName.Substring((Resolve-Path $skillDir).Path.Length + 1).Replace('\','/'); "$h  $rel" } | Set-Content -Encoding ascii $manifest
+$files = [System.Collections.Generic.SortedDictionary[string,string]]::new([StringComparer]::Ordinal)
+Get-ChildItem -LiteralPath $skillDir -Recurse -File -Force | ForEach-Object {
+    $relative = $_.FullName.Substring($skillDir.Length + 1).Replace('\','/')
+    $files.Add($relative, (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant())
+}
+$lines = foreach ($item in $files.GetEnumerator()) { "$($item.Value)  $($item.Key)" }
+[IO.File]::WriteAllText($manifest, (($lines -join "`n") + "`n"), [Text.UTF8Encoding]::new($false))
 (Get-FileHash $manifest -Algorithm SHA256).Hash.ToLower()
 ```
 
 - 清单记录技能包目录下的每一个文件（含 `linked_files` 引用的 `references/common.md` 等链接文件），按相对路径排序，每行 `<sha256>  <relative-path>`。
 - `$skillDir` 可指向 Animation 源包或已安装的 `<workspace>/.zen-agent/skills/animation-cli`；复制安装的内容与源包相同，两种指向得到的清单哈希一致。
-- 清单固定用 `-Encoding ascii` 写出，避免 Windows PowerShell 5.1 与 PowerShell 7 默认编码不同导致清单哈希无法复现；该编码无法表示非 ASCII 路径，当前技能包路径全为 ASCII，若日后出现非 ASCII 文件名，需改用能保留原路径的编码并在同一 PowerShell 版本下重算。
+- 清单使用 UTF-8（无 BOM）和 LF，路径按序号顺序排序，Windows PowerShell 5.1 和 PowerShell 7 生成相同字节。
 - 清单只留在证据目录：若临时生成在 Animation 仓根目录，先移入 `docs/plans/v0.29.0/` 再记录哈希；不要把它提交进 Animation 仓。
 - 可同时记录 Animation 仓发布提交 SHA（`git -C <animation-repo> rev-parse HEAD`），它只标识发布快照、不覆盖包内容。
 
@@ -80,3 +86,12 @@ zen skill lifecycle export-package <skill_registry_entry_id> --note "v0.8.0 comp
 - `animation.cli.version` 与 `animation.contract.version` 属于 Animation 仓命令，本仓无法验证，需在 Animation 仓采集后回填（`contract.version` 取 `doctor` 的 `data.clientInfo.contract.schemaVersion`）。
 
 服务恢复后按上表字段重采，并只保留版本、digest 与计数字段。
+
+## v0.30.3 更新（2026-12-17）
+
+- `zen --version` / `zen -V` 已启用：根命令直接离线输出 CLI 版本，兼容记录中的 `zen_version` 既可从 `zen --version` 读取，也可继续从 `zen ops status --json` 的 `data.runtime.crate_version` 读取。
+- 新增一键脱敏兼容采集：`zen ops compat-bundle --json [--skill <name>] [--program <id>]`，输出 `schema_version = "zen.compat.bundle/v1"`、`platform`、`zen_cli_version`、`zen_runtime_version`、`programs[]`、`mcp_servers[]` 与 `skills[]`（仅版本、digest 与计数，绝不含凭据值、配置正文或工具输出正文）。
+- `skills[].manifest_sha256` 由技能包目录逐文件按 `/` 归一化相对路径排序后生成清单（每行 `<sha256>  <relative-path>`，LF 换行）再对清单计算 SHA-256；服务端从扫描读取的文件内容生成摘要，清单使用 UTF-8（无 BOM）、LF 和按路径的序号排序。服务端未提供可信摘要时输出 `sha256:unavailable`。
+- 已获批的上下文 stdio MCP 会话在工具发现成功后，会以 best-effort 方式持久化脱敏目录快照；此后 `zen mcp inspect` / `zen mcp list --json` 对该 stdio 服务器可显示稳定的 `sha256:...` `catalog_digest`。`zen mcp check` 对未建立审批会话的 stdio 服务器仍严格返回 `mcp.stdio_session_context_required`，不放松安全门禁。
+- 新增离线预检命令 `zen program doctor <program_id> [--schema-file <path>] [--json]`：校验 programs.toml 语法与字段、可执行路径、SHA-256 摘要、`config_dir` 隔离提示、`secret_env` 存在性探针（仅检查存在且非空，永不打印明文或摘要）及可选 schema 冲突；摘要漂移时给出 `zen program refresh-digest <program_id>` 建议。
+- Windows 原生 M1/M3 准入回归已落地到 `zen-agent-app` 测试：`e2e_windows_cjk_space_path_and_junction_cwd_escape` 覆盖中文/空格路径只读成功、目录 junction 越界报 `program.cwd_escape` 与 `--project` 报 `program.flag_denied`；`e2e_windows_action_link_and_pipeline_recover` 覆盖受控写 `action_link` 预写/激活与 `pipeline recover` 不重复提交。旧版本“`zen --version` 未实现”的说明自 v0.30.3 起不再适用。

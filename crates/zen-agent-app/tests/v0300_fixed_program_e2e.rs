@@ -1256,6 +1256,90 @@ async fn e2e_skill_references_read_and_escape_rejection() -> Result<()> {
     Ok(())
 }
 
+#[tokio::test]
+async fn e2e_skill_reference_animation_contract_layout_reads_allowlisted_and_rejects_other_root_files(
+) -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let skills_root = dir.path().join("skills");
+    let pkg_dir = skills_root.join("quality-reviewer");
+    std::fs::create_dir_all(&pkg_dir)?;
+    std::fs::write(
+        pkg_dir.join("SKILL.md"),
+        "---\nname: quality-reviewer\ndescription: Review shots\nversion: 0.8.0\ncategory: production\n---\n\nRead [input](input.schema.json), [output](output.schema.json) and [examples](examples.json).\n",
+    )?;
+    let contract_files = [
+        (
+            "input.schema.json",
+            r#"{"type":"object","properties":{"shot":{"type":"string"}}}"#,
+        ),
+        (
+            "output.schema.json",
+            r#"{"type":"object","required":["verdict"]}"#,
+        ),
+        ("examples.json", r#"[{"id":"ex1","verdict":"pass"}]"#),
+    ];
+    for (path, content) in contract_files {
+        std::fs::write(pkg_dir.join(path), content)?;
+    }
+    for (path, content) in [
+        (".env", "SECRET=1"),
+        ("secret.json", r#"{"token":"do-not-leak"}"#),
+        ("run.ps1", "Write-Host hi"),
+    ] {
+        std::fs::write(pkg_dir.join(path), content)?;
+    }
+
+    let app = build_personal_native_app_with_store(
+        &dir.path().join("runtime.sqlite3"),
+        &dir.path().join("profile"),
+        &dir.path().join("workspace"),
+        Some(&skills_root),
+        InMemoryProtectedSecretBackend::default(),
+    )
+    .await?;
+    let session = app.session().start_session().await?;
+    app.attach_session_skill_direct_for_test(AttachSessionSkillDirectRequest {
+        session_id: session.session_id.clone(),
+        skill_name: "quality-reviewer".to_owned(),
+        expected_revision: 0,
+        operator_source: SessionSkillOperatorSource::Api,
+    })
+    .await?;
+
+    for (path, content) in contract_files {
+        let read = run_read_ref(&app, &session.session_id, "quality-reviewer", path).await?;
+        assert_eq!(read["contract_kind"], "skill_reference/v1");
+        assert_eq!(read["kind"], "reference");
+        assert_eq!(read["relative_path"], path);
+        assert_eq!(read["content"], content);
+        assert_eq!(
+            read["content_digest"],
+            format!("sha256:{:x}", Sha256::digest(content.as_bytes()))
+        );
+        assert_eq!(read["truncated"], false);
+    }
+
+    for path in [".env", "secret.json", "run.ps1"] {
+        let denied = run_read_ref(&app, &session.session_id, "quality-reviewer", path).await?;
+        assert_eq!(denied["state"], "degraded", "path={path}");
+        assert_eq!(
+            denied["reason_code"], "skill.reference_not_allowed",
+            "path={path}"
+        );
+        assert!(!denied.to_string().contains("do-not-leak"), "path={path}");
+    }
+
+    // Removing a scanned contract invalidates the attachment content identity;
+    // the re-read must fail closed without serving stale or other content.
+    std::fs::remove_file(pkg_dir.join("output.schema.json"))?;
+    let missing =
+        run_read_ref(&app, &session.session_id, "quality-reviewer", "output.schema.json").await?;
+    assert_eq!(missing["state"], "degraded");
+    assert_eq!(missing["reason_code"], "skill.reference_not_allowed");
+    assert!(missing["content"].is_null());
+    Ok(())
+}
+
 async fn run_read_ref(
     app: &ZenAgentApp,
     session_id: &str,
@@ -2440,5 +2524,111 @@ next_actions_pointer = "/nextActions"
         }
     }
     assert_eq!(std::fs::read_dir(&workspace)?.count(), 0);
+    Ok(())
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn e2e_windows_cjk_space_path_and_junction_cwd_escape() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let base = dir.path().join("动画 工作 区");
+    let bin_dir = base.join("可执行 目录");
+    let workspace = base.join("workspace root");
+    let config = base.join("配置 目录");
+    let profile_dir = base.join("profile");
+    std::fs::create_dir_all(&bin_dir)?;
+    std::fs::create_dir_all(&workspace)?;
+    std::fs::create_dir_all(&config)?;
+    std::fs::create_dir_all(&profile_dir)?;
+    let exe_path = copy_fake_anim(&bin_dir, "anim");
+    let exe_sha = sha256_file_hex(&exe_path);
+
+    let entry = anim_program_entry_toml(
+        "anim",
+        "CJK Space Anim",
+        &exe_path,
+        &exe_sha,
+        Some(&config),
+        true,
+        true,
+        false,
+        32 * 1024 * 1024,
+    )
+    .replace(
+        r#"denied_flags = ["--endpoint""#,
+        r#"denied_flags = ["--project", "--endpoint""#,
+    );
+    let junction = workspace.join("escape");
+    let status = std::process::Command::new("cmd")
+        .args(["/C", "mklink", "/J"])
+        .arg(&junction)
+        .arg(&config)
+        .status()?;
+    anyhow::ensure!(status.success(), "failed to create Windows junction");
+    struct JunctionGuard(std::path::PathBuf);
+    impl Drop for JunctionGuard {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir(&self.0);
+        }
+    }
+    let _junction_guard = JunctionGuard(junction.clone());
+    let escape_registration = entry
+        .replace("[programs.anim", "[programs.anim-escape")
+        .replace(r#"cwd_relative = ".""#, r#"cwd_relative = "escape""#);
+    let toml_text = format!("{entry}\n{escape_registration}\n{}", exit_codes_toml());
+    std::fs::write(profile_dir.join("programs.toml"), toml_text)?;
+
+    let app = build_personal_native_app_with_store(
+        &base.join("runtime.sqlite3"),
+        &profile_dir,
+        &workspace,
+        None,
+        InMemoryProtectedSecretBackend::default(),
+    )
+    .await?;
+    let registry = app.list_registered_programs().await?;
+    assert!(registry.diagnostics.is_empty(), "{:?}", registry.diagnostics);
+    let session = app.session().start_session().await?;
+    let ingress = local_ingress();
+
+    let (_, _, output, err) = run_fixed_program_with_ingress(
+        &app,
+        &session.session_id,
+        ingress.clone(),
+        "anim",
+        vec!["doctor"],
+        Some(ApprovalScope::Session),
+    )
+    .await?;
+    assert!(err.is_empty(), "{err}");
+    let output = output.expect("doctor output");
+    assert_eq!(output["outcome"], "succeeded");
+    assert_eq!(output["exit_code"], 0);
+
+    let (_, _, denied_out, denied_err) = run_fixed_program_with_ingress(
+        &app,
+        &session.session_id,
+        ingress.clone(),
+        "anim",
+        vec!["doctor", "--project", "evil"],
+        None,
+    )
+    .await?;
+    let denied_text = format!("{denied_out:?} {denied_err}");
+    assert!(denied_text.contains("program.flag_denied"), "{denied_text}");
+
+    let (_, _, escaped_out, escaped_err) = run_fixed_program_with_ingress(
+        &app,
+        &session.session_id,
+        ingress,
+        "anim-escape",
+        vec!["doctor"],
+        None,
+    )
+    .await?;
+    let escaped_text = format!("{escaped_out:?} {escaped_err}");
+    assert!(escaped_text.contains("program.cwd_escape"), "{escaped_text}");
+
+    drop(_junction_guard);
     Ok(())
 }

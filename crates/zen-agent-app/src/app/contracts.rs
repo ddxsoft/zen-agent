@@ -925,6 +925,14 @@ pub(crate) trait McpCatalogRegistryReader: Send + Sync {
     ) -> Result<Vec<(crate::mcp::operator::McpOperatorConfigInput, String)>> {
         Ok(vec![])
     }
+
+    async fn record_approved_stdio_catalog_snapshot(
+        &self,
+        _config: &crate::mcp::operator::McpOperatorConfigInput,
+        _raw_tools: Vec<zen_agent_ports::McpToolDescriptor>,
+    ) -> Result<()> {
+        Ok(())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

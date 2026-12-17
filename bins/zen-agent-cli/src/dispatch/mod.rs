@@ -319,7 +319,8 @@ pub async fn run_cli_typed_with_control(
                 | ProgramCommand::Runs { json: true, .. }
                 | ProgramCommand::RefreshDigest { json: true, .. }
                 | ProgramCommand::ValidateSchema { json: true, .. }
-        )
+                | ProgramCommand::Doctor { json: true, .. }
+        ) | CanonicalCommand::Ops(OpsCommand::CompatBundle { json: true, .. })
     ) && explicit_output.is_none()
         && !json
     {
@@ -390,11 +391,13 @@ pub async fn run_cli_typed_with_control(
         return RootExecution::command(result, output, color);
     }
     if let CanonicalCommand::Program(
-        cmd @ (ProgramCommand::RefreshDigest { .. } | ProgramCommand::ValidateSchema { .. }),
+        cmd @ (ProgramCommand::RefreshDigest { .. }
+        | ProgramCommand::ValidateSchema { .. }
+        | ProgramCommand::Doctor { .. }),
     ) = canonical
     {
         let resolved_profile = profile_dir.unwrap_or_else(crate::config::default_profile_dir);
-        let result = program::dispatch_local(&resolved_profile, cmd);
+        let result = program::dispatch_local(&resolved_profile, cmd).await;
         return RootExecution::command(result, output, color);
     }
     let explicit_endpoint = endpoint.is_some()
@@ -455,6 +458,7 @@ pub async fn run_cli_typed_with_control(
     };
     context.cancellation = cancellation;
     context.event_sender = event_sender;
+    context.profile_dir = profile_dir;
     if target == crate::launch::LaunchTarget::PlainRepl {
         let CanonicalCommand::Chat(args) = canonical else {
             unreachable!("plain REPL launch target is only valid for chat --plain")

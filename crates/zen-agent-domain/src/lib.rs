@@ -313,6 +313,7 @@ pub use ecosystem::{
     LocalEcosystemSnapshot,
 };
 pub use extensions::{
+    is_valid_skill_reference_path, MAX_SKILL_REFERENCE_PATH_BYTES,
     ExecutableSourceLifecycleAction, ExecutableSourceLifecycleEvidence,
     ExecutableSourceLifecycleReasonCode, ExecutableSourceLifecycleSnapshot, ExtensionAccessMode,
     GatewayDescriptor, InstallReviewDecision, LocalExecutableEntrypointRef,
@@ -627,4 +628,6 @@ mod team_quotas;
 pub use team_quotas::*;
 
 mod credential_redaction;
-pub use credential_redaction::redact_credential_text;
+pub use credential_redaction::{
+    redact_credential_text, redact_presigned_urls, redact_presigned_urls_bytes,
+};

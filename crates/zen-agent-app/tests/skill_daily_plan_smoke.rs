@@ -447,6 +447,7 @@ fn package(
             kind: SkillPackageSourceKind::Workspace,
             root_label: "workspace".to_owned(),
             relative_package_path: Some(format!("skills/{name}")),
+            manifest_sha256: None,
         },
         format: SkillPackageFormat::DirectorySkillPackage,
         conditions: SkillPackageConditionSummary::default(),

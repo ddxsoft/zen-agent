@@ -168,6 +168,18 @@ impl<'a> ExtensionsAppService<'a> {
             .await
     }
 
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub async fn record_approved_stdio_catalog_snapshot_for_test(
+        &self,
+        server_id: String,
+        raw_tools: Vec<zen_agent_ports::McpToolDescriptor>,
+    ) -> Result<()> {
+        self.service
+            .record_approved_stdio_catalog_snapshot_for_test(&server_id, raw_tools)
+            .await
+    }
+
     pub async fn list_extensions(&self) -> Result<ExtensionsCatalogSnapshot> {
         self.service.list_extensions().await
     }

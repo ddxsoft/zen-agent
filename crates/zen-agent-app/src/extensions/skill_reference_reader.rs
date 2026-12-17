@@ -17,7 +17,7 @@ pub const SKILL_READ_REFERENCE_TOOL_NAME: &str = "skill.read_reference";
 pub const MAX_SKILL_REFERENCE_BYTES: u64 = 16 * 1024;
 pub const MAX_SKILL_REFERENCE_SOURCE_BYTES: u64 = 64 * 1024;
 pub const MAX_SKILL_REFERENCE_RESULT_BYTES: usize = 24 * 1024;
-pub const MAX_SKILL_REFERENCE_PATH_BYTES: usize = 512;
+pub use zen_agent_domain::MAX_SKILL_REFERENCE_PATH_BYTES;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReadSkillReferenceRequest {
@@ -110,18 +110,8 @@ impl ReadSkillReferenceRequest {
         let skill_name = SessionSkillName::new(self.skill_name.trim().to_owned())
             .map_err(|_| SkillReferenceReadError::new("skill.reference_invalid_request"))?;
         let trimmed_path = self.relative_path.trim();
-        if trimmed_path.is_empty()
-            || trimmed_path.len() > MAX_SKILL_REFERENCE_PATH_BYTES
-            || trimmed_path.chars().any(char::is_control)
-            || trimmed_path.contains('\\')
-            || trimmed_path.contains(':')
-            || trimmed_path.starts_with('/')
-        {
-            return Err(SkillReferenceReadError::new("skill.reference_invalid_request"));
-        }
-        if trimmed_path
-            .split('/')
-            .any(|segment| segment.is_empty() || segment == "." || segment == "..")
+        if self.relative_path.chars().any(char::is_control)
+            || !zen_agent_domain::is_valid_skill_reference_path(trimmed_path)
         {
             return Err(SkillReferenceReadError::new("skill.reference_invalid_request"));
         }
@@ -428,6 +418,7 @@ mod tests {
                 kind: SkillPackageSourceKind::Workspace,
                 root_label: "workspace".to_owned(),
                 relative_package_path: Some("animation-cli".to_owned()),
+                manifest_sha256: None,
             },
             format: SkillPackageFormat::DirectorySkillPackage,
             conditions: SkillPackageConditionSummary::default(),
@@ -557,6 +548,7 @@ mod tests {
                 kind: SkillPackageSourceKind::Workspace,
                 root_label: "workspace".to_owned(),
                 relative_package_path: Some("animation-cli".to_owned()),
+                manifest_sha256: None,
             },
             format: SkillPackageFormat::DirectorySkillPackage,
             conditions: SkillPackageConditionSummary::default(),
@@ -632,5 +624,114 @@ mod tests {
         assert_eq!(exec.result.returned_bytes, exec.result.content.len());
         let json = serde_json::to_string(&exec.result).expect("serialize");
         assert!(json.len() <= MAX_SKILL_REFERENCE_RESULT_BYTES);
+    }
+
+    #[tokio::test]
+    async fn contract_layout_reads_allowlisted_references_and_rejects_other_root_files() {
+        let dir = tempfile::tempdir().expect("dir");
+        let skills = dir.path().join("skills");
+        let pkg_dir = skills.join("quality-reviewer");
+        std::fs::create_dir_all(&pkg_dir).expect("mkdir");
+        std::fs::write(
+            pkg_dir.join("SKILL.md"),
+            "---\nname: quality-reviewer\ndescription: Review shots\nversion: 0.8.0\ncategory: production\n---\n\n# Quality Reviewer\n",
+        )
+        .expect("skill md");
+        let contract_files = [
+            (
+                "input.schema.json",
+                r#"{"type":"object","properties":{"shot":{"type":"string"}}}"#,
+            ),
+            (
+                "output.schema.json",
+                r#"{"type":"object","required":["verdict"]}"#,
+            ),
+            ("examples.json", r#"[{"id":"ex1","verdict":"pass"}]"#),
+        ];
+        for (path, content) in contract_files {
+            std::fs::write(pkg_dir.join(path), content).expect("contract");
+        }
+        for (path, content) in [
+            (".env", "SECRET=1"),
+            ("secret.json", r#"{"token":"do-not-leak"}"#),
+            ("run.ps1", "Write-Host hi"),
+        ] {
+            std::fs::write(pkg_dir.join(path), content).expect("other");
+        }
+
+        let catalog = FilesystemSkillCatalog::new(dir.path().join("profile"), skills);
+        let pkg = catalog
+            .get_skill_package("quality-reviewer")
+            .await
+            .expect("scan")
+            .expect("package");
+        assert_eq!(pkg.scan.verdict, SkillPackageScanVerdict::Allow);
+        assert!(pkg.is_attachable);
+
+        let sid = Uuid::new_v4().to_string();
+        let read = |relative_path: &str| {
+            ReadSkillReferenceRequest {
+                session_id: sid.clone(),
+                skill_name: "quality-reviewer".to_owned(),
+                relative_path: relative_path.to_owned(),
+                task_id: None,
+                tool_call_id: None,
+            }
+            .validate()
+            .expect("valid request")
+        };
+
+        for (path, content) in contract_files {
+            let exec = read_skill_reference_with_catalog(
+                &catalog,
+                &pkg,
+                SkillPreviewPosture::Ready,
+                false,
+                &read(path),
+                OffsetDateTime::now_utc(),
+            )
+            .await
+            .expect("allowlisted contract read");
+            assert_eq!(exec.result.contract_kind, "skill_reference/v1");
+            assert_eq!(exec.result.kind, "reference");
+            assert_eq!(exec.result.relative_path, path);
+            assert_eq!(exec.result.content, content);
+            assert_eq!(
+                exec.result.content_digest,
+                format!("sha256:{:x}", Sha256::digest(content.as_bytes()))
+            );
+            assert!(!exec.result.truncated);
+        }
+
+        for path in [".env", "secret.json", "run.ps1"] {
+            let err = read_skill_reference_with_catalog(
+                &catalog,
+                &pkg,
+                SkillPreviewPosture::Ready,
+                false,
+                &read(path),
+                OffsetDateTime::now_utc(),
+            )
+            .await
+            .expect_err("other root files must be rejected");
+            assert_eq!(
+                err.reason_code(),
+                "skill.reference_not_allowed",
+                "path={path}"
+            );
+        }
+
+        std::fs::remove_file(pkg_dir.join("output.schema.json")).expect("remove");
+        let err = read_skill_reference_with_catalog(
+            &catalog,
+            &pkg,
+            SkillPreviewPosture::Ready,
+            false,
+            &read("output.schema.json"),
+            OffsetDateTime::now_utc(),
+        )
+        .await
+        .expect_err("deleted contract must be unavailable");
+        assert_eq!(err.reason_code(), "skill.reference_unavailable");
     }
 }

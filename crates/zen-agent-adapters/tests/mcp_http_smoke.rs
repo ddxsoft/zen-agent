@@ -235,6 +235,244 @@ async fn mcp_http_client_fails_before_connection_when_credential_is_missing() ->
     Ok(())
 }
 
+#[tokio::test]
+async fn http_mcp_distinguishes_403_forbidden_without_evicting_healthy_session() -> Result<()> {
+    let fixture = ScriptedHttpMcpFixture::spawn().await?;
+    let client = scripted_http_client(&fixture)?;
+
+    let status = client
+        .initialize(McpInitializeRequest {
+            server_id: "docs_http".to_owned(),
+        })
+        .await?;
+    assert_eq!(status.state, "ready");
+    assert_eq!(fixture.latest_session_id().as_deref(), Some("mcp-session-1"));
+
+    fixture.set_next_status(Some(403));
+    let error = client
+        .invoke_tool(McpInvokeToolRequest {
+            server_id: "docs_http".to_owned(),
+            raw_tool_name: "search_docs".to_owned(),
+            input_json: serde_json::json!({ "query": "mcp" }).to_string(),
+            max_result_bytes: 128,
+        })
+        .await
+        .expect_err("403 forbidden should fail");
+    assert!(
+        error.to_string().contains("mcp.operator.transport.forbidden"),
+        "{error}"
+    );
+    let status = client.connection_status("docs_http").await?;
+    assert_eq!(status.state, "ready");
+
+    fixture.set_next_status(None);
+    let invoke = client
+        .invoke_tool(McpInvokeToolRequest {
+            server_id: "docs_http".to_owned(),
+            raw_tool_name: "search_docs".to_owned(),
+            input_json: serde_json::json!({ "query": "mcp" }).to_string(),
+            max_result_bytes: 128,
+        })
+        .await?;
+    assert_eq!(invoke.raw_tool_name, "search_docs");
+
+    let calls: Vec<_> = fixture
+        .requests()
+        .into_iter()
+        .filter(|request| request.rpc_method == "tools/call")
+        .collect();
+    assert_eq!(calls.len(), 2);
+    assert!(calls
+        .iter()
+        .all(|request| request.session_id.as_deref() == Some("mcp-session-1")));
+    Ok(())
+}
+
+#[tokio::test]
+async fn http_mcp_evicts_cached_session_on_401_and_404_session_expired() -> Result<()> {
+    let fixture = ScriptedHttpMcpFixture::spawn().await?;
+    let client = scripted_http_client(&fixture)?;
+
+    client
+        .initialize(McpInitializeRequest {
+            server_id: "docs_http".to_owned(),
+        })
+        .await?;
+    assert_eq!(fixture.latest_session_id().as_deref(), Some("mcp-session-1"));
+
+    fixture.set_next_status(Some(401));
+    let error = client
+        .invoke_tool(McpInvokeToolRequest {
+            server_id: "docs_http".to_owned(),
+            raw_tool_name: "search_docs".to_owned(),
+            input_json: serde_json::json!({ "query": "mcp" }).to_string(),
+            max_result_bytes: 128,
+        })
+        .await
+        .expect_err("401 unauthorized should fail");
+    assert!(
+        error.to_string().contains("mcp.operator.transport.unauthorized"),
+        "{error}"
+    );
+    let status = client.connection_status("docs_http").await?;
+    assert_eq!(status.state, "degraded");
+
+    fixture.set_next_status(Some(503));
+    let reconnect_error = client
+        .invoke_tool(McpInvokeToolRequest {
+            server_id: "docs_http".to_owned(),
+            raw_tool_name: "search_docs".to_owned(),
+            input_json: serde_json::json!({ "query": "mcp" }).to_string(),
+            max_result_bytes: 128,
+        })
+        .await
+        .expect_err("temporary service outage should fail this call");
+    assert_eq!(reconnect_error.to_string(), "mcp.operator.transport.connect_failed");
+
+    client
+        .invoke_tool(McpInvokeToolRequest {
+            server_id: "docs_http".to_owned(),
+            raw_tool_name: "search_docs".to_owned(),
+            input_json: serde_json::json!({ "query": "mcp" }).to_string(),
+            max_result_bytes: 128,
+        })
+        .await?;
+    assert_eq!(client.connection_status("docs_http").await?.state, "ready");
+    assert_eq!(fixture.latest_session_id().as_deref(), Some("mcp-session-2"));
+
+    fixture.set_next_status(Some(404));
+    let error = client
+        .invoke_tool(McpInvokeToolRequest {
+            server_id: "docs_http".to_owned(),
+            raw_tool_name: "search_docs".to_owned(),
+            input_json: serde_json::json!({ "query": "mcp" }).to_string(),
+            max_result_bytes: 128,
+        })
+        .await
+        .expect_err("404 with session id should fail as expired");
+    assert!(
+        error
+            .to_string()
+            .contains("mcp.operator.transport.session_expired"),
+        "{error}"
+    );
+    let status = client.connection_status("docs_http").await?;
+    assert_eq!(status.state, "degraded");
+
+    client
+        .invoke_tool(McpInvokeToolRequest {
+            server_id: "docs_http".to_owned(),
+            raw_tool_name: "search_docs".to_owned(),
+            input_json: serde_json::json!({ "query": "mcp" }).to_string(),
+            max_result_bytes: 128,
+        })
+        .await?;
+    assert_eq!(client.connection_status("docs_http").await?.state, "ready");
+    assert_eq!(fixture.latest_session_id().as_deref(), Some("mcp-session-3"));
+
+    fixture.set_next_status(Some(410));
+    let error = client
+        .invoke_tool(McpInvokeToolRequest {
+            server_id: "docs_http".to_owned(),
+            raw_tool_name: "search_docs".to_owned(),
+            input_json: serde_json::json!({ "query": "mcp" }).to_string(),
+            max_result_bytes: 128,
+        })
+        .await
+        .expect_err("410 with session id should fail as expired");
+    assert!(
+        error
+            .to_string()
+            .contains("mcp.operator.transport.session_expired"),
+        "{error}"
+    );
+    let status = client.connection_status("docs_http").await?;
+    assert_eq!(status.state, "degraded");
+
+    client
+        .invoke_tool(McpInvokeToolRequest {
+            server_id: "docs_http".to_owned(),
+            raw_tool_name: "search_docs".to_owned(),
+            input_json: serde_json::json!({ "query": "mcp" }).to_string(),
+            max_result_bytes: 128,
+        })
+        .await?;
+    assert_eq!(client.connection_status("docs_http").await?.state, "ready");
+    assert_eq!(fixture.latest_session_id().as_deref(), Some("mcp-session-4"));
+
+    let initializes: Vec<_> = fixture
+        .requests()
+        .into_iter()
+        .filter(|request| request.rpc_method == "initialize")
+        .collect();
+    assert_eq!(initializes.len(), 5);
+    assert!(initializes.iter().all(|request| request.session_id.is_none()));
+    Ok(())
+}
+
+#[tokio::test]
+async fn http_mcp_evicts_session_on_initialized_notification_401_and_close_treats_410_as_idempotent(
+) -> Result<()> {
+    let fixture = ScriptedHttpMcpFixture::spawn().await?;
+    let client = scripted_http_client(&fixture)?;
+
+    fixture.set_initialized_notification_status(Some(401));
+    let error = client
+        .initialize(McpInitializeRequest {
+            server_id: "docs_http".to_owned(),
+        })
+        .await
+        .expect_err("401 on initialized notification should fail");
+    assert!(
+        error.to_string().contains("mcp.operator.transport.unauthorized"),
+        "{error}"
+    );
+    let status = client.connection_status("docs_http").await?;
+    assert_eq!(status.state, "degraded");
+
+    let requests = fixture.requests();
+    let notification = requests
+        .iter()
+        .find(|request| request.rpc_method == "notifications/initialized")
+        .expect("notification request");
+    assert_eq!(notification.session_id.as_deref(), Some("mcp-session-1"));
+
+    let status = client
+        .initialize(McpInitializeRequest {
+            server_id: "docs_http".to_owned(),
+        })
+        .await?;
+    assert_eq!(status.state, "ready");
+    assert_eq!(fixture.latest_session_id().as_deref(), Some("mcp-session-2"));
+    let second_initialize = fixture
+        .requests()
+        .into_iter()
+        .filter(|request| request.rpc_method == "initialize")
+        .nth(1)
+        .expect("second initialize");
+    assert!(second_initialize.session_id.is_none());
+
+    fixture.set_delete_status(Some(410));
+    client.close("docs_http").await?;
+    let closed = client.connection_status("docs_http").await?;
+    assert_eq!(closed.state, "not_started");
+    Ok(())
+}
+
+fn scripted_http_client(fixture: &ScriptedHttpMcpFixture) -> Result<McpHttpClient> {
+    McpHttpClient::new(
+        vec![McpHttpServerConfig {
+            server_id: "docs_http".to_owned(),
+            endpoint_url: fixture.endpoint_url(),
+            header_bindings: vec![],
+            connect_timeout_secs: 2,
+            request_timeout_secs: 2,
+            max_response_bytes: 65_536,
+        }],
+        Arc::new(LocalCredentialPool::empty()),
+    )
+}
+
 #[derive(Debug, Clone, Copy)]
 enum FixtureMode {
     RequireBearer,
@@ -390,6 +628,188 @@ fn fixture_response(mode: FixtureMode, headers: String, request: serde_json::Val
 fn http_response(status: u16, reason: &str, body: String) -> String {
     format!(
         "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    )
+}
+
+#[derive(Debug, Clone)]
+struct RecordedHttpRequest {
+    rpc_method: String,
+    session_id: Option<String>,
+}
+
+#[derive(Default)]
+struct ScriptedHttpMcpState {
+    next_session_seq: u64,
+    next_status: Option<u16>,
+    initialized_notification_status: Option<u16>,
+    delete_status: Option<u16>,
+    latest_session_id: Option<String>,
+    requests: Vec<RecordedHttpRequest>,
+}
+
+struct ScriptedHttpMcpFixture {
+    endpoint_url: String,
+    state: Arc<std::sync::Mutex<ScriptedHttpMcpState>>,
+}
+
+impl ScriptedHttpMcpFixture {
+    async fn spawn() -> Result<Self> {
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let addr = listener.local_addr()?;
+        let state = Arc::new(std::sync::Mutex::new(ScriptedHttpMcpState::default()));
+        let server_state = state.clone();
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut socket, _)) = listener.accept().await else {
+                    break;
+                };
+                let state = server_state.clone();
+                tokio::spawn(async move {
+                    let response = match read_http_json_rpc_request(&mut socket).await {
+                        Ok((headers, body)) => scripted_http_response(&state, &headers, body),
+                        Err(error) => http_response(400, "Bad Request", error.to_string()),
+                    };
+                    let _ = socket.write_all(response.as_bytes()).await;
+                    let _ = socket.shutdown().await;
+                });
+            }
+        });
+        Ok(Self {
+            endpoint_url: format!("http://{addr}/rpc"),
+            state,
+        })
+    }
+
+    fn endpoint_url(&self) -> String {
+        self.endpoint_url.clone()
+    }
+
+    fn set_next_status(&self, status: Option<u16>) {
+        self.state.lock().expect("scripted state").next_status = status;
+    }
+
+    fn set_initialized_notification_status(&self, status: Option<u16>) {
+        self.state
+            .lock()
+            .expect("scripted state")
+            .initialized_notification_status = status;
+    }
+
+    fn set_delete_status(&self, status: Option<u16>) {
+        self.state.lock().expect("scripted state").delete_status = status;
+    }
+
+    fn latest_session_id(&self) -> Option<String> {
+        self.state
+            .lock()
+            .expect("scripted state")
+            .latest_session_id
+            .clone()
+    }
+
+    fn requests(&self) -> Vec<RecordedHttpRequest> {
+        self.state.lock().expect("scripted state").requests.clone()
+    }
+}
+
+fn scripted_http_response(
+    state: &Arc<std::sync::Mutex<ScriptedHttpMcpState>>,
+    headers: &str,
+    request: serde_json::Value,
+) -> String {
+    if headers.starts_with("DELETE ") {
+        let status = state
+            .lock()
+            .expect("scripted state")
+            .delete_status
+            .take()
+            .unwrap_or(405);
+        let reason = match status {
+            404 => "Not Found",
+            410 => "Gone",
+            405 => "Method Not Allowed",
+            _ => "Error",
+        };
+        return http_response(status, reason, String::new());
+    }
+    let session_header = headers.lines().find_map(|line| {
+        let (name, value) = line.split_once(':')?;
+        name.eq_ignore_ascii_case("mcp-session-id")
+            .then(|| value.trim().to_owned())
+    });
+    let rpc_method = request
+        .get("method")
+        .and_then(|value| value.as_str())
+        .unwrap_or_default()
+        .to_owned();
+    let mut state = state.lock().expect("scripted state");
+    state.requests.push(RecordedHttpRequest {
+        rpc_method: rpc_method.clone(),
+        session_id: session_header,
+    });
+    if rpc_method == "notifications/initialized" {
+        if let Some(status) = state.initialized_notification_status.take() {
+            return http_response(status, "Unauthorized", String::new());
+        }
+        return http_response(202, "Accepted", String::new());
+    }
+    if let Some(status) = state.next_status.take() {
+        let reason = match status {
+            401 => "Unauthorized",
+            403 => "Forbidden",
+            404 => "Not Found",
+            410 => "Gone",
+            _ => "Error",
+        };
+        return http_response(status, reason, String::new());
+    }
+    let result = match rpc_method.as_str() {
+        "initialize" => {
+            state.next_session_seq += 1;
+            let session_id = format!("mcp-session-{}", state.next_session_seq);
+            state.latest_session_id = Some(session_id.clone());
+            return http_response_with_session_header(
+                200,
+                "OK",
+                &session_id,
+                serde_json::json!({
+                    "jsonrpc": "2.0",
+                    "id": request["id"],
+                    "result": {
+                        "protocolVersion": "2025-06-18",
+                        "capabilities": {"tools": {}, "resources": {}},
+                        "serverInfo": {"name": "scripted", "version": "1"}
+                    }
+                })
+                .to_string(),
+            );
+        }
+        "tools/list" => serde_json::json!({"tools":[{
+            "name":"search_docs",
+            "description":"Search docs",
+            "inputSchema":{"type":"object"},
+            "annotations":{"readOnlyHint":true}
+        }]}),
+        "resources/list" => serde_json::json!({"resources":[]}),
+        "tools/call" => serde_json::json!({"content":[{"type":"text","text":"abcdef"}]}),
+        _ => serde_json::json!({}),
+    };
+    http_response(
+        200,
+        "OK",
+        serde_json::json!({"jsonrpc":"2.0","id":request["id"],"result":result}).to_string(),
+    )
+}
+
+fn http_response_with_session_header(
+    status: u16,
+    reason: &str,
+    session_id: &str,
+    body: String,
+) -> String {
+    format!(
+        "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nMCP-Session-Id: {session_id}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()
     )
 }

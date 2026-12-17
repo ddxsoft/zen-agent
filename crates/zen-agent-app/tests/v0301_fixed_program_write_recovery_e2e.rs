@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use sqlx::{sqlite::SqliteConnectOptions, Connection, SqliteConnection};
@@ -1952,7 +1952,7 @@ async fn e2e_m3_controlled_anim_recovery() -> Result<()> {
     let config = dir.path().join("config");
     std::fs::create_dir_all(&profile)?;
     std::fs::create_dir_all(&config)?;
-    let exe = dir.path().join("anim");
+    let exe = dir.path().join(if cfg!(windows) { "anim.exe" } else { "anim" });
     std::fs::copy(std::env::var("ZEN_E2E_ACTION_ANIM")?, &exe)?;
     std::fs::write(config.join("contexts.json"), serde_json::to_vec(&json!({
         "active":"default","contexts":{"default":{"id":"default","name":"default",
@@ -1990,5 +1990,252 @@ async fn e2e_m3_controlled_anim_recovery() -> Result<()> {
     }
     assert_eq!(recovered["recoveryOf"],first["run_id"]);
     assert!(!config.join("action-link.json").exists());
+    Ok(())
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn e2e_windows_action_link_and_pipeline_recover() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let bin_dir = dir.path().join("bin");
+    let workspace = dir.path().join("workspace");
+    let profile_dir = dir.path().join("profile");
+    let config_dir = dir.path().join("trusted-config");
+    std::fs::create_dir_all(&bin_dir)?;
+    std::fs::create_dir_all(&profile_dir)?;
+    std::fs::create_dir_all(&config_dir)?;
+    std::fs::write(
+        config_dir.join("contexts.json"),
+        serde_json::to_vec(&json!({
+            "active": "studio_local",
+            "contexts": {
+                "studio_local": {
+                    "id": "studio_local",
+                    "name": "studio_local",
+                    "endpoint": "http://127.0.0.1:8010",
+                    "actorRef": "actor_m3",
+                    "tokenRef": null,
+                    "webBaseUrl": null
+                }
+            }
+        }))?,
+    )?;
+    let exe = copy_fake_anim(&bin_dir, "anim");
+    let sha = sha256_file_hex(&exe);
+    std::fs::write(
+        profile_dir.join("programs.toml"),
+        write_action_link_program_toml(
+            "anim",
+            "Fake Anim",
+            &exe,
+            &sha,
+            &config_dir,
+            "project_m3",
+            "actor_m3",
+        ),
+    )?;
+    let app = build_personal_app(
+        &dir.path().join("db"),
+        &profile_dir,
+        &workspace,
+        InMemoryProtectedSecretBackend::default(),
+    )
+    .await?;
+    let session = app.session().start_session().await?;
+    let ingress = local_ingress();
+
+    let pending = Box::pin(app.session().submit_prompt_from_ingress(
+        SubmitPromptInput {
+            session_id: session.session_id.clone(),
+            turn_id: None,
+            prompt_text: format!(
+                "tool:native.program.run {}",
+                json!({
+                    "program_id": "anim",
+                    "argv": ["shot", "generate"],
+                    "intent_id": "intent_win_m3"
+                })
+            ),
+            skill_names: vec![],
+        },
+        ingress.clone(),
+    ))
+    .await?;
+    let request_id = pending
+        .approval_request_id
+        .expect("controlled write must require approval");
+    let pending_path = config_dir
+        .join("pending-action-links")
+        .join(format!("{request_id}.json"));
+    assert!(pending_path.is_file(), "pending action link must exist");
+    let pending_link: Value = serde_json::from_slice(&std::fs::read(&pending_path)?)?;
+    let action_id = pending_link["actionId"]
+        .as_str()
+        .expect("pending actionId")
+        .to_owned();
+    Box::pin(app.task().respond_approval_from_ingress(
+        request_id,
+        "approve".to_owned(),
+        "Windows M3 action link approval".to_owned(),
+        RespondApprovalOptions {
+            requested_scope: Some(ApprovalScope::Once),
+            ..Default::default()
+        },
+        ingress.clone(),
+    ))
+    .await?;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while read_paid_submit_count(&workspace) == 0 && tokio::time::Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(read_paid_submit_count(&workspace), 1);
+    let active_dir = config_dir.join("action-links");
+    let active_deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    let first_active_path = loop {
+        if let Ok(mut entries) = std::fs::read_dir(&active_dir) {
+            if let Some(entry) = entries.next().and_then(Result::ok) {
+                break entry.path();
+            }
+        }
+        assert!(
+            tokio::time::Instant::now() < active_deadline,
+            "active action link was not created"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    };
+    let first_active: Value = serde_json::from_slice(&std::fs::read(first_active_path)?)?;
+    assert_eq!(first_active["schemaVersion"], "animation.zen.link/v1");
+    assert_eq!(first_active["actionId"], action_id.as_str());
+    assert_eq!(first_active["intentId"], "intent_win_m3");
+    assert_eq!(first_active["revision"], 2);
+
+    let (_, _, recovered, recovered_err) = run_program(
+        &app,
+        &session.session_id,
+        ingress,
+        json!({
+            "program_id": "anim",
+            "argv": ["pipeline", "recover", "pipe_win"],
+            "intent_id": "intent_win_recover"
+        }),
+        Some(ApprovalScope::Once),
+    )
+    .await?;
+    assert!(recovered_err.is_empty(), "{recovered_err}");
+    let recovered = recovered.expect("pipeline recover output");
+    assert_eq!(recovered["exit_code"], 0, "{recovered}");
+    assert_eq!(recovered["outcome"], "succeeded", "{recovered}");
+    assert_eq!(recovered["envelope"]["data"]["recovered"], true);
+    assert_eq!(recovered["intent_id"], "intent_win_recover");
+    assert_eq!(
+        read_paid_submit_count(&workspace),
+        1,
+        "pipeline recover must not double-submit the paid write"
+    );
+    let recover_run_id = recovered["run_id"].as_str().expect("recover run id");
+    let recover_link: Value = serde_json::from_slice(&std::fs::read(
+        active_dir.join(format!("{recover_run_id}.json")),
+    )?)?;
+    assert_eq!(recover_link["schemaVersion"], "animation.zen.link/v1");
+    assert_eq!(recover_link["intentId"], "intent_win_recover");
+    assert!(recover_link["actionId"]
+        .as_str()
+        .is_some_and(|action_id| action_id.starts_with("action_")));
+    assert_eq!(recover_link["zenProgramRunId"], recover_run_id);
+    assert_eq!(recover_link["revision"], 2);
+    Ok(())
+}
+
+#[tokio::test]
+async fn e2e_v0303_presigned_url_redaction_and_m7_budget_stop_directive() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let bin_dir = dir.path().join("bin");
+    let workspace = dir.path().join("workspace");
+    let profile_dir = dir.path().join("profile");
+    let db_dir = dir.path().join("db");
+    std::fs::create_dir_all(&bin_dir)?;
+    std::fs::create_dir_all(&profile_dir)?;
+    let exe = copy_fake_anim(&bin_dir, "anim");
+    let sha = sha256_file_hex(&exe);
+    let registration = write_recovery_program_toml("anim", "Fake Anim", &exe, &sha, 30, false, false)
+        .replace(
+            "denied_flags = [\"--endpoint\"",
+            "denied_flags = [\"--project\", \"--endpoint\"",
+        )
+        .replace(
+            "network = []",
+            "network = []\noffload_large_output = true\noutput_inline_budget_bytes = 4096\nprogram_output_offload_max_bytes = 16777216",
+        )
+        .replace(
+            "next_actions_pointer = \"/nextActions\"",
+            "next_actions_pointer = \"/nextActions\"\nunresolved_count_pointer = \"/data/unresolved\"\nblocker_code_pointer = \"/firstBlocker/code\"\nstop_blocker_codes = [\"execution_paused\", \"budget_exhausted\", \"budget_overrun_frozen\"]",
+        );
+    std::fs::write(profile_dir.join("programs.toml"), registration)?;
+    let app = build_personal_app(
+        &db_dir,
+        &profile_dir,
+        &workspace,
+        InMemoryProtectedSecretBackend::default(),
+    )
+    .await?;
+    let session = app.session().start_session().await?;
+    let session_rec = app
+        .session()
+        .get_session(session.session_id.clone())
+        .await?
+        .expect("started session");
+
+    let (_, _, output, err) = run_program(
+        &app,
+        &session.session_id,
+        local_ingress(),
+        json!({
+            "program_id": "anim",
+            "argv": ["doctor", "--emit-bytes", "200000", "--m7-budget-stop"]
+        }),
+        Some(ApprovalScope::Once),
+    )
+    .await?;
+    assert!(err.is_empty(), "{err}");
+    let output = output.expect("m7 output");
+    assert_eq!(output["contract_kind"], "fixed_program_result/v1");
+    assert_eq!(output["content_trust"], "untrusted_external_tool_output");
+    assert_eq!(output["stop_directive"]["must_stop"], true);
+    assert_eq!(output["stop_directive"]["prohibit_write_suggestions"], true);
+    assert_eq!(output["stop_directive"]["category"], "blocker_stop");
+    assert!(output["next_read"].is_null());
+    let projected_actions = output["envelope"]["nextActions"]
+        .as_array()
+        .expect("projected nextActions");
+    assert!(projected_actions.iter().all(|item| {
+        item["filtered_denied_flag"] == true
+    }));
+    let output_text = serde_json::to_string(&output)?;
+    assert!(!output_text.contains("LTAI5tXXXX"), "{output_text}");
+    assert!(!output_text.contains("abc%2Fdef%3D"), "{output_text}");
+    assert!(!output_text.contains("Signature=abc"), "{output_text}");
+    assert!(output_text.contains("Signature=[REDACTED]"));
+
+    let artifacts = output
+        .get("output_artifacts")
+        .filter(|value| value.is_object())
+        .expect("large output must be offloaded to an artifact");
+    let artifact_id = artifacts["artifact_id"]
+        .as_str()
+        .expect("artifact_id")
+        .to_owned();
+    let artifact_path = profile_dir
+        .join("runtime-outputs")
+        .join(&session_rec.workspace_id)
+        .join(&session.session_id)
+        .join(format!("{artifact_id}.stdout"));
+    let artifact_text = std::fs::read_to_string(&artifact_path)
+        .with_context(|| format!("read artifact {}", artifact_path.display()))?;
+    assert!(!artifact_text.contains("LTAI5tXXXX"));
+    assert!(!artifact_text.contains("abc%2Fdef%3D"));
+    assert!(!artifact_text.contains("Signature=abc"));
+    assert!(artifact_text.contains("Signature=[REDACTED]"));
+    assert!(artifact_text.contains("/shot(3).mp4?"));
+    assert!(artifact_text.contains("x-oss-process=video"));
     Ok(())
 }

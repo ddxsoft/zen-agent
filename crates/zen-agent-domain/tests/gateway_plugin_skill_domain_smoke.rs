@@ -51,6 +51,7 @@ fn skill_package_descriptor_freezes_v054_m1_package_contract() {
             kind: SkillPackageSourceKind::Workspace,
             root_label: "workspace".to_owned(),
             relative_package_path: Some("skills/workspace-research".to_owned()),
+            manifest_sha256: None,
         },
         format: SkillPackageFormat::DirectorySkillPackage,
         conditions: SkillPackageConditionSummary {
@@ -63,6 +64,7 @@ fn skill_package_descriptor_freezes_v054_m1_package_contract() {
         readiness: SkillPackageReadiness {
             required_environment_variables: vec!["OPENAI_API_KEY".to_owned()],
             required_config_keys: vec!["model.default".to_owned()],
+            required_references: vec![],
         },
         context_blocks: vec![SkillContextBlock::new(
             "Workspace Research",
@@ -112,6 +114,7 @@ fn skill_package_descriptor_represents_warn_block_and_legacy_json_states() {
             kind: SkillPackageSourceKind::Profile,
             root_label: "profile".to_owned(),
             relative_package_path: Some("skills/scripted".to_owned()),
+            manifest_sha256: None,
         },
         format: SkillPackageFormat::DirectorySkillPackage,
         conditions: SkillPackageConditionSummary::default(),
@@ -144,6 +147,7 @@ fn skill_package_descriptor_represents_warn_block_and_legacy_json_states() {
             kind: SkillPackageSourceKind::Workspace,
             root_label: "workspace".to_owned(),
             relative_package_path: Some("skills/malformed".to_owned()),
+            manifest_sha256: None,
         },
         format: SkillPackageFormat::DirectorySkillPackage,
         conditions: SkillPackageConditionSummary::default(),
@@ -169,6 +173,7 @@ fn skill_package_descriptor_represents_warn_block_and_legacy_json_states() {
             kind: SkillPackageSourceKind::Profile,
             root_label: "profile".to_owned(),
             relative_package_path: Some("safe.json".to_owned()),
+            manifest_sha256: None,
         },
         format: SkillPackageFormat::LegacyJsonDescriptor,
         conditions: SkillPackageConditionSummary::default(),
@@ -796,4 +801,22 @@ fn remote_registry_m3_reason_codes_are_stable() {
         RemoteRegistryReasonCode::PluginExecutableStagingDeferred.as_str(),
         "remote_registry.plugin_executable.staging_deferred"
     );
+}
+
+#[test]
+fn skill_package_readiness_keeps_legacy_json_and_serializes_required_references() {
+    let legacy: SkillPackageReadiness = serde_json::from_str(
+        r#"{"required_environment_variables":["OPENAI_API_KEY"],"required_config_keys":["model.default"]}"#,
+    )
+    .expect("legacy readiness without required_references");
+    assert!(legacy.required_references.is_empty());
+    let serialized = serde_json::to_value(&legacy).expect("serialize legacy readiness");
+    assert!(serialized.get("required_references").is_none());
+
+    let with_refs = SkillPackageReadiness {
+        required_references: vec!["references/common.md".to_owned()],
+        ..legacy
+    };
+    let serialized = serde_json::to_value(&with_refs).expect("serialize readiness");
+    assert_eq!(serialized["required_references"][0], "references/common.md");
 }

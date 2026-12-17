@@ -1434,6 +1434,7 @@ pub(crate) fn program_output_slice_json(
             "total_bytes": slice.total_bytes,
             "truncated": truncated,
             "content": content,
+            "content_trust": "untrusted_external_tool_output",
         });
         let text = payload.to_string();
         if text.len() <= MAX_PROGRAM_OUTPUT_SLICE_RESULT_BYTES {
@@ -1495,6 +1496,7 @@ mod slice_json_tests {
         assert_eq!(value["content"], "hello\n");
         assert_eq!(value["next_offset_bytes"], 6);
         assert_eq!(value["truncated"], true);
+        assert_eq!(value["content_trust"], "untrusted_external_tool_output");
     }
 
     #[test]

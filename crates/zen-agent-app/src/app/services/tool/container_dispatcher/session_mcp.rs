@@ -271,6 +271,7 @@ impl ToolService {
                 pending: Vec::new(),
                 tools: Vec::new(),
             };
+            let mut raw_catalog_snapshot_tools = Vec::new();
             let initialized = async {
                 let result = self
                     .session_stdio_rpc(
@@ -328,6 +329,7 @@ impl ToolService {
                     }
                 }
                 retain_stdio_catalog_descriptors(&config, &mut descriptors);
+                raw_catalog_snapshot_tools = descriptors.clone();
                 let catalog = zen_agent_adapters::normalize_mcp_catalog(McpCatalogInput {
                     server_id: server.clone(),
                     display_name: config.display_name.clone(),
@@ -359,17 +361,31 @@ impl ToolService {
                 .map(|t| t.name.clone())
                 .collect::<Vec<_>>();
             let _ = evict_stale_entries(&self.session_mcp).await;
-            let mut pool = self.session_mcp.lock().await;
-            ensure_mcp(
-                pool.len() < 80
-                    && pool
-                        .keys()
-                        .filter(|(sid, _)| sid == &session.session_id.0)
-                        .count()
-                        < 8,
-                "mcp.stdio.capacity",
-            )?;
-            pool.insert(key, Arc::new(Mutex::new(entry)));
+            {
+                let mut pool = self.session_mcp.lock().await;
+                ensure_mcp(
+                    pool.len() < 80
+                        && pool
+                            .keys()
+                            .filter(|(sid, _)| sid == &session.session_id.0)
+                            .count()
+                            < 8,
+                    "mcp.stdio.capacity",
+                )?;
+                pool.insert(key, Arc::new(Mutex::new(entry)));
+            }
+            if let Some(registry) = self.deps.mcp_catalog_registry.as_ref() {
+                if let Err(error) = registry
+                    .record_approved_stdio_catalog_snapshot(&config, raw_catalog_snapshot_tools)
+                    .await
+                {
+                    tracing::warn!(
+                        server_id = %config.server_id,
+                        error = %error,
+                        "failed to persist approved stdio MCP catalog snapshot"
+                    );
+                }
+            }
             return Ok(ToolExecutionResult::succeeded(
                 serde_json::json!({"state":"ready","tools":names}).to_string(),
             ));
