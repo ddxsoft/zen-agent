@@ -10,11 +10,12 @@ pub(crate) fn route(command: &ProgramCommand) -> DispatchRoute {
         ProgramCommand::Runs { .. } => "runs",
         ProgramCommand::RefreshDigest { .. } => "refresh_digest",
         ProgramCommand::ValidateSchema { .. } => "validate_schema",
+        ProgramCommand::Doctor { .. } => "doctor",
     };
     DispatchRoute::new("program", action)
 }
 
-pub(crate) fn dispatch_local(
+pub(crate) async fn dispatch_local(
     profile_dir: &std::path::Path,
     command: ProgramCommand,
 ) -> CommandResult {
@@ -69,6 +70,43 @@ pub(crate) fn dispatch_local(
                     crate::output::format_program_schema_validation(&report),
                 )
                 .with_details(details))
+            }
+        }
+        ProgramCommand::Doctor {
+            program_id,
+            schema_file,
+            json,
+        } => {
+            let probe = crate::program_ops::ProtectedProgramDoctorSecretProbe;
+            let report = crate::program_ops::diagnose_program_in_toml(
+                &toml_path,
+                &program_id,
+                schema_file.as_deref(),
+                &probe,
+            )
+            .await
+            .map_err(|err| {
+                crate::output::CliError::config(
+                    "PROGRAM_DOCTOR_FAILED",
+                    zen_agent_client::redact_sensitive(&err.to_string()),
+                )
+            })?;
+            let human = crate::output::format_program_doctor(&report);
+            if report.ok {
+                let legacy = if json {
+                    Some(
+                        crate::output::format_program_doctor_json(&report)
+                            .map_err(super::map_anyhow_error)?,
+                    )
+                } else {
+                    None
+                };
+                super::snapshot_outcome(&report, human, legacy)
+            } else {
+                let details =
+                    serde_json::to_value(&report).map_err(|e| super::map_anyhow_error(e.into()))?;
+                Err(crate::output::CliError::rejected("PROGRAM_DOCTOR_FAILED", human)
+                    .with_details(details))
             }
         }
         ProgramCommand::List { .. } | ProgramCommand::Runs { .. } => {
@@ -129,8 +167,10 @@ pub(crate) async fn dispatch_typed(
             };
             super::snapshot_outcome(&data, human, legacy)
         }
-        other @ (ProgramCommand::RefreshDigest { .. } | ProgramCommand::ValidateSchema { .. }) => {
-            dispatch_local(&crate::config::default_profile_dir(), other)
+        other @ (ProgramCommand::RefreshDigest { .. }
+        | ProgramCommand::ValidateSchema { .. }
+        | ProgramCommand::Doctor { .. }) => {
+            dispatch_local(&crate::config::default_profile_dir(), other).await
         }
     }
 }
@@ -147,8 +187,8 @@ mod tests {
     use super::*;
     use sha2::{Digest, Sha256};
 
-    #[test]
-    fn dispatch_local_validate_schema_rejects_with_exit_6_and_details() {
+    #[tokio::test]
+    async fn dispatch_local_validate_schema_rejects_with_exit_6_and_details() {
         let dir = tempfile::tempdir().expect("tempdir");
         let toml_path = dir.path().join("programs.toml");
         std::fs::write(
@@ -174,6 +214,7 @@ mod tests {
                 json: true,
             },
         )
+        .await
         .expect_err("schema conflict should fail dispatch_local");
 
         assert_eq!(err.code, "PROGRAM_SCHEMA_VALIDATION_FAILED");
@@ -186,8 +227,8 @@ mod tests {
         );
     }
 
-    #[test]
-    fn dispatch_local_refresh_digest_succeeds_and_updates_hash() {
+    #[tokio::test]
+    async fn dispatch_local_refresh_digest_succeeds_and_updates_hash() {
         let dir = tempfile::tempdir().expect("tempdir");
         let exe_path = dir.path().join("fake-anim.bin");
         let bytes = b"binary-v2";
@@ -212,10 +253,159 @@ mod tests {
                 json: true,
             },
         )
+        .await
         .expect("refresh digest dispatch should succeed");
 
         assert_eq!(outcome.payload.data["program_id"], "anim");
         assert_eq!(outcome.payload.data["changed"], serde_json::json!(true));
         assert_eq!(outcome.payload.data["new_sha256"], expected_sha);
+    }
+
+    fn doctor_fixture(exe: &std::path::Path, config_dir: &std::path::Path, digest: &str) -> String {
+        let exe = exe.to_string_lossy().replace('\\', "/");
+        let cfg = config_dir.to_string_lossy().replace('\\', "/");
+        format!(
+            r#"
+[programs.anim]
+display_name = "Fixture CLI"
+executable = "{exe}"
+executable_sha256 = "{digest}"
+cwd_relative = "."
+allowed_origins = ["local_interactive", "acp"]
+config_dir = "{cfg}"
+timeout_secs = 120
+max_output_bytes = 262144
+max_stdin_bytes = 65536
+max_file_size_bytes = 536870912
+prepend_args = ["--json", "--non-interactive"]
+denied_flags = ["--endpoint", "--actor", "--context", "--config-dir", "--token", "--allow-insecure", "--insecure", "--api-key", "--password"]
+pass_env_allowlist = ["SSL_CERT_FILE"]
+network = ["bff.internal:443"]
+read_session_grant_allowed = true
+reconcile_subcommand = "pipeline reconcile"
+recovery_subcommands = ["pipeline reconcile", "pipeline resume"]
+supports_idempotency_key = false
+link_schema_version = "fixture.link/v1"
+async_allowed = true
+default_wait_secs = 30
+offload_large_output = true
+trusted_session_eligible = true
+
+[programs.anim.env]
+FIXTURE_CONFIG_DIR = "{{config_dir}}"
+
+[programs.anim.subcommands]
+"pipeline status" = "read"
+"pipeline reconcile" = "read"
+"pipeline resume" = "write"
+"shot generate" = "read"
+"#
+        )
+    }
+
+    #[tokio::test]
+    async fn dispatch_local_doctor_reports_ready_for_valid_program_with_cjk_space_path() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let base = dir.path().join("中文 路径");
+        let config_dir = base.join("config_dir");
+        std::fs::create_dir_all(&config_dir).expect("config_dir");
+        let exe_path = base.join("fake-anim.bin");
+        let bytes = b"fake-anim-binary-v1";
+        std::fs::write(&exe_path, bytes).expect("write exe");
+        let digest = format!("sha256:{:x}", Sha256::digest(bytes));
+        let toml_path = dir.path().join("programs.toml");
+        std::fs::write(
+            &toml_path,
+            doctor_fixture(&exe_path, &config_dir, &digest),
+        )
+        .expect("write programs.toml");
+
+        let outcome = dispatch_local(
+            dir.path(),
+            ProgramCommand::Doctor {
+                program_id: "anim".to_owned(),
+                schema_file: None,
+                json: true,
+            },
+        )
+        .await
+        .expect("doctor should succeed for a valid program");
+
+        let data = &outcome.payload.data;
+        assert_eq!(data["program_id"], "anim");
+        assert_eq!(data["ok"], serde_json::json!(true));
+        for name in ["config", "executable_path", "executable_digest", "config_dir"] {
+            let check = data["checks"]
+                .as_array()
+                .expect("checks array")
+                .iter()
+                .find(|check| check["name"] == name)
+                .unwrap_or_else(|| panic!("check {name} present"));
+            assert_eq!(check["status"], "pass", "check {name}: {check}");
+        }
+    }
+
+    #[tokio::test]
+    async fn dispatch_local_doctor_reports_digest_drift_and_schema_conflict_without_leaking_secrets()
+    {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let config_dir = dir.path().join("config_dir");
+        std::fs::create_dir_all(&config_dir).expect("config_dir");
+        let exe_path = dir.path().join("fake-anim.bin");
+        let original = b"fake-anim-binary-v1";
+        std::fs::write(&exe_path, original).expect("write exe");
+        let digest = format!("sha256:{:x}", Sha256::digest(original));
+        std::fs::write(&exe_path, b"fake-anim-binary-v2-drifted").expect("drift exe");
+        let toml_path = dir.path().join("programs.toml");
+        let fixture = doctor_fixture(&exe_path, &config_dir, &digest).replace(
+            "FIXTURE_CONFIG_DIR = \"{config_dir}\"",
+            "FIXTURE_MODE = \"SENTINEL_SECRET_CONFIG_VALUE_DO_NOT_LEAK\"",
+        );
+        std::fs::write(&toml_path, fixture).expect("write programs.toml");
+        let schema_path = dir.path().join("schema.json");
+        std::fs::write(
+            &schema_path,
+            r#"{"commands":[{"path":["shot","generate"],"sideEffects":"write"},{"path":["pipeline","status"],"sideEffects":"read"},{"path":["pipeline","reconcile"],"sideEffects":"read"},{"path":["pipeline","resume"],"sideEffects":"write"}]}"#,
+        )
+        .expect("write schema.json");
+
+        let err = dispatch_local(
+            dir.path(),
+            ProgramCommand::Doctor {
+                program_id: "anim".to_owned(),
+                schema_file: Some(schema_path),
+                json: true,
+            },
+        )
+        .await
+        .expect_err("doctor should fail on digest drift and schema conflict");
+
+        assert_eq!(err.code, "PROGRAM_DOCTOR_FAILED");
+        assert_eq!(err.category.exit_code(), 6);
+        let details = err.details.expect("doctor details");
+        let rendered = details.to_string();
+        assert!(
+            rendered.contains("refresh-digest"),
+            "details should suggest refresh-digest: {rendered}"
+        );
+        assert!(
+            rendered.contains("PROGRAM_SCHEMA_VALIDATION_FAILED"),
+            "details should include schema conflict code: {rendered}"
+        );
+        assert!(
+            !rendered.contains("SENTINEL_SECRET_CONFIG_VALUE_DO_NOT_LEAK"),
+            "doctor report leaked an env value: {rendered}"
+        );
+        let checks = details["checks"].as_array().expect("checks array");
+        let digest_check = checks
+            .iter()
+            .find(|check| check["name"] == "executable_digest")
+            .expect("executable_digest check");
+        assert_eq!(digest_check["status"], "fail");
+        let schema_check = checks
+            .iter()
+            .find(|check| check["name"] == "schema")
+            .expect("schema check");
+        assert_eq!(schema_check["status"], "fail");
     }
 }

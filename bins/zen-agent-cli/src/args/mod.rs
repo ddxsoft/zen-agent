@@ -154,6 +154,15 @@ pub enum ProgramCommand {
         #[arg(long)]
         json: bool,
     },
+    /// Run offline preflight diagnostics for a registered managed program.
+    Doctor {
+        #[arg(value_parser = parse_non_blank)]
+        program_id: String,
+        #[arg(long = "schema-file")]
+        schema_file: Option<std::path::PathBuf>,
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 #[derive(Debug, Subcommand)]
