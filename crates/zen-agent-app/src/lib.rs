@@ -427,6 +427,10 @@ pub use extensions::skill_authoring_dry_run::{
 };
 pub use extensions::skill_authoring_service::{SkillAuthoringCreateError, SkillAuthoringService};
 pub use extensions::skill_authoring_template::render_skill_package_template;
+pub use extensions::skill_eval_runner::{
+    run_skill_eval_live_with_model, LiveSkillEvalOptions, DEFAULT_LIVE_EVAL_MAX_CASES,
+    MAX_LIVE_EVAL_CASES,
+};
 pub use extensions::skill_daily_plan::{
     build_focused_skill_daily_plan, build_recommended_skill_daily_plan,
     validate_preview_skill_daily_plan_request, PreviewSkillDailyPlanRequest,

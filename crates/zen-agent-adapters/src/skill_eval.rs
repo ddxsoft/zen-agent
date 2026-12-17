@@ -32,7 +32,7 @@ pub struct SkillEvalError {
 }
 
 impl SkillEvalError {
-    fn new(code: &'static str, message: impl Into<String>) -> Self {
+    pub fn new(code: &'static str, message: impl Into<String>) -> Self {
         Self {
             code,
             message: sanitize_failure_reason(&message.into()),
