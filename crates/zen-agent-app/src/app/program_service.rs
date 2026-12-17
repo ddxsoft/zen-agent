@@ -9,7 +9,9 @@ use zen_agent_domain::{
 };
 
 use crate::{
-    app::fixed_program_admission::match_subcommand_read_only_for_program,
+    app::fixed_program_admission::{
+        match_subcommand_read_only_for_program, scan_denied_flags, validate_model_argv,
+    },
     sandbox_execution::CoordinatedOneShotResult,
 };
 
@@ -118,7 +120,7 @@ pub(crate) fn project_fixed_program_result(
                         (None, None) => true,
                     };
                     if schema_ok {
-                        envelope = extract_projected_envelope(&parsed, contract);
+                        envelope = extract_projected_envelope(reg, &parsed, contract);
                         next_read = extract_next_read(reg, &parsed);
                         parsed_envelope = Some(parsed);
                     } else {
@@ -170,6 +172,12 @@ pub(crate) fn project_fixed_program_result(
         next_read = next_read.or_else(|| reg.reconcile_subcommand.clone());
     }
 
+    let stop_directive = compute_stop_directive(
+        reg,
+        input.classification,
+        outcome,
+        parsed_envelope.as_ref(),
+    );
     let link = match (
         parsed_envelope.as_ref(),
         input.intent_id,
@@ -192,7 +200,7 @@ pub(crate) fn project_fixed_program_result(
 
     let stderr_tail = utf8_tail_suffix(input.stderr, STREAM_CAP_BYTES);
 
-    serde_json::json!({
+    let mut projected = serde_json::json!({
         "contract_kind": "fixed_program_result/v1",
         "program_id": reg.id,
         "subcommand": input.subcommand,
@@ -212,12 +220,98 @@ pub(crate) fn project_fixed_program_result(
         "elapsed_ms": input.elapsed_ms,
         "network_isolation": "none",
         "registry_digest": input.registry_digest.as_str(),
+        "content_trust": "untrusted_external_tool_output",
         "run_id": input.run_id,
         "intent_id": input.intent_id,
         "recovery_of": input.recovery_of,
         "link": link,
         "write_in_flight": input.write_in_flight,
+    });
+    if let Some(directive) = stop_directive {
+        projected["stop_directive"] = directive;
+    }
+    projected
+}
+
+fn stop_directive_value(
+    category: &str,
+    allowed_next_action: &str,
+    reason: &str,
+) -> serde_json::Value {
+    serde_json::json!({
+        "must_stop": true,
+        "category": category,
+        "allowed_next_action": allowed_next_action,
+        "prohibit_write_suggestions": true,
+        "reason": reason,
     })
+}
+
+fn compute_stop_directive(
+    reg: &ProgramRegistration,
+    classification: ProgramSubcommandClass,
+    outcome: ProgramOutcome,
+    parsed_envelope: Option<&serde_json::Value>,
+) -> Option<serde_json::Value> {
+    let generic = match outcome {
+        ProgramOutcome::OutcomeUnknown => Some(stop_directive_value(
+            "outcome_unknown",
+            "readonly_reconcile_only",
+            "Program execution outcome is unknown; do not invoke or suggest write commands until read-only reconciliation completes.",
+        )),
+        ProgramOutcome::ApprovalRequired => Some(stop_directive_value(
+            "approval_required",
+            "report_and_wait_for_human",
+            "Program reported that approval is required; report to the human and wait for an explicit decision.",
+        )),
+        ProgramOutcome::Conflict => Some(stop_directive_value(
+            "version_conflict",
+            "report_conflict_and_wait",
+            "Program reported a version conflict; report the conflict and wait for a human decision.",
+        )),
+        ProgramOutcome::Interrupted | ProgramOutcome::LocalTimeout
+            if classification == ProgramSubcommandClass::Write =>
+        {
+            Some(stop_directive_value(
+                "write_ambiguous",
+                "readonly_reconcile_only",
+                "A write subcommand ended in an ambiguous state; only read-only reconciliation is allowed until a human resolves it.",
+            ))
+        }
+        _ => None,
+    };
+    if generic.is_some() {
+        return generic;
+    }
+    let parsed = parsed_envelope?;
+    let contract = &reg.contract;
+    if let Some(pointer) = contract.unresolved_count_pointer.as_deref() {
+        if parsed
+            .pointer(pointer)
+            .and_then(serde_json::Value::as_u64)
+            .is_some_and(|count| count > 0)
+        {
+            return Some(stop_directive_value(
+                "unresolved_operation",
+                "report_and_wait_for_human",
+                "Reconciliation reported unresolved operations; do not invoke or suggest write commands until a human resolves or explicitly authorizes recovery.",
+            ));
+        }
+    }
+    if !contract.stop_blocker_codes.is_empty() {
+        if let Some(pointer) = contract.blocker_code_pointer.as_deref() {
+            if let Some(code) = parsed.pointer(pointer).and_then(serde_json::Value::as_str) {
+                if contract.stop_blocker_codes.iter().any(|blocker| blocker == code) {
+                    return Some(stop_directive_value(
+                        "blocker_stop",
+                        "report_and_wait_for_human",
+                        "External program reported a configured stop blocker; report to the human and wait for a decision.",
+                    ));
+                }
+            }
+        }
+    }
+    None
 }
 
 /// Synthesizes the declarative `ProgramRunLink` for one managed run.
@@ -283,6 +377,7 @@ pub(crate) fn extract_program_run_link(
 }
 
 fn extract_projected_envelope(
+    reg: &ProgramRegistration,
     parsed: &serde_json::Value,
     contract: &zen_agent_domain::ProgramContractSpec,
 ) -> serde_json::Value {
@@ -306,11 +401,65 @@ fn extract_projected_envelope(
         };
         if let Some(val) = parsed.pointer(ptr) {
             if let Some(key) = pointer_leaf_key(ptr) {
-                map.insert(key, val.clone());
+                if contract.next_actions_pointer.as_deref() == Some(ptr) {
+                    map.insert(key, project_next_actions_for_model(reg, val));
+                } else {
+                    map.insert(key, val.clone());
+                }
             }
         }
     }
     serde_json::Value::Object(map)
+}
+
+fn action_candidate_tokens(reg: &ProgramRegistration, item: &serde_json::Value) -> Vec<String> {
+    match item {
+        serde_json::Value::Object(obj) => {
+            if let Some(args_val) = obj.get("args") {
+                let Some(args) = args_val.as_array() else {
+                    return Vec::new();
+                };
+                return args
+                    .iter()
+                    .map(|value| value.as_str().map(ToOwned::to_owned))
+                    .collect::<Option<Vec<String>>>()
+                    .unwrap_or_default();
+            }
+            obj.get("command")
+                .and_then(|value| value.as_str())
+                .map(|cmd| tokenize_action_string(reg, cmd))
+                .unwrap_or_default()
+        }
+        serde_json::Value::String(text) => tokenize_action_string(reg, text),
+        _ => Vec::new(),
+    }
+}
+
+fn action_tokens_are_safe(reg: &ProgramRegistration, tokens: &[String]) -> bool {
+    !tokens.is_empty()
+        && validate_model_argv(tokens).is_ok()
+        && scan_denied_flags(&reg.denied_flags, tokens).is_ok()
+}
+
+fn project_next_actions_for_model(
+    reg: &ProgramRegistration,
+    value: &serde_json::Value,
+) -> serde_json::Value {
+    let Some(items) = value.as_array() else {
+        return value.clone();
+    };
+    let projected = items
+        .iter()
+        .map(|item| {
+            let tokens = action_candidate_tokens(reg, item);
+            if action_tokens_are_safe(reg, &tokens) {
+                item.clone()
+            } else {
+                serde_json::json!({"filtered_denied_flag": true})
+            }
+        })
+        .collect::<Vec<_>>();
+    serde_json::Value::Array(projected)
 }
 
 fn pointer_leaf_key(pointer: &str) -> Option<String> {
@@ -325,33 +474,11 @@ fn extract_next_read(reg: &ProgramRegistration, parsed: &serde_json::Value) -> O
     let ptr = reg.contract.next_actions_pointer.as_deref()?;
     let actions = parsed.pointer(ptr)?.as_array()?;
     for item in actions {
-        let candidate_tokens = match item {
-            serde_json::Value::Object(obj) => {
-                if let Some(args_val) = obj.get("args") {
-                    let Some(args) = args_val.as_array() else {
-                        continue;
-                    };
-                    let Some(tokens) = args
-                        .iter()
-                        .map(|v| v.as_str().map(ToOwned::to_owned))
-                        .collect::<Option<Vec<String>>>()
-                    else {
-                        continue;
-                    };
-                    if tokens.is_empty() {
-                        continue;
-                    }
-                    tokens
-                } else if let Some(cmd) = obj.get("command").and_then(|v| v.as_str()) {
-                    tokenize_action_string(reg, cmd)
-                } else {
-                    Vec::new()
-                }
-            }
-            serde_json::Value::String(text) => tokenize_action_string(reg, text),
-            _ => Vec::new(),
-        };
+        let candidate_tokens = action_candidate_tokens(reg, item);
         if candidate_tokens.is_empty() {
+            continue;
+        }
+        if !action_tokens_are_safe(reg, &candidate_tokens) {
             continue;
         }
         if let Some(matched) = match_subcommand_read_only_for_program(reg, &candidate_tokens) {
@@ -537,6 +664,9 @@ mod tests {
                 blocker_pointer: Some("/firstBlocker".to_owned()),
                 error_pointer: Some("/error".to_owned()),
                 next_actions_pointer: Some("/nextActions".to_owned()),
+                unresolved_count_pointer: None,
+                blocker_code_pointer: None,
+                stop_blocker_codes: Vec::new(),
             },
             exit_codes,
             reconcile_subcommand: None,
@@ -1187,5 +1317,178 @@ mod tests {
             zero_invalid_envelope["reason_code"],
             "program.invalid_envelope"
         );
+    }
+
+    fn project_result(
+        reg: &ProgramRegistration,
+        subcommand: &str,
+        classification: ProgramSubcommandClass,
+        exit_code: i32,
+        stdout: &str,
+    ) -> serde_json::Value {
+        project_fixed_program_result(FixedProgramProjectionInput {
+            registration: reg,
+            registry_digest: &registry_digest(),
+            subcommand,
+            classification,
+            exit_code,
+            timed_out: false,
+            stdout: stdout.as_bytes(),
+            stderr: b"",
+            stdout_truncated: false,
+            stderr_truncated: false,
+            redacted_secret_count: 0,
+            elapsed_ms: 1,
+            run_id: None,
+            intent_id: None,
+            recovery_of: None,
+            session_id: None,
+            workspace_id: None,
+            interrupted: false,
+            write_in_flight: false,
+        })
+    }
+
+    #[test]
+    fn extract_next_read_drops_candidates_carrying_denied_flags() {
+        let mut reg = anim_registration(ProgramEnvelopeMode::JsonEnvelope);
+        reg.denied_flags = vec!["--project".to_owned()];
+        let parsed = serde_json::json!({
+            "nextActions": [
+                {"command": "anim", "args": ["--project", "evil", "pipeline", "status"]},
+                {"command": "anim", "args": ["pipeline", "status"]}
+            ]
+        });
+        assert_eq!(
+            extract_next_read(&reg, &parsed).as_deref(),
+            Some("pipeline status")
+        );
+        let only_denied = serde_json::json!({
+            "nextActions": [
+                {"command": "anim", "args": ["--project=evil", "pipeline", "status"]},
+                {"command": "anim", "args": ["pipeline", "status", "--project", "evil"]}
+            ]
+        });
+        assert_eq!(extract_next_read(&reg, &only_denied), None);
+        let with_double_dash = serde_json::json!({
+            "nextActions": [
+                {"command": "anim", "args": ["--", "--project", "evil", "pipeline", "status"]}
+            ]
+        });
+        assert_eq!(extract_next_read(&reg, &with_double_dash), None);
+    }
+
+    #[test]
+    fn projection_emits_content_trust_and_stop_directive_for_unresolved_paused_and_budget_blockers() {
+        let reg = anim_registration(ProgramEnvelopeMode::JsonEnvelope);
+        let success = project_result(
+            &reg,
+            "doctor",
+            ProgramSubcommandClass::Read,
+            0,
+            &serde_json::json!({
+                "schemaVersion": "animation.cli.result/v1",
+                "status": "succeeded",
+                "data": {}
+            })
+            .to_string(),
+        );
+        assert_eq!(success["content_trust"], "untrusted_external_tool_output");
+        assert!(success.get("stop_directive").is_none());
+
+        for (exit_code, expected_outcome, expected_category, expected_allowed) in [
+            (8, "outcome_unknown", "outcome_unknown", "readonly_reconcile_only"),
+            (10, "approval_required", "approval_required", "report_and_wait_for_human"),
+            (5, "conflict", "version_conflict", "report_conflict_and_wait"),
+        ] {
+            let projected = project_result(
+                &reg,
+                "doctor",
+                ProgramSubcommandClass::Read,
+                exit_code,
+                &serde_json::json!({
+                    "schemaVersion": "animation.cli.result/v1",
+                    "status": "blocked",
+                    "data": {}
+                })
+                .to_string(),
+            );
+            assert_eq!(projected["outcome"], expected_outcome);
+            let directive = &projected["stop_directive"];
+            assert_eq!(directive["must_stop"], true);
+            assert_eq!(directive["prohibit_write_suggestions"], true);
+            assert_eq!(directive["category"], expected_category);
+            assert_eq!(directive["allowed_next_action"], expected_allowed);
+        }
+        for exit_code in [9_i32, 130] {
+            let projected = project_result(
+                &reg,
+                "shot generate",
+                ProgramSubcommandClass::Write,
+                exit_code,
+                &serde_json::json!({
+                    "schemaVersion": "animation.cli.result/v1",
+                    "status": "failed",
+                    "data": {}
+                })
+                .to_string(),
+            );
+            assert_eq!(projected["stop_directive"]["category"], "write_ambiguous");
+            assert_eq!(projected["stop_directive"]["must_stop"], true);
+            assert_eq!(projected["stop_directive"]["prohibit_write_suggestions"], true);
+        }
+
+        let mut blocked_reg = anim_registration(ProgramEnvelopeMode::JsonEnvelope);
+        blocked_reg.contract.unresolved_count_pointer = Some("/data/unresolved".to_owned());
+        blocked_reg.contract.blocker_code_pointer = Some("/firstBlocker/code".to_owned());
+        blocked_reg.contract.stop_blocker_codes = vec![
+            "execution_paused".to_owned(),
+            "budget_exhausted".to_owned(),
+            "budget_overrun_frozen".to_owned(),
+        ];
+        let unresolved = project_result(
+            &blocked_reg,
+            "pipeline status",
+            ProgramSubcommandClass::Read,
+            0,
+            &serde_json::json!({
+                "schemaVersion": "animation.cli.result/v1",
+                "status": "succeeded",
+                "data": {"unresolved": 1}
+            })
+            .to_string(),
+        );
+        assert_eq!(
+            unresolved["stop_directive"]["category"],
+            "unresolved_operation"
+        );
+        assert_eq!(unresolved["stop_directive"]["must_stop"], true);
+        assert_eq!(unresolved["stop_directive"]["prohibit_write_suggestions"], true);
+
+        for code in [
+            "execution_paused",
+            "budget_exhausted",
+            "budget_overrun_frozen",
+        ] {
+            let paused = project_result(
+                &blocked_reg,
+                "pipeline status",
+                ProgramSubcommandClass::Read,
+                0,
+                &serde_json::json!({
+                    "schemaVersion": "animation.cli.result/v1",
+                    "status": "blocked",
+                    "data": {"unresolved": 0},
+                    "firstBlocker": {"code": code}
+                })
+                .to_string(),
+            );
+            assert_eq!(
+                paused["stop_directive"]["category"], "blocker_stop",
+                "code={code}"
+            );
+            assert_eq!(paused["stop_directive"]["must_stop"], true);
+            assert_eq!(paused["stop_directive"]["prohibit_write_suggestions"], true);
+        }
     }
 }

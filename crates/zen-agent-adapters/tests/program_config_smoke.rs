@@ -934,3 +934,64 @@ fn valid_recovery_and_link_fields_load_and_each_field_changes_registry_digest() 
     }
 }
 
+
+#[test]
+fn contract_stop_directive_fields_validate_and_change_registry_digest() {
+    let dir = tempdir().unwrap();
+    let exe = dir.path().join("anim");
+    fs::write(&exe, b"anim-binary").unwrap();
+    let cfg = dir.path().join("cfg");
+    fs::create_dir_all(&cfg).unwrap();
+    let sha = sha256_file(&exe);
+    let base = valid_anim_toml(&exe, &sha, &cfg);
+    let with_fields = base.replace(
+        "next_actions_pointer = \"/nextActions\"",
+        "next_actions_pointer = \"/nextActions\"\nunresolved_count_pointer = \"/data/unresolved\"\nblocker_code_pointer = \"/firstBlocker/code\"\nstop_blocker_codes = [\"execution_paused\", \"budget_overrun_frozen\"]",
+    );
+    let snap = parse_program_registry_toml(&with_fields, ProgramRegistryLimits::default());
+    assert!(snap.diagnostics.is_empty(), "{:?}", snap.diagnostics);
+    let contract = &snap.programs["anim"].contract;
+    assert_eq!(
+        contract.unresolved_count_pointer.as_deref(),
+        Some("/data/unresolved")
+    );
+    assert_eq!(
+        contract.blocker_code_pointer.as_deref(),
+        Some("/firstBlocker/code")
+    );
+    assert_eq!(
+        contract.stop_blocker_codes,
+        vec!["execution_paused", "budget_overrun_frozen"]
+    );
+    let base_snap = parse_program_registry_toml(&base, ProgramRegistryLimits::default());
+    assert!(base_snap.diagnostics.is_empty(), "{:?}", base_snap.diagnostics);
+    assert_ne!(snap.registry_digest, base_snap.registry_digest);
+
+    for (raw, label) in [
+        (
+            with_fields.replace("\"/data/unresolved\"", "\"data/unresolved\""),
+            "pointer",
+        ),
+        (
+            with_fields.replace("\"/firstBlocker/code\"", "\"firstBlocker/code\""),
+            "blocker pointer",
+        ),
+        (
+            with_fields.replace(
+                "[\"execution_paused\", \"budget_overrun_frozen\"]",
+                "[\"\"]",
+            ),
+            "empty blocker code",
+        ),
+    ] {
+        let failed = parse_program_registry_toml(&raw, ProgramRegistryLimits::default());
+        assert!(
+            failed
+                .diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.reason_code == "program.config.contract_invalid"),
+            "expected contract_invalid for {label}: {:?}",
+            failed.diagnostics
+        );
+    }
+}

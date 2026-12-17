@@ -209,6 +209,12 @@ struct RawContractSpec {
     error_pointer: Option<String>,
     #[serde(default)]
     next_actions_pointer: Option<String>,
+    #[serde(default)]
+    unresolved_count_pointer: Option<String>,
+    #[serde(default)]
+    blocker_code_pointer: Option<String>,
+    #[serde(default)]
+    stop_blocker_codes: Vec<String>,
 }
 
 fn default_cwd_relative() -> String {
@@ -942,12 +948,22 @@ fn validate_contract(
         &raw.blocker_pointer,
         &raw.error_pointer,
         &raw.next_actions_pointer,
+        &raw.unresolved_count_pointer,
+        &raw.blocker_code_pointer,
     ];
     for ptr_opt in pointers {
         if let Some(ptr) = ptr_opt {
             if !ptr.starts_with('/') || ptr.len() > 256 || ptr.chars().any(char::is_control) {
                 return Err("contract JSON pointers must start with '/' and be control-free");
             }
+        }
+    }
+    if raw.stop_blocker_codes.len() > 64 {
+        return Err("contract.stop_blocker_codes must declare at most 64 entries");
+    }
+    for code in &raw.stop_blocker_codes {
+        if code.is_empty() || code.len() > 128 || code.chars().any(char::is_control) {
+            return Err("contract.stop_blocker_codes entries must be non-empty control-free strings");
         }
     }
     if raw.expected_schema_prefix.is_some() && raw.expected_schema_version.is_some() {
@@ -975,6 +991,9 @@ fn validate_contract(
         blocker_pointer: raw.blocker_pointer,
         error_pointer: raw.error_pointer,
         next_actions_pointer: raw.next_actions_pointer,
+        unresolved_count_pointer: raw.unresolved_count_pointer,
+        blocker_code_pointer: raw.blocker_code_pointer,
+        stop_blocker_codes: raw.stop_blocker_codes,
     })
 }
 
