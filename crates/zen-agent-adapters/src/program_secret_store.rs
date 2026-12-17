@@ -115,7 +115,7 @@ pub fn redact_sensitive_bytes(
     count += url_count;
     if let Ok(mut value) = serde_json::from_slice::<serde_json::Value>(&out) {
         let mut json_url_count = 0usize;
-        if redact_json_url_strings(&mut value, &mut json_url_count) {
+        if redact_json_url_strings(&mut value, &mut json_url_count, 0) {
             if let Ok(serialized) = serde_json::to_vec(&value) {
                 out = serialized;
                 count += json_url_count;
@@ -125,29 +125,48 @@ pub fn redact_sensitive_bytes(
     (out, count)
 }
 
-fn redact_json_url_strings(value: &mut serde_json::Value, count: &mut usize) -> bool {
+fn redact_json_url_strings(
+    value: &mut serde_json::Value,
+    count: &mut usize,
+    depth: usize,
+) -> bool {
     match value {
         serde_json::Value::String(text) => {
+            let mut changed = false;
             let (redacted, url_count) = zen_agent_domain::redact_presigned_urls(text);
             if url_count > 0 {
                 *text = redacted;
                 *count += url_count;
-                true
-            } else {
-                false
+                changed = true;
             }
+            if depth < 4 {
+                let trimmed = text.trim_start();
+                if trimmed.starts_with('{') || trimmed.starts_with('[') {
+                    if let Ok(mut nested) = serde_json::from_str::<serde_json::Value>(text) {
+                        let mut nested_count = 0usize;
+                        if redact_json_url_strings(&mut nested, &mut nested_count, depth + 1) {
+                            if let Ok(serialized) = serde_json::to_string(&nested) {
+                                *text = serialized;
+                                *count += nested_count;
+                                changed = true;
+                            }
+                        }
+                    }
+                }
+            }
+            changed
         }
         serde_json::Value::Array(items) => {
             let mut changed = false;
             for item in items {
-                changed |= redact_json_url_strings(item, count);
+                changed |= redact_json_url_strings(item, count, depth + 1);
             }
             changed
         }
         serde_json::Value::Object(map) => {
             let mut changed = false;
             for item in map.values_mut() {
-                changed |= redact_json_url_strings(item, count);
+                changed |= redact_json_url_strings(item, count, depth + 1);
             }
             changed
         }
@@ -489,5 +508,17 @@ mod presigned_url_tests {
         let (again, second_count) = redact_sensitive_bytes(&out, &[], &env);
         assert_eq!(again, out);
         assert_eq!(second_count, 0);
+
+        let nested_json = br#"{"output_json":"{\"download\":\"https:\\/\\/bucket.oss-cn-beijing.aliyuncs.com\\/shot3.mp4?OSSAccessKeyId=LTAI5tXXXX\\u0026Signature=abc%2Fdef%3D\"}"}"#;
+        let (out, count) = redact_sensitive_bytes(nested_json, &[], &env);
+        let outer: serde_json::Value = serde_json::from_slice(&out).expect("outer json");
+        let inner: serde_json::Value =
+            serde_json::from_str(outer["output_json"].as_str().expect("inner string"))
+                .expect("inner json");
+        let url = inner["download"].as_str().expect("download");
+        assert!(count >= 2);
+        assert!(url.contains("OSSAccessKeyId=[REDACTED]"), "{url}");
+        assert!(url.contains("Signature=[REDACTED]"), "{url}");
+        assert!(!String::from_utf8_lossy(&out).contains("LTAI5tXXXX"));
     }
 }

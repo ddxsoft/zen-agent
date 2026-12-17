@@ -4,7 +4,7 @@ const REDACTED: &str = "[REDACTED]";
 
 pub fn redact_credential_text(value: &str) -> String {
     if let Ok(mut json @ (Value::Object(_) | Value::Array(_))) = serde_json::from_str(value) {
-        if redact_json(&mut json) {
+        if redact_json(&mut json, 0) {
             return json.to_string();
         }
         return value.to_owned();
@@ -25,7 +25,7 @@ fn sensitive_key(key: &str) -> bool {
     .any(|candidate| key.eq_ignore_ascii_case(candidate))
 }
 
-fn redact_json(value: &mut Value) -> bool {
+fn redact_json(value: &mut Value, depth: usize) -> bool {
     let mut changed = false;
     match value {
         Value::Object(fields) => {
@@ -36,17 +36,29 @@ fn redact_json(value: &mut Value) -> bool {
                         changed = true;
                     }
                 } else {
-                    changed |= redact_json(value);
+                    changed |= redact_json(value, depth + 1);
                 }
             }
         }
         Value::Array(values) => {
             for value in values {
-                changed |= redact_json(value);
+                changed |= redact_json(value, depth + 1);
             }
         }
         Value::String(text) => {
-            let cleaned = redact_text(text);
+            let mut cleaned = redact_text(text);
+            if depth < 4 {
+                let trimmed = cleaned.trim_start();
+                if trimmed.starts_with('{') || trimmed.starts_with('[') {
+                    if let Ok(mut nested) = serde_json::from_str::<Value>(&cleaned) {
+                        if redact_json(&mut nested, depth + 1) {
+                            if let Ok(serialized) = serde_json::to_string(&nested) {
+                                cleaned = serialized;
+                            }
+                        }
+                    }
+                }
+            }
             changed = cleaned != *text;
             *text = cleaned;
         }
@@ -253,6 +265,42 @@ mod presigned_url_tests {
         let (redacted, count) = redact_presigned_urls(input);
         assert_eq!(redacted, "https://h/p;v?Signature=[REDACTED]&x=1,2");
         assert_eq!(count, 1);
+        for input in [
+            "https://h/p?x=1;Signature=abc",
+            "https://h/p?x=1,Signature=abc",
+        ] {
+            let (redacted, count) = redact_presigned_urls(input);
+            assert!(
+                redacted.contains("Signature=[REDACTED]"),
+                "{redacted}"
+            );
+            assert_eq!(count, 1);
+        }
+    }
+
+    #[test]
+    fn unicode_whitespace_separates_adjacent_urls() {
+        let input = "https://a/p\u{00A0}https://alice:hunter2@b/x";
+        let (redacted, count) = redact_presigned_urls(input);
+        assert_eq!(redacted, "https://a/p\u{00A0}https://[REDACTED]@b/x");
+        assert_eq!(count, 1);
+    }
+
+    #[test]
+    fn nested_json_escaped_urls_are_redacted_at_multiple_levels() {
+        let input = r#"{"output_json":"{\"download\":\"https:\\/\\/bucket.oss-cn-beijing.aliyuncs.com\\/shot3.mp4?OSSAccessKeyId=LTAI5tXXXX\\u0026Signature=abc%2Fdef%3D\"}"}"#;
+        let once = redact_credential_text(input);
+        let twice = redact_credential_text(&once);
+        assert_eq!(once, twice);
+        assert!(!once.contains("LTAI5tXXXX"), "{once}");
+        assert!(!once.contains("abc%2Fdef%3D"), "{once}");
+        let outer: serde_json::Value = serde_json::from_str(&once).expect("outer json");
+        let inner: serde_json::Value =
+            serde_json::from_str(outer["output_json"].as_str().expect("inner string"))
+                .expect("inner json");
+        let url = inner["download"].as_str().expect("download");
+        assert!(url.contains("OSSAccessKeyId=[REDACTED]"), "{url}");
+        assert!(url.contains("Signature=[REDACTED]"), "{url}");
     }
 
     #[test]
@@ -321,12 +369,29 @@ fn url_scheme_len_at(bytes: &[u8], index: usize) -> Option<usize> {
     }
 }
 
-fn is_url_delimiter_byte(byte: u8) -> bool {
-    byte.is_ascii_whitespace()
-        || matches!(
-            byte,
-            b'}' | b')' | b'"' | b'\'' | b'<' | b'>' | b'`' | b'\\'
-        )
+fn is_url_delimiter_char(ch: char) -> bool {
+    ch.is_whitespace() || matches!(ch, '}' | ')' | '"' | '\'' | '<' | '>' | '`' | '\\')
+}
+
+fn char_at(bytes: &[u8], index: usize) -> Option<(char, usize)> {
+    let first = *bytes.get(index)?;
+    if first < 0x80 {
+        return Some((first as char, 1));
+    }
+    let width = if first & 0xE0 == 0xC0 {
+        2
+    } else if first & 0xF0 == 0xE0 {
+        3
+    } else if first & 0xF8 == 0xF0 {
+        4
+    } else {
+        return None;
+    };
+    let slice = bytes.get(index..index + width)?;
+    std::str::from_utf8(slice)
+        .ok()
+        .and_then(|text| text.chars().next())
+        .map(|ch| (ch, width))
 }
 
 fn find_next_url_start(bytes: &[u8], from: usize) -> Option<usize> {
@@ -358,13 +423,13 @@ fn ascii_lowercase(bytes: &[u8]) -> Vec<u8> {
     bytes.iter().map(u8::to_ascii_lowercase).collect()
 }
 
-fn join_query_pairs(pairs: &[Vec<u8>]) -> Vec<u8> {
-    let mut joined = Vec::with_capacity(pairs.iter().map(Vec::len).sum::<usize>() + pairs.len());
-    for (index, pair) in pairs.iter().enumerate() {
-        if index > 0 {
-            joined.push(b'&');
-        }
+fn join_query_pairs_with_separators(pairs: &[(Vec<u8>, u8)]) -> Vec<u8> {
+    let mut joined = Vec::with_capacity(pairs.iter().map(|(pair, _)| pair.len() + 1).sum());
+    for (pair, separator) in pairs {
         joined.extend_from_slice(pair);
+        if *separator != 0 {
+            joined.push(*separator);
+        }
     }
     joined
 }
@@ -412,14 +477,22 @@ fn redact_single_url_bytes(url: &[u8], depth: usize) -> (Vec<u8>, usize) {
     };
     let mut redacted_query: Option<Vec<u8>> = None;
     if let Some(query) = query {
-        let has_azure_sig = query.split(|byte| *byte == b'&').any(|pair| {
-            split_once_byte(pair, b'=').is_some_and(|(key, _)| {
-                key.eq_ignore_ascii_case(b"sig")
-            })
+        let mut raw_pairs: Vec<(Vec<u8>, u8)> = Vec::new();
+        let mut pair_start = 0usize;
+        for (index, byte) in query.iter().enumerate() {
+            if matches!(byte, b'&' | b';' | b',') {
+                raw_pairs.push((query[pair_start..index].to_vec(), *byte));
+                pair_start = index + 1;
+            }
+        }
+        raw_pairs.push((query[pair_start..].to_vec(), 0));
+        let has_azure_sig = raw_pairs.iter().any(|(pair, _)| {
+            split_once_byte(pair, b'=')
+                .is_some_and(|(key, _)| key.eq_ignore_ascii_case(b"sig"))
         });
         let mut changed = false;
-        let mut pairs: Vec<Vec<u8>> = Vec::new();
-        for pair in query.split(|byte| *byte == b'&') {
+        let mut pairs: Vec<(Vec<u8>, u8)> = Vec::new();
+        for (pair, separator) in &raw_pairs {
             let mut replaced = false;
             if let Some((raw_key, value)) = split_once_byte(pair, b'=') {
                 let key = ascii_lowercase(raw_key);
@@ -435,7 +508,7 @@ fn redact_single_url_bytes(url: &[u8], depth: usize) -> (Vec<u8>, usize) {
                     replacement.extend_from_slice(raw_key);
                     replacement.push(b'=');
                     replacement.extend_from_slice(REDACTED.as_bytes());
-                    pairs.push(replacement);
+                    pairs.push((replacement, *separator));
                     count += 1;
                     changed = true;
                     replaced = true;
@@ -446,7 +519,7 @@ fn redact_single_url_bytes(url: &[u8], depth: usize) -> (Vec<u8>, usize) {
                         replacement.extend_from_slice(raw_key);
                         replacement.push(b'=');
                         replacement.extend_from_slice(&nested);
-                        pairs.push(replacement);
+                        pairs.push((replacement, *separator));
                         count += nested_count;
                         changed = true;
                         replaced = true;
@@ -454,11 +527,11 @@ fn redact_single_url_bytes(url: &[u8], depth: usize) -> (Vec<u8>, usize) {
                 }
             }
             if !replaced {
-                pairs.push(pair.to_vec());
+                pairs.push((pair.clone(), *separator));
             }
         }
         if changed {
-            redacted_query = Some(join_query_pairs(&pairs));
+            redacted_query = Some(join_query_pairs_with_separators(&pairs));
         }
     }
     let mut out = Vec::with_capacity(url.len() + 32);
@@ -487,8 +560,14 @@ fn redact_presigned_urls_bytes_depth(bytes: &[u8], depth: usize) -> (Vec<u8>, us
     let mut count = 0usize;
     while let Some(start) = find_next_url_start(bytes, search) {
         let mut end = start;
-        while end < bytes.len() && !is_url_delimiter_byte(bytes[end]) {
-            end += 1;
+        while end < bytes.len() {
+            let Some((ch, width)) = char_at(bytes, end) else {
+                break;
+            };
+            if is_url_delimiter_char(ch) {
+                break;
+            }
+            end += width;
         }
         if end <= start {
             break;
