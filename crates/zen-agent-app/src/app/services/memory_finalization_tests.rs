@@ -203,6 +203,7 @@ fn v024_t23_model_has_no_second_importance_producer() -> Result<()> {
                                 scopes: vec!["USER".into()],
                                 limit: 1,
                                 min_score: None,
+                                external_scope: None,
                                 char_budget: 4096,
                             },
                         )
@@ -479,6 +480,133 @@ fn memory_remember_user_memory_invokes_store_once_and_propagates_error() -> Resu
         })?
         .join()
         .expect("memory write test panicked")
+}
+
+#[test]
+fn memory_recall_isolates_external_scopes_and_includes_unscoped_preferences() -> Result<()> {
+    std::thread::Builder::new()
+        .stack_size(16 * 1024 * 1024)
+        .spawn(|| -> Result<()> {
+            tokio::runtime::Builder::new_multi_thread()
+                .enable_all()
+                .thread_stack_size(16 * 1024 * 1024)
+                .build()?
+                .block_on(Box::pin(async {
+                    let dir = tempfile::tempdir()?;
+                    let app = crate::RuntimeBuilder::sqlite_defaults()
+                        .with_database_url(
+                            format!("sqlite://{}", dir.path().join("state.db").display())
+                                .replace('\\', "/"),
+                        )
+                        .with_workspace_root(dir.path().join("workspace"))
+                        .build()
+                        .await?;
+                    let session = app.session().start_session().await?;
+                    let service = app.architecture().memory_service().clone();
+                    let workspace_id = session.workspace_id.clone();
+
+                    let unscoped = service
+                        .remember_workspace_memory_with_metadata(
+                            workspace_id.clone(),
+                            "Unscoped preference".into(),
+                            "scopeisolationtoken preference".into(),
+                            MemoryAuthorityLevel::AdvisoryPreference,
+                            None,
+                        )
+                        .await?;
+                    let project_a = service
+                        .remember_workspace_memory_with_metadata(
+                            workspace_id.clone(),
+                            "Project alpha snapshot".into(),
+                            "scopeisolationtoken alpha".into(),
+                            MemoryAuthorityLevel::VerifiedSnapshot,
+                            Some("project:a".into()),
+                        )
+                        .await?;
+                    let project_b = service
+                        .remember_workspace_memory_with_metadata(
+                            workspace_id.clone(),
+                            "Project beta snapshot".into(),
+                            "scopeisolationtoken beta".into(),
+                            MemoryAuthorityLevel::VerifiedSnapshot,
+                            Some("project:b".into()),
+                        )
+                        .await?;
+                    assert!(service
+                        .remember_workspace_memory_with_metadata(
+                            workspace_id.clone(),
+                            "Invalid scope".into(),
+                            "scopeisolationtoken invalid".into(),
+                            MemoryAuthorityLevel::VerifiedSnapshot,
+                            Some("../escape".into()),
+                        )
+                        .await
+                        .is_err());
+
+                    let recall = |external_scope: Option<String>| {
+                        let service = service.clone();
+                        let workspace_id = workspace_id.clone();
+                        let session_id = session.session_id.clone();
+                        async move {
+                            service
+                                .recall_memory_on_demand(MemoryOnDemandRecallInput {
+                                    workspace_id,
+                                    session_id: Some(session_id),
+                                    query_text: "scopeisolationtoken".into(),
+                                    scopes: vec!["WORKSPACE".into()],
+                                    limit: 10,
+                                    min_score: Some(1),
+                                    char_budget: 4096,
+                                    external_scope,
+                                })
+                                .await
+                        }
+                    };
+
+                    let scoped = recall(Some("project:a".into())).await?;
+                    let mut scoped_ids: Vec<String> = scoped
+                        .citations
+                        .iter()
+                        .map(|citation| citation.memory_id.clone())
+                        .collect();
+                    scoped_ids.sort();
+                    let mut expected_a = vec![
+                        unscoped.memory_id.clone(),
+                        project_a.memory_id.clone(),
+                    ];
+                    expected_a.sort();
+                    assert_eq!(scoped_ids, expected_a);
+                    assert!(!scoped_ids.contains(&project_b.memory_id));
+
+                    let unscoped_only = recall(None).await?;
+                    let unscoped_ids: Vec<String> = unscoped_only
+                        .citations
+                        .iter()
+                        .map(|citation| citation.memory_id.clone())
+                        .collect();
+                    assert_eq!(unscoped_ids, vec![unscoped.memory_id.clone()]);
+                    assert!(!unscoped_ids.contains(&project_a.memory_id));
+                    assert!(!unscoped_ids.contains(&project_b.memory_id));
+
+                    let other_project = recall(Some("project:b".into())).await?;
+                    let mut expected_b = vec![
+                        unscoped.memory_id.clone(),
+                        project_b.memory_id.clone(),
+                    ];
+                    expected_b.sort();
+                    let mut other_ids: Vec<String> = other_project
+                        .citations
+                        .iter()
+                        .map(|citation| citation.memory_id.clone())
+                        .collect();
+                    other_ids.sort();
+                    assert_eq!(other_ids, expected_b);
+                    assert!(!other_ids.contains(&project_a.memory_id));
+                    Ok(())
+                }))
+        })?
+        .join()
+        .expect("memory external scope isolation test panicked")
 }
 
 #[test]

@@ -411,7 +411,7 @@ pub use memory::{
     MemoryRecallScoreBreakdown, MemoryRecallStateRate, MemoryRecallZeroMatchBucket, MemoryRecord,
     MemoryRuntimeState, MemoryScope, MemoryVectorCandidate, MemoryVectorIndexScope,
     MemoryVectorIndexState, MemoryVectorQueryContext, MemoryZeroMatchBucketRate,
-    validate_external_scope, MAX_EXTERNAL_SCOPE_BYTES,
+    validate_external_scope, external_scope_matches, MAX_EXTERNAL_SCOPE_BYTES,
     VectorCandidateReadiness,
 };
 pub use memory_recall::{

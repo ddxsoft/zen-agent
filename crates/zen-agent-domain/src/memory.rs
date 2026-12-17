@@ -133,6 +133,16 @@ pub fn validate_external_scope(value: &str) -> Result<()> {
     Ok(())
 }
 
+/// Returns whether a record with `record_scope` is visible to a recall bound
+/// to `query_scope`. Unscoped queries only see unscoped records; a scoped
+/// query sees unscoped preferences plus records bound to that exact scope.
+pub fn external_scope_matches(record_scope: Option<&str>, query_scope: Option<&str>) -> bool {
+    match query_scope {
+        None => record_scope.is_none(),
+        Some(scope) => record_scope.is_none() || record_scope == Some(scope),
+    }
+}
+
 /// Trusted per-query policy and actual provider transport, never model JSON.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MemoryVectorQueryContext {

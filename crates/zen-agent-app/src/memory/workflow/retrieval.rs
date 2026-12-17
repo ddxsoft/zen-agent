@@ -49,9 +49,21 @@ pub fn plan_legacy_hybrid_memory_recall(input: HybridRecallPlannerInput) -> Memo
     let records_by_id = input
         .candidate_records
         .into_iter()
+        .filter(|record| {
+            zen_agent_domain::external_scope_matches(
+                record.external_scope.as_deref(),
+                input.query.external_scope.as_deref(),
+            )
+        })
         .map(|record| (record.memory_id.clone(), record))
         .collect::<HashMap<_, _>>();
     let mut results = input.fts_outcome.results;
+    results.retain(|result| {
+        zen_agent_domain::external_scope_matches(
+            result.record.external_scope.as_deref(),
+            input.query.external_scope.as_deref(),
+        )
+    });
     for candidate in vector_candidates {
         if candidate.score < input.query.min_score.unwrap_or(1) {
             continue;

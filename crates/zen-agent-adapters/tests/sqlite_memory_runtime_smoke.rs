@@ -279,6 +279,113 @@ async fn raw_recall_lexical_channels_enforce_scope_and_exclude_scope_boost() -> 
 }
 
 #[tokio::test]
+async fn memory_external_scope_isolates_all_recall_channels_and_listing() -> Result<()> {
+    let store = SqliteRuntimeStateStore::connect(&temp_sqlite_database_url("external-scope"))
+        .await?;
+    let mut unscoped = make_workspace_memory("default", "scope signal", "scope signal shared body");
+    unscoped.authority_level = zen_agent_domain::MemoryAuthorityLevel::AdvisoryPreference;
+    let mut project_a =
+        make_workspace_memory("default", "scope alpha", "scope signal shared body");
+    project_a.authority_level = zen_agent_domain::MemoryAuthorityLevel::VerifiedSnapshot;
+    project_a.external_scope = Some("project:a".to_owned());
+    let mut project_b =
+        make_workspace_memory("default", "scope beta", "scope signal shared body");
+    project_b.authority_level = zen_agent_domain::MemoryAuthorityLevel::VerifiedSnapshot;
+    project_b.external_scope = Some("project:b".to_owned());
+    for memory in [&unscoped, &project_a, &project_b] {
+        store.create_memory(memory.clone()).await?;
+    }
+
+    let mut query = raw_recall_query(16, 0);
+    query.prompt = "scope signal".to_owned();
+
+    let mut unscoped_query = query.clone();
+    unscoped_query.external_scope = None;
+    let unscoped_request = RecallChannelRequest::for_query(unscoped_query.clone());
+    let unscoped_keyword = store
+        .load_keyword_recall_channel(unscoped_request.clone())
+        .await?;
+    assert_eq!(unscoped_keyword.hits.len(), 1);
+    assert_eq!(unscoped_keyword.hits[0].identity.0, unscoped.memory_id);
+    let unscoped_fts = store.load_fts_recall_channel(unscoped_request).await?;
+    assert_eq!(unscoped_fts.hits.len(), 1);
+    assert_eq!(unscoped_fts.hits[0].identity.0, unscoped.memory_id);
+    let unscoped_recall = store
+        .recall_memories_for_context(unscoped_query.clone())
+        .await?;
+    assert_eq!(unscoped_recall.len(), 1);
+    assert_eq!(unscoped_recall[0].record.memory_id, unscoped.memory_id);
+    let unscoped_listed = store
+        .list_memories_for_context_scoped("default", None, None)
+        .await?;
+    assert_eq!(unscoped_listed.len(), 1);
+    assert_eq!(unscoped_listed[0].memory_id, unscoped.memory_id);
+    let default_listed = store
+        .list_memories_for_context("default", None)
+        .await?;
+    assert_eq!(default_listed.len(), 1);
+    assert_eq!(default_listed[0].memory_id, unscoped.memory_id);
+
+    let mut scoped_query = query;
+    scoped_query.external_scope = Some("project:a".to_owned());
+    let scoped_request = RecallChannelRequest::for_query(scoped_query.clone());
+    let scoped_keyword = store
+        .load_keyword_recall_channel(scoped_request.clone())
+        .await?;
+    let mut keyword_ids: Vec<_> = scoped_keyword
+        .hits
+        .iter()
+        .map(|hit| hit.identity.0 .0.to_string())
+        .collect();
+    keyword_ids.sort();
+    let mut expected_ids = vec![unscoped.memory_id.0.to_string(), project_a.memory_id.0.to_string()];
+    expected_ids.sort();
+    assert_eq!(keyword_ids, expected_ids);
+    let scoped_fts = store.load_fts_recall_channel(scoped_request).await?;
+    let mut fts_ids: Vec<_> = scoped_fts
+        .hits
+        .iter()
+        .map(|hit| hit.identity.0 .0.to_string())
+        .collect();
+    fts_ids.sort();
+    assert_eq!(fts_ids, expected_ids);
+    let scoped_recall = store
+        .recall_memories_for_context(scoped_query.clone())
+        .await?;
+    let mut recall_ids: Vec<_> = scoped_recall
+        .iter()
+        .map(|result| result.record.memory_id.0.to_string())
+        .collect();
+    recall_ids.sort();
+    assert_eq!(recall_ids, expected_ids);
+    let scoped_listed = store
+        .list_memories_for_context_scoped("default", None, Some("project:a"))
+        .await?;
+    let mut listed_ids: Vec<_> = scoped_listed
+        .iter()
+        .map(|record| record.memory_id.0.to_string())
+        .collect();
+    listed_ids.sort();
+    assert_eq!(listed_ids, expected_ids);
+    assert!(!listed_ids.contains(&project_b.memory_id.0.to_string()));
+    let identities = vec![
+        zen_agent_domain::MemoryIdentity(unscoped.memory_id.clone()),
+        zen_agent_domain::MemoryIdentity(project_a.memory_id.clone()),
+        zen_agent_domain::MemoryIdentity(project_b.memory_id.clone()),
+    ];
+    let resolved = store
+        .resolve_recall_records(&scoped_query, &identities)
+        .await?;
+    let mut resolved_ids: Vec<_> = resolved
+        .iter()
+        .map(|record| record.memory_id.0.to_string())
+        .collect();
+    resolved_ids.sort();
+    assert_eq!(resolved_ids, expected_ids);
+    Ok(())
+}
+
+#[tokio::test]
 async fn raw_recall_keyword_reports_payload_cap_and_fts_caps_at_128() -> Result<()> {
     let store = SqliteRuntimeStateStore::connect(&temp_sqlite_database_url("raw-caps")).await?;
     for index in 0..129 {

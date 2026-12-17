@@ -1025,7 +1025,7 @@ mod tests {
         }
         async fn list_sessions(
             &self,
-            _query: SessionListQuery,
+            _query: zen_agent_ports::SessionListQuery,
         ) -> Result<Vec<zen_agent_domain::SessionRecord>> {
             Ok(Vec::new())
         }

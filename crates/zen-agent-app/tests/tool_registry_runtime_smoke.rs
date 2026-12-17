@@ -273,6 +273,7 @@ async fn on_demand_recall_uses_service_owned_importance_breakdown() -> Result<()
             scopes: vec!["USER".to_owned(), "WORKSPACE".to_owned()],
             limit: 2,
             min_score: Some(1),
+            external_scope: None,
             char_budget: 128,
         })
         .await?;

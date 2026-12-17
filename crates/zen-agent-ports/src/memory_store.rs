@@ -98,7 +98,29 @@ pub trait MemoryStorePort: Send + Sync {
         &self,
         workspace_id: &str,
         session_id: Option<&SessionId>,
-    ) -> Result<Vec<MemoryRecord>>;
+    ) -> Result<Vec<MemoryRecord>> {
+        self.list_memories_for_context_scoped(workspace_id, session_id, None)
+            .await
+    }
+    async fn list_memories_for_context_scoped(
+        &self,
+        workspace_id: &str,
+        session_id: Option<&SessionId>,
+        external_scope: Option<&str>,
+    ) -> Result<Vec<MemoryRecord>> {
+        let records = self
+            .list_memories_for_context(workspace_id, session_id)
+            .await?;
+        Ok(records
+            .into_iter()
+            .filter(|record| {
+                zen_agent_domain::external_scope_matches(
+                    record.external_scope.as_deref(),
+                    external_scope,
+                )
+            })
+            .collect())
+    }
     async fn list_user_memories_by_title_prefix(
         &self,
         workspace_id: &str,

@@ -298,6 +298,7 @@ async fn semantic_product_real_recall_retains_gates_and_shares_auto_on_demand_in
                 scopes: vec!["WORKSPACE".into()],
                 limit: 5,
                 min_score: Some(1),
+                external_scope: None,
                 char_budget: 8192,
             })
             .await?;

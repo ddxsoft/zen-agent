@@ -17,6 +17,7 @@ fn on_demand_recall_input(query_text: &str) -> MemoryOnDemandRecallInput {
         scopes: vec!["USER".to_owned(), "WORKSPACE".to_owned()],
         limit: 1,
         min_score: Some(1),
+        external_scope: None,
         char_budget: 64,
     }
 }
@@ -1139,6 +1140,7 @@ async fn importance_boost_reranks_only_admitted_recall_results() -> Result<()> {
             scopes: vec!["USER".to_owned(), "WORKSPACE".to_owned()],
             limit: 2,
             min_score: Some(1),
+            external_scope: None,
             char_budget: 128,
         })
         .await?;

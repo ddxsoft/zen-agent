@@ -3026,6 +3026,7 @@ mod t4_dependency_composition_tests {
             scopes: vec!["WORKSPACE".into()],
             limit: 5,
             min_score: Some(1),
+            external_scope: None,
             char_budget: 8192,
         };
         let before_query = embedding.calls.load(Ordering::SeqCst);

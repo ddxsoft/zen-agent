@@ -441,6 +441,7 @@ fn v024_t22_operator_projection_never_contains_body() -> Result<()> {
                 scopes: vec!["USER".into()],
                 limit: 5,
                 min_score: None,
+                external_scope: None,
                 char_budget: 4096,
             })
             .await?;
@@ -784,6 +785,7 @@ fn v024_t21_revocation_and_denial_are_not_unavailable() -> Result<()> {
                 scopes: vec!["USER".into()],
                 limit: 5,
                 min_score: None,
+                external_scope: None,
                 char_budget: 4096,
             })
             .await;
