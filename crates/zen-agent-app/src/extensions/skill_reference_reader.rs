@@ -633,4 +633,113 @@ mod tests {
         let json = serde_json::to_string(&exec.result).expect("serialize");
         assert!(json.len() <= MAX_SKILL_REFERENCE_RESULT_BYTES);
     }
+
+    #[tokio::test]
+    async fn contract_layout_reads_allowlisted_references_and_rejects_other_root_files() {
+        let dir = tempfile::tempdir().expect("dir");
+        let skills = dir.path().join("skills");
+        let pkg_dir = skills.join("quality-reviewer");
+        std::fs::create_dir_all(&pkg_dir).expect("mkdir");
+        std::fs::write(
+            pkg_dir.join("SKILL.md"),
+            "---\nname: quality-reviewer\ndescription: Review shots\nversion: 0.8.0\ncategory: production\n---\n\n# Quality Reviewer\n",
+        )
+        .expect("skill md");
+        let contract_files = [
+            (
+                "input.schema.json",
+                r#"{"type":"object","properties":{"shot":{"type":"string"}}}"#,
+            ),
+            (
+                "output.schema.json",
+                r#"{"type":"object","required":["verdict"]}"#,
+            ),
+            ("examples.json", r#"[{"id":"ex1","verdict":"pass"}]"#),
+        ];
+        for (path, content) in contract_files {
+            std::fs::write(pkg_dir.join(path), content).expect("contract");
+        }
+        for (path, content) in [
+            (".env", "SECRET=1"),
+            ("secret.json", r#"{"token":"do-not-leak"}"#),
+            ("run.ps1", "Write-Host hi"),
+        ] {
+            std::fs::write(pkg_dir.join(path), content).expect("other");
+        }
+
+        let catalog = FilesystemSkillCatalog::new(dir.path().join("profile"), skills);
+        let pkg = catalog
+            .get_skill_package("quality-reviewer")
+            .await
+            .expect("scan")
+            .expect("package");
+        assert_eq!(pkg.scan.verdict, SkillPackageScanVerdict::Allow);
+        assert!(pkg.is_attachable);
+
+        let sid = Uuid::new_v4().to_string();
+        let read = |relative_path: &str| {
+            ReadSkillReferenceRequest {
+                session_id: sid.clone(),
+                skill_name: "quality-reviewer".to_owned(),
+                relative_path: relative_path.to_owned(),
+                task_id: None,
+                tool_call_id: None,
+            }
+            .validate()
+            .expect("valid request")
+        };
+
+        for (path, content) in contract_files {
+            let exec = read_skill_reference_with_catalog(
+                &catalog,
+                &pkg,
+                SkillPreviewPosture::Ready,
+                false,
+                &read(path),
+                OffsetDateTime::now_utc(),
+            )
+            .await
+            .expect("allowlisted contract read");
+            assert_eq!(exec.result.contract_kind, "skill_reference/v1");
+            assert_eq!(exec.result.kind, "reference");
+            assert_eq!(exec.result.relative_path, path);
+            assert_eq!(exec.result.content, content);
+            assert_eq!(
+                exec.result.content_digest,
+                format!("sha256:{:x}", Sha256::digest(content.as_bytes()))
+            );
+            assert!(!exec.result.truncated);
+        }
+
+        for path in [".env", "secret.json", "run.ps1"] {
+            let err = read_skill_reference_with_catalog(
+                &catalog,
+                &pkg,
+                SkillPreviewPosture::Ready,
+                false,
+                &read(path),
+                OffsetDateTime::now_utc(),
+            )
+            .await
+            .expect_err("other root files must be rejected");
+            assert_eq!(
+                err.reason_code(),
+                "skill.reference_not_allowed",
+                "path={path}"
+            );
+        }
+
+        std::fs::remove_file(pkg_dir.join("output.schema.json")).expect("remove");
+        let err = read_skill_reference_with_catalog(
+            &catalog,
+            &pkg,
+            SkillPreviewPosture::Ready,
+            false,
+            &read("output.schema.json"),
+            OffsetDateTime::now_utc(),
+        )
+        .await
+        .expect_err("deleted contract must be unavailable");
+        assert_eq!(err.reason_code(), "skill.reference_unavailable");
+    }
 }

@@ -1256,6 +1256,90 @@ async fn e2e_skill_references_read_and_escape_rejection() -> Result<()> {
     Ok(())
 }
 
+#[tokio::test]
+async fn e2e_skill_reference_animation_contract_layout_reads_allowlisted_and_rejects_other_root_files(
+) -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let skills_root = dir.path().join("skills");
+    let pkg_dir = skills_root.join("quality-reviewer");
+    std::fs::create_dir_all(&pkg_dir)?;
+    std::fs::write(
+        pkg_dir.join("SKILL.md"),
+        "---\nname: quality-reviewer\ndescription: Review shots\nversion: 0.8.0\ncategory: production\n---\n\nRead [input](input.schema.json), [output](output.schema.json) and [examples](examples.json).\n",
+    )?;
+    let contract_files = [
+        (
+            "input.schema.json",
+            r#"{"type":"object","properties":{"shot":{"type":"string"}}}"#,
+        ),
+        (
+            "output.schema.json",
+            r#"{"type":"object","required":["verdict"]}"#,
+        ),
+        ("examples.json", r#"[{"id":"ex1","verdict":"pass"}]"#),
+    ];
+    for (path, content) in contract_files {
+        std::fs::write(pkg_dir.join(path), content)?;
+    }
+    for (path, content) in [
+        (".env", "SECRET=1"),
+        ("secret.json", r#"{"token":"do-not-leak"}"#),
+        ("run.ps1", "Write-Host hi"),
+    ] {
+        std::fs::write(pkg_dir.join(path), content)?;
+    }
+
+    let app = build_personal_native_app_with_store(
+        &dir.path().join("runtime.sqlite3"),
+        &dir.path().join("profile"),
+        &dir.path().join("workspace"),
+        Some(&skills_root),
+        InMemoryProtectedSecretBackend::default(),
+    )
+    .await?;
+    let session = app.session().start_session().await?;
+    app.attach_session_skill_direct_for_test(AttachSessionSkillDirectRequest {
+        session_id: session.session_id.clone(),
+        skill_name: "quality-reviewer".to_owned(),
+        expected_revision: 0,
+        operator_source: SessionSkillOperatorSource::Api,
+    })
+    .await?;
+
+    for (path, content) in contract_files {
+        let read = run_read_ref(&app, &session.session_id, "quality-reviewer", path).await?;
+        assert_eq!(read["contract_kind"], "skill_reference/v1");
+        assert_eq!(read["kind"], "reference");
+        assert_eq!(read["relative_path"], path);
+        assert_eq!(read["content"], content);
+        assert_eq!(
+            read["content_digest"],
+            format!("sha256:{:x}", Sha256::digest(content.as_bytes()))
+        );
+        assert_eq!(read["truncated"], false);
+    }
+
+    for path in [".env", "secret.json", "run.ps1"] {
+        let denied = run_read_ref(&app, &session.session_id, "quality-reviewer", path).await?;
+        assert_eq!(denied["state"], "degraded", "path={path}");
+        assert_eq!(
+            denied["reason_code"], "skill.reference_not_allowed",
+            "path={path}"
+        );
+        assert!(!denied.to_string().contains("do-not-leak"), "path={path}");
+    }
+
+    // Removing a scanned contract invalidates the attachment content identity;
+    // the re-read must fail closed without serving stale or other content.
+    std::fs::remove_file(pkg_dir.join("output.schema.json"))?;
+    let missing =
+        run_read_ref(&app, &session.session_id, "quality-reviewer", "output.schema.json").await?;
+    assert_eq!(missing["state"], "degraded");
+    assert_eq!(missing["reason_code"], "skill.reference_not_allowed");
+    assert!(missing["content"].is_null());
+    Ok(())
+}
+
 async fn run_read_ref(
     app: &ZenAgentApp,
     session_id: &str,
