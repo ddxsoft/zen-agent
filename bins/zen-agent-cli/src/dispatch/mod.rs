@@ -321,6 +321,7 @@ pub async fn run_cli_typed_with_control(
                 | ProgramCommand::ValidateSchema { json: true, .. }
                 | ProgramCommand::Doctor { json: true, .. }
         ) | CanonicalCommand::Ops(OpsCommand::CompatBundle { json: true, .. })
+            | CanonicalCommand::Skill(SkillCommand::Eval { json: true, .. })
     ) && explicit_output.is_none()
         && !json
     {
@@ -408,6 +409,13 @@ pub async fn run_cli_typed_with_control(
     {
         let resolved_profile = profile_dir.unwrap_or_else(crate::config::default_profile_dir);
         let result = program::dispatch_local(&resolved_profile, cmd).await;
+        return RootExecution::command(result, output, color);
+    }
+    if let CanonicalCommand::Skill(cmd @ SkillCommand::Eval { .. }) = canonical {
+        let resolved_profile = profile_dir
+            .clone()
+            .unwrap_or_else(crate::config::default_profile_dir);
+        let result = skills::dispatch_local_skill_eval(&resolved_profile, cmd).await;
         return RootExecution::command(result, output, color);
     }
     let explicit_endpoint = endpoint.is_some()

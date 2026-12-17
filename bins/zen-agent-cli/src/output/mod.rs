@@ -4954,6 +4954,70 @@ pub fn format_program_doctor_json(
     crate::output::success_envelope(serde_json::to_value(report)?)
 }
 
+pub fn format_skill_eval_report(report: &zen_agent_domain::SkillEvalReport) -> String {
+    let mode = match report.mode {
+        zen_agent_domain::SkillEvalMode::ContractOnly => "contract_only",
+        zen_agent_domain::SkillEvalMode::Predictions => "predictions",
+        zen_agent_domain::SkillEvalMode::LiveModel => "live_model",
+    };
+    let mut output = format!(
+        "skill_eval: schema_version={} mode={} skill={} version={} generated_at={}\n",
+        report.schema_version,
+        mode,
+        report.skill.name,
+        report.skill.version,
+        report.generated_at
+    );
+    if let Some(manifest) = report.skill.manifest_sha256.as_deref() {
+        output.push_str(&format!("manifest_sha256: {manifest}\n"));
+    }
+    if let Some(model) = report.model.as_ref() {
+        output.push_str(&format!(
+            "model: provider={} model={}\n",
+            model.provider, model.model
+        ));
+    }
+    output.push_str(&format!(
+        "summary: total={} passed={} failed={} schema_valid={} assertion_passed={} pass_rate_bps={} total_tokens={} total_latency_ms={}\n",
+        report.summary.total_cases,
+        report.summary.passed_cases,
+        report.summary.failed_cases,
+        report.summary.schema_valid_cases,
+        report.summary.assertion_passed_cases,
+        report.summary.pass_rate_bps,
+        report.summary.total_tokens,
+        report.summary.total_latency_ms,
+    ));
+    for case in &report.cases {
+        output.push_str(&format!(
+            "case: {} passed={} input_schema_valid={} output_schema_valid={} assertions_passed={} assertions_failed={} latency_ms={} total_tokens={}\n",
+            case.name,
+            case.passed,
+            case.input_schema_valid,
+            case.output_schema_valid,
+            case.assertions_passed,
+            case.assertions_failed,
+            case.latency_ms,
+            case.total_tokens,
+        ));
+        for reason in &case.failure_reasons {
+            output.push_str(&format!("  failure: {reason}\n"));
+        }
+    }
+    if let Some(diff) = report.baseline_diff.as_ref() {
+        output.push_str(&format!(
+            "baseline_diff: regressed_cases={} fixed_cases={} pass_rate_delta_bps={} token_delta={} latency_delta_ms={} manifest_changed={}\n",
+            diff.regressed_cases.join(","),
+            diff.fixed_cases.join(","),
+            diff.pass_rate_delta_bps,
+            diff.token_delta,
+            diff.latency_delta_ms,
+            diff.manifest_changed,
+        ));
+    }
+    output
+}
+
 pub fn format_ops_metrics(report: &client::OpsMetricsReport) -> String {
     let filter = &report.filter;
     let mut output = format!(

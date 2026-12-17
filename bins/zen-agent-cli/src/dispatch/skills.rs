@@ -1,3 +1,5 @@
+use std::path::{Path, PathBuf};
+
 use anyhow::Result;
 
 use crate::args::{
@@ -20,6 +22,7 @@ pub(crate) fn route(command: &SkillCommand) -> DispatchRoute {
         SkillCommand::Candidates { .. } => "candidates",
         SkillCommand::LearningIntents { .. } => "learning-intents",
         SkillCommand::Lifecycle { .. } => "lifecycle",
+        SkillCommand::Eval { .. } => "eval",
         SkillCommand::Extensions => "extensions",
     };
     DispatchRoute::new("skill", action)
@@ -101,6 +104,13 @@ pub(crate) async fn dispatch_typed(
         SkillCommand::Lifecycle { command } => {
             dispatch_lifecycle(context.client.endpoint().to_owned(), command).await
         }
+        command @ SkillCommand::Eval { .. } => {
+            let profile_dir = context
+                .profile_dir
+                .clone()
+                .unwrap_or_else(crate::config::default_profile_dir);
+            dispatch_local_skill_eval(&profile_dir, command).await
+        }
         SkillCommand::Extensions => super::rendered_outcome(
             crate::run_extensions_command(context.client.endpoint().to_owned()).await,
         ),
@@ -112,6 +122,159 @@ pub(crate) async fn dispatch(context: &CommandContext, command: SkillCommand) ->
         .await
         .map(|_| ())
         .map_err(anyhow::Error::new)
+}
+
+pub(crate) async fn dispatch_local_skill_eval(
+    profile_dir: &Path,
+    command: SkillCommand,
+) -> CommandResult {
+    let SkillCommand::Eval {
+        target,
+        dataset,
+        predictions,
+        baseline,
+        live_model,
+        provider: _,
+        model: _,
+        max_cases: _,
+        write_report,
+        fail_on_regression,
+        json: _,
+    } = command
+    else {
+        unreachable!("dispatch_local_skill_eval only handles skill eval");
+    };
+    if live_model {
+        return Err(CliError::usage(
+            "SKILL_EVAL_LIVE_MODEL_UNSUPPORTED",
+            "--live-model is not wired in this milestone",
+        ));
+    }
+    let package_dir = resolve_skill_eval_target(&target, profile_dir)?;
+    let report = zen_agent_adapters::skill_eval::evaluate_skill_package_offline(
+        &package_dir,
+        dataset.as_deref().map(Path::new),
+        predictions.as_deref().map(Path::new),
+        baseline.as_deref().map(Path::new),
+    )
+    .await
+    .map_err(map_skill_eval_error)?;
+    let data = serde_json::to_value(&report).map_err(|_| CliError::output_write_failed())?;
+    if let Some(path) = write_report.as_deref() {
+        write_eval_report_file(Path::new(path), &data)?;
+    }
+    let rendered = crate::output::format_skill_eval_report(&report);
+    if eval_gate_triggered(&report, fail_on_regression) {
+        let failed_cases = report
+            .cases
+            .iter()
+            .filter(|case| !case.passed)
+            .map(|case| {
+                serde_json::json!({
+                    "name": case.name,
+                    "failure_reasons": case.failure_reasons,
+                })
+            })
+            .collect::<Vec<_>>();
+        let regressed_cases = report
+            .baseline_diff
+            .as_ref()
+            .map(|diff| diff.regressed_cases.clone())
+            .unwrap_or_default();
+        let details = serde_json::json!({
+            "schema_version": report.schema_version,
+            "summary": &report.summary,
+            "failed_cases": failed_cases,
+            "regressed_cases": regressed_cases,
+            "baseline_diff": &report.baseline_diff,
+        });
+        return Err(CliError::rejected(
+            "SKILL_EVAL_FAILED",
+            format!(
+                "skill eval gate failed: failed_cases={} regressed_cases={}",
+                report.summary.failed_cases,
+                regressed_cases.len()
+            ),
+        )
+        .with_details(details));
+    }
+    Ok(CommandOutcome::success(CommandPayload::text(
+        data, rendered,
+    )))
+}
+
+fn resolve_skill_eval_target(target: &str, profile_dir: &Path) -> Result<PathBuf, CliError> {
+    let direct = PathBuf::from(target);
+    if direct.is_dir() {
+        return Ok(direct);
+    }
+    let mut candidates = Vec::new();
+    if let Ok(cwd) = std::env::current_dir() {
+        candidates.push(cwd.join("skills").join(target));
+        candidates.push(cwd.join(".zen-agent").join("skills").join(target));
+        candidates.push(cwd.join(target));
+    }
+    candidates.push(profile_dir.join("skills").join(target));
+    candidates.push(profile_dir.join(".zen-agent").join("skills").join(target));
+    for candidate in candidates {
+        if candidate.is_dir() {
+            return Ok(candidate);
+        }
+    }
+    Err(CliError::usage(
+        "SKILL_EVAL_TARGET_NOT_FOUND",
+        format!("skill eval target not found: {target}"),
+    ))
+}
+
+fn map_skill_eval_error(error: zen_agent_adapters::skill_eval::SkillEvalError) -> CliError {
+    match error.code {
+        "skill.eval.package_blocked" | "skill.eval.remote_ref_denied" => {
+            CliError::rejected(error.code, error.message)
+        }
+        _ => CliError::usage(error.code, error.message),
+    }
+}
+
+fn eval_gate_triggered(
+    report: &zen_agent_domain::SkillEvalReport,
+    fail_on_regression: bool,
+) -> bool {
+    if report.summary.failed_cases > 0 {
+        return true;
+    }
+    let Some(diff) = &report.baseline_diff else {
+        return false;
+    };
+    if !diff.regressed_cases.is_empty() {
+        return true;
+    }
+    fail_on_regression
+        && (diff.manifest_changed || diff.pass_rate_delta_bps < 0 || diff.token_delta > 0)
+}
+
+fn write_eval_report_file(path: &Path, data: &serde_json::Value) -> Result<(), CliError> {
+    let write_failed = || {
+        CliError::usage(
+            "SKILL_EVAL_REPORT_WRITE_FAILED",
+            "cannot write the skill eval report file",
+        )
+    };
+    let bytes = serde_json::to_vec_pretty(data).map_err(|_| write_failed())?;
+    if let Some(parent) = path.parent().filter(|parent| !parent.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent).map_err(|_| write_failed())?;
+    }
+    let file_name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or_else(write_failed)?;
+    let temp_path = path.with_file_name(format!(".{file_name}.tmp-{}", std::process::id()));
+    std::fs::write(&temp_path, &bytes).map_err(|_| write_failed())?;
+    if std::fs::rename(&temp_path, path).is_err() {
+        let _ = std::fs::remove_file(&temp_path);
+        return Err(write_failed());
+    }
+    Ok(())
 }
 
 async fn dispatch_catalog(context: &CommandContext, command: SkillsCommand) -> CommandResult {
@@ -643,4 +806,137 @@ async fn dispatch_lifecycle(endpoint: String, command: SkillLifecycleCommand) ->
         }
     };
     super::rendered_outcome(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::{Path, PathBuf};
+
+    fn write_eval_skill(dir: &Path, dir_name: &str, examples: &str) -> PathBuf {
+        let package = dir.join("skills").join(dir_name);
+        std::fs::create_dir_all(&package).expect("create package");
+        std::fs::write(
+            package.join("SKILL.md"),
+            format!(
+                "---\nname: skill.{dir_name}\ndescription: CLI eval fixture.\nversion: 1.0.0\ncategory: workflow\n---\nReturn strict JSON.\n"
+            ),
+        )
+        .expect("write skill");
+        std::fs::write(
+            package.join("input.schema.json"),
+            r#"{"type":"object","properties":{"topic":{"type":"string"}},"required":["topic"],"additionalProperties":false}"#,
+        )
+        .expect("input schema");
+        std::fs::write(
+            package.join("output.schema.json"),
+            r#"{"type":"object","properties":{"status":{"type":"string"}},"required":["status"],"additionalProperties":false}"#,
+        )
+        .expect("output schema");
+        std::fs::write(package.join("examples.json"), examples).expect("examples");
+        package
+    }
+
+    fn eval_command(target: &Path) -> SkillCommand {
+        SkillCommand::Eval {
+            target: target.to_string_lossy().into_owned(),
+            dataset: None,
+            predictions: None,
+            baseline: None,
+            live_model: false,
+            provider: None,
+            model: None,
+            max_cases: None,
+            write_report: None,
+            fail_on_regression: false,
+            json: true,
+        }
+    }
+
+    #[tokio::test]
+    async fn dispatch_local_skill_eval_succeeds_offline_and_writes_report_file() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let package = write_eval_skill(
+            temp.path(),
+            "sample-eval",
+            r#"[{"name":"case_1","input":{"topic":"alpha"},"output":{"status":"reviewed"},"assertions":[{"kind":"equals","pointer":"/status","expected":"reviewed"}]}]"#,
+        );
+        let report_path = temp.path().join("reports").join("eval-report.json");
+        let mut command = eval_command(&package);
+        if let SkillCommand::Eval { write_report, .. } = &mut command {
+            *write_report = Some(report_path.to_string_lossy().into_owned());
+        }
+        let outcome = dispatch_local_skill_eval(temp.path(), command)
+            .await
+            .expect("offline eval should succeed");
+        assert_eq!(outcome.payload.data["schema_version"], "zen.skill.eval/v1");
+        assert_eq!(outcome.payload.data["summary"]["passed_cases"], 1);
+        let written = serde_json::from_str::<serde_json::Value>(
+            &std::fs::read_to_string(&report_path).expect("report file"),
+        )
+        .expect("report json");
+        assert_eq!(written["schema_version"], "zen.skill.eval/v1");
+        assert_eq!(written["summary"]["total_cases"], 1);
+    }
+
+    #[tokio::test]
+    async fn dispatch_local_skill_eval_returns_exit_6_on_case_failure_or_baseline_regression() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let bad_package = write_eval_skill(
+            temp.path(),
+            "bad-case",
+            r#"[{"name":"case_1","input":{"topic":"alpha"},"output":{"status":42}}]"#,
+        );
+        let error = dispatch_local_skill_eval(temp.path(), eval_command(&bad_package))
+            .await
+            .expect_err("failing case must be rejected");
+        assert_eq!(error.category.exit_code(), 6);
+        assert_eq!(error.code, "SKILL_EVAL_FAILED");
+        let details = error.details.expect("details");
+        assert_eq!(details["summary"]["failed_cases"], 1);
+        assert_eq!(details["failed_cases"][0]["name"], "case_1");
+
+        let good_package = write_eval_skill(
+            temp.path(),
+            "good-case",
+            r#"[{"name":"case_1","input":{"topic":"alpha"},"output":{"status":"reviewed"},"assertions":[{"kind":"equals","pointer":"/status","expected":"reviewed"}]}]"#,
+        );
+        let baseline_path = temp.path().join("baseline.json");
+        let mut baseline_command = eval_command(&good_package);
+        if let SkillCommand::Eval { write_report, .. } = &mut baseline_command {
+            *write_report = Some(baseline_path.to_string_lossy().into_owned());
+        }
+        dispatch_local_skill_eval(temp.path(), baseline_command)
+            .await
+            .expect("baseline run should pass");
+
+        let predictions_path = temp.path().join("predictions.json");
+        std::fs::write(
+            &predictions_path,
+            r#"[{"name":"case_1","output":{"status":"rejected"}}]"#,
+        )
+        .expect("write predictions");
+        let mut regression_command = eval_command(&good_package);
+        if let SkillCommand::Eval {
+            predictions,
+            baseline,
+            fail_on_regression,
+            ..
+        } = &mut regression_command
+        {
+            *predictions = Some(predictions_path.to_string_lossy().into_owned());
+            *baseline = Some(baseline_path.to_string_lossy().into_owned());
+            *fail_on_regression = true;
+        }
+        let error = dispatch_local_skill_eval(temp.path(), regression_command)
+            .await
+            .expect_err("regression must be rejected");
+        assert_eq!(error.category.exit_code(), 6);
+        assert_eq!(error.code, "SKILL_EVAL_FAILED");
+        let details = error.details.expect("details");
+        assert_eq!(
+            details["baseline_diff"]["regressed_cases"],
+            serde_json::json!(["case_1"])
+        );
+    }
 }

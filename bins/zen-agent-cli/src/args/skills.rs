@@ -60,5 +60,44 @@ pub enum SkillCommand {
         #[command(subcommand)]
         command: SkillLifecycleCommand,
     },
+    /// Run offline skill package contract evaluation with optional baseline regression gate.
+    Eval {
+        /// Skill package directory path (preferred) or installed skill name.
+        #[arg(value_parser = super::parse_non_blank)]
+        target: String,
+        /// Dataset JSON file (defaults to the package examples.json).
+        #[arg(long, value_parser = super::parse_non_blank)]
+        dataset: Option<String>,
+        /// Predictions JSON file for offline scoring.
+        #[arg(long, value_parser = super::parse_non_blank, conflicts_with = "live_model")]
+        predictions: Option<String>,
+        /// Baseline zen.skill.eval/v1 report for drift comparison.
+        #[arg(long, value_parser = super::parse_non_blank)]
+        baseline: Option<String>,
+        /// Opt in to a single-turn tool-free live model replay.
+        #[arg(long)]
+        live_model: bool,
+        /// Provider id for --live-model.
+        #[arg(long, value_parser = super::parse_non_blank, requires = "live_model")]
+        provider: Option<String>,
+        /// Model name for --live-model.
+        #[arg(long, value_parser = super::parse_non_blank, requires = "live_model")]
+        model: Option<String>,
+        /// Maximum cases for --live-model (1..=50).
+        #[arg(
+            long,
+            value_parser = clap::value_parser!(u32).range(1..=50),
+            requires = "live_model"
+        )]
+        max_cases: Option<u32>,
+        /// Write the sanitized report JSON atomically to this path.
+        #[arg(long, value_parser = super::parse_non_blank)]
+        write_report: Option<String>,
+        /// Fail with exit code 6 on failing cases, baseline regressions, or manifest drift.
+        #[arg(long)]
+        fail_on_regression: bool,
+        #[arg(long)]
+        json: bool,
+    },
     Extensions,
 }
