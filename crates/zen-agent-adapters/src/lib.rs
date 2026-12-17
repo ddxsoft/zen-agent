@@ -307,6 +307,8 @@ impl WorkspacePort for InMemoryWorkspacePort {
 pub mod document_delivery;
 #[cfg(feature = "core-runtime")]
 pub mod mobile_access;
+#[cfg(feature = "core-runtime")]
+pub mod skill_eval;
 
 /// Read-only historical approvals for runtime composition.
 #[cfg(feature = "core-runtime")]

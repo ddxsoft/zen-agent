@@ -571,10 +571,10 @@ pub use skill_effectiveness::{
 };
 pub use skill_eval::{
     compare_eval_baseline, evaluate_case_assertions, extract_strict_json_object,
-    SkillEvalAssertion, SkillEvalAssertionOutcome, SkillEvalBaselineDiff, SkillEvalCaseInput,
-    SkillEvalCaseResult, SkillEvalMode, SkillEvalModelIdentity, SkillEvalReport,
-    SkillEvalSkillSummary, SkillEvalSummary, MAX_SKILL_EVAL_FAILURE_REASON_BYTES,
-    SKILL_EVAL_SCHEMA_VERSION,
+    sanitize_failure_reason, SkillEvalAssertion, SkillEvalAssertionOutcome,
+    SkillEvalBaselineDiff, SkillEvalCaseInput, SkillEvalCaseResult, SkillEvalMode,
+    SkillEvalModelIdentity, SkillEvalReport, SkillEvalSkillSummary, SkillEvalSummary,
+    MAX_SKILL_EVAL_FAILURE_REASON_BYTES, SKILL_EVAL_SCHEMA_VERSION,
 };
 pub use skill_lifecycle::{
     SkillFilesystemProvenance, SkillFilesystemProvenanceKind, SkillLifecycleReadinessReasonCode,
