@@ -114,6 +114,7 @@ async fn live_model_mock_provider_baseline_regression_end_to_end() -> Result<()>
         max_cases: None,
         provider: "mock-provider".to_owned(),
         model: "mock-model".to_owned(),
+        timeout_secs: None,
     };
 
     let baseline_provider = MockProvider::new(vec![

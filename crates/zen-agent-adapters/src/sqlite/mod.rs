@@ -55,6 +55,9 @@ mod program_run_store;
 mod profile_store;
 mod provider_check_store;
 mod provider_profile_store;
+pub use provider_profile_store::{
+    read_active_provider_profile_readonly, read_provider_profiles_readonly,
+};
 mod reduction_metrics_store;
 mod remote_registry_evidence_store;
 mod remote_registry_review_store;

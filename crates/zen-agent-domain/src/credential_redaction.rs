@@ -164,6 +164,30 @@ fn credential_range(text: &str, index: usize) -> Option<(usize, usize)> {
     Some((start, end))
 }
 
+fn bearer_token_range(text: &str, index: usize) -> Option<(usize, usize)> {
+    if index > 0 && key_byte(text.as_bytes()[index - 1]) {
+        return None;
+    }
+    let rest = text.get(index..)?;
+    if rest.len() < 7 || !rest[..6].eq_ignore_ascii_case("bearer") {
+        return None;
+    }
+    let next = rest[6..].chars().next()?;
+    if !next.is_whitespace() {
+        return None;
+    }
+    let value_start = skip_space(text, index + 6);
+    if value_start >= text.len() {
+        return None;
+    }
+    let end = if text[value_start..].starts_with(REDACTED) {
+        value_start + REDACTED.len()
+    } else {
+        token_end(text, value_start)
+    };
+    (end > value_start).then_some((value_start, end))
+}
+
 fn redact_text(text: &str) -> String {
     let (url_redacted, _) = redact_presigned_urls(text);
     let text = url_redacted.as_str();
@@ -171,13 +195,15 @@ fn redact_text(text: &str) -> String {
     let mut copied = 0;
     let mut index = 0;
     while index < text.len() {
-        let range = credential_range(text, index).or_else(|| {
-            (text
-                .get(index..index + 3)
-                .is_some_and(|v| v.eq_ignore_ascii_case("sk-"))
-                && (index == 0 || !key_byte(text.as_bytes()[index - 1])))
-            .then(|| (index, token_end(text, index)))
-        });
+        let range = credential_range(text, index)
+            .or_else(|| bearer_token_range(text, index))
+            .or_else(|| {
+                (text
+                    .get(index..index + 3)
+                    .is_some_and(|v| v.eq_ignore_ascii_case("sk-"))
+                    && (index == 0 || !key_byte(text.as_bytes()[index - 1])))
+                .then(|| (index, token_end(text, index)))
+            });
         if let Some((start, end)) = range.filter(|(start, end)| end > start) {
             output.push_str(&text[copied..start]);
             output.push_str(REDACTED);
@@ -370,6 +396,14 @@ mod presigned_url_tests {
         assert!(lossy.contains("Signature=[REDACTED]"));
         assert_eq!(bytes.first().copied(), Some(0xff));
         assert_eq!(bytes.last().copied(), Some(0xfe));
+    }
+
+    #[test]
+    fn credential_text_redaction_covers_bare_bearer_tokens() {
+        let redacted = redact_credential_text("provider failed with Bearer abc.def-ghi trailing");
+        assert!(redacted.contains("Bearer [REDACTED]"), "{redacted}");
+        assert!(!redacted.contains("abc.def-ghi"), "{redacted}");
+        assert!(redacted.contains("trailing"), "{redacted}");
     }
 
     #[test]

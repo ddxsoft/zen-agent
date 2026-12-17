@@ -28,6 +28,7 @@ zen-agent-app = { path = "../../crates/zen-agent-app", default-features = false 
 zen-agent-core = { path = "../../crates/zen-agent-core" }
 zen-agent-domain = { path = "../../crates/zen-agent-domain" }
 zen-agent-ports = { path = "../../crates/zen-agent-ports" }
+zen-agent-llm-bridge = { path = "../../crates/zen-agent-llm-bridge" }
 zen-agent-adapters = { path = "../../crates/zen-agent-adapters", default-features = false, features = ["program-config", "core-runtime"] }
 zen-agent-presentation.workspace = true
 zen-agent-tui = { path = "../zen-agent-tui" }

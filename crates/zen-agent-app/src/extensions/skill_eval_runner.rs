@@ -2,12 +2,12 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use zen_agent_adapters::skill_eval::{
-    apply_eval_baseline, load_skill_eval_context, SkillEvalContext, SkillEvalError,
+    load_eval_baseline, load_skill_eval_context, SkillEvalContext, SkillEvalError,
 };
 use zen_agent_domain::{
-    extract_strict_json_object, sanitize_failure_reason, ChatCompletionOutcome,
-    ChatCompletionRequest, ModelMessage, SkillEvalCaseInput, SkillEvalCaseResult, SkillEvalMode,
-    SkillEvalModelIdentity, SkillEvalReport,
+    compare_eval_baseline, extract_strict_json_object, sanitize_failure_reason,
+    ChatCompletionOutcome, ChatCompletionRequest, ModelMessage, SkillEvalCaseInput,
+    SkillEvalCaseResult, SkillEvalMode, SkillEvalModelIdentity, SkillEvalReport,
 };
 use zen_agent_ports::{ChatModelPort, ModelAttemptContext, ModelRouteDescriptor, NormalizedProviderUsage};
 
@@ -19,6 +19,7 @@ pub struct LiveSkillEvalOptions {
     pub max_cases: Option<usize>,
     pub provider: String,
     pub model: String,
+    pub timeout_secs: Option<u64>,
 }
 
 pub async fn run_skill_eval_live_with_model(
@@ -36,6 +37,10 @@ pub async fn run_skill_eval_live_with_model(
         ));
     }
     let context = load_skill_eval_context(package_dir, dataset_path).await?;
+    let baseline = match baseline_path {
+        Some(path) => Some(load_eval_baseline(path)?),
+        None => None,
+    };
     let system_prompt = build_live_eval_system_prompt(&context);
     let selected = context
         .cases()
@@ -56,8 +61,8 @@ pub async fn run_skill_eval_live_with_model(
         }),
         results,
     );
-    if let Some(path) = baseline_path {
-        apply_eval_baseline(&mut report, path)?;
+    if let Some(baseline) = baseline.as_ref() {
+        report.baseline_diff = Some(compare_eval_baseline(baseline, &report));
     }
     Ok(report)
 }
@@ -181,6 +186,7 @@ fn live_eval_attempt_context(
     options: &LiveSkillEvalOptions,
     case_index: usize,
 ) -> ModelAttemptContext {
+    let timeout = Duration::from_secs(options.timeout_secs.unwrap_or(30).max(1));
     let route = ModelRouteDescriptor::from_provider_status(
         "skill-eval",
         options.provider.as_str(),
@@ -188,8 +194,8 @@ fn live_eval_attempt_context(
         false,
         false,
         None,
-        Duration::from_secs(30),
-        Duration::from_secs(30),
+        timeout,
+        timeout,
     );
     ModelAttemptContext::for_route(
         format!("skill-eval-turn-{case_index}"),
@@ -357,6 +363,7 @@ mod tests {
             max_cases: Some(2),
             provider: "demo".to_owned(),
             model: "demo-model".to_owned(),
+            timeout_secs: None,
         };
         let report = run_skill_eval_live_with_model(&package, None, None, &mock, &options)
             .await
@@ -417,6 +424,7 @@ mod tests {
                 max_cases,
                 provider: "demo".to_owned(),
                 model: "m".to_owned(),
+                timeout_secs: None,
             };
             let error = run_skill_eval_live_with_model(&package, None, None, &mock, &options)
                 .await
@@ -429,6 +437,7 @@ mod tests {
             max_cases: Some(2),
             provider: "demo".to_owned(),
             model: "m".to_owned(),
+            timeout_secs: None,
         };
         let report = run_skill_eval_live_with_model(&package, None, None, &mock, &options)
             .await
@@ -457,5 +466,124 @@ mod tests {
             .find(|case| case.name == "case_2")
             .expect("case_2");
         assert!(passed.passed);
+    }
+
+    struct ToolCallAndErrorMockModel {
+        calls: AtomicUsize,
+    }
+
+    #[async_trait]
+    impl ChatModelPort for ToolCallAndErrorMockModel {
+        async fn complete(
+            &self,
+            _request: ChatCompletionRequest,
+        ) -> anyhow::Result<ChatCompletionResult> {
+            unreachable!("live skill eval must use complete_attempt_with_usage")
+        }
+
+        async fn complete_attempt_with_usage(
+            &self,
+            _request: ChatCompletionRequest,
+            _attempt: &ModelAttemptContext,
+        ) -> anyhow::Result<ChatCompletionWithUsage> {
+            let index = self.calls.fetch_add(1, Ordering::SeqCst);
+            if index == 0 {
+                Ok(ChatCompletionWithUsage {
+                    completion: ChatCompletionResult {
+                        outcome: ChatCompletionOutcome::ToolCalls {
+                            tool_calls: vec![zen_agent_domain::ModelToolCall {
+                                tool_call_id: "call-1".to_owned(),
+                                tool_name: "native.echo".to_owned(),
+                                arguments_json: "{}".to_owned(),
+                            }],
+                        },
+                    },
+                    usage: None,
+                })
+            } else {
+                Err(anyhow::anyhow!(
+                    "provider failure token=secret-token-abc Bearer sk-live-secret-xyz"
+                ))
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn live_eval_runner_rejects_tool_calls_and_redacts_provider_errors() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let package = write_live_package(
+            temp.path(),
+            "live-failures",
+            r#"[
+                {"name":"case_1","input":{"topic":"alpha"},"output":{"status":"reviewed"},"assertions":[{"kind":"equals","pointer":"/status","expected":"reviewed"}]},
+                {"name":"case_2","input":{"topic":"beta"},"output":{"status":"reviewed"},"assertions":[{"kind":"equals","pointer":"/status","expected":"reviewed"}]}
+            ]"#,
+        );
+        let mock = ToolCallAndErrorMockModel {
+            calls: AtomicUsize::new(0),
+        };
+        let options = LiveSkillEvalOptions {
+            max_cases: Some(2),
+            provider: "demo".to_owned(),
+            model: "m".to_owned(),
+            timeout_secs: Some(15),
+        };
+        let report = run_skill_eval_live_with_model(&package, None, None, &mock, &options)
+            .await
+            .expect("live eval report");
+        assert_eq!(mock.calls.load(Ordering::SeqCst), 2);
+        assert_eq!(report.summary.total_cases, 2);
+        assert_eq!(report.summary.passed_cases, 0);
+        let first = report
+            .cases
+            .iter()
+            .find(|case| case.name == "case_1")
+            .expect("case_1");
+        assert!(!first.passed);
+        assert!(first
+            .failure_reasons
+            .iter()
+            .any(|reason| reason.contains("tool calls which are disallowed")));
+        let second = report
+            .cases
+            .iter()
+            .find(|case| case.name == "case_2")
+            .expect("case_2");
+        assert!(!second.passed);
+        assert!(!second.failure_reasons.is_empty());
+        let serialized = serde_json::to_string(&report).expect("json");
+        assert!(!serialized.contains("secret-token-abc"), "{serialized}");
+        assert!(!serialized.contains("sk-live-secret-xyz"), "{serialized}");
+        assert!(serialized.contains("[REDACTED]"), "{serialized}");
+    }
+
+    #[tokio::test]
+    async fn live_eval_runner_validates_baseline_before_model_calls() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let package = write_live_package(
+            temp.path(),
+            "live-baseline",
+            r#"[{"name":"case_1","input":{"topic":"alpha"},"output":{"status":"reviewed"},"assertions":[{"kind":"equals","pointer":"/status","expected":"reviewed"}]}]"#,
+        );
+        let baseline_path = temp.path().join("bad-baseline.json");
+        std::fs::write(&baseline_path, "{not json").expect("write baseline");
+        let mock = MockLiveModel::new(vec![], Duration::ZERO);
+        let options = LiveSkillEvalOptions {
+            max_cases: Some(1),
+            provider: "demo".to_owned(),
+            model: "m".to_owned(),
+            timeout_secs: None,
+        };
+        let error = run_skill_eval_live_with_model(
+            &package,
+            None,
+            Some(&baseline_path),
+            &mock,
+            &options,
+        )
+        .await
+        .expect_err("invalid baseline must fail before model calls");
+        assert_eq!(error.code, "skill.eval.invalid_baseline");
+        assert!(mock.requests().is_empty());
     }
 }

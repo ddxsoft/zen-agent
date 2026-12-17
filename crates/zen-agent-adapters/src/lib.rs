@@ -267,6 +267,7 @@ pub use sandbox::docker::{
 #[cfg(feature = "core-runtime")]
 pub use sqlite::{
     create_v0192_deauthorized_rollback_copy, migrate_approval_authority_v0200,
+    read_active_provider_profile_readonly, read_provider_profiles_readonly,
     ApprovalMigrationKind, ApprovalMigrationOutcome, FtsReadinessCounters, RevocationNotice,
     RuntimeEventNotice, SessionSummaryMeta, SqliteApprovalAuthorityStore, SqliteFrontierFaultPoint,
     SqliteRuntimeStateStore, SqliteWebResultCache, TeamOpenGateIssue, TeamOpenGateReport,

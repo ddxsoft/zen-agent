@@ -1,5 +1,6 @@
 use anyhow::{anyhow, Result};
 use async_trait::async_trait;
+use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use sqlx::Row;
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -13,6 +14,91 @@ use zen_agent_ports::{
 
 use super::session_store::{format_timestamp, parse_timestamp};
 use super::SqliteRuntimeStateStore;
+
+async fn open_readonly_provider_profile_pool(
+    database_url: &str,
+) -> Result<Option<sqlx::SqlitePool>> {
+    let path = database_url
+        .strip_prefix("sqlite://")
+        .ok_or_else(|| anyhow!("provider profile store requires a sqlite:// database URL"))?;
+    if path.is_empty() || path.contains(['?', '#']) {
+        return Err(anyhow!(
+            "provider profile store requires a plain SQLite filesystem path"
+        ));
+    }
+    if !std::path::Path::new(path).is_file() {
+        return Ok(None);
+    }
+    let options = SqliteConnectOptions::new()
+        .filename(path)
+        .read_only(true)
+        .create_if_missing(false)
+        .busy_timeout(std::time::Duration::from_secs(5));
+    let pool = SqlitePoolOptions::new()
+        .max_connections(1)
+        .acquire_timeout(std::time::Duration::from_secs(5))
+        .connect_with(options)
+        .await?;
+    Ok(Some(pool))
+}
+
+async fn query_provider_profiles_readonly(
+    database_url: &str,
+    active_only: bool,
+) -> Result<Vec<ProviderProfile>> {
+    let Some(pool) = open_readonly_provider_profile_pool(database_url).await? else {
+        return Ok(Vec::new());
+    };
+    let sql = if active_only {
+        r#"
+        SELECT profile_id, profile_name, provider, api_format, auth_source, credential_ref,
+               base_url, base_url_host_summary, api_version, default_model, active_model,
+               allowed_models_json, tool_calls_state, tool_calls_unsupported_reason,
+               streaming_state, streaming_unsupported_reason, max_context_units,
+               auto_compact_threshold, readiness_state, trust_policy_ref, created_at,
+               updated_at
+        FROM provider_profiles
+        WHERE is_active = 1
+        LIMIT 1
+        "#
+    } else {
+        r#"
+        SELECT profile_id, profile_name, provider, api_format, auth_source, credential_ref,
+               base_url, base_url_host_summary, api_version, default_model, active_model,
+               allowed_models_json, tool_calls_state, tool_calls_unsupported_reason,
+               streaming_state, streaming_unsupported_reason, max_context_units,
+               auto_compact_threshold, readiness_state, trust_policy_ref, created_at,
+               updated_at
+        FROM provider_profiles
+        ORDER BY is_active DESC, profile_name ASC
+        "#
+    };
+    let result = sqlx::query(sql).fetch_all(&pool).await;
+    pool.close().await;
+    let rows = match result {
+        Ok(rows) => rows,
+        Err(error) if error.to_string().to_ascii_lowercase().contains("no such table") => {
+            return Ok(Vec::new())
+        }
+        Err(error) => return Err(error.into()),
+    };
+    rows.into_iter().map(map_provider_profile_row).collect()
+}
+
+pub async fn read_provider_profiles_readonly(
+    database_url: &str,
+) -> Result<Vec<ProviderProfile>> {
+    query_provider_profiles_readonly(database_url, false).await
+}
+
+pub async fn read_active_provider_profile_readonly(
+    database_url: &str,
+) -> Result<Option<ProviderProfile>> {
+    Ok(query_provider_profiles_readonly(database_url, true)
+        .await?
+        .into_iter()
+        .next())
+}
 
 #[async_trait]
 impl ProviderProfileStorePort for SqliteRuntimeStateStore {

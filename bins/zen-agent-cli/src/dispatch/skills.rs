@@ -154,11 +154,13 @@ pub(crate) async fn dispatch_local_skill_eval(
     }
     let package_dir = resolve_skill_eval_target(&target, profile_dir)?;
     let report = if live_model {
-        let resolved = resolve_live_eval_model(profile_dir, provider.as_deref(), model.as_deref())?;
+        let resolved =
+            resolve_live_eval_model(profile_dir, provider.as_deref(), model.as_deref()).await?;
         let options = zen_agent_app::LiveSkillEvalOptions {
             max_cases: max_cases.map(|value| value as usize),
             provider: resolved.provider_label.clone(),
             model: resolved.model_label.clone(),
+            timeout_secs: Some(resolved.timeout_secs),
         };
         zen_agent_app::run_skill_eval_live_with_model(
             &package_dir,
@@ -260,9 +262,34 @@ struct ResolvedLiveEvalModel {
     model: Arc<dyn ChatModelPort>,
     provider_label: String,
     model_label: String,
+    timeout_secs: u64,
 }
 
-fn resolve_live_eval_model(
+struct EvalProviderSelection {
+    provider_label: String,
+    provider_id: String,
+    api_format: zen_agent_domain::ProviderApiFormat,
+    base_url: Option<String>,
+    api_version: Option<String>,
+    model_name: String,
+    api_key_env: Option<String>,
+    timeout_secs: u64,
+    supports_tools: bool,
+    supports_streaming: bool,
+    max_context_units: Option<u32>,
+}
+
+fn parse_eval_provider_api_format(value: &str) -> Option<zen_agent_domain::ProviderApiFormat> {
+    use zen_agent_domain::ProviderApiFormat;
+    match value.trim().to_ascii_lowercase().replace('-', "_").as_str() {
+        "stub" => Some(ProviderApiFormat::Stub),
+        "openai_compatible" | "openai" => Some(ProviderApiFormat::OpenAiCompatible),
+        "anthropic_compatible" | "anthropic" => Some(ProviderApiFormat::AnthropicCompatible),
+        _ => None,
+    }
+}
+
+async fn resolve_live_eval_model(
     profile_dir: &Path,
     provider_override: Option<&str>,
     model_override: Option<&str>,
@@ -276,34 +303,230 @@ fn resolve_live_eval_model(
             )
         })?;
     let chat_model = profile.as_ref().map(|config| &config.chat_model);
-    let provider = provider_override
-        .map(str::to_owned)
-        .or_else(|| env_non_blank("ZEN_AGENT_MODEL_PROVIDER"))
+    let timeout_secs = resolve_eval_timeout_secs(chat_model)?;
+    let saved_profiles = zen_agent_adapters::read_provider_profiles_readonly(
+        &layout.database_url(),
+    )
+    .await
+    .map_err(|_| {
+        CliError::config(
+            "SKILL_EVAL_PROVIDER_CONFIG_INVALID",
+            "provider profile store is unreadable",
+        )
+    })?;
+    let active_profile = zen_agent_adapters::read_active_provider_profile_readonly(
+        &layout.database_url(),
+    )
+    .await
+    .map_err(|_| {
+        CliError::config(
+            "SKILL_EVAL_PROVIDER_CONFIG_INVALID",
+            "provider profile store is unreadable",
+        )
+    })?;
+    let bootstrap_provider = env_non_blank("ZEN_AGENT_MODEL_PROVIDER")
         .or_else(|| chat_model.map(|config| config.provider.clone()))
         .unwrap_or_else(|| "stub".to_owned());
-    let normalized_provider = provider.trim().to_ascii_lowercase().replace('-', "_");
-    let model_name = model_override
+    let bootstrap_api_key_env = env_non_blank("ZEN_AGENT_MODEL_API_KEY_ENV")
+        .or_else(|| chat_model.and_then(|config| config.api_key_env.clone()));
+    let bootstrap_model = model_override
         .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty())
         .or_else(|| env_non_blank("ZEN_AGENT_MODEL_NAME"))
-        .or_else(|| chat_model.and_then(|config| config.model.clone()))
-        .unwrap_or_else(|| "stub".to_owned());
-    let timeout_secs = chat_model
-        .and_then(|config| config.timeout_secs)
-        .unwrap_or(30)
-        .max(1);
-    match normalized_provider.as_str() {
-        "stub" => Ok(ResolvedLiveEvalModel {
-            model: Arc::new(zen_agent_adapters::StubChatModel),
-            provider_label: "stub".to_owned(),
-            model_label: if model_name.trim().is_empty() {
-                "stub".to_owned()
-            } else {
-                model_name
-            },
+        .or_else(|| chat_model.and_then(|config| config.model.clone()));
+    let bootstrap_base_url = env_non_blank("ZEN_AGENT_MODEL_BASE_URL")
+        .or_else(|| chat_model.and_then(|config| config.base_url.clone()));
+    let bootstrap_api_version = env_non_blank("ZEN_AGENT_MODEL_API_VERSION");
+
+    let selected_profile = match provider_override {
+        Some(requested) => saved_profiles.iter().find(|profile| {
+            profile.profile_name.as_str() == requested || profile.provider == requested
         }),
-        "openai_compatible" | "openai" => {
-            let base_url = env_non_blank("ZEN_AGENT_MODEL_BASE_URL")
-                .or_else(|| chat_model.and_then(|config| config.base_url.clone()))
+        None => active_profile.as_ref(),
+    };
+    let selection = match selected_profile {
+        Some(profile) => {
+            let active_model = model_override
+                .map(|value| value.trim().to_owned())
+                .filter(|value| !value.is_empty())
+                .unwrap_or_else(|| profile.active_model.clone());
+            let credential_env = profile.credential_ref.as_ref().map(|credential| {
+                let reference = credential.as_str();
+                if reference == "provider.openai-compatible.default" {
+                    bootstrap_api_key_env
+                        .clone()
+                        .unwrap_or_else(|| reference.to_owned())
+                } else {
+                    reference.to_owned()
+                }
+            });
+            EvalProviderSelection {
+                provider_label: profile.provider.clone(),
+                provider_id: profile.provider.clone(),
+                api_format: profile.api_format,
+                base_url: profile.base_url.clone(),
+                api_version: profile.api_version.clone(),
+                model_name: active_model,
+                api_key_env: credential_env,
+                timeout_secs,
+                supports_tools: profile.tool_calls_state == "supported",
+                supports_streaming: profile.streaming_state == "supported",
+                max_context_units: Some(profile.max_context_units),
+            }
+        }
+        None => {
+            use zen_agent_domain::ProviderApiFormat;
+            let format_label = provider_override.unwrap_or(bootstrap_provider.as_str());
+            let api_format = parse_eval_provider_api_format(format_label).ok_or_else(|| {
+                CliError::config(
+                    "SKILL_EVAL_PROVIDER_UNSUPPORTED",
+                    format!("unsupported chat model provider: {format_label}"),
+                )
+            })?;
+            let provider_label = match api_format {
+                ProviderApiFormat::Stub => "stub",
+                ProviderApiFormat::OpenAiCompatible => "openai-compatible",
+                ProviderApiFormat::AnthropicCompatible => "anthropic-compatible",
+            };
+            EvalProviderSelection {
+                provider_label: provider_label.to_owned(),
+                provider_id: format_label.to_owned(),
+                api_format,
+                base_url: bootstrap_base_url.clone(),
+                api_version: bootstrap_api_version.clone(),
+                model_name: bootstrap_model.clone().unwrap_or_else(|| "stub".to_owned()),
+                api_key_env: bootstrap_api_key_env.clone(),
+                timeout_secs,
+                supports_tools: false,
+                supports_streaming: false,
+                max_context_units: None,
+            }
+        }
+    };
+    build_live_eval_model(selection)
+}
+
+fn resolve_eval_timeout_secs(
+    chat_model: Option<&zen_agent_core::ChatModelProfileConfig>,
+) -> Result<u64, CliError> {
+    let value = match env_non_blank("ZEN_AGENT_MODEL_TIMEOUT_SECS") {
+        Some(raw) => raw.parse::<u64>().map_err(|_| {
+            CliError::config(
+                "SKILL_EVAL_PROVIDER_CONFIG_INVALID",
+                "invalid ZEN_AGENT_MODEL_TIMEOUT_SECS",
+            )
+        })?,
+        None => chat_model.and_then(|config| config.timeout_secs).unwrap_or(30),
+    };
+    Ok(value.max(1))
+}
+
+fn resolve_eval_provider_impl() -> Result<bool, CliError> {
+    match std::env::var("ZEN_AGENT_LLM_PROVIDER_IMPL")
+        .unwrap_or_else(|_| "taiyi".to_owned())
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "taiyi" => Ok(true),
+        "legacy" | "" => Ok(false),
+        other => Err(CliError::config(
+            "SKILL_EVAL_PROVIDER_INVALID",
+            format!("unsupported ZEN_AGENT_LLM_PROVIDER_IMPL `{other}`"),
+        )),
+    }
+}
+
+fn build_live_eval_model(
+    selection: EvalProviderSelection,
+) -> Result<ResolvedLiveEvalModel, CliError> {
+    use zen_agent_domain::ProviderApiFormat;
+    if selection.api_format == ProviderApiFormat::Stub {
+        let model_label = if selection.model_name.trim().is_empty() {
+            "stub".to_owned()
+        } else {
+            selection.model_name
+        };
+        return Ok(ResolvedLiveEvalModel {
+            model: Arc::new(zen_agent_adapters::StubChatModel),
+            provider_label: selection.provider_label,
+            model_label,
+            timeout_secs: selection.timeout_secs,
+        });
+    }
+    if selection.model_name.trim().is_empty() {
+        return Err(CliError::config(
+            "SKILL_EVAL_PROVIDER_NOT_CONFIGURED",
+            "chat model is not configured",
+        ));
+    }
+    let api_key_env = selection
+        .api_key_env
+        .clone()
+        .filter(|value| !value.trim().is_empty())
+        .ok_or_else(|| {
+            CliError::config(
+                "SKILL_EVAL_PROVIDER_NOT_CONFIGURED",
+                "chat model api_key_env is not configured",
+            )
+        })?;
+    if resolve_eval_provider_impl()? {
+        let _ = resolve_provider_api_key(&api_key_env)?;
+        let projection = zen_agent_llm_bridge::config::provider_status_to_runtime_config(
+            &zen_agent_llm_bridge::config::ZenAgentProviderStatusInput {
+                profile_id: selection.provider_id.clone(),
+                provider_id: selection.provider_id.clone(),
+                api_format: selection.api_format,
+                base_url: selection.base_url.clone(),
+                api_version: selection.api_version.clone(),
+                credential_ref: Some(api_key_env.clone()),
+                credential_env_names: vec![api_key_env],
+                active_model: selection.model_name.clone(),
+                supports_tools: selection.supports_tools,
+                supports_streaming: selection.supports_streaming,
+                max_context_units: selection.max_context_units,
+                readiness_state: "ready".to_owned(),
+                trust_state: "trusted".to_owned(),
+                fallback_routes: Vec::new(),
+            },
+        )
+        .map_err(|_| {
+            CliError::config(
+                "SKILL_EVAL_PROVIDER_INVALID",
+                "chat model provider configuration is invalid",
+            )
+        })?;
+        let metadata = zen_agent_llm_bridge::model::TaiyiChatModelMetadata::new(
+            selection.provider_id.clone(),
+            selection.model_name.clone(),
+        )
+        .with_tools(selection.supports_tools, None)
+        .with_streaming(selection.supports_streaming, None)
+        .with_max_context_units(selection.max_context_units)
+        .with_provider_profile(Some(selection.provider_id.clone()));
+        let model = zen_agent_llm_bridge::TaiyiChatModel::from_runtime_projection_with_timeout(
+            projection,
+            metadata,
+            selection.timeout_secs.saturating_mul(1_000).max(1),
+        )
+        .map_err(|_| {
+            CliError::config(
+                "SKILL_EVAL_PROVIDER_INVALID",
+                "chat model provider configuration is invalid",
+            )
+        })?;
+        return Ok(ResolvedLiveEvalModel {
+            model: Arc::new(model),
+            provider_label: selection.provider_label,
+            model_label: selection.model_name,
+            timeout_secs: selection.timeout_secs,
+        });
+    }
+    let api_key = resolve_provider_api_key(&api_key_env)?;
+    let timeout = std::time::Duration::from_secs(selection.timeout_secs);
+    match selection.api_format {
+        ProviderApiFormat::OpenAiCompatible => {
+            let base_url = selection
+                .base_url
                 .filter(|value| !value.trim().is_empty())
                 .ok_or_else(|| {
                     CliError::config(
@@ -311,21 +534,11 @@ fn resolve_live_eval_model(
                         "chat model provider base_url is not configured",
                     )
                 })?;
-            let api_key_env = env_non_blank("ZEN_AGENT_MODEL_API_KEY_ENV")
-                .or_else(|| chat_model.and_then(|config| config.api_key_env.clone()))
-                .filter(|value| !value.trim().is_empty())
-                .ok_or_else(|| {
-                    CliError::config(
-                        "SKILL_EVAL_PROVIDER_NOT_CONFIGURED",
-                        "chat model api_key_env is not configured",
-                    )
-                })?;
-            let api_key = resolve_provider_api_key(&api_key_env)?;
             let model = zen_agent_adapters::OpenAiCompatibleChatModel::new(
                 base_url,
-                model_name.clone(),
+                selection.model_name.clone(),
                 api_key,
-                std::time::Duration::from_secs(timeout_secs),
+                timeout,
             )
             .map_err(|_| {
                 CliError::config(
@@ -335,33 +548,25 @@ fn resolve_live_eval_model(
             })?;
             Ok(ResolvedLiveEvalModel {
                 model: Arc::new(model),
-                provider_label: "openai-compatible".to_owned(),
-                model_label: model_name,
+                provider_label: selection.provider_label,
+                model_label: selection.model_name,
+                timeout_secs: selection.timeout_secs,
             })
         }
-        "anthropic_compatible" | "anthropic" => {
-            let base_url = env_non_blank("ZEN_AGENT_MODEL_BASE_URL")
-                .or_else(|| chat_model.and_then(|config| config.base_url.clone()))
+        ProviderApiFormat::AnthropicCompatible => {
+            let base_url = selection
+                .base_url
                 .filter(|value| !value.trim().is_empty())
                 .unwrap_or_else(|| "https://api.anthropic.com".to_owned());
-            let api_key_env = env_non_blank("ZEN_AGENT_MODEL_API_KEY_ENV")
-                .or_else(|| chat_model.and_then(|config| config.api_key_env.clone()))
-                .filter(|value| !value.trim().is_empty())
-                .ok_or_else(|| {
-                    CliError::config(
-                        "SKILL_EVAL_PROVIDER_NOT_CONFIGURED",
-                        "chat model api_key_env is not configured",
-                    )
-                })?;
-            let api_key = resolve_provider_api_key(&api_key_env)?;
-            let api_version = env_non_blank("ZEN_AGENT_MODEL_API_VERSION")
+            let api_version = selection
+                .api_version
                 .unwrap_or_else(|| "2023-06-01".to_owned());
             let model = zen_agent_adapters::AnthropicCompatibleChatModel::new(
                 base_url,
-                model_name.clone(),
+                selection.model_name.clone(),
                 api_key,
                 api_version,
-                std::time::Duration::from_secs(timeout_secs),
+                timeout,
             )
             .map_err(|_| {
                 CliError::config(
@@ -371,14 +576,12 @@ fn resolve_live_eval_model(
             })?;
             Ok(ResolvedLiveEvalModel {
                 model: Arc::new(model),
-                provider_label: "anthropic-compatible".to_owned(),
-                model_label: model_name,
+                provider_label: selection.provider_label,
+                model_label: selection.model_name,
+                timeout_secs: selection.timeout_secs,
             })
         }
-        other => Err(CliError::config(
-            "SKILL_EVAL_PROVIDER_UNSUPPORTED",
-            format!("unsupported chat model provider: {other}"),
-        )),
+        ProviderApiFormat::Stub => unreachable!("stub handled above"),
     }
 }
 
@@ -1084,6 +1287,34 @@ mod tests {
         assert_eq!(outcome.payload.data["mode"], "live_model");
         assert_eq!(outcome.payload.data["model"]["provider"], "stub");
         assert_eq!(outcome.payload.data["summary"]["total_cases"], 0);
+    }
+
+    #[tokio::test]
+    async fn dispatch_local_skill_eval_live_model_reports_non_json_model_output() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let package = write_eval_skill(
+            temp.path(),
+            "live-non-json",
+            r#"[{"name":"case_1","input":{"topic":"alpha"},"output":{"status":"reviewed"},"assertions":[{"kind":"equals","pointer":"/status","expected":"reviewed"}]}]"#,
+        );
+        let mut command = eval_command(&package);
+        if let SkillCommand::Eval {
+            live_model,
+            provider,
+            ..
+        } = &mut command
+        {
+            *live_model = true;
+            *provider = Some("stub".to_owned());
+        }
+        let error = dispatch_local_skill_eval(temp.path(), command)
+            .await
+            .expect_err("stub non-JSON output must fail the gate");
+        assert_eq!(error.category.exit_code(), 6);
+        assert_eq!(error.code, "SKILL_EVAL_FAILED");
+        let details = error.details.expect("details");
+        assert_eq!(details["summary"]["total_cases"], 1);
+        assert_eq!(details["failed_cases"][0]["name"], "case_1");
     }
 
     #[tokio::test]
