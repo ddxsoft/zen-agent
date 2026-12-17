@@ -83,8 +83,12 @@ pub async fn build_http_mcp_operator_service_for_test(
     trust_policy: Option<ExternalSourceTrustPolicy>,
 ) -> Result<ZenAgentApp> {
     std::fs::create_dir_all(&workspace_root)?;
-    let database_url = temp_db_url("mcp-http-operator");
-    let store = SqliteRuntimeStateStore::connect(&database_url).await?;
+    let (database_path, database_url) = temp_db_path("mcp-http-operator");
+    let store = SqliteRuntimeStateStore::connect_v0200_fenced(
+        &database_path,
+        zen_agent_domain::ApprovalTtlPolicy::new(600, 28_800, 86_400)?,
+    )
+    .await?;
     if let Some(policy) = trust_policy {
         store.upsert_trust_policy(policy).await?;
     }
@@ -143,13 +147,18 @@ pub async fn build_sse_mcp_operator_service_for_test(
     trust_policy: Option<ExternalSourceTrustPolicy>,
 ) -> Result<ZenAgentApp> {
     std::fs::create_dir_all(&workspace_root)?;
-    let database_url = temp_db_url("mcp-sse-operator");
-    let store = SqliteRuntimeStateStore::connect(&database_url).await?;
+    let (database_path, database_url) = temp_db_path("mcp-sse-operator");
+    let store = SqliteRuntimeStateStore::connect_v0200_fenced(
+        &database_path,
+        zen_agent_domain::ApprovalTtlPolicy::new(600, 28_800, 86_400)?,
+    )
+    .await?;
     if let Some(policy) = trust_policy {
         store.upsert_trust_policy(policy).await?;
     }
     RuntimeBuilder::sqlite_defaults()
         .with_database_url(database_url)
+        .with_sqlite_runtime_state_store(store.clone())
         .with_workspace_root(workspace_root)
         .with_mcp_client(mcp_client)
         .with_mcp_operator_store(Arc::new(store.clone()))
@@ -199,10 +208,15 @@ pub async fn build_runtime_mcp_operator_service_for_test(
     mcp_client: Arc<dyn McpClientPort>,
 ) -> Result<ZenAgentApp> {
     std::fs::create_dir_all(&workspace_root)?;
-    let database_url = temp_db_url("mcp-runtime-operator");
-    let store = SqliteRuntimeStateStore::connect(&database_url).await?;
+    let (database_path, database_url) = temp_db_path("mcp-runtime-operator");
+    let store = SqliteRuntimeStateStore::connect_v0200_fenced(
+        &database_path,
+        zen_agent_domain::ApprovalTtlPolicy::new(600, 28_800, 86_400)?,
+    )
+    .await?;
     RuntimeBuilder::sqlite_defaults()
         .with_database_url(database_url)
+        .with_sqlite_runtime_state_store(store.clone())
         .with_workspace_root(workspace_root)
         .with_mcp_client(mcp_client)
         .with_mcp_operator_store(Arc::new(store.clone()))
@@ -257,7 +271,8 @@ pub async fn build_runtime_mcp_operator_service_for_test(
         .await
 }
 
-fn temp_db_url(prefix: &str) -> String {
+fn temp_db_path(prefix: &str) -> (PathBuf, String) {
     let path = std::env::temp_dir().join(format!("{prefix}-{}.sqlite3", uuid::Uuid::new_v4()));
-    format!("sqlite://{}", path.to_string_lossy().replace('\\', "/"))
+    let url = format!("sqlite://{}", path.to_string_lossy().replace('\\', "/"));
+    (path, url)
 }

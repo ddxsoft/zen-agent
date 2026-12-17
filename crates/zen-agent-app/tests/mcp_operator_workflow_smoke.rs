@@ -2189,13 +2189,15 @@ async fn build_oauth_operator_app_with_workspace(
     token_store: Arc<FakeTokenStore>,
     device_store: Arc<FakePublicOAuthStore>,
 ) -> Result<zen_agent_app::ZenAgentApp> {
-    let database_url = format!(
-        "sqlite://{}",
-        unique_workspace("mcp-oauth-preflight-db")?
-            .with_extension("sqlite")
-            .display()
+    let database_path = unique_workspace("mcp-oauth-preflight-db")?.with_extension("sqlite");
+    let database_url = format!("sqlite://{}", database_path.display());
+    let sqlite_store = Arc::new(
+        SqliteRuntimeStateStore::connect_v0200_fenced(
+            &database_path,
+            zen_agent_domain::ApprovalTtlPolicy::new(600, 28_800, 86_400)?,
+        )
+        .await?,
     );
-    let sqlite_store = Arc::new(SqliteRuntimeStateStore::connect(&database_url).await?);
     sqlite_store
         .upsert_trust_policy(http_mcp_trust_policy_for_test(
             "00000000-0000-0000-0000-000000000736",
@@ -2205,6 +2207,7 @@ async fn build_oauth_operator_app_with_workspace(
 
     RuntimeBuilder::sqlite_defaults()
         .with_database_url(database_url)
+        .with_sqlite_runtime_state_store(sqlite_store.as_ref().clone())
         .with_workspace_root(workspace_root)
         .with_mcp_client(mcp_client)
         .with_mcp_operator_store(sqlite_store.clone())
@@ -2231,19 +2234,22 @@ async fn build_pkce_sse_operator_app(
     config: McpOperatorConfigInput,
     trust_policies: Vec<zen_agent_domain::ExternalSourceTrustPolicy>,
 ) -> Result<zen_agent_app::ZenAgentApp> {
-    let database_url = format!(
-        "sqlite://{}",
-        unique_workspace("mcp-pkce-sse-db")?
-            .with_extension("sqlite")
-            .display()
+    let database_path = unique_workspace("mcp-pkce-sse-db")?.with_extension("sqlite");
+    let database_url = format!("sqlite://{}", database_path.display());
+    let sqlite_store = Arc::new(
+        SqliteRuntimeStateStore::connect_v0200_fenced(
+            &database_path,
+            zen_agent_domain::ApprovalTtlPolicy::new(600, 28_800, 86_400)?,
+        )
+        .await?,
     );
-    let sqlite_store = Arc::new(SqliteRuntimeStateStore::connect(&database_url).await?);
     for policy in trust_policies {
         sqlite_store.upsert_trust_policy(policy).await?;
     }
 
     RuntimeBuilder::sqlite_defaults()
         .with_database_url(database_url)
+        .with_sqlite_runtime_state_store(sqlite_store.as_ref().clone())
         .with_workspace_root(unique_workspace("mcp-pkce-sse")?)
         .with_mcp_client(mcp_client)
         .with_mcp_operator_store(sqlite_store.clone())
@@ -2995,8 +3001,15 @@ async fn daily_skill_admission_tracks_current_mcp_tool_visibility() -> Result<()
     let package = temp.path().join("skills/docs");
     std::fs::create_dir_all(&package)?;
     std::fs::write(package.join("SKILL.md"), "---\nname: skill.docs\ndescription: MCP dependency fixture\nversion: 1.0.0\ncategory: test\nrequires_tools: [mcp.docs_http.search_docs_0]\n---\nUse the current docs tool.\n")?;
-    let db = format!("sqlite://{}", temp.path().join("runtime.sqlite").display());
-    let store = Arc::new(SqliteRuntimeStateStore::connect(&db).await?);
+    let db_path = temp.path().join("runtime.sqlite");
+    let db = format!("sqlite://{}", db_path.display());
+    let store = Arc::new(
+        SqliteRuntimeStateStore::connect_v0200_fenced(
+            &db_path,
+            zen_agent_domain::ApprovalTtlPolicy::new(600, 28_800, 86_400)?,
+        )
+        .await?,
+    );
     store
         .upsert_trust_policy(http_mcp_trust_policy_for_test(
             "00000000-0000-0000-0000-000000000736",
@@ -3012,6 +3025,7 @@ async fn daily_skill_admission_tracks_current_mcp_tool_visibility() -> Result<()
     );
     let app = RuntimeBuilder::sqlite_defaults()
         .with_database_url(db)
+        .with_sqlite_runtime_state_store(store.as_ref().clone())
         .with_workspace_root(temp.path().to_path_buf())
         .with_skill_daily_use_ui_enabled(true)
         .with_mcp_client(mcp.clone())
@@ -3092,5 +3106,76 @@ async fn daily_skill_admission_tracks_current_mcp_tool_visibility() -> Result<()
         "old MCP readiness cannot authorize an attachment after disable"
     );
     assert_eq!(mcp.invoke_count(), 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn mcp_inspect_and_check_reflect_persisted_trust_policy_state() -> Result<()> {
+    let mcp_client = CountingMcpClient::ready("docs_http");
+    let catalog = McpOperatorConfigCatalogInput {
+        configs: vec![McpOperatorConfigInput {
+            server_id: "docs_http".to_owned(),
+            display_name: "Docs HTTP".to_owned(),
+            enabled: true,
+            transport: "http".to_owned(),
+            command: None,
+            runtime_kind: None,
+            script_entrypoint: None,
+            runtime_resolution: None,
+            endpoint_url: Some("https://mcp.example.test/rpc".to_owned()),
+            args: vec![],
+            working_dir: None,
+            env_keys: vec![],
+            credential_ref: Some("credential.mcp.docs".to_owned()),
+            header_ref_names: vec!["Authorization".to_owned()],
+            credential_env_keys: vec!["ZEN_AGENT_MCP_DOCS_TOKEN".to_owned()],
+            timeout_secs: 8,
+            connect_timeout_secs: 2,
+            request_timeout_secs: 2,
+            tool_execution_timeout_secs: 30,
+            max_response_bytes: 65536,
+            allow_localhost: false,
+            startup_policy: "manual".to_owned(),
+            allowed_tool_name_prefixes: vec!["mcp.docs_http.".to_owned()],
+            allowed_tool_names: vec!["search_docs_0".to_owned()],
+            allowed_resource_uri_prefixes: vec!["https://mcp.example.test/resources/".to_owned()],
+            read_only: true,
+            operator_attest_read_only: false,
+            trust_state: None,
+            oauth_registration: None,
+        }],
+        errors: vec![],
+    };
+    let (service, store) = RuntimeTestBuilder::sqlite()
+        .with_workspace_root(unique_workspace("mcp-trust-policy-projection")?)
+        .build_mcp_operator_with_config_and_store(mcp_client.clone(), catalog, vec![])
+        .await?;
+
+    store
+        .upsert_trust_policy(http_mcp_trust_policy_for_test(
+            "00000000-0000-0000-0000-000000000731",
+            "mcp.docs_http",
+        )?)
+        .await?;
+
+    let snapshot = service
+        .extensions()
+        .inspect_mcp_server_for_operator("docs_http".to_owned())
+        .await?;
+    assert_eq!(snapshot.trust_state.as_deref(), Some("trusted"));
+
+    let listed = service.extensions().list_mcp_servers_for_operator().await?;
+    let listed = listed
+        .iter()
+        .find(|snapshot| snapshot.server_id == "docs_http")
+        .expect("listed docs_http");
+    assert_eq!(listed.trust_state.as_deref(), Some("trusted"));
+
+    let evidence = service
+        .diagnostics()
+        .check_mcp_server_for_operator("docs_http")
+        .await?;
+    assert_eq!(evidence.trust_state.as_deref(), Some("trusted"));
+    assert_eq!(evidence.runtime_state, "ready");
     Ok(())
 }

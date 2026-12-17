@@ -356,12 +356,9 @@ impl ExtensionService {
             let Some(snapshot) = store.current_catalog_snapshot(query).await? else {
                 continue;
             };
-            let trust_state = trust_policy
-                .as_ref()
-                .map(|policy| policy.readiness_state.as_str())
-                .or(config.trust_state.as_deref());
+            let trust_state = effective_mcp_trust_state(trust_policy.as_ref(), config);
             let server_tools =
-                project_snapshot_tools_for_config(config, &snapshot.tools, trust_state)?;
+                project_snapshot_tools_for_config(config, &snapshot.tools, trust_state.as_deref())?;
             for tool in server_tools {
                 owners_by_tool
                     .entry(tool.name.clone())
@@ -400,6 +397,14 @@ impl ExtensionService {
         store
             .get_trust_policy_for_source(ExternalSourceKind::Mcp, &source_id)
             .await
+    }
+
+    async fn resolve_effective_trust_state(
+        &self,
+        config: &McpOperatorConfigInput,
+    ) -> Result<Option<String>> {
+        let policy = self.mcp_trust_policy_for_config(config).await?;
+        Ok(effective_mcp_trust_state(policy.as_ref(), config))
     }
 
     pub(super) fn mcp_operator_config_catalog(&self) -> McpOperatorConfigCatalogInput {
@@ -574,7 +579,7 @@ impl ExtensionService {
             } else {
                 mcp_credential_refs(config)
             },
-            trust_state: config.trust_state.clone(),
+            trust_state: self.resolve_effective_trust_state(config).await?,
             allowed_tool_name_prefixes: config.allowed_tool_name_prefixes.clone(),
             allowed_resource_uri_prefixes: config.allowed_resource_uri_prefixes.clone(),
             latest_check: latest_check.clone(),
@@ -755,7 +760,7 @@ impl ExtensionService {
             reason_code: reason_code.into(),
             message,
             credential_refs: mcp_credential_refs(config),
-            trust_state: config.trust_state.clone(),
+            trust_state: self.resolve_effective_trust_state(config).await?,
             startup_result,
             timeout_ms,
             tool_count,
@@ -1100,4 +1105,13 @@ fn status_from_managed_runtime_evidence(
             path_label: bootstrap.path_label.clone(),
         }),
     }
+}
+
+fn effective_mcp_trust_state(
+    policy: Option<&zen_agent_domain::ExternalSourceTrustPolicy>,
+    config: &McpOperatorConfigInput,
+) -> Option<String> {
+    policy
+        .map(|record| record.readiness_state.as_str().to_owned())
+        .or_else(|| config.trust_state.clone())
 }
