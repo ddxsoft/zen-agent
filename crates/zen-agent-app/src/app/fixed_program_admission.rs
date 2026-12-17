@@ -17,10 +17,12 @@ use zen_agent_domain::{
     ApprovalTtlPolicy, BackendKind, EnvironmentPolicy, ExecutionIdentity, ExecutionMode,
     ExecutionOrigin, GrantCoverageRequest, GrantScope, GrantScopeInput, MountAccess, MountRule,
     NetworkMode, ProcessOperationKind, ProcessPolicy, ProgramRegistration, ProgramSubcommandClass,
-    ResourceBinding, ResourceLimits, RiskAssessment, RiskClass, SandboxAttestation,
-    SandboxExecRequest, SandboxExecutionPlan, SandboxExecutionPlanInput, SandboxRequestIdentity,
-    SecurityDigest, MAX_REPEAT_REASON_BYTES,
+    ProgramWriteLockScope, ResourceBinding, ResourceLimits, RiskAssessment, RiskClass,
+    SandboxAttestation, SandboxExecRequest, SandboxExecutionPlan, SandboxExecutionPlanInput,
+    SandboxRequestIdentity, SecurityDigest, MAX_REPEAT_REASON_BYTES,
 };
+
+use crate::app::program_run_recovery::GLOBAL_WRITE_LOCK_KEY;
 
 pub(crate) const FIXED_PROGRAM_TOOL_NAME: &str = "native.program.run";
 pub(crate) const FIXED_PROGRAM_POLICY_REVISION: &str = "v0.30.0-fixed-program-readonly-v1";
@@ -445,6 +447,68 @@ pub(crate) fn resolve_effective_wait_secs(
         .or(program.default_wait_secs)
         .unwrap_or(effective_timeout_secs)
         .min(effective_timeout_secs))
+}
+
+/// Resolves the declarative write-lock resource key from the model argv.
+///
+/// Only `write_lock_scope = "arg_key"` scopes writes by resource; every other
+/// registration uses the global exclusive `"*"` key. Extraction scans argv
+/// before a standalone `--` for the first declared `write_lock_arg_flags`
+/// occurrence (`--flag value` or `--flag=value`). Any missing, ambiguous,
+/// duplicate, or unsafe value fails closed to `"*"` so a partial write can never
+/// escape the global exclusive lock.
+pub(crate) fn resolve_write_lock_key(
+    registration: &ProgramRegistration,
+    model_argv: &[String],
+) -> String {
+    if registration.write_lock_scope != ProgramWriteLockScope::ArgKey
+        || registration.write_lock_arg_flags.is_empty()
+    {
+        return GLOBAL_WRITE_LOCK_KEY.to_owned();
+    }
+    let mut extracted: Option<String> = None;
+    let mut index = 0;
+    while index < model_argv.len() {
+        let token = &model_argv[index];
+        if token == "--" {
+            break;
+        }
+        for flag in &registration.write_lock_arg_flags {
+            if token == flag {
+                let Some(value) = model_argv.get(index + 1) else {
+                    return GLOBAL_WRITE_LOCK_KEY.to_owned();
+                };
+                if value == "--" || value.starts_with('-') {
+                    return GLOBAL_WRITE_LOCK_KEY.to_owned();
+                }
+                if extracted.replace(value.clone()).is_some() {
+                    return GLOBAL_WRITE_LOCK_KEY.to_owned();
+                }
+                index += 1;
+                break;
+            }
+            if let Some(value) = token.strip_prefix(&format!("{flag}=")) {
+                if extracted.replace(value.to_owned()).is_some() {
+                    return GLOBAL_WRITE_LOCK_KEY.to_owned();
+                }
+                break;
+            }
+        }
+        index += 1;
+    }
+    match extracted {
+        Some(value) if is_safe_write_lock_resource_key(&value) => value,
+        _ => GLOBAL_WRITE_LOCK_KEY.to_owned(),
+    }
+}
+
+fn is_safe_write_lock_resource_key(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 128
+        && !value.starts_with('-')
+        && value.bytes().all(|byte| {
+            byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.' | b':')
+        })
 }
 
 pub(crate) fn prepare_fixed_program(
@@ -2572,5 +2636,85 @@ mod tests {
         assert!(!joined.contains("ghp_0123456789abcdef0123"), "got: {joined}");
         assert!(!joined.contains("xoxb-1234567890-abcdef"), "got: {joined}");
         assert!(joined.contains("https://[REDACTED]@api.example.com/v1/render"), "got: {joined}");
+    }
+
+    #[test]
+    fn resolve_write_lock_key_extracts_unique_safe_key_and_falls_back_to_global() {
+        let mut registration: ProgramRegistration = serde_json::from_value(serde_json::json!({
+            "id": "cli",
+            "display_name": "CLI",
+            "executable": "/bin/cli",
+            "executable_sha256": format!("sha256:{}", "a".repeat(64)),
+            "cwd_relative": ".",
+            "allowed_origins": ["local_interactive"],
+            "timeout_secs": 30,
+            "max_output_bytes": 4096,
+            "max_stdin_bytes": 0,
+            "max_file_size_bytes": 4096,
+            "subcommands": { "run": "write" },
+            "write_lock_scope": "arg_key",
+            "write_lock_arg_flags": ["--item-id"]
+        }))
+        .expect("registration");
+        let argv = |items: &[&str]| {
+            items
+                .iter()
+                .map(|item| (*item).to_owned())
+                .collect::<Vec<String>>()
+        };
+        assert_eq!(
+            resolve_write_lock_key(
+                &registration,
+                &argv(&["run", "--item-id", "item_1"])
+            ),
+            "item_1"
+        );
+        assert_eq!(
+            resolve_write_lock_key(&registration, &argv(&["run", "--item-id=item_2"])),
+            "item_2"
+        );
+        assert_eq!(
+            resolve_write_lock_key(&registration, &argv(&["run"])),
+            "*",
+            "a missing resource flag must fail closed to the global lock"
+        );
+        assert_eq!(
+            resolve_write_lock_key(&registration, &argv(&["run", "--item-id"])),
+            "*",
+            "a missing flag value must fail closed"
+        );
+        assert_eq!(
+            resolve_write_lock_key(
+                &registration,
+                &argv(&["run", "--item-id", "item_1", "--item-id", "item_2"])
+            ),
+            "*",
+            "repeated resource flags are ambiguous and must fail closed"
+        );
+        assert_eq!(
+            resolve_write_lock_key(
+                &registration,
+                &argv(&["run", "--item-id", "bad key"])
+            ),
+            "*",
+            "unsafe resource keys must fail closed"
+        );
+        assert_eq!(
+            resolve_write_lock_key(
+                &registration,
+                &argv(&["run", "--", "--item-id", "item_3"])
+            ),
+            "*",
+            "flags after '--' are positional and must not unlock scoped writes"
+        );
+        registration.write_lock_scope = ProgramWriteLockScope::Program;
+        assert_eq!(
+            resolve_write_lock_key(
+                &registration,
+                &argv(&["run", "--item-id", "item_1"])
+            ),
+            "*",
+            "program scope always uses the global exclusive lock"
+        );
     }
 }

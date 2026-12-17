@@ -345,11 +345,16 @@ impl ToolService {
         // every early return; on the async path the guard moves into the
         // background task so it outlives this call and is dropped only after
         // `mark_finished`.
+        let write_lock_key =
+            crate::app::fixed_program_admission::resolve_write_lock_key(reg, &input.argv);
+        let max_concurrent_writes = reg.max_concurrent_writes.max(1) as usize;
         let mut write_guard = if classification == ProgramSubcommandClass::Write {
-            Some(self.deps.program_write_locks.try_acquire(
+            Some(self.deps.program_write_locks.try_acquire_scoped(
                 plan.workspace_id(),
                 plan.session_id(),
                 &reg.id,
+                &write_lock_key,
+                max_concurrent_writes,
             )?)
         } else {
             None

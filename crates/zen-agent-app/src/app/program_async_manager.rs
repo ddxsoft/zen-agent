@@ -118,6 +118,32 @@ pub(crate) enum AsyncProgramPollResult {
     Finished { result_json: String },
 }
 
+/// One terminal handle in a `poll_handles_wait_any` snapshot.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct AsyncProgramPollCompletedHandle {
+    pub handle_id: String,
+    pub run_id: String,
+    pub result_json: Option<String>,
+    pub error: Option<String>,
+}
+
+/// One still-running handle in a `poll_handles_wait_any` snapshot.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct AsyncProgramPollRunningHandle {
+    pub handle_id: String,
+    pub run_id: String,
+    pub elapsed_ms: u64,
+    pub progress_tail: Vec<String>,
+    pub throttled: bool,
+}
+
+/// Snapshot returned by one `poll_handles_wait_any` call.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(crate) struct AsyncProgramPollBatchSnapshot {
+    pub completed: Vec<AsyncProgramPollCompletedHandle>,
+    pub running: Vec<AsyncProgramPollRunningHandle>,
+}
+
 /// Outcome of one `cancel_handle` call.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum AsyncProgramCancelOutcome {
@@ -286,6 +312,26 @@ enum PollSnapshot {
     Lost,
     Terminal(Result<String, String>),
     Running {
+        elapsed_ms: u64,
+        progress_tail: Vec<String>,
+    },
+}
+
+/// One handle observation in a batch poll snapshot.
+enum BatchPollRow {
+    Terminal {
+        handle_id: String,
+        run_id: String,
+        result: std::result::Result<String, String>,
+    },
+    Lost {
+        handle_id: String,
+        run_id: String,
+        started_at: Instant,
+    },
+    Running {
+        handle_id: String,
+        run_id: String,
         elapsed_ms: u64,
         progress_tail: Vec<String>,
     },
@@ -698,6 +744,206 @@ impl ProgramAsyncRunManager {
                 throttled: throttle.is_some(),
             }),
         }
+    }
+
+    /// Waits up to `wait_secs` for any of the owned handles to reach a terminal
+    /// state, returning as soon as one finishes.
+    ///
+    /// Every handle must be owned by `(workspace_id, session_id)`; any foreign or
+    /// unknown handle fails with `program.handle_not_found` so handles cannot be
+    /// probed across sessions.
+    pub(crate) async fn poll_handles_wait_any(
+        &self,
+        workspace_id: &str,
+        session_id: &str,
+        handle_ids: &[String],
+        wait_secs: u64,
+    ) -> Result<AsyncProgramPollBatchSnapshot> {
+        if handle_ids.is_empty() {
+            return Err(anyhow!("program.input_invalid"));
+        }
+        let wait_secs = wait_secs.min(MAX_POLL_WAIT_SECS);
+        let mut throttle_delay: Option<Duration> = None;
+        let mut throttled = HashMap::new();
+        let mut done_receivers: Vec<watch::Receiver<bool>> = Vec::with_capacity(handle_ids.len());
+        {
+            let mut state = self.lock_state();
+            let key = (workspace_id.to_owned(), session_id.to_owned());
+            evict_completed_tombstones(&mut state, &key);
+            for handle_id in handle_ids {
+                let entry = state
+                    .handles
+                    .get_mut(handle_id)
+                    .ok_or_else(|| anyhow!("program.handle_not_found"))?;
+                if entry.workspace_id != workspace_id || entry.session_id != session_id {
+                    return Err(anyhow!("program.handle_not_found"));
+                }
+                let mut handle_delay = Duration::ZERO;
+                if wait_secs == 0 {
+                    let minimum = Duration::from_millis(MIN_POLL_ZERO_INTERVAL_MS);
+                    if let Some(last) = entry.last_zero_poll_at {
+                        let elapsed = last.elapsed();
+                        if elapsed < minimum {
+                            handle_delay = minimum - elapsed;
+                        }
+                    }
+                    entry.last_zero_poll_at = Some(Instant::now() + handle_delay);
+                }
+                if handle_delay.is_zero() {
+                    throttled.insert(handle_id.clone(), false);
+                } else {
+                    throttled.insert(handle_id.clone(), true);
+                    throttle_delay = Some(
+                        throttle_delay.map_or(handle_delay, |current| current.max(handle_delay)),
+                    );
+                }
+                done_receivers.push(entry.done_tx.subscribe());
+            }
+        }
+        if let Some(delay) = throttle_delay {
+            tokio::time::sleep(delay).await;
+        }
+
+        let (first_snapshot, has_terminal) = self
+            .snapshot_poll_batch(workspace_id, session_id, handle_ids, &throttled)
+            .await?;
+        if has_terminal || wait_secs == 0 {
+            return Ok(first_snapshot);
+        }
+
+        {
+            let mut waiters: Vec<futures::future::BoxFuture<'_, ()>> = done_receivers
+                .iter_mut()
+                .map(|done_rx| -> futures::future::BoxFuture<'_, ()> {
+                    Box::pin(async move {
+                        let _ = wait_until_done(done_rx).await;
+                    })
+                })
+                .collect();
+            let sleep = tokio::time::sleep(Duration::from_secs(wait_secs));
+            waiters.push(Box::pin(async move {
+                sleep.await;
+            }));
+            let _ = futures::future::select_all(waiters).await;
+        }
+
+        let (snapshot, _) = self
+            .snapshot_poll_batch(workspace_id, session_id, handle_ids, &throttled)
+            .await?;
+        Ok(snapshot)
+    }
+
+    async fn snapshot_poll_batch(
+        &self,
+        workspace_id: &str,
+        session_id: &str,
+        handle_ids: &[String],
+        throttled: &HashMap<String, bool>,
+    ) -> Result<(AsyncProgramPollBatchSnapshot, bool)> {
+        let rows = {
+            let state = self.lock_state();
+            let mut rows = Vec::with_capacity(handle_ids.len());
+            for handle_id in handle_ids {
+                let Some(entry) = state.handles.get(handle_id) else {
+                    return Err(anyhow!("program.handle_not_found"));
+                };
+                if entry.workspace_id != workspace_id || entry.session_id != session_id {
+                    return Err(anyhow!("program.handle_not_found"));
+                }
+                let lost = entry.completion.is_abandoned()
+                    || (entry.join.is_finished() && !entry.completion.is_complete());
+                if lost {
+                    rows.push(BatchPollRow::Lost {
+                        handle_id: handle_id.clone(),
+                        run_id: entry.run_id.clone(),
+                        started_at: entry.started_at,
+                    });
+                } else if let Some(result) = entry.completion.peek() {
+                    rows.push(BatchPollRow::Terminal {
+                        handle_id: handle_id.clone(),
+                        run_id: entry.run_id.clone(),
+                        result,
+                    });
+                } else {
+                    let elapsed = entry.started_at.elapsed();
+                    if elapsed > entry.timeout {
+                        entry.cancel.cancel();
+                    }
+                    let progress_tail = {
+                        let buffer = entry
+                            .progress
+                            .lock()
+                            .unwrap_or_else(|poisoned| poisoned.into_inner());
+                        buffer
+                            .iter()
+                            .rev()
+                            .take(MAX_PROGRESS_TAIL_LINES)
+                            .rev()
+                            .cloned()
+                            .collect::<Vec<String>>()
+                    };
+                    rows.push(BatchPollRow::Running {
+                        handle_id: handle_id.clone(),
+                        run_id: entry.run_id.clone(),
+                        elapsed_ms: elapsed.as_millis().min(u64::MAX as u128) as u64,
+                        progress_tail,
+                    });
+                }
+            }
+            rows
+        };
+
+        let mut snapshot = AsyncProgramPollBatchSnapshot::default();
+        for row in rows {
+            match row {
+                BatchPollRow::Terminal {
+                    handle_id,
+                    run_id,
+                    result,
+                } => match result {
+                    Ok(result_json) => snapshot.completed.push(AsyncProgramPollCompletedHandle {
+                        handle_id,
+                        run_id,
+                        result_json: Some(result_json),
+                        error: None,
+                    }),
+                    Err(error) => snapshot.completed.push(AsyncProgramPollCompletedHandle {
+                        handle_id,
+                        run_id,
+                        result_json: None,
+                        error: Some(error),
+                    }),
+                },
+                BatchPollRow::Lost {
+                    handle_id,
+                    run_id,
+                    started_at,
+                } => {
+                    self.close_lost_handle(workspace_id, session_id, &handle_id, started_at)
+                        .await?;
+                    return Err(anyhow!(
+                        "program.async_handle_lost: run_id={run_id} handle_id={handle_id}"
+                    ));
+                }
+                BatchPollRow::Running {
+                    handle_id,
+                    run_id,
+                    elapsed_ms,
+                    progress_tail,
+                } => {
+                    let is_throttled = throttled.get(&handle_id).copied().unwrap_or(false);
+                    snapshot.running.push(AsyncProgramPollRunningHandle {
+                        handle_id,
+                        run_id,
+                        elapsed_ms,
+                        progress_tail,
+                        throttled: is_throttled,
+                    });
+                }
+            }
+        }
+        let has_terminal = !snapshot.completed.is_empty();
+        Ok((snapshot, has_terminal))
     }
 
     /// Signals a graceful interrupt and reports what the run actually became.
@@ -1937,6 +2183,75 @@ mod tests {
             "cancelling the retained handle must release the write guard"
         );
         assert_eq!(manager.active_handle_count("ws-async", "session-async"), 0);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn poll_handles_wait_any_returns_immediately_when_faster_handle_finishes() -> Result<()> {
+        let manager = ProgramAsyncRunManager::new();
+        let fast_outcome = manager
+            .submit_or_promote(spec("run_wait_fast"), 0, |_token| {
+                Box::pin(async move {
+                    tokio::time::sleep(Duration::from_millis(200)).await;
+                    Ok(SUCCEEDED_JSON.to_owned())
+                })
+            })
+            .await?;
+        let fast_handle = running_handle(&fast_outcome).0.to_owned();
+
+        let slow_spec = spec("run_wait_slow");
+        let slow_progress = slow_spec.progress.clone();
+        let slow_outcome = manager
+            .submit_or_promote(slow_spec, 0, |token| {
+                Box::pin(async move {
+                    token.cancelled().await;
+                    Ok(INTERRUPTED_JSON.to_owned())
+                })
+            })
+            .await?;
+        let (slow_handle, slow_run) = running_handle(&slow_outcome);
+        let slow_handle = slow_handle.to_owned();
+        let slow_run = slow_run.to_owned();
+        slow_progress
+            .lock()
+            .expect("progress lock")
+            .push_back("slow progress line".to_owned());
+
+        let started = Instant::now();
+        let snapshot = manager
+            .poll_handles_wait_any(
+                "ws-async",
+                "session-async",
+                &[fast_handle.clone(), slow_handle.clone()],
+                10,
+            )
+            .await?;
+        let elapsed = started.elapsed();
+        assert!(
+            elapsed < Duration::from_millis(1500),
+            "wait_any must return as soon as the faster handle finishes, waited {elapsed:?}"
+        );
+        assert_eq!(snapshot.completed.len(), 1, "one handle must be terminal");
+        assert_eq!(snapshot.completed[0].handle_id, fast_handle);
+        assert!(
+            snapshot.completed[0]
+                .result_json
+                .as_deref()
+                .is_some_and(|json| json.contains("\"outcome\":\"succeeded\"")),
+            "the completed handle must expose its terminal projection: {:?}",
+            snapshot.completed[0].result_json
+        );
+        assert_eq!(snapshot.running.len(), 1, "the slower handle must be running");
+        assert_eq!(snapshot.running[0].handle_id, slow_handle);
+        assert_eq!(snapshot.running[0].run_id, slow_run);
+        assert_eq!(
+            snapshot.running[0].progress_tail,
+            vec!["slow progress line".to_owned()]
+        );
+
+        manager
+            .drain_session_handles("ws-async", "session-async")
+            .await?;
         Ok(())
     }
 

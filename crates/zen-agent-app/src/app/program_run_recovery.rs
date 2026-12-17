@@ -18,7 +18,7 @@
 //!   recovery run receives a server-bound `recovery_of` prior `run_id`.
 
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     sync::{Arc, Mutex, MutexGuard},
 };
 
@@ -30,20 +30,25 @@ use zen_agent_domain::{
 use zen_agent_ports::ProgramRunStorePort;
 
 /// One serialized write scope: `(workspace_id, session_id, program_id)`.
-type ProgramWriteLockKey = (String, String, String);
+type ProgramWriteLockScopeKey = (String, String, String);
+
+/// Global exclusive resource key used by `write_lock_scope = "program"` and by
+/// fail-closed `arg_key` extraction fallbacks.
+pub(crate) const GLOBAL_WRITE_LOCK_KEY: &str = "*";
 
 /// In-process registry of managed-program writes currently in flight.
 ///
-/// The table is shared by cloning the `Arc` it wraps; the unit of exclusion is
-/// exactly one `(workspace, session, program)` triple, so unrelated sessions and
-/// programs never block each other.
+/// The table is shared by cloning the `Arc` it wraps. Each scope stores the set
+/// of currently held resource keys: `"*"` is the global exclusive lock, any
+/// other key names one resource under `write_lock_scope = "arg_key"`.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct ProgramWriteLockTable {
-    held: Arc<Mutex<HashSet<ProgramWriteLockKey>>>,
+    held: Arc<Mutex<HashMap<ProgramWriteLockScopeKey, HashSet<String>>>>,
 }
 
 impl ProgramWriteLockTable {
-    /// Acquires the write scope, or fails with `program.write_in_flight`.
+    /// Acquires the global exclusive write scope, or fails with
+    /// `program.write_in_flight`.
     ///
     /// The returned guard releases the scope when dropped, including on every
     /// early-return error path in the caller.
@@ -53,57 +58,135 @@ impl ProgramWriteLockTable {
         session_id: &str,
         program_id: &str,
     ) -> Result<ProgramWriteLockGuard> {
-        let key = (
+        self.try_acquire_scoped(
+            workspace_id,
+            session_id,
+            program_id,
+            GLOBAL_WRITE_LOCK_KEY,
+            1,
+        )
+    }
+
+    /// Acquires one resource-scoped write lock, or fails with
+    /// `program.write_in_flight`.
+    ///
+    /// * `resource_key == "*"` requires the scope to hold no lock at all;
+    /// * any other key requires no global `"*"` lock, no existing lock on the
+    ///   same key, and fewer than `max_concurrent` held locks.
+    pub(crate) fn try_acquire_scoped(
+        &self,
+        workspace_id: &str,
+        session_id: &str,
+        program_id: &str,
+        resource_key: &str,
+        max_concurrent: usize,
+    ) -> Result<ProgramWriteLockGuard> {
+        let scope_key = (
             workspace_id.to_owned(),
             session_id.to_owned(),
             program_id.to_owned(),
         );
         let mut held = self.lock_held();
-        ensure!(!held.contains(&key), "program.write_in_flight");
-        held.insert(key.clone());
+        let resources = held.entry(scope_key.clone()).or_default();
+        ensure!(
+            !write_lock_scope_conflicts(resources, resource_key, max_concurrent),
+            "program.write_in_flight"
+        );
+        resources.insert(resource_key.to_owned());
         Ok(ProgramWriteLockGuard {
             table: self.clone(),
-            key: Some(key),
+            scope_key: Some(scope_key),
+            resource_key: Some(resource_key.to_owned()),
         })
     }
 
-    /// Reports whether the exact scope currently holds the write lock.
+    /// Read-only admission pre-check mirroring [`Self::try_acquire_scoped`].
+    pub(crate) fn ensure_scoped_available(
+        &self,
+        workspace_id: &str,
+        session_id: &str,
+        program_id: &str,
+        resource_key: &str,
+        max_concurrent: usize,
+    ) -> Result<()> {
+        let held = self.lock_held();
+        let scope_key = (
+            workspace_id.to_owned(),
+            session_id.to_owned(),
+            program_id.to_owned(),
+        );
+        if let Some(resources) = held.get(&scope_key) {
+            ensure!(
+                !write_lock_scope_conflicts(resources, resource_key, max_concurrent),
+                "program.write_in_flight"
+            );
+        }
+        Ok(())
+    }
+
+    /// Reports whether any write lock is currently held for the exact scope.
     pub(crate) fn is_write_in_flight(
         &self,
         workspace_id: &str,
         session_id: &str,
         program_id: &str,
     ) -> bool {
-        self.lock_held().contains(&(
+        let held = self.lock_held();
+        held.get(&(
             workspace_id.to_owned(),
             session_id.to_owned(),
             program_id.to_owned(),
         ))
+        .is_some_and(|resources| !resources.is_empty())
     }
 
-    fn lock_held(&self) -> MutexGuard<'_, HashSet<ProgramWriteLockKey>> {
+    fn lock_held(
+        &self,
+    ) -> MutexGuard<'_, HashMap<ProgramWriteLockScopeKey, HashSet<String>>> {
         self.held
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    fn release(&self, key: &ProgramWriteLockKey) {
-        self.lock_held().remove(key);
+    fn release(&self, scope_key: &ProgramWriteLockScopeKey, resource_key: &str) {
+        let mut held = self.lock_held();
+        if let Some(resources) = held.get_mut(scope_key) {
+            resources.remove(resource_key);
+            if resources.is_empty() {
+                held.remove(scope_key);
+            }
+        }
     }
 }
 
-/// RAII guard returned by [`ProgramWriteLockTable::try_acquire`].
+fn write_lock_scope_conflicts(
+    held: &HashSet<String>,
+    resource_key: &str,
+    max_concurrent: usize,
+) -> bool {
+    if resource_key == GLOBAL_WRITE_LOCK_KEY {
+        return !held.is_empty();
+    }
+    held.contains(GLOBAL_WRITE_LOCK_KEY)
+        || held.contains(resource_key)
+        || held.len() >= max_concurrent.max(1)
+}
+
+/// RAII guard returned by [`ProgramWriteLockTable::try_acquire_scoped`].
 #[must_use = "dropping the guard immediately releases the write scope"]
 #[derive(Debug)]
 pub(crate) struct ProgramWriteLockGuard {
     table: ProgramWriteLockTable,
-    key: Option<ProgramWriteLockKey>,
+    scope_key: Option<ProgramWriteLockScopeKey>,
+    resource_key: Option<String>,
 }
 
 impl Drop for ProgramWriteLockGuard {
     fn drop(&mut self) {
-        if let Some(key) = self.key.take() {
-            self.table.release(&key);
+        if let (Some(scope_key), Some(resource_key)) =
+            (self.scope_key.take(), self.resource_key.take())
+        {
+            self.table.release(&scope_key, &resource_key);
         }
     }
 }
@@ -464,6 +547,66 @@ mod tests {
         assert!(!table.is_write_in_flight("ws", "session-2", "anim"));
         assert!(!table.is_write_in_flight("ws", "session-1", "other"));
         assert!(!table.is_write_in_flight("ws-2", "session-1", "anim"));
+    }
+
+    #[test]
+    fn write_lock_arg_key_allows_distinct_keys_and_serializes_same_or_global_star() {
+        let table = ProgramWriteLockTable::default();
+        let first = table
+            .try_acquire_scoped("ws", "session-1", "anim", "item_1", 2)
+            .expect("first resource key must acquire");
+        let second = table
+            .try_acquire_scoped("ws", "session-1", "anim", "item_2", 2)
+            .expect("a distinct resource key must acquire under the concurrency cap");
+
+        let third = table
+            .try_acquire_scoped("ws", "session-1", "anim", "item_3", 2)
+            .expect_err("exceeding max_concurrent_writes must fail with write_in_flight");
+        assert!(
+            third.to_string().contains("program.write_in_flight"),
+            "unexpected error: {third}"
+        );
+
+        let same_key = table
+            .try_acquire_scoped("ws", "session-1", "anim", "item_1", 2)
+            .expect_err("the same resource key must stay mutually exclusive");
+        assert!(
+            same_key.to_string().contains("program.write_in_flight"),
+            "unexpected error: {same_key}"
+        );
+
+        let global_while_local = table
+            .try_acquire_scoped("ws", "session-1", "anim", "*", 2)
+            .expect_err("global '*' must wait for every local resource lock");
+        assert!(
+            global_while_local
+                .to_string()
+                .contains("program.write_in_flight"),
+            "unexpected error: {global_while_local}"
+        );
+
+        drop(first);
+        drop(second);
+        let global = table
+            .try_acquire_scoped("ws", "session-1", "anim", "*", 1)
+            .expect("global '*' must acquire once all local locks are released");
+
+        let local_while_global = table
+            .try_acquire_scoped("ws", "session-1", "anim", "item_1", 2)
+            .expect_err("holding global '*' must reject every new local lock");
+        assert!(
+            local_while_global
+                .to_string()
+                .contains("program.write_in_flight"),
+            "unexpected error: {local_while_global}"
+        );
+
+        drop(global);
+        let reacquired = table
+            .try_acquire_scoped("ws", "session-1", "anim", "item_1", 2)
+            .expect("dropping global '*' must release the scope");
+        drop(reacquired);
+        assert!(!table.is_write_in_flight("ws", "session-1", "anim"));
     }
 
     #[tokio::test]
