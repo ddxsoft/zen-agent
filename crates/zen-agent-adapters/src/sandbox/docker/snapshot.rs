@@ -944,7 +944,7 @@ fn copy_resource(
             return Err(resource_changed());
         }
         if let Some(parent) = destination.parent() {
-            create_private_directory(parent)?;
+            create_private_parent_directories(parent)?;
         }
         let (digest, bytes) = copy_regular_file(source, destination, max_bytes)?;
         return Ok(CopyStats {
@@ -1036,7 +1036,7 @@ fn copy_regular_file(
         return Err(resource_changed());
     }
     if let Some(parent) = destination.parent() {
-        create_private_directory(parent)?;
+        create_private_parent_directories(parent)?;
     }
     let mut output = create_private_file(destination)?;
     let mut hasher = Sha256::new();
@@ -1220,7 +1220,7 @@ fn copy_snapshot_open_file(
     reject_hardlinks(&before, &input)?;
     let identity = opened_file_identity(&input)?;
     if let Some(parent) = destination.parent() {
-        create_private_directory(parent)?;
+        create_private_parent_directories(parent)?;
     }
     let mut output = create_private_file(destination)?;
     let mut copied = 0_u64;
@@ -1658,6 +1658,29 @@ pub(crate) fn create_private_directory(path: &Path) -> Result<(), SandboxRuntime
     {
         std::fs::create_dir(path).map_err(|_| backend_unavailable())
     }
+}
+
+fn create_private_parent_directories(path: &Path) -> Result<(), SandboxRuntimeError> {
+    let mut missing = Vec::new();
+    let mut current = path;
+    loop {
+        if current.exists() {
+            let metadata = std::fs::symlink_metadata(current).map_err(|_| backend_unavailable())?;
+            if !metadata.is_dir() || is_link_or_reparse(&metadata) {
+                return Err(backend_unavailable());
+            }
+            break;
+        }
+        let Some(parent) = current.parent() else {
+            break;
+        };
+        missing.push(current.to_path_buf());
+        current = parent;
+    }
+    for directory in missing.into_iter().rev() {
+        create_private_directory(&directory)?;
+    }
+    Ok(())
 }
 
 pub(crate) fn create_new_private_directory(path: &Path) -> Result<(), SandboxRuntimeError> {

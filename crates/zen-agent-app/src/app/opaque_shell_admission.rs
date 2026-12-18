@@ -61,7 +61,13 @@ pub(crate) struct PreparedOpaqueShell {
 }
 
 pub(crate) fn opaque_shell_display_command(input_json: &str) -> Option<String> {
-    parse_command(input_json).ok()
+    let input = parse_shell_input(input_json).ok()?;
+    let cwd = input.normalized_cwd;
+    if cwd == "." {
+        Some(input.command)
+    } else {
+        Some(format!("{} [cwd_relative: {cwd}]", input.command))
+    }
 }
 
 pub(crate) fn prepare_opaque_shell(
@@ -86,6 +92,7 @@ pub(crate) fn prepare_opaque_shell(
         &context.authorization_root,
         input.workspace_files.as_deref(),
     )?;
+    let cwd_canonical = resolve_native_cwd(&layout.authorization, &normalized_cwd)?;
     let root_display = workspace_display(&layout.authorization)?;
     let executable_display = workspace_display(&layout.executable)?;
     let staging_spec = EphemeralStagingSpec {
@@ -100,6 +107,12 @@ pub(crate) fn prepare_opaque_shell(
     let workspace = ResourceBinding::new(
         root_display,
         ResourceIdentity::snapshot(layout.tree_digest)?,
+    )?;
+    let (cwd_digest, _, _) = zen_agent_adapters::measure_snapshot_tree(&cwd_canonical)
+        .map_err(|_| anyhow::anyhow!("opaque_shell.cwd_escape"))?;
+    let working_directory = ResourceBinding::new(
+        workspace_display(&cwd_canonical)?,
+        ResourceIdentity::snapshot(cwd_digest)?,
     )?;
     let executable = ResourceBinding::new(
         executable_display,
@@ -127,7 +140,7 @@ pub(crate) fn prepare_opaque_shell(
         backend_version: context.attestation.backend_version().to_owned(),
         backend_attestation_digest: context.attestation.attestation_digest().clone(),
         authorization_root: workspace.clone(),
-        working_directory: workspace.clone(),
+        working_directory,
         executable,
         inputs: Vec::new(),
         request_identity,
@@ -1121,6 +1134,56 @@ mod tests {
     fn create_directory_link(target: &Path, link: &Path) -> Result<()> {
         std::os::unix::fs::symlink(target, link)?;
         Ok(())
+    }
+
+    #[test]
+    fn docker_shell_working_directory_is_workspace_subdir_inside_staging() {
+        let directory = tempfile::tempdir().expect("workspace");
+        let root = directory.path().join("root");
+        std::fs::create_dir_all(root.join("pkg").join("sub")).expect("pkg/sub");
+        std::fs::write(root.join("pkg").join("sub").join("a.txt"), b"a").expect("file");
+        let mut fixture = context(ExecutionOrigin::LocalInteractive);
+        fixture.authorization_root = root;
+        let prepared = prepare_opaque_shell(
+            r#"{"command":"pwd","workspace_files":"pkg/sub/a.txt","cwd_relative":"pkg/sub"}"#,
+            fixture,
+        )
+        .expect("docker shell with cwd");
+        let root_display = prepared.plan.authorization_root().display_path();
+        let working = prepared.plan.working_directory().display_path();
+        assert!(working.ends_with("/pkg/sub"), "working: {working}");
+        assert!(
+            working.starts_with(root_display),
+            "working: {working} root: {root_display}"
+        );
+        assert_eq!(prepared.plan.mounts().len(), 1);
+        let mount = &prepared.plan.mounts()[0];
+        assert_eq!(mount.target(), "/workspace");
+        assert_eq!(mount.access(), MountAccess::ReadOnly);
+        assert_eq!(mount.source().display_path(), root_display);
+    }
+
+    #[test]
+    fn docker_shell_rejects_cwd_outside_staged_snapshot() {
+        let directory = tempfile::tempdir().expect("workspace");
+        let root = directory.path().join("root");
+        std::fs::create_dir_all(root.join("pkg").join("sub")).expect("pkg/sub");
+        std::fs::write(root.join("pkg").join("sub").join("a.txt"), b"a").expect("file");
+        std::fs::create_dir_all(root.join("other")).expect("other");
+        std::fs::write(root.join("other").join("b.txt"), b"b").expect("other file");
+        std::fs::File::create(root.join("padding.bin"))
+            .expect("padding")
+            .set_len(2 * SNAPSHOT_BYTE_LIMIT)
+            .expect("sparse padding");
+        let mut fixture = context(ExecutionOrigin::LocalInteractive);
+        fixture.authorization_root = root;
+        let error = prepare_opaque_shell(
+            r#"{"command":"pwd","workspace_files":"pkg/sub/a.txt","cwd_relative":"other"}"#,
+            fixture,
+        )
+        .err()
+        .expect("unlisted snapshot directory must be rejected");
+        assert_eq!(error.to_string(), "opaque_shell.cwd_escape");
     }
 
     #[cfg(windows)]
