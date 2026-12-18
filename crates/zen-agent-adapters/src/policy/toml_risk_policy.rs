@@ -170,6 +170,7 @@ impl PolicyEvaluatorPort for TomlRiskPolicyEvaluator {
                 | "native.program.output_read"
                 | "native.program.poll"
                 | "native.program.cancel"
+                | "native.shell.output_read"
         ) {
             return Ok(self.denied(&request, "program.team_edition_denied"));
         }

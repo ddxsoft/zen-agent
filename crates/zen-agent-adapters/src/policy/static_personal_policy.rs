@@ -103,6 +103,11 @@ impl PolicyEvaluatorPort for StaticPersonalPolicyEvaluator {
                 "workspace shell command",
                 "WORKSPACE_SHELL",
             ),
+            "native.shell.output_read" => PolicyDecision::allow_with_sandbox(
+                &request.tool_name,
+                "read redacted shell output",
+                "WORKSPACE_READ",
+            ),
             "native.program.run" => PolicyDecision::require_approval_with_sandbox(
                 &request.tool_name,
                 "managed local fixed program",

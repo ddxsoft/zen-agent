@@ -140,6 +140,49 @@ pub fn fixed_program_output_read_input_schema() -> Result<ToolInputSchema> {
     }))
 }
 
+/// Builds the model schema for `native.shell.output_read`, the bounded,
+/// session-scoped slice reader for redacted `native.shell.run` output artifacts.
+pub fn shell_output_read_input_schema() -> Result<ToolInputSchema> {
+    ToolInputSchema::from_json_schema(json!({
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["artifact_id", "stream"],
+        "properties": {
+            "artifact_id": {
+                "type": "string",
+                "minLength": 7,
+                "maxLength": 102,
+                "pattern": "^shell_[A-Za-z0-9_-]{1,96}$",
+                "description": "Shell output artifact id (`shell_<execution_id>`) whose redacted output should be read."
+            },
+            "stream": {
+                "type": "string",
+                "enum": ["stdout", "stderr"],
+                "description": "Captured stream to read."
+            },
+            "offset_bytes": {
+                "type": "integer",
+                "minimum": 0,
+                "default": 0,
+                "description": "Continue at next_offset_bytes from the previous slice."
+            },
+            "limit_bytes": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 32768,
+                "default": 16384,
+                "description": "Requested slice size; the store clamps to 32 KiB."
+            },
+            "grep_pattern": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256,
+                "description": "Optional literal line filter applied before the byte cap."
+            }
+        }
+    }))
+}
+
 /// Builds the model schema for `native.program.poll`, the bounded waiter over
 /// one managed asynchronous program handle (or up to four via `handle_ids`)
 /// owned by the calling session.
@@ -255,4 +298,57 @@ pub fn fixed_program_input_schema(program_ids: &[String]) -> Result<ToolInputSch
             }
         }
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn validate(schema: &ToolInputSchema, input: serde_json::Value) -> bool {
+        let raw = schema.raw_json_schema.as_ref().expect("raw json schema");
+        let validator = jsonschema::options()
+            .should_validate_formats(false)
+            .build(raw)
+            .expect("validator");
+        validator.is_valid(&input)
+    }
+
+    #[test]
+    fn shell_output_read_schema_rejects_non_shell_artifact_ids_and_extra_fields() {
+        let schema = shell_output_read_input_schema().expect("schema");
+        let raw = schema.raw_json_schema.as_ref().expect("raw json schema");
+        assert_eq!(raw["type"], "object");
+        assert_eq!(raw["additionalProperties"], serde_json::json!(false));
+        assert_eq!(
+            raw["properties"]["artifact_id"]["pattern"],
+            "^shell_[A-Za-z0-9_-]{1,96}$"
+        );
+        assert_eq!(raw["properties"]["limit_bytes"]["maximum"], 32768);
+        assert_eq!(raw["properties"]["limit_bytes"]["default"], 16384);
+        for bad in ["run_abc", "../x", "shell_", "shell_a.b", "shell_a/b"] {
+            assert!(
+                !validate(
+                    &schema,
+                    serde_json::json!({"artifact_id": bad, "stream": "stdout"})
+                ),
+                "{bad} must be rejected"
+            );
+        }
+        assert!(validate(
+            &schema,
+            serde_json::json!({"artifact_id": "shell_abc-1_2", "stream": "stderr"})
+        ));
+        assert!(!validate(
+            &schema,
+            serde_json::json!({"artifact_id": "shell_abc", "stream": "stdout", "extra": 1})
+        ));
+        assert!(!validate(
+            &schema,
+            serde_json::json!({
+                "artifact_id": "shell_abc",
+                "stream": "stdout",
+                "limit_bytes": 32769
+            })
+        ));
+    }
 }

@@ -358,6 +358,17 @@ impl ToolService {
                 }
             }
         }
+        if self.session_workspace.is_none()
+            && !self.deps.team_enforced
+            && self.deps.program_output_artifacts.is_some()
+            && tools.iter().any(|tool| {
+                tool.name == "native.shell.run"
+                    && tool.availability == zen_agent_domain::ToolAvailability::Available
+            })
+            && self.fixed_program_origin_allowed(&session.session_id).await
+        {
+            tools.push(zen_agent_adapters::shell_output_read_tool());
+        }
         if !self.fixed_program_origin_allowed(&session.session_id).await {
             tools.retain(|tool| {
                 tool.name != "native.program.run"

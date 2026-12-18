@@ -190,3 +190,21 @@ async fn fixed_program_is_denied_in_team_risk_policy() -> Result<()> {
     assert_eq!(decision.reason, "program.team_edition_denied");
     Ok(())
 }
+
+#[tokio::test]
+async fn shell_output_read_is_denied_in_team_risk_policy() -> Result<()> {
+    let tools = vec![
+        tool("native.shell.output_read", ToolRiskClass::ReadWorkspace),
+        tool(
+            "workspace.publish_document",
+            ToolRiskClass::ExternalMutation,
+        ),
+    ];
+    let policy = TomlRiskPolicyEvaluator::from_toml(POLICY, &tools)?;
+    let req = ToolPolicyRequest::test_tool("native.shell.output_read")
+        .with_registered_tool(&tools[0]);
+    let decision = policy.evaluate_tool_request(req).await?;
+    assert_eq!(decision.outcome, PolicyDecisionOutcome::Deny);
+    assert_eq!(decision.reason, "program.team_edition_denied");
+    Ok(())
+}

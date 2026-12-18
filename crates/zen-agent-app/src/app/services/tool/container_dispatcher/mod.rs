@@ -722,6 +722,12 @@ impl ToolService {
                     .await,
                 Vec::new(),
             )
+        } else if tool_call.tool_name == "native.shell.output_read" {
+            (
+                self.execute_shell_output_read(&session, &tool_call.input_json)
+                    .await,
+                Vec::new(),
+            )
         } else if tool_call.tool_name == "native.program.poll" {
             (
                 self.execute_program_poll(&session, &tool_call.input_json)
@@ -1378,6 +1384,10 @@ impl ToolService {
         self.ensure_fixed_program_control_allowed(session).await?;
         let input: FixedProgramOutputReadInput = serde_json::from_str(input_json)
             .map_err(|_| anyhow!("program.output_invalid_request"))?;
+        anyhow::ensure!(
+            !input.run_id.starts_with("shell_"),
+            "program.output_invalid_request"
+        );
         let stream = zen_agent_domain::ProgramOutputStream::parse_canonical(&input.stream)
             .map_err(|_| anyhow!("program.output_invalid_request"))?;
         let artifacts = self
@@ -1402,6 +1412,64 @@ impl ToolService {
         let payload = program_output_slice_json(slice, is_grep)?;
         Ok(ToolExecutionResult::succeeded(payload))
     }
+
+    /// Serves `native.shell.output_read`: one bounded slice of an
+    /// already-redacted `native.shell.run` output artifact. The `shell_*`
+    /// namespace stays disjoint from managed program `run_*` artifacts.
+    pub(crate) async fn execute_shell_output_read(
+        &self,
+        session: &zen_agent_domain::SessionRecord,
+        input_json: &str,
+    ) -> Result<ToolExecutionResult> {
+        self.ensure_fixed_program_control_allowed(session).await?;
+        let input: ShellOutputReadInput = serde_json::from_str(input_json)
+            .map_err(|_| anyhow!("program.output_invalid_request"))?;
+        validate_shell_artifact_id(&input.artifact_id)?;
+        let stream = zen_agent_domain::ProgramOutputStream::parse_canonical(&input.stream)
+            .map_err(|_| anyhow!("program.output_invalid_request"))?;
+        let limit_bytes = match input.limit_bytes {
+            Some(0) => anyhow::bail!("program.output_invalid_request"),
+            Some(limit) => limit.min(zen_agent_adapters::MAX_PROGRAM_OUTPUT_READ_BYTES),
+            None => DEFAULT_SHELL_OUTPUT_READ_LIMIT_BYTES,
+        };
+        let artifacts = self
+            .deps
+            .program_output_artifacts
+            .as_deref()
+            .ok_or_else(|| anyhow!("program.output_unavailable"))?;
+        let is_grep = input.grep_pattern.is_some();
+        let slice = artifacts
+            .read_slice(zen_agent_ports::ReadProgramOutputSliceQuery {
+                workspace_id: session.workspace_id.clone(),
+                session_id: session.session_id.0.to_string(),
+                run_id: input.artifact_id,
+                stream,
+                offset_bytes: input.offset_bytes.unwrap_or(0),
+                limit_bytes,
+                grep_pattern: input.grep_pattern,
+            })
+            .await?;
+        let payload = output_slice_json(slice, is_grep, Some("native.shell.output_read"))?;
+        Ok(ToolExecutionResult::succeeded(payload))
+    }
+}
+
+/// Default slice size for `native.shell.output_read` when omitted.
+pub(crate) const DEFAULT_SHELL_OUTPUT_READ_LIMIT_BYTES: u64 = 16 * 1024;
+
+fn validate_shell_artifact_id(value: &str) -> Result<()> {
+    let Some(rest) = value.strip_prefix("shell_") else {
+        anyhow::bail!("program.output_invalid_request");
+    };
+    anyhow::ensure!(
+        !rest.is_empty()
+            && rest.len() <= 96
+            && rest
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-')),
+        "program.output_invalid_request"
+    );
+    Ok(())
 }
 
 /// Maximum serialized size of one `program_output_slice/v1` tool result.
@@ -1419,13 +1487,21 @@ pub(crate) fn program_output_slice_json(
     slice: zen_agent_domain::ProgramOutputSlice,
     is_grep: bool,
 ) -> Result<String> {
+    output_slice_json(slice, is_grep, None)
+}
+
+fn output_slice_json(
+    slice: zen_agent_domain::ProgramOutputSlice,
+    is_grep: bool,
+    tool: Option<&str>,
+) -> Result<String> {
     let offset_bytes = slice.offset_bytes;
 
     let mut content = slice.content;
     let mut next_offset_bytes = slice.next_offset_bytes;
     let mut truncated = slice.truncated;
     loop {
-        let payload = serde_json::json!({
+        let mut payload = serde_json::json!({
             "contract_kind": "program_output_slice/v1",
             "run_id": slice.artifact_id,
             "stream": slice.stream.as_str(),
@@ -1436,6 +1512,9 @@ pub(crate) fn program_output_slice_json(
             "content": content,
             "content_trust": "untrusted_external_tool_output",
         });
+        if let Some(tool) = tool {
+            payload["tool"] = serde_json::Value::String(tool.to_owned());
+        }
         let text = payload.to_string();
         if text.len() <= MAX_PROGRAM_OUTPUT_SLICE_RESULT_BYTES {
             return Ok(text);
@@ -1465,6 +1544,17 @@ pub(crate) fn program_output_slice_json(
 #[derive(Debug, Clone, Deserialize)]
 struct FixedProgramOutputReadInput {
     run_id: String,
+    stream: String,
+    offset_bytes: Option<u64>,
+    limit_bytes: Option<u64>,
+    grep_pattern: Option<String>,
+}
+
+/// Model-facing input for `native.shell.output_read`.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ShellOutputReadInput {
+    artifact_id: String,
     stream: String,
     offset_bytes: Option<u64>,
     limit_bytes: Option<u64>,

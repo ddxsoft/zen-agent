@@ -316,5 +316,13 @@ mod tests {
             "native.shell.run",
             &ToolPermissionLevel::Read
         ));
+        assert!(is_plan_mode_allowed_tool(
+            "native.shell.output_read",
+            &ToolPermissionLevel::Read
+        ));
+        assert!(!is_plan_mode_allowed_tool(
+            "native.shell.output_read",
+            &ToolPermissionLevel::Execute
+        ));
     }
 }

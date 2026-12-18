@@ -201,3 +201,14 @@ async fn builtin_prompt_guard_blocks_known_injection_phrases_and_allows_benign_i
     assert_eq!(allowed.reason_code, PromptGuardReasonCode::Safe);
     Ok(())
 }
+
+#[tokio::test]
+async fn static_personal_policy_allows_shell_output_read() -> Result<()> {
+    let evaluator = StaticPersonalPolicyEvaluator::new();
+    let read = evaluator
+        .evaluate_tool_request(test_request("native.shell.output_read"))
+        .await?;
+    assert_eq!(read.outcome, PolicyDecisionOutcome::Allow);
+    assert_eq!(read.sandbox_profile_name, "WORKSPACE_READ");
+    Ok(())
+}

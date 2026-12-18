@@ -61,7 +61,8 @@ fn builtin_risk(mut tool: ToolSpec) -> ToolSpec {
         | "knowledge.usage_report" | "memory.recall_on_demand" | "skill.discover"
         | "skill.recommend" | "skill.preview" | "skill.read_reference" | "ask_user_question" | "plan.submit"
         | "native.agent.list" | "native.agent.wait" | "native.agent.result"
-        | "native.program.output_read" | "native.program.poll" => Some(Risk::ReadWorkspace),
+        | "native.program.output_read" | "native.program.poll"
+        | "native.shell.output_read" => Some(Risk::ReadWorkspace),
         "native.fs.write" | "native.fs.edit" | "native.fs.patch" | "knowledge.feedback"
         | "workspace.deliver_artifact" | "workspace.save_artifact"
         | "repository.prepare_publish" | "todo.write" | "native.agent.spawn"
@@ -935,6 +936,23 @@ pub fn local_skill_executable_registry_source_from_snapshot(
         source_name: source.source_id.clone(),
         tools,
     })
+}
+
+pub fn shell_output_read_tool() -> ToolSpec {
+    let schema = super::native_input_schema::shell_output_read_input_schema()
+        .expect("static shell output read schema");
+    builtin_risk(
+        ToolSpec::native(
+            "native.shell.output_read",
+            "Read a byte-bounded, session-scoped slice of this session's already-redacted native.shell.run output artifacts.",
+            schema,
+        )
+        .with_category(ToolCategory::Shell)
+        .with_permission_level(ToolPermissionLevel::Read)
+        .with_toolset("shell")
+        .with_max_result_bytes(Some(64 * 1024))
+        .with_availability(ToolAvailability::Available),
+    )
 }
 
 pub fn fixed_program_tools(
