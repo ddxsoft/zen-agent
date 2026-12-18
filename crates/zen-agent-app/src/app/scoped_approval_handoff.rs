@@ -2697,6 +2697,10 @@ pub(crate) mod tests {
                     authorization_root: workspace.clone(),
                     origin: ExecutionOrigin::LocalInteractive,
                     attestation: attestation.clone(),
+                    execpolicy: None,
+                    ttl_policy: ttl.clone(),
+                    now,
+                    path_probe: None,
                 },
             )
         };
@@ -2853,6 +2857,10 @@ pub(crate) mod tests {
                 authorization_root: workspace,
                 origin: ExecutionOrigin::LocalInteractive,
                 attestation: attestation.clone(),
+                execpolicy: None,
+                ttl_policy: ttl.clone(),
+                now,
+                path_probe: None,
             },
         )?;
         let exact = prepared_shell.plan;

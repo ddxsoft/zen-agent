@@ -13,17 +13,24 @@ use anyhow::{ensure, Result};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use tempfile::TempDir;
+use time::{Duration, OffsetDateTime};
 use zen_agent_domain::{
-    ApprovalMode, ApprovalScope, BackendKind, EnvironmentPolicy, EphemeralStagingSpec,
-    ExecutionIdentity, ExecutionMode, ExecutionOrigin, MountAccess, MountRule, NetworkMode,
-    ProcessOperationKind, ProcessPolicy, ResourceBinding, ResourceIdentity, ResourceLimits,
-    RiskAssessment, RiskClass, SandboxAttestation, SandboxExecRequest, SandboxExecutionPlan,
-    SandboxExecutionPlanInput, SandboxRequestIdentity, SecurityDigest,
+    ApprovalMode, ApprovalScope, ApprovalTtlPolicy, BackendKind, EnvironmentPolicy,
+    EphemeralStagingSpec, ExecutionIdentity, ExecutionMode, ExecutionOrigin, ExecPolicy,
+    ExecPolicyDecision, GrantCoverageRequest, GrantScope, GrantScopeInput, MountAccess, MountRule,
+    NetworkMode, ProcessOperationKind, ProcessPolicy, ResourceBinding, ResourceIdentity,
+    ResourceLimits, RiskAssessment, RiskClass, SandboxAttestation, SandboxExecRequest,
+    SandboxExecutionPlan, SandboxExecutionPlanInput, SandboxRequestIdentity, SecurityDigest,
 };
 
 const TOOL_NAME: &str = "native.shell.run";
 const POLICY_REVISION: &str = "v0.20.0-opaque-shell-once-v1";
+const SHELL_READ_ONLY_POLICY_REVISION: &str = "v0.31.0-shell-read-only-v1";
 const COMMAND_LIMIT: usize = 4096;
+
+pub(crate) trait PathProbe: Send + Sync {
+    fn path_var(&self) -> Option<String>;
+}
 
 pub(crate) struct OpaqueShellBuildContext {
     pub workspace_id: String,
@@ -32,6 +39,10 @@ pub(crate) struct OpaqueShellBuildContext {
     pub authorization_root: std::path::PathBuf,
     pub origin: ExecutionOrigin,
     pub attestation: SandboxAttestation,
+    pub execpolicy: Option<Arc<ExecPolicy>>,
+    pub ttl_policy: ApprovalTtlPolicy,
+    pub now: OffsetDateTime,
+    pub path_probe: Option<Arc<dyn PathProbe>>,
 }
 
 /// RAII owner for an ephemeral staging directory used during one-shot opaque
@@ -58,6 +69,9 @@ pub(crate) struct PreparedOpaqueShell {
     #[cfg_attr(not(test), allow(dead_code))]
     pub staging: Option<Arc<TempDir>>,
     pub staging_spec: Option<EphemeralStagingSpec>,
+    pub execpolicy_family: Option<String>,
+    pub reusable_candidate: Option<GrantScope>,
+    pub reusable_coverage: Option<GrantCoverageRequest>,
 }
 
 pub(crate) fn opaque_shell_display_command(input_json: &str) -> Option<String> {
@@ -79,6 +93,18 @@ pub(crate) fn prepare_opaque_shell(
         backend,
         BackendKind::LinuxNative | BackendKind::WindowsNative
     ) {
+        if matches!(
+            context.origin,
+            ExecutionOrigin::LocalInteractive | ExecutionOrigin::Acp
+        ) {
+            if let Some(policy) = context.execpolicy.as_deref() {
+                if let Some(prepared) =
+                    try_prepare_shell_read_only(input_json, &context, backend, policy)
+                {
+                    return Ok(prepared);
+                }
+            }
+        }
         return prepare_native_local_opaque_shell(input_json, context, backend);
     }
     ensure!(
@@ -181,6 +207,9 @@ pub(crate) fn prepare_opaque_shell(
         exec,
         staging: Some(staging),
         staging_spec: Some(staging_spec),
+        execpolicy_family: None,
+        reusable_candidate: None,
+        reusable_coverage: None,
     })
 }
 
@@ -285,6 +314,252 @@ fn prepare_native_local_opaque_shell(
         exec,
         staging: None,
         staging_spec: None,
+        execpolicy_family: None,
+        reusable_candidate: None,
+        reusable_coverage: None,
+    })
+}
+
+fn try_prepare_shell_read_only(
+    input_json: &str,
+    context: &OpaqueShellBuildContext,
+    backend: BackendKind,
+    policy: &ExecPolicy,
+) -> Option<PreparedOpaqueShell> {
+    let input = parse_shell_input(input_json).ok()?;
+    let command = input.command;
+    let normalized_cwd = input.normalized_cwd;
+    let ExecPolicyDecision::ReadOnly(matched) = policy.evaluate(&command) else {
+        return None;
+    };
+    if cwd_is_sensitive(&normalized_cwd) {
+        return None;
+    }
+    let auth_canonical = std::fs::canonicalize(&context.authorization_root).ok()?;
+    if !auth_canonical.is_dir() {
+        return None;
+    }
+    let cwd_canonical = resolve_native_cwd(&auth_canonical, &normalized_cwd).ok()?;
+    match backend {
+        BackendKind::WindowsNative => {
+            if cwd_shadows_executable(&cwd_canonical, &matched.executable) {
+                return None;
+            }
+        }
+        BackendKind::LinuxNative => {
+            let path = match &context.path_probe {
+                Some(probe) => probe.path_var(),
+                None => std::env::var("PATH").ok(),
+            };
+            if !path.as_deref().is_some_and(posix_path_is_safe) {
+                return None;
+            }
+        }
+        _ => return None,
+    }
+    let shell_path = std::fs::canonicalize(zen_agent_adapters::default_native_shell_executable()).ok()?;
+    let exec_display = workspace_display(&shell_path).ok()?;
+    let workspace = ResourceBinding::new(
+        workspace_display(&auth_canonical).ok()?,
+        zen_agent_adapters::inspect_native_resource_identity(&auth_canonical, backend).ok()?,
+    )
+    .ok()?;
+    let working_directory = if normalized_cwd == "." {
+        workspace.clone()
+    } else {
+        ResourceBinding::new(
+            workspace_display(&cwd_canonical).ok()?,
+            zen_agent_adapters::inspect_native_resource_identity(&cwd_canonical, backend).ok()?,
+        )
+        .ok()?
+    };
+    let executable = ResourceBinding::new(
+        exec_display.clone(),
+        zen_agent_adapters::inspect_native_resource_identity(&shell_path, backend).ok()?,
+    )
+    .ok()?;
+    let flag = match backend {
+        BackendKind::WindowsNative => "/C",
+        _ => "-c",
+    };
+    let argv = vec![exec_display, flag.to_owned(), command.clone()];
+    let resources = opaque_shell_resource_limits().ok()?;
+    let exec = SandboxExecRequest::new(argv.clone(), Vec::new(), resources.max_output_bytes()).ok()?;
+    let request_identity = SandboxRequestIdentity::from_normalized(&argv, digest_bytes(&[]).ok()?, 0).ok()?;
+    let action_digest = opaque_shell_action_digest(&command, &normalized_cwd).ok()?;
+    let execpolicy_digest = policy.digest();
+    let tool_name = format!("native.shell.run:{}:read", matched.family);
+    let tool_digest = digest_text(
+        "zen-agent/opaque-shell-readonly-tool/v1",
+        &format!("{tool_name}\0{}", execpolicy_digest.as_str()),
+    )
+    .ok()?;
+    let mounts = vec![MountRule::new(
+        workspace.clone(),
+        "/workspace",
+        MountAccess::ReadWrite,
+        Some(resources.scratch_bytes()),
+        Some(10_000),
+    )
+    .ok()?];
+    let risk_classes = BTreeSet::from([RiskClass::Read, RiskClass::ProcessExecute]);
+    let session_eligible = context.origin == ExecutionOrigin::LocalInteractive;
+    let approval_mode = if session_eligible {
+        ApprovalMode::Approve
+    } else {
+        ApprovalMode::ApproveOnce
+    };
+    let legal_approval_scopes = if session_eligible {
+        BTreeSet::from([ApprovalScope::Once, ApprovalScope::Session])
+    } else {
+        BTreeSet::from([ApprovalScope::Once])
+    };
+    let plan = Arc::new(
+        SandboxExecutionPlan::new(SandboxExecutionPlanInput {
+            execution_id: ExecutionIdentity::new(),
+            schema_revision: 1,
+            policy_revision: SHELL_READ_ONLY_POLICY_REVISION.to_owned(),
+            workspace_id: context.workspace_id.clone(),
+            session_id: context.session_id.clone(),
+            task_id: context.task_id.clone(),
+            origin: context.origin,
+            tool_name: tool_name.clone(),
+            tool_descriptor_digest: tool_digest.clone(),
+            backend,
+            backend_version: context.attestation.backend_version().to_owned(),
+            backend_attestation_digest: context.attestation.attestation_digest().clone(),
+            authorization_root: workspace.clone(),
+            working_directory,
+            executable: executable.clone(),
+            inputs: Vec::new(),
+            request_identity,
+            mounts: mounts.clone(),
+            network: NetworkMode::None,
+            environment: EnvironmentPolicy::empty(),
+            environment_values: BTreeMap::new(),
+            resources: resources.clone(),
+            process: ProcessPolicy {
+                operation: ProcessOperationKind::ShellReadOnly,
+                mode: ExecutionMode::OneShot,
+                allow_children: false,
+                kill_process_tree: true,
+            },
+            process_session_ttl_seconds: None,
+            normalized_action_digest: action_digest,
+            risk: RiskAssessment::new(risk_classes.clone(), ["sandbox.shell.read_only"]).ok()?,
+            approval_mode,
+            legal_approval_scopes,
+            required_controls: context.attestation.supported_controls().clone(),
+        })
+        .ok()?,
+    );
+    context.attestation.verify_plan(&plan).ok()?;
+
+    let (reusable_candidate, reusable_coverage) = if session_eligible {
+        let ttl_seconds = context
+            .ttl_policy
+            .max_grant_ttl_seconds(ApprovalScope::Session)?;
+        let expires_at = context.now + Duration::seconds(ttl_seconds as i64);
+        let backend_trust_revision = context.attestation.attestation_digest().as_str().to_owned();
+        let candidate = GrantScope::new(
+            GrantScopeInput {
+                schema_revision: 1,
+                policy_revision: SHELL_READ_ONLY_POLICY_REVISION.to_owned(),
+                scope: ApprovalScope::Session,
+                session_id: Some(context.session_id.clone()),
+                workspace_id: context.workspace_id.clone(),
+                allowed_tool_family: tool_name.clone(),
+                allowed_tool_family_digest: tool_digest.clone(),
+                process_operation: Some(ProcessOperationKind::ShellReadOnly),
+                process_executable: Some(executable.clone()),
+                process_contract_digest: Some(execpolicy_digest.clone()),
+                allowed_risk_classes: risk_classes.clone(),
+                approval_ceiling: ApprovalMode::Approve,
+                backend,
+                backend_trust_revision: backend_trust_revision.clone(),
+                authorization_root: workspace.clone(),
+                mount_ceiling: mounts.clone(),
+                network_ceiling: NetworkMode::None,
+                environment_ceiling: EnvironmentPolicy::empty(),
+                resource_ceiling: resources.clone(),
+                brokered_writeback: false,
+                normalized_action_digest: None,
+                expires_at,
+            },
+            context.now,
+            &context.ttl_policy,
+        )
+        .ok()?;
+        let coverage = GrantCoverageRequest {
+            presented_grant_scope_digest: candidate.grant_scope_digest().clone(),
+            schema_revision: 1,
+            policy_revision: SHELL_READ_ONLY_POLICY_REVISION.to_owned(),
+            scope: ApprovalScope::Session,
+            session_id: Some(context.session_id.clone()),
+            workspace_id: context.workspace_id.clone(),
+            allowed_tool_family: tool_name.clone(),
+            allowed_tool_family_digest: tool_digest,
+            process_operation: Some(ProcessOperationKind::ShellReadOnly),
+            process_executable: Some(executable),
+            process_contract_digest: Some(execpolicy_digest),
+            risk_classes,
+            resolved_decision: ApprovalMode::Approve,
+            backend,
+            backend_trust_revision,
+            authorization_root: workspace.clone(),
+            requested_mounts: mounts,
+            network: NetworkMode::None,
+            environment: EnvironmentPolicy::empty(),
+            resources,
+            brokered_writeback: false,
+            normalized_action_digest: None,
+        };
+        (Some(candidate), Some(coverage))
+    } else {
+        (None, None)
+    };
+    Some(PreparedOpaqueShell {
+        plan,
+        exec,
+        staging: None,
+        staging_spec: None,
+        execpolicy_family: Some(matched.family),
+        reusable_candidate,
+        reusable_coverage,
+    })
+}
+
+fn cwd_is_sensitive(normalized_cwd: &str) -> bool {
+    if zen_agent_domain::is_sensitive_workspace_path(normalized_cwd) {
+        return true;
+    }
+    normalized_cwd.split('/').any(|component| {
+        let lower = component.to_ascii_lowercase();
+        lower == ".ssh"
+            || lower == ".env"
+            || lower.starts_with(".env.")
+            || lower == ".zen-agent"
+    })
+}
+
+fn posix_path_is_safe(path: &str) -> bool {
+    !path.is_empty()
+        && path
+            .split(':')
+            .all(|entry| !entry.is_empty() && entry.starts_with('/'))
+}
+
+fn cwd_shadows_executable(dir: &Path, executable: &str) -> bool {
+    let base = executable.to_ascii_lowercase();
+    let candidates: BTreeSet<String> = ["exe", "bat", "cmd", "com"]
+        .iter()
+        .map(|extension| format!("{base}.{extension}"))
+        .collect();
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return false;
+    };
+    entries.filter_map(|entry| entry.ok()).any(|entry| {
+        candidates.contains(&entry.file_name().to_string_lossy().to_ascii_lowercase())
     })
 }
 
@@ -813,6 +1088,10 @@ mod tests {
             authorization_root: authorization_root(),
             origin,
             attestation: docker_attestation(),
+            execpolicy: None,
+            ttl_policy: ApprovalTtlPolicy::new(600, 3600, 3600).expect("ttl"),
+            now: OffsetDateTime::now_utc(),
+            path_probe: None,
         }
     }
 
@@ -1044,6 +1323,10 @@ mod tests {
             authorization_root: root.to_path_buf(),
             origin,
             attestation: native_attestation(),
+            execpolicy: None,
+            ttl_policy: ApprovalTtlPolicy::new(600, 3600, 3600).expect("ttl"),
+            now: OffsetDateTime::now_utc(),
+            path_probe: None,
         }
     }
 
@@ -1280,6 +1563,249 @@ mod tests {
             .output()?;
         ensure!(output.status.success(), "failed to create test junction");
         Ok(())
+    }
+
+    struct StaticPathProbe(Option<&'static str>);
+
+    impl PathProbe for StaticPathProbe {
+        fn path_var(&self) -> Option<String> {
+            self.0.map(str::to_owned)
+        }
+    }
+
+    fn readonly_native_context(
+        root: &Path,
+        origin: ExecutionOrigin,
+        policy: ExecPolicy,
+    ) -> OpaqueShellBuildContext {
+        let mut context = native_context(root, origin);
+        context.execpolicy = Some(Arc::new(policy));
+        context.path_probe = Some(Arc::new(StaticPathProbe(Some("/usr/bin:/bin"))));
+        context
+    }
+
+    #[test]
+    fn native_read_only_command_prepares_shell_read_only_plan() {
+        let directory = tempfile::tempdir().expect("workspace");
+        let prepared = prepare_opaque_shell(
+            r#"{"command":"git status"}"#,
+            readonly_native_context(
+                directory.path(),
+                ExecutionOrigin::LocalInteractive,
+                ExecPolicy::builtin(),
+            ),
+        )
+        .expect("shell read-only plan");
+        let plan = prepared.plan.as_ref();
+        assert_eq!(plan.process().operation, ProcessOperationKind::ShellReadOnly);
+        assert_eq!(plan.tool_name(), "native.shell.run:git_read:read");
+        assert_eq!(
+            plan.risk().classes(),
+            &BTreeSet::from([RiskClass::Read, RiskClass::ProcessExecute])
+        );
+        assert_eq!(
+            plan.legal_approval_scopes(),
+            &BTreeSet::from([ApprovalScope::Once, ApprovalScope::Session])
+        );
+        assert_eq!(plan.approval_mode(), ApprovalMode::Approve);
+        assert_eq!(plan.process().allow_children, false);
+        assert_eq!(plan.policy_revision(), SHELL_READ_ONLY_POLICY_REVISION);
+        assert_eq!(plan.mounts().len(), 1);
+        assert_eq!(plan.mounts()[0].access(), MountAccess::ReadWrite);
+        assert_eq!(prepared.execpolicy_family.as_deref(), Some("git_read"));
+        assert!(prepared.reusable_candidate.is_some());
+        assert!(prepared.reusable_coverage.is_some());
+    }
+
+    #[test]
+    fn write_or_unmatched_commands_keep_opaque_once_only() {
+        let directory = tempfile::tempdir().expect("workspace");
+        for (command, input) in [
+            ("git commit -m x", r#"{"command":"git commit -m x"}"#),
+            ("cargo build", r#"{"command":"cargo build"}"#),
+            ("git status; ls", r#"{"command":"git status; ls"}"#),
+            ("rm -rf x", r#"{"command":"rm -rf x"}"#),
+        ] {
+            let prepared = prepare_opaque_shell(
+                input,
+                readonly_native_context(
+                    directory.path(),
+                    ExecutionOrigin::LocalInteractive,
+                    ExecPolicy::builtin(),
+                ),
+            )
+            .unwrap_or_else(|error| panic!("{command}: {error}"));
+            let plan = prepared.plan.as_ref();
+            assert_eq!(
+                plan.process().operation,
+                ProcessOperationKind::OpaqueShell,
+                "{command}"
+            );
+            assert_eq!(
+                plan.legal_approval_scopes(),
+                &BTreeSet::from([ApprovalScope::Once]),
+                "{command}"
+            );
+            assert_eq!(plan.approval_mode(), ApprovalMode::ApproveOnce, "{command}");
+            assert!(plan.risk().classes().contains(&RiskClass::WorkspaceWrite));
+            assert!(prepared.execpolicy_family.is_none());
+            assert!(prepared.reusable_candidate.is_none());
+            assert!(prepared.reusable_coverage.is_none());
+        }
+    }
+
+    #[test]
+    fn docker_backend_never_prepares_shell_read_only() {
+        let mut fixture = context(ExecutionOrigin::LocalInteractive);
+        fixture.execpolicy = Some(Arc::new(ExecPolicy::builtin()));
+        let prepared = prepare_opaque_shell(r#"{"command":"git status"}"#, fixture)
+            .expect("docker opaque plan");
+        let plan = prepared.plan.as_ref();
+        assert_eq!(plan.process().operation, ProcessOperationKind::OpaqueShell);
+        assert_eq!(plan.approval_mode(), ApprovalMode::ApproveOnce);
+        assert_eq!(plan.policy_revision(), POLICY_REVISION);
+        assert!(prepared.execpolicy_family.is_none());
+    }
+
+    #[test]
+    fn team_or_non_local_origin_never_prepares_shell_read_only() {
+        let directory = tempfile::tempdir().expect("workspace");
+        // Team editions inject ExecPolicy::disabled(), so the command stays opaque.
+        let prepared = prepare_opaque_shell(
+            r#"{"command":"git status"}"#,
+            readonly_native_context(
+                directory.path(),
+                ExecutionOrigin::LocalInteractive,
+                ExecPolicy::disabled(),
+            ),
+        )
+        .expect("disabled policy opaque plan");
+        assert_eq!(
+            prepared.plan.process().operation,
+            ProcessOperationKind::OpaqueShell
+        );
+        assert!(prepared.execpolicy_family.is_none());
+
+        // Non-local origins fall back to the existing native admission error.
+        let Err(error) = prepare_opaque_shell(
+            r#"{"command":"git status"}"#,
+            readonly_native_context(
+                directory.path(),
+                ExecutionOrigin::RemoteHttp,
+                ExecPolicy::builtin(),
+            ),
+        ) else {
+            panic!("remote origin must not get a native shell plan");
+        };
+        assert!(
+            error.to_string().contains("opaque_shell.docker_required"),
+            "{error}"
+        );
+
+        // ACP may prepare ShellReadOnly but never offers a Session grant.
+        let acp = prepare_opaque_shell(
+            r#"{"command":"git status"}"#,
+            readonly_native_context(
+                directory.path(),
+                ExecutionOrigin::Acp,
+                ExecPolicy::builtin(),
+            ),
+        )
+        .expect("acp shell read-only plan");
+        assert_eq!(
+            acp.plan.process().operation,
+            ProcessOperationKind::ShellReadOnly
+        );
+        assert_eq!(
+            acp.plan.legal_approval_scopes(),
+            &BTreeSet::from([ApprovalScope::Once])
+        );
+        assert_eq!(acp.plan.approval_mode(), ApprovalMode::ApproveOnce);
+        assert!(acp.reusable_candidate.is_none());
+    }
+
+    #[test]
+    fn posix_path_with_empty_or_relative_entry_falls_back_to_opaque() {
+        assert!(posix_path_is_safe("/usr/bin:/bin"));
+        assert!(!posix_path_is_safe("/usr/bin::/bin"));
+        assert!(!posix_path_is_safe("/usr/bin:bin"));
+        assert!(!posix_path_is_safe(".:/usr/bin"));
+        assert!(!posix_path_is_safe(""));
+
+        #[cfg(unix)]
+        {
+            let directory = tempfile::tempdir().expect("workspace");
+            let mut context = readonly_native_context(
+                directory.path(),
+                ExecutionOrigin::LocalInteractive,
+                ExecPolicy::builtin(),
+            );
+            context.path_probe = Some(Arc::new(StaticPathProbe(Some("/usr/bin:bin"))));
+            let prepared = prepare_opaque_shell(r#"{"command":"git status"}"#, context)
+                .expect("opaque fallback plan");
+            assert_eq!(
+                prepared.plan.process().operation,
+                ProcessOperationKind::OpaqueShell
+            );
+            assert!(prepared.execpolicy_family.is_none());
+        }
+    }
+
+    #[test]
+    fn windows_cwd_shadow_executable_falls_back_to_opaque() {
+        for name in ["git.exe", "GIT.BAT", "git.cmd", "git.com"] {
+            let directory = tempfile::tempdir().expect("workspace");
+            std::fs::write(directory.path().join(name), b"shadow").expect("shadow file");
+            assert!(
+                cwd_shadows_executable(directory.path(), "git"),
+                "{name} must shadow git"
+            );
+            assert!(!cwd_shadows_executable(directory.path(), "cargo"));
+        }
+        #[cfg(windows)]
+        {
+            let directory = tempfile::tempdir().expect("workspace");
+            std::fs::write(directory.path().join("git.bat"), b"@echo shadow").expect("shadow");
+            let prepared = prepare_opaque_shell(
+                r#"{"command":"git status"}"#,
+                readonly_native_context(
+                    directory.path(),
+                    ExecutionOrigin::LocalInteractive,
+                    ExecPolicy::builtin(),
+                ),
+            )
+            .expect("opaque fallback plan");
+            assert_eq!(
+                prepared.plan.process().operation,
+                ProcessOperationKind::OpaqueShell
+            );
+            assert!(prepared.execpolicy_family.is_none());
+        }
+    }
+
+    #[test]
+    fn sensitive_cwd_falls_back_to_opaque() {
+        let directory = tempfile::tempdir().expect("workspace");
+        std::fs::create_dir_all(directory.path().join(".ssh")).expect(".ssh");
+        let prepared = prepare_opaque_shell(
+            r#"{"command":"git status","cwd_relative":".ssh"}"#,
+            readonly_native_context(
+                directory.path(),
+                ExecutionOrigin::LocalInteractive,
+                ExecPolicy::builtin(),
+            ),
+        )
+        .expect("opaque fallback plan");
+        assert_eq!(
+            prepared.plan.process().operation,
+            ProcessOperationKind::OpaqueShell
+        );
+        assert!(prepared.execpolicy_family.is_none());
+        assert!(prepared
+            .plan
+            .working_directory()
+            .display_path()
+            .ends_with("/.ssh"));
     }
 
     fn docker_controls() -> CapabilitySet {

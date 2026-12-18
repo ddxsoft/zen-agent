@@ -1372,7 +1372,26 @@ impl RuntimeBuilder {
     }
 
     fn runtime_options(self) -> RuntimeOptions {
+        let profile_dir = self
+            .config
+            .sandbox_runtime_bootstrap
+            .as_ref()
+            .map(|bootstrap| bootstrap.profile_dir.clone())
+            .unwrap_or_else(|| std::path::PathBuf::from(".zen-agent"));
+        let execpolicy = if self.config.team_enforced || self.config.team_feishu.is_some() {
+            Some(Arc::new(zen_agent_domain::ExecPolicy::disabled()))
+        } else {
+            let loaded = zen_agent_adapters::load_execpolicy(&profile_dir);
+            if let Some(diagnostic) = &loaded.diagnostic {
+                tracing::warn!(
+                    diagnostic = %diagnostic,
+                    "execpolicy configuration failed closed; shell read-only reuse disabled"
+                );
+            }
+            Some(Arc::new(loaded.policy))
+        };
         RuntimeOptions {
+            execpolicy,
             subagents: self.config.subagents,
             subagent_runs: None,
             maintenance_explicit: self.config.maintenance.is_some(),

@@ -292,6 +292,7 @@ impl RuntimeServices {
                 ),
                 program_run_store: options.program_run_store.clone(),
                 program_output_artifacts: options.program_output_artifacts.clone(),
+                execpolicy: options.execpolicy.clone(),
                 program_write_locks: options.program_write_locks.clone(),
                 program_observer_hub: options.program_observer_hub.clone(),
                 program_async_manager: program_async_manager.clone(),

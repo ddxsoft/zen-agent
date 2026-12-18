@@ -290,6 +290,7 @@ impl ToolService {
         let origin = ingress
             .origin()
             .ok_or_else(|| anyhow!("approval.ingress.unclassified"))?;
+        let now = OffsetDateTime::now_utc();
         let prepared = prepare_opaque_shell(
             &tool_prompt.input_json,
             OpaqueShellBuildContext {
@@ -299,8 +300,14 @@ impl ToolService {
                 authorization_root: session.authorization_root.clone(),
                 origin,
                 attestation,
+                execpolicy: self.deps.execpolicy.clone(),
+                ttl_policy: handoff.ttl_policy().clone(),
+                now,
+                path_probe: None,
             },
         )?;
+        let reusable_candidate = prepared.reusable_candidate;
+        let reusable_coverage = prepared.reusable_coverage;
         handoff
             .admit(
                 crate::app::scoped_approval_handoff::ScopedApprovalHandoffInput {
@@ -318,9 +325,9 @@ impl ToolService {
                     sandbox_profile_name: sandbox_profile_name.to_owned(),
                     estimated_tool_units,
                     execution_summary_override: None,
-                    reusable_candidate: None,
-                    reusable_coverage: None,
-                    now: OffsetDateTime::now_utc(),
+                    reusable_candidate,
+                    reusable_coverage,
+                    now,
                 },
             )
             .await
@@ -971,8 +978,33 @@ impl ToolService {
                 )
                 .await?;
             return match admission {
-                crate::app::scoped_approval_handoff::ScopedApprovalAdmission::Reusable(_) => {
-                    Err(anyhow!("approval.opaque_shell_reuse_forbidden"))
+                crate::app::scoped_approval_handoff::ScopedApprovalAdmission::Reusable(
+                    continuation,
+                ) => {
+                    if continuation.plan().process().operation
+                        != zen_agent_domain::ProcessOperationKind::ShellReadOnly
+                    {
+                        return Err(anyhow!("approval.opaque_shell_reuse_forbidden"));
+                    }
+                    let outcome = self
+                        .execute_allowed_tool_request(
+                            turn_context,
+                            session,
+                            executing_task,
+                            tool_prompt,
+                            zen_agent_domain::PolicyDecision {
+                                outcome: PolicyDecisionOutcome::Allow,
+                                ..policy_decision
+                            },
+                            next_sequence_no,
+                            None,
+                            Some(continuation),
+                            None,
+                            None,
+                            None,
+                        )
+                        .await?;
+                    Ok(self.tool_execution_result_to_call_outcome(outcome))
                 }
                 crate::app::scoped_approval_handoff::ScopedApprovalAdmission::Waiting(snapshot) => {
                     let outcome = self

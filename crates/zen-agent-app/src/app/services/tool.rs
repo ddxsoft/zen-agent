@@ -84,6 +84,8 @@ pub(crate) struct ToolServiceDeps {
     pub program_run_store: Option<Arc<dyn zen_agent_ports::ProgramRunStorePort>>,
     /// Redacted large-output artifact store backing `native.program.output_read`.
     pub program_output_artifacts: Option<Arc<dyn zen_agent_ports::ProgramOutputArtifactPort>>,
+    /// Local read-only shell execpolicy; `None`/disabled keeps every shell command once-only.
+    pub execpolicy: Option<Arc<zen_agent_domain::ExecPolicy>>,
     pub program_write_locks: Arc<crate::app::program_run_recovery::ProgramWriteLockTable>,
     /// Task 10 subscribes progress/interrupt observers for managed writes.
     pub program_observer_hub: Arc<zen_agent_adapters::ProgramExecutionObserverHub>,
