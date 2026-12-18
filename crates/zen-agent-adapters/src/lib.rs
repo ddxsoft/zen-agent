@@ -239,6 +239,10 @@ pub use program_output_artifact_store::{
     PROGRAM_OUTPUT_DISPLAY_DIR, RUNTIME_OUTPUTS_DIR,
 };
 #[cfg(feature = "core-runtime")]
+pub fn is_symlink_or_reparse_metadata(meta: &std::fs::Metadata) -> bool {
+    program_output_artifact_store::is_symlink_or_reparse(meta)
+}
+#[cfg(feature = "core-runtime")]
 pub use sandbox::docker::{
     activate_prepared_docker_one_shot, activate_prepared_docker_process_session,
     build_docker_create_invocation, build_docker_invocation, build_docker_start_invocation,

@@ -163,7 +163,7 @@ fn create_private_dir(path: &Path) -> Result<()> {
     Ok(())
 }
 
-fn is_symlink_or_reparse(meta: &fs::Metadata) -> bool {
+pub(crate) fn is_symlink_or_reparse(meta: &fs::Metadata) -> bool {
     if meta.file_type().is_symlink() {
         return true;
     }

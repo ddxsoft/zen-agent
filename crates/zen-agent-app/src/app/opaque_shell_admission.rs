@@ -81,6 +81,7 @@ pub(crate) fn prepare_opaque_shell(
     );
     let input = parse_shell_input(input_json)?;
     let command = input.command.clone();
+    let normalized_cwd = input.normalized_cwd.clone();
     let (layout, staging) = layout_opaque_shell(
         &context.authorization_root,
         input.workspace_files.as_deref(),
@@ -94,7 +95,7 @@ pub(crate) fn prepare_opaque_shell(
         expected_tree_digest: layout.tree_digest.clone(),
         expected_executable_digest: layout.executable_digest.clone(),
     };
-    let action_digest = digest_text("zen-agent/opaque-shell-action/v1", &command)?;
+    let action_digest = opaque_shell_action_digest(&command, &normalized_cwd)?;
     let tool_digest = digest_text("zen-agent/opaque-shell-tool/v1", TOOL_NAME)?;
     let workspace = ResourceBinding::new(
         root_display,
@@ -180,17 +181,23 @@ fn prepare_native_local_opaque_shell(
     );
     let input = parse_shell_input(input_json)?;
     let command = input.command;
+    let normalized_cwd = input.normalized_cwd;
     let auth_canonical = std::fs::canonicalize(&context.authorization_root)?;
     ensure!(
         auth_canonical.is_dir(),
         "opaque_shell.workspace_not_directory"
     );
+    let cwd_canonical = resolve_native_cwd(&auth_canonical, &normalized_cwd)?;
     let shell_path = std::fs::canonicalize(zen_agent_adapters::default_native_shell_executable())?;
     let root_display = workspace_display(&auth_canonical)?;
     let exec_display = workspace_display(&shell_path)?;
     let workspace = ResourceBinding::new(
         root_display,
         zen_agent_adapters::inspect_native_resource_identity(&auth_canonical, backend)?,
+    )?;
+    let working_directory = ResourceBinding::new(
+        workspace_display(&cwd_canonical)?,
+        zen_agent_adapters::inspect_native_resource_identity(&cwd_canonical, backend)?,
     )?;
     let executable = ResourceBinding::new(
         exec_display.clone(),
@@ -204,7 +211,7 @@ fn prepare_native_local_opaque_shell(
     let resources = ResourceLimits::bounded_defaults();
     let exec = SandboxExecRequest::new(argv.clone(), Vec::new(), resources.max_output_bytes())?;
     let request_identity = SandboxRequestIdentity::from_normalized(&argv, digest_bytes(&[])?, 0)?;
-    let action_digest = digest_text("zen-agent/opaque-shell-action/v1", &command)?;
+    let action_digest = opaque_shell_action_digest(&command, &normalized_cwd)?;
     let tool_digest = digest_text("zen-agent/opaque-shell-tool/v1", TOOL_NAME)?;
     let plan = Arc::new(SandboxExecutionPlan::new(SandboxExecutionPlanInput {
         execution_id: ExecutionIdentity::new(),
@@ -220,7 +227,7 @@ fn prepare_native_local_opaque_shell(
         backend_version: context.attestation.backend_version().to_owned(),
         backend_attestation_digest: context.attestation.attestation_digest().clone(),
         authorization_root: workspace.clone(),
-        working_directory: workspace.clone(),
+        working_directory,
         executable,
         inputs: Vec::new(),
         request_identity,
@@ -574,8 +581,31 @@ pub(crate) fn shell_command_and_repeat_intent(input_json: &str) -> Result<(Strin
     Ok((input.command, input.repeat_reason.is_some()))
 }
 
+fn resolve_native_cwd(auth_canonical: &Path, normalized: &str) -> Result<PathBuf> {
+    if normalized == "." {
+        return Ok(auth_canonical.to_path_buf());
+    }
+    let mut current = auth_canonical.to_path_buf();
+    for part in normalized.split('/') {
+        current.push(part);
+        let meta = std::fs::symlink_metadata(&current)
+            .map_err(|_| anyhow::anyhow!("opaque_shell.cwd_escape"))?;
+        ensure!(
+            !zen_agent_adapters::is_symlink_or_reparse_metadata(&meta) && meta.is_dir(),
+            "opaque_shell.cwd_escape"
+        );
+    }
+    let canonical = std::fs::canonicalize(&current)
+        .map_err(|_| anyhow::anyhow!("opaque_shell.cwd_escape"))?;
+    ensure!(
+        canonical.starts_with(auth_canonical),
+        "opaque_shell.cwd_escape"
+    );
+    Ok(canonical)
+}
+
 fn parse_shell_input(input_json: &str) -> Result<OpaqueShellInput> {
-    let input: OpaqueShellInput = serde_json::from_str(input_json)?;
+    let mut input: OpaqueShellInput = serde_json::from_str(input_json)?;
     ensure!(
         !input.command.is_empty()
             && input.command.len() <= COMMAND_LIMIT
@@ -596,6 +626,8 @@ fn parse_shell_input(input_json: &str) -> Result<OpaqueShellInput> {
             "opaque_shell.workspace_files_invalid"
         );
     }
+    input.normalized_cwd =
+        zen_agent_domain::normalize_cwd_relative(input.cwd_relative.as_deref())?;
     Ok(input)
 }
 
@@ -614,6 +646,20 @@ fn workspace_display(path: &Path) -> Result<String> {
     }
     ensure!(!display.is_empty(), "opaque_shell.workspace_required");
     Ok(display)
+}
+
+fn opaque_shell_action_digest(command: &str, normalized_cwd: &str) -> Result<SecurityDigest> {
+    if normalized_cwd == "." {
+        return digest_text("zen-agent/opaque-shell-action/v1", command);
+    }
+    let mut hasher = Sha256::new();
+    hasher.update(b"zen-agent/opaque-shell-action/v2");
+    hasher.update([0]);
+    for value in [command, normalized_cwd] {
+        hasher.update((value.len() as u64).to_be_bytes());
+        hasher.update(value.as_bytes());
+    }
+    SecurityDigest::parse(format!("sha256:{:x}", hasher.finalize()))
 }
 
 fn digest_text(domain: &str, value: &str) -> Result<SecurityDigest> {
@@ -637,6 +683,10 @@ struct OpaqueShellInput {
     repeat_reason: Option<String>,
     #[serde(default)]
     workspace_files: Option<String>,
+    #[serde(default)]
+    cwd_relative: Option<String>,
+    #[serde(skip)]
+    normalized_cwd: String,
 }
 
 #[cfg(test)]
@@ -944,6 +994,144 @@ mod tests {
             Vec::new(),
         )
         .expect("attestation")
+    }
+
+    fn native_attestation() -> SandboxAttestation {
+        let backend = zen_agent_adapters::current_host_native_backend();
+        SandboxAttestation::new(
+            backend,
+            "native-local-v1/test".to_owned(),
+            zen_agent_adapters::native_local_supported_controls(backend),
+            None,
+            BackendGeneration::new(1).expect("generation"),
+            Vec::new(),
+        )
+        .expect("attestation")
+    }
+
+    fn native_context(root: &Path, origin: ExecutionOrigin) -> OpaqueShellBuildContext {
+        OpaqueShellBuildContext {
+            workspace_id: "workspace-1".to_owned(),
+            session_id: "session-1".to_owned(),
+            task_id: "task-1".to_owned(),
+            authorization_root: root.to_path_buf(),
+            origin,
+            attestation: native_attestation(),
+        }
+    }
+
+    #[test]
+    fn native_shell_binds_validated_subdirectory_as_working_directory() {
+        let directory = tempfile::tempdir().expect("workspace");
+        let root = directory.path().join("root");
+        std::fs::create_dir_all(root.join("sub dir").join("inner")).expect("subdirs");
+        let prepared = prepare_opaque_shell(
+            r#"{"command":"pwd","cwd_relative":"sub dir/inner"}"#,
+            native_context(&root, ExecutionOrigin::LocalInteractive),
+        )
+        .expect("native shell plan");
+        let canonical_root = std::fs::canonicalize(&root).expect("canonical root");
+        let expected_cwd = workspace_display(&canonical_root.join("sub dir").join("inner"))
+            .expect("cwd display");
+        assert_eq!(
+            prepared.plan.working_directory().display_path(),
+            expected_cwd
+        );
+        assert_eq!(
+            prepared.plan.authorization_root().display_path(),
+            workspace_display(&canonical_root).expect("root display")
+        );
+        assert!(prepared
+            .plan
+            .working_directory()
+            .display_path()
+            .ends_with("sub dir/inner"));
+    }
+
+    #[test]
+    fn native_shell_rejects_escaping_cwd_variants() {
+        let directory = tempfile::tempdir().expect("workspace");
+        let outside = tempfile::tempdir().expect("outside");
+        let root = directory.path().join("root");
+        std::fs::create_dir_all(root.join("sub")).expect("sub");
+        std::fs::write(root.join("file.txt"), b"x").expect("file");
+        std::fs::create_dir_all(outside.path().join("inner")).expect("outside inner");
+        create_directory_link(outside.path(), &root.join("link")).expect("outside link");
+        create_directory_link(&root.join("sub"), &root.join("inside-link")).expect("inside link");
+
+        for (cwd, expected) in [
+            ("..", "opaque_shell.cwd_invalid"),
+            ("/etc", "opaque_shell.cwd_invalid"),
+            ("sub/../sub", "opaque_shell.cwd_invalid"),
+            ("missing", "opaque_shell.cwd_escape"),
+            ("file.txt", "opaque_shell.cwd_escape"),
+            ("link", "opaque_shell.cwd_escape"),
+            ("link/inner", "opaque_shell.cwd_escape"),
+            ("inside-link", "opaque_shell.cwd_escape"),
+        ] {
+            let input = serde_json::json!({
+                "command": "pwd",
+                "cwd_relative": cwd
+            })
+            .to_string();
+            let error = match prepare_opaque_shell(
+                &input,
+                native_context(&root, ExecutionOrigin::LocalInteractive),
+            ) {
+                Ok(_) => panic!("cwd {cwd} must be rejected"),
+                Err(error) => error,
+            };
+            assert_eq!(error.to_string(), expected, "cwd {cwd}");
+        }
+    }
+
+    #[test]
+    fn native_shell_default_cwd_keeps_legacy_action_digest() {
+        let directory = tempfile::tempdir().expect("workspace");
+        let root = directory.path().join("root");
+        std::fs::create_dir_all(root.join("sub")).expect("sub");
+        let legacy = digest_text("zen-agent/opaque-shell-action/v1", "echo hello").expect("digest");
+        let default = prepare_opaque_shell(
+            r#"{"command":"echo hello"}"#,
+            native_context(&root, ExecutionOrigin::LocalInteractive),
+        )
+        .expect("default cwd");
+        let dot = prepare_opaque_shell(
+            r#"{"command":"echo hello","cwd_relative":"."}"#,
+            native_context(&root, ExecutionOrigin::LocalInteractive),
+        )
+        .expect("dot cwd");
+        assert_eq!(default.plan.normalized_action_digest(), &legacy);
+        assert_eq!(dot.plan.normalized_action_digest(), &legacy);
+        assert_eq!(default.plan.policy_revision(), POLICY_REVISION);
+        assert_eq!(dot.plan.policy_revision(), POLICY_REVISION);
+        let sub = prepare_opaque_shell(
+            r#"{"command":"echo hello","cwd_relative":"sub"}"#,
+            native_context(&root, ExecutionOrigin::LocalInteractive),
+        )
+        .expect("sub cwd");
+        assert_ne!(sub.plan.normalized_action_digest(), &legacy);
+        assert_ne!(
+            sub.plan.normalized_action_digest(),
+            dot.plan.normalized_action_digest()
+        );
+    }
+
+    #[cfg(unix)]
+    fn create_directory_link(target: &Path, link: &Path) -> Result<()> {
+        std::os::unix::fs::symlink(target, link)?;
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    fn create_directory_link(target: &Path, link: &Path) -> Result<()> {
+        let output = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(link)
+            .arg(target)
+            .output()?;
+        ensure!(output.status.success(), "failed to create test junction");
+        Ok(())
     }
 
     fn docker_controls() -> CapabilitySet {
