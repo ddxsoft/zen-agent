@@ -5276,6 +5276,7 @@ pub fn execpolicy_inspect_json_value(
     serde_json::json!({
         "enabled": loaded.policy.enabled,
         "execpolicy_digest": loaded.digest.as_str(),
+        "argument_matching": "exact",
         "families": families,
         "diagnostic": loaded.diagnostic,
     })
@@ -5286,7 +5287,9 @@ pub fn format_execpolicy_inspect(loaded: &zen_agent_adapters::LoadedExecPolicy) 
     output.push_str(&format!("Exec policy: enabled={}\n", loaded.policy.enabled));
     output.push_str(&format!("execpolicy_digest: {}\n", loaded.digest.as_str()));
     for rule in &loaded.policy.rules {
-        let prefixes = if rule.subcommand_prefixes.is_empty() {
+        let exact_args = if rule.version_only {
+            "--version | -V | -version".to_owned()
+        } else if rule.subcommand_prefixes.is_empty() {
             "(none)".to_owned()
         } else {
             rule.subcommand_prefixes
@@ -5296,11 +5299,11 @@ pub fn format_execpolicy_inspect(loaded: &zen_agent_adapters::LoadedExecPolicy) 
                 .join(" | ")
         };
         output.push_str(&format!(
-            "family: {} executable={} version_only={} prefixes={} denied_flags={}\n",
+            "family: {} executable={} version_only={} exact_args={} denied_flags={}\n",
             rule.family,
             rule.executable,
             rule.version_only,
-            prefixes,
+            exact_args,
             rule.denied_flags.join(",")
         ));
     }
@@ -5345,6 +5348,7 @@ mod execpolicy_inspect_output_tests {
         assert!(human.contains(loaded.digest.as_str()));
         assert!(human.contains("family: git_read executable=git"));
         assert!(human.contains("family: custom_docs_read executable=pandoc"));
+        assert!(human.contains("exact_args=--version"));
         assert!(human.contains("--version"));
         assert!(!human.contains("diagnostic:"));
 
@@ -5353,6 +5357,7 @@ mod execpolicy_inspect_output_tests {
         assert_eq!(value["ok"], true);
         assert_eq!(value["data"]["enabled"], true);
         assert_eq!(value["data"]["execpolicy_digest"], loaded.digest.as_str());
+        assert_eq!(value["data"]["argument_matching"], "exact");
         assert_eq!(value["data"]["diagnostic"], serde_json::Value::Null);
         let families = value["data"]["families"].as_array().expect("families");
         assert!(families.iter().any(|row| {

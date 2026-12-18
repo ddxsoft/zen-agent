@@ -142,7 +142,7 @@ fn redact_truncated_url_userinfo(text: &str) -> String {
     if start == marker {
         return text.to_owned();
     }
-    format!("{}://[REDACTED]", &text[start..marker])
+    format!("{}://[REDACTED]", &text[..marker])
 }
 
 fn count_redactions(before: &str, after: &str) -> u64 {
@@ -397,6 +397,7 @@ mod tests {
                 .expect("offload");
             let commands = store.commands.lock().expect("lock");
             assert_eq!(commands.len(), 1, "{stdout}");
+            assert!(commands[0].stdout.starts_with("prefix "), "{stdout}");
             assert!(
                 !commands[0].stdout.contains(leaked),
                 "{stdout}: stored {} leaked {leaked}",
@@ -411,6 +412,7 @@ mod tests {
             let value: serde_json::Value = serde_json::from_str(&output).expect("json");
             let preview = value["stdout"].as_str().expect("preview");
             assert!(!preview.contains(leaked), "{stdout}: preview {preview}");
+            assert!(preview.starts_with("prefix "), "{stdout}: preview {preview}");
         }
     }
 }

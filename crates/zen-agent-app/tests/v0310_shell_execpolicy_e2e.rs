@@ -265,6 +265,10 @@ async fn e2e_v0310_attack_vectors_never_become_read_only() -> Result<()> {
         "git -c core.pager=sh status",
         "rg --pre sh foo",
         "cat .env",
+        "cat README.md",
+        "cargo check",
+        "git diff",
+        "git status",
         "cat .zen-agent/programs.toml",
         "git status %PATH%",
         "git status ^& whoami",
@@ -332,7 +336,7 @@ async fn e2e_v0310_family_scoped_session_reuse_and_write_stays_once() -> Result<
         &session.session_id,
         ingress.clone(),
         "native.shell.run",
-        json!({"command":"git status"}),
+        json!({"command":"git rev-parse --show-toplevel"}),
         Some(ApprovalScope::Session),
     )
     .await?;
@@ -346,7 +350,7 @@ async fn e2e_v0310_family_scoped_session_reuse_and_write_stays_once() -> Result<
         &session.session_id,
         ingress.clone(),
         "native.shell.run",
-        json!({"command":"git diff"}),
+        json!({"command":"git rev-parse --is-inside-work-tree"}),
         None,
     )
     .await?;
@@ -368,14 +372,14 @@ async fn e2e_v0310_family_scoped_session_reuse_and_write_stays_once() -> Result<
         &session.session_id,
         ingress.clone(),
         "native.shell.run",
-        json!({"command":"ls"}),
+        json!({"command":"pwd"}),
         None,
     )
     .await?;
     let other_request = other_family
         .pending_approval_request_id
         .clone()
-        .unwrap_or_else(|| panic!("ls must prompt: {}", other_family.text()));
+        .unwrap_or_else(|| panic!("pwd must prompt: {}", other_family.text()));
     deny(&app, other_request, ingress.clone()).await?;
 
     // Writes stay opaque once-only.
@@ -427,7 +431,7 @@ async fn e2e_v0310_cwd_relative_with_read_only_family() -> Result<()> {
         &session.session_id,
         ingress.clone(),
         "native.shell.run",
-        json!({"command":"git status","cwd_relative":"sub dir"}),
+        json!({"command":"git rev-parse --show-toplevel","cwd_relative":"sub dir"}),
         None,
     )
     .await?;
@@ -479,6 +483,7 @@ async fn e2e_v0310_cwd_relative_with_read_only_family() -> Result<()> {
     )
     .await?
     .expect("cwd shell output");
+    assert_eq!(output["cwd_relative"], "sub dir", "{output}");
     assert_eq!(output["execpolicy_family"], "git_read", "{output}");
 
     for (cwd, expected) in [
@@ -490,7 +495,7 @@ async fn e2e_v0310_cwd_relative_with_read_only_family() -> Result<()> {
             &session.session_id,
             ingress.clone(),
             "native.shell.run",
-            json!({"command":"git status","cwd_relative":cwd}),
+            json!({"command":"git rev-parse --show-toplevel","cwd_relative":cwd}),
             None,
         )
         .await?;
@@ -522,7 +527,7 @@ async fn e2e_v0310_execpolicy_toml_with_interpreter_rule_disables_all_reuse() ->
         &session.session_id,
         ingress.clone(),
         "native.shell.run",
-        json!({"command":"git status"}),
+        json!({"command":"git rev-parse --show-toplevel"}),
         None,
     )
     .await?;
@@ -571,7 +576,7 @@ async fn e2e_v0310_team_edition_and_non_local_origin_never_reuse() -> Result<()>
             &session.session_id,
             denied_ingress,
             "native.shell.run",
-            json!({"command":"git status"}),
+            json!({"command":"git rev-parse --show-toplevel"}),
             None,
         )
         .await?;
@@ -597,7 +602,7 @@ async fn e2e_v0310_team_edition_and_non_local_origin_never_reuse() -> Result<()>
         &acp_session.session_id,
         TrustedIngressContext::acp_bridge(),
         "native.shell.run",
-        json!({"command":"git status"}),
+        json!({"command":"git rev-parse --show-toplevel"}),
         None,
     )
     .await?;
@@ -648,7 +653,7 @@ async fn e2e_v0310_team_edition_and_non_local_origin_never_reuse() -> Result<()>
         &team_session.session_id,
         local_ingress(),
         "native.shell.run",
-        json!({"command":"git status"}),
+        json!({"command":"git rev-parse --show-toplevel"}),
         Some(ApprovalScope::Session),
     )
     .await?;

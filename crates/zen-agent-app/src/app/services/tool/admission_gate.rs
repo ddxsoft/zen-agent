@@ -375,7 +375,11 @@ impl ToolService {
                 Some(policy) if !self.deps.team_enforced && self.session_workspace.is_none() => {
                     self.fixed_program_backend_is_native_local().await
                         && self.fixed_program_origin_allowed(&session.session_id).await
-                        && command_classifies_read_only_locally(&tool_prompt.input_json, policy)
+                        && command_classifies_read_only_locally(
+                            &tool_prompt.input_json,
+                            policy,
+                            &session.authorization_root,
+                        )
                 }
                 _ => false,
             };

@@ -276,26 +276,35 @@ fn validate_grep_pattern(pattern: &str) -> Result<()> {
     Ok(())
 }
 
+// A page smaller than the first scalar still needs to advance one character.
+fn page_prefix(text: &str, limit: usize) -> &str {
+    let first = text.chars().next().map_or(0, char::len_utf8);
+    truncate_utf8(text, limit.max(first) as u64).0
+}
+
 fn grep_content(text: &str, start_offset: usize, pattern: &str, limit: usize) -> (String, usize, bool) {
     let mut start = start_offset.min(text.len());
     while start < text.len() && !text.is_char_boundary(start) {
         start += 1;
     }
     let mut matched = String::new();
-    let mut cursor = start;
+    // Recheck the entire first line when resuming mid-match. Its pattern
+    // may be before the cursor, but only the remaining suffix is returned.
+    let mut cursor = text[..start].rfind('\n').map_or(0, |i| i + 1);
     let mut truncated = false;
-    for line in text[start..].split_inclusive('\n') {
+    for line in text[cursor..].split_inclusive('\n') {
         let line_end = cursor + line.len();
         if !line.contains(pattern) {
             cursor = line_end;
             continue;
         }
+        cursor = cursor.max(start);
+        let line = &text[cursor..line_end];
         if matched.is_empty() && line.len() > limit {
-            // Ensure forward progress when one single matching line exceeds `limit`.
-            let (slice, _) = truncate_utf8(line, limit as u64);
+            let slice = page_prefix(line, limit);
             matched.push_str(slice);
-            cursor = line_end;
-            truncated = line_end < text.len();
+            cursor += slice.len();
+            truncated = cursor < text.len();
             break;
         }
         if matched.len() + line.len() > limit {
@@ -372,12 +381,8 @@ impl LocalProgramOutputArtifactStore {
             });
         }
 
-        let mut end = (start + limit).min(owned.len());
-        while end > start && !owned.is_char_boundary(end) {
-            end -= 1;
-        }
-        let content = owned[start..end].to_owned();
-        let next_offset_bytes = end as u64;
+        let content = page_prefix(&owned[start..], limit).to_owned();
+        let next_offset_bytes = (start + content.len()) as u64;
         Ok(ProgramOutputSlice {
             artifact_id: query.run_id,
             stream: query.stream,
@@ -543,6 +548,22 @@ mod tests {
         let (whole, truncated) = truncate_utf8(text, 6);
         assert!(!truncated);
         assert_eq!(whole, text);
+    }
+
+    #[test]
+    fn grep_resumes_inside_a_match_even_when_pattern_precedes_cursor() {
+        let text = "skip\nhit😀tail\nskip\n";
+        let (head, cursor, more) = grep_content(text, 0, "hit", 3);
+        assert_eq!(head, "hit");
+        assert!(more);
+        assert_eq!(cursor, "skip\nhit".len());
+        let (middle, cursor, more) = grep_content(text, cursor, "hit", 1);
+        assert_eq!(middle, "😀");
+        assert!(more);
+        let (tail, cursor, more) = grep_content(text, cursor, "hit", 16);
+        assert_eq!(tail, "tail\n");
+        assert_eq!(cursor, text.len());
+        assert!(!more);
     }
 
     #[test]

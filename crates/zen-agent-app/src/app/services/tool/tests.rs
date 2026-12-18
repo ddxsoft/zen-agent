@@ -97,7 +97,7 @@ fn duplicate_shell_guard_binds_normalized_cwd_relative() {
 
 #[test]
 fn scoped_process_continuation_uses_live_breaker_epoch() {
-    let source = include_str!("container_dispatcher/process.rs");
+    let source = include_str!("container_dispatcher/process/continuation.rs");
     let marker = "async fn execute_scoped_process_continuation(";
     let start = source
         .find(marker)
@@ -106,7 +106,7 @@ fn scoped_process_continuation_uses_live_breaker_epoch() {
     let end = body
         .find("\n    async fn ")
         .or_else(|| body.find("\n    pub("))
-        .unwrap_or(body.len().min(start + 4_000));
+        .unwrap_or(body.len());
     let fn_body = &body[..end];
     assert!(
         fn_body.contains("handoff.current_breaker_epoch().await?"),
@@ -293,6 +293,8 @@ fn tool_service_modules_stay_under_line_budget() {
         "diagnostics_reader.rs",
         "container_dispatcher/mod.rs",
         "container_dispatcher/process.rs",
+        "container_dispatcher/process/continuation.rs",
+        "container_dispatcher/output_read.rs",
         "container_dispatcher/special_tools.rs",
         "container_dispatcher/outcome.rs",
         "tests.rs",

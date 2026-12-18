@@ -4,7 +4,7 @@ use std::path::PathBuf;
 fn product_process_continuation_dispatches_only_to_typed_bridge_methods() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let source = std::fs::read_to_string(
-        root.join("src/app/services/tool/container_dispatcher/process.rs"),
+        root.join("src/app/services/tool/container_dispatcher/process/continuation.rs"),
     )
     .unwrap();
     let start = source

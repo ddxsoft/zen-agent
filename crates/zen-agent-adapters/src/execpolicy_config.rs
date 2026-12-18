@@ -230,7 +230,22 @@ fn normalize_custom_executable(raw: &str) -> Result<String, &'static str> {
     if normalized.is_empty() || normalized == "." || normalized == ".." {
         return Err("execpolicy.config_bad_executable");
     }
-    if is_forbidden_interpreter(&normalized) {
+    // Reserve retired operations even when the corresponding family is
+    // disabled. Windows also resolves batch scripts and COM executables.
+    const RESERVED: &[&str] = &[
+        "ls", "wc", "head", "cat", "type", "findstr", "stat", "tree", "which", "where",
+        "tail", "rg", "dir", "npm", "pnpm",
+    ];
+    let basename = [".bat", ".cmd", ".com"]
+        .iter()
+        .find_map(|suffix| normalized.strip_suffix(suffix))
+        .unwrap_or(&normalized);
+    if RESERVED.contains(&basename)
+        || ExecPolicy::builtin().rules.iter().any(|rule| rule.executable == basename)
+    {
+        return Err("execpolicy.config_reserved_executable");
+    }
+    if is_forbidden_interpreter(basename) {
         return Err("execpolicy.config_interpreter_forbidden");
     }
     Ok(normalized)

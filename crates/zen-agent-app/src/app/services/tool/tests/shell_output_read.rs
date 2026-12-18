@@ -197,6 +197,49 @@ async fn shell_output_read_pages_back_full_redacted_stream() -> Result<()> {
 }
 
 #[tokio::test]
+async fn shell_output_read_preserves_escaped_and_split_matching_lines() -> Result<()> {
+    let (service, fixture) = build_fixture(true).await?;
+    let first = format!("hit{}\n", "\u{1}".repeat(70_000));
+    let last = format!("hit{}\n", "\"".repeat(40_000));
+    let stdout = format!("😀skip\n{first}skip\n{last}");
+    store_offloaded_stream(&fixture, "escaped", &stdout).await?;
+    for pattern in [None, Some("hit")] {
+        let mut collected = String::new();
+        let mut offset = 0;
+        loop {
+            let input = serde_json::json!({
+                "artifact_id": "shell_escaped", "stream": "stdout",
+                "offset_bytes": offset, "grep_pattern": pattern,
+                "limit_bytes": if offset == 0 { 1 } else { 32768 },
+            });
+            let result = service
+                .execute_shell_output_read(&fixture.session, &input.to_string())
+                .await?;
+            assert!(result.output_json.len() <= 64 * 1024);
+            let page: serde_json::Value = serde_json::from_str(&result.output_json)?;
+            let next = page["next_offset_bytes"].as_u64().unwrap();
+            assert!(next > offset);
+            collected.push_str(page["content"].as_str().unwrap());
+            let eof = next == stdout.len() as u64;
+            assert_eq!(page["eof"], eof);
+            assert_eq!(page["truncated"], !eof);
+            if eof {
+                break;
+            }
+            offset = next;
+        }
+        let expected = if pattern.is_some() {
+            format!("{first}{last}")
+        } else {
+            stdout.clone()
+        };
+        assert_eq!(collected.len(), expected.len());
+        assert!(collected == expected, "stream mismatch for {pattern:?}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn shell_output_read_is_session_scoped() -> Result<()> {
     let (service, fixture) = build_fixture(true).await?;
     let mut stdout = String::from("sk-live-secret-value\n");
@@ -233,17 +276,17 @@ async fn shell_output_read_is_session_scoped() -> Result<()> {
         "{error}"
     );
 
-    let error = service
-        .execute_program_output_read(
-            &fixture.session,
-            r#"{"run_id":"shell_exec-scope","stream":"stdout"}"#,
-        )
-        .await
-        .expect_err("native.program.output_read must reject shell_* ids");
-    assert!(
-        error.to_string().contains("program.output_invalid_request"),
-        "{error}"
-    );
+    for id in ["shell_exec-scope", "ShElL_exec-scope"] {
+        let input = serde_json::json!({"run_id": id, "stream": "stdout"}).to_string();
+        let error = service
+            .execute_program_output_read(&fixture.session, &input)
+            .await
+            .expect_err("native.program.output_read must reject shell_* ids");
+        assert!(
+            error.to_string().contains("program.output_invalid_request"),
+            "{error}"
+        );
+    }
 
     for bad in ["run_abc", "../x", "shell_", "shell_a.b", "shell_a/b"] {
         let input = serde_json::json!({"artifact_id": bad, "stream": "stdout"}).to_string();

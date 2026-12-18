@@ -224,7 +224,7 @@ async fn admit(
 async fn shell_read_only_session_grant_is_reused_within_family_only() -> Result<()> {
     let fixture = build_fixture(ExecPolicy::builtin(), false).await?;
     let task1 = new_task(&fixture).await?;
-    let (admission, display) = admit(&fixture, &task1, r#"{"command":"git status"}"#, "call-1").await?;
+    let (admission, display) = admit(&fixture, &task1, r#"{"command":"git rev-parse --show-toplevel"}"#, "call-1").await?;
     let snapshot = match admission {
         ScopedApprovalAdmission::Waiting(snapshot) => snapshot,
         _ => panic!("expected waiting for first read-only shell approval"),
@@ -247,7 +247,7 @@ async fn shell_read_only_session_grant_is_reused_within_family_only() -> Result<
 
     // Same family (git_read) reuses the Session grant without a new prompt.
     let task2 = new_task(&fixture).await?;
-    let (second, display2) = admit(&fixture, &task2, r#"{"command":"git diff"}"#, "call-2").await?;
+    let (second, display2) = admit(&fixture, &task2, r#"{"command":"git rev-parse --is-inside-work-tree"}"#, "call-2").await?;
     let continuation = match second {
         ScopedApprovalAdmission::Reusable(continuation) => continuation,
         ScopedApprovalAdmission::Waiting(_) => panic!("same-family read must reuse the grant"),
@@ -265,7 +265,7 @@ async fn shell_read_only_session_grant_is_reused_within_family_only() -> Result<
 
     // A different family still prompts.
     let task3 = new_task(&fixture).await?;
-    let (other_family, _) = admit(&fixture, &task3, r#"{"command":"ls"}"#, "call-3").await?;
+    let (other_family, _) = admit(&fixture, &task3, r#"{"command":"pwd"}"#, "call-3").await?;
     assert!(matches!(other_family, ScopedApprovalAdmission::Waiting(_)));
 
     // Writes stay OpaqueShell with Once-only approval.
@@ -296,7 +296,7 @@ async fn shell_read_only_session_grant_is_reused_within_family_only() -> Result<
 async fn execpolicy_digest_change_invalidates_session_grant() -> Result<()> {
     let fixture = build_fixture(ExecPolicy::builtin(), false).await?;
     let task1 = new_task(&fixture).await?;
-    let (first, _) = admit(&fixture, &task1, r#"{"command":"git status"}"#, "call-1").await?;
+    let (first, _) = admit(&fixture, &task1, r#"{"command":"git rev-parse --show-toplevel"}"#, "call-1").await?;
     let snapshot = match first {
         ScopedApprovalAdmission::Waiting(snapshot) => snapshot,
         _ => panic!("expected waiting"),
@@ -318,7 +318,7 @@ async fn execpolicy_digest_change_invalidates_session_grant() -> Result<()> {
         now: OffsetDateTime::now_utc(),
         path_probe: None,
     };
-    let prepared = prepare_opaque_shell(r#"{"command":"git diff"}"#, context)?;
+    let prepared = prepare_opaque_shell(r#"{"command":"git rev-parse --is-inside-work-tree"}"#, context)?;
     assert!(prepared.execpolicy_family.is_some());
     let ingress = crate::session::api::TrustedIngressContext::from_session_restriction(
         SessionAuthorityRestriction::LocalCapable,
@@ -332,7 +332,7 @@ async fn execpolicy_digest_change_invalidates_session_grant() -> Result<()> {
             staging_spec: prepared.staging_spec,
             turn_id: task2.turn_id.clone(),
             tool_call_id: "call-digest".to_owned(),
-            input_json: r#"{"command":"git diff"}"#.to_owned(),
+            input_json: r#"{"command":"git rev-parse --is-inside-work-tree"}"#.to_owned(),
             completion_mode: "tool_prompt".to_owned(),
             sandbox_profile_name: "WORKSPACE_SHELL".to_owned(),
             estimated_tool_units: 1,
@@ -359,7 +359,7 @@ async fn shell_read_only_repeat_without_repeat_reason_is_allowed_but_opaque_repe
     for (task, input) in [
         (
             &task_read,
-            r#"{"command":"git status"}"#,
+            r#"{"command":"git rev-parse --show-toplevel"}"#,
         ),
         (
             &task_opaque,
@@ -391,7 +391,7 @@ async fn shell_read_only_repeat_without_repeat_reason_is_allowed_but_opaque_repe
             None,
             fixture.session.clone(),
             task_read.clone(),
-            prompt(r#"{"command":"git status"}"#, "call-read"),
+            prompt(r#"{"command":"git rev-parse --show-toplevel"}"#, "call-read"),
             1,
             "tool_prompt".to_owned(),
             zen_agent_domain::ApprovalSource::ExistingClient,
@@ -436,7 +436,7 @@ async fn shell_read_only_repeat_without_repeat_reason_is_allowed_but_opaque_repe
 }
 
 #[tokio::test]
-async fn shell_read_only_execution_goes_through_offload_and_returns_family() -> Result<()> {
+async fn shell_file_read_uses_once_only_approval_and_offloads_output() -> Result<()> {
     let fixture = build_fixture(ExecPolicy::builtin(), true).await?;
     let mut payload = String::new();
     while payload.len() < 100 * 1024 {
@@ -455,15 +455,12 @@ async fn shell_read_only_execution_goes_through_offload_and_returns_family() -> 
         ScopedApprovalAdmission::Waiting(snapshot) => snapshot,
         _ => panic!("expected waiting"),
     };
-    assert!(display
-        .as_deref()
-        .unwrap_or("")
-        .contains("execpolicy: fs_inspect"));
+    assert!(!display.as_deref().unwrap_or("").contains("classification: read"));
     approve(&fixture, &snapshot.request_id, ApprovalScope::Once).await?;
     let output = execute_continuation(&fixture, &snapshot.request_id).await?;
     assert_eq!(output["exit_code"], 0, "{output}");
     assert_eq!(output["content_trust"], "untrusted_external_tool_output");
-    assert_eq!(output["execpolicy_family"], "fs_inspect");
+    assert!(output["execpolicy_family"].is_null());
     let artifacts = output["output_artifacts"]
         .as_object()
         .expect("output_artifacts");
@@ -543,7 +540,7 @@ fn shell_read_only_continuation_rejects_tampered_tool_name_or_operation() {
     }
     let digest = ExecPolicy::builtin().digest();
     let display = shell_approval_display_command(
-        r#"{"command":"git status","cwd_relative":"pkg/sub"}"#,
+        r#"{"command":"git rev-parse --show-toplevel","cwd_relative":"pkg/sub"}"#,
         Some("git_read"),
         Some(&digest),
     )

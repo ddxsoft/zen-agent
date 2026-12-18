@@ -24,7 +24,7 @@ fn missing_file_means_builtin_defaults_enabled() {
     assert_eq!(loaded.policy, ExecPolicy::builtin());
     assert_eq!(loaded.digest, ExecPolicy::builtin().digest());
     assert!(loaded.diagnostic.is_none());
-    assert_eq!(family("git status", &loaded).as_deref(), Some("git_read"));
+    assert_eq!(family("git rev-parse HEAD", &loaded).as_deref(), Some("git_read"));
 }
 
 #[test]
@@ -36,7 +36,7 @@ fn valid_toml_disables_families_and_adds_custom_rule() -> Result<()> {
     let loaded = load_execpolicy(dir.path());
     assert!(loaded.policy.enabled);
     assert!(loaded.diagnostic.is_none());
-    assert_eq!(family("git status", &loaded).as_deref(), Some("git_read"));
+    assert_eq!(family("git rev-parse HEAD", &loaded).as_deref(), Some("git_read"));
     assert!(family("cargo check", &loaded).is_none());
     assert_eq!(
         family("pandoc --version", &loaded).as_deref(),
@@ -46,6 +46,7 @@ fn valid_toml_disables_families_and_adds_custom_rule() -> Result<()> {
         family("PANDOC.EXE --version", &loaded).as_deref(),
         Some("custom_docs_read")
     );
+    assert!(family("pandoc --version README.md", &loaded).is_none());
     assert!(family("pandoc --output x.md", &loaded).is_none());
 
     let baseline = ExecPolicy::builtin().digest();
@@ -116,7 +117,9 @@ fn fail_closed_on_bad_config() {
             "{HEADER}\n[[custom_rules]]\nfamily = \"docs_read\"\nexecutable = \"pandoc\"\nsubcommand_prefix = [\"--version\"]\n\n[[custom_rules]]\nfamily = \"docs_read\"\nexecutable = \"other\"\nsubcommand_prefix = [\"--version\"]\n"
         ),
     ];
-    for interpreter in [
+    for executable in [
+        "git", "CARGO.EXE", "cat", "rg", "ls", "type", "pwd", "rustc", "ffmpeg",
+        "npm", "pnpm", "NPM.CMD", "cargo.bat",
         "sh",
         "bash",
         "zsh",
@@ -143,7 +146,7 @@ fn fail_closed_on_bad_config() {
         "PYTHON3",
     ] {
         bad_sources.push(format!(
-            "{HEADER}\n[[custom_rules]]\nfamily = \"docs_read\"\nexecutable = \"{interpreter}\"\nsubcommand_prefix = [\"--version\"]\n"
+            "{HEADER}\n[[custom_rules]]\nfamily = \"docs_read\"\nexecutable = \"{executable}\"\nsubcommand_prefix = [\"--version\"]\n"
         ));
     }
     for source in bad_sources {
@@ -164,7 +167,7 @@ fn fail_closed_on_bad_config() {
             !diagnostic.contains(dir.path().to_string_lossy().as_ref()),
             "diagnostic must not leak profile path: {diagnostic}"
         );
-        assert!(family("git status", &loaded).is_none(), "{source}");
+        assert!(family("git rev-parse HEAD", &loaded).is_none(), "{source}");
     }
 }
 

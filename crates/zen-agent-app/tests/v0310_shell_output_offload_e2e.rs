@@ -189,7 +189,9 @@ async fn e2e_v0310_large_shell_output_offloads_and_pages_without_leaks() -> Resu
         line += 1;
     }
     payload.push_str("tail-marker-line\n");
-    std::fs::write(workspace.join("payload.txt"), &payload)?;
+    let subdir = workspace.join("log files");
+    std::fs::create_dir(&subdir)?;
+    std::fs::write(subdir.join("payload.txt"), &payload)?;
 
     let app = build_app(&db_dir.join("runtime.sqlite3"), &profile_dir, &workspace).await?;
     let session = app.session().start_session().await?;
@@ -213,12 +215,13 @@ async fn e2e_v0310_large_shell_output_offloads_and_pages_without_leaks() -> Resu
         &session.session_id,
         ingress.clone(),
         "native.shell.run",
-        json!({"command": command}),
+        json!({"command": command, "cwd_relative": "./log files/"}),
         Some(ApprovalScope::Once),
     )
     .await?;
     let out = shell.output();
     assert_eq!(out["exit_code"], 0, "shell output: {out}");
+    assert_eq!(out["cwd_relative"], "log files");
     assert_eq!(
         out["content_trust"],
         "untrusted_external_tool_output",

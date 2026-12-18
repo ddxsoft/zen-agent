@@ -27,7 +27,7 @@ use crate::sandbox_execution::{BrokeredOutputApprovalContext, PreparedBrokeredOu
 // `expect` must be removed when M6 callers make an item live.
 const REASON_MCP_SESSION_NOT_FOUND: &str = "mcp.stdio_session_not_found";
 
-fn docker_container_working_directory(plan: &zen_agent_domain::SandboxExecutionPlan) -> String {
+fn shell_relative_working_directory(plan: &zen_agent_domain::SandboxExecutionPlan) -> String {
     let root = std::path::Path::new(plan.authorization_root().display_path());
     let cwd = std::path::Path::new(plan.working_directory().display_path());
     let relative = cwd.strip_prefix(root).ok().and_then(|relative| {
@@ -40,10 +40,7 @@ fn docker_container_working_directory(plan: &zen_agent_domain::SandboxExecutionP
             .collect::<Vec<_>>();
         (!parts.is_empty()).then(|| parts.join("/"))
     });
-    match relative {
-        Some(relative) => format!("/workspace/{relative}"),
-        None => "/workspace".to_owned(),
-    }
+    relative.unwrap_or_else(|| ".".to_owned())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -242,8 +239,13 @@ impl SandboxProcessBridge {
 
         let backend = request.plan.backend();
         let is_docker = backend == BackendKind::Docker;
+        let cwd_relative = shell_relative_working_directory(&request.plan);
         let sandbox_working_directory = if is_docker {
-            docker_container_working_directory(&request.plan)
+            if cwd_relative == "." {
+                "/workspace".to_owned()
+            } else {
+                format!("/workspace/{cwd_relative}")
+            }
         } else {
             request.plan.working_directory().display_path().to_owned()
         };
@@ -268,6 +270,7 @@ impl SandboxProcessBridge {
                 "shell_classification": if is_docker { "sandboxed_opaque" } else { "local_supervised_native" },
                 "shell_reason_code": if is_docker { "sandbox.opaque_shell" } else { "sandbox.local_supervised_native" },
                 "sandbox_working_directory": sandbox_working_directory,
+                "cwd_relative": cwd_relative,
                 "workspace_view": if is_docker { "isolated_snapshot" } else { "local_workspace" },
                 "host_absolute_paths_available": !is_docker,
                 "workspace_path_hint": if is_docker {

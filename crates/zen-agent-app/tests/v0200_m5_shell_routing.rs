@@ -55,7 +55,7 @@ fn native_shell_product_source_contains_no_host_process_constructor() {
 #[test]
 fn tool_service_keeps_untyped_shell_calls_at_the_m6_admission_boundary() {
     let source = include_str!("../src/app/services/tool/container_dispatcher/mod.rs");
-    let process = include_str!("../src/app/services/tool/container_dispatcher/process.rs");
+    let process = include_str!("../src/app/services/tool/container_dispatcher/process/continuation.rs");
     let boundary = source
         .find("tool_call.tool_name == \"native.shell.run\"")
         .expect("typed shell authority boundary");

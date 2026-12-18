@@ -15,8 +15,8 @@ pub const EXECPOLICY_SCHEMA_REVISION: u32 = 1;
 /// Characters that are meaningful in POSIX sh or cmd.exe, plus glob characters
 /// (a glob like `.e*` can expand to a sensitive file the token check never saw).
 const FORBIDDEN: &[char] = &[
-    ';', '&', '|', '>', '<', '`', '$', '%', '!', '^', '(', ')', '{', '}', '~',
-    '\\', '*', '?', '[', ']', '\0', '\n', '\r',
+    ';', '&', '|', '>', '<', '`', '$', '%', '!', '^', '(', ')', '{', '}', '~', '\\', '*', '?', '[',
+    ']', '\0', '\n', '\r',
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -37,8 +37,7 @@ pub enum ExecPolicyDecision {
 pub struct ReadOnlyRule {
     pub family: String,
     pub executable: String,
-    /// Allowed leading token sequences after the executable. Empty means
-    /// "no subcommand required" (e.g. `ls`).
+    /// Exact argument lists. An empty list permits only a bare executable.
     pub subcommand_prefixes: Vec<Vec<String>>,
     pub denied_flags: Vec<String>,
     /// When true only `--version`/`-V`/`-version` (a single token) is accepted.
@@ -65,115 +64,14 @@ impl ExecPolicy {
                 "git_read",
                 "git",
                 &[
-                    &["status"],
-                    &["diff"],
-                    &["log"],
-                    &["show"],
-                    &["rev-parse"],
-                    &["ls-files"],
-                    &["describe"],
-                    &["merge-base"],
+                    &["rev-parse", "HEAD"],
+                    &["rev-parse", "--abbrev-ref", "HEAD"],
+                    &["rev-parse", "--show-toplevel"],
+                    &["rev-parse", "--is-inside-work-tree"],
                 ],
-                &[
-                    "-c",
-                    "-C",
-                    "-o",
-                    "-p",
-                    "--config-env",
-                    "--git-dir",
-                    "--work-tree",
-                    "--exec-path",
-                    "--upload-pack",
-                    "--output",
-                    "--ext-diff",
-                    "--textconv",
-                    "--paginate",
-                ],
+                &["-c", "-C", "--config-env", "--git-dir", "--work-tree"],
             ),
-            rule(
-                "git_read",
-                "git",
-                &[&["branch", "--list"], &["tag", "--list"]],
-                &[
-                    "-c",
-                    "-C",
-                    "-o",
-                    "-p",
-                    "-d",
-                    "-D",
-                    "-m",
-                    "-M",
-                    "--config-env",
-                    "--git-dir",
-                    "--work-tree",
-                    "--exec-path",
-                    "--upload-pack",
-                    "--output",
-                    "--ext-diff",
-                    "--textconv",
-                    "--paginate",
-                    "--delete",
-                    "--move",
-                    "--copy",
-                    "--edit-description",
-                    "--set-upstream-to",
-                    "--unset-upstream",
-                ],
-            ),
-            rule("fs_inspect", "ls", &[], &[]),
             rule("fs_inspect", "pwd", &[], &[]),
-            rule("fs_inspect", "wc", &[], &[]),
-            rule("fs_inspect", "head", &[], &[]),
-            rule("fs_inspect", "cat", &[], &[]),
-            rule("fs_inspect", "type", &[], &[]),
-            rule("fs_inspect", "findstr", &[], &[]),
-            rule("fs_inspect", "stat", &[], &[]),
-            rule("fs_inspect", "tree", &[], &["-o", "--output"]),
-            rule("fs_inspect", "which", &[], &[]),
-            rule("fs_inspect", "where", &[], &[]),
-            rule(
-                "fs_inspect",
-                "tail",
-                &[],
-                &["-f", "-F", "--follow", "--retry"],
-            ),
-            rule(
-                "fs_inspect",
-                "rg",
-                &[],
-                &[
-                    "--pre",
-                    "--pre-glob",
-                    "--search-zip",
-                    "--hidden",
-                    "--no-ignore",
-                    "--unrestricted",
-                    "--follow",
-                    "-z",
-                    "-u",
-                    "-L",
-                ],
-            ),
-            rule("fs_inspect", "dir", &[], &["/s"]),
-            rule(
-                "build_inspect",
-                "cargo",
-                &[
-                    &["check"],
-                    &["metadata"],
-                    &["tree"],
-                    &["pkgid"],
-                    &["verify-project"],
-                    &["test", "--no-run"],
-                ],
-                &[
-                    "--config",
-                    "-Z",
-                    "--manifest-path",
-                    "--target-dir",
-                    "--fix",
-                ],
-            ),
             version_rule("git"),
             version_rule("cargo"),
             version_rule("rustc"),
@@ -235,12 +133,12 @@ impl ExecPolicy {
         if denied {
             return ExecPolicyDecision::Opaque("denied_flag");
         }
-        let Some(rule) = matched else {
-            return ExecPolicyDecision::Opaque("no_matching_rule");
-        };
         if rest.iter().any(|token| token_is_sensitive(token)) {
             return ExecPolicyDecision::Opaque("sensitive_path_argument");
         }
+        let Some(rule) = matched else {
+            return ExecPolicyDecision::Opaque("no_matching_rule");
+        };
         ExecPolicyDecision::ReadOnly(ReadOnlyMatch {
             family: rule.family.clone(),
             executable: exe,
@@ -273,7 +171,7 @@ impl ExecPolicy {
         })
         .to_string();
         let mut hasher = Sha256::new();
-        hasher.update(b"zen-agent/execpolicy/v1");
+        hasher.update(b"zen-agent/execpolicy/v2");
         hasher.update([0]);
         hasher.update(payload.as_bytes());
         SecurityDigest::parse(format!("sha256:{:x}", hasher.finalize()))
@@ -294,10 +192,7 @@ fn rule(
             .iter()
             .map(|prefix| prefix.iter().map(|token| (*token).to_owned()).collect())
             .collect(),
-        denied_flags: denied_flags
-            .iter()
-            .map(|flag| (*flag).to_owned())
-            .collect(),
+        denied_flags: denied_flags.iter().map(|flag| (*flag).to_owned()).collect(),
         version_only: false,
     }
 }
@@ -321,8 +216,7 @@ enum RuleCheck {
 impl ReadOnlyRule {
     fn check(&self, rest: &[String]) -> RuleCheck {
         if self.version_only {
-            return if rest.len() == 1
-                && matches!(rest[0].as_str(), "--version" | "-V" | "-version")
+            return if rest.len() == 1 && matches!(rest[0].as_str(), "--version" | "-V" | "-version")
             {
                 RuleCheck::Match
             } else {
@@ -335,18 +229,13 @@ impl ReadOnlyRule {
         {
             return RuleCheck::Denied;
         }
-        let after = if self.subcommand_prefixes.is_empty() {
-            Some(rest)
+        if (self.subcommand_prefixes.is_empty() && rest.is_empty())
+            || self.subcommand_prefixes.iter().any(|args| args == rest)
+        {
+            RuleCheck::Match
         } else {
-            self.subcommand_prefixes
-                .iter()
-                .find(|prefix| rest.len() >= prefix.len() && rest[..prefix.len()] == prefix[..])
-                .map(|prefix| &rest[prefix.len()..])
-        };
-        let Some(_after) = after else {
-            return RuleCheck::NoMatch;
-        };
-        RuleCheck::Match
+            RuleCheck::NoMatch
+        }
     }
 }
 
@@ -465,14 +354,11 @@ mod tests {
     #[test]
     fn builtin_read_only_commands_match_their_family() {
         for (cmd, fam) in [
-            ("git status", "git_read"),
-            ("git diff --stat", "git_read"),
-            ("git log --oneline -n 20", "git_read"),
-            ("git show HEAD", "git_read"),
-            ("ls -la src", "fs_inspect"),
-            ("rg \"my pattern\" src", "fs_inspect"),
-            ("cargo check", "build_inspect"),
-            ("cargo metadata --format-version 1", "build_inspect"),
+            ("git rev-parse --show-toplevel", "git_read"),
+            ("git rev-parse --is-inside-work-tree", "git_read"),
+            ("git rev-parse HEAD", "git_read"),
+            ("git rev-parse --abbrev-ref HEAD", "git_read"),
+            ("pwd", "fs_inspect"),
             ("cargo --version", "version_probe"),
             ("node --version", "version_probe"),
         ] {
@@ -481,27 +367,104 @@ mod tests {
     }
 
     #[test]
+    fn file_access_builds_and_unlisted_arguments_are_once_only() {
+        for command in [
+            "ls",
+            "dir",
+            "type file",
+            "cat README.md",
+            "wc README.md",
+            "head file",
+            "tail file",
+            "tree",
+            "where git",
+            "which git",
+            "findstr key file",
+            "stat file",
+            "rg key",
+            "cat ../outside",
+            "pwd -P",
+            "pwd /etc",
+            "cargo check",
+            "cargo test --no-run",
+            "cargo metadata",
+            "cargo tree",
+            "cargo pkgid",
+            "cargo verify-project",
+            "git status",
+            "git log",
+            "git show HEAD:file",
+            "git diff --stat",
+            "git diff --no-index a b",
+            "git ls-files",
+            "git rev-parse HEAD:file",
+            "git rev-parse HEAD extra",
+            "git rev-parse --parseopt",
+            "git rev-parse --show-toplevel --git-dir",
+            "git rev-parse --abbrev-ref",
+        ] {
+            assert!(family(command).is_none(), "{command}");
+        }
+    }
+
+    #[test]
     fn metacharacters_and_attack_vectors_fall_back_to_opaque() {
         for cmd in [
-            "git status && rm -rf x", "git status; whoami", "git status | cat",
-            "git status > out.txt", "git status < in.txt", "git status & whoami",
-            "echo `whoami`", "git log $(whoami)", "git status %PATH%", "git status !x",
-            "git status ^& whoami", "FOO=bar git status", "git status\nwhoami",
-            "cat .e*", "ls ?", "ls [a]", "ls src\\x", "git status ~",
-            "ca\"t\" file", "git \"status", "git 'status",
-            "git -c core.pager=sh status", "git --git-dir=/x status",
-            "git diff --output=x", "git log --ext-diff",
-            "rg --pre sh foo", "tail -f log", "cargo --config x check",
-            "cargo test", "cargo build", "python script.py", "rm -rf x",
-            "git commit -m x", "git push", "git checkout main",
-            "cargo --version --verbose", "git --version --build-options",
-            "cat .env", "cat .zen-agent/programs.toml", "type .zen-agent\\x",
-            "cat \".env \"", "type .zen-agent/execpolicy.toml.", "cat id_rsa.",
+            "git status && rm -rf x",
+            "git status; whoami",
+            "git status | cat",
+            "git status > out.txt",
+            "git status < in.txt",
+            "git status & whoami",
+            "echo `whoami`",
+            "git log $(whoami)",
+            "git status %PATH%",
+            "git status !x",
+            "git status ^& whoami",
+            "FOO=bar git status",
+            "git status\nwhoami",
+            "cat .e*",
+            "ls ?",
+            "ls [a]",
+            "ls src\\x",
+            "git status ~",
+            "ca\"t\" file",
+            "git \"status",
+            "git 'status",
+            "git -c core.pager=sh status",
+            "git --git-dir=/x status",
+            "git diff --output=x",
+            "git log --ext-diff",
+            "rg --pre sh foo",
+            "tail -f log",
+            "cargo --config x check",
+            "cargo test",
+            "cargo build",
+            "python script.py",
+            "rm -rf x",
+            "git commit -m x",
+            "git push",
+            "git checkout main",
+            "cargo --version --verbose",
+            "git --version --build-options",
+            "cat .env",
+            "cat .zen-agent/programs.toml",
+            "type .zen-agent\\x",
+            "cat \".env \"",
+            "type .zen-agent/execpolicy.toml.",
+            "cat id_rsa.",
             "cat .zen-agent/skills/../execpolicy.toml",
             "cat .zen-agent/execpolicy.toml::$DATA",
-            "tail -qf log", "tail --fol=name log", "rg -nz pat", "rg -uz pat",
-            "rg --hidden sk target", "rg --no-ignore pat", "rg -L pat target",
-            "tree -o out.txt", "cargo --conf x check", "git --git-d=x status",
+            "tail -qf log",
+            "tail --fol=name log",
+            "rg -nz pat",
+            "rg -uz pat",
+            "rg --hidden sk target",
+            "rg --no-ignore pat",
+            "rg -L pat target",
+            "tree -o out.txt",
+            "cargo --conf x check",
+            "git --git-d=x status",
             "git branch --list -D old",
         ] {
             assert!(family(cmd).is_none(), "must be opaque: {cmd}");
@@ -512,9 +475,16 @@ mod tests {
     fn denied_flag_dominates_custom_match_and_ambiguity_fails_closed() {
         let mut policy = ExecPolicy::builtin();
         policy.rules.push(ReadOnlyRule {
-            family: "custom_git_log".to_owned(),
+            family: "custom_git_probe".to_owned(),
             executable: "git".to_owned(),
-            subcommand_prefixes: vec![vec!["log".to_owned()]],
+            subcommand_prefixes: vec![
+                vec!["rev-parse".to_owned(), "HEAD".to_owned()],
+                vec![
+                    "log".to_owned(),
+                    "-c".to_owned(),
+                    "core.pager=sh".to_owned(),
+                ],
+            ],
             denied_flags: Vec::new(),
             version_only: false,
         });
@@ -523,7 +493,7 @@ mod tests {
             ExecPolicyDecision::Opaque("denied_flag")
         );
         assert_eq!(
-            policy.evaluate("git log"),
+            policy.evaluate("git rev-parse HEAD"),
             ExecPolicyDecision::Opaque("ambiguous_rule")
         );
     }
@@ -536,7 +506,9 @@ mod tests {
         assert_eq!(builtin.digest(), reordered.digest());
 
         let mut changed_flag = builtin.clone();
-        changed_flag.rules[0].denied_flags.push("--example".to_owned());
+        changed_flag.rules[0]
+            .denied_flags
+            .push("--example".to_owned());
         assert_ne!(builtin.digest(), changed_flag.digest());
 
         let mut changed_prefix = builtin.clone();
@@ -555,15 +527,30 @@ mod tests {
 
     #[test]
     fn quoted_arguments_with_spaces_are_supported_but_not_inside_words() {
-        assert_eq!(family("rg \"a b\" 'dir with space'").as_deref(), Some("fs_inspect"));
-        assert!(family("rg a\"b c\"").is_none());
+        assert_eq!(
+            tokenize("rg \"a b\" 'dir with space'").unwrap(),
+            ["rg", "a b", "dir with space"]
+        );
+        assert_eq!(tokenize("rg a\"b c\""), Err("quote_inside_word"));
     }
 
     #[test]
     fn opaque_reason_codes_are_stable() {
-        assert_eq!(decide("git status; ls"), ExecPolicyDecision::Opaque("metacharacter_present"));
-        assert_eq!(decide("rm -rf x"), ExecPolicyDecision::Opaque("no_matching_rule"));
-        assert_eq!(decide("git -c a=b status"), ExecPolicyDecision::Opaque("denied_flag"));
-        assert_eq!(decide("cat .env"), ExecPolicyDecision::Opaque("sensitive_path_argument"));
+        assert_eq!(
+            decide("git status; ls"),
+            ExecPolicyDecision::Opaque("metacharacter_present")
+        );
+        assert_eq!(
+            decide("rm -rf x"),
+            ExecPolicyDecision::Opaque("no_matching_rule")
+        );
+        assert_eq!(
+            decide("git -c a=b status"),
+            ExecPolicyDecision::Opaque("denied_flag")
+        );
+        assert_eq!(
+            decide("cat .env"),
+            ExecPolicyDecision::Opaque("sensitive_path_argument")
+        );
     }
 }
