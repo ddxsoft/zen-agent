@@ -1,6 +1,6 @@
 use anyhow::Result;
 
-use crate::args::{OpsCommand, OpsMetricsCommand};
+use crate::args::{OpsCommand, OpsExecpolicyCommand, OpsMetricsCommand};
 
 use super::{CommandContext, CommandResult, DispatchRoute};
 
@@ -18,6 +18,7 @@ pub(crate) fn route(command: &OpsCommand) -> DispatchRoute {
         OpsCommand::MemoryEvidence { .. } => "memory-evidence",
         OpsCommand::Memory { .. } => "memory",
         OpsCommand::Metrics { .. } => "metrics",
+        OpsCommand::Execpolicy { .. } => "execpolicy",
     };
     DispatchRoute::new("ops", action)
 }
@@ -159,6 +160,26 @@ pub(crate) async fn dispatch_typed(context: &CommandContext, command: OpsCommand
                     None
                 };
                 super::snapshot_outcome(&report, human, legacy)
+            }
+        },
+        OpsCommand::Execpolicy { command } => match command {
+            OpsExecpolicyCommand::Inspect { json } => {
+                let profile_dir = context
+                    .profile_dir
+                    .clone()
+                    .unwrap_or_else(crate::config::default_profile_dir);
+                let loaded = zen_agent_adapters::load_execpolicy(&profile_dir);
+                let data = crate::output::execpolicy_inspect_json_value(&loaded);
+                let human = crate::output::format_execpolicy_inspect(&loaded);
+                let legacy = if json {
+                    Some(
+                        crate::output::format_execpolicy_inspect_json(&loaded)
+                            .map_err(super::map_anyhow_error)?,
+                    )
+                } else {
+                    None
+                };
+                super::snapshot_outcome(&data, human, legacy)
             }
         },
     }

@@ -5255,3 +5255,131 @@ mod ops_metrics_output_tests {
         assert!(!empty.contains("skill_version:"), "{empty}");
     }
 }
+
+pub fn execpolicy_inspect_json_value(
+    loaded: &zen_agent_adapters::LoadedExecPolicy,
+) -> serde_json::Value {
+    let families: Vec<serde_json::Value> = loaded
+        .policy
+        .rules
+        .iter()
+        .map(|rule| {
+            serde_json::json!({
+                "family": rule.family,
+                "executable": rule.executable,
+                "subcommand_prefixes": rule.subcommand_prefixes,
+                "denied_flags": rule.denied_flags,
+                "version_only": rule.version_only,
+            })
+        })
+        .collect();
+    serde_json::json!({
+        "enabled": loaded.policy.enabled,
+        "execpolicy_digest": loaded.digest.as_str(),
+        "families": families,
+        "diagnostic": loaded.diagnostic,
+    })
+}
+
+pub fn format_execpolicy_inspect(loaded: &zen_agent_adapters::LoadedExecPolicy) -> String {
+    let mut output = String::new();
+    output.push_str(&format!("Exec policy: enabled={}\n", loaded.policy.enabled));
+    output.push_str(&format!("execpolicy_digest: {}\n", loaded.digest.as_str()));
+    for rule in &loaded.policy.rules {
+        let prefixes = if rule.subcommand_prefixes.is_empty() {
+            "(none)".to_owned()
+        } else {
+            rule.subcommand_prefixes
+                .iter()
+                .map(|prefix| prefix.join(" "))
+                .collect::<Vec<_>>()
+                .join(" | ")
+        };
+        output.push_str(&format!(
+            "family: {} executable={} version_only={} prefixes={} denied_flags={}\n",
+            rule.family,
+            rule.executable,
+            rule.version_only,
+            prefixes,
+            rule.denied_flags.join(",")
+        ));
+    }
+    if let Some(diagnostic) = &loaded.diagnostic {
+        output.push_str(&format!("diagnostic: {diagnostic}\n"));
+    }
+    output
+}
+
+pub fn format_execpolicy_inspect_json(
+    loaded: &zen_agent_adapters::LoadedExecPolicy,
+) -> anyhow::Result<String> {
+    crate::output::success_envelope(execpolicy_inspect_json_value(loaded))
+}
+
+#[cfg(test)]
+mod execpolicy_inspect_output_tests {
+    use super::*;
+
+    fn sample_loaded() -> zen_agent_adapters::LoadedExecPolicy {
+        let mut policy = zen_agent_domain::ExecPolicy::builtin();
+        policy.rules.push(zen_agent_domain::ReadOnlyRule {
+            family: "custom_docs_read".to_owned(),
+            executable: "pandoc".to_owned(),
+            subcommand_prefixes: vec![vec!["--version".to_owned()]],
+            denied_flags: vec!["-o".to_owned()],
+            version_only: false,
+        });
+        let digest = policy.digest();
+        zen_agent_adapters::LoadedExecPolicy {
+            policy,
+            digest,
+            diagnostic: None,
+        }
+    }
+
+    #[test]
+    fn format_execpolicy_inspect_lists_families_digest_and_diagnostic_without_leaking_paths() {
+        let loaded = sample_loaded();
+        let human = format_execpolicy_inspect(&loaded);
+        assert!(human.contains("enabled=true"));
+        assert!(human.contains(loaded.digest.as_str()));
+        assert!(human.contains("family: git_read executable=git"));
+        assert!(human.contains("family: custom_docs_read executable=pandoc"));
+        assert!(human.contains("--version"));
+        assert!(!human.contains("diagnostic:"));
+
+        let json = format_execpolicy_inspect_json(&loaded).expect("json");
+        let value: serde_json::Value = serde_json::from_str(&json).expect("envelope");
+        assert_eq!(value["ok"], true);
+        assert_eq!(value["data"]["enabled"], true);
+        assert_eq!(value["data"]["execpolicy_digest"], loaded.digest.as_str());
+        assert_eq!(value["data"]["diagnostic"], serde_json::Value::Null);
+        let families = value["data"]["families"].as_array().expect("families");
+        assert!(families.iter().any(|row| {
+            row["family"] == "custom_docs_read" && row["executable"] == "pandoc"
+        }));
+
+        let mut failed = zen_agent_domain::ExecPolicy::disabled();
+        failed.enabled = false;
+        let digest = failed.digest();
+        let failed = zen_agent_adapters::LoadedExecPolicy {
+            policy: failed,
+            digest,
+            diagnostic: Some("execpolicy.config_invalid".to_owned()),
+        };
+        let human = format_execpolicy_inspect(&failed);
+        assert!(human.contains("enabled=false"));
+        assert!(human.contains("diagnostic: execpolicy.config_invalid"));
+        let json =
+            format_execpolicy_inspect_json(&failed).expect("failed json");
+        let value: serde_json::Value = serde_json::from_str(&json).expect("envelope");
+        assert_eq!(value["data"]["enabled"], false);
+        assert_eq!(value["data"]["diagnostic"], "execpolicy.config_invalid");
+        assert_eq!(value["data"]["families"].as_array().map(Vec::len), Some(0));
+        for rendered in [human, json] {
+            assert!(!rendered.contains("profile"));
+            assert!(!rendered.contains("C:\\"));
+            assert!(!rendered.contains("/home/"));
+        }
+    }
+}

@@ -337,6 +337,8 @@ pub async fn run_cli_typed_with_control(
         &canonical,
         CanonicalCommand::Ops(OpsCommand::Metrics {
             command: OpsMetricsCommand::Export { json: true, .. }
+        }) | CanonicalCommand::Ops(OpsCommand::Execpolicy {
+            command: OpsExecpolicyCommand::Inspect { json: true }
         })
     ) && explicit_output.is_none()
         && !json

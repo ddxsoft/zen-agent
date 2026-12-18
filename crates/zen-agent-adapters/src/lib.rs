@@ -15,6 +15,10 @@ mod encrypted_secret_backend;
 #[cfg(feature = "core-runtime")]
 mod extensions;
 #[cfg(feature = "core-runtime")]
+mod execpolicy_config;
+#[cfg(feature = "core-runtime")]
+pub use execpolicy_config::{load_execpolicy, LoadedExecPolicy, EXECPOLICY_FILE_NAME};
+#[cfg(feature = "core-runtime")]
 mod filesystem_access;
 #[cfg(feature = "core-runtime")]
 mod filesystem_broker;

@@ -69,6 +69,15 @@ pub enum OpsMetricsCommand {
 }
 
 #[derive(Debug, Subcommand)]
+pub enum OpsExecpolicyCommand {
+    /// Inspect `<profile>/execpolicy.toml` and the effective read-only command families locally.
+    Inspect {
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+#[derive(Debug, Subcommand)]
 pub enum OpsCommand {
     Status {
         #[arg(long)]
@@ -142,6 +151,11 @@ pub enum OpsCommand {
         #[command(subcommand)]
         command: OpsMetricsCommand,
     },
+    /// Inspect the local read-only shell execpolicy configuration.
+    Execpolicy {
+        #[command(subcommand)]
+        command: OpsExecpolicyCommand,
+    },
 }
 
 #[cfg(test)]
@@ -190,6 +204,22 @@ mod tests {
         assert_eq!(intent.as_deref(), Some("intent_1"));
         assert_eq!(since.as_deref(), Some("2026-12-01T00:00:00Z"));
         assert_eq!(until.as_deref(), Some("2026-12-17T00:00:00Z"));
+        assert!(json);
+    }
+
+    #[test]
+    fn cli_parses_ops_execpolicy_inspect() {
+        let cli = Cli::try_parse_from(["zen", "ops", "execpolicy", "inspect", "--json"])
+            .expect("ops execpolicy inspect must parse");
+        let Some(Command::Ops {
+            command:
+                OpsCommand::Execpolicy {
+                    command: OpsExecpolicyCommand::Inspect { json },
+                },
+        }) = cli.command
+        else {
+            panic!("expected ops execpolicy inspect command");
+        };
         assert!(json);
     }
 }
