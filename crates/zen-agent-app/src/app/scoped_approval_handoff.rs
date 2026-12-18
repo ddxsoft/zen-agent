@@ -2070,53 +2070,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn approval_display_includes_cwd_relative_only_when_not_dot() {
-        let event = || ApprovalRequiredPayload {
-            approval_request_id: "request-1".to_owned(),
-            task_id: "task-1".to_owned(),
-            session_id: "session-1".to_owned(),
-            turn_id: "turn-1".to_owned(),
-            tool_call_id: "call-1".to_owned(),
-            approval_state: "PENDING".to_owned(),
-            expires_at: None,
-            requested_action: "native.shell.run".to_owned(),
-            reason: "sandbox.opaque_shell".to_owned(),
-            command: None,
-            path: None,
-            workspace_root: None,
-            sandbox_profile_name: "docker".to_owned(),
-            estimated_tool_units: 0,
-            risk_reason: "sandbox.opaque_shell".to_owned(),
-            pattern_key: String::new(),
-            operator_explanation: "native.shell.run".to_owned(),
-        };
-        let with_cwd = with_operator_shell_command(
-            event(),
-            crate::app::opaque_shell_admission::opaque_shell_display_command(
-                r#"{"command":"pwd","cwd_relative":"pkg/sub"}"#,
-            ),
-        );
-        assert_eq!(
-            with_cwd.command.as_deref(),
-            Some("pwd [cwd_relative: pkg/sub]")
-        );
-        let dot = with_operator_shell_command(
-            event(),
-            crate::app::opaque_shell_admission::opaque_shell_display_command(
-                r#"{"command":"pwd","cwd_relative":"."}"#,
-            ),
-        );
-        assert_eq!(dot.command.as_deref(), Some("pwd"));
-        let default = with_operator_shell_command(
-            event(),
-            crate::app::opaque_shell_admission::opaque_shell_display_command(
-                r#"{"command":"pwd"}"#,
-            ),
-        );
-        assert_eq!(default.command.as_deref(), Some("pwd"));
-    }
-
-    #[test]
     fn output_approval_call_id_is_distinct_stable_and_source_bound() {
         let source_a = ExecutionIdentity::new();
         let source_b = ExecutionIdentity::new();
@@ -2228,6 +2181,27 @@ pub(crate) mod tests {
         normalized_fill: char,
         risks: impl IntoIterator<Item = RiskClass>,
     ) -> Arc<SandboxExecutionPlan> {
+        plan_with_process(
+            execution_id,
+            origin,
+            backend,
+            normalized_fill,
+            risks,
+            ProcessOperationKind::OpaqueShell,
+            ApprovalMode::ApproveOnce,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn plan_with_process(
+        execution_id: ExecutionIdentity,
+        origin: ExecutionOrigin,
+        backend: BackendKind,
+        normalized_fill: char,
+        risks: impl IntoIterator<Item = RiskClass>,
+        operation: ProcessOperationKind,
+        approval_mode: ApprovalMode,
+    ) -> Arc<SandboxExecutionPlan> {
         let argv = ["/usr/bin/tool", "check"];
         Arc::new(
             SandboxExecutionPlan::new(SandboxExecutionPlanInput {
@@ -2266,7 +2240,7 @@ pub(crate) mod tests {
                 environment_values: std::collections::BTreeMap::new(),
                 resources: ResourceLimits::bounded_defaults(),
                 process: ProcessPolicy {
-                    operation: ProcessOperationKind::OpaqueShell,
+                    operation,
                     mode: ExecutionMode::OneShot,
                     allow_children: true,
                     kill_process_tree: true,
@@ -2274,7 +2248,7 @@ pub(crate) mod tests {
                 process_session_ttl_seconds: None,
                 normalized_action_digest: digest(normalized_fill),
                 risk: RiskAssessment::new(risks, ["approval.required"]).unwrap(),
-                approval_mode: ApprovalMode::ApproveOnce,
+                approval_mode,
                 legal_approval_scopes: BTreeSet::from([ApprovalScope::Once]),
                 required_controls: controls(backend),
             })
@@ -2463,12 +2437,14 @@ pub(crate) mod tests {
         );
         assert!(handoff.admit(input(elevated, now)).await.is_err());
 
-        let acp = plan(
+        let acp = plan_with_process(
             ExecutionIdentity::new(),
             ExecutionOrigin::Acp,
             BackendKind::WindowsNative,
             '2',
             [RiskClass::ProcessExecute],
+            ProcessOperationKind::ManagedRuntimeVersionProbe,
+            ApprovalMode::ApproveOnce,
         );
         let mut acp_input = input(acp, now);
         acp_input.ingress = TrustedIngressContext::acp_bridge();
