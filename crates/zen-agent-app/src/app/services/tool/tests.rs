@@ -54,6 +54,46 @@ fn duplicate_shell_guard_only_matches_completed_successful_command() {
 }
 
 #[test]
+fn duplicate_shell_guard_binds_normalized_cwd_relative() {
+    let now = OffsetDateTime::now_utc();
+    let succeeded = |input_json: &str| ToolCallRecord {
+        tool_call_id: ToolCallId(Uuid::new_v4()),
+        task_id: TaskId(Uuid::new_v4()),
+        session_id: zen_agent_domain::SessionId(Uuid::new_v4()),
+        tool_name: "native.shell.run".to_owned(),
+        input_json: input_json.to_owned(),
+        lifecycle_state: ToolCallLifecycleState::Succeeded,
+        output_json: Some(
+            r#"{"exit_code":0,"timed_out":false,"stdout_truncated":false,"stderr_truncated":false}"#
+                .to_owned(),
+        ),
+        created_at: now,
+        updated_at: now,
+    };
+    let root = succeeded(r#"{"command":"ls"}"#);
+    assert!(find_successful_shell_duplicate(
+        &[root.clone()],
+        r#"{"command":"ls","cwd_relative":"."}"#
+    )
+    .is_some());
+    assert!(find_successful_shell_duplicate(
+        &[root],
+        r#"{"command":"ls","cwd_relative":"pkg"}"#
+    )
+    .is_none());
+    let sub = succeeded(r#"{"command":"ls","cwd_relative":"./pkg//sub/"}"#);
+    assert!(find_successful_shell_duplicate(
+        &[sub.clone()],
+        r#"{"command":"ls","cwd_relative":"pkg/sub"}"#
+    )
+    .is_some());
+    assert!(
+        find_successful_shell_duplicate(&[sub], r#"{"command":"ls","cwd_relative":"pkg"}"#)
+            .is_none()
+    );
+}
+
+#[test]
 fn scoped_process_continuation_uses_live_breaker_epoch() {
     let source = include_str!("container_dispatcher/process.rs");
     let marker = "async fn execute_scoped_process_continuation(";

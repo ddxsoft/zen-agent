@@ -13,14 +13,13 @@ pub fn normalize_cwd_relative(value: Option<&str>) -> Result<String> {
         return Ok(".".to_owned());
     };
     let invalid = || anyhow::anyhow!("opaque_shell.cwd_invalid");
-    if raw.is_empty() || raw.len() > MAX_SHELL_CWD_BYTES || raw.chars().any(char::is_control) {
+    if raw.is_empty()
+        || raw.len() > MAX_SHELL_CWD_BYTES
+        || raw.chars().any(is_unsafe_cwd_char)
+    {
         return Err(invalid());
     }
-    if raw.contains('\\') || raw.starts_with('/') {
-        return Err(invalid());
-    }
-    let bytes = raw.as_bytes();
-    if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+    if raw.contains('\\') || raw.contains(':') || raw.starts_with('/') {
         return Err(invalid());
     }
     let mut parts = Vec::new();
@@ -35,6 +34,23 @@ pub fn normalize_cwd_relative(value: Option<&str>) -> Result<String> {
         return Ok(".".to_owned());
     }
     Ok(parts.join("/"))
+}
+
+/// Rejects control characters plus invisible format/bidi/line-separator
+/// characters that can spoof the approval-card display line.
+fn is_unsafe_cwd_char(character: char) -> bool {
+    character.is_control()
+        || matches!(
+            character,
+            '\u{00AD}'
+                | '\u{200B}'..='\u{200F}'
+                | '\u{2028}'
+                | '\u{2029}'
+                | '\u{202A}'..='\u{202E}'
+                | '\u{2060}'..='\u{2064}'
+                | '\u{2066}'..='\u{206F}'
+                | '\u{FEFF}'
+        )
 }
 
 #[cfg(test)]
@@ -54,7 +70,8 @@ mod tests {
     fn rejects_unsafe_cwd_values() {
         for bad in [
             "", "..", "a/../b", "/etc", "C:\\x", "C:x", "\\\\srv\\share", "a\\b",
-            "a\0b", "a\nb", &"x".repeat(513),
+            "a\0b", "a\nb", "sub/C:", "a/C:/b", "a\u{202E}b", "a\u{2028}b",
+            &"x".repeat(513),
         ] {
             let err = normalize_cwd_relative(Some(bad)).unwrap_err();
             assert_eq!(err.to_string(), "opaque_shell.cwd_invalid", "input: {bad:?}");

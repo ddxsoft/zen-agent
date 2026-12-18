@@ -92,7 +92,6 @@ pub(crate) fn prepare_opaque_shell(
         &context.authorization_root,
         input.workspace_files.as_deref(),
     )?;
-    let cwd_canonical = resolve_native_cwd(&layout.authorization, &normalized_cwd)?;
     let root_display = workspace_display(&layout.authorization)?;
     let executable_display = workspace_display(&layout.executable)?;
     let staging_spec = EphemeralStagingSpec {
@@ -108,12 +107,17 @@ pub(crate) fn prepare_opaque_shell(
         root_display,
         ResourceIdentity::snapshot(layout.tree_digest)?,
     )?;
-    let (cwd_digest, _, _) = zen_agent_adapters::measure_snapshot_tree(&cwd_canonical)
-        .map_err(|_| anyhow::anyhow!("opaque_shell.cwd_escape"))?;
-    let working_directory = ResourceBinding::new(
-        workspace_display(&cwd_canonical)?,
-        ResourceIdentity::snapshot(cwd_digest)?,
-    )?;
+    let working_directory = if normalized_cwd == "." {
+        workspace.clone()
+    } else {
+        let cwd_canonical = resolve_native_cwd(&layout.authorization, &normalized_cwd)?;
+        let (cwd_digest, _, _) = zen_agent_adapters::measure_snapshot_tree(&cwd_canonical)
+            .map_err(|_| anyhow::anyhow!("opaque_shell.cwd_escape"))?;
+        ResourceBinding::new(
+            workspace_display(&cwd_canonical)?,
+            ResourceIdentity::snapshot(cwd_digest)?,
+        )?
+    };
     let executable = ResourceBinding::new(
         executable_display,
         ResourceIdentity::snapshot(layout.executable_digest)?,
@@ -200,7 +204,6 @@ fn prepare_native_local_opaque_shell(
         auth_canonical.is_dir(),
         "opaque_shell.workspace_not_directory"
     );
-    let cwd_canonical = resolve_native_cwd(&auth_canonical, &normalized_cwd)?;
     let shell_path = std::fs::canonicalize(zen_agent_adapters::default_native_shell_executable())?;
     let root_display = workspace_display(&auth_canonical)?;
     let exec_display = workspace_display(&shell_path)?;
@@ -208,10 +211,15 @@ fn prepare_native_local_opaque_shell(
         root_display,
         zen_agent_adapters::inspect_native_resource_identity(&auth_canonical, backend)?,
     )?;
-    let working_directory = ResourceBinding::new(
-        workspace_display(&cwd_canonical)?,
-        zen_agent_adapters::inspect_native_resource_identity(&cwd_canonical, backend)?,
-    )?;
+    let working_directory = if normalized_cwd == "." {
+        workspace.clone()
+    } else {
+        let cwd_canonical = resolve_native_cwd(&auth_canonical, &normalized_cwd)?;
+        ResourceBinding::new(
+            workspace_display(&cwd_canonical)?,
+            zen_agent_adapters::inspect_native_resource_identity(&cwd_canonical, backend)?,
+        )?
+    };
     let executable = ResourceBinding::new(
         exec_display.clone(),
         zen_agent_adapters::inspect_native_resource_identity(&shell_path, backend)?,
@@ -1118,6 +1126,11 @@ mod tests {
         assert_eq!(dot.plan.normalized_action_digest(), &legacy);
         assert_eq!(default.plan.policy_revision(), POLICY_REVISION);
         assert_eq!(dot.plan.policy_revision(), POLICY_REVISION);
+        assert_eq!(
+            default.plan.working_directory(),
+            default.plan.authorization_root()
+        );
+        assert_eq!(dot.plan.working_directory(), dot.plan.authorization_root());
         let sub = prepare_opaque_shell(
             r#"{"command":"echo hello","cwd_relative":"sub"}"#,
             native_context(&root, ExecutionOrigin::LocalInteractive),
@@ -1161,6 +1174,72 @@ mod tests {
         assert_eq!(mount.target(), "/workspace");
         assert_eq!(mount.access(), MountAccess::ReadOnly);
         assert_eq!(mount.source().display_path(), root_display);
+    }
+
+    #[test]
+    fn docker_shell_default_cwd_keeps_legacy_plan_shape() {
+        let directory = tempfile::tempdir().expect("workspace");
+        let root = directory.path().join("root");
+        std::fs::create_dir_all(&root).expect("root");
+        std::fs::write(root.join("marker.txt"), b"visible").expect("marker");
+        let legacy = digest_text("zen-agent/opaque-shell-action/v1", "pwd").expect("digest");
+        let mut fixture = context(ExecutionOrigin::LocalInteractive);
+        fixture.authorization_root = root;
+        let prepared = prepare_opaque_shell(r#"{"command":"pwd"}"#, fixture)
+            .expect("docker default cwd");
+        assert_eq!(prepared.plan.normalized_action_digest(), &legacy);
+        assert_eq!(prepared.plan.policy_revision(), POLICY_REVISION);
+        assert_eq!(
+            prepared.plan.working_directory(),
+            prepared.plan.authorization_root()
+        );
+    }
+
+    #[test]
+    fn approval_display_includes_cwd_relative_only_when_not_dot() {
+        use zen_agent_domain::ApprovalRequiredPayload;
+        let event = || ApprovalRequiredPayload {
+            approval_request_id: "request-1".to_owned(),
+            task_id: "task-1".to_owned(),
+            session_id: "session-1".to_owned(),
+            turn_id: "turn-1".to_owned(),
+            tool_call_id: "call-1".to_owned(),
+            approval_state: "PENDING".to_owned(),
+            expires_at: None,
+            requested_action: "native.shell.run".to_owned(),
+            reason: "sandbox.opaque_shell".to_owned(),
+            command: None,
+            path: None,
+            workspace_root: None,
+            sandbox_profile_name: "docker".to_owned(),
+            estimated_tool_units: 0,
+            risk_reason: "sandbox.opaque_shell".to_owned(),
+            pattern_key: String::new(),
+            operator_explanation: "native.shell.run".to_owned(),
+        };
+        let display = |input: &str| {
+            crate::app::scoped_approval_handoff::with_operator_shell_command(
+                event(),
+                opaque_shell_display_command(input),
+            )
+            .command
+        };
+        assert_eq!(
+            display(r#"{"command":"pwd","cwd_relative":"pkg/sub"}"#).as_deref(),
+            Some("pwd [cwd_relative: pkg/sub]")
+        );
+        assert_eq!(
+            display(r#"{"command":"pwd","cwd_relative":"./pkg//sub/"}"#).as_deref(),
+            Some("pwd [cwd_relative: pkg/sub]")
+        );
+        assert_eq!(
+            display(r#"{"command":"pwd","cwd_relative":"."}"#).as_deref(),
+            Some("pwd")
+        );
+        assert_eq!(
+            display(r#"{"command":"pwd"}"#).as_deref(),
+            Some("pwd")
+        );
     }
 
     #[test]

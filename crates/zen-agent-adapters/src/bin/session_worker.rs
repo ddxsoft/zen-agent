@@ -288,11 +288,19 @@ async fn run() -> Result<ToolExecutionResult> {
             repeat_reason: Option<String>,
             #[serde(default)]
             workspace_files: Option<String>,
+            #[serde(default)]
+            cwd_relative: Option<String>,
         }
         let input: Shell = serde_json::from_str(&request.input_json)?;
         ensure!(
             !input.command.trim().is_empty() && input.command.len() <= 4096,
             "session.invalid_command"
+        );
+        ensure!(
+            zen_agent_domain::normalize_cwd_relative(input.cwd_relative.as_deref())
+                .map(|cwd| cwd == ".")
+                .unwrap_or(false),
+            "session.invalid_cwd"
         );
         let _ = (input.repeat_reason, input.workspace_files);
         let result = process(

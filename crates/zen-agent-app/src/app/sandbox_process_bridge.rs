@@ -27,6 +27,25 @@ use crate::sandbox_execution::{BrokeredOutputApprovalContext, PreparedBrokeredOu
 // `expect` must be removed when M6 callers make an item live.
 const REASON_MCP_SESSION_NOT_FOUND: &str = "mcp.stdio_session_not_found";
 
+fn docker_container_working_directory(plan: &zen_agent_domain::SandboxExecutionPlan) -> String {
+    let root = std::path::Path::new(plan.authorization_root().display_path());
+    let cwd = std::path::Path::new(plan.working_directory().display_path());
+    let relative = cwd.strip_prefix(root).ok().and_then(|relative| {
+        let parts = relative
+            .components()
+            .filter_map(|component| match component {
+                std::path::Component::Normal(part) => Some(part.to_string_lossy()),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        (!parts.is_empty()).then(|| parts.join("/"))
+    });
+    match relative {
+        Some(relative) => format!("/workspace/{relative}"),
+        None => "/workspace".to_owned(),
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct McpProcessSessionContext {
     pub(crate) server_id: String,
@@ -217,12 +236,16 @@ impl SandboxProcessBridge {
         }
 
         let backend = request.plan.backend();
-        let working_dir_display = request.plan.working_directory().display_path().to_owned();
+        let is_docker = backend == BackendKind::Docker;
+        let sandbox_working_directory = if is_docker {
+            docker_container_working_directory(&request.plan)
+        } else {
+            request.plan.working_directory().display_path().to_owned()
+        };
         let timeout_secs = request.plan.resources().wall_clock_ms().div_ceil(1_000);
         let started_at = Instant::now();
         let coordinated = self.coordinator.execute_one_shot(request).await?;
         let output = coordinated.output;
-        let is_docker = backend == BackendKind::Docker;
 
         Ok(ToolExecutionResult::succeeded(
             serde_json::json!({
@@ -239,7 +262,7 @@ impl SandboxProcessBridge {
                 "shell_host": backend.as_str(),
                 "shell_classification": if is_docker { "sandboxed_opaque" } else { "local_supervised_native" },
                 "shell_reason_code": if is_docker { "sandbox.opaque_shell" } else { "sandbox.local_supervised_native" },
-                "sandbox_working_directory": if is_docker { "/workspace".to_owned() } else { working_dir_display },
+                "sandbox_working_directory": sandbox_working_directory,
                 "workspace_view": if is_docker { "isolated_snapshot" } else { "local_workspace" },
                 "host_absolute_paths_available": !is_docker,
                 "workspace_path_hint": if is_docker {

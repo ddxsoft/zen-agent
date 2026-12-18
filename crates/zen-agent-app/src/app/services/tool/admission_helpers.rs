@@ -355,6 +355,7 @@ pub(crate) fn find_successful_shell_duplicate<'a>(
     let workspace_files = input
         .get("workspace_files")
         .and_then(serde_json::Value::as_str);
+    let normalized_cwd = normalized_shell_cwd(&input)?;
     previous_calls.iter().rev().find(|call| {
         call.tool_name == "native.shell.run"
             && call.lifecycle_state == ToolCallLifecycleState::Succeeded
@@ -369,6 +370,8 @@ pub(crate) fn find_successful_shell_duplicate<'a>(
                             .get("workspace_files")
                             .and_then(serde_json::Value::as_str)
                             == workspace_files
+                        && normalized_shell_cwd(&previous_input).as_deref()
+                            == Some(normalized_cwd.as_str())
                 })
             && call
                 .output_json
@@ -388,4 +391,11 @@ pub(crate) fn find_successful_shell_duplicate<'a>(
                             == Some(false)
                 })
     })
+}
+
+fn normalized_shell_cwd(input: &serde_json::Value) -> Option<String> {
+    match input.get("cwd_relative").and_then(serde_json::Value::as_str) {
+        None => Some(".".to_owned()),
+        Some(raw) => zen_agent_domain::normalize_cwd_relative(Some(raw)).ok(),
+    }
 }
