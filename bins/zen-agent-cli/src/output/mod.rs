@@ -5040,9 +5040,11 @@ pub fn format_skill_eval_report(report: &zen_agent_domain::SkillEvalReport) -> S
     }
     if let Some(diff) = report.baseline_diff.as_ref() {
         output.push_str(&format!(
-            "baseline_diff: regressed_cases={} fixed_cases={} pass_rate_delta_bps={} token_delta={} latency_delta_ms={} manifest_changed={}\n",
+            "baseline_diff: regressed_cases={} fixed_cases={} added_cases={} missing_cases={} pass_rate_delta_bps={} token_delta={} latency_delta_ms={} manifest_changed={}\n",
             diff.regressed_cases.join(","),
             diff.fixed_cases.join(","),
+            diff.added_cases.join(","),
+            diff.missing_cases.join(","),
             diff.pass_rate_delta_bps,
             diff.token_delta,
             diff.latency_delta_ms,

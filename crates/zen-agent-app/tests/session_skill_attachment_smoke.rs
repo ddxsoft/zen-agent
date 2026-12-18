@@ -74,6 +74,68 @@ async fn proposal_accept_and_detach_update_service_owned_state() -> Result<()> {
 }
 
 #[tokio::test]
+async fn proposal_becomes_stale_if_stage_conditions_change() -> Result<()> {
+    use zen_agent_adapters::{FilesystemSkillCatalog, StubChatModel};
+    use zen_agent_app::RuntimeTestBuilder;
+
+    let temp = tempfile::tempdir()?;
+    let skills = temp.path().join("skills");
+    let write_skill = |name: &str, conditions: &str| -> Result<()> {
+        let dir = skills.join(name);
+        std::fs::create_dir_all(&dir)?;
+        std::fs::write(
+            dir.join("SKILL.md"),
+            format!(
+                "---\nname: skill.{name}\ndescription: Review draft.\nversion: 1.0.0\ncategory: test\n{conditions}---\nRead the draft."
+            ),
+        )?;
+        Ok(())
+    };
+    write_skill("first", "exclusive_group: workflow\n")?;
+    let catalog = FilesystemSkillCatalog::new(temp.path().join("profile"), skills.clone());
+    let app = RuntimeTestBuilder::sqlite()
+        .build_app_with_chat_model_and_extension_catalog(StubChatModel, catalog)
+        .await?;
+
+    for edited_conditions in ["exclusive_group: workflow\n", "stages: [review]\n"] {
+        write_skill("second", "")?;
+        let session = app.session().start_session().await?;
+        let attached = app
+            .attach_session_skill_direct_for_test(AttachSessionSkillDirectRequest {
+                session_id: session.session_id.clone(),
+                skill_name: "skill.first".to_owned(),
+                expected_revision: 0,
+                operator_source: SessionSkillOperatorSource::Api,
+            })
+            .await?;
+        assert_eq!(attached.posture(), "attached");
+
+        let preview = app
+            .preview_skill_for_session_for_test(PreviewSkillForSessionRequest {
+                session_id: session.session_id.clone(),
+                skill_name: "skill.second".to_owned(),
+                intent_summary: None,
+            })
+            .await?;
+        let proposal = preview.proposal().expect("ready preview");
+        write_skill("second", edited_conditions)?;
+        let result = app
+            .resolve_skill_attachment_proposal_for_test(ResolveSkillAttachmentProposalRequest {
+                session_id: session.session_id,
+                proposal_id: proposal.proposal_id().0.to_string(),
+                decision: ResolveSkillAttachmentProposalDecision::Accept,
+                expected_revision: attached.state().revision(),
+                operator_source: SessionSkillOperatorSource::Api,
+            })
+            .await?;
+        assert_eq!(result.posture(), "stale");
+        assert_eq!(result.state().active().len(), 1);
+        assert_eq!(result.state().active()[0].stable_skill_name(), "skill.first");
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn direct_attach_is_explicit_revision_checked_and_idempotent() -> Result<()> {
     let app = RuntimeBuilder::sqlite_defaults().build().await?;
     let session = app.session().start_session().await?;

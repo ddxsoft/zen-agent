@@ -71,7 +71,8 @@ pub enum SkillCommand {
         /// Predictions JSON file for offline scoring.
         #[arg(long, value_parser = super::parse_non_blank, conflicts_with = "live_model")]
         predictions: Option<String>,
-        /// Baseline zen.skill.eval/v1 report for drift comparison.
+        /// Baseline report with case digests for the same skill and mode.
+        /// Missing baseline cases fail the evaluation.
         #[arg(long, value_parser = super::parse_non_blank)]
         baseline: Option<String>,
         /// Opt in to a single-turn tool-free live model replay.

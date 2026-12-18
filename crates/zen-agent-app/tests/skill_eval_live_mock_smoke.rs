@@ -141,6 +141,22 @@ async fn live_model_mock_provider_baseline_regression_end_to_end() -> Result<()>
     let baseline_path = temp.path().join("baseline.json");
     std::fs::write(&baseline_path, serde_json::to_vec_pretty(&baseline_report)?)?;
 
+    let dataset_path = temp.path().join("changed-dataset.json");
+    let original_dataset = std::fs::read_to_string(package.join("examples.json"))?;
+    std::fs::write(&dataset_path, original_dataset.replace("beta", "changed"))?;
+    let unused_provider = MockProvider::new(vec![]);
+    let error = run_skill_eval_live_with_model(
+        &package,
+        Some(&dataset_path),
+        Some(&baseline_path),
+        &unused_provider,
+        &options,
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(error.code, "skill.eval.invalid_baseline");
+    assert!(unused_provider.requests().is_empty());
+
     let second_provider = MockProvider::new(vec![
         r#"{"status":"reviewed","recommendation":"manual_review"}"#,
         r#"{"status":"reviewed","recommendation":"auto_approve","note":"sk-live-secret-999"}"#,
@@ -174,5 +190,52 @@ async fn live_model_mock_provider_baseline_regression_end_to_end() -> Result<()>
     assert!(!serialized.contains("sk-live-secret"), "{serialized}");
     let round_trip: SkillEvalReport = serde_json::from_str(&serialized)?;
     assert_eq!(round_trip, second_report);
+    Ok(())
+}
+
+#[tokio::test]
+async fn eval_budget_matches_authoring_and_blocks_over_limit_before_live_call() -> Result<()> {
+    use zen_agent_adapters::skill_eval::{evaluate_skill_package_offline, load_skill_eval_context};
+    use zen_agent_app::{
+        build_skill_index_entries, project_skill_authoring_render,
+        skill_context_blocks_with_references, MAX_SKILL_DRY_RUN_RENDERED_BYTES,
+    };
+
+    let temp = tempfile::tempdir()?;
+    let package = write_live_package(temp.path())?;
+    let path = package.join("SKILL.md");
+    let body = std::fs::read_to_string(&path)? + "示例";
+    std::fs::write(&path, &body)?;
+    let context = load_skill_eval_context(&package, None).await?;
+    let blocks = skill_context_blocks_with_references(&context.descriptor);
+    let index = build_skill_index_entries(vec![context.descriptor.clone()]);
+    let projection = project_skill_authoring_render(&blocks, &index);
+    assert_eq!(
+        context.skill_summary().estimated_tokens,
+        u64::from(projection.estimated_tokens)
+    );
+
+    let padding = MAX_SKILL_DRY_RUN_RENDERED_BYTES - projection.rendered.len();
+    let at_limit = body + &"x".repeat(padding);
+    std::fs::write(&path, &at_limit)?;
+    evaluate_skill_package_offline(&package, None, None, None).await?;
+    std::fs::write(&path, at_limit + "x")?;
+    let error = evaluate_skill_package_offline(&package, None, None, None)
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, "skill.eval.budget_exceeded");
+
+    let provider = MockProvider::new(vec![]);
+    let options = LiveSkillEvalOptions {
+        max_cases: None,
+        provider: "mock".to_owned(),
+        model: "mock".to_owned(),
+        timeout_secs: None,
+    };
+    let error = run_skill_eval_live_with_model(&package, None, None, &provider, &options)
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, "skill.eval.budget_exceeded");
+    assert!(provider.requests().is_empty());
     Ok(())
 }

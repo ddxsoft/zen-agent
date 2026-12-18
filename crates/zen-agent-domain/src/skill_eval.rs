@@ -103,6 +103,10 @@ pub struct SkillEvalSummary {
 pub struct SkillEvalBaselineDiff {
     pub regressed_cases: Vec<String>,
     pub fixed_cases: Vec<String>,
+    #[serde(default)]
+    pub added_cases: Vec<String>,
+    #[serde(default)]
+    pub missing_cases: Vec<String>,
     pub pass_rate_delta_bps: i64,
     pub token_delta: i64,
     pub latency_delta_ms: i64,
@@ -117,6 +121,11 @@ pub struct SkillEvalReport {
     pub skill: SkillEvalSkillSummary,
     pub model: Option<SkillEvalModelIdentity>,
     pub summary: SkillEvalSummary,
+    /// Digest of the evaluated cases, including any live case limit.
+    #[serde(default)]
+    pub dataset_sha256: String,
+    #[serde(default)]
+    pub case_sha256: BTreeMap<String, String>,
     pub cases: Vec<SkillEvalCaseResult>,
     pub baseline_diff: Option<SkillEvalBaselineDiff>,
 }
@@ -311,15 +320,32 @@ pub fn compare_eval_baseline(
         }
     }
     SkillEvalBaselineDiff {
+        added_cases: current_cases
+            .keys()
+            .filter(|name| !baseline_cases.contains_key(**name))
+            .map(|name| (*name).to_owned())
+            .collect(),
+        missing_cases: baseline_cases
+            .keys()
+            .filter(|name| !current_cases.contains_key(**name))
+            .map(|name| (*name).to_owned())
+            .collect(),
         regressed_cases,
         fixed_cases,
         pass_rate_delta_bps: i64::from(current.summary.pass_rate_bps)
             - i64::from(baseline.summary.pass_rate_bps),
-        token_delta: current.summary.total_tokens as i64 - baseline.summary.total_tokens as i64,
-        latency_delta_ms: current.summary.total_latency_ms as i64
-            - baseline.summary.total_latency_ms as i64,
+        token_delta: signed_usage_delta(current.summary.total_tokens, baseline.summary.total_tokens),
+        latency_delta_ms: signed_usage_delta(
+            current.summary.total_latency_ms,
+            baseline.summary.total_latency_ms,
+        ),
         manifest_changed: baseline.skill.manifest_sha256 != current.skill.manifest_sha256,
     }
+}
+
+fn signed_usage_delta(current: u64, baseline: u64) -> i64 {
+    (i128::from(current) - i128::from(baseline))
+        .clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64
 }
 
 pub fn extract_strict_json_object(text: &str) -> Result<Value, String> {
@@ -506,6 +532,21 @@ mod tests {
         assert!(unchanged.fixed_cases.is_empty());
     }
 
+    #[test]
+    fn baseline_usage_deltas_preserve_direction_for_large_metrics() {
+        let baseline = fixture_report("sha256:same", &[("c1", true)], 10_000, 0);
+        let mut current = baseline.clone();
+        current.summary.total_tokens = u64::MAX;
+        current.summary.total_latency_ms = u64::MAX;
+        let diff = compare_eval_baseline(&baseline, &current);
+        assert_eq!(diff.token_delta, i64::MAX);
+        assert_eq!(diff.latency_delta_ms, i64::MAX);
+
+        let diff = compare_eval_baseline(&current, &baseline);
+        assert_eq!(diff.token_delta, i64::MIN);
+        assert_eq!(diff.latency_delta_ms, i64::MIN);
+    }
+
     fn fixture_report(
         manifest: &str,
         cases: &[(&str, bool)],
@@ -517,6 +558,8 @@ mod tests {
         SkillEvalReport {
             schema_version: SKILL_EVAL_SCHEMA_VERSION.to_owned(),
             generated_at: "2026-12-17T00:00:00Z".to_owned(),
+            dataset_sha256: String::new(),
+            case_sha256: BTreeMap::new(),
             mode: SkillEvalMode::ContractOnly,
             skill: SkillEvalSkillSummary {
                 name: "sample-skill".to_owned(),

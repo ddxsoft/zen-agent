@@ -408,10 +408,7 @@ impl ControlPlaneGrpc {
     {
         let request = request.into_inner();
         let _operator_source = parse_session_skill_operator_source(&request.operator_source)?;
-        let stage = request
-            .stage
-            .map(|value| value.trim().to_owned())
-            .filter(|value| !value.is_empty());
+        let stage = parse_stage_update(request.stage)?;
         let snapshot = self
             .app
             .extensions()
@@ -584,5 +581,30 @@ impl ControlPlaneGrpc {
                 snapshot: Some(map_skill_authoring_dry_run_snapshot(&snapshot)),
             },
         ))
+    }
+}
+
+fn parse_stage_update(stage: Option<String>) -> Result<Option<String>, tonic::Status> {
+    match stage {
+        Some(value) if value.trim().is_empty() => {
+            Err(tonic::Status::invalid_argument("skill.session.invalid_stage"))
+        }
+        Some(value) => Ok(Some(value.trim().to_owned())),
+        None => Ok(None),
+    }
+}
+
+#[test]
+fn stage_regression_blank_stage_cannot_clear() {
+    assert_eq!(parse_stage_update(None).unwrap(), None);
+    assert_eq!(
+        parse_stage_update(Some(" review ".into())).unwrap().as_deref(),
+        Some("review")
+    );
+    for blank in ["", "   "] {
+        assert_eq!(
+            parse_stage_update(Some(blank.into())).unwrap_err().code(),
+            tonic::Code::InvalidArgument
+        );
     }
 }

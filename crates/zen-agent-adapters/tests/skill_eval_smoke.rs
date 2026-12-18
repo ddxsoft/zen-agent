@@ -359,3 +359,50 @@ async fn offline_eval_rejects_blocked_skill_package_with_missing_required_refere
     assert_eq!(error.code, "skill.eval.package_blocked");
     Ok(())
 }
+
+#[tokio::test]
+async fn baseline_requires_same_skill_mode_and_common_case_content() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let cases = r#"[{"name":"a","input":{"topic":"alpha"}},{"name":"b","input":{"topic":"b"}}]"#;
+    let package = write_package(temp.path(), "demo", "demo", cases, INPUT_SCHEMA, OUTPUT_SCHEMA)?;
+    let base = evaluate_skill_package_offline(&package, None, None, None).await?;
+    let path = temp.path().join("base.json");
+    let json = serde_json::to_value(&base)?;
+    for (pointer, replacement) in [
+        ("/skill/name", "other"),
+        ("/mode", "predictions"),
+    ] {
+        let mut altered = json.clone();
+        *altered.pointer_mut(pointer).unwrap() = replacement.into();
+        std::fs::write(&path, serde_json::to_vec(&altered)?)?;
+        let err = evaluate_skill_package_offline(&package, None, None, Some(&path))
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, "skill.eval.invalid_baseline");
+    }
+    let mut legacy = json.clone();
+    let fields = legacy.as_object_mut().unwrap();
+    fields.remove("dataset_sha256");
+    fields.remove("case_sha256");
+    std::fs::write(&path, serde_json::to_vec(&legacy)?)?;
+    let err = evaluate_skill_package_offline(&package, None, None, Some(&path))
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, "skill.eval.invalid_baseline");
+    assert!(err.message.contains("Regenerate"));
+
+    std::fs::write(&path, serde_json::to_vec(&base)?)?;
+    let dataset = temp.path().join("dataset.json");
+    std::fs::write(&dataset, cases.replace("alpha", "changed"))?;
+    let err = evaluate_skill_package_offline(&package, Some(&dataset), None, Some(&path))
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, "skill.eval.invalid_baseline");
+    std::fs::write(&dataset, cases.replace(r#""name":"b""#, r#""name":"c""#))?;
+    let report = evaluate_skill_package_offline(&package, Some(&dataset), None, Some(&path)).await?;
+    let value = serde_json::to_value(report)?;
+    assert_eq!(value["baseline_diff"]["missing_cases"][0], "b");
+    assert_eq!(value["baseline_diff"]["added_cases"][0], "c");
+    assert_ne!(value["dataset_sha256"], json["dataset_sha256"]);
+    Ok(())
+}

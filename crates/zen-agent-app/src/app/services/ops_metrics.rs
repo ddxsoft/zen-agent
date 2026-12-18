@@ -192,10 +192,16 @@ fn validate_filter_timestamp(label: &str, value: Option<&str>) -> Result<Option<
 }
 
 fn sanitize_metric_label(raw: &str) -> String {
+    sanitize_metric_label_with(raw, &[])
+}
+
+fn sanitize_metric_label_with(raw: &str, extra: &[char]) -> String {
     let filtered: String = raw
         .chars()
         .filter(|ch| {
-            ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_' | ':' | '/' | '-')
+            ch.is_ascii_alphanumeric()
+                || matches!(ch, '.' | '_' | ':' | '/' | '-')
+                || extra.contains(ch)
         })
         .take(128)
         .collect();
@@ -464,7 +470,7 @@ pub(crate) fn compute_ops_metrics(
                         if !version.trim().is_empty() && !manifest.trim().is_empty() {
                             skill_tasks.entry(payload.task_id).or_default().insert((
                                 sanitize_metric_label(&payload.skill_name),
-                                sanitize_metric_label(&version),
+                                sanitize_metric_label_with(&version, &['+']),
                                 sanitize_metric_label(&manifest),
                             ));
                         }
@@ -1315,7 +1321,7 @@ mod tests {
                 &session_id,
                 2,
                 RuntimeEventKind::SkillContextAttached,
-                attach("task_2", "0.9.0", "sha256:bbb"),
+                attach("task_2", "0.9.0+build.7", "sha256:bbb"),
                 2,
             ),
             event(
@@ -1369,7 +1375,7 @@ mod tests {
         assert_eq!(first.program_runs_failed_or_unknown, 0);
         let second = &report.by_skill_version[1];
         assert_eq!(second.skill_name, "reviewer");
-        assert_eq!(second.package_version, "0.9.0");
+        assert_eq!(second.package_version, "0.9.0+build.7");
         assert_eq!(second.manifest_sha256, "sha256:bbb");
         assert_eq!(second.provider, "p1");
         assert_eq!(second.model, "m2");

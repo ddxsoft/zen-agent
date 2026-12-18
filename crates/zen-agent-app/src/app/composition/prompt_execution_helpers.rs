@@ -11,11 +11,7 @@ impl RuntimeArchitecture {
         next_sequence_no: &mut i64,
         skill_section_selected: Option<bool>,
     ) -> anyhow::Result<()> {
-        for skipped in skill_resolution.skipped.iter().filter(|skipped| {
-            skill_section_selected.is_none()
-                || skipped.reason_code
-                    == crate::session::workflow::skill_context::SKILL_STAGE_INACTIVE_REASON_CODE
-        }) {
+        for skipped in submit_skips(skill_resolution, skill_section_selected) {
             self.repos
                 .core
                 .runtime_events
@@ -864,5 +860,28 @@ impl RuntimeArchitecture {
         .await?;
 
         Ok(())
+    }
+}
+
+fn submit_skips(
+    skill_resolution: &SkillAttachmentResolution,
+    skill_section_selected: Option<bool>,
+) -> impl Iterator<Item = &crate::session::workflow::skill_attachment::SkippedSkillAttachment> {
+    // Admission owns skips. The later model pass only records the budget decision for attachments.
+    skill_resolution
+        .skipped
+        .iter()
+        .filter(move |_| skill_section_selected.is_none())
+}
+
+#[test]
+fn stage_regression_inactive_skip_recorded_once_per_submit() {
+    let mut resolution = SkillAttachmentResolution::default();
+    resolution.skipped.push(
+        crate::session::workflow::skill_context::stage_inactive_skipped("review", "session_confirmed"),
+    );
+    assert_eq!(submit_skips(&resolution, None).count(), 1);
+    for selected in [true, false] {
+        assert_eq!(submit_skips(&resolution, Some(selected)).count(), 0);
     }
 }

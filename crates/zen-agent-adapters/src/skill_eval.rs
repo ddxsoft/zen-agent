@@ -5,6 +5,11 @@ use std::path::{Path, PathBuf};
 
 use jsonschema::{Retrieve, Uri, Validator};
 use serde_json::Value;
+use sha2::{Digest, Sha256};
+use zen_agent_domain::skill_render::{
+    project_skill_authoring_render, skill_context_blocks_with_references, SkillIndexEntry,
+};
+use zen_agent_domain::SkillAuthoringBudgetPosture;
 use zen_agent_domain::{
     compare_eval_baseline, evaluate_case_assertions, sanitize_failure_reason, SkillEvalAssertion,
     SkillEvalCaseInput, SkillEvalCaseResult, SkillEvalMode, SkillEvalModelIdentity, SkillEvalReport,
@@ -59,6 +64,8 @@ pub struct SkillEvalContext {
     pub descriptor: SkillPackageDescriptor,
     pub input_schema_source: Option<String>,
     pub output_schema_source: Option<String>,
+    estimated_tokens: u32,
+    budget_posture: SkillAuthoringBudgetPosture,
     cases: Vec<SkillEvalCaseInput>,
     input_validator: Option<Validator>,
     output_validator: Option<Validator>,
@@ -220,20 +227,31 @@ impl SkillEvalContext {
     }
 
     pub fn skill_summary(&self) -> SkillEvalSkillSummary {
-        let estimated_bytes: usize = self
-            .descriptor
-            .context_blocks
-            .iter()
-            .map(|block| block.title.len() + block.content.len())
-            .sum();
         SkillEvalSkillSummary {
             name: self.descriptor.metadata.name.clone(),
             version: self.descriptor.metadata.version.clone(),
             manifest_sha256: self.descriptor.source.manifest_sha256.clone(),
             scan_verdict: scan_verdict_label(&self.descriptor.scan.verdict).to_owned(),
-            budget_posture: "WithinLimit".to_owned(),
-            estimated_tokens: ((estimated_bytes as u64) + 3) / 4,
+            budget_posture: format!("{:?}", self.budget_posture),
+            estimated_tokens: u64::from(self.estimated_tokens),
         }
+    }
+
+    // Live evaluation only includes the prefix selected by --max-cases.
+    pub fn case_digests(&self, limit: usize) -> BTreeMap<String, String> {
+        self.cases
+            .iter()
+            .take(limit)
+            .map(|case| {
+                let mut value = serde_json::to_value(case).expect("serializable eval case");
+                value.sort_all_objects();
+                let digest = Sha256::digest(value.to_string().as_bytes());
+                (
+                    sanitize_failure_reason(&case.name),
+                    format!("sha256:{digest:x}"),
+                )
+            })
+            .collect()
     }
 
     pub fn build_report(
@@ -243,9 +261,12 @@ impl SkillEvalContext {
         cases: Vec<SkillEvalCaseResult>,
     ) -> SkillEvalReport {
         let summary = SkillEvalReport::summarize_cases(&cases);
+        let case_sha256 = self.case_digests(cases.len());
         SkillEvalReport {
             schema_version: SKILL_EVAL_SCHEMA_VERSION.to_owned(),
             generated_at: now_rfc3339(),
+            dataset_sha256: dataset_digest(&case_sha256),
+            case_sha256,
             mode,
             skill: self.skill_summary(),
             model,
@@ -504,7 +525,7 @@ fn parse_dataset(bytes: &[u8]) -> Result<Vec<SkillEvalCaseInput>, SkillEvalError
                 "dataset case name is invalid",
             ));
         }
-        if !seen.insert(case.name.clone()) {
+        if !seen.insert(sanitize_failure_reason(&case.name)) {
             return Err(SkillEvalError::new(
                 "skill.eval.invalid_dataset",
                 "dataset contains duplicate case names",
@@ -608,6 +629,20 @@ pub async fn load_skill_eval_context(
     dataset_path: Option<&Path>,
 ) -> Result<SkillEvalContext, SkillEvalError> {
     let (descriptor, canonical_dir) = scan_package(package_dir).await?;
+    // Evaluate the fully attached package, including its reference and catalog indexes.
+    let projection = project_skill_authoring_render(
+        &skill_context_blocks_with_references(&descriptor),
+        &[SkillIndexEntry::from(&descriptor)],
+    );
+    if projection.budget_posture != SkillAuthoringBudgetPosture::WithinLimit {
+        return Err(SkillEvalError::new(
+            "skill.eval.budget_exceeded",
+            format!(
+                "rendered skill exceeds budget: {} bytes (limit {})",
+                projection.estimated_bytes, projection.limit_bytes
+            ),
+        ));
+    }
 
     let input_schema_source = read_optional_package_file(
         &canonical_dir.join("input.schema.json"),
@@ -675,6 +710,8 @@ pub async fn load_skill_eval_context(
     let cases = parse_dataset(&dataset_bytes)?;
 
     Ok(SkillEvalContext {
+        estimated_tokens: projection.estimated_tokens,
+        budget_posture: projection.budget_posture,
         descriptor,
         input_schema_source,
         output_schema_source,
@@ -682,6 +719,44 @@ pub async fn load_skill_eval_context(
         input_validator,
         output_validator,
     })
+}
+
+fn dataset_digest(cases: &BTreeMap<String, String>) -> String {
+    let bytes = serde_json::to_vec(cases).expect("serializable case hashes");
+    format!("sha256:{:x}", Sha256::digest(bytes))
+}
+
+pub fn validate_eval_baseline(
+    baseline: &SkillEvalReport,
+    skill_name: &str,
+    mode: SkillEvalMode,
+    current: &BTreeMap<String, String>,
+) -> Result<(), SkillEvalError> {
+    let invalid = |reason| SkillEvalError::new("skill.eval.invalid_baseline", reason);
+    if baseline.skill.name != skill_name || baseline.mode != mode {
+        return Err(invalid("baseline skill name or evaluation mode differs"));
+    }
+    let names: BTreeSet<_> = baseline.cases.iter().map(|case| &case.name).collect();
+    if baseline.dataset_sha256 != dataset_digest(&baseline.case_sha256)
+        || names.len() != baseline.cases.len()
+        || !names.iter().copied().eq(baseline.case_sha256.keys())
+        || baseline.summary != SkillEvalReport::summarize_cases(&baseline.cases)
+    {
+        return Err(invalid(
+            "baseline metadata missing or inconsistent. Regenerate the report.",
+        ));
+    }
+    if current.iter().any(|(name, hash)| {
+        baseline
+            .case_sha256
+            .get(name)
+            .is_some_and(|old| old != hash)
+    }) {
+        return Err(invalid(
+            "baseline case input, golden output or assertions changed",
+        ));
+    }
+    Ok(())
 }
 
 pub fn load_eval_baseline(path: &Path) -> Result<SkillEvalReport, SkillEvalError> {
@@ -710,6 +785,7 @@ pub fn apply_eval_baseline(
     baseline_path: &Path,
 ) -> Result<(), SkillEvalError> {
     let baseline = load_eval_baseline(baseline_path)?;
+    validate_eval_baseline(&baseline, &report.skill.name, report.mode, &report.case_sha256)?;
     report.baseline_diff = Some(compare_eval_baseline(&baseline, report));
     Ok(())
 }

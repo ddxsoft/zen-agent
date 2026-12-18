@@ -215,9 +215,13 @@ pub(crate) async fn dispatch_local_skill_eval(
         return Err(CliError::rejected(
             "SKILL_EVAL_FAILED",
             format!(
-                "skill eval gate failed: failed_cases={} regressed_cases={}",
+                "skill eval gate failed: failed_cases={} regressed_cases={} missing_cases={}",
                 report.summary.failed_cases,
-                regressed_cases.len()
+                regressed_cases.len(),
+                report
+                    .baseline_diff
+                    .as_ref()
+                    .map_or(0, |diff| diff.missing_cases.len())
             ),
         )
         .with_details(details));
@@ -253,7 +257,9 @@ fn resolve_skill_eval_target(target: &str, profile_dir: &Path) -> Result<PathBuf
 
 fn map_skill_eval_error(error: zen_agent_adapters::skill_eval::SkillEvalError) -> CliError {
     match error.code {
-        "skill.eval.package_blocked" | "skill.eval.remote_ref_denied" => {
+        "skill.eval.package_blocked"
+        | "skill.eval.budget_exceeded"
+        | "skill.eval.remote_ref_denied" => {
             CliError::rejected(error.code, error.message)
         }
         _ => CliError::usage(error.code, error.message),
@@ -663,7 +669,7 @@ fn eval_gate_triggered(
     let Some(diff) = &report.baseline_diff else {
         return false;
     };
-    if !diff.regressed_cases.is_empty() {
+    if !diff.regressed_cases.is_empty() || !diff.missing_cases.is_empty() {
         return true;
     }
     fail_on_regression
@@ -712,6 +718,20 @@ fn write_eval_report_file(path: &Path, data: &serde_json::Value) -> Result<(), C
     Ok(())
 }
 
+fn stage_update_outcome(snapshot: client::SessionSkillMutationSnapshot) -> CommandResult {
+    let data = serde_json::to_value(&snapshot).map_err(|_| CliError::output_write_failed())?;
+    if !matches!(
+        snapshot.posture,
+        client::SessionSkillMutationPostureSnapshot::Updated
+    ) {
+        return Err(
+            CliError::rejected(snapshot.reason_code, snapshot.human_summary).with_details(data),
+        );
+    }
+    let rendered = crate::output::format_skill_stage_update(&snapshot);
+    Ok(CommandOutcome::success(CommandPayload::text(data, rendered)))
+}
+
 async fn dispatch_skill_stage(
     context: &CommandContext,
     command: SkillStageCommand,
@@ -751,10 +771,7 @@ async fn dispatch_skill_stage(
                 )
                 .await
                 .map_err(|error| CliError::from_client(&error))?;
-            let rendered = crate::output::format_skill_stage_update(&snapshot);
-            let data = serde_json::to_value(&snapshot)
-                .map_err(|_| CliError::output_write_failed())?;
-            Ok(CommandOutcome::success(CommandPayload::text(data, rendered)))
+            stage_update_outcome(snapshot)
         }
         SkillStageCommand::Clear {
             session_id,
@@ -773,10 +790,7 @@ async fn dispatch_skill_stage(
                 .set_session_skill_stage(session_id, None, revision, "operator_cli".to_owned())
                 .await
                 .map_err(|error| CliError::from_client(&error))?;
-            let rendered = crate::output::format_skill_stage_update(&snapshot);
-            let data = serde_json::to_value(&snapshot)
-                .map_err(|_| CliError::output_write_failed())?;
-            Ok(CommandOutcome::success(CommandPayload::text(data, rendered)))
+            stage_update_outcome(snapshot)
         }
     }
 }
@@ -1317,6 +1331,35 @@ mod tests {
     use super::*;
     use std::path::{Path, PathBuf};
 
+    #[test]
+    fn stage_regression_revision_conflict_fails_the_command() {
+        use zen_agent_client::{
+            SessionSkillMutationPostureSnapshot as Posture, SessionSkillMutationSnapshot,
+            SessionSkillNextActionSnapshot, SessionSkillStateSnapshot,
+        };
+        let mut snapshot = SessionSkillMutationSnapshot {
+            posture: Posture::RevisionConflict,
+            reason_code: "skill.session.revision_conflict".into(),
+            next_action: SessionSkillNextActionSnapshot::RetryWithLatestRevision,
+            human_summary: "revision changed".into(),
+            state: SessionSkillStateSnapshot {
+                session_id: "session".into(),
+                revision: 2,
+                active: vec![],
+                pending: vec![],
+                active_stage: Some("review".into()),
+                updated_at_unix_secs: 0,
+            },
+            proposal: None,
+        };
+        let error = stage_update_outcome(snapshot.clone()).expect_err("stale revision");
+        assert_eq!(error.category.exit_code(), 6);
+        assert_eq!(error.code, "skill.session.revision_conflict");
+        assert_eq!(error.details.unwrap()["state"]["revision"], 2);
+        snapshot.posture = Posture::Updated;
+        assert!(stage_update_outcome(snapshot).is_ok());
+    }
+
     fn write_eval_skill(dir: &Path, dir_name: &str, examples: &str) -> PathBuf {
         let package = dir.join("skills").join(dir_name);
         std::fs::create_dir_all(&package).expect("create package");
@@ -1451,6 +1494,34 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn missing_baseline_case_fails_even_when_remaining_cases_pass() {
+        let temp = tempfile::tempdir().unwrap();
+        let package = write_eval_skill(
+            temp.path(),
+            "coverage",
+            r#"[{"name":"a","input":{"topic":"x"}},{"name":"b","input":{"topic":"y"}}]"#,
+        );
+        let path = temp.path().join("base.json").to_string_lossy().into_owned();
+        let mut command = eval_command(&package);
+        if let SkillCommand::Eval { write_report, .. } = &mut command {
+            *write_report = Some(path.clone());
+        }
+        dispatch_local_skill_eval(temp.path(), command).await.unwrap();
+        std::fs::write(
+            package.join("examples.json"),
+            r#"[{"name":"a","input":{"topic":"x"}}]"#,
+        )
+        .unwrap();
+        let mut command = eval_command(&package);
+        if let SkillCommand::Eval { baseline, .. } = &mut command {
+            *baseline = Some(path);
+        }
+        let err = dispatch_local_skill_eval(temp.path(), command).await.unwrap_err();
+        assert_eq!(err.category.exit_code(), 6);
+        assert_eq!(err.details.unwrap()["baseline_diff"]["missing_cases"][0], "b");
+    }
+
+    #[tokio::test]
     async fn dispatch_local_skill_eval_returns_exit_6_on_case_failure_or_baseline_regression() {
         let temp = tempfile::tempdir().expect("tempdir");
         let bad_package = write_eval_skill(
@@ -1473,7 +1544,16 @@ mod tests {
             r#"[{"name":"case_1","input":{"topic":"alpha"},"output":{"status":"reviewed"},"assertions":[{"kind":"equals","pointer":"/status","expected":"reviewed"}]}]"#,
         );
         let baseline_path = temp.path().join("baseline.json");
+        let reference = temp.path().join("reference.json");
+        std::fs::write(
+            &reference,
+            r#"[{"name":"case_1","output":{"status":"reviewed"}}]"#,
+        )
+        .expect("write reference predictions");
         let mut baseline_command = eval_command(&good_package);
+        if let SkillCommand::Eval { predictions, .. } = &mut baseline_command {
+            *predictions = Some(reference.to_string_lossy().into_owned());
+        }
         if let SkillCommand::Eval { write_report, .. } = &mut baseline_command {
             *write_report = Some(baseline_path.to_string_lossy().into_owned());
         }

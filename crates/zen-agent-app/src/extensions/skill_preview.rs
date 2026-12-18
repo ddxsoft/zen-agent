@@ -984,6 +984,7 @@ pub fn derive_package_content_hash_v2(package: &SkillPackageDescriptor) -> Strin
             &package.readiness.required_references,
         );
     }
+    hash_stage_conditions(&mut hasher, package);
     let mut files = package.linked_files.iter().collect::<Vec<_>>();
     files.sort_by(|left, right| left.relative_path.cmp(&right.relative_path));
     hash_part(&mut hasher, &(files.len() as u64).to_be_bytes());
@@ -1000,6 +1001,17 @@ pub fn derive_package_content_hash_v2(package: &SkillPackageDescriptor) -> Strin
         }
     }
     format!("sha256:{:x}", hasher.finalize())
+}
+
+// Packages without stage metadata retain their existing v1 and v2 bindings.
+fn hash_stage_conditions(hasher: &mut Sha256, package: &SkillPackageDescriptor) {
+    if !package.conditions.stages.is_empty() {
+        hash_string_set(hasher, "stages", &package.conditions.stages);
+    }
+    if let Some(group) = &package.conditions.exclusive_group {
+        hash_part(hasher, b"exclusive_group");
+        hash_part(hasher, group.as_bytes());
+    }
 }
 
 fn hash_string_set(hasher: &mut Sha256, field: &str, values: &[String]) {
@@ -1041,6 +1053,7 @@ fn derive_package_content_hash(package: &SkillPackageDescriptor) -> String {
             &package.readiness.required_references,
         );
     }
+    hash_stage_conditions(&mut hasher, package);
     let mut files = package.linked_files.iter().collect::<Vec<_>>();
     files.sort_by(|left, right| left.relative_path.cmp(&right.relative_path));
     for file in files {
@@ -1324,6 +1337,26 @@ mod tests {
             },
             is_attachable: true,
             may_be_runtime_owner: false,
+        }
+    }
+
+    #[test]
+    fn proposal_binds_stage_conditions_for_both_identity_versions() {
+        let mut package = package_with_required_references(vec![]);
+        let binding = |pkg: &SkillPackageDescriptor| {
+            [derive_package_content_hash_v2(pkg), derive_package_content_hash(pkg)]
+                .map(|hash| derive_decision_digest(&hash, pkg, "attachable"))
+        };
+        let original = binding(&package);
+        package.conditions.stages = vec!["review".into(), "plan".into()];
+        let staged = binding(&package);
+        package.conditions.stages.reverse();
+        assert_eq!(staged, binding(&package));
+        package.conditions.exclusive_group = Some("workflow".into());
+        let grouped = binding(&package);
+        for index in 0..2 {
+            assert_ne!(original[index], staged[index]);
+            assert_ne!(staged[index], grouped[index]);
         }
     }
 

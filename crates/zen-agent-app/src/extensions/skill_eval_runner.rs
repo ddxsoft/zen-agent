@@ -2,7 +2,8 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use zen_agent_adapters::skill_eval::{
-    load_eval_baseline, load_skill_eval_context, SkillEvalContext, SkillEvalError,
+    load_eval_baseline, load_skill_eval_context, validate_eval_baseline, SkillEvalContext,
+    SkillEvalError,
 };
 use zen_agent_domain::{
     compare_eval_baseline, extract_strict_json_object, sanitize_failure_reason,
@@ -38,7 +39,16 @@ pub async fn run_skill_eval_live_with_model(
     }
     let context = load_skill_eval_context(package_dir, dataset_path).await?;
     let baseline = match baseline_path {
-        Some(path) => Some(load_eval_baseline(path)?),
+        Some(path) => {
+            let report = load_eval_baseline(path)?;
+            validate_eval_baseline(
+                &report,
+                &context.descriptor.metadata.name,
+                SkillEvalMode::LiveModel,
+                &context.case_digests(max_cases),
+            )?;
+            Some(report)
+        }
         None => None,
     };
     let system_prompt = build_live_eval_system_prompt(&context);
