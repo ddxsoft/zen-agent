@@ -136,11 +136,29 @@ impl ToolService {
                 .unwrap_or_default(),
         };
         match (plan.process().operation, plan.process().mode) {
-            (ProcessOperationKind::OpaqueShell, ExecutionMode::OneShot) => bridge
-                .execute_shell_one_shot(request)
-                .await
-                .map(|output| (output, None))
-                .map_err(anyhow::Error::from),
+            (ProcessOperationKind::OpaqueShell, ExecutionMode::OneShot) => {
+                let output = bridge
+                    .execute_shell_one_shot(request)
+                    .await
+                    .map_err(anyhow::Error::from)?;
+                let output = if output.is_failed() {
+                    output
+                } else {
+                    let execution_id = plan.execution_id().to_string();
+                    let rewritten = crate::app::shell_output_offload::offload_shell_result(
+                        &output.output_json,
+                        crate::app::shell_output_offload::ShellOffloadContext {
+                            artifacts: self.deps.program_output_artifacts.as_deref(),
+                            workspace_id: plan.workspace_id(),
+                            session_id: plan.session_id(),
+                            execution_id: &execution_id,
+                        },
+                    )
+                    .await?;
+                    ToolExecutionResult::succeeded(rewritten)
+                };
+                Ok((output, None))
+            }
             (ProcessOperationKind::FixedProgram, ExecutionMode::OneShot) => {
                 self.execute_fixed_program_continuation(
                     bridge.clone(),
