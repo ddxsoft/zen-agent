@@ -86,6 +86,7 @@ stable_security_enum!(ExecutionMode {
 
 stable_security_enum!(ProcessOperationKind {
     OpaqueShell => "opaque_shell",
+    ShellReadOnly => "shell_read_only",
     LocalSkillExecutable => "local_skill_executable",
     LocalPluginExecutable => "local_plugin_executable",
     McpStdioServer => "mcp_stdio_server",

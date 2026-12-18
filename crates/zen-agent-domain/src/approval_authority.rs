@@ -471,8 +471,39 @@ fn validate_grant(
             | ProcessOperationKind::ConstrainedSnapshotTest,
         ) => validate_constrained_snapshot_grant(input),
         Some(ProcessOperationKind::FixedProgram) => validate_fixed_program_read_grant(input),
+        Some(ProcessOperationKind::ShellReadOnly) => validate_shell_readonly_grant(input),
         Some(_) => bail!("open-ended process operations are once-only"),
     }
+}
+
+fn validate_shell_readonly_grant(input: &GrantScopeInput) -> Result<()> {
+    validate_closed_process_grant(input)?;
+    let family_ok = input
+        .allowed_tool_family
+        .strip_prefix("native.shell.run:")
+        .and_then(|rest| rest.strip_suffix(":read"))
+        .is_some_and(|family| {
+            !family.is_empty()
+                && family.len() <= 48
+                && family
+                    .bytes()
+                    .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_')
+        });
+    let risk_ok = input.allowed_risk_classes
+        == BTreeSet::from([RiskClass::Read, RiskClass::ProcessExecute]);
+    if input.scope != ApprovalScope::Session
+        || !family_ok
+        || !risk_ok
+        || input.brokered_writeback
+        || !matches!(
+            input.backend,
+            BackendKind::LinuxNative | BackendKind::WindowsNative
+        )
+        || input.process_contract_digest.is_none()
+    {
+        bail!("shell read-only grants must be session-scoped, family-bound, read-only, native-local");
+    }
+    Ok(())
 }
 
 fn validate_fixed_program_read_grant(input: &GrantScopeInput) -> Result<()> {
@@ -728,4 +759,138 @@ where
             .collect(),
     )
     .expect("validated unique string set canonicalizes")
+}
+
+#[cfg(test)]
+mod shell_readonly_grant_tests {
+    use super::*;
+    use crate::{ApprovalTtlPolicy, ResourceIdentity, SecurityDigest};
+
+    fn digest(fill: char) -> SecurityDigest {
+        SecurityDigest::parse(format!("sha256:{}", fill.to_string().repeat(64))).unwrap()
+    }
+
+    fn native_binding(backend: BackendKind, path: &str, id: u64) -> ResourceBinding {
+        let identity = match backend {
+            BackendKind::WindowsNative => {
+                ResourceIdentity::windows(42, format!("{id:032x}"), None, Some(digest('a'))).unwrap()
+            }
+            BackendKind::LinuxNative => {
+                ResourceIdentity::linux(1, 8, 1, id, Some(digest('a'))).unwrap()
+            }
+            _ => ResourceIdentity::snapshot(digest('a')).unwrap(),
+        };
+        ResourceBinding::new(path, identity).unwrap()
+    }
+
+    fn shell_grant_input(
+        now: OffsetDateTime,
+        backend: BackendKind,
+        scope: ApprovalScope,
+    ) -> GrantScopeInput {
+        let (root_path, exec_path) = if backend == BackendKind::WindowsNative {
+            ("C:/repo", "C:/Windows/System32/cmd.exe")
+        } else {
+            ("/workspace", "/bin/sh")
+        };
+        let root = native_binding(backend, root_path, 1);
+        let executable = native_binding(backend, exec_path, 2);
+        GrantScopeInput {
+            schema_revision: 1,
+            policy_revision: "v0.31.0-shell-readonly-session-v1".to_owned(),
+            scope,
+            session_id: Some("550e8400-e29b-41d4-a716-446655440001".to_owned()),
+            workspace_id: "ws-personal".to_owned(),
+            allowed_tool_family: "native.shell.run:git_read:read".to_owned(),
+            allowed_tool_family_digest: digest('1'),
+            process_operation: Some(ProcessOperationKind::ShellReadOnly),
+            process_executable: Some(executable),
+            process_contract_digest: Some(digest('2')),
+            allowed_risk_classes: BTreeSet::from([RiskClass::Read, RiskClass::ProcessExecute]),
+            approval_ceiling: ApprovalMode::Approve,
+            backend,
+            backend_trust_revision: "native-local-v1".to_owned(),
+            authorization_root: root.clone(),
+            mount_ceiling: vec![MountRule::new(
+                root,
+                "/workspace",
+                MountAccess::ReadWrite,
+                Some(1024 * 1024),
+                Some(100),
+            )
+            .unwrap()],
+            network_ceiling: NetworkMode::None,
+            environment_ceiling: EnvironmentPolicy::empty(),
+            resource_ceiling: ResourceLimits::bounded_defaults(),
+            brokered_writeback: false,
+            normalized_action_digest: (scope == ApprovalScope::ExactRule).then(|| digest('3')),
+            expires_at: now + Duration::seconds(3600),
+        }
+    }
+
+    #[test]
+    fn shell_readonly_session_grant_requires_native_backend_family_and_read_only_risk() {
+        let now = OffsetDateTime::now_utc();
+        let ttl_policy = ApprovalTtlPolicy::new(600, 28_800, 86_400).unwrap();
+        for backend in [BackendKind::LinuxNative, BackendKind::WindowsNative] {
+            let valid = shell_grant_input(now, backend, ApprovalScope::Session);
+            GrantScope::new(valid, now, &ttl_policy).expect("shell read-only session grant valid");
+
+            let mut docker = shell_grant_input(now, backend, ApprovalScope::Session);
+            docker.backend = BackendKind::Docker;
+            assert!(GrantScope::new(docker, now, &ttl_policy).is_err());
+
+            let mut empty_family = shell_grant_input(now, backend, ApprovalScope::Session);
+            empty_family.allowed_tool_family = "native.shell.run::read".to_owned();
+            assert!(GrantScope::new(empty_family, now, &ttl_policy).is_err());
+
+            let mut missing_family = shell_grant_input(now, backend, ApprovalScope::Session);
+            missing_family.allowed_tool_family = "native.shell.run:read".to_owned();
+            assert!(GrantScope::new(missing_family, now, &ttl_policy).is_err());
+
+            let mut bad_suffix = shell_grant_input(now, backend, ApprovalScope::Session);
+            bad_suffix.allowed_tool_family = "native.shell.run:git_read:write".to_owned();
+            assert!(GrantScope::new(bad_suffix, now, &ttl_policy).is_err());
+
+            let mut bad_family_chars = shell_grant_input(now, backend, ApprovalScope::Session);
+            bad_family_chars.allowed_tool_family = "native.shell.run:Git-Read:read".to_owned();
+            assert!(GrantScope::new(bad_family_chars, now, &ttl_policy).is_err());
+
+            let mut write_risk = shell_grant_input(now, backend, ApprovalScope::Session);
+            write_risk
+                .allowed_risk_classes
+                .insert(RiskClass::WorkspaceWrite);
+            assert!(GrantScope::new(write_risk, now, &ttl_policy).is_err());
+
+            let mut writeback = shell_grant_input(now, backend, ApprovalScope::Session);
+            writeback.brokered_writeback = true;
+            assert!(GrantScope::new(writeback, now, &ttl_policy).is_err());
+
+            let mut no_contract = shell_grant_input(now, backend, ApprovalScope::Session);
+            no_contract.process_contract_digest = None;
+            assert!(GrantScope::new(no_contract, now, &ttl_policy).is_err());
+
+            let once = shell_grant_input(now, backend, ApprovalScope::Once);
+            assert!(GrantScope::new(once, now, &ttl_policy).is_err());
+
+            let exact = shell_grant_input(now, backend, ApprovalScope::ExactRule);
+            assert!(GrantScope::new(exact, now, &ttl_policy).is_err());
+        }
+    }
+
+    #[test]
+    fn opaque_shell_grant_is_still_rejected() {
+        let now = OffsetDateTime::now_utc();
+        let ttl_policy = ApprovalTtlPolicy::new(600, 28_800, 86_400).unwrap();
+        let mut opaque = shell_grant_input(now, BackendKind::LinuxNative, ApprovalScope::Session);
+        opaque.process_operation = Some(ProcessOperationKind::OpaqueShell);
+        let error = GrantScope::new(opaque, now, &ttl_policy)
+            .expect_err("opaque shell must stay once-only");
+        assert!(
+            error
+                .to_string()
+                .contains("open-ended process operations are once-only"),
+            "{error}"
+        );
+    }
 }
