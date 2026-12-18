@@ -781,7 +781,13 @@ impl NativeLocalSandboxRuntime {
             if let Ok(comspec) = std::env::var("COMSPEC") {
                 env.insert("COMSPEC".to_owned(), comspec);
             }
-            for win_key in ["PATHEXT", "WINDIR", "SystemDrive"] {
+            // Pin PATHEXT so cmd.exe cannot resolve workspace shadows outside
+            // the four extensions checked by the read-only hijack guard.
+            env.insert(
+                "PATHEXT".to_owned(),
+                ".COM;.EXE;.BAT;.CMD".to_owned(),
+            );
+            for win_key in ["WINDIR", "SystemDrive"] {
                 if let Ok(val) = std::env::var(win_key) {
                     env.insert(win_key.to_owned(), val);
                 }

@@ -1395,6 +1395,9 @@ fn validate_plan(input: &SandboxExecutionPlanInput) -> Result<()> {
     if input.process.operation == ProcessOperationKind::FixedProgram {
         validate_fixed_program_plan(input)?;
     }
+    if input.process.operation == ProcessOperationKind::ShellReadOnly {
+        validate_shell_readonly_plan(input)?;
+    }
 
     match input.origin {
         ExecutionOrigin::Channel
@@ -1513,6 +1516,32 @@ fn validate_fixed_program_plan(input: &SandboxExecutionPlanInput) -> Result<()> 
             .any(|mount| mount.access() != MountAccess::ReadOnly)
     {
         bail!("read-only fixed program plans allow only Read + ProcessExecute and read-only mounts");
+    }
+    Ok(())
+}
+
+fn validate_shell_readonly_plan(input: &SandboxExecutionPlanInput) -> Result<()> {
+    if !matches!(
+        input.backend,
+        BackendKind::LinuxNative | BackendKind::WindowsNative
+    ) || input.process.mode != ExecutionMode::OneShot
+        || input.process.allow_children
+        || input.risk.classes() != &BTreeSet::from([RiskClass::Read, RiskClass::ProcessExecute])
+        || !matches!(
+            input.origin,
+            ExecutionOrigin::LocalInteractive | ExecutionOrigin::Acp
+        )
+    {
+        bail!("shell read-only plans require a native local one-shot read-only contract");
+    }
+    match input.approval_mode {
+        ApprovalMode::Approve
+            if input.origin == ExecutionOrigin::LocalInteractive
+                && input.legal_approval_scopes
+                    == BTreeSet::from([ApprovalScope::Once, ApprovalScope::Session]) => {}
+        ApprovalMode::ApproveOnce
+            if input.legal_approval_scopes == BTreeSet::from([ApprovalScope::Once]) => {}
+        _ => bail!("shell read-only approval mode/scopes do not match the origin contract"),
     }
     Ok(())
 }

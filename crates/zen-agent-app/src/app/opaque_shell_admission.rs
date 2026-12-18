@@ -587,7 +587,7 @@ fn cwd_shadows_executable(dir: &Path, executable: &str) -> bool {
         .map(|extension| format!("{base}.{extension}"))
         .collect();
     let Ok(entries) = std::fs::read_dir(dir) else {
-        return false;
+        return true;
     };
     entries.filter_map(|entry| entry.ok()).any(|entry| {
         candidates.contains(&entry.file_name().to_string_lossy().to_ascii_lowercase())
@@ -1793,6 +1793,14 @@ mod tests {
             );
             assert!(!cwd_shadows_executable(directory.path(), "cargo"));
         }
+        let missing = std::env::temp_dir().join(format!(
+            "zen-missing-cwd-{}-does-not-exist",
+            std::process::id()
+        ));
+        assert!(
+            cwd_shadows_executable(&missing, "git"),
+            "unreadable cwd must fail closed"
+        );
         #[cfg(windows)]
         {
             let directory = tempfile::tempdir().expect("workspace");
