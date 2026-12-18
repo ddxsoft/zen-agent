@@ -199,45 +199,48 @@ impl ToolService {
                 ProcessOperationKind::OpaqueShell | ProcessOperationKind::ShellReadOnly,
                 ExecutionMode::OneShot,
             ) => {
-                let output = bridge
-                    .execute_shell_one_shot(request)
-                    .await
-                    .map_err(anyhow::Error::from)?;
-                let output = if output.is_failed() {
-                    output
-                } else {
-                    let execution_id = plan.execution_id().to_string();
-                    let enriched = if plan.process().operation
-                        == ProcessOperationKind::ShellReadOnly
-                    {
-                        attach_shell_readonly_result_family(
-                            &output.output_json,
-                            plan.tool_name(),
-                        )?
+                Box::pin(async {
+                    let output = bridge
+                        .execute_shell_one_shot(request)
+                        .await
+                        .map_err(anyhow::Error::from)?;
+                    let output = if output.is_failed() {
+                        output
                     } else {
-                        output.output_json.clone()
+                        let execution_id = plan.execution_id().to_string();
+                        let enriched = if plan.process().operation
+                            == ProcessOperationKind::ShellReadOnly
+                        {
+                            attach_shell_readonly_result_family(
+                                &output.output_json,
+                                plan.tool_name(),
+                            )?
+                        } else {
+                            output.output_json.clone()
+                        };
+                        let rewritten = crate::app::shell_output_offload::offload_shell_result(
+                            &enriched,
+                            crate::app::shell_output_offload::ShellOffloadContext {
+                                artifacts: self.deps.program_output_artifacts.as_deref(),
+                                workspace_id: plan.workspace_id(),
+                                session_id: plan.session_id(),
+                                execution_id: &execution_id,
+                            },
+                        )
+                        .await?;
+                        ToolExecutionResult::succeeded(rewritten)
                     };
-                    let rewritten = crate::app::shell_output_offload::offload_shell_result(
-                        &enriched,
-                        crate::app::shell_output_offload::ShellOffloadContext {
-                            artifacts: self.deps.program_output_artifacts.as_deref(),
-                            workspace_id: plan.workspace_id(),
-                            session_id: plan.session_id(),
-                            execution_id: &execution_id,
-                        },
-                    )
-                    .await?;
-                    ToolExecutionResult::succeeded(rewritten)
-                };
-                Ok((output, None))
+                    Ok((output, None))
+                })
+                .await
             }
             (ProcessOperationKind::FixedProgram, ExecutionMode::OneShot) => {
-                self.execute_fixed_program_continuation(
+                Box::pin(self.execute_fixed_program_continuation(
                     bridge.clone(),
                     &continuation,
                     request,
                     audit_session,
-                )
+                ))
                 .await
             }
             (

@@ -359,6 +359,54 @@ impl ToolService {
         }
     }
 
+    fn maybe_skip_duplicate_shell_request<'a>(
+        &'a self,
+        session: zen_agent_domain::SessionRecord,
+        executing_task: zen_agent_domain::TaskRecord,
+        tool_prompt: ParsedToolPrompt,
+        sequence_start: i64,
+    ) -> std::pin::Pin<
+        Box<
+            dyn std::future::Future<Output = Result<Option<ToolCallExecutionOutcome>>> + Send + 'a,
+        >,
+    > {
+        Box::pin(async move {
+            let read_only_repeat = match self.deps.execpolicy.as_deref() {
+                Some(policy) if !self.deps.team_enforced && self.session_workspace.is_none() => {
+                    self.fixed_program_backend_is_native_local().await
+                        && self.fixed_program_origin_allowed(&session.session_id).await
+                        && command_classifies_read_only_locally(&tool_prompt.input_json, policy)
+                }
+                _ => false,
+            };
+            if read_only_repeat {
+                return Ok(None);
+            }
+            if let Ok((_, false)) = shell_command_and_repeat_intent(&tool_prompt.input_json) {
+                let previous_calls = self
+                    .deps
+                    .tool_calls
+                    .list_task_tool_calls(&executing_task.task_id)
+                    .await?;
+                if let Some(previous) =
+                    find_successful_shell_duplicate(&previous_calls, &tool_prompt.input_json)
+                {
+                    return self
+                        .skip_duplicate_shell_request(
+                            session,
+                            executing_task,
+                            tool_prompt,
+                            sequence_start,
+                            previous,
+                        )
+                        .await
+                        .map(Some);
+                }
+            }
+            Ok(None)
+        })
+    }
+
     pub(crate) async fn execute_registered_tool_request(
         &self,
         turn_context: Option<TurnExecutionContext>,
@@ -584,35 +632,16 @@ impl ToolService {
             )));
         }
         if tool_prompt.requested_tool_name == "native.shell.run" {
-            let read_only_repeat = match self.deps.execpolicy.as_deref() {
-                Some(policy) if !self.deps.team_enforced && self.session_workspace.is_none() => {
-                    self.fixed_program_backend_is_native_local().await
-                        && self.fixed_program_origin_allowed(&session.session_id).await
-                        && command_classifies_read_only_locally(&tool_prompt.input_json, policy)
-                }
-                _ => false,
-            };
-            if !read_only_repeat {
-                if let Ok((_, false)) = shell_command_and_repeat_intent(&tool_prompt.input_json) {
-                    let previous_calls = self
-                        .deps
-                        .tool_calls
-                        .list_task_tool_calls(&executing_task.task_id)
-                        .await?;
-                    if let Some(previous) =
-                        find_successful_shell_duplicate(&previous_calls, &tool_prompt.input_json)
-                    {
-                        return self
-                            .skip_duplicate_shell_request(
-                                session,
-                                executing_task,
-                                tool_prompt,
-                                sequence_start,
-                                previous,
-                            )
-                            .await;
-                    }
-                }
+            if let Some(outcome) = self
+                .maybe_skip_duplicate_shell_request(
+                    session.clone(),
+                    executing_task.clone(),
+                    tool_prompt.clone(),
+                    sequence_start,
+                )
+                .await?
+            {
+                return Ok(outcome);
             }
         }
         let tool_metadata = tool_metadata_for_event(registered_tool.as_ref());
@@ -1007,24 +1036,23 @@ impl ToolService {
                     {
                         return Err(anyhow!("approval.opaque_shell_reuse_forbidden"));
                     }
-                    let outcome = self
-                        .execute_allowed_tool_request(
-                            turn_context,
-                            session,
-                            executing_task,
-                            tool_prompt,
-                            zen_agent_domain::PolicyDecision {
-                                outcome: PolicyDecisionOutcome::Allow,
-                                ..policy_decision
-                            },
-                            next_sequence_no,
-                            None,
-                            Some(continuation),
-                            None,
-                            None,
-                            None,
-                        )
-                        .await?;
+                    let outcome = Box::pin(self.execute_allowed_tool_request(
+                        turn_context,
+                        session,
+                        executing_task,
+                        tool_prompt,
+                        zen_agent_domain::PolicyDecision {
+                            outcome: PolicyDecisionOutcome::Allow,
+                            ..policy_decision
+                        },
+                        next_sequence_no,
+                        None,
+                        Some(continuation),
+                        None,
+                        None,
+                        None,
+                    ))
+                    .await?;
                     Ok(self.tool_execution_result_to_call_outcome(outcome))
                 }
                 crate::app::scoped_approval_handoff::ScopedApprovalAdmission::Waiting(snapshot) => {
