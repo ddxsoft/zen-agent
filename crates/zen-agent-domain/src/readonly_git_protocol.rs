@@ -205,3 +205,15 @@ pub fn decode_readonly_git_query(bytes: &[u8]) -> Result<ReadonlyGitQueryWire> {
     wire.validate()?;
     Ok(wire)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn execpolicy_config_is_sensitive_workspace_path() {
+        assert!(is_sensitive_workspace_path(".zen-agent/execpolicy.toml"));
+        assert!(is_sensitive_workspace_path("sub/.zen-agent/execpolicy.toml"));
+        assert!(is_sensitive_workspace_path(".ZEN-AGENT\\execpolicy.toml"));
+    }
+}
