@@ -156,10 +156,26 @@ pub fn validate_readonly_git_path(path: &str) -> Result<()> {
 /// Shared lexical sensitive-file rules; filesystem handles enforce identity separately.
 pub fn is_sensitive_workspace_path(path: &str) -> bool {
     let normalized = path.replace('\\', "/").to_ascii_lowercase();
-    let parts: Vec<_> = normalized
-        .split('/')
-        .filter(|part| !part.is_empty() && *part != ".")
-        .collect();
+    let mut parts: Vec<String> = Vec::new();
+    for raw in normalized.split('/') {
+        if raw.is_empty() || raw == "." {
+            continue;
+        }
+        if raw == ".." {
+            parts.pop();
+            continue;
+        }
+        // Windows treats the first `:` as an alternate-data-stream separator
+        // and strips trailing dots/spaces from path components; normalize both
+        // so `.env `, `.env.`, `.env::$DATA` and `execpolicy.toml.` cannot hide.
+        let stream_free = raw.split(':').next().unwrap_or(raw);
+        let cleaned = stream_free.trim_end_matches(['.', ' ']);
+        if cleaned.is_empty() {
+            continue;
+        }
+        parts.push(cleaned.to_owned());
+    }
+    let parts: Vec<&str> = parts.iter().map(String::as_str).collect();
     if parts
         .iter()
         .any(|part| *part == ".ssh" || *part == ".env" || part.starts_with(".env."))
@@ -191,7 +207,7 @@ pub fn is_sensitive_workspace_path(path: &str) -> bool {
             return true;
         }
     }
-    parts.last().is_some_and(|name| {
+    parts.iter().next_back().is_some_and(|name| {
         matches!(
             *name,
             "id_rsa" | "id_ed25519" | "credentials" | "credentials.json" | "token"

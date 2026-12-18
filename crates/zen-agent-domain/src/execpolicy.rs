@@ -70,12 +70,30 @@ impl ExecPolicy {
                     &["log"],
                     &["show"],
                     &["rev-parse"],
-                    &["branch", "--list"],
-                    &["tag", "--list"],
                     &["ls-files"],
                     &["describe"],
                     &["merge-base"],
                 ],
+                &[
+                    "-c",
+                    "-C",
+                    "-o",
+                    "-p",
+                    "--config-env",
+                    "--git-dir",
+                    "--work-tree",
+                    "--exec-path",
+                    "--upload-pack",
+                    "--output",
+                    "--ext-diff",
+                    "--textconv",
+                    "--paginate",
+                ],
+            ),
+            rule(
+                "git_read",
+                "git",
+                &[&["branch", "--list"], &["tag", "--list"]],
                 &[
                     "-c",
                     "-C",
@@ -110,7 +128,7 @@ impl ExecPolicy {
             rule("fs_inspect", "type", &[], &[]),
             rule("fs_inspect", "findstr", &[], &[]),
             rule("fs_inspect", "stat", &[], &[]),
-            rule("fs_inspect", "tree", &[], &[]),
+            rule("fs_inspect", "tree", &[], &["-o", "--output"]),
             rule("fs_inspect", "which", &[], &[]),
             rule("fs_inspect", "where", &[], &[]),
             rule(
@@ -123,7 +141,18 @@ impl ExecPolicy {
                 "fs_inspect",
                 "rg",
                 &[],
-                &["--pre", "--pre-glob", "--search-zip", "-z"],
+                &[
+                    "--pre",
+                    "--pre-glob",
+                    "--search-zip",
+                    "--hidden",
+                    "--no-ignore",
+                    "--unrestricted",
+                    "--follow",
+                    "-z",
+                    "-u",
+                    "-L",
+                ],
             ),
             rule("fs_inspect", "dir", &[], &["/s"]),
             rule(
@@ -186,24 +215,37 @@ impl ExecPolicy {
         if exe.contains('/') {
             return ExecPolicyDecision::Opaque("no_matching_rule");
         }
-        let mut best: Option<ExecPolicyDecision> = None;
+        let mut matched: Option<&ReadOnlyRule> = None;
+        let mut denied = false;
         for rule in self.rules.iter().filter(|rule| rule.executable == exe) {
             match rule.check(rest) {
                 RuleCheck::Match => {
-                    if rest.iter().any(|token| token_is_sensitive(token)) {
-                        return ExecPolicyDecision::Opaque("sensitive_path_argument");
+                    if let Some(previous) = matched {
+                        if previous.family != rule.family {
+                            return ExecPolicyDecision::Opaque("ambiguous_rule");
+                        }
+                    } else {
+                        matched = Some(rule);
                     }
-                    return ExecPolicyDecision::ReadOnly(ReadOnlyMatch {
-                        family: rule.family.clone(),
-                        executable: exe,
-                        argv: tokens.clone(),
-                    });
                 }
-                RuleCheck::Denied => best = Some(ExecPolicyDecision::Opaque("denied_flag")),
+                RuleCheck::Denied => denied = true,
                 RuleCheck::NoMatch => {}
             }
         }
-        best.unwrap_or(ExecPolicyDecision::Opaque("no_matching_rule"))
+        if denied {
+            return ExecPolicyDecision::Opaque("denied_flag");
+        }
+        let Some(rule) = matched else {
+            return ExecPolicyDecision::Opaque("no_matching_rule");
+        };
+        if rest.iter().any(|token| token_is_sensitive(token)) {
+            return ExecPolicyDecision::Opaque("sensitive_path_argument");
+        }
+        ExecPolicyDecision::ReadOnly(ReadOnlyMatch {
+            family: rule.family.clone(),
+            executable: exe,
+            argv: tokens.clone(),
+        })
     }
 
     pub fn digest(&self) -> SecurityDigest {
@@ -310,29 +352,45 @@ impl ReadOnlyRule {
 
 fn flag_denied(token: &str, denied: &[String]) -> bool {
     let token_lower = token.to_ascii_lowercase();
-    denied.iter().any(|flag| {
-        if token == flag {
-            return true;
-        }
-        if token
-            .strip_prefix(flag.as_str())
-            .is_some_and(|tail| tail.starts_with('='))
-        {
-            return true;
-        }
-        // A short option can carry an attached value (`-cfoo`, `-Zunstable`).
-        let flag_bytes = flag.as_bytes();
-        if flag_bytes.len() == 2
-            && flag_bytes[0] == b'-'
-            && flag_bytes[1] != b'-'
-            && token.len() > 2
-            && token.starts_with(flag.as_str())
-        {
-            return true;
-        }
-        // Windows slash switches are case-insensitive (`dir /S`).
-        flag.starts_with('/') && token_lower == flag.to_ascii_lowercase()
-    })
+    if token.starts_with("--") {
+        let name = token.split_once('=').map(|(name, _)| name).unwrap_or(token);
+        return denied.iter().any(|flag| {
+            if !flag.starts_with("--") {
+                return false;
+            }
+            if name == flag {
+                return true;
+            }
+            if name
+                .strip_prefix(flag.as_str())
+                .is_some_and(|tail| tail.starts_with('-'))
+            {
+                return true;
+            }
+            // GNU getopt_long accepts unique prefixes of long options.
+            name.len() >= 3 && flag.starts_with(name)
+        });
+    }
+    if token.starts_with('-') && token.len() > 1 {
+        // Short options can be clustered or carry attached values (`-qf`,
+        // `-cfoo`, `-nz`); any denied short letter in the cluster matches.
+        let cluster = &token[1..];
+        return denied.iter().any(|flag| {
+            let bytes = flag.as_bytes();
+            if bytes.len() == 2 && bytes[0] == b'-' && bytes[1] != b'-' {
+                let short = bytes[1] as char;
+                return cluster.contains(short);
+            }
+            token == flag
+                || token
+                    .strip_prefix(flag.as_str())
+                    .is_some_and(|tail| tail.starts_with('='))
+        });
+    }
+    // Windows slash switches are case-insensitive (`dir /S`).
+    denied
+        .iter()
+        .any(|flag| flag.starts_with('/') && token_lower == flag.to_ascii_lowercase())
 }
 
 fn token_is_sensitive(token: &str) -> bool {
@@ -438,9 +496,61 @@ mod tests {
             "git commit -m x", "git push", "git checkout main",
             "cargo --version --verbose", "git --version --build-options",
             "cat .env", "cat .zen-agent/programs.toml", "type .zen-agent\\x",
+            "cat \".env \"", "type .zen-agent/execpolicy.toml.", "cat id_rsa.",
+            "cat .zen-agent/skills/../execpolicy.toml",
+            "cat .zen-agent/execpolicy.toml::$DATA",
+            "tail -qf log", "tail --fol=name log", "rg -nz pat", "rg -uz pat",
+            "rg --hidden sk target", "rg --no-ignore pat", "rg -L pat target",
+            "tree -o out.txt", "cargo --conf x check", "git --git-d=x status",
+            "git branch --list -D old",
         ] {
             assert!(family(cmd).is_none(), "must be opaque: {cmd}");
         }
+    }
+
+    #[test]
+    fn denied_flag_dominates_custom_match_and_ambiguity_fails_closed() {
+        let mut policy = ExecPolicy::builtin();
+        policy.rules.push(ReadOnlyRule {
+            family: "custom_git_log".to_owned(),
+            executable: "git".to_owned(),
+            subcommand_prefixes: vec![vec!["log".to_owned()]],
+            denied_flags: Vec::new(),
+            version_only: false,
+        });
+        assert_eq!(
+            policy.evaluate("git log -c core.pager=sh"),
+            ExecPolicyDecision::Opaque("denied_flag")
+        );
+        assert_eq!(
+            policy.evaluate("git log"),
+            ExecPolicyDecision::Opaque("ambiguous_rule")
+        );
+    }
+
+    #[test]
+    fn digest_is_rule_order_independent_and_field_sensitive() {
+        let builtin = ExecPolicy::builtin();
+        let mut reordered = builtin.clone();
+        reordered.rules.reverse();
+        assert_eq!(builtin.digest(), reordered.digest());
+
+        let mut changed_flag = builtin.clone();
+        changed_flag.rules[0].denied_flags.push("--example".to_owned());
+        assert_ne!(builtin.digest(), changed_flag.digest());
+
+        let mut changed_prefix = builtin.clone();
+        changed_prefix.rules[0]
+            .subcommand_prefixes
+            .push(vec!["example".to_owned()]);
+        assert_ne!(builtin.digest(), changed_prefix.digest());
+
+        let mut changed_version = builtin.clone();
+        changed_version.rules[0].version_only = !changed_version.rules[0].version_only;
+        assert_ne!(builtin.digest(), changed_version.digest());
+
+        let disabled = ExecPolicy::disabled();
+        assert_ne!(builtin.digest(), disabled.digest());
     }
 
     #[test]

@@ -6,7 +6,7 @@
 //! once-only) and surfaces a stable diagnostic code without echoing the file.
 
 use std::collections::BTreeSet;
-use std::fs::{self, File};
+use std::fs::{self};
 use std::io::Read;
 use std::path::Path;
 
@@ -33,8 +33,9 @@ const BUILTIN_FAMILIES: [&str; 4] = [
 ];
 
 const FORBIDDEN_INTERPRETERS: &[&str] = &[
-    "sh", "bash", "zsh", "dash", "fish", "cmd", "powershell", "pwsh", "python", "python3",
-    "node", "perl", "ruby", "php", "lua", "eval", "exec", "env", "xargs", "busybox",
+    "sh", "bash", "zsh", "dash", "ksh", "fish", "cmd", "powershell", "pwsh", "python",
+    "python3", "py", "node", "deno", "bun", "perl", "ruby", "php", "lua", "wscript", "cscript",
+    "mshta", "eval", "exec", "env", "xargs", "busybox", "sed", "awk",
 ];
 
 const FORBIDDEN_INTERPRETER_PREFIXES: &[&str] = &[
@@ -126,7 +127,14 @@ fn read_execpolicy_source(path: &Path) -> Result<Option<String>, &'static str> {
     if metadata.len() > MAX_EXECPOLICY_TOML_BYTES {
         return Err("execpolicy.config_too_large");
     }
-    let file = File::open(path).map_err(|_| "execpolicy.config_unreadable")?;
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW);
+    }
+    let file = options.open(path).map_err(|_| "execpolicy.config_unreadable")?;
     let opened = file.metadata().map_err(|_| "execpolicy.config_unreadable")?;
     if crate::is_symlink_or_reparse_metadata(&opened) || !opened.is_file() {
         return Err("execpolicy.config_link_rejected");
@@ -159,8 +167,11 @@ fn parse_and_build(source: &str) -> Result<ExecPolicy, &'static str> {
     }
     let mut disabled = BTreeSet::new();
     for family in &file.disabled_families {
-        if !BUILTIN_FAMILIES.contains(&family.as_str()) || !disabled.insert(family.clone()) {
+        if !BUILTIN_FAMILIES.contains(&family.as_str()) {
             return Err("execpolicy.config_unknown_family");
+        }
+        if !disabled.insert(family.clone()) {
+            return Err("execpolicy.config_duplicate_family");
         }
     }
     let mut policy = ExecPolicy::builtin();

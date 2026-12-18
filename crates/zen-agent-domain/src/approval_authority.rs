@@ -478,6 +478,19 @@ fn validate_grant(
 
 fn validate_shell_readonly_grant(input: &GrantScopeInput) -> Result<()> {
     validate_closed_process_grant(input)?;
+    let Some(executable) = &input.process_executable else {
+        unreachable!("closed-process validation requires executable")
+    };
+    let matches_native = |binding: &ResourceBinding| {
+        matches!(
+            (input.backend, binding.resource_identity().platform()),
+            (BackendKind::LinuxNative, PlatformResourceIdentity::Linux { .. })
+                | (
+                    BackendKind::WindowsNative,
+                    PlatformResourceIdentity::Windows { .. }
+                )
+        )
+    };
     let family_ok = input
         .allowed_tool_family
         .strip_prefix("native.shell.run:")
@@ -499,6 +512,12 @@ fn validate_shell_readonly_grant(input: &GrantScopeInput) -> Result<()> {
             input.backend,
             BackendKind::LinuxNative | BackendKind::WindowsNative
         )
+        || !matches_native(&input.authorization_root)
+        || !matches_native(executable)
+        || input
+            .mount_ceiling
+            .iter()
+            .any(|mount| !matches_native(mount.source()))
         || input.process_contract_digest.is_none()
     {
         bail!("shell read-only grants must be session-scoped, family-bound, read-only, native-local");
@@ -839,6 +858,15 @@ mod shell_readonly_grant_tests {
             let mut docker = shell_grant_input(now, backend, ApprovalScope::Session);
             docker.backend = BackendKind::Docker;
             assert!(GrantScope::new(docker, now, &ttl_policy).is_err());
+
+            let mismatched_backend = if backend == BackendKind::LinuxNative {
+                BackendKind::WindowsNative
+            } else {
+                BackendKind::LinuxNative
+            };
+            let mut mismatched = shell_grant_input(now, backend, ApprovalScope::Session);
+            mismatched.backend = mismatched_backend;
+            assert!(GrantScope::new(mismatched, now, &ttl_policy).is_err());
 
             let mut empty_family = shell_grant_input(now, backend, ApprovalScope::Session);
             empty_family.allowed_tool_family = "native.shell.run::read".to_owned();
