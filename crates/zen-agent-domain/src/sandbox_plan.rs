@@ -857,6 +857,18 @@ impl ResourceLimits {
         Ok(self)
     }
 
+    pub fn with_output_limit(mut self, max_output_bytes: u64) -> Result<Self> {
+        if !(1..=16 * MIB).contains(&max_output_bytes)
+            || self
+                .max_file_size_bytes
+                .is_some_and(|file_size| file_size < max_output_bytes)
+        {
+            bail!("max_output_bytes is zero, unbounded, or outside its hard ceiling");
+        }
+        self.max_output_bytes = max_output_bytes;
+        Ok(self)
+    }
+
     pub fn bounded_defaults() -> Self {
         Self::new(
             1000,

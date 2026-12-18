@@ -149,13 +149,15 @@ pub fn reduce_tool_output_projection(
     }
     if tool_name == "native.shell.run" {
         if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(original_output_json) {
-            if let Some(envelope) = animation_cli_envelope(&parsed) {
-                return Ok((
-                    ToolOutputReductionTier::RuleCompaction,
-                    ToolOutputCompactionRule::JsonFieldPrune,
-                    envelope,
-                    None,
-                ));
+            if !shell_has_preserved_fields(&parsed) {
+                if let Some(envelope) = animation_cli_envelope(&parsed) {
+                    return Ok((
+                        ToolOutputReductionTier::RuleCompaction,
+                        ToolOutputCompactionRule::JsonFieldPrune,
+                        envelope,
+                        None,
+                    ));
+                }
             }
         }
     }
@@ -1011,6 +1013,48 @@ fn skill_reference_result_envelope(
     })
 }
 
+fn shell_has_preserved_fields(parsed: &serde_json::Value) -> bool {
+    [
+        "content_trust",
+        "output_artifacts",
+        "output_artifacts_unavailable",
+        "cwd_relative",
+        "execpolicy_family",
+    ]
+    .iter()
+    .any(|key| parsed.get(*key).is_some())
+}
+
+fn attach_shell_preserved_fields_to_json(
+    summary_json: String,
+    parsed: &serde_json::Value,
+) -> String {
+    if !shell_has_preserved_fields(parsed) {
+        return summary_json;
+    }
+    let Ok(mut summary) = serde_json::from_str::<serde_json::Value>(&summary_json) else {
+        return summary_json;
+    };
+    let Some(map) = summary.as_object_mut() else {
+        return summary_json;
+    };
+    for key in [
+        "exit_code",
+        "content_trust",
+        "output_artifacts",
+        "output_artifacts_unavailable",
+        "cwd_relative",
+        "execpolicy_family",
+        "stdout_truncated",
+        "stderr_truncated",
+    ] {
+        if let Some(value) = parsed.get(key) {
+            map.entry(key.to_owned()).or_insert_with(|| value.clone());
+        }
+    }
+    summary.to_string()
+}
+
 fn compact_shell_offload_result(parsed: &serde_json::Value, budget: usize) -> String {
     let mut kept = serde_json::Map::new();
     kept.insert(
@@ -1026,6 +1070,7 @@ fn compact_shell_offload_result(parsed: &serde_json::Value, budget: usize) -> St
         "execpolicy_family",
         "stdout_truncated",
         "stderr_truncated",
+        "timed_out",
     ] {
         if let Some(value) = parsed.get(key) {
             kept.insert(key.to_owned(), value.clone());
@@ -1043,23 +1088,47 @@ fn compact_shell_offload_result(parsed: &serde_json::Value, budget: usize) -> St
     // Reserve the two stream-key wrappers so previews never push past budget.
     let remaining = budget.saturating_sub(base_len + 32);
     let total = stdout.len() + stderr.len();
-    if remaining > 0 && total > 0 {
-        let stdout_share = remaining * stdout.len() / total;
-        let stderr_share = remaining.saturating_sub(stdout_share);
-        if !stdout.is_empty() && stdout_share > 0 {
-            kept.insert(
+    let mut stdout_cap = if total > 0 {
+        remaining * stdout.len() / total
+    } else {
+        0
+    };
+    let mut stderr_cap = if total > 0 {
+        remaining.saturating_sub(stdout_cap)
+    } else {
+        0
+    };
+    loop {
+        let mut candidate = kept.clone();
+        if stdout_cap > 0 && !stdout.is_empty() {
+            candidate.insert(
                 "stdout".to_owned(),
-                serde_json::Value::String(compact_stream_preview(stdout, stdout_share)),
+                serde_json::Value::String(compact_stream_preview(stdout, stdout_cap)),
             );
         }
-        if !stderr.is_empty() && stderr_share > 0 {
-            kept.insert(
+        if stderr_cap > 0 && !stderr.is_empty() {
+            candidate.insert(
                 "stderr".to_owned(),
-                serde_json::Value::String(compact_stream_preview(stderr, stderr_share)),
+                serde_json::Value::String(compact_stream_preview(stderr, stderr_cap)),
             );
+        }
+        let serialized = serde_json::Value::Object(candidate).to_string();
+        if serialized.len() <= budget || (stdout_cap == 0 && stderr_cap == 0) {
+            return serialized;
+        }
+        // JSON escaping can expand quotes/control bytes; shrink the larger
+        // preview until the serialized envelope fits the remaining budget.
+        let excess = serialized.len() - budget;
+        if stdout_cap >= stderr_cap && stdout_cap > 0 {
+            let shrink = excess.max(1).max(stdout_cap / 4).min(stdout_cap);
+            stdout_cap -= shrink;
+        } else if stderr_cap > 0 {
+            let shrink = excess.max(1).max(stderr_cap / 4).min(stderr_cap);
+            stderr_cap -= shrink;
+        } else {
+            return serialized;
         }
     }
-    serde_json::Value::Object(kept).to_string()
 }
 
 fn compact_stream_preview(text: &str, max_bytes: usize) -> String {
@@ -1196,14 +1265,19 @@ fn compact_output(
     }
 
     let parsed: serde_json::Value = serde_json::from_str(original_output_json)?;
-    if parsed.get("output_artifacts").is_some() || parsed.get("content_trust").is_some() {
+    if parsed.get("output_artifacts").is_some()
+        || parsed.get("output_artifacts_unavailable").is_some()
+    {
         return Ok((
             ToolOutputCompactionRule::JsonFieldPrune,
             compact_shell_offload_result(&parsed, budget),
         ));
     }
     if let Some(envelope) = animation_cli_envelope(&parsed) {
-        return Ok((ToolOutputCompactionRule::JsonFieldPrune, envelope));
+        return Ok((
+            ToolOutputCompactionRule::JsonFieldPrune,
+            attach_shell_preserved_fields_to_json(envelope, &parsed),
+        ));
     }
     if parsed.get("reason_code").and_then(|value| value.as_str())
         == Some("shell.duplicate_successful_command")
@@ -1279,7 +1353,8 @@ fn compact_output(
     if stdout.contains("git status") {
         return Ok((
             ToolOutputCompactionRule::GitStatusSummary,
-            json!({
+            attach_shell_preserved_fields_to_json(
+                json!({
                 "exit_code": exit_code,
                 "summary_kind": "git_status",
                 "sandbox_working_directory": parsed.get("sandbox_working_directory"),
@@ -1290,8 +1365,10 @@ fn compact_output(
                 "stderr": summarize_tail(stderr, 8),
                 "stdout_truncated": stdout_truncated,
                 "stderr_truncated": stderr_truncated,
-            })
-            .to_string(),
+                })
+                .to_string(),
+                &parsed,
+            ),
         ));
     }
 
@@ -1313,13 +1390,14 @@ fn compact_output(
         }
         return Ok((
             ToolOutputCompactionRule::CargoTestSummary,
-            summary.to_string(),
+            attach_shell_preserved_fields_to_json(summary.to_string(), &parsed),
         ));
     }
 
     Ok((
         ToolOutputCompactionRule::ShellOutputHeadTail,
-        json!({
+        attach_shell_preserved_fields_to_json(
+            json!({
             "exit_code": exit_code,
             "summary_kind": "shell_head_tail",
             "sandbox_working_directory": parsed.get("sandbox_working_directory"),
@@ -1333,8 +1411,10 @@ fn compact_output(
             "stderr_line_count": stderr.lines().count(),
             "stdout_truncated": stdout_truncated,
             "stderr_truncated": stderr_truncated,
-        })
-        .to_string(),
+            })
+            .to_string(),
+            &parsed,
+        ),
     ))
 }
 
@@ -2859,6 +2939,132 @@ mod shell_offload_compaction_tests {
         assert_eq!(rule, ToolOutputCompactionRule::None);
         assert!(degraded.is_none());
         assert_eq!(projected, payload);
+        Ok(())
+    }
+
+    #[test]
+    fn shell_offload_branch_survives_escaped_control_and_quote_heavy_streams() -> Result<()> {
+        let artifacts = serde_json::json!({
+            "artifact_id": "shell_exec_2",
+            "stdout_path": "program-outputs/shell_exec_2.stdout",
+            "stderr_path": "program-outputs/shell_exec_2.stderr",
+            "stdout_bytes": 9000u64,
+            "stderr_bytes": 0u64,
+            "redacted_secret_count": 0u64,
+            "artifact_truncated": true,
+        });
+        let output = serde_json::json!({
+            "exit_code": 0,
+            "stdout": "\u{1b}[31m\n\"\\".repeat(800),
+            "stderr": "\n\u{1b}".repeat(800),
+            "stdout_truncated": true,
+            "stderr_truncated": true,
+            "content_trust": "untrusted_external_tool_output",
+            "output_artifacts": artifacts.clone(),
+            "cwd_relative": "pkg",
+            "execpolicy_family": "git_read",
+        })
+        .to_string();
+        let policy = ContextReductionPolicy {
+            new_reduction_stages_enabled: true,
+            tool_result_budget_bytes: 512,
+            deterministic_tool_rules_enabled: true,
+            ..ContextReductionPolicy::default()
+        };
+        let (_, _, projected, _) =
+            reduce_tool_output_projection("native.shell.run", &output, &policy)?;
+        assert!(
+            projected.len() <= 512,
+            "escaped preview must still respect the budget, got {}: {projected}",
+            projected.len()
+        );
+        let value: serde_json::Value = serde_json::from_str(&projected)?;
+        assert_eq!(value["output_artifacts"], artifacts);
+        assert_eq!(value["content_trust"], "untrusted_external_tool_output");
+        assert_eq!(value["stdout_truncated"], true);
+        assert_eq!(value["stderr_truncated"], true);
+        Ok(())
+    }
+
+    #[test]
+    fn shell_animation_envelope_with_whitelist_fields_never_drops_them() -> Result<()> {
+        let artifacts = serde_json::json!({
+            "artifact_id": "shell_exec_3",
+            "stdout_path": "program-outputs/shell_exec_3.stdout",
+            "stderr_path": "program-outputs/shell_exec_3.stderr",
+            "stdout_bytes": 4000u64,
+            "stderr_bytes": 0u64,
+            "redacted_secret_count": 0u64,
+            "artifact_truncated": false,
+        });
+        let envelope = serde_json::json!({
+            "schemaVersion": "animation.cli.result/v1",
+            "status": "succeeded",
+            "context": {"completedThrough": "story"},
+            "data": {"projectId": "project_7", "runId": null},
+            "firstBlocker": null,
+            "error": null,
+            "nextActions": [{"command": "anim", "args": ["pipeline", "status"]}]
+        });
+        let output = serde_json::json!({
+            "exit_code": 0,
+            "stdout": envelope.to_string(),
+            "stderr": "warning\n".repeat(200),
+            "stdout_truncated": false,
+            "stderr_truncated": false,
+            "content_trust": "untrusted_external_tool_output",
+            "output_artifacts": artifacts.clone(),
+            "cwd_relative": "pkg/sub",
+            "execpolicy_family": "build_inspect",
+            "timed_out": false,
+        })
+        .to_string();
+        let policy = ContextReductionPolicy {
+            new_reduction_stages_enabled: true,
+            tool_result_budget_bytes: 512,
+            deterministic_tool_rules_enabled: true,
+            ..ContextReductionPolicy::default()
+        };
+        let (tier, rule, projected, _) =
+            reduce_tool_output_projection("native.shell.run", &output, &policy)?;
+        assert_eq!(tier, ToolOutputReductionTier::RuleCompaction);
+        assert_eq!(rule, ToolOutputCompactionRule::JsonFieldPrune);
+        let value: serde_json::Value = serde_json::from_str(&projected)?;
+        assert_eq!(value["content_trust"], "untrusted_external_tool_output");
+        assert_eq!(value["output_artifacts"], artifacts);
+        assert_eq!(value["cwd_relative"], "pkg/sub");
+        assert_eq!(value["execpolicy_family"], "build_inspect");
+        assert_eq!(value["exit_code"], 0);
+        Ok(())
+    }
+
+    #[test]
+    fn shell_git_status_summary_keeps_content_trust_and_metadata() -> Result<()> {
+        let output = serde_json::json!({
+            "exit_code": 0,
+            "stdout": format!("git status\n{}", "nothing to commit\n".repeat(60)),
+            "stderr": "",
+            "stdout_truncated": false,
+            "stderr_truncated": false,
+            "content_trust": "untrusted_external_tool_output",
+            "cwd_relative": "pkg/sub",
+            "execpolicy_family": "git_read",
+            "timed_out": false,
+        })
+        .to_string();
+        let policy = ContextReductionPolicy {
+            new_reduction_stages_enabled: true,
+            tool_result_budget_bytes: 512,
+            deterministic_tool_rules_enabled: true,
+            ..ContextReductionPolicy::default()
+        };
+        let (_, _, projected, _) =
+            reduce_tool_output_projection("native.shell.run", &output, &policy)?;
+        let value: serde_json::Value = serde_json::from_str(&projected)?;
+        assert_eq!(value["summary_kind"], "git_status");
+        assert_eq!(value["content_trust"], "untrusted_external_tool_output");
+        assert_eq!(value["cwd_relative"], "pkg/sub");
+        assert_eq!(value["execpolicy_family"], "git_read");
         Ok(())
     }
 }

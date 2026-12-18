@@ -341,6 +341,8 @@ impl ProgramRegistration {
 pub const DEFAULT_PROGRAM_OUTPUT_INLINE_BUDGET_BYTES: u64 = 32 * 1024;
 /// Default per-stream artifact ceiling for redacted offload (16 MiB).
 pub const DEFAULT_PROGRAM_OUTPUT_OFFLOAD_MAX_BYTES: u64 = 16 * 1024 * 1024;
+/// Capture ceiling for generic `native.shell.run` redacted offload (4 MiB).
+pub const SHELL_OFFLOAD_OUTPUT_MAX_BYTES: u64 = 4 * 1024 * 1024;
 
 const fn default_output_inline_budget_bytes() -> u64 {
     DEFAULT_PROGRAM_OUTPUT_INLINE_BUDGET_BYTES

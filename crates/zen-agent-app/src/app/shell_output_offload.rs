@@ -4,7 +4,8 @@ use anyhow::Result;
 use zen_agent_ports::{ProgramOutputArtifactPort, StoreProgramOutputCommand};
 
 pub(crate) const SHELL_INLINE_BUDGET_BYTES: usize = 32 * 1024;
-pub(crate) const SHELL_OFFLOAD_MAX_BYTES: u64 = 4 * 1024 * 1024;
+pub(crate) const SHELL_OFFLOAD_MAX_BYTES: u64 =
+    zen_agent_domain::SHELL_OFFLOAD_OUTPUT_MAX_BYTES;
 pub(crate) const SHELL_ARTIFACT_PREFIX: &str = "shell_";
 
 pub(crate) struct ShellOffloadContext<'a> {
@@ -40,14 +41,15 @@ pub(crate) async fn offload_shell_result(
         .and_then(|value| value.as_str())
         .unwrap_or("")
         .to_owned();
-    let truncated = obj
+    let stdout_truncated = obj
         .get("stdout_truncated")
         .and_then(|value| value.as_bool())
-        .unwrap_or(false)
-        || obj
-            .get("stderr_truncated")
-            .and_then(|value| value.as_bool())
-            .unwrap_or(false);
+        .unwrap_or(false);
+    let stderr_truncated = obj
+        .get("stderr_truncated")
+        .and_then(|value| value.as_bool())
+        .unwrap_or(false);
+    let truncated = stdout_truncated || stderr_truncated;
     let over = stdout.len() > SHELL_INLINE_BUDGET_BYTES
         || stderr.len() > SHELL_INLINE_BUDGET_BYTES
         || truncated;
@@ -56,8 +58,8 @@ pub(crate) async fn offload_shell_result(
     }
 
     // Redact FIRST: both the stored bytes and the inline preview derive from it.
-    let stdout_r = zen_agent_domain::redact_credential_text(&stdout);
-    let stderr_r = zen_agent_domain::redact_credential_text(&stderr);
+    let stdout_r = redact_shell_stream(&stdout, stdout_truncated);
+    let stderr_r = redact_shell_stream(&stderr, stderr_truncated);
     let redacted_count =
         count_redactions(&stdout, &stdout_r) + count_redactions(&stderr, &stderr_r);
 
@@ -97,6 +99,50 @@ pub(crate) async fn offload_shell_result(
         }
     }
     Ok(value.to_string())
+}
+
+fn redact_shell_stream(text: &str, truncated: bool) -> String {
+    let redacted = zen_agent_domain::redact_credential_text(text);
+    if truncated {
+        redact_truncated_url_userinfo(&redacted)
+    } else {
+        redacted
+    }
+}
+
+/// A truncated stream can end inside a URL authority before the `@` that marks
+/// userinfo (`https://user:pass`), which the complete-URL rule cannot see.
+/// Only the trailing URL segment reaching EOF is considered, and only when it
+/// looks like `user:pass` (authority-only, contains `:`).
+fn redact_truncated_url_userinfo(text: &str) -> String {
+    let Some(marker) = text.rfind("://") else {
+        return text.to_owned();
+    };
+    let tail = &text[marker + 3..];
+    if tail.is_empty() || tail.chars().any(char::is_whitespace) {
+        return text.to_owned();
+    }
+    if tail.contains(['/', '?', '#', '@']) {
+        return text.to_owned();
+    }
+    let Some(colon) = tail.find(':') else {
+        return text.to_owned();
+    };
+    if colon == 0 || colon + 1 >= tail.len() {
+        return text.to_owned();
+    }
+    let bytes = text.as_bytes();
+    let mut start = marker;
+    while start > 0
+        && (bytes[start - 1].is_ascii_alphanumeric()
+            || matches!(bytes[start - 1], b'+' | b'-' | b'.'))
+    {
+        start -= 1;
+    }
+    if start == marker {
+        return text.to_owned();
+    }
+    format!("{}://[REDACTED]", &text[start..marker])
 }
 
 fn count_redactions(before: &str, after: &str) -> u64 {
@@ -323,5 +369,48 @@ mod tests {
         let value: serde_json::Value = serde_json::from_str(&output).expect("json");
         assert!(!value["stdout"].as_str().unwrap().contains("sk-live"));
         assert_eq!(value["output_artifacts"]["artifact_id"], "shell_exec-1");
+    }
+
+    #[tokio::test]
+    async fn truncated_output_redacts_partial_secret_forms_at_the_boundary() {
+        for (stdout, leaked) in [
+            ("prefix https://alice:hunter2", "hunter2"),
+            (
+                "prefix https://b.oss-cn-beijing.aliyuncs.com/x.mp4?OSSAccessKeyId=AKIA&Signature=SIGN",
+                "SIGN",
+            ),
+            ("prefix api_key=raw-secret-value", "raw-secret-value"),
+            ("prefix Bearer raw-bearer-token", "raw-bearer-token"),
+            ("prefix sk-live-partial", "sk-live"),
+        ] {
+            let store = FakeArtifactStore::default();
+            let input = serde_json::json!({
+                "exit_code": 0,
+                "stdout": stdout,
+                "stderr": "",
+                "stdout_truncated": true,
+                "stderr_truncated": true,
+            })
+            .to_string();
+            let output = offload_shell_result(&input, context(Some(&store)))
+                .await
+                .expect("offload");
+            let commands = store.commands.lock().expect("lock");
+            assert_eq!(commands.len(), 1, "{stdout}");
+            assert!(
+                !commands[0].stdout.contains(leaked),
+                "{stdout}: stored {} leaked {leaked}",
+                commands[0].stdout
+            );
+            assert!(
+                commands[0].stdout.contains("[REDACTED]"),
+                "{stdout}: stored {} must be redacted",
+                commands[0].stdout
+            );
+            drop(commands);
+            let value: serde_json::Value = serde_json::from_str(&output).expect("json");
+            let preview = value["stdout"].as_str().expect("preview");
+            assert!(!preview.contains(leaked), "{stdout}: preview {preview}");
+        }
     }
 }

@@ -1549,16 +1549,20 @@ impl SandboxRuntimePort for NativeLocalSandboxRuntime {
         }
 
         // A fixed program may request a larger capture budget (up to 16 MiB) so
-        // redacted offload can persist the full output; every other process
-        // operation stays capped by the host configuration.
-        let capture_ceiling =
-            if plan.process().operation == ProcessOperationKind::FixedProgram {
-                self.config
-                    .max_output_bytes
-                    .max(MAX_FIXED_PROGRAM_OFFLOAD_OUTPUT_BYTES)
-            } else {
-                self.config.max_output_bytes
-            };
+        // redacted offload can persist the full output; generic opaque shells
+        // may request up to the 4 MiB shell-offload capture ceiling. Every other
+        // process operation stays capped by the host configuration.
+        let capture_ceiling = match plan.process().operation {
+            ProcessOperationKind::FixedProgram => self
+                .config
+                .max_output_bytes
+                .max(MAX_FIXED_PROGRAM_OFFLOAD_OUTPUT_BYTES),
+            ProcessOperationKind::OpaqueShell => self
+                .config
+                .max_output_bytes
+                .max(zen_agent_domain::SHELL_OFFLOAD_OUTPUT_MAX_BYTES),
+            _ => self.config.max_output_bytes,
+        };
         let authorized_max_output = request
             .max_output_bytes()
             .min(capture_ceiling)

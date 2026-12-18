@@ -233,7 +233,7 @@ async fn e2e_v0310_large_shell_output_offloads_and_pages_without_leaks() -> Resu
         .expect("artifact_id")
         .to_owned();
     assert!(artifact_id.starts_with("shell_"), "{artifact_id}");
-    assert!(artifacts["stdout_bytes"].as_u64().unwrap_or(0) > 32 * 1024);
+    assert!(artifacts["stdout_bytes"].as_u64().unwrap_or(0) >= 500_000);
 
     let tool_text = serde_json::to_string(&out)?;
     assert!(!tool_text.contains(SK_SECRET));
@@ -248,7 +248,10 @@ async fn e2e_v0310_large_shell_output_offloads_and_pages_without_leaks() -> Resu
         .join(&session.session_id)
         .join(format!("{artifact_id}.stdout"));
     let artifact_bytes = std::fs::read(&artifact_path)?;
-    assert!(artifact_bytes.len() > 32 * 1024, "artifact must hold captured output");
+    assert!(
+        artifact_bytes.len() >= 500_000,
+        "artifact must hold the captured 500 KiB output"
+    );
     for needle in [
         SK_SECRET.as_bytes(),
         b"Signature=SIGNATURE",

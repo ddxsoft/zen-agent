@@ -127,7 +127,7 @@ pub(crate) fn prepare_opaque_shell(
         "-c".to_owned(),
         command,
     ];
-    let resources = ResourceLimits::bounded_defaults();
+    let resources = opaque_shell_resource_limits()?;
     let exec = SandboxExecRequest::new(argv.clone(), Vec::new(), resources.max_output_bytes())?;
     let request_identity = SandboxRequestIdentity::from_normalized(&argv, digest_bytes(&[])?, 0)?;
     let plan = Arc::new(SandboxExecutionPlan::new(SandboxExecutionPlanInput {
@@ -229,7 +229,7 @@ fn prepare_native_local_opaque_shell(
         _ => "-c",
     };
     let argv = vec![exec_display, flag.to_owned(), command.clone()];
-    let resources = ResourceLimits::bounded_defaults();
+    let resources = opaque_shell_resource_limits()?;
     let exec = SandboxExecRequest::new(argv.clone(), Vec::new(), resources.max_output_bytes())?;
     let request_identity = SandboxRequestIdentity::from_normalized(&argv, digest_bytes(&[])?, 0)?;
     let action_digest = opaque_shell_action_digest(&command, &normalized_cwd)?;
@@ -601,6 +601,11 @@ fn parse_command(input_json: &str) -> Result<String> {
 pub(crate) fn shell_command_and_repeat_intent(input_json: &str) -> Result<(String, bool)> {
     let input = parse_shell_input(input_json)?;
     Ok((input.command, input.repeat_reason.is_some()))
+}
+
+fn opaque_shell_resource_limits() -> Result<ResourceLimits> {
+    ResourceLimits::bounded_defaults()
+        .with_output_limit(zen_agent_domain::SHELL_OFFLOAD_OUTPUT_MAX_BYTES)
 }
 
 fn resolve_native_cwd(auth_canonical: &Path, normalized: &str) -> Result<PathBuf> {
