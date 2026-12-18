@@ -112,8 +112,10 @@ pub fn reduce_tool_output_projection(
     // meaningful for the exact bytes it returned. Anything at or below the
     // 64 KiB result ceiling therefore passes through verbatim; larger payloads
     // still fall through to the generic bounded reduction below.
-    if tool_name == "native.program.output_read"
-        && original_output_json.len() <= PROGRAM_OUTPUT_SLICE_CAP_BYTES
+    if matches!(
+        tool_name,
+        "native.program.output_read" | "native.shell.output_read"
+    ) && original_output_json.len() <= PROGRAM_OUTPUT_SLICE_CAP_BYTES
         && serde_json::from_str::<serde_json::Value>(original_output_json)
             .is_ok_and(|value| value.is_object())
     {
@@ -202,7 +204,7 @@ pub fn reduce_tool_output_projection(
         }
     }
     if !policy.new_reduction_stages_enabled || policy.tool_result_budget_bytes == 0 {
-        let (rule, compacted) = compact_output(tool_name, original_output_json)?;
+        let (rule, compacted) = compact_output(tool_name, original_output_json, budget)?;
         let tier = if matches!(rule, ToolOutputCompactionRule::None) {
             ToolOutputReductionTier::InlineBudget
         } else {
@@ -221,7 +223,7 @@ pub fn reduce_tool_output_projection(
     }
 
     if policy.deterministic_tool_rules_enabled {
-        match compact_output(tool_name, original_output_json) {
+        match compact_output(tool_name, original_output_json, budget) {
             Ok((rule, compacted))
                 if !matches!(rule, ToolOutputCompactionRule::None)
                     && compacted.len() <= original_output_json.len() =>
@@ -1009,9 +1011,85 @@ fn skill_reference_result_envelope(
     })
 }
 
+fn compact_shell_offload_result(parsed: &serde_json::Value, budget: usize) -> String {
+    let mut kept = serde_json::Map::new();
+    kept.insert(
+        "summary_kind".to_owned(),
+        json!("shell_output_artifacts"),
+    );
+    for key in [
+        "exit_code",
+        "content_trust",
+        "output_artifacts",
+        "output_artifacts_unavailable",
+        "cwd_relative",
+        "execpolicy_family",
+        "stdout_truncated",
+        "stderr_truncated",
+    ] {
+        if let Some(value) = parsed.get(key) {
+            kept.insert(key.to_owned(), value.clone());
+        }
+    }
+    let stdout = parsed
+        .get("stdout")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or_default();
+    let stderr = parsed
+        .get("stderr")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or_default();
+    let base_len = serde_json::Value::Object(kept.clone()).to_string().len();
+    // Reserve the two stream-key wrappers so previews never push past budget.
+    let remaining = budget.saturating_sub(base_len + 32);
+    let total = stdout.len() + stderr.len();
+    if remaining > 0 && total > 0 {
+        let stdout_share = remaining * stdout.len() / total;
+        let stderr_share = remaining.saturating_sub(stdout_share);
+        if !stdout.is_empty() && stdout_share > 0 {
+            kept.insert(
+                "stdout".to_owned(),
+                serde_json::Value::String(compact_stream_preview(stdout, stdout_share)),
+            );
+        }
+        if !stderr.is_empty() && stderr_share > 0 {
+            kept.insert(
+                "stderr".to_owned(),
+                serde_json::Value::String(compact_stream_preview(stderr, stderr_share)),
+            );
+        }
+    }
+    serde_json::Value::Object(kept).to_string()
+}
+
+fn compact_stream_preview(text: &str, max_bytes: usize) -> String {
+    if text.len() <= max_bytes {
+        return text.to_owned();
+    }
+    const MARKER: &str = "...[truncated]...";
+    if max_bytes <= MARKER.len() {
+        let mut end = max_bytes;
+        while end > 0 && !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        return text[..end].to_owned();
+    }
+    let content = max_bytes - MARKER.len();
+    let mut head_end = content / 2;
+    while head_end > 0 && !text.is_char_boundary(head_end) {
+        head_end -= 1;
+    }
+    let mut tail_start = text.len() - (content - head_end);
+    while tail_start < text.len() && !text.is_char_boundary(tail_start) {
+        tail_start += 1;
+    }
+    format!("{}{}{}", &text[..head_end], MARKER, &text[tail_start..])
+}
+
 fn compact_output(
     tool_name: &str,
     original_output_json: &str,
+    budget: usize,
 ) -> Result<(ToolOutputCompactionRule, String)> {
     if matches!(tool_name, "skill.recommend" | "skill.preview") {
         return compact_skill_discovery_output(tool_name, original_output_json);
@@ -1118,6 +1196,12 @@ fn compact_output(
     }
 
     let parsed: serde_json::Value = serde_json::from_str(original_output_json)?;
+    if parsed.get("output_artifacts").is_some() || parsed.get("content_trust").is_some() {
+        return Ok((
+            ToolOutputCompactionRule::JsonFieldPrune,
+            compact_shell_offload_result(&parsed, budget),
+        ));
+    }
     if let Some(envelope) = animation_cli_envelope(&parsed) {
         return Ok((ToolOutputCompactionRule::JsonFieldPrune, envelope));
     }
@@ -2687,5 +2771,94 @@ mod mcp_compactor_tests {
         assert!(!contains_secret_like_value(
             "https://host/path?page=2&sp=1"
         ));
+    }
+}
+
+#[cfg(test)]
+mod shell_offload_compaction_tests {
+    use super::*;
+    use zen_agent_domain::ContextReductionPolicy;
+
+    #[test]
+    fn shell_result_retains_output_artifacts_and_content_trust_under_tight_budget() -> Result<()> {
+        let artifacts = serde_json::json!({
+            "artifact_id": "shell_exec_1",
+            "stdout_path": "program-outputs/shell_exec_1.stdout",
+            "stderr_path": "program-outputs/shell_exec_1.stderr",
+            "stdout_bytes": 132_480u64,
+            "stderr_bytes": 0u64,
+            "redacted_secret_count": 2u64,
+            "artifact_truncated": false,
+        });
+        let output = serde_json::json!({
+            "exit_code": 0,
+            "summary_kind": "shell_head_tail",
+            "stdout": "x".repeat(4096),
+            "stderr": "y".repeat(4096),
+            "stdout_truncated": false,
+            "stderr_truncated": false,
+            "content_trust": "untrusted_external_tool_output",
+            "output_artifacts": artifacts.clone(),
+            "cwd_relative": "pkg/sub",
+            "execpolicy_family": "git_read",
+        })
+        .to_string();
+        let policy = ContextReductionPolicy {
+            new_reduction_stages_enabled: true,
+            tool_result_budget_bytes: 512,
+            deterministic_tool_rules_enabled: true,
+            ..ContextReductionPolicy::default()
+        };
+        let (tier, rule, projected, degraded) =
+            reduce_tool_output_projection("native.shell.run", &output, &policy)?;
+        assert_eq!(tier, ToolOutputReductionTier::RuleCompaction);
+        assert_eq!(rule, ToolOutputCompactionRule::JsonFieldPrune);
+        assert!(degraded.is_none());
+        assert!(
+            projected.len() <= 512,
+            "projection must stay within the tight budget, got {}: {projected}",
+            projected.len()
+        );
+        let value: serde_json::Value = serde_json::from_str(&projected)?;
+        assert_eq!(value["exit_code"], 0);
+        assert_eq!(value["content_trust"], "untrusted_external_tool_output");
+        assert_eq!(value["output_artifacts"], artifacts);
+        assert_eq!(value["cwd_relative"], "pkg/sub");
+        assert_eq!(value["execpolicy_family"], "git_read");
+        assert_eq!(value["stdout_truncated"], false);
+        assert_eq!(value["stderr_truncated"], false);
+        assert!(value["stdout"].as_str().unwrap_or("").len() < 4096);
+        assert!(value["stderr"].as_str().unwrap_or("").len() < 4096);
+        Ok(())
+    }
+
+    #[test]
+    fn shell_output_read_slice_under_64k_passes_through_verbatim() -> Result<()> {
+        let payload = serde_json::json!({
+            "contract_kind": "program_output_slice/v1",
+            "tool": "native.shell.output_read",
+            "run_id": "shell_exec_1",
+            "stream": "stdout",
+            "offset_bytes": 0,
+            "next_offset_bytes": 1024,
+            "total_bytes": 2048,
+            "truncated": true,
+            "content": "a".repeat(1024),
+            "content_trust": "untrusted_external_tool_output",
+        })
+        .to_string();
+        let policy = ContextReductionPolicy {
+            new_reduction_stages_enabled: true,
+            tool_result_budget_bytes: 128,
+            deterministic_tool_rules_enabled: true,
+            ..ContextReductionPolicy::default()
+        };
+        let (tier, rule, projected, degraded) =
+            reduce_tool_output_projection("native.shell.output_read", &payload, &policy)?;
+        assert_eq!(tier, ToolOutputReductionTier::InlineBudget);
+        assert_eq!(rule, ToolOutputCompactionRule::None);
+        assert!(degraded.is_none());
+        assert_eq!(projected, payload);
+        Ok(())
     }
 }

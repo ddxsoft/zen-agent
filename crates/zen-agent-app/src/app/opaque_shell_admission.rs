@@ -593,6 +593,7 @@ fn shell_words_for_paths(command: &str) -> Result<Vec<String>> {
     Ok(words)
 }
 
+#[cfg(test)]
 fn parse_command(input_json: &str) -> Result<String> {
     parse_shell_input(input_json).map(|input| input.command)
 }
