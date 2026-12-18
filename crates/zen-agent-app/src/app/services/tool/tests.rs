@@ -7,6 +7,7 @@ use zen_agent_ports::{SessionStorePort, ToolCallStorePort};
 
 pub(crate) mod fixed_program_write_dispatch;
 mod shell_output_read;
+mod shell_read_only_reuse;
 
 use super::admission_gate::find_successful_shell_duplicate;
 use super::catalog_resolver::merge_registry_tools_with_snapshot;

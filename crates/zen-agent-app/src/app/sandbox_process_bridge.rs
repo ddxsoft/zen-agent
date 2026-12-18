@@ -226,9 +226,14 @@ impl SandboxProcessBridge {
         &self,
         request: CoordinateExecutionRequest,
     ) -> Result<ToolExecutionResult, CoordinatorError> {
-        if request.plan.process().operation != ProcessOperationKind::OpaqueShell
-            || request.plan.process().mode != ExecutionMode::OneShot
-        {
+        let operation = request.plan.process().operation;
+        let shell_operation_allowed = operation == ProcessOperationKind::OpaqueShell
+            || (operation == ProcessOperationKind::ShellReadOnly
+                && matches!(
+                    request.plan.backend(),
+                    BackendKind::LinuxNative | BackendKind::WindowsNative
+                ));
+        if !shell_operation_allowed || request.plan.process().mode != ExecutionMode::OneShot {
             return Err(CoordinatorError::new(
                 CoordinatorErrorCode::AdmissionDenied,
                 REASON_ADMISSION_DENIED,

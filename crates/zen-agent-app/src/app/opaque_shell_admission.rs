@@ -84,6 +84,37 @@ pub(crate) fn opaque_shell_display_command(input_json: &str) -> Option<String> {
     }
 }
 
+pub(crate) fn shell_approval_display_command(
+    input_json: &str,
+    execpolicy_family: Option<&str>,
+    execpolicy_digest: Option<&SecurityDigest>,
+) -> Option<String> {
+    let mut display = opaque_shell_display_command(input_json)?;
+    if let Some(family) = execpolicy_family {
+        display.push_str(&format!(
+            " [classification: read (execpolicy: {family})]"
+        ));
+        if let Some(digest) = execpolicy_digest {
+            let prefix: String = digest.as_str().chars().take(19).collect();
+            display.push_str(&format!(" [execpolicy_digest: {prefix}]"));
+        }
+    }
+    Some(display)
+}
+
+pub(crate) fn command_classifies_read_only_locally(input_json: &str, policy: &ExecPolicy) -> bool {
+    let Ok(input) = parse_shell_input(input_json) else {
+        return false;
+    };
+    if cwd_is_sensitive(&input.normalized_cwd) {
+        return false;
+    }
+    matches!(
+        policy.evaluate(&input.command),
+        ExecPolicyDecision::ReadOnly(_)
+    )
+}
+
 pub(crate) fn prepare_opaque_shell(
     input_json: &str,
     context: OpaqueShellBuildContext,

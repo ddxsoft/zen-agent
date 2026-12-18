@@ -1631,6 +1631,7 @@ fn validate_server_facts(input: &ScopedApprovalHandoffInput) -> Result<Execution
             matches!(
                 input.plan.process().operation,
                 zen_agent_domain::ProcessOperationKind::OpaqueShell
+                    | zen_agent_domain::ProcessOperationKind::ShellReadOnly
                     | zen_agent_domain::ProcessOperationKind::FixedProgram
             ) && input.plan.approval_mode() == ApprovalMode::ApproveOnce,
             "approval.ingress.verified_docker_required"

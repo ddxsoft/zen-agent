@@ -698,7 +698,7 @@ impl NativeLocalSandboxRuntime {
             ));
         }
         let exec_canonical = match plan.process().operation {
-            ProcessOperationKind::OpaqueShell => {
+            ProcessOperationKind::OpaqueShell | ProcessOperationKind::ShellReadOnly => {
                 let exec_canonical = std::fs::canonicalize(&exec_raw).map_err(|_| {
                     SandboxRuntimeError::from_code(SandboxErrorCode::ResourceIdentityChanged)
                 })?;
@@ -1271,7 +1271,9 @@ impl SandboxRuntimePort for NativeLocalSandboxRuntime {
         if plan.backend() != self.config.backend
             || !matches!(
                 plan.process().operation,
-                ProcessOperationKind::OpaqueShell | ProcessOperationKind::FixedProgram
+                ProcessOperationKind::OpaqueShell
+                    | ProcessOperationKind::ShellReadOnly
+                    | ProcessOperationKind::FixedProgram
             )
             || plan.process().mode != ExecutionMode::OneShot
             || !matches!(
@@ -1375,7 +1377,10 @@ impl SandboxRuntimePort for NativeLocalSandboxRuntime {
 
         let argv = request.argv();
         if argv.is_empty()
-            || (plan.process().operation == ProcessOperationKind::OpaqueShell && argv.len() < 2)
+            || (matches!(
+                plan.process().operation,
+                ProcessOperationKind::OpaqueShell | ProcessOperationKind::ShellReadOnly
+            ) && argv.len() < 2)
         {
             return Err(SandboxRuntimeError::from_code(
                 SandboxErrorCode::ExecutionPlanStale,
@@ -1557,7 +1562,7 @@ impl SandboxRuntimePort for NativeLocalSandboxRuntime {
                 .config
                 .max_output_bytes
                 .max(MAX_FIXED_PROGRAM_OFFLOAD_OUTPUT_BYTES),
-            ProcessOperationKind::OpaqueShell => self
+            ProcessOperationKind::OpaqueShell | ProcessOperationKind::ShellReadOnly => self
                 .config
                 .max_output_bytes
                 .max(zen_agent_domain::SHELL_OFFLOAD_OUTPUT_MAX_BYTES),

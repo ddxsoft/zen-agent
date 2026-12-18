@@ -182,12 +182,14 @@ impl ApprovedToolContinuationService {
                 .map(|action| action.tool_name.clone())
                 .or_else(|| {
                     scoped.as_ref().map(|continuation| {
-                        if continuation.plan().process().operation
-                            == zen_agent_domain::ProcessOperationKind::FixedProgram
-                        {
-                            crate::app::fixed_program_admission::FIXED_PROGRAM_TOOL_NAME.to_owned()
-                        } else {
-                            continuation.plan().tool_name().to_owned()
+                        match continuation.plan().process().operation {
+                            zen_agent_domain::ProcessOperationKind::FixedProgram => {
+                                crate::app::fixed_program_admission::FIXED_PROGRAM_TOOL_NAME.to_owned()
+                            }
+                            zen_agent_domain::ProcessOperationKind::ShellReadOnly => {
+                                "native.shell.run".to_owned()
+                            }
+                            _ => continuation.plan().tool_name().to_owned(),
                         }
                     })
                 })

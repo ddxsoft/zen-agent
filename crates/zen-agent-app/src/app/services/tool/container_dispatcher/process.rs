@@ -4,7 +4,7 @@ use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 use uuid::Uuid;
 use zen_agent_adapters::ProgramProgressEvent;
 use zen_agent_domain::{
-    canonical_argv_digest, ProgramOutcome, ProgramRunRecord, ProgramRunState,
+    canonical_argv_digest, ProcessOperationKind, ProgramOutcome, ProgramRunRecord, ProgramRunState,
     ProgramSubcommandClass, RuntimeEventKind, ToolBackend, ToolSpec,
 };
 use zen_agent_ports::{
@@ -35,6 +35,75 @@ const PROGRESS_CHANNEL_CAPACITY: usize = 64;
 /// only guards against a wedged journal.
 const PROGRESS_FORWARD_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
+pub(crate) fn shell_readonly_family_from_tool_name(tool_name: &str) -> Option<&str> {
+    let family = tool_name
+        .strip_prefix("native.shell.run:")?
+        .strip_suffix(":read")?;
+    (!family.is_empty()
+        && family.len() <= 48
+        && family
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_'))
+    .then_some(family)
+}
+
+pub(crate) fn shell_readonly_continuation_binding_ok(
+    tool_spec_name: &str,
+    plan_tool_name: &str,
+) -> bool {
+    tool_spec_name == "native.shell.run"
+        && shell_readonly_family_from_tool_name(plan_tool_name).is_some()
+}
+
+pub(crate) fn shell_continuation_admission_ok(
+    tool_spec_name: &str,
+    plan_tool_name: &str,
+    operation: ProcessOperationKind,
+    backend: zen_agent_domain::BackendKind,
+) -> bool {
+    let backend_allowed = if operation == ProcessOperationKind::ShellReadOnly {
+        matches!(
+            backend,
+            zen_agent_domain::BackendKind::LinuxNative
+                | zen_agent_domain::BackendKind::WindowsNative
+        )
+    } else {
+        backend == zen_agent_domain::BackendKind::Docker
+            || (matches!(
+                backend,
+                zen_agent_domain::BackendKind::LinuxNative
+                    | zen_agent_domain::BackendKind::WindowsNative
+            ) && matches!(
+                operation,
+                ProcessOperationKind::OpaqueShell | ProcessOperationKind::FixedProgram
+            ))
+    };
+    let tool_name_ok = if operation == ProcessOperationKind::FixedProgram {
+        tool_spec_name == crate::app::fixed_program_admission::FIXED_PROGRAM_TOOL_NAME
+            && plan_tool_name.starts_with("native.program.run:")
+            && (plan_tool_name.ends_with(":read") || plan_tool_name.ends_with(":write"))
+    } else if operation == ProcessOperationKind::ShellReadOnly {
+        shell_readonly_continuation_binding_ok(tool_spec_name, plan_tool_name)
+    } else {
+        plan_tool_name == tool_spec_name
+    };
+    backend_allowed && tool_name_ok
+}
+
+fn attach_shell_readonly_result_family(result_json: &str, tool_name: &str) -> Result<String> {
+    let Some(family) = shell_readonly_family_from_tool_name(tool_name) else {
+        return Ok(result_json.to_owned());
+    };
+    let mut value: serde_json::Value = serde_json::from_str(result_json)?;
+    if let Some(object) = value.as_object_mut() {
+        object.insert(
+            "execpolicy_family".to_owned(),
+            serde_json::Value::String(family.to_owned()),
+        );
+    }
+    Ok(value.to_string())
+}
+
 impl ToolService {
     pub(crate) async fn execute_scoped_process_continuation(
         &self,
@@ -46,7 +115,7 @@ impl ToolService {
         ToolExecutionResult,
         Option<zen_agent_domain::BrokeredOutputCandidateEvidence>,
     )> {
-        use zen_agent_domain::{ExecutionMode, LeaseNonce, LeaseOwnerToken, ProcessOperationKind};
+        use zen_agent_domain::{ExecutionMode, LeaseNonce, LeaseOwnerToken};
 
         let bridge = self
             .deps
@@ -59,23 +128,13 @@ impl ToolService {
             .as_ref()
             .ok_or_else(|| anyhow!("approval.execution_admission_denied"))?;
         let plan = continuation.plan();
-        let backend_allowed = plan.backend() == zen_agent_domain::BackendKind::Docker
-            || (matches!(
-                plan.backend(),
-                zen_agent_domain::BackendKind::LinuxNative
-                    | zen_agent_domain::BackendKind::WindowsNative
-            ) && matches!(
-                plan.process().operation,
-                ProcessOperationKind::OpaqueShell | ProcessOperationKind::FixedProgram
-            ));
-        let tool_name_ok = if plan.process().operation == ProcessOperationKind::FixedProgram {
-            tool_spec.name == crate::app::fixed_program_admission::FIXED_PROGRAM_TOOL_NAME
-                && plan.tool_name().starts_with("native.program.run:")
-                && (plan.tool_name().ends_with(":read") || plan.tool_name().ends_with(":write"))
-        } else {
-            plan.tool_name() == tool_spec.name
-        };
-        if !tool_name_ok || !backend_allowed {
+        let plan_operation = plan.process().operation;
+        if !shell_continuation_admission_ok(
+            &tool_spec.name,
+            plan.tool_name(),
+            plan_operation,
+            plan.backend(),
+        ) {
             return Err(anyhow!("approval.execution_admission_denied"));
         }
         let reusable_coverage = continuation.reusable_coverage().cloned();
@@ -136,7 +195,10 @@ impl ToolService {
                 .unwrap_or_default(),
         };
         match (plan.process().operation, plan.process().mode) {
-            (ProcessOperationKind::OpaqueShell, ExecutionMode::OneShot) => {
+            (
+                ProcessOperationKind::OpaqueShell | ProcessOperationKind::ShellReadOnly,
+                ExecutionMode::OneShot,
+            ) => {
                 let output = bridge
                     .execute_shell_one_shot(request)
                     .await
@@ -145,8 +207,18 @@ impl ToolService {
                     output
                 } else {
                     let execution_id = plan.execution_id().to_string();
+                    let enriched = if plan.process().operation
+                        == ProcessOperationKind::ShellReadOnly
+                    {
+                        attach_shell_readonly_result_family(
+                            &output.output_json,
+                            plan.tool_name(),
+                        )?
+                    } else {
+                        output.output_json.clone()
+                    };
                     let rewritten = crate::app::shell_output_offload::offload_shell_result(
-                        &output.output_json,
+                        &enriched,
                         crate::app::shell_output_offload::ShellOffloadContext {
                             artifacts: self.deps.program_output_artifacts.as_deref(),
                             workspace_id: plan.workspace_id(),

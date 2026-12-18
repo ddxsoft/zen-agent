@@ -19,7 +19,8 @@ use crate::{
         },
         fixed_program_admission::FIXED_PROGRAM_TOOL_NAME,
         opaque_shell_admission::{
-            opaque_shell_display_command, prepare_opaque_shell, shell_command_and_repeat_intent,
+            command_classifies_read_only_locally, prepare_opaque_shell,
+            shell_approval_display_command, shell_command_and_repeat_intent,
             OpaqueShellBuildContext,
         },
     },
@@ -260,7 +261,10 @@ impl ToolService {
         completion_mode: &str,
         sandbox_profile_name: &str,
         estimated_tool_units: u32,
-    ) -> Result<crate::app::scoped_approval_handoff::ScopedApprovalAdmission> {
+    ) -> Result<(
+        crate::app::scoped_approval_handoff::ScopedApprovalAdmission,
+        Option<String>,
+    )> {
         if tool_prompt.requested_tool_name != "native.shell.run" {
             return Err(anyhow!("approval.execution_admission_denied"));
         }
@@ -306,9 +310,15 @@ impl ToolService {
                 path_probe: None,
             },
         )?;
+        let execpolicy_digest = self.deps.execpolicy.as_deref().map(|policy| policy.digest());
+        let approval_command = shell_approval_display_command(
+            &tool_prompt.input_json,
+            prepared.execpolicy_family.as_deref(),
+            execpolicy_digest.as_ref(),
+        );
         let reusable_candidate = prepared.reusable_candidate;
         let reusable_coverage = prepared.reusable_coverage;
-        handoff
+        let admission = handoff
             .admit(
                 crate::app::scoped_approval_handoff::ScopedApprovalHandoffInput {
                     ingress,
@@ -330,7 +340,8 @@ impl ToolService {
                     now,
                 },
             )
-            .await
+            .await?;
+        Ok((admission, approval_command))
     }
 
     pub(crate) async fn shell_execution_ready(&self) -> bool {
@@ -573,24 +584,34 @@ impl ToolService {
             )));
         }
         if tool_prompt.requested_tool_name == "native.shell.run" {
-            if let Ok((_, false)) = shell_command_and_repeat_intent(&tool_prompt.input_json) {
-                let previous_calls = self
-                    .deps
-                    .tool_calls
-                    .list_task_tool_calls(&executing_task.task_id)
-                    .await?;
-                if let Some(previous) =
-                    find_successful_shell_duplicate(&previous_calls, &tool_prompt.input_json)
-                {
-                    return self
-                        .skip_duplicate_shell_request(
-                            session,
-                            executing_task,
-                            tool_prompt,
-                            sequence_start,
-                            previous,
-                        )
-                        .await;
+            let read_only_repeat = match self.deps.execpolicy.as_deref() {
+                Some(policy) if !self.deps.team_enforced && self.session_workspace.is_none() => {
+                    self.fixed_program_backend_is_native_local().await
+                        && self.fixed_program_origin_allowed(&session.session_id).await
+                        && command_classifies_read_only_locally(&tool_prompt.input_json, policy)
+                }
+                _ => false,
+            };
+            if !read_only_repeat {
+                if let Ok((_, false)) = shell_command_and_repeat_intent(&tool_prompt.input_json) {
+                    let previous_calls = self
+                        .deps
+                        .tool_calls
+                        .list_task_tool_calls(&executing_task.task_id)
+                        .await?;
+                    if let Some(previous) =
+                        find_successful_shell_duplicate(&previous_calls, &tool_prompt.input_json)
+                    {
+                        return self
+                            .skip_duplicate_shell_request(
+                                session,
+                                executing_task,
+                                tool_prompt,
+                                sequence_start,
+                                previous,
+                            )
+                            .await;
+                    }
                 }
             }
         }
@@ -967,7 +988,7 @@ impl ToolService {
             )
             && self.deps.scoped_approval_handoff.is_some()
         {
-            let admission = self
+            let (admission, approval_command) = self
                 .admit_opaque_shell(
                     &session,
                     &executing_task,
@@ -1016,7 +1037,7 @@ impl ToolService {
                             request_id: snapshot.request_id,
                             tool_call_id: snapshot.tool_call_id,
                             tool_name: tool_prompt.requested_tool_name,
-                            command: opaque_shell_display_command(&tool_prompt.input_json),
+                            command: approval_command,
                             sequence_start: next_sequence_no,
                         })
                         .await?;
