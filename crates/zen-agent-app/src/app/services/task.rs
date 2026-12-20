@@ -831,7 +831,8 @@ fn matching_shell_approval_command(
             || payload.session_id != session_id.0.to_string()
             || payload.turn_id != turn_id
             || payload.tool_call_id != tool_call_id
-            || payload.requested_action != "native.shell.run"
+            || (payload.requested_action != "native.shell.run"
+                && !payload.requested_action.starts_with("native.shell.run:"))
         {
             return None;
         }

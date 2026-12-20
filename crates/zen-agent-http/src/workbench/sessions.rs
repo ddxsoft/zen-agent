@@ -100,7 +100,7 @@ fn parse_session_id(raw: &str) -> Result<Uuid, WorkbenchApiError> {
     Uuid::parse_str(raw).map_err(|_| WorkbenchApiError::not_found())
 }
 
-fn map_app_error(error: impl std::fmt::Display) -> WorkbenchApiError {
+pub(crate) fn map_app_error(error: impl std::fmt::Display) -> WorkbenchApiError {
     let message = error.to_string();
     if message.contains("prompt.turn_busy") {
         WorkbenchApiError::session_busy()
@@ -172,7 +172,7 @@ fn path_or_invalid<T>(path: Result<Path<T>, PathRejection>) -> Result<Path<T>, W
     path.map_err(|_| WorkbenchApiError::invalid_input())
 }
 
-async fn require_session(
+pub(crate) async fn require_session(
     state: &WorkbenchState,
     session_id: &str,
 ) -> Result<(Uuid, zen_agent_app::SessionRuntimeSnapshot), WorkbenchApiError> {

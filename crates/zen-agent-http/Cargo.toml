@@ -54,6 +54,7 @@ tempfile = "3"
 tokio.workspace = true
 tower.workspace = true
 zen-agent-adapters = { path = "../zen-agent-adapters" }
+zen-agent-core = { path = "../zen-agent-core" }
 
 [[test]]
 name = "artifacts"

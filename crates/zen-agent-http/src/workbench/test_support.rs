@@ -8,7 +8,17 @@ use futures::StreamExt;
 use serde_json::Value;
 use std::net::SocketAddr;
 use std::pin::Pin;
-use zen_agent_app::{RuntimeTestBuilder, ZenAgentApp};
+use std::sync::Arc;
+use zen_agent_adapters::{
+    InMemoryProtectedSecretBackend, ProtectedProgramSecretResolver, SqliteRuntimeStateStore,
+    StubChatModel,
+};
+use zen_agent_app::{
+    LocalWorkbenchAuthProof, RuntimeBuilder, RuntimeTestBuilder, SandboxRuntimeBootstrapConfig,
+    SubmitPromptInput, TrustedIngressContext, ZenAgentApp,
+};
+use zen_agent_core::{ApprovalProfileConfig, SandboxProfileConfig};
+use zen_agent_domain::ApprovalTtlPolicy;
 
 use super::{router, WorkbenchConfig, WorkbenchState};
 
@@ -43,6 +53,93 @@ pub(crate) async fn fixture_with_limit(
     );
     let router = router(state.clone());
     (router, app, state)
+}
+
+pub(crate) async fn fixture_with_shell_approval(
+) -> (Router, ZenAgentApp, WorkbenchState, tempfile::TempDir) {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let workspace = dir.path().join("workspace");
+    let profile_dir = dir.path().join("profile");
+    std::fs::create_dir_all(workspace.join("sub")).expect("workspace");
+    std::fs::create_dir_all(&profile_dir).expect("profile");
+    let database = dir.path().join("db/runtime.sqlite3");
+    if let Some(parent) = database.parent() {
+        std::fs::create_dir_all(parent).expect("db parent");
+    }
+    let ttl = ApprovalTtlPolicy::new(600, 28_800, 86_400).expect("ttl");
+    let store = SqliteRuntimeStateStore::connect_v0200_fenced(&database, ttl)
+        .await
+        .expect("runtime store");
+    let database_url = format!(
+        "sqlite://{}",
+        database.to_string_lossy().replace('\\', "/")
+    );
+    let resolver = Arc::new(ProtectedProgramSecretResolver::new(
+        InMemoryProtectedSecretBackend::default(),
+    ));
+    let app = RuntimeBuilder::sqlite_defaults()
+        .with_database_url(database_url)
+        .with_sqlite_runtime_state_store(store)
+        .with_workspace_root(workspace)
+        .with_skill_discovery_tools_enabled(false)
+        .with_program_secret_resolver(resolver)
+        .with_sandbox_runtime_bootstrap(SandboxRuntimeBootstrapConfig {
+            profile_dir,
+            sandbox: SandboxProfileConfig::default_personal_native(),
+            approval: ApprovalProfileConfig::default_personal_supervised(),
+        })
+        .build_with_chat_model(StubChatModel)
+        .await
+        .expect("runtime app");
+    let state = WorkbenchState::new(
+        app.clone(),
+        WorkbenchConfig {
+            listen_address: HOST.parse::<SocketAddr>().unwrap(),
+            allowed_origins: vec![
+                ALLOWED_ORIGIN.to_owned(),
+                "http://localhost:5173".to_owned(),
+                "tauri://localhost".to_owned(),
+            ],
+            max_sse_connections: 8,
+        },
+        TOKEN,
+    );
+    let router = router(state.clone());
+    (router, app, state, dir)
+}
+
+pub(crate) async fn request_shell_approval(
+    app: &ZenAgentApp,
+    session_id: &str,
+    command: &str,
+    cwd_relative: &str,
+) -> String {
+    let ingress = TrustedIngressContext::local_workbench(
+        HOST.parse::<SocketAddr>().unwrap(),
+        "127.0.0.1:50001".parse::<SocketAddr>().unwrap(),
+        LocalWorkbenchAuthProof::from_verified_bearer_middleware(),
+    )
+    .expect("local workbench ingress");
+    let payload = serde_json::json!({
+        "command": command,
+        "cwd_relative": cwd_relative,
+    });
+    let result = app
+        .session()
+        .submit_prompt_from_ingress(
+            SubmitPromptInput {
+                session_id: session_id.to_owned(),
+                turn_id: None,
+                prompt_text: format!("tool:native.shell.run {payload}"),
+                skill_names: Vec::new(),
+            },
+            ingress,
+        )
+        .await
+        .expect("tool prompt submission");
+    result
+        .approval_request_id
+        .expect("pending shell approval request id")
 }
 
 pub(crate) fn authorized_request(

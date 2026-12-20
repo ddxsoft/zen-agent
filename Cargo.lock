@@ -6305,6 +6305,7 @@ dependencies = [
  "uuid",
  "zen-agent-adapters",
  "zen-agent-app",
+ "zen-agent-core",
  "zen-agent-domain",
  "zen-agent-ports",
  "zeroize",

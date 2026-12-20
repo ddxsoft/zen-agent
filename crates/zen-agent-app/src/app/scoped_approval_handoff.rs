@@ -1836,6 +1836,9 @@ pub(crate) fn scoped_compatibility_projection(
     ApprovalRequestSnapshot {
         approval_request_id: record.request_id.to_string(),
         task_id: record.task_id.0.to_string(),
+        session_id: record.session_id.0.to_string(),
+        turn_id: Some(record.turn_id.clone()),
+        tool_call_id: Some(record.tool_call_id.clone()),
         approval_state: lifecycle_label(record.state).to_owned(),
         requested_action: record.summary.execution_summary.safe_action.clone(),
         reason: record
@@ -1875,6 +1878,32 @@ pub(crate) fn scoped_compatibility_projection(
                 .unwrap_or_default(),
             execution_state: lifecycle_label(record.state).to_ascii_lowercase(),
         }),
+        created_at: Some(
+            record
+                .created_at
+                .format(&time::format_description::well_known::Rfc3339)
+                .unwrap_or_default(),
+        ),
+        updated_at: record
+            .updated_at
+            .format(&time::format_description::well_known::Rfc3339)
+            .unwrap_or_default(),
+        expires_at: Some(
+            record
+                .expires_at
+                .format(&time::format_description::well_known::Rfc3339)
+                .unwrap_or_default(),
+        ),
+        requested_scope: Some(record.requested_scope.as_str().to_owned()),
+        effective_scope: record
+            .effective_scope
+            .map(|scope| scope.as_str().to_owned()),
+        policy_revision: Some(record.policy_revision.clone()),
+        backend: Some(record.backend.as_str().to_owned()),
+        cwd_relative: None,
+        classification: None,
+        execpolicy_family: None,
+        execpolicy_digest: None,
     }
 }
 

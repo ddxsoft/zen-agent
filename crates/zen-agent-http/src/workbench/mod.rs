@@ -20,6 +20,7 @@ pub type WorkbenchEventNotifier = Arc<
         + Sync,
 >;
 
+pub mod approvals;
 pub mod auth;
 pub mod error;
 pub mod events;
@@ -154,6 +155,18 @@ pub fn router(state: WorkbenchState) -> Router {
         .route(
             "/api/workbench/v1/sessions/:id/events",
             get(events::stream_session_events),
+        )
+        .route(
+            "/api/workbench/v1/sessions/:id/approvals",
+            get(approvals::list_session_approvals),
+        )
+        .route(
+            "/api/workbench/v1/approvals/:approval_id",
+            get(approvals::get_approval),
+        )
+        .route(
+            "/api/workbench/v1/approvals/remembered",
+            get(approvals::list_remembered_approvals),
         )
         .fallback(error::not_found)
         .method_not_allowed_fallback(error::method_not_allowed)

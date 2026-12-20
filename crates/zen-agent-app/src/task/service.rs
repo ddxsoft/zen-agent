@@ -382,6 +382,16 @@ where
             .await
     }
 
+    pub async fn list_session_approvals(
+        &self,
+        session_id: String,
+        pending_only: bool,
+    ) -> Result<Vec<ApprovalRequestSnapshot>> {
+        self.task
+            .list_session_approvals(session_id, pending_only)
+            .await
+    }
+
     pub async fn get_approval_request(
         &self,
         approval_request_id: String,

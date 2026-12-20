@@ -296,7 +296,7 @@ impl TaskService {
                         }
                     }
                 }
-                if record.tool_name == "native.shell.run" {
+                if record.tool_name == "native.shell.run" || record.tool_name.starts_with("native.shell.run:") {
                     let events = self.deps.journal.list(&record.session_id).await?;
                     if let Some(command) = matching_shell_approval_command(
                         &events,
@@ -306,6 +306,14 @@ impl TaskService {
                         &record.turn_id,
                         &record.tool_call_id,
                     ) {
+                        let (cwd_relative, classification, execpolicy_family, execpolicy_digest) =
+                            crate::task::workflow::approvals::parse_shell_approval_metadata(
+                                &command,
+                            );
+                        projection.cwd_relative = cwd_relative;
+                        projection.classification = classification;
+                        projection.execpolicy_family = execpolicy_family;
+                        projection.execpolicy_digest = execpolicy_digest;
                         projection.safety_context = Some(ApprovalSafetyContext {
                             command: Some(command),
                             path: None,
@@ -330,6 +338,71 @@ impl TaskService {
             .get_approval_request(&approval_request_id)
             .await?;
         Ok(approval.as_ref().map(build_approval_request_snapshot))
+    }
+
+    pub(crate) async fn list_session_approvals(
+        &self,
+        session_id: String,
+        pending_only: bool,
+    ) -> Result<Vec<ApprovalRequestSnapshot>> {
+        let session_uuid = zen_agent_domain::SessionId(Uuid::parse_str(&session_id)?);
+        if self.deps.sessions.get_session(&session_uuid).await?.is_none() {
+            bail!("session not found");
+        }
+        let mut approval_ids = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        let mut push_id = |id: String| {
+            if seen.insert(id.clone()) {
+                approval_ids.push(id);
+            }
+        };
+        for event in self.deps.journal.list(&session_uuid).await? {
+            if !matches!(
+                event.event_kind,
+                zen_agent_domain::RuntimeEventKind::ApprovalRequired
+                    | zen_agent_domain::RuntimeEventKind::ApprovalResolved
+            ) {
+                continue;
+            }
+            if let Ok(payload) = serde_json::from_str::<serde_json::Value>(&event.payload_json) {
+                if let Some(id) = payload
+                    .get("approval_request_id")
+                    .and_then(|value| value.as_str())
+                {
+                    push_id(id.to_owned());
+                }
+            }
+        }
+        for task in self
+            .queries
+            .list_session_tasks(session_id.clone())
+            .await?
+        {
+            if let Some(id) = task.latest_approval_request_id {
+                push_id(id);
+            }
+        }
+        let canonical_session_id = session_uuid.0.to_string();
+        let mut snapshots = Vec::new();
+        for approval_id in approval_ids {
+            let Some(snapshot) = self.get_approval_request(approval_id).await? else {
+                continue;
+            };
+            if snapshot.session_id != canonical_session_id {
+                continue;
+            }
+            if pending_only && snapshot.approval_state != "PENDING" {
+                continue;
+            }
+            snapshots.push(snapshot);
+        }
+        snapshots.sort_by(|left, right| {
+            right
+                .updated_at
+                .cmp(&left.updated_at)
+                .then_with(|| right.approval_request_id.cmp(&left.approval_request_id))
+        });
+        Ok(snapshots)
     }
 
     pub(crate) async fn list_remembered_approvals(

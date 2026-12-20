@@ -1482,6 +1482,9 @@ mod approval_protocol_projection_tests {
         let mapped = map_approval_snapshot(zen_agent_app::ApprovalRequestSnapshot {
             approval_request_id: "approval-1".to_owned(),
             task_id: "task-1".to_owned(),
+            session_id: "session-1".to_owned(),
+            turn_id: Some("turn-1".to_owned()),
+            tool_call_id: Some("call-1".to_owned()),
             approval_state: "PENDING".to_owned(),
             requested_action: String::new(),
             reason: "approval.required".to_owned(),
@@ -1507,6 +1510,17 @@ mod approval_protocol_projection_tests {
                 expires_at: "2030-01-01T00:00:00Z".to_owned(),
                 execution_state: "pending".to_owned(),
             }),
+            created_at: Some("2026-01-01T00:00:00Z".to_owned()),
+            updated_at: "2026-01-01T00:00:00Z".to_owned(),
+            expires_at: Some("2030-01-01T00:00:00Z".to_owned()),
+            requested_scope: Some("once".to_owned()),
+            effective_scope: None,
+            policy_revision: Some("policy-v1".to_owned()),
+            backend: Some("docker".to_owned()),
+            cwd_relative: None,
+            classification: None,
+            execpolicy_family: None,
+            execpolicy_digest: None,
         });
 
         assert!(mapped.execution_summary.is_some());

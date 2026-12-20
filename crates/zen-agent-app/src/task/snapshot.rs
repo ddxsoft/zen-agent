@@ -19,6 +19,9 @@ pub struct ToolCallSnapshot {
 pub struct ApprovalRequestSnapshot {
     pub approval_request_id: String,
     pub task_id: String,
+    pub session_id: String,
+    pub turn_id: Option<String>,
+    pub tool_call_id: Option<String>,
     pub approval_state: String,
     pub requested_action: String,
     pub reason: String,
@@ -28,6 +31,17 @@ pub struct ApprovalRequestSnapshot {
     pub operator_explanation: Option<String>,
     pub remembered_decision_state: String,
     pub sandbox_approval: Option<SandboxApprovalProtocolSnapshot>,
+    pub created_at: Option<String>,
+    pub updated_at: String,
+    pub expires_at: Option<String>,
+    pub requested_scope: Option<String>,
+    pub effective_scope: Option<String>,
+    pub policy_revision: Option<String>,
+    pub backend: Option<String>,
+    pub cwd_relative: Option<String>,
+    pub classification: Option<String>,
+    pub execpolicy_family: Option<String>,
+    pub execpolicy_digest: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -21,6 +21,9 @@ pub(crate) fn build_approval_request_snapshot(
     let mut snapshot = ApprovalRequestSnapshot {
         approval_request_id: approval.approval_request_id.0.to_string(),
         task_id: approval.task_id.0.to_string(),
+        session_id: approval.session_id.0.to_string(),
+        turn_id: None,
+        tool_call_id: Some(approval.tool_call_id.clone()),
         approval_state: approval.approval_state.as_str().to_owned(),
         requested_action: "legacy approval".to_owned(),
         reason: "legacy approval details unavailable".to_owned(),
@@ -30,6 +33,29 @@ pub(crate) fn build_approval_request_snapshot(
         operator_explanation: Some("Legacy approval; raw details are storage-only.".to_owned()),
         remembered_decision_state: "NONE".to_owned(),
         sandbox_approval: None,
+        created_at: Some(
+            approval
+                .created_at
+                .format(&time::format_description::well_known::Rfc3339)
+                .unwrap_or_default(),
+        ),
+        updated_at: approval
+            .updated_at
+            .format(&time::format_description::well_known::Rfc3339)
+            .unwrap_or_default(),
+        expires_at: approval.expires_at.map(|expires_at| {
+            expires_at
+                .format(&time::format_description::well_known::Rfc3339)
+                .unwrap_or_default()
+        }),
+        requested_scope: None,
+        effective_scope: None,
+        policy_revision: None,
+        backend: None,
+        cwd_relative: None,
+        classification: None,
+        execpolicy_family: None,
+        execpolicy_digest: None,
     };
     if let Ok(Some(action)) = parse_policy_tool_approval_action(&approval.requested_action) {
         if action.web_approval_binding.is_some() {
@@ -148,4 +174,26 @@ pub(crate) fn parse_approval_prompt(prompt_text: &str) -> Option<String> {
         .map(str::trim)
         .filter(|value| !value.is_empty())
         .map(ToOwned::to_owned)
+}
+
+pub(crate) fn parse_shell_approval_metadata(
+    command: &str,
+) -> (Option<String>, Option<String>, Option<String>, Option<String>) {
+    fn bracket_value(command: &str, marker: &str) -> Option<String> {
+        let start = command.find(marker)? + marker.len();
+        let value = command[start..].split(']').next()?.trim();
+        (!value.is_empty()).then(|| value.to_owned())
+    }
+    let cwd_relative = bracket_value(command, "[cwd_relative: ");
+    let classification = bracket_value(command, "[classification: ")
+        .and_then(|value| value.split_whitespace().next().map(str::to_owned));
+    let execpolicy_family = bracket_value(command, "(execpolicy: ")
+        .and_then(|value| value.strip_suffix(')').map(str::to_owned));
+    let execpolicy_digest = bracket_value(command, "[execpolicy_digest: ");
+    (
+        cwd_relative,
+        classification,
+        execpolicy_family,
+        execpolicy_digest,
+    )
 }
