@@ -1,13 +1,14 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::net::SocketAddr;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use axum::{
     middleware,
     routing::{get, post, put},
     Router,
 };
-use tokio::sync::{Mutex, Semaphore};
+use tokio::sync::Semaphore;
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 use zeroize::Zeroizing;
@@ -44,6 +45,8 @@ pub struct WorkbenchState {
     pub(crate) shutdown: CancellationToken,
     pub(crate) tasks: TaskTracker,
     pub(crate) active_turns: Arc<Mutex<HashSet<String>>>,
+    pub(crate) turn_aborts: Arc<Mutex<HashMap<String, tokio::task::AbortHandle>>>,
+    pub(crate) session_titles: Arc<Mutex<HashMap<String, String>>>,
     pub(crate) event_notifier: Option<WorkbenchEventNotifier>,
 }
 
@@ -65,6 +68,8 @@ impl WorkbenchState {
             shutdown: CancellationToken::new(),
             tasks: TaskTracker::new(),
             active_turns: Arc::new(Mutex::new(HashSet::new())),
+            turn_aborts: Arc::new(Mutex::new(HashMap::new())),
+            session_titles: Arc::new(Mutex::new(HashMap::new())),
             event_notifier: None,
         }
     }
@@ -80,8 +85,41 @@ impl WorkbenchState {
 
     pub async fn shutdown_and_drain(&self) {
         self.shutdown.cancel();
+        let active_sessions: Vec<String> = self
+            .active_turns
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .iter()
+            .cloned()
+            .collect();
+        for session_id in active_sessions {
+            let _ = self
+                .app
+                .session()
+                .cancel_active_session_turn(
+                    session_id.clone(),
+                    "service shutting down".to_owned(),
+                    format!("workbench-shutdown-cancel-{session_id}"),
+                )
+                .await;
+        }
         self.tasks.close();
-        self.tasks.wait().await;
+        if tokio::time::timeout(Duration::from_secs(5), self.tasks.wait())
+            .await
+            .is_err()
+        {
+            let aborts: Vec<_> = self
+                .turn_aborts
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .drain()
+                .map(|(_, abort)| abort)
+                .collect();
+            for abort in aborts {
+                abort.abort();
+            }
+            let _ = tokio::time::timeout(Duration::from_secs(2), self.tasks.wait()).await;
+        }
     }
 }
 
@@ -118,6 +156,7 @@ pub fn router(state: WorkbenchState) -> Router {
             get(events::stream_session_events),
         )
         .fallback(error::not_found)
+        .method_not_allowed_fallback(error::method_not_allowed)
         .layer(middleware::from_fn_with_state(state.clone(), auth::authorize))
         .with_state(state)
 }

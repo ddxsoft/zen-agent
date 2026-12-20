@@ -1683,6 +1683,16 @@ where
     let mut workbench_guard: Option<crate::workbench::WorkbenchRuntimeGuard> = None;
     #[cfg(feature = "edition-personal")]
     let mut workbench_http_task: Option<tokio::task::JoinHandle<std::io::Result<()>>> = None;
+    #[cfg(feature = "edition-personal")]
+    let local_workbench = config.local_workbench.clone().map(|wb| {
+        (
+            wb.listen_address,
+            wb.allowed_origins,
+            wb.max_sse_connections,
+        )
+    });
+    #[cfg(feature = "edition-personal")]
+    let profile_dir_for_workbench = config.profile_dir.clone();
     let delegated_subtask_task = grpc.start_subagent_supervisor(stopping.clone()).await?;
     let http_task: Option<tokio::task::JoinHandle<std::io::Result<()>>> = if grpc
         .team_ingress
@@ -1722,8 +1732,10 @@ where
                 None
             };
         #[cfg(feature = "edition-personal")]
-        if let Some(wb) = &config.local_workbench {
-            let wb_listener = TcpListener::bind(wb.listen_address).await?;
+        if let Some((wb_listen_address, wb_allowed_origins, wb_max_sse_connections)) =
+            local_workbench
+        {
+            let wb_listener = TcpListener::bind(wb_listen_address).await?;
             let wb_local_addr = wb_listener.local_addr()?;
             anyhow::ensure!(
                 wb_local_addr.ip().is_loopback(),
@@ -1731,10 +1743,10 @@ where
             );
             let token = crate::workbench::WorkbenchBootstrapToken::generate()?;
             let guard = crate::workbench::WorkbenchRuntimeGuard::write(
-                &config.profile_dir,
+                &profile_dir_for_workbench,
                 std::process::id(),
                 wb_local_addr,
-                &wb.allowed_origins,
+                &wb_allowed_origins,
                 &token,
             )?;
             let provider_profiles_for_workbench = grpc.provider_profiles.clone();
@@ -1742,8 +1754,8 @@ where
                 grpc.app.clone(),
                 zen_agent_http::workbench::WorkbenchConfig {
                     listen_address: wb_local_addr,
-                    allowed_origins: wb.allowed_origins.clone(),
-                    max_sse_connections: wb.max_sse_connections,
+                    allowed_origins: wb_allowed_origins,
+                    max_sse_connections: wb_max_sse_connections,
                 },
                 token.as_str(),
             )
@@ -1899,7 +1911,7 @@ where
     };
     #[cfg(feature = "edition-personal")]
     if let Some(state) = &workbench_state_for_shutdown {
-        if tokio::time::timeout(StdDuration::from_secs(5), state.shutdown_and_drain())
+        if tokio::time::timeout(StdDuration::from_secs(10), state.shutdown_and_drain())
             .await
             .is_err()
         {

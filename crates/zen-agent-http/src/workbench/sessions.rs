@@ -1,7 +1,10 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use axum::{
-    extract::{Extension, Path, Query, State},
+    extract::{
+        rejection::{PathRejection, QueryRejection},
+        Extension, Path, Query, State,
+    },
     http::StatusCode,
     response::{IntoResponse, Response},
     Json,
@@ -13,7 +16,7 @@ use zen_agent_app::{
     build_bootstrap_workspace, CancelTurnInput, CancelTurnOutcome, GetSessionSkillStateRequest,
     StartSessionInput, SubmitPromptInput, TrustedIngressContext,
 };
-use zen_agent_domain::{InteractionKind, SessionId};
+use zen_agent_domain::{InteractionKind, SessionId, SessionSkillName, TaskLifecycleState};
 
 use super::{
     error::{WorkbenchApiError, WorkbenchJson, WorkbenchOptionalJson},
@@ -101,7 +104,10 @@ fn map_app_error(error: impl std::fmt::Display) -> WorkbenchApiError {
     let message = error.to_string();
     if message.contains("prompt.turn_busy") {
         WorkbenchApiError::session_busy()
-    } else if message.contains("not found") || message.contains("not_found") {
+    } else if message.contains("session_turn_mismatch")
+        || message.contains("not found")
+        || message.contains("not_found")
+    {
         WorkbenchApiError::not_found()
     } else if message.contains("conflict") {
         WorkbenchApiError::conflict("workbench resource conflict")
@@ -129,17 +135,41 @@ async fn active_stage(state: &WorkbenchState, session_id: &str) -> Option<String
 }
 
 fn session_is_busy(latest_task_lifecycle_state: Option<&str>) -> bool {
-    matches!(
-        latest_task_lifecycle_state,
-        Some(
-            "QUEUED"
-                | "PLANNED"
-                | "EXECUTING"
-                | "WAITING_TOOL"
-                | "WAITING_APPROVAL"
-                | "WAITING_INTERACTION"
-        )
-    )
+    use TaskLifecycleState::*;
+    [Queued, Planned, Executing, WaitingTool, WaitingApproval, WaitingInteraction]
+        .iter()
+        .any(|state| Some(state.as_str()) == latest_task_lifecycle_state)
+}
+
+struct ActiveTurnGuard {
+    state: WorkbenchState,
+    session_id: String,
+    turn_id: String,
+}
+
+impl Drop for ActiveTurnGuard {
+    fn drop(&mut self) {
+        self.state
+            .active_turns
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .remove(&self.session_id);
+        self.state
+            .turn_aborts
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .remove(&self.turn_id);
+    }
+}
+
+fn query_or_invalid(
+    query: Result<Query<Vec<(String, String)>>, QueryRejection>,
+) -> Result<Query<Vec<(String, String)>>, WorkbenchApiError> {
+    query.map_err(|_| WorkbenchApiError::invalid_input())
+}
+
+fn path_or_invalid<T>(path: Result<Path<T>, PathRejection>) -> Result<Path<T>, WorkbenchApiError> {
+    path.map_err(|_| WorkbenchApiError::invalid_input())
 }
 
 async fn require_session(
@@ -195,9 +225,23 @@ pub(crate) async fn create(
         .start_session_with_input(StartSessionInput::default())
         .await
         .map_err(map_app_error)?;
+    if let Some(title) = &body.title {
+        state
+            .session_titles
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .insert(snapshot.session_id.clone(), title.clone());
+    }
+    let title = state
+        .session_titles
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .get(&snapshot.session_id)
+        .cloned();
     let body = json!({
         "schema_version": WORKBENCH_SCHEMA_VERSION,
         "session_id": snapshot.session_id,
+        "title": title,
         "workspace_id": snapshot.workspace_id,
         "lifecycle_state": snapshot.lifecycle_state,
         "plan_mode": false,
@@ -209,8 +253,9 @@ pub(crate) async fn create(
 
 pub(crate) async fn list(
     State(state): State<WorkbenchState>,
-    Query(query): Query<Vec<(String, String)>>,
+    query: Result<Query<Vec<(String, String)>>, QueryRejection>,
 ) -> Result<Json<Value>, WorkbenchApiError> {
+    let Query(query) = query_or_invalid(query)?;
     let query = parse_query(query, &["limit"])?;
     let limit = parse_limit(&query, 50, MAX_SESSIONS_LIMIT)?;
     let snapshot = state
@@ -237,9 +282,16 @@ pub(crate) async fn list(
             None => false,
         };
         let active_stage = active_stage(&state, &item.session_id).await;
+        let title = state
+            .session_titles
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get(&item.session_id)
+            .cloned()
+            .unwrap_or(item.title_summary);
         items.push(json!({
             "session_id": item.session_id,
-            "title": item.title_summary,
+            "title": title,
             "lifecycle_state": item.lifecycle_state,
             "workspace_id": item.workspace_id,
             "plan_mode": plan_mode,
@@ -263,8 +315,9 @@ pub(crate) async fn list(
 
 pub(crate) async fn get(
     State(state): State<WorkbenchState>,
-    Path(session_id): Path<String>,
+    path: Result<Path<String>, PathRejection>,
 ) -> Result<Json<Value>, WorkbenchApiError> {
+    let Path(session_id) = path_or_invalid(path)?;
     let (uuid, snapshot) = require_session(&state, &session_id).await?;
     let plan_mode = state
         .app
@@ -272,9 +325,16 @@ pub(crate) async fn get(
         .await
         .map_err(map_app_error)?;
     let active_stage = active_stage(&state, &uuid.to_string()).await;
+    let title = state
+        .session_titles
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .get(&snapshot.session_id)
+        .cloned();
     Ok(Json(json!({
         "schema_version": WORKBENCH_SCHEMA_VERSION,
         "session_id": snapshot.session_id,
+        "title": title,
         "lifecycle_state": snapshot.lifecycle_state,
         "workspace_id": snapshot.workspace_id,
         "plan_mode": plan_mode,
@@ -290,9 +350,11 @@ pub(crate) async fn get(
 
 pub(crate) async fn transcript(
     State(state): State<WorkbenchState>,
-    Path(session_id): Path<String>,
-    Query(query): Query<Vec<(String, String)>>,
+    path: Result<Path<String>, PathRejection>,
+    query: Result<Query<Vec<(String, String)>>, QueryRejection>,
 ) -> Result<Json<Value>, WorkbenchApiError> {
+    let Path(session_id) = path_or_invalid(path)?;
+    let Query(query) = query_or_invalid(query)?;
     let query = parse_query(query, &["limit"])?;
     let limit = parse_limit(&query, 200, MAX_TRANSCRIPT_LIMIT)?;
     let (uuid, _) = require_session(&state, &session_id).await?;
@@ -331,19 +393,35 @@ pub(crate) async fn transcript(
 
 pub(crate) async fn submit_turn(
     State(state): State<WorkbenchState>,
-    Path(session_id): Path<String>,
+    path: Result<Path<String>, PathRejection>,
     Extension(ingress): Extension<TrustedIngressContext>,
     WorkbenchJson(body): WorkbenchJson<SubmitTurnBody>,
 ) -> Result<Response, WorkbenchApiError> {
+    let Path(session_id) = path_or_invalid(path)?;
     if body.prompt.trim().is_empty() || body.prompt.len() > MAX_PROMPT_BYTES {
         return Err(WorkbenchApiError::invalid_input());
     }
-    if body.skill_names.len() > 32
-        || body.skill_names.iter().any(|name| {
-            name.trim().is_empty() || name.len() > 128 || name.chars().any(char::is_control)
-        })
-    {
+    if body.skill_names.len() > 32 {
         return Err(WorkbenchApiError::invalid_input());
+    }
+    let mut skill_names = Vec::with_capacity(body.skill_names.len());
+    let mut seen_skills = HashSet::new();
+    for raw_name in &body.skill_names {
+        let parsed = SessionSkillName::new(raw_name.clone())
+            .map_err(|_| WorkbenchApiError::invalid_input())?;
+        if !seen_skills.insert(parsed.as_str().to_owned()) {
+            return Err(WorkbenchApiError::invalid_input());
+        }
+        skill_names.push(parsed.as_str().to_owned());
+    }
+    if body.subagent_preset.is_some() {
+        let subagents = state.app.subagent_config();
+        if !subagents.enabled
+            || (body.subagent_preset.as_deref() == Some("web_research")
+                && !subagents.research_enabled)
+        {
+            return Err(WorkbenchApiError::invalid_input());
+        }
     }
     let mut ingress = match body.subagent_preset.as_deref() {
         None => ingress,
@@ -375,12 +453,18 @@ pub(crate) async fn submit_turn(
         None => Uuid::new_v4().to_string(),
     };
     let (uuid, snapshot) = require_session(&state, &session_id).await?;
+    if snapshot.lifecycle_state == zen_agent_domain::SessionLifecycleState::Interrupted.as_str() {
+        return Err(WorkbenchApiError::conflict("session is interrupted"));
+    }
     if session_is_busy(snapshot.latest_task_lifecycle_state.as_deref()) {
         return Err(WorkbenchApiError::session_busy());
     }
     let canonical_session_id = uuid.to_string();
     {
-        let mut active = state.active_turns.lock().await;
+        let mut active = state
+            .active_turns
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         if !active.insert(canonical_session_id.clone()) {
             return Err(WorkbenchApiError::session_busy());
         }
@@ -389,12 +473,17 @@ pub(crate) async fn submit_turn(
         session_id: canonical_session_id.clone(),
         turn_id: Some(turn_id.clone()),
         prompt_text: body.prompt,
-        skill_names: body.skill_names,
+        skill_names,
     };
     let app = state.app.clone();
-    let state_for_task = state.clone();
     let session_id_for_task = canonical_session_id.clone();
-    state.tasks.spawn(async move {
+    let guard = ActiveTurnGuard {
+        state: state.clone(),
+        session_id: canonical_session_id.clone(),
+        turn_id: turn_id.clone(),
+    };
+    let handle = state.tasks.spawn(async move {
+        let _guard = guard;
         let result = app.session().submit_prompt_from_ingress(input, ingress).await;
         if let Err(error) = result {
             tracing::warn!(
@@ -403,12 +492,17 @@ pub(crate) async fn submit_turn(
                 "local workbench turn failed"
             );
         }
-        state_for_task
-            .active_turns
-            .lock()
-            .await
-            .remove(&session_id_for_task);
     });
+    let abort_handle = handle.abort_handle();
+    {
+        let mut aborts = state
+            .turn_aborts
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if !handle.is_finished() {
+            aborts.insert(turn_id.clone(), abort_handle);
+        }
+    }
     let body = json!({
         "schema_version": WORKBENCH_SCHEMA_VERSION,
         "session_id": canonical_session_id,
@@ -421,9 +515,10 @@ pub(crate) async fn submit_turn(
 
 pub(crate) async fn cancel_turn(
     State(state): State<WorkbenchState>,
-    Path((session_id, turn_id)): Path<(String, String)>,
+    path: Result<Path<(String, String)>, PathRejection>,
     WorkbenchOptionalJson(body): WorkbenchOptionalJson<CancelTurnBody>,
 ) -> Result<Json<Value>, WorkbenchApiError> {
+    let Path((session_id, turn_id)) = path_or_invalid(path)?;
     let (uuid, _) = require_session(&state, &session_id).await?;
     let turn_uuid = Uuid::parse_str(&turn_id).map_err(|_| WorkbenchApiError::invalid_input())?;
     let reason = body
@@ -463,9 +558,10 @@ pub(crate) async fn cancel_turn(
 
 pub(crate) async fn interrupt_session(
     State(state): State<WorkbenchState>,
-    Path(session_id): Path<String>,
+    path: Result<Path<String>, PathRejection>,
     WorkbenchOptionalJson(body): WorkbenchOptionalJson<EmptyBody>,
 ) -> Result<Json<Value>, WorkbenchApiError> {
+    let Path(session_id) = path_or_invalid(path)?;
     if body.is_some() {
         // Valid empty object body; any unknown field would already be rejected.
     }
@@ -488,9 +584,10 @@ pub(crate) async fn interrupt_session(
 
 pub(crate) async fn set_plan_mode(
     State(state): State<WorkbenchState>,
-    Path(session_id): Path<String>,
+    path: Result<Path<String>, PathRejection>,
     WorkbenchJson(body): WorkbenchJson<PlanModeBody>,
 ) -> Result<Json<Value>, WorkbenchApiError> {
+    let Path(session_id) = path_or_invalid(path)?;
     let (uuid, _) = require_session(&state, &session_id).await?;
     state
         .app
@@ -507,7 +604,7 @@ pub(crate) async fn set_plan_mode(
 #[cfg(test)]
 mod tests {
     use axum::http::Method;
-    use serde_json::{json, Value};
+    use serde_json::json;
 
     use super::super::test_support::{call, fixture};
 
@@ -564,6 +661,7 @@ mod tests {
             .iter()
             .find(|item| item["session_id"] == session_id.as_str())
             .expect("created session in list");
+        assert_eq!(item["title"], "workbench");
         assert_eq!(item["plan_mode"], false);
         assert!(item["runtime_event_count"].as_u64().is_some_and(|count| count >= 1));
 
@@ -702,6 +800,16 @@ mod tests {
         assert_eq!(status, 200);
         assert_eq!(detail["lifecycle_state"], "INTERRUPTED");
 
+        let (status, _, rejected) = call(
+            &router,
+            Method::POST,
+            &format!("/api/workbench/v1/sessions/{session_id}/turns"),
+            Some(&json!({"prompt": "hello"})),
+        )
+        .await;
+        assert_eq!(status, 409, "{rejected}");
+        assert_eq!(rejected["error"], "workbench.conflict");
+
         let (status, _, missing) = call(
             &router,
             Method::POST,
@@ -711,6 +819,90 @@ mod tests {
         .await;
         assert_eq!(status, 404, "{missing}");
         assert_eq!(missing["error"], "workbench.not_found");
+    }
+
+    #[tokio::test]
+    async fn submit_turn_validates_skill_names_and_cross_session_cancel_is_not_found() {
+        let (router, _app, _state) = fixture().await;
+        let session_id = create_session(&router).await;
+        for skill_names in [
+            json!(["bad skill"]),
+            json!(["../escape"]),
+            json!(["dup", "dup"]),
+        ] {
+            let (status, _, body) = call(
+                &router,
+                Method::POST,
+                &format!("/api/workbench/v1/sessions/{session_id}/turns"),
+                Some(&json!({"prompt": "hello", "skill_names": skill_names})),
+            )
+            .await;
+            assert_eq!(status, 400, "{body}");
+            assert_eq!(body["error"], "workbench.invalid_input");
+        }
+
+        let (status, _, accepted) = call(
+            &router,
+            Method::POST,
+            &format!("/api/workbench/v1/sessions/{session_id}/turns"),
+            Some(&json!({"prompt": "hello mismatch"})),
+        )
+        .await;
+        assert_eq!(status, 202, "{accepted}");
+        let turn_id = accepted["turn_id"].as_str().unwrap().to_owned();
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            let (_, _, detail) = call(
+                &router,
+                Method::GET,
+                &format!("/api/workbench/v1/sessions/{session_id}"),
+                None,
+            )
+            .await;
+            if detail["latest_task_lifecycle_state"] == "COMPLETED" {
+                break;
+            }
+            assert!(tokio::time::Instant::now() < deadline);
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+        let other_session = create_session(&router).await;
+        let (status, _, mismatch) = call(
+            &router,
+            Method::POST,
+            &format!(
+                "/api/workbench/v1/sessions/{other_session}/turns/{turn_id}/cancel"
+            ),
+            Some(&json!({})),
+        )
+        .await;
+        assert_eq!(status, 404, "{mismatch}");
+        assert_eq!(mismatch["error"], "workbench.not_found");
+    }
+
+    #[tokio::test]
+    async fn malformed_query_and_method_mismatch_use_workbench_error_envelope() {
+        let (router, _app, _state) = fixture().await;
+        let (status, _, body) = call(
+            &router,
+            Method::GET,
+            "/api/workbench/v1/sessions?limit=%ZZ",
+            None,
+        )
+        .await;
+        assert_eq!(status, 400, "{body}");
+        assert_eq!(body["schema_version"], "zen.workbench.error/v1");
+        assert_eq!(body["error"], "workbench.invalid_input");
+
+        let (status, _, body) = call(
+            &router,
+            Method::POST,
+            "/api/workbench/v1/capabilities",
+            Some(&json!({})),
+        )
+        .await;
+        assert_eq!(status, 405, "{body}");
+        assert_eq!(body["schema_version"], "zen.workbench.error/v1");
+        assert_eq!(body["error"], "workbench.method_not_allowed");
     }
 
     #[tokio::test]

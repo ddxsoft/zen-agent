@@ -3,7 +3,10 @@ use std::convert::Infallible;
 use std::time::Duration;
 
 use axum::{
-    extract::{Path, Query, State},
+    extract::{
+        rejection::{PathRejection, QueryRejection},
+        Path, Query, State,
+    },
     http::HeaderMap,
     response::{
         sse::{Event, KeepAlive, Sse},
@@ -12,6 +15,7 @@ use axum::{
 };
 use serde_json::{json, Value};
 use tokio::sync::{broadcast, mpsc};
+use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 use zen_agent_adapters::RuntimeEventNotice;
 
@@ -95,12 +99,26 @@ async fn recv_notice(
     }
 }
 
+async fn send_frame(
+    tx: &mpsc::Sender<Result<Event, Infallible>>,
+    shutdown: &CancellationToken,
+    frame: Event,
+) -> bool {
+    tokio::select! {
+        _ = tx.closed() => false,
+        _ = shutdown.cancelled() => false,
+        result = tx.send(Ok(frame)) => result.is_ok(),
+    }
+}
+
 pub(crate) async fn stream_session_events(
     State(state): State<WorkbenchState>,
-    Path(session_id): Path<String>,
-    Query(query): Query<Vec<(String, String)>>,
+    path: Result<Path<String>, PathRejection>,
+    query: Result<Query<Vec<(String, String)>>, QueryRejection>,
     headers: HeaderMap,
 ) -> Result<Response, WorkbenchApiError> {
+    let Path(session_id) = path.map_err(|_| WorkbenchApiError::invalid_input())?;
+    let Query(query) = query.map_err(|_| WorkbenchApiError::invalid_input())?;
     let (query_cursor, replay_limit) = parse_cursor_query(query)?;
     let last_event_id = parse_last_event_id(&headers)?;
     if let (Some(header_cursor), Some(query_cursor)) = (last_event_id, query_cursor) {
@@ -142,30 +160,34 @@ pub(crate) async fn stream_session_events(
                 .event("WatchCursorOutOfRange")
                 .json_data(envelope)
             {
-                let _ = tx.send(Ok(event)).await;
+                let _ = send_frame(&tx, &shutdown, event).await;
             }
             return;
         }
         let mut fallback = tokio::time::interval(Duration::from_millis(250));
         fallback.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
+            if shutdown.is_cancelled() || tx.is_closed() {
+                return;
+            }
             loop {
-                let events = match runner
-                    .list_runtime_events_after_bounded(
+                let events = tokio::select! {
+                    _ = tx.closed() => return,
+                    _ = shutdown.cancelled() => return,
+                    result = runner.list_runtime_events_after_bounded(
                         canonical_session_id.clone(),
                         cursor,
                         replay_limit,
-                    )
-                    .await
-                {
-                    Ok(events) => events,
-                    Err(error) => {
-                        tracing::warn!(
-                            session_id = %canonical_session_id,
-                            error = %error,
-                            "workbench event stream read failed"
-                        );
-                        return;
+                    ) => match result {
+                        Ok(events) => events,
+                        Err(error) => {
+                            tracing::warn!(
+                                session_id = %canonical_session_id,
+                                error = %error,
+                                "workbench event stream read failed"
+                            );
+                            return;
+                        }
                     }
                 };
                 let fetched = events.len();
@@ -191,7 +213,7 @@ pub(crate) async fn stream_session_events(
                     else {
                         continue;
                     };
-                    if tx.send(Ok(frame)).await.is_err() {
+                    if !send_frame(&tx, &shutdown, frame).await {
                         return;
                     }
                 }

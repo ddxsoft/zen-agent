@@ -34,12 +34,6 @@ pub(crate) async fn authorize(
     if !state.listen_address.ip().is_loopback() || !peer.ip().is_loopback() {
         return apply_security_headers(WorkbenchApiError::non_loopback_peer().into_response(), None);
     }
-    if query_contains_token(request.uri()) {
-        return apply_security_headers(
-            WorkbenchApiError::query_token_forbidden().into_response(),
-            None,
-        );
-    }
     if let Err(error) = validate_host(&state, request.headers(), request.uri()) {
         return apply_security_headers(error.into_response(), None);
     }
@@ -47,6 +41,12 @@ pub(crate) async fn authorize(
         Ok(origin) => origin,
         Err(error) => return apply_security_headers(error.into_response(), None),
     };
+    if query_contains_token(request.uri()) {
+        return apply_security_headers(
+            WorkbenchApiError::query_token_forbidden().into_response(),
+            cors_origin.as_deref(),
+        );
+    }
     if request.method() == Method::OPTIONS {
         let Some(origin) = cors_origin.as_deref() else {
             return apply_security_headers(
@@ -399,15 +399,59 @@ async fn rejects_query_token_with_400() {
         "bearer=abc",
         "bootstrap_token=abc",
         "TOKEN=abc",
+        "%74oken=abc",
     ] {
         let request = valid_request(
             Method::GET,
             &format!("/api/workbench/v1/probe?{query}"),
         );
-        let (status, _, body) = send(probe_router(state.clone()), request).await;
+        let (status, headers, body) = send(probe_router(state.clone()), request).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "query {query}: {body}");
         assert_eq!(body["error"], "workbench.query_token_forbidden");
+        assert_eq!(headers[header::ACCESS_CONTROL_ALLOW_ORIGIN], ALLOWED_ORIGIN);
     }
+}
+
+#[tokio::test]
+async fn accepts_loopback_host_aliases_and_ipv6_bindings() {
+    let state = test_state().await;
+    for host in [HOST, "localhost:54321", "LOCALHOST:54321"] {
+        let mut request = valid_request(Method::GET, "/api/workbench/v1/probe");
+        request
+            .headers_mut()
+            .insert(header::HOST, host.parse().unwrap());
+        let (status, _, body) = send(probe_router(state.clone()), request).await;
+        assert_eq!(status, StatusCode::OK, "host {host}: {body}");
+    }
+
+    let app = RuntimeTestBuilder::sqlite()
+        .build_app()
+        .await
+        .expect("test app");
+    let ipv6_state = WorkbenchState::new(
+        app,
+        WorkbenchConfig {
+            listen_address: "[::1]:54321".parse().unwrap(),
+            allowed_origins: vec![ALLOWED_ORIGIN.to_owned()],
+            max_sse_connections: 8,
+        },
+        TOKEN,
+    );
+    for host in ["[::1]:54321", "localhost:54321"] {
+        let mut request = valid_request(Method::GET, "/api/workbench/v1/probe");
+        request
+            .headers_mut()
+            .insert(header::HOST, host.parse().unwrap());
+        let (status, _, body) = send(probe_router(ipv6_state.clone()), request).await;
+        assert_eq!(status, StatusCode::OK, "host {host}: {body}");
+    }
+    let mut denied = valid_request(Method::GET, "/api/workbench/v1/probe");
+    denied
+        .headers_mut()
+        .insert(header::HOST, "127.0.0.1:54321".parse().unwrap());
+    let (status, _, body) = send(probe_router(ipv6_state), denied).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(body["error"], "workbench.host_denied");
 }
 
 #[tokio::test]

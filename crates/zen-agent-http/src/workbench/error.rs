@@ -163,6 +163,15 @@ pub async fn not_found() -> WorkbenchApiError {
     WorkbenchApiError::not_found()
 }
 
+pub async fn method_not_allowed() -> WorkbenchApiError {
+    WorkbenchApiError::new(
+        StatusCode::METHOD_NOT_ALLOWED,
+        "workbench.method_not_allowed",
+        "HTTP method is not allowed for this workbench route",
+        false,
+    )
+}
+
 pub struct WorkbenchJson<T>(pub T);
 
 pub struct WorkbenchOptionalJson<T>(pub Option<T>);
