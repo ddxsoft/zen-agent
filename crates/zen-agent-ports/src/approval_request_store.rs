@@ -38,15 +38,6 @@ pub trait LegacyApprovalHistoryReader: Send + Sync {
         profile_id: &str,
     ) -> Result<Vec<RememberedApprovalDecision>>;
 
-    async fn revoke_remembered_approval_decision(
-        &self,
-        profile_id: &str,
-        remembered_approval_id: &str,
-    ) -> Result<bool> {
-        let _ = (profile_id, remembered_approval_id);
-        Ok(false)
-    }
-
     async fn list_fail_closed_denied_approvals_needing_completion(
         &self,
         limit: usize,
@@ -56,6 +47,17 @@ pub trait LegacyApprovalHistoryReader: Send + Sync {
         &self,
         limit: usize,
     ) -> Result<Vec<ApprovalRequestRecord>>;
+}
+
+/// Explicit revoker for legacy remembered approval decisions. Kept separate
+/// from the read-only history reader so revocation is epoch-aware and auditable.
+#[async_trait]
+pub trait RememberedApprovalRevokerPort: Send + Sync {
+    async fn revoke_remembered_approval_decision(
+        &self,
+        profile_id: &str,
+        remembered_approval_id: &str,
+    ) -> Result<bool>;
 }
 
 #[async_trait]

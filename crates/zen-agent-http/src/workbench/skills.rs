@@ -11,9 +11,9 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use zen_agent_app::{
     ConfirmSkillUseRequest, DetachSessionSkillRequest, GetSessionSkillStateRequest,
-    ListSkillCatalogRequest, PrepareSkillUseRequest, SessionSkillAttachmentServiceError,
-    SessionSkillAttachmentServiceErrorKind, SessionSkillOperatorSource, SkillUsageError,
-    SkillUsageErrorKind, SkillUseOutcome,
+    GetSessionSkillUsageRequest, ListSkillCatalogRequest, PrepareSkillUseRequest,
+    SessionSkillAttachmentServiceError, SessionSkillAttachmentServiceErrorKind,
+    SessionSkillOperatorSource, SkillUsageError, SkillUsageErrorKind, SkillUseOutcome,
 };
 use zen_agent_domain::WorkspaceId;
 
@@ -115,7 +115,8 @@ pub(crate) async fn catalog(
     let refresh = parse_bool_flag(query.get("refresh"))?;
     let workspace = match query.get("workspace_id") {
         Some(workspace_id)
-            if !workspace_id.trim().is_empty()
+            if workspace_id.trim() == workspace_id
+                && !workspace_id.is_empty()
                 && workspace_id.len() <= 128
                 && !workspace_id.chars().any(char::is_control) =>
         {
@@ -163,8 +164,21 @@ pub(crate) async fn list_session_skills(
     let Path(session_id) = path.map_err(|_| WorkbenchApiError::invalid_input())?;
     let Query(params) = query.map_err(|_| WorkbenchApiError::invalid_input())?;
     let query = parse_query_keys(params, &["refresh"])?;
-    let _refresh = parse_bool_flag(query.get("refresh"))?;
+    let refresh = parse_bool_flag(query.get("refresh"))?;
     let (uuid, _) = require_session(&state, &session_id).await?;
+    if refresh {
+        state
+            .app
+            .extensions()
+            .get_session_skill_usage(GetSessionSkillUsageRequest {
+                session_id: uuid.to_string(),
+                page_size: 1,
+                page_token: None,
+                refresh: true,
+            })
+            .await
+            .map_err(map_usage_error)?;
+    }
     let snapshot = state
         .app
         .extensions()
@@ -195,8 +209,7 @@ pub(crate) struct ConfirmSkillBody {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct StageSkillBody {
-    #[serde(default)]
-    stage: Option<String>,
+    stage: Value,
     expected_revision: u64,
 }
 
@@ -204,6 +217,23 @@ fn validate_skill_name(raw: &str) -> Result<String, WorkbenchApiError> {
     let parsed = zen_agent_domain::SessionSkillName::new(raw)
         .map_err(|_| WorkbenchApiError::invalid_input())?;
     Ok(parsed.as_str().to_owned())
+}
+
+fn validate_detach_skill_name(raw: &str) -> Result<String, WorkbenchApiError> {
+    if raw.is_empty()
+        || raw.trim() != raw
+        || raw.len() > 128
+        || raw.chars().any(char::is_control)
+    {
+        return Err(WorkbenchApiError::invalid_input());
+    }
+    if zen_agent_domain::SessionSkillName::new(raw).is_ok()
+        || zen_agent_domain::SessionSkillName::from_stored_name(raw.to_owned()).is_ok()
+    {
+        Ok(raw.to_owned())
+    } else {
+        Err(WorkbenchApiError::invalid_input())
+    }
 }
 
 pub(crate) async fn prepare_skill(
@@ -284,7 +314,7 @@ pub(crate) async fn detach_skill(
         .ok_or_else(WorkbenchApiError::invalid_input)?
         .parse::<u64>()
         .map_err(|_| WorkbenchApiError::invalid_input())?;
-    let skill_name = validate_skill_name(&skill_name)?;
+    let skill_name = validate_detach_skill_name(&skill_name)?;
     let (uuid, _) = require_session(&state, &session_id).await?;
     let mutation = state
         .app
@@ -317,18 +347,23 @@ pub(crate) async fn set_skill_stage(
     >,
 ) -> Result<Json<Value>, WorkbenchApiError> {
     let Path(session_id) = path.map_err(|_| WorkbenchApiError::invalid_input())?;
-    if let Some(stage) = &body.stage {
-        if stage.trim().is_empty() {
-            return Err(WorkbenchApiError::invalid_input());
+    let stage = match body.stage {
+        Value::Null => None,
+        Value::String(value) => {
+            if value.trim().is_empty() {
+                return Err(WorkbenchApiError::invalid_input());
+            }
+            Some(value)
         }
-    }
+        _ => return Err(WorkbenchApiError::invalid_input()),
+    };
     let (uuid, _) = require_session(&state, &session_id).await?;
     let mutation = state
         .app
         .extensions()
         .set_session_skill_stage(
             uuid.to_string(),
-            body.stage,
+            stage,
             body.expected_revision,
         )
         .await

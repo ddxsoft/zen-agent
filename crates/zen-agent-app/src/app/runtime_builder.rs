@@ -2533,6 +2533,7 @@ pub(crate) struct CoreRuntimeRepos {
     pub task_events: Arc<dyn TaskEventStorePort>,
     pub tool_calls: Arc<dyn ToolCallStorePort>,
     pub approvals: Arc<dyn LegacyApprovalHistoryReader>,
+    pub remembered_approval_revoker: Arc<dyn zen_agent_ports::RememberedApprovalRevokerPort>,
     pub background_jobs: Arc<dyn BackgroundJobStorePort>,
     pub budget: Arc<dyn BudgetLedgerPort>,
 }
@@ -2588,9 +2589,12 @@ pub(crate) struct StorageRepos {
 impl StorageRepos {
     pub(crate) fn from_sqlite_store(store: &SqliteRuntimeStateStore) -> Self {
         let shared = Arc::new(store.clone());
-        let approvals: Arc<dyn LegacyApprovalHistoryReader> = Arc::new(
+        let legacy_history = Arc::new(
             zen_agent_adapters::SqliteLegacyApprovalHistory::from_store(store),
         );
+        let approvals: Arc<dyn LegacyApprovalHistoryReader> = legacy_history.clone();
+        let remembered_approval_revoker:
+            Arc<dyn zen_agent_ports::RememberedApprovalRevokerPort> = legacy_history;
         Self {
             core: CoreRuntimeRepos {
                 sessions: shared.clone(),
@@ -2601,6 +2605,7 @@ impl StorageRepos {
                 task_events: shared.clone(),
                 tool_calls: shared.clone(),
                 approvals,
+                remembered_approval_revoker,
                 background_jobs: shared.clone(),
                 budget: shared.clone(),
             },

@@ -271,6 +271,15 @@ impl TaskService {
         &self,
         approval_request_id: String,
     ) -> Result<Option<ApprovalRequestSnapshot>> {
+        self.get_approval_request_with_events(approval_request_id, None)
+            .await
+    }
+
+    async fn get_approval_request_with_events(
+        &self,
+        approval_request_id: String,
+        preloaded_events: Option<&[zen_agent_domain::RuntimeEventRecord]>,
+    ) -> Result<Option<ApprovalRequestSnapshot>> {
         if let Some(policy) = &self.deps.policy_tool_approvals {
             let request_id =
                 zen_agent_domain::ScopedApprovalRequestId::parse(&approval_request_id)?;
@@ -296,24 +305,50 @@ impl TaskService {
                         }
                     }
                 }
-                if record.tool_name == "native.shell.run" || record.tool_name.starts_with("native.shell.run:") {
-                    let events = self.deps.journal.list(&record.session_id).await?;
+                if record.tool_name == "native.shell.run"
+                    || record.tool_name.starts_with("native.shell.run:")
+                {
+                    if let Ok(shape) = serde_json::from_str::<serde_json::Value>(
+                        &record.summary.execution_summary.argument_shape_json,
+                    ) {
+                        projection.cwd_relative = shape
+                            .get("cwd_relative")
+                            .and_then(serde_json::Value::as_str)
+                            .map(str::to_owned);
+                        projection.classification = shape
+                            .get("classification")
+                            .and_then(serde_json::Value::as_str)
+                            .map(str::to_owned);
+                        projection.execpolicy_family = shape
+                            .get("execpolicy_family")
+                            .and_then(serde_json::Value::as_str)
+                            .map(str::to_owned);
+                        projection.execpolicy_digest = shape
+                            .get("execpolicy_digest")
+                            .and_then(serde_json::Value::as_str)
+                            .map(str::to_owned);
+                        projection.policy_revision = shape
+                            .get("policy_revision")
+                            .and_then(serde_json::Value::as_str)
+                            .map(str::to_owned)
+                            .or(projection.policy_revision);
+                    }
+                    let owned_events;
+                    let events = match preloaded_events {
+                        Some(events) => events,
+                        None => {
+                            owned_events = self.deps.journal.list(&record.session_id).await?;
+                            &owned_events
+                        }
+                    };
                     if let Some(command) = matching_shell_approval_command(
-                        &events,
+                        events,
                         &approval_request_id,
                         &projection.task_id,
                         &record.session_id,
                         &record.turn_id,
                         &record.tool_call_id,
                     ) {
-                        let (cwd_relative, classification, execpolicy_family, execpolicy_digest) =
-                            crate::task::workflow::approvals::parse_shell_approval_metadata(
-                                &command,
-                            );
-                        projection.cwd_relative = cwd_relative;
-                        projection.classification = classification;
-                        projection.execpolicy_family = execpolicy_family;
-                        projection.execpolicy_digest = execpolicy_digest;
                         projection.safety_context = Some(ApprovalSafetyContext {
                             command: Some(command),
                             path: None,
@@ -356,7 +391,8 @@ impl TaskService {
                 approval_ids.push(id);
             }
         };
-        for event in self.deps.journal.list(&session_uuid).await? {
+        let events = self.deps.journal.list(&session_uuid).await?;
+        for event in &events {
             if !matches!(
                 event.event_kind,
                 zen_agent_domain::RuntimeEventKind::ApprovalRequired
@@ -385,8 +421,20 @@ impl TaskService {
         let canonical_session_id = session_uuid.0.to_string();
         let mut snapshots = Vec::new();
         for approval_id in approval_ids {
-            let Some(snapshot) = self.get_approval_request(approval_id).await? else {
-                continue;
+            let snapshot = match self
+                .get_approval_request_with_events(approval_id.clone(), Some(&events))
+                .await
+            {
+                Ok(Some(snapshot)) => snapshot,
+                Ok(None) => continue,
+                Err(error) => {
+                    tracing::debug!(
+                        approval_request_id = %approval_id,
+                        error = %error,
+                        "skipping malformed approval history entry"
+                    );
+                    continue;
+                }
             };
             if snapshot.session_id != canonical_session_id {
                 continue;
@@ -396,11 +444,26 @@ impl TaskService {
             }
             snapshots.push(snapshot);
         }
+        let timestamp = |value: &str| {
+            time::OffsetDateTime::parse(
+                value,
+                &time::format_description::well_known::Rfc3339,
+            )
+            .ok()
+        };
         snapshots.sort_by(|left, right| {
-            right
-                .updated_at
-                .cmp(&left.updated_at)
-                .then_with(|| right.approval_request_id.cmp(&left.approval_request_id))
+            match (
+                timestamp(&left.updated_at),
+                timestamp(&right.updated_at),
+            ) {
+                (Some(left_time), Some(right_time)) => right_time
+                    .cmp(&left_time)
+                    .then_with(|| right.approval_request_id.cmp(&left.approval_request_id)),
+                _ => right
+                    .updated_at
+                    .cmp(&left.updated_at)
+                    .then_with(|| right.approval_request_id.cmp(&left.approval_request_id)),
+            }
         });
         Ok(snapshots)
     }
@@ -432,11 +495,19 @@ impl TaskService {
         &self,
         remembered_approval_id: String,
     ) -> Result<bool> {
-        if remembered_approval_id.trim().is_empty() || remembered_approval_id.len() > 256 {
+        if remembered_approval_id.trim().is_empty()
+            || remembered_approval_id.trim() != remembered_approval_id
+            || remembered_approval_id.len() > 256
+            || remembered_approval_id.chars().any(char::is_control)
+        {
             bail!("approval.remembered.invalid_id");
         }
-        self.deps
-            .approvals
+        let revoker = self
+            .deps
+            .remembered_approval_revoker
+            .as_ref()
+            .ok_or_else(|| anyhow!("approval.remembered.revoker_unavailable"))?;
+        revoker
             .revoke_remembered_approval_decision(
                 &self.deps.local_approval_profile_id,
                 &remembered_approval_id,

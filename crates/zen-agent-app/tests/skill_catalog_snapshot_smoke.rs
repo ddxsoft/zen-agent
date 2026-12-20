@@ -562,3 +562,13 @@ fn representative_entry_input() -> SkillCatalogEntrySnapshotInput {
         human_summary: "Release notes needs lifecycle review.".to_owned(),
     }
 }
+
+#[test]
+fn catalog_snapshot_rejects_forbidden_new_metadata_fields() {
+    let mut version = representative_entry_input();
+    version.package_version = Some("/etc/passwd".to_owned());
+    assert!(build_skill_catalog_entry_snapshot(version).is_err());
+    let mut stage = representative_entry_input();
+    stage.stages = vec!["/etc/passwd".to_owned()];
+    assert!(build_skill_catalog_entry_snapshot(stage).is_err());
+}

@@ -89,6 +89,7 @@ impl RuntimeServices {
             tasks: repos.core.tasks.clone(),
             task_events: repos.core.task_events.clone(),
             approvals: repos.core.approvals.clone(),
+            remembered_approval_revoker: Some(repos.core.remembered_approval_revoker.clone()),
             scoped_approvals: options.scoped_approval_handoff.clone(),
             policy_tool_approvals: options.policy_tool_approval_handoff.clone(),
             sandbox_process_bridge: options.sandbox_process_bridge.clone(),

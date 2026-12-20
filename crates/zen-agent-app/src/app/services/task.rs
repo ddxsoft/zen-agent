@@ -86,6 +86,8 @@ pub(crate) struct TaskServiceDeps {
     pub tasks: Arc<dyn TaskStorePort>,
     pub task_events: Arc<dyn TaskEventStorePort>,
     pub approvals: Arc<dyn LegacyApprovalHistoryReader>,
+    pub remembered_approval_revoker:
+        Option<Arc<dyn zen_agent_ports::RememberedApprovalRevokerPort>>,
     pub scoped_approvals: Option<Arc<ScopedApprovalHandoff>>,
     pub policy_tool_approvals: Option<Arc<PolicyToolApprovalHandoff>>,
     pub sandbox_process_bridge: Option<Arc<SandboxProcessBridge>>,

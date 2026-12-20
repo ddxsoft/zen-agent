@@ -176,24 +176,3 @@ pub(crate) fn parse_approval_prompt(prompt_text: &str) -> Option<String> {
         .map(ToOwned::to_owned)
 }
 
-pub(crate) fn parse_shell_approval_metadata(
-    command: &str,
-) -> (Option<String>, Option<String>, Option<String>, Option<String>) {
-    fn bracket_value(command: &str, marker: &str) -> Option<String> {
-        let start = command.find(marker)? + marker.len();
-        let value = command[start..].split(']').next()?.trim();
-        (!value.is_empty()).then(|| value.to_owned())
-    }
-    let cwd_relative = bracket_value(command, "[cwd_relative: ");
-    let classification = bracket_value(command, "[classification: ")
-        .and_then(|value| value.split_whitespace().next().map(str::to_owned));
-    let execpolicy_family = bracket_value(command, "(execpolicy: ")
-        .and_then(|value| value.strip_suffix(')').map(str::to_owned));
-    let execpolicy_digest = bracket_value(command, "[execpolicy_digest: ");
-    (
-        cwd_relative,
-        classification,
-        execpolicy_family,
-        execpolicy_digest,
-    )
-}

@@ -316,6 +316,53 @@ impl ToolService {
             prepared.execpolicy_family.as_deref(),
             execpolicy_digest.as_ref(),
         );
+        let classification = if prepared.execpolicy_family.is_some() {
+            "read"
+        } else if prepared
+            .plan
+            .risk()
+            .classes()
+            .contains(&zen_agent_domain::RiskClass::WorkspaceWrite)
+        {
+            "write"
+        } else {
+            "opaque"
+        };
+        let mut argument_shape = serde_json::Map::new();
+        argument_shape.insert(
+            "execution_plan_digest".to_owned(),
+            serde_json::json!(prepared.plan.execution_plan_digest().as_str()),
+        );
+        argument_shape.insert(
+            "cwd_relative".to_owned(),
+            serde_json::json!(
+                crate::app::opaque_shell_admission::opaque_shell_cwd_relative(
+                    &tool_prompt.input_json
+                )
+                .unwrap_or_else(|| ".".to_owned())
+            ),
+        );
+        argument_shape.insert(
+            "classification".to_owned(),
+            serde_json::json!(classification),
+        );
+        if let Some(family) = prepared.execpolicy_family.as_deref() {
+            argument_shape.insert("execpolicy_family".to_owned(), serde_json::json!(family));
+            if let Some(digest) = execpolicy_digest.as_ref() {
+                argument_shape.insert(
+                    "execpolicy_digest".to_owned(),
+                    serde_json::json!(digest.as_str()),
+                );
+            }
+        }
+        let execution_summary_override = zen_agent_domain::RedactedApprovalSummary::new(
+            prepared.plan.tool_name(),
+            serde_json::Value::Object(argument_shape).to_string(),
+            "[]",
+            "{}",
+            "{}",
+            "{}",
+        )?;
         let reusable_candidate = prepared.reusable_candidate;
         let reusable_coverage = prepared.reusable_coverage;
         let admission = handoff
@@ -334,7 +381,7 @@ impl ToolService {
                     completion_mode: completion_mode.to_owned(),
                     sandbox_profile_name: sandbox_profile_name.to_owned(),
                     estimated_tool_units,
-                    execution_summary_override: None,
+                    execution_summary_override: Some(execution_summary_override),
                     reusable_candidate,
                     reusable_coverage,
                     now,

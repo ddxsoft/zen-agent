@@ -627,6 +627,10 @@ fn validate_entry_snapshot_input(
     validate_text("description", &input.description)?;
     validate_text("category", &input.category)?;
     validate_texts("tag", &input.tags)?;
+    validate_optional_text("package version", input.package_version.as_deref())?;
+    validate_optional_text("manifest sha256", input.manifest_sha256.as_deref())?;
+    validate_texts("skill stage", &input.stages)?;
+    validate_optional_text("exclusive group", input.exclusive_group.as_deref())?;
     validate_text("runtime state", &input.runtime_state)?;
     validate_text("diagnostics posture", &input.diagnostics.posture)?;
     validate_optional_text(

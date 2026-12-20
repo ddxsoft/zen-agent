@@ -108,6 +108,7 @@ pub use approval_authority_store::{
 };
 pub use approval_request_store::{
     ApprovalRequestStorePort, ApprovalResolutionAttempt, LegacyApprovalHistoryReader,
+    RememberedApprovalRevokerPort,
 };
 pub use autonomy_store::AutonomyStorePort;
 pub use background_job_store::{

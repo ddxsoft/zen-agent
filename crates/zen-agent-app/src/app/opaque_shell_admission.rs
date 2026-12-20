@@ -89,6 +89,12 @@ pub(crate) fn opaque_shell_display_command(input_json: &str) -> Option<String> {
     }
 }
 
+pub(crate) fn opaque_shell_cwd_relative(input_json: &str) -> Option<String> {
+    parse_shell_input(input_json)
+        .ok()
+        .map(|input| input.normalized_cwd)
+}
+
 pub(crate) fn shell_approval_display_command(
     input_json: &str,
     execpolicy_family: Option<&str>,
