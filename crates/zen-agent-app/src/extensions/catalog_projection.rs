@@ -437,6 +437,10 @@ pub(crate) fn assemble_skill_catalog_projection_with_environment(
             description: package.metadata.description.clone(),
             category: package.metadata.category.clone(),
             tags: package.metadata.tags.clone(),
+            package_version: Some(package.metadata.version.clone()),
+            manifest_sha256: package.source.manifest_sha256.clone(),
+            stages: package.conditions.stages.clone(),
+            exclusive_group: package.conditions.exclusive_group.clone(),
             format: package.format.clone(),
             runtime_state: if package_disabled {
                 "disabled"

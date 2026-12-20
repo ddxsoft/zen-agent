@@ -10,8 +10,8 @@ use std::net::SocketAddr;
 use std::pin::Pin;
 use std::sync::Arc;
 use zen_agent_adapters::{
-    InMemoryProtectedSecretBackend, ProtectedProgramSecretResolver, SqliteRuntimeStateStore,
-    StubChatModel,
+    FilesystemSkillCatalog, InMemoryProtectedSecretBackend, ProtectedProgramSecretResolver,
+    SqliteRuntimeStateStore, StubChatModel,
 };
 use zen_agent_app::{
     LocalWorkbenchAuthProof, RuntimeBuilder, RuntimeTestBuilder, SandboxRuntimeBootstrapConfig,
@@ -70,6 +70,50 @@ pub(crate) fn router_for_app(app: ZenAgentApp) -> Router {
         TOKEN,
     );
     router(state)
+}
+
+pub(crate) async fn fixture_with_skill_catalog(
+) -> (Router, ZenAgentApp, WorkbenchState, tempfile::TempDir) {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let workspace = dir.path().join("workspace");
+    let profile = dir.path().join("profile");
+    let skills_dir = workspace.join("skills");
+    let package = skills_dir.join("skill.workbench");
+    std::fs::create_dir_all(&package).expect("skill package");
+    std::fs::create_dir_all(profile.join("skills")).expect("profile skills");
+    std::fs::write(
+        package.join("SKILL.md"),
+        "---\nname: skill.workbench\ndescription: Workbench fixture skill.\nversion: 1.2.3\ncategory: test\nstages:\n  - review\n  - plan\nexclusive_group: workflow\n---\nSafe instructions.\n",
+    )
+    .expect("skill file");
+    let catalog = FilesystemSkillCatalog::new(profile.join("skills"), skills_dir);
+    let app = RuntimeBuilder::sqlite_defaults()
+        .with_database_url(format!(
+            "sqlite://{}",
+            dir.path().join("runtime.sqlite3").display()
+        ))
+        .with_workspace_root(workspace)
+        .with_skill_daily_use_ui_enabled(true)
+        .with_skill_proposal_creation_enabled(true)
+        .with_session_skill_prompt_inheritance_enabled(true)
+        .build_with_chat_model_and_extension_catalog(StubChatModel, catalog)
+        .await
+        .expect("skill runtime app");
+    let state = WorkbenchState::new(
+        app.clone(),
+        WorkbenchConfig {
+            listen_address: HOST.parse::<SocketAddr>().unwrap(),
+            allowed_origins: vec![
+                ALLOWED_ORIGIN.to_owned(),
+                "http://localhost:5173".to_owned(),
+                "tauri://localhost".to_owned(),
+            ],
+            max_sse_connections: 8,
+        },
+        TOKEN,
+    );
+    let router = router(state.clone());
+    (router, app, state, dir)
 }
 
 pub(crate) async fn fixture_with_shell_approval(

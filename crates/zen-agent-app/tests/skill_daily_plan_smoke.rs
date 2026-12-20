@@ -234,6 +234,10 @@ fn catalog_entry(
         },
         availability_input,
         shadowed_sources: vec![],
+        package_version: None,
+        manifest_sha256: None,
+        stages: Vec::new(),
+        exclusive_group: None,
         human_summary: format!("{display_name} is ready."),
     })
     .unwrap()

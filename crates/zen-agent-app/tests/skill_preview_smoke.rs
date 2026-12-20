@@ -421,6 +421,10 @@ fn entry(package: &SkillPackageDescriptor) -> Result<SkillCatalogEntrySnapshot> 
                 ..SkillAvailabilityEvaluationInput::default()
             },
             shadowed_sources: vec![],
+            package_version: None,
+            manifest_sha256: None,
+            stages: Vec::new(),
+            exclusive_group: None,
             human_summary: "Structured metadata only.".to_owned(),
         })
         .unwrap_or_else(|error| panic!("preview catalog fixture rejected field {}", error.field())),

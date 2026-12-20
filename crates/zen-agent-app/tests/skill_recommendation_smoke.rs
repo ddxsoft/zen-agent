@@ -244,6 +244,10 @@ fn evaluator_ranks_by_final_score_so_effectiveness_feedback_reorders_close_match
             },
             availability_input: SkillAvailabilityEvaluationInput::default(),
             shadowed_sources: vec![],
+            package_version: None,
+            manifest_sha256: None,
+            stages: Vec::new(),
+            exclusive_group: None,
             human_summary: "Review helper.".to_owned(),
         })
         .unwrap()
@@ -644,6 +648,10 @@ fn recommendation_entry(
         },
         availability_input,
         shadowed_sources: vec![],
+        package_version: None,
+        manifest_sha256: None,
+        stages: Vec::new(),
+        exclusive_group: None,
         human_summary: format!("{display_name} is available."),
     })
     .unwrap()
@@ -698,6 +706,10 @@ fn recommendation_entry_without_service_feedback(
         },
         availability_input: SkillAvailabilityEvaluationInput::default(),
         shadowed_sources: vec![],
+        package_version: None,
+        manifest_sha256: None,
+        stages: Vec::new(),
+        exclusive_group: None,
         human_summary: "Rust Review is available.".to_owned(),
     })
     .unwrap()

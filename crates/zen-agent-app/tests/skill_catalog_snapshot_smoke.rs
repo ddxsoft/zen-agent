@@ -64,6 +64,10 @@ fn catalog_snapshot_exposes_only_allowlisted_summaries() {
             root_label: "profile-skills".to_owned(),
             relative_package_path: Some("skills/legacy-release-notes".to_owned()),
         }],
+        package_version: None,
+        manifest_sha256: None,
+        stages: Vec::new(),
+        exclusive_group: None,
         human_summary: "Release notes has a shadowed source.".to_owned(),
     })
     .unwrap();
@@ -551,6 +555,10 @@ fn representative_entry_input() -> SkillCatalogEntrySnapshotInput {
         },
         availability_input: SkillAvailabilityEvaluationInput::default(),
         shadowed_sources: vec![],
+        package_version: None,
+        manifest_sha256: None,
+        stages: Vec::new(),
+        exclusive_group: None,
         human_summary: "Release notes needs lifecycle review.".to_owned(),
     }
 }

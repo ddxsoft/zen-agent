@@ -25,6 +25,7 @@ pub mod auth;
 pub mod error;
 pub mod events;
 pub mod sessions;
+pub mod skills;
 #[cfg(test)]
 pub(crate) mod test_support;
 
@@ -183,6 +184,30 @@ pub fn router(state: WorkbenchState) -> Router {
         .route(
             "/api/workbench/v1/sessions/:id/interaction/:interaction_id/resolve",
             post(approvals::resolve_interaction),
+        )
+        .route(
+            "/api/workbench/v1/skills/catalog",
+            get(skills::catalog),
+        )
+        .route(
+            "/api/workbench/v1/sessions/:id/skills",
+            get(skills::list_session_skills),
+        )
+        .route(
+            "/api/workbench/v1/sessions/:id/skills/prepare",
+            post(skills::prepare_skill),
+        )
+        .route(
+            "/api/workbench/v1/sessions/:id/skills/confirm",
+            post(skills::confirm_skill),
+        )
+        .route(
+            "/api/workbench/v1/sessions/:id/skills/stage",
+            put(skills::set_skill_stage),
+        )
+        .route(
+            "/api/workbench/v1/sessions/:id/skills/:skill_name",
+            delete(skills::detach_skill),
         )
         .fallback(error::not_found)
         .method_not_allowed_fallback(error::method_not_allowed)

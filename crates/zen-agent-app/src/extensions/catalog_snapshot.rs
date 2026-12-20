@@ -308,6 +308,10 @@ pub struct SkillCatalogEntrySnapshot {
     description: String,
     category: String,
     tags: Vec<String>,
+    package_version: Option<String>,
+    manifest_sha256: Option<String>,
+    stages: Vec<String>,
+    exclusive_group: Option<String>,
     format: SkillPackageFormat,
     runtime_state: String,
     scan_verdict: SkillPackageScanVerdict,
@@ -337,6 +341,18 @@ impl SkillCatalogEntrySnapshot {
     }
     pub fn tags(&self) -> &[String] {
         &self.tags
+    }
+    pub fn package_version(&self) -> Option<&str> {
+        self.package_version.as_deref()
+    }
+    pub fn manifest_sha256(&self) -> Option<&str> {
+        self.manifest_sha256.as_deref()
+    }
+    pub fn stages(&self) -> &[String] {
+        &self.stages
+    }
+    pub fn exclusive_group(&self) -> Option<&str> {
+        self.exclusive_group.as_deref()
     }
     pub fn format(&self) -> &SkillPackageFormat {
         &self.format
@@ -395,6 +411,10 @@ pub struct SkillCatalogEntrySnapshotInput {
     pub description: String,
     pub category: String,
     pub tags: Vec<String>,
+    pub package_version: Option<String>,
+    pub manifest_sha256: Option<String>,
+    pub stages: Vec<String>,
+    pub exclusive_group: Option<String>,
     pub format: SkillPackageFormat,
     pub runtime_state: String,
     pub scan_verdict: SkillPackageScanVerdict,
@@ -434,6 +454,10 @@ pub fn build_skill_catalog_entry_snapshot(
         description: input.description,
         category: input.category,
         tags: input.tags,
+        package_version: input.package_version,
+        manifest_sha256: input.manifest_sha256,
+        stages: input.stages,
+        exclusive_group: input.exclusive_group,
         format: input.format,
         runtime_state: input.runtime_state,
         scan_verdict: input.scan_verdict,
