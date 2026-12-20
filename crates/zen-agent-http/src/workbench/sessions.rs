@@ -636,8 +636,7 @@ mod tests {
         );
 
         let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
-        let mut transcript = Value::Null;
-        loop {
+        let transcript = loop {
             let (status, _, body) = call(
                 &router,
                 Method::GET,
@@ -653,14 +652,13 @@ mod tests {
                 })
             });
             if has_assistant {
-                transcript = body;
-                break;
+                break body;
             }
             if tokio::time::Instant::now() >= deadline {
                 panic!("assistant response did not arrive: {body}");
             }
             tokio::time::sleep(std::time::Duration::from_millis(25)).await;
-        }
+        };
         assert!(transcript["runtime_event_count"].as_u64().unwrap() >= 3);
     }
 

@@ -13,8 +13,15 @@ use tokio_util::task::TaskTracker;
 use zeroize::Zeroizing;
 use zen_agent_app::ZenAgentApp;
 
+pub type WorkbenchEventNotifier = Arc<
+    dyn Fn() -> tokio::sync::broadcast::Receiver<zen_agent_adapters::RuntimeEventNotice>
+        + Send
+        + Sync,
+>;
+
 pub mod auth;
 pub mod error;
+pub mod events;
 pub mod sessions;
 #[cfg(test)]
 pub(crate) mod test_support;
@@ -37,6 +44,7 @@ pub struct WorkbenchState {
     pub(crate) shutdown: CancellationToken,
     pub(crate) tasks: TaskTracker,
     pub(crate) active_turns: Arc<Mutex<HashSet<String>>>,
+    pub(crate) event_notifier: Option<WorkbenchEventNotifier>,
 }
 
 impl WorkbenchState {
@@ -57,7 +65,13 @@ impl WorkbenchState {
             shutdown: CancellationToken::new(),
             tasks: TaskTracker::new(),
             active_turns: Arc::new(Mutex::new(HashSet::new())),
+            event_notifier: None,
         }
+    }
+
+    pub fn with_event_notifier(mut self, notifier: WorkbenchEventNotifier) -> Self {
+        self.event_notifier = Some(notifier);
+        self
     }
 
     pub fn shutdown_token(&self) -> CancellationToken {
@@ -98,6 +112,10 @@ pub fn router(state: WorkbenchState) -> Router {
         .route(
             "/api/workbench/v1/sessions/:id/plan-mode",
             put(sessions::set_plan_mode),
+        )
+        .route(
+            "/api/workbench/v1/sessions/:id/events",
+            get(events::stream_session_events),
         )
         .fallback(error::not_found)
         .layer(middleware::from_fn_with_state(state.clone(), auth::authorize))

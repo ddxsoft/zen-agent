@@ -1737,6 +1737,7 @@ where
                 &wb.allowed_origins,
                 &token,
             )?;
+            let provider_profiles_for_workbench = grpc.provider_profiles.clone();
             let wb_state = zen_agent_http::workbench::WorkbenchState::new(
                 grpc.app.clone(),
                 zen_agent_http::workbench::WorkbenchConfig {
@@ -1745,7 +1746,10 @@ where
                     max_sse_connections: wb.max_sse_connections,
                 },
                 token.as_str(),
-            );
+            )
+            .with_event_notifier(Arc::new(move || {
+                provider_profiles_for_workbench.subscribe_runtime_events()
+            }));
             let service = zen_agent_http::workbench::router(wb_state.clone())
                 .into_make_service_with_connect_info::<std::net::SocketAddr>();
             let stop = stopping.clone();
