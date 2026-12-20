@@ -6433,9 +6433,11 @@ dependencies = [
  "ed25519-dalek",
  "http",
  "jsonwebtoken",
+ "libc",
  "prost",
  "prost-types",
  "reqwest",
+ "ring",
  "serde",
  "serde_json",
  "sha2",
@@ -6466,6 +6468,7 @@ dependencies = [
  "zen-agent-ports",
  "zen-agent-proto",
  "zen-agent-service",
+ "zeroize",
 ]
 
 [[package]]

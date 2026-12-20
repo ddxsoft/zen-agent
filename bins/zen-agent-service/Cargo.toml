@@ -33,6 +33,9 @@ url.workspace = true
 async-trait.workspace = true
 axum.workspace = true
 tokio-util.workspace = true
+ring.workspace = true
+zeroize.workspace = true
+libc.workspace = true
 zen-agent-http = { path = "../../crates/zen-agent-http", default-features = false }
 anyhow.workspace = true
 clap.workspace = true

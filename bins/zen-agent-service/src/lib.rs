@@ -2,6 +2,8 @@ pub mod approval_expiry;
 pub mod config;
 #[cfg(feature = "edition-personal")]
 pub mod document_delivery;
+#[cfg(feature = "edition-personal")]
+pub mod workbench;
 pub mod feishu_callback_bridge;
 pub mod grpc;
 pub mod history_evidence;
@@ -46,6 +48,9 @@ pub mod mobile {
             anyhow::bail!(
                 "personal mobile_http requires the `edition-personal` feature; use zen-personal"
             );
+        }
+        if config.local_workbench.is_some() {
+            anyhow::bail!("workbench.team_edition_denied");
         }
         Ok(())
     }
