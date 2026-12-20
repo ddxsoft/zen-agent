@@ -653,9 +653,10 @@ pub use service_shell::{
     HealthSnapshot, ServiceShellAppService, SessionShellSnapshot, VersionSnapshot,
 };
 pub use session::api::{
-    AdmitSubmitPromptProbe, CancelTurnInput, CancelTurnOutcome, CancelTurnResult,
-    InterruptSessionResult, LocalWorkbenchAuthProof, ResumeSessionResult, StartSessionInput,
-    SubmitPromptDispatchMode, SubmitPromptInput, SubmitPromptResult, TrustedIngressContext,
+    AdmitSubmitPromptProbe, AdmittedPromptSubmission, CancelTurnInput, CancelTurnOutcome,
+    CancelTurnResult, InterruptSessionResult, LocalWorkbenchAuthProof, ResumeSessionResult,
+    StartSessionInput, SubmitPromptDispatchMode, SubmitPromptInput, SubmitPromptResult,
+    TrustedIngressContext,
 };
 #[doc(hidden)]
 pub use session::context_evidence::semantic_fold_evaluation_from_execution_result as semantic_fold_evaluation_from_execution_result_for_test;

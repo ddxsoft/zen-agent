@@ -122,83 +122,16 @@ pub fn resolve_local_workbench(
     if team_enforced || !cfg!(feature = "edition-personal") {
         return Err(anyhow!("workbench.team_edition_denied"));
     }
-    let listen_address: SocketAddr = configured
-        .listen_address
-        .parse()
-        .map_err(|_| anyhow!("workbench.non_loopback_listen_forbidden"))?;
-    if !listen_address.ip().is_loopback() {
-        return Err(anyhow!("workbench.non_loopback_listen_forbidden"));
-    }
-    if configured.allowed_origins.is_empty() || configured.allowed_origins.len() > 16 {
-        return Err(anyhow!("workbench.invalid_allowed_origin"));
-    }
-    if !(1..=16).contains(&configured.max_sse_connections) {
-        return Err(anyhow!("workbench.invalid_sse_limit"));
-    }
-    let mut allowed_origins = Vec::new();
-    for raw in &configured.allowed_origins {
-        let origin = validate_local_workbench_origin(raw)?;
-        if !allowed_origins.contains(&origin) {
-            allowed_origins.push(origin);
-        }
-    }
-    let port = listen_address.port();
-    if port != 0
-        && (bind_address.port() == port
-            || mobile_http_listen_address.is_some_and(|address| address.port() == port))
-    {
-        return Err(anyhow!("workbench.listen_address_conflict"));
-    }
+    let (listen_address, allowed_origins) = zen_agent_core::validate_local_workbench_profile(
+        configured,
+        Some(bind_address),
+        mobile_http_listen_address,
+    )?;
     Ok(Some(ResolvedLocalWorkbenchConfig {
         listen_address,
         allowed_origins,
         max_sse_connections: configured.max_sse_connections,
     }))
-}
-
-fn validate_local_workbench_origin(raw: &str) -> Result<String> {
-    const MAX_ORIGIN_BYTES: usize = 512;
-    if raw.is_empty()
-        || raw.len() > MAX_ORIGIN_BYTES
-        || raw.trim() != raw
-        || raw.contains('*')
-        || raw.ends_with('/')
-    {
-        return Err(anyhow!("workbench.invalid_allowed_origin"));
-    }
-    let Some((_, authority_and_more)) = raw.split_once("://") else {
-        return Err(anyhow!("workbench.invalid_allowed_origin"));
-    };
-    if authority_and_more.is_empty()
-        || authority_and_more.contains(['/', '\\', '?', '#', '@'])
-    {
-        return Err(anyhow!("workbench.invalid_allowed_origin"));
-    }
-    let url = url::Url::parse(raw).map_err(|_| anyhow!("workbench.invalid_allowed_origin"))?;
-    let scheme = url.scheme();
-    if !matches!(scheme, "http" | "https" | "tauri" | "app")
-        || !url.username().is_empty()
-        || url.password().is_some()
-        || url.query().is_some()
-        || url.fragment().is_some()
-        || !(url.path().is_empty() || url.path() == "/")
-    {
-        return Err(anyhow!("workbench.invalid_allowed_origin"));
-    }
-    let Some(host) = url.host_str() else {
-        return Err(anyhow!("workbench.invalid_allowed_origin"));
-    };
-    if matches!(scheme, "http" | "https")
-        && !matches!(host, "localhost" | "127.0.0.1" | "[::1]")
-    {
-        return Err(anyhow!("workbench.invalid_allowed_origin"));
-    }
-    let mut origin = format!("{scheme}://{host}");
-    if let Some(port) = url.port() {
-        origin.push(':');
-        origin.push_str(&port.to_string());
-    }
-    Ok(origin)
 }
 
 fn resolve_mobile_http(

@@ -475,17 +475,23 @@ pub(crate) async fn submit_turn(
         prompt_text: body.prompt,
         skill_names,
     };
-    let app = state.app.clone();
-    let session_id_for_task = canonical_session_id.clone();
-    let guard = ActiveTurnGuard {
+    let mut guard = ActiveTurnGuard {
         state: state.clone(),
         session_id: canonical_session_id.clone(),
         turn_id: turn_id.clone(),
     };
+    let admitted = state
+        .app
+        .admit_workbench_prompt_from_ingress(input, ingress)
+        .await
+        .map_err(map_app_error)?;
+    let turn_id = admitted.turn_id().to_owned();
+    guard.turn_id = turn_id.clone();
+    let app = state.app.clone();
+    let session_id_for_task = canonical_session_id.clone();
     let handle = state.tasks.spawn(async move {
         let _guard = guard;
-        let result = app.session().submit_prompt_from_ingress(input, ingress).await;
-        if let Err(error) = result {
+        if let Err(error) = app.execute_admitted_workbench_prompt(admitted).await {
             tracing::warn!(
                 session_id = %session_id_for_task,
                 error = %error,
@@ -606,7 +612,7 @@ mod tests {
     use axum::http::Method;
     use serde_json::json;
 
-    use super::super::test_support::{call, fixture};
+    use super::super::test_support::{call, fixture, router_for_chat_model, BlockingModel};
 
     async fn create_session(router: &axum::Router) -> String {
         let (status, _, body) = call(
@@ -948,5 +954,93 @@ mod tests {
         .await;
         assert_eq!(status, 400, "{body}");
         assert_eq!(body["error"], "workbench.invalid_input");
+    }
+
+    #[tokio::test]
+    async fn immediate_cancel_after_202_is_accepted_and_prevents_turn_completion() {
+        let model = BlockingModel::default();
+        let (router, app, _state) = router_for_chat_model(model.clone()).await;
+        let session_id = create_session(&router).await;
+        let (status, _, accepted) = call(
+            &router,
+            Method::POST,
+            &format!("/api/workbench/v1/sessions/{session_id}/turns"),
+            Some(&json!({"prompt": "block until cancelled"})),
+        )
+        .await;
+        assert_eq!(status, 202, "{accepted}");
+        let turn_id = accepted["turn_id"].as_str().expect("turn_id").to_owned();
+        let (status, _, cancelled) = call(
+            &router,
+            Method::POST,
+            &format!("/api/workbench/v1/sessions/{session_id}/turns/{turn_id}/cancel"),
+            Some(&json!({"reason": "immediate cancel"})),
+        )
+        .await;
+        assert_eq!(status, 200, "{cancelled}");
+        assert_eq!(cancelled["outcome"], "accepted", "{cancelled}");
+
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            let events = app
+                .session()
+                .list_runtime_events_after(session_id.clone(), 0)
+                .await
+                .expect("runtime events");
+            if events.iter().any(|event| event.event_kind == "TurnCancelled") {
+                assert!(
+                    !events
+                        .iter()
+                        .any(|event| event.event_kind == "AssistantTurnCompleted"),
+                    "cancelled turn must not complete"
+                );
+                break;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "immediate cancel did not persist TurnCancelled"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        let detail = call(
+            &router,
+            Method::GET,
+            &format!("/api/workbench/v1/sessions/{session_id}"),
+            None,
+        )
+        .await;
+        assert_eq!(detail.0, 200);
+    }
+
+    #[tokio::test]
+    async fn shutdown_and_drain_cancels_active_turn_within_bound() {
+        let model = BlockingModel::default();
+        let (router, _app, state) = router_for_chat_model(model.clone()).await;
+        let session_id = create_session(&router).await;
+        let (status, _, accepted) = call(
+            &router,
+            Method::POST,
+            &format!("/api/workbench/v1/sessions/{session_id}/turns"),
+            Some(&json!({"prompt": "block during shutdown"})),
+        )
+        .await;
+        assert_eq!(status, 202, "{accepted}");
+        tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            model.entered.notified(),
+        )
+        .await
+        .expect("model should start");
+        let started = tokio::time::Instant::now();
+        tokio::time::timeout(
+            std::time::Duration::from_secs(8),
+            state.shutdown_and_drain(),
+        )
+        .await
+        .expect("shutdown_and_drain must be bounded");
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(8),
+            "drain exceeded bound"
+        );
     }
 }

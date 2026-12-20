@@ -110,10 +110,8 @@ impl WorkbenchRuntimeGuard {
             path: temp_path,
             armed: true,
         };
-        #[cfg(windows)]
-        if path.exists() {
-            fs::remove_file(&path)?;
-        }
+        // std::fs::rename replaces an existing target atomically on both
+        // Unix (rename) and Windows (MoveFileExW with REPLACE_EXISTING).
         fs::rename(&temp_guard.path, &path)?;
         temp_guard.armed = false;
         Ok(Self { path, pid })

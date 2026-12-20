@@ -190,7 +190,8 @@ fn map_approval_action_error(error: impl std::fmt::Display) -> WorkbenchApiError
         || message.contains("not_found")
     {
         WorkbenchApiError::not_found()
-    } else if message.contains("approval.correlation.partial")
+    } else if message.contains("approval.scope.explicit_with_legacy_remember")
+        || message.contains("approval.correlation.partial")
         || message.contains("unsupported approval decision")
         || message.contains("approval.remembered.invalid_id")
         || message.contains("invalid")
@@ -198,11 +199,14 @@ fn map_approval_action_error(error: impl std::fmt::Display) -> WorkbenchApiError
         WorkbenchApiError::invalid_input()
     } else if message.contains("approval.request.expired")
         || message.contains("approval.trust.request_expired")
+        || message.contains("turn.terminal_lost")
         || message.contains("conflict")
         || message.contains("stale")
     {
         WorkbenchApiError::conflict("approval request changed")
-    } else if message.contains("approval.scope.unavailable")
+    } else if message.contains("approval.scope.once_required")
+        || message.contains("approval.policy_tool.once_required")
+        || message.contains("approval.scope.unavailable")
         || message.contains("approval.scoped_remembered_authority_forbidden")
         || message.contains("approval.execution_admission_denied")
         || message.contains("forbidden")
@@ -291,11 +295,21 @@ pub(crate) async fn respond_approval(
         request_id: body.request_id,
     };
     let app = state.app.clone();
+    let abort_key = format!("approval:{approval_id}:{}", Uuid::new_v4());
+    let cleanup_state = state.clone();
+    let cleanup_key = abort_key.clone();
     let task = state.tasks.spawn(async move {
-        app.task()
+        let result = app
+            .task()
             .respond_approval_from_ingress(approval_id, decision, note, options, ingress)
-            .await
+            .await;
+        cleanup_state.forget_abort(&cleanup_key);
+        result
     });
+    let abort_handle = task.abort_handle();
+    if !task.is_finished() {
+        state.track_abort(abort_key, abort_handle);
+    }
     let result = match task.await {
         Ok(result) => result.map_err(map_approval_action_error)?,
         Err(_) => return Err(WorkbenchApiError::unavailable()),
@@ -386,17 +400,32 @@ pub(crate) async fn resolve_interaction(
         .map_err(|_| WorkbenchApiError::invalid_input())?;
     let revision = body.revision;
     let app = state.app.clone();
+    let abort_key = format!(
+        "interaction:{session_id}:{interaction_id}:{}",
+        Uuid::new_v4()
+    );
+    let cleanup_state = state.clone();
+    let cleanup_key = abort_key.clone();
     let task = state.tasks.spawn(async move {
-        app.resolve_turn_interaction(
-            &SessionId(uuid),
-            UserId::local_single_user(),
-            &InteractionId(interaction_uuid),
-            revision,
-            body.decision,
-        )
-        .await?;
-        app.resume_one_turn_interaction().await
+        let result = async {
+            app.resolve_turn_interaction(
+                &SessionId(uuid),
+                UserId::local_single_user(),
+                &InteractionId(interaction_uuid),
+                revision,
+                body.decision,
+            )
+            .await?;
+            app.resume_one_turn_interaction().await
+        }
+        .await;
+        cleanup_state.forget_abort(&cleanup_key);
+        result
     });
+    let abort_handle = task.abort_handle();
+    if !task.is_finished() {
+        state.track_abort(abort_key, abort_handle);
+    }
     let resumed = match task.await {
         Ok(Ok(resumed)) => resumed,
         Ok(Err(error)) => return Err(map_app_error(error)),
@@ -666,6 +695,60 @@ mod tests {
         assert_eq!(body["schema_version"], "zen.workbench/v1");
         assert_eq!(body["remembered_approval_id"], "remembered-fixture");
         assert!(body["revoked"].is_boolean());
+    }
+
+    #[test]
+    fn approval_action_error_maps_client_scope_and_terminal_errors() {
+        use axum::response::IntoResponse;
+        let explicit = super::map_approval_action_error(anyhow::anyhow!(
+            "approval.scope.explicit_with_legacy_remember"
+        ))
+        .into_response();
+        assert_eq!(explicit.status(), axum::http::StatusCode::BAD_REQUEST);
+
+        for message in [
+            "approval.scope.once_required",
+            "approval.policy_tool.once_required",
+        ] {
+            let response = super::map_approval_action_error(anyhow::anyhow!(message)).into_response();
+            assert_eq!(response.status(), axum::http::StatusCode::FORBIDDEN, "{message}");
+        }
+
+        let terminal = super::map_approval_action_error(anyhow::anyhow!("turn.terminal_lost"))
+            .into_response();
+        assert_eq!(terminal.status(), axum::http::StatusCode::CONFLICT);
+    }
+
+    #[tokio::test]
+    async fn respond_approval_rejects_explicit_scope_with_legacy_remember_as_bad_request(
+    ) -> anyhow::Result<()> {
+        let (router, app, _state, _dir) = fixture_with_shell_approval().await;
+        let (status, _, created) = call(
+            &router,
+            Method::POST,
+            "/api/workbench/v1/sessions",
+            Some(&json!({})),
+        )
+        .await;
+        assert_eq!(status, 201, "{created}");
+        let session_id = created["session_id"].as_str().unwrap().to_owned();
+        let approval_id =
+            request_shell_approval(&app, &session_id, "pwd", "sub").await;
+        let response = call(
+            &router,
+            Method::POST,
+            &format!("/api/workbench/v1/approvals/{approval_id}/respond"),
+            Some(&json!({
+                "decision": "approve",
+                "approval_scope": "once",
+                "remember_for_profile": true,
+            })),
+        )
+        .await;
+        assert_eq!(response.0, 400, "{}", response.2);
+        assert_eq!(response.2["error"], "workbench.invalid_input");
+        assert_eq!(response.2["retryable"], false);
+        Ok(())
     }
 
     #[derive(Clone)]

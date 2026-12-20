@@ -391,6 +391,90 @@ fn default_workbench_max_sse_connections() -> usize {
     8
 }
 
+/// Shared fail-closed validation for the local embedded workbench config.
+/// Mirrors the service startup checks so offline diagnostics cannot report an
+/// insecure or startup-failing configuration as healthy.
+pub fn validate_local_workbench_profile(
+    configured: &LocalWorkbenchProfileConfig,
+    bind_address: Option<std::net::SocketAddr>,
+    mobile_http_listen_address: Option<std::net::SocketAddr>,
+) -> anyhow::Result<(std::net::SocketAddr, Vec<String>)> {
+    let listen_address: std::net::SocketAddr = configured
+        .listen_address
+        .parse()
+        .map_err(|_| anyhow::anyhow!("workbench.non_loopback_listen_forbidden"))?;
+    if !listen_address.ip().is_loopback() {
+        anyhow::bail!("workbench.non_loopback_listen_forbidden");
+    }
+    if configured.allowed_origins.is_empty() || configured.allowed_origins.len() > 16 {
+        anyhow::bail!("workbench.invalid_allowed_origin");
+    }
+    if !(1..=16).contains(&configured.max_sse_connections) {
+        anyhow::bail!("workbench.invalid_sse_limit");
+    }
+    let mut allowed_origins = Vec::new();
+    for raw in &configured.allowed_origins {
+        let origin = validate_local_workbench_origin(raw)?;
+        if !allowed_origins.contains(&origin) {
+            allowed_origins.push(origin);
+        }
+    }
+    let port = listen_address.port();
+    if port != 0
+        && (bind_address.is_some_and(|address| address.port() == port)
+            || mobile_http_listen_address.is_some_and(|address| address.port() == port))
+    {
+        anyhow::bail!("workbench.listen_address_conflict");
+    }
+    Ok((listen_address, allowed_origins))
+}
+
+pub fn validate_local_workbench_origin(raw: &str) -> anyhow::Result<String> {
+    const MAX_ORIGIN_BYTES: usize = 512;
+    if raw.is_empty()
+        || raw.len() > MAX_ORIGIN_BYTES
+        || raw.trim() != raw
+        || raw.contains('*')
+        || raw.ends_with('/')
+    {
+        anyhow::bail!("workbench.invalid_allowed_origin");
+    }
+    let Some((_, authority_and_more)) = raw.split_once("://") else {
+        anyhow::bail!("workbench.invalid_allowed_origin");
+    };
+    if authority_and_more.is_empty()
+        || authority_and_more.contains(['/', '\\', '?', '#', '@'])
+    {
+        anyhow::bail!("workbench.invalid_allowed_origin");
+    }
+    let url =
+        url::Url::parse(raw).map_err(|_| anyhow::anyhow!("workbench.invalid_allowed_origin"))?;
+    let scheme = url.scheme();
+    if !matches!(scheme, "http" | "https" | "tauri" | "app")
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+        || !(url.path().is_empty() || url.path() == "/")
+    {
+        anyhow::bail!("workbench.invalid_allowed_origin");
+    }
+    let Some(host) = url.host_str() else {
+        anyhow::bail!("workbench.invalid_allowed_origin");
+    };
+    if matches!(scheme, "http" | "https")
+        && !matches!(host, "localhost" | "127.0.0.1" | "[::1]")
+    {
+        anyhow::bail!("workbench.invalid_allowed_origin");
+    }
+    let mut origin = format!("{scheme}://{host}");
+    if let Some(port) = url.port() {
+        origin.push(':');
+        origin.push_str(&port.to_string());
+    }
+    Ok(origin)
+}
+
 fn mobile_shutdown_grace() -> u64 {
     30
 }

@@ -630,6 +630,20 @@ impl TurnCancellationRegistry {
             request_id,
         })
     }
+
+    pub(crate) fn active_session_ids(&self) -> Vec<String> {
+        let state = self.state.lock().unwrap();
+        state.active_by_session.keys().cloned().collect()
+    }
+
+    pub(crate) fn active_session_is_executing(&self, session_id: &str) -> bool {
+        let state = self.state.lock().unwrap();
+        state
+            .active_by_session
+            .get(session_id)
+            .and_then(|key| state.active_by_turn.get(key))
+            .is_some_and(|entry| entry.active_phases.load(Ordering::Acquire) > 0)
+    }
     pub(crate) fn request_cancel(&self, input: CancelTurnInput) -> Result<CancelRegistration> {
         if input.request_id.is_empty() {
             return Err(anyhow!("session.cancel_turn.request_id_required"));
@@ -911,6 +925,17 @@ mod tests {
         registry.clear_session(&session_id(1));
         let second = registry.register(key(3), task_id(3)).unwrap();
         assert_eq!(second.turn_id(), turn_id(3));
+    }
+
+    #[tokio::test]
+    async fn active_session_is_executing_tracks_active_phase() {
+        let registry = TurnCancellationRegistry::new(4);
+        let context = registry.register(key(1), task_id(1)).unwrap();
+        assert!(!registry.active_session_is_executing(&session_id(1)));
+        let phase = context.enter_phase(TurnPhase::Model).unwrap();
+        assert!(registry.active_session_is_executing(&session_id(1)));
+        drop(phase);
+        assert!(!registry.active_session_is_executing(&session_id(1)));
     }
 
     #[tokio::test]

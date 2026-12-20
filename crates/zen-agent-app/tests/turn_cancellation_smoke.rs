@@ -1024,3 +1024,57 @@ async fn cancel_during_approved_continuation_blocks_second_model_call() -> Resul
     assert_eq!(model.calls.load(Ordering::SeqCst), 1);
     Ok(())
 }
+
+
+#[tokio::test]
+async fn interrupt_session_cancels_blocking_turn_and_records_terminal_state() -> Result<()> {
+    let model = GatedModel::default();
+    let app = RuntimeTestBuilder::sqlite()
+        .build_app_with_chat_model(model.clone())
+        .await?;
+    let session = app.session().start_session().await?;
+    let turn_id = Uuid::new_v4().to_string();
+    let submitted = tokio::spawn({
+        let app = app.clone();
+        let session_id = session.session_id.clone();
+        let turn_id = turn_id.clone();
+        async move { submit(&app, session_id, turn_id, "interrupt me").await }
+    });
+    model.entered.notified().await;
+    let interrupted = app
+        .session()
+        .interrupt_session(session.session_id.clone())
+        .await?;
+    assert_eq!(interrupted.lifecycle_state, "INTERRUPTED");
+    let result = tokio::time::timeout(Duration::from_secs(5), submitted)
+        .await
+        .expect("interrupt must stop the active turn promptly")?;
+    let error = result.expect_err("interrupted turn must not complete");
+    assert_eq!(error.to_string(), "turn.cancelled");
+    let events = app
+        .session()
+        .list_runtime_events_after(session.session_id.clone(), 0)
+        .await?;
+    assert!(
+        !events
+            .iter()
+            .any(|event| event.event_kind == "AssistantTurnCompleted"),
+        "interrupted turn must not complete"
+    );
+    let cancelled = events
+        .iter()
+        .find(|event| event.event_kind == "TurnCancelled")
+        .expect("interrupt must persist TurnCancelled");
+    let payload: TurnCancelledPayload = serde_json::from_str(&cancelled.payload_json)?;
+    assert_eq!(payload.turn_id, turn_id);
+    assert_eq!(payload.terminal_outcome, "CANCELLED");
+    assert_eq!(
+        app.session()
+            .get_session(session.session_id)
+            .await?
+            .expect("session")
+            .lifecycle_state,
+        "INTERRUPTED"
+    );
+    Ok(())
+}

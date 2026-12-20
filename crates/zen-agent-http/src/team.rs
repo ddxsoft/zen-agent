@@ -101,7 +101,7 @@ impl TeamRateLimitBucket {
             // 60 requests / minute burst 20 per client for prompt submissions.
             Self::SessionPrompt => BucketPolicy {
                 capacity: 20.0,
-                refill_per_sec: 60.0 / 60.0,
+                refill_per_sec: 1.0,
             },
         }
     }

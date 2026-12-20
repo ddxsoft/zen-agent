@@ -352,6 +352,24 @@ pub struct SubmitPromptResult {
     pub background_job_state: Option<String>,
 }
 
+/// Opaque, server-owned prompt admission produced before an HTTP 202 ack.
+/// The caller executes it asynchronously; the finalized turn/task state is
+/// already registered in the cancellation registry so immediate cancel works.
+pub struct AdmittedPromptSubmission {
+    pub ack: SubmitPromptResult,
+    pub(crate) prepared: Option<crate::app::core_types::PreparedPromptSubmit>,
+}
+
+impl AdmittedPromptSubmission {
+    pub fn is_executable(&self) -> bool {
+        self.prepared.is_some()
+    }
+
+    pub fn turn_id(&self) -> &str {
+        &self.ack.turn_id
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SubmitPromptDispatchMode {
     SyncQuiescent,

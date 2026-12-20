@@ -46,6 +46,66 @@ impl RuntimeArchitecture {
             .await
     }
 
+    pub(crate) async fn admit_workbench_prompt_from_ingress(
+        &self,
+        input: crate::session::api::SubmitPromptInput,
+        ingress: crate::session::api::TrustedIngressContext,
+    ) -> anyhow::Result<crate::session::api::AdmittedPromptSubmission> {
+        use crate::app::services::prompt_execution::AdmitSubmitOutcome;
+        let engine = self.services.prompt_execution.clone();
+        match engine
+            .admit_submit_from_ingress(self, input, ingress)
+            .await?
+        {
+            AdmitSubmitOutcome::Background(result) => {
+                Ok(crate::session::api::AdmittedPromptSubmission {
+                    ack: result,
+                    prepared: None,
+                })
+            }
+            AdmitSubmitOutcome::Foreground(admitted) => {
+                Ok(crate::session::api::AdmittedPromptSubmission {
+                    ack: admitted.ack,
+                    prepared: Some(admitted.prepared),
+                })
+            }
+        }
+    }
+
+    pub(crate) async fn execute_admitted_workbench_prompt(
+        &self,
+        admitted: crate::session::api::AdmittedPromptSubmission,
+    ) -> anyhow::Result<SubmitPromptResult> {
+        let Some(prepared) = admitted.prepared else {
+            return Ok(admitted.ack);
+        };
+        let recovery = prepared.clone();
+        let engine = self.services.prompt_execution.clone();
+        let result = engine
+            .execute_prepared_task_submit_for_scheduler(self, prepared)
+            .await;
+        if let Err(error) = &result {
+            let reason = error.to_string();
+            if reason != "turn.cancelled" && !recovery.turn_context.is_cancelled() {
+                if let Err(finalize_error) = crate::app::contracts::PromptSubmitExecutor::fail_prompt_continuation(
+                    self, recovery, &reason,
+                )
+                .await
+                {
+                    tracing::error!(
+                        error = %finalize_error,
+                        "failed to persist workbench continuation failure"
+                    );
+                }
+            }
+        }
+        result
+    }
+
+    pub(crate) fn active_turn_session_ids(&self) -> Vec<String> {
+        self.turn_cancellations.active_session_ids()
+    }
+
     pub(crate) async fn submit_prompt_with_input(
         &self,
         _executor: &dyn PromptSubmitExecutor,
@@ -107,6 +167,26 @@ impl RuntimeArchitecture {
         &self,
         session_id: String,
     ) -> anyhow::Result<InterruptSessionResult> {
+        if self
+            .turn_cancellations
+            .active_session_is_executing(&session_id)
+        {
+            let request_id = format!("session-interrupt-{}", uuid::Uuid::new_v4());
+            if let Err(error) = <Self as crate::session::service::SessionAppRuntimeBoundary>::cancel_active_session_turn(
+                self,
+                session_id.clone(),
+                "operator interrupt".to_owned(),
+                request_id,
+            )
+            .await
+            {
+                tracing::warn!(
+                    session_id = %session_id,
+                    error = %error,
+                    "failed to cancel executing turn during session interrupt"
+                );
+            }
+        }
         self.turn_cancellations.clear_session(&session_id);
         if let Some(bridge) = &self.options().sandbox_process_bridge {
             bridge.close_application_mcp_sessions(&session_id).await?;

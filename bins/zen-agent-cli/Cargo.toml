@@ -24,6 +24,7 @@ tokio-util.workspace = true
 toml.workspace = true
 uuid.workspace = true
 zen-agent-client = { path = "../../crates/zen-agent-client" }
+zen-agent-core = { path = "../../crates/zen-agent-core" }
 zen-agent-app = { path = "../../crates/zen-agent-app", default-features = false }
 zen-agent-domain = { path = "../../crates/zen-agent-domain" }
 zen-agent-ports = { path = "../../crates/zen-agent-ports" }
@@ -40,7 +41,6 @@ syn = { version = "2", features = ["full", "visit"] }
 tempfile = "3"
 tonic.workspace = true
 tokio-stream.workspace = true
-zen-agent-core = { path = "../../crates/zen-agent-core" }
 zen-agent-proto = { path = "../../crates/zen-agent-proto" }
 zen-agent-service = { path = "../zen-agent-service", default-features = false }
 

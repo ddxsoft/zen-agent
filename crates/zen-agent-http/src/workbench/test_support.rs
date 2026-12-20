@@ -56,6 +56,62 @@ pub(crate) async fn fixture_with_limit(
     (router, app, state)
 }
 
+pub(crate) async fn router_for_chat_model<M>(
+    model: M,
+) -> (Router, ZenAgentApp, WorkbenchState)
+where
+    M: zen_agent_ports::ChatModelPort + Clone + 'static,
+{
+    let app = RuntimeTestBuilder::sqlite()
+        .build_app_with_chat_model(model)
+        .await
+        .expect("model test app");
+    let state = WorkbenchState::new(
+        app.clone(),
+        WorkbenchConfig {
+            listen_address: HOST.parse::<SocketAddr>().unwrap(),
+            allowed_origins: vec![
+                ALLOWED_ORIGIN.to_owned(),
+                "http://localhost:5173".to_owned(),
+                "tauri://localhost".to_owned(),
+            ],
+            max_sse_connections: 8,
+        },
+        TOKEN,
+    );
+    let router = router(state.clone());
+    (router, app, state)
+}
+
+#[derive(Clone, Default)]
+pub(crate) struct BlockingModel {
+    pub entered: Arc<tokio::sync::Notify>,
+    pub release: Arc<tokio::sync::Notify>,
+    pub calls: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+#[async_trait::async_trait]
+impl zen_agent_ports::ChatModelPort for BlockingModel {
+    async fn complete(
+        &self,
+        _request: zen_agent_domain::ChatCompletionRequest,
+    ) -> anyhow::Result<zen_agent_domain::ChatCompletionResult> {
+        self.calls
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.entered.notify_one();
+        self.release.notified().await;
+        Ok(zen_agent_domain::ChatCompletionResult {
+            outcome: zen_agent_domain::ChatCompletionOutcome::FinalAssistantMessage {
+                assistant_message: zen_agent_domain::ModelMessage::assistant("released"),
+            },
+        })
+    }
+
+    fn cancellation_safety(&self) -> zen_agent_ports::ExecutionCancellationSafety {
+        zen_agent_ports::ExecutionCancellationSafety::Cooperative
+    }
+}
+
 pub(crate) fn router_for_app(app: ZenAgentApp) -> Router {
     let state = WorkbenchState::new(
         app,

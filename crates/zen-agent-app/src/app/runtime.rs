@@ -379,6 +379,29 @@ impl ZenAgentApp {
         )
     }
 
+    pub async fn admit_workbench_prompt_from_ingress(
+        &self,
+        input: crate::session::api::SubmitPromptInput,
+        ingress: crate::session::api::TrustedIngressContext,
+    ) -> anyhow::Result<crate::session::api::AdmittedPromptSubmission> {
+        self.architecture()
+            .admit_workbench_prompt_from_ingress(input, ingress)
+            .await
+    }
+
+    pub async fn execute_admitted_workbench_prompt(
+        &self,
+        admitted: crate::session::api::AdmittedPromptSubmission,
+    ) -> anyhow::Result<crate::session::api::SubmitPromptResult> {
+        self.architecture()
+            .execute_admitted_workbench_prompt(admitted)
+            .await
+    }
+
+    pub fn active_turn_session_ids(&self) -> Vec<String> {
+        self.architecture().active_turn_session_ids()
+    }
+
     pub fn session_event_watch_runner(&self) -> SessionEventWatchRunner {
         self.architecture().session_event_watch_runner()
     }
@@ -928,10 +951,11 @@ impl ZenAgentApp {
                     .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-')),
             "program.output_invalid_request"
         );
-        let grep_pattern = grep_pattern.filter(|pattern| !pattern.is_empty());
         if let Some(pattern) = grep_pattern.as_deref() {
             anyhow::ensure!(
-                pattern.len() <= zen_agent_domain::MAX_PROGRAM_OUTPUT_GREP_PATTERN_BYTES,
+                !pattern.is_empty()
+                    && pattern.len()
+                        <= zen_agent_domain::MAX_PROGRAM_OUTPUT_GREP_PATTERN_BYTES,
                 "program.output_invalid_request"
             );
         }

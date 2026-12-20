@@ -187,6 +187,22 @@ async fn read_session_output_artifact_slice_enforces_ids_bounds_and_isolation() 
         "{error}"
     );
 
+    let empty_grep = app
+        .read_session_output_artifact_slice(
+            session.session_id.clone(),
+            "shell_page1".to_owned(),
+            ProgramOutputStream::Stdout,
+            0,
+            1024,
+            Some(String::new()),
+        )
+        .await
+        .expect_err("empty grep pattern must fail");
+    assert!(
+        empty_grep.to_string().contains("program.output_invalid_request"),
+        "{empty_grep}"
+    );
+
     let max_length_id = format!("run_{}", "a".repeat(96));
     let over_length_id = format!("run_{}", "a".repeat(97));
     for invalid_id in [

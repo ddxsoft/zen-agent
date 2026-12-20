@@ -41,8 +41,6 @@ fn map_program_error(error: impl std::fmt::Display) -> WorkbenchApiError {
         WorkbenchApiError::not_found()
     } else if message.contains("invalid") {
         WorkbenchApiError::invalid_input()
-    } else if message.contains("ops_metrics.filter_invalid") {
-        WorkbenchApiError::invalid_input()
     } else {
         tracing::warn!(reason = %message, "workbench operations request failed");
         WorkbenchApiError::unavailable()
@@ -204,7 +202,9 @@ pub(crate) async fn read_output_artifact(
             .ok_or_else(WorkbenchApiError::invalid_input)?,
     };
     if let Some(pattern) = query.get("grep_pattern") {
-        if pattern.len() > zen_agent_domain::MAX_PROGRAM_OUTPUT_GREP_PATTERN_BYTES {
+        if pattern.is_empty()
+            || pattern.len() > zen_agent_domain::MAX_PROGRAM_OUTPUT_GREP_PATTERN_BYTES
+        {
             return Err(WorkbenchApiError::invalid_input());
         }
     }
@@ -495,6 +495,16 @@ mod tests {
         )
         .await;
         assert_eq!(status, 400, "{invalid_grep}");
+
+        let (status, _, empty_grep) = call(
+            &router,
+            Method::GET,
+            &format!("{base}/shell_page1?grep_pattern="),
+            None,
+        )
+        .await;
+        assert_eq!(status, 400, "{empty_grep}");
+        assert_eq!(empty_grep["error"], "workbench.invalid_input");
     }
 
     #[tokio::test]

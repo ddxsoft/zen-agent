@@ -41,6 +41,7 @@ pub use local_profile::{
     SandboxRoutingProfileConfig, SchedulerProfileConfig, SchedulerRetryProfileConfig,
     SchedulerWorkerProfileConfig, SemanticFoldProfileConfig, SemanticFoldRouteProfileConfig,
     ServiceProfileConfig, StewardshipSchedulerProfileConfig, TimeoutDecisionProfile,
+    validate_local_workbench_origin, validate_local_workbench_profile,
     UnsupportedCapabilityReason, WindowsNativeSandboxProfileConfig, WorkspaceMountProfile,
     DEFAULT_MAX_GLOBAL_SESSIONS, DEFAULT_PROFILE_MAX_CONTEXT_UNITS, PROGRAMS_CONFIG_FILE_NAME,
 };

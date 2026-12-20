@@ -1091,6 +1091,27 @@ async fn e2e_session_turn_sse_resume_and_approvals_roundtrip() -> Result<()> {
                     .as_str()
                     .is_some_and(|text| text.contains("native.program.run"))
         })));
+    let runs = authorized(
+        &fixture,
+        Method::GET,
+        &format!(
+            "/api/workbench/v1/programs/runs?session_id={session_id}&program_id=demo_cli&limit=10"
+        ),
+        None,
+    )
+    .await?;
+    assert_eq!(runs.status, StatusCode::OK, "{:?}", runs.body);
+    let run_items = runs.body["items"].as_array().context("program run items")?;
+    assert!(!run_items.is_empty(), "program run ledger must be populated: {:?}", runs.body);
+    let run = &run_items[0];
+    assert_eq!(run["program_id"], "demo_cli");
+    assert_eq!(run["session_id"], session_id.as_str());
+    let rendered_runs = runs.body.to_string();
+    assert!(!rendered_runs.contains("argv_json"));
+    assert!(!rendered_runs.contains("link_json"));
+    assert!(!rendered_runs.contains("demo_program"));
+    assert!(!rendered_runs.contains("programs.toml"));
+    assert!(!rendered_runs.contains(TOKEN));
     wait_for_session_idle(&fixture, &session_id).await?;
 
     fixture.stop().await?;
@@ -1376,14 +1397,19 @@ async fn e2e_skills_stage_output_artifacts_and_ops_views() -> Result<()> {
     let shell_prompt = format!(
         "tool:native.shell.run {}",
         json!({
-            "command": "cat .zen-agent/runtime/workbench.json",
-            "cwd_relative": "."
+            "command": "pwd",
+            "cwd_relative": ".zen-agent/runtime"
         })
     );
     let _ = submit_turn(&fixture, &session_id, &shell_prompt).await?;
     let secret_card = wait_for_pending_approval(&fixture, &session_id).await?;
-    assert_ne!(secret_card["classification"], "read", "{secret_card}");
+    assert_eq!(secret_card["cwd_relative"], ".zen-agent/runtime");
+    assert_ne!(
+        secret_card["classification"], "read",
+        "sensitive runtime cwd must not stay read-only: {secret_card}"
+    );
     assert!(secret_card["execpolicy_family"].is_null(), "{secret_card}");
+    assert!(secret_card["execpolicy_digest"].is_null(), "{secret_card}");
     let secret_scopes = secret_card["allowed_scopes"]
         .as_array()
         .context("allowed_scopes")?;

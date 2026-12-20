@@ -233,17 +233,19 @@ pub struct WorkbenchStatusReport {
 #[derive(Debug, Default, serde::Deserialize)]
 struct LocalWorkbenchServiceProfile {
     #[serde(default)]
-    local_workbench: Option<LocalWorkbenchProfileConfig>,
+    bind_address: Option<String>,
+    #[serde(default)]
+    mobile_http: Option<LocalMobileHttpProfile>,
+    #[serde(default)]
+    local_workbench: Option<zen_agent_core::LocalWorkbenchProfileConfig>,
 }
 
-#[derive(Debug, Clone, Default, serde::Deserialize)]
-struct LocalWorkbenchProfileConfig {
+#[derive(Debug, Default, serde::Deserialize)]
+struct LocalMobileHttpProfile {
     #[serde(default)]
     enabled: bool,
     #[serde(default)]
     listen_address: Option<String>,
-    #[serde(default)]
-    allowed_origins: Vec<String>,
 }
 
 enum BoundedFileError {
@@ -307,26 +309,9 @@ fn read_regular_file_bounded(
     }))
 }
 
-fn sanitize_allowed_origins(raw: &[String]) -> Option<Vec<String>> {
-    if raw.len() > 16 {
-        return None;
-    }
-    let mut origins = Vec::with_capacity(raw.len());
-    for origin in raw {
-        if origin.is_empty()
-            || origin.len() > 512
-            || origin.chars().any(char::is_control)
-        {
-            return None;
-        }
-        origins.push(origin.clone());
-    }
-    Some(origins)
-}
-
-fn load_workbench_profile_config(
+fn load_workbench_service_profile(
     profile_dir: &Path,
-) -> std::result::Result<Option<LocalWorkbenchProfileConfig>, &'static str> {
+) -> std::result::Result<Option<LocalWorkbenchServiceProfile>, &'static str> {
     let layout = zen_agent_client::LocalProfileLayout::from_profile_dir(profile_dir);
     let file = match read_regular_file_bounded(&layout.service_config_path, 1024 * 1024) {
         Ok(Some(file)) => file,
@@ -343,7 +328,7 @@ fn load_workbench_profile_config(
     }
     let profile: LocalWorkbenchServiceProfile =
         serde_json::from_str(&raw).map_err(|_| "workbench.config_invalid")?;
-    Ok(profile.local_workbench)
+    Ok(Some(profile))
 }
 
 struct ParsedWorkbenchRuntime {
@@ -377,6 +362,9 @@ fn parse_workbench_runtime_document(
         .ok_or("workbench.runtime_file_invalid")?
         .parse::<SocketAddr>()
         .map_err(|_| "workbench.runtime_file_invalid")?;
+    if !listen_address.ip().is_loopback() {
+        return Err("workbench.non_loopback_listen_forbidden");
+    }
     let expected_base_url = format!("http://{listen_address}/api/workbench/v1");
     let base_url = object
         .get("base_url")
@@ -389,17 +377,20 @@ fn parse_workbench_runtime_document(
         .get("allowed_origins")
         .and_then(serde_json::Value::as_array)
         .ok_or("workbench.runtime_file_invalid")?;
-    let mut origin_strings = Vec::with_capacity(raw_origins.len());
-    for origin in raw_origins {
-        origin_strings.push(
-            origin
-                .as_str()
-                .ok_or("workbench.runtime_file_invalid")?
-                .to_owned(),
-        );
+    if raw_origins.len() > 16 {
+        return Err("workbench.runtime_file_invalid");
     }
-    let allowed_origins =
-        sanitize_allowed_origins(&origin_strings).ok_or("workbench.runtime_file_invalid")?;
+    let mut allowed_origins = Vec::with_capacity(raw_origins.len());
+    for origin in raw_origins {
+        let raw = origin
+            .as_str()
+            .ok_or("workbench.runtime_file_invalid")?;
+        let normalized = zen_agent_core::validate_local_workbench_origin(raw)
+            .map_err(|_| "workbench.runtime_file_invalid")?;
+        if !allowed_origins.contains(&normalized) {
+            allowed_origins.push(normalized);
+        }
+    }
     let token_present = match object.get("bootstrap_token") {
         None => false,
         Some(serde_json::Value::String(token)) => !token.is_empty(),
@@ -422,40 +413,92 @@ fn runtime_permissions_ok(metadata: &std::fs::Metadata) -> bool {
     }
     #[cfg(not(unix))]
     {
+        // Owner-only Windows ACL verification is not available in this offline
+        // diagnostic; fail closed and report it as unverified rather than ok.
         let _ = metadata;
-        true
+        false
     }
 }
 
 fn inspect_workbench_status(profile_dir: &Path) -> WorkbenchStatusReport {
     let mut report = WorkbenchStatusReport::default();
-    match load_workbench_profile_config(profile_dir) {
-        Ok(Some(config)) => {
-            report.configured = true;
-            report.enabled = config.enabled;
-            let parsed_listen = config
-                .listen_address
-                .as_deref()
-                .map(str::parse::<SocketAddr>);
-            if let Some(result) = parsed_listen {
-                match result {
-                    Ok(address) => {
-                        report.listen_address = Some(address.to_string());
-                        if report.enabled {
-                            report.base_url =
-                                Some(format!("http://{address}/api/workbench/v1"));
+    match load_workbench_service_profile(profile_dir) {
+        Ok(Some(profile)) => {
+            if let Some(config) = profile.local_workbench.as_ref() {
+                report.configured = true;
+                report.enabled = config.enabled;
+                if config.enabled {
+                    let mut config_parse_ok = true;
+                    let bind = match profile.bind_address.as_deref() {
+                        Some(raw) => match raw.parse::<SocketAddr>() {
+                            Ok(address) => Some(address),
+                            Err(_) => {
+                                report
+                                    .diagnostics
+                                    .push("workbench.config_invalid".to_owned());
+                                config_parse_ok = false;
+                                None
+                            }
+                        },
+                        None => Some(
+                            "127.0.0.1:50051"
+                                .parse::<SocketAddr>()
+                                .expect("default service bind address"),
+                        ),
+                    };
+                    let mobile = match profile
+                        .mobile_http
+                        .as_ref()
+                        .filter(|mobile| mobile.enabled)
+                    {
+                        Some(mobile) => match mobile.listen_address.as_deref() {
+                            Some(raw) => match raw.parse::<SocketAddr>() {
+                                Ok(address) => Some(address),
+                                Err(_) => {
+                                    report
+                                        .diagnostics
+                                        .push("workbench.config_invalid".to_owned());
+                                    config_parse_ok = false;
+                                    None
+                                }
+                            },
+                            None => {
+                                report
+                                    .diagnostics
+                                    .push("workbench.config_invalid".to_owned());
+                                config_parse_ok = false;
+                                None
+                            }
+                        },
+                        None => None,
+                    };
+                    if config_parse_ok {
+                        match zen_agent_core::validate_local_workbench_profile(
+                            config, bind, mobile,
+                        ) {
+                            Ok((address, origins)) => {
+                                report.listen_address = Some(address.to_string());
+                                report.allowed_origins = origins;
+                                report.base_url = Some(format!(
+                                    "http://{address}/api/workbench/v1"
+                                ));
+                            }
+                            Err(error) => report.diagnostics.push(error.to_string()),
                         }
                     }
-                    Err(_) => report
-                        .diagnostics
-                        .push("workbench.config_invalid".to_owned()),
+                } else {
+                    if let Ok(address) = config.listen_address.parse::<SocketAddr>() {
+                        report.listen_address = Some(address.to_string());
+                    }
+                    if let Ok(origins) = config
+                        .allowed_origins
+                        .iter()
+                        .map(|raw| zen_agent_core::validate_local_workbench_origin(raw))
+                        .collect::<Result<Vec<_>, _>>()
+                    {
+                        report.allowed_origins = origins;
+                    }
                 }
-            }
-            match sanitize_allowed_origins(&config.allowed_origins) {
-                Some(origins) => report.allowed_origins = origins,
-                None => report
-                    .diagnostics
-                    .push("workbench.config_invalid".to_owned()),
             }
         }
         Ok(None) => {}
@@ -482,9 +525,14 @@ fn inspect_workbench_status(profile_dir: &Path) -> WorkbenchStatusReport {
                     report.runtime_file_permissions_ok =
                         runtime_permissions_ok(&file.metadata);
                     if !report.runtime_file_permissions_ok {
+                        #[cfg(unix)]
                         report
                             .diagnostics
                             .push("workbench.runtime_file_permissions_insecure".to_owned());
+                        #[cfg(not(unix))]
+                        report
+                            .diagnostics
+                            .push("workbench.runtime_file_permissions_unverified".to_owned());
                     }
                     match parse_workbench_runtime_document(&file.bytes) {
                         Ok(parsed) => {
@@ -843,6 +891,118 @@ mod workbench_status_tests {
             );
             assert!(!format!("{data} {human}").contains(&symlink_token));
         }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn ops_workbench_status_validates_config_fail_closed_matrix() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let base = serde_json::json!({
+            "bind_address": "127.0.0.1:50051",
+            "mobile_http": {
+                "enabled": false,
+                "listen_address": "127.0.0.1:60000"
+            },
+            "local_workbench": {
+                "enabled": true,
+                "listen_address": "127.0.0.1:43123",
+                "allowed_origins": ["http://127.0.0.1:5173", "tauri://localhost"],
+                "max_sse_connections": 8
+            }
+        });
+        let mut cases = Vec::new();
+        let mut config = base.clone();
+        config["local_workbench"]["listen_address"] = serde_json::json!("0.0.0.0:8787");
+        cases.push((config, "workbench.non_loopback_listen_forbidden"));
+        let mut config = base.clone();
+        config["local_workbench"]["allowed_origins"] = serde_json::json!([]);
+        cases.push((config, "workbench.invalid_allowed_origin"));
+        let mut config = base.clone();
+        config["local_workbench"]["allowed_origins"] = serde_json::json!(["*"]);
+        cases.push((config, "workbench.invalid_allowed_origin"));
+        let mut config = base.clone();
+        config["local_workbench"]["allowed_origins"] =
+            serde_json::json!(["http://localhost:5173/app"]);
+        cases.push((config, "workbench.invalid_allowed_origin"));
+        let mut config = base.clone();
+        config["local_workbench"]["allowed_origins"] =
+            serde_json::json!(["http://evil.example:5173"]);
+        cases.push((config, "workbench.invalid_allowed_origin"));
+        for limit in [0, 17] {
+            let mut config = base.clone();
+            config["local_workbench"]["max_sse_connections"] = serde_json::json!(limit);
+            cases.push((config, "workbench.invalid_sse_limit"));
+        }
+        let mut config = base.clone();
+        config["local_workbench"]["allow_cookie_session"] = serde_json::json!(true);
+        cases.push((config, "workbench.config_invalid"));
+        let mut config = base.clone();
+        config["bind_address"] = serde_json::json!("127.0.0.1:43123");
+        cases.push((config, "workbench.listen_address_conflict"));
+        let mut config = base.clone();
+        config["mobile_http"]["enabled"] = serde_json::json!(true);
+        config["mobile_http"]["listen_address"] = serde_json::json!("127.0.0.1:43123");
+        cases.push((config, "workbench.listen_address_conflict"));
+
+        for (index, (config, expected)) in cases.into_iter().enumerate() {
+            let profile = dir.path().join(format!("case-{index}"));
+            std::fs::create_dir_all(&profile)?;
+            std::fs::write(
+                profile.join("service.json"),
+                serde_json::to_vec(&config)?,
+            )?;
+            let (_, data, human) = run_status(&profile, true).await;
+            let diagnostics = data["diagnostics"].as_array().expect("diagnostics");
+            assert!(
+                diagnostics
+                    .iter()
+                    .any(|value| value.as_str() == Some(expected)),
+                "case {index} expected {expected}: {data} {human}"
+            );
+            assert_eq!(data["running"], false);
+            assert_eq!(data["token_present"], false);
+        }
+
+        let valid_profile = dir.path().join("valid-default-limit");
+        std::fs::create_dir_all(&valid_profile)?;
+        let mut valid = base.clone();
+        valid["local_workbench"]
+            .as_object_mut()
+            .expect("object")
+            .remove("max_sse_connections");
+        std::fs::write(
+            valid_profile.join("service.json"),
+            serde_json::to_vec(&valid)?,
+        )?;
+        let (_, data, _) = run_status(&valid_profile, true).await;
+        assert_eq!(data["configured"], true);
+        assert_eq!(data["enabled"], true);
+        assert_eq!(data["listen_address"], "127.0.0.1:43123");
+        assert_eq!(data["diagnostics"], serde_json::json!([]));
+
+        let runtime_profile = dir.path().join("runtime-non-loopback");
+        write_service_config(&runtime_profile, true)?;
+        let runtime_path = write_runtime_document(
+            &runtime_profile,
+            std::process::id(),
+            &"deadbeef".repeat(8),
+            "0.0.0.0:43123",
+        )?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&runtime_path, std::fs::Permissions::from_mode(0o600))?;
+        }
+        let (_, data, _) = run_status(&runtime_profile, true).await;
+        assert_eq!(data["running"], false);
+        assert_eq!(data["token_present"], false);
+        let diagnostics = data["diagnostics"].as_array().expect("diagnostics");
+        assert!(
+            diagnostics
+                .iter()
+                .any(|value| value == "workbench.non_loopback_listen_forbidden"),
+            "{data}"
+        );
         Ok(())
     }
 

@@ -49,6 +49,7 @@ pub struct WorkbenchState {
     pub(crate) tasks: TaskTracker,
     pub(crate) active_turns: Arc<Mutex<HashSet<String>>>,
     pub(crate) turn_aborts: Arc<Mutex<HashMap<String, tokio::task::AbortHandle>>>,
+    /// Workbench-created session titles are process-local display metadata.
     pub(crate) session_titles: Arc<Mutex<HashMap<String, String>>>,
     pub(crate) event_notifier: Option<WorkbenchEventNotifier>,
 }
@@ -86,31 +87,60 @@ impl WorkbenchState {
         self.shutdown.clone()
     }
 
+    pub(crate) fn track_abort(&self, key: String, abort_handle: tokio::task::AbortHandle) {
+        self.turn_aborts
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .insert(key, abort_handle);
+    }
+
+    pub(crate) fn forget_abort(&self, key: &str) {
+        self.turn_aborts
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .remove(key);
+    }
+
     pub async fn shutdown_and_drain(&self) {
         self.shutdown.cancel();
-        let active_sessions: Vec<String> = self
+        let mut active_sessions: HashSet<String> = self
             .active_turns
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .iter()
             .cloned()
             .collect();
-        for session_id in active_sessions {
-            let _ = self
-                .app
-                .session()
-                .cancel_active_session_turn(
-                    session_id.clone(),
-                    "service shutting down".to_owned(),
-                    format!("workbench-shutdown-cancel-{session_id}"),
-                )
-                .await;
+        active_sessions.extend(self.app.active_turn_session_ids());
+        if !active_sessions.is_empty() {
+            let cancellations = active_sessions.into_iter().map(|session_id| {
+                let app = self.app.clone();
+                async move {
+                    let _ = tokio::time::timeout(
+                        Duration::from_secs(2),
+                        app.session().cancel_active_session_turn(
+                            session_id.clone(),
+                            "service shutting down".to_owned(),
+                            format!("workbench-shutdown-cancel-{session_id}"),
+                        ),
+                    )
+                    .await;
+                }
+            });
+            let _ = tokio::time::timeout(
+                Duration::from_secs(3),
+                futures::future::join_all(cancellations),
+            )
+            .await;
         }
         self.tasks.close();
         if tokio::time::timeout(Duration::from_secs(5), self.tasks.wait())
             .await
             .is_err()
         {
+            tracing::warn!(
+                reason_code = "workbench.shutdown_drain_timeout",
+                "aborting remaining workbench tasks during shutdown"
+            );
             let aborts: Vec<_> = self
                 .turn_aborts
                 .lock()

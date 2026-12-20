@@ -1911,12 +1911,7 @@ where
     };
     #[cfg(feature = "edition-personal")]
     if let Some(state) = &workbench_state_for_shutdown {
-        if tokio::time::timeout(StdDuration::from_secs(10), state.shutdown_and_drain())
-            .await
-            .is_err()
-        {
-            tracing::warn!(reason_code = "workbench.shutdown_drain_timeout");
-        }
+        state.shutdown_and_drain().await;
         if let Some(guard) = workbench_guard.take() {
             guard.cleanup();
         }
