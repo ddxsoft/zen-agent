@@ -192,7 +192,10 @@ pub fn is_sensitive_workspace_path(path: &str) -> bool {
         // managed `native.program.output_read` tool. Generic workspace tools
         // must never expose one session's (or workspace's) artifacts to
         // another, so the entire subtree stays sensitive.
-        if tail.first().is_some_and(|next| *next == "runtime-outputs") {
+        if tail
+            .first()
+            .is_some_and(|next| matches!(*next, "runtime-outputs" | "runtime"))
+        {
             return true;
         }
         if tail.first().is_some_and(|next| *next != "skills")
@@ -210,7 +213,7 @@ pub fn is_sensitive_workspace_path(path: &str) -> bool {
     parts.iter().next_back().is_some_and(|name| {
         matches!(
             *name,
-            "id_rsa" | "id_ed25519" | "credentials" | "credentials.json" | "token"
+            "id_rsa" | "id_ed25519" | "credentials" | "credentials.json" | "token" | "workbench.json"
         ) || name.starts_with("secrets.")
     })
 }
@@ -231,5 +234,19 @@ mod tests {
         assert!(is_sensitive_workspace_path(".zen-agent/execpolicy.toml"));
         assert!(is_sensitive_workspace_path("sub/.zen-agent/execpolicy.toml"));
         assert!(is_sensitive_workspace_path(".ZEN-AGENT\\execpolicy.toml"));
+    }
+
+    #[test]
+    fn workbench_runtime_file_is_sensitive_workspace_path() {
+        for path in [
+            ".zen-agent/runtime/workbench.json",
+            ".zen-agent/runtime/anything",
+            "workbench.json",
+            "workbench.json.",
+            "workbench.json::$DATA",
+            "sub/../workbench.json",
+        ] {
+            assert!(is_sensitive_workspace_path(path), "expected {path} to be sensitive");
+        }
     }
 }

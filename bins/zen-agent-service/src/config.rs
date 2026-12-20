@@ -36,6 +36,7 @@ pub struct ResolvedServiceConfig {
     pub feishu: Option<zen_agent_core::FeishuProfileConfig>,
     pub auth: Option<zen_agent_core::AuthProfileConfig>,
     pub mobile_http: Option<ResolvedMobileHttpConfig>,
+    pub local_workbench: Option<ResolvedLocalWorkbenchConfig>,
     pub web_retrieval: Option<zen_agent_core::WebRetrievalProfileConfig>,
     pub subagents: zen_agent_core::SubagentProfileConfig,
     pub bind_address: SocketAddr,
@@ -102,6 +103,90 @@ pub struct ResolvedMobileHttpConfig {
     pub document_delivery: Option<zen_agent_core::DocumentDeliveryProfileConfig>,
     pub shutdown_grace_seconds: u64,
 }
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedLocalWorkbenchConfig {
+    pub listen_address: SocketAddr,
+    pub allowed_origins: Vec<String>,
+    pub max_sse_connections: usize,
+}
+
+pub fn resolve_local_workbench(
+    configured: Option<&zen_agent_core::LocalWorkbenchProfileConfig>,
+    team_enforced: bool,
+    bind_address: SocketAddr,
+    mobile_http_listen_address: Option<SocketAddr>,
+) -> Result<Option<ResolvedLocalWorkbenchConfig>> {
+    let Some(configured) = configured.filter(|config| config.enabled) else {
+        return Ok(None);
+    };
+    if team_enforced || !cfg!(feature = "edition-personal") {
+        return Err(anyhow!("workbench.team_edition_denied"));
+    }
+    let listen_address: SocketAddr = configured
+        .listen_address
+        .parse()
+        .map_err(|_| anyhow!("workbench.non_loopback_listen_forbidden"))?;
+    if !listen_address.ip().is_loopback() {
+        return Err(anyhow!("workbench.non_loopback_listen_forbidden"));
+    }
+    if configured.allowed_origins.is_empty() || configured.allowed_origins.len() > 16 {
+        return Err(anyhow!("workbench.invalid_allowed_origin"));
+    }
+    if !(1..=16).contains(&configured.max_sse_connections) {
+        return Err(anyhow!("workbench.invalid_sse_limit"));
+    }
+    let mut allowed_origins = Vec::new();
+    for raw in &configured.allowed_origins {
+        let origin = validate_local_workbench_origin(raw)?;
+        if !allowed_origins.contains(&origin) {
+            allowed_origins.push(origin);
+        }
+    }
+    let port = listen_address.port();
+    if port != 0
+        && (bind_address.port() == port
+            || mobile_http_listen_address.is_some_and(|address| address.port() == port))
+    {
+        return Err(anyhow!("workbench.listen_address_conflict"));
+    }
+    Ok(Some(ResolvedLocalWorkbenchConfig {
+        listen_address,
+        allowed_origins,
+        max_sse_connections: configured.max_sse_connections,
+    }))
+}
+
+fn validate_local_workbench_origin(raw: &str) -> Result<String> {
+    if raw.is_empty() || raw.trim() != raw || raw.contains('*') || raw.ends_with('/') {
+        return Err(anyhow!("workbench.invalid_allowed_origin"));
+    }
+    let url = url::Url::parse(raw).map_err(|_| anyhow!("workbench.invalid_allowed_origin"))?;
+    let scheme = url.scheme();
+    if !matches!(scheme, "http" | "https" | "tauri" | "app")
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+        || !(url.path().is_empty() || url.path() == "/")
+    {
+        return Err(anyhow!("workbench.invalid_allowed_origin"));
+    }
+    let Some(host) = url.host_str() else {
+        return Err(anyhow!("workbench.invalid_allowed_origin"));
+    };
+    if matches!(scheme, "http" | "https")
+        && !matches!(host, "localhost" | "127.0.0.1" | "[::1]")
+    {
+        return Err(anyhow!("workbench.invalid_allowed_origin"));
+    }
+    let mut origin = format!("{scheme}://{host}");
+    if let Some(port) = url.port() {
+        origin.push(':');
+        origin.push_str(&port.to_string());
+    }
+    Ok(origin)
+}
+
 fn resolve_mobile_http(
     profile: Option<&zen_agent_core::MobileHttpProfileConfig>,
     root: &std::path::Path,
@@ -1052,13 +1137,27 @@ fn resolve_service_config_from_profile(
         );
         anyhow::ensure!(bind_address.ip().is_loopback(),"team service requires loopback and a protected transport proxy");
     }
+    let mobile_http = resolve_mobile_http(
+        profile.as_ref().and_then(|p| p.mobile_http.as_ref()),
+        &profile_dir,
+    )?;
+    let team_enforced = profile
+        .as_ref()
+        .and_then(|p| p.auth.as_ref())
+        .is_some_and(|auth| auth.mode == zen_agent_core::AuthMode::TeamEnforced);
+    let local_workbench = resolve_local_workbench(
+        profile
+            .as_ref()
+            .and_then(|p| p.local_workbench.as_ref()),
+        team_enforced,
+        bind_address,
+        mobile_http.as_ref().map(|mobile| mobile.listen_address),
+    )?;
     Ok(ResolvedServiceConfig {
         feishu: profile.as_ref().and_then(|p| p.feishu.clone()),
         auth: profile.as_ref().and_then(|p| p.auth.clone()),
-        mobile_http: resolve_mobile_http(
-            profile.as_ref().and_then(|p| p.mobile_http.as_ref()),
-            &profile_dir,
-        )?,
+        mobile_http,
+        local_workbench,
         web_retrieval: profile.as_ref().and_then(|p| p.web_retrieval.clone()),
         subagents: profile.as_ref().and_then(|p| p.subagents.clone()).unwrap_or_default(),
         bind_address,
@@ -2381,6 +2480,135 @@ mod channel_delivery_ticker_config_tests {
         assert_eq!(default_channel_stream_update_interval_ms(), 1_500);
         assert_eq!(default_channel_stream_min_chars_delta(), 48);
         assert_eq!(default_channel_stream_edit_failure_threshold(), 2);
+    }
+}
+
+#[cfg(test)]
+mod local_workbench_config_tests {
+    use super::*;
+    use zen_agent_core::LocalWorkbenchProfileConfig;
+
+    fn valid_workbench_config() -> LocalWorkbenchProfileConfig {
+        LocalWorkbenchProfileConfig {
+            enabled: true,
+            listen_address: "127.0.0.1:0".to_owned(),
+            allowed_origins: vec![
+                "http://127.0.0.1:5173".to_owned(),
+                "http://localhost:5173".to_owned(),
+                "tauri://localhost".to_owned(),
+            ],
+            max_sse_connections: 8,
+        }
+    }
+
+    #[test]
+    fn resolve_local_workbench_fail_closed_matrix() {
+        let bind: SocketAddr = "127.0.0.1:50051".parse().unwrap();
+
+        let mut disabled = valid_workbench_config();
+        disabled.enabled = false;
+        assert_eq!(
+            resolve_local_workbench(Some(&disabled), false, bind, None).unwrap(),
+            None
+        );
+
+        for raw in ["0.0.0.0:8787", "192.168.1.5:8787"] {
+            let mut config = valid_workbench_config();
+            config.listen_address = raw.to_owned();
+            let error = resolve_local_workbench(Some(&config), false, bind, None).unwrap_err();
+            assert!(
+                error
+                    .to_string()
+                    .contains("workbench.non_loopback_listen_forbidden"),
+                "unexpected error for {raw}: {error}"
+            );
+        }
+
+        let mut empty_origins = valid_workbench_config();
+        empty_origins.allowed_origins.clear();
+        let too_many = LocalWorkbenchProfileConfig {
+            allowed_origins: (0..17)
+                .map(|index| format!("http://127.0.0.1:{}", 5_100 + index))
+                .collect(),
+            ..valid_workbench_config()
+        };
+        let wildcard = LocalWorkbenchProfileConfig {
+            allowed_origins: vec!["*".to_owned()],
+            ..valid_workbench_config()
+        };
+        let with_path = LocalWorkbenchProfileConfig {
+            allowed_origins: vec!["http://localhost:5173/app".to_owned()],
+            ..valid_workbench_config()
+        };
+        let remote_http = LocalWorkbenchProfileConfig {
+            allowed_origins: vec!["http://evil.example:5173".to_owned()],
+            ..valid_workbench_config()
+        };
+        for config in [empty_origins, too_many, wildcard, with_path, remote_http] {
+            let error = resolve_local_workbench(Some(&config), false, bind, None).unwrap_err();
+            assert!(
+                error
+                    .to_string()
+                    .contains("workbench.invalid_allowed_origin"),
+                "unexpected error: {error}"
+            );
+        }
+
+        for limit in [0, 17] {
+            let mut config = valid_workbench_config();
+            config.max_sse_connections = limit;
+            let error = resolve_local_workbench(Some(&config), false, bind, None).unwrap_err();
+            assert!(
+                error.to_string().contains("workbench.invalid_sse_limit"),
+                "unexpected error for limit {limit}: {error}"
+            );
+        }
+
+        let mut conflict_bind = valid_workbench_config();
+        conflict_bind.listen_address = "127.0.0.1:50051".to_owned();
+        let error = resolve_local_workbench(Some(&conflict_bind), false, bind, None).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("workbench.listen_address_conflict"),
+            "unexpected error: {error}"
+        );
+
+        let mobile: SocketAddr = "127.0.0.1:8787".parse().unwrap();
+        let mut conflict_mobile = valid_workbench_config();
+        conflict_mobile.listen_address = "127.0.0.1:8787".to_owned();
+        let error =
+            resolve_local_workbench(Some(&conflict_mobile), false, bind, Some(mobile)).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("workbench.listen_address_conflict"),
+            "unexpected error: {error}"
+        );
+
+        let team = resolve_local_workbench(Some(&valid_workbench_config()), true, bind, None)
+            .unwrap_err();
+        assert!(
+            team.to_string().contains("workbench.team_edition_denied"),
+            "unexpected error: {team}"
+        );
+
+        let resolved = resolve_local_workbench(Some(&valid_workbench_config()), false, bind, None)
+            .unwrap()
+            .expect("resolved workbench config");
+        assert_eq!(
+            resolved.listen_address,
+            "127.0.0.1:0".parse::<SocketAddr>().unwrap()
+        );
+        assert_eq!(
+            resolved.allowed_origins,
+            vec![
+                "http://127.0.0.1:5173".to_owned(),
+                "http://localhost:5173".to_owned(),
+                "tauri://localhost".to_owned()
+            ]
+        );
+        assert_eq!(resolved.max_sse_connections, 8);
     }
 }
 

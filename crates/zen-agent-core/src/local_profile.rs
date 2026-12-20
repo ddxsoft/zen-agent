@@ -93,6 +93,8 @@ pub struct ServiceProfileConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mobile_http: Option<MobileHttpProfileConfig>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local_workbench: Option<LocalWorkbenchProfileConfig>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub web_retrieval: Option<WebRetrievalProfileConfig>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subagents: Option<SubagentProfileConfig>,
@@ -373,6 +375,22 @@ pub struct MobileHttpProfileConfig {
     #[serde(default = "mobile_shutdown_grace")]
     pub shutdown_grace_seconds: u64,
 }
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LocalWorkbenchProfileConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    pub listen_address: String,
+    #[serde(default)]
+    pub allowed_origins: Vec<String>,
+    #[serde(default = "default_workbench_max_sse_connections")]
+    pub max_sse_connections: usize,
+}
+
+fn default_workbench_max_sse_connections() -> usize {
+    8
+}
+
 fn mobile_shutdown_grace() -> u64 {
     30
 }
@@ -1700,6 +1718,7 @@ fn initialize_workspace_local_profile_inner(
             feishu: None,
             auth: Some(AuthProfileConfig::local_dev()),
             mobile_http: None,
+            local_workbench: None,
             web_retrieval: None,
             subagents: None,
             bind_address: DEFAULT_BIND_ADDRESS.to_owned(),
@@ -1928,6 +1947,46 @@ mod auth_origin_tests {
         assert!(
             err.to_string().contains("program.team_edition_denied"),
             "unexpected error: {err}"
+        );
+    }
+
+    #[test]
+    fn service_profile_parses_local_workbench_and_rejects_unknown_fields() {
+        let decoded: ServiceProfileConfig = serde_json::from_str(
+            r#"{
+  "bind_address":"127.0.0.1:50051",
+  "chat_model":{"provider":"stub"},
+  "local_workbench":{
+    "enabled":true,
+    "listen_address":"127.0.0.1:0",
+    "allowed_origins":["http://127.0.0.1:5173","tauri://localhost"]
+  }
+}"#,
+        )
+        .expect("service profile with local_workbench");
+        let workbench = decoded.local_workbench.expect("local_workbench parsed");
+        assert!(workbench.enabled);
+        assert_eq!(workbench.listen_address, "127.0.0.1:0");
+        assert_eq!(
+            workbench.allowed_origins,
+            vec![
+                "http://127.0.0.1:5173".to_owned(),
+                "tauri://localhost".to_owned()
+            ]
+        );
+        assert_eq!(workbench.max_sse_connections, 8);
+
+        let unknown: Result<LocalWorkbenchProfileConfig, _> = serde_json::from_str(
+            r#"{
+  "enabled":true,
+  "listen_address":"127.0.0.1:0",
+  "allowed_origins":["http://127.0.0.1:5173"],
+  "allow_cookie_session":true
+}"#,
+        );
+        assert!(
+            unknown.is_err(),
+            "unknown legacy cookie field must be rejected"
         );
     }
 }

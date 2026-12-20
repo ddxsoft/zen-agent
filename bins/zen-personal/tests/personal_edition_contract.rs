@@ -8,6 +8,7 @@ fn base_service_config(auth: Option<AuthProfileConfig>) -> ResolvedServiceConfig
         feishu: None,
         auth,
         mobile_http: None,
+        local_workbench: None,
         web_retrieval: None,
         bind_address: "127.0.0.1:50051".parse().expect("valid loopback addr"),
         database_url: config::default_database_url(),
