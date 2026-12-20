@@ -15,6 +15,24 @@ use crate::{
     task::service::{BackgroundSchedulerRunner, TaskAppService, TaskEventWatchRunner},
 };
 
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct ExecPolicyFamilySummary {
+    pub family: String,
+    pub executable: String,
+    pub subcommand_prefixes: Vec<Vec<String>>,
+    pub denied_flags: Vec<String>,
+    pub version_only: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct ExecPolicyInspectionSummary {
+    pub enabled: bool,
+    pub execpolicy_digest: String,
+    pub argument_matching: String,
+    pub families: Vec<ExecPolicyFamilySummary>,
+    pub diagnostics: Vec<String>,
+}
+
 #[derive(Clone, Debug)]
 pub struct ZenAgentApp {
     architecture: std::sync::Arc<RuntimeArchitecture>,
@@ -881,6 +899,96 @@ impl ZenAgentApp {
             .ops_metrics_service()
             .export_ops_metrics(filter)
             .await
+    }
+
+    pub async fn read_session_output_artifact_slice(
+        &self,
+        session_id: String,
+        artifact_id: String,
+        stream: zen_agent_domain::ProgramOutputStream,
+        offset_bytes: u64,
+        limit_bytes: u64,
+        grep_pattern: Option<String>,
+    ) -> anyhow::Result<zen_agent_domain::ProgramOutputSlice> {
+        anyhow::ensure!(
+            !self.architecture().options().team_enforced,
+            "program.team_edition_denied"
+        );
+        let Some(suffix) = artifact_id
+            .strip_prefix("run_")
+            .or_else(|| artifact_id.strip_prefix("shell_"))
+        else {
+            anyhow::bail!("program.output_invalid_request");
+        };
+        anyhow::ensure!(
+            !suffix.is_empty()
+                && suffix.len() <= 96
+                && suffix
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-')),
+            "program.output_invalid_request"
+        );
+        let grep_pattern = grep_pattern.filter(|pattern| !pattern.is_empty());
+        if let Some(pattern) = grep_pattern.as_deref() {
+            anyhow::ensure!(
+                pattern.len() <= zen_agent_domain::MAX_PROGRAM_OUTPUT_GREP_PATTERN_BYTES,
+                "program.output_invalid_request"
+            );
+        }
+        let uuid = uuid::Uuid::parse_str(&session_id)
+            .map_err(|_| anyhow::anyhow!("session.not_found"))?;
+        let session_id = zen_agent_domain::SessionId(uuid);
+        let session = self
+            .architecture()
+            .feedback_sessions()
+            .get_session(&session_id)
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("session.not_found"))?;
+        let artifacts = self
+            .architecture()
+            .options()
+            .program_output_artifacts
+            .as_deref()
+            .ok_or_else(|| anyhow::anyhow!("program.output_unavailable"))?;
+        let limit_bytes = limit_bytes.clamp(1, 32 * 1024);
+        artifacts
+            .read_slice(zen_agent_ports::ReadProgramOutputSliceQuery {
+                workspace_id: session.workspace_id,
+                session_id: uuid.to_string(),
+                run_id: artifact_id,
+                stream,
+                offset_bytes,
+                limit_bytes,
+                grep_pattern,
+            })
+            .await
+    }
+
+    pub fn execpolicy_inspection_summary(&self) -> ExecPolicyInspectionSummary {
+        let options = self.architecture().options();
+        let policy = options
+            .execpolicy
+            .as_deref()
+            .cloned()
+            .unwrap_or_else(zen_agent_domain::ExecPolicy::disabled);
+        let digest = policy.digest();
+        ExecPolicyInspectionSummary {
+            enabled: policy.enabled,
+            execpolicy_digest: digest.as_str().to_owned(),
+            argument_matching: "exact".to_owned(),
+            families: policy
+                .rules
+                .iter()
+                .map(|rule| ExecPolicyFamilySummary {
+                    family: rule.family.clone(),
+                    executable: rule.executable.clone(),
+                    subcommand_prefixes: rule.subcommand_prefixes.clone(),
+                    denied_flags: rule.denied_flags.clone(),
+                    version_only: rule.version_only,
+                })
+                .collect(),
+            diagnostics: options.execpolicy_diagnostics.clone(),
+        }
     }
 
     #[doc(hidden)]

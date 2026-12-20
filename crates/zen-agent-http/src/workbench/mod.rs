@@ -24,6 +24,7 @@ pub mod approvals;
 pub mod auth;
 pub mod error;
 pub mod events;
+pub mod ops;
 pub mod sessions;
 pub mod skills;
 #[cfg(test)]
@@ -208,6 +209,20 @@ pub fn router(state: WorkbenchState) -> Router {
         .route(
             "/api/workbench/v1/sessions/:id/skills/:skill_name",
             delete(skills::detach_skill),
+        )
+        .route("/api/workbench/v1/programs", get(ops::list_programs))
+        .route(
+            "/api/workbench/v1/programs/runs",
+            get(ops::list_program_runs),
+        )
+        .route(
+            "/api/workbench/v1/sessions/:id/output-artifacts/:artifact_id",
+            get(ops::read_output_artifact),
+        )
+        .route("/api/workbench/v1/ops/metrics", get(ops::ops_metrics))
+        .route(
+            "/api/workbench/v1/ops/execpolicy",
+            get(ops::ops_execpolicy),
         )
         .fallback(error::not_found)
         .method_not_allowed_fallback(error::method_not_allowed)

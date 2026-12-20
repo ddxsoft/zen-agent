@@ -7,6 +7,7 @@ use axum::{
 use futures::StreamExt;
 use serde_json::Value;
 use std::net::SocketAddr;
+use std::path::Path;
 use std::pin::Pin;
 use std::sync::Arc;
 use zen_agent_adapters::{
@@ -118,11 +119,18 @@ pub(crate) async fn fixture_with_skill_catalog(
 
 pub(crate) async fn fixture_with_shell_approval(
 ) -> (Router, ZenAgentApp, WorkbenchState, tempfile::TempDir) {
+    fixture_with_profile_setup(|_, _| {}).await
+}
+
+pub(crate) async fn fixture_with_profile_setup(
+    setup: impl FnOnce(&Path, &Path),
+) -> (Router, ZenAgentApp, WorkbenchState, tempfile::TempDir) {
     let dir = tempfile::tempdir().expect("tempdir");
     let workspace = dir.path().join("workspace");
     let profile_dir = dir.path().join("profile");
     std::fs::create_dir_all(workspace.join("sub")).expect("workspace");
     std::fs::create_dir_all(&profile_dir).expect("profile");
+    setup(&workspace, &profile_dir);
     let database = dir.path().join("db/runtime.sqlite3");
     if let Some(parent) = database.parent() {
         std::fs::create_dir_all(parent).expect("db parent");
