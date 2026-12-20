@@ -99,3 +99,7 @@ required-features = ["personal-http"]
 [[test]]
 name = "turns"
 required-features = ["personal-http"]
+
+[[test]]
+name = "v0311_workbench_e2e"
+required-features = ["personal-http"]
