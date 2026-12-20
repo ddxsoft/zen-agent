@@ -157,10 +157,20 @@ pub fn validate_readonly_git_path(path: &str) -> Result<()> {
 pub fn is_sensitive_workspace_path(path: &str) -> bool {
     let normalized = path.replace('\\', "/").to_ascii_lowercase();
     let mut parts: Vec<String> = Vec::new();
-    for raw in normalized.split('/') {
+    for (idx, raw) in normalized.split('/').enumerate() {
         if raw.is_empty() || raw == "." {
             continue;
         }
+        // Strip leading Windows drive prefix (e.g. `c:workbench.json`) before ADS split.
+        let raw = if idx == 0
+            && raw.len() > 2
+            && raw.as_bytes()[0].is_ascii_alphabetic()
+            && raw.as_bytes()[1] == b':'
+        {
+            &raw[2..]
+        } else {
+            raw
+        };
         if raw == ".." {
             parts.pop();
             continue;
@@ -215,6 +225,7 @@ pub fn is_sensitive_workspace_path(path: &str) -> bool {
             *name,
             "id_rsa" | "id_ed25519" | "credentials" | "credentials.json" | "token" | "workbench.json"
         ) || name.starts_with("secrets.")
+            || name.starts_with(".workbench.json.tmp.")
     })
 }
 
@@ -245,6 +256,9 @@ mod tests {
             "workbench.json.",
             "workbench.json::$DATA",
             "sub/../workbench.json",
+            "C:workbench.json",
+            "C:.zen-agent\\runtime\\workbench.json",
+            ".workbench.json.tmp.1234.deadbeef",
         ] {
             assert!(is_sensitive_workspace_path(path), "expected {path} to be sensitive");
         }

@@ -28,23 +28,28 @@ const WORKBENCH_SCHEMA_VERSION: &str = "zen.workbench/v1";
 
 fn approval_card_value(snapshot: ApprovalRequestSnapshot) -> Value {
     let sandbox = snapshot.sandbox_approval.as_ref();
-    let allowed_scopes: Vec<String> = sandbox
-        .map(|sandbox| {
-            sandbox
-                .legal_scopes
-                .iter()
-                .map(|scope| scope.as_str().to_owned())
-                .collect()
-        })
-        .filter(|scopes: &Vec<String>| !scopes.is_empty())
-        .unwrap_or_else(|| vec!["once".to_owned()]);
+    let risks = sandbox
+        .map(|sandbox| sandbox.risks.clone())
+        .unwrap_or_default();
+    let workspace_write_only_once = risks.iter().any(|risk| risk == "workspace_write");
+    let allowed_scopes: Vec<String> = if workspace_write_only_once {
+        vec!["once".to_owned()]
+    } else {
+        sandbox
+            .map(|sandbox| {
+                sandbox
+                    .legal_scopes
+                    .iter()
+                    .map(|scope| scope.as_str().to_owned())
+                    .collect()
+            })
+            .filter(|scopes: &Vec<String>| !scopes.is_empty())
+            .unwrap_or_else(|| vec!["once".to_owned()])
+    };
     let expires_at = snapshot
         .expires_at
         .clone()
         .or_else(|| sandbox.map(|sandbox| sandbox.expires_at.clone()));
-    let risks = sandbox
-        .map(|sandbox| sandbox.risks.clone())
-        .unwrap_or_default();
     let classification = snapshot
         .classification
         .clone()
@@ -136,6 +141,9 @@ pub(crate) async fn get_approval(
     path: Result<Path<String>, PathRejection>,
 ) -> Result<Json<Value>, WorkbenchApiError> {
     let Path(approval_id) = path.map_err(|_| WorkbenchApiError::invalid_input())?;
+    if zen_agent_domain::ScopedApprovalRequestId::parse(&approval_id).is_err() {
+        return Err(WorkbenchApiError::not_found());
+    }
     let snapshot = state
         .app
         .task()
@@ -143,6 +151,10 @@ pub(crate) async fn get_approval(
         .await
         .map_err(map_app_error)?
         .ok_or_else(WorkbenchApiError::not_found)?;
+    let (_, session) = require_session(&state, &snapshot.session_id).await?;
+    if session.workspace_id != zen_agent_app::build_bootstrap_workspace().0 {
+        return Err(WorkbenchApiError::not_found());
+    }
     Ok(Json(approval_card_value(snapshot)))
 }
 
@@ -194,6 +206,7 @@ fn map_approval_action_error(error: impl std::fmt::Display) -> WorkbenchApiError
         || message.contains("approval.correlation.partial")
         || message.contains("unsupported approval decision")
         || message.contains("approval.remembered.invalid_id")
+        || message.contains("scoped approval request id must be a lowercase hyphenated UUID")
         || message.contains("invalid")
     {
         WorkbenchApiError::invalid_input()
@@ -209,6 +222,7 @@ fn map_approval_action_error(error: impl std::fmt::Display) -> WorkbenchApiError
         || message.contains("approval.scope.unavailable")
         || message.contains("approval.scoped_remembered_authority_forbidden")
         || message.contains("approval.execution_admission_denied")
+        || message.contains("approval.legacy_authority_read_only_v0200")
         || message.contains("forbidden")
         || message.contains("denied")
     {
@@ -246,6 +260,9 @@ pub(crate) async fn respond_approval(
     Extension(ingress): Extension<TrustedIngressContext>,
     WorkbenchJson(body): WorkbenchJson<RespondApprovalBody>,
 ) -> Result<Json<Value>, WorkbenchApiError> {
+    if state.shutdown.is_cancelled() {
+        return Err(WorkbenchApiError::unavailable());
+    }
     let Path(approval_id) = path.map_err(|_| WorkbenchApiError::invalid_input())?;
     let decision = match body.decision.as_str() {
         "approve" => "approve",
@@ -268,10 +285,19 @@ pub(crate) async fn respond_approval(
                 .map_err(|_| WorkbenchApiError::invalid_input())
         })
         .transpose()?;
-    let note = body.note.unwrap_or_default();
-    if note.len() > 2048 || note.chars().any(char::is_control) {
-        return Err(WorkbenchApiError::invalid_input());
-    }
+    let note = match body.note {
+        None => "local workbench decision".to_owned(),
+        Some(raw) => {
+            if raw.chars().any(char::is_control) {
+                return Err(WorkbenchApiError::invalid_input());
+            }
+            let trimmed = raw.trim();
+            if trimmed.is_empty() || trimmed.len() > 2048 {
+                return Err(WorkbenchApiError::invalid_input());
+            }
+            trimmed.to_owned()
+        }
+    };
     for value in [
         body.session_id.as_deref(),
         body.turn_id.as_deref(),
@@ -296,20 +322,14 @@ pub(crate) async fn respond_approval(
     };
     let app = state.app.clone();
     let abort_key = format!("approval:{approval_id}:{}", Uuid::new_v4());
-    let cleanup_state = state.clone();
-    let cleanup_key = abort_key.clone();
+    let abort_guard = state.reserve_abort(abort_key.clone());
     let task = state.tasks.spawn(async move {
-        let result = app
-            .task()
+        let _abort_guard = abort_guard;
+        app.task()
             .respond_approval_from_ingress(approval_id, decision, note, options, ingress)
-            .await;
-        cleanup_state.forget_abort(&cleanup_key);
-        result
+            .await
     });
-    let abort_handle = task.abort_handle();
-    if !task.is_finished() {
-        state.track_abort(abort_key, abort_handle);
-    }
+    state.bind_abort(&abort_key, task.abort_handle());
     let result = match task.await {
         Ok(result) => result.map_err(map_approval_action_error)?,
         Err(_) => return Err(WorkbenchApiError::unavailable()),
@@ -393,43 +413,52 @@ pub(crate) async fn resolve_interaction(
     path: Result<Path<(String, String)>, PathRejection>,
     WorkbenchJson(body): WorkbenchJson<ResolveInteractionBody>,
 ) -> Result<Json<Value>, WorkbenchApiError> {
+    if state.shutdown.is_cancelled() {
+        return Err(WorkbenchApiError::unavailable());
+    }
     let Path((session_id, interaction_id)) =
         path.map_err(|_| WorkbenchApiError::invalid_input())?;
     let (uuid, _) = require_session(&state, &session_id).await?;
     let interaction_uuid = Uuid::parse_str(&interaction_id)
         .map_err(|_| WorkbenchApiError::invalid_input())?;
     let revision = body.revision;
+    let session_domain_id = SessionId(uuid);
+    let interaction_domain_id = InteractionId(interaction_uuid);
+    state
+        .app
+        .resolve_turn_interaction(
+            &session_domain_id,
+            UserId::local_single_user(),
+            &interaction_domain_id,
+            revision,
+            body.decision,
+        )
+        .await
+        .map_err(map_app_error)?;
     let app = state.app.clone();
     let abort_key = format!(
         "interaction:{session_id}:{interaction_id}:{}",
         Uuid::new_v4()
     );
-    let cleanup_state = state.clone();
-    let cleanup_key = abort_key.clone();
+    let abort_guard = state.reserve_abort(abort_key.clone());
     let task = state.tasks.spawn(async move {
-        let result = async {
-            app.resolve_turn_interaction(
-                &SessionId(uuid),
-                UserId::local_single_user(),
-                &InteractionId(interaction_uuid),
-                revision,
-                body.decision,
-            )
-            .await?;
-            app.resume_one_turn_interaction().await
-        }
-        .await;
-        cleanup_state.forget_abort(&cleanup_key);
-        result
+        let _abort_guard = abort_guard;
+        app.resume_turn_interaction(&session_domain_id, &interaction_domain_id)
+            .await
     });
-    let abort_handle = task.abort_handle();
-    if !task.is_finished() {
-        state.track_abort(abort_key, abort_handle);
-    }
+    state.bind_abort(&abort_key, task.abort_handle());
     let resumed = match task.await {
         Ok(Ok(resumed)) => resumed,
-        Ok(Err(error)) => return Err(map_app_error(error)),
-        Err(_) => return Err(WorkbenchApiError::unavailable()),
+        Ok(Err(error)) => {
+            tracing::warn!(
+                session_id = %uuid,
+                interaction_id = %interaction_uuid,
+                reason = %error,
+                "workbench interaction resume failed after resolution committed"
+            );
+            false
+        }
+        Err(_) => false,
     };
     Ok(Json(json!({
         "schema_version": WORKBENCH_SCHEMA_VERSION,
@@ -864,5 +893,305 @@ mod tests {
         assert_eq!(status, 200, "{resolved}");
         assert_eq!(resolved["resolved"], true);
         assert_eq!(resolved["resumed"], true);
+    }
+
+    #[tokio::test]
+    async fn workspace_write_approval_is_strictly_once_only_in_workbench() {
+        let (router, app, _state, _dir) = fixture_with_shell_approval().await;
+        let (status, _, created) = call(
+            &router,
+            Method::POST,
+            "/api/workbench/v1/sessions",
+            Some(&json!({})),
+        )
+        .await;
+        assert_eq!(status, 201, "{created}");
+        let session_id = created["session_id"].as_str().unwrap().to_owned();
+
+        let workbench_ingress = super::super::test_support::test_workbench_ingress;
+
+        let first = app
+            .session()
+            .submit_prompt_from_ingress(
+                zen_agent_app::SubmitPromptInput {
+                    session_id: session_id.clone(),
+                    turn_id: None,
+                    prompt_text: format!(
+                        "tool:native.fs.write {}",
+                        json!({"path": "first.txt", "content": "one"})
+                    ),
+                    skill_names: Vec::new(),
+                },
+                workbench_ingress(),
+            )
+            .await
+            .expect("first write prompt");
+        let first_approval = first.approval_request_id.expect("first write approval");
+
+        let (status, _, card) = call(
+            &router,
+            Method::GET,
+            &format!("/api/workbench/v1/approvals/{first_approval}"),
+            None,
+        )
+        .await;
+        assert_eq!(status, 200, "{card}");
+        assert_eq!(card["allowed_scopes"], json!(["once"]), "{card}");
+
+        let (status, _, denied_session) = call(
+            &router,
+            Method::POST,
+            &format!("/api/workbench/v1/approvals/{first_approval}/respond"),
+            Some(&json!({
+                "decision": "approve",
+                "approval_scope": "session",
+            })),
+        )
+        .await;
+        assert_eq!(status, 403, "{denied_session}");
+        assert_eq!(denied_session["error"], "workbench.forbidden");
+
+        let (status, _, approved_default) = call(
+            &router,
+            Method::POST,
+            &format!("/api/workbench/v1/approvals/{first_approval}/respond"),
+            Some(&json!({
+                "decision": "approve",
+            })),
+        )
+        .await;
+        assert_eq!(status, 200, "{approved_default}");
+        assert_eq!(approved_default["effective_scope"], "once", "{approved_default}");
+
+        let second = app
+            .session()
+            .submit_prompt_from_ingress(
+                zen_agent_app::SubmitPromptInput {
+                    session_id: session_id.clone(),
+                    turn_id: None,
+                    prompt_text: format!(
+                        "tool:native.fs.write {}",
+                        json!({"path": "second.txt", "content": "two"})
+                    ),
+                    skill_names: Vec::new(),
+                },
+                workbench_ingress(),
+            )
+            .await
+            .expect("second write prompt");
+        assert!(
+            second.approval_request_id.is_some(),
+            "subsequent workspace write must require fresh Once approval"
+        );
+    }
+
+    #[tokio::test]
+    async fn remembered_approvals_lists_and_revokes_active_session_grant() {
+        let (router, app, _state, _dir) = fixture_with_shell_approval().await;
+        let (status, _, created) = call(
+            &router,
+            Method::POST,
+            "/api/workbench/v1/sessions",
+            Some(&json!({})),
+        )
+        .await;
+        assert_eq!(status, 201, "{created}");
+        let session_id = created["session_id"].as_str().unwrap().to_owned();
+
+        let approval_id = request_shell_approval(
+            &app,
+            &session_id,
+            "git rev-parse --show-toplevel",
+            "sub",
+        )
+        .await;
+        let (status, _, approved) = call(
+            &router,
+            Method::POST,
+            &format!("/api/workbench/v1/approvals/{approval_id}/respond"),
+            Some(&json!({
+                "decision": "approve",
+                "approval_scope": "session",
+            })),
+        )
+        .await;
+        assert_eq!(status, 200, "{approved}");
+        assert_eq!(approved["effective_scope"], "session", "{approved}");
+
+        let (status, _, listed) = call(
+            &router,
+            Method::GET,
+            "/api/workbench/v1/approvals/remembered",
+            None,
+        )
+        .await;
+        assert_eq!(status, 200, "{listed}");
+        let items = listed["items"].as_array().expect("items");
+        assert_eq!(items.len(), 1, "active session grant must be listed: {listed}");
+        let grant_id = items[0]["remembered_approval_id"]
+            .as_str()
+            .expect("grant id")
+            .to_owned();
+        assert!(
+            items[0]["pattern_key"]
+                .as_str()
+                .is_some_and(|key| key.contains("git_read")),
+            "{listed}"
+        );
+
+        let (status, _, revoked) = call(
+            &router,
+            Method::DELETE,
+            &format!("/api/workbench/v1/approvals/remembered/{grant_id}"),
+            None,
+        )
+        .await;
+        assert_eq!(status, 200, "{revoked}");
+        assert_eq!(revoked["revoked"], true, "{revoked}");
+
+        let (status, _, after) = call(
+            &router,
+            Method::GET,
+            "/api/workbench/v1/approvals/remembered",
+            None,
+        )
+        .await;
+        assert_eq!(status, 200, "{after}");
+        assert!(
+            after["items"].as_array().is_some_and(Vec::is_empty),
+            "revoked grant must disappear from list: {after}"
+        );
+
+        let ingress = super::super::test_support::test_workbench_ingress();
+        let after_revoke = app
+            .session()
+            .submit_prompt_from_ingress(
+                zen_agent_app::SubmitPromptInput {
+                    session_id: session_id.clone(),
+                    turn_id: None,
+                    prompt_text: format!(
+                        "tool:native.shell.run {}",
+                        json!({"command": "git status --short", "cwd_relative": "sub"})
+                    ),
+                    skill_names: Vec::new(),
+                },
+                ingress,
+            )
+            .await
+            .expect("post-revoke shell prompt");
+        assert!(
+            after_revoke.approval_request_id.is_some(),
+            "revoking session grant must force fresh approval on subsequent read-only shell command"
+        );
+    }
+
+    #[tokio::test]
+    async fn resolve_interaction_only_resumes_targeted_session_interaction() {
+        let app = zen_agent_app::RuntimeTestBuilder::sqlite()
+            .build_app_with_chat_model(QuestionModel)
+            .await
+            .expect("app");
+        let router = super::super::test_support::router_for_app(app.clone());
+        let create = || async {
+            let (status, _, body) = call(
+                &router,
+                Method::POST,
+                "/api/workbench/v1/sessions",
+                Some(&json!({})),
+            )
+            .await;
+            assert_eq!(status, 201, "{body}");
+            body["session_id"].as_str().unwrap().to_owned()
+        };
+        let session_a = create().await;
+        let session_b = create().await;
+
+        for session_id in [&session_a, &session_b] {
+            let (status, _, accepted) = call(
+                &router,
+                Method::POST,
+                &format!("/api/workbench/v1/sessions/{session_id}/turns"),
+                Some(&json!({
+                    "prompt": "ask a question",
+                    "interaction_capabilities": ["question"],
+                })),
+            )
+            .await;
+            assert_eq!(status, 202, "{accepted}");
+        }
+
+        let wait_interaction = |session_id: String| {
+            let router = router.clone();
+            async move {
+                let deadline =
+                    tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+                loop {
+                    let (status, _, body) = call(
+                        &router,
+                        Method::GET,
+                        &format!("/api/workbench/v1/sessions/{session_id}/interaction"),
+                        None,
+                    )
+                    .await;
+                    assert_eq!(status, 200, "{body}");
+                    if !body["interaction"].is_null() {
+                        return body["interaction"].clone();
+                    }
+                    assert!(tokio::time::Instant::now() < deadline, "no interaction");
+                    tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+                }
+            }
+        };
+        let interaction_a = wait_interaction(session_a.clone()).await;
+        let interaction_b = wait_interaction(session_b.clone()).await;
+
+        // Pre-resolve session A in the store without resuming it so it has an earlier
+        // claimable interaction in the global queue than session B.
+        let id_a = zen_agent_domain::InteractionId(
+            uuid::Uuid::parse_str(interaction_a["interaction_id"].as_str().unwrap()).unwrap(),
+        );
+        app.resolve_turn_interaction(
+            &zen_agent_domain::SessionId(uuid::Uuid::parse_str(&session_a).unwrap()),
+            zen_agent_domain::UserId::local_single_user(),
+            &id_a,
+            interaction_a["revision"].as_u64().unwrap(),
+            zen_agent_domain::InteractionDecision::AnswerText {
+                text: "A".to_owned(),
+            },
+        )
+        .await
+        .expect("pre-resolve A");
+
+        // Now resolve session B via workbench HTTP; it MUST resume session B, not steal session A.
+        let id_b = interaction_b["interaction_id"].as_str().unwrap();
+        let rev_b = interaction_b["revision"].as_u64().unwrap();
+        let (status, _, resolved_b) = call(
+            &router,
+            Method::POST,
+            &format!("/api/workbench/v1/sessions/{session_b}/interaction/{id_b}/resolve"),
+            Some(&json!({
+                "revision": rev_b,
+                "decision": {"kind": "answer_text", "text": "B"},
+            })),
+        )
+        .await;
+        assert_eq!(status, 200, "{resolved_b}");
+        assert_eq!(resolved_b["resolved"], true);
+        assert_eq!(resolved_b["resumed"], true);
+
+        let (status, _, transcript_b) = call(
+            &router,
+            Method::GET,
+            &format!("/api/workbench/v1/sessions/{session_b}/transcript"),
+            None,
+        )
+        .await;
+        assert_eq!(status, 200, "{transcript_b}");
+        assert!(
+            transcript_b["items"]
+                .as_array()
+                .is_some_and(|items| items.iter().any(|item| item["role"] == "assistant" && item["text"] == "Done")),
+            "session B must have resumed and completed: {transcript_b}"
+        );
     }
 }

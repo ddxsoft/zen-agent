@@ -15,7 +15,7 @@ use zen_agent_adapters::{
     SqliteRuntimeStateStore, StubChatModel,
 };
 use zen_agent_app::{
-    LocalWorkbenchAuthProof, RuntimeBuilder, RuntimeTestBuilder, SandboxRuntimeBootstrapConfig,
+    LocalWorkbenchTokenVerifier, RuntimeBuilder, RuntimeTestBuilder, SandboxRuntimeBootstrapConfig,
     SubmitPromptInput, TrustedIngressContext, ZenAgentApp,
 };
 use zen_agent_core::{ApprovalProfileConfig, SandboxProfileConfig};
@@ -233,18 +233,24 @@ pub(crate) async fn fixture_with_profile_setup(
     (router, app, state, dir)
 }
 
+pub(crate) fn test_workbench_ingress() -> TrustedIngressContext {
+    let verifier = LocalWorkbenchTokenVerifier::new(TOKEN).expect("test token verifier");
+    let proof = verifier.verify_bearer(TOKEN).expect("test proof");
+    TrustedIngressContext::local_workbench(
+        HOST.parse::<SocketAddr>().unwrap(),
+        "127.0.0.1:50001".parse::<SocketAddr>().unwrap(),
+        proof,
+    )
+    .expect("local workbench ingress")
+}
+
 pub(crate) async fn request_shell_approval(
     app: &ZenAgentApp,
     session_id: &str,
     command: &str,
     cwd_relative: &str,
 ) -> String {
-    let ingress = TrustedIngressContext::local_workbench(
-        HOST.parse::<SocketAddr>().unwrap(),
-        "127.0.0.1:50001".parse::<SocketAddr>().unwrap(),
-        LocalWorkbenchAuthProof::from_verified_bearer_middleware(),
-    )
-    .expect("local workbench ingress");
+    let ingress = test_workbench_ingress();
     let payload = serde_json::json!({
         "command": command,
         "cwd_relative": cwd_relative,

@@ -11,8 +11,7 @@ use axum::{
 use tokio::sync::Semaphore;
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
-use zeroize::Zeroizing;
-use zen_agent_app::ZenAgentApp;
+use zen_agent_app::{LocalWorkbenchTokenVerifier, ZenAgentApp};
 
 pub type WorkbenchEventNotifier = Arc<
     dyn Fn() -> tokio::sync::broadcast::Receiver<zen_agent_adapters::RuntimeEventNotice>
@@ -37,18 +36,34 @@ pub struct WorkbenchConfig {
     pub max_sse_connections: usize,
 }
 
+pub(crate) enum TrackedAbort {
+    Pending,
+    Active(tokio::task::AbortHandle),
+}
+
+pub(crate) struct TrackedAbortGuard {
+    state: WorkbenchState,
+    key: String,
+}
+
+impl Drop for TrackedAbortGuard {
+    fn drop(&mut self) {
+        self.state.forget_abort(&self.key);
+    }
+}
+
 #[derive(Clone)]
 pub struct WorkbenchState {
     pub(crate) app: ZenAgentApp,
     pub(crate) listen_address: SocketAddr,
     pub(crate) allowed_origins: Vec<String>,
-    pub(crate) bootstrap_token: Arc<Zeroizing<String>>,
+    pub(crate) token_verifier: Arc<LocalWorkbenchTokenVerifier>,
     pub(crate) sse_permits: Arc<Semaphore>,
     pub(crate) max_sse_connections: usize,
     pub(crate) shutdown: CancellationToken,
     pub(crate) tasks: TaskTracker,
     pub(crate) active_turns: Arc<Mutex<HashSet<String>>>,
-    pub(crate) turn_aborts: Arc<Mutex<HashMap<String, tokio::task::AbortHandle>>>,
+    pub(crate) turn_aborts: Arc<Mutex<HashMap<String, TrackedAbort>>>,
     /// Workbench-created session titles are process-local display metadata.
     pub(crate) session_titles: Arc<Mutex<HashMap<String, String>>>,
     pub(crate) event_notifier: Option<WorkbenchEventNotifier>,
@@ -60,15 +75,17 @@ impl WorkbenchState {
         config: WorkbenchConfig,
         bootstrap_token: impl Into<String>,
     ) -> Self {
-        let token = Zeroizing::new(bootstrap_token.into());
+        let token = zeroize::Zeroizing::new(bootstrap_token.into());
+        let token_verifier = LocalWorkbenchTokenVerifier::new(token.as_str())
+            .expect("workbench bootstrap token must be non-empty and whitespace-free");
         let sse_permits = config.max_sse_connections.max(1);
         Self {
             app,
             listen_address: config.listen_address,
             allowed_origins: config.allowed_origins,
-            bootstrap_token: Arc::new(token),
+            token_verifier: Arc::new(token_verifier),
             sse_permits: Arc::new(Semaphore::new(sse_permits)),
-            max_sse_connections: config.max_sse_connections,
+            max_sse_connections: sse_permits,
             shutdown: CancellationToken::new(),
             tasks: TaskTracker::new(),
             active_turns: Arc::new(Mutex::new(HashSet::new())),
@@ -87,11 +104,27 @@ impl WorkbenchState {
         self.shutdown.clone()
     }
 
-    pub(crate) fn track_abort(&self, key: String, abort_handle: tokio::task::AbortHandle) {
+    pub(crate) fn reserve_abort(&self, key: String) -> TrackedAbortGuard {
         self.turn_aborts
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .insert(key, abort_handle);
+            .insert(key.clone(), TrackedAbort::Pending);
+        TrackedAbortGuard {
+            state: self.clone(),
+            key,
+        }
+    }
+
+    pub(crate) fn bind_abort(&self, key: &str, abort_handle: tokio::task::AbortHandle) {
+        let mut aborts = self
+            .turn_aborts
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(slot) = aborts.get_mut(key) {
+            if matches!(slot, TrackedAbort::Pending) {
+                *slot = TrackedAbort::Active(abort_handle);
+            }
+        }
     }
 
     pub(crate) fn forget_abort(&self, key: &str) {
@@ -146,7 +179,10 @@ impl WorkbenchState {
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner())
                 .drain()
-                .map(|(_, abort)| abort)
+                .filter_map(|(_, entry)| match entry {
+                    TrackedAbort::Active(abort) => Some(abort),
+                    TrackedAbort::Pending => None,
+                })
                 .collect();
             for abort in aborts {
                 abort.abort();

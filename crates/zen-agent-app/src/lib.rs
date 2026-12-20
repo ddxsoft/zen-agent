@@ -654,7 +654,8 @@ pub use service_shell::{
 };
 pub use session::api::{
     AdmitSubmitPromptProbe, AdmittedPromptSubmission, CancelTurnInput, CancelTurnOutcome,
-    CancelTurnResult, InterruptSessionResult, LocalWorkbenchAuthProof, ResumeSessionResult,
+    CancelTurnResult, InterruptSessionResult, LocalWorkbenchAuthProof,
+    LocalWorkbenchTokenVerifier, ResumeSessionResult,
     StartSessionInput, SubmitPromptDispatchMode, SubmitPromptInput, SubmitPromptResult,
     TrustedIngressContext,
 };

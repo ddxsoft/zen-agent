@@ -196,6 +196,7 @@ impl PolicyToolApprovalHandoff {
             );
         }
         let workspace_session = configuration.is_none()
+            && !input.ingress.is_local_workbench()
             && workspace_session_allowed(
                 input.ingress.approval_source(),
                 input.ingress.actor().is_some(),

@@ -592,6 +592,9 @@ impl LegacyApprovalHistoryReader for SqliteLegacyApprovalHistory {
         &self,
         profile_id: &str,
     ) -> Result<Vec<RememberedApprovalDecision>> {
+        if v0200_authority_epoch_active(&self.pool).await? {
+            return Ok(Vec::new());
+        }
         let rows = sqlx::query(
             r#"
             SELECT remembered_approval_id, profile_id, pattern_key, decision, note, created_at

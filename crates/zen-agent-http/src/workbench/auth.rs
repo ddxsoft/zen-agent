@@ -56,13 +56,14 @@ pub(crate) async fn authorize(
         };
         return apply_security_headers(preflight_response(), Some(origin));
     }
-    if let Err(error) = authenticate(&state, request.headers()) {
-        return apply_security_headers(error.into_response(), cors_origin.as_deref());
-    }
+    let auth_proof = match authenticate(&state, request.headers()) {
+        Ok(proof) => proof,
+        Err(error) => return apply_security_headers(error.into_response(), cors_origin.as_deref()),
+    };
     let ingress = match TrustedIngressContext::local_workbench(
         state.listen_address,
         peer,
-        LocalWorkbenchAuthProof::from_verified_bearer_middleware(),
+        auth_proof,
     ) {
         Ok(ingress) => ingress,
         Err(_) => {
@@ -88,10 +89,35 @@ fn query_contains_token(uri: &axum::http::Uri) -> bool {
 
 fn expected_authorities(listen_address: SocketAddr) -> Vec<String> {
     let port = listen_address.port();
-    match listen_address.ip() {
+    let mut authorities = match listen_address.ip() {
         IpAddr::V4(ip) => vec![format!("{ip}:{port}"), format!("localhost:{port}")],
         IpAddr::V6(ip) => vec![format!("[{ip}]:{port}"), format!("localhost:{port}")],
+    };
+    if port == 80 {
+        match listen_address.ip() {
+            IpAddr::V4(ip) => {
+                authorities.push(ip.to_string());
+                authorities.push("localhost".to_owned());
+            }
+            IpAddr::V6(ip) => {
+                authorities.push(format!("[{ip}]"));
+                authorities.push("localhost".to_owned());
+            }
+        }
     }
+    authorities
+}
+
+fn authorities_match(listen_address: SocketAddr, a: &str, b: &str) -> bool {
+    if a.eq_ignore_ascii_case(b) {
+        return true;
+    }
+    if listen_address.port() == 80 {
+        let a = a.strip_suffix(":80").unwrap_or(a);
+        let b = b.strip_suffix(":80").unwrap_or(b);
+        return a.eq_ignore_ascii_case(b);
+    }
+    false
 }
 
 fn validate_host(
@@ -114,7 +140,7 @@ fn validate_host(
     }
     if uri
         .authority()
-        .is_some_and(|authority| !authority.as_str().eq_ignore_ascii_case(host))
+        .is_some_and(|authority| !authorities_match(state.listen_address, authority.as_str(), host))
     {
         return Err(WorkbenchApiError::host_denied());
     }
@@ -135,6 +161,9 @@ fn validate_origin(
     let origin = value
         .to_str()
         .map_err(|_| WorkbenchApiError::origin_denied())?;
+    if origin == "*" || origin.eq_ignore_ascii_case("null") {
+        return Err(WorkbenchApiError::origin_denied());
+    }
     if state
         .allowed_origins
         .iter()
@@ -146,11 +175,10 @@ fn validate_origin(
     }
 }
 
-#[allow(deprecated)]
 fn authenticate(
     state: &WorkbenchState,
     headers: &HeaderMap,
-) -> Result<(), WorkbenchApiError> {
+) -> Result<LocalWorkbenchAuthProof, WorkbenchApiError> {
     let values = headers
         .get_all(header::AUTHORIZATION)
         .iter()
@@ -170,15 +198,10 @@ fn authenticate(
     {
         return Err(WorkbenchApiError::unauthenticated());
     }
-    if ring::constant_time::verify_slices_are_equal(
-        token.as_bytes(),
-        state.bootstrap_token.as_bytes(),
-    )
-    .is_err()
-    {
-        return Err(WorkbenchApiError::unauthenticated());
-    }
-    Ok(())
+    state
+        .token_verifier
+        .verify_bearer(token)
+        .ok_or_else(WorkbenchApiError::unauthenticated)
 }
 
 fn preflight_response() -> Response {
@@ -204,16 +227,16 @@ fn apply_security_headers(mut response: Response, allowed_origin: Option<&str>) 
     );
     headers.insert(X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
     headers.insert(X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
+    if !headers
+        .get_all(header::VARY)
+        .iter()
+        .any(|value| value.as_bytes().eq_ignore_ascii_case(b"Origin"))
+    {
+        headers.append(header::VARY, HeaderValue::from_static("Origin"));
+    }
     if let Some(origin) = allowed_origin {
         if let Ok(value) = HeaderValue::from_str(origin) {
             headers.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, value);
-        }
-        if !headers
-            .get_all(header::VARY)
-            .iter()
-            .any(|value| value.as_bytes().eq_ignore_ascii_case(b"Origin"))
-        {
-            headers.append(header::VARY, HeaderValue::from_static("Origin"));
         }
     }
     response
@@ -452,6 +475,34 @@ async fn accepts_loopback_host_aliases_and_ipv6_bindings() {
     let (status, _, body) = send(probe_router(ipv6_state), denied).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
     assert_eq!(body["error"], "workbench.host_denied");
+
+    let app80 = RuntimeTestBuilder::sqlite()
+        .build_app()
+        .await
+        .expect("test app");
+    let port80_state = WorkbenchState::new(
+        app80,
+        WorkbenchConfig {
+            listen_address: "127.0.0.1:80".parse().unwrap(),
+            allowed_origins: vec![ALLOWED_ORIGIN.to_owned()],
+            max_sse_connections: 8,
+        },
+        TOKEN,
+    );
+    for host in ["127.0.0.1", "localhost", "127.0.0.1:80", "localhost:80"] {
+        let mut request = valid_request(Method::GET, "/api/workbench/v1/probe");
+        request
+            .headers_mut()
+            .insert(header::HOST, host.parse().unwrap());
+        let (status, _, body) = send(probe_router(port80_state.clone()), request).await;
+        assert_eq!(status, StatusCode::OK, "port 80 host {host}: {body}");
+    }
+    let mut uri_port80 = valid_request(Method::GET, "http://127.0.0.1:80/api/workbench/v1/probe");
+    uri_port80
+        .headers_mut()
+        .insert(header::HOST, "127.0.0.1".parse().unwrap());
+    let (status, _, body) = send(probe_router(port80_state), uri_port80).await;
+    assert_eq!(status, StatusCode::OK, "port 80 authority match: {body}");
 }
 
 #[tokio::test]

@@ -219,9 +219,23 @@ impl PromptExecutionEngine {
                 .await;
             Some((task_id, context))
         };
-        let cleanup_context = reserved_foreground
-            .as_ref()
-            .map(|(_, context)| context.clone());
+        struct ForegroundTurnAbandonGuard<'a> {
+            executor: &'a dyn PromptSubmitExecutor,
+            context: Option<crate::session::cancellation::TurnExecutionContext>,
+        }
+        impl Drop for ForegroundTurnAbandonGuard<'_> {
+            fn drop(&mut self) {
+                if let Some(context) = self.context.take() {
+                    self.executor.abandon_foreground_turn(&context);
+                }
+            }
+        }
+        let mut abandon_guard = ForegroundTurnAbandonGuard {
+            executor,
+            context: reserved_foreground
+                .as_ref()
+                .map(|(_, context)| context.clone()),
+        };
         let result = async {
             let skill_resolution = if remote {
                 crate::session::workflow::skill_attachment::SkillAttachmentResolution::default()
@@ -354,11 +368,10 @@ impl PromptExecutionEngine {
             }))
         }
         .await;
-        if result.is_err() {
-            if let Some(context) = cleanup_context {
-                executor.abandon_foreground_turn(&context);
-            }
+        if result.is_ok() {
+            abandon_guard.context.take();
         }
+        drop(abandon_guard);
         result
     }
 

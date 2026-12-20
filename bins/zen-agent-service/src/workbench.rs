@@ -61,6 +61,8 @@ struct WorkbenchRuntimePidDocument {
 pub struct WorkbenchRuntimeGuard {
     path: PathBuf,
     pid: u32,
+    #[cfg(unix)]
+    identity: RuntimeFileIdentity,
 }
 
 struct PendingTempFile {
@@ -103,9 +105,21 @@ impl WorkbenchRuntimeGuard {
         if bytes.len() as u64 > MAX_RUNTIME_FILE_BYTES {
             return Err(anyhow!("workbench.runtime_file_too_large"));
         }
-        let temp_path = runtime_dir.join(format!(".workbench.json.tmp.{pid}"));
+        let mut temp_nonce = [0u8; 8];
+        SystemRandom::new()
+            .fill(&mut temp_nonce)
+            .map_err(|_| anyhow!("workbench.token_generation_failed"))?;
+        let mut nonce_hex = String::with_capacity(16);
+        for byte in temp_nonce {
+            use std::fmt::Write as _;
+            let _ = write!(nonce_hex, "{byte:02x}");
+        }
+        let temp_path = runtime_dir.join(format!(".workbench.json.tmp.{pid}.{nonce_hex}"));
         reject_symlink_target_or_absent(&temp_path)?;
-        write_private_new_file(&temp_path, bytes.as_bytes())?;
+        #[cfg(unix)]
+        let identity = write_private_new_file(&temp_path, bytes.as_bytes())?;
+        #[cfg(not(unix))]
+        let _ = write_private_new_file(&temp_path, bytes.as_bytes())?;
         let mut temp_guard = PendingTempFile {
             path: temp_path,
             armed: true,
@@ -114,7 +128,12 @@ impl WorkbenchRuntimeGuard {
         // Unix (rename) and Windows (MoveFileExW with REPLACE_EXISTING).
         fs::rename(&temp_guard.path, &path)?;
         temp_guard.armed = false;
-        Ok(Self { path, pid })
+        Ok(Self {
+            path,
+            pid,
+            #[cfg(unix)]
+            identity,
+        })
     }
 
     pub fn path(&self) -> &Path {
@@ -136,6 +155,8 @@ impl WorkbenchRuntimeGuard {
             };
             if is_link_or_reparse(&current)
                 || !current.is_file()
+                || current.dev() != self.identity.dev
+                || current.ino() != self.identity.ino
                 || current.dev() != identity.dev
                 || current.ino() != identity.ino
             {
@@ -178,10 +199,19 @@ fn prepare_runtime_dir(runtime_dir: &Path) -> Result<()> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Err(error) => return Err(error.into()),
     }
-    fs::create_dir_all(runtime_dir)?;
     #[cfg(unix)]
     {
-        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+        if let Some(parent) = runtime_dir.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let mut builder = fs::DirBuilder::new();
+        builder.mode(0o700);
+        match builder.create(runtime_dir) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error.into()),
+        }
         let dir = OpenOptions::new()
             .read(true)
             .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC)
@@ -194,6 +224,7 @@ fn prepare_runtime_dir(runtime_dir: &Path) -> Result<()> {
     }
     #[cfg(not(unix))]
     {
+        fs::create_dir_all(runtime_dir)?;
         let meta = fs::symlink_metadata(runtime_dir)?;
         if is_link_or_reparse(&meta) || !meta.is_dir() {
             return Err(anyhow!("workbench.runtime_dir_symlink_rejected"));
@@ -235,7 +266,7 @@ fn reject_symlink_target_or_absent(path: &Path) -> Result<()> {
     Ok(())
 }
 
-fn write_private_new_file(path: &Path, bytes: &[u8]) -> Result<()> {
+fn write_private_new_file(path: &Path, bytes: &[u8]) -> Result<RuntimeFileIdentity> {
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -245,10 +276,17 @@ fn write_private_new_file(path: &Path, bytes: &[u8]) -> Result<()> {
     }
     let mut file = options.open(path)?;
     #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
+    let identity = {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
         file.set_permissions(fs::Permissions::from_mode(0o600))?;
-    }
+        let meta = file.metadata()?;
+        RuntimeFileIdentity {
+            dev: meta.dev(),
+            ino: meta.ino(),
+        }
+    };
+    #[cfg(not(unix))]
+    let identity = RuntimeFileIdentity;
     let result = (|| -> Result<()> {
         file.write_all(bytes)?;
         file.sync_all()?;
@@ -259,7 +297,7 @@ fn write_private_new_file(path: &Path, bytes: &[u8]) -> Result<()> {
         let _ = fs::remove_file(path);
         return Err(error);
     }
-    Ok(())
+    Ok(identity)
 }
 
 fn read_runtime_pid(path: &Path) -> Result<Option<(u32, RuntimeFileIdentity)>> {
@@ -293,7 +331,7 @@ fn read_runtime_pid(path: &Path) -> Result<Option<(u32, RuntimeFileIdentity)>> {
     };
     #[cfg(not(unix))]
     let identity = RuntimeFileIdentity;
-    let mut bytes = Vec::new();
+    let mut bytes = Zeroizing::new(Vec::new());
     file.take(MAX_RUNTIME_FILE_BYTES + 1).read_to_end(&mut bytes)?;
     if bytes.len() as u64 > MAX_RUNTIME_FILE_BYTES {
         return Err(anyhow!("workbench.runtime_file_too_large"));

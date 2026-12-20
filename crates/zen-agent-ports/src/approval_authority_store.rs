@@ -555,6 +555,16 @@ pub trait ApprovalAuthorityStorePort: Send + Sync {
         command: TransitionScopedRequestCommand,
     ) -> Result<TransitionScopedRequestOutcome>;
     async fn find_reusable_grant(&self, query: ReusableGrantQuery) -> Result<ReusableGrantOutcome>;
+    async fn get_grant(&self, _grant_id: &ApprovalGrantId) -> Result<Option<ApprovalGrantRecord>> {
+        Ok(None)
+    }
+    async fn list_active_grants(
+        &self,
+        _limit: usize,
+        _now: OffsetDateTime,
+    ) -> Result<Vec<ApprovalGrantRecord>> {
+        Ok(Vec::new())
+    }
     async fn revoke_grant(&self, command: RevokeGrantCommand) -> Result<GrantRevocationOutcome>;
     async fn begin_execution_intent(
         &self,

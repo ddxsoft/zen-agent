@@ -816,6 +816,7 @@ impl TurnCancellationRegistry {
         let mut state = self.state.lock().unwrap();
         if let Some(key) = state.active_by_session.remove(session_id) {
             if let Some(entry) = state.active_by_turn.remove(&key) {
+                entry.token.cancel();
                 entry.revoke_history();
             }
         }
@@ -1035,5 +1036,18 @@ mod tests {
         };
         assert!(!reason.contains('\n'));
         assert_eq!(reason.chars().count(), 256);
+    }
+
+    #[test]
+    fn clear_session_cancels_registered_context_token() {
+        let registry = TurnCancellationRegistry::new(4);
+        let context = registry.register(key(1), task_id(1)).unwrap();
+        assert!(!context.is_cancelled());
+        registry.clear_session(&key(1).session_id);
+        assert!(
+            context.is_cancelled(),
+            "clear_session must cancel in-flight token even when active_phases == 0"
+        );
+        assert!(context.checkpoint().is_err());
     }
 }

@@ -249,7 +249,10 @@ fn read_artifact(dir: &Path, run_id: &str, stream: ProgramOutputStream) -> Resul
     let path = dir.join(artifact_file_name(run_id, stream));
     let meta = fs::symlink_metadata(&path).map_err(|err| {
         if err.kind() == std::io::ErrorKind::NotFound {
-            anyhow!("program.output_not_found: no {} artifact for run {run_id}", stream.as_str())
+            anyhow!(
+                "program.output_not_found: no {} artifact for requested run",
+                stream.as_str()
+            )
         } else {
             anyhow!("program.output_unavailable: {err}")
         }

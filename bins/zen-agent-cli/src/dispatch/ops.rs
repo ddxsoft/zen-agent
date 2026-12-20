@@ -235,9 +235,17 @@ struct LocalWorkbenchServiceProfile {
     #[serde(default)]
     bind_address: Option<String>,
     #[serde(default)]
+    auth: Option<LocalWorkbenchAuthProfile>,
+    #[serde(default)]
     mobile_http: Option<LocalMobileHttpProfile>,
     #[serde(default)]
     local_workbench: Option<zen_agent_core::LocalWorkbenchProfileConfig>,
+}
+
+#[derive(Debug, Default, serde::Deserialize)]
+struct LocalWorkbenchAuthProfile {
+    #[serde(default)]
+    mode: Option<zen_agent_core::AuthMode>,
 }
 
 #[derive(Debug, Default, serde::Deserialize)]
@@ -278,7 +286,21 @@ fn read_regular_file_bounded(
     if metadata.len() > max_bytes {
         return Err(BoundedFileError::TooLarge);
     }
-    let file = std::fs::File::open(path).map_err(|_| BoundedFileError::Unreadable)?;
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC);
+    }
+    let file = options.open(path).map_err(|error| {
+        #[cfg(unix)]
+        if error.raw_os_error() == Some(libc::ELOOP) {
+            return BoundedFileError::Symlink;
+        }
+        let _ = error;
+        BoundedFileError::Unreadable
+    })?;
     let opened = file.metadata().map_err(|_| BoundedFileError::Unreadable)?;
     if zen_agent_adapters::is_symlink_or_reparse_metadata(&opened) {
         return Err(BoundedFileError::Symlink);
@@ -324,7 +346,7 @@ fn load_workbench_service_profile(
     };
     let raw = String::from_utf8(file.bytes).map_err(|_| "workbench.config_invalid")?;
     if raw.trim().is_empty() {
-        return Ok(None);
+        return Err("workbench.config_invalid");
     }
     let profile: LocalWorkbenchServiceProfile =
         serde_json::from_str(&raw).map_err(|_| "workbench.config_invalid")?;
@@ -420,6 +442,36 @@ fn runtime_permissions_ok(metadata: &std::fs::Metadata) -> bool {
     }
 }
 
+fn runtime_dir_permissions_ok(metadata: &std::fs::Metadata) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        metadata.permissions().mode() & 0o777 == 0o700
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = metadata;
+        true
+    }
+}
+
+fn workbench_pid_is_alive(pid: u32) -> bool {
+    if pid <= 1 {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        // Only treat processes owned by the current user (`kill(pid, 0) == 0`)
+        // as alive; EPERM indicates a process owned by another account (PID reuse).
+        // SAFETY: `kill(pid, 0)` performs existence/permission probing without signaling.
+        unsafe { libc::kill(pid as libc::pid_t, 0) == 0 }
+    }
+    #[cfg(not(unix))]
+    {
+        crate::daemon::process_is_alive(pid)
+    }
+}
+
 fn inspect_workbench_status(profile_dir: &Path) -> WorkbenchStatusReport {
     let mut report = WorkbenchStatusReport::default();
     match load_workbench_service_profile(profile_dir) {
@@ -429,6 +481,17 @@ fn inspect_workbench_status(profile_dir: &Path) -> WorkbenchStatusReport {
                 report.enabled = config.enabled;
                 if config.enabled {
                     let mut config_parse_ok = true;
+                    if profile
+                        .auth
+                        .as_ref()
+                        .and_then(|auth| auth.mode)
+                        == Some(zen_agent_core::AuthMode::TeamEnforced)
+                    {
+                        report
+                            .diagnostics
+                            .push("workbench.team_edition_denied".to_owned());
+                        config_parse_ok = false;
+                    }
                     let bind = match profile.bind_address.as_deref() {
                         Some(raw) => match raw.parse::<SocketAddr>() {
                             Ok(address) => Some(address),
@@ -517,14 +580,20 @@ fn inspect_workbench_status(profile_dir: &Path) -> WorkbenchStatusReport {
                 .diagnostics
                 .push("workbench.runtime_dir_invalid".to_owned());
         }
-        Ok(_) => {
+        Ok(dir_meta) => {
+            let dir_permissions_ok = runtime_dir_permissions_ok(&dir_meta);
+            if !dir_permissions_ok {
+                report
+                    .diagnostics
+                    .push("workbench.runtime_dir_permissions_insecure".to_owned());
+            }
             let runtime_path = runtime_dir.join("workbench.json");
             match read_regular_file_bounded(&runtime_path, 16 * 1024) {
                 Ok(None) => {}
                 Ok(Some(file)) => {
-                    report.runtime_file_permissions_ok =
-                        runtime_permissions_ok(&file.metadata);
-                    if !report.runtime_file_permissions_ok {
+                    let file_permissions_ok = runtime_permissions_ok(&file.metadata);
+                    report.runtime_file_permissions_ok = file_permissions_ok && dir_permissions_ok;
+                    if !file_permissions_ok {
                         #[cfg(unix)]
                         report
                             .diagnostics
@@ -537,7 +606,7 @@ fn inspect_workbench_status(profile_dir: &Path) -> WorkbenchStatusReport {
                     match parse_workbench_runtime_document(&file.bytes) {
                         Ok(parsed) => {
                             report.pid = Some(parsed.pid);
-                            report.pid_alive = crate::daemon::process_is_alive(parsed.pid);
+                            report.pid_alive = workbench_pid_is_alive(parsed.pid);
                             report.running = report.pid_alive;
                             report.listen_address =
                                 Some(parsed.listen_address.to_string());
@@ -672,6 +741,7 @@ mod workbench_status_tests {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&runtime_dir, std::fs::Permissions::from_mode(0o700))?;
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
         }
         Ok(path)
@@ -1029,6 +1099,77 @@ mod workbench_status_tests {
             "{data}"
         );
         assert!(!format!("{data} {human}").contains(&token));
+
+        // Reset file to 0600, widen runtime directory to 0755 -> must flag insecure dir.
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
+        std::fs::set_permissions(
+            profile.join("runtime"),
+            std::fs::Permissions::from_mode(0o755),
+        )?;
+        let (_, dir_data, _) = run_status(&profile, true).await;
+        assert_eq!(dir_data["runtime_file_permissions_ok"], false);
+        assert!(
+            dir_data["diagnostics"]
+                .as_array()
+                .expect("diagnostics")
+                .iter()
+                .any(|value| value == "workbench.runtime_dir_permissions_insecure"),
+            "{dir_data}"
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn ops_workbench_status_flags_team_enforced_and_empty_service_config(
+    ) -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+
+        let team_profile = dir.path().join("team-profile");
+        std::fs::create_dir_all(&team_profile)?;
+        let team_config = serde_json::json!({
+            "bind_address": "127.0.0.1:50051",
+            "chat_model": { "provider": "stub", "api_key_env": "OPENAI_API_KEY" },
+            "auth": {
+                "mode": "team_enforced",
+                "listen_address": "127.0.0.1:8080",
+                "public_origin": "https://team.example.com",
+                "oidc_issuer": "https://idp.example.com",
+                "oidc_client_id": "zen-team",
+                "oidc_client_secret_ref": "env:ZEN_OIDC_SECRET",
+                "session_cookie_secret_ref": "env:ZEN_COOKIE_SECRET"
+            },
+            "local_workbench": {
+                "enabled": true,
+                "listen_address": "127.0.0.1:43123",
+                "allowed_origins": ["http://127.0.0.1:5173"]
+            }
+        });
+        std::fs::write(
+            team_profile.join("service.json"),
+            serde_json::to_vec(&team_config)?,
+        )?;
+        let (_, team_data, _) = run_status(&team_profile, true).await;
+        assert!(
+            team_data["diagnostics"]
+                .as_array()
+                .expect("diagnostics")
+                .iter()
+                .any(|value| value == "workbench.team_edition_denied"),
+            "{team_data}"
+        );
+
+        let empty_profile = dir.path().join("empty-profile");
+        std::fs::create_dir_all(&empty_profile)?;
+        std::fs::write(empty_profile.join("service.json"), "   \n")?;
+        let (_, empty_data, _) = run_status(&empty_profile, true).await;
+        assert!(
+            empty_data["diagnostics"]
+                .as_array()
+                .expect("diagnostics")
+                .iter()
+                .any(|value| value == "workbench.config_invalid"),
+            "{empty_data}"
+        );
         Ok(())
     }
 }

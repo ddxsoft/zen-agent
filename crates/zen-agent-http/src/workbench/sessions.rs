@@ -144,7 +144,6 @@ fn session_is_busy(latest_task_lifecycle_state: Option<&str>) -> bool {
 struct ActiveTurnGuard {
     state: WorkbenchState,
     session_id: String,
-    turn_id: String,
 }
 
 impl Drop for ActiveTurnGuard {
@@ -154,11 +153,6 @@ impl Drop for ActiveTurnGuard {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .remove(&self.session_id);
-        self.state
-            .turn_aborts
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .remove(&self.turn_id);
     }
 }
 
@@ -226,11 +220,16 @@ pub(crate) async fn create(
         .await
         .map_err(map_app_error)?;
     if let Some(title) = &body.title {
-        state
+        let mut titles = state
             .session_titles
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .insert(snapshot.session_id.clone(), title.clone());
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if titles.len() >= 1024 && !titles.contains_key(&snapshot.session_id) {
+            if let Some(evict) = titles.keys().next().cloned() {
+                titles.remove(&evict);
+            }
+        }
+        titles.insert(snapshot.session_id.clone(), title.clone());
     }
     let title = state
         .session_titles
@@ -397,6 +396,9 @@ pub(crate) async fn submit_turn(
     Extension(ingress): Extension<TrustedIngressContext>,
     WorkbenchJson(body): WorkbenchJson<SubmitTurnBody>,
 ) -> Result<Response, WorkbenchApiError> {
+    if state.shutdown.is_cancelled() {
+        return Err(WorkbenchApiError::unavailable());
+    }
     let Path(session_id) = path_or_invalid(path)?;
     if body.prompt.trim().is_empty() || body.prompt.len() > MAX_PROMPT_BYTES {
         return Err(WorkbenchApiError::invalid_input());
@@ -433,8 +435,15 @@ pub(crate) async fn submit_turn(
             .map_err(|_| WorkbenchApiError::invalid_input())?,
         Some(_) => return Err(WorkbenchApiError::invalid_input()),
     };
+    if body.interaction_capabilities.len() > 8 {
+        return Err(WorkbenchApiError::invalid_input());
+    }
     let mut capabilities = Vec::with_capacity(body.interaction_capabilities.len());
+    let mut seen_capabilities = HashSet::new();
     for capability in &body.interaction_capabilities {
+        if !seen_capabilities.insert(capability.as_str()) {
+            return Err(WorkbenchApiError::invalid_input());
+        }
         match capability.as_str() {
             "question" => capabilities.push(InteractionKind::Question),
             "plan_review" => capabilities.push(InteractionKind::PlanReview),
@@ -475,22 +484,34 @@ pub(crate) async fn submit_turn(
         prompt_text: body.prompt,
         skill_names,
     };
-    let mut guard = ActiveTurnGuard {
+    let guard = ActiveTurnGuard {
         state: state.clone(),
         session_id: canonical_session_id.clone(),
-        turn_id: turn_id.clone(),
     };
-    let admitted = state
-        .app
-        .admit_workbench_prompt_from_ingress(input, ingress)
-        .await
-        .map_err(map_app_error)?;
-    let turn_id = admitted.turn_id().to_owned();
-    guard.turn_id = turn_id.clone();
+    if state.shutdown.is_cancelled() {
+        return Err(WorkbenchApiError::unavailable());
+    }
+    let abort_key = format!("turn:{canonical_session_id}:{turn_id}:{}", Uuid::new_v4());
+    let abort_guard = state.reserve_abort(abort_key.clone());
+    let (admitted_tx, admitted_rx) =
+        tokio::sync::oneshot::channel::<Result<String, WorkbenchApiError>>();
     let app = state.app.clone();
     let session_id_for_task = canonical_session_id.clone();
     let handle = state.tasks.spawn(async move {
         let _guard = guard;
+        let _abort_guard = abort_guard;
+        let admitted = match app
+            .admit_workbench_prompt_from_ingress(input, ingress)
+            .await
+        {
+            Ok(admitted) => admitted,
+            Err(error) => {
+                let _ = admitted_tx.send(Err(map_app_error(error)));
+                return;
+            }
+        };
+        let admitted_turn_id = admitted.turn_id().to_owned();
+        let _ = admitted_tx.send(Ok(admitted_turn_id));
         if let Err(error) = app.execute_admitted_workbench_prompt(admitted).await {
             tracing::warn!(
                 session_id = %session_id_for_task,
@@ -499,16 +520,10 @@ pub(crate) async fn submit_turn(
             );
         }
     });
-    let abort_handle = handle.abort_handle();
-    {
-        let mut aborts = state
-            .turn_aborts
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if !handle.is_finished() {
-            aborts.insert(turn_id.clone(), abort_handle);
-        }
-    }
+    state.bind_abort(&abort_key, handle.abort_handle());
+    let turn_id = admitted_rx
+        .await
+        .map_err(|_| WorkbenchApiError::unavailable())??;
     let body = json!({
         "schema_version": WORKBENCH_SCHEMA_VERSION,
         "session_id": canonical_session_id,

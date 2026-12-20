@@ -1564,6 +1564,40 @@ where
     F: std::future::Future<Output = ()> + Send + 'static,
 {
     let profile_owner = crate::mobile::ProfileOwner::acquire(&config.profile_dir)?;
+    if crate::team_auth::team_mode(&config)? && config.local_workbench.is_some() {
+        anyhow::bail!("workbench.team_edition_denied");
+    }
+    #[cfg(not(feature = "edition-personal"))]
+    if config.local_workbench.is_some() {
+        anyhow::bail!("workbench.team_edition_denied");
+    }
+    #[cfg(feature = "edition-personal")]
+    let prepared_workbench = if let Some(wb) = config.local_workbench.as_ref() {
+        let wb_listener = TcpListener::bind(wb.listen_address).await?;
+        let wb_local_addr = wb_listener.local_addr()?;
+        anyhow::ensure!(
+            wb_local_addr.ip().is_loopback(),
+            "workbench.non_loopback_listen_forbidden"
+        );
+        let token = crate::workbench::WorkbenchBootstrapToken::generate()?;
+        let guard = crate::workbench::WorkbenchRuntimeGuard::write(
+            &config.profile_dir,
+            std::process::id(),
+            wb_local_addr,
+            &wb.allowed_origins,
+            &token,
+        )?;
+        Some((
+            wb_listener,
+            wb_local_addr,
+            wb.allowed_origins.clone(),
+            wb.max_sse_connections,
+            token,
+            guard,
+        ))
+    } else {
+        None
+    };
     let prepared_access = crate::mobile::ServiceComposition::prepare_access_store(&config).await?;
     let mut grpc = Box::pin(ControlPlaneGrpc::new_with_test_overrides(
         &config,
@@ -1683,16 +1717,6 @@ where
     let mut workbench_guard: Option<crate::workbench::WorkbenchRuntimeGuard> = None;
     #[cfg(feature = "edition-personal")]
     let mut workbench_http_task: Option<tokio::task::JoinHandle<std::io::Result<()>>> = None;
-    #[cfg(feature = "edition-personal")]
-    let local_workbench = config.local_workbench.clone().map(|wb| {
-        (
-            wb.listen_address,
-            wb.allowed_origins,
-            wb.max_sse_connections,
-        )
-    });
-    #[cfg(feature = "edition-personal")]
-    let profile_dir_for_workbench = config.profile_dir.clone();
     let delegated_subtask_task = grpc.start_subagent_supervisor(stopping.clone()).await?;
     let http_task: Option<tokio::task::JoinHandle<std::io::Result<()>>> = if grpc
         .team_ingress
@@ -1732,23 +1756,15 @@ where
                 None
             };
         #[cfg(feature = "edition-personal")]
-        if let Some((wb_listen_address, wb_allowed_origins, wb_max_sse_connections)) =
-            local_workbench
+        if let Some((
+            wb_listener,
+            wb_local_addr,
+            wb_allowed_origins,
+            wb_max_sse_connections,
+            token,
+            guard,
+        )) = prepared_workbench
         {
-            let wb_listener = TcpListener::bind(wb_listen_address).await?;
-            let wb_local_addr = wb_listener.local_addr()?;
-            anyhow::ensure!(
-                wb_local_addr.ip().is_loopback(),
-                "workbench.non_loopback_listen_forbidden"
-            );
-            let token = crate::workbench::WorkbenchBootstrapToken::generate()?;
-            let guard = crate::workbench::WorkbenchRuntimeGuard::write(
-                &profile_dir_for_workbench,
-                std::process::id(),
-                wb_local_addr,
-                &wb_allowed_origins,
-                &token,
-            )?;
             let provider_profiles_for_workbench = grpc.provider_profiles.clone();
             let wb_state = zen_agent_http::workbench::WorkbenchState::new(
                 grpc.app.clone(),
@@ -1764,7 +1780,7 @@ where
             }));
             let service = zen_agent_http::workbench::router(wb_state.clone())
                 .into_make_service_with_connect_info::<std::net::SocketAddr>();
-            let stop = stopping.clone();
+            let stop = wb_state.shutdown_token();
             workbench_http_task = Some(tokio::spawn(async move {
                 axum::serve(wb_listener, service)
                     .with_graceful_shutdown(stop.cancelled_owned())
@@ -1786,8 +1802,6 @@ where
     };
     let mut http_tasks: Vec<tokio::task::JoinHandle<std::io::Result<()>>> =
         http_task.into_iter().collect();
-    #[cfg(feature = "edition-personal")]
-    http_tasks.extend(workbench_http_task.take());
     composition.ready();
     let grpc_stopping = stopping.clone();
 
@@ -1874,8 +1888,13 @@ where
             team_ingress_for_shutdown.set_data_ready(false);
             composition.stop_ingress(); stopping.cancel();
             #[cfg(feature = "edition-personal")]
-            if let Some(state) = &workbench_state_for_shutdown {
-                state.shutdown_token().cancel();
+            if let Some(state) = workbench_state_for_shutdown.take() {
+                let wb_deadline = tokio::time::Instant::now() + http_grace;
+                let wb_tasks: Vec<_> = workbench_http_task.take().into_iter().collect();
+                tokio::join!(state.shutdown_and_drain(), drain_http(wb_tasks, wb_deadline));
+                if let Some(guard) = workbench_guard.take() {
+                    guard.cleanup();
+                }
             }
             cancel_active_team_turns(&team_ingress_for_shutdown, &app_for_shutdown_release).await;
             let http_deadline = tokio::time::Instant::now() + http_grace;
@@ -1892,8 +1911,13 @@ where
             team_ingress_for_shutdown.set_data_ready(false);
             composition.stop_ingress(); stopping.cancel();
             #[cfg(feature = "edition-personal")]
-            if let Some(state) = &workbench_state_for_shutdown {
-                state.shutdown_token().cancel();
+            if let Some(state) = workbench_state_for_shutdown.take() {
+                let wb_deadline = tokio::time::Instant::now() + http_grace;
+                let wb_tasks: Vec<_> = workbench_http_task.take().into_iter().collect();
+                tokio::join!(state.shutdown_and_drain(), drain_http(wb_tasks, wb_deadline));
+                if let Some(guard) = workbench_guard.take() {
+                    guard.cleanup();
+                }
             }
             cancel_active_team_turns(&team_ingress_for_shutdown, &app_for_shutdown_release).await;
             let deadline = if is_team_mode {
@@ -1910,11 +1934,8 @@ where
         }
     };
     #[cfg(feature = "edition-personal")]
-    if let Some(state) = &workbench_state_for_shutdown {
-        state.shutdown_and_drain().await;
-        if let Some(guard) = workbench_guard.take() {
-            guard.cleanup();
-        }
+    if let Some(guard) = workbench_guard.take() {
+        guard.cleanup();
     }
     scheduler_stop_for_shutdown.stop();
     if let Some(feedback) = &feedback_for_shutdown {

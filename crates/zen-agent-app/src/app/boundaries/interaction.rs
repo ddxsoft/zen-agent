@@ -138,6 +138,31 @@ impl RuntimeArchitecture {
         let Some(claim) = store.claim_interaction(now, now + LEASE).await? else {
             return Ok(false);
         };
+        self.resume_claimed_turn_interaction(claim, now).await
+    }
+
+    pub(crate) async fn resume_turn_interaction(
+        &self,
+        session: &SessionId,
+        id: &InteractionId,
+    ) -> Result<bool> {
+        let now = OffsetDateTime::now_utc();
+        let store = &self.repos.core.interactions;
+        let Some(claim) = store
+            .claim_interaction_by_id(session, id, now, now + LEASE)
+            .await?
+        else {
+            return Ok(false);
+        };
+        self.resume_claimed_turn_interaction(claim, now).await
+    }
+
+    async fn resume_claimed_turn_interaction(
+        &self,
+        claim: InteractionClaim,
+        now: OffsetDateTime,
+    ) -> Result<bool> {
+        let store = &self.repos.core.interactions;
         if claim.stage == InteractionRecoveryStage::ModelStartRecorded {
             store.fail_ambiguous_interaction(&claim, now).await?;
             return Ok(true);

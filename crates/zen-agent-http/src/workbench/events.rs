@@ -117,6 +117,9 @@ pub(crate) async fn stream_session_events(
     query: Result<Query<Vec<(String, String)>>, QueryRejection>,
     headers: HeaderMap,
 ) -> Result<Response, WorkbenchApiError> {
+    if state.shutdown.is_cancelled() {
+        return Err(WorkbenchApiError::unavailable());
+    }
     let Path(session_id) = path.map_err(|_| WorkbenchApiError::invalid_input())?;
     let Query(query) = query.map_err(|_| WorkbenchApiError::invalid_input())?;
     let (query_cursor, replay_limit) = parse_cursor_query(query)?;
@@ -164,7 +167,15 @@ pub(crate) async fn stream_session_events(
             }
             return;
         }
-        let mut fallback = tokio::time::interval(Duration::from_millis(250));
+        let fallback_period = if notice_rx.is_some() {
+            Duration::from_secs(2)
+        } else {
+            Duration::from_millis(250)
+        };
+        let mut fallback = tokio::time::interval_at(
+            tokio::time::Instant::now() + fallback_period,
+            fallback_period,
+        );
         fallback.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             if shutdown.is_cancelled() || tx.is_closed() {
@@ -227,8 +238,7 @@ pub(crate) async fn stream_session_events(
                     _ = shutdown.cancelled() => return,
                     notice = recv_notice(&mut notice_rx) => {
                         match notice {
-                            Ok(RuntimeEventNotice::Session(changed))
-                                if changed.0.to_string() == canonical_session_id => break,
+                            Ok(RuntimeEventNotice::Session(changed)) if changed.0 == uuid => break,
                             Ok(_) => continue,
                             Err(broadcast::error::RecvError::Lagged(_)) => break,
                             Err(broadcast::error::RecvError::Closed) => {

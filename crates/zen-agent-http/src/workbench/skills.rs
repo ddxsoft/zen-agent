@@ -15,7 +15,6 @@ use zen_agent_app::{
     SessionSkillAttachmentServiceError, SessionSkillAttachmentServiceErrorKind,
     SessionSkillOperatorSource, SkillUsageError, SkillUsageErrorKind, SkillUseOutcome,
 };
-use zen_agent_domain::WorkspaceId;
 
 use super::{
     error::WorkbenchApiError,
@@ -113,17 +112,11 @@ pub(crate) async fn catalog(
     let Query(params) = query.map_err(|_| WorkbenchApiError::invalid_input())?;
     let query = parse_query_keys(params, &["refresh", "workspace_id"])?;
     let refresh = parse_bool_flag(query.get("refresh"))?;
+    let bootstrap_workspace = zen_agent_app::build_bootstrap_workspace();
     let workspace = match query.get("workspace_id") {
-        Some(workspace_id)
-            if workspace_id.trim() == workspace_id
-                && !workspace_id.is_empty()
-                && workspace_id.len() <= 128
-                && !workspace_id.chars().any(char::is_control) =>
-        {
-            WorkspaceId(workspace_id.clone())
-        }
+        Some(workspace_id) if workspace_id == &bootstrap_workspace.0 => bootstrap_workspace,
         Some(_) => return Err(WorkbenchApiError::invalid_input()),
-        None => zen_agent_app::build_bootstrap_workspace(),
+        None => bootstrap_workspace,
     };
     let projection = state
         .app
@@ -430,6 +423,16 @@ mod tests {
         assert_eq!(entry["stages"], json!(["plan", "review"]));
         assert_eq!(entry["exclusive_group"], "workflow");
         assert!(entry["availability"].is_string());
+
+        let (status, _, foreign) = call(
+            &router,
+            Method::GET,
+            "/api/workbench/v1/skills/catalog?workspace_id=foreign-workspace",
+            None,
+        )
+        .await;
+        assert_eq!(status, 400, "{foreign}");
+        assert_eq!(foreign["error"], "workbench.invalid_input");
     }
 
     #[tokio::test]

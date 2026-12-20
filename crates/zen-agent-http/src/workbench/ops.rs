@@ -35,11 +35,16 @@ fn parse_query(
 
 fn map_program_error(error: impl std::fmt::Display) -> WorkbenchApiError {
     let message = error.to_string();
-    if message.contains("team_edition_denied") {
+    let code = message.split(':').next().unwrap_or(&message).trim();
+    if code == "program.team_edition_denied" {
         WorkbenchApiError::forbidden("workbench feature requires zen-personal")
-    } else if message.contains("not_found") || message.contains("not found") {
+    } else if matches!(
+        code,
+        "program.output_not_found" | "session.not_found" | "session not found"
+    ) || code.ends_with(".not_found")
+    {
         WorkbenchApiError::not_found()
-    } else if message.contains("invalid") {
+    } else if code.contains("invalid") {
         WorkbenchApiError::invalid_input()
     } else {
         tracing::warn!(reason = %message, "workbench operations request failed");
@@ -49,7 +54,10 @@ fn map_program_error(error: impl std::fmt::Display) -> WorkbenchApiError {
 
 pub(crate) async fn list_programs(
     State(state): State<WorkbenchState>,
+    query: Result<Query<Vec<(String, String)>>, QueryRejection>,
 ) -> Result<Json<Value>, WorkbenchApiError> {
+    let Query(params) = query.map_err(|_| WorkbenchApiError::invalid_input())?;
+    parse_query(params, &[])?;
     let snapshot = state
         .app
         .list_registered_programs()
@@ -198,7 +206,7 @@ pub(crate) async fn read_output_artifact(
         Some(raw) => raw
             .parse::<u64>()
             .ok()
-            .filter(|limit| *limit >= 1)
+            .filter(|limit| (1..=32 * 1024).contains(limit))
             .ok_or_else(WorkbenchApiError::invalid_input)?,
     };
     if let Some(pattern) = query.get("grep_pattern") {
@@ -261,7 +269,10 @@ pub(crate) async fn ops_metrics(
 
 pub(crate) async fn ops_execpolicy(
     State(state): State<WorkbenchState>,
+    query: Result<Query<Vec<(String, String)>>, QueryRejection>,
 ) -> Result<Json<Value>, WorkbenchApiError> {
+    let Query(params) = query.map_err(|_| WorkbenchApiError::invalid_input())?;
+    parse_query(params, &[])?;
     let summary = state.app.execpolicy_inspection_summary();
     let mut value = serde_json::to_value(summary).map_err(|_| WorkbenchApiError::unavailable())?;
     if let Some(object) = value.as_object_mut() {
@@ -477,6 +488,28 @@ mod tests {
         assert_eq!(status, 400, "{invalid}");
         assert_eq!(invalid["error"], "workbench.invalid_input");
 
+        let (status, _, collision_id) = call(
+            &router,
+            Method::GET,
+            &format!("{base}/run_team_edition_denied"),
+            None,
+        )
+        .await;
+        assert_eq!(
+            status, 404,
+            "missing artifact whose id contains team_edition_denied must return 404, not 403: {collision_id}"
+        );
+        assert_eq!(collision_id["error"], "workbench.not_found");
+
+        let (status, _, over_limit) = call(
+            &router,
+            Method::GET,
+            &format!("{base}/shell_page1?limit_bytes=32769"),
+            None,
+        )
+        .await;
+        assert_eq!(status, 400, "{over_limit}");
+
         let (status, _, invalid_limit) = call(
             &router,
             Method::GET,
@@ -563,6 +596,7 @@ mod tests {
         assert!(families
             .iter()
             .any(|family| family["family"] == "git_read"));
+        assert_eq!(policy["diagnostic"], serde_json::Value::Null);
         assert_eq!(policy["diagnostics"], json!([]));
         let rendered = policy.to_string();
         let profile_dir = dir.path().join("profile");
@@ -591,6 +625,7 @@ mod tests {
         assert_eq!(status, 200, "{policy}");
         assert_eq!(policy["enabled"], false);
         assert_eq!(policy["families"], json!([]));
+        assert_eq!(policy["diagnostic"], "execpolicy.config_invalid");
         assert_eq!(policy["diagnostics"], json!(["execpolicy.config_invalid"]));
         let rendered = policy.to_string();
         assert!(!rendered.contains(marker));

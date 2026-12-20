@@ -637,6 +637,34 @@ impl TurnInteractionStorePort for SqliteRuntimeStateStore {
         Ok(claim)
     }
 
+    async fn claim_interaction_by_id(
+        &self,
+        session: &SessionId,
+        id: &InteractionId,
+        now: OffsetDateTime,
+        lease_until: OffsetDateTime,
+    ) -> Result<Option<InteractionClaim>> {
+        ensure!(lease_until > now, "interaction.invalid_lease");
+        let now = micros(now)?;
+        let until = micros(lease_until)?;
+        let mut tx = self.pool.begin().await?;
+        let row = sqlx::query(
+            r#"UPDATE turn_interactions SET lease_until_us = ?1, lease_generation = lease_generation + 1
+            WHERE interaction_id = ?3 AND session_id = ?4 AND decision_json IS NOT NULL
+                AND closed = 0 AND (lease_until_us IS NULL OR lease_until_us <= ?2)
+            RETURNING *"#,
+        )
+        .bind(until)
+        .bind(now)
+        .bind(id.0.to_string())
+        .bind(session.0.to_string())
+        .fetch_optional(&mut *tx)
+        .await?;
+        let claim = row.as_ref().map(map_claim).transpose()?;
+        tx.commit().await?;
+        Ok(claim)
+    }
+
     async fn renew_interaction_claim(
         &self,
         claim: &InteractionClaim,

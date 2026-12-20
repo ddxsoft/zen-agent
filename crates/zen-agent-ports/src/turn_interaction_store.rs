@@ -78,6 +78,16 @@ pub trait TurnInteractionStorePort: Send + Sync {
         lease_until: OffsetDateTime,
     ) -> Result<Option<InteractionClaim>>;
 
+    async fn claim_interaction_by_id(
+        &self,
+        _session: &SessionId,
+        _id: &InteractionId,
+        now: OffsetDateTime,
+        lease_until: OffsetDateTime,
+    ) -> Result<Option<InteractionClaim>> {
+        self.claim_interaction(now, lease_until).await
+    }
+
     async fn renew_interaction_claim(
         &self,
         claim: &InteractionClaim,

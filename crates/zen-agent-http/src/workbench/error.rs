@@ -186,9 +186,16 @@ pub struct WorkbenchJson<T>(pub T);
 pub struct WorkbenchOptionalJson<T>(pub Option<T>);
 
 async fn read_json_bytes(request: Request, require_json_content_type: bool) -> Result<Vec<u8>, WorkbenchApiError> {
-    let is_json = request
+    let content_types = request
         .headers()
-        .get(header::CONTENT_TYPE)
+        .get_all(header::CONTENT_TYPE)
+        .iter()
+        .collect::<Vec<_>>();
+    if content_types.len() > 1 {
+        return Err(WorkbenchApiError::invalid_input());
+    }
+    let is_json = content_types
+        .first()
         .and_then(|value| value.to_str().ok())
         .is_some_and(|value| {
             value

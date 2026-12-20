@@ -967,6 +967,32 @@ impl ApprovalAuthorityStorePort for SqliteApprovalAuthorityStore {
         Ok(last_outcome)
     }
 
+    async fn get_grant(&self, grant_id: &ApprovalGrantId) -> Result<Option<ApprovalGrantRecord>> {
+        let row = sqlx::query("SELECT * FROM approval_grants_v1 WHERE grant_id = ?")
+            .bind(grant_id.to_string())
+            .fetch_optional(&self.pool)
+            .await?;
+        row.map(|row| map_grant_row(row, &self.ttl_policy)).transpose()
+    }
+
+    async fn list_active_grants(
+        &self,
+        limit: usize,
+        now: OffsetDateTime,
+    ) -> Result<Vec<ApprovalGrantRecord>> {
+        let limit = limit.clamp(1, 200) as i64;
+        let rows = sqlx::query(
+            "SELECT * FROM approval_grants_v1 WHERE grant_state = 'ACTIVE' AND expires_at > ? ORDER BY created_at DESC, grant_id DESC LIMIT ?",
+        )
+        .bind(format_timestamp(now)?)
+        .bind(limit)
+        .fetch_all(&self.pool)
+        .await?;
+        rows.into_iter()
+            .map(|row| map_grant_row(row, &self.ttl_policy))
+            .collect()
+    }
+
     async fn revoke_grant(&self, command: RevokeGrantCommand) -> Result<GrantRevocationOutcome> {
         validate_operator_text("revocation actor", &command.actor, MAX_APPROVAL_ACTOR_BYTES)?;
         validate_operator_text("revocation note", &command.note, MAX_APPROVAL_NOTE_BYTES)?;

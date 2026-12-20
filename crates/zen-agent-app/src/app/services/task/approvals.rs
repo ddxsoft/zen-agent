@@ -384,15 +384,42 @@ impl TaskService {
         if self.deps.sessions.get_session(&session_uuid).await?.is_none() {
             bail!("session not found");
         }
+        const MAX_LISTED_SESSION_APPROVALS: usize = 200;
         let mut approval_ids = Vec::new();
         let mut seen = std::collections::HashSet::new();
+        let mut resolved_ids = std::collections::HashSet::new();
+        let events = self.deps.journal.list(&session_uuid).await?;
+        for event in &events {
+            if event.event_kind != zen_agent_domain::RuntimeEventKind::ApprovalResolved {
+                continue;
+            }
+            if let Ok(payload) = serde_json::from_str::<serde_json::Value>(&event.payload_json) {
+                if let Some(id) = payload
+                    .get("approval_request_id")
+                    .and_then(|value| value.as_str())
+                {
+                    resolved_ids.insert(id.to_owned());
+                }
+            }
+        }
         let mut push_id = |id: String| {
-            if seen.insert(id.clone()) {
+            if pending_only && resolved_ids.contains(&id) {
+                return;
+            }
+            if approval_ids.len() < MAX_LISTED_SESSION_APPROVALS && seen.insert(id.clone()) {
                 approval_ids.push(id);
             }
         };
-        let events = self.deps.journal.list(&session_uuid).await?;
-        for event in &events {
+        for task in self
+            .queries
+            .list_session_tasks(session_id.clone())
+            .await?
+        {
+            if let Some(id) = task.latest_approval_request_id {
+                push_id(id);
+            }
+        }
+        for event in events.iter().rev() {
             if !matches!(
                 event.event_kind,
                 zen_agent_domain::RuntimeEventKind::ApprovalRequired
@@ -407,15 +434,6 @@ impl TaskService {
                 {
                     push_id(id.to_owned());
                 }
-            }
-        }
-        for task in self
-            .queries
-            .list_session_tasks(session_id.clone())
-            .await?
-        {
-            if let Some(id) = task.latest_approval_request_id {
-                push_id(id);
             }
         }
         let canonical_session_id = session_uuid.0.to_string();
@@ -468,27 +486,66 @@ impl TaskService {
         Ok(snapshots)
     }
 
+    fn approval_authority(&self) -> Option<std::sync::Arc<dyn zen_agent_ports::ApprovalAuthorityStorePort>> {
+        self.deps
+            .scoped_approvals
+            .as_ref()
+            .map(|scoped| scoped.authority_handle())
+            .or_else(|| {
+                self.deps
+                    .policy_tool_approvals
+                    .as_ref()
+                    .map(|policy| policy.authority())
+            })
+    }
+
     pub(crate) async fn list_remembered_approvals(
         &self,
     ) -> Result<Vec<RememberedApprovalDecisionSnapshot>> {
-        self.deps
+        let mut snapshots = Vec::new();
+        if let Some(authority) = self.approval_authority() {
+            let now = OffsetDateTime::now_utc();
+            for grant in authority.list_active_grants(100, now).await? {
+                let coverage = grant.scope.coverage_request();
+                let pattern_key = format!(
+                    "{}:{}",
+                    coverage.scope.as_str(),
+                    coverage.allowed_tool_family
+                );
+                let note = coverage
+                    .session_id
+                    .map(|session_id| format!("session:{session_id}"))
+                    .unwrap_or_else(|| "scoped_grant".to_owned());
+                snapshots.push(RememberedApprovalDecisionSnapshot {
+                    remembered_approval_id: grant.grant_id.to_string(),
+                    profile_id: self.deps.local_approval_profile_id.clone(),
+                    pattern_key,
+                    decision: "approve".to_owned(),
+                    note,
+                    created_at: grant
+                        .created_at
+                        .format(&time::format_description::well_known::Rfc3339)?,
+                });
+            }
+        }
+        for decision in self
+            .deps
             .approvals
             .list_remembered_approval_decisions(&self.deps.local_approval_profile_id)
             .await?
-            .into_iter()
-            .map(|decision| {
-                Ok(RememberedApprovalDecisionSnapshot {
-                    remembered_approval_id: decision.remembered_approval_id,
-                    profile_id: decision.profile_id,
-                    pattern_key: decision.pattern_key,
-                    decision: decision.decision,
-                    note: decision.note,
-                    created_at: decision
-                        .created_at
-                        .format(&time::format_description::well_known::Rfc3339)?,
-                })
-            })
-            .collect()
+        {
+            snapshots.push(RememberedApprovalDecisionSnapshot {
+                remembered_approval_id: decision.remembered_approval_id,
+                profile_id: decision.profile_id,
+                pattern_key: decision.pattern_key,
+                decision: decision.decision,
+                note: decision.note,
+                created_at: decision
+                    .created_at
+                    .format(&time::format_description::well_known::Rfc3339)?,
+            });
+        }
+        Ok(snapshots)
     }
 
     pub(crate) async fn revoke_remembered_approval(
@@ -501,6 +558,26 @@ impl TaskService {
             || remembered_approval_id.chars().any(char::is_control)
         {
             bail!("approval.remembered.invalid_id");
+        }
+        if let (Ok(grant_id), Some(authority)) = (
+            zen_agent_domain::ApprovalGrantId::parse(&remembered_approval_id),
+            self.approval_authority(),
+        ) {
+            if let Some(grant) = authority.get_grant(&grant_id).await? {
+                let outcome = authority
+                    .revoke_grant(zen_agent_ports::RevokeGrantCommand {
+                        grant_id,
+                        expected_updated_at: grant.updated_at,
+                        actor: "local_workbench".to_owned(),
+                        note: "operator revoked remembered approval".to_owned(),
+                        now: OffsetDateTime::now_utc(),
+                    })
+                    .await?;
+                return Ok(matches!(
+                    outcome,
+                    zen_agent_ports::GrantRevocationOutcome::Revoked(_)
+                ));
+            }
         }
         let revoker = self
             .deps
@@ -696,12 +773,14 @@ impl TaskService {
                 || decision != ApprovalDecision::Approve,
             "approval.output.path_retired"
         );
+        let workspace_session_permitted = !input.ingress.is_local_workbench();
         let default_reusable_scope = record
             .reason_codes
             .contains(zen_agent_domain::POLICY_TOOL_SESSION_REASON_CODE)
-            || record
-                .reason_codes
-                .contains(zen_agent_domain::POLICY_TOOL_WORKSPACE_SESSION_REASON_CODE);
+            || (workspace_session_permitted
+                && record
+                    .reason_codes
+                    .contains(zen_agent_domain::POLICY_TOOL_WORKSPACE_SESSION_REASON_CODE));
         let selected_scope = select_approval_scope(
             input.requested_scope.or_else(|| {
                 (default_reusable_scope && !input.remember_for_profile)
@@ -710,6 +789,16 @@ impl TaskService {
             input.remember_for_profile,
             &record.legal_scopes,
         )?;
+        if is_policy_tool
+            && decision == ApprovalDecision::Approve
+            && !workspace_session_permitted
+            && selected_scope != zen_agent_domain::ApprovalScope::Once
+            && record
+                .reason_codes
+                .contains(zen_agent_domain::POLICY_TOOL_WORKSPACE_SESSION_REASON_CODE)
+        {
+            anyhow::bail!("approval.policy_tool.once_required");
+        }
         let decide_outcome = if is_policy_tool {
             self.deps
                 .policy_tool_approvals
@@ -829,9 +918,10 @@ impl TaskService {
             let session_scope_allowed = resolved
                 .reason_codes
                 .contains(zen_agent_domain::POLICY_TOOL_SESSION_REASON_CODE)
-                || resolved
-                    .reason_codes
-                    .contains(zen_agent_domain::POLICY_TOOL_WORKSPACE_SESSION_REASON_CODE);
+                || (workspace_session_permitted
+                    && resolved
+                        .reason_codes
+                        .contains(zen_agent_domain::POLICY_TOOL_WORKSPACE_SESSION_REASON_CODE));
             anyhow::ensure!(
                 selected_scope == zen_agent_domain::ApprovalScope::Once
                     || (selected_scope == zen_agent_domain::ApprovalScope::Session
@@ -1839,10 +1929,11 @@ impl ApprovalCommands for TaskService {
                 })?,
             )
             .await?;
-        if admission
-            .record
-            .reason_codes
-            .contains(zen_agent_domain::POLICY_TOOL_WORKSPACE_SESSION_REASON_CODE)
+        if !input.ingress.is_local_workbench()
+            && admission
+                .record
+                .reason_codes
+                .contains(zen_agent_domain::POLICY_TOOL_WORKSPACE_SESSION_REASON_CODE)
         {
             if let Some(binding) = handoff.reuse_workspace_session(&admission.record).await? {
                 return Ok(PolicyToolApprovalOutcome::Authorized {

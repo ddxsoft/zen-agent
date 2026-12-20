@@ -489,6 +489,10 @@ pub(crate) fn assemble_skill_catalog_projection_with_environment(
                 fallback.description = "[omitted:unsafe_metadata]".to_owned();
                 fallback.category = "uncategorized".to_owned();
                 fallback.tags = Vec::new();
+                fallback.package_version = None;
+                fallback.manifest_sha256 = None;
+                fallback.stages = Vec::new();
+                fallback.exclusive_group = None;
                 fallback.is_attachable = false;
                 fallback.availability_input.authoring_diagnostics_present = true;
                 fallback.human_summary = format!("{stable_name} metadata was sanitized.");

@@ -30,6 +30,7 @@ pub struct ExecPolicyInspectionSummary {
     pub execpolicy_digest: String,
     pub argument_matching: String,
     pub families: Vec<ExecPolicyFamilySummary>,
+    pub diagnostic: Option<String>,
     pub diagnostics: Vec<String>,
 }
 
@@ -269,6 +270,14 @@ impl ZenAgentApp {
 
     pub async fn resume_one_turn_interaction(&self) -> anyhow::Result<bool> {
         self.architecture.resume_one_turn_interaction().await
+    }
+
+    pub async fn resume_turn_interaction(
+        &self,
+        session: &zen_agent_domain::SessionId,
+        id: &zen_agent_domain::InteractionId,
+    ) -> anyhow::Result<bool> {
+        self.architecture.resume_turn_interaction(session, id).await
     }
     pub fn team_policy_summary(&self) -> Option<zen_agent_domain::TeamPolicySummary> {
         self.architecture.team_policy_summary()
@@ -1011,6 +1020,7 @@ impl ZenAgentApp {
                     version_only: rule.version_only,
                 })
                 .collect(),
+            diagnostic: options.execpolicy_diagnostics.first().cloned(),
             diagnostics: options.execpolicy_diagnostics.clone(),
         }
     }

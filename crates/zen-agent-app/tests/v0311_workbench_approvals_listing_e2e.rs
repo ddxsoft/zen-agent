@@ -7,7 +7,7 @@ use zen_agent_adapters::{
     StubChatModel,
 };
 use zen_agent_app::{
-    LocalWorkbenchAuthProof, RuntimeBuilder, SandboxRuntimeBootstrapConfig, SubmitPromptInput,
+    LocalWorkbenchTokenVerifier, RuntimeBuilder, SandboxRuntimeBootstrapConfig, SubmitPromptInput,
     TrustedIngressContext, ZenAgentApp,
 };
 use zen_agent_core::{ApprovalProfileConfig, SandboxProfileConfig};
@@ -45,10 +45,12 @@ async fn build_app(
 }
 
 fn local_ingress() -> TrustedIngressContext {
+    let verifier = LocalWorkbenchTokenVerifier::new("test-listing-e2e-token").unwrap();
+    let proof = verifier.verify_bearer("test-listing-e2e-token").unwrap();
     TrustedIngressContext::local_workbench(
         "127.0.0.1:54321".parse().unwrap(),
         "127.0.0.1:50001".parse().unwrap(),
-        LocalWorkbenchAuthProof::from_verified_bearer_middleware(),
+        proof,
     )
     .unwrap()
 }

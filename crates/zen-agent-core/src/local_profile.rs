@@ -434,6 +434,7 @@ pub fn validate_local_workbench_origin(raw: &str) -> anyhow::Result<String> {
     if raw.is_empty()
         || raw.len() > MAX_ORIGIN_BYTES
         || raw.trim() != raw
+        || raw.chars().any(|ch| ch.is_control() || ch.is_whitespace())
         || raw.contains('*')
         || raw.ends_with('/')
     {
@@ -443,6 +444,7 @@ pub fn validate_local_workbench_origin(raw: &str) -> anyhow::Result<String> {
         anyhow::bail!("workbench.invalid_allowed_origin");
     };
     if authority_and_more.is_empty()
+        || authority_and_more.ends_with(':')
         || authority_and_more.contains(['/', '\\', '?', '#', '@'])
     {
         anyhow::bail!("workbench.invalid_allowed_origin");
@@ -459,11 +461,22 @@ pub fn validate_local_workbench_origin(raw: &str) -> anyhow::Result<String> {
     {
         anyhow::bail!("workbench.invalid_allowed_origin");
     }
+    if url.port() == Some(0) {
+        anyhow::bail!("workbench.invalid_allowed_origin");
+    }
     let Some(host) = url.host_str() else {
         anyhow::bail!("workbench.invalid_allowed_origin");
     };
-    if matches!(scheme, "http" | "https")
-        && !matches!(host, "localhost" | "127.0.0.1" | "[::1]")
+    if matches!(scheme, "http" | "https") {
+        if !matches!(host, "localhost" | "127.0.0.1" | "[::1]") {
+            anyhow::bail!("workbench.invalid_allowed_origin");
+        }
+    } else if host.is_empty()
+        || host.starts_with('.')
+        || host.ends_with('.')
+        || !host
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'.'))
     {
         anyhow::bail!("workbench.invalid_allowed_origin");
     }
@@ -1022,6 +1035,24 @@ impl ServiceProfileConfig {
         }
         if let Some(approval) = &self.approval {
             validate_approval_profile(approval)?;
+        }
+        if let Some(workbench) = &self.local_workbench {
+            if workbench.enabled {
+                if self
+                    .auth
+                    .as_ref()
+                    .is_some_and(|auth| auth.mode == AuthMode::TeamEnforced)
+                {
+                    anyhow::bail!("workbench.team_edition_denied");
+                }
+                let bind_address = self.bind_address.parse::<std::net::SocketAddr>().ok();
+                let mobile_listen = self
+                    .mobile_http
+                    .as_ref()
+                    .filter(|mobile| mobile.enabled)
+                    .and_then(|mobile| mobile.listen_address.parse::<std::net::SocketAddr>().ok());
+                validate_local_workbench_profile(workbench, bind_address, mobile_listen)?;
+            }
         }
         Ok(())
     }
@@ -2071,6 +2102,41 @@ mod auth_origin_tests {
         assert!(
             unknown.is_err(),
             "unknown legacy cookie field must be rejected"
+        );
+
+        for bad_origin in [
+            "http://local\thost:5173",
+            "http://localhost\r\n:5173",
+            "http://localhost:0",
+            "tauri://LOCALHOST",
+            "tauri://localhost:",
+            "app://bad host",
+        ] {
+            let err = validate_local_workbench_origin(bad_origin).unwrap_err();
+            assert!(
+                err.to_string().contains("workbench.invalid_allowed_origin"),
+                "origin {bad_origin:?}: {err}"
+            );
+        }
+
+        let bad_profile: ServiceProfileConfig = serde_json::from_str(
+            r#"{
+  "bind_address":"127.0.0.1:50051",
+  "chat_model":{"provider":"stub"},
+  "local_workbench":{
+    "enabled":true,
+    "listen_address":"0.0.0.0:43123",
+    "allowed_origins":["http://127.0.0.1:5173"]
+  }
+}"#,
+        )
+        .expect("parse profile");
+        assert!(
+            bad_profile
+                .validate_security()
+                .unwrap_err()
+                .to_string()
+                .contains("workbench.non_loopback_listen_forbidden")
         );
     }
 }

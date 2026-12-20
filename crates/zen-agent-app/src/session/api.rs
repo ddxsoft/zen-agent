@@ -1,17 +1,62 @@
 use crate::retrieval::research_grant::VerifiedWebResearchTurn;
+use hmac::{Hmac, Mac};
+use sha2::Sha256;
+use std::fmt;
 use std::sync::{Arc, Mutex};
 
-/// Unforgeable in-process proof constructed only by verified local workbench auth middleware.
+/// Unforgeable in-process proof constructed only by [`LocalWorkbenchTokenVerifier::verify_bearer`].
 /// Never implement `Deserialize`.
 #[derive(Debug, Clone, Copy)]
 pub struct LocalWorkbenchAuthProof {
     _sealed: (),
 }
 
-impl LocalWorkbenchAuthProof {
-    /// Constructed exclusively after constant-time Bearer token + Host + Origin verification.
-    pub fn from_verified_bearer_middleware() -> Self {
-        Self { _sealed: () }
+/// Constant-time bearer verifier that mints [`LocalWorkbenchAuthProof`] without
+/// retaining the plaintext bootstrap token in memory.
+#[derive(Clone)]
+pub struct LocalWorkbenchTokenVerifier {
+    hmac_key: [u8; 32],
+    expected_mac: [u8; 32],
+    expected_len: usize,
+}
+
+impl fmt::Debug for LocalWorkbenchTokenVerifier {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("LocalWorkbenchTokenVerifier(<redacted>)")
+    }
+}
+
+impl LocalWorkbenchTokenVerifier {
+    pub fn new(bootstrap_token: &str) -> anyhow::Result<Self> {
+        if bootstrap_token.is_empty() || bootstrap_token.chars().any(char::is_whitespace) {
+            anyhow::bail!("workbench.invalid_bootstrap_token");
+        }
+        let mut hmac_key = [0u8; 32];
+        getrandom::fill(&mut hmac_key)
+            .map_err(|_| anyhow::anyhow!("workbench.token_verifier_init_failed"))?;
+        let mut mac = <Hmac<Sha256> as Mac>::new_from_slice(&hmac_key)
+            .map_err(|_| anyhow::anyhow!("workbench.token_verifier_init_failed"))?;
+        mac.update(bootstrap_token.as_bytes());
+        let expected_mac: [u8; 32] = mac.finalize().into_bytes().into();
+        Ok(Self {
+            hmac_key,
+            expected_mac,
+            expected_len: bootstrap_token.len(),
+        })
+    }
+
+    pub fn verify_bearer(&self, presented_token: &str) -> Option<LocalWorkbenchAuthProof> {
+        if presented_token.is_empty() || presented_token.chars().any(char::is_whitespace) {
+            return None;
+        }
+        let mut mac = <Hmac<Sha256> as Mac>::new_from_slice(&self.hmac_key).ok()?;
+        mac.update(presented_token.as_bytes());
+        let mac_ok = mac.verify_slice(&self.expected_mac).is_ok();
+        if mac_ok && presented_token.len() == self.expected_len {
+            Some(LocalWorkbenchAuthProof { _sealed: () })
+        } else {
+            None
+        }
     }
 }
 
@@ -428,7 +473,27 @@ mod tests {
     use zen_agent_domain::ExecutionOrigin;
 
     #[test]
+    fn local_workbench_token_verifier_mints_proof_only_for_exact_token() {
+        let token = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        let verifier = LocalWorkbenchTokenVerifier::new(token).expect("verifier");
+        assert!(format!("{verifier:?}").contains("redacted"));
+        assert!(!format!("{verifier:?}").contains(token));
+        assert!(verifier.verify_bearer(token).is_some());
+        assert!(verifier.verify_bearer("").is_none());
+        assert!(verifier.verify_bearer("wrong").is_none());
+        assert!(verifier.verify_bearer(&format!("{token}0")).is_none());
+        assert!(verifier.verify_bearer(&token[..63]).is_none());
+        assert!(LocalWorkbenchTokenVerifier::new("").is_err());
+        assert!(LocalWorkbenchTokenVerifier::new("bad token").is_err());
+    }
+
+    #[test]
     fn local_workbench_requires_loopback_listener_and_peer() {
+        let verifier =
+            LocalWorkbenchTokenVerifier::new("test-bootstrap-token-for-api-unit").unwrap();
+        let proof = verifier
+            .verify_bearer("test-bootstrap-token-for-api-unit")
+            .unwrap();
         for (listener, peer) in [
             ("0.0.0.0:50051", "127.0.0.1:50052"),
             ("127.0.0.1:50051", "192.0.2.1:50052"),
@@ -437,7 +502,7 @@ mod tests {
             let error = TrustedIngressContext::local_workbench(
                 listener.parse().unwrap(),
                 peer.parse().unwrap(),
-                LocalWorkbenchAuthProof::from_verified_bearer_middleware(),
+                proof,
             )
             .unwrap_err();
             assert!(
@@ -450,17 +515,22 @@ mod tests {
         let dual_family = TrustedIngressContext::local_workbench(
             "127.0.0.1:50051".parse().unwrap(),
             "[::1]:50052".parse().unwrap(),
-            LocalWorkbenchAuthProof::from_verified_bearer_middleware(),
+            proof,
         );
         assert!(dual_family.is_ok());
     }
 
     #[test]
     fn local_workbench_grants_local_interactive_reusable_context() {
+        let verifier =
+            LocalWorkbenchTokenVerifier::new("test-bootstrap-token-for-api-unit").unwrap();
+        let proof = verifier
+            .verify_bearer("test-bootstrap-token-for-api-unit")
+            .unwrap();
         let context = TrustedIngressContext::local_workbench(
             "127.0.0.1:50051".parse().unwrap(),
             "127.0.0.1:50052".parse().unwrap(),
-            LocalWorkbenchAuthProof::from_verified_bearer_middleware(),
+            proof,
         )
         .expect("loopback workbench ingress");
         assert_eq!(context.origin(), Some(ExecutionOrigin::LocalInteractive));

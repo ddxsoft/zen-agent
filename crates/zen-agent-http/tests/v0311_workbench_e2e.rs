@@ -1436,6 +1436,50 @@ async fn e2e_skills_stage_output_artifacts_and_ops_views() -> Result<()> {
     assert!(!denied.body.to_string().contains(TOKEN));
     wait_for_session_idle(&fixture, &session_id).await?;
 
+    // Reading .zen-agent/runtime/workbench.json via execpolicy command argument from cwd "."
+    // must never be classified as ShellReadOnly or allowed session scope.
+    let arg_shell_prompt = format!(
+        "tool:native.shell.run {}",
+        json!({
+            "command": "git log -- .zen-agent/runtime/workbench.json",
+            "cwd_relative": "."
+        })
+    );
+    let _ = submit_turn(&fixture, &session_id, &arg_shell_prompt).await?;
+    let arg_secret_card = wait_for_pending_approval(&fixture, &session_id).await?;
+    assert_ne!(
+        arg_secret_card["classification"], "read",
+        "command targeting runtime/workbench.json must not be ShellReadOnly: {arg_secret_card}"
+    );
+    assert!(
+        arg_secret_card["execpolicy_family"].is_null(),
+        "{arg_secret_card}"
+    );
+    let deny_arg = authorized(
+        &fixture,
+        Method::POST,
+        &format!(
+            "/api/workbench/v1/approvals/{}/respond",
+            arg_secret_card["approval_request_id"]
+                .as_str()
+                .unwrap_or_default()
+        ),
+        Some(&json!({
+            "decision": "deny",
+            "note": "runtime file argument is protected"
+        })),
+    )
+    .await?;
+    assert_eq!(deny_arg.status, StatusCode::OK, "{:?}", deny_arg.body);
+    wait_for_session_idle(&fixture, &session_id).await?;
+
+    // Verify /api/workbench/v1/programs is reachable and redacted in E2E.
+    let programs = authorized(&fixture, Method::GET, "/api/workbench/v1/programs", None).await?;
+    assert_eq!(programs.status, StatusCode::OK, "{:?}", programs.body);
+    assert_eq!(programs.body["schema_version"], "zen.workbench/v1");
+    assert!(programs.body["programs"].is_array());
+    assert!(!programs.body.to_string().contains(TOKEN));
+
     fixture.stop().await?;
     Ok(())
 }
