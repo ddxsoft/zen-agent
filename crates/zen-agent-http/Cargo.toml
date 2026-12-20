@@ -17,6 +17,9 @@ personal-http = [
   "dep:uuid",
   "dep:zen-agent-app",
   "dep:zen-agent-ports",
+  "dep:zen-agent-adapters",
+  "dep:ring",
+  "dep:zeroize",
 ]
 team-http = ["dep:serde"]
 
@@ -34,6 +37,9 @@ tracing = { workspace = true, optional = true }
 uuid = { workspace = true, optional = true }
 zen-agent-app = { path = "../zen-agent-app", default-features = false, optional = true }
 zen-agent-ports = { path = "../zen-agent-ports", optional = true }
+zen-agent-adapters = { path = "../zen-agent-adapters", default-features = false, features = ["core-runtime"], optional = true }
+ring = { workspace = true, optional = true }
+zeroize = { workspace = true, optional = true }
 
 [dev-dependencies]
 zen-agent-app = { path = "../zen-agent-app", features = ["test-support"] }

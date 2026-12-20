@@ -32,6 +32,8 @@ mod skills;
 mod state;
 #[cfg(feature = "personal-http")]
 mod tools;
+#[cfg(feature = "personal-http")]
+pub mod workbench;
 
 #[cfg(feature = "personal-http")]
 pub use state::HttpState;

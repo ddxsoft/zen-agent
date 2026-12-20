@@ -6290,6 +6290,7 @@ dependencies = [
  "axum",
  "futures",
  "reqwest",
+ "ring",
  "serde",
  "serde_json",
  "sha2",
@@ -6306,6 +6307,7 @@ dependencies = [
  "zen-agent-app",
  "zen-agent-domain",
  "zen-agent-ports",
+ "zeroize",
 ]
 
 [[package]]
