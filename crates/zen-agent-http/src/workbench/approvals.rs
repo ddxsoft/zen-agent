@@ -3,15 +3,23 @@ use std::collections::HashSet;
 use axum::{
     extract::{
         rejection::{PathRejection, QueryRejection},
-        Path, Query, State,
+        Extension, Path, Query, State,
     },
     Json,
 };
+use serde::Deserialize;
 use serde_json::{json, Value};
-use zen_agent_app::ApprovalRequestSnapshot;
+use time::format_description::well_known::Rfc3339;
+use uuid::Uuid;
+use zen_agent_app::{
+    ApprovalRequestSnapshot, RespondApprovalOptions, TrustedIngressContext,
+};
+use zen_agent_domain::{
+    ApprovalScope, InteractionDecision, InteractionId, SessionId, UserId,
+};
 
 use super::{
-    error::WorkbenchApiError,
+    error::{WorkbenchApiError, WorkbenchJson},
     sessions::{map_app_error, require_session},
     WorkbenchState,
 };
@@ -166,6 +174,213 @@ pub(crate) async fn list_remembered_approvals(
     })))
 }
 
+fn map_approval_action_error(error: impl std::fmt::Display) -> WorkbenchApiError {
+    let message = error.to_string();
+    if message.contains("scope") || message.contains("reuse") || message.contains("forbidden") {
+        WorkbenchApiError::forbidden("approval decision is not permitted for this request")
+    } else if message.contains("remembered.invalid_id") {
+        WorkbenchApiError::invalid_input()
+    } else {
+        map_app_error(message)
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct RespondApprovalBody {
+    decision: String,
+    #[serde(default)]
+    approval_scope: Option<String>,
+    #[serde(default)]
+    expected_updated_at: Option<String>,
+    #[serde(default)]
+    remember_for_profile: bool,
+    #[serde(default)]
+    note: Option<String>,
+    #[serde(default)]
+    session_id: Option<String>,
+    #[serde(default)]
+    turn_id: Option<String>,
+    #[serde(default)]
+    tool_call_id: Option<String>,
+    #[serde(default)]
+    request_id: Option<String>,
+}
+
+pub(crate) async fn respond_approval(
+    State(state): State<WorkbenchState>,
+    path: Result<Path<String>, PathRejection>,
+    Extension(ingress): Extension<TrustedIngressContext>,
+    WorkbenchJson(body): WorkbenchJson<RespondApprovalBody>,
+) -> Result<Json<Value>, WorkbenchApiError> {
+    let Path(approval_id) = path.map_err(|_| WorkbenchApiError::invalid_input())?;
+    let decision = match body.decision.as_str() {
+        "approve" => "approve",
+        "deny" => "deny",
+        _ => return Err(WorkbenchApiError::invalid_input()),
+    }
+    .to_owned();
+    let requested_scope = match body.approval_scope.as_deref() {
+        None => None,
+        Some("once") => Some(ApprovalScope::Once),
+        Some("session") => Some(ApprovalScope::Session),
+        Some("exact_rule") => Some(ApprovalScope::ExactRule),
+        Some(_) => return Err(WorkbenchApiError::invalid_input()),
+    };
+    let expected_updated_at = body
+        .expected_updated_at
+        .as_deref()
+        .map(|raw| {
+            time::OffsetDateTime::parse(raw, &Rfc3339)
+                .map_err(|_| WorkbenchApiError::invalid_input())
+        })
+        .transpose()?;
+    let note = body.note.unwrap_or_default();
+    if note.len() > 2048 || note.chars().any(char::is_control) {
+        return Err(WorkbenchApiError::invalid_input());
+    }
+    for value in [
+        body.session_id.as_deref(),
+        body.turn_id.as_deref(),
+        body.tool_call_id.as_deref(),
+        body.request_id.as_deref(),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        if value.trim().is_empty() || value.len() > 256 || value.chars().any(char::is_control) {
+            return Err(WorkbenchApiError::invalid_input());
+        }
+    }
+    let options = RespondApprovalOptions {
+        expected_updated_at,
+        remember_for_profile: body.remember_for_profile,
+        requested_scope,
+        session_id: body.session_id,
+        turn_id: body.turn_id,
+        tool_call_id: body.tool_call_id,
+        request_id: body.request_id,
+    };
+    let app = state.app.clone();
+    let task = state.tasks.spawn(async move {
+        app.task()
+            .respond_approval_from_ingress(approval_id, decision, note, options, ingress)
+            .await
+    });
+    let result = match task.await {
+        Ok(result) => result.map_err(map_approval_action_error)?,
+        Err(_) => return Err(WorkbenchApiError::unavailable()),
+    };
+    Ok(Json(json!({
+        "schema_version": WORKBENCH_SCHEMA_VERSION,
+        "approval_request_id": result.approval_request_id,
+        "approval_state": result.approval_state,
+        "effective_scope": result.effective_scope.as_str(),
+        "task_id": result.task_id,
+        "task_lifecycle_state": result.task_lifecycle_state,
+        "session_id": result.session_id,
+        "turn_id": result.turn_id,
+        "tool_call_id": result.tool_call_id,
+        "request_id": result.request_id,
+    })))
+}
+
+pub(crate) async fn revoke_remembered_approval(
+    State(state): State<WorkbenchState>,
+    path: Result<Path<String>, PathRejection>,
+) -> Result<Json<Value>, WorkbenchApiError> {
+    let Path(remembered_approval_id) = path.map_err(|_| WorkbenchApiError::invalid_input())?;
+    let revoked = state
+        .app
+        .task()
+        .revoke_remembered_approval(remembered_approval_id.clone())
+        .await
+        .map_err(map_approval_action_error)?;
+    Ok(Json(json!({
+        "schema_version": WORKBENCH_SCHEMA_VERSION,
+        "remembered_approval_id": remembered_approval_id,
+        "revoked": revoked,
+    })))
+}
+
+pub(crate) async fn get_pending_interaction(
+    State(state): State<WorkbenchState>,
+    path: Result<Path<String>, PathRejection>,
+) -> Result<Json<Value>, WorkbenchApiError> {
+    let Path(session_id) = path.map_err(|_| WorkbenchApiError::invalid_input())?;
+    let (uuid, _) = require_session(&state, &session_id).await?;
+    let pending = state
+        .app
+        .pending_turn_interaction(&SessionId(uuid), UserId::local_single_user())
+        .await
+        .map_err(map_app_error)?;
+    let interaction = match pending {
+        Some(interaction) => json!({
+            "interaction_id": interaction.interaction_id.0.to_string(),
+            "kind": interaction.kind,
+            "state": interaction.state.as_str(),
+            "revision": interaction.revision,
+            "payload": interaction.payload,
+            "expires_at": interaction
+                .expires_at
+                .format(&Rfc3339)
+                .unwrap_or_default(),
+            "task_id": interaction.binding.task_id.0.to_string(),
+            "turn_id": interaction.binding.turn_id,
+            "tool_call_id": interaction.binding.tool_call_id,
+        }),
+        None => Value::Null,
+    };
+    Ok(Json(json!({
+        "schema_version": WORKBENCH_SCHEMA_VERSION,
+        "session_id": uuid.to_string(),
+        "interaction": interaction,
+    })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ResolveInteractionBody {
+    revision: u64,
+    decision: InteractionDecision,
+}
+
+pub(crate) async fn resolve_interaction(
+    State(state): State<WorkbenchState>,
+    path: Result<Path<(String, String)>, PathRejection>,
+    WorkbenchJson(body): WorkbenchJson<ResolveInteractionBody>,
+) -> Result<Json<Value>, WorkbenchApiError> {
+    let Path((session_id, interaction_id)) =
+        path.map_err(|_| WorkbenchApiError::invalid_input())?;
+    let (uuid, _) = require_session(&state, &session_id).await?;
+    let interaction_uuid = Uuid::parse_str(&interaction_id)
+        .map_err(|_| WorkbenchApiError::invalid_input())?;
+    state
+        .app
+        .resolve_turn_interaction(
+            &SessionId(uuid),
+            UserId::local_single_user(),
+            &InteractionId(interaction_uuid),
+            body.revision,
+            body.decision,
+        )
+        .await
+        .map_err(map_app_error)?;
+    let resumed = state
+        .app
+        .resume_one_turn_interaction()
+        .await
+        .map_err(map_app_error)?;
+    Ok(Json(json!({
+        "schema_version": WORKBENCH_SCHEMA_VERSION,
+        "session_id": uuid.to_string(),
+        "interaction_id": interaction_uuid.to_string(),
+        "revision": body.revision,
+        "resolved": true,
+        "resumed": resumed,
+    })))
+}
+
 #[cfg(test)]
 mod tests {
     use axum::http::Method;
@@ -277,5 +492,230 @@ mod tests {
         assert_eq!(status, 200, "{remembered}");
         assert!(remembered["items"].is_array());
         assert_eq!(remembered["schema_version"], "zen.workbench/v1");
+    }
+
+    #[tokio::test]
+    async fn respond_approval_enforces_updated_at_conflict_and_scope() {
+        let (router, app, _state, _dir) = fixture_with_shell_approval().await;
+        let (status, _, created) = call(
+            &router,
+            Method::POST,
+            "/api/workbench/v1/sessions",
+            Some(&json!({})),
+        )
+        .await;
+        assert_eq!(status, 201, "{created}");
+        let session_id = created["session_id"].as_str().unwrap().to_owned();
+        let approval_id =
+            request_shell_approval(&app, &session_id, "pwd", "sub").await;
+        let (status, _, card) = call(
+            &router,
+            Method::GET,
+            &format!("/api/workbench/v1/approvals/{approval_id}"),
+            None,
+        )
+        .await;
+        assert_eq!(status, 200, "{card}");
+        let updated_at = card["updated_at"].as_str().unwrap().to_owned();
+
+        let (status, _, conflict) = call(
+            &router,
+            Method::POST,
+            &format!("/api/workbench/v1/approvals/{approval_id}/respond"),
+            Some(&json!({
+                "decision": "deny",
+                "expected_updated_at": "2000-01-01T00:00:00Z",
+            })),
+        )
+        .await;
+        assert_eq!(status, 409, "{conflict}");
+        assert_eq!(conflict["error"], "workbench.conflict");
+
+        let (status, _, approved) = call(
+            &router,
+            Method::POST,
+            &format!("/api/workbench/v1/approvals/{approval_id}/respond"),
+            Some(&json!({
+                "decision": "approve",
+                "approval_scope": "once",
+                "expected_updated_at": updated_at,
+                "note": "workbench approve",
+            })),
+        )
+        .await;
+        assert_eq!(status, 200, "{approved}");
+        assert_eq!(approved["approval_request_id"], approval_id.as_str());
+        assert_eq!(approved["approval_state"], "APPROVED");
+        assert_eq!(approved["effective_scope"], "once");
+        assert_eq!(approved["session_id"], session_id.as_str());
+        assert!(!approved["task_id"].as_str().unwrap_or_default().is_empty());
+
+        // Opaque write operations may never obtain a reusable session scope.
+        let write_session = {
+            let (status, _, created) = call(
+                &router,
+                Method::POST,
+                "/api/workbench/v1/sessions",
+                Some(&json!({})),
+            )
+            .await;
+            assert_eq!(status, 201, "{created}");
+            created["session_id"].as_str().unwrap().to_owned()
+        };
+        let write_approval = request_shell_approval(
+            &app,
+            &write_session,
+            "git commit -m rejected-write",
+            "sub",
+        )
+        .await;
+        let (status, _, body) = call(
+            &router,
+            Method::POST,
+            &format!("/api/workbench/v1/approvals/{write_approval}/respond"),
+            Some(&json!({
+                "decision": "approve",
+                "approval_scope": "session",
+            })),
+        )
+        .await;
+        if status == 200 {
+            assert_ne!(body["effective_scope"], "session", "{body}");
+            assert_eq!(body["effective_scope"], "once", "{body}");
+        } else {
+            assert_eq!(status, 403, "{body}");
+            assert_eq!(body["error"], "workbench.forbidden");
+        }
+    }
+
+    #[tokio::test]
+    async fn revoke_remembered_approval_returns_revoked_flag() {
+        let (router, _app, _state) = super::super::test_support::fixture().await;
+        let (status, _, body) = call(
+            &router,
+            Method::DELETE,
+            "/api/workbench/v1/approvals/remembered/remembered-fixture",
+            None,
+        )
+        .await;
+        assert_eq!(status, 200, "{body}");
+        assert_eq!(body["schema_version"], "zen.workbench/v1");
+        assert_eq!(body["remembered_approval_id"], "remembered-fixture");
+        assert!(body["revoked"].is_boolean());
+    }
+
+    #[derive(Clone)]
+    struct QuestionModel;
+
+    #[async_trait::async_trait]
+    impl zen_agent_ports::ChatModelPort for QuestionModel {
+        async fn complete(
+            &self,
+            request: zen_agent_domain::ChatCompletionRequest,
+        ) -> anyhow::Result<zen_agent_domain::ChatCompletionResult> {
+            use zen_agent_domain::{
+                ChatCompletionOutcome, ChatCompletionResult, ModelMessage, ModelMessageRole,
+                ModelToolCall,
+            };
+            let answered = request.messages.iter().any(|message| {
+                message.role == ModelMessageRole::Tool
+                    && message.tool_call_id.as_deref() == Some("ask-1")
+            });
+            let outcome = if answered {
+                ChatCompletionOutcome::FinalAssistantMessage {
+                    assistant_message: ModelMessage::assistant("Done"),
+                }
+            } else {
+                ChatCompletionOutcome::ToolCalls {
+                    tool_calls: vec![ModelToolCall {
+                        tool_call_id: "ask-1".to_owned(),
+                        tool_name: "ask_user_question".to_owned(),
+                        arguments_json: json!({"question": "Pick one"}).to_string(),
+                    }],
+                }
+            };
+            Ok(ChatCompletionResult { outcome })
+        }
+    }
+
+    #[tokio::test]
+    async fn turn_interaction_get_and_resolve_with_revision_conflict() {
+        let app = zen_agent_app::RuntimeTestBuilder::sqlite()
+            .build_app_with_chat_model(QuestionModel)
+            .await
+            .expect("app");
+        let router = super::super::test_support::router_for_app(app);
+        let (status, _, created) = call(
+            &router,
+            Method::POST,
+            "/api/workbench/v1/sessions",
+            Some(&json!({})),
+        )
+        .await;
+        assert_eq!(status, 201, "{created}");
+        let session_id = created["session_id"].as_str().unwrap().to_owned();
+        let (status, _, accepted) = call(
+            &router,
+            Method::POST,
+            &format!("/api/workbench/v1/sessions/{session_id}/turns"),
+            Some(&json!({
+                "prompt": "ask a question",
+                "interaction_capabilities": ["question"],
+            })),
+        )
+        .await;
+        assert_eq!(status, 202, "{accepted}");
+
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+        let interaction = loop {
+            let (status, _, body) = call(
+                &router,
+                Method::GET,
+                &format!("/api/workbench/v1/sessions/{session_id}/interaction"),
+                None,
+            )
+            .await;
+            assert_eq!(status, 200, "{body}");
+            if !body["interaction"].is_null() {
+                break body["interaction"].clone();
+            }
+            assert!(tokio::time::Instant::now() < deadline, "no interaction: {body}");
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        };
+        let interaction_id = interaction["interaction_id"].as_str().unwrap().to_owned();
+        let revision = interaction["revision"].as_u64().unwrap();
+        assert_eq!(interaction["kind"], "question");
+        assert_eq!(interaction["payload"]["question"], "Pick one");
+
+        let (status, _, conflict) = call(
+            &router,
+            Method::POST,
+            &format!(
+                "/api/workbench/v1/sessions/{session_id}/interaction/{interaction_id}/resolve"
+            ),
+            Some(&json!({
+                "revision": revision + 9,
+                "decision": {"kind": "answer_text", "text": "A"},
+            })),
+        )
+        .await;
+        assert_eq!(status, 409, "{conflict}");
+        assert_eq!(conflict["error"], "workbench.conflict");
+
+        let (status, _, resolved) = call(
+            &router,
+            Method::POST,
+            &format!(
+                "/api/workbench/v1/sessions/{session_id}/interaction/{interaction_id}/resolve"
+            ),
+            Some(&json!({
+                "revision": revision,
+                "decision": {"kind": "answer_text", "text": "A"},
+            })),
+        )
+        .await;
+        assert_eq!(status, 200, "{resolved}");
+        assert_eq!(resolved["resolved"], true);
+        assert_eq!(resolved["resumed"], true);
     }
 }

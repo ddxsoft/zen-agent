@@ -55,6 +55,23 @@ pub(crate) async fn fixture_with_limit(
     (router, app, state)
 }
 
+pub(crate) fn router_for_app(app: ZenAgentApp) -> Router {
+    let state = WorkbenchState::new(
+        app,
+        WorkbenchConfig {
+            listen_address: HOST.parse::<SocketAddr>().unwrap(),
+            allowed_origins: vec![
+                ALLOWED_ORIGIN.to_owned(),
+                "http://localhost:5173".to_owned(),
+                "tauri://localhost".to_owned(),
+            ],
+            max_sse_connections: 8,
+        },
+        TOKEN,
+    );
+    router(state)
+}
+
 pub(crate) async fn fixture_with_shell_approval(
 ) -> (Router, ZenAgentApp, WorkbenchState, tempfile::TempDir) {
     let dir = tempfile::tempdir().expect("tempdir");

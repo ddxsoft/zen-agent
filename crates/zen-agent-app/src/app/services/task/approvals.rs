@@ -432,8 +432,16 @@ impl TaskService {
         &self,
         remembered_approval_id: String,
     ) -> Result<bool> {
-        let _ = remembered_approval_id;
-        bail!("approval.legacy_authority_read_only_v0200")
+        if remembered_approval_id.trim().is_empty() || remembered_approval_id.len() > 256 {
+            bail!("approval.remembered.invalid_id");
+        }
+        self.deps
+            .approvals
+            .revoke_remembered_approval_decision(
+                &self.deps.local_approval_profile_id,
+                &remembered_approval_id,
+            )
+            .await
     }
 
     pub(crate) async fn resolve_approval_response(

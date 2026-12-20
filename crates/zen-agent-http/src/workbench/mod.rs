@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use axum::{
     middleware,
-    routing::{get, post, put},
+    routing::{delete, get, post, put},
     Router,
 };
 use tokio::sync::Semaphore;
@@ -167,6 +167,22 @@ pub fn router(state: WorkbenchState) -> Router {
         .route(
             "/api/workbench/v1/approvals/remembered",
             get(approvals::list_remembered_approvals),
+        )
+        .route(
+            "/api/workbench/v1/approvals/remembered/:id",
+            delete(approvals::revoke_remembered_approval),
+        )
+        .route(
+            "/api/workbench/v1/approvals/:approval_id/respond",
+            post(approvals::respond_approval),
+        )
+        .route(
+            "/api/workbench/v1/sessions/:id/interaction",
+            get(approvals::get_pending_interaction),
+        )
+        .route(
+            "/api/workbench/v1/sessions/:id/interaction/:interaction_id/resolve",
+            post(approvals::resolve_interaction),
         )
         .fallback(error::not_found)
         .method_not_allowed_fallback(error::method_not_allowed)

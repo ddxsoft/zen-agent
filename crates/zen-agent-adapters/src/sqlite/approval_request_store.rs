@@ -581,6 +581,24 @@ impl LegacyApprovalHistoryReader for SqliteLegacyApprovalHistory {
         .await?;
         rows.into_iter().map(map_remembered_approval_row).collect()
     }
+
+    async fn revoke_remembered_approval_decision(
+        &self,
+        profile_id: &str,
+        remembered_approval_id: &str,
+    ) -> Result<bool> {
+        let result = sqlx::query(
+            r#"
+            DELETE FROM remembered_approval_decisions
+            WHERE profile_id = ?1 AND remembered_approval_id = ?2
+            "#,
+        )
+        .bind(profile_id)
+        .bind(remembered_approval_id)
+        .execute(&self.pool)
+        .await?;
+        Ok(result.rows_affected() > 0)
+    }
     async fn list_fail_closed_denied_approvals_needing_completion(
         &self,
         limit: usize,
