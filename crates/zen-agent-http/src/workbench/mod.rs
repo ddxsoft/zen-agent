@@ -1,8 +1,13 @@
+use std::collections::HashSet;
 use std::net::SocketAddr;
 use std::sync::Arc;
 
-use axum::{middleware, Router};
-use tokio::sync::Semaphore;
+use axum::{
+    middleware,
+    routing::{get, post, put},
+    Router,
+};
+use tokio::sync::{Mutex, Semaphore};
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 use zeroize::Zeroizing;
@@ -10,6 +15,9 @@ use zen_agent_app::ZenAgentApp;
 
 pub mod auth;
 pub mod error;
+pub mod sessions;
+#[cfg(test)]
+pub(crate) mod test_support;
 
 #[derive(Debug, Clone)]
 pub struct WorkbenchConfig {
@@ -25,8 +33,10 @@ pub struct WorkbenchState {
     pub(crate) allowed_origins: Vec<String>,
     pub(crate) bootstrap_token: Arc<Zeroizing<String>>,
     pub(crate) sse_permits: Arc<Semaphore>,
+    pub(crate) max_sse_connections: usize,
     pub(crate) shutdown: CancellationToken,
     pub(crate) tasks: TaskTracker,
+    pub(crate) active_turns: Arc<Mutex<HashSet<String>>>,
 }
 
 impl WorkbenchState {
@@ -43,8 +53,10 @@ impl WorkbenchState {
             allowed_origins: config.allowed_origins,
             bootstrap_token: Arc::new(token),
             sse_permits: Arc::new(Semaphore::new(sse_permits)),
+            max_sse_connections: config.max_sse_connections,
             shutdown: CancellationToken::new(),
             tasks: TaskTracker::new(),
+            active_turns: Arc::new(Mutex::new(HashSet::new())),
         }
     }
 
@@ -61,6 +73,32 @@ impl WorkbenchState {
 
 pub fn router(state: WorkbenchState) -> Router {
     Router::<WorkbenchState>::new()
+        .route("/api/workbench/v1/capabilities", get(sessions::capabilities))
+        .route(
+            "/api/workbench/v1/sessions",
+            get(sessions::list).post(sessions::create),
+        )
+        .route("/api/workbench/v1/sessions/:id", get(sessions::get))
+        .route(
+            "/api/workbench/v1/sessions/:id/transcript",
+            get(sessions::transcript),
+        )
+        .route(
+            "/api/workbench/v1/sessions/:id/turns",
+            post(sessions::submit_turn),
+        )
+        .route(
+            "/api/workbench/v1/sessions/:id/turns/:turn_id/cancel",
+            post(sessions::cancel_turn),
+        )
+        .route(
+            "/api/workbench/v1/sessions/:id/interrupt",
+            post(sessions::interrupt_session),
+        )
+        .route(
+            "/api/workbench/v1/sessions/:id/plan-mode",
+            put(sessions::set_plan_mode),
+        )
         .fallback(error::not_found)
         .layer(middleware::from_fn_with_state(state.clone(), auth::authorize))
         .with_state(state)

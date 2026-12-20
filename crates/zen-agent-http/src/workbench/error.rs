@@ -165,6 +165,52 @@ pub async fn not_found() -> WorkbenchApiError {
 
 pub struct WorkbenchJson<T>(pub T);
 
+pub struct WorkbenchOptionalJson<T>(pub Option<T>);
+
+async fn read_json_bytes(request: Request, require_json_content_type: bool) -> Result<Vec<u8>, WorkbenchApiError> {
+    let is_json = request
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| {
+            value
+                .split(';')
+                .next()
+                .is_some_and(|media| media.trim().eq_ignore_ascii_case("application/json"))
+        });
+    if require_json_content_type && !is_json {
+        return Err(WorkbenchApiError::invalid_input());
+    }
+    if request
+        .headers()
+        .get(header::CONTENT_LENGTH)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.parse::<u64>().ok())
+        .is_some_and(|length| length > WORKBENCH_JSON_BODY_LIMIT as u64)
+    {
+        return Err(WorkbenchApiError::body_too_large());
+    }
+    let mut bytes = Vec::new();
+    let mut stream = request.into_body().into_data_stream();
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.map_err(|_| WorkbenchApiError::invalid_input())?;
+        if bytes.len() + chunk.len() > WORKBENCH_JSON_BODY_LIMIT {
+            return Err(WorkbenchApiError::body_too_large());
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    if !require_json_content_type && !bytes.is_empty() && !is_json {
+        return Err(WorkbenchApiError::invalid_input());
+    }
+    Ok(bytes)
+}
+
+fn parse_json_body<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, WorkbenchApiError> {
+    let raw = std::str::from_utf8(bytes).map_err(|_| WorkbenchApiError::invalid_input())?;
+    let value = parse_json_strict(raw).map_err(|_| WorkbenchApiError::invalid_input())?;
+    serde_json::from_value(value).map_err(|_| WorkbenchApiError::invalid_input())
+}
+
 #[axum::async_trait]
 impl<T, S> FromRequest<S> for WorkbenchJson<T>
 where
@@ -174,41 +220,24 @@ where
     type Rejection = WorkbenchApiError;
 
     async fn from_request(request: Request, _state: &S) -> Result<Self, Self::Rejection> {
-        if !request
-            .headers()
-            .get(header::CONTENT_TYPE)
-            .and_then(|value| value.to_str().ok())
-            .is_some_and(|value| {
-                value
-                    .split(';')
-                    .next()
-                    .is_some_and(|media| media.trim().eq_ignore_ascii_case("application/json"))
-            })
-        {
-            return Err(WorkbenchApiError::invalid_input());
+        let bytes = read_json_bytes(request, true).await?;
+        parse_json_body(&bytes).map(WorkbenchJson)
+    }
+}
+
+#[axum::async_trait]
+impl<T, S> FromRequest<S> for WorkbenchOptionalJson<T>
+where
+    T: DeserializeOwned + Send,
+    S: Send + Sync,
+{
+    type Rejection = WorkbenchApiError;
+
+    async fn from_request(request: Request, _state: &S) -> Result<Self, Self::Rejection> {
+        let bytes = read_json_bytes(request, false).await?;
+        if bytes.is_empty() {
+            return Ok(Self(None));
         }
-        if request
-            .headers()
-            .get(header::CONTENT_LENGTH)
-            .and_then(|value| value.to_str().ok())
-            .and_then(|value| value.parse::<u64>().ok())
-            .is_some_and(|length| length > WORKBENCH_JSON_BODY_LIMIT as u64)
-        {
-            return Err(WorkbenchApiError::body_too_large());
-        }
-        let mut bytes = Vec::new();
-        let mut stream = request.into_body().into_data_stream();
-        while let Some(chunk) = stream.next().await {
-            let chunk = chunk.map_err(|_| WorkbenchApiError::invalid_input())?;
-            if bytes.len() + chunk.len() > WORKBENCH_JSON_BODY_LIMIT {
-                return Err(WorkbenchApiError::body_too_large());
-            }
-            bytes.extend_from_slice(&chunk);
-        }
-        let raw = std::str::from_utf8(&bytes).map_err(|_| WorkbenchApiError::invalid_input())?;
-        let value = parse_json_strict(raw).map_err(|_| WorkbenchApiError::invalid_input())?;
-        serde_json::from_value(value)
-            .map(WorkbenchJson)
-            .map_err(|_| WorkbenchApiError::invalid_input())
+        parse_json_body(&bytes).map(|value| Self(Some(value)))
     }
 }

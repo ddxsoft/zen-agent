@@ -1674,8 +1674,17 @@ where
         .with_shutdown_token(stopping.clone());
     let team_ingress_for_shutdown = grpc.team_ingress.clone();
     let is_team_mode = grpc.team_ingress.team_enforced();
+    if is_team_mode && config.local_workbench.is_some() {
+        anyhow::bail!("workbench.team_edition_denied");
+    }
+    #[cfg(feature = "edition-personal")]
+    let mut workbench_state_for_shutdown: Option<zen_agent_http::workbench::WorkbenchState> = None;
+    #[cfg(feature = "edition-personal")]
+    let mut workbench_guard: Option<crate::workbench::WorkbenchRuntimeGuard> = None;
+    #[cfg(feature = "edition-personal")]
+    let mut workbench_http_task: Option<tokio::task::JoinHandle<std::io::Result<()>>> = None;
     let delegated_subtask_task = grpc.start_subagent_supervisor(stopping.clone()).await?;
-    let mut http_task: Option<tokio::task::JoinHandle<std::io::Result<()>>> = if grpc
+    let http_task: Option<tokio::task::JoinHandle<std::io::Result<()>>> = if grpc
         .team_ingress
         .team_enforced()
     {
@@ -1712,6 +1721,42 @@ where
             } else {
                 None
             };
+        #[cfg(feature = "edition-personal")]
+        if let Some(wb) = &config.local_workbench {
+            let wb_listener = TcpListener::bind(wb.listen_address).await?;
+            let wb_local_addr = wb_listener.local_addr()?;
+            anyhow::ensure!(
+                wb_local_addr.ip().is_loopback(),
+                "workbench.non_loopback_listen_forbidden"
+            );
+            let token = crate::workbench::WorkbenchBootstrapToken::generate()?;
+            let guard = crate::workbench::WorkbenchRuntimeGuard::write(
+                &config.profile_dir,
+                std::process::id(),
+                wb_local_addr,
+                &wb.allowed_origins,
+                &token,
+            )?;
+            let wb_state = zen_agent_http::workbench::WorkbenchState::new(
+                grpc.app.clone(),
+                zen_agent_http::workbench::WorkbenchConfig {
+                    listen_address: wb_local_addr,
+                    allowed_origins: wb.allowed_origins.clone(),
+                    max_sse_connections: wb.max_sse_connections,
+                },
+                token.as_str(),
+            );
+            let service = zen_agent_http::workbench::router(wb_state.clone())
+                .into_make_service_with_connect_info::<std::net::SocketAddr>();
+            let stop = stopping.clone();
+            workbench_http_task = Some(tokio::spawn(async move {
+                axum::serve(wb_listener, service)
+                    .with_graceful_shutdown(stop.cancelled_owned())
+                    .await
+            }));
+            workbench_state_for_shutdown = Some(wb_state);
+            workbench_guard = Some(guard);
+        }
         #[cfg(not(feature = "edition-personal"))]
         let personal_http_task: Option<tokio::task::JoinHandle<std::io::Result<()>>> = {
             if config.mobile_http.is_some() {
@@ -1723,6 +1768,10 @@ where
         };
         personal_http_task
     };
+    let mut http_tasks: Vec<tokio::task::JoinHandle<std::io::Result<()>>> =
+        http_task.into_iter().collect();
+    #[cfg(feature = "edition-personal")]
+    http_tasks.extend(workbench_http_task.take());
     composition.ready();
     let grpc_stopping = stopping.clone();
 
@@ -1767,9 +1816,9 @@ where
     } else {
         StdDuration::from_secs(5)
     };
-    let drain_http = |mut task: Option<tokio::task::JoinHandle<std::io::Result<()>>>,
+    let drain_http = |mut tasks: Vec<tokio::task::JoinHandle<std::io::Result<()>>>,
                       deadline: tokio::time::Instant| async move {
-        if let Some(mut handle) = task.take() {
+        for mut handle in tasks.drain(..) {
             if tokio::time::timeout_at(deadline, &mut handle)
                 .await
                 .is_err()
@@ -1808,11 +1857,15 @@ where
             if let Some(feedback)=&feedback_for_shutdown {feedback.stop();}
             team_ingress_for_shutdown.set_data_ready(false);
             composition.stop_ingress(); stopping.cancel();
+            #[cfg(feature = "edition-personal")]
+            if let Some(state) = &workbench_state_for_shutdown {
+                state.shutdown_token().cancel();
+            }
             cancel_active_team_turns(&team_ingress_for_shutdown, &app_for_shutdown_release).await;
             let http_deadline = tokio::time::Instant::now() + http_grace;
             let (drain, _) = tokio::join!(
                 composition.drain_mobile(),
-                drain_http(http_task.take(), http_deadline),
+                drain_http(std::mem::take(&mut http_tasks), http_deadline),
             );
             (result, drain)
         }
@@ -1822,6 +1875,10 @@ where
             if let Some(feedback)=&feedback_for_shutdown {feedback.stop();}
             team_ingress_for_shutdown.set_data_ready(false);
             composition.stop_ingress(); stopping.cancel();
+            #[cfg(feature = "edition-personal")]
+            if let Some(state) = &workbench_state_for_shutdown {
+                state.shutdown_token().cancel();
+            }
             cancel_active_team_turns(&team_ingress_for_shutdown, &app_for_shutdown_release).await;
             let deadline = if is_team_mode {
                 tokio::time::Instant::now() + http_grace
@@ -1831,11 +1888,23 @@ where
             let (drain, result, _) = tokio::join!(
                 composition.drain_mobile(),
                 tokio::time::timeout_at(deadline, &mut server),
-                drain_http(http_task.take(), deadline),
+                drain_http(std::mem::take(&mut http_tasks), deadline),
             );
             (match result {Ok(r)=>r,Err(_)=>Ok(())},drain)
         }
     };
+    #[cfg(feature = "edition-personal")]
+    if let Some(state) = &workbench_state_for_shutdown {
+        if tokio::time::timeout(StdDuration::from_secs(5), state.shutdown_and_drain())
+            .await
+            .is_err()
+        {
+            tracing::warn!(reason_code = "workbench.shutdown_drain_timeout");
+        }
+        if let Some(guard) = workbench_guard.take() {
+            guard.cleanup();
+        }
+    }
     scheduler_stop_for_shutdown.stop();
     if let Some(feedback) = &feedback_for_shutdown {
         if feedback.shutdown().await.is_err() {
