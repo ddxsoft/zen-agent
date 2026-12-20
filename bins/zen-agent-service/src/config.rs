@@ -157,7 +157,21 @@ pub fn resolve_local_workbench(
 }
 
 fn validate_local_workbench_origin(raw: &str) -> Result<String> {
-    if raw.is_empty() || raw.trim() != raw || raw.contains('*') || raw.ends_with('/') {
+    const MAX_ORIGIN_BYTES: usize = 512;
+    if raw.is_empty()
+        || raw.len() > MAX_ORIGIN_BYTES
+        || raw.trim() != raw
+        || raw.contains('*')
+        || raw.ends_with('/')
+    {
+        return Err(anyhow!("workbench.invalid_allowed_origin"));
+    }
+    let Some((_, authority_and_more)) = raw.split_once("://") else {
+        return Err(anyhow!("workbench.invalid_allowed_origin"));
+    };
+    if authority_and_more.is_empty()
+        || authority_and_more.contains(['/', '\\', '?', '#', '@'])
+    {
         return Err(anyhow!("workbench.invalid_allowed_origin"));
     }
     let url = url::Url::parse(raw).map_err(|_| anyhow!("workbench.invalid_allowed_origin"))?;
@@ -2544,6 +2558,61 @@ mod local_workbench_config_tests {
             allowed_origins: vec!["http://evil.example:5173".to_owned()],
             ..valid_workbench_config()
         };
+        let invalid_origin_cases = vec![
+            "http://localhost:5173/app".to_owned(),
+            "http://localhost:5173/..".to_owned(),
+            "http://localhost:5173?x=1".to_owned(),
+            "http://localhost:5173#frag".to_owned(),
+            "http://user@localhost:5173".to_owned(),
+            "http://localhost:5173/".to_owned(),
+            format!("tauri://localhost/{}", "a".repeat(512)),
+        ];
+        for origin in invalid_origin_cases {
+            let config = LocalWorkbenchProfileConfig {
+                allowed_origins: vec![origin.clone()],
+                ..valid_workbench_config()
+            };
+            let error = resolve_local_workbench(Some(&config), false, bind, None).unwrap_err();
+            assert!(
+                error
+                    .to_string()
+                    .contains("workbench.invalid_allowed_origin"),
+                "unexpected error for {origin}: {error}"
+            );
+        }
+        let mut invalid_listen = valid_workbench_config();
+        invalid_listen.listen_address = "not-a-socket-address".to_owned();
+        let error = resolve_local_workbench(Some(&invalid_listen), false, bind, None).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("workbench.non_loopback_listen_forbidden"),
+            "unexpected error: {error}"
+        );
+        let mut ipv6_config = valid_workbench_config();
+        ipv6_config.listen_address = "[::1]:0".to_owned();
+        ipv6_config.allowed_origins = vec![
+            "http://[::1]:5173".to_owned(),
+            "app://localhost".to_owned(),
+            "http://127.0.0.1:5173".to_owned(),
+            "http://127.0.0.1:5173".to_owned(),
+        ];
+        let ipv6_resolved =
+            resolve_local_workbench(Some(&ipv6_config), false, bind, None)
+                .unwrap()
+                .expect("ipv6 workbench config");
+        assert_eq!(
+            ipv6_resolved.listen_address,
+            "[::1]:0".parse::<SocketAddr>().unwrap()
+        );
+        assert_eq!(
+            ipv6_resolved.allowed_origins,
+            vec![
+                "http://[::1]:5173".to_owned(),
+                "app://localhost".to_owned(),
+                "http://127.0.0.1:5173".to_owned()
+            ]
+        );
         for config in [empty_origins, too_many, wildcard, with_path, remote_http] {
             let error = resolve_local_workbench(Some(&config), false, bind, None).unwrap_err();
             assert!(
@@ -2593,22 +2662,29 @@ mod local_workbench_config_tests {
             "unexpected error: {team}"
         );
 
-        let resolved = resolve_local_workbench(Some(&valid_workbench_config()), false, bind, None)
-            .unwrap()
-            .expect("resolved workbench config");
-        assert_eq!(
-            resolved.listen_address,
-            "127.0.0.1:0".parse::<SocketAddr>().unwrap()
-        );
-        assert_eq!(
-            resolved.allowed_origins,
-            vec![
-                "http://127.0.0.1:5173".to_owned(),
-                "http://localhost:5173".to_owned(),
-                "tauri://localhost".to_owned()
-            ]
-        );
-        assert_eq!(resolved.max_sse_connections, 8);
+        let resolved = resolve_local_workbench(Some(&valid_workbench_config()), false, bind, None);
+        if cfg!(feature = "edition-personal") {
+            let resolved = resolved.unwrap().expect("resolved workbench config");
+            assert_eq!(
+                resolved.listen_address,
+                "127.0.0.1:0".parse::<SocketAddr>().unwrap()
+            );
+            assert_eq!(
+                resolved.allowed_origins,
+                vec![
+                    "http://127.0.0.1:5173".to_owned(),
+                    "http://localhost:5173".to_owned(),
+                    "tauri://localhost".to_owned()
+                ]
+            );
+            assert_eq!(resolved.max_sse_connections, 8);
+        } else {
+            let error = resolved.unwrap_err();
+            assert!(
+                error.to_string().contains("workbench.team_edition_denied"),
+                "unexpected error: {error}"
+            );
+        }
     }
 }
 

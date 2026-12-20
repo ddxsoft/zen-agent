@@ -63,6 +63,19 @@ pub struct WorkbenchRuntimeGuard {
     pid: u32,
 }
 
+struct PendingTempFile {
+    path: PathBuf,
+    armed: bool,
+}
+
+impl Drop for PendingTempFile {
+    fn drop(&mut self) {
+        if self.armed {
+            let _ = fs::remove_file(&self.path);
+        }
+    }
+}
+
 impl WorkbenchRuntimeGuard {
     pub fn write(
         profile_dir: &Path,
@@ -86,20 +99,23 @@ impl WorkbenchRuntimeGuard {
             bootstrap_token: token.as_str(),
             started_at,
         };
-        let bytes = serde_json::to_vec_pretty(&document)?;
+        let bytes = Zeroizing::new(serde_json::to_string_pretty(&document)?);
+        if bytes.len() as u64 > MAX_RUNTIME_FILE_BYTES {
+            return Err(anyhow!("workbench.runtime_file_too_large"));
+        }
         let temp_path = runtime_dir.join(format!(".workbench.json.tmp.{pid}"));
         reject_symlink_target_or_absent(&temp_path)?;
-        write_private_new_file(&temp_path, &bytes)?;
+        write_private_new_file(&temp_path, bytes.as_bytes())?;
+        let mut temp_guard = PendingTempFile {
+            path: temp_path,
+            armed: true,
+        };
         #[cfg(windows)]
         if path.exists() {
             fs::remove_file(&path)?;
         }
-        fs::rename(&temp_path, &path)?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
-        }
+        fs::rename(&temp_guard.path, &path)?;
+        temp_guard.armed = false;
         Ok(Self { path, pid })
     }
 
@@ -108,9 +124,27 @@ impl WorkbenchRuntimeGuard {
     }
 
     pub fn cleanup(&self) {
-        if matches!(read_runtime_pid(&self.path), Ok(Some(pid)) if pid == self.pid) {
-            let _ = fs::remove_file(&self.path);
+        let Ok(Some((pid, identity))) = read_runtime_pid(&self.path) else {
+            return;
+        };
+        if pid != self.pid {
+            return;
         }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            let Ok(current) = fs::symlink_metadata(&self.path) else {
+                return;
+            };
+            if is_link_or_reparse(&current)
+                || !current.is_file()
+                || current.dev() != identity.dev
+                || current.ino() != identity.ino
+            {
+                return;
+            }
+        }
+        let _ = fs::remove_file(&self.path);
     }
 }
 
@@ -119,6 +153,15 @@ impl Drop for WorkbenchRuntimeGuard {
         self.cleanup();
     }
 }
+
+#[cfg(unix)]
+struct RuntimeFileIdentity {
+    dev: u64,
+    ino: u64,
+}
+
+#[cfg(not(unix))]
+struct RuntimeFileIdentity;
 
 fn is_link_or_reparse(meta: &fs::Metadata) -> bool {
     zen_agent_adapters::is_symlink_or_reparse_metadata(meta)
@@ -138,14 +181,25 @@ fn prepare_runtime_dir(runtime_dir: &Path) -> Result<()> {
         Err(error) => return Err(error.into()),
     }
     fs::create_dir_all(runtime_dir)?;
-    let meta = fs::symlink_metadata(runtime_dir)?;
-    if is_link_or_reparse(&meta) || !meta.is_dir() {
-        return Err(anyhow!("workbench.runtime_dir_symlink_rejected"));
-    }
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(runtime_dir, fs::Permissions::from_mode(0o700))?;
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        let dir = OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC)
+            .open(runtime_dir)?;
+        let meta = dir.metadata()?;
+        if !meta.is_dir() {
+            return Err(anyhow!("workbench.runtime_dir_invalid"));
+        }
+        dir.set_permissions(fs::Permissions::from_mode(0o700))?;
+    }
+    #[cfg(not(unix))]
+    {
+        let meta = fs::symlink_metadata(runtime_dir)?;
+        if is_link_or_reparse(&meta) || !meta.is_dir() {
+            return Err(anyhow!("workbench.runtime_dir_symlink_rejected"));
+        }
     }
     Ok(())
 }
@@ -197,12 +251,20 @@ fn write_private_new_file(path: &Path, bytes: &[u8]) -> Result<()> {
         use std::os::unix::fs::PermissionsExt;
         file.set_permissions(fs::Permissions::from_mode(0o600))?;
     }
-    file.write_all(bytes)?;
-    file.sync_all()?;
+    let result = (|| -> Result<()> {
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        Ok(())
+    })();
+    if let Err(error) = result {
+        drop(file);
+        let _ = fs::remove_file(path);
+        return Err(error);
+    }
     Ok(())
 }
 
-fn read_runtime_pid(path: &Path) -> Result<Option<u32>> {
+fn read_runtime_pid(path: &Path) -> Result<Option<(u32, RuntimeFileIdentity)>> {
     let meta = match fs::symlink_metadata(path) {
         Ok(meta) => meta,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -223,13 +285,23 @@ fn read_runtime_pid(path: &Path) -> Result<Option<u32>> {
     if is_link_or_reparse(&opened) || !opened.is_file() || opened.len() > MAX_RUNTIME_FILE_BYTES {
         return Err(anyhow!("workbench.runtime_file_invalid"));
     }
+    #[cfg(unix)]
+    let identity = {
+        use std::os::unix::fs::MetadataExt;
+        RuntimeFileIdentity {
+            dev: opened.dev(),
+            ino: opened.ino(),
+        }
+    };
+    #[cfg(not(unix))]
+    let identity = RuntimeFileIdentity;
     let mut bytes = Vec::new();
     file.take(MAX_RUNTIME_FILE_BYTES + 1).read_to_end(&mut bytes)?;
     if bytes.len() as u64 > MAX_RUNTIME_FILE_BYTES {
         return Err(anyhow!("workbench.runtime_file_too_large"));
     }
     let document: WorkbenchRuntimePidDocument = serde_json::from_slice(&bytes)?;
-    Ok(Some(document.pid))
+    Ok(Some((document.pid, identity)))
 }
 
 #[cfg(test)]
@@ -287,9 +359,54 @@ mod tests {
             use std::os::unix::fs::PermissionsExt;
             let mode = std::fs::metadata(&path)?.permissions().mode() & 0o777;
             assert_eq!(mode, 0o600, "runtime file must be 0600");
+            let dir_mode = std::fs::metadata(profile.join("runtime"))?
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(dir_mode, 0o700, "runtime dir must be 0700");
         }
         guard.cleanup();
         assert!(!path.exists(), "cleanup must remove matching-pid file");
+        Ok(())
+    }
+
+    #[test]
+    fn bootstrap_token_debug_is_redacted() {
+        let token = WorkbenchBootstrapToken::generate().expect("token");
+        let rendered = format!("{token:?}");
+        assert!(rendered.contains("redacted"));
+        assert!(!rendered.contains(token.as_str()));
+    }
+
+    #[test]
+    fn runtime_file_rejects_oversized_document_and_leaves_no_temp_file() -> anyhow::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let profile = temp.path().join("profile");
+        std::fs::create_dir_all(&profile)?;
+        let token = WorkbenchBootstrapToken::generate()?;
+        let listen: std::net::SocketAddr = "127.0.0.1:54324".parse()?;
+        let origins = vec!["a".repeat(17 * 1024)];
+        let error = WorkbenchRuntimeGuard::write(&profile, 7, listen, &origins, &token)
+            .err()
+            .expect("oversized runtime document must fail");
+        assert!(error.to_string().contains("workbench.runtime_file_too_large"));
+        let runtime = profile.join("runtime");
+        assert_eq!(std::fs::read_dir(&runtime)?.count(), 0);
+        Ok(())
+    }
+
+    #[test]
+    fn runtime_file_cleanup_preserves_malformed_file() -> anyhow::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let profile = temp.path().join("profile");
+        std::fs::create_dir_all(&profile)?;
+        let token = WorkbenchBootstrapToken::generate()?;
+        let listen: std::net::SocketAddr = "127.0.0.1:54325".parse()?;
+        let guard = WorkbenchRuntimeGuard::write(&profile, 333, listen, &[], &token)?;
+        let path = profile.join("runtime").join("workbench.json");
+        std::fs::write(&path, "{not valid json")?;
+        guard.cleanup();
+        assert!(path.exists());
         Ok(())
     }
 

@@ -456,6 +456,27 @@ mod tests {
         )
         .unwrap();
         assert!(!control_plane.is_local_workbench());
+        for context in [
+            TrustedIngressContext::acp_bridge(),
+            TrustedIngressContext::channel(),
+            TrustedIngressContext::scheduler(),
+            TrustedIngressContext::remote_http(),
+            TrustedIngressContext::remote_sse(),
+            TrustedIngressContext::unclassified_control_plane(),
+            TrustedIngressContext::from_session_restriction(
+                zen_agent_domain::SessionAuthorityRestriction::LocalCapable,
+            ),
+            TrustedIngressContext::from_session_restriction(
+                zen_agent_domain::SessionAuthorityRestriction::Unclassified,
+            ),
+            TrustedIngressContext::from_session_restriction(
+                zen_agent_domain::SessionAuthorityRestriction::Restricted(
+                    ExecutionOrigin::Acp,
+                ),
+            ),
+        ] {
+            assert!(!context.is_local_workbench());
+        }
     }
 }
 

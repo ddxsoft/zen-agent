@@ -269,6 +269,7 @@ impl std::fmt::Debug for RuntimeOptions {
         formatter
             .debug_struct("RuntimeOptions")
             .field("snapshot", &self.snapshot())
+            .field("execpolicy_diagnostics", &self.execpolicy_diagnostics)
             .finish()
     }
 }

@@ -3550,5 +3550,18 @@ mod execpolicy_diagnostics_tests {
         assert!(!rendered.contains(marker));
         assert!(!rendered.contains(&dir.path().display().to_string()));
     }
+
+    #[test]
+    fn team_editions_disable_execpolicy_without_diagnostics() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("execpolicy.toml"), "invalid toml = [").unwrap();
+        for (team_enforced, team_feishu) in [(true, false), (false, true)] {
+            let (policy, diagnostics) =
+                load_runtime_execpolicy(dir.path(), team_enforced, team_feishu);
+            let policy = policy.expect("disabled policy present");
+            assert!(!policy.enabled);
+            assert!(diagnostics.is_empty());
+        }
+    }
 }
 
