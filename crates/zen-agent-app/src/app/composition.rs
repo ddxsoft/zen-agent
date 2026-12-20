@@ -189,6 +189,8 @@ pub(crate) struct RuntimeOptions {
     pub program_output_artifacts: Option<Arc<dyn zen_agent_ports::ProgramOutputArtifactPort>>,
     /// Local read-only shell execpolicy; team editions receive a disabled policy.
     pub execpolicy: Option<Arc<zen_agent_domain::ExecPolicy>>,
+    /// Redacted startup diagnostics (reason codes only) for the effective execpolicy.
+    pub execpolicy_diagnostics: Vec<String>,
     /// Session-scoped serialization of managed-program write executions.
     pub program_write_locks: Arc<ProgramWriteLockTable>,
     /// Process-wide hub streaming managed-program progress and interrupts.

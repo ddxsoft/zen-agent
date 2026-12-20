@@ -1378,20 +1378,14 @@ impl RuntimeBuilder {
             .as_ref()
             .map(|bootstrap| bootstrap.profile_dir.clone())
             .unwrap_or_else(|| std::path::PathBuf::from(".zen-agent"));
-        let execpolicy = if self.config.team_enforced || self.config.team_feishu.is_some() {
-            Some(Arc::new(zen_agent_domain::ExecPolicy::disabled()))
-        } else {
-            let loaded = zen_agent_adapters::load_execpolicy(&profile_dir);
-            if let Some(diagnostic) = &loaded.diagnostic {
-                tracing::warn!(
-                    diagnostic = %diagnostic,
-                    "execpolicy configuration failed closed; shell read-only reuse disabled"
-                );
-            }
-            Some(Arc::new(loaded.policy))
-        };
+        let (execpolicy, execpolicy_diagnostics) = load_runtime_execpolicy(
+            &profile_dir,
+            self.config.team_enforced,
+            self.config.team_feishu.is_some(),
+        );
         RuntimeOptions {
             execpolicy,
+            execpolicy_diagnostics,
             subagents: self.config.subagents,
             subagent_runs: None,
             maintenance_explicit: self.config.maintenance.is_some(),
@@ -1523,6 +1517,28 @@ impl RuntimeBuilder {
         }
         Ok(())
     }
+}
+
+fn load_runtime_execpolicy(
+    profile_dir: &std::path::Path,
+    team_enforced: bool,
+    team_feishu: bool,
+) -> (Option<Arc<zen_agent_domain::ExecPolicy>>, Vec<String>) {
+    if team_enforced || team_feishu {
+        return (
+            Some(Arc::new(zen_agent_domain::ExecPolicy::disabled())),
+            Vec::new(),
+        );
+    }
+    let loaded = zen_agent_adapters::load_execpolicy(profile_dir);
+    let diagnostics: Vec<String> = loaded.diagnostic.into_iter().collect();
+    if let Some(diagnostic) = diagnostics.first() {
+        tracing::warn!(
+            diagnostic = %diagnostic,
+            "execpolicy configuration failed closed; shell read-only reuse disabled"
+        );
+    }
+    (Some(Arc::new(loaded.policy)), diagnostics)
 }
 
 fn resolve_native_local_sandbox_config(
@@ -3511,6 +3527,28 @@ mod program_run_startup_audit_tests {
             "a registered program must surface its reconcile_subcommand as next_read"
         );
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod execpolicy_diagnostics_tests {
+    use super::*;
+
+    #[test]
+    fn execpolicy_diagnostics_preserve_reason_code_without_path_or_content() {
+        let dir = tempfile::tempdir().unwrap();
+        let marker = "deadbeef-secret-marker";
+        std::fs::write(
+            dir.path().join("execpolicy.toml"),
+            format!("schema_version = 1\nunknown_field = \"{marker}\"\n"),
+        )
+        .unwrap();
+        let (policy, diagnostics) = load_runtime_execpolicy(dir.path(), false, false);
+        assert!(policy.is_some());
+        assert_eq!(diagnostics, vec!["execpolicy.config_invalid".to_owned()]);
+        let rendered = diagnostics.join("\n");
+        assert!(!rendered.contains(marker));
+        assert!(!rendered.contains(&dir.path().display().to_string()));
     }
 }
 

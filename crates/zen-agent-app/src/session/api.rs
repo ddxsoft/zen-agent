@@ -1,6 +1,20 @@
 use crate::retrieval::research_grant::VerifiedWebResearchTurn;
 use std::sync::{Arc, Mutex};
 
+/// Unforgeable in-process proof constructed only by verified local workbench auth middleware.
+/// Never implement `Deserialize`.
+#[derive(Debug, Clone, Copy)]
+pub struct LocalWorkbenchAuthProof {
+    _sealed: (),
+}
+
+impl LocalWorkbenchAuthProof {
+    /// Constructed exclusively after constant-time Bearer token + Host + Origin verification.
+    pub fn from_verified_bearer_middleware() -> Self {
+        Self { _sealed: () }
+    }
+}
+
 /// Opaque, in-process server-composition context. Never deserialize this from a
 /// protocol request or infer it from metadata/turn ids. Loopback is deployment
 /// provenance, not user authentication.
@@ -16,6 +30,7 @@ pub struct TrustedIngressContext {
     // Set only by observed local transport provenance; persisted restrictions
     // cannot restore current-turn history authority.
     history_local_provenance: bool,
+    local_workbench: bool,
 }
 
 impl TrustedIngressContext {
@@ -131,7 +146,33 @@ impl TrustedIngressContext {
             web_research_turn: None,
             subagent_preset: None,
             history_local_provenance: true,
+            local_workbench: false,
         })
+    }
+
+    pub fn local_workbench(
+        listener: std::net::SocketAddr,
+        observed_peer: std::net::SocketAddr,
+        _proof: LocalWorkbenchAuthProof,
+    ) -> anyhow::Result<Self> {
+        if !listener.ip().is_loopback() || !observed_peer.ip().is_loopback() {
+            anyhow::bail!("approval.ingress.local_provenance_required");
+        }
+        Ok(Self {
+            actor: None,
+            origin: Some(zen_agent_domain::ExecutionOrigin::LocalInteractive),
+            local_reusable: true,
+            acp_ack: false,
+            interaction_capabilities: Vec::new(),
+            web_research_turn: None,
+            subagent_preset: None,
+            history_local_provenance: true,
+            local_workbench: true,
+        })
+    }
+
+    pub fn is_local_workbench(&self) -> bool {
+        self.local_workbench
     }
 
     pub fn acp_bridge() -> Self {
@@ -160,6 +201,7 @@ impl TrustedIngressContext {
             web_research_turn: None,
             subagent_preset: None,
             history_local_provenance: false,
+            local_workbench: false,
         }
     }
 
@@ -176,6 +218,7 @@ impl TrustedIngressContext {
             web_research_turn: None,
             subagent_preset: None,
             history_local_provenance: false,
+            local_workbench: false,
         }
     }
     pub fn origin(&self) -> Option<zen_agent_domain::ExecutionOrigin> {
@@ -238,6 +281,7 @@ impl TrustedIngressContext {
                 interaction_capabilities: Vec::new(),
                 web_research_turn: None,
                 history_local_provenance: false,
+                local_workbench: false,
             },
             zen_agent_domain::SessionAuthorityRestriction::Unclassified => {
                 Self::unclassified_control_plane()
@@ -359,6 +403,61 @@ pub struct CancelTurnResult {
 
 pub type ResumeSessionResult = InterruptSessionResult;
 use std::path::PathBuf;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use zen_agent_domain::ExecutionOrigin;
+
+    #[test]
+    fn local_workbench_requires_loopback_listener_and_peer() {
+        for (listener, peer) in [
+            ("0.0.0.0:50051", "127.0.0.1:50052"),
+            ("127.0.0.1:50051", "192.0.2.1:50052"),
+            ("[::]:50051", "[::1]:50052"),
+        ] {
+            let error = TrustedIngressContext::local_workbench(
+                listener.parse().unwrap(),
+                peer.parse().unwrap(),
+                LocalWorkbenchAuthProof::from_verified_bearer_middleware(),
+            )
+            .unwrap_err();
+            assert!(
+                error
+                    .to_string()
+                    .contains("approval.ingress.local_provenance_required"),
+                "unexpected error: {error}"
+            );
+        }
+        let dual_family = TrustedIngressContext::local_workbench(
+            "127.0.0.1:50051".parse().unwrap(),
+            "[::1]:50052".parse().unwrap(),
+            LocalWorkbenchAuthProof::from_verified_bearer_middleware(),
+        );
+        assert!(dual_family.is_ok());
+    }
+
+    #[test]
+    fn local_workbench_grants_local_interactive_reusable_context() {
+        let context = TrustedIngressContext::local_workbench(
+            "127.0.0.1:50051".parse().unwrap(),
+            "127.0.0.1:50052".parse().unwrap(),
+            LocalWorkbenchAuthProof::from_verified_bearer_middleware(),
+        )
+        .expect("loopback workbench ingress");
+        assert_eq!(context.origin(), Some(ExecutionOrigin::LocalInteractive));
+        assert!(context.allows_history());
+        assert!(context.allows_reusable());
+        assert!(context.is_local_workbench());
+
+        let control_plane = TrustedIngressContext::local_loopback_control_plane(
+            "127.0.0.1:50051".parse().unwrap(),
+            Some("127.0.0.1:50052".parse().unwrap()),
+        )
+        .unwrap();
+        assert!(!control_plane.is_local_workbench());
+    }
+}
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct StartSessionInput {
