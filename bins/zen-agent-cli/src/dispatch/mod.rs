@@ -34,6 +34,7 @@ pub use batch::{run_ordered_batch, BatchItem, BatchOutcome, BatchSummary};
 pub use context::{ColorMode, CommandContext, OutputMode};
 pub use outcome::{CommandEvent, CommandOutcome, CommandPayload, CommandResult, CompletionKind};
 pub use route::{route_command, DispatchRoute};
+pub use ops::WorkbenchStatusReport;
 pub(crate) use stream::submit_streamed_prompt;
 
 use crate::args::*;
@@ -339,6 +340,8 @@ pub async fn run_cli_typed_with_control(
             command: OpsMetricsCommand::Export { json: true, .. }
         }) | CanonicalCommand::Ops(OpsCommand::Execpolicy {
             command: OpsExecpolicyCommand::Inspect { json: true }
+        }) | CanonicalCommand::Ops(OpsCommand::Workbench {
+            command: OpsWorkbenchCommand::Status { json: true }
         })
     ) && explicit_output.is_none()
         && !json
@@ -424,6 +427,16 @@ pub async fn run_cli_typed_with_control(
             .clone()
             .unwrap_or_else(crate::config::default_profile_dir);
         let result = skills::dispatch_local_skill_eval(&resolved_profile, cmd).await;
+        return RootExecution::command(result, output, color);
+    }
+    if let CanonicalCommand::Ops(
+        cmd @ (OpsCommand::Execpolicy { .. } | OpsCommand::Workbench { .. }),
+    ) = canonical
+    {
+        let resolved_profile = profile_dir
+            .clone()
+            .unwrap_or_else(crate::config::default_profile_dir);
+        let result = ops::dispatch_local(&resolved_profile, cmd).await;
         return RootExecution::command(result, output, color);
     }
     let explicit_endpoint = endpoint.is_some()

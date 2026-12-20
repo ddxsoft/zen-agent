@@ -15,6 +15,7 @@ pub use chat::{AskArgs, ChatArgs, SubagentPresetArg};
 pub use config::{ConfigCommand, ConfigModelCommand, ProviderCommand};
 pub use ops::{
     ApprovalCommand, ApprovalScopeArg, OpsCommand, OpsExecpolicyCommand, OpsMetricsCommand,
+    OpsWorkbenchCommand,
 };
 pub use root::{
     into_canonical, CanonicalCommand, RepositoryCommand, SessionCommand, TaskCommand,

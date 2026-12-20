@@ -78,6 +78,15 @@ pub enum OpsExecpolicyCommand {
 }
 
 #[derive(Debug, Subcommand)]
+pub enum OpsWorkbenchCommand {
+    /// Inspect the local workbench configuration and runtime discovery file without disclosing tokens.
+    Status {
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+#[derive(Debug, Subcommand)]
 pub enum OpsCommand {
     Status {
         #[arg(long)]
@@ -156,6 +165,11 @@ pub enum OpsCommand {
         #[command(subcommand)]
         command: OpsExecpolicyCommand,
     },
+    /// Inspect the local embedded workbench configuration and runtime discovery status.
+    Workbench {
+        #[command(subcommand)]
+        command: OpsWorkbenchCommand,
+    },
 }
 
 #[cfg(test)]
@@ -221,5 +235,41 @@ mod tests {
             panic!("expected ops execpolicy inspect command");
         };
         assert!(json);
+    }
+}
+
+#[cfg(test)]
+mod workbench_status_parse_tests {
+    use super::*;
+    use crate::args::{Cli, Command};
+    use clap::Parser;
+
+    #[test]
+    fn cli_parses_ops_workbench_status() {
+        let cli = Cli::try_parse_from(["zen", "ops", "workbench", "status", "--json"])
+            .expect("ops workbench status must parse");
+        let Some(Command::Ops {
+            command:
+                OpsCommand::Workbench {
+                    command: OpsWorkbenchCommand::Status { json },
+                },
+        }) = cli.command
+        else {
+            panic!("expected ops workbench status command");
+        };
+        assert!(json);
+
+        let cli = Cli::try_parse_from(["zen", "ops", "workbench", "status"])
+            .expect("ops workbench status without json must parse");
+        let Some(Command::Ops {
+            command:
+                OpsCommand::Workbench {
+                    command: OpsWorkbenchCommand::Status { json },
+                },
+        }) = cli.command
+        else {
+            panic!("expected ops workbench status command");
+        };
+        assert!(!json);
     }
 }

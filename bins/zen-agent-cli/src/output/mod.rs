@@ -5319,6 +5319,61 @@ pub fn format_execpolicy_inspect_json(
     crate::output::success_envelope(execpolicy_inspect_json_value(loaded))
 }
 
+pub fn workbench_status_json_value(
+    report: &crate::dispatch::WorkbenchStatusReport,
+) -> serde_json::Value {
+    serde_json::json!({
+        "configured": report.configured,
+        "enabled": report.enabled,
+        "running": report.running,
+        "pid": report.pid,
+        "pid_alive": report.pid_alive,
+        "listen_address": report.listen_address,
+        "base_url": report.base_url,
+        "allowed_origins": report.allowed_origins,
+        "token_present": report.token_present,
+        "runtime_file_permissions_ok": report.runtime_file_permissions_ok,
+        "diagnostics": report.diagnostics,
+    })
+}
+
+pub fn format_workbench_status(report: &crate::dispatch::WorkbenchStatusReport) -> String {
+    let pid = report
+        .pid
+        .map(|pid| pid.to_string())
+        .unwrap_or_else(|| "none".to_owned());
+    let listen_address = report.listen_address.as_deref().unwrap_or("none");
+    let base_url = report.base_url.as_deref().unwrap_or("none");
+    let allowed_origins = if report.allowed_origins.is_empty() {
+        "none".to_owned()
+    } else {
+        report.allowed_origins.join(",")
+    };
+    let mut output = format!(
+        "Workbench: configured={} enabled={} running={} pid={} pid_alive={} listen_address={} base_url={} allowed_origins={} token_present={} runtime_file_permissions_ok={}\n",
+        report.configured,
+        report.enabled,
+        report.running,
+        pid,
+        report.pid_alive,
+        listen_address,
+        base_url,
+        allowed_origins,
+        report.token_present,
+        report.runtime_file_permissions_ok,
+    );
+    for diagnostic in &report.diagnostics {
+        output.push_str(&format!("diagnostic: {diagnostic}\n"));
+    }
+    output
+}
+
+pub fn format_workbench_status_json(
+    report: &crate::dispatch::WorkbenchStatusReport,
+) -> anyhow::Result<String> {
+    crate::output::success_envelope(workbench_status_json_value(report))
+}
+
 #[cfg(test)]
 mod execpolicy_inspect_output_tests {
     use super::*;

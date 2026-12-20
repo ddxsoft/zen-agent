@@ -1,6 +1,10 @@
+use std::io::Read;
+use std::net::SocketAddr;
+use std::path::Path;
+
 use anyhow::Result;
 
-use crate::args::{OpsCommand, OpsExecpolicyCommand, OpsMetricsCommand};
+use crate::args::{OpsCommand, OpsExecpolicyCommand, OpsMetricsCommand, OpsWorkbenchCommand};
 
 use super::{CommandContext, CommandResult, DispatchRoute};
 
@@ -19,6 +23,7 @@ pub(crate) fn route(command: &OpsCommand) -> DispatchRoute {
         OpsCommand::Memory { .. } => "memory",
         OpsCommand::Metrics { .. } => "metrics",
         OpsCommand::Execpolicy { .. } => "execpolicy",
+        OpsCommand::Workbench { .. } => "workbench",
     };
     DispatchRoute::new("ops", action)
 }
@@ -168,21 +173,367 @@ pub(crate) async fn dispatch_typed(context: &CommandContext, command: OpsCommand
                     .profile_dir
                     .clone()
                     .unwrap_or_else(crate::config::default_profile_dir);
-                let loaded = zen_agent_adapters::load_execpolicy(&profile_dir);
-                let data = crate::output::execpolicy_inspect_json_value(&loaded);
-                let human = crate::output::format_execpolicy_inspect(&loaded);
-                let legacy = if json {
-                    Some(
-                        crate::output::format_execpolicy_inspect_json(&loaded)
-                            .map_err(super::map_anyhow_error)?,
-                    )
-                } else {
-                    None
-                };
-                super::snapshot_outcome(&data, human, legacy)
+                dispatch_execpolicy_inspect(&profile_dir, json)
+            }
+        },
+        OpsCommand::Workbench { command } => match command {
+            OpsWorkbenchCommand::Status { json } => {
+                let profile_dir = context
+                    .profile_dir
+                    .clone()
+                    .unwrap_or_else(crate::config::default_profile_dir);
+                dispatch_workbench_status(&profile_dir, json)
             }
         },
     }
+}
+
+pub(crate) async fn dispatch_local(profile_dir: &Path, command: OpsCommand) -> CommandResult {
+    match command {
+        OpsCommand::Execpolicy { command: OpsExecpolicyCommand::Inspect { json } } => {
+            dispatch_execpolicy_inspect(profile_dir, json)
+        }
+        OpsCommand::Workbench { command: OpsWorkbenchCommand::Status { json } } => {
+            dispatch_workbench_status(profile_dir, json)
+        }
+        _ => unreachable!("dispatch_local only handles offline ops commands"),
+    }
+}
+
+fn dispatch_execpolicy_inspect(profile_dir: &Path, json: bool) -> CommandResult {
+    let loaded = zen_agent_adapters::load_execpolicy(profile_dir);
+    let data = crate::output::execpolicy_inspect_json_value(&loaded);
+    let human = crate::output::format_execpolicy_inspect(&loaded);
+    let legacy = if json {
+        Some(
+            crate::output::format_execpolicy_inspect_json(&loaded)
+                .map_err(super::map_anyhow_error)?,
+        )
+    } else {
+        None
+    };
+    super::snapshot_outcome(&data, human, legacy)
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
+pub struct WorkbenchStatusReport {
+    pub configured: bool,
+    pub enabled: bool,
+    pub running: bool,
+    pub pid: Option<u32>,
+    pub pid_alive: bool,
+    pub listen_address: Option<String>,
+    pub base_url: Option<String>,
+    pub allowed_origins: Vec<String>,
+    pub token_present: bool,
+    pub runtime_file_permissions_ok: bool,
+    pub diagnostics: Vec<String>,
+}
+
+#[derive(Debug, Default, serde::Deserialize)]
+struct LocalWorkbenchServiceProfile {
+    #[serde(default)]
+    local_workbench: Option<LocalWorkbenchProfileConfig>,
+}
+
+#[derive(Debug, Clone, Default, serde::Deserialize)]
+struct LocalWorkbenchProfileConfig {
+    #[serde(default)]
+    enabled: bool,
+    #[serde(default)]
+    listen_address: Option<String>,
+    #[serde(default)]
+    allowed_origins: Vec<String>,
+}
+
+enum BoundedFileError {
+    Symlink,
+    NotRegular,
+    TooLarge,
+    Unreadable,
+}
+
+struct BoundedFile {
+    bytes: Vec<u8>,
+    metadata: std::fs::Metadata,
+}
+
+fn read_regular_file_bounded(
+    path: &Path,
+    max_bytes: u64,
+) -> std::result::Result<Option<BoundedFile>, BoundedFileError> {
+    let metadata = match std::fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err(BoundedFileError::Unreadable),
+    };
+    if zen_agent_adapters::is_symlink_or_reparse_metadata(&metadata) {
+        return Err(BoundedFileError::Symlink);
+    }
+    if !metadata.is_file() {
+        return Err(BoundedFileError::NotRegular);
+    }
+    if metadata.len() > max_bytes {
+        return Err(BoundedFileError::TooLarge);
+    }
+    let file = std::fs::File::open(path).map_err(|_| BoundedFileError::Unreadable)?;
+    let opened = file.metadata().map_err(|_| BoundedFileError::Unreadable)?;
+    if zen_agent_adapters::is_symlink_or_reparse_metadata(&opened) {
+        return Err(BoundedFileError::Symlink);
+    }
+    if !opened.is_file() {
+        return Err(BoundedFileError::NotRegular);
+    }
+    if opened.len() > max_bytes {
+        return Err(BoundedFileError::TooLarge);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if metadata.dev() != opened.dev() || metadata.ino() != opened.ino() {
+            return Err(BoundedFileError::Symlink);
+        }
+    }
+    let mut bytes = Vec::new();
+    file.take(max_bytes + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| BoundedFileError::Unreadable)?;
+    if bytes.len() as u64 > max_bytes {
+        return Err(BoundedFileError::TooLarge);
+    }
+    Ok(Some(BoundedFile {
+        bytes,
+        metadata: opened,
+    }))
+}
+
+fn sanitize_allowed_origins(raw: &[String]) -> Option<Vec<String>> {
+    if raw.len() > 16 {
+        return None;
+    }
+    let mut origins = Vec::with_capacity(raw.len());
+    for origin in raw {
+        if origin.is_empty()
+            || origin.len() > 512
+            || origin.chars().any(char::is_control)
+        {
+            return None;
+        }
+        origins.push(origin.clone());
+    }
+    Some(origins)
+}
+
+fn load_workbench_profile_config(
+    profile_dir: &Path,
+) -> std::result::Result<Option<LocalWorkbenchProfileConfig>, &'static str> {
+    let layout = zen_agent_client::LocalProfileLayout::from_profile_dir(profile_dir);
+    let file = match read_regular_file_bounded(&layout.service_config_path, 1024 * 1024) {
+        Ok(Some(file)) => file,
+        Ok(None) => return Ok(None),
+        Err(BoundedFileError::Symlink) => return Err("workbench.config_symlink_rejected"),
+        Err(BoundedFileError::TooLarge) => return Err("workbench.config_too_large"),
+        Err(BoundedFileError::NotRegular | BoundedFileError::Unreadable) => {
+            return Err("workbench.config_invalid")
+        }
+    };
+    let raw = String::from_utf8(file.bytes).map_err(|_| "workbench.config_invalid")?;
+    if raw.trim().is_empty() {
+        return Ok(None);
+    }
+    let profile: LocalWorkbenchServiceProfile =
+        serde_json::from_str(&raw).map_err(|_| "workbench.config_invalid")?;
+    Ok(profile.local_workbench)
+}
+
+struct ParsedWorkbenchRuntime {
+    pid: u32,
+    listen_address: SocketAddr,
+    base_url: String,
+    allowed_origins: Vec<String>,
+    token_present: bool,
+}
+
+fn parse_workbench_runtime_document(
+    bytes: &[u8],
+) -> std::result::Result<ParsedWorkbenchRuntime, &'static str> {
+    let value: serde_json::Value =
+        serde_json::from_slice(bytes).map_err(|_| "workbench.runtime_file_invalid")?;
+    let object = value
+        .as_object()
+        .ok_or("workbench.runtime_file_invalid")?;
+    match object.get("schema_version").and_then(serde_json::Value::as_str) {
+        Some("zen.workbench.runtime/v1") => {}
+        _ => return Err("workbench.runtime_schema_unsupported"),
+    }
+    let pid = object
+        .get("pid")
+        .and_then(serde_json::Value::as_u64)
+        .filter(|pid| *pid >= 1 && *pid <= u32::MAX as u64)
+        .ok_or("workbench.runtime_file_invalid")? as u32;
+    let listen_address = object
+        .get("listen_address")
+        .and_then(serde_json::Value::as_str)
+        .ok_or("workbench.runtime_file_invalid")?
+        .parse::<SocketAddr>()
+        .map_err(|_| "workbench.runtime_file_invalid")?;
+    let expected_base_url = format!("http://{listen_address}/api/workbench/v1");
+    let base_url = object
+        .get("base_url")
+        .and_then(serde_json::Value::as_str)
+        .ok_or("workbench.runtime_file_invalid")?;
+    if base_url != expected_base_url {
+        return Err("workbench.runtime_file_invalid");
+    }
+    let raw_origins = object
+        .get("allowed_origins")
+        .and_then(serde_json::Value::as_array)
+        .ok_or("workbench.runtime_file_invalid")?;
+    let mut origin_strings = Vec::with_capacity(raw_origins.len());
+    for origin in raw_origins {
+        origin_strings.push(
+            origin
+                .as_str()
+                .ok_or("workbench.runtime_file_invalid")?
+                .to_owned(),
+        );
+    }
+    let allowed_origins =
+        sanitize_allowed_origins(&origin_strings).ok_or("workbench.runtime_file_invalid")?;
+    let token_present = match object.get("bootstrap_token") {
+        None => false,
+        Some(serde_json::Value::String(token)) => !token.is_empty(),
+        Some(_) => return Err("workbench.runtime_file_invalid"),
+    };
+    Ok(ParsedWorkbenchRuntime {
+        pid,
+        listen_address,
+        base_url: base_url.to_owned(),
+        allowed_origins,
+        token_present,
+    })
+}
+
+fn runtime_permissions_ok(metadata: &std::fs::Metadata) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        metadata.permissions().mode() & 0o777 == 0o600
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = metadata;
+        true
+    }
+}
+
+fn inspect_workbench_status(profile_dir: &Path) -> WorkbenchStatusReport {
+    let mut report = WorkbenchStatusReport::default();
+    match load_workbench_profile_config(profile_dir) {
+        Ok(Some(config)) => {
+            report.configured = true;
+            report.enabled = config.enabled;
+            let parsed_listen = config
+                .listen_address
+                .as_deref()
+                .map(str::parse::<SocketAddr>);
+            if let Some(result) = parsed_listen {
+                match result {
+                    Ok(address) => {
+                        report.listen_address = Some(address.to_string());
+                        if report.enabled {
+                            report.base_url =
+                                Some(format!("http://{address}/api/workbench/v1"));
+                        }
+                    }
+                    Err(_) => report
+                        .diagnostics
+                        .push("workbench.config_invalid".to_owned()),
+                }
+            }
+            match sanitize_allowed_origins(&config.allowed_origins) {
+                Some(origins) => report.allowed_origins = origins,
+                None => report
+                    .diagnostics
+                    .push("workbench.config_invalid".to_owned()),
+            }
+        }
+        Ok(None) => {}
+        Err(code) => report.diagnostics.push(code.to_owned()),
+    }
+
+    let runtime_dir = profile_dir.join("runtime");
+    match std::fs::symlink_metadata(&runtime_dir) {
+        Ok(meta) if zen_agent_adapters::is_symlink_or_reparse_metadata(&meta) => {
+            report
+                .diagnostics
+                .push("workbench.runtime_dir_symlink_rejected".to_owned());
+        }
+        Ok(meta) if !meta.is_dir() => {
+            report
+                .diagnostics
+                .push("workbench.runtime_dir_invalid".to_owned());
+        }
+        Ok(_) => {
+            let runtime_path = runtime_dir.join("workbench.json");
+            match read_regular_file_bounded(&runtime_path, 16 * 1024) {
+                Ok(None) => {}
+                Ok(Some(file)) => {
+                    report.runtime_file_permissions_ok =
+                        runtime_permissions_ok(&file.metadata);
+                    if !report.runtime_file_permissions_ok {
+                        report
+                            .diagnostics
+                            .push("workbench.runtime_file_permissions_insecure".to_owned());
+                    }
+                    match parse_workbench_runtime_document(&file.bytes) {
+                        Ok(parsed) => {
+                            report.pid = Some(parsed.pid);
+                            report.pid_alive = crate::daemon::process_is_alive(parsed.pid);
+                            report.running = report.pid_alive;
+                            report.listen_address =
+                                Some(parsed.listen_address.to_string());
+                            report.base_url = Some(parsed.base_url);
+                            report.allowed_origins = parsed.allowed_origins;
+                            report.token_present = parsed.token_present;
+                        }
+                        Err(code) => report.diagnostics.push(code.to_owned()),
+                    }
+                }
+                Err(error) => {
+                    let code = match error {
+                        BoundedFileError::Symlink => {
+                            "workbench.runtime_file_symlink_rejected"
+                        }
+                        BoundedFileError::NotRegular => "workbench.runtime_file_invalid",
+                        BoundedFileError::TooLarge => "workbench.runtime_file_too_large",
+                        BoundedFileError::Unreadable => "workbench.runtime_file_unreadable",
+                    };
+                    report.diagnostics.push(code.to_owned());
+                }
+            }
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(_) => report
+            .diagnostics
+            .push("workbench.runtime_file_unreadable".to_owned()),
+    }
+    report
+}
+
+fn dispatch_workbench_status(profile_dir: &Path, json: bool) -> CommandResult {
+    let report = inspect_workbench_status(profile_dir);
+    let data = crate::output::workbench_status_json_value(&report);
+    let human = crate::output::format_workbench_status(&report);
+    let legacy = if json {
+        Some(
+            crate::output::format_workbench_status_json(&report)
+                .map_err(super::map_anyhow_error)?,
+        )
+    } else {
+        None
+    };
+    super::snapshot_outcome(&data, human, legacy)
 }
 
 pub(crate) async fn dispatch(context: &CommandContext, command: OpsCommand) -> Result<()> {
@@ -191,4 +542,333 @@ pub(crate) async fn dispatch(context: &CommandContext, command: OpsCommand) -> R
         .await
         .map(|_| ())
         .map_err(anyhow::Error::new)
+}
+
+#[cfg(test)]
+mod workbench_status_tests {
+    use std::path::Path;
+
+    use clap::Parser;
+    use serde_json::Value;
+
+    use crate::args::Cli;
+    use crate::dispatch::{run_cli_typed, OutputMode, RootOutcome};
+    use crate::input::InvocationInput;
+    use crate::launch::TerminalFacts;
+
+    async fn run_status(profile: &Path, json: bool) -> (OutputMode, Value, String) {
+        let profile_arg = profile.to_string_lossy().into_owned();
+        let mut args = vec![
+            "zen",
+            "--profile-dir",
+            profile_arg.as_str(),
+            "ops",
+            "workbench",
+            "status",
+        ];
+        if json {
+            args.push("--json");
+        }
+        let cli = Cli::try_parse_from(args).expect("parse ops workbench status");
+        let execution = run_cli_typed(
+            cli,
+            InvocationInput::for_test(TerminalFacts::non_terminal(), None),
+        )
+        .await;
+        let mode = execution.output;
+        let RootOutcome::Command(result) = execution.outcome else {
+            panic!("expected command outcome");
+        };
+        let outcome = result.expect("workbench status must succeed");
+        (mode, outcome.payload.data, outcome.payload.human)
+    }
+
+    fn write_service_config(profile: &Path, enabled: bool) -> anyhow::Result<()> {
+        std::fs::create_dir_all(profile)?;
+        let config = serde_json::json!({
+            "bind_address": "127.0.0.1:50051",
+            "chat_model": {
+                "provider": "stub",
+                "api_key_env": "OPENAI_API_KEY"
+            },
+            "local_workbench": {
+                "enabled": enabled,
+                "listen_address": "127.0.0.1:43123",
+                "allowed_origins": ["http://127.0.0.1:5173", "tauri://localhost"],
+                "max_sse_connections": 8
+            }
+        });
+        std::fs::write(profile.join("service.json"), serde_json::to_vec(&config)?)?;
+        Ok(())
+    }
+
+    fn write_runtime_document(
+        profile: &Path,
+        pid: u32,
+        token: &str,
+        listen_address: &str,
+    ) -> anyhow::Result<std::path::PathBuf> {
+        let runtime_dir = profile.join("runtime");
+        std::fs::create_dir_all(&runtime_dir)?;
+        let path = runtime_dir.join("workbench.json");
+        let document = serde_json::json!({
+            "schema_version": "zen.workbench.runtime/v1",
+            "pid": pid,
+            "listen_address": listen_address,
+            "base_url": format!("http://{listen_address}/api/workbench/v1"),
+            "allowed_origins": ["http://127.0.0.1:5173", "tauri://localhost"],
+            "bootstrap_token": token,
+            "started_at": "2026-12-20T11:00:00Z"
+        });
+        std::fs::write(&path, serde_json::to_vec_pretty(&document)?)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
+        }
+        Ok(path)
+    }
+
+    #[tokio::test]
+    async fn ops_workbench_status_never_echoes_bootstrap_token_in_human_or_json(
+    ) -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let profile = dir.path().join("profile");
+        write_service_config(&profile, true)?;
+        let token = "deadbeef".repeat(8);
+        let pid = std::process::id();
+        write_runtime_document(&profile, pid, &token, "127.0.0.1:43123")?;
+
+        let (mode, data, human) = run_status(&profile, false).await;
+        assert_eq!(mode, OutputMode::Human);
+        assert!(human.contains("configured=true"), "{human}");
+        assert!(human.contains("enabled=true"), "{human}");
+        assert!(human.contains("running=true"), "{human}");
+        assert!(human.contains(&format!("pid={pid}")), "{human}");
+        assert!(human.contains("pid_alive=true"), "{human}");
+        assert!(
+            human.contains("listen_address=127.0.0.1:43123"),
+            "{human}"
+        );
+        assert!(
+            human.contains("base_url=http://127.0.0.1:43123/api/workbench/v1"),
+            "{human}"
+        );
+        assert!(
+            human.contains("allowed_origins=http://127.0.0.1:5173,tauri://localhost"),
+            "{human}"
+        );
+        assert!(human.contains("token_present=true"), "{human}");
+        assert!(human.contains("runtime_file_permissions_ok=true"), "{human}");
+        assert!(!human.contains(&token), "{human}");
+        assert!(!human.contains("deadbeef"), "{human}");
+        assert_eq!(data["configured"], true);
+        assert_eq!(data["enabled"], true);
+        assert_eq!(data["running"], true);
+        assert_eq!(data["pid"], pid);
+
+        let (mode, data, legacy) = run_status(&profile, true).await;
+        assert_eq!(mode, OutputMode::Json);
+        assert_eq!(data["configured"], true);
+        assert_eq!(data["enabled"], true);
+        assert_eq!(data["running"], true);
+        assert_eq!(data["pid"], pid);
+        assert_eq!(data["pid_alive"], true);
+        assert_eq!(data["listen_address"], "127.0.0.1:43123");
+        assert_eq!(data["base_url"], "http://127.0.0.1:43123/api/workbench/v1");
+        assert_eq!(
+            data["allowed_origins"],
+            serde_json::json!(["http://127.0.0.1:5173", "tauri://localhost"])
+        );
+        assert_eq!(data["token_present"], true);
+        assert_eq!(data["runtime_file_permissions_ok"], true);
+        assert_eq!(data["diagnostics"], serde_json::json!([]));
+        let rendered = format!("{data} {legacy}");
+        assert!(!rendered.contains(&token), "{rendered}");
+        assert!(!rendered.contains("deadbeef"), "{rendered}");
+        assert!(!rendered.contains("bootstrap_token"), "{rendered}");
+        assert!(!data.to_string().contains(&profile.to_string_lossy().into_owned()));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn ops_workbench_status_reports_disabled_when_unconfigured() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let unconfigured = dir.path().join("missing-profile");
+        for json in [false, true] {
+            let (_, data, text) = run_status(&unconfigured, json).await;
+            assert_eq!(data["configured"], false);
+            assert_eq!(data["enabled"], false);
+            assert_eq!(data["running"], false);
+            assert_eq!(data["pid"], Value::Null);
+            assert_eq!(data["pid_alive"], false);
+            assert_eq!(data["token_present"], false);
+            assert_eq!(data["runtime_file_permissions_ok"], false);
+            assert_eq!(data["diagnostics"], serde_json::json!([]));
+            assert!(!text.contains("bootstrap_token"));
+        }
+
+        let disabled = dir.path().join("disabled-profile");
+        write_service_config(&disabled, false)?;
+        let (_, data, _) = run_status(&disabled, true).await;
+        assert_eq!(data["configured"], true);
+        assert_eq!(data["enabled"], false);
+        assert_eq!(data["running"], false);
+        assert_eq!(data["token_present"], false);
+        assert_eq!(data["diagnostics"], serde_json::json!([]));
+
+        let invalid = dir.path().join("invalid-profile");
+        std::fs::create_dir_all(&invalid)?;
+        std::fs::write(invalid.join("service.json"), "{not valid json")?;
+        let (_, data, _) = run_status(&invalid, true).await;
+        assert_eq!(data["configured"], false);
+        assert_eq!(data["enabled"], false);
+        let diagnostics = data["diagnostics"].as_array().expect("diagnostics");
+        assert!(
+            diagnostics
+                .iter()
+                .any(|value| value == "workbench.config_invalid"),
+            "{data}"
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn ops_workbench_status_rejects_oversized_or_symlink_runtime_file(
+    ) -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let oversized = dir.path().join("oversized-profile");
+        std::fs::create_dir_all(oversized.join("runtime"))?;
+        let oversized_token = "cafebabe".repeat(8);
+        let document = serde_json::json!({
+            "schema_version": "zen.workbench.runtime/v1",
+            "pid": std::process::id(),
+            "listen_address": "127.0.0.1:43123",
+            "base_url": "http://127.0.0.1:43123/api/workbench/v1",
+            "allowed_origins": ["http://127.0.0.1:5173"],
+            "bootstrap_token": oversized_token,
+            "started_at": "2026-12-20T11:00:00Z",
+            "padding": "x".repeat(17 * 1024)
+        });
+        let oversized_path = oversized.join("runtime").join("workbench.json");
+        std::fs::write(&oversized_path, serde_json::to_vec(&document)?)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(
+                &oversized_path,
+                std::fs::Permissions::from_mode(0o600),
+            )?;
+        }
+        for json in [false, true] {
+            let (_, data, human) = run_status(&oversized, json).await;
+            assert_eq!(data["token_present"], false);
+            assert_eq!(data["running"], false);
+            let diagnostics = data["diagnostics"].as_array().expect("diagnostics");
+            assert!(
+                diagnostics
+                    .iter()
+                    .any(|value| value == "workbench.runtime_file_too_large"),
+                "{data}"
+            );
+            let rendered = format!("{data} {human}");
+            assert!(!rendered.contains(&oversized_token));
+            assert!(!rendered.contains("padding"));
+        }
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+
+            let symlinked = dir.path().join("symlink-profile");
+            std::fs::create_dir_all(symlinked.join("runtime"))?;
+            let outside = dir.path().join("outside-runtime.json");
+            let symlink_token = "feedface".repeat(8);
+            std::fs::write(
+                &outside,
+                serde_json::to_vec(&serde_json::json!({
+                    "schema_version": "zen.workbench.runtime/v1",
+                    "pid": std::process::id(),
+                    "listen_address": "127.0.0.1:43123",
+                    "base_url": "http://127.0.0.1:43123/api/workbench/v1",
+                    "allowed_origins": [],
+                    "bootstrap_token": symlink_token,
+                    "started_at": "2026-12-20T11:00:00Z"
+                }))?,
+            )?;
+            symlink(
+                &outside,
+                symlinked.join("runtime").join("workbench.json"),
+            )?;
+            let (_, data, human) = run_status(&symlinked, true).await;
+            assert_eq!(data["token_present"], false);
+            assert_eq!(data["running"], false);
+            let diagnostics = data["diagnostics"].as_array().expect("diagnostics");
+            assert!(
+                diagnostics
+                    .iter()
+                    .any(|value| value == "workbench.runtime_file_symlink_rejected"),
+                "{data}"
+            );
+            let rendered = format!("{data} {human}");
+            assert!(!rendered.contains(&symlink_token));
+            assert!(!rendered.contains("feedface"));
+
+            let dir_linked = dir.path().join("dir-link-profile");
+            std::fs::create_dir_all(&dir_linked)?;
+            let outside_dir = dir.path().join("outside-runtime-dir");
+            std::fs::create_dir_all(&outside_dir)?;
+            std::fs::write(
+                outside_dir.join("workbench.json"),
+                serde_json::to_vec(&serde_json::json!({
+                    "schema_version": "zen.workbench.runtime/v1",
+                    "pid": std::process::id(),
+                    "listen_address": "127.0.0.1:43123",
+                    "base_url": "http://127.0.0.1:43123/api/workbench/v1",
+                    "allowed_origins": [],
+                    "bootstrap_token": symlink_token,
+                    "started_at": "2026-12-20T11:00:00Z"
+                }))?,
+            )?;
+            symlink(&outside_dir, dir_linked.join("runtime"))?;
+            let (_, data, human) = run_status(&dir_linked, true).await;
+            assert_eq!(data["token_present"], false);
+            assert_eq!(data["running"], false);
+            let diagnostics = data["diagnostics"].as_array().expect("diagnostics");
+            assert!(
+                diagnostics
+                    .iter()
+                    .any(|value| value == "workbench.runtime_dir_symlink_rejected"),
+                "{data}"
+            );
+            assert!(!format!("{data} {human}").contains(&symlink_token));
+        }
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn ops_workbench_status_flags_insecure_runtime_file_permissions() -> anyhow::Result<()> {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir()?;
+        let profile = dir.path().join("profile");
+        write_service_config(&profile, true)?;
+        let token = "12345678".repeat(8);
+        let path = write_runtime_document(&profile, std::process::id(), &token, "127.0.0.1:43123")?;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644))?;
+        let (_, data, human) = run_status(&profile, true).await;
+        assert_eq!(data["runtime_file_permissions_ok"], false);
+        assert_eq!(data["token_present"], true);
+        assert_eq!(data["running"], true);
+        let diagnostics = data["diagnostics"].as_array().expect("diagnostics");
+        assert!(
+            diagnostics
+                .iter()
+                .any(|value| value == "workbench.runtime_file_permissions_insecure"),
+            "{data}"
+        );
+        assert!(!format!("{data} {human}").contains(&token));
+        Ok(())
+    }
 }
