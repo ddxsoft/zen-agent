@@ -222,7 +222,7 @@ impl ToolService {
         session: &zen_agent_domain::SessionRecord,
         input_json: &str,
     ) -> Result<zen_agent_ports::ToolExecutionResult> {
-        self.execute_shell_cancel(session, input_json).await
+        self.execute_shell_cancel(session, input_json, None).await
     }
 
     #[cfg(test)]

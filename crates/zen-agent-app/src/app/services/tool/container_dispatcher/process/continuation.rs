@@ -1246,32 +1246,9 @@ impl ShellRunExecution {
         match promoted_runtime {
             Some(runtime) => {
                 let handle_id = runtime.handle_id().to_owned();
-                // A handle drained by `interrupt_session`/`shutdown` must not
-                // enqueue a stale `notify_only` wakeup for the next prompt.
-                let drained = runtime.is_drained();
-                let payload = ShellRunFinishedPayload {
-                    execution_id: self.execution_id.clone(),
-                    handle_id: Some(handle_id.clone()),
-                    status: outcome.status.clone(),
-                    exit_code: outcome.exit_code,
-                    elapsed_ms,
-                    artifact_id: outcome.artifact_id.clone(),
-                    stdout_bytes: outcome.stdout_bytes,
-                    stderr_bytes: outcome.stderr_bytes,
-                    truncated: outcome.truncated,
-                    wakeup_disposition: if drained { "inline" } else { "notified" }
-                        .to_owned(),
-                };
-                self.writer
-                    .append_value(
-                        RuntimeEventKind::ShellRunFinished,
-                        serde_json::to_value(payload).unwrap_or(serde_json::Value::Null),
-                    )
-                    .await;
-                // Atomic presence + drain check under the manager state lock:
-                // a drain that landed while the journal append was awaiting
-                // either already removed the entry (rejecting this enqueue) or
-                // purges the notice it observes.
+                // Atomic presence + drain check under the manager state lock
+                // BEFORE emitting `ShellRunFinished`, so `wakeup_disposition`
+                // matches whether a `notify_only` notice was actually enqueued.
                 let notice = ShellWakeupNotice {
                     handle_id: handle_id.clone(),
                     command_preview: self.command_preview.clone(),
@@ -1284,12 +1261,31 @@ impl ShellRunExecution {
                         .format(&time::format_description::well_known::Rfc3339)
                         .unwrap_or_else(|_| "1970-01-01T00:00:00Z".to_owned()),
                 };
-                self.shell_manager.enqueue_pending_wakeup_for_handle(
+                let enqueued = self.shell_manager.enqueue_pending_wakeup_for_handle(
                     &self.workspace_id,
                     &self.session_id,
                     &handle_id,
                     notice,
                 );
+                let payload = ShellRunFinishedPayload {
+                    execution_id: self.execution_id.clone(),
+                    handle_id: Some(handle_id.clone()),
+                    status: outcome.status.clone(),
+                    exit_code: outcome.exit_code,
+                    elapsed_ms,
+                    artifact_id: outcome.artifact_id.clone(),
+                    stdout_bytes: outcome.stdout_bytes,
+                    stderr_bytes: outcome.stderr_bytes,
+                    truncated: outcome.truncated,
+                    wakeup_disposition: if enqueued { "notified" } else { "inline" }
+                        .to_owned(),
+                };
+                self.writer
+                    .append_value(
+                        RuntimeEventKind::ShellRunFinished,
+                        serde_json::to_value(payload).unwrap_or(serde_json::Value::Null),
+                    )
+                    .await;
                 runtime.complete(outcome.terminal);
                 let guard = {
                     let mut state = self.shared.lock();

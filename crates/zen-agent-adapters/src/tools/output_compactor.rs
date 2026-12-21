@@ -1066,34 +1066,9 @@ fn strip_one_shell_async_optional_field(
     out: &mut serde_json::Map<String, serde_json::Value>,
     is_batch: bool,
 ) -> bool {
+    const MAX_COMPACTED_ERROR_BYTES: usize = 64;
     if is_batch {
-        if out.remove("throttled").is_some() {
-            return true;
-        }
-        if let Some(serde_json::Value::Array(completed)) = out.get_mut("completed") {
-            for row in completed.iter_mut() {
-                if let Some(map) = row.as_object_mut() {
-                    for key in ["error", "command_preview", "elapsed_ms"] {
-                        if map.remove(key).is_some() {
-                            return true;
-                        }
-                    }
-                }
-            }
-        }
-        if let Some(serde_json::Value::Array(running)) = out.get_mut("running") {
-            for row in running.iter_mut() {
-                if let Some(map) = row.as_object_mut() {
-                    for key in ["error", "command_preview", "elapsed_ms", "throttled"] {
-                        if map.remove(key).is_some() {
-                            return true;
-                        }
-                    }
-                }
-            }
-        }
-        // Empty streams and empty progress tails carry no information; dropping
-        // them lets tight 2+2 / 3+1 batches still fit the 512-byte budget.
+        // 1. Zero-information empty streams and empty progress tails first.
         if let Some(serde_json::Value::Array(completed)) = out.get_mut("completed") {
             for row in completed.iter_mut() {
                 if let Some(map) = row.as_object_mut() {
@@ -1114,26 +1089,126 @@ fn strip_one_shell_async_optional_field(
                 }
             }
         }
-        false
-    } else {
-        for key in [
-            "error",
-            "command_preview",
-            "throttled",
-            "elapsed_ms",
-            "wait_secs",
-        ] {
-            if out.remove(key).is_some() {
-                return true;
+        // 2. Low-priority display metadata.
+        if let Some(serde_json::Value::Array(completed)) = out.get_mut("completed") {
+            for row in completed.iter_mut() {
+                if let Some(map) = row.as_object_mut() {
+                    for key in ["command_preview", "elapsed_ms"] {
+                        if map.remove(key).is_some() {
+                            return true;
+                        }
+                    }
+                }
             }
         }
+        if let Some(serde_json::Value::Array(running)) = out.get_mut("running") {
+            for row in running.iter_mut() {
+                if let Some(map) = row.as_object_mut() {
+                    for key in ["command_preview", "elapsed_ms"] {
+                        if map.remove(key).is_some() {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+        // 3. Cap verbose error strings before removing error/throttled altogether.
+        if let Some(serde_json::Value::Array(completed)) = out.get_mut("completed") {
+            for row in completed.iter_mut() {
+                if let Some(map) = row.as_object_mut() {
+                    if cap_shell_async_error(map, MAX_COMPACTED_ERROR_BYTES) {
+                        return true;
+                    }
+                }
+            }
+        }
+        if let Some(serde_json::Value::Array(running)) = out.get_mut("running") {
+            for row in running.iter_mut() {
+                if let Some(map) = row.as_object_mut() {
+                    if cap_shell_async_error(map, MAX_COMPACTED_ERROR_BYTES) {
+                        return true;
+                    }
+                }
+            }
+        }
+        // 4. Last resort: drop throttled hints, then error fields.
+        if let Some(serde_json::Value::Array(running)) = out.get_mut("running") {
+            for row in running.iter_mut() {
+                if let Some(map) = row.as_object_mut() {
+                    if map.remove("throttled").is_some() {
+                        return true;
+                    }
+                }
+            }
+        }
+        if out.remove("throttled").is_some() {
+            return true;
+        }
+        if let Some(serde_json::Value::Array(completed)) = out.get_mut("completed") {
+            for row in completed.iter_mut() {
+                if let Some(map) = row.as_object_mut() {
+                    if map.remove("error").is_some() {
+                        return true;
+                    }
+                }
+            }
+        }
+        if let Some(serde_json::Value::Array(running)) = out.get_mut("running") {
+            for row in running.iter_mut() {
+                if let Some(map) = row.as_object_mut() {
+                    if map.remove("error").is_some() {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
+    } else {
+        // 1. Zero-information empty streams and empty progress tails first.
         for key in ["stdout", "stderr"] {
             if remove_empty_shell_async_string(out, key) {
                 return true;
             }
         }
-        remove_empty_shell_async_array(out, "progress_tail")
+        if remove_empty_shell_async_array(out, "progress_tail") {
+            return true;
+        }
+        // 2. Low-priority display metadata.
+        for key in ["command_preview", "elapsed_ms", "wait_secs"] {
+            if out.remove(key).is_some() {
+                return true;
+            }
+        }
+        // 3. Cap verbose error strings before removing error/throttled altogether.
+        if cap_shell_async_error(out, MAX_COMPACTED_ERROR_BYTES) {
+            return true;
+        }
+        // 4. Last resort: drop throttled hint, then error field.
+        for key in ["throttled", "error"] {
+            if out.remove(key).is_some() {
+                return true;
+            }
+        }
+        false
     }
+}
+
+fn cap_shell_async_error(
+    map: &mut serde_json::Map<String, serde_json::Value>,
+    max_bytes: usize,
+) -> bool {
+    let Some(current) = map.get("error").and_then(serde_json::Value::as_str) else {
+        return false;
+    };
+    if current.len() <= max_bytes {
+        return false;
+    }
+    let capped = truncate_utf8_bytes(current, max_bytes);
+    if capped.len() >= current.len() {
+        return false;
+    }
+    map.insert("error".to_owned(), serde_json::Value::String(capped));
+    true
 }
 
 fn remove_empty_shell_async_string(
@@ -3898,6 +3973,76 @@ mod shell_async_control_compaction_tests {
             assert_eq!(projected, payload, "{tool_name}: payload must be untouched");
             assert!(degraded.is_none(), "{tool_name}");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn shell_async_strip_order_preserves_error_and_throttled_over_empty_fields_and_preview() -> Result<()>
+    {
+        // Non-batch failed shell_poll/v1: empty stdout/stderr & verbose
+        // command_preview must be stripped BEFORE `error`.
+        let failed = serde_json::json!({
+            "contract_kind": "shell_poll/v1",
+            "handle_id": "sh_exec_01hq7y3k9m2p4r6t8v0x2z4f2",
+            "status": "failed",
+            "exit_code": 1,
+            "cwd_relative": "sub/project",
+            "command_preview": "cargo test --workspace --all-targets -- --nocapture",
+            "elapsed_ms": 1234,
+            "stdout": "",
+            "stderr": "",
+            "error": "shell.offload_failed",
+            "content_trust": "untrusted_external_tool_output",
+        })
+        .to_string();
+        let policy = ContextReductionPolicy {
+            new_reduction_stages_enabled: true,
+            tool_result_budget_bytes: 260,
+            deterministic_tool_rules_enabled: true,
+            ..ContextReductionPolicy::default()
+        };
+        let (_tier, rule, projected, _degraded) =
+            reduce_tool_output_projection("native.shell.poll", &failed, &policy)?;
+        assert_eq!(rule, ToolOutputCompactionRule::JsonFieldPrune);
+        let parsed: serde_json::Value = serde_json::from_str(&projected)?;
+        assert_eq!(
+            parsed["error"], "shell.offload_failed",
+            "error must survive before empty stdout/stderr and command_preview: {projected}"
+        );
+        assert!(parsed.get("stdout").is_none(), "{projected}");
+        assert!(parsed.get("stderr").is_none(), "{projected}");
+
+        // Batch shell_poll_batch/v1: empty progress_tail & command_preview must
+        // be stripped BEFORE top-level `throttled`.
+        let batch = serde_json::json!({
+            "contract_kind": "shell_poll_batch/v1",
+            "throttled": true,
+            "completed": [],
+            "running": [
+                {
+                    "handle_id": "sh_exec_01hq7y3k9m2p4r6t8v0x2z4b1",
+                    "command_preview": "cargo test --workspace --all-targets -- --nocapture",
+                    "cwd_relative": "sub/project",
+                    "elapsed_ms": 4321,
+                    "throttled": true,
+                    "progress_tail": [],
+                }
+            ],
+            "content_trust": "untrusted_external_tool_output",
+        })
+        .to_string();
+        let (_tier, rule, projected, _degraded) =
+            reduce_tool_output_projection("native.shell.poll", &batch, &policy)?;
+        assert_eq!(rule, ToolOutputCompactionRule::JsonFieldPrune);
+        let parsed: serde_json::Value = serde_json::from_str(&projected)?;
+        assert_eq!(
+            parsed["throttled"], true,
+            "top-level throttled must survive before empty fields and command_preview: {projected}"
+        );
+        assert!(
+            parsed["running"][0].get("progress_tail").is_none(),
+            "{projected}"
+        );
         Ok(())
     }
 }

@@ -324,11 +324,6 @@ impl ShellHandleRuntime {
             done_tx: self.shared.done_tx.clone(),
         }
     }
-
-    /// Whether the manager drained this handle (session interrupt/shutdown).
-    pub(crate) fn is_drained(&self) -> bool {
-        self.shared.drained.load(Ordering::SeqCst)
-    }
 }
 
 /// Runs when the spawned task ends. Dropping it before publishing a completion
@@ -819,6 +814,20 @@ impl ShellAsyncRunManager {
         handle_id: &str,
         wait_secs: u64,
     ) -> Result<ShellCancelOutcome> {
+        self.cancel_handle_with_wait_cancel(workspace_id, session_id, handle_id, wait_secs, None)
+            .await
+    }
+
+    /// Signals a graceful interrupt (always firing the child cancel token) and
+    /// optionally yields the bounded post-signal wait when `wait_cancel` fires.
+    pub(crate) async fn cancel_handle_with_wait_cancel(
+        &self,
+        workspace_id: &str,
+        session_id: &str,
+        handle_id: &str,
+        wait_secs: u64,
+        wait_cancel: Option<&CancellationToken>,
+    ) -> Result<ShellCancelOutcome> {
         let wait_secs = wait_secs.min(zen_agent_domain::MAX_SHELL_CANCEL_WAIT_SECS);
         let (completion, mut done_rx, token, started_at) = {
             let mut state = self.lock_state();
@@ -846,11 +855,27 @@ impl ShellAsyncRunManager {
         }
         token.cancel();
         if wait_secs > 0 {
-            let _ = tokio::time::timeout(
-                Duration::from_secs(wait_secs),
-                wait_until_done(&mut done_rx),
-            )
-            .await;
+            match wait_cancel {
+                Some(turn_cancel) => {
+                    tokio::select! {
+                        biased;
+                        _ = turn_cancel.cancelled() => {
+                            return Err(anyhow!("turn.cancelled"));
+                        }
+                        _ = tokio::time::timeout(
+                            Duration::from_secs(wait_secs),
+                            wait_until_done(&mut done_rx),
+                        ) => {}
+                    }
+                }
+                None => {
+                    let _ = tokio::time::timeout(
+                        Duration::from_secs(wait_secs),
+                        wait_until_done(&mut done_rx),
+                    )
+                    .await;
+                }
+            }
         }
         if let Some(terminal) = completion.peek() {
             return Ok(ShellCancelOutcome::Terminal(terminal));
@@ -1048,6 +1073,13 @@ impl ShellAsyncRunManager {
     where
         F: Fn(&str, &str) -> bool,
     {
+        self.drain_matching_with_grace(matches, DRAIN_GRACE).await
+    }
+
+    async fn drain_matching_with_grace<F>(&self, matches: F, grace: Duration) -> Result<usize>
+    where
+        F: Fn(&str, &str) -> bool,
+    {
         let (unspawned_cancels, live): (
             Vec<CancellationToken>,
             Vec<(CancellationToken, watch::Receiver<bool>)>,
@@ -1067,7 +1099,9 @@ impl ShellAsyncRunManager {
                         .entry((entry.workspace_id.clone(), entry.session_id.clone()))
                         .or_default()
                         .push(handle_id);
-                    if !entry.shared.completion.is_complete() {
+                    if !entry.shared.completion.is_complete()
+                        && !entry.shared.completion.is_abandoned()
+                    {
                         entry.shared.drained.store(true, Ordering::SeqCst);
                         live.push((
                             entry.shared.cancel.clone(),
@@ -1114,9 +1148,12 @@ impl ShellAsyncRunManager {
         for (token, _) in &live {
             token.cancel();
         }
-        let deadline = Instant::now() + DRAIN_GRACE;
+        let deadline = Instant::now() + grace;
         let mut unterminated = 0usize;
         for (_, mut done_rx) in live {
+            if *done_rx.borrow_and_update() {
+                continue;
+            }
             let remaining = deadline.saturating_duration_since(Instant::now());
             if remaining.is_zero() {
                 unterminated += 1;
@@ -2078,6 +2115,38 @@ mod tests {
         assert_eq!(
             handles[0].elapsed_ms, 42,
             "completed tombstone elapsed_ms must stay frozen at terminal.elapsed_ms"
+        );
+    }
+
+    #[tokio::test]
+    async fn drain_matching_ignores_abandoned_and_does_not_miscount_completed_after_first_times_out(
+    ) {
+        let manager = Arc::new(ShellAsyncRunManager::new());
+        // Handle 1 stalls forever (never completes or observes cancel).
+        let _stalled = register(&manager, "ws", "s1", "sh_1_stalled");
+        // Handle 2 finishes immediately when cancelled.
+        let fast = register(&manager, "ws", "s1", "sh_2_fast");
+        let fast_task = fast.clone();
+        tokio::spawn(async move {
+            fast_task.cancel_token().cancelled().await;
+            fast_task.complete(interrupted_terminal());
+        });
+        // Handle 3 is already abandoned before drain runs.
+        let abandoned = register(&manager, "ws", "s1", "sh_3_abandoned");
+        drop(abandoned.abandon_guard());
+        drop(abandoned);
+
+        let error = manager
+            .drain_matching_with_grace(
+                |ws, sess| ws == "ws" && sess == "s1",
+                Duration::from_millis(50),
+            )
+            .await
+            .expect_err("stalled handle must still report unterminated");
+        assert_eq!(
+            error.to_string(),
+            "shell.async_shutdown_unterminated: handles=1",
+            "only the stalled handle should count as unterminated: {error:#}"
         );
     }
 }

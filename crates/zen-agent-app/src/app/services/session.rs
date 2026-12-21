@@ -387,6 +387,9 @@ impl SessionService {
             .list_session_events(&session_id)
             .await?;
         if session.lifecycle_state == SessionLifecycleState::Interrupted {
+            // Re-attempt draining even on retry so live handles that outlived
+            // an earlier bounded drain grace are still cancelled and cleaned up.
+            self.drain_session_async_handles(&session).await;
             return Ok(build_interrupt_snapshot(&session, &events));
         }
         session.lifecycle_state = SessionLifecycleState::Interrupted;
@@ -412,6 +415,11 @@ impl SessionService {
             })
             .await?;
         events.push(event);
+        self.drain_session_async_handles(&session).await;
+        Ok(build_interrupt_snapshot(&session, &events))
+    }
+
+    async fn drain_session_async_handles(&self, session: &SessionRecord) {
         // Session shutdown owns every background managed-program handle it
         // promoted: cancel and wait (bounded) for them so a client cannot leave
         // a detached child running past the session's lifetime. A drain failure
@@ -434,23 +442,20 @@ impl SessionService {
         // this session as well: cancel and wait (bounded) for them so a client
         // cannot leave a detached shell running past the session's lifetime. A
         // drain failure must not fail the interrupt itself.
+        let workspace_id = session.workspace_id.clone();
+        let session_id = session.session_id.0.to_string();
+        if let Err(error) = self
+            .deps
+            .shell_async_manager
+            .drain_session_handles(&workspace_id, &session_id)
+            .await
         {
-            let workspace_id = session.workspace_id.clone();
-            let session_id = session.session_id.0.to_string();
-            if let Err(error) = self
-                .deps
-                .shell_async_manager
-                .drain_session_handles(&workspace_id, &session_id)
-                .await
-            {
-                tracing::warn!(
-                    session_id = %session_id,
-                    error = %error,
-                    "failed to drain background shell handles on session interrupt"
-                );
-            }
+            tracing::warn!(
+                session_id = %session_id,
+                error = %error,
+                "failed to drain background shell handles on session interrupt"
+            );
         }
-        Ok(build_interrupt_snapshot(&session, &events))
     }
 
     pub(crate) async fn resume_session(&self, session_id: String) -> Result<ResumeSessionResult> {

@@ -381,6 +381,8 @@ pub(crate) fn find_successful_shell_duplicate<'a>(
                     output.get("exit_code").and_then(serde_json::Value::as_i64) == Some(0)
                         && output.get("timed_out").and_then(serde_json::Value::as_bool)
                             == Some(false)
+                        && output.get("interrupted").and_then(serde_json::Value::as_bool)
+                            != Some(true)
                         && output
                             .get("stdout_truncated")
                             .and_then(serde_json::Value::as_bool)
@@ -397,5 +399,51 @@ fn normalized_shell_cwd(input: &serde_json::Value) -> Option<String> {
     match input.get("cwd_relative").and_then(serde_json::Value::as_str) {
         None => Some(".".to_owned()),
         Some(raw) => zen_agent_domain::normalize_cwd_relative(Some(raw)).ok(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use time::OffsetDateTime;
+    use uuid::Uuid;
+    use zen_agent_domain::{SessionId, TaskId, ToolCallId};
+
+    fn shell_call(input_json: &str, output_json: &str) -> ToolCallRecord {
+        let now = OffsetDateTime::now_utc();
+        ToolCallRecord {
+            tool_call_id: ToolCallId(Uuid::new_v4()),
+            task_id: TaskId(Uuid::new_v4()),
+            session_id: SessionId(Uuid::new_v4()),
+            tool_name: "native.shell.run".to_owned(),
+            input_json: input_json.to_owned(),
+            lifecycle_state: ToolCallLifecycleState::Succeeded,
+            output_json: Some(output_json.to_owned()),
+            created_at: now,
+            updated_at: now,
+        }
+    }
+
+    #[test]
+    fn find_successful_shell_duplicate_ignores_interrupted_exit_zero() {
+        let input = r#"{"command":"echo ok"}"#;
+        let interrupted_zero = shell_call(
+            input,
+            r#"{"exit_code":0,"timed_out":false,"interrupted":true,"stdout_truncated":false,"stderr_truncated":false}"#,
+        );
+        assert!(
+            find_successful_shell_duplicate(&[interrupted_zero], input).is_none(),
+            "gracefully interrupted shell exiting 0 must not be treated as a duplicate success"
+        );
+        let clean_zero = shell_call(
+            input,
+            r#"{"exit_code":0,"timed_out":false,"interrupted":false,"stdout_truncated":false,"stderr_truncated":false}"#,
+        );
+        assert!(find_successful_shell_duplicate(&[clean_zero], input).is_some());
+        let legacy_zero = shell_call(
+            input,
+            r#"{"exit_code":0,"timed_out":false,"stdout_truncated":false,"stderr_truncated":false}"#,
+        );
+        assert!(find_successful_shell_duplicate(&[legacy_zero], input).is_some());
     }
 }

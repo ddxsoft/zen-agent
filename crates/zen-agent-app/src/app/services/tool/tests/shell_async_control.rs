@@ -1259,3 +1259,141 @@ async fn shell_poll_and_cancel_preserve_execpolicy_family_full_artifacts_and_una
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn shell_poll_and_cancel_respect_turn_cancellation() -> Result<()> {
+    let fixture = build_fixture().await?;
+    let manager = fixture.service.shell_async_manager_for_test();
+    let workspace_id = fixture.session.workspace_id.clone();
+    let session_id = fixture.session.session_id.0.to_string();
+    let handle_id = "sh_exec_01hq7y3k9m2p4r6t8v0x2z4tc";
+    let reservation = manager.try_reserve_slot(&workspace_id, &session_id)?;
+    let runtime = manager.register_handle(
+        reservation,
+        ShellRunSpec {
+            workspace_id: workspace_id.clone(),
+            session_id: session_id.clone(),
+            handle_id: handle_id.to_owned(),
+            command_preview: "sleep 30".to_owned(),
+            cwd_relative: ".".to_owned(),
+            started_at: std::time::Instant::now(),
+            timeout: None,
+        },
+    )?;
+
+    // 1. native.shell.poll(wait_secs=30) must yield promptly when turn cancels.
+    let task_poll = new_task(&fixture).await?;
+    let registry = TurnCancellationRegistry::new(4);
+    let poll_turn = registry.register(
+        TurnKey {
+            session_id: session_id.clone(),
+            turn_id: task_poll.turn_id.clone(),
+        },
+        task_poll.task_id.0.to_string(),
+    )?;
+    let poll_turn_cancel = poll_turn.cancellation_token();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(80)).await;
+        poll_turn_cancel.cancel();
+    });
+    let poll_started = std::time::Instant::now();
+    let poll_outcome = fixture
+        .service
+        .execute_model_requested_tool_call(ExecuteToolCallInput {
+            turn_context: poll_turn,
+            session: fixture.session.clone(),
+            task: task_poll,
+            tool_call: ModelToolCall {
+                tool_call_id: "call-poll-turn-cancel".to_owned(),
+                tool_name: "native.shell.poll".to_owned(),
+                arguments_json: json!({"handle_id": handle_id, "wait_secs": 30}).to_string(),
+            },
+            sequence_start: 1,
+            completion_mode: "tool_prompt".to_owned(),
+            approval_source: zen_agent_domain::ApprovalSource::ExistingClient,
+            visible_tool_names: None,
+            provider_callable_tool_names: None,
+        })
+        .await;
+    assert!(
+        poll_started.elapsed() < Duration::from_secs(2),
+        "poll blocked past turn cancellation: {:?}",
+        poll_started.elapsed()
+    );
+    match poll_outcome {
+        Err(error) => assert!(
+            error.to_string().contains("turn.cancelled")
+                || error.to_string().contains("cancelled"),
+            "unexpected poll error: {error:#}"
+        ),
+        Ok(ToolCallExecutionOutcome::Completed(RegisteredToolCallAppOutcome::Executed(
+            executed,
+        ))) => assert!(
+            executed.tool_result_message.content.contains("cancelled"),
+            "unexpected poll outcome: {}",
+            executed.tool_result_message.content
+        ),
+        Ok(other) => panic!("unexpected poll outcome: {other:?}"),
+    }
+
+    // 2. native.shell.cancel(wait_secs=10) must still trigger the child cancel
+    //    token AND yield promptly when the turn cancels during the wait window.
+    let cancel_registry = TurnCancellationRegistry::new(4);
+    let task_cancel = new_task(&fixture).await?;
+    let cancel_turn = cancel_registry.register(
+        TurnKey {
+            session_id: session_id.clone(),
+            turn_id: task_cancel.turn_id.clone(),
+        },
+        task_cancel.task_id.0.to_string(),
+    )?;
+    let cancel_turn_token = cancel_turn.cancellation_token();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(80)).await;
+        cancel_turn_token.cancel();
+    });
+    let cancel_started = std::time::Instant::now();
+    let cancel_outcome = fixture
+        .service
+        .execute_model_requested_tool_call(ExecuteToolCallInput {
+            turn_context: cancel_turn,
+            session: fixture.session.clone(),
+            task: task_cancel,
+            tool_call: ModelToolCall {
+                tool_call_id: "call-cancel-turn-cancel".to_owned(),
+                tool_name: "native.shell.cancel".to_owned(),
+                arguments_json: json!({"handle_id": handle_id, "wait_secs": 10}).to_string(),
+            },
+            sequence_start: 1,
+            completion_mode: "tool_prompt".to_owned(),
+            approval_source: zen_agent_domain::ApprovalSource::ExistingClient,
+            visible_tool_names: None,
+            provider_callable_tool_names: None,
+        })
+        .await;
+    assert!(
+        runtime.cancel_token().is_cancelled(),
+        "cancel tool must still signal the handle cancel token even when the turn cancels"
+    );
+    assert!(
+        cancel_started.elapsed() < Duration::from_secs(2),
+        "cancel blocked past turn cancellation: {:?}",
+        cancel_started.elapsed()
+    );
+    match cancel_outcome {
+        Err(error) => assert!(
+            error.to_string().contains("turn.cancelled")
+                || error.to_string().contains("cancelled"),
+            "unexpected cancel error: {error:#}"
+        ),
+        Ok(ToolCallExecutionOutcome::Completed(RegisteredToolCallAppOutcome::Executed(
+            executed,
+        ))) => assert!(
+            executed.tool_result_message.content.contains("cancelled"),
+            "unexpected cancel outcome: {}",
+            executed.tool_result_message.content
+        ),
+        Ok(other) => panic!("unexpected cancel outcome: {other:?}"),
+    }
+    Ok(())
+}

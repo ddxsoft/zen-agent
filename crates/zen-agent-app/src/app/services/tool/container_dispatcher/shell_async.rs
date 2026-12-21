@@ -309,6 +309,7 @@ impl ToolService {
         &self,
         session: &SessionRecord,
         input_json: &str,
+        wait_cancel: Option<&tokio_util::sync::CancellationToken>,
     ) -> Result<ToolExecutionResult> {
         self.ensure_shell_async_control_allowed(session).await?;
         let input: ShellCancelInput =
@@ -324,7 +325,13 @@ impl ToolService {
         let outcome = self
             .deps
             .shell_async_manager
-            .cancel_handle(&workspace_id, &session_id, &input.handle_id, wait_secs)
+            .cancel_handle_with_wait_cancel(
+                &workspace_id,
+                &session_id,
+                &input.handle_id,
+                wait_secs,
+                wait_cancel,
+            )
             .await?;
         Ok(ToolExecutionResult::succeeded(
             cancel_payload(&input.handle_id, outcome).to_string(),

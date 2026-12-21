@@ -743,14 +743,27 @@ impl ToolService {
                 Vec::new(),
             )
         } else if tool_call.tool_name == "native.shell.poll" {
-            (
-                self.execute_shell_poll(&session, &tool_call.input_json)
-                    .await,
-                Vec::new(),
-            )
+            let result = match turn_context.as_ref() {
+                Some(turn) => {
+                    let cancel = turn.cancellation_token();
+                    tokio::select! {
+                        biased;
+                        _ = cancel.cancelled() => Err(anyhow!("turn.cancelled")),
+                        res = self.execute_shell_poll(&session, &tool_call.input_json) => res,
+                    }
+                }
+                None => {
+                    self.execute_shell_poll(&session, &tool_call.input_json)
+                        .await
+                }
+            };
+            (result, Vec::new())
         } else if tool_call.tool_name == "native.shell.cancel" {
+            let wait_cancel = turn_context
+                .as_ref()
+                .map(TurnExecutionContext::cancellation_token);
             (
-                self.execute_shell_cancel(&session, &tool_call.input_json)
+                self.execute_shell_cancel(&session, &tool_call.input_json, wait_cancel.as_ref())
                     .await,
                 Vec::new(),
             )

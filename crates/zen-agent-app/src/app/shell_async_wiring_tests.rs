@@ -207,3 +207,38 @@ fn runtime_builder_attaches_program_observer_hub_without_programs_toml() {
         "missing programs.toml must never skip program_observer_hub assembly"
     );
 }
+
+#[tokio::test]
+async fn interrupt_session_retry_still_drains_remaining_shell_handles() -> Result<()> {
+    let app = crate::RuntimeTestBuilder::sqlite().build_app().await?;
+    let target = app.session().start_session().await?;
+    let manager = app.architecture().shell_async_manager();
+
+    // First interrupt transitions session to `Interrupted`.
+    app.session().interrupt_session(target.session_id.clone()).await?;
+    // Simulate a live handle that survived an earlier partial drain timeout.
+    let late_handle = register_live_handle(
+        &manager,
+        &target.workspace_id,
+        &target.session_id,
+        "sh_retry_drain",
+    )?;
+    assert_eq!(
+        manager.active_handle_count(&target.workspace_id, &target.session_id),
+        1
+    );
+
+    // Retrying interrupt_session must still cancel and drain the live handle.
+    app.session().interrupt_session(target.session_id.clone()).await?;
+    assert!(
+        late_handle.cancel_token().is_cancelled(),
+        "retrying interrupt_session must still cancel remaining shell handles"
+    );
+    assert!(
+        manager
+            .list_session_handles(&target.workspace_id, &target.session_id)
+            .is_empty(),
+        "retrying interrupt_session must still drain remaining shell handles"
+    );
+    Ok(())
+}
