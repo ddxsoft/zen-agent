@@ -647,6 +647,73 @@ fn docker_and_team_reject_wait_secs_and_extended_timeout_fail_closed() {
 }
 
 #[test]
+fn shell_readonly_team_and_enabled_policy_reject_wait_secs_fail_closed() {
+    let directory = tempfile::tempdir().expect("workspace");
+    let root = directory.path();
+    let readonly_input = r#"{"command":"git rev-parse --show-toplevel","wait_secs":5}"#;
+
+    // Personal + enabled execpolicy: the read-only command is admitted as ShellReadOnly.
+    let personal = prepare_opaque_shell(
+        readonly_input,
+        readonly_native_context(
+            root,
+            ExecutionOrigin::LocalInteractive,
+            ExecPolicy::builtin(),
+        ),
+    )
+    .expect("personal read-only shell with wait_secs");
+    assert_eq!(
+        personal.plan.process().operation,
+        ProcessOperationKind::ShellReadOnly
+    );
+
+    // Team-enforced + enabled execpolicy: wait_secs must fail closed on the
+    // ShellReadOnly path instead of bypassing the async-option guard.
+    let mut team = readonly_native_context(
+        root,
+        ExecutionOrigin::LocalInteractive,
+        ExecPolicy::builtin(),
+    );
+    team.team_enforced = true;
+    let error = prepare_opaque_shell(readonly_input, team)
+        .err()
+        .expect("team read-only shell with wait_secs must fail closed");
+    assert_eq!(error.to_string(), "opaque_shell.async_unsupported");
+    assert!(
+        command_classifies_read_only_locally(
+            r#"{"command":"git rev-parse --show-toplevel"}"#,
+            &ExecPolicy::builtin(),
+            root,
+        ),
+        "the read-only command must still classify locally so rejection is due to team async options"
+    );
+
+    // Team + enabled execpolicy without async options still admits a sync read-only plan.
+    let mut team_sync = readonly_native_context(
+        root,
+        ExecutionOrigin::LocalInteractive,
+        ExecPolicy::builtin(),
+    );
+    team_sync.team_enforced = true;
+    let sync = prepare_opaque_shell(r#"{"command":"git rev-parse --show-toplevel"}"#, team_sync)
+        .expect("team sync read-only shell");
+    assert_eq!(
+        sync.plan.process().operation,
+        ProcessOperationKind::ShellReadOnly
+    );
+
+    // Non-local origin with async options is rejected on the read-only path too
+    // (read-only prep only runs for LocalInteractive/Acp, and the fallback enforces it).
+    let error = prepare_opaque_shell(
+        readonly_input,
+        readonly_native_context(root, ExecutionOrigin::RemoteHttp, ExecPolicy::builtin()),
+    )
+    .err()
+    .expect("non-local origin read-only shell with wait_secs must fail closed");
+    assert_eq!(error.to_string(), "opaque_shell.async_unsupported");
+}
+
+#[test]
 fn native_shell_binds_validated_subdirectory_as_working_directory() {
     let directory = tempfile::tempdir().expect("workspace");
     let root = directory.path().join("root");

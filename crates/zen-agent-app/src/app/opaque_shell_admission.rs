@@ -151,7 +151,7 @@ pub(crate) fn prepare_opaque_shell(
         ) {
             if let Some(policy) = context.execpolicy.as_deref() {
                 if let Some(prepared) =
-                    try_prepare_shell_read_only(input_json, &context, backend, policy)
+                    try_prepare_shell_read_only(input_json, &context, backend, policy)?
                 {
                     return Ok(prepared);
                 }

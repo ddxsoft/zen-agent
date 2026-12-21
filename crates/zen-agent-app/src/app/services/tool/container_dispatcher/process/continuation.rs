@@ -1,6 +1,12 @@
 //! Admission checks and routing for approved one-shot continuations.
 use super::*;
 
+/// Bounded progress queue for shell continuations. Until Task 6 forwards these
+/// lines to `ShellRunProgress` runtime events, the receiver is held open for the
+/// duration of the execution so progress stays non-blocking and dropped on a
+/// full channel.
+const SHELL_CONTINUATION_PROGRESS_CHANNEL_CAPACITY: usize = 64;
+
 pub(crate) fn shell_readonly_family_from_tool_name(tool_name: &str) -> Option<&str> {
     let family = tool_name
         .strip_prefix("native.shell.run:")?
@@ -165,7 +171,32 @@ impl ToolService {
                 ProcessOperationKind::OpaqueShell | ProcessOperationKind::ShellReadOnly,
                 ExecutionMode::OneShot,
             ) => {
-                Box::pin(async {
+                // v0.31.2: the coordinator enables `cooperative_interrupt` for
+                // native shells, which relies on the adapter receiving a cancel
+                // token through the `ProgramExecutionObserverHub`. Register the
+                // observer for this execution with the coordinator cancellation
+                // token before dispatch so native shell cancellation stays a
+                // two-phase graceful interrupt instead of stalling until timeout.
+                let (observer_guard, _progress_rx) = if matches!(
+                    plan.backend(),
+                    zen_agent_domain::BackendKind::LinuxNative
+                        | zen_agent_domain::BackendKind::WindowsNative
+                ) {
+                    let execution_id = plan.execution_id().to_string();
+                    let (progress_tx, progress_rx) =
+                        tokio::sync::mpsc::channel::<ProgramProgressEvent>(
+                            SHELL_CONTINUATION_PROGRESS_CHANNEL_CAPACITY,
+                        );
+                    let guard = self.deps.program_observer_hub.register(
+                        execution_id,
+                        request.cancellation.clone(),
+                        progress_tx,
+                    );
+                    (Some(guard), Some(progress_rx))
+                } else {
+                    (None, None)
+                };
+                let result = Box::pin(async {
                     let output = bridge
                         .execute_shell_one_shot(request)
                         .await
@@ -197,7 +228,9 @@ impl ToolService {
                     };
                     Ok((output, None))
                 })
-                .await
+                .await;
+                drop(observer_guard);
+                result
             }
             (ProcessOperationKind::FixedProgram, ExecutionMode::OneShot) => {
                 Box::pin(self.execute_fixed_program_continuation(

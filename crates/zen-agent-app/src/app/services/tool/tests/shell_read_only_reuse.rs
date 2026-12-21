@@ -8,8 +8,8 @@ use uuid::Uuid;
 use zen_agent_adapters::{
     migrate_approval_authority_v0200, LocalProgramOutputArtifactStore, NativeAndLegacyToolExecutor,
     NativeLocalOutputBroker, NativeLocalSandboxConfig, NativeLocalSandboxRuntime,
-    SqliteApprovalAuthorityStore, SqliteRuntimeStateStore, StaticExtensionCatalog,
-    StaticToolRegistry, StubChatModel,
+    ProgramExecutionObserverHub, SqliteApprovalAuthorityStore, SqliteRuntimeStateStore,
+    StaticExtensionCatalog, StaticToolRegistry, StubChatModel,
 };
 use zen_agent_domain::{
     ApprovalScope, ApprovalTtlPolicy, BackendGeneration, BackendHealth, ExecutionOrigin, ExecPolicy,
@@ -41,6 +41,7 @@ struct Fixture {
     handoff: Arc<ScopedApprovalHandoff>,
     ttl: ApprovalTtlPolicy,
     attestation: SandboxAttestation,
+    observer_hub: Arc<ProgramExecutionObserverHub>,
     service: ToolService,
     session: SessionRecord,
 }
@@ -66,10 +67,14 @@ async fn build_fixture(policy: ExecPolicy, with_artifacts: bool) -> Result<Fixtu
         SqliteApprovalAuthorityStore::connect_v0200_fenced(&authority_db, ttl.clone()).await?,
     );
     let authority_port: Arc<dyn zen_agent_ports::ApprovalAuthorityStorePort> = authority.clone();
-    let native_runtime = Arc::new(NativeLocalSandboxRuntime::new(
-        NativeLocalSandboxConfig::for_current_host(),
-        BackendGeneration::new(1)?,
-    )?);
+    let observer_hub = Arc::new(ProgramExecutionObserverHub::new());
+    let native_runtime = Arc::new(
+        NativeLocalSandboxRuntime::new(
+            NativeLocalSandboxConfig::for_current_host(),
+            BackendGeneration::new(1)?,
+        )?
+        .with_program_observer_hub(observer_hub.clone()),
+    );
     let bridge = crate::app::sandbox_process_bootstrap::install_recovered_bridge(
         authority_port,
         native_runtime,
@@ -94,6 +99,7 @@ async fn build_fixture(policy: ExecPolicy, with_artifacts: bool) -> Result<Fixtu
         crate::app::composition::RuntimeOptions {
             sandbox_process_bridge: Some(bridge),
             scoped_approval_handoff: Some(handoff.clone()),
+            program_observer_hub: observer_hub.clone(),
             program_output_artifacts: output_artifacts,
             execpolicy: Some(Arc::new(policy)),
             ..crate::app::composition::RuntimeOptions::default()
@@ -128,6 +134,7 @@ async fn build_fixture(policy: ExecPolicy, with_artifacts: bool) -> Result<Fixtu
         handoff,
         ttl,
         attestation,
+        observer_hub,
         service,
         session,
     })
@@ -484,6 +491,92 @@ async fn shell_file_read_uses_once_only_approval_and_offloads_output() -> Result
     let stored = std::fs::read_to_string(&artifact_path)?;
     assert!(stored.len() > 32 * 1024);
     assert!(stored.contains("0123456789abcdef"));
+    Ok(())
+}
+
+/// v0.31.2 review issue 1 regression: the production shell continuation path
+/// must register the `ProgramExecutionObserverHub` entry with the turn
+/// cancellation token itself (no manual observer setup in the test), so
+/// cancelling a running native shell takes the coordinator's cooperative
+/// interrupt path and returns the graceful `interrupted` result instead of
+/// stalling until the activation grace expires (`StartAmbiguous`).
+#[tokio::test]
+async fn cancelled_shell_continuation_gracefully_interrupts_without_manual_observer() -> Result<()> {
+    use crate::session::cancellation::{TurnCancellationRegistry, TurnKey};
+
+    let fixture = build_fixture(ExecPolicy::builtin(), false).await?;
+    let task = new_task(&fixture).await?;
+    // The shell runs in the workspace root, so a relative witness path avoids
+    // Windows `cmd /C` quoting issues with absolute paths.
+    let witness = fixture.workspace.join("cancel-witness.txt");
+    let command = if cfg!(windows) {
+        "echo PARTIAL-READY & echo ready> cancel-witness.txt & ping -n 30 127.0.0.1 >nul"
+            .to_owned()
+    } else {
+        "printf 'PARTIAL-READY\\n'; printf ready > cancel-witness.txt; sleep 30".to_owned()
+    };
+    let input_json = serde_json::json!({ "command": command }).to_string();
+    let (admission, _) = admit(&fixture, &task, &input_json, "call-cancel").await?;
+    let snapshot = match admission {
+        ScopedApprovalAdmission::Waiting(snapshot) => snapshot,
+        _ => panic!("expected waiting approval for a write shell command"),
+    };
+    approve(&fixture, &snapshot.request_id, ApprovalScope::Once).await?;
+    let spec = shell_spec(&fixture).await?;
+    let continuation = fixture.service.resume_registered_for_test(&snapshot.request_id).await?;
+
+    let registry = TurnCancellationRegistry::new(4);
+    let context = registry.register(
+        TurnKey {
+            session_id: fixture.session.session_id.0.to_string(),
+            turn_id: "turn-shell-cancel".to_owned(),
+        },
+        task.task_id.0.to_string(),
+    )?;
+    let token = context.cancellation_token();
+
+    let dispatch = fixture
+        .service
+        .execute_scoped_process_continuation_for_test(&spec, continuation, Some(&context));
+    tokio::pin!(dispatch);
+    let cancel_once_child_started = async {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while !witness.is_file() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "shell child never started"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        token.cancel();
+    };
+    tokio::select! {
+        result = &mut dispatch => {
+            panic!(
+                "shell continuation finished before cancellation: {:?}",
+                result.map(|(output, _)| output.output_json)
+            );
+        }
+        _ = cancel_once_child_started => {}
+    }
+    let (result, candidate) = tokio::time::timeout(std::time::Duration::from_secs(20), dispatch)
+        .await
+        .expect("cancelled shell continuation must return within the graceful interrupt window")?;
+    assert!(candidate.is_none());
+    let output: Value = serde_json::from_str(&result.output_json)?;
+    assert_eq!(output["interrupted"], true, "{output}");
+    assert_eq!(output["timed_out"], false, "{output}");
+    assert!(
+        output["stdout"]
+            .as_str()
+            .unwrap_or("")
+            .contains("PARTIAL-READY"),
+        "pre-cancel output was lost during cooperative interrupt: {output}"
+    );
+    assert!(
+        fixture.observer_hub.is_empty(),
+        "observer registration must be released after the continuation returns"
+    );
     Ok(())
 }
 

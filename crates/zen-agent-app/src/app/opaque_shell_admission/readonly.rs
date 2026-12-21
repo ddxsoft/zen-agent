@@ -22,18 +22,35 @@ pub(super) fn try_prepare_shell_read_only(
     context: &OpaqueShellBuildContext,
     backend: BackendKind,
     policy: &ExecPolicy,
+) -> Result<Option<PreparedOpaqueShell>> {
+    let Ok(input) = parse_shell_input(input_json) else {
+        return Ok(None);
+    };
+    // Fail closed for team-enforced runtimes and unsupported backends/origins
+    // before the read-only plan can be selected: the `ShellReadOnly` path must
+    // enforce the same async-option contract as the OpaqueShell/Docker paths.
+    ensure_shell_async_options_supported(&input, context, backend)?;
+    Ok(prepare_shell_read_only_plan(
+        &input, context, backend, policy,
+    ))
+}
+
+fn prepare_shell_read_only_plan(
+    input: &OpaqueShellInput,
+    context: &OpaqueShellBuildContext,
+    backend: BackendKind,
+    policy: &ExecPolicy,
 ) -> Option<PreparedOpaqueShell> {
-    let input = parse_shell_input(input_json).ok()?;
     let (auth_canonical, cwd_canonical, family) = eligible_directories(
-        &input,
+        input,
         policy,
         &context.authorization_root,
         backend,
         context.path_probe.as_deref(),
     )?;
     let timeout_secs = input.effective_timeout_secs();
-    let command = input.command;
-    let normalized_cwd = input.normalized_cwd;
+    let command = input.command.clone();
+    let normalized_cwd = input.normalized_cwd.clone();
     let shell_path =
         std::fs::canonicalize(zen_agent_adapters::default_native_shell_executable()).ok()?;
     let exec_display = workspace_display(&shell_path).ok()?;

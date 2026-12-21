@@ -556,23 +556,65 @@ fn progress_rate_limiter_for(operation: ProcessOperationKind, now: Instant) -> P
     }
 }
 
-/// Splits raw output bytes on `\n` and `\r` (build progress bars) while capping
-/// the staged line at [`PROGRESS_LINE_STAGING_MAX_BYTES`]. Bytes past the cap are
-/// dropped from the progress line only; the full captured output is unaffected.
-#[derive(Default)]
+/// Per-operation progress line framing (v0.31.2 spec §2.3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ProgressLineConfig {
+    /// Also split on bare `\r` (build-tool progress bars).
+    split_on_carriage_return: bool,
+    /// Cap the staged line so a delimiter-less stream cannot grow memory without
+    /// bound. `None` keeps the historical unbounded staging (FixedProgram).
+    max_line_bytes: Option<usize>,
+}
+
+impl ProgressLineConfig {
+    fn for_operation(operation: ProcessOperationKind) -> Self {
+        match operation {
+            ProcessOperationKind::OpaqueShell | ProcessOperationKind::ShellReadOnly => Self {
+                split_on_carriage_return: true,
+                max_line_bytes: Some(PROGRESS_LINE_STAGING_MAX_BYTES),
+            },
+            // FixedProgram keeps its historical `\n`-only, uncapped staging: the
+            // dual-stream `\r` framing + 4 KiB staging is scoped to shells by spec,
+            // and cutting a line at 4 KiB could hide a long literal secret from
+            // `redact_sensitive_bytes` before it is redacted.
+            _ => Self {
+                split_on_carriage_return: false,
+                max_line_bytes: None,
+            },
+        }
+    }
+}
+
+/// Splits raw output bytes into progress lines according to [`ProgressLineConfig`].
+/// Bytes past the staging cap are dropped from the progress line only; the full
+/// captured output is unaffected.
 struct ProgressLineSplitter {
+    config: ProgressLineConfig,
     line: Vec<u8>,
 }
 
 impl ProgressLineSplitter {
+    fn new(config: ProgressLineConfig) -> Self {
+        Self {
+            config,
+            line: Vec::new(),
+        }
+    }
+
     fn push(&mut self, bytes: &[u8], mut on_line: impl FnMut(&[u8])) {
         for &byte in bytes {
-            if byte == b'\n' || byte == b'\r' {
+            let delimiter = byte == b'\n'
+                || (byte == b'\r' && self.config.split_on_carriage_return);
+            if delimiter {
                 if !self.line.is_empty() {
                     on_line(&self.line);
                     self.line.clear();
                 }
-            } else if self.line.len() < PROGRESS_LINE_STAGING_MAX_BYTES {
+            } else if self
+                .config
+                .max_line_bytes
+                .map_or(true, |cap| self.line.len() < cap)
+            {
                 self.line.push(byte);
             }
         }
@@ -599,6 +641,10 @@ struct StreamProgressContext {
     env_values: BTreeMap<String, String>,
     started_at: Instant,
     limiter: Arc<std::sync::Mutex<ProgressRateLimiter>>,
+    /// True when a configured literal secret/env value consists only of
+    /// whitespace/control characters, so a blank line could still be matched by
+    /// `redact_sensitive_bytes`. Keeps the blank-line pre-check exact.
+    blank_line_may_contain_secret: bool,
 }
 
 impl StreamProgressContext {
@@ -611,6 +657,12 @@ impl StreamProgressContext {
         started_at: Instant,
         limiter: Arc<std::sync::Mutex<ProgressRateLimiter>>,
     ) -> Self {
+        let blank_line_may_contain_secret = resolved_secrets
+            .iter()
+            .any(|(_, value)| is_blank_or_control_text(value))
+            || env_values
+                .values()
+                .any(|value| is_blank_or_control_text(value));
         Self {
             execution_id,
             stream,
@@ -619,6 +671,7 @@ impl StreamProgressContext {
             env_values,
             started_at,
             limiter,
+            blank_line_may_contain_secret,
         }
     }
 
@@ -627,8 +680,27 @@ impl StreamProgressContext {
     /// rate-limits, UTF-8-safely truncates to 512 bytes and emits it. Never
     /// blocks: a full or closed progress channel drops the line instead of
     /// delaying the reader.
+    ///
+    /// v0.31.2 review issue 7: the rate-limiter token is acquired *before* the
+    /// redaction/allocation work on the common path, so a child alternating
+    /// `x\r` cannot force full redaction on segments that are almost all dropped.
+    /// Whitespace/control-only lines are filtered first and never consume a
+    /// token, preserving the historical blank-line semantics.
     fn emit_line(&mut self, line: &[u8]) {
         if line.is_empty() {
+            return;
+        }
+        if !self.blank_line_may_contain_secret && is_blank_or_control_line(line) {
+            return;
+        }
+        let now = Instant::now();
+        if !self.blank_line_may_contain_secret
+            && !self
+                .limiter
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .try_acquire(now)
+        {
             return;
         }
         let secret_values: Vec<&str> = self
@@ -640,13 +712,13 @@ impl StreamProgressContext {
         if line_redacted.trim().is_empty() {
             return;
         }
-        let now = Instant::now();
-        let acquired = self
-            .limiter
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .try_acquire(now);
-        if !acquired {
+        if self.blank_line_may_contain_secret
+            && !self
+                .limiter
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .try_acquire(now)
+        {
             return;
         }
         let elapsed_ms = now
@@ -662,6 +734,16 @@ impl StreamProgressContext {
             .with_stream(self.stream),
         );
     }
+}
+
+fn is_blank_or_control_text(text: &str) -> bool {
+    !text.is_empty() && text.chars().all(|ch| ch.is_whitespace() || ch.is_control())
+}
+
+/// True when the byte slice is valid UTF-8 made up solely of whitespace/control
+/// characters, which the progress pipeline would drop without emitting anything.
+fn is_blank_or_control_line(line: &[u8]) -> bool {
+    std::str::from_utf8(line).is_ok_and(is_blank_or_control_text)
 }
 
 /// Double-layer progress line redaction shared by fixed programs and shells:
@@ -688,7 +770,14 @@ fn redact_progress_line(
 }
 
 fn truncate_progress_line(line_redacted: &str) -> String {
-    let end = utf8_safe_head_end(line_redacted.as_bytes(), PROGRESS_LINE_MAX_BYTES);
+    let bytes = line_redacted.as_bytes();
+    if bytes.len() <= PROGRESS_LINE_MAX_BYTES {
+        // Mirror `shell_output_offload::redact_shell_stream(text, truncated=false)`:
+        // complete in-budget lines only get the complete-URL rule, never the
+        // truncated-boundary userinfo cleanup.
+        return line_redacted.to_owned();
+    }
+    let end = utf8_safe_head_end(bytes, PROGRESS_LINE_MAX_BYTES);
     let mut truncated = line_redacted[..end].to_owned();
     // Truncation can land inside a URL authority before the `@` that marks
     // userinfo, which the complete-URL rule cannot see.
@@ -1401,17 +1490,18 @@ async fn read_bounded_stream<R: AsyncRead + Unpin>(
 }
 
 /// Reads bounded output exactly like [`read_bounded_stream`] (same shared budget
-/// and truncation semantics) while streaming complete `\n`/`\r`-delimited lines
-/// through [`StreamProgressContext`]. The full bytes still flow into `out`, so
-/// progress staging never affects the captured output.
+/// and truncation semantics) while streaming framed progress lines through
+/// [`StreamProgressContext`]. The full bytes still flow into `out`, so progress
+/// staging never affects the captured output.
 async fn read_bounded_stream_with_progress<R: AsyncRead + Unpin>(
     mut reader: R,
     budget_remaining: Arc<AtomicUsize>,
     truncated: Arc<AtomicBool>,
     mut progress: StreamProgressContext,
+    line_config: ProgressLineConfig,
 ) -> Vec<u8> {
     let mut out = Vec::new();
-    let mut splitter = ProgressLineSplitter::default();
+    let mut splitter = ProgressLineSplitter::new(line_config);
     let mut buf = [0u8; 8192];
     loop {
         match reader.read(&mut buf).await {
@@ -1817,12 +1907,14 @@ impl SandboxRuntimePort for NativeLocalSandboxRuntime {
             None
         };
         let stderr_progress = progress_context(ProgramOutputStream::Stderr);
+        let line_config = ProgressLineConfig::for_operation(operation);
         let stdout_handle = child.stdout.take().map(|out| match stdout_progress {
             Some(progress) => tokio::spawn(read_bounded_stream_with_progress(
                 out,
                 budget.clone(),
                 truncated.clone(),
                 progress,
+                line_config,
             )),
             None => {
                 tokio::spawn(read_bounded_stream(out, budget.clone(), truncated.clone()))
@@ -1834,6 +1926,7 @@ impl SandboxRuntimePort for NativeLocalSandboxRuntime {
                 budget.clone(),
                 truncated.clone(),
                 progress,
+                line_config,
             )),
             None => {
                 tokio::spawn(read_bounded_stream(err, budget.clone(), truncated.clone()))
@@ -2594,7 +2687,9 @@ mod tests {
 
         // Deterministic 4 KiB staging cap check: a delimiter-less line larger than the cap
         // still yields a bounded progress line without disturbing the captured output.
-        let mut splitter = ProgressLineSplitter::default();
+        let shell_line_config =
+            ProgressLineConfig::for_operation(ProcessOperationKind::OpaqueShell);
+        let mut splitter = ProgressLineSplitter::new(shell_line_config);
         let mut staged = Vec::new();
         splitter.push(&vec![b'x'; 10 * 1024], |line| staged.push(line.to_vec()));
         assert!(staged.is_empty(), "delimiter-less bytes must stay staged");
@@ -2616,6 +2711,17 @@ mod tests {
         assert!(
             !truncated_boundary.contains("alice") && !truncated_boundary.contains("hunter2"),
             "truncation boundary leaked URL userinfo: {truncated_boundary}"
+        );
+        // Issue 3: the boundary cleanup is only for lines that were actually
+        // truncated. A complete in-budget line mirrors
+        // `shell_output_offload::redact_shell_stream(text, truncated=false)` and is
+        // left untouched (the complete-URL rule needs an `@`).
+        let complete_in_budget = "https://alice:hunter2";
+        assert!(complete_in_budget.len() <= PROGRESS_LINE_MAX_BYTES);
+        assert_eq!(
+            truncate_progress_line(complete_in_budget),
+            complete_in_budget,
+            "complete in-budget lines must not get truncated-boundary cleanup"
         );
 
         let mut payload = vec![b'y'; 10 * 1024];
@@ -2639,8 +2745,14 @@ mod tests {
         let budget = Arc::new(AtomicUsize::new(payload.len()));
         let truncated = Arc::new(AtomicBool::new(false));
         let mut reader: &[u8] = &payload;
-        let captured =
-            read_bounded_stream_with_progress(&mut reader, budget, truncated, context).await;
+        let captured = read_bounded_stream_with_progress(
+            &mut reader,
+            budget,
+            truncated,
+            context,
+            shell_line_config,
+        )
+        .await;
         assert_eq!(
             captured, payload,
             "progress staging must not affect captured output"
@@ -2743,6 +2855,115 @@ mod tests {
                 Duration::from_secs(30)
             ),
             Duration::from_secs(1)
+        );
+    }
+
+    #[test]
+    fn fixed_program_progress_keeps_newline_only_uncapped_staging_and_long_secret_redaction() {
+        let fixed_config = ProgressLineConfig::for_operation(ProcessOperationKind::FixedProgram);
+        assert!(!fixed_config.split_on_carriage_return);
+        assert_eq!(fixed_config.max_line_bytes, None);
+
+        // FixedProgram keeps its historical `\n`-only framing: a bare `\r` is not a delimiter.
+        let mut splitter = ProgressLineSplitter::new(fixed_config);
+        let mut staged: Vec<Vec<u8>> = Vec::new();
+        splitter.push(b"carriage\rreturn\nnext-line\n", |line| {
+            staged.push(line.to_vec())
+        });
+        assert_eq!(
+            staged,
+            vec![b"carriage\rreturn".to_vec(), b"next-line".to_vec()]
+        );
+        staged.clear();
+
+        // ... and uncapped staging so a long literal secret crossing the 4 KiB
+        // staging cap is still presented whole to `redact_sensitive_bytes`.
+        let long_secret = format!("LONGSECRET{}", "s".repeat(5_000));
+        assert!(long_secret.len() > PROGRESS_LINE_STAGING_MAX_BYTES);
+        let mut payload = b"PREFIX ".to_vec();
+        payload.extend_from_slice(long_secret.as_bytes());
+        payload.extend_from_slice(b" suffix\n");
+        splitter.push(&payload, |line| staged.push(line.to_vec()));
+        assert_eq!(staged.len(), 1);
+        assert_eq!(
+            staged[0].len(),
+            payload.len() - 1,
+            "FixedProgram staging must not be capped at 4 KiB"
+        );
+        let redacted = redact_progress_line(&staged[0], &[long_secret.as_str()], &BTreeMap::new());
+        assert!(
+            redacted.starts_with("PREFIX [REDACTED] suffix"),
+            "{redacted}"
+        );
+        assert!(!redacted.contains("LONGSECRET"));
+        let event_line = truncate_progress_line(&redacted);
+        assert!(event_line.len() <= PROGRESS_LINE_MAX_BYTES);
+        assert!(event_line.starts_with("PREFIX [REDACTED]"));
+
+        // Shells still split on `\r` and cap staging at 4 KiB.
+        let shell_config =
+            ProgressLineConfig::for_operation(ProcessOperationKind::ShellReadOnly);
+        assert!(shell_config.split_on_carriage_return);
+        assert_eq!(
+            shell_config.max_line_bytes,
+            Some(PROGRESS_LINE_STAGING_MAX_BYTES)
+        );
+        let mut shell_splitter = ProgressLineSplitter::new(shell_config);
+        let mut shell_lines: Vec<Vec<u8>> = Vec::new();
+        shell_splitter.push(b"SPIN 10%\rSPIN 100%\n", |line| {
+            shell_lines.push(line.to_vec())
+        });
+        assert_eq!(
+            shell_lines,
+            vec![b"SPIN 10%".to_vec(), b"SPIN 100%".to_vec()]
+        );
+    }
+
+    #[test]
+    fn progress_blank_lines_do_not_consume_rate_limiter_tokens() {
+        let hub = ProgramExecutionObserverHub::new();
+        let (progress_tx, mut progress_rx) = mpsc::channel(64);
+        let _guard = hub.register("exec-blank", CancellationToken::new(), progress_tx);
+        let observer = hub.observer("exec-blank").unwrap();
+        let mut context = StreamProgressContext::new(
+            "exec-blank".to_owned(),
+            ProgramOutputStream::Stdout,
+            observer,
+            Arc::new(Vec::new()),
+            BTreeMap::new(),
+            Instant::now(),
+            // No refill: exactly the initial burst of 8 tokens is available.
+            Arc::new(std::sync::Mutex::new(ProgressRateLimiter::new(
+                Instant::now(),
+                SHELL_PROGRESS_BURST_LINES,
+                Duration::from_secs(3_600),
+            ))),
+        );
+        for _ in 0..100 {
+            context.emit_line(b"   ");
+            context.emit_line(b"\x07\x08");
+            context.emit_line(b"\t ");
+        }
+        assert!(
+            progress_rx.try_recv().is_err(),
+            "blank lines must never emit progress"
+        );
+        for index in 0..8 {
+            context.emit_line(format!("line-{index}").as_bytes());
+        }
+        let mut emitted = Vec::new();
+        while let Ok(event) = progress_rx.try_recv() {
+            emitted.push(event.line_redacted().to_owned());
+        }
+        assert_eq!(
+            emitted.len(),
+            8,
+            "blank lines consumed rate-limiter tokens: {emitted:?}"
+        );
+        context.emit_line(b"line-dropped");
+        assert!(
+            progress_rx.try_recv().is_err(),
+            "the 9th non-blank line must be dropped once the burst is exhausted"
         );
     }
 }
