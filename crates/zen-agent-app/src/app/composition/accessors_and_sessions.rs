@@ -11,6 +11,11 @@ impl RuntimeArchitecture {
     ) -> Option<Arc<crate::app::program_async_manager::ProgramAsyncRunManager>> {
         self.options.program_async_manager.clone()
     }
+    pub(crate) fn shell_async_manager(
+        &self,
+    ) -> Arc<crate::app::shell_async_manager::ShellAsyncRunManager> {
+        self.options.shell_async_manager.clone()
+    }
     pub(crate) fn ops_metrics_service(
         &self,
     ) -> Arc<crate::app::services::ops_metrics::OpsMetricsService> {

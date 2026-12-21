@@ -51,7 +51,7 @@ const DRAIN_GRACE: Duration = Duration::from_secs(5);
 
 /// Terminal wakeup notice queued for the next user turn (`notify_only`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct ShellWakeupNotice {
+pub struct ShellWakeupNotice {
     pub handle_id: String,
     pub command_preview: String,
     pub cwd_relative: String,
@@ -81,7 +81,7 @@ pub(crate) fn render_shell_wakeup_notices_context(
 
 /// One redacted progress line (`stdout` or `stderr`) in a handle ring buffer.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct ShellProgressLine {
+pub struct ShellProgressLine {
     pub stream: String,
     pub elapsed_ms: u64,
     pub line: String,
@@ -89,7 +89,7 @@ pub(crate) struct ShellProgressLine {
 
 /// Terminal projection published by the background shell task.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct ShellRunTerminal {
+pub struct ShellRunTerminal {
     /// `"completed" | "failed" | "timed_out" | "interrupted"`.
     pub status: String,
     pub exit_code: Option<i32>,
@@ -160,7 +160,7 @@ pub(crate) struct ShellPollBatchSnapshot {
 
 /// Outcome of one `cancel_handle` call.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum ShellCancelOutcome {
+pub enum ShellCancelOutcome {
     /// The handle reached a terminal state (before or within the wait window).
     Terminal(ShellRunTerminal),
     /// The cancel token was signalled but the handle is still live.
@@ -169,7 +169,7 @@ pub(crate) enum ShellCancelOutcome {
 
 /// Snapshot of one session handle for listing.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct ShellHandleSummary {
+pub struct ShellHandleSummary {
     pub handle_id: String,
     pub command_preview: String,
     pub cwd_relative: String,
@@ -177,6 +177,10 @@ pub(crate) struct ShellHandleSummary {
     pub exit_code: Option<i32>,
     pub elapsed_ms: u64,
     pub completed: bool,
+    /// Newest redacted progress lines retained in the handle ring buffer.
+    pub progress_tail: Vec<ShellProgressLine>,
+    /// Offloaded output artifact id once the handle reached a terminal state.
+    pub artifact_id: Option<String>,
 }
 
 /// Terminal result published by the background task.
@@ -361,6 +365,18 @@ impl ShellAsyncRunManager {
             state: StdMutex::new(ManagerState::default()),
             shutdown_token: CancellationToken::new(),
         }
+    }
+
+    /// Returns whether `handle_id` matches `^sh_[A-Za-z0-9_-]{1,96}$`.
+    pub(crate) fn is_valid_handle_id(handle_id: &str) -> bool {
+        let Some(suffix) = handle_id.strip_prefix("sh_") else {
+            return false;
+        };
+        !suffix.is_empty()
+            && suffix.len() <= 96
+            && suffix
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
     }
 
     /// Builds a valid handle id (`^sh_[A-Za-z0-9_-]{1,96}$`) from an execution id.
@@ -801,6 +817,8 @@ impl ShellAsyncRunManager {
                     exit_code: terminal.as_ref().and_then(|terminal| terminal.exit_code),
                     elapsed_ms: elapsed_ms(entry.started_at),
                     completed: terminal.is_some(),
+                    progress_tail: progress_tail_of(&entry.shared.progress),
+                    artifact_id: terminal.and_then(|terminal| terminal.artifact_id),
                 }
             })
             .collect()

@@ -20,6 +20,10 @@ impl RuntimeServices {
         let program_async_manager = options.program_async_manager.clone().unwrap_or_else(|| {
             Arc::new(crate::app::program_async_manager::ProgramAsyncRunManager::new())
         });
+        // One lightweight shell pool is shared by the tool dispatcher
+        // (promotion/poll/cancel) and the session service (drain on interrupt),
+        // sourced from the same `Arc` the runtime accessor exposes.
+        let shell_async_manager = options.shell_async_manager.clone();
         let session = Arc::new(
             SessionService::new(SessionServiceDeps {
                 authorization_root: workspace_root.clone(),
@@ -33,6 +37,7 @@ impl RuntimeServices {
                 background_jobs: repos.core.background_jobs.clone(),
                 session_skills: session_skill_state.clone(),
                 program_async_manager: Some(program_async_manager.clone()),
+                shell_async_manager: shell_async_manager.clone(),
             })
             .with_team_identity_store(
                 options
@@ -297,6 +302,7 @@ impl RuntimeServices {
                 program_write_locks: options.program_write_locks.clone(),
                 program_observer_hub: options.program_observer_hub.clone(),
                 program_async_manager: program_async_manager.clone(),
+                shell_async_manager: shell_async_manager.clone(),
                 team_enforced: options.team_enforced || options.team_feishu.is_some(),
                 tool_hooks: options
                     .tool_hooks

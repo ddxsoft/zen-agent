@@ -92,6 +92,11 @@ pub(crate) struct ToolServiceDeps {
     /// Pool of promoted asynchronous managed-program handles (v0.30.2 §2).
     pub program_async_manager:
         Arc<crate::app::program_async_manager::ProgramAsyncRunManager>,
+    /// Pool of promoted background shell handles (v0.31.2 §3.1), shared with
+    /// `RuntimeArchitecture` and `SessionService`. Consumed by the shell
+    /// continuation dispatcher once the async promotion path is wired.
+    #[allow(dead_code)]
+    pub shell_async_manager: Arc<crate::app::shell_async_manager::ShellAsyncRunManager>,
     pub team_enforced: bool,
     pub tool_hooks: Arc<crate::app::tool_hooks::ToolHookChain>,
     pub plan_mode: Arc<crate::app::tool_hooks::PlanModeRegistry>,
@@ -172,6 +177,13 @@ impl ToolService {
     pub(crate) fn with_team_enforced_for_test(mut self, enforced: bool) -> Self {
         self.deps.team_enforced = enforced;
         self
+    }
+
+    #[cfg(test)]
+    pub(crate) fn shell_async_manager_for_test(
+        &self,
+    ) -> Arc<crate::app::shell_async_manager::ShellAsyncRunManager> {
+        self.deps.shell_async_manager.clone()
     }
 
     /// Test-only entry point over the production `native.program.poll` dispatch.

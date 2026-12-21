@@ -341,6 +341,110 @@ impl ZenAgentApp {
         Ok(manager.drain_pending_wakeups(&session.workspace_id, session_id))
     }
 
+    /// Whether this process may host background `native.shell.run` handles.
+    ///
+    /// `zen-team` stays synchronous, and only the native local backends can
+    /// supervise detached shell process trees.
+    pub async fn supports_shell_async(&self) -> bool {
+        let options = self.architecture().options();
+        if options.team_enforced || options.team_feishu.is_some() {
+            return false;
+        }
+        let Some(bridge) = options.sandbox_process_bridge.as_ref() else {
+            return false;
+        };
+        matches!(
+            bridge.backend_health().await,
+            zen_agent_domain::BackendHealth::Ready(attestation)
+                if matches!(
+                    attestation.backend(),
+                    zen_agent_domain::BackendKind::LinuxNative
+                        | zen_agent_domain::BackendKind::WindowsNative
+                )
+        )
+    }
+
+    fn ensure_shell_async_edition_allowed(&self) -> anyhow::Result<()> {
+        let options = self.architecture().options();
+        anyhow::ensure!(
+            !(options.team_enforced || options.team_feishu.is_some()),
+            "shell.team_edition_denied"
+        );
+        Ok(())
+    }
+
+    async fn shell_async_session_scope(
+        &self,
+        session_id: &str,
+    ) -> anyhow::Result<(String, String)> {
+        self.ensure_shell_async_edition_allowed()?;
+        let uuid = uuid::Uuid::parse_str(session_id)
+            .map_err(|_| anyhow::anyhow!("session.not_found"))?;
+        let normalized = uuid.to_string();
+        let session = self
+            .architecture()
+            .feedback_sessions()
+            .get_session(&zen_agent_domain::SessionId(uuid))
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("session.not_found"))?;
+        Ok((session.workspace_id, normalized))
+    }
+
+    /// Lists live and recently completed background shell handles owned by one session.
+    pub async fn list_session_shell_runs(
+        &self,
+        session_id: &str,
+    ) -> anyhow::Result<Vec<crate::app::shell_async_manager::ShellHandleSummary>> {
+        let (workspace_id, normalized) = self.shell_async_session_scope(session_id).await?;
+        Ok(self
+            .architecture()
+            .shell_async_manager()
+            .list_session_handles(&workspace_id, &normalized))
+    }
+
+    /// Gracefully cancels one background shell handle owned by the session.
+    pub async fn cancel_session_shell_run(
+        &self,
+        session_id: &str,
+        handle_id: &str,
+        wait_secs: u64,
+    ) -> anyhow::Result<crate::app::shell_async_manager::ShellCancelOutcome> {
+        self.ensure_shell_async_edition_allowed()?;
+        anyhow::ensure!(
+            crate::app::shell_async_manager::ShellAsyncRunManager::is_valid_handle_id(handle_id),
+            "shell.input_invalid"
+        );
+        let (workspace_id, normalized) = self.shell_async_session_scope(session_id).await?;
+        self.architecture()
+            .shell_async_manager()
+            .cancel_handle(&workspace_id, &normalized, handle_id, wait_secs)
+            .await
+    }
+
+    /// Cancels and drains every live background shell handle (service shutdown).
+    pub async fn shutdown_shell_async_runs(&self) -> anyhow::Result<()> {
+        self.architecture().shell_async_manager().shutdown().await
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub async fn drain_shell_wakeups_for_test(
+        &self,
+        session_id: &str,
+    ) -> anyhow::Result<Vec<crate::app::shell_async_manager::ShellWakeupNotice>> {
+        let session_uuid = uuid::Uuid::parse_str(session_id)?;
+        let session = self
+            .architecture
+            .feedback_sessions()
+            .get_session(&zen_agent_domain::SessionId(session_uuid))
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("session.not_found"))?;
+        Ok(self
+            .architecture
+            .shell_async_manager()
+            .drain_pending_wakeups(&session.workspace_id, &session_uuid.to_string()))
+    }
+
     pub(crate) fn architecture(&self) -> &RuntimeArchitecture {
         self.architecture.as_ref()
     }

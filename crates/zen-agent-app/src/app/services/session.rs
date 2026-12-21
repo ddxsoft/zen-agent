@@ -55,6 +55,8 @@ pub(crate) struct SessionServiceDeps {
     /// Drains promoted managed-program handles when the session is interrupted.
     pub program_async_manager:
         Option<Arc<crate::app::program_async_manager::ProgramAsyncRunManager>>,
+    /// Drains promoted background shell handles when the session is interrupted.
+    pub shell_async_manager: Arc<crate::app::shell_async_manager::ShellAsyncRunManager>,
 }
 
 #[derive(Clone)]
@@ -93,6 +95,12 @@ impl SessionService {
     ) -> Self {
         self.session_workspace = workspace;
         self
+    }
+    #[cfg(test)]
+    pub(crate) fn shell_async_manager_for_test(
+        &self,
+    ) -> Arc<crate::app::shell_async_manager::ShellAsyncRunManager> {
+        self.deps.shell_async_manager.clone()
     }
     pub(crate) fn with_team_identity_store(
         mut self,
@@ -419,6 +427,26 @@ impl SessionService {
                     session_id = %session_id,
                     error = %error,
                     "failed to drain managed program handles on session interrupt"
+                );
+            }
+        }
+        // Background shell handles promoted by `native.shell.run` belong to
+        // this session as well: cancel and wait (bounded) for them so a client
+        // cannot leave a detached shell running past the session's lifetime. A
+        // drain failure must not fail the interrupt itself.
+        {
+            let workspace_id = session.workspace_id.clone();
+            let session_id = session.session_id.0.to_string();
+            if let Err(error) = self
+                .deps
+                .shell_async_manager
+                .drain_session_handles(&workspace_id, &session_id)
+                .await
+            {
+                tracing::warn!(
+                    session_id = %session_id,
+                    error = %error,
+                    "failed to drain background shell handles on session interrupt"
                 );
             }
         }
@@ -944,6 +972,9 @@ mod tests {
             background_jobs: store.clone(),
             session_skills: Arc::new(SessionSkillStateService::new(store)),
             program_async_manager: None,
+            shell_async_manager: Arc::new(
+                crate::app::shell_async_manager::ShellAsyncRunManager::new(),
+            ),
         });
 
         let listed = service.queries().list_sessions(10, None).await?;

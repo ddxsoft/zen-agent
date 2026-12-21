@@ -1937,6 +1937,13 @@ where
     if let Some(guard) = workbench_guard.take() {
         guard.cleanup();
     }
+    if let Err(error) = app_for_shutdown_release.shutdown_shell_async_runs().await {
+        tracing::warn!(
+            reason_code = "shell.async_shutdown_unterminated",
+            error = %error,
+            "failed to drain background shell handles during service shutdown"
+        );
+    }
     scheduler_stop_for_shutdown.stop();
     if let Some(feedback) = &feedback_for_shutdown {
         if feedback.shutdown().await.is_err() {

@@ -199,6 +199,11 @@ pub(crate) struct RuntimeOptions {
     /// manager owned by the runtime services.
     pub program_async_manager:
         Option<Arc<crate::app::program_async_manager::ProgramAsyncRunManager>>,
+    /// Process-wide pool of lightweight promoted shell handles (v0.31.2 §3.1).
+    /// Initialized once by `Default` so the runtime accessor, `SessionService`,
+    /// and `ToolService` all share a single instance. Independent from the
+    /// managed-program pool and never persisted to SQLite.
+    pub shell_async_manager: Arc<crate::app::shell_async_manager::ShellAsyncRunManager>,
     pub credential_pool: Option<Arc<dyn CredentialPoolPort>>,
     pub mcp_client: Option<Arc<dyn McpClientPort>>,
     pub mcp_operator_store: Option<Arc<dyn McpOperatorStorePort>>,

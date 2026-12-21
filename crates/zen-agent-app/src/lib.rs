@@ -310,6 +310,10 @@ pub use app::program_async_manager::{
     AsyncWakeupNotice, ClosureProgramAutoResumeHook, ProgramAutoResumeHook,
     ProgramAutoResumeRequest,
 };
+pub use app::shell_async_manager::{
+    ShellCancelOutcome, ShellHandleSummary, ShellProgressLine, ShellRunTerminal,
+    ShellWakeupNotice,
+};
 pub use app::recall_rollout::{
     resolve_recall_runtime_decision, RecallProductionPath, RecallRuntimeDecision,
     RecallRuntimeDecisionReason, RECALL_PROMOTION_CORPUS_DIGEST, RECALL_PROMOTION_POLICY_DIGEST,
