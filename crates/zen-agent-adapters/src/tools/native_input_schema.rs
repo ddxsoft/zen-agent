@@ -183,6 +183,113 @@ pub fn shell_output_read_input_schema() -> Result<ToolInputSchema> {
     }))
 }
 
+/// Builds the model schema for `native.shell.run`, the bounded non-interactive
+/// local shell runner. Migrated to `from_json_schema` so `timeout_secs` and
+/// `wait_secs` carry explicit numeric bounds; the existing string fields keep
+/// their historical optional/required shape.
+pub fn shell_run_input_schema() -> Result<ToolInputSchema> {
+    ToolInputSchema::from_json_schema(json!({
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["command"],
+        "properties": {
+            "command": {
+                "type": "string",
+                "description": "Bounded non-interactive shell command to run inside the isolated workspace."
+            },
+            "repeat_reason": {
+                "type": "string",
+                "description": "Required when intentionally repeating an identical write command in the same task."
+            },
+            "workspace_files": {
+                "type": "string",
+                "description": "Relative workspace files the command may read, shell-quoted for names with spaces; empty string only when no workspace files are needed."
+            },
+            "cwd_relative": {
+                "type": "string",
+                "description": "Optional subdirectory inside the authorized workspace; absolute paths, \"..\", backslashes and links are rejected."
+            },
+            "timeout_secs": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 600,
+                "description": "Optional wall-clock timeout in seconds (default 120, max 600). Values other than 120 are shown on the approval card and bound into the action digest. wait_secs and timeout_secs above 120 are accepted only for zen-personal native local execution (LocalInteractive/Acp); zen-team and Docker reject them."
+            },
+            "wait_secs": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 60,
+                "description": "Optional foreground wait budget in seconds (0..=60). When set, a run that outlives this window is promoted to a background shell handle; 0 promotes immediately. Accepted only for zen-personal native local execution (LocalInteractive/Acp); zen-team and Docker reject it."
+            }
+        }
+    }))
+}
+
+/// Builds the model schema for `native.shell.poll`, the bounded waiter over one
+/// background shell handle (or up to four via `handle_ids`) promoted by the
+/// calling session's `native.shell.run`.
+pub fn shell_poll_input_schema() -> Result<ToolInputSchema> {
+    ToolInputSchema::from_json_schema(json!({
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+            "handle_id": {
+                "type": "string",
+                "minLength": 4,
+                "maxLength": 99,
+                "pattern": "^sh_[A-Za-z0-9_-]{1,96}$",
+                "description": "Background shell handle id returned by a promoted native.shell.run call. Provide exactly one of handle_id or handle_ids."
+            },
+            "handle_ids": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 4,
+                "uniqueItems": true,
+                "items": {
+                    "type": "string",
+                    "minLength": 4,
+                    "maxLength": 99,
+                    "pattern": "^sh_[A-Za-z0-9_-]{1,96}$"
+                },
+                "description": "One to four unique background shell handle ids to wait on; returns as soon as any handle reaches a terminal state. Provide exactly one of handle_id or handle_ids."
+            },
+            "wait_secs": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 30,
+                "default": 10,
+                "description": "Foreground wait budget in seconds. 0 uses the minimum anti-busy-loop window and may report throttled."
+            }
+        }
+    }))
+}
+
+/// Builds the model schema for `native.shell.cancel`, the idempotent graceful
+/// interrupt for one background shell handle owned by the calling session.
+pub fn shell_cancel_input_schema() -> Result<ToolInputSchema> {
+    ToolInputSchema::from_json_schema(json!({
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["handle_id"],
+        "properties": {
+            "handle_id": {
+                "type": "string",
+                "minLength": 4,
+                "maxLength": 99,
+                "pattern": "^sh_[A-Za-z0-9_-]{1,96}$",
+                "description": "Background shell handle id to interrupt gracefully."
+            },
+            "wait_secs": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 10,
+                "default": 5,
+                "description": "Bounded wait in seconds for the terminal result to be recorded before returning; 0 returns promptly with status cancelling."
+            }
+        }
+    }))
+}
+
 /// Builds the model schema for `native.program.poll`, the bounded waiter over
 /// one managed asynchronous program handle (or up to four via `handle_ids`)
 /// owned by the calling session.
@@ -349,6 +456,156 @@ mod tests {
                 "stream": "stdout",
                 "limit_bytes": 32769
             })
+        ));
+    }
+
+    #[test]
+    fn shell_run_input_schema_bounds_timeout_and_wait_secs() {
+        let schema = shell_run_input_schema().expect("schema");
+        let raw = schema.raw_json_schema.as_ref().expect("raw json schema");
+        assert_eq!(raw["type"], "object");
+        assert_eq!(raw["additionalProperties"], serde_json::json!(false));
+        assert_eq!(raw["required"], serde_json::json!(["command"]));
+        for existing in [
+            "command",
+            "repeat_reason",
+            "workspace_files",
+            "cwd_relative",
+        ] {
+            assert_eq!(
+                raw["properties"][existing]["type"], "string",
+                "{existing} must keep its string property"
+            );
+        }
+        assert_eq!(raw["properties"]["timeout_secs"]["type"], "integer");
+        assert_eq!(raw["properties"]["timeout_secs"]["minimum"], 1);
+        assert_eq!(raw["properties"]["timeout_secs"]["maximum"], 600);
+        assert_eq!(raw["properties"]["wait_secs"]["type"], "integer");
+        assert_eq!(raw["properties"]["wait_secs"]["minimum"], 0);
+        assert_eq!(raw["properties"]["wait_secs"]["maximum"], 60);
+        assert!(validate(
+            &schema,
+            serde_json::json!({"command": "cargo test", "timeout_secs": 600, "wait_secs": 60})
+        ));
+        assert!(validate(
+            &schema,
+            serde_json::json!({"command": "cargo test"})
+        ));
+        assert!(!validate(
+            &schema,
+            serde_json::json!({"command": "x", "timeout_secs": 0})
+        ));
+        assert!(!validate(
+            &schema,
+            serde_json::json!({"command": "x", "timeout_secs": 601})
+        ));
+        assert!(!validate(
+            &schema,
+            serde_json::json!({"command": "x", "wait_secs": 61})
+        ));
+        assert!(!validate(
+            &schema,
+            serde_json::json!({"command": "x", "extra": 1})
+        ));
+        assert!(!validate(&schema, serde_json::json!({})));
+    }
+
+    #[test]
+    fn shell_poll_input_schema_enforces_handle_pattern_and_wait_bounds() {
+        let schema = shell_poll_input_schema().expect("schema");
+        let raw = schema.raw_json_schema.as_ref().expect("raw json schema");
+        assert_eq!(raw["type"], "object");
+        assert_eq!(raw["additionalProperties"], serde_json::json!(false));
+        assert_eq!(
+            raw["properties"]["handle_id"]["pattern"],
+            "^sh_[A-Za-z0-9_-]{1,96}$"
+        );
+        assert_eq!(
+            raw["properties"]["handle_ids"]["items"]["pattern"],
+            "^sh_[A-Za-z0-9_-]{1,96}$"
+        );
+        assert_eq!(raw["properties"]["handle_ids"]["minItems"], 1);
+        assert_eq!(raw["properties"]["handle_ids"]["maxItems"], 4);
+        assert_eq!(
+            raw["properties"]["handle_ids"]["uniqueItems"],
+            serde_json::json!(true)
+        );
+        assert_eq!(raw["properties"]["wait_secs"]["type"], "integer");
+        assert_eq!(raw["properties"]["wait_secs"]["minimum"], 0);
+        assert_eq!(raw["properties"]["wait_secs"]["maximum"], 30);
+        assert_eq!(raw["properties"]["wait_secs"]["default"], 10);
+        assert!(validate(
+            &schema,
+            serde_json::json!({"handle_id": "sh_abc-1_2"})
+        ));
+        assert!(validate(
+            &schema,
+            serde_json::json!({"handle_ids": ["sh_a", "sh_b"], "wait_secs": 30})
+        ));
+        assert!(!validate(
+            &schema,
+            serde_json::json!({"handle_id": "run_abc"})
+        ));
+        assert!(!validate(&schema, serde_json::json!({"handle_id": "sh_"})));
+        assert!(!validate(
+            &schema,
+            serde_json::json!({"handle_id": "sh_a.b"})
+        ));
+        assert!(!validate(&schema, serde_json::json!({"handle_ids": []})));
+        assert!(!validate(
+            &schema,
+            serde_json::json!({"handle_ids": ["sh_a", "sh_a"]})
+        ));
+        assert!(!validate(
+            &schema,
+            serde_json::json!({"handle_ids": ["sh_a", "sh_b", "sh_c", "sh_d", "sh_e"]})
+        ));
+        assert!(!validate(
+            &schema,
+            serde_json::json!({"handle_id": "sh_a", "wait_secs": 31})
+        ));
+        assert!(!validate(
+            &schema,
+            serde_json::json!({"handle_id": "sh_a", "extra": 1})
+        ));
+    }
+
+    #[test]
+    fn shell_cancel_input_schema_requires_handle_id_and_bounds_wait() {
+        let schema = shell_cancel_input_schema().expect("schema");
+        let raw = schema.raw_json_schema.as_ref().expect("raw json schema");
+        assert_eq!(raw["type"], "object");
+        assert_eq!(raw["additionalProperties"], serde_json::json!(false));
+        assert_eq!(raw["required"], serde_json::json!(["handle_id"]));
+        assert_eq!(
+            raw["properties"]["handle_id"]["pattern"],
+            "^sh_[A-Za-z0-9_-]{1,96}$"
+        );
+        assert_eq!(raw["properties"]["wait_secs"]["type"], "integer");
+        assert_eq!(raw["properties"]["wait_secs"]["minimum"], 0);
+        assert_eq!(raw["properties"]["wait_secs"]["maximum"], 10);
+        assert_eq!(raw["properties"]["wait_secs"]["default"], 5);
+        assert!(validate(
+            &schema,
+            serde_json::json!({"handle_id": "sh_abc-1_2"})
+        ));
+        assert!(validate(
+            &schema,
+            serde_json::json!({"handle_id": "sh_abc", "wait_secs": 10})
+        ));
+        assert!(!validate(&schema, serde_json::json!({})));
+        assert!(!validate(
+            &schema,
+            serde_json::json!({"handle_id": "run_abc"})
+        ));
+        assert!(!validate(&schema, serde_json::json!({"handle_id": "sh_"})));
+        assert!(!validate(
+            &schema,
+            serde_json::json!({"handle_id": "sh_abc", "wait_secs": 11})
+        ));
+        assert!(!validate(
+            &schema,
+            serde_json::json!({"handle_id": "sh_abc", "extra": 1})
         ));
     }
 }

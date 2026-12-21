@@ -62,14 +62,13 @@ fn builtin_risk(mut tool: ToolSpec) -> ToolSpec {
         | "skill.recommend" | "skill.preview" | "skill.read_reference" | "ask_user_question" | "plan.submit"
         | "native.agent.list" | "native.agent.wait" | "native.agent.result"
         | "native.program.output_read" | "native.program.poll"
-        | "native.shell.output_read" => Some(Risk::ReadWorkspace),
+        | "native.shell.output_read" | "native.shell.poll" => Some(Risk::ReadWorkspace),
         "native.fs.write" | "native.fs.edit" | "native.fs.patch" | "knowledge.feedback"
         | "workspace.deliver_artifact" | "workspace.save_artifact"
         | "repository.prepare_publish" | "todo.write" | "native.agent.spawn"
         | "native.agent.cancel" => Some(Risk::WriteWorkspace),
-        "native.shell.run" | "native.program.run" | "native.program.cancel" => {
-            Some(Risk::ExecuteProcess)
-        }
+        "native.shell.run" | "native.program.run" | "native.program.cancel"
+        | "native.shell.cancel" => Some(Risk::ExecuteProcess),
         "native.web.search" | "native.web.fetch" | "workspace.publish_document"
         | "repository.publish_branch" => Some(Risk::ExternalMutation),
         _ => tool.risk_class,
@@ -476,15 +475,9 @@ impl StaticNativeToolRegistry {
                 .with_default_compaction_rule("filesystem_grep_summary"),
                 ToolSpec::native(
                     "native.shell.run",
-                    "Run a bounded non-interactive shell command in an isolated /workspace snapshot. Host absolute paths are unavailable. For large workspaces, workspace_files is required: list every relative file the command may read, including script imports and data, using shell quoting for names with spaces. Set workspace_files to an empty string only when no workspace files are needed. A successful identical command in the same task is not run twice unless repeat_reason explains why a fresh run is needed; each fresh run requires approval. Optional cwd_relative selects a subdirectory inside the authorized workspace; absolute paths, \"..\", backslashes and links are rejected.",
-                    ToolInputSchema::object_with_optional(
-                        vec![("command".to_owned(), "string".to_owned())],
-                        vec![
-                            ("repeat_reason".to_owned(), "string".to_owned()),
-                            ("workspace_files".to_owned(), "string".to_owned()),
-                            ("cwd_relative".to_owned(), "string".to_owned()),
-                        ],
-                    ),
+                    "Run a bounded non-interactive shell command in an isolated /workspace snapshot. Host absolute paths are unavailable. For large workspaces, workspace_files is required: list every relative file the command may read, including script imports and data, using shell quoting for names with spaces. Set workspace_files to an empty string only when no workspace files are needed. A successful identical command in the same task is not run twice unless repeat_reason explains why a fresh run is needed; each fresh run requires approval. Optional cwd_relative selects a subdirectory inside the authorized workspace; absolute paths, \"..\", backslashes and links are rejected. Optional timeout_secs (1..=600, default 120) bounds wall-clock time; optional wait_secs (0..=60) promotes runs that outlive the wait window to a background handle for native.shell.poll/cancel. wait_secs and timeout_secs above 120 are accepted only for zen-personal native local execution (LocalInteractive/Acp); zen-team and Docker reject them.",
+                    super::native_input_schema::shell_run_input_schema()
+                        .expect("static native shell schema"),
                 )
                 .with_category(ToolCategory::Shell)
                 .with_permission_level(ToolPermissionLevel::Execute)
@@ -955,6 +948,42 @@ pub fn shell_output_read_tool() -> ToolSpec {
     )
 }
 
+pub fn shell_poll_tool() -> ToolSpec {
+    let schema = super::native_input_schema::shell_poll_input_schema()
+        .expect("static shell poll schema");
+    builtin_risk(
+        ToolSpec::native(
+            "native.shell.poll",
+            "Wait for, and read the progress or terminal result of, a background shell handle promoted by this session's native.shell.run.",
+            schema,
+        )
+        .with_category(ToolCategory::Shell)
+        .with_permission_level(ToolPermissionLevel::Read)
+        .with_toolset("shell")
+        .with_max_result_bytes(Some(64 * 1024))
+        .with_default_compaction_rule("shell_async_control_envelope")
+        .with_availability(ToolAvailability::Available),
+    )
+}
+
+pub fn shell_cancel_tool() -> ToolSpec {
+    let schema = super::native_input_schema::shell_cancel_input_schema()
+        .expect("static shell cancel schema");
+    builtin_risk(
+        ToolSpec::native(
+            "native.shell.cancel",
+            "Gracefully interrupt a background shell handle owned by this session and wait (bounded) for its terminal result.",
+            schema,
+        )
+        .with_category(ToolCategory::Shell)
+        .with_permission_level(ToolPermissionLevel::Execute)
+        .with_toolset("shell")
+        .with_max_result_bytes(Some(64 * 1024))
+        .with_default_compaction_rule("shell_async_control_envelope")
+        .with_availability(ToolAvailability::Available),
+    )
+}
+
 pub fn fixed_program_tools(
     programs: &[zen_agent_domain::ProgramRegistration],
 ) -> ToolRegistrySource {
@@ -1054,4 +1083,67 @@ fn is_registry_candidate_state(state: ExecutableSourceState) -> bool {
             | ExecutableSourceState::ApprovalRequired
             | ExecutableSourceState::Degraded
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn shell_async_control_tools_are_registered_with_expected_classification() {
+        let poll = shell_poll_tool();
+        assert_eq!(poll.name, "native.shell.poll");
+        assert_eq!(poll.risk_class, Some(ToolRiskClass::ReadWorkspace));
+        assert_eq!(poll.permission_level, ToolPermissionLevel::Read);
+        assert_eq!(poll.category, ToolCategory::Shell);
+        assert_eq!(poll.toolset, "shell");
+        assert_eq!(poll.availability, ToolAvailability::Available);
+        assert_eq!(poll.default_compaction_rule, "shell_async_control_envelope");
+        let poll_raw = poll
+            .input_schema
+            .raw_json_schema
+            .as_ref()
+            .expect("raw schema");
+        assert_eq!(poll_raw["additionalProperties"], json!(false));
+
+        let cancel = shell_cancel_tool();
+        assert_eq!(cancel.name, "native.shell.cancel");
+        assert_eq!(cancel.risk_class, Some(ToolRiskClass::ExecuteProcess));
+        assert_eq!(cancel.permission_level, ToolPermissionLevel::Execute);
+        assert_eq!(cancel.category, ToolCategory::Shell);
+        assert_eq!(cancel.toolset, "shell");
+        assert_eq!(cancel.availability, ToolAvailability::Available);
+        assert_eq!(
+            cancel.default_compaction_rule,
+            "shell_async_control_envelope"
+        );
+        let cancel_raw = cancel
+            .input_schema
+            .raw_json_schema
+            .as_ref()
+            .expect("raw schema");
+        assert_eq!(cancel_raw["additionalProperties"], json!(false));
+        assert_eq!(cancel_raw["required"], json!(["handle_id"]));
+    }
+
+    #[test]
+    fn native_shell_run_uses_bounded_json_schema() {
+        let registry = StaticNativeToolRegistry::for_v0_5_5_m2().into_source();
+        let shell = registry
+            .tools
+            .iter()
+            .find(|tool| tool.name == "native.shell.run")
+            .expect("native.shell.run");
+        assert_eq!(shell.risk_class, Some(ToolRiskClass::ExecuteProcess));
+        assert!(shell.input_schema.requires_field("command"));
+        let raw = shell
+            .input_schema
+            .raw_json_schema
+            .as_ref()
+            .expect("raw schema");
+        assert_eq!(raw["additionalProperties"], json!(false));
+        assert_eq!(raw["properties"]["timeout_secs"]["maximum"], 600);
+        assert_eq!(raw["properties"]["wait_secs"]["maximum"], 60);
+    }
 }

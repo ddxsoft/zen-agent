@@ -108,6 +108,22 @@ impl PolicyEvaluatorPort for StaticPersonalPolicyEvaluator {
                 "read redacted shell output",
                 "WORKSPACE_READ",
             ),
+            // Polling only observes a background shell handle owned by the
+            // calling session: it is a read-only workspace observation and
+            // never spawns a process.
+            "native.shell.poll" => PolicyDecision::allow_with_sandbox(
+                &request.tool_name,
+                "poll a background shell handle owned by this session",
+                "WORKSPACE_READ",
+            ),
+            // Cancel only signals an idempotent graceful interrupt to a handle
+            // the same session already owns, so it rides the shell sandbox
+            // without a second approval prompt.
+            "native.shell.cancel" => PolicyDecision::allow_with_sandbox(
+                &request.tool_name,
+                "gracefully interrupt a background shell handle owned by this session",
+                "WORKSPACE_SHELL",
+            ),
             "native.program.run" => PolicyDecision::require_approval_with_sandbox(
                 &request.tool_name,
                 "managed local fixed program",
@@ -190,5 +206,30 @@ impl PolicyEvaluatorPort for StaticPersonalPolicyEvaluator {
             estimated_tool_units: request.estimated_tool_units,
             ..decision
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn request(tool_name: &str) -> ToolPolicyRequest {
+        ToolPolicyRequest::for_tool("workspace-1", "session-1", "task-1", tool_name, 1)
+    }
+
+    #[tokio::test]
+    async fn static_personal_policy_allows_shell_poll_and_cancel() -> Result<()> {
+        let evaluator = StaticPersonalPolicyEvaluator::new();
+        let poll = evaluator
+            .evaluate_tool_request(request("native.shell.poll"))
+            .await?;
+        assert_eq!(poll.outcome, PolicyDecisionOutcome::Allow);
+        assert_eq!(poll.sandbox_profile_name, "WORKSPACE_READ");
+        let cancel = evaluator
+            .evaluate_tool_request(request("native.shell.cancel"))
+            .await?;
+        assert_eq!(cancel.outcome, PolicyDecisionOutcome::Allow);
+        assert_eq!(cancel.sandbox_profile_name, "WORKSPACE_SHELL");
+        Ok(())
     }
 }

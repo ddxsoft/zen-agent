@@ -171,6 +171,8 @@ impl PolicyEvaluatorPort for TomlRiskPolicyEvaluator {
                 | "native.program.poll"
                 | "native.program.cancel"
                 | "native.shell.output_read"
+                | "native.shell.poll"
+                | "native.shell.cancel"
         ) {
             return Ok(self.denied(&request, "program.team_edition_denied"));
         }
@@ -257,5 +259,46 @@ impl PolicyEvaluatorPort for TomlRiskPolicyEvaluator {
         decision.approval_mode = Some(mode);
         decision.policy_revision = Some(self.revision.clone());
         Ok(decision)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use zen_agent_domain::{ToolInputSchema, ToolSpec};
+
+    const POLICY: &str = include_str!("../../../../packaging/policies/team-risk-policy.toml");
+
+    fn tool(name: &str, risk: ToolRiskClass) -> ToolSpec {
+        ToolSpec::native(
+            name,
+            "registered test tool",
+            ToolInputSchema::object(vec![("input".into(), "string".into())]),
+        )
+        .with_risk_class(risk)
+    }
+
+    #[tokio::test]
+    async fn toml_risk_policy_hard_denies_shell_poll_and_cancel() -> Result<()> {
+        let tools = vec![
+            tool("native.shell.poll", ToolRiskClass::ReadWorkspace),
+            tool("native.shell.cancel", ToolRiskClass::ExecuteProcess),
+            tool(
+                "workspace.publish_document",
+                ToolRiskClass::ExternalMutation,
+            ),
+        ];
+        let policy = TomlRiskPolicyEvaluator::from_toml(POLICY, &tools)?;
+        for (index, name) in [
+            (0usize, "native.shell.poll"),
+            (1usize, "native.shell.cancel"),
+        ] {
+            let mut req = ToolPolicyRequest::test_tool(name).with_registered_tool(&tools[index]);
+            req.execution_config_digest = Some("a".repeat(64));
+            let decision = policy.evaluate_tool_request(req).await?;
+            assert_eq!(decision.outcome, PolicyDecisionOutcome::Deny);
+            assert_eq!(decision.reason, "program.team_edition_denied");
+        }
+        Ok(())
     }
 }

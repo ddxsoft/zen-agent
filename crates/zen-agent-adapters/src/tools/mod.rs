@@ -32,7 +32,8 @@ pub use native_and_legacy_tool_executor::NativeAndLegacyToolExecutor;
 pub use native_input_schema::{
     fixed_program_cancel_input_schema, fixed_program_input_schema,
     fixed_program_output_read_input_schema, fixed_program_poll_input_schema,
-    native_tool_input_schema, shell_output_read_input_schema,
+    native_tool_input_schema, shell_cancel_input_schema, shell_output_read_input_schema,
+    shell_poll_input_schema, shell_run_input_schema,
 };
 pub use native_tool_executor::{
     classify_glob_pattern, classify_shell_command, classify_workspace_path, NativeToolExecutor,
@@ -52,8 +53,8 @@ pub use readonly_git_staging::{
 };
 pub use registry::{
     fixed_program_tools, local_plugin_executable_registry_source_from_snapshot,
-    local_skill_executable_registry_source_from_snapshot, shell_output_read_tool,
-    CompositeToolRegistry, LegacyCompatToolRegistry, StaticNativeToolRegistry, StaticToolRegistry,
-    ToolRegistrySource,
+    local_skill_executable_registry_source_from_snapshot, shell_cancel_tool,
+    shell_output_read_tool, shell_poll_tool, CompositeToolRegistry, LegacyCompatToolRegistry,
+    StaticNativeToolRegistry, StaticToolRegistry, ToolRegistrySource,
 };
 pub use stub_tool_executor::StubToolExecutor;
