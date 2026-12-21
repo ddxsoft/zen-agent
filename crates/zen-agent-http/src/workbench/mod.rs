@@ -282,6 +282,14 @@ pub fn router(state: WorkbenchState) -> Router {
             get(ops::list_program_runs),
         )
         .route(
+            "/api/workbench/v1/sessions/:id/shell-runs",
+            get(ops::list_shell_runs),
+        )
+        .route(
+            "/api/workbench/v1/sessions/:id/shell-runs/:handle_id/cancel",
+            post(ops::cancel_shell_run),
+        )
+        .route(
             "/api/workbench/v1/sessions/:id/output-artifacts/:artifact_id",
             get(ops::read_output_artifact),
         )

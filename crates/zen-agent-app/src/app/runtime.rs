@@ -445,6 +445,71 @@ impl ZenAgentApp {
             .drain_pending_wakeups(&session.workspace_id, &session_uuid.to_string()))
     }
 
+    /// Registers one background shell handle owned by `session_id` without
+    /// spawning a real child process.
+    ///
+    /// `terminal = Some(..)` publishes a completed tombstone immediately;
+    /// `terminal = None` keeps the handle live until its cancel token fires,
+    /// then publishes an `"interrupted"` terminal projection with an
+    /// `artifact_<handle_id>` artifact id.
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub async fn register_shell_handle_for_test(
+        &self,
+        session_id: &str,
+        handle_id: &str,
+        command_preview: &str,
+        cwd_relative: &str,
+        progress_tail: Vec<crate::ShellProgressLine>,
+        terminal: Option<crate::ShellRunTerminal>,
+    ) -> anyhow::Result<()> {
+        let session_uuid = uuid::Uuid::parse_str(session_id)?;
+        let normalized = session_uuid.to_string();
+        let session = self
+            .architecture
+            .feedback_sessions()
+            .get_session(&zen_agent_domain::SessionId(session_uuid))
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("session.not_found"))?;
+        let manager = self.architecture.shell_async_manager();
+        let reservation = manager.try_reserve_slot(&session.workspace_id, &normalized)?;
+        let runtime = manager.register_handle(
+            reservation,
+            crate::app::shell_async_manager::ShellRunSpec {
+                workspace_id: session.workspace_id.clone(),
+                session_id: normalized,
+                handle_id: handle_id.to_owned(),
+                command_preview: command_preview.to_owned(),
+                cwd_relative: cwd_relative.to_owned(),
+                started_at: std::time::Instant::now(),
+                timeout: None,
+            },
+        )?;
+        for line in progress_tail {
+            runtime.record_progress(&line.stream, line.elapsed_ms, &line.line);
+        }
+        match terminal {
+            Some(terminal) => runtime.complete(terminal),
+            None => {
+                tokio::spawn(async move {
+                    let _abandon_guard = runtime.abandon_guard();
+                    runtime.cancel_token().cancelled().await;
+                    let handle_id = runtime.handle_id().to_owned();
+                    runtime.complete(crate::app::shell_async_manager::ShellRunTerminal {
+                        status: "interrupted".to_owned(),
+                        exit_code: None,
+                        elapsed_ms: 1,
+                        stdout: String::new(),
+                        stderr: String::new(),
+                        artifact_id: Some(format!("artifact_{handle_id}")),
+                        error: None,
+                    });
+                });
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn architecture(&self) -> &RuntimeArchitecture {
         self.architecture.as_ref()
     }

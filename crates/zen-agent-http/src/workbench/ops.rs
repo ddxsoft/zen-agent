@@ -7,13 +7,20 @@ use axum::{
     },
     Json,
 };
+use serde::Deserialize;
 use serde_json::{json, Value};
+use zen_agent_app::{ShellCancelOutcome, ShellHandleSummary};
 use zen_agent_domain::{OpsMetricsFilter, ProgramOutputStream};
 use zen_agent_ports::ProgramRunListFilter;
 
-use super::{error::WorkbenchApiError, sessions::require_session, WorkbenchState};
+use super::{
+    error::{WorkbenchApiError, WorkbenchOptionalJson},
+    sessions::require_session,
+    WorkbenchState,
+};
 
 const WORKBENCH_SCHEMA_VERSION: &str = "zen.workbench/v1";
+const DEFAULT_SHELL_CANCEL_WAIT_SECS: u64 = 5;
 
 fn parse_query(
     params: Vec<(String, String)>,
@@ -50,6 +57,56 @@ fn map_program_error(error: impl std::fmt::Display) -> WorkbenchApiError {
         tracing::warn!(reason = %message, "workbench operations request failed");
         WorkbenchApiError::unavailable()
     }
+}
+
+fn map_shell_error(error: impl std::fmt::Display) -> WorkbenchApiError {
+    let message = error.to_string();
+    let code = message.split(':').next().unwrap_or(&message).trim();
+    match code {
+        "shell.team_edition_denied" => {
+            WorkbenchApiError::forbidden("workbench feature requires zen-personal")
+        }
+        "shell.handle_not_found" | "shell.async_handle_lost" | "session.not_found" => {
+            WorkbenchApiError::not_found()
+        }
+        "shell.input_invalid" => WorkbenchApiError::invalid_input(),
+        _ => {
+            tracing::warn!(reason = %message, "workbench shell runs request failed");
+            WorkbenchApiError::unavailable()
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct CancelShellRunBody {
+    #[serde(default)]
+    wait_secs: Option<u64>,
+}
+
+fn shell_run_summary_json(summary: &ShellHandleSummary) -> Value {
+    json!({
+        "handle_id": summary.handle_id,
+        "command_preview": summary.command_preview,
+        "cwd_relative": summary.cwd_relative,
+        "status": summary.status,
+        "exit_code": summary.exit_code,
+        "elapsed_ms": summary.elapsed_ms,
+        "completed": summary.completed,
+        "progress_tail": summary
+            .progress_tail
+            .iter()
+            .map(|line| {
+                json!({
+                    "stream": line.stream,
+                    "elapsed_ms": line.elapsed_ms,
+                    "line": line.line,
+                })
+            })
+            .collect::<Vec<_>>(),
+        "artifact_id": summary.artifact_id,
+        "content_trust": "untrusted_external_tool_output",
+    })
 }
 
 pub(crate) async fn list_programs(
@@ -178,6 +235,75 @@ pub(crate) async fn list_program_runs(
     })))
 }
 
+pub(crate) async fn list_shell_runs(
+    State(state): State<WorkbenchState>,
+    path: Result<Path<String>, PathRejection>,
+) -> Result<Json<Value>, WorkbenchApiError> {
+    let Path(session_id) = path.map_err(|_| WorkbenchApiError::invalid_input())?;
+    let (uuid, _) = require_session(&state, &session_id).await?;
+    let canonical_session_id = uuid.to_string();
+    let summaries = state
+        .app
+        .list_session_shell_runs(&canonical_session_id)
+        .await
+        .map_err(map_shell_error)?;
+    let mut active = Vec::new();
+    let mut recent_completed = Vec::new();
+    for summary in &summaries {
+        let item = shell_run_summary_json(summary);
+        if summary.completed {
+            recent_completed.push(item);
+        } else {
+            active.push(item);
+        }
+    }
+    Ok(Json(json!({
+        "schema_version": WORKBENCH_SCHEMA_VERSION,
+        "session_id": canonical_session_id,
+        "active": active,
+        "recent_completed": recent_completed,
+    })))
+}
+
+pub(crate) async fn cancel_shell_run(
+    State(state): State<WorkbenchState>,
+    path: Result<Path<(String, String)>, PathRejection>,
+    WorkbenchOptionalJson(body): WorkbenchOptionalJson<CancelShellRunBody>,
+) -> Result<Json<Value>, WorkbenchApiError> {
+    let Path((session_id, handle_id)) = path.map_err(|_| WorkbenchApiError::invalid_input())?;
+    let (uuid, _) = require_session(&state, &session_id).await?;
+    let wait_secs = body
+        .and_then(|body| body.wait_secs)
+        .unwrap_or(DEFAULT_SHELL_CANCEL_WAIT_SECS);
+    let canonical_session_id = uuid.to_string();
+    let outcome = state
+        .app
+        .cancel_session_shell_run(&canonical_session_id, &handle_id, wait_secs)
+        .await
+        .map_err(map_shell_error)?;
+    let (status, exit_code, elapsed_ms, artifact_id) = match outcome {
+        ShellCancelOutcome::Terminal(terminal) => (
+            terminal.status,
+            terminal.exit_code,
+            terminal.elapsed_ms,
+            terminal.artifact_id,
+        ),
+        ShellCancelOutcome::Cancelling { elapsed_ms } => {
+            ("cancelling".to_owned(), None, elapsed_ms, None)
+        }
+    };
+    Ok(Json(json!({
+        "schema_version": WORKBENCH_SCHEMA_VERSION,
+        "session_id": canonical_session_id,
+        "handle_id": handle_id,
+        "status": status,
+        "exit_code": exit_code,
+        "elapsed_ms": elapsed_ms,
+        "artifact_id": artifact_id,
+        "content_trust": "untrusted_external_tool_output",
+    })))
+}
+
 pub(crate) async fn read_output_artifact(
     State(state): State<WorkbenchState>,
     path: Result<Path<(String, String)>, PathRejection>,
@@ -290,10 +416,11 @@ mod tests {
     use serde_json::json;
     use sha2::{Digest, Sha256};
     use zen_agent_adapters::LocalProgramOutputArtifactStore;
+    use zen_agent_app::{RuntimeBuilder, ShellProgressLine, ShellRunTerminal};
     use zen_agent_ports::{ProgramOutputArtifactPort, StoreProgramOutputCommand};
 
     use super::super::test_support::{
-        call, fixture_with_profile_setup, fixture_with_shell_approval,
+        call, fixture, fixture_with_profile_setup, fixture_with_shell_approval, router_for_app,
     };
 
     async fn create_session(router: &axum::Router, title: &str) -> (String, String) {
@@ -631,5 +758,335 @@ mod tests {
         assert!(!rendered.contains(marker));
         let profile_dir = dir.path().join("profile");
         assert!(!rendered.contains(&profile_dir.to_string_lossy().into_owned()));
+    }
+
+    async fn team_router() -> (axum::Router, zen_agent_app::ZenAgentApp, tempfile::TempDir) {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let team_db = dir.path().join("team/runtime.sqlite3");
+        std::fs::create_dir_all(team_db.parent().expect("team db parent")).expect("db dir");
+        let team_policy = dir.path().join("team-risk-policy.toml");
+        std::fs::write(
+            &team_policy,
+            "schema_revision = 1\n\n[risk]\nread_workspace = \"allow\"\nwrite_workspace = \"allow\"\nexecute_process = \"approve_session\"\nexternal_mutation = \"approve_once\"\nsensitive_shared = \"approve_maintainer\"\n",
+        )
+        .expect("team risk policy");
+        let team_url = format!(
+            "sqlite://{}",
+            team_db.to_string_lossy().replace('\\', "/")
+        );
+        let team_workspace = dir.path().join("team-workspace");
+        std::fs::create_dir_all(&team_workspace).expect("team workspace");
+        let app = RuntimeBuilder::sqlite_defaults()
+            .with_database_url(team_url)
+            .with_workspace_root(team_workspace)
+            .with_team_enforced(true)
+            .with_team_risk_policy_path(team_policy)
+            .build()
+            .await
+            .expect("team app");
+        let router = router_for_app(app.clone());
+        (router, app, dir)
+    }
+
+    #[tokio::test]
+    async fn workbench_capabilities_reports_shell_async_flag() {
+        let (router, app, _state) = fixture().await;
+        let (status, _, body) = call(
+            &router,
+            Method::GET,
+            "/api/workbench/v1/capabilities",
+            None,
+        )
+        .await;
+        assert_eq!(status, 200, "{body}");
+        let expected = app.supports_shell_async().await;
+        assert!(
+            body["features"]["shell_async"].is_boolean(),
+            "features.shell_async must be a boolean: {body}"
+        );
+        assert_eq!(
+            body["features"]["shell_async"], expected,
+            "features.shell_async must reflect app.supports_shell_async(): {body}"
+        );
+
+        let (team_router, _team_app, _team_dir) = team_router().await;
+        let (status, _, team_caps) = call(
+            &team_router,
+            Method::GET,
+            "/api/workbench/v1/capabilities",
+            None,
+        )
+        .await;
+        assert_eq!(status, 200, "{team_caps}");
+        assert_eq!(
+            team_caps["features"]["shell_async"], false,
+            "team edition must not advertise shell_async: {team_caps}"
+        );
+    }
+
+    #[tokio::test]
+    async fn workbench_shell_runs_lists_active_and_completed_and_cancels_owned_handle() {
+        let (router, app, _state) = fixture().await;
+        let (session_id, _workspace_id) = create_session(&router, "shell runs").await;
+        app.register_shell_handle_for_test(
+            &session_id,
+            "sh_done",
+            "cargo test",
+            "sub",
+            vec![ShellProgressLine {
+                stream: "stdout".to_owned(),
+                elapsed_ms: 12,
+                line: "finished line".to_owned(),
+            }],
+            Some(ShellRunTerminal {
+                status: "completed".to_owned(),
+                exit_code: Some(0),
+                elapsed_ms: 42,
+                stdout: "finished line\n".to_owned(),
+                stderr: String::new(),
+                artifact_id: Some("artifact_sh_done".to_owned()),
+                error: None,
+            }),
+        )
+        .await
+        .expect("register completed handle");
+        app.register_shell_handle_for_test(
+            &session_id,
+            "sh_live",
+            "sleep 30",
+            ".",
+            vec![ShellProgressLine {
+                stream: "stderr".to_owned(),
+                elapsed_ms: 7,
+                line: "waiting".to_owned(),
+            }],
+            None,
+        )
+        .await
+        .expect("register live handle");
+        app.register_shell_handle_for_test(
+            &session_id,
+            "sh_live_json",
+            "sleep 60",
+            "sub",
+            vec![ShellProgressLine {
+                stream: "stdout".to_owned(),
+                elapsed_ms: 3,
+                line: "still running".to_owned(),
+            }],
+            None,
+        )
+        .await
+        .expect("register second live handle");
+
+        let list_url = format!("/api/workbench/v1/sessions/{session_id}/shell-runs");
+        let (status, _, list) = call(&router, Method::GET, &list_url, None).await;
+        assert_eq!(status, 200, "{list}");
+        assert_eq!(list["schema_version"], "zen.workbench/v1");
+        assert_eq!(list["session_id"], session_id.as_str());
+        let active = list["active"].as_array().expect("active array");
+        assert_eq!(active.len(), 2, "{list}");
+        let live = active
+            .iter()
+            .find(|item| item["handle_id"] == "sh_live")
+            .unwrap_or_else(|| panic!("sh_live must be listed as active: {list}"));
+        assert_eq!(live["status"], "running");
+        assert_eq!(live["completed"], false);
+        assert_eq!(live["command_preview"], "sleep 30");
+        assert_eq!(live["cwd_relative"], ".");
+        assert!(live["exit_code"].is_null());
+        assert_eq!(live["progress_tail"][0]["stream"], "stderr");
+        assert_eq!(live["progress_tail"][0]["elapsed_ms"], 7);
+        assert_eq!(live["progress_tail"][0]["line"], "waiting");
+        assert!(live["artifact_id"].is_null());
+        let recent = list["recent_completed"].as_array().expect("recent array");
+        assert_eq!(recent.len(), 1, "{list}");
+        assert_eq!(recent[0]["handle_id"], "sh_done");
+        assert_eq!(recent[0]["status"], "completed");
+        assert_eq!(recent[0]["completed"], true);
+        assert_eq!(recent[0]["command_preview"], "cargo test");
+        assert_eq!(recent[0]["cwd_relative"], "sub");
+        assert_eq!(recent[0]["exit_code"], 0);
+        assert_eq!(recent[0]["artifact_id"], "artifact_sh_done");
+        assert_eq!(recent[0]["progress_tail"][0]["stream"], "stdout");
+        assert_eq!(recent[0]["progress_tail"][0]["line"], "finished line");
+        assert_eq!(
+            recent[0]["content_trust"],
+            "untrusted_external_tool_output"
+        );
+
+        // Empty body cancel.
+        let (status, _, cancelled) = call(
+            &router,
+            Method::POST,
+            &format!("{list_url}/sh_live/cancel"),
+            None,
+        )
+        .await;
+        assert_eq!(status, 200, "{cancelled}");
+        assert_eq!(cancelled["schema_version"], "zen.workbench/v1");
+        assert_eq!(cancelled["session_id"], session_id.as_str());
+        assert_eq!(cancelled["handle_id"], "sh_live");
+        assert_eq!(cancelled["status"], "interrupted");
+        assert_eq!(cancelled["artifact_id"], "artifact_sh_live");
+        assert_eq!(cancelled["content_trust"], "untrusted_external_tool_output");
+
+        // Explicit JSON body cancel with wait_secs.
+        let (status, _, cancelled_json) = call(
+            &router,
+            Method::POST,
+            &format!("{list_url}/sh_live_json/cancel"),
+            Some(&json!({"wait_secs": 5})),
+        )
+        .await;
+        assert_eq!(status, 200, "{cancelled_json}");
+        assert_eq!(cancelled_json["handle_id"], "sh_live_json");
+        assert_eq!(cancelled_json["status"], "interrupted");
+
+        // Cancelling an already-completed handle is idempotent and reports its terminal state.
+        let (status, _, cancelled_done) = call(
+            &router,
+            Method::POST,
+            &format!("{list_url}/sh_done/cancel"),
+            Some(&json!({})),
+        )
+        .await;
+        assert_eq!(status, 200, "{cancelled_done}");
+        assert_eq!(cancelled_done["status"], "completed");
+        assert_eq!(cancelled_done["exit_code"], 0);
+        assert_eq!(cancelled_done["artifact_id"], "artifact_sh_done");
+
+        // Both cancelled live handles moved to recent_completed.
+        let (status, _, after) = call(&router, Method::GET, &list_url, None).await;
+        assert_eq!(status, 200, "{after}");
+        assert_eq!(after["active"], json!([]));
+        let recent_ids = after["recent_completed"]
+            .as_array()
+            .expect("recent array")
+            .iter()
+            .map(|item| item["handle_id"].as_str().expect("handle_id"))
+            .collect::<Vec<_>>();
+        assert!(recent_ids.contains(&"sh_live"), "{after}");
+        assert!(recent_ids.contains(&"sh_live_json"), "{after}");
+        assert!(recent_ids.contains(&"sh_done"), "{after}");
+    }
+
+    #[tokio::test]
+    async fn workbench_shell_runs_maps_cross_session_to_404_team_to_403_and_invalid_body_to_400() {
+        let (router, app, _state) = fixture().await;
+        let (session_a, _) = create_session(&router, "a").await;
+        let (session_b, _) = create_session(&router, "b").await;
+        app.register_shell_handle_for_test(
+            &session_a,
+            "sh_owned",
+            "sleep 30",
+            ".",
+            vec![ShellProgressLine {
+                stream: "stdout".to_owned(),
+                elapsed_ms: 1,
+                line: "owned progress".to_owned(),
+            }],
+            None,
+        )
+        .await
+        .expect("register owned handle");
+
+        // Cross-session cancel cannot probe or touch another session's handle.
+        let cancel_b_url =
+            format!("/api/workbench/v1/sessions/{session_b}/shell-runs/sh_owned/cancel");
+        let (status, _, cross) = call(&router, Method::POST, &cancel_b_url, None).await;
+        assert_eq!(status, 404, "{cross}");
+        assert_eq!(cross["schema_version"], "zen.workbench.error/v1");
+        assert_eq!(cross["error"], "workbench.not_found");
+        assert!(
+            !cross.to_string().contains("owned progress"),
+            "cross-session error must not leak handle data: {cross}"
+        );
+
+        let (status, _, other_list) = call(
+            &router,
+            Method::GET,
+            &format!("/api/workbench/v1/sessions/{session_b}/shell-runs"),
+            None,
+        )
+        .await;
+        assert_eq!(status, 200, "{other_list}");
+        assert_eq!(other_list["active"], json!([]));
+        assert_eq!(other_list["recent_completed"], json!([]));
+
+        // Invalid handle id -> 400 workbench.invalid_input.
+        let (status, _, invalid_handle) = call(
+            &router,
+            Method::POST,
+            &format!("/api/workbench/v1/sessions/{session_a}/shell-runs/not_a_handle/cancel"),
+            None,
+        )
+        .await;
+        assert_eq!(status, 400, "{invalid_handle}");
+        assert_eq!(invalid_handle["error"], "workbench.invalid_input");
+
+        // Missing handle -> 404 workbench.not_found.
+        let (status, _, missing) = call(
+            &router,
+            Method::POST,
+            &format!("/api/workbench/v1/sessions/{session_a}/shell-runs/sh_missing/cancel"),
+            None,
+        )
+        .await;
+        assert_eq!(status, 404, "{missing}");
+        assert_eq!(missing["error"], "workbench.not_found");
+
+        // Invalid cancel bodies -> 400.
+        for body in [
+            json!({"wait_secs": "fast"}),
+            json!({"unknown_field": 1}),
+            json!({"wait_secs": -1}),
+        ] {
+            let (status, _, invalid) = call(
+                &router,
+                Method::POST,
+                &format!("/api/workbench/v1/sessions/{session_a}/shell-runs/sh_owned/cancel"),
+                Some(&body),
+            )
+            .await;
+            assert_eq!(status, 400, "{body}: {invalid}");
+            assert_eq!(invalid["error"], "workbench.invalid_input");
+        }
+
+        // Unknown session -> 404 on both endpoints.
+        let unknown_session = "00000000-0000-4000-8000-000000000000";
+        let (status, _, unknown_list) = call(
+            &router,
+            Method::GET,
+            &format!("/api/workbench/v1/sessions/{unknown_session}/shell-runs"),
+            None,
+        )
+        .await;
+        assert_eq!(status, 404, "{unknown_list}");
+        assert_eq!(unknown_list["error"], "workbench.not_found");
+
+        // Team edition denies both endpoints with 403.
+        let (team_router, team_app, _team_dir) = team_router().await;
+        let team_session = team_app
+            .session()
+            .start_session()
+            .await
+            .expect("team session");
+        let team_list_url = format!(
+            "/api/workbench/v1/sessions/{}/shell-runs",
+            team_session.session_id
+        );
+        let (status, _, team_list) = call(&team_router, Method::GET, &team_list_url, None).await;
+        assert_eq!(status, 403, "{team_list}");
+        assert_eq!(team_list["error"], "workbench.forbidden");
+        let (status, _, team_cancel) = call(
+            &team_router,
+            Method::POST,
+            &format!("{team_list_url}/sh_owned/cancel"),
+            None,
+        )
+        .await;
+        assert_eq!(status, 403, "{team_cancel}");
+        assert_eq!(team_cancel["error"], "workbench.forbidden");
     }
 }

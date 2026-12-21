@@ -182,6 +182,7 @@ pub(crate) async fn require_session(
 }
 
 pub(crate) async fn capabilities(State(state): State<WorkbenchState>) -> Json<Value> {
+    let shell_async = state.app.supports_shell_async().await;
     Json(json!({
         "schema_version": WORKBENCH_SCHEMA_VERSION,
         "edition": "personal",
@@ -194,6 +195,7 @@ pub(crate) async fn capabilities(State(state): State<WorkbenchState>) -> Json<Va
             "skill_stages": true,
             "plan_mode": true,
             "sse_events": true,
+            "shell_async": shell_async,
         },
         "max_sse_connections": state.max_sse_connections,
     }))
