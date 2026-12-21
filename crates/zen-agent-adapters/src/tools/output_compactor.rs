@@ -27,6 +27,9 @@ const FIXED_PROGRAM_LINK_FIELD_CAP_BYTES: usize = 1024;
 const PROGRAM_OUTPUT_SLICE_CAP_BYTES: usize = 64 * 1024;
 /// Newest progress lines retained by a `fixed_program_poll/v1` projection.
 const FIXED_PROGRAM_PROGRESS_TAIL_CAP: usize = 20;
+/// Newest progress lines retained by a `shell_async_handle/v1` or
+/// `shell_poll/v1` projection before budget squeezing.
+const SHELL_ASYNC_PROGRESS_TAIL_CAP: usize = 20;
 
 #[derive(Debug, Default, Clone)]
 pub struct BuiltinToolOutputCompactor;
@@ -182,6 +185,19 @@ pub fn reduce_tool_output_projection(
         if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(original_output_json) {
             if let Some((tier, rule, compacted)) =
                 fixed_program_async_control_envelope(original_output_json, &parsed, budget)
+            {
+                return Ok((tier, rule, compacted, None));
+            }
+        }
+    }
+    if matches!(
+        tool_name,
+        "native.shell.run" | "native.shell.poll" | "native.shell.cancel"
+    ) || tool_name.starts_with("native.shell.run:")
+    {
+        if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(original_output_json) {
+            if let Some((tier, rule, compacted)) =
+                shell_async_control_envelope(original_output_json, &parsed, budget)
             {
                 return Ok((tier, rule, compacted, None));
             }
@@ -805,6 +821,290 @@ fn fixed_program_async_control_envelope(
             ToolOutputCompactionRule::None,
             original_output_json.to_owned(),
         ))
+    }
+}
+
+/// Bounds the background-shell control envelopes (`shell_async_handle/v1` from a
+/// promoted `native.shell.run`, `shell_poll/v1`, `shell_poll_batch/v1`, and
+/// `shell_cancel/v1`) without ever dropping continuation/control fields or
+/// falling back to `ShellOutputHeadTail` / `hard_truncate_projection`.
+///
+/// The trimming ladder is progressive and only ever rewrites text payloads:
+/// 1. cap `progress_tail` to the newest [`SHELL_ASYNC_PROGRESS_TAIL_CAP`] lines;
+/// 2. drop the oldest `progress_tail` entries (flat and batch `running[*]`);
+/// 3. shrink flat `stdout`/`stderr` (and batch `completed[*].{stdout,stderr}`);
+/// 4. as a last resort drop non-contract metadata (`error`, `command_preview`,
+///    `elapsed_ms`, `throttled`, `wait_secs`).
+///
+/// `contract_kind`, `handle_id`, `status`, `exit_code`, `timeout_secs`,
+/// `cwd_relative`, `output_artifacts`, `execpolicy_family`, `completed`,
+/// `running`, `lost`, and `content_trust` are never removed, and the returned
+/// projection is always valid JSON.
+fn shell_async_control_envelope(
+    original_output_json: &str,
+    parsed: &serde_json::Value,
+    budget: usize,
+) -> Option<(ToolOutputReductionTier, ToolOutputCompactionRule, String)> {
+    let contract_kind = parsed.get("contract_kind")?.as_str()?;
+    if !matches!(
+        contract_kind,
+        "shell_async_handle/v1" | "shell_poll/v1" | "shell_poll_batch/v1" | "shell_cancel/v1"
+    ) {
+        return None;
+    }
+    let mut out = parsed.as_object()?.clone();
+    let mut changed = false;
+    let is_batch = contract_kind == "shell_poll_batch/v1";
+
+    if is_batch {
+        if let Some(serde_json::Value::Array(running)) = out.get_mut("running") {
+            for item in running {
+                if let Some(entry) = item.as_object_mut() {
+                    cap_shell_async_progress_tail(entry, &mut changed);
+                }
+            }
+        }
+    } else {
+        cap_shell_async_progress_tail(&mut out, &mut changed);
+    }
+
+    let mut guard = 0usize;
+    while shell_async_serialized_len(&out) > budget && guard < 512 {
+        guard += 1;
+        if trim_one_shell_async_progress_entry(&mut out, is_batch) {
+            changed = true;
+            continue;
+        }
+        let excess = shell_async_serialized_len(&out).saturating_sub(budget);
+        if shrink_one_shell_async_stream(&mut out, is_batch, excess) {
+            changed = true;
+            continue;
+        }
+        if strip_one_shell_async_optional_field(&mut out, is_batch) {
+            changed = true;
+            continue;
+        }
+        break;
+    }
+
+    if let Some(value) = parsed.get("content_trust") {
+        out.insert("content_trust".to_owned(), value.clone());
+    }
+
+    if changed {
+        Some((
+            ToolOutputReductionTier::RuleCompaction,
+            ToolOutputCompactionRule::JsonFieldPrune,
+            serde_json::Value::Object(out).to_string(),
+        ))
+    } else {
+        Some((
+            ToolOutputReductionTier::InlineBudget,
+            ToolOutputCompactionRule::None,
+            original_output_json.to_owned(),
+        ))
+    }
+}
+
+fn shell_async_serialized_len(out: &serde_json::Map<String, serde_json::Value>) -> usize {
+    serde_json::to_string(out).map_or(usize::MAX, |text| text.len())
+}
+
+/// Caps one `progress_tail` array to the newest
+/// [`SHELL_ASYNC_PROGRESS_TAIL_CAP`] entries.
+fn cap_shell_async_progress_tail(
+    object: &mut serde_json::Map<String, serde_json::Value>,
+    changed: &mut bool,
+) {
+    if let Some(serde_json::Value::Array(lines)) = object.get("progress_tail") {
+        if lines.len() > SHELL_ASYNC_PROGRESS_TAIL_CAP {
+            let retained = lines
+                .iter()
+                .skip(lines.len() - SHELL_ASYNC_PROGRESS_TAIL_CAP)
+                .cloned()
+                .collect::<Vec<_>>();
+            object.insert(
+                "progress_tail".to_owned(),
+                serde_json::Value::Array(retained),
+            );
+            *changed = true;
+        }
+    }
+}
+
+/// Drops the oldest `progress_tail` entry from the flat envelope or the largest
+/// batch `running[*].progress_tail`, keeping the newest lines.
+fn trim_one_shell_async_progress_entry(
+    out: &mut serde_json::Map<String, serde_json::Value>,
+    is_batch: bool,
+) -> bool {
+    if is_batch {
+        let Some(serde_json::Value::Array(running)) = out.get_mut("running") else {
+            return false;
+        };
+        let mut target: Option<(usize, usize)> = None;
+        for (index, row) in running.iter().enumerate() {
+            if let Some(serde_json::Value::Array(lines)) = row.get("progress_tail") {
+                if !lines.is_empty() && target.map_or(true, |(_, len)| lines.len() > len) {
+                    target = Some((index, lines.len()));
+                }
+            }
+        }
+        let Some((index, _)) = target else {
+            return false;
+        };
+        let Some(serde_json::Value::Array(lines)) = running[index].get_mut("progress_tail") else {
+            return false;
+        };
+        lines.remove(0);
+        true
+    } else {
+        let Some(serde_json::Value::Array(lines)) = out.get_mut("progress_tail") else {
+            return false;
+        };
+        if lines.is_empty() {
+            return false;
+        }
+        lines.remove(0);
+        true
+    }
+}
+
+enum ShellAsyncStreamSlot {
+    Root(&'static str),
+    CompletedRow(usize, &'static str),
+}
+
+fn shell_async_stream_slots(
+    out: &serde_json::Map<String, serde_json::Value>,
+    is_batch: bool,
+) -> Vec<(ShellAsyncStreamSlot, usize)> {
+    let mut slots = Vec::new();
+    if is_batch {
+        if let Some(serde_json::Value::Array(completed)) = out.get("completed") {
+            for (index, row) in completed.iter().enumerate() {
+                for key in ["stdout", "stderr"] {
+                    if let Some(len) = row
+                        .get(key)
+                        .and_then(serde_json::Value::as_str)
+                        .map(str::len)
+                    {
+                        if len > 0 {
+                            slots.push((ShellAsyncStreamSlot::CompletedRow(index, key), len));
+                        }
+                    }
+                }
+            }
+        }
+    } else {
+        for key in ["stdout", "stderr"] {
+            if let Some(len) = out
+                .get(key)
+                .and_then(serde_json::Value::as_str)
+                .map(str::len)
+            {
+                if len > 0 {
+                    slots.push((ShellAsyncStreamSlot::Root(key), len));
+                }
+            }
+        }
+    }
+    slots
+}
+
+fn shell_async_stream_mut<'a>(
+    out: &'a mut serde_json::Map<String, serde_json::Value>,
+    slot: &ShellAsyncStreamSlot,
+) -> Option<&'a mut String> {
+    let value = match slot {
+        ShellAsyncStreamSlot::Root(key) => out.get_mut(*key)?,
+        ShellAsyncStreamSlot::CompletedRow(index, key) => {
+            out.get_mut("completed")?.get_mut(*index)?.get_mut(*key)?
+        }
+    };
+    match value {
+        serde_json::Value::String(text) => Some(text),
+        _ => None,
+    }
+}
+
+/// Shrinks the largest remaining flat or batch-completed text stream by the
+/// measured overage (halving it while it alone exceeds the overage) so both
+/// streams share the remaining budget instead of starving in field order.
+fn shrink_one_shell_async_stream(
+    out: &mut serde_json::Map<String, serde_json::Value>,
+    is_batch: bool,
+    excess: usize,
+) -> bool {
+    let Some((slot, len)) = shell_async_stream_slots(out, is_batch)
+        .into_iter()
+        .max_by_key(|(_, len)| *len)
+    else {
+        return false;
+    };
+    let shrink = if excess >= len {
+        (len / 2).max(1)
+    } else {
+        excess.max(1).min(len)
+    };
+    let new_len = len.saturating_sub(shrink);
+    let Some(text) = shell_async_stream_mut(out, &slot) else {
+        return false;
+    };
+    let truncated = truncate_utf8_bytes(text, new_len);
+    *text = truncated;
+    true
+}
+
+/// Last-resort squeeze for budgets too tight to hold even empty text streams:
+/// removes only non-contract metadata, never the control fields required for
+/// continuation (`handle_id`, `status`, `exit_code`, `timeout_secs`,
+/// `cwd_relative`, `output_artifacts`, `execpolicy_family`, `completed`,
+/// `running`, `content_trust`).
+fn strip_one_shell_async_optional_field(
+    out: &mut serde_json::Map<String, serde_json::Value>,
+    is_batch: bool,
+) -> bool {
+    if is_batch {
+        if out.remove("throttled").is_some() {
+            return true;
+        }
+        if let Some(serde_json::Value::Array(completed)) = out.get_mut("completed") {
+            for row in completed.iter_mut() {
+                if let Some(map) = row.as_object_mut() {
+                    for key in ["error", "command_preview", "elapsed_ms"] {
+                        if map.remove(key).is_some() {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(serde_json::Value::Array(running)) = out.get_mut("running") {
+            for row in running.iter_mut() {
+                if let Some(map) = row.as_object_mut() {
+                    for key in ["error", "command_preview", "elapsed_ms", "throttled"] {
+                        if map.remove(key).is_some() {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+        false
+    } else {
+        for key in [
+            "error",
+            "command_preview",
+            "throttled",
+            "elapsed_ms",
+            "wait_secs",
+        ] {
+            if out.remove(key).is_some() {
+                return true;
+            }
+        }
+        false
     }
 }
 
@@ -3065,6 +3365,266 @@ mod shell_offload_compaction_tests {
         assert_eq!(value["content_trust"], "untrusted_external_tool_output");
         assert_eq!(value["cwd_relative"], "pkg/sub");
         assert_eq!(value["execpolicy_family"], "git_read");
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod shell_async_control_compaction_tests {
+    use super::*;
+    use zen_agent_domain::ContextReductionPolicy;
+
+    fn tight_policy() -> ContextReductionPolicy {
+        ContextReductionPolicy {
+            new_reduction_stages_enabled: true,
+            tool_result_budget_bytes: 512,
+            deterministic_tool_rules_enabled: true,
+            ..ContextReductionPolicy::default()
+        }
+    }
+
+    #[test]
+    fn shell_run_running_promotion_preserves_handle_id_timeout_and_valid_json_at_512_bytes(
+    ) -> Result<()> {
+        let progress_tail: Vec<serde_json::Value> = (0..20)
+            .map(|index| {
+                serde_json::json!({
+                    "stream": if index % 2 == 0 { "stdout" } else { "stderr" },
+                    "elapsed_ms": 100 + index * 50,
+                    "line": format!("compiling crate_{index} {}", "x".repeat(60)),
+                })
+            })
+            .collect();
+        let output = serde_json::json!({
+            "contract_kind": "shell_async_handle/v1",
+            "status": "running",
+            "handle_id": "sh_exec_01hq7y3k9m2p4r6t8v0x2z4b6d",
+            "command_preview": "cargo test --workspace --all-features",
+            "cwd_relative": "crates/zen-agent-adapters",
+            "timeout_secs": 300,
+            "wait_secs": 2,
+            "elapsed_ms": 2048,
+            "progress_tail": progress_tail,
+            "content_trust": "untrusted_external_tool_output",
+        })
+        .to_string();
+        let (tier, rule, projected, degraded) =
+            reduce_tool_output_projection("native.shell.run", &output, &tight_policy())?;
+        assert_eq!(tier, ToolOutputReductionTier::RuleCompaction);
+        assert_eq!(rule, ToolOutputCompactionRule::JsonFieldPrune);
+        assert_ne!(rule, ToolOutputCompactionRule::ShellOutputHeadTail);
+        assert!(degraded.is_none());
+        assert!(
+            projected.len() <= 512,
+            "projection must fit 512 bytes, got {}: {projected}",
+            projected.len()
+        );
+        let value: serde_json::Value = serde_json::from_str(&projected)?;
+        assert_eq!(value["contract_kind"], "shell_async_handle/v1");
+        assert_eq!(value["handle_id"], "sh_exec_01hq7y3k9m2p4r6t8v0x2z4b6d");
+        assert_eq!(value["status"], "running");
+        assert_eq!(value["timeout_secs"], 300);
+        assert_eq!(value["cwd_relative"], "crates/zen-agent-adapters");
+        assert_eq!(value["content_trust"], "untrusted_external_tool_output");
+        assert!(
+            value.get("exit_code").is_none(),
+            "must never fabricate exit_code: {projected}"
+        );
+        assert!(value.get("summary_kind").is_none());
+        let retained = value["progress_tail"]
+            .as_array()
+            .expect("progress_tail must stay an array");
+        assert!(retained.len() < 20, "progress_tail must be trimmed");
+        if let Some(newest) = retained.last() {
+            assert_eq!(
+                newest["elapsed_ms"], 1050,
+                "only newest progress entries may be retained"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn shell_poll_flat_streams_and_batch_preserve_control_fields_and_artifacts_at_512_bytes(
+    ) -> Result<()> {
+        // 1. Single terminal poll with 32 KiB flat stdout/stderr.
+        let poll_output = serde_json::json!({
+            "contract_kind": "shell_poll/v1",
+            "handle_id": "sh_exec_flat",
+            "command_preview": "cargo test --workspace",
+            "cwd_relative": "pkg/sub",
+            "status": "completed",
+            "exit_code": 0,
+            "elapsed_ms": 1500,
+            "stdout": "o".repeat(32 * 1024),
+            "stderr": "e".repeat(32 * 1024),
+            "output_artifacts": { "artifact_id": "shell_exec_flat" },
+            "execpolicy_family": "git_read",
+            "content_trust": "untrusted_external_tool_output",
+        })
+        .to_string();
+        let (tier, rule, projected, degraded) =
+            reduce_tool_output_projection("native.shell.poll", &poll_output, &tight_policy())?;
+        assert_eq!(tier, ToolOutputReductionTier::RuleCompaction);
+        assert_eq!(rule, ToolOutputCompactionRule::JsonFieldPrune);
+        assert!(degraded.is_none());
+        assert!(
+            projected.len() <= 512,
+            "poll projection must fit 512 bytes, got {}: {projected}",
+            projected.len()
+        );
+        let value: serde_json::Value = serde_json::from_str(&projected)?;
+        assert_eq!(value["contract_kind"], "shell_poll/v1");
+        assert_eq!(value["handle_id"], "sh_exec_flat");
+        assert_eq!(value["status"], "completed");
+        assert_eq!(value["exit_code"], 0);
+        assert_eq!(value["cwd_relative"], "pkg/sub");
+        assert_eq!(
+            value["output_artifacts"],
+            serde_json::json!({ "artifact_id": "shell_exec_flat" })
+        );
+        assert_eq!(value["execpolicy_family"], "git_read");
+        assert_eq!(value["content_trust"], "untrusted_external_tool_output");
+        assert!(value.get("summary_kind").is_none());
+        assert!(value["stdout"].as_str().unwrap_or("").len() < 32 * 1024);
+        assert!(value["stderr"].as_str().unwrap_or("").len() < 32 * 1024);
+
+        // 2. Four-handle batch with 32 KiB completed streams and long progress tails.
+        let long_progress: Vec<serde_json::Value> = (0..8)
+            .map(|index| {
+                serde_json::json!({
+                    "stream": "stdout",
+                    "elapsed_ms": index * 100,
+                    "line": "p".repeat(200),
+                })
+            })
+            .collect();
+        let batch_output = serde_json::json!({
+            "contract_kind": "shell_poll_batch/v1",
+            "throttled": true,
+            "completed": [
+                {
+                    "handle_id": "sh_a",
+                    "command_preview": "cargo test --workspace",
+                    "cwd_relative": "pkg",
+                    "status": "completed",
+                    "exit_code": 0,
+                    "elapsed_ms": 900,
+                    "stdout": "o".repeat(32 * 1024),
+                    "stderr": "e".repeat(32 * 1024),
+                    "output_artifacts": { "artifact_id": "shell_exec_a" },
+                },
+                {
+                    "handle_id": "sh_b",
+                    "command_preview": "git status",
+                    "cwd_relative": "pkg",
+                    "status": "failed",
+                    "exit_code": 1,
+                    "elapsed_ms": 30,
+                    "stdout": "",
+                    "stderr": "fatal: not a git repository\n",
+                    "error": "shell.nonzero_exit",
+                },
+            ],
+            "running": [
+                {
+                    "handle_id": "sh_c",
+                    "command_preview": "npm run dev",
+                    "cwd_relative": "pkg",
+                    "elapsed_ms": 4200,
+                    "throttled": false,
+                    "progress_tail": long_progress.clone(),
+                },
+                {
+                    "handle_id": "sh_d",
+                    "command_preview": "sleep 30",
+                    "cwd_relative": "pkg",
+                    "elapsed_ms": 500,
+                    "throttled": true,
+                    "progress_tail": long_progress,
+                },
+            ],
+            "content_trust": "untrusted_external_tool_output",
+        })
+        .to_string();
+        let (tier, rule, projected, degraded) =
+            reduce_tool_output_projection("native.shell.poll", &batch_output, &tight_policy())?;
+        assert_eq!(tier, ToolOutputReductionTier::RuleCompaction);
+        assert_eq!(rule, ToolOutputCompactionRule::JsonFieldPrune);
+        assert!(degraded.is_none());
+        assert!(
+            projected.len() <= 512,
+            "batch projection must fit 512 bytes, got {}: {projected}",
+            projected.len()
+        );
+        let value: serde_json::Value = serde_json::from_str(&projected)?;
+        assert_eq!(value["contract_kind"], "shell_poll_batch/v1");
+        assert_eq!(value["content_trust"], "untrusted_external_tool_output");
+        assert!(value.get("summary_kind").is_none());
+        let completed = value["completed"]
+            .as_array()
+            .expect("completed rows must be preserved");
+        assert_eq!(completed.len(), 2);
+        let running = value["running"]
+            .as_array()
+            .expect("running rows must be preserved");
+        assert_eq!(running.len(), 2);
+        assert_eq!(completed[0]["handle_id"], "sh_a");
+        assert_eq!(completed[0]["cwd_relative"], "pkg");
+        assert_eq!(completed[0]["status"], "completed");
+        assert_eq!(completed[0]["exit_code"], 0);
+        assert_eq!(
+            completed[0]["output_artifacts"],
+            serde_json::json!({ "artifact_id": "shell_exec_a" })
+        );
+        assert!(completed[0]["stdout"].as_str().unwrap_or("").len() < 32 * 1024);
+        assert!(completed[0]["stderr"].as_str().unwrap_or("").len() < 32 * 1024);
+        assert_eq!(completed[1]["handle_id"], "sh_b");
+        assert_eq!(completed[1]["cwd_relative"], "pkg");
+        assert_eq!(completed[1]["status"], "failed");
+        assert_eq!(completed[1]["exit_code"], 1);
+        assert_eq!(running[0]["handle_id"], "sh_c");
+        assert_eq!(running[0]["cwd_relative"], "pkg");
+        assert_eq!(running[1]["handle_id"], "sh_d");
+        assert_eq!(running[1]["cwd_relative"], "pkg");
+        let running_tail = running[0]["progress_tail"]
+            .as_array()
+            .expect("running progress_tail must stay an array");
+        assert!(running_tail.len() < 8, "running progress_tail must be trimmed");
+
+        // 3. Cancel envelope with an oversized optional error field.
+        let cancel_output = serde_json::json!({
+            "contract_kind": "shell_cancel/v1",
+            "handle_id": "sh_exec_cancel",
+            "status": "interrupted",
+            "elapsed_ms": 250,
+            "exit_code": -1,
+            "output_artifacts": { "artifact_id": "shell_exec_cancel" },
+            "error": format!("interrupt detail {}", "d".repeat(2048)),
+            "content_trust": "untrusted_external_tool_output",
+        })
+        .to_string();
+        let (tier, rule, projected, degraded) =
+            reduce_tool_output_projection("native.shell.cancel", &cancel_output, &tight_policy())?;
+        assert_eq!(tier, ToolOutputReductionTier::RuleCompaction);
+        assert_eq!(rule, ToolOutputCompactionRule::JsonFieldPrune);
+        assert!(degraded.is_none());
+        assert!(
+            projected.len() <= 512,
+            "cancel projection must fit 512 bytes, got {}: {projected}",
+            projected.len()
+        );
+        let value: serde_json::Value = serde_json::from_str(&projected)?;
+        assert_eq!(value["contract_kind"], "shell_cancel/v1");
+        assert_eq!(value["handle_id"], "sh_exec_cancel");
+        assert_eq!(value["status"], "interrupted");
+        assert_eq!(value["exit_code"], -1);
+        assert_eq!(
+            value["output_artifacts"],
+            serde_json::json!({ "artifact_id": "shell_exec_cancel" })
+        );
+        assert_eq!(value["content_trust"], "untrusted_external_tool_output");
+        assert!(value.get("summary_kind").is_none());
         Ok(())
     }
 }
