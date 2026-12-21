@@ -358,23 +358,40 @@ impl ToolService {
                 }
             }
         }
+        let shell_run_available = tools.iter().any(|tool| {
+            tool.name == "native.shell.run"
+                && tool.availability == zen_agent_domain::ToolAvailability::Available
+        });
+        let origin_allowed = self.fixed_program_origin_allowed(&session.session_id).await;
         if self.session_workspace.is_none()
             && !self.deps.team_enforced
             && self.deps.program_output_artifacts.is_some()
-            && tools.iter().any(|tool| {
-                tool.name == "native.shell.run"
-                    && tool.availability == zen_agent_domain::ToolAvailability::Available
-            })
-            && self.fixed_program_origin_allowed(&session.session_id).await
+            && shell_run_available
+            && origin_allowed
         {
             tools.push(zen_agent_adapters::shell_output_read_tool());
         }
-        if !self.fixed_program_origin_allowed(&session.session_id).await {
+        // Background shell controls share the managed-async exposure gate:
+        // personal edition, native local backend, local-capable origin, and an
+        // available `native.shell.run`. Plan Mode hides the mutating cancel.
+        if !self.deps.team_enforced
+            && shell_run_available
+            && origin_allowed
+            && self.fixed_program_backend_is_native_local().await
+        {
+            tools.push(zen_agent_adapters::shell_poll_tool());
+            if !self.session_plan_mode(&session.session_id).await? {
+                tools.push(zen_agent_adapters::shell_cancel_tool());
+            }
+        }
+        if !origin_allowed {
             tools.retain(|tool| {
                 tool.name != "native.program.run"
                     && tool.name != "native.program.output_read"
                     && tool.name != "native.program.poll"
                     && tool.name != "native.program.cancel"
+                    && tool.name != "native.shell.poll"
+                    && tool.name != "native.shell.cancel"
             });
         }
         self.annotate_registered_risks(tools).await
@@ -454,7 +471,8 @@ impl ToolService {
                     && tool.name != crate::app::fixed_program_admission::FIXED_PROGRAM_TOOL_NAME
                     && tool.name != "native.program.output_read"
                     && tool.name != "native.program.poll"
-                    && tool.name != "native.program.cancel")
+                    && tool.name != "native.program.cancel"
+                    && tool.name != "native.shell.cancel")
         });
         tools.retain(|tool| zen_agent_domain::InteractionKind::for_tool(&tool.name).is_none_or(|kind| {
             (kind != zen_agent_domain::InteractionKind::PlanReview || plan_mode)

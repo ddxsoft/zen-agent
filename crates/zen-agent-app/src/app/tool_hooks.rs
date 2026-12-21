@@ -239,6 +239,7 @@ pub fn is_plan_mode_allowed_tool(tool_name: &str, permission_level: &ToolPermiss
         || tool_name == "native.program.output_read"
         || tool_name == "native.program.poll"
         || tool_name == "native.program.cancel"
+        || tool_name == "native.shell.cancel"
         || tool_name.ends_with(".__connect")
     {
         return false;
@@ -314,6 +315,14 @@ mod tests {
         ));
         assert!(!is_plan_mode_allowed_tool(
             "native.shell.run",
+            &ToolPermissionLevel::Read
+        ));
+        assert!(!is_plan_mode_allowed_tool(
+            "native.shell.cancel",
+            &ToolPermissionLevel::Execute
+        ));
+        assert!(is_plan_mode_allowed_tool(
+            "native.shell.poll",
             &ToolPermissionLevel::Read
         ));
         assert!(is_plan_mode_allowed_tool(

@@ -205,6 +205,26 @@ impl ToolService {
         self.execute_program_cancel(session, input_json).await
     }
 
+    /// Test-only entry point over the production `native.shell.poll` dispatch.
+    #[cfg(test)]
+    pub(crate) async fn execute_shell_poll_for_test(
+        &self,
+        session: &zen_agent_domain::SessionRecord,
+        input_json: &str,
+    ) -> Result<zen_agent_ports::ToolExecutionResult> {
+        self.execute_shell_poll(session, input_json).await
+    }
+
+    /// Test-only entry point over the production `native.shell.cancel` dispatch.
+    #[cfg(test)]
+    pub(crate) async fn execute_shell_cancel_for_test(
+        &self,
+        session: &zen_agent_domain::SessionRecord,
+        input_json: &str,
+    ) -> Result<zen_agent_ports::ToolExecutionResult> {
+        self.execute_shell_cancel(session, input_json).await
+    }
+
     #[cfg(test)]
     pub(crate) async fn resume_registered_for_test(
         &self,

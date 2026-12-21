@@ -39,6 +39,7 @@ pub(super) mod process;
 pub(super) mod program_async;
 pub(super) mod repository_tools;
 pub(super) mod session_mcp;
+pub(super) mod shell_async;
 pub(super) mod session_tools;
 pub(super) mod special_tools;
 pub(super) mod workspace_tools;
@@ -738,6 +739,18 @@ impl ToolService {
         } else if tool_call.tool_name == "native.program.cancel" {
             (
                 self.execute_program_cancel(&session, &tool_call.input_json)
+                    .await,
+                Vec::new(),
+            )
+        } else if tool_call.tool_name == "native.shell.poll" {
+            (
+                self.execute_shell_poll(&session, &tool_call.input_json)
+                    .await,
+                Vec::new(),
+            )
+        } else if tool_call.tool_name == "native.shell.cancel" {
+            (
+                self.execute_shell_cancel(&session, &tool_call.input_json)
                     .await,
                 Vec::new(),
             )
