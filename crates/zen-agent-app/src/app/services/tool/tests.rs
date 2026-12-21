@@ -6,6 +6,7 @@ use zen_agent_domain::{
 use zen_agent_ports::{SessionStorePort, ToolCallStorePort};
 
 pub(crate) mod fixed_program_write_dispatch;
+mod shell_async_run;
 mod shell_output_read;
 mod shell_read_only_reuse;
 

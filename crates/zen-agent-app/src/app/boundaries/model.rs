@@ -1723,6 +1723,26 @@ impl PromptSubmitExecutor for RuntimeArchitecture {
                 messages.insert(insert_at, zen_agent_domain::ModelMessage::system(block));
             }
         }
+        {
+            let manager = self.shell_async_manager();
+            let notices = manager.drain_pending_wakeups(
+                &input.session.workspace_id,
+                &input.session.session_id.0.to_string(),
+            );
+            if let Some(block) =
+                crate::app::shell_async_manager::render_shell_wakeup_notices_context(&notices)
+            {
+                let insert_at = if messages
+                    .first()
+                    .is_some_and(|message| message.role == zen_agent_domain::ModelMessageRole::System)
+                {
+                    1
+                } else {
+                    0
+                };
+                messages.insert(insert_at, zen_agent_domain::ModelMessage::system(block));
+            }
+        }
         let context_evidence_source =
             crate::session::context_evidence::source_from_prompt_trace(&prompt_trace);
         let context_evidence_base =
