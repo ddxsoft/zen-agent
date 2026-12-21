@@ -93,9 +93,8 @@ pub(crate) struct ToolServiceDeps {
     pub program_async_manager:
         Arc<crate::app::program_async_manager::ProgramAsyncRunManager>,
     /// Pool of promoted background shell handles (v0.31.2 §3.1), shared with
-    /// `RuntimeArchitecture` and `SessionService`. Consumed by the shell
-    /// continuation dispatcher once the async promotion path is wired.
-    #[allow(dead_code)]
+    /// `RuntimeArchitecture` and `SessionService` and consumed by the shell
+    /// continuation dispatcher on the async promotion path.
     pub shell_async_manager: Arc<crate::app::shell_async_manager::ShellAsyncRunManager>,
     pub team_enforced: bool,
     pub tool_hooks: Arc<crate::app::tool_hooks::ToolHookChain>,

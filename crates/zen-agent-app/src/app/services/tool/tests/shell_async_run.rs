@@ -264,6 +264,14 @@ async fn shell_sync_run_emits_started_progress_and_finished_events_without_creat
     assert_eq!(started[0]["timeout_secs"], 120, "{}", started[0]);
     assert_eq!(started[0]["cwd_relative"], ".", "{}", started[0]);
     assert!(
+        matches!(
+            started[0]["classification"].as_str(),
+            Some("read" | "write" | "opaque")
+        ),
+        "classification must use the pinned vocabulary: {}",
+        started[0]
+    );
+    assert!(
         started[0]["command_preview"]
             .as_str()
             .unwrap_or("")
@@ -351,18 +359,29 @@ async fn shell_async_run_completing_within_wait_secs_returns_inline_without_hand
     let finished = parse_shell_events(&events, "shell.run.finished")?;
     assert_eq!(finished.len(), 1, "{events:?}");
     assert_eq!(finished[0]["wakeup_disposition"], "inline", "{}", finished[0]);
-    assert!(finished[0]["handle_id"].is_null(), "{}", finished[0]);
     let started = parse_shell_events(&events, "shell.run.started")?;
     assert_eq!(started.len(), 1, "{events:?}");
     assert!(started[0]["handle_id"]
         .as_str()
         .is_some_and(|id| id.starts_with("sh_")), "{}", started[0]);
+    assert_eq!(
+        finished[0]["handle_id"], started[0]["handle_id"],
+        "inline async-capable run must echo started handle_id: {} vs {}",
+        finished[0], started[0]
+    );
+    assert!(
+        matches!(
+            started[0]["classification"].as_str(),
+            Some("read" | "write" | "opaque")
+        ),
+        "classification must use the pinned vocabulary: {}",
+        started[0]
+    );
     Ok(())
 }
 
 #[tokio::test]
-async fn shell_async_pre_spawn_cancel_records_terminal_interrupted_instead_of_abandoned() -> Result<()> {
-    use crate::app::shell_async_manager::ShellPollResult;
+async fn shell_async_pre_spawn_cancel_never_promotes_and_settles_inline_interrupted() -> Result<()> {
     use crate::session::cancellation::{TurnCancellationRegistry, TurnKey};
 
     let fixture = build_shell_continuation_fixture().await?;
@@ -383,64 +402,292 @@ async fn shell_async_pre_spawn_cancel_records_terminal_interrupted_instead_of_ab
     )?;
     context.cancellation_token().cancel();
 
-    let (result, candidate) = fixture
+    // Deterministic under any scheduler: whether the cancelled task finishes
+    // before or after the foreground arbitration, the turn is cancelled so no
+    // handle is ever promoted and the run settles inline as cancelled.
+    let error = fixture
         .service
         .execute_scoped_process_continuation_for_test(&spec, continuation, Some(&context))
-        .await?;
-    ensure!(candidate.is_none(), "shell continuation has no output candidate");
-    let output: Value = serde_json::from_str(&result.output_json)?;
-    assert_eq!(output["contract_kind"], "shell_async_handle/v1", "{output}");
-    assert_eq!(output["status"], "running", "{output}");
-    let handle_id = output["handle_id"].as_str().expect("handle_id").to_owned();
-    assert!(handle_id.starts_with("sh_"), "{handle_id}");
+        .await
+        .expect_err("pre-spawn cancelled turn must not return a background handle");
+    assert!(
+        error.to_string().contains("execution.cancelled"),
+        "unexpected error: {error:#}"
+    );
 
     let manager = fixture.service.shell_async_manager_for_test();
     let workspace_id = fixture.session.workspace_id.clone();
     let session_id = fixture.session.session_id.0.to_string();
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
-    loop {
-        let handles = manager.list_session_handles(&workspace_id, &session_id);
-        if handles.iter().any(|handle| handle.handle_id == handle_id && handle.completed) {
-            break;
-        }
-        assert!(
-            tokio::time::Instant::now() < deadline,
-            "pre-spawn cancelled handle never reached a terminal state: {handles:?}"
-        );
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-    match manager
-        .poll_handle(&workspace_id, &session_id, &handle_id, 0)
-        .await?
-    {
-        ShellPollResult::Terminal { terminal, .. } => {
-            assert_eq!(terminal.status, "interrupted", "{terminal:?}");
-            assert_eq!(terminal.exit_code, None, "{terminal:?}");
-            assert_eq!(terminal.artifact_id, None, "{terminal:?}");
-        }
-        other => panic!("expected terminal interrupted poll, got {other:?}"),
-    }
-    assert_eq!(manager.active_handle_count(&workspace_id, &session_id), 0);
-    let handles = manager.list_session_handles(&workspace_id, &session_id);
-    assert_eq!(handles.len(), 1, "one completed tombstone expected: {handles:?}");
-    assert_eq!(handles[0].status, "interrupted", "{handles:?}");
     assert!(
-        !handles.iter().any(|handle| handle.status == "lost"),
-        "pre-spawn cancel must not be recorded as abandoned/lost: {handles:?}"
+        manager.list_session_handles(&workspace_id, &session_id).is_empty(),
+        "pre-spawn cancel must not register a handle or tombstone"
     );
+    assert_eq!(manager.active_handle_count(&workspace_id, &session_id), 0);
+    assert_eq!(manager.completed_handle_count(&workspace_id, &session_id), 0);
+    assert!(manager
+        .drain_pending_wakeups(&workspace_id, &session_id)
+        .is_empty());
 
     let events = runtime_events(&fixture).await?;
+    let started = parse_shell_events(&events, "shell.run.started")?;
     let finished = parse_shell_events(&events, "shell.run.finished")?;
     assert_eq!(finished.len(), 1, "pre-spawn cancel must emit one finished event: {events:?}");
     assert_eq!(finished[0]["status"], "interrupted", "{}", finished[0]);
-    assert_eq!(finished[0]["handle_id"], handle_id.as_str(), "{}", finished[0]);
-    assert_eq!(finished[0]["wakeup_disposition"], "notified", "{}", finished[0]);
-    assert!(finished[0]["exit_code"].is_null(), "{}", finished[0]);
+    assert_eq!(finished[0]["wakeup_disposition"], "inline", "{}", finished[0]);
+    assert_eq!(finished[0]["exit_code"].is_null(), true, "{}", finished[0]);
+    assert!(finished[0]["handle_id"]
+        .as_str()
+        .is_some_and(|id| id.starts_with("sh_")), "{}", finished[0]);
+    assert_eq!(
+        finished[0]["handle_id"], started[0]["handle_id"],
+        "finished must echo started handle_id: {} vs {}",
+        finished[0], started[0]
+    );
+    Ok(())
+}
 
-    let notices = manager.drain_pending_wakeups(&workspace_id, &session_id);
-    assert_eq!(notices.len(), 1, "pre-spawn cancel must queue a wakeup notice: {notices:?}");
-    assert_eq!(notices[0].handle_id, handle_id);
-    assert_eq!(notices[0].status, "interrupted");
+#[tokio::test]
+async fn shell_sync_run_derives_timeout_cwd_and_classification_from_plan() -> Result<()> {
+    use crate::app::services::tool::container_dispatcher::process::set_shell_test_run_hook;
+
+    set_shell_test_run_hook(None);
+    let fixture = build_shell_continuation_fixture().await?;
+    std::fs::create_dir_all(fixture._dir.path().join("workspace").join("sub"))?;
+    let task = new_task(&fixture).await?;
+    let input_json = serde_json::json!({
+        "command": "echo plan-values",
+        "cwd_relative": "sub",
+        "timeout_secs": 45,
+    })
+    .to_string();
+    let request_id = admit_shell(&fixture, &task, &input_json, "call-plan-values").await?;
+    approve_shell_once(&fixture, &request_id).await?;
+    let spec = shell_spec(&fixture).await?;
+    let continuation = fixture.service.resume_registered_for_test(&request_id).await?;
+    let (result, candidate) = fixture
+        .service
+        .execute_scoped_process_continuation_for_test(&spec, continuation, None)
+        .await?;
+    ensure!(candidate.is_none(), "shell continuation has no output candidate");
+    let output: Value = serde_json::from_str(&result.output_json)?;
+    assert_eq!(output["timeout_secs"], 45, "{output}");
+    assert_eq!(output["cwd_relative"], "sub", "{output}");
+
+    let events = runtime_events(&fixture).await?;
+    let started = parse_shell_events(&events, "shell.run.started")?;
+    assert_eq!(started.len(), 1, "{events:?}");
+    assert_eq!(started[0]["timeout_secs"], 45, "{}", started[0]);
+    assert_eq!(started[0]["cwd_relative"], "sub", "{}", started[0]);
+    assert!(
+        matches!(
+            started[0]["classification"].as_str(),
+            Some("read" | "write" | "opaque")
+        ),
+        "{}",
+        started[0]
+    );
+    let finished = parse_shell_events(&events, "shell.run.finished")?;
+    assert_eq!(finished.len(), 1, "{events:?}");
+    assert_eq!(finished[0]["wakeup_disposition"], "inline", "{}", finished[0]);
+    assert!(finished[0]["handle_id"].is_null(), "{}", finished[0]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn shell_async_task_panic_before_promotion_fails_fast_without_handle() -> Result<()> {
+    use crate::app::services::tool::container_dispatcher::process::{
+        set_shell_test_run_hook, ShellTestRunHook,
+    };
+
+    let fixture = build_shell_continuation_fixture().await?;
+    let task = new_task(&fixture).await?;
+    let marker = "panic-marker-pre-u6f2";
+    let input_json =
+        serde_json::json!({ "command": format!("echo {marker}"), "wait_secs": 5 }).to_string();
+    let request_id = admit_shell(&fixture, &task, &input_json, "call-panic-pre").await?;
+    approve_shell_once(&fixture, &request_id).await?;
+    let spec = shell_spec(&fixture).await?;
+    let continuation = fixture.service.resume_registered_for_test(&request_id).await?;
+
+    set_shell_test_run_hook(Some(ShellTestRunHook {
+        command_substring: marker.to_owned(),
+        gate: None,
+        panic_after_gate: true,
+    }));
+    let started = std::time::Instant::now();
+    let result = fixture
+        .service
+        .execute_scoped_process_continuation_for_test(&spec, continuation, None)
+        .await;
+    let elapsed = started.elapsed();
+    set_shell_test_run_hook(None);
+
+    let error = result.expect_err("panicking task must not promote a running handle");
+    assert!(
+        error.to_string().contains("shell.async_task_panicked"),
+        "unexpected error: {error:#}"
+    );
+    assert!(
+        elapsed < Duration::from_secs(3),
+        "panic must wake the foreground promptly instead of waiting wait_secs, took {elapsed:?}"
+    );
+
+    let manager = fixture.service.shell_async_manager_for_test();
+    let workspace_id = fixture.session.workspace_id.clone();
+    let session_id = fixture.session.session_id.0.to_string();
+    assert!(manager
+        .list_session_handles(&workspace_id, &session_id)
+        .is_empty());
+    assert_eq!(manager.active_handle_count(&workspace_id, &session_id), 0);
+    assert!(manager
+        .drain_pending_wakeups(&workspace_id, &session_id)
+        .is_empty());
+    // The quota slot was released.
+    let mut reservations = Vec::new();
+    for _ in 0..4 {
+        reservations.push(
+            manager
+                .try_reserve_slot(&workspace_id, &session_id)
+                .expect("quota restored after pre-promotion panic"),
+        );
+    }
+    drop(reservations);
+    Ok(())
+}
+
+#[tokio::test]
+async fn shell_async_task_panic_after_promotion_marks_handle_lost_and_frees_quota() -> Result<()> {
+    use crate::app::services::tool::container_dispatcher::process::{
+        set_shell_test_run_hook, ShellTestRunHook,
+    };
+
+    let fixture = build_shell_continuation_fixture().await?;
+    let task = new_task(&fixture).await?;
+    let marker = "panic-marker-promo-7x9";
+    let input_json =
+        serde_json::json!({ "command": format!("echo {marker}"), "wait_secs": 0 }).to_string();
+    let request_id = admit_shell(&fixture, &task, &input_json, "call-panic-promo").await?;
+    approve_shell_once(&fixture, &request_id).await?;
+    let spec = shell_spec(&fixture).await?;
+    let continuation = fixture.service.resume_registered_for_test(&request_id).await?;
+    let gate = Arc::new(tokio::sync::Notify::new());
+
+    set_shell_test_run_hook(Some(ShellTestRunHook {
+        command_substring: marker.to_owned(),
+        gate: Some(gate.clone()),
+        panic_after_gate: true,
+    }));
+    let (result, _) = fixture
+        .service
+        .execute_scoped_process_continuation_for_test(&spec, continuation, None)
+        .await?;
+    let output: Value = serde_json::from_str(&result.output_json)?;
+    assert_eq!(output["contract_kind"], "shell_async_handle/v1", "{output}");
+    let handle_id = output["handle_id"].as_str().expect("handle_id").to_owned();
+    gate.notify_one();
+
+    let manager = fixture.service.shell_async_manager_for_test();
+    let workspace_id = fixture.session.workspace_id.clone();
+    let session_id = fixture.session.session_id.0.to_string();
+    let error = manager
+        .poll_handle(&workspace_id, &session_id, &handle_id, 5)
+        .await
+        .expect_err("panicking promoted handle must report lost");
+    set_shell_test_run_hook(None);
+    assert!(
+        error.to_string().contains("shell.async_handle_lost"),
+        "unexpected error: {error:#}"
+    );
+    assert_eq!(manager.active_handle_count(&workspace_id, &session_id), 0);
+    assert!(manager
+        .list_session_handles(&workspace_id, &session_id)
+        .is_empty());
+    assert!(manager
+        .drain_pending_wakeups(&workspace_id, &session_id)
+        .is_empty());
+    let mut reservations = Vec::new();
+    for _ in 0..4 {
+        reservations.push(
+            manager
+                .try_reserve_slot(&workspace_id, &session_id)
+                .expect("quota restored after post-promotion panic"),
+        );
+    }
+    drop(reservations);
+    Ok(())
+}
+
+#[tokio::test]
+async fn shell_async_drain_during_promoted_run_suppresses_notify_only_wakeup() -> Result<()> {
+    use crate::app::services::tool::container_dispatcher::process::{
+        set_shell_test_run_hook, ShellTestRunHook,
+    };
+
+    let fixture = build_shell_continuation_fixture().await?;
+    let task = new_task(&fixture).await?;
+    let marker = "drain-marker-3q7";
+    let input_json =
+        serde_json::json!({ "command": format!("echo {marker}"), "wait_secs": 0 }).to_string();
+    let request_id = admit_shell(&fixture, &task, &input_json, "call-drain").await?;
+    approve_shell_once(&fixture, &request_id).await?;
+    let spec = shell_spec(&fixture).await?;
+    let continuation = fixture.service.resume_registered_for_test(&request_id).await?;
+    let gate = Arc::new(tokio::sync::Notify::new());
+
+    set_shell_test_run_hook(Some(ShellTestRunHook {
+        command_substring: marker.to_owned(),
+        gate: Some(gate.clone()),
+        panic_after_gate: false,
+    }));
+    let (result, _) = fixture
+        .service
+        .execute_scoped_process_continuation_for_test(&spec, continuation, None)
+        .await?;
+    let output: Value = serde_json::from_str(&result.output_json)?;
+    assert_eq!(output["contract_kind"], "shell_async_handle/v1", "{output}");
+    let handle_id = output["handle_id"].as_str().expect("handle_id").to_owned();
+
+    let manager = fixture.service.shell_async_manager_for_test();
+    let workspace_id = fixture.session.workspace_id.clone();
+    let session_id = fixture.session.session_id.0.to_string();
+    let releaser = {
+        let gate = gate.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            gate.notify_one();
+        })
+    };
+    let drained = manager
+        .drain_session_handles(&workspace_id, &session_id)
+        .await?;
+    set_shell_test_run_hook(None);
+    releaser.await.ok();
+    assert_eq!(drained, 1, "the promoted handle was live when drained");
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    let finished = loop {
+        let events = runtime_events(&fixture).await?;
+        if let Some(event) = parse_shell_events(&events, "shell.run.finished")?
+            .into_iter()
+            .next()
+        {
+            break event;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "drained run never wrote shell.run.finished"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    };
+    assert_eq!(finished["handle_id"], handle_id.as_str(), "{finished}");
+    assert_eq!(
+        finished["wakeup_disposition"], "inline",
+        "drained handle must not claim a notified wakeup: {finished}"
+    );
+    assert_eq!(manager.pending_wakeup_count(&workspace_id, &session_id), 0);
+    assert!(manager
+        .drain_pending_wakeups(&workspace_id, &session_id)
+        .is_empty());
     Ok(())
 }
 

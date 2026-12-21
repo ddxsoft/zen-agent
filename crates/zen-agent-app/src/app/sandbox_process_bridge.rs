@@ -27,7 +27,9 @@ use crate::sandbox_execution::{BrokeredOutputApprovalContext, PreparedBrokeredOu
 // `expect` must be removed when M6 callers make an item live.
 const REASON_MCP_SESSION_NOT_FOUND: &str = "mcp.stdio_session_not_found";
 
-fn shell_relative_working_directory(plan: &zen_agent_domain::SandboxExecutionPlan) -> String {
+pub(crate) fn shell_relative_working_directory(
+    plan: &zen_agent_domain::SandboxExecutionPlan,
+) -> String {
     let root = std::path::Path::new(plan.authorization_root().display_path());
     let cwd = std::path::Path::new(plan.working_directory().display_path());
     let relative = cwd.strip_prefix(root).ok().and_then(|relative| {

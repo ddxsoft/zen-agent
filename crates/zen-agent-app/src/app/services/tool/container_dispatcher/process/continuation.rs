@@ -2,8 +2,10 @@
 use super::*;
 
 use std::collections::VecDeque;
+use std::panic::AssertUnwindSafe;
 use std::sync::{Arc, Mutex as StdMutex};
 
+use futures::FutureExt;
 use tokio_util::sync::CancellationToken;
 use zen_agent_domain::{
     BackendKind, ProgramOutputStream, RiskClass, RuntimeEventKind, ShellRunFinishedPayload,
@@ -314,16 +316,21 @@ impl ToolService {
     )> {
         let plan = continuation.plan();
         let input_json = continuation.input_json();
-        let options =
-            crate::app::opaque_shell_admission::shell_async_execution_options(input_json)?;
+        // `input_json` is only trusted for the redacted command preview (and the
+        // already-validated optional `wait_secs`); every execution fact below is
+        // derived from the approved immutable plan so it cannot drift from what
+        // admission approved.
+        let wait_secs =
+            crate::app::opaque_shell_admission::shell_async_execution_options(input_json)?
+                .wait_secs;
         let backend = plan.backend();
         let native_backend = matches!(
             backend,
             BackendKind::LinuxNative | BackendKind::WindowsNative
         );
-        let wait_secs = options.wait_secs;
+        let timeout_secs = plan.resources().wall_clock_ms().div_ceil(1_000);
         let async_capable = native_backend
-            && wait_secs.is_some_and(|wait| wait < options.timeout_secs);
+            && wait_secs.is_some_and(|wait| wait < timeout_secs);
         let execution_id = plan.execution_id().to_string();
         let workspace_id = plan.workspace_id().to_owned();
         let session_id_str = plan.session_id().to_owned();
@@ -331,8 +338,7 @@ impl ToolService {
         let handle_id = async_capable
             .then(|| ShellAsyncRunManager::handle_id_for_execution(&execution_id));
         let cwd_relative =
-            crate::app::opaque_shell_admission::opaque_shell_cwd_relative(input_json)
-                .unwrap_or_else(|| ".".to_owned());
+            crate::app::sandbox_process_bridge::shell_relative_working_directory(plan);
         let command_preview = shell_command_preview(input_json);
         let is_shell_readonly =
             plan.process().operation == ProcessOperationKind::ShellReadOnly;
@@ -343,7 +349,6 @@ impl ToolService {
         } else {
             "opaque"
         };
-        let timeout_secs = options.timeout_secs;
         let sandbox_working_directory = if backend == BackendKind::Docker {
             if cwd_relative == "." {
                 "/workspace".to_owned()
@@ -416,6 +421,7 @@ impl ToolService {
             workspace_id: workspace_id.clone(),
             session_id: session_id_str.clone(),
             execution_id,
+            async_handle_id: handle_id.clone(),
             command_preview: command_preview.clone(),
             cwd_relative: cwd_relative.clone(),
             result_context: ShellResultContext {
@@ -444,7 +450,24 @@ impl ToolService {
         let run_token = run_token.expect("async-capable shell run has a dedicated token");
         let wait_secs = wait_secs.expect("async-capable shell run has wait_secs");
         let handle_id = handle_id.expect("async-capable shell run has a handle id");
-        let _run_task = tokio::spawn(execution.run());
+        // Supervisor isolates the background task: a panic (or any future abort)
+        // must never leave a phantom `running` handle or leak the quota slot.
+        let supervisor_shared = Arc::clone(&shared);
+        let supervisor_execution_id = execution.execution_id.clone();
+        let run_future = execution.run();
+        let _run_task = tokio::spawn(async move {
+            match AssertUnwindSafe(run_future).catch_unwind().await {
+                Ok(_cursor) => {}
+                Err(_panic) => {
+                    tracing::warn!(
+                        reason_code = "shell.async_task_panicked",
+                        execution_id = %supervisor_execution_id,
+                        "background shell task panicked without a terminal outcome"
+                    );
+                    supervisor_shared.abort_after_panic("shell.async_task_panicked");
+                }
+            }
+        });
 
         let wait_outcome = if wait_secs == 0 {
             ShellWaitOutcome::Elapsed
@@ -471,23 +494,23 @@ impl ToolService {
         };
 
         if matches!(wait_outcome, ShellWaitOutcome::TurnCancelled) {
-            run_token.cancel();
-            let mut done_rx = shared.subscribe_done();
-            let _ = tokio::time::timeout(
-                std::time::Duration::from_secs(30),
-                wait_for_shell_done(&mut done_rx),
-            )
-            .await;
-            let outcome = shared
-                .take_outcome()
-                .ok_or_else(|| anyhow!("turn.cancelled"))?;
-            return inline_shell_result(outcome);
+            return settle_inline_after_cancel(&shared, &run_token, "turn.cancelled").await;
         }
 
+        let turn_cancelled = turn_token
+            .as_ref()
+            .is_some_and(|turn| turn.is_cancelled());
         let decision = {
             let mut state = shared.lock();
             if let Some(outcome) = state.outcome.clone() {
                 ShellForegroundDecision::Inline(outcome)
+            } else if let Some(reason) = state.task_ended_without_outcome.clone() {
+                ShellForegroundDecision::TaskFailed(reason)
+            } else if turn_cancelled {
+                // Re-check the turn token while holding the arbitration lock:
+                // an `interrupt_session` that landed after `wait_secs` elapsed
+                // must not get a fresh background handle promoted.
+                ShellForegroundDecision::TurnCancelled
             } else if state.inline_claimed {
                 ShellForegroundDecision::WaitInline
             } else {
@@ -523,6 +546,10 @@ impl ToolService {
 
         match decision {
             ShellForegroundDecision::Inline(outcome) => inline_shell_result(outcome),
+            ShellForegroundDecision::TaskFailed(reason) => Err(anyhow!(reason)),
+            ShellForegroundDecision::TurnCancelled => {
+                settle_inline_after_cancel(&shared, &run_token, "turn.cancelled").await
+            }
             ShellForegroundDecision::WaitInline => {
                 let mut done_rx = shared.subscribe_done();
                 let _ = tokio::time::timeout(
@@ -530,12 +557,17 @@ impl ToolService {
                     wait_for_shell_done(&mut done_rx),
                 )
                 .await;
-                let outcome = shared
-                    .take_outcome()
-                    .ok_or_else(|| anyhow!("shell.run.failed"))?;
-                inline_shell_result(outcome)
+                match shared.take_outcome() {
+                    Some(outcome) => inline_shell_result(outcome),
+                    None => Err(anyhow!(shared
+                        .failure_reason()
+                        .unwrap_or_else(|| "shell.run.failed".to_owned()))),
+                }
             }
             ShellForegroundDecision::RegisterFailed(error) => {
+                // Registration was rejected (shutdown/drain/limit); stop the
+                // in-flight run instead of leaving an untracked child.
+                run_token.cancel();
                 let mut done_rx = shared.subscribe_done();
                 let _ = tokio::time::timeout(
                     std::time::Duration::from_secs(30),
@@ -589,11 +621,40 @@ enum ShellWaitOutcome {
 enum ShellForegroundDecision {
     Inline(Result<String, String>),
     WaitInline,
+    TaskFailed(String),
+    TurnCancelled,
     RegisterFailed(anyhow::Error),
     Promoted {
         runtime: ShellHandleRuntime,
         progress_tail: Vec<ShellProgressLine>,
     },
+}
+
+/// Cancels the run and waits (bounded) for its inline terminal outcome so a
+/// cancelled turn never promotes a background handle.
+async fn settle_inline_after_cancel(
+    shared: &ShellRunShared,
+    run_token: &CancellationToken,
+    fallback_reason: &str,
+) -> Result<(
+    ToolExecutionResult,
+    Option<zen_agent_domain::BrokeredOutputCandidateEvidence>,
+)> {
+    run_token.cancel();
+    let mut done_rx = shared.subscribe_done();
+    let _ = tokio::time::timeout(
+        std::time::Duration::from_secs(30),
+        wait_for_shell_done(&mut done_rx),
+    )
+    .await;
+    match shared.take_outcome() {
+        Some(outcome) => inline_shell_result(outcome),
+        None => Err(anyhow!(
+            shared
+                .failure_reason()
+                .unwrap_or_else(|| fallback_reason.to_owned())
+        )),
+    }
 }
 
 struct ShellRunOutcome {
@@ -722,6 +783,10 @@ struct ShellRunSharedState {
     inline_claimed: bool,
     finished: bool,
     outcome: Option<Result<String, String>>,
+    /// Set by the task supervisor when the execution future panicked (or ended
+    /// without publishing an outcome): the foreground must fail promptly instead
+    /// of promoting a dead run.
+    task_ended_without_outcome: Option<String>,
     cancel_bridge: Option<tokio::task::JoinHandle<()>>,
     progress: VecDeque<ShellProgressLine>,
 }
@@ -787,6 +852,31 @@ impl ShellRunShared {
 
     fn take_outcome(&self) -> Option<Result<String, String>> {
         self.lock().outcome.take()
+    }
+
+    fn failure_reason(&self) -> Option<String> {
+        self.lock().task_ended_without_outcome.clone()
+    }
+
+    /// Task supervisor failure path: the spawned execution future panicked (or
+    /// otherwise ended) without publishing an outcome. The abandon guard is
+    /// taken and dropped by the supervisor task so the handle is marked
+    /// abandoned regardless of other `Arc` holders, and the foreground waiter is
+    /// woken immediately.
+    fn abort_after_panic(&self, reason: &str) {
+        let (guard, bridge) = {
+            let mut state = self.lock();
+            state.task_ended_without_outcome = Some(reason.to_owned());
+            state.finished = true;
+            (state.abandon_guard.take(), state.cancel_bridge.take())
+        };
+        if let Some(bridge) = bridge {
+            bridge.abort();
+        }
+        // Dropping the guard marks the registered handle abandoned and signals
+        // its watchers; it is a no-op if the handle already completed.
+        drop(guard);
+        let _ = self.done_tx.send(true);
     }
 }
 
@@ -898,6 +988,9 @@ struct ShellRunExecution {
     workspace_id: String,
     session_id: String,
     execution_id: String,
+    /// Async-capable handle identity (`sh_...`) echoed by `shell.run.finished`
+    /// regardless of whether the run was actually promoted.
+    async_handle_id: Option<String>,
     command_preview: String,
     cwd_relative: String,
     result_context: ShellResultContext,
@@ -907,6 +1000,8 @@ struct ShellRunExecution {
 
 impl ShellRunExecution {
     async fn run(mut self) -> i64 {
+        #[cfg(test)]
+        self.run_test_hook().await;
         let request = self
             .request
             .take()
@@ -1105,6 +1200,9 @@ impl ShellRunExecution {
         match promoted_runtime {
             Some(runtime) => {
                 let handle_id = runtime.handle_id().to_owned();
+                // A handle drained by `interrupt_session`/`shutdown` must not
+                // enqueue a stale `notify_only` wakeup for the next prompt.
+                let drained = runtime.is_drained();
                 let payload = ShellRunFinishedPayload {
                     execution_id: self.execution_id.clone(),
                     handle_id: Some(handle_id.clone()),
@@ -1115,7 +1213,8 @@ impl ShellRunExecution {
                     stdout_bytes: outcome.stdout_bytes,
                     stderr_bytes: outcome.stderr_bytes,
                     truncated: outcome.truncated,
-                    wakeup_disposition: "notified".to_owned(),
+                    wakeup_disposition: if drained { "inline" } else { "notified" }
+                        .to_owned(),
                 };
                 self.writer
                     .append_value(
@@ -1123,23 +1222,27 @@ impl ShellRunExecution {
                         serde_json::to_value(payload).unwrap_or(serde_json::Value::Null),
                     )
                     .await;
-                let notice = ShellWakeupNotice {
-                    handle_id,
-                    command_preview: self.command_preview.clone(),
-                    cwd_relative: self.cwd_relative.clone(),
-                    status: outcome.status.clone(),
-                    exit_code: outcome.exit_code,
-                    elapsed_ms,
-                    artifact_id: outcome.artifact_id.clone(),
-                    recorded_at: time::OffsetDateTime::now_utc()
-                        .format(&time::format_description::well_known::Rfc3339)
-                        .unwrap_or_else(|_| "1970-01-01T00:00:00Z".to_owned()),
-                };
-                self.shell_manager.enqueue_pending_wakeup(
-                    &self.workspace_id,
-                    &self.session_id,
-                    notice,
-                );
+                // Re-check right before enqueue so a drain that landed while
+                // the journal append was awaiting still suppresses the wakeup.
+                if !runtime.is_drained() {
+                    let notice = ShellWakeupNotice {
+                        handle_id,
+                        command_preview: self.command_preview.clone(),
+                        cwd_relative: self.cwd_relative.clone(),
+                        status: outcome.status.clone(),
+                        exit_code: outcome.exit_code,
+                        elapsed_ms,
+                        artifact_id: outcome.artifact_id.clone(),
+                        recorded_at: time::OffsetDateTime::now_utc()
+                            .format(&time::format_description::well_known::Rfc3339)
+                            .unwrap_or_else(|_| "1970-01-01T00:00:00Z".to_owned()),
+                    };
+                    self.shell_manager.enqueue_pending_wakeup(
+                        &self.workspace_id,
+                        &self.session_id,
+                        notice,
+                    );
+                }
                 runtime.complete(outcome.terminal);
                 let (guard, bridge) = {
                     let mut state = self.shared.lock();
@@ -1154,7 +1257,7 @@ impl ShellRunExecution {
             None => {
                 let payload = ShellRunFinishedPayload {
                     execution_id: self.execution_id.clone(),
-                    handle_id: None,
+                    handle_id: self.async_handle_id.clone(),
                     status: outcome.status.clone(),
                     exit_code: outcome.exit_code,
                     elapsed_ms,
@@ -1178,6 +1281,47 @@ impl ShellRunExecution {
         }
         let _ = self.shared.done_tx.send(true);
     }
+
+    #[cfg(test)]
+    async fn run_test_hook(&self) {
+        let matched = {
+            let guard = SHELL_TEST_RUN_HOOK
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            guard
+                .as_ref()
+                .filter(|hook| self.command_preview.contains(&hook.command_substring))
+                .cloned()
+        };
+        if let Some(hook) = matched {
+            if let Some(gate) = hook.gate {
+                gate.notified().await;
+            }
+            if hook.panic_after_gate {
+                panic!("simulated background shell task panic");
+            }
+        }
+    }
 }
 
+/// Controllable test seam for deterministic background shell ordering: the
+/// spawned execution awaits an optional gate and/or panics once matched by the
+/// run's redacted command preview substring.
+#[cfg(test)]
+#[derive(Clone)]
+pub(crate) struct ShellTestRunHook {
+    pub(crate) command_substring: String,
+    pub(crate) gate: Option<Arc<tokio::sync::Notify>>,
+    pub(crate) panic_after_gate: bool,
+}
+
+#[cfg(test)]
+static SHELL_TEST_RUN_HOOK: StdMutex<Option<ShellTestRunHook>> = StdMutex::new(None);
+
+#[cfg(test)]
+pub(crate) fn set_shell_test_run_hook(hook: Option<ShellTestRunHook>) {
+    *SHELL_TEST_RUN_HOOK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = hook;
+}
 

@@ -86,6 +86,11 @@ pub enum RuntimeEventKind {
     ProgramRunRecovered,
     ProgramWakeupSuppressed,
     SkillReferenceRead,
+    /// `native.shell.run` dispatch started. Contract: `handle_id`/`promoted_async`
+    /// describe async capability (`wait_secs < timeout_secs`), not actual
+    /// promotion; `ShellRunFinished` echoes `handle_id` and its
+    /// `wakeup_disposition` (`"inline"` | `"notified"`) is authoritative for
+    /// whether a background handle was registered.
     ShellRunStarted,
     ShellRunProgress,
     ShellRunFinished,
@@ -1130,12 +1135,20 @@ pub struct ReactiveRetryAttemptRecordedPayload {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ShellRunStartedPayload {
     pub execution_id: String,
+    /// Async-capable handle identity (`sh_<execution_id>`) for async-capable
+    /// dispatches; `None` for pure synchronous runs. Whether a handle was
+    /// actually registered is authoritative in
+    /// [`ShellRunFinishedPayload::wakeup_disposition`] (`"notified"`) and the
+    /// matching [`ShellRunFinishedPayload::handle_id`] echo.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub handle_id: Option<String>,
     pub command_preview: String,
     pub cwd_relative: String,
+    /// Pinned vocabulary: `"read"`, `"write"`, or `"opaque"`.
     pub classification: String,
     pub timeout_secs: u64,
+    /// `true` when the dispatch is async-capable (`wait_secs < timeout_secs`);
+    /// the authoritative promotion result is `wakeup_disposition` on finished.
     pub promoted_async: bool,
 }
 
@@ -1152,6 +1165,9 @@ pub struct ShellRunProgressPayload {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ShellRunFinishedPayload {
     pub execution_id: String,
+    /// Echoes [`ShellRunStartedPayload::handle_id`]: `Some` for async-capable
+    /// runs (even when they completed inline with `wakeup_disposition = "inline"`),
+    /// `None` for synchronous runs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub handle_id: Option<String>,
     pub status: String,
@@ -1213,7 +1229,7 @@ mod tests {
             handle_id: Some("sh_exec-1".to_owned()),
             command_preview: "echo hello".to_owned(),
             cwd_relative: ".".to_owned(),
-            classification: "read_only".to_owned(),
+            classification: "read".to_owned(),
             timeout_secs: 120,
             promoted_async: false,
         };

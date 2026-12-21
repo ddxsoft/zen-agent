@@ -18,7 +18,7 @@
 //!   [`ShellAsyncRunManager::shutdown`] cancels every live handle.
 
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     sync::{
         atomic::{AtomicBool, Ordering},
         Arc, Mutex as StdMutex,
@@ -35,6 +35,9 @@ use tokio_util::sync::CancellationToken;
 pub(crate) const MAX_ACTIVE_SHELL_HANDLES_PER_SESSION: usize = 4;
 /// Completed-but-unpolled handle tombstones retained per session.
 pub(crate) const MAX_COMPLETED_SHELL_HANDLES_PER_SESSION: usize = 8;
+/// Process-wide cap on completed tombstones across every session (oldest
+/// evicted first) so closed sessions cannot retain previews forever.
+pub(crate) const MAX_COMPLETED_SHELL_HANDLES_TOTAL: usize = 64;
 /// Newest redacted `(stream, elapsed_ms, line)` progress entries kept per handle.
 pub(crate) const MAX_SHELL_PROGRESS_TAIL_LINES: usize = 20;
 /// Bounded per-session FIFO of undelivered `notify_only` wakeup notices.
@@ -151,11 +154,20 @@ pub(crate) struct ShellPollBatchRunning {
     pub throttled: bool,
 }
 
+/// One lost (abandoned) handle in a `poll_batch` snapshot.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ShellPollBatchLost {
+    pub handle_id: String,
+}
+
 /// Snapshot returned by one `poll_batch` call.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(crate) struct ShellPollBatchSnapshot {
     pub completed: Vec<ShellPollBatchCompleted>,
     pub running: Vec<ShellPollBatchRunning>,
+    /// Handles that were abandoned; reported per-row instead of failing the
+    /// whole batch so healthy handles stay observable.
+    pub lost: Vec<ShellPollBatchLost>,
 }
 
 /// Outcome of one `cancel_handle` call.
@@ -245,6 +257,9 @@ struct HandleShared {
     done_tx: watch::Sender<bool>,
     progress: Arc<StdMutex<VecDeque<ShellProgressLine>>>,
     cancel: CancellationToken,
+    /// Set when the manager drains this handle (session interrupt / shutdown):
+    /// the finishing task must not enqueue a stale `notify_only` wakeup.
+    drained: AtomicBool,
 }
 
 /// Cloneable task-side handle used by the background shell task.
@@ -308,6 +323,11 @@ impl ShellHandleRuntime {
             done_tx: self.shared.done_tx.clone(),
         }
     }
+
+    /// Whether the manager drained this handle (session interrupt/shutdown).
+    pub(crate) fn is_drained(&self) -> bool {
+        self.shared.drained.load(Ordering::SeqCst)
+    }
 }
 
 /// Runs when the spawned task ends. Dropping it before publishing a completion
@@ -343,6 +363,9 @@ struct HandleEntry {
 struct ManagerState {
     handles: HashMap<String, HandleEntry>,
     reservations: HashMap<(String, String), usize>,
+    /// Monotonic per-session drain epoch; a reservation captured before a
+    /// drain cannot promote into a handle after it.
+    drain_epochs: HashMap<(String, String), u64>,
     pending_wakeups: HashMap<(String, String), VecDeque<ShellWakeupNotice>>,
     dropped_wakeups: HashMap<(String, String), u64>,
 }
@@ -407,18 +430,24 @@ impl ShellAsyncRunManager {
         session_id: &str,
     ) -> Result<ShellAsyncSlotReservation> {
         let key = (workspace_id.to_owned(), session_id.to_owned());
+        let epoch;
         {
             let mut state = self.lock_state();
+            if self.shutdown_token.is_cancelled() {
+                return Err(anyhow!("shell.async_shutdown"));
+            }
             evict_completed_tombstones(&mut state, &key);
             let in_use = live_handles(&state, &key) + reserved_slots(&state, &key);
             if in_use >= MAX_ACTIVE_SHELL_HANDLES_PER_SESSION {
                 return Err(anyhow!("shell.async_limit_exceeded"));
             }
+            epoch = state.drain_epochs.get(&key).copied().unwrap_or(0);
             *state.reservations.entry(key.clone()).or_insert(0) += 1;
         }
         Ok(ShellAsyncSlotReservation {
             manager: Arc::clone(self),
             key,
+            epoch,
             released: false,
         })
     }
@@ -435,6 +464,12 @@ impl ShellAsyncRunManager {
             return Err(anyhow!("shell.handle_not_found"));
         }
         let mut state = self.lock_state();
+        if self.shutdown_token.is_cancelled() {
+            return Err(anyhow!("shell.async_shutdown"));
+        }
+        if state.drain_epochs.get(&key).copied().unwrap_or(0) != reservation.epoch {
+            return Err(anyhow!("shell.async_drained"));
+        }
         evict_completed_tombstones(&mut state, &key);
         if state.handles.contains_key(&spec.handle_id) {
             return Err(anyhow!("shell.input_invalid"));
@@ -450,6 +485,7 @@ impl ShellAsyncRunManager {
             done_tx,
             progress: Arc::new(StdMutex::new(VecDeque::new())),
             cancel: self.shutdown_token.child_token(),
+            drained: AtomicBool::new(false),
         });
         state.handles.insert(
             spec.handle_id.clone(),
@@ -612,6 +648,15 @@ impl ShellAsyncRunManager {
         if handle_ids.is_empty() {
             return Err(anyhow!("shell.input_invalid"));
         }
+        // Dedupe preserving caller order so repeated ids never duplicate rows or
+        // double-charge the zero-wait poll throttle.
+        let mut seen = HashSet::new();
+        let unique_ids: Vec<String> = handle_ids
+            .iter()
+            .filter(|handle_id| seen.insert((*handle_id).clone()))
+            .cloned()
+            .collect();
+        let handle_ids = unique_ids.as_slice();
         let wait_secs = wait_secs.min(MAX_SHELL_POLL_WAIT_SECS);
         let mut throttle_delay: Option<Duration> = None;
         let mut throttled = HashMap::new();
@@ -695,6 +740,9 @@ impl ShellAsyncRunManager {
                 }
                 if entry.shared.completion.is_abandoned() {
                     lost.push(handle_id.clone());
+                    snapshot.lost.push(ShellPollBatchLost {
+                        handle_id: handle_id.clone(),
+                    });
                     continue;
                 }
                 if let Some(terminal) = entry.shared.completion.peek() {
@@ -717,13 +765,13 @@ impl ShellAsyncRunManager {
                 }
             }
         }
-        if let Some(lost_handle) = lost.first() {
+        if !lost.is_empty() {
+            // A lost handle is terminal for wait_any purposes; healthy rows in
+            // the same batch stay in the snapshot instead of failing the call.
+            has_terminal = true;
             for handle_id in &lost {
                 self.remove_lost_handle(workspace_id, session_id, handle_id);
             }
-            return Err(anyhow!(
-                "shell.async_handle_lost: handle_id={lost_handle}"
-            ));
         }
         Ok((snapshot, has_terminal))
     }
@@ -831,10 +879,16 @@ impl ShellAsyncRunManager {
         workspace_id: &str,
         session_id: &str,
     ) -> Result<usize> {
+        self.bump_drain_epoch(&(workspace_id.to_owned(), session_id.to_owned()));
         self.drain_matching(|entry| {
             entry.workspace_id == workspace_id && entry.session_id == session_id
         })
         .await
+    }
+
+    fn bump_drain_epoch(&self, key: &(String, String)) {
+        let mut state = self.lock_state();
+        *state.drain_epochs.entry(key.clone()).or_insert(0) += 1;
     }
 
     /// Cancels and waits for every live handle in the process.
@@ -875,9 +929,11 @@ impl ShellAsyncRunManager {
         session_id: &str,
     ) -> Vec<ShellWakeupNotice> {
         let mut state = self.lock_state();
+        let key = (workspace_id.to_owned(), session_id.to_owned());
+        state.dropped_wakeups.remove(&key);
         state
             .pending_wakeups
-            .remove(&(workspace_id.to_owned(), session_id.to_owned()))
+            .remove(&key)
             .map(|queue| queue.into_iter().collect())
             .unwrap_or_default()
     }
@@ -940,6 +996,7 @@ impl ShellAsyncRunManager {
             for handle_id in selected {
                 if let Some(entry) = state.handles.remove(&handle_id) {
                     if !entry.shared.completion.is_complete() {
+                        entry.shared.drained.store(true, Ordering::SeqCst);
                         live.push((
                             entry.shared.cancel.clone(),
                             entry.shared.done_tx.subscribe(),
@@ -957,12 +1014,22 @@ impl ShellAsyncRunManager {
             token.cancel();
         }
         let deadline = Instant::now() + DRAIN_GRACE;
+        let mut unterminated = 0usize;
         for (_, mut done_rx) in live {
             let remaining = deadline.saturating_duration_since(Instant::now());
             if remaining.is_zero() {
-                break;
+                unterminated += 1;
+                continue;
             }
-            let _ = tokio::time::timeout(remaining, wait_until_done(&mut done_rx)).await;
+            match tokio::time::timeout(remaining, wait_until_done(&mut done_rx)).await {
+                Ok(_) => {}
+                Err(_) => unterminated += 1,
+            }
+        }
+        if unterminated > 0 {
+            return Err(anyhow!(
+                "shell.async_shutdown_unterminated: handles={unterminated}"
+            ));
         }
         Ok(count)
     }
@@ -983,6 +1050,7 @@ impl ShellAsyncRunManager {
 pub(crate) struct ShellAsyncSlotReservation {
     manager: Arc<ShellAsyncRunManager>,
     key: (String, String),
+    epoch: u64,
     released: bool,
 }
 
@@ -1072,7 +1140,8 @@ fn release_reservation(state: &mut ManagerState, key: &(String, String)) {
 }
 
 /// Evicts the oldest completed tombstones of one session beyond
-/// [`MAX_COMPLETED_SHELL_HANDLES_PER_SESSION`].
+/// [`MAX_COMPLETED_SHELL_HANDLES_PER_SESSION`], then the oldest tombstones
+/// process-wide beyond [`MAX_COMPLETED_SHELL_HANDLES_TOTAL`].
 fn evict_completed_tombstones(state: &mut ManagerState, key: &(String, String)) {
     let mut completed: Vec<(String, Instant)> = state
         .handles
@@ -1086,13 +1155,30 @@ fn evict_completed_tombstones(state: &mut ManagerState, key: &(String, String)) 
                 .map(|completed_at| (handle_id.clone(), completed_at))
         })
         .collect();
-    if completed.len() <= MAX_COMPLETED_SHELL_HANDLES_PER_SESSION {
-        return;
+    if completed.len() > MAX_COMPLETED_SHELL_HANDLES_PER_SESSION {
+        completed.sort_by_key(|(_, completed_at)| *completed_at);
+        let excess = completed.len() - MAX_COMPLETED_SHELL_HANDLES_PER_SESSION;
+        for (handle_id, _) in completed.into_iter().take(excess) {
+            state.handles.remove(&handle_id);
+        }
     }
-    completed.sort_by_key(|(_, completed_at)| *completed_at);
-    let excess = completed.len() - MAX_COMPLETED_SHELL_HANDLES_PER_SESSION;
-    for (handle_id, _) in completed.into_iter().take(excess) {
-        state.handles.remove(&handle_id);
+    let mut global: Vec<(String, Instant)> = state
+        .handles
+        .iter()
+        .filter_map(|(handle_id, entry)| {
+            entry
+                .shared
+                .completion
+                .completed_at()
+                .map(|completed_at| (handle_id.clone(), completed_at))
+        })
+        .collect();
+    if global.len() > MAX_COMPLETED_SHELL_HANDLES_TOTAL {
+        global.sort_by_key(|(_, completed_at)| *completed_at);
+        let excess = global.len() - MAX_COMPLETED_SHELL_HANDLES_TOTAL;
+        for (handle_id, _) in global.into_iter().take(excess) {
+            state.handles.remove(&handle_id);
+        }
     }
 }
 
@@ -1479,6 +1565,11 @@ mod tests {
         assert_eq!(drained.first().map(|n| n.handle_id.as_str()), Some("sh_4"));
         assert_eq!(drained.last().map(|n| n.handle_id.as_str()), Some("sh_19"));
         assert_eq!(manager.pending_wakeup_count("ws", "s1"), 0);
+        assert_eq!(
+            manager.dropped_wakeup_count("ws", "s1"),
+            0,
+            "draining wakeups must clear the dropped counter"
+        );
         assert!(manager.drain_pending_wakeups("ws", "s1").is_empty());
 
         let rendered = render_shell_wakeup_notices_context(&drained).expect("rendered block");
@@ -1533,5 +1624,121 @@ mod tests {
         assert!(s2_token.is_cancelled(), "shutdown cancels every live token");
         assert!(manager.list_session_handles("ws", "s2").is_empty());
         assert_eq!(manager.active_handle_count("ws", "s2"), 0);
+    }
+
+    #[tokio::test]
+    async fn poll_batch_dedupes_handle_ids_and_reports_lost_row_without_failing_batch() {
+        let manager = Arc::new(ShellAsyncRunManager::new());
+        let lost_runtime = register(&manager, "ws", "s1", "sh_lost");
+        let _ok_runtime = register(&manager, "ws", "s1", "sh_ok");
+        // Dropping the guard without completing abandons only sh_lost.
+        drop(lost_runtime.abandon_guard());
+        let snapshot = manager
+            .poll_batch(
+                "ws",
+                "s1",
+                &[
+                    "sh_lost".to_owned(),
+                    "sh_ok".to_owned(),
+                    "sh_ok".to_owned(),
+                    "sh_lost".to_owned(),
+                ],
+                0,
+            )
+            .await
+            .expect("batch with one lost handle still returns healthy rows");
+        let lost_ids: Vec<&str> = snapshot.lost.iter().map(|row| row.handle_id.as_str()).collect();
+        assert_eq!(lost_ids, vec!["sh_lost"]);
+        let running_ids: Vec<&str> = snapshot
+            .running
+            .iter()
+            .map(|row| row.handle_id.as_str())
+            .collect();
+        assert_eq!(running_ids, vec!["sh_ok"], "duplicates must be collapsed");
+        assert!(snapshot.completed.is_empty());
+        // The lost entry was removed, the healthy handle is still pollable.
+        assert!(manager
+            .poll_handle("ws", "s1", "sh_lost", 0)
+            .await
+            .expect_err("lost handle removed")
+            .to_string()
+            .contains("shell.handle_not_found"));
+        let _ = manager
+            .poll_handle("ws", "s1", "sh_ok", 0)
+            .await
+            .expect("healthy handle survives");
+    }
+
+    #[tokio::test]
+    async fn shutdown_rejects_late_reservation_and_registration() {
+        let manager = Arc::new(ShellAsyncRunManager::new());
+        let stale_reservation = manager.try_reserve_slot("ws", "s1").expect("reserve");
+        manager.shutdown().await.expect("shutdown");
+        let reserve_error = manager
+            .try_reserve_slot("ws", "s1")
+            .expect_err("reservation rejected after shutdown");
+        assert!(reserve_error.to_string().contains("shell.async_shutdown"));
+        let register_error = manager
+            .register_handle(stale_reservation, spec("ws", "s1", "sh_late"))
+            .err()
+            .expect("registration rejected after shutdown");
+        assert!(register_error.to_string().contains("shell.async_shutdown"));
+        assert!(manager.list_session_handles("ws", "s1").is_empty());
+    }
+
+    #[tokio::test]
+    async fn drain_epoch_prevents_late_promotion_after_session_drain() {
+        let manager = Arc::new(ShellAsyncRunManager::new());
+        let reservation = manager.try_reserve_slot("ws", "s1").expect("reserve");
+        let drained = manager
+            .drain_session_handles("ws", "s1")
+            .await
+            .expect("drain empty session");
+        assert_eq!(drained, 0);
+        let error = manager
+            .register_handle(reservation, spec("ws", "s1", "sh_late"))
+            .err()
+            .expect("reservation from before drain cannot promote");
+        assert!(error.to_string().contains("shell.async_drained"));
+    }
+
+    #[tokio::test]
+    async fn drain_reports_handles_that_never_terminate_within_grace() {
+        let manager = Arc::new(ShellAsyncRunManager::new());
+        // The runtime never completes or observes cancellation, so the bounded
+        // drain grace expires and the handle must be reported as unterminated.
+        let _runtime = register(&manager, "ws", "s1", "sh_stuck");
+        let error = manager
+            .drain_session_handles("ws", "s1")
+            .await
+            .expect_err("unterminated handle must fail the drain");
+        assert!(
+            error
+                .to_string()
+                .contains("shell.async_shutdown_unterminated"),
+            "unexpected error: {error:#}"
+        );
+    }
+
+    #[tokio::test]
+    async fn completed_tombstones_are_capped_process_wide() {
+        let manager = Arc::new(ShellAsyncRunManager::new());
+        for session in 0..10 {
+            let session_id = format!("s{session}");
+            for index in 0..MAX_COMPLETED_SHELL_HANDLES_PER_SESSION {
+                let runtime = register(
+                    &manager,
+                    "ws",
+                    &session_id,
+                    &format!("sh_{session}_{index}"),
+                );
+                runtime.complete(completed_terminal(index as u64));
+            }
+        }
+        let mut total = 0usize;
+        for session in 0..10 {
+            total += manager.completed_handle_count("ws", &format!("s{session}"));
+        }
+        assert_eq!(total, MAX_COMPLETED_SHELL_HANDLES_TOTAL);
     }
 }

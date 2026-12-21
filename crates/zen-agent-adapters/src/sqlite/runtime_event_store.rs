@@ -766,7 +766,7 @@ mod tests {
             handle_id: Some("sh_exec-1".to_owned()),
             command_preview: "echo hello".to_owned(),
             cwd_relative: ".".to_owned(),
-            classification: "read_only".to_owned(),
+            classification: "read".to_owned(),
             timeout_secs: 120,
             promoted_async: false,
         };

@@ -38,6 +38,8 @@ const PROGRESS_FORWARD_TIMEOUT: std::time::Duration = std::time::Duration::from_
 mod continuation;
 #[cfg(test)]
 pub(crate) use continuation::shell_continuation_admission_ok;
+#[cfg(test)]
+pub(crate) use continuation::{set_shell_test_run_hook, ShellTestRunHook};
 
 impl ToolService {
     /// Closed-loop `write`/`read` dispatch for one approved fixed-program
