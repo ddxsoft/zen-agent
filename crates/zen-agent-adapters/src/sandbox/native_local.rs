@@ -25,7 +25,8 @@ use zen_agent_domain::{
     BrokeredOutputPreview, BrokeredOutputStartupReconcileReport,
     BrokeredOutputStartupReconcileRequest, CapabilitySet, ExecutionMode, ExecutionOrigin,
     PreparedResourceBinding, PreparedSandboxEvidence, ProcessOperationKind, ProcessSessionHandle,
-    ProgramRegistration, ReconcileOutcome, ReconcileRequest, ResourceBinding, ResourceIdentity,
+    ProgramOutputStream, ProgramRegistration, ReconcileOutcome, ReconcileRequest, ResourceBinding,
+    ResourceIdentity,
     SandboxArtifactIdentity, SandboxAttestation, SandboxControl, SandboxErrorCode,
     SandboxExecRequest, SandboxExecResult, SandboxExecutionPlan, SandboxLease, SandboxLeaseId,
     SandboxPrepareRequest, SandboxProbeRequest, SandboxRuntimeError, SandboxStartupReconcileReport,
@@ -312,16 +313,19 @@ pub fn current_host_native_backend() -> BackendKind {
     }
 }
 
-/// A single redacted, rate-limited `stderr` progress line emitted by a running
-/// [`ProcessOperationKind::FixedProgram`] execution.
+/// A single redacted, rate-limited progress line emitted by a running
+/// [`ProcessOperationKind::FixedProgram`] execution or a managed `OpaqueShell` /
+/// `ShellReadOnly` execution.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProgramProgressEvent {
     execution_id: String,
     elapsed_ms: u64,
     line_redacted: String,
+    stream: ProgramOutputStream,
 }
 
 impl ProgramProgressEvent {
+    /// Builds a progress event for the historical `stderr`-only stream.
     pub fn new(
         execution_id: impl Into<String>,
         elapsed_ms: u64,
@@ -331,7 +335,14 @@ impl ProgramProgressEvent {
             execution_id: execution_id.into(),
             elapsed_ms,
             line_redacted: line_redacted.into(),
+            stream: ProgramOutputStream::Stderr,
         }
+    }
+
+    /// Replaces the stream this progress line belongs to.
+    pub fn with_stream(mut self, stream: ProgramOutputStream) -> Self {
+        self.stream = stream;
+        self
     }
 
     pub fn execution_id(&self) -> &str {
@@ -344,6 +355,11 @@ impl ProgramProgressEvent {
 
     pub fn line_redacted(&self) -> &str {
         &self.line_redacted
+    }
+
+    /// Which captured output stream produced this progress line.
+    pub fn stream(&self) -> ProgramOutputStream {
+        self.stream
     }
 }
 
@@ -477,21 +493,33 @@ impl Drop for ProgramExecutionObserverGuard {
 }
 
 const PROGRESS_LINE_MAX_BYTES: usize = 512;
-const PROGRESS_BURST_LINES: f64 = 5.0;
-const PROGRESS_REFILL_INTERVAL: Duration = Duration::from_millis(200);
+/// v0.31.2: per-line staging cap while splitting `\r`/`\n` progress output so a
+/// delimiter-less stream cannot grow the progress reader's memory without bound.
+/// The captured output budget is unaffected.
+const PROGRESS_LINE_STAGING_MAX_BYTES: usize = 4 * 1024;
+const FIXED_PROGRAM_PROGRESS_BURST_LINES: f64 = 5.0;
+const FIXED_PROGRAM_PROGRESS_REFILL_INTERVAL: Duration = Duration::from_millis(200);
+/// v0.31.2: `OpaqueShell` / `ShellReadOnly` dual-stream progress shares one
+/// token bucket across `stdout` and `stderr`.
+const SHELL_PROGRESS_BURST_LINES: f64 = 8.0;
+const SHELL_PROGRESS_REFILL_INTERVAL: Duration = Duration::from_millis(100);
 
-/// Non-blocking token bucket: a burst of `PROGRESS_BURST_LINES` then one line per
-/// `PROGRESS_REFILL_INTERVAL`. Lines that arrive without a token are dropped instead
-/// of delaying the `stderr` reader.
+/// Non-blocking token bucket: a burst of `burst` lines then one line per
+/// `refill_interval`. Lines that arrive without a token are dropped instead of
+/// delaying the output reader.
 struct ProgressRateLimiter {
     tokens: f64,
+    burst: f64,
+    refill_interval: Duration,
     last_refill: Instant,
 }
 
 impl ProgressRateLimiter {
-    fn new(now: Instant) -> Self {
+    fn new(now: Instant, burst: f64, refill_interval: Duration) -> Self {
         Self {
-            tokens: PROGRESS_BURST_LINES,
+            tokens: burst,
+            burst,
+            refill_interval,
             last_refill: now,
         }
     }
@@ -500,8 +528,8 @@ impl ProgressRateLimiter {
         let elapsed = now.saturating_duration_since(self.last_refill);
         if !elapsed.is_zero() {
             self.tokens = (self.tokens
-                + elapsed.as_secs_f64() / PROGRESS_REFILL_INTERVAL.as_secs_f64())
-            .min(PROGRESS_BURST_LINES);
+                + elapsed.as_secs_f64() / self.refill_interval.as_secs_f64())
+            .min(self.burst);
             self.last_refill = now;
         }
         if self.tokens >= 1.0 {
@@ -513,36 +541,92 @@ impl ProgressRateLimiter {
     }
 }
 
-struct StderrProgressContext {
+fn progress_rate_limiter_for(operation: ProcessOperationKind, now: Instant) -> ProgressRateLimiter {
+    match operation {
+        ProcessOperationKind::FixedProgram => ProgressRateLimiter::new(
+            now,
+            FIXED_PROGRAM_PROGRESS_BURST_LINES,
+            FIXED_PROGRAM_PROGRESS_REFILL_INTERVAL,
+        ),
+        _ => ProgressRateLimiter::new(
+            now,
+            SHELL_PROGRESS_BURST_LINES,
+            SHELL_PROGRESS_REFILL_INTERVAL,
+        ),
+    }
+}
+
+/// Splits raw output bytes on `\n` and `\r` (build progress bars) while capping
+/// the staged line at [`PROGRESS_LINE_STAGING_MAX_BYTES`]. Bytes past the cap are
+/// dropped from the progress line only; the full captured output is unaffected.
+#[derive(Default)]
+struct ProgressLineSplitter {
+    line: Vec<u8>,
+}
+
+impl ProgressLineSplitter {
+    fn push(&mut self, bytes: &[u8], mut on_line: impl FnMut(&[u8])) {
+        for &byte in bytes {
+            if byte == b'\n' || byte == b'\r' {
+                if !self.line.is_empty() {
+                    on_line(&self.line);
+                    self.line.clear();
+                }
+            } else if self.line.len() < PROGRESS_LINE_STAGING_MAX_BYTES {
+                self.line.push(byte);
+            }
+        }
+    }
+
+    fn finish(&mut self, mut on_line: impl FnMut(&[u8])) {
+        if !self.line.is_empty() {
+            on_line(&self.line);
+            self.line.clear();
+        }
+    }
+
+    #[cfg(test)]
+    fn buffered_len(&self) -> usize {
+        self.line.len()
+    }
+}
+
+struct StreamProgressContext {
     execution_id: String,
+    stream: ProgramOutputStream,
     observer: ProgramExecutionObserver,
     resolved_secrets: Arc<Vec<(String, Zeroizing<String>)>>,
     env_values: BTreeMap<String, String>,
     started_at: Instant,
-    limiter: ProgressRateLimiter,
+    limiter: Arc<std::sync::Mutex<ProgressRateLimiter>>,
 }
 
-impl StderrProgressContext {
+impl StreamProgressContext {
     fn new(
         execution_id: String,
+        stream: ProgramOutputStream,
         observer: ProgramExecutionObserver,
         resolved_secrets: Arc<Vec<(String, Zeroizing<String>)>>,
         env_values: BTreeMap<String, String>,
         started_at: Instant,
+        limiter: Arc<std::sync::Mutex<ProgressRateLimiter>>,
     ) -> Self {
         Self {
             execution_id,
+            stream,
             observer,
             resolved_secrets,
             env_values,
             started_at,
-            limiter: ProgressRateLimiter::new(Instant::now()),
+            limiter,
         }
     }
 
-    /// Redacts and control-cleans one complete `stderr` line, then rate-limits,
-    /// UTF-8-safely truncates and emits it. Never blocks: a full or closed progress
-    /// channel drops the line instead of delaying the reader.
+    /// Redacts and control-cleans one complete output line with both layers
+    /// (`redact_sensitive_bytes` then `redact_credential_text`), then
+    /// rate-limits, UTF-8-safely truncates to 512 bytes and emits it. Never
+    /// blocks: a full or closed progress channel drops the line instead of
+    /// delaying the reader.
     fn emit_line(&mut self, line: &[u8]) {
         if line.is_empty() {
             return;
@@ -552,35 +636,104 @@ impl StderrProgressContext {
             .iter()
             .map(|(_, value)| value.as_str())
             .collect();
-        // Redact the raw line, then clean control characters and redact again: the
-        // second pass prevents a control byte from hiding a plaintext secret that
-        // becomes contiguous again once the control character is removed.
-        let (raw_redacted, _) = redact_sensitive_bytes(line, &secret_values, &self.env_values);
-        let cleaned: String = String::from_utf8_lossy(&raw_redacted)
-            .chars()
-            .filter(|ch| !ch.is_control())
-            .collect();
-        let (cleaned_redacted, _) =
-            redact_sensitive_bytes(cleaned.as_bytes(), &secret_values, &self.env_values);
-        let line_redacted = String::from_utf8_lossy(&cleaned_redacted).into_owned();
+        let line_redacted = redact_progress_line(line, &secret_values, &self.env_values);
         if line_redacted.trim().is_empty() {
             return;
         }
         let now = Instant::now();
-        if !self.limiter.try_acquire(now) {
+        let acquired = self
+            .limiter
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .try_acquire(now);
+        if !acquired {
             return;
         }
-        let end = utf8_safe_head_end(line_redacted.as_bytes(), PROGRESS_LINE_MAX_BYTES);
         let elapsed_ms = now
             .saturating_duration_since(self.started_at)
             .as_millis()
             .min(u64::MAX as u128) as u64;
-        self.observer.try_send_progress(ProgramProgressEvent::new(
-            self.execution_id.clone(),
-            elapsed_ms,
-            line_redacted[..end].to_owned(),
-        ));
+        self.observer.try_send_progress(
+            ProgramProgressEvent::new(
+                self.execution_id.clone(),
+                elapsed_ms,
+                truncate_progress_line(&line_redacted),
+            )
+            .with_stream(self.stream),
+        );
     }
+}
+
+/// Double-layer progress line redaction shared by fixed programs and shells:
+/// literal secrets / proxy userinfo first, control-character cleanup with a
+/// second literal pass, then domain credential redaction (`sk-` tokens, Bearer
+/// values, presigned URL parameters and complete URL userinfo).
+fn redact_progress_line(
+    line: &[u8],
+    secret_values: &[&str],
+    env_values: &BTreeMap<String, String>,
+) -> String {
+    // Redact the raw line, then clean control characters and redact again: the
+    // second pass prevents a control byte from hiding a plaintext secret that
+    // becomes contiguous again once the control character is removed.
+    let (raw_redacted, _) = redact_sensitive_bytes(line, secret_values, env_values);
+    let cleaned: String = String::from_utf8_lossy(&raw_redacted)
+        .chars()
+        .filter(|ch| !ch.is_control())
+        .collect();
+    let (cleaned_redacted, _) =
+        redact_sensitive_bytes(cleaned.as_bytes(), secret_values, env_values);
+    let literal_redacted = String::from_utf8_lossy(&cleaned_redacted).into_owned();
+    zen_agent_domain::redact_credential_text(&literal_redacted)
+}
+
+fn truncate_progress_line(line_redacted: &str) -> String {
+    let end = utf8_safe_head_end(line_redacted.as_bytes(), PROGRESS_LINE_MAX_BYTES);
+    let mut truncated = line_redacted[..end].to_owned();
+    // Truncation can land inside a URL authority before the `@` that marks
+    // userinfo, which the complete-URL rule cannot see.
+    let boundary_cleaned = redact_truncated_url_userinfo(&truncated);
+    if boundary_cleaned != truncated {
+        truncated = boundary_cleaned;
+        let end = utf8_safe_head_end(truncated.as_bytes(), PROGRESS_LINE_MAX_BYTES);
+        truncated.truncate(end);
+    }
+    truncated
+}
+
+/// A truncated line can end inside a URL authority before the `@` that marks
+/// userinfo (`https://user:pass`), which the complete-URL rule cannot see.
+/// Only the trailing URL segment reaching EOF is considered, and only when it
+/// looks like `user:pass` (authority-only, contains `:`).
+fn redact_truncated_url_userinfo(text: &str) -> String {
+    let Some(marker) = text.rfind("://") else {
+        return text.to_owned();
+    };
+    let tail = &text[marker + 3..];
+    if tail.is_empty() || tail.chars().any(char::is_whitespace) {
+        return text.to_owned();
+    }
+    if tail.contains(['/', '?', '#', '@']) {
+        return text.to_owned();
+    }
+    let Some(colon) = tail.find(':') else {
+        return text.to_owned();
+    };
+    if colon == 0 || colon + 1 >= tail.len() {
+        return text.to_owned();
+    }
+    let bytes = text.as_bytes();
+    let mut start = marker;
+    while start > 0
+        && (bytes[start - 1].is_ascii_alphanumeric()
+            || matches!(bytes[start - 1], b'+' | b'-' | b'.'))
+    {
+        start -= 1;
+    }
+    if start == marker {
+        return text.to_owned();
+    }
+    format!("{}://[REDACTED]", &text[..marker])
 }
 
 struct PreparedNativeLease {
@@ -1196,6 +1349,37 @@ fn consume_output_budget(
     }
 }
 
+/// Computes the effective wall-clock deadline for one one-shot activation.
+///
+/// v0.31.2: `OpaqueShell` plans may request up to `SHELL_MAX_TIMEOUT_SECS` (600s)
+/// only when the operator's configured timeout is at least the historical 120s
+/// default; a stricter operator profile is never widened. `ShellReadOnly` stays
+/// capped at the domain 120s ceiling, and every other operation keeps the
+/// historical `config.timeout` ceiling.
+fn effective_wall_clock(
+    operation: ProcessOperationKind,
+    plan_wall_clock_ms: u64,
+    config_timeout: Duration,
+) -> Duration {
+    let plan_wall_clock = Duration::from_millis(plan_wall_clock_ms);
+    let ceiling = match operation {
+        ProcessOperationKind::OpaqueShell
+            if config_timeout >= Duration::from_secs(DEFAULT_NATIVE_TIMEOUT_SECS) =>
+        {
+            config_timeout.max(Duration::from_secs(
+                zen_agent_domain::SHELL_MAX_TIMEOUT_SECS,
+            ))
+        }
+        ProcessOperationKind::ShellReadOnly => config_timeout.min(Duration::from_secs(
+            zen_agent_domain::SHELL_DEFAULT_TIMEOUT_SECS,
+        )),
+        _ => config_timeout,
+    };
+    plan_wall_clock
+        .min(ceiling)
+        .max(Duration::from_secs(1))
+}
+
 async fn read_bounded_stream<R: AsyncRead + Unpin>(
     mut reader: R,
     budget_remaining: Arc<AtomicUsize>,
@@ -1216,17 +1400,18 @@ async fn read_bounded_stream<R: AsyncRead + Unpin>(
     out
 }
 
-/// Reads bounded `stderr` exactly like [`read_bounded_stream`] (same shared budget and
-/// truncation semantics) while streaming complete lines through [`StderrProgressContext`].
-/// `stdout` is never involved, so the JSON envelope cannot be split.
-async fn read_bounded_stderr_with_progress<R: AsyncRead + Unpin>(
+/// Reads bounded output exactly like [`read_bounded_stream`] (same shared budget
+/// and truncation semantics) while streaming complete `\n`/`\r`-delimited lines
+/// through [`StreamProgressContext`]. The full bytes still flow into `out`, so
+/// progress staging never affects the captured output.
+async fn read_bounded_stream_with_progress<R: AsyncRead + Unpin>(
     mut reader: R,
     budget_remaining: Arc<AtomicUsize>,
     truncated: Arc<AtomicBool>,
-    mut progress: StderrProgressContext,
+    mut progress: StreamProgressContext,
 ) -> Vec<u8> {
     let mut out = Vec::new();
-    let mut line = Vec::new();
+    let mut splitter = ProgressLineSplitter::default();
     let mut buf = [0u8; 8192];
     loop {
         match reader.read(&mut buf).await {
@@ -1234,23 +1419,12 @@ async fn read_bounded_stderr_with_progress<R: AsyncRead + Unpin>(
             Ok(n) => {
                 let take = consume_output_budget(&budget_remaining, &truncated, n);
                 out.extend_from_slice(&buf[..take]);
-                let mut line_start = 0;
-                for index in 0..take {
-                    if buf[index] == b'\n' {
-                        line.extend_from_slice(&buf[line_start..index]);
-                        progress.emit_line(&line);
-                        line.clear();
-                        line_start = index + 1;
-                    }
-                }
-                line.extend_from_slice(&buf[line_start..take]);
+                splitter.push(&buf[..take], |line| progress.emit_line(line));
             }
             Err(_) => break,
         }
     }
-    if !line.is_empty() {
-        progress.emit_line(&line);
-    }
+    splitter.finish(|line| progress.emit_line(line));
     out
 }
 
@@ -1456,9 +1630,11 @@ impl SandboxRuntimePort for NativeLocalSandboxRuntime {
             .map_err(|_| SandboxRuntimeError::from_code(SandboxErrorCode::BackendUnavailable))?;
         let scrubbed_env = Self::build_scrubbed_env(&plan, scratch_dir.path());
 
-        let wall_clock = Duration::from_millis(plan.resources().wall_clock_ms())
-            .min(self.config.timeout)
-            .max(Duration::from_secs(1));
+        let wall_clock = effective_wall_clock(
+            plan.process().operation,
+            plan.resources().wall_clock_ms(),
+            self.config.timeout,
+        );
 
         let mut cmd = tokio::process::Command::new(&executable);
         cmd.args(args)
@@ -1593,7 +1769,13 @@ impl SandboxRuntimePort for NativeLocalSandboxRuntime {
         let truncated = Arc::new(AtomicBool::new(false));
 
         let started_at = Instant::now();
-        let observer = if plan.process().operation == ProcessOperationKind::FixedProgram {
+        let operation = plan.process().operation;
+        let observer = if matches!(
+            operation,
+            ProcessOperationKind::FixedProgram
+                | ProcessOperationKind::OpaqueShell
+                | ProcessOperationKind::ShellReadOnly
+        ) {
             self.program_observer_hub
                 .as_ref()
                 .and_then(|hub| hub.observer(&plan.execution_id().to_string()))
@@ -1605,27 +1787,57 @@ impl SandboxRuntimePort for NativeLocalSandboxRuntime {
         let cancel_token = observer
             .as_ref()
             .map(|observer| observer.cancel_token().clone());
-        let stdout_handle = child
-            .stdout
-            .take()
-            .map(|out| tokio::spawn(read_bounded_stream(out, budget.clone(), truncated.clone())));
-        let stderr_handle = child.stderr.take().map(|err| match observer {
-            Some(observer) => {
-                let progress = StderrProgressContext::new(
+        // v0.31.2: `OpaqueShell` / `ShellReadOnly` stream redacted, rate-limited
+        // progress from both `stdout` and `stderr` through one shared token bucket
+        // (8 / 100ms). Fixed programs keep their historical stderr-only 5 / 200ms.
+        let stream_shell_progress = matches!(
+            operation,
+            ProcessOperationKind::OpaqueShell | ProcessOperationKind::ShellReadOnly
+        );
+        let progress_limiter = Arc::new(std::sync::Mutex::new(progress_rate_limiter_for(
+            operation,
+            Instant::now(),
+        )));
+        let progress_context = |stream: ProgramOutputStream| {
+            observer.as_ref().map(|observer| {
+                StreamProgressContext::new(
                     plan.execution_id().to_string(),
-                    observer,
+                    stream,
+                    observer.clone(),
                     resolved_secrets.clone(),
                     plan.environment_values().clone(),
                     started_at,
-                );
-                tokio::spawn(read_bounded_stderr_with_progress(
-                    err,
-                    budget.clone(),
-                    truncated.clone(),
-                    progress,
-                ))
+                    progress_limiter.clone(),
+                )
+            })
+        };
+        let stdout_progress = if stream_shell_progress {
+            progress_context(ProgramOutputStream::Stdout)
+        } else {
+            None
+        };
+        let stderr_progress = progress_context(ProgramOutputStream::Stderr);
+        let stdout_handle = child.stdout.take().map(|out| match stdout_progress {
+            Some(progress) => tokio::spawn(read_bounded_stream_with_progress(
+                out,
+                budget.clone(),
+                truncated.clone(),
+                progress,
+            )),
+            None => {
+                tokio::spawn(read_bounded_stream(out, budget.clone(), truncated.clone()))
             }
-            None => tokio::spawn(read_bounded_stream(err, budget.clone(), truncated.clone())),
+        });
+        let stderr_handle = child.stderr.take().map(|err| match stderr_progress {
+            Some(progress) => tokio::spawn(read_bounded_stream_with_progress(
+                err,
+                budget.clone(),
+                truncated.clone(),
+                progress,
+            )),
+            None => {
+                tokio::spawn(read_bounded_stream(err, budget.clone(), truncated.clone()))
+            }
         });
 
         let stdin_bytes = request.stdin().to_vec();
@@ -1983,5 +2195,554 @@ impl ScratchDir {
 impl Drop for ScratchDir {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.path);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeSet;
+
+    use zen_agent_domain::{
+        ApprovalMode, ApprovalScope, EnvironmentPolicy, ExecutionIdentity, ExecutionMode,
+        ExecutionOrigin, LeaseNonce, LeaseOwnerToken, MountAccess, MountRule, NetworkMode,
+        ProcessPolicy, ProgramOutputStream, ResourceLimits, RiskAssessment, RiskClass,
+        SandboxExecutionPlanInput, SandboxRequestIdentity, SecurityDigest, SHELL_DEFAULT_TIMEOUT_SECS,
+        SHELL_MAX_TIMEOUT_SECS,
+    };
+
+    const TEST_PLAINTEXT_SECRET: &str = "sk-test-secret-123456";
+
+    fn test_digest(text: &str) -> SecurityDigest {
+        let mut hasher = Sha256::new();
+        hasher.update(text.as_bytes());
+        SecurityDigest::parse(format!("sha256:{:x}", hasher.finalize())).unwrap()
+    }
+
+    fn shell_runtime(
+        timeout: Duration,
+        hub: Arc<ProgramExecutionObserverHub>,
+    ) -> NativeLocalSandboxRuntime {
+        NativeLocalSandboxRuntime::new(
+            NativeLocalSandboxConfig {
+                backend: current_host_native_backend(),
+                timeout,
+                max_input_bytes: 1_048_576,
+                max_output_bytes: 1_048_576,
+            },
+            BackendGeneration::new(1).unwrap(),
+        )
+        .unwrap()
+        .with_program_observer_hub(hub)
+    }
+
+    fn native_prepare_request() -> SandboxPrepareRequest {
+        SandboxPrepareRequest::new(
+            SandboxLeaseId::new(),
+            LeaseNonce::parse(uuid::Uuid::new_v4().simple().to_string()).unwrap(),
+            LeaseOwnerToken::parse(uuid::Uuid::new_v4().simple().to_string()).unwrap(),
+        )
+    }
+
+    fn build_shell_plan(
+        runtime: &NativeLocalSandboxRuntime,
+        workspace: &Path,
+        command: &str,
+        operation: ProcessOperationKind,
+        timeout_secs: u64,
+        max_output_bytes: u64,
+    ) -> (SandboxExecutionPlan, SandboxExecRequest) {
+        let backend = runtime.backend();
+        let attestation = runtime.attestation();
+        let auth_canon = std::fs::canonicalize(workspace).unwrap();
+        let shell_canon = std::fs::canonicalize(default_native_shell_executable()).unwrap();
+        let auth_display = normalize_native_display_path(&auth_canon);
+        let auth_binding = ResourceBinding::new(
+            auth_display.clone(),
+            inspect_native_resource_identity(&auth_canon, backend).unwrap(),
+        )
+        .unwrap();
+        let work_binding = auth_binding.clone();
+        let exec_display = normalize_native_display_path(&shell_canon);
+        let exec_binding = ResourceBinding::new(
+            exec_display.clone(),
+            inspect_native_resource_identity(&shell_canon, backend).unwrap(),
+        )
+        .unwrap();
+        let flag = if cfg!(windows) { "/C" } else { "-c" };
+        let argv = vec![exec_display, flag.to_owned(), command.to_owned()];
+        let resources = ResourceLimits::bounded_defaults()
+            .with_output_limit(max_output_bytes)
+            .unwrap()
+            .with_timeout_seconds(timeout_secs)
+            .unwrap();
+        let exec =
+            SandboxExecRequest::new(argv.clone(), Vec::new(), resources.max_output_bytes()).unwrap();
+        let request_identity =
+            SandboxRequestIdentity::from_normalized(&argv, test_digest(""), 0).unwrap();
+        let (risk_classes, mount_access, allow_children) = match operation {
+            ProcessOperationKind::ShellReadOnly => (
+                [RiskClass::Read, RiskClass::ProcessExecute],
+                MountAccess::ReadOnly,
+                false,
+            ),
+            _ => (
+                [RiskClass::ProcessExecute, RiskClass::WorkspaceWrite],
+                MountAccess::ReadWrite,
+                true,
+            ),
+        };
+        let plan = SandboxExecutionPlan::new(SandboxExecutionPlanInput {
+            execution_id: ExecutionIdentity::new(),
+            schema_revision: 1,
+            policy_revision: "v0.20.0-opaque-shell-once-v1".to_owned(),
+            workspace_id: "ws-personal-test".to_owned(),
+            session_id: "550e8400-e29b-41d4-a716-446655440099".to_owned(),
+            task_id: "550e8400-e29b-41d4-a716-446655440100".to_owned(),
+            origin: ExecutionOrigin::LocalInteractive,
+            tool_name: "native.shell.run".to_owned(),
+            tool_descriptor_digest: test_digest("native.shell.run"),
+            backend,
+            backend_version: attestation.backend_version().to_owned(),
+            backend_attestation_digest: attestation.attestation_digest().clone(),
+            authorization_root: auth_binding.clone(),
+            working_directory: work_binding,
+            executable: exec_binding,
+            inputs: Vec::new(),
+            request_identity,
+            mounts: vec![MountRule::new(
+                auth_binding,
+                "/workspace",
+                mount_access,
+                Some(resources.scratch_bytes()),
+                Some(10_000),
+            )
+            .unwrap()],
+            network: NetworkMode::None,
+            environment: EnvironmentPolicy::empty(),
+            environment_values: BTreeMap::new(),
+            resources,
+            process: ProcessPolicy {
+                operation,
+                mode: ExecutionMode::OneShot,
+                allow_children,
+                kill_process_tree: true,
+            },
+            process_session_ttl_seconds: None,
+            normalized_action_digest: test_digest(command),
+            risk: RiskAssessment::new(risk_classes, ["sandbox.opaque_shell"]).unwrap(),
+            approval_mode: ApprovalMode::ApproveOnce,
+            legal_approval_scopes: BTreeSet::from([ApprovalScope::Once]),
+            required_controls: attestation.supported_controls().clone(),
+        })
+        .unwrap();
+        (plan, exec)
+    }
+
+    fn shell_dump_files_command() -> &'static str {
+        if cfg!(windows) {
+            "type stdout.bin & type stderr.bin 1>&2"
+        } else {
+            "cat stdout.bin; cat stderr.bin 1>&2"
+        }
+    }
+
+    fn line_of_len(prefix: &str, filler: u8, len: usize) -> Vec<u8> {
+        let mut line = prefix.as_bytes().to_vec();
+        while line.len() < len {
+            line.push(filler);
+        }
+        line
+    }
+
+    #[tokio::test]
+    async fn opaque_shell_streams_redacted_stdout_and_stderr_progress_events() {
+        let dir = tempfile::tempdir().unwrap();
+        let workspace = dir.path().join("workspace");
+        std::fs::create_dir_all(&workspace).unwrap();
+        let stdout_payload = format!(
+            "out line {TEST_PLAINTEXT_SECRET}\n\
+             SPIN 10%\rSPIN 100%\n\
+             https://bucket.oss-cn-beijing.aliyuncs.com/shot.mp4?OSSAccessKeyId=LTAI5tFakeKey123&Expires=1799999999&Signature=abc%2Fdef%3D&security-token=CAISfakeToken\n"
+        );
+        let stderr_payload = format!(
+            "err line {TEST_PLAINTEXT_SECRET}\n\
+             https://alice:hunter2@media.internal/clip.mp4\n"
+        );
+        std::fs::write(workspace.join("stdout.bin"), stdout_payload.as_bytes()).unwrap();
+        std::fs::write(workspace.join("stderr.bin"), stderr_payload.as_bytes()).unwrap();
+
+        let hub = Arc::new(ProgramExecutionObserverHub::new());
+        let runtime = shell_runtime(Duration::from_secs(30), hub.clone());
+        let (plan, exec) = build_shell_plan(
+            &runtime,
+            &workspace,
+            shell_dump_files_command(),
+            ProcessOperationKind::OpaqueShell,
+            30,
+            1_048_576,
+        );
+        let execution_id = plan.execution_id().to_string();
+        let (progress_tx, mut progress_rx) = mpsc::channel(32);
+        let _observer_guard =
+            hub.register(execution_id.clone(), CancellationToken::new(), progress_tx);
+
+        let mut lease = runtime
+            .prepare(plan, native_prepare_request())
+            .await
+            .expect("prepare opaque shell");
+        let result = runtime
+            .activate_one_shot(&mut lease, exec)
+            .await
+            .expect("activate opaque shell");
+        assert_eq!(result.exit_code(), 0);
+        assert_eq!(
+            result.stdout(),
+            stdout_payload.as_bytes(),
+            "captured stdout must stay lossless"
+        );
+        assert_eq!(
+            result.stderr(),
+            stderr_payload.as_bytes(),
+            "captured stderr must stay lossless"
+        );
+
+        let mut events = Vec::new();
+        while let Ok(event) = progress_rx.try_recv() {
+            events.push(event);
+        }
+        assert_eq!(
+            events.len(),
+            6,
+            "expected every stdout/stderr line as a progress event, got {:?}",
+            events
+                .iter()
+                .map(|event| (event.stream(), event.line_redacted()))
+                .collect::<Vec<_>>()
+        );
+        assert!(
+            events
+                .iter()
+                .any(|event| event.stream() == ProgramOutputStream::Stdout),
+            "missing stdout progress events"
+        );
+        assert!(
+            events
+                .iter()
+                .any(|event| event.stream() == ProgramOutputStream::Stderr),
+            "missing stderr progress events"
+        );
+        let stdout_lines: Vec<&str> = events
+            .iter()
+            .filter(|event| event.stream() == ProgramOutputStream::Stdout)
+            .map(ProgramProgressEvent::line_redacted)
+            .collect();
+        assert!(
+            stdout_lines.contains(&"SPIN 10%"),
+            "`\\r` progress bar was not split into progress lines: {stdout_lines:?}"
+        );
+        assert!(
+            stdout_lines.contains(&"SPIN 100%"),
+            "`\\r` progress bar was not split into progress lines: {stdout_lines:?}"
+        );
+        for event in &events {
+            assert_eq!(event.execution_id(), execution_id);
+            let line = event.line_redacted();
+            assert!(
+                line.len() <= PROGRESS_LINE_MAX_BYTES,
+                "progress line exceeded {PROGRESS_LINE_MAX_BYTES} bytes: {}",
+                line.len()
+            );
+            assert!(
+                !line.chars().any(char::is_control),
+                "control character leaked into progress: {line:?}"
+            );
+            for needle in [
+                TEST_PLAINTEXT_SECRET,
+                "LTAI5tFakeKey123",
+                "abc%2Fdef%3D",
+                "CAISfakeToken",
+                "hunter2",
+                "alice:",
+            ] {
+                assert!(
+                    !line.contains(needle),
+                    "plaintext credential {needle} leaked into progress: {line}"
+                );
+            }
+        }
+        assert!(
+            events
+                .iter()
+                .any(|event| event.line_redacted().contains("[REDACTED]")),
+            "no redacted progress line observed"
+        );
+        assert!(
+            events.iter().any(|event| {
+                event
+                    .line_redacted()
+                    .contains("https://[REDACTED]@media.internal/clip.mp4")
+            }),
+            "URL userinfo was not redacted: {:?}",
+            events
+                .iter()
+                .map(ProgramProgressEvent::line_redacted)
+                .collect::<Vec<_>>()
+        );
+    }
+
+    #[tokio::test]
+    async fn shell_dual_stream_progress_shares_rate_limiter_and_caps_line_buffer() {
+        let dir = tempfile::tempdir().unwrap();
+        let workspace = dir.path().join("workspace");
+        std::fs::create_dir_all(&workspace).unwrap();
+        let join_lines = |lines: &[Vec<u8>]| {
+            let mut bytes = Vec::new();
+            for line in lines {
+                bytes.extend_from_slice(line);
+                bytes.push(b'\n');
+            }
+            bytes
+        };
+        let stdout_payload = join_lines(
+            &(0..200)
+                .map(|index| line_of_len(&format!("OUT-{index:03}-"), b'o', 1024))
+                .collect::<Vec<_>>(),
+        );
+        let stderr_payload = join_lines(
+            &(0..200)
+                .map(|index| line_of_len(&format!("ERR-{index:03}-"), b'e', 1024))
+                .collect::<Vec<_>>(),
+        );
+        std::fs::write(workspace.join("stdout.bin"), &stdout_payload).unwrap();
+        std::fs::write(workspace.join("stderr.bin"), &stderr_payload).unwrap();
+
+        let hub = Arc::new(ProgramExecutionObserverHub::new());
+        let runtime = shell_runtime(Duration::from_secs(30), hub.clone());
+        let (plan, exec) = build_shell_plan(
+            &runtime,
+            &workspace,
+            shell_dump_files_command(),
+            ProcessOperationKind::OpaqueShell,
+            30,
+            2 * 1024 * 1024,
+        );
+        let execution_id = plan.execution_id().to_string();
+        let (progress_tx, mut progress_rx) = mpsc::channel(4096);
+        let _observer_guard =
+            hub.register(execution_id, CancellationToken::new(), progress_tx);
+
+        let mut lease = runtime
+            .prepare(plan, native_prepare_request())
+            .await
+            .expect("prepare opaque shell");
+        let result = runtime
+            .activate_one_shot(&mut lease, exec)
+            .await
+            .expect("activate opaque shell");
+        assert_eq!(result.exit_code(), 0);
+        assert!(!result.truncated(), "dual-stream capture must not truncate");
+        assert_eq!(
+            result.stdout(),
+            stdout_payload.as_slice(),
+            "captured stdout must stay lossless"
+        );
+        assert_eq!(
+            result.stderr(),
+            stderr_payload.as_slice(),
+            "captured stderr must stay lossless"
+        );
+
+        let mut events = Vec::new();
+        while let Ok(event) = progress_rx.try_recv() {
+            events.push(event);
+        }
+        assert!(
+            events.len() >= 8,
+            "expected the shared initial burst of 8 progress events, got {}",
+            events.len()
+        );
+        assert!(
+            events.len() < 400,
+            "dual-stream progress was not rate limited: {} events",
+            events.len()
+        );
+        let max_elapsed_ms = events
+            .iter()
+            .map(ProgramProgressEvent::elapsed_ms)
+            .max()
+            .unwrap_or(0);
+        let shared_token_bucket_ceiling = 8 + max_elapsed_ms / 100 + 1;
+        assert!(
+            events.len() as u64 <= shared_token_bucket_ceiling,
+            "dual-stream progress exceeded the shared 8/100ms token bucket: {} events within {}ms",
+            events.len(),
+            max_elapsed_ms
+        );
+        for event in &events {
+            let line = event.line_redacted();
+            assert!(
+                line.len() <= PROGRESS_LINE_MAX_BYTES,
+                "progress line exceeded {PROGRESS_LINE_MAX_BYTES} bytes: {}",
+                line.len()
+            );
+            assert!(
+                !line.chars().any(char::is_control),
+                "control character leaked into progress: {line:?}"
+            );
+        }
+
+        // Deterministic 4 KiB staging cap check: a delimiter-less line larger than the cap
+        // still yields a bounded progress line without disturbing the captured output.
+        let mut splitter = ProgressLineSplitter::default();
+        let mut staged = Vec::new();
+        splitter.push(&vec![b'x'; 10 * 1024], |line| staged.push(line.to_vec()));
+        assert!(staged.is_empty(), "delimiter-less bytes must stay staged");
+        assert_eq!(
+            splitter.buffered_len(),
+            PROGRESS_LINE_STAGING_MAX_BYTES,
+            "staging buffer must be capped at 4 KiB"
+        );
+        assert_eq!(PROGRESS_LINE_STAGING_MAX_BYTES, 4 * 1024);
+        splitter.push(b"\n", |line| staged.push(line.to_vec()));
+        assert_eq!(staged.len(), 1);
+        assert_eq!(staged[0].len(), 4 * 1024);
+
+        // Truncation-boundary URL userinfo cleanup: a line cut mid-authority before
+        // the `@` must not leak its `user:pass` tail.
+        let boundary_line = format!("{}https://alice:hunter2", "x".repeat(495));
+        let truncated_boundary = truncate_progress_line(&boundary_line);
+        assert!(truncated_boundary.len() <= PROGRESS_LINE_MAX_BYTES);
+        assert!(
+            !truncated_boundary.contains("alice") && !truncated_boundary.contains("hunter2"),
+            "truncation boundary leaked URL userinfo: {truncated_boundary}"
+        );
+
+        let mut payload = vec![b'y'; 10 * 1024];
+        payload.push(b'\n');
+        let (progress_tx, mut progress_rx) = mpsc::channel(8);
+        let _guard = hub.register("exec-staging-cap", CancellationToken::new(), progress_tx);
+        let observer = hub.observer("exec-staging-cap").unwrap();
+        let context = StreamProgressContext::new(
+            "exec-staging-cap".to_owned(),
+            ProgramOutputStream::Stdout,
+            observer,
+            Arc::new(Vec::new()),
+            BTreeMap::new(),
+            Instant::now(),
+            Arc::new(std::sync::Mutex::new(ProgressRateLimiter::new(
+                Instant::now(),
+                SHELL_PROGRESS_BURST_LINES,
+                SHELL_PROGRESS_REFILL_INTERVAL,
+            ))),
+        );
+        let budget = Arc::new(AtomicUsize::new(payload.len()));
+        let truncated = Arc::new(AtomicBool::new(false));
+        let mut reader: &[u8] = &payload;
+        let captured =
+            read_bounded_stream_with_progress(&mut reader, budget, truncated, context).await;
+        assert_eq!(
+            captured, payload,
+            "progress staging must not affect captured output"
+        );
+        let event = progress_rx
+            .try_recv()
+            .expect("long line must still emit one progress event");
+        assert_eq!(event.stream(), ProgramOutputStream::Stdout);
+        assert!(
+            event.line_redacted().len() <= PROGRESS_LINE_MAX_BYTES,
+            "long line progress event exceeded {PROGRESS_LINE_MAX_BYTES} bytes"
+        );
+    }
+
+    #[test]
+    fn opaque_shell_honors_strict_lower_operator_timeout_and_allows_600s_when_default() {
+        assert_eq!(SHELL_DEFAULT_TIMEOUT_SECS, 120);
+        assert_eq!(SHELL_MAX_TIMEOUT_SECS, 600);
+        // A strict operator timeout below the historical 120s default is never widened.
+        assert_eq!(
+            effective_wall_clock(
+                ProcessOperationKind::OpaqueShell,
+                300_000,
+                Duration::from_secs(30)
+            ),
+            Duration::from_secs(30)
+        );
+        assert_eq!(
+            effective_wall_clock(
+                ProcessOperationKind::OpaqueShell,
+                10_000,
+                Duration::from_secs(30)
+            ),
+            Duration::from_secs(10)
+        );
+        // The default (>= 120s) operator timeout lets OpaqueShell plans float up to 600s.
+        assert_eq!(
+            effective_wall_clock(
+                ProcessOperationKind::OpaqueShell,
+                300_000,
+                Duration::from_secs(120)
+            ),
+            Duration::from_secs(300)
+        );
+        assert_eq!(
+            effective_wall_clock(
+                ProcessOperationKind::OpaqueShell,
+                600_000,
+                Duration::from_secs(120)
+            ),
+            Duration::from_secs(600)
+        );
+        assert_eq!(
+            effective_wall_clock(
+                ProcessOperationKind::OpaqueShell,
+                900_000,
+                Duration::from_secs(120)
+            ),
+            Duration::from_secs(600)
+        );
+        // ShellReadOnly stays capped at 120s even when plan or config ask for more.
+        assert_eq!(
+            effective_wall_clock(
+                ProcessOperationKind::ShellReadOnly,
+                300_000,
+                Duration::from_secs(120)
+            ),
+            Duration::from_secs(120)
+        );
+        assert_eq!(
+            effective_wall_clock(
+                ProcessOperationKind::ShellReadOnly,
+                300_000,
+                Duration::from_secs(300)
+            ),
+            Duration::from_secs(120)
+        );
+        // A strict lower operator timeout still constrains ShellReadOnly and FixedProgram.
+        assert_eq!(
+            effective_wall_clock(
+                ProcessOperationKind::ShellReadOnly,
+                120_000,
+                Duration::from_secs(30)
+            ),
+            Duration::from_secs(30)
+        );
+        assert_eq!(
+            effective_wall_clock(
+                ProcessOperationKind::FixedProgram,
+                300_000,
+                Duration::from_secs(120)
+            ),
+            Duration::from_secs(120)
+        );
+        // Wall clock keeps its 1s floor.
+        assert_eq!(
+            effective_wall_clock(
+                ProcessOperationKind::OpaqueShell,
+                10,
+                Duration::from_secs(30)
+            ),
+            Duration::from_secs(1)
+        );
     }
 }

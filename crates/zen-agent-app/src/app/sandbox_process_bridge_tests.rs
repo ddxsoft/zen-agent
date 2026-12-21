@@ -1343,3 +1343,238 @@ async fn internal_bridge_with_real_m3_authority_reaches_one_activation() {
         1
     );
 }
+
+#[tokio::test]
+async fn native_opaque_shell_cooperative_interrupt_preserves_output_and_returns_interrupted() {
+    use std::time::Duration;
+
+    use sha2::{Digest, Sha256};
+    use zen_agent_adapters::{
+        current_host_native_backend, default_native_shell_executable,
+        inspect_native_resource_identity, NativeLocalSandboxConfig, NativeLocalSandboxRuntime,
+        ProgramExecutionObserverHub,
+    };
+    use zen_agent_domain::{
+        ApprovalMode, ApprovalScope, ApprovalTtlPolicy, BackendGeneration, EnvironmentPolicy,
+        ExecutionIdentity, ExecutionIntentRecord, ExecutionOrigin, LeaseNonce, LeaseOwnerToken,
+        MountAccess, MountRule, NetworkMode, ProcessOperationKind, ProcessPolicy,
+        ProgramOutputStream, ResourceBinding, ResourceLimits, RiskAssessment, RiskClass,
+        SandboxExecRequest, SandboxExecutionPlan, SandboxExecutionPlanInput,
+        SandboxRequestIdentity, ScopedApprovalRequestId, SecurityDigest,
+    };
+    use zen_agent_ports::ExecutionAuthority;
+
+    let digest = |text: &str| -> SecurityDigest {
+        SecurityDigest::parse(format!("sha256:{:x}", Sha256::digest(text.as_bytes()))).unwrap()
+    };
+
+    let tempdir = tempfile::tempdir().unwrap();
+    let workspace = tempdir.path().join("workspace");
+    std::fs::create_dir_all(&workspace).unwrap();
+
+    let hub = Arc::new(ProgramExecutionObserverHub::new());
+    let runtime = Arc::new(
+        NativeLocalSandboxRuntime::new(
+            NativeLocalSandboxConfig {
+                backend: current_host_native_backend(),
+                timeout: Duration::from_secs(30),
+                max_input_bytes: 1_048_576,
+                max_output_bytes: 65_536,
+            },
+            BackendGeneration::new(1).unwrap(),
+        )
+        .unwrap()
+        .with_program_observer_hub(hub.clone()),
+    );
+
+    let backend = runtime.backend();
+    let attestation = runtime.attestation();
+    let auth_canon = std::fs::canonicalize(&workspace).unwrap();
+    let shell_canon = std::fs::canonicalize(default_native_shell_executable()).unwrap();
+    let auth_display =
+        zen_agent_adapters::normalize_native_display_path(&auth_canon);
+    let auth_binding = ResourceBinding::new(
+        auth_display,
+        inspect_native_resource_identity(&auth_canon, backend).unwrap(),
+    )
+    .unwrap();
+    let exec_display = zen_agent_adapters::normalize_native_display_path(&shell_canon);
+    let exec_binding = ResourceBinding::new(
+        exec_display.clone(),
+        inspect_native_resource_identity(&shell_canon, backend).unwrap(),
+    )
+    .unwrap();
+    let command = if cfg!(windows) {
+        "echo PARTIAL-READY & ping -n 30 127.0.0.1 >nul"
+    } else {
+        "printf 'PARTIAL-READY\\n'; sleep 30"
+    };
+    let flag = if cfg!(windows) { "/C" } else { "-c" };
+    let argv = vec![exec_display, flag.to_owned(), command.to_owned()];
+    let resources = ResourceLimits::bounded_defaults()
+        .with_timeout_seconds(30)
+        .unwrap();
+    let exec =
+        SandboxExecRequest::new(argv.clone(), Vec::new(), resources.max_output_bytes()).unwrap();
+    let request_identity =
+        SandboxRequestIdentity::from_normalized(&argv, digest(""), 0).unwrap();
+    let plan = SandboxExecutionPlan::new(SandboxExecutionPlanInput {
+        execution_id: ExecutionIdentity::new(),
+        schema_revision: 1,
+        policy_revision: "v0.20.0-opaque-shell-once-v1".to_owned(),
+        workspace_id: "workspace-1".to_owned(),
+        session_id: "session-1".to_owned(),
+        task_id: "task-1".to_owned(),
+        origin: ExecutionOrigin::LocalInteractive,
+        tool_name: "native.shell.run".to_owned(),
+        tool_descriptor_digest: digest("native.shell.run"),
+        backend,
+        backend_version: attestation.backend_version().to_owned(),
+        backend_attestation_digest: attestation.attestation_digest().clone(),
+        authorization_root: auth_binding.clone(),
+        working_directory: auth_binding.clone(),
+        executable: exec_binding,
+        inputs: Vec::new(),
+        request_identity,
+        mounts: vec![MountRule::new(
+            auth_binding,
+            "/workspace",
+            MountAccess::ReadWrite,
+            Some(resources.scratch_bytes()),
+            Some(10_000),
+        )
+        .unwrap()],
+        network: NetworkMode::None,
+        environment: EnvironmentPolicy::empty(),
+        environment_values: std::collections::BTreeMap::new(),
+        resources,
+        process: ProcessPolicy {
+            operation: ProcessOperationKind::OpaqueShell,
+            mode: ExecutionMode::OneShot,
+            allow_children: true,
+            kill_process_tree: true,
+        },
+        process_session_ttl_seconds: None,
+        normalized_action_digest: digest(command),
+        risk: RiskAssessment::new(
+            [RiskClass::ProcessExecute, RiskClass::WorkspaceWrite],
+            ["sandbox.opaque_shell"],
+        )
+        .unwrap(),
+        approval_mode: ApprovalMode::ApproveOnce,
+        legal_approval_scopes: [ApprovalScope::Once].into_iter().collect(),
+        required_controls: attestation.supported_controls().clone(),
+    })
+    .unwrap();
+
+    let cancellation = CancellationToken::new();
+    let (progress_tx, mut progress_rx) = tokio::sync::mpsc::channel(32);
+    let _observer_guard = hub.register(
+        plan.execution_id().to_string(),
+        cancellation.clone(),
+        progress_tx,
+    );
+
+    let execution_id = plan.execution_id().clone();
+    let plan_digest = plan.execution_plan_digest().clone();
+    let lease_nonce = LeaseNonce::parse(uuid::Uuid::new_v4().simple().to_string()).unwrap();
+    let owner_token = LeaseOwnerToken::parse(uuid::Uuid::new_v4().simple().to_string()).unwrap();
+    let request_id = ScopedApprovalRequestId::new();
+    let record = |state: ExecutionAuditState, state_revision: u64| ExecutionIntentRecord {
+        execution_id: execution_id.clone(),
+        effect_kind: zen_agent_domain::ExecutionEffectKind::SandboxProcess,
+        request_id: request_id.clone(),
+        grant_id: None,
+        execution_plan_digest: plan_digest.clone(),
+        grant_scope_digest: None,
+        state,
+        state_revision,
+        lease_nonce: lease_nonce.clone(),
+        owner_token: owner_token.clone(),
+        prepared_evidence: None,
+        activation_attempted_at: None,
+        final_reason_code: None,
+        created_at: time::OffsetDateTime::UNIX_EPOCH,
+        updated_at: time::OffsetDateTime::UNIX_EPOCH,
+    };
+    let store = RecordingApprovalAuthorityStore::new(
+        vec![Script::Value(admitted()), Script::Value(admitted())],
+        vec![Script::Value(BeginExecutionIntentOutcome::Created(record(
+            ExecutionAuditState::Intent,
+            0,
+        )))],
+        vec![
+            Script::Value(AdvanceExecutionOutcome::Advanced(record(
+                ExecutionAuditState::Prepared,
+                1,
+            ))),
+            Script::Value(AdvanceExecutionOutcome::Advanced(record(
+                ExecutionAuditState::Starting,
+                2,
+            ))),
+            Script::Value(AdvanceExecutionOutcome::Advanced(record(
+                ExecutionAuditState::Running,
+                3,
+            ))),
+            Script::Value(AdvanceExecutionOutcome::Advanced(record(
+                ExecutionAuditState::Failed,
+                4,
+            ))),
+        ],
+        Vec::new(),
+    );
+    let gate = Arc::new(EffectAdmissionGate::new());
+    gate.mark_startup_complete_after_empty_recovery();
+    let bridge = SandboxProcessBridge::new(store, runtime.clone(), gate);
+    let request = crate::sandbox_execution::CoordinateExecutionRequest {
+        trusted_actor: None,
+        authority: ExecutionAuthority::Once { request_id },
+        plan,
+        exec,
+        expected_grant_scope_digest: None,
+        reusable_coverage: None,
+        lease_nonce,
+        owner_token,
+        expected_breaker_epoch: 0,
+        ttl_policy: ApprovalTtlPolicy::new(600, 28_800, 86_400).unwrap(),
+        cancellation: cancellation.clone(),
+    };
+
+    let cancel_token = cancellation.clone();
+    let cancel_child = tokio::spawn(async move {
+        let event = tokio::time::timeout(Duration::from_secs(20), progress_rx.recv())
+            .await
+            .expect("shell child never emitted its start progress line")
+            .expect("progress channel closed before shell output");
+        assert_eq!(event.stream(), ProgramOutputStream::Stdout);
+        assert!(
+            event.line_redacted().contains("PARTIAL-READY"),
+            "unexpected first progress line: {}",
+            event.line_redacted()
+        );
+        cancel_token.cancel();
+    });
+
+    let coordinated = tokio::time::timeout(
+        Duration::from_secs(30),
+        bridge.execute_shell_one_shot_raw(request),
+    )
+    .await
+    .expect("cooperative interrupt did not return within 30s")
+    .expect("cancelled native OpaqueShell must complete gracefully instead of StartAmbiguous");
+    cancel_child.await.unwrap();
+
+    assert!(
+        coordinated.output.interrupted(),
+        "cancel path must report the adapter's authoritative interrupted state"
+    );
+    assert!(
+        !coordinated.output.timed_out(),
+        "cancel path must not report timed_out"
+    );
+    let stdout = String::from_utf8_lossy(coordinated.output.stdout());
+    assert!(
+        stdout.contains("PARTIAL-READY"),
+        "pre-cancel output was lost during cooperative interrupt: {stdout}"
+    );
+}

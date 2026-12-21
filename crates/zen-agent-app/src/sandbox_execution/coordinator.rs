@@ -474,12 +474,21 @@ impl CrashSafeExecutionCoordinator {
         };
 
         let cancellation = request.cancellation.clone();
-        // Only the native fixed-program adapter receives the cancellation token
-        // (through the `ProgramExecutionObserverHub`) and performs a two-phase
-        // graceful interrupt itself. Other operations keep the immediate-return
-        // cancellation contract.
-        let cooperative_interrupt = request.plan.process().operation
-            == zen_agent_domain::ProcessOperationKind::FixedProgram;
+        // v0.31.2: native `FixedProgram`, `OpaqueShell` and `ShellReadOnly`
+        // executions receive the cancellation token through the
+        // `ProgramExecutionObserverHub` and perform a two-phase graceful interrupt
+        // themselves. Docker stays fail-closed and every other operation keeps the
+        // immediate-return cancellation contract.
+        let cooperative_interrupt = matches!(
+            request.plan.backend(),
+            zen_agent_domain::BackendKind::LinuxNative
+                | zen_agent_domain::BackendKind::WindowsNative
+        ) && matches!(
+            request.plan.process().operation,
+            zen_agent_domain::ProcessOperationKind::FixedProgram
+                | zen_agent_domain::ProcessOperationKind::OpaqueShell
+                | zen_agent_domain::ProcessOperationKind::ShellReadOnly
+        );
         let prepare = self.runtime.prepare(
             request.plan,
             SandboxPrepareRequest::new(

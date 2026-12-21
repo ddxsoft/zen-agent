@@ -219,10 +219,14 @@ impl SandboxProcessBridge {
             .map_err(anyhow::Error::from)
     }
 
-    pub(crate) async fn execute_shell_one_shot(
+    /// Runs one `OpaqueShell` (native or Docker) or native `ShellReadOnly` one-shot
+    /// through the coordinator and returns the typed result so callers can read the
+    /// adapter's authoritative `output.interrupted()` and `output.timed_out()`
+    /// instead of guessing timeout from the exit code.
+    pub(crate) async fn execute_shell_one_shot_raw(
         &self,
         request: CoordinateExecutionRequest,
-    ) -> Result<ToolExecutionResult, CoordinatorError> {
+    ) -> Result<CoordinatedOneShotResult, CoordinatorError> {
         let operation = request.plan.process().operation;
         let shell_operation_allowed = operation == ProcessOperationKind::OpaqueShell
             || (operation == ProcessOperationKind::ShellReadOnly
@@ -236,7 +240,13 @@ impl SandboxProcessBridge {
                 REASON_ADMISSION_DENIED,
             ));
         }
+        self.coordinator.execute_one_shot(request).await
+    }
 
+    pub(crate) async fn execute_shell_one_shot(
+        &self,
+        request: CoordinateExecutionRequest,
+    ) -> Result<ToolExecutionResult, CoordinatorError> {
         let backend = request.plan.backend();
         let is_docker = backend == BackendKind::Docker;
         let cwd_relative = shell_relative_working_directory(&request.plan);
@@ -251,7 +261,7 @@ impl SandboxProcessBridge {
         };
         let timeout_secs = request.plan.resources().wall_clock_ms().div_ceil(1_000);
         let started_at = Instant::now();
-        let coordinated = self.coordinator.execute_one_shot(request).await?;
+        let coordinated = self.execute_shell_one_shot_raw(request).await?;
         let output = coordinated.output;
 
         Ok(ToolExecutionResult::succeeded(
@@ -262,7 +272,8 @@ impl SandboxProcessBridge {
                 "stdout_truncated": output.truncated(),
                 "stderr_truncated": output.truncated(),
                 "redacted_env_count": 0,
-                "timed_out": output.exit_code() == 124 && !is_docker,
+                "timed_out": output.timed_out(),
+                "interrupted": output.interrupted(),
                 "timeout_secs": timeout_secs,
                 "elapsed_ms": started_at.elapsed().as_millis() as u64,
                 "kill_status": "not_needed",
