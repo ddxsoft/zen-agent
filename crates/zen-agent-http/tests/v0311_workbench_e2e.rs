@@ -1483,3 +1483,448 @@ async fn e2e_skills_stage_output_artifacts_and_ops_views() -> Result<()> {
     fixture.stop().await?;
     Ok(())
 }
+
+// --- v0.31.2 workbench shell async SSE + shell-runs + cancel --------------
+
+struct WorkbenchBackgroundShell {
+    handle_id: String,
+    _progress: SseFrame,
+    _completion: SseFrame,
+}
+
+async fn sse_frames_until(
+    sse: &mut SseClient,
+    timeout: Duration,
+    mut done: impl FnMut(&[SseFrame]) -> bool,
+) -> Result<Vec<SseFrame>> {
+    let deadline = tokio::time::Instant::now() + timeout;
+    let mut frames = Vec::new();
+    loop {
+        if done(&frames) {
+            return Ok(frames);
+        }
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if remaining.is_zero() {
+            let kinds: Vec<String> = frames
+                .iter()
+                .map(|frame| format!("{}:{}", frame.id.unwrap_or(0), frame.event.clone().unwrap_or_default()))
+                .collect();
+            return Err(anyhow!(
+                "timed out waiting for SSE frames; observed {kinds:?}"
+            ));
+        }
+        let frame = tokio::time::timeout(remaining, sse.next_frame())
+            .await
+            .context("sse frame timeout")??
+            .context("sse closed before expected frame")?;
+        if frame.id.is_some() {
+            frames.push(frame);
+        }
+    }
+}
+
+async fn start_workbench_background_shell(
+    fixture: &Fixture,
+    session_id: &str,
+    sse: &mut SseClient,
+    command: &str,
+    progress_marker: &str,
+) -> Result<WorkbenchBackgroundShell> {
+    let prompt = format!(
+        "tool:native.shell.run {}",
+        json!({ "command": command, "wait_secs": 0 })
+    );
+    let _ = submit_turn(fixture, session_id, &prompt).await?;
+    let card = wait_for_pending_approval(fixture, session_id).await?;
+    let updated_at = card["updated_at"].as_str().context("updated_at")?.to_owned();
+    let approved = authorized(
+        fixture,
+        Method::POST,
+        &format!(
+            "/api/workbench/v1/approvals/{}/respond",
+            card["approval_request_id"].as_str().unwrap_or_default()
+        ),
+        Some(&json!({
+            "decision": "approve",
+            "approval_scope": "once",
+            "expected_updated_at": updated_at,
+            "note": "v0312 workbench background shell approve"
+        })),
+    )
+    .await?;
+    assert_eq!(approved.status, StatusCode::OK, "{:?}", approved.body);
+
+    let frames = sse_frames_until(sse, Duration::from_secs(20), |frames| {
+        frames.iter().any(|frame| {
+            frame.event.as_deref() == Some("shell.run.progress")
+                && frame.data["payload"]["line"]
+                    .as_str()
+                    .is_some_and(|line| line.contains(progress_marker))
+        }) && frames.iter().any(|frame| {
+            frame.event.as_deref() == Some("ToolCallCompleted")
+                && frame.data["payload"]["tool_name"] == "native.shell.run"
+        })
+    })
+    .await?;
+
+    let progress = frames
+        .iter()
+        .find(|frame| {
+            frame.event.as_deref() == Some("shell.run.progress")
+                && frame.data["payload"]["line"]
+                    .as_str()
+                    .is_some_and(|line| line.contains(progress_marker))
+        })
+        .cloned()
+        .context("shell.run.progress SSE frame")?;
+    let completion = frames
+        .iter()
+        .rev()
+        .find(|frame| {
+            frame.event.as_deref() == Some("ToolCallCompleted")
+                && frame.data["payload"]["tool_name"] == "native.shell.run"
+        })
+        .cloned()
+        .context("native.shell.run ToolCallCompleted SSE frame")?;
+
+    let output_json: Value = serde_json::from_str(
+        completion.data["payload"]["output_json"]
+            .as_str()
+            .context("output_json")?,
+    )?;
+    assert_eq!(
+        output_json["contract_kind"], "shell_async_handle/v1",
+        "{output_json}"
+    );
+    assert_eq!(output_json["status"], "running", "{output_json}");
+    let handle_id = output_json["handle_id"]
+        .as_str()
+        .context("promoted handle_id")?
+        .to_owned();
+    assert!(handle_id.starts_with("sh_"), "{handle_id}");
+
+    assert_eq!(
+        progress.data["event_type"], "shell.run.progress",
+        "{:?}", progress.data
+    );
+    assert_eq!(progress.data["session_id"], session_id, "{:?}", progress.data);
+    assert_eq!(progress.data["payload"]["stream"], "stdout", "{:?}", progress.data);
+    assert_eq!(
+        progress.data["payload"]["handle_id"], handle_id.as_str(),
+        "{:?}", progress.data
+    );
+    let progress_line = progress.data["payload"]["line"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(
+        progress_line.contains(progress_marker),
+        "progress frame must carry the streamed line: {progress_line}"
+    );
+    assert!(
+        progress_line.contains("[REDACTED]"),
+        "progress line must be redacted: {progress_line}"
+    );
+    assert!(
+        !progress_line.contains(SHELL_SECRET),
+        "progress line leaked secret: {progress_line}"
+    );
+    assert!(
+        !frames.iter().any(|frame| frame.event.as_deref() == Some("shell.run.finished")),
+        "background shell must still be running when progress streams: {frames:?}"
+    );
+    Ok(WorkbenchBackgroundShell {
+        handle_id,
+        _progress: progress,
+        _completion: completion,
+    })
+}
+
+async fn workbench_first_shell_progress_listing_and_cross_session(
+    fixture: &Fixture,
+    session_id: &str,
+    sse: &mut SseClient,
+    command: &str,
+) -> Result<String> {
+    let shell = start_workbench_background_shell(
+        fixture,
+        session_id,
+        sse,
+        command,
+        "wb-progress-marker",
+    )
+    .await?;
+    let handle_id = shell.handle_id;
+
+    // GET /sessions/:id/shell-runs lists the live handle with its redacted tail.
+    let listed = authorized(
+        fixture,
+        Method::GET,
+        &format!("/api/workbench/v1/sessions/{session_id}/shell-runs"),
+        None,
+    )
+    .await?;
+    assert_eq!(listed.status, StatusCode::OK, "{:?}", listed.body);
+    assert_eq!(listed.body["schema_version"], "zen.workbench/v1");
+    assert_eq!(listed.body["session_id"], session_id);
+    let active = listed.body["active"].as_array().context("active handles")?;
+    assert_eq!(active.len(), 1, "{:?}", listed.body);
+    let item = &active[0];
+    assert_eq!(item["handle_id"], handle_id.as_str(), "{:?}", listed.body);
+    assert_eq!(item["status"], "running", "{:?}", listed.body);
+    assert_eq!(item["completed"], false, "{:?}", listed.body);
+    assert_eq!(
+        item["content_trust"], "untrusted_external_tool_output",
+        "{:?}", listed.body
+    );
+    let has_redacted_tail = item["progress_tail"].as_array().is_some_and(|lines| {
+        lines.iter().any(|line| {
+            line["stream"] == "stdout"
+                && line["line"].as_str().is_some_and(|text| {
+                    text.contains("wb-progress-marker") && text.contains("[REDACTED]")
+                })
+        })
+    });
+    assert!(has_redacted_tail, "progress_tail must carry the redacted line: {:?}", listed.body);
+    assert!(
+        listed.body["recent_completed"]
+            .as_array()
+            .is_some_and(Vec::is_empty),
+        "{:?}", listed.body
+    );
+    let listed_text = listed.body.to_string();
+    assert!(
+        !listed_text.contains(SHELL_SECRET),
+        "shell-runs listing leaked secret: {listed_text}"
+    );
+
+    // Cross-session listing and cancel are isolated and map to 404 not_found.
+    let other_session = create_session(fixture).await?;
+    let other_list = authorized(
+        fixture,
+        Method::GET,
+        &format!("/api/workbench/v1/sessions/{other_session}/shell-runs"),
+        None,
+    )
+    .await?;
+    assert_eq!(other_list.status, StatusCode::OK, "{:?}", other_list.body);
+    assert!(
+        other_list.body["active"].as_array().is_some_and(Vec::is_empty),
+        "{:?}", other_list.body
+    );
+    assert!(
+        other_list.body["recent_completed"]
+            .as_array()
+            .is_some_and(Vec::is_empty),
+        "{:?}", other_list.body
+    );
+    let cross = authorized(
+        fixture,
+        Method::POST,
+        &format!(
+            "/api/workbench/v1/sessions/{other_session}/shell-runs/{handle_id}/cancel"
+        ),
+        Some(&json!({ "wait_secs": 1 })),
+    )
+    .await?;
+    assert_eq!(cross.status, StatusCode::NOT_FOUND, "{:?}", cross.body);
+    assert_eq!(cross.body["error"], "workbench.not_found");
+    assert!(
+        !cross.body.to_string().contains(&handle_id),
+        "404 must not echo handle data: {:?}",
+        cross.body
+    );
+    let still_active = authorized(
+        fixture,
+        Method::GET,
+        &format!("/api/workbench/v1/sessions/{session_id}/shell-runs"),
+        None,
+    )
+    .await?;
+    assert_eq!(
+        still_active.body["active"].as_array().map(Vec::len),
+        Some(1),
+        "cross-session cancel must not disturb the owner handle: {:?}",
+        still_active.body
+    );
+    Ok(handle_id)
+}
+
+async fn workbench_cancel_shell_and_expect_finished(
+    fixture: &Fixture,
+    session_id: &str,
+    sse: &mut SseClient,
+    handle_id: &str,
+    body: Option<&Value>,
+) -> Result<()> {
+    let path = format!(
+        "/api/workbench/v1/sessions/{session_id}/shell-runs/{handle_id}/cancel"
+    );
+    let response = authorized(fixture, Method::POST, &path, body).await?;
+    assert_eq!(response.status, StatusCode::OK, "{:?}", response.body);
+    assert_eq!(response.body["schema_version"], "zen.workbench/v1");
+    assert_eq!(response.body["session_id"], session_id);
+    assert_eq!(response.body["handle_id"], handle_id);
+    assert_eq!(
+        response.body["status"], "interrupted",
+        "cancel must interrupt the background shell: {:?}",
+        response.body
+    );
+    assert_eq!(
+        response.body["content_trust"], "untrusted_external_tool_output",
+        "{:?}", response.body
+    );
+    let response_text = response.body.to_string();
+    assert!(
+        !response_text.contains(SHELL_SECRET),
+        "cancel response leaked secret: {response_text}"
+    );
+
+    // The loopback SSE stream also receives the interrupted terminal event.
+    let frames = sse_frames_until(sse, Duration::from_secs(20), |frames| {
+        frames.iter().any(|frame| {
+            frame.event.as_deref() == Some("shell.run.finished")
+                && frame.data["payload"]["handle_id"] == handle_id
+        })
+    })
+    .await?;
+    let finished = frames
+        .iter()
+        .rev()
+        .find(|frame| {
+            frame.event.as_deref() == Some("shell.run.finished")
+                && frame.data["payload"]["handle_id"] == handle_id
+        })
+        .context("shell.run.finished SSE frame")?;
+    assert_eq!(
+        finished.data["payload"]["status"], "interrupted",
+        "{:?}", finished.data
+    );
+    assert!(
+        !finished.data.to_string().contains(SHELL_SECRET),
+        "finished frame leaked secret: {:?}",
+        finished.data
+    );
+
+    let listed = authorized(
+        fixture,
+        Method::GET,
+        &format!("/api/workbench/v1/sessions/{session_id}/shell-runs"),
+        None,
+    )
+    .await?;
+    assert_eq!(listed.status, StatusCode::OK, "{:?}", listed.body);
+    assert!(
+        listed.body["active"].as_array().is_some_and(Vec::is_empty),
+        "cancelled handle must leave the active list: {:?}",
+        listed.body
+    );
+    let completed = listed.body["recent_completed"]
+        .as_array()
+        .context("recent_completed")?;
+    let item = completed
+        .iter()
+        .find(|item| item["handle_id"] == handle_id)
+        .with_context(|| format!("cancelled handle missing from listing: {:?}", listed.body))?;
+    assert_eq!(item["status"], "interrupted", "{:?}", listed.body);
+    assert_eq!(item["completed"], true, "{:?}", listed.body);
+    let listed_text = listed.body.to_string();
+    assert!(
+        !listed_text.contains(SHELL_SECRET),
+        "post-cancel listing leaked secret: {listed_text}"
+    );
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn e2e_workbench_sse_streams_shell_progress_and_cancels_background_shell() -> Result<()> {
+    let fixture = Fixture::new(16).await?;
+
+    // The native personal runtime advertises background shell support.
+    let capabilities = authorized(
+        &fixture,
+        Method::GET,
+        "/api/workbench/v1/capabilities",
+        None,
+    )
+    .await?;
+    assert_eq!(capabilities.status, StatusCode::OK, "{:?}", capabilities.body);
+    assert_eq!(
+        capabilities.body["features"]["shell_async"], true,
+        "native personal runtime must advertise shell_async: {:?}",
+        capabilities.body
+    );
+
+    let session_id = create_session(&fixture).await?;
+    std::fs::write(
+        fixture.workspace.join("progress.txt"),
+        format!("wb-progress-marker {SHELL_SECRET}\n"),
+    )?;
+    std::fs::write(
+        fixture.workspace.join("progress2.txt"),
+        format!("wb-second-marker {SHELL_SECRET}\n"),
+    )?;
+    let command1 = if cfg!(windows) {
+        "type progress.txt & ping -n 31 127.0.0.1 >nul"
+    } else {
+        "cat progress.txt; sleep 30"
+    };
+    let command2 = if cfg!(windows) {
+        "type progress2.txt & ping -n 31 127.0.0.1 >nul"
+    } else {
+        "cat progress2.txt; sleep 30"
+    };
+
+    let initial_stream = sse_get(
+        &fixture,
+        &format!("/api/workbench/v1/sessions/{session_id}/events"),
+        None,
+    )
+    .await?;
+    assert_eq!(initial_stream.status(), StatusCode::OK);
+    assert_security_headers(initial_stream.headers());
+    let mut sse = SseClient::new(initial_stream);
+
+    let handle1 = Box::pin(workbench_first_shell_progress_listing_and_cross_session(
+        &fixture,
+        &session_id,
+        &mut sse,
+        command1,
+    ))
+    .await?;
+
+    // Empty-body cancel interrupts the first background shell.
+    Box::pin(workbench_cancel_shell_and_expect_finished(
+        &fixture,
+        &session_id,
+        &mut sse,
+        &handle1,
+        None,
+    ))
+    .await?;
+    wait_for_session_idle(&fixture, &session_id).await?;
+
+    // A second background shell is cancelled with an explicit JSON body.
+    let handle2 = Box::pin(start_workbench_background_shell(
+        &fixture,
+        &session_id,
+        &mut sse,
+        command2,
+        "wb-second-marker",
+    ))
+    .await?
+    .handle_id;
+    assert_ne!(handle1, handle2);
+    Box::pin(workbench_cancel_shell_and_expect_finished(
+        &fixture,
+        &session_id,
+        &mut sse,
+        &handle2,
+        Some(&json!({ "wait_secs": 10 })),
+    ))
+    .await?;
+    wait_for_session_idle(&fixture, &session_id).await?;
+
+    drop(sse);
+    fixture.stop().await?;
+    Ok(())
+}
