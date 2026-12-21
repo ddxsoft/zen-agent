@@ -13,6 +13,7 @@
 use anyhow::{anyhow, Result};
 use serde::Deserialize;
 
+use zen_agent_adapters::MAX_POLL_BATCH_HANDLES;
 use zen_agent_domain::SessionRecord;
 use zen_agent_ports::ToolExecutionResult;
 
@@ -23,8 +24,6 @@ use crate::app::shell_async_manager::{
 
 use super::super::ToolService;
 
-/// Maximum handles accepted by one `handle_ids` wait-any poll.
-const MAX_POLL_BATCH_HANDLES: usize = 4;
 /// Default bounded wait for `native.shell.cancel` when `wait_secs` is omitted.
 const DEFAULT_SHELL_CANCEL_WAIT_SECS: u64 = 5;
 /// Hard ceiling for one `native.shell.cancel` bounded wait.
@@ -234,14 +233,17 @@ fn cancel_payload(handle_id: &str, outcome: ShellCancelOutcome) -> serde_json::V
 
 impl ToolService {
     /// Repeats the background-shell admission guards at execution time: the
-    /// controls exist only in the personal edition, on a native local backend,
-    /// and for an interactive local/ACP origin, no matter how the tool was
-    /// reached.
+    /// controls exist only in the personal edition (no team session workspace),
+    /// on a native local backend, and for an interactive local/ACP origin, no
+    /// matter how the tool was reached.
     pub(super) async fn ensure_shell_async_control_allowed(
         &self,
         session: &SessionRecord,
     ) -> Result<()> {
-        anyhow::ensure!(!self.deps.team_enforced, "shell.team_edition_denied");
+        anyhow::ensure!(
+            self.session_workspace.is_none() && !self.deps.team_enforced,
+            "shell.team_edition_denied"
+        );
         anyhow::ensure!(
             self.fixed_program_backend_is_native_local().await,
             "shell.backend_unsupported"

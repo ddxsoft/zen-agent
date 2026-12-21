@@ -297,6 +297,7 @@ pub use tools::{
     shell_cancel_input_schema, shell_cancel_tool, shell_output_read_input_schema,
     shell_output_read_tool, shell_poll_input_schema, shell_poll_tool, shell_run_input_schema,
     BuiltinToolOutputCompactor, CompositeToolRegistry, LegacyCompatToolRegistry,
+    MAX_POLL_BATCH_HANDLES,
     LegacyToolCompatibilityExecutor, LocalPluginExecutableToolExecutor,
     LocalSkillExecutableToolExecutor, McpMutationPreview, McpToolExecutor,
     NativeAndLegacyToolExecutor, NativeFsEditApplyContext, NativeFsEditInput,

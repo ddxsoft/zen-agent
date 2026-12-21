@@ -372,9 +372,11 @@ impl ToolService {
             tools.push(zen_agent_adapters::shell_output_read_tool());
         }
         // Background shell controls share the managed-async exposure gate:
-        // personal edition, native local backend, local-capable origin, and an
-        // available `native.shell.run`. Plan Mode hides the mutating cancel.
-        if !self.deps.team_enforced
+        // personal edition (no team session workspace), native local backend,
+        // local-capable origin, and an available `native.shell.run`. Plan Mode
+        // hides the mutating cancel.
+        if self.session_workspace.is_none()
+            && !self.deps.team_enforced
             && shell_run_available
             && origin_allowed
             && self.fixed_program_backend_is_native_local().await

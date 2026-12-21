@@ -225,6 +225,11 @@ pub fn shell_run_input_schema() -> Result<ToolInputSchema> {
     }))
 }
 
+/// Maximum handles accepted by one `handle_ids` wait-any poll, shared by the
+/// `native.program.poll` / `native.shell.poll` schemas (`maxItems`) and the
+/// runtime dispatchers so schema and enforcement cannot drift.
+pub const MAX_POLL_BATCH_HANDLES: usize = 4;
+
 /// Builds the model schema for `native.shell.poll`, the bounded waiter over one
 /// background shell handle (or up to four via `handle_ids`) promoted by the
 /// calling session's `native.shell.run`.
@@ -243,7 +248,7 @@ pub fn shell_poll_input_schema() -> Result<ToolInputSchema> {
             "handle_ids": {
                 "type": "array",
                 "minItems": 1,
-                "maxItems": 4,
+                "maxItems": MAX_POLL_BATCH_HANDLES,
                 "uniqueItems": true,
                 "items": {
                     "type": "string",
@@ -308,7 +313,7 @@ pub fn fixed_program_poll_input_schema() -> Result<ToolInputSchema> {
             "handle_ids": {
                 "type": "array",
                 "minItems": 1,
-                "maxItems": 4,
+                "maxItems": MAX_POLL_BATCH_HANDLES,
                 "uniqueItems": true,
                 "items": {
                     "type": "string",

@@ -19,13 +19,12 @@ use crate::app::program_async_manager::{
     AsyncProgramCancelOutcome, AsyncProgramPollResult, DEFAULT_POLL_WAIT_SECS,
     MAX_POLL_WAIT_SECS,
 };
+use zen_agent_adapters::MAX_POLL_BATCH_HANDLES;
 
 use super::super::ToolService;
 
 /// Maximum accepted `handle_id` length, matching the port-side validation.
 const MAX_HANDLE_ID_BYTES: usize = 128;
-/// Maximum handles accepted by one `handle_ids` wait-any poll.
-const MAX_POLL_BATCH_HANDLES: usize = 4;
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]

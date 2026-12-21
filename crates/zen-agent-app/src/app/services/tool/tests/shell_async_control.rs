@@ -2,7 +2,7 @@
 //! defense-in-depth and dispatch executor coverage.
 
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{ensure, Result};
 use serde_json::{json, Value};
@@ -16,16 +16,22 @@ use zen_agent_adapters::{
 };
 use zen_agent_domain::{
     ApprovalScope, ApprovalTtlPolicy, BackendGeneration, BackendHealth, CapabilitySet,
-    ExecutionOrigin, PersonalBudgetLimit, SandboxAttestation, SessionId, SessionLifecycleState,
-    SessionRecord, TaskId, TaskLifecycleState, TaskRecord, ToolPermissionLevel, UserId,
+    ExecutionOrigin, ModelToolCall, PersonalBudgetLimit, SandboxAttestation, SessionId,
+    SessionLifecycleState, SessionRecord, TaskId, TaskLifecycleState, TaskRecord,
+    ToolPermissionLevel, UserId,
 };
 use zen_agent_ports::{
     ApprovalAuthorityStorePort, ApprovalDecision, DecideScopedApprovalCommand,
     ProgramOutputArtifactPort, SessionStorePort, TaskStorePort, TurnInteractionStorePort,
 };
 
+use crate::app::core_types::{
+    ExecuteToolCallInput, RegisteredToolCallAppOutcome, ToolCallExecutionOutcome,
+};
 use crate::app::scoped_approval_handoff::ScopedApprovalAdmission;
 use crate::app::services::tool::ToolService;
+use crate::app::shell_async_manager::{ShellRunSpec, ShellRunTerminal};
+use crate::session::cancellation::{TurnCancellationRegistry, TurnKey};
 use crate::app::tool_hooks::{
     is_plan_mode_allowed_tool, PlanModeGuardInterceptor, PreToolUseDecision, PreToolUseHookInput,
     ToolUseInterceptor,
@@ -425,12 +431,21 @@ async fn catalog_and_hooks_gate_shell_poll_cancel_by_backend_edition_origin_and_
         .execute_shell_poll_for_test(&fixture.session, &poll_input)
         .await
         .expect_err("Docker backend must deny native.shell.poll at dispatch");
-    assert!(
-        docker_poll_error
-            .to_string()
-            .contains("backend_unsupported")
-            || docker_poll_error.to_string().contains("shell."),
-        "{docker_poll_error}"
+    assert_eq!(
+        docker_poll_error.to_string(),
+        "shell.backend_unsupported",
+        "{docker_poll_error:#}"
+    );
+    let docker_cancel_input =
+        json!({"handle_id": "sh_docker_denied", "wait_secs": 0}).to_string();
+    let docker_cancel_error = docker_service
+        .execute_shell_cancel_for_test(&fixture.session, &docker_cancel_input)
+        .await
+        .expect_err("Docker backend must deny native.shell.cancel at dispatch");
+    assert_eq!(
+        docker_cancel_error.to_string(),
+        "shell.backend_unsupported",
+        "{docker_cancel_error:#}"
     );
 
     // Non-interactive origin: hidden from the catalog and denied at dispatch.
@@ -855,5 +870,171 @@ async fn shell_cancel_tool_interrupts_running_shell_and_preserves_tombstone_for_
         "{cancelled_again}"
     );
     assert_eq!(cancelled_again["handle_id"], handle_id.as_str());
+    Ok(())
+}
+
+#[tokio::test]
+async fn team_session_workspace_hides_and_denies_shell_poll_cancel() -> Result<()> {
+    let fixture = build_fixture().await?;
+    let workspace_service = crate::workspace::WorkspaceService::new(
+        zen_agent_ports::TeamWorkspaceStoreBundle::from_store(Arc::new(fixture.store.clone())),
+        fixture._dir.path().join("team-data"),
+    )?;
+    let team_service = fixture
+        .service
+        .clone()
+        .with_session_workspace(Some(Arc::new(workspace_service)));
+
+    let tools = team_service
+        .registered_tools_for_session(&fixture.session, None)
+        .await?;
+    assert!(
+        !tools
+            .iter()
+            .any(|tool| tool.name == "native.shell.poll" || tool.name == "native.shell.cancel"),
+        "team session workspace must hide native.shell.poll/cancel: {tools:?}"
+    );
+
+    let poll_input = json!({"handle_id": "sh_team_ws_denied", "wait_secs": 0}).to_string();
+    let poll_error = team_service
+        .execute_shell_poll_for_test(&fixture.session, &poll_input)
+        .await
+        .expect_err("team session workspace must deny native.shell.poll at dispatch");
+    assert_eq!(
+        poll_error.to_string(),
+        "shell.team_edition_denied",
+        "{poll_error:#}"
+    );
+    let cancel_error = team_service
+        .execute_shell_cancel_for_test(&fixture.session, &poll_input)
+        .await
+        .expect_err("team session workspace must deny native.shell.cancel at dispatch");
+    assert_eq!(
+        cancel_error.to_string(),
+        "shell.team_edition_denied",
+        "{cancel_error:#}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn shell_poll_batch_reports_lost_handle_rows_without_failing_healthy_rows() -> Result<()> {
+    let fixture = build_fixture().await?;
+    let manager = fixture.service.shell_async_manager_for_test();
+    let workspace_id = fixture.session.workspace_id.clone();
+    let session_id = fixture.session.session_id.0.to_string();
+    let spec = |handle_id: &str, command_preview: &str| ShellRunSpec {
+        workspace_id: workspace_id.clone(),
+        session_id: session_id.clone(),
+        handle_id: handle_id.to_owned(),
+        command_preview: command_preview.to_owned(),
+        cwd_relative: ".".to_owned(),
+        started_at: Instant::now(),
+        timeout: None,
+    };
+
+    let lost_id = "sh_exec_01hq7y3k9m2p4r6t8v0x2z4b6l";
+    let healthy_id = "sh_exec_01hq7y3k9m2p4r6t8v0x2z4b6h";
+    let lost_reservation = manager.try_reserve_slot(&workspace_id, &session_id)?;
+    let lost_runtime = manager.register_handle(lost_reservation, spec(lost_id, "sleep 30"))?;
+    let abandon_guard = lost_runtime.abandon_guard();
+    drop(abandon_guard);
+    drop(lost_runtime);
+
+    let healthy_reservation = manager.try_reserve_slot(&workspace_id, &session_id)?;
+    let healthy_runtime =
+        manager.register_handle(healthy_reservation, spec(healthy_id, "echo healthy"))?;
+    healthy_runtime.complete(ShellRunTerminal {
+        status: "completed".to_owned(),
+        exit_code: Some(0),
+        elapsed_ms: 12,
+        stdout: "healthy-marker\n".to_owned(),
+        stderr: String::new(),
+        artifact_id: None,
+        error: None,
+    });
+    drop(healthy_runtime);
+
+    let batch = poll_tool(
+        &fixture,
+        &json!({"handle_ids": [lost_id, healthy_id], "wait_secs": 0}),
+    )
+    .await?;
+    assert_eq!(batch["contract_kind"], "shell_poll_batch/v1", "{batch}");
+    let completed = batch["completed"].as_array().expect("completed array");
+    let healthy_row = completed
+        .iter()
+        .find(|row| row["handle_id"] == healthy_id)
+        .unwrap_or_else(|| panic!("healthy handle must stay observable: {batch}"));
+    assert_eq!(healthy_row["status"], "completed", "{batch}");
+    assert_eq!(healthy_row["exit_code"], 0, "{batch}");
+    assert!(
+        healthy_row["stdout"]
+            .as_str()
+            .unwrap_or("")
+            .contains("healthy-marker"),
+        "{batch}"
+    );
+    let lost = batch["lost"].as_array().expect("lost rows array");
+    assert_eq!(lost.len(), 1, "{batch}");
+    assert_eq!(lost[0]["handle_id"], lost_id, "{batch}");
+    assert_eq!(lost[0]["error"], "shell.async_handle_lost", "{batch}");
+    assert!(
+        batch["running"].as_array().is_some_and(|rows| rows.is_empty()),
+        "abandoned handle must be reported as lost, not running: {batch}"
+    );
+    manager.shutdown().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn plan_mode_blocks_shell_cancel_through_model_requested_tool_call() -> Result<()> {
+    let fixture = build_fixture().await?;
+    fixture
+        .store
+        .set_plan_mode(&fixture.session.session_id, true)
+        .await?;
+    let task = new_task(&fixture).await?;
+    let registry = TurnCancellationRegistry::new(4);
+    let turn_context = registry.register(
+        TurnKey {
+            session_id: fixture.session.session_id.0.to_string(),
+            turn_id: task.turn_id.clone(),
+        },
+        task.task_id.0.to_string(),
+    )?;
+    let outcome = fixture
+        .service
+        .execute_model_requested_tool_call(ExecuteToolCallInput {
+            turn_context,
+            session: fixture.session.clone(),
+            task,
+            tool_call: ModelToolCall {
+                tool_call_id: "call-plan-cancel".to_owned(),
+                tool_name: "native.shell.cancel".to_owned(),
+                arguments_json: json!({"handle_id": "sh_plan_denied", "wait_secs": 0})
+                    .to_string(),
+            },
+            sequence_start: 1,
+            completion_mode: "tool_prompt".to_owned(),
+            approval_source: zen_agent_domain::ApprovalSource::ExistingClient,
+            visible_tool_names: None,
+            provider_callable_tool_names: None,
+        })
+        .await?;
+    let executed = match outcome {
+        ToolCallExecutionOutcome::Completed(RegisteredToolCallAppOutcome::Executed(executed)) => {
+            executed
+        }
+        other => panic!("Plan Mode cancel must produce a non-executed tool outcome: {other:?}"),
+    };
+    assert!(
+        executed
+            .tool_result_message
+            .content
+            .contains("plan_mode.mutation_blocked"),
+        "Plan Mode must block native.shell.cancel on the production dispatch path: {}",
+        executed.tool_result_message.content
+    );
     Ok(())
 }

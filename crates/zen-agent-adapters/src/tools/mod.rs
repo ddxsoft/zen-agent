@@ -33,7 +33,7 @@ pub use native_input_schema::{
     fixed_program_cancel_input_schema, fixed_program_input_schema,
     fixed_program_output_read_input_schema, fixed_program_poll_input_schema,
     native_tool_input_schema, shell_cancel_input_schema, shell_output_read_input_schema,
-    shell_poll_input_schema, shell_run_input_schema,
+    shell_poll_input_schema, shell_run_input_schema, MAX_POLL_BATCH_HANDLES,
 };
 pub use native_tool_executor::{
     classify_glob_pattern, classify_shell_command, classify_workspace_path, NativeToolExecutor,
