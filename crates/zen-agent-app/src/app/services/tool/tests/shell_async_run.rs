@@ -1054,3 +1054,77 @@ async fn shell_async_run_exceeding_wait_secs_promotes_handle_offloads_output_and
     );
     Ok(())
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn shell_async_shutdown_cancels_and_drains_run_inside_wait_secs_window() -> Result<()> {
+    let fixture = build_shell_continuation_fixture().await?;
+    let task = new_task(&fixture).await?;
+    let marker = fixture._dir.path().join("workspace").join("started.txt");
+    let command = if cfg!(windows) {
+        "echo started> started.txt & ping -n 30 127.0.0.1 >nul".to_owned()
+    } else {
+        "echo started > started.txt && sleep 30".to_owned()
+    };
+    let input_json = serde_json::json!({
+        "command": command,
+        "wait_secs": 30,
+        "timeout_secs": 60,
+    })
+    .to_string();
+    let request_id = admit_shell(&fixture, &task, &input_json, "call-shutdown-wait").await?;
+    approve_shell_once(&fixture, &request_id).await?;
+    let spec = shell_spec(&fixture).await?;
+    let continuation = fixture.service.resume_registered_for_test(&request_id).await?;
+    let manager = fixture.service.shell_async_manager_for_test();
+    let service = fixture.service.clone();
+
+    let mut run_task = tokio::spawn(async move {
+        service
+            .execute_scoped_process_continuation_for_test(&spec, continuation, None)
+            .await
+    });
+
+    // Wait until the real child process has started (still inside the 30s
+    // foreground `wait_secs` window, not yet promoted into `handles`).
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while !marker.exists() && tokio::time::Instant::now() < deadline {
+        if run_task.is_finished() {
+            let early = run_task.await?;
+            panic!("child task ended early before marker appeared: {early:?}");
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(marker.exists(), "child process did not start within 5s");
+    let workspace_id = fixture.session.workspace_id.clone();
+    let session_id = fixture.session.session_id.0.to_string();
+    assert_eq!(
+        manager.active_handle_count(&workspace_id, &session_id),
+        0,
+        "run must still be in its pre-promotion wait_secs window"
+    );
+
+    let shutdown_started = tokio::time::Instant::now();
+    manager.shutdown().await?;
+    let run_outcome = tokio::time::timeout(Duration::from_secs(5), &mut run_task)
+        .await
+        .expect("shutdown must cancel and wake the foreground wait_secs run promptly")?;
+    let elapsed = shutdown_started.elapsed();
+    assert!(elapsed < Duration::from_secs(10), "shutdown took too long: {elapsed:?}");
+    match run_outcome {
+        Ok((result, _)) => {
+            let output: Value = serde_json::from_str(&result.output_json)?;
+            assert_eq!(
+                output["interrupted"], true,
+                "expected interrupted inline outcome: {output}"
+            );
+        }
+        Err(error) => {
+            let msg = error.to_string();
+            assert!(
+                msg.contains("execution.cancelled") || msg.contains("shell.async_drained"),
+                "unexpected error after shutdown: {msg}"
+            );
+        }
+    }
+    Ok(())
+}

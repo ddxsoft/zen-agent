@@ -370,7 +370,10 @@ impl ToolService {
         // a pre-spawn cancellation.
         let turn_token = turn_context.map(TurnExecutionContext::cancellation_token);
         let run_token = if async_capable {
-            let token = CancellationToken::new();
+            let token = reservation
+                .as_ref()
+                .expect("async-capable shell run has a slot reservation")
+                .cancel_token();
             if turn_token
                 .as_ref()
                 .is_some_and(|turn| turn.is_cancelled())
@@ -455,8 +458,12 @@ impl ToolService {
         // must never leave a phantom `running` handle or leak the quota slot.
         let supervisor_shared = Arc::clone(&shared);
         let supervisor_execution_id = execution.execution_id.clone();
+        let reservation_done_guard = reservation
+            .as_ref()
+            .map(|reserved| reserved.arm_completion_guard());
         let run_future = execution.run();
         let _run_task = tokio::spawn(async move {
+            let _reservation_done_guard = reservation_done_guard;
             match AssertUnwindSafe(run_future).catch_unwind().await {
                 Ok(_cursor) => {}
                 Err(_panic) => {
@@ -471,7 +478,11 @@ impl ToolService {
         });
 
         let wait_outcome = if wait_secs == 0 {
-            ShellWaitOutcome::Elapsed
+            if run_token.is_cancelled() {
+                ShellWaitOutcome::RunCancelled
+            } else {
+                ShellWaitOutcome::Elapsed
+            }
         } else {
             let mut done_rx = shared.subscribe_done();
             let sleep = tokio::time::sleep(std::time::Duration::from_secs(wait_secs));
@@ -480,6 +491,7 @@ impl ToolService {
                     tokio::select! {
                         biased;
                         _ = turn.cancelled() => ShellWaitOutcome::TurnCancelled,
+                        _ = run_token.cancelled() => ShellWaitOutcome::RunCancelled,
                         _ = sleep => ShellWaitOutcome::Elapsed,
                         _ = wait_for_shell_done(&mut done_rx) => ShellWaitOutcome::Done,
                     }
@@ -487,6 +499,7 @@ impl ToolService {
                 None => {
                     tokio::select! {
                         biased;
+                        _ = run_token.cancelled() => ShellWaitOutcome::RunCancelled,
                         _ = sleep => ShellWaitOutcome::Elapsed,
                         _ = wait_for_shell_done(&mut done_rx) => ShellWaitOutcome::Done,
                     }
@@ -496,6 +509,9 @@ impl ToolService {
 
         if matches!(wait_outcome, ShellWaitOutcome::TurnCancelled) {
             return settle_inline_after_cancel(&shared, &run_token, "turn.cancelled").await;
+        }
+        if matches!(wait_outcome, ShellWaitOutcome::RunCancelled) {
+            return settle_inline_after_cancel(&shared, &run_token, "shell.async_drained").await;
         }
 
         let turn_cancelled = turn_token
@@ -581,23 +597,13 @@ impl ToolService {
                 }
             }
             ShellForegroundDecision::Promoted {
-                runtime,
+                runtime: _runtime,
                 progress_tail,
             } => {
-                // The promoted background handle now owns the run token via
-                // its cancel bridge; dropping this foreground is no longer a
+                // The promoted background handle already shares `run_token` as
+                // its cancel token; dropping this foreground is no longer a
                 // cancellation signal.
                 foreground_guard.disarm();
-                let cancel_bridge =
-                    spawn_shell_cancel_bridge(runtime.cancel_token(), run_token.clone());
-                {
-                    let mut state = shared.lock();
-                    if state.finished {
-                        cancel_bridge.abort();
-                    } else {
-                        state.cancel_bridge = Some(cancel_bridge);
-                    }
-                }
                 let elapsed_ms = elapsed_since(started_at);
                 let payload = serde_json::json!({
                     "contract_kind": "shell_async_handle/v1",
@@ -621,6 +627,7 @@ enum ShellWaitOutcome {
     Done,
     Elapsed,
     TurnCancelled,
+    RunCancelled,
 }
 
 /// Drop guard for the foreground `wait_secs` waiter: cancels the run token if
@@ -817,16 +824,7 @@ struct ShellRunSharedState {
     /// without publishing an outcome): the foreground must fail promptly instead
     /// of promoting a dead run.
     task_ended_without_outcome: Option<String>,
-    cancel_bridge: Option<tokio::task::JoinHandle<()>>,
     progress: VecDeque<ShellProgressLine>,
-}
-
-impl Drop for ShellRunSharedState {
-    fn drop(&mut self) {
-        if let Some(bridge) = self.cancel_bridge.take() {
-            bridge.abort();
-        }
-    }
 }
 
 /// Shared arbitration state between the foreground `wait_secs` waiter and the
@@ -898,15 +896,12 @@ impl ShellRunShared {
     /// abandoned regardless of other `Arc` holders, and the foreground waiter is
     /// woken immediately.
     fn abort_after_panic(&self, reason: &str) {
-        let (guard, bridge) = {
+        let guard = {
             let mut state = self.lock();
             state.task_ended_without_outcome = Some(reason.to_owned());
             state.finished = true;
-            (state.abandon_guard.take(), state.cancel_bridge.take())
+            state.abandon_guard.take()
         };
-        if let Some(bridge) = bridge {
-            bridge.abort();
-        }
         // Dropping the guard marks the registered handle abandoned and signals
         // its watchers; it is a no-op if the handle already completed.
         drop(guard);
@@ -924,16 +919,6 @@ async fn wait_for_shell_done(rx: &mut tokio::sync::watch::Receiver<bool>) {
             return;
         }
     }
-}
-
-fn spawn_shell_cancel_bridge(
-    handle_cancel: CancellationToken,
-    run_token: CancellationToken,
-) -> tokio::task::JoinHandle<()> {
-    tokio::spawn(async move {
-        handle_cancel.cancelled().await;
-        run_token.cancel();
-    })
 }
 
 async fn shell_progress_forwarder(
@@ -1279,14 +1264,11 @@ impl ShellRunExecution {
                     notice,
                 );
                 runtime.complete(outcome.terminal);
-                let (guard, bridge) = {
+                let guard = {
                     let mut state = self.shared.lock();
                     state.finished = true;
-                    (state.abandon_guard.take(), state.cancel_bridge.take())
+                    state.abandon_guard.take()
                 };
-                if let Some(bridge) = bridge {
-                    bridge.abort();
-                }
                 drop(guard);
             }
             None => {

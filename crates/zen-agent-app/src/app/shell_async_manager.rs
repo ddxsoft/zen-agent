@@ -354,10 +354,22 @@ struct HandleEntry {
     last_zero_poll_at: Option<Instant>,
 }
 
+struct ReservationEntry {
+    workspace_id: String,
+    session_id: String,
+    cancel: CancellationToken,
+    done_tx: watch::Sender<bool>,
+    /// True once the owning task has spawned and holds a
+    /// [`ShellReservationCompletionGuard`], so `drain_matching` must wait for
+    /// the spawned child task to unwind before returning.
+    spawned: bool,
+}
+
 #[derive(Default)]
 struct ManagerState {
     handles: HashMap<String, HandleEntry>,
-    reservations: HashMap<(String, String), usize>,
+    next_reservation_id: u64,
+    reservations: HashMap<u64, ReservationEntry>,
     /// Monotonic per-session drain epoch; a reservation captured before a
     /// drain cannot promote into a handle after it.
     drain_epochs: HashMap<(String, String), u64>,
@@ -425,7 +437,10 @@ impl ShellAsyncRunManager {
         session_id: &str,
     ) -> Result<ShellAsyncSlotReservation> {
         let key = (workspace_id.to_owned(), session_id.to_owned());
+        let cancel = self.shutdown_token.child_token();
+        let (done_tx, _done_rx) = watch::channel(false);
         let epoch;
+        let id;
         {
             let mut state = self.lock_state();
             if self.shutdown_token.is_cancelled() {
@@ -437,12 +452,25 @@ impl ShellAsyncRunManager {
                 return Err(anyhow!("shell.async_limit_exceeded"));
             }
             epoch = state.drain_epochs.get(&key).copied().unwrap_or(0);
-            *state.reservations.entry(key.clone()).or_insert(0) += 1;
+            state.next_reservation_id = state.next_reservation_id.wrapping_add(1);
+            id = state.next_reservation_id;
+            state.reservations.insert(
+                id,
+                ReservationEntry {
+                    workspace_id: workspace_id.to_owned(),
+                    session_id: session_id.to_owned(),
+                    cancel: cancel.clone(),
+                    done_tx,
+                    spawned: false,
+                },
+            );
         }
         Ok(ShellAsyncSlotReservation {
             manager: Arc::clone(self),
+            id,
             key,
             epoch,
+            cancel,
             released: false,
         })
     }
@@ -472,14 +500,14 @@ impl ShellAsyncRunManager {
         // Convert the reservation into the live handle slot: the count stays
         // the same (one reserved slot becomes one live handle) and the guard
         // must never release it a second time.
-        release_reservation(&mut state, &key);
+        state.reservations.remove(&reservation.id);
         reservation.mark_committed();
         let (done_tx, _done_rx) = watch::channel(false);
         let shared = Arc::new(HandleShared {
             completion: Arc::new(HandleCompletion::default()),
             done_tx,
             progress: Arc::new(StdMutex::new(VecDeque::new())),
-            cancel: self.shutdown_token.child_token(),
+            cancel: reservation.cancel.clone(),
             drained: AtomicBool::new(false),
         });
         state.handles.insert(
@@ -885,10 +913,8 @@ impl ShellAsyncRunManager {
         session_id: &str,
     ) -> Result<usize> {
         self.bump_drain_epoch(&(workspace_id.to_owned(), session_id.to_owned()));
-        self.drain_matching(|entry| {
-            entry.workspace_id == workspace_id && entry.session_id == session_id
-        })
-        .await
+        self.drain_matching(|ws, sess| ws == workspace_id && sess == session_id)
+            .await
     }
 
     fn bump_drain_epoch(&self, key: &(String, String)) {
@@ -900,7 +926,7 @@ impl ShellAsyncRunManager {
     pub(crate) async fn shutdown(&self) -> Result<()> {
         // Cancelling the root token also cancels every child handle token.
         self.shutdown_token.cancel();
-        self.drain_matching(|_| true).await?;
+        self.drain_matching(|_, _| true).await?;
         Ok(())
     }
 
@@ -1012,14 +1038,17 @@ impl ShellAsyncRunManager {
 
     async fn drain_matching<F>(&self, matches: F) -> Result<usize>
     where
-        F: Fn(&HandleEntry) -> bool,
+        F: Fn(&str, &str) -> bool,
     {
-        let live: Vec<(CancellationToken, watch::Receiver<bool>)> = {
+        let (unspawned_cancels, live): (
+            Vec<CancellationToken>,
+            Vec<(CancellationToken, watch::Receiver<bool>)>,
+        ) = {
             let mut state = self.lock_state();
             let selected: Vec<String> = state
                 .handles
                 .iter()
-                .filter(|(_, entry)| matches(entry))
+                .filter(|(_, entry)| matches(&entry.workspace_id, &entry.session_id))
                 .map(|(handle_id, _)| handle_id.clone())
                 .collect();
             let mut live = Vec::new();
@@ -1039,6 +1068,24 @@ impl ShellAsyncRunManager {
                     }
                 }
             }
+            // Also cancel and wait for any pre-promotion reservations whose
+            // child task has already been spawned.
+            let selected_reservations: Vec<u64> = state
+                .reservations
+                .iter()
+                .filter(|(_, entry)| matches(&entry.workspace_id, &entry.session_id))
+                .map(|(id, _)| *id)
+                .collect();
+            let mut unspawned_cancels = Vec::new();
+            for id in selected_reservations {
+                if let Some(entry) = state.reservations.remove(&id) {
+                    if entry.spawned && !*entry.done_tx.borrow() {
+                        live.push((entry.cancel, entry.done_tx.subscribe()));
+                    } else {
+                        unspawned_cancels.push(entry.cancel);
+                    }
+                }
+            }
             // Purge pending notices belonging to drained handles so an
             // interrupt/shutdown never leaves a stale `notify_only` wakeup for
             // the next prompt.
@@ -1047,8 +1094,11 @@ impl ShellAsyncRunManager {
                     queue.retain(|notice| !handle_ids.contains(&notice.handle_id));
                 }
             }
-            live
+            (unspawned_cancels, live)
         };
+        for token in unspawned_cancels {
+            token.cancel();
+        }
         if live.is_empty() {
             return Ok(0);
         }
@@ -1089,17 +1139,31 @@ impl ShellAsyncRunManager {
     }
 }
 
+/// Signals `drain_matching` when a spawned pre-promotion shell task has unwound.
+pub(crate) struct ShellReservationCompletionGuard {
+    done_tx: watch::Sender<bool>,
+}
+
+impl Drop for ShellReservationCompletionGuard {
+    fn drop(&mut self) {
+        let _ = self.done_tx.send(true);
+    }
+}
+
 /// Owned pre-spawn quota reservation; dropping it releases the slot.
 pub(crate) struct ShellAsyncSlotReservation {
     manager: Arc<ShellAsyncRunManager>,
+    id: u64,
     key: (String, String),
     epoch: u64,
+    cancel: CancellationToken,
     released: bool,
 }
 
 impl std::fmt::Debug for ShellAsyncSlotReservation {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ShellAsyncSlotReservation")
+            .field("id", &self.id)
             .field("key", &self.key)
             .field("released", &self.released)
             .finish()
@@ -1107,6 +1171,30 @@ impl std::fmt::Debug for ShellAsyncSlotReservation {
 }
 
 impl ShellAsyncSlotReservation {
+    /// Child token of the manager's root shutdown token; reused unchanged as the
+    /// promoted handle's cancel token.
+    pub(crate) fn cancel_token(&self) -> CancellationToken {
+        self.cancel.clone()
+    }
+
+    /// Marks this reservation as backing a live spawned child task and returns
+    /// the RAII guard that signals task exit to `drain_session_handles` / `shutdown`.
+    pub(crate) fn arm_completion_guard(&self) -> ShellReservationCompletionGuard {
+        let mut state = self
+            .manager
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let done_tx = if let Some(entry) = state.reservations.get_mut(&self.id) {
+            entry.spawned = true;
+            entry.done_tx.clone()
+        } else {
+            // Already drained/removed concurrently; return an already-signalled sender.
+            watch::channel(true).0
+        };
+        ShellReservationCompletionGuard { done_tx }
+    }
+
     fn mark_committed(&mut self) {
         self.released = true;
     }
@@ -1120,7 +1208,7 @@ impl Drop for ShellAsyncSlotReservation {
                 .state
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
-            release_reservation(&mut state, &self.key);
+            state.reservations.remove(&self.id);
         }
     }
 }
@@ -1191,16 +1279,11 @@ fn live_handles(state: &ManagerState, key: &(String, String)) -> usize {
 }
 
 fn reserved_slots(state: &ManagerState, key: &(String, String)) -> usize {
-    state.reservations.get(key).copied().unwrap_or(0)
-}
-
-fn release_reservation(state: &mut ManagerState, key: &(String, String)) {
-    if let Some(count) = state.reservations.get_mut(key) {
-        *count = count.saturating_sub(1);
-        if *count == 0 {
-            state.reservations.remove(key);
-        }
-    }
+    state
+        .reservations
+        .values()
+        .filter(|entry| entry.workspace_id == key.0 && entry.session_id == key.1)
+        .count()
 }
 
 /// Evicts the oldest completed tombstones of one session beyond
@@ -1916,5 +1999,56 @@ mod tests {
             total += manager.completed_handle_count("ws", &format!("s{session}"));
         }
         assert_eq!(total, MAX_COMPLETED_SHELL_HANDLES_TOTAL);
+    }
+
+    #[tokio::test]
+    async fn shutdown_and_drain_cancel_and_wait_for_unpromoted_reservation() {
+        let manager = Arc::new(ShellAsyncRunManager::new());
+        let reservation = manager.try_reserve_slot("ws", "s1").expect("reserve");
+        let cancel = reservation.cancel_token();
+        let guard = reservation.arm_completion_guard();
+        let finished = Arc::new(AtomicBool::new(false));
+        let finished_task = Arc::clone(&finished);
+        tokio::spawn(async move {
+            cancel.cancelled().await;
+            tokio::time::sleep(Duration::from_millis(40)).await;
+            finished_task.store(true, Ordering::SeqCst);
+            drop(guard);
+        });
+
+        let other = manager.try_reserve_slot("ws", "s2").expect("reserve s2");
+        let other_cancel = other.cancel_token();
+        let drained = manager
+            .drain_session_handles("ws", "s1")
+            .await
+            .expect("drain s1");
+        assert_eq!(drained, 1);
+        assert!(reservation.cancel_token().is_cancelled());
+        assert!(
+            finished.load(Ordering::SeqCst),
+            "drain must wait for the spawned pre-promotion task to drop its guard"
+        );
+        assert!(
+            !other_cancel.is_cancelled(),
+            "drain_session_handles(ws, s1) must not affect s2"
+        );
+        drop(reservation);
+
+        // Repeat with manager.shutdown().
+        let other_guard = other.arm_completion_guard();
+        let other_finished = Arc::new(AtomicBool::new(false));
+        let other_finished_task = Arc::clone(&other_finished);
+        tokio::spawn(async move {
+            other_cancel.cancelled().await;
+            tokio::time::sleep(Duration::from_millis(40)).await;
+            other_finished_task.store(true, Ordering::SeqCst);
+            drop(other_guard);
+        });
+        manager.shutdown().await.expect("shutdown");
+        assert!(other.cancel_token().is_cancelled());
+        assert!(
+            other_finished.load(Ordering::SeqCst),
+            "shutdown must wait for spawned pre-promotion reservations"
+        );
     }
 }
