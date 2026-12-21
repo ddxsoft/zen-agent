@@ -20,8 +20,8 @@ use crate::{
         fixed_program_admission::FIXED_PROGRAM_TOOL_NAME,
         opaque_shell_admission::{
             command_classifies_read_only_locally, prepare_opaque_shell,
-            shell_approval_display_command, shell_command_and_repeat_intent,
-            OpaqueShellBuildContext,
+            shell_approval_display_command, shell_async_execution_options,
+            shell_command_and_repeat_intent, OpaqueShellBuildContext,
         },
     },
     session::cancellation::TurnExecutionContext,
@@ -308,8 +308,10 @@ impl ToolService {
                 ttl_policy: handoff.ttl_policy().clone(),
                 now,
                 path_probe: None,
+                team_enforced: self.deps.team_enforced,
             },
         )?;
+        let shell_options = shell_async_execution_options(&tool_prompt.input_json)?;
         let execpolicy_digest = self.deps.execpolicy.as_deref().map(|policy| policy.digest());
         let approval_command = shell_approval_display_command(
             &tool_prompt.input_json,
@@ -345,6 +347,10 @@ impl ToolService {
         argument_shape.insert(
             "classification".to_owned(),
             serde_json::json!(classification),
+        );
+        argument_shape.insert(
+            "timeout_secs".to_owned(),
+            serde_json::json!(shell_options.timeout_secs),
         );
         if let Some(family) = prepared.execpolicy_family.as_deref() {
             argument_shape.insert("execpolicy_family".to_owned(), serde_json::json!(family));

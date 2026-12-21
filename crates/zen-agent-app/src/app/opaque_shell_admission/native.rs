@@ -6,6 +6,8 @@ pub(super) fn prepare_native_local_opaque_shell(
     context: OpaqueShellBuildContext,
     backend: BackendKind,
 ) -> Result<PreparedOpaqueShell> {
+    let input = parse_shell_input(input_json)?;
+    ensure_shell_async_options_supported(&input, &context, backend)?;
     ensure!(
         matches!(
             context.origin,
@@ -13,7 +15,7 @@ pub(super) fn prepare_native_local_opaque_shell(
         ),
         "opaque_shell.docker_required"
     );
-    let input = parse_shell_input(input_json)?;
+    let timeout_secs = input.effective_timeout_secs();
     let command = input.command;
     let normalized_cwd = input.normalized_cwd;
     let auth_canonical = std::fs::canonicalize(&context.authorization_root)?;
@@ -46,10 +48,10 @@ pub(super) fn prepare_native_local_opaque_shell(
         _ => "-c",
     };
     let argv = vec![exec_display, flag.to_owned(), command.clone()];
-    let resources = opaque_shell_resource_limits()?;
+    let resources = opaque_shell_resource_limits()?.with_timeout_seconds(timeout_secs)?;
     let exec = SandboxExecRequest::new(argv.clone(), Vec::new(), resources.max_output_bytes())?;
     let request_identity = SandboxRequestIdentity::from_normalized(&argv, digest_bytes(&[])?, 0)?;
-    let action_digest = opaque_shell_action_digest(&command, &normalized_cwd)?;
+    let action_digest = opaque_shell_action_digest(&command, &normalized_cwd, timeout_secs)?;
     let tool_digest = digest_text("zen-agent/opaque-shell-tool/v1", TOOL_NAME)?;
     let plan = Arc::new(SandboxExecutionPlan::new(SandboxExecutionPlanInput {
         execution_id: ExecutionIdentity::new(),

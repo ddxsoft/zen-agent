@@ -317,6 +317,7 @@ async fn execpolicy_digest_change_invalidates_session_grant() -> Result<()> {
         ttl_policy: fixture.ttl.clone(),
         now: OffsetDateTime::now_utc(),
         path_probe: None,
+        team_enforced: false,
     };
     let prepared = prepare_opaque_shell(r#"{"command":"git rev-parse --is-inside-work-tree"}"#, context)?;
     assert!(prepared.execpolicy_family.is_some());

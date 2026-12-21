@@ -31,6 +31,7 @@ pub(super) fn try_prepare_shell_read_only(
         backend,
         context.path_probe.as_deref(),
     )?;
+    let timeout_secs = input.effective_timeout_secs();
     let command = input.command;
     let normalized_cwd = input.normalized_cwd;
     let shell_path =
@@ -60,12 +61,19 @@ pub(super) fn try_prepare_shell_read_only(
         _ => "-c",
     };
     let argv = vec![exec_display, flag.to_owned(), command.clone()];
-    let resources = opaque_shell_resource_limits().ok()?;
+    let resources = opaque_shell_resource_limits()
+        .ok()?
+        .with_timeout_seconds(timeout_secs)
+        .ok()?;
+    let resource_ceiling = opaque_shell_resource_limits()
+        .ok()?
+        .with_timeout_seconds(SHELL_DEFAULT_TIMEOUT_SECS)
+        .ok()?;
     let exec =
         SandboxExecRequest::new(argv.clone(), Vec::new(), resources.max_output_bytes()).ok()?;
     let request_identity =
         SandboxRequestIdentity::from_normalized(&argv, digest_bytes(&[]).ok()?, 0).ok()?;
-    let action_digest = opaque_shell_action_digest(&command, &normalized_cwd).ok()?;
+    let action_digest = opaque_shell_action_digest(&command, &normalized_cwd, timeout_secs).ok()?;
     let execpolicy_digest = policy.digest();
     let tool_name = format!("native.shell.run:{family}:read");
     let tool_digest = digest_text(
@@ -160,7 +168,7 @@ pub(super) fn try_prepare_shell_read_only(
                 mount_ceiling: mounts.clone(),
                 network_ceiling: NetworkMode::None,
                 environment_ceiling: EnvironmentPolicy::empty(),
-                resource_ceiling: resources.clone(),
+                resource_ceiling: resource_ceiling.clone(),
                 brokered_writeback: false,
                 normalized_action_digest: None,
                 expires_at,
@@ -219,6 +227,9 @@ fn eligible_directories(
     let ExecPolicyDecision::ReadOnly(matched) = policy.evaluate(&input.command) else {
         return None;
     };
+    if input.effective_timeout_secs() > SHELL_DEFAULT_TIMEOUT_SECS {
+        return None;
+    }
     if cwd_is_sensitive(&input.normalized_cwd) {
         return None;
     }

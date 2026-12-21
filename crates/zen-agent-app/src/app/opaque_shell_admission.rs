@@ -26,12 +26,14 @@ use zen_agent_domain::{
     NetworkMode, ProcessOperationKind, ProcessPolicy, ResourceBinding, ResourceIdentity,
     ResourceLimits, RiskAssessment, RiskClass, SandboxAttestation, SandboxExecRequest,
     SandboxExecutionPlan, SandboxExecutionPlanInput, SandboxRequestIdentity, SecurityDigest,
+    SHELL_DEFAULT_TIMEOUT_SECS, SHELL_MAX_TIMEOUT_SECS,
 };
 
 const TOOL_NAME: &str = "native.shell.run";
 const POLICY_REVISION: &str = "v0.20.0-opaque-shell-once-v1";
 const SHELL_READ_ONLY_POLICY_REVISION: &str = "v0.31.0-shell-read-only-v1";
 const COMMAND_LIMIT: usize = 4096;
+const SHELL_WAIT_SECS_MAX: u64 = 60;
 
 pub(crate) trait PathProbe: Send + Sync {
     fn path_var(&self) -> Option<String>;
@@ -48,6 +50,14 @@ pub(crate) struct OpaqueShellBuildContext {
     pub ttl_policy: ApprovalTtlPolicy,
     pub now: OffsetDateTime,
     pub path_probe: Option<Arc<dyn PathProbe>>,
+    pub team_enforced: bool,
+}
+
+/// Effective shell execution options parsed from a `native.shell.run` input.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ShellAsyncExecutionOptions {
+    pub timeout_secs: u64,
+    pub wait_secs: Option<u64>,
 }
 
 /// RAII owner for an ephemeral staging directory used during one-shot opaque
@@ -81,18 +91,33 @@ pub(crate) struct PreparedOpaqueShell {
 
 pub(crate) fn opaque_shell_display_command(input_json: &str) -> Option<String> {
     let input = parse_shell_input(input_json).ok()?;
+    let timeout_secs = input.effective_timeout_secs();
     let cwd = input.normalized_cwd;
-    if cwd == "." {
-        Some(input.command)
+    let mut display = if cwd == "." {
+        input.command
     } else {
-        Some(format!("{} [cwd_relative: {cwd}]", input.command))
+        format!("{} [cwd_relative: {cwd}]", input.command)
+    };
+    if timeout_secs != SHELL_DEFAULT_TIMEOUT_SECS {
+        display.push_str(&format!(" [timeout_secs: {timeout_secs}]"));
     }
+    Some(display)
 }
 
 pub(crate) fn opaque_shell_cwd_relative(input_json: &str) -> Option<String> {
     parse_shell_input(input_json)
         .ok()
         .map(|input| input.normalized_cwd)
+}
+
+pub(crate) fn shell_async_execution_options(
+    input_json: &str,
+) -> Result<ShellAsyncExecutionOptions> {
+    let input = parse_shell_input(input_json)?;
+    Ok(ShellAsyncExecutionOptions {
+        timeout_secs: input.effective_timeout_secs(),
+        wait_secs: input.wait_secs,
+    })
 }
 
 pub(crate) fn shell_approval_display_command(
@@ -197,6 +222,18 @@ fn parse_shell_input(input_json: &str) -> Result<OpaqueShellInput> {
             "opaque_shell.workspace_files_invalid"
         );
     }
+    if let Some(timeout_secs) = input.timeout_secs {
+        ensure!(
+            (1..=SHELL_MAX_TIMEOUT_SECS).contains(&timeout_secs),
+            "opaque_shell.timeout_invalid"
+        );
+    }
+    if let Some(wait_secs) = input.wait_secs {
+        ensure!(
+            wait_secs <= SHELL_WAIT_SECS_MAX,
+            "opaque_shell.wait_secs_invalid"
+        );
+    }
     input.normalized_cwd = zen_agent_domain::normalize_cwd_relative(input.cwd_relative.as_deref())?;
     Ok(input)
 }
@@ -218,7 +255,22 @@ fn workspace_display(path: &Path) -> Result<String> {
     Ok(display)
 }
 
-fn opaque_shell_action_digest(command: &str, normalized_cwd: &str) -> Result<SecurityDigest> {
+fn opaque_shell_action_digest(
+    command: &str,
+    normalized_cwd: &str,
+    timeout_secs: u64,
+) -> Result<SecurityDigest> {
+    if timeout_secs != SHELL_DEFAULT_TIMEOUT_SECS {
+        let mut hasher = Sha256::new();
+        hasher.update(b"zen-agent/opaque-shell-action/v3");
+        hasher.update([0]);
+        for value in [command, normalized_cwd] {
+            hasher.update((value.len() as u64).to_be_bytes());
+            hasher.update(value.as_bytes());
+        }
+        hasher.update(timeout_secs.to_be_bytes());
+        return SecurityDigest::parse(format!("sha256:{:x}", hasher.finalize()));
+    }
     if normalized_cwd == "." {
         return digest_text("zen-agent/opaque-shell-action/v1", command);
     }
@@ -230,6 +282,29 @@ fn opaque_shell_action_digest(command: &str, normalized_cwd: &str) -> Result<Sec
         hasher.update(value.as_bytes());
     }
     SecurityDigest::parse(format!("sha256:{:x}", hasher.finalize()))
+}
+
+fn ensure_shell_async_options_supported(
+    input: &OpaqueShellInput,
+    context: &OpaqueShellBuildContext,
+    backend: BackendKind,
+) -> Result<()> {
+    if !input.requests_async_options() {
+        return Ok(());
+    }
+    let native_local = matches!(
+        backend,
+        BackendKind::LinuxNative | BackendKind::WindowsNative
+    );
+    let origin_allowed = matches!(
+        context.origin,
+        ExecutionOrigin::LocalInteractive | ExecutionOrigin::Acp
+    );
+    ensure!(
+        native_local && origin_allowed && !context.team_enforced,
+        "opaque_shell.async_unsupported"
+    );
+    Ok(())
 }
 
 fn digest_text(domain: &str, value: &str) -> Result<SecurityDigest> {
@@ -255,8 +330,23 @@ struct OpaqueShellInput {
     workspace_files: Option<String>,
     #[serde(default)]
     cwd_relative: Option<String>,
+    #[serde(default)]
+    timeout_secs: Option<u64>,
+    #[serde(default)]
+    wait_secs: Option<u64>,
     #[serde(skip)]
     normalized_cwd: String,
+}
+
+impl OpaqueShellInput {
+    fn effective_timeout_secs(&self) -> u64 {
+        self.timeout_secs.unwrap_or(SHELL_DEFAULT_TIMEOUT_SECS)
+    }
+
+    fn requests_async_options(&self) -> bool {
+        self.wait_secs.is_some()
+            || self.effective_timeout_secs() > SHELL_DEFAULT_TIMEOUT_SECS
+    }
 }
 
 #[cfg(test)]

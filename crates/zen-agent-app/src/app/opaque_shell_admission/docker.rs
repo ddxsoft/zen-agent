@@ -11,6 +11,8 @@ pub(super) fn prepare_docker_shell(
         "opaque_shell.docker_required"
     );
     let input = parse_shell_input(input_json)?;
+    ensure_shell_async_options_supported(&input, &context, backend)?;
+    let timeout_secs = input.effective_timeout_secs();
     let command = input.command.clone();
     let normalized_cwd = input.normalized_cwd.clone();
     let (layout, staging) = layout_opaque_shell(
@@ -26,7 +28,7 @@ pub(super) fn prepare_docker_shell(
         expected_tree_digest: layout.tree_digest.clone(),
         expected_executable_digest: layout.executable_digest.clone(),
     };
-    let action_digest = opaque_shell_action_digest(&command, &normalized_cwd)?;
+    let action_digest = opaque_shell_action_digest(&command, &normalized_cwd, timeout_secs)?;
     let tool_digest = digest_text("zen-agent/opaque-shell-tool/v1", TOOL_NAME)?;
     let workspace = ResourceBinding::new(
         root_display,
@@ -52,7 +54,7 @@ pub(super) fn prepare_docker_shell(
         "-c".to_owned(),
         command,
     ];
-    let resources = opaque_shell_resource_limits()?;
+    let resources = opaque_shell_resource_limits()?.with_timeout_seconds(timeout_secs)?;
     let exec = SandboxExecRequest::new(argv.clone(), Vec::new(), resources.max_output_bytes())?;
     let request_identity = SandboxRequestIdentity::from_normalized(&argv, digest_bytes(&[])?, 0)?;
     let plan = Arc::new(SandboxExecutionPlan::new(SandboxExecutionPlanInput {

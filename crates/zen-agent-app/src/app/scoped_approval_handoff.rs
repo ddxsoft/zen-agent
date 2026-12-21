@@ -2731,6 +2731,7 @@ pub(crate) mod tests {
                     ttl_policy: ttl.clone(),
                     now,
                     path_probe: None,
+                    team_enforced: false,
                 },
             )
         };
@@ -2891,6 +2892,7 @@ pub(crate) mod tests {
                 ttl_policy: ttl.clone(),
                 now,
                 path_probe: None,
+                team_enforced: false,
             },
         )?;
         let exact = prepared_shell.plan;

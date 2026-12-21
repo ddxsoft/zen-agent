@@ -97,6 +97,7 @@ fn context(origin: ExecutionOrigin) -> OpaqueShellBuildContext {
         ttl_policy: ApprovalTtlPolicy::new(600, 3600, 3600).expect("ttl"),
         now: OffsetDateTime::now_utc(),
         path_probe: None,
+        team_enforced: false,
     }
 }
 
@@ -331,7 +332,318 @@ fn native_context(root: &Path, origin: ExecutionOrigin) -> OpaqueShellBuildConte
         ttl_policy: ApprovalTtlPolicy::new(600, 3600, 3600).expect("ttl"),
         now: OffsetDateTime::now_utc(),
         path_probe: None,
+        team_enforced: false,
     }
+}
+
+fn expected_digest_v2(command: &str, normalized_cwd: &str) -> SecurityDigest {
+    let mut hasher = Sha256::new();
+    hasher.update(b"zen-agent/opaque-shell-action/v2");
+    hasher.update([0]);
+    for value in [command, normalized_cwd] {
+        hasher.update((value.len() as u64).to_be_bytes());
+        hasher.update(value.as_bytes());
+    }
+    SecurityDigest::parse(format!("sha256:{:x}", hasher.finalize())).expect("v2 digest")
+}
+
+fn expected_digest_v3(
+    command: &str,
+    normalized_cwd: &str,
+    timeout_secs: u64,
+) -> SecurityDigest {
+    let mut hasher = Sha256::new();
+    hasher.update(b"zen-agent/opaque-shell-action/v3");
+    hasher.update([0]);
+    for value in [command, normalized_cwd] {
+        hasher.update((value.len() as u64).to_be_bytes());
+        hasher.update(value.as_bytes());
+    }
+    hasher.update(timeout_secs.to_be_bytes());
+    SecurityDigest::parse(format!("sha256:{:x}", hasher.finalize())).expect("v3 digest")
+}
+
+#[test]
+fn timeout_secs_validation_display_and_v1_v2_v3_digest_compat() {
+    let directory = tempfile::tempdir().expect("workspace");
+    let root = directory.path().join("root");
+    std::fs::create_dir_all(root.join("sub")).expect("sub");
+
+    for invalid in [0_u64, 601] {
+        let input = serde_json::json!({ "command": "echo hello", "timeout_secs": invalid })
+            .to_string();
+        let error = prepare_opaque_shell(
+            &input,
+            native_context(&root, ExecutionOrigin::LocalInteractive),
+        )
+        .err()
+        .unwrap_or_else(|| panic!("timeout_secs={invalid} must be rejected"));
+        assert_eq!(error.to_string(), "opaque_shell.timeout_invalid");
+    }
+    let wait_error = prepare_opaque_shell(
+        r#"{"command":"echo hello","wait_secs":61}"#,
+        native_context(&root, ExecutionOrigin::LocalInteractive),
+    )
+    .err()
+    .expect("wait_secs=61 must be rejected");
+    assert_eq!(wait_error.to_string(), "opaque_shell.wait_secs_invalid");
+    prepare_opaque_shell(
+        r#"{"command":"echo hello","wait_secs":60}"#,
+        native_context(&root, ExecutionOrigin::LocalInteractive),
+    )
+    .expect("wait_secs=60 must be accepted");
+
+    let legacy_v1 = digest_text("zen-agent/opaque-shell-action/v1", "echo hello").expect("digest");
+    let default = prepare_opaque_shell(
+        r#"{"command":"echo hello"}"#,
+        native_context(&root, ExecutionOrigin::LocalInteractive),
+    )
+    .expect("default timeout");
+    let dot = prepare_opaque_shell(
+        r#"{"command":"echo hello","cwd_relative":"."}"#,
+        native_context(&root, ExecutionOrigin::LocalInteractive),
+    )
+    .expect("dot cwd");
+    let explicit_120 = prepare_opaque_shell(
+        r#"{"command":"echo hello","timeout_secs":120}"#,
+        native_context(&root, ExecutionOrigin::LocalInteractive),
+    )
+    .expect("explicit 120");
+    assert_eq!(default.plan.normalized_action_digest(), &legacy_v1);
+    assert_eq!(dot.plan.normalized_action_digest(), &legacy_v1);
+    assert_eq!(explicit_120.plan.normalized_action_digest(), &legacy_v1);
+
+    let expected_v2 = expected_digest_v2("echo hello", "sub");
+    for input in [
+        r#"{"command":"echo hello","cwd_relative":"sub"}"#,
+        r#"{"command":"echo hello","cwd_relative":"sub","timeout_secs":120}"#,
+    ] {
+        let sub = prepare_opaque_shell(
+            input,
+            native_context(&root, ExecutionOrigin::LocalInteractive),
+        )
+        .unwrap_or_else(|error| panic!("{input}: {error}"));
+        assert_eq!(sub.plan.normalized_action_digest(), &expected_v2, "{input}");
+    }
+
+    let extended = prepare_opaque_shell(
+        r#"{"command":"echo hello","timeout_secs":300}"#,
+        native_context(&root, ExecutionOrigin::LocalInteractive),
+    )
+    .expect("extended timeout");
+    assert_eq!(
+        extended.plan.normalized_action_digest(),
+        &expected_digest_v3("echo hello", ".", 300)
+    );
+    assert_ne!(extended.plan.normalized_action_digest(), &legacy_v1);
+    assert_eq!(extended.plan.resources().wall_clock_ms(), 300_000);
+    let other_timeout = prepare_opaque_shell(
+        r#"{"command":"echo hello","timeout_secs":240}"#,
+        native_context(&root, ExecutionOrigin::LocalInteractive),
+    )
+    .expect("240 second timeout");
+    assert_ne!(
+        extended.plan.normalized_action_digest(),
+        other_timeout.plan.normalized_action_digest()
+    );
+    let extended_sub = prepare_opaque_shell(
+        r#"{"command":"echo hello","cwd_relative":"sub","timeout_secs":300}"#,
+        native_context(&root, ExecutionOrigin::LocalInteractive),
+    )
+    .expect("extended sub cwd timeout");
+    assert_eq!(
+        extended_sub.plan.normalized_action_digest(),
+        &expected_digest_v3("echo hello", "sub", 300)
+    );
+    assert_ne!(extended_sub.plan.normalized_action_digest(), &expected_v2);
+    assert_ne!(
+        extended_sub.plan.normalized_action_digest(),
+        extended.plan.normalized_action_digest()
+    );
+
+    assert_eq!(
+        opaque_shell_display_command(r#"{"command":"echo hello"}"#).as_deref(),
+        Some("echo hello")
+    );
+    assert_eq!(
+        opaque_shell_display_command(r#"{"command":"echo hello","timeout_secs":120}"#).as_deref(),
+        Some("echo hello")
+    );
+    assert_eq!(
+        opaque_shell_display_command(r#"{"command":"echo hello","timeout_secs":300}"#).as_deref(),
+        Some("echo hello [timeout_secs: 300]")
+    );
+    assert_eq!(
+        opaque_shell_display_command(
+            r#"{"command":"echo hello","cwd_relative":"sub","timeout_secs":300}"#
+        )
+        .as_deref(),
+        Some("echo hello [cwd_relative: sub] [timeout_secs: 300]")
+    );
+    assert_eq!(
+        opaque_shell_display_command(r#"{"command":"echo hello","timeout_secs":0}"#),
+        None
+    );
+    let card = shell_approval_display_command(
+        r#"{"command":"echo hello","timeout_secs":300}"#,
+        None,
+        None,
+    )
+    .expect("approval card");
+    assert!(card.contains("[timeout_secs: 300]"), "{card}");
+
+    let options = shell_async_execution_options(
+        r#"{"command":"echo hello","timeout_secs":300,"wait_secs":5}"#,
+    )
+    .expect("explicit options");
+    assert_eq!(options.timeout_secs, 300);
+    assert_eq!(options.wait_secs, Some(5));
+    let defaults = shell_async_execution_options(r#"{"command":"echo hello"}"#).expect("defaults");
+    assert_eq!(defaults.timeout_secs, 120);
+    assert_eq!(defaults.wait_secs, None);
+}
+
+#[test]
+fn shell_readonly_timeout_bounds_and_session_ceiling() {
+    let directory = tempfile::tempdir().expect("workspace");
+    let root = directory.path();
+
+    let extended = prepare_opaque_shell(
+        r#"{"command":"git rev-parse --show-toplevel","timeout_secs":180}"#,
+        readonly_native_context(
+            root,
+            ExecutionOrigin::LocalInteractive,
+            ExecPolicy::builtin(),
+        ),
+    )
+    .expect("extended timeout falls back to opaque shell");
+    assert_eq!(
+        extended.plan.process().operation,
+        ProcessOperationKind::OpaqueShell
+    );
+    assert_eq!(extended.plan.approval_mode(), ApprovalMode::ApproveOnce);
+    assert_eq!(
+        extended.plan.legal_approval_scopes(),
+        &BTreeSet::from([ApprovalScope::Once])
+    );
+    assert!(extended.execpolicy_family.is_none());
+    assert!(extended.reusable_candidate.is_none());
+    assert!(extended.reusable_coverage.is_none());
+    assert_eq!(extended.plan.resources().wall_clock_ms(), 180_000);
+    assert!(!command_classifies_read_only_locally(
+        r#"{"command":"git rev-parse --show-toplevel","timeout_secs":180}"#,
+        &ExecPolicy::builtin(),
+        root,
+    ));
+
+    let short = prepare_opaque_shell(
+        r#"{"command":"git rev-parse --show-toplevel","timeout_secs":30}"#,
+        readonly_native_context(
+            root,
+            ExecutionOrigin::LocalInteractive,
+            ExecPolicy::builtin(),
+        ),
+    )
+    .expect("short timeout keeps shell read-only");
+    assert_eq!(
+        short.plan.process().operation,
+        ProcessOperationKind::ShellReadOnly
+    );
+    assert_eq!(short.plan.resources().wall_clock_ms(), 30_000);
+    let candidate = short.reusable_candidate.as_ref().expect("session candidate");
+    let persisted: serde_json::Value =
+        serde_json::from_str(&candidate.to_persistence_json().expect("persist candidate"))
+            .expect("candidate json");
+    assert_eq!(
+        persisted["grant"]["resource_ceiling"]["wall_clock_ms"],
+        serde_json::json!(120_000)
+    );
+    let coverage = short.reusable_coverage.as_ref().expect("coverage request");
+    assert_eq!(coverage.resources.wall_clock_ms(), 30_000);
+
+    let default = prepare_opaque_shell(
+        r#"{"command":"git rev-parse --show-toplevel"}"#,
+        readonly_native_context(
+            root,
+            ExecutionOrigin::LocalInteractive,
+            ExecPolicy::builtin(),
+        ),
+    )
+    .expect("default timeout keeps shell read-only");
+    assert_eq!(
+        default.plan.process().operation,
+        ProcessOperationKind::ShellReadOnly
+    );
+    assert_eq!(default.plan.resources().wall_clock_ms(), 120_000);
+    assert_eq!(
+        default
+            .reusable_coverage
+            .as_ref()
+            .expect("default coverage")
+            .resources
+            .wall_clock_ms(),
+        120_000
+    );
+}
+
+#[test]
+fn docker_and_team_reject_wait_secs_and_extended_timeout_fail_closed() {
+    let directory = tempfile::tempdir().expect("workspace");
+    let root = directory.path().join("root");
+    std::fs::create_dir_all(&root).expect("root");
+    std::fs::write(root.join("marker.txt"), b"visible").expect("marker");
+
+    for input in [
+        serde_json::json!({ "command": "pwd", "wait_secs": 5 }),
+        serde_json::json!({ "command": "pwd", "wait_secs": 0 }),
+        serde_json::json!({ "command": "pwd", "timeout_secs": 180 }),
+        serde_json::json!({ "command": "pwd", "timeout_secs": 180, "wait_secs": 5 }),
+    ] {
+        let mut fixture = context(ExecutionOrigin::LocalInteractive);
+        fixture.authorization_root = root.clone();
+        let error = prepare_opaque_shell(&input.to_string(), fixture)
+            .err()
+            .unwrap_or_else(|| panic!("docker must reject {input}"));
+        assert_eq!(error.to_string(), "opaque_shell.async_unsupported");
+    }
+    let mut fixture = context(ExecutionOrigin::LocalInteractive);
+    fixture.authorization_root = root.clone();
+    let docker_short = prepare_opaque_shell(r#"{"command":"pwd","timeout_secs":30}"#, fixture)
+        .expect("docker still allows sync short timeout");
+    assert_eq!(
+        docker_short.plan.process().operation,
+        ProcessOperationKind::OpaqueShell
+    );
+    assert_eq!(docker_short.plan.resources().wall_clock_ms(), 30_000);
+
+    for input in [
+        serde_json::json!({ "command": "echo hello", "wait_secs": 5 }),
+        serde_json::json!({ "command": "echo hello", "timeout_secs": 180 }),
+    ] {
+        let mut fixture = native_context(&root, ExecutionOrigin::LocalInteractive);
+        fixture.team_enforced = true;
+        let error = prepare_opaque_shell(&input.to_string(), fixture)
+            .err()
+            .unwrap_or_else(|| panic!("team must reject {input}"));
+        assert_eq!(error.to_string(), "opaque_shell.async_unsupported");
+    }
+    let mut fixture = native_context(&root, ExecutionOrigin::LocalInteractive);
+    fixture.team_enforced = true;
+    let team_default =
+        prepare_opaque_shell(r#"{"command":"echo hello"}"#, fixture).expect("team sync shell");
+    assert_eq!(
+        team_default.plan.process().operation,
+        ProcessOperationKind::OpaqueShell
+    );
+    assert_eq!(team_default.plan.approval_mode(), ApprovalMode::ApproveOnce);
+
+    let error = prepare_opaque_shell(
+        r#"{"command":"echo hello","wait_secs":5}"#,
+        native_context(&root, ExecutionOrigin::RemoteHttp),
+    )
+    .err()
+    .expect("non-local origin must reject async shell");
+    assert_eq!(error.to_string(), "opaque_shell.async_unsupported");
 }
 
 #[test]
