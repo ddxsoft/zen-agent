@@ -664,6 +664,9 @@ fn parse_event_kind(value: &str) -> Result<RuntimeEventKind> {
         "program.reconcile.required" => Ok(RuntimeEventKind::ProgramReconcileRequired),
         "program.run.recovered" => Ok(RuntimeEventKind::ProgramRunRecovered),
         "program.wakeup.suppressed" => Ok(RuntimeEventKind::ProgramWakeupSuppressed),
+        "shell.run.started" => Ok(RuntimeEventKind::ShellRunStarted),
+        "shell.run.progress" => Ok(RuntimeEventKind::ShellRunProgress),
+        "shell.run.finished" => Ok(RuntimeEventKind::ShellRunFinished),
         "skill.reference.read" => Ok(RuntimeEventKind::SkillReferenceRead),
         "approval.trust.auto_approved" => Ok(RuntimeEventKind::ApprovalTrustAutoApproved),
         _ => Err(anyhow!("unknown event_kind: {value}")),
@@ -728,6 +731,115 @@ pub(super) async fn append_runtime_event_on(    connection: &mut sqlx::SqliteCon
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn sqlite_runtime_event_store_roundtrips_shell_run_events() -> Result<()> {
+        use zen_agent_domain::{
+            ProgramOutputStream, SessionLifecycleState, SessionRecord, ShellRunFinishedPayload,
+            ShellRunProgressPayload, ShellRunStartedPayload, UserId,
+        };
+        use zen_agent_ports::SessionStorePort;
+
+        let store = SqliteRuntimeStateStore::connect("sqlite::memory:").await?;
+        let now = time::OffsetDateTime::now_utc();
+        let session_id = SessionId(Uuid::new_v4());
+        store
+            .create_session(SessionRecord {
+                owner_id: UserId::local_single_user(),
+                project_id: None,
+                repository_binding_id: None,
+                repository_binding_version: None,
+                base_sha: None,
+                head_branch: None,
+                session_id: session_id.clone(),
+                workspace_id: "workspace-1".to_owned(),
+                authorization_root: std::env::temp_dir(),
+                working_directory: std::env::temp_dir(),
+                lifecycle_state: SessionLifecycleState::Idle,
+                created_at: now,
+                updated_at: now,
+            })
+            .await?;
+
+        let started = ShellRunStartedPayload {
+            execution_id: "exec-1".to_owned(),
+            handle_id: Some("sh_exec-1".to_owned()),
+            command_preview: "echo hello".to_owned(),
+            cwd_relative: ".".to_owned(),
+            classification: "read_only".to_owned(),
+            timeout_secs: 120,
+            promoted_async: false,
+        };
+        let progress = ShellRunProgressPayload {
+            execution_id: "exec-1".to_owned(),
+            handle_id: Some("sh_exec-1".to_owned()),
+            stream: ProgramOutputStream::Stderr,
+            elapsed_ms: 42,
+            line: "building".to_owned(),
+        };
+        let finished = ShellRunFinishedPayload {
+            execution_id: "exec-1".to_owned(),
+            handle_id: Some("sh_exec-1".to_owned()),
+            status: "completed".to_owned(),
+            exit_code: Some(0),
+            elapsed_ms: 1_500,
+            artifact_id: None,
+            stdout_bytes: 2_048,
+            stderr_bytes: 64,
+            truncated: false,
+            wakeup_disposition: "inline".to_owned(),
+        };
+        let shell_events = [
+            (
+                RuntimeEventKind::ShellRunStarted,
+                serde_json::to_string(&started)?,
+            ),
+            (
+                RuntimeEventKind::ShellRunProgress,
+                serde_json::to_string(&progress)?,
+            ),
+            (
+                RuntimeEventKind::ShellRunFinished,
+                serde_json::to_string(&finished)?,
+            ),
+        ];
+        for (event_kind, payload_json) in &shell_events {
+            store
+                .append_event(RuntimeEventRecord {
+                    event_id: RuntimeEventId(Uuid::new_v4()),
+                    session_id: session_id.clone(),
+                    sequence_no: 0,
+                    event_kind: event_kind.clone(),
+                    payload_json: payload_json.clone(),
+                    recorded_at: now,
+                })
+                .await?;
+        }
+
+        let readback = store
+            .list_session_events_after_bounded(&session_id, 0, 32)
+            .await?
+            .into_iter()
+            .filter(|event| {
+                matches!(
+                    event.event_kind,
+                    RuntimeEventKind::ShellRunStarted
+                        | RuntimeEventKind::ShellRunProgress
+                        | RuntimeEventKind::ShellRunFinished
+                )
+            })
+            .collect::<Vec<_>>();
+
+        assert_eq!(readback.len(), 3);
+        assert_eq!(readback[0].event_kind, RuntimeEventKind::ShellRunStarted);
+        assert_eq!(readback[1].event_kind, RuntimeEventKind::ShellRunProgress);
+        assert_eq!(readback[2].event_kind, RuntimeEventKind::ShellRunFinished);
+        for (event, (event_kind, payload_json)) in readback.iter().zip(shell_events.iter()) {
+            assert_eq!(&event.event_kind, event_kind);
+            assert_eq!(&event.payload_json, payload_json);
+        }
+        Ok(())
+    }
 
     /// A duplicate `(session_id, sequence_no)` insert must be recognized as the
     /// retryable allocation race, so the concurrent-append retry actually fires.

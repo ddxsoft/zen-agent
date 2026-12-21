@@ -4,8 +4,8 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::{
-    ContextBudgetEnvelope, SessionId, SessionSkillAttachment, SessionSkillName,
-    SessionSkillReasonCode, SessionSkillState, SkillAttachmentProposal,
+    ContextBudgetEnvelope, ProgramOutputStream, SessionId, SessionSkillAttachment,
+    SessionSkillName, SessionSkillReasonCode, SessionSkillState, SkillAttachmentProposal,
     MAX_SESSION_SKILL_REASON_CODES,
 };
 
@@ -86,6 +86,9 @@ pub enum RuntimeEventKind {
     ProgramRunRecovered,
     ProgramWakeupSuppressed,
     SkillReferenceRead,
+    ShellRunStarted,
+    ShellRunProgress,
+    ShellRunFinished,
 }
 
 impl RuntimeEventKind {
@@ -163,6 +166,9 @@ impl RuntimeEventKind {
             Self::ProgramRunRecovered => "program.run.recovered",
             Self::ProgramWakeupSuppressed => "program.wakeup.suppressed",
             Self::SkillReferenceRead => "skill.reference.read",
+            Self::ShellRunStarted => "shell.run.started",
+            Self::ShellRunProgress => "shell.run.progress",
+            Self::ShellRunFinished => "shell.run.finished",
         }
     }
 }
@@ -1122,6 +1128,45 @@ pub struct ReactiveRetryAttemptRecordedPayload {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShellRunStartedPayload {
+    pub execution_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handle_id: Option<String>,
+    pub command_preview: String,
+    pub cwd_relative: String,
+    pub classification: String,
+    pub timeout_secs: u64,
+    pub promoted_async: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShellRunProgressPayload {
+    pub execution_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handle_id: Option<String>,
+    pub stream: ProgramOutputStream,
+    pub elapsed_ms: u64,
+    pub line: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShellRunFinishedPayload {
+    pub execution_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handle_id: Option<String>,
+    pub status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exit_code: Option<i32>,
+    pub elapsed_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub artifact_id: Option<String>,
+    pub stdout_bytes: u64,
+    pub stderr_bytes: u64,
+    pub truncated: bool,
+    pub wakeup_disposition: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RuntimeEventRecord {
     pub event_id: RuntimeEventId,
     pub session_id: SessionId,
@@ -1133,7 +1178,94 @@ pub struct RuntimeEventRecord {
 
 #[cfg(test)]
 mod tests {
-    use super::{KnowledgeRetrievalCompletedPayload, RuntimeEventKind};
+    use super::{
+        KnowledgeRetrievalCompletedPayload, RuntimeEventKind, ShellRunFinishedPayload,
+        ShellRunProgressPayload, ShellRunStartedPayload,
+    };
+    use crate::ProgramOutputStream;
+
+    #[test]
+    fn shell_run_event_kinds_and_payloads_roundtrip() {
+        assert_eq!(
+            RuntimeEventKind::ShellRunStarted.as_str(),
+            "shell.run.started"
+        );
+        assert_eq!(
+            RuntimeEventKind::ShellRunProgress.as_str(),
+            "shell.run.progress"
+        );
+        assert_eq!(
+            RuntimeEventKind::ShellRunFinished.as_str(),
+            "shell.run.finished"
+        );
+
+        assert_eq!(
+            serde_json::to_string(&ProgramOutputStream::Stdout).unwrap(),
+            "\"stdout\""
+        );
+        assert_eq!(
+            serde_json::to_string(&ProgramOutputStream::Stderr).unwrap(),
+            "\"stderr\""
+        );
+
+        let started = ShellRunStartedPayload {
+            execution_id: "exec-1".to_owned(),
+            handle_id: Some("sh_exec-1".to_owned()),
+            command_preview: "echo hello".to_owned(),
+            cwd_relative: ".".to_owned(),
+            classification: "read_only".to_owned(),
+            timeout_secs: 120,
+            promoted_async: false,
+        };
+        let encoded = serde_json::to_string(&started).unwrap();
+        assert_eq!(
+            serde_json::from_str::<ShellRunStartedPayload>(&encoded).unwrap(),
+            started
+        );
+
+        let progress = ShellRunProgressPayload {
+            execution_id: "exec-1".to_owned(),
+            handle_id: Some("sh_exec-1".to_owned()),
+            stream: ProgramOutputStream::Stdout,
+            elapsed_ms: 42,
+            line: "building".to_owned(),
+        };
+        let encoded = serde_json::to_string(&progress).unwrap();
+        assert!(encoded.contains("\"stream\":\"stdout\""), "{encoded}");
+        assert_eq!(
+            serde_json::from_str::<ShellRunProgressPayload>(&encoded).unwrap(),
+            progress
+        );
+
+        let stderr_progress = ShellRunProgressPayload {
+            stream: ProgramOutputStream::Stderr,
+            ..progress.clone()
+        };
+        let encoded = serde_json::to_string(&stderr_progress).unwrap();
+        assert!(encoded.contains("\"stream\":\"stderr\""), "{encoded}");
+        assert_eq!(
+            serde_json::from_str::<ShellRunProgressPayload>(&encoded).unwrap(),
+            stderr_progress
+        );
+
+        let finished = ShellRunFinishedPayload {
+            execution_id: "exec-1".to_owned(),
+            handle_id: None,
+            status: "completed".to_owned(),
+            exit_code: Some(0),
+            elapsed_ms: 1_500,
+            artifact_id: Some("artifact-1".to_owned()),
+            stdout_bytes: 2_048,
+            stderr_bytes: 64,
+            truncated: false,
+            wakeup_disposition: "inline".to_owned(),
+        };
+        let encoded = serde_json::to_string(&finished).unwrap();
+        assert_eq!(
+            serde_json::from_str::<ShellRunFinishedPayload>(&encoded).unwrap(),
+            finished
+        );
+    }
 
     #[test]
     fn knowledge_retrieval_event_name_and_payload_round_trip() {

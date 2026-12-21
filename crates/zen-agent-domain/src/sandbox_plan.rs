@@ -14,6 +14,8 @@ use crate::{
 };
 
 pub const MAX_PROCESS_SESSION_TTL_SECONDS: u64 = 28_800;
+pub const SHELL_DEFAULT_TIMEOUT_SECS: u64 = 120;
+pub const SHELL_MAX_TIMEOUT_SECS: u64 = 600;
 const MIB: u64 = 1024 * 1024;
 const GIB: u64 = 1024 * MIB;
 
@@ -869,6 +871,14 @@ impl ResourceLimits {
         Ok(self)
     }
 
+    pub fn with_timeout_seconds(mut self, timeout_seconds: u64) -> Result<Self> {
+        if !(1..=SHELL_MAX_TIMEOUT_SECS).contains(&timeout_seconds) {
+            bail!("timeout_seconds must be within 1..={SHELL_MAX_TIMEOUT_SECS} seconds");
+        }
+        self.wall_clock_ms = timeout_seconds * 1_000;
+        Ok(self)
+    }
+
     pub fn bounded_defaults() -> Self {
         Self::new(
             1000,
@@ -1543,6 +1553,11 @@ fn validate_shell_readonly_plan(input: &SandboxExecutionPlanInput) -> Result<()>
             if input.legal_approval_scopes == BTreeSet::from([ApprovalScope::Once]) => {}
         _ => bail!("shell read-only approval mode/scopes do not match the origin contract"),
     }
+    if input.resources.wall_clock_ms() > SHELL_DEFAULT_TIMEOUT_SECS * 1_000 {
+        bail!(
+            "shell read-only plans are capped at {SHELL_DEFAULT_TIMEOUT_SECS} seconds by the domain layer"
+        );
+    }
     Ok(())
 }
 
@@ -1962,6 +1977,105 @@ mod sandbox_plan_tests {
             legal_approval_scopes: legal_scopes,
             required_controls: native_controls(),
         }
+    }
+
+    fn shell_readonly_plan(resources: ResourceLimits) -> SandboxExecutionPlanInput {
+        let root = windows_binding("C:/repo", 1);
+        let executable = windows_binding("C:/Windows/System32/cmd.exe", 2);
+        SandboxExecutionPlanInput {
+            execution_id: ExecutionIdentity::parse("00000000-0000-4000-8000-000000000004")
+                .expect("execution id"),
+            schema_revision: 1,
+            policy_revision: "v0.31.2-shell-readonly-v1".to_owned(),
+            workspace_id: "ws-personal".to_owned(),
+            session_id: "session-1".to_owned(),
+            task_id: "task-1".to_owned(),
+            origin: ExecutionOrigin::LocalInteractive,
+            tool_name: "native.shell.run".to_owned(),
+            tool_descriptor_digest: digest('4'),
+            backend: BackendKind::WindowsNative,
+            backend_version: "native-local-v1".to_owned(),
+            backend_attestation_digest: digest('5'),
+            authorization_root: root.clone(),
+            working_directory: root.clone(),
+            executable,
+            inputs: Vec::new(),
+            request_identity: SandboxRequestIdentity::from_normalized(
+                &["C:/Windows/System32/cmd.exe", "/C", "dir"],
+                digest('d'),
+                0,
+            )
+            .expect("request identity"),
+            mounts: vec![
+                MountRule::new(root, "/workspace", MountAccess::ReadOnly, None, None)
+                    .expect("read-only mount"),
+            ],
+            network: NetworkMode::None,
+            environment: EnvironmentPolicy::empty(),
+            environment_values: BTreeMap::new(),
+            resources,
+            process: ProcessPolicy {
+                operation: ProcessOperationKind::ShellReadOnly,
+                mode: ExecutionMode::OneShot,
+                allow_children: false,
+                kill_process_tree: true,
+            },
+            process_session_ttl_seconds: None,
+            normalized_action_digest: digest('6'),
+            risk: RiskAssessment::new(
+                [RiskClass::Read, RiskClass::ProcessExecute],
+                ["sandbox.shell.read_only"],
+            )
+            .expect("risk assessment"),
+            approval_mode: ApprovalMode::Approve,
+            legal_approval_scopes: BTreeSet::from([ApprovalScope::Once, ApprovalScope::Session]),
+            required_controls: native_controls(),
+        }
+    }
+
+    #[test]
+    fn resource_limits_with_timeout_seconds_and_shell_readonly_domain_cap() {
+        for seconds in 1..=600 {
+            let limits = ResourceLimits::bounded_defaults()
+                .with_timeout_seconds(seconds)
+                .unwrap_or_else(|error| {
+                    panic!("timeout_seconds={seconds} must be accepted: {error}")
+                });
+            assert_eq!(limits.wall_clock_ms(), seconds * 1_000);
+        }
+        assert!(
+            ResourceLimits::bounded_defaults()
+                .with_timeout_seconds(0)
+                .is_err(),
+            "0s is below the shell timeout floor"
+        );
+        assert!(
+            ResourceLimits::bounded_defaults()
+                .with_timeout_seconds(601)
+                .is_err(),
+            "601s exceeds the shell timeout ceiling"
+        );
+        assert_eq!(SHELL_DEFAULT_TIMEOUT_SECS, 120);
+        assert_eq!(SHELL_MAX_TIMEOUT_SECS, 600);
+
+        SandboxExecutionPlan::new(shell_readonly_plan(
+            ResourceLimits::bounded_defaults()
+                .with_timeout_seconds(SHELL_DEFAULT_TIMEOUT_SECS)
+                .expect("120s default shell timeout"),
+        ))
+        .expect("a ShellReadOnly plan at the 120s domain cap stays valid");
+
+        let error = SandboxExecutionPlan::new(shell_readonly_plan(
+            ResourceLimits::bounded_defaults()
+                .with_timeout_seconds(121)
+                .expect("121s is within the global resource ceiling"),
+        ))
+        .expect_err("a ShellReadOnly plan above 120s must be rejected by the domain layer")
+        .to_string();
+        assert!(
+            error.contains("120") && error.contains("shell read-only"),
+            "unexpected error: {error}"
+        );
     }
 
     #[test]

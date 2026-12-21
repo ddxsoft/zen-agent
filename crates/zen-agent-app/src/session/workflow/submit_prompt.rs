@@ -897,7 +897,10 @@ fn assemble_replay_messages_with_trace_and_sections(
             | RuntimeEventKind::ProgramRunRecovered
             | RuntimeEventKind::ApprovalTrustAutoApproved
             | RuntimeEventKind::SkillReferenceRead
-            | RuntimeEventKind::ProgramWakeupSuppressed => {}
+            | RuntimeEventKind::ProgramWakeupSuppressed
+            | RuntimeEventKind::ShellRunStarted
+            | RuntimeEventKind::ShellRunProgress
+            | RuntimeEventKind::ShellRunFinished => {}
             RuntimeEventKind::UserPromptSubmitted => {
                 let payload: UserPromptSubmittedPayload =
                     serde_json::from_str(&event.payload_json)?;
