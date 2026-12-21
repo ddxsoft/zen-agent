@@ -63,7 +63,11 @@ fn tool_service_keeps_untyped_shell_calls_at_the_m6_admission_boundary() {
         .find("execute_scoped_process_continuation")
         .expect("M6 typed continuation route");
     assert!(typed < boundary);
-    assert!(process.contains("execute_shell_one_shot(request)"));
+    // The shell continuation now routes through the owned streaming execution,
+    // which still dispatches only through the typed bridge raw one-shot method.
+    assert!(process.contains("execute_shell_one_shot_continuation("));
+    assert!(process.contains("execute_shell_one_shot_raw(request)"));
+    assert!(!process.contains("self.deps.executor.execute_tool"));
     let legacy_call = source[boundary..]
         .find("self.deps.executor.execute_tool(request)")
         .expect("non-process legacy executor call");

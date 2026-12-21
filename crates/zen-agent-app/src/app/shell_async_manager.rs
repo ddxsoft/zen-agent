@@ -51,6 +51,11 @@ pub(crate) const MIN_SHELL_POLL_ZERO_INTERVAL_MS: u64 = 1000;
 
 /// Grace period granted to drained/cancelled handles before returning.
 const DRAIN_GRACE: Duration = Duration::from_secs(5);
+/// Extra grace beyond the plan wall-clock timeout before `poll` force-cancels a
+/// still-running handle. The native runtime enforces the real deadline from
+/// activation, so cancelling at `timeout` itself could race that timer and
+/// misclassify a genuine timeout (`timed_out`/exit 124) as `interrupted`.
+const POLL_TIMEOUT_CANCEL_GRACE: Duration = Duration::from_secs(5);
 
 /// Terminal wakeup notice queued for the next user turn (`notify_only`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -303,16 +308,6 @@ impl ShellHandleRuntime {
         while buffer.len() > MAX_SHELL_PROGRESS_TAIL_LINES {
             buffer.pop_front();
         }
-    }
-
-    /// Returns the newest progress lines in chronological order.
-    pub(crate) fn progress_tail(&self) -> Vec<ShellProgressLine> {
-        let buffer = self
-            .shared
-            .progress
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        buffer.iter().cloned().collect()
     }
 
     /// Returns the RAII crash guard; the spawned task must hold it until it
@@ -594,7 +589,13 @@ impl ShellAsyncRunManager {
                 }
             } else {
                 let elapsed = entry.started_at.elapsed();
-                if entry.timeout.is_some_and(|timeout| elapsed > timeout) {
+                // Delayed safety net only: leave timeout classification to the
+                // native wall clock so a poll near the deadline cannot turn a
+                // genuine `timed_out` (exit 124) into a cancelling interrupt.
+                if entry
+                    .timeout
+                    .is_some_and(|timeout| elapsed > timeout + POLL_TIMEOUT_CANCEL_GRACE)
+                {
                     entry.shared.cancel.cancel();
                 }
                 PollSnapshot::Running {
@@ -844,7 +845,12 @@ impl ShellAsyncRunManager {
             .handles
             .values()
             .filter(|entry| {
-                entry.workspace_id == workspace_id && entry.session_id == session_id
+                entry.workspace_id == workspace_id
+                    && entry.session_id == session_id
+                    // Abandoned handles are terminal failures reported through
+                    // `shell.async_handle_lost` on poll; listing them as live
+                    // rows would keep a dead handle in the active workbench view.
+                    && !entry.shared.completion.is_abandoned()
             })
             .collect();
         entries.sort_by_key(|entry| (entry.started_at, entry.handle_id.clone()));
@@ -854,7 +860,6 @@ impl ShellAsyncRunManager {
                 let terminal = entry.shared.completion.peek();
                 let status = match &terminal {
                     Some(terminal) => terminal.status.clone(),
-                    None if entry.shared.completion.is_abandoned() => "lost".to_owned(),
                     None => "running".to_owned(),
                 };
                 ShellHandleSummary {
@@ -900,6 +905,9 @@ impl ShellAsyncRunManager {
     }
 
     /// Pushes one notice into the bounded per-session FIFO, evicting the oldest.
+    /// Test seam only: production enqueue goes through
+    /// [`Self::enqueue_pending_wakeup_for_handle`], which is drain-aware.
+    #[cfg(test)]
     pub(crate) fn enqueue_pending_wakeup(
         &self,
         workspace_id: &str,
@@ -907,19 +915,41 @@ impl ShellAsyncRunManager {
         notice: ShellWakeupNotice,
     ) {
         let mut state = self.lock_state();
-        let key = (workspace_id.to_owned(), session_id.to_owned());
-        let mut evicted = 0u64;
-        {
-            let queue = state.pending_wakeups.entry(key.clone()).or_default();
-            queue.push_back(notice);
-            while queue.len() > MAX_PENDING_SHELL_WAKEUPS_PER_SESSION {
-                queue.pop_front();
-                evicted += 1;
-            }
+        push_pending_wakeup(
+            &mut state,
+            (workspace_id.to_owned(), session_id.to_owned()),
+            notice,
+        );
+    }
+
+    /// Enqueues a terminal wakeup notice only when `handle_id` is still a
+    /// registered, non-drained handle of the session. Presence and drain state
+    /// are checked under the same state lock used by `drain_matching`, so a
+    /// concurrent session drain/shutdown either observes the notice and purges
+    /// it or makes this call return `false` — no stale `notify_only` notice can
+    /// survive for an interrupted session.
+    pub(crate) fn enqueue_pending_wakeup_for_handle(
+        &self,
+        workspace_id: &str,
+        session_id: &str,
+        handle_id: &str,
+        notice: ShellWakeupNotice,
+    ) -> bool {
+        let mut state = self.lock_state();
+        let active = state.handles.get(handle_id).is_some_and(|entry| {
+            entry.workspace_id == workspace_id
+                && entry.session_id == session_id
+                && !entry.shared.drained.load(Ordering::SeqCst)
+        });
+        if !active {
+            return false;
         }
-        if evicted > 0 {
-            *state.dropped_wakeups.entry(key).or_insert(0) += evicted;
-        }
+        push_pending_wakeup(
+            &mut state,
+            (workspace_id.to_owned(), session_id.to_owned()),
+            notice,
+        );
+        true
     }
 
     /// Drains and clears every pending wakeup notice for the session.
@@ -993,8 +1023,13 @@ impl ShellAsyncRunManager {
                 .map(|(handle_id, _)| handle_id.clone())
                 .collect();
             let mut live = Vec::new();
+            let mut removed: HashMap<(String, String), Vec<String>> = HashMap::new();
             for handle_id in selected {
                 if let Some(entry) = state.handles.remove(&handle_id) {
+                    removed
+                        .entry((entry.workspace_id.clone(), entry.session_id.clone()))
+                        .or_default()
+                        .push(handle_id);
                     if !entry.shared.completion.is_complete() {
                         entry.shared.drained.store(true, Ordering::SeqCst);
                         live.push((
@@ -1002,6 +1037,14 @@ impl ShellAsyncRunManager {
                             entry.shared.done_tx.subscribe(),
                         ));
                     }
+                }
+            }
+            // Purge pending notices belonging to drained handles so an
+            // interrupt/shutdown never leaves a stale `notify_only` wakeup for
+            // the next prompt.
+            for (key, handle_ids) in removed {
+                if let Some(queue) = state.pending_wakeups.get_mut(&key) {
+                    queue.retain(|notice| !handle_ids.contains(&notice.handle_id));
                 }
             }
             live
@@ -1111,6 +1154,27 @@ fn progress_tail_of(
         .iter()
         .cloned()
         .collect()
+}
+
+/// Pushes one wakeup notice into the bounded per-session FIFO, evicting the
+/// oldest entries beyond [`MAX_PENDING_SHELL_WAKEUPS_PER_SESSION`].
+fn push_pending_wakeup(
+    state: &mut ManagerState,
+    key: (String, String),
+    notice: ShellWakeupNotice,
+) {
+    let mut evicted = 0u64;
+    {
+        let queue = state.pending_wakeups.entry(key.clone()).or_default();
+        queue.push_back(notice);
+        while queue.len() > MAX_PENDING_SHELL_WAKEUPS_PER_SESSION {
+            queue.pop_front();
+            evicted += 1;
+        }
+    }
+    if evicted > 0 {
+        *state.dropped_wakeups.entry(key).or_insert(0) += evicted;
+    }
 }
 
 fn live_handles(state: &ManagerState, key: &(String, String)) -> usize {
@@ -1547,6 +1611,118 @@ mod tests {
             .await
             .expect_err("lost handle removed");
         assert!(again.to_string().contains("shell.handle_not_found"));
+    }
+
+    #[tokio::test]
+    async fn abandoned_handle_is_never_listed_as_active() {
+        let manager = Arc::new(ShellAsyncRunManager::new());
+        let runtime = register(&manager, "ws", "s1", "sh_abandoned");
+        let healthy = register(&manager, "ws", "s1", "sh_healthy");
+        // Dropping the guard without completing abandons sh_abandoned.
+        drop(runtime.abandon_guard());
+        let listed = manager.list_session_handles("ws", "s1");
+        assert_eq!(listed.len(), 1, "abandoned handle must be filtered: {listed:?}");
+        assert_eq!(listed[0].handle_id, "sh_healthy");
+        assert_eq!(listed[0].status, "running");
+        assert!(!listed[0].completed);
+        // Poll still surfaces the loss and removes the entry.
+        let error = manager
+            .poll_handle("ws", "s1", "sh_abandoned", 0)
+            .await
+            .expect_err("abandoned handle poll must fail as lost");
+        assert!(error.to_string().contains("shell.async_handle_lost"));
+        drop(healthy);
+    }
+
+    #[tokio::test]
+    async fn poll_timeout_cancel_is_delayed_safety_net_beyond_native_deadline() {
+        let manager = Arc::new(ShellAsyncRunManager::new());
+        let reserve_with = |handle_id: &str, elapsed: Duration, timeout: Duration| {
+            let reservation = manager
+                .try_reserve_slot("ws", "s1")
+                .expect("reserve slot");
+            let mut run_spec = spec("ws", "s1", handle_id);
+            run_spec.started_at = Instant::now() - elapsed;
+            run_spec.timeout = Some(timeout);
+            manager
+                .register_handle(reservation, run_spec)
+                .expect("register handle")
+        };
+        // Just past the plan timeout but inside the grace window: the native
+        // wall clock owns `timed_out` classification, so poll must not cancel.
+        let within_grace = reserve_with(
+            "sh_within_grace",
+            Duration::from_millis(500),
+            Duration::from_millis(400),
+        );
+        let polled = manager
+            .poll_handle("ws", "s1", "sh_within_grace", 0)
+            .await
+            .expect("poll within grace");
+        assert!(matches!(polled, ShellPollResult::Running { .. }));
+        assert!(
+            !within_grace.cancel_token().is_cancelled(),
+            "poll must leave timeout classification to the native wall clock"
+        );
+        // Well past timeout + grace: the safety net finally cancels.
+        let past_grace = reserve_with(
+            "sh_past_grace",
+            POLL_TIMEOUT_CANCEL_GRACE + Duration::from_secs(2),
+            Duration::from_secs(1),
+        );
+        let polled = manager
+            .poll_handle("ws", "s1", "sh_past_grace", 0)
+            .await
+            .expect("poll past grace");
+        assert!(matches!(polled, ShellPollResult::Running { .. }));
+        assert!(
+            past_grace.cancel_token().is_cancelled(),
+            "delayed safety net must still cancel a hung handle"
+        );
+    }
+
+    #[tokio::test]
+    async fn drain_purges_pending_wakeup_notice_and_suppresses_late_enqueue() {
+        let manager = Arc::new(ShellAsyncRunManager::new());
+        let runtime = register(&manager, "ws", "s1", "sh_drained_notice");
+        let drained_notice = |index: usize| {
+            let mut notice = notice(index);
+            notice.handle_id = "sh_drained_notice".to_owned();
+            notice
+        };
+        // A notice enqueued before the drain lands in the session FIFO.
+        assert!(manager.enqueue_pending_wakeup_for_handle(
+            "ws",
+            "s1",
+            "sh_drained_notice",
+            drained_notice(1)
+        ));
+        assert_eq!(manager.pending_wakeup_count("ws", "s1"), 1);
+        let task_runtime = runtime.clone();
+        let spawned = tokio::spawn(async move {
+            task_runtime.cancel_token().cancelled().await;
+            task_runtime.complete(interrupted_terminal());
+        });
+        let drained = manager
+            .drain_session_handles("ws", "s1")
+            .await
+            .expect("drain session");
+        spawned.await.expect("interrupt task joins");
+        assert_eq!(drained, 1);
+        assert_eq!(
+            manager.pending_wakeup_count("ws", "s1"),
+            0,
+            "drain must purge pending notices of drained handles"
+        );
+        // A late enqueue after the drain is rejected atomically.
+        assert!(!manager.enqueue_pending_wakeup_for_handle(
+            "ws",
+            "s1",
+            "sh_drained_notice",
+            drained_notice(2)
+        ));
+        assert!(!manager.enqueue_pending_wakeup_for_handle("ws", "s1", "sh_missing", notice(3)));
+        assert_eq!(manager.pending_wakeup_count("ws", "s1"), 0);
     }
 
     #[tokio::test]

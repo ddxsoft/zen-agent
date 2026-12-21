@@ -1,3 +1,4 @@
+#[cfg(test)]
 use std::time::Instant;
 use std::{collections::BTreeMap, sync::Arc};
 
@@ -245,6 +246,10 @@ impl SandboxProcessBridge {
         self.coordinator.execute_one_shot(request).await
     }
 
+    /// Legacy non-streaming wrapper kept only for bridge tests; production
+    /// callers go through the typed raw entrypoint and the owned
+    /// [`ShellRunExecution`] in the continuation dispatcher.
+    #[cfg(test)]
     pub(crate) async fn execute_shell_one_shot(
         &self,
         request: CoordinateExecutionRequest,

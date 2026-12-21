@@ -16,6 +16,9 @@ use crate::{
 pub const MAX_PROCESS_SESSION_TTL_SECONDS: u64 = 28_800;
 pub const SHELL_DEFAULT_TIMEOUT_SECS: u64 = 120;
 pub const SHELL_MAX_TIMEOUT_SECS: u64 = 600;
+/// Default bounded wait for `native.shell.cancel` (tool and workbench) when
+/// `wait_secs` is omitted.
+pub const DEFAULT_SHELL_CANCEL_WAIT_SECS: u64 = 5;
 const MIB: u64 = 1024 * 1024;
 const GIB: u64 = 1024 * MIB;
 

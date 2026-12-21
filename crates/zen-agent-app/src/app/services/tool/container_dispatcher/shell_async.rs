@@ -14,7 +14,7 @@ use anyhow::{anyhow, Result};
 use serde::Deserialize;
 
 use zen_agent_adapters::MAX_POLL_BATCH_HANDLES;
-use zen_agent_domain::SessionRecord;
+use zen_agent_domain::{SessionRecord, DEFAULT_SHELL_CANCEL_WAIT_SECS};
 use zen_agent_ports::ToolExecutionResult;
 
 use crate::app::shell_async_manager::{
@@ -24,8 +24,6 @@ use crate::app::shell_async_manager::{
 
 use super::super::ToolService;
 
-/// Default bounded wait for `native.shell.cancel` when `wait_secs` is omitted.
-const DEFAULT_SHELL_CANCEL_WAIT_SECS: u64 = 5;
 /// Hard ceiling for one `native.shell.cancel` bounded wait.
 const MAX_SHELL_CANCEL_WAIT_SECS: u64 = 10;
 

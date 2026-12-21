@@ -10,7 +10,9 @@ use axum::{
 use serde::Deserialize;
 use serde_json::{json, Value};
 use zen_agent_app::{ShellCancelOutcome, ShellHandleSummary};
-use zen_agent_domain::{OpsMetricsFilter, ProgramOutputStream};
+use zen_agent_domain::{
+    OpsMetricsFilter, ProgramOutputStream, DEFAULT_SHELL_CANCEL_WAIT_SECS,
+};
 use zen_agent_ports::ProgramRunListFilter;
 
 use super::{
@@ -20,7 +22,6 @@ use super::{
 };
 
 const WORKBENCH_SCHEMA_VERSION: &str = "zen.workbench/v1";
-const DEFAULT_SHELL_CANCEL_WAIT_SECS: u64 = 5;
 
 fn parse_query(
     params: Vec<(String, String)>,

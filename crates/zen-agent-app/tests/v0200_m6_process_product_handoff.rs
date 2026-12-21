@@ -13,7 +13,10 @@ fn product_process_continuation_dispatches_only_to_typed_bridge_methods() {
     let route = &source[start..];
 
     for required in [
-        "execute_shell_one_shot(request)",
+        // The shell route delegates to the owned streaming continuation, which
+        // calls the typed bridge raw one-shot entrypoint.
+        "execute_shell_one_shot_continuation(",
+        "execute_shell_one_shot_raw(request)",
         "execute_extension_one_shot(request)",
         "execute_constrained_one_shot(request)",
         "start_mcp_stdio_session(context.clone(), request)",
@@ -99,9 +102,28 @@ fn opaque_shell_approval_is_scoped_and_once_only_before_legacy_policy() {
         .map(|offset| body_start + offset)
         .unwrap_or(admission.len());
     let body = &admission[body_start..body_end];
-    assert!(body.contains("reusable_candidate: None"));
-    assert!(body.contains("reusable_coverage: None"));
+    // v0.31.0: only the execpolicy-classified `ShellReadOnly` path may publish
+    // family-scoped reusable session coverage; opaque native and Docker shells
+    // stay once-only, so the opaque admission keeps forwarding the prepared
+    // reusable fields (which those paths always set to `None`).
+    assert!(body.contains("reusable_candidate"));
+    assert!(body.contains("reusable_coverage"));
     assert!(body.contains("prepare_opaque_shell"));
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    for relative in [
+        "src/app/opaque_shell_admission/native.rs",
+        "src/app/opaque_shell_admission/docker.rs",
+    ] {
+        let source = std::fs::read_to_string(root.join(relative)).unwrap();
+        assert!(
+            source.contains("reusable_candidate: None"),
+            "{relative} must keep opaque shells once-only"
+        );
+        assert!(
+            source.contains("reusable_coverage: None"),
+            "{relative} must keep opaque shells once-only"
+        );
+    }
     let dispatcher = include_str!("../src/app/services/tool/container_dispatcher/mod.rs");
     let denial = dispatcher
         .find("tool_call.tool_name == \"native.shell.run\"")

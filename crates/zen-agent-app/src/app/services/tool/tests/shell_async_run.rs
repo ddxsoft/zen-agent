@@ -369,6 +369,17 @@ async fn shell_async_run_completing_within_wait_secs_returns_inline_without_hand
         "inline async-capable run must echo started handle_id: {} vs {}",
         finished[0], started[0]
     );
+    let progress = parse_shell_events(&events, "shell.run.progress")?;
+    assert!(
+        !progress.is_empty(),
+        "inline async-capable run must stream progress: {events:?}"
+    );
+    for event in &progress {
+        assert_eq!(
+            event["handle_id"], started[0]["handle_id"],
+            "progress must carry the deterministic handle_id from the first line even without promotion: {event}"
+        );
+    }
     assert!(
         matches!(
             started[0]["classification"].as_str(),
@@ -448,8 +459,11 @@ async fn shell_async_pre_spawn_cancel_never_promotes_and_settles_inline_interrup
 
 #[tokio::test]
 async fn shell_sync_run_derives_timeout_cwd_and_classification_from_plan() -> Result<()> {
-    use crate::app::services::tool::container_dispatcher::process::set_shell_test_run_hook;
+    use crate::app::services::tool::container_dispatcher::process::{
+        lock_shell_test_run_hook, set_shell_test_run_hook,
+    };
 
+    let _hook_guard = lock_shell_test_run_hook().await;
     set_shell_test_run_hook(None);
     let fixture = build_shell_continuation_fixture().await?;
     std::fs::create_dir_all(fixture._dir.path().join("workspace").join("sub"))?;
@@ -496,9 +510,10 @@ async fn shell_sync_run_derives_timeout_cwd_and_classification_from_plan() -> Re
 #[tokio::test]
 async fn shell_async_task_panic_before_promotion_fails_fast_without_handle() -> Result<()> {
     use crate::app::services::tool::container_dispatcher::process::{
-        set_shell_test_run_hook, ShellTestRunHook,
+        lock_shell_test_run_hook, set_shell_test_run_hook, ShellTestRunHook,
     };
 
+    let _hook_guard = lock_shell_test_run_hook().await;
     let fixture = build_shell_continuation_fixture().await?;
     let task = new_task(&fixture).await?;
     let marker = "panic-marker-pre-u6f2";
@@ -558,9 +573,10 @@ async fn shell_async_task_panic_before_promotion_fails_fast_without_handle() -> 
 #[tokio::test]
 async fn shell_async_task_panic_after_promotion_marks_handle_lost_and_frees_quota() -> Result<()> {
     use crate::app::services::tool::container_dispatcher::process::{
-        set_shell_test_run_hook, ShellTestRunHook,
+        lock_shell_test_run_hook, set_shell_test_run_hook, ShellTestRunHook,
     };
 
+    let _hook_guard = lock_shell_test_run_hook().await;
     let fixture = build_shell_continuation_fixture().await?;
     let task = new_task(&fixture).await?;
     let marker = "panic-marker-promo-7x9";
@@ -620,9 +636,10 @@ async fn shell_async_task_panic_after_promotion_marks_handle_lost_and_frees_quot
 #[tokio::test]
 async fn shell_async_drain_during_promoted_run_suppresses_notify_only_wakeup() -> Result<()> {
     use crate::app::services::tool::container_dispatcher::process::{
-        set_shell_test_run_hook, ShellTestRunHook,
+        lock_shell_test_run_hook, set_shell_test_run_hook, ShellTestRunHook,
     };
 
+    let _hook_guard = lock_shell_test_run_hook().await;
     let fixture = build_shell_continuation_fixture().await?;
     let task = new_task(&fixture).await?;
     let marker = "drain-marker-3q7";
@@ -685,6 +702,85 @@ async fn shell_async_drain_during_promoted_run_suppresses_notify_only_wakeup() -
         "drained handle must not claim a notified wakeup: {finished}"
     );
     assert_eq!(manager.pending_wakeup_count(&workspace_id, &session_id), 0);
+    assert!(manager
+        .drain_pending_wakeups(&workspace_id, &session_id)
+        .is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn dropped_foreground_wait_cancels_run_token_and_interrupts_background_run() -> Result<()> {
+    use crate::app::services::tool::container_dispatcher::process::{
+        lock_shell_test_run_hook, set_shell_test_run_hook, ShellTestRunHook,
+    };
+
+    let _hook_guard = lock_shell_test_run_hook().await;
+    let fixture = build_shell_continuation_fixture().await?;
+    let task = new_task(&fixture).await?;
+    let marker = "drop-foreground-marker-9k4";
+    let input_json =
+        serde_json::json!({ "command": format!("echo {marker}"), "wait_secs": 5 }).to_string();
+    let request_id = admit_shell(&fixture, &task, &input_json, "call-drop-foreground").await?;
+    approve_shell_once(&fixture, &request_id).await?;
+    let spec = shell_spec(&fixture).await?;
+    let continuation = fixture.service.resume_registered_for_test(&request_id).await?;
+    let gate = Arc::new(tokio::sync::Notify::new());
+    set_shell_test_run_hook(Some(ShellTestRunHook {
+        command_substring: marker.to_owned(),
+        gate: Some(gate.clone()),
+        panic_after_gate: false,
+    }));
+
+    // The gated background run cannot finish, so the foreground waiter stays in
+    // its `wait_secs` select until it is dropped here.
+    let foreground = fixture
+        .service
+        .execute_scoped_process_continuation_for_test(&spec, continuation, None);
+    let timed = tokio::time::timeout(Duration::from_millis(200), foreground).await;
+    assert!(
+        timed.is_err(),
+        "gated run must still be waiting in the foreground before it is dropped"
+    );
+    // Dropping the foreground future must cancel the run token; releasing the
+    // gate then lets the spawned background task finish as interrupted instead
+    // of completing the echo normally.
+    gate.notify_one();
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    let finished = loop {
+        let events = runtime_events(&fixture).await?;
+        if let Some(event) = parse_shell_events(&events, "shell.run.finished")?
+            .into_iter()
+            .next()
+        {
+            break event;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "dropped foreground run never wrote shell.run.finished"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    };
+    set_shell_test_run_hook(None);
+    assert_eq!(
+        finished["status"], "interrupted",
+        "dropping the foreground must cancel the run token: {finished}"
+    );
+    assert_eq!(finished["wakeup_disposition"], "inline", "{finished}");
+    assert!(
+        finished["handle_id"]
+            .as_str()
+            .is_some_and(|id| id.starts_with("sh_")),
+        "async-capable run keeps its deterministic handle id: {finished}"
+    );
+
+    let manager = fixture.service.shell_async_manager_for_test();
+    let workspace_id = fixture.session.workspace_id.clone();
+    let session_id = fixture.session.session_id.0.to_string();
+    assert!(manager
+        .list_session_handles(&workspace_id, &session_id)
+        .is_empty());
+    assert_eq!(manager.active_handle_count(&workspace_id, &session_id), 0);
     assert!(manager
         .drain_pending_wakeups(&workspace_id, &session_id)
         .is_empty());
@@ -877,10 +973,21 @@ async fn shell_async_run_exceeding_wait_secs_promotes_handle_offloads_output_and
             event.payload_json
         );
     }
+    let progress_events: Vec<&crate::session::snapshot::RuntimeEventDeltaSnapshot> = events
+        .iter()
+        .filter(|event| event.event_kind == "shell.run.progress")
+        .collect();
     assert!(
-        events.iter().any(|event| event.event_kind == "shell.run.progress"),
+        !progress_events.is_empty(),
         "async run must stream shell.run.progress events"
     );
+    for event in progress_events {
+        let payload: Value = serde_json::from_str(&event.payload_json)?;
+        assert_eq!(
+            payload["handle_id"], handle_id.as_str(),
+            "every progress event must carry the deterministic handle_id: {payload}"
+        );
+    }
 
     let artifact_path = profile_dir
         .join("runtime-outputs")

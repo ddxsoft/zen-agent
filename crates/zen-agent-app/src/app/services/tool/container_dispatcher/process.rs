@@ -39,7 +39,9 @@ mod continuation;
 #[cfg(test)]
 pub(crate) use continuation::shell_continuation_admission_ok;
 #[cfg(test)]
-pub(crate) use continuation::{set_shell_test_run_hook, ShellTestRunHook};
+pub(crate) use continuation::{
+    lock_shell_test_run_hook, set_shell_test_run_hook, ShellTestRunHook,
+};
 
 impl ToolService {
     /// Closed-loop `write`/`read` dispatch for one approved fixed-program

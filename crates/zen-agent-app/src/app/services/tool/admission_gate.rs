@@ -308,7 +308,10 @@ impl ToolService {
                 ttl_policy: handoff.ttl_policy().clone(),
                 now,
                 path_probe: None,
-                team_enforced: self.deps.team_enforced,
+                // Mirror the poll/cancel contract: a team session workspace is
+                // edition-restricted exactly like team-enforced mode, so async
+                // shell options must fail closed at admission too.
+                team_enforced: self.deps.team_enforced || self.session_workspace.is_some(),
             },
         )?;
         let shell_options = shell_async_execution_options(&tool_prompt.input_json)?;

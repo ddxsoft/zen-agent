@@ -16,7 +16,7 @@ use zen_agent_ports::ProgramOutputArtifactPort;
 use crate::app::contracts::RuntimeEventJournal;
 use crate::app::shell_async_manager::{
     ShellAsyncRunManager, ShellHandleAbandonGuard, ShellHandleRuntime, ShellProgressLine,
-    ShellRunSpec, ShellRunTerminal, ShellWakeupNotice,
+    ShellRunSpec, ShellRunTerminal, ShellWakeupNotice, MAX_SHELL_PROGRESS_TAIL_LINES,
 };
 use crate::app::shell_output_offload::{offload_shell_result, ShellOffloadContext};
 use crate::sandbox_execution::REASON_CANCELLED;
@@ -27,8 +27,6 @@ use crate::sandbox_execution::REASON_CANCELLED;
 const SHELL_CONTINUATION_PROGRESS_CHANNEL_CAPACITY: usize = 64;
 /// Upper bound on draining the progress forwarder after the child exited.
 const SHELL_PROGRESS_FORWARD_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
-/// Maximum retained `progress_tail` entries in the shared promotion ring.
-const SHELL_PROGRESS_TAIL_CAP: usize = 20;
 /// Maximum `command_preview` byte length recorded in shell runtime events.
 const SHELL_COMMAND_PREVIEW_MAX_BYTES: usize = 200;
 
@@ -408,7 +406,7 @@ impl ToolService {
         }
 
         let started_at = std::time::Instant::now();
-        let shared = Arc::new(ShellRunShared::new());
+        let shared = Arc::new(ShellRunShared::new(handle_id.clone()));
         let observer_token = request.cancellation.clone();
         let execution = ShellRunExecution {
             bridge,
@@ -450,6 +448,9 @@ impl ToolService {
         let run_token = run_token.expect("async-capable shell run has a dedicated token");
         let wait_secs = wait_secs.expect("async-capable shell run has wait_secs");
         let handle_id = handle_id.expect("async-capable shell run has a handle id");
+        // Cancels the run token if this foreground future is dropped before it
+        // promotes the run, so an aborted caller/task cannot orphan the child.
+        let mut foreground_guard = ShellForegroundRunGuard::new(run_token.clone());
         // Supervisor isolates the background task: a panic (or any future abort)
         // must never leave a phantom `running` handle or leak the quota slot.
         let supervisor_shared = Arc::clone(&shared);
@@ -583,6 +584,10 @@ impl ToolService {
                 runtime,
                 progress_tail,
             } => {
+                // The promoted background handle now owns the run token via
+                // its cancel bridge; dropping this foreground is no longer a
+                // cancellation signal.
+                foreground_guard.disarm();
                 let cancel_bridge =
                     spawn_shell_cancel_bridge(runtime.cancel_token(), run_token.clone());
                 {
@@ -616,6 +621,31 @@ enum ShellWaitOutcome {
     Done,
     Elapsed,
     TurnCancelled,
+}
+
+/// Drop guard for the foreground `wait_secs` waiter: cancels the run token if
+/// the waiter future is dropped before promotion.
+struct ShellForegroundRunGuard {
+    token: CancellationToken,
+    armed: bool,
+}
+
+impl ShellForegroundRunGuard {
+    fn new(token: CancellationToken) -> Self {
+        Self { token, armed: true }
+    }
+
+    fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for ShellForegroundRunGuard {
+    fn drop(&mut self) {
+        if self.armed {
+            self.token.cancel();
+        }
+    }
 }
 
 enum ShellForegroundDecision {
@@ -807,14 +837,18 @@ impl Drop for ShellRunSharedState {
 struct ShellRunShared {
     state: StdMutex<ShellRunSharedState>,
     done_tx: tokio::sync::watch::Sender<bool>,
+    /// Precomputed `sh_<execution_id>` for async-capable runs; `None` for pure
+    /// synchronous runs that never expose a handle.
+    handle_id: Option<String>,
 }
 
 impl ShellRunShared {
-    fn new() -> Self {
+    fn new(handle_id: Option<String>) -> Self {
         let (done_tx, _done_rx) = tokio::sync::watch::channel(false);
         Self {
             state: StdMutex::new(ShellRunSharedState::default()),
             done_tx,
+            handle_id,
         }
     }
 
@@ -835,7 +869,7 @@ impl ShellRunShared {
             elapsed_ms,
             line: line.to_owned(),
         });
-        while state.progress.len() > SHELL_PROGRESS_TAIL_CAP {
+        while state.progress.len() > MAX_SHELL_PROGRESS_TAIL_LINES {
             state.progress.pop_front();
         }
         if let Some(runtime) = state.promotion.as_ref() {
@@ -843,11 +877,11 @@ impl ShellRunShared {
         }
     }
 
+    /// Deterministic handle identity for async-capable runs, known before the
+    /// handle is registered so early `shell.run.progress` events already carry
+    /// the same `sh_<execution_id>` as `shell.run.started`/`shell.run.finished`.
     fn current_handle_id(&self) -> Option<String> {
-        self.lock()
-            .promotion
-            .as_ref()
-            .map(|runtime| runtime.handle_id().to_owned())
+        self.handle_id.clone()
     }
 
     fn take_outcome(&self) -> Option<Result<String, String>> {
@@ -1222,27 +1256,28 @@ impl ShellRunExecution {
                         serde_json::to_value(payload).unwrap_or(serde_json::Value::Null),
                     )
                     .await;
-                // Re-check right before enqueue so a drain that landed while
-                // the journal append was awaiting still suppresses the wakeup.
-                if !runtime.is_drained() {
-                    let notice = ShellWakeupNotice {
-                        handle_id,
-                        command_preview: self.command_preview.clone(),
-                        cwd_relative: self.cwd_relative.clone(),
-                        status: outcome.status.clone(),
-                        exit_code: outcome.exit_code,
-                        elapsed_ms,
-                        artifact_id: outcome.artifact_id.clone(),
-                        recorded_at: time::OffsetDateTime::now_utc()
-                            .format(&time::format_description::well_known::Rfc3339)
-                            .unwrap_or_else(|_| "1970-01-01T00:00:00Z".to_owned()),
-                    };
-                    self.shell_manager.enqueue_pending_wakeup(
-                        &self.workspace_id,
-                        &self.session_id,
-                        notice,
-                    );
-                }
+                // Atomic presence + drain check under the manager state lock:
+                // a drain that landed while the journal append was awaiting
+                // either already removed the entry (rejecting this enqueue) or
+                // purges the notice it observes.
+                let notice = ShellWakeupNotice {
+                    handle_id: handle_id.clone(),
+                    command_preview: self.command_preview.clone(),
+                    cwd_relative: self.cwd_relative.clone(),
+                    status: outcome.status.clone(),
+                    exit_code: outcome.exit_code,
+                    elapsed_ms,
+                    artifact_id: outcome.artifact_id.clone(),
+                    recorded_at: time::OffsetDateTime::now_utc()
+                        .format(&time::format_description::well_known::Rfc3339)
+                        .unwrap_or_else(|_| "1970-01-01T00:00:00Z".to_owned()),
+                };
+                self.shell_manager.enqueue_pending_wakeup_for_handle(
+                    &self.workspace_id,
+                    &self.session_id,
+                    &handle_id,
+                    notice,
+                );
                 runtime.complete(outcome.terminal);
                 let (guard, bridge) = {
                     let mut state = self.shared.lock();
@@ -1317,6 +1352,22 @@ pub(crate) struct ShellTestRunHook {
 
 #[cfg(test)]
 static SHELL_TEST_RUN_HOOK: StdMutex<Option<ShellTestRunHook>> = StdMutex::new(None);
+
+/// Serializes tests that install/clear the process-global [`ShellTestRunHook`]
+/// so parallel lib tests can never observe (or clear) another test's hook.
+#[cfg(test)]
+static SHELL_TEST_RUN_HOOK_SERIAL: std::sync::OnceLock<tokio::sync::Mutex<()>> =
+    std::sync::OnceLock::new();
+
+/// Acquires the process-wide hook serial guard; hold the returned guard for the
+/// whole test that sets or clears the shell test run hook.
+#[cfg(test)]
+pub(crate) async fn lock_shell_test_run_hook() -> tokio::sync::MutexGuard<'static, ()> {
+    SHELL_TEST_RUN_HOOK_SERIAL
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await
+}
 
 #[cfg(test)]
 pub(crate) fn set_shell_test_run_hook(hook: Option<ShellTestRunHook>) {

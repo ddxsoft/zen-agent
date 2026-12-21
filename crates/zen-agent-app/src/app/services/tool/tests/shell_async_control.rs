@@ -874,6 +874,60 @@ async fn shell_cancel_tool_interrupts_running_shell_and_preserves_tombstone_for_
 }
 
 #[tokio::test]
+async fn shell_async_timeout_poll_near_deadline_keeps_native_timed_out_classification(
+) -> Result<()> {
+    let fixture = build_fixture().await?;
+    let command = if cfg!(windows) {
+        "ping -n 5 127.0.0.1 >nul"
+    } else {
+        "sleep 5"
+    };
+    let promoted = promote_shell(
+        &fixture,
+        &json!({"command": command, "timeout_secs": 1, "wait_secs": 0}).to_string(),
+        "call-timeout-classification",
+    )
+    .await?;
+    assert_eq!(
+        promoted["contract_kind"], "shell_async_handle/v1",
+        "{promoted}"
+    );
+    assert_eq!(promoted["timeout_secs"], 1, "{promoted}");
+    let handle_id = promoted["handle_id"]
+        .as_str()
+        .expect("handle_id")
+        .to_owned();
+
+    // Poll across the deadline with a bounded wait: the poll-side safety cancel
+    // must not fire inside the grace window, so classification stays with the
+    // native wall-clock timer (`timed_out` / exit 124, never `interrupted`).
+    let first = poll_tool(&fixture, &json!({"handle_id": handle_id, "wait_secs": 1})).await?;
+    assert_ne!(
+        first["status"], "interrupted",
+        "poll near the deadline must not misclassify timeout as interrupted: {first}"
+    );
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let terminal = loop {
+        let polled = poll_tool(&fixture, &json!({"handle_id": handle_id, "wait_secs": 10})).await?;
+        if polled["status"] != "running" {
+            break polled;
+        }
+        anyhow::ensure!(
+            Instant::now() < deadline,
+            "timed-out handle never reached a terminal state: {polled}"
+        );
+    };
+    assert_eq!(terminal["status"], "timed_out", "{terminal}");
+    assert_eq!(terminal["exit_code"], 124, "{terminal}");
+    fixture
+        .service
+        .shell_async_manager_for_test()
+        .shutdown()
+        .await?;
+    Ok(())
+}
+
+#[tokio::test]
 async fn team_session_workspace_hides_and_denies_shell_poll_cancel() -> Result<()> {
     let fixture = build_fixture().await?;
     let workspace_service = crate::workspace::WorkspaceService::new(
@@ -914,6 +968,68 @@ async fn team_session_workspace_hides_and_denies_shell_poll_cancel() -> Result<(
         "shell.team_edition_denied",
         "{cancel_error:#}"
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn session_workspace_rejects_shell_async_options_at_admission() -> Result<()> {
+    let fixture = build_fixture().await?;
+    let workspace_service = crate::workspace::WorkspaceService::new(
+        zen_agent_ports::TeamWorkspaceStoreBundle::from_store(Arc::new(fixture.store.clone())),
+        fixture._dir.path().join("team-data"),
+    )?;
+    let team_service = fixture
+        .service
+        .clone()
+        .with_session_workspace(Some(Arc::new(workspace_service)));
+    let task = new_task(&fixture).await?;
+
+    for input in [
+        json!({"command": "echo hello", "wait_secs": 5}),
+        json!({"command": "echo hello", "wait_secs": 0}),
+        json!({"command": "echo hello", "timeout_secs": 180}),
+        json!({"command": "echo hello", "timeout_secs": 180, "wait_secs": 5}),
+    ] {
+        let prompt = ParsedToolPrompt {
+            requested_tool_name: "native.shell.run".to_owned(),
+            input_json: input.to_string(),
+            provider_tool_call_id: Some("call-session-workspace-async".to_owned()),
+        };
+        let error = team_service
+            .admit_opaque_shell(
+                &fixture.session,
+                &task,
+                &prompt,
+                "tool_prompt",
+                "WORKSPACE_SHELL",
+                1,
+            )
+            .await
+            .err()
+            .unwrap_or_else(|| panic!("session workspace must reject {input}"));
+        assert_eq!(
+            error.to_string(),
+            "opaque_shell.async_unsupported",
+            "session workspace async options must fail closed: {error:#}"
+        );
+    }
+
+    // A sync shell without async options still admits in a session workspace.
+    let prompt = ParsedToolPrompt {
+        requested_tool_name: "native.shell.run".to_owned(),
+        input_json: r#"{"command":"echo hello"}"#.to_owned(),
+        provider_tool_call_id: Some("call-session-workspace-sync".to_owned()),
+    };
+    team_service
+        .admit_opaque_shell(
+            &fixture.session,
+            &task,
+            &prompt,
+            "tool_prompt",
+            "WORKSPACE_SHELL",
+            1,
+        )
+        .await?;
     Ok(())
 }
 

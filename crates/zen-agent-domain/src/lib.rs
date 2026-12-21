@@ -513,7 +513,8 @@ pub use sandbox_plan::{
     CapabilitySet, EnvironmentPolicy, ExecutionIdentity, MountAccess, MountRule, NetworkMode,
     PlatformResourceIdentity, ProcessPolicy, ResourceBinding, ResourceIdentity, ResourceLimits,
     SandboxControl, SandboxExecutionPlan, SandboxExecutionPlanInput, SandboxRequestIdentity,
-    MAX_PROCESS_SESSION_TTL_SECONDS, SHELL_DEFAULT_TIMEOUT_SECS, SHELL_MAX_TIMEOUT_SECS,
+    DEFAULT_SHELL_CANCEL_WAIT_SECS, MAX_PROCESS_SESSION_TTL_SECONDS, SHELL_DEFAULT_TIMEOUT_SECS,
+    SHELL_MAX_TIMEOUT_SECS,
 };
 pub use sandbox_runtime::{
     ActivationBinding, BackendFinding, BackendGeneration, BackendHealth, BoundedStdioExchange,
