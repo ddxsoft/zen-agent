@@ -239,15 +239,19 @@ pub(crate) async fn list_program_runs(
 pub(crate) async fn list_shell_runs(
     State(state): State<WorkbenchState>,
     path: Result<Path<String>, PathRejection>,
+    query: Result<Query<Vec<(String, String)>>, QueryRejection>,
 ) -> Result<Json<Value>, WorkbenchApiError> {
     let Path(session_id) = path.map_err(|_| WorkbenchApiError::invalid_input())?;
-    let (uuid, _) = require_session(&state, &session_id).await?;
-    let canonical_session_id = uuid.to_string();
+    let Query(params) = query.map_err(|_| WorkbenchApiError::invalid_input())?;
+    parse_query(params, &[])?;
     let summaries = state
         .app
-        .list_session_shell_runs(&canonical_session_id)
+        .list_session_shell_runs(&session_id)
         .await
         .map_err(map_shell_error)?;
+    let canonical_session_id = uuid::Uuid::parse_str(&session_id)
+        .map(|uuid| uuid.to_string())
+        .unwrap_or(session_id);
     let mut active = Vec::new();
     let mut recent_completed = Vec::new();
     for summary in &summaries {
@@ -272,16 +276,17 @@ pub(crate) async fn cancel_shell_run(
     WorkbenchOptionalJson(body): WorkbenchOptionalJson<CancelShellRunBody>,
 ) -> Result<Json<Value>, WorkbenchApiError> {
     let Path((session_id, handle_id)) = path.map_err(|_| WorkbenchApiError::invalid_input())?;
-    let (uuid, _) = require_session(&state, &session_id).await?;
     let wait_secs = body
         .and_then(|body| body.wait_secs)
         .unwrap_or(DEFAULT_SHELL_CANCEL_WAIT_SECS);
-    let canonical_session_id = uuid.to_string();
     let outcome = state
         .app
-        .cancel_session_shell_run(&canonical_session_id, &handle_id, wait_secs)
+        .cancel_session_shell_run(&session_id, &handle_id, wait_secs)
         .await
         .map_err(map_shell_error)?;
+    let canonical_session_id = uuid::Uuid::parse_str(&session_id)
+        .map(|uuid| uuid.to_string())
+        .unwrap_or(session_id);
     let (status, exit_code, elapsed_ms, artifact_id) = match outcome {
         ShellCancelOutcome::Terminal(terminal) => (
             terminal.status,
@@ -846,6 +851,9 @@ mod tests {
                 stdout: "finished line\n".to_owned(),
                 stderr: String::new(),
                 artifact_id: Some("artifact_sh_done".to_owned()),
+                output_artifacts: None,
+                output_artifacts_unavailable: false,
+                execpolicy_family: None,
                 error: None,
             }),
         )
@@ -908,6 +916,7 @@ mod tests {
         assert_eq!(recent[0]["command_preview"], "cargo test");
         assert_eq!(recent[0]["cwd_relative"], "sub");
         assert_eq!(recent[0]["exit_code"], 0);
+        assert_eq!(recent[0]["elapsed_ms"], 42);
         assert_eq!(recent[0]["artifact_id"], "artifact_sh_done");
         assert_eq!(recent[0]["progress_tail"][0]["stream"], "stdout");
         assert_eq!(recent[0]["progress_tail"][0]["line"], "finished line");
@@ -1042,6 +1051,8 @@ mod tests {
             json!({"wait_secs": "fast"}),
             json!({"unknown_field": 1}),
             json!({"wait_secs": -1}),
+            json!({"wait_secs": 11}),
+            json!({"wait_secs": 999999}),
         ] {
             let (status, _, invalid) = call(
                 &router,
@@ -1066,7 +1077,19 @@ mod tests {
         assert_eq!(status, 404, "{unknown_list}");
         assert_eq!(unknown_list["error"], "workbench.not_found");
 
-        // Team edition denies both endpoints with 403.
+        // Unexpected query parameters on list_shell_runs -> 400.
+        let (status, _, unexpected_query) = call(
+            &router,
+            Method::GET,
+            &format!("/api/workbench/v1/sessions/{session_a}/shell-runs?extra=1"),
+            None,
+        )
+        .await;
+        assert_eq!(status, 400, "{unexpected_query}");
+        assert_eq!(unexpected_query["error"], "workbench.invalid_input");
+
+        // Team edition denies both endpoints with 403 even for nonexistent sessions
+        // (no 403/404 session-existence oracle).
         let (team_router, team_app, _team_dir) = team_router().await;
         let team_session = team_app
             .session()
@@ -1089,5 +1112,23 @@ mod tests {
         .await;
         assert_eq!(status, 403, "{team_cancel}");
         assert_eq!(team_cancel["error"], "workbench.forbidden");
+        let (status, _, team_unknown_list) = call(
+            &team_router,
+            Method::GET,
+            &format!("/api/workbench/v1/sessions/{unknown_session}/shell-runs"),
+            None,
+        )
+        .await;
+        assert_eq!(status, 403, "{team_unknown_list}");
+        assert_eq!(team_unknown_list["error"], "workbench.forbidden");
+        let (status, _, team_unknown_cancel) = call(
+            &team_router,
+            Method::POST,
+            &format!("/api/workbench/v1/sessions/{unknown_session}/shell-runs/sh_owned/cancel"),
+            None,
+        )
+        .await;
+        assert_eq!(status, 403, "{team_unknown_cancel}");
+        assert_eq!(team_unknown_cancel["error"], "workbench.forbidden");
     }
 }

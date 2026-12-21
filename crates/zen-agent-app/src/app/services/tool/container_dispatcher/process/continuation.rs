@@ -1126,10 +1126,28 @@ impl ShellRunExecution {
                             .and_then(serde_json::Value::as_str)
                             .unwrap_or("")
                             .to_owned();
-                        let artifact_id = parsed
-                            .pointer("/output_artifacts/artifact_id")
+                        let output_artifacts: Option<zen_agent_domain::ProgramOutputArtifacts> =
+                            parsed
+                                .get("output_artifacts")
+                                .cloned()
+                                .and_then(|value| serde_json::from_value(value).ok());
+                        let output_artifacts_unavailable = parsed
+                            .get("output_artifacts_unavailable")
+                            .and_then(serde_json::Value::as_bool)
+                            .unwrap_or(false);
+                        let execpolicy_family = parsed
+                            .get("execpolicy_family")
                             .and_then(serde_json::Value::as_str)
                             .map(str::to_owned);
+                        let artifact_id = output_artifacts
+                            .as_ref()
+                            .map(|artifacts| artifacts.artifact_id.clone())
+                            .or_else(|| {
+                                parsed
+                                    .pointer("/output_artifacts/artifact_id")
+                                    .and_then(serde_json::Value::as_str)
+                                    .map(str::to_owned)
+                            });
                         ShellRunOutcome {
                             result: Ok(final_json),
                             terminal: ShellRunTerminal {
@@ -1139,6 +1157,9 @@ impl ShellRunExecution {
                                 stdout: preview_stdout,
                                 stderr: preview_stderr,
                                 artifact_id: artifact_id.clone(),
+                                output_artifacts,
+                                output_artifacts_unavailable,
+                                execpolicy_family,
                                 error: None,
                             },
                             status: status.to_owned(),
@@ -1164,6 +1185,9 @@ impl ShellRunExecution {
                                 stdout: String::new(),
                                 stderr: String::new(),
                                 artifact_id: None,
+                                output_artifacts: None,
+                                output_artifacts_unavailable: false,
+                                execpolicy_family: None,
                                 error: Some("shell.offload_failed".to_owned()),
                             },
                             status: "failed".to_owned(),
@@ -1193,6 +1217,9 @@ impl ShellRunExecution {
                         stdout: String::new(),
                         stderr: String::new(),
                         artifact_id: None,
+                        output_artifacts: None,
+                        output_artifacts_unavailable: false,
+                        execpolicy_family: None,
                         error: error_code,
                     },
                     status: status.to_owned(),

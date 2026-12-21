@@ -414,6 +414,10 @@ impl ZenAgentApp {
             crate::app::shell_async_manager::ShellAsyncRunManager::is_valid_handle_id(handle_id),
             "shell.input_invalid"
         );
+        anyhow::ensure!(
+            wait_secs <= zen_agent_domain::MAX_SHELL_CANCEL_WAIT_SECS,
+            "shell.input_invalid"
+        );
         let (workspace_id, normalized) = self.shell_async_session_scope(session_id).await?;
         self.architecture()
             .shell_async_manager()
@@ -502,6 +506,9 @@ impl ZenAgentApp {
                         stdout: String::new(),
                         stderr: String::new(),
                         artifact_id: Some(format!("artifact_{handle_id}")),
+                        output_artifacts: None,
+                        output_artifacts_unavailable: false,
+                        execpolicy_family: None,
                         error: None,
                     });
                 });

@@ -1067,6 +1067,9 @@ async fn shell_poll_batch_reports_lost_handle_rows_without_failing_healthy_rows(
         stdout: "healthy-marker\n".to_owned(),
         stderr: String::new(),
         artifact_id: None,
+        output_artifacts: None,
+        output_artifacts_unavailable: false,
+        execpolicy_family: None,
         error: None,
     });
     drop(healthy_runtime);
@@ -1151,6 +1154,108 @@ async fn plan_mode_blocks_shell_cancel_through_model_requested_tool_call() -> Re
             .contains("plan_mode.mutation_blocked"),
         "Plan Mode must block native.shell.cancel on the production dispatch path: {}",
         executed.tool_result_message.content
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn shell_poll_and_cancel_preserve_execpolicy_family_full_artifacts_and_unavailable() -> Result<()>
+{
+    let fixture = build_fixture().await?;
+    let manager = fixture.service.shell_async_manager_for_test();
+    let workspace_id = fixture.session.workspace_id.clone();
+    let session_id = fixture.session.session_id.0.to_string();
+    let spec = |handle_id: &str, command: &str| ShellRunSpec {
+        workspace_id: workspace_id.clone(),
+        session_id: session_id.clone(),
+        handle_id: handle_id.to_owned(),
+        command_preview: command.to_owned(),
+        cwd_relative: ".".to_owned(),
+        started_at: std::time::Instant::now(),
+        timeout: None,
+    };
+
+    let full_id = "sh_exec_01hq7y3k9m2p4r6t8v0x2z4f1";
+    let unavail_id = "sh_exec_01hq7y3k9m2p4r6t8v0x2z4u1";
+    let full_artifacts = zen_agent_domain::ProgramOutputArtifacts {
+        artifact_id: "shell_exec_full".to_owned(),
+        stdout_path: "runtime-outputs/stdout.log".to_owned(),
+        stderr_path: "runtime-outputs/stderr.log".to_owned(),
+        stdout_bytes: 120_000,
+        stderr_bytes: 512,
+        redacted_secret_count: 3,
+        artifact_truncated: false,
+    };
+    let r1 = manager.try_reserve_slot(&workspace_id, &session_id)?;
+    let rt1 = manager.register_handle(r1, spec(full_id, "git status"))?;
+    rt1.complete(ShellRunTerminal {
+        status: "completed".to_owned(),
+        exit_code: Some(0),
+        elapsed_ms: 88,
+        stdout: "preview".to_owned(),
+        stderr: String::new(),
+        artifact_id: Some("shell_exec_full".to_owned()),
+        output_artifacts: Some(full_artifacts.clone()),
+        output_artifacts_unavailable: false,
+        execpolicy_family: Some("git_read".to_owned()),
+        error: None,
+    });
+    drop(rt1);
+
+    let r2 = manager.try_reserve_slot(&workspace_id, &session_id)?;
+    let rt2 = manager.register_handle(r2, spec(unavail_id, "echo big"))?;
+    rt2.complete(ShellRunTerminal {
+        status: "completed".to_owned(),
+        exit_code: Some(0),
+        elapsed_ms: 33,
+        stdout: "truncated".to_owned(),
+        stderr: String::new(),
+        artifact_id: None,
+        output_artifacts: None,
+        output_artifacts_unavailable: true,
+        execpolicy_family: None,
+        error: None,
+    });
+    drop(rt2);
+
+    let polled_full = poll_tool(&fixture, &json!({"handle_id": full_id, "wait_secs": 0})).await?;
+    assert_eq!(polled_full["execpolicy_family"], "git_read", "{polled_full}");
+    assert_eq!(
+        polled_full["output_artifacts"]["stdout_path"],
+        "runtime-outputs/stdout.log",
+        "{polled_full}"
+    );
+    assert_eq!(
+        polled_full["output_artifacts"]["stdout_bytes"], 120_000,
+        "{polled_full}"
+    );
+    assert_eq!(
+        polled_full["output_artifacts"]["redacted_secret_count"], 3,
+        "{polled_full}"
+    );
+    assert!(polled_full.get("output_artifacts_unavailable").is_none());
+
+    let cancelled_full =
+        cancel_tool(&fixture, &json!({"handle_id": full_id, "wait_secs": 0})).await?;
+    assert_eq!(
+        cancelled_full["output_artifacts"]["stdout_path"],
+        "runtime-outputs/stdout.log",
+        "{cancelled_full}"
+    );
+
+    let polled_unavail =
+        poll_tool(&fixture, &json!({"handle_id": unavail_id, "wait_secs": 0})).await?;
+    assert_eq!(
+        polled_unavail["output_artifacts_unavailable"], true,
+        "{polled_unavail}"
+    );
+    assert!(polled_unavail.get("output_artifacts").is_none());
+
+    let cancelled_unavail =
+        cancel_tool(&fixture, &json!({"handle_id": unavail_id, "wait_secs": 0})).await?;
+    assert_eq!(
+        cancelled_unavail["output_artifacts_unavailable"], true,
+        "{cancelled_unavail}"
     );
     Ok(())
 }

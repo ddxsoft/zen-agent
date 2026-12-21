@@ -42,6 +42,9 @@ fn register_live_handle(
             stdout: String::new(),
             stderr: String::new(),
             artifact_id: None,
+            output_artifacts: None,
+            output_artifacts_unavailable: false,
+            execpolicy_family: None,
             error: None,
         });
     });

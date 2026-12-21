@@ -14,7 +14,9 @@ use anyhow::{anyhow, Result};
 use serde::Deserialize;
 
 use zen_agent_adapters::MAX_POLL_BATCH_HANDLES;
-use zen_agent_domain::{SessionRecord, DEFAULT_SHELL_CANCEL_WAIT_SECS};
+use zen_agent_domain::{
+    SessionRecord, DEFAULT_SHELL_CANCEL_WAIT_SECS, MAX_SHELL_CANCEL_WAIT_SECS,
+};
 use zen_agent_ports::ToolExecutionResult;
 
 use crate::app::shell_async_manager::{
@@ -23,9 +25,6 @@ use crate::app::shell_async_manager::{
 };
 
 use super::super::ToolService;
-
-/// Hard ceiling for one `native.shell.cancel` bounded wait.
-const MAX_SHELL_CANCEL_WAIT_SECS: u64 = 10;
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -94,16 +93,25 @@ fn progress_tail_json(progress_tail: &[ShellProgressLine]) -> Vec<serde_json::Va
 }
 
 /// Inserts the terminal fields shared by `shell_poll/v1` and the batch
-/// `completed[*]` rows. `output_artifacts` only references the offloaded
-/// artifact id retained on the handle tombstone.
+/// `completed[*]` rows.
 fn insert_terminal_fields(target: &mut serde_json::Value, terminal: &ShellRunTerminal) {
     target["status"] = serde_json::json!(terminal.status);
     target["exit_code"] = serde_json::json!(terminal.exit_code);
     target["elapsed_ms"] = serde_json::json!(terminal.elapsed_ms);
     target["stdout"] = serde_json::json!(terminal.stdout);
     target["stderr"] = serde_json::json!(terminal.stderr);
-    if let Some(artifact_id) = terminal.artifact_id.as_deref() {
+    if let Some(artifacts) = terminal.output_artifacts.as_ref() {
+        if let Ok(value) = serde_json::to_value(artifacts) {
+            target["output_artifacts"] = value;
+        }
+    } else if let Some(artifact_id) = terminal.artifact_id.as_deref() {
         target["output_artifacts"] = serde_json::json!({ "artifact_id": artifact_id });
+    }
+    if terminal.output_artifacts_unavailable {
+        target["output_artifacts_unavailable"] = serde_json::json!(true);
+    }
+    if let Some(family) = terminal.execpolicy_family.as_deref() {
+        target["execpolicy_family"] = serde_json::json!(family);
     }
     if let Some(error) = terminal.error.as_deref() {
         target["error"] = serde_json::json!(error);
@@ -211,8 +219,15 @@ fn cancel_payload(handle_id: &str, outcome: ShellCancelOutcome) -> serde_json::V
             if let Some(exit_code) = terminal.exit_code {
                 payload["exit_code"] = serde_json::json!(exit_code);
             }
-            if let Some(artifact_id) = terminal.artifact_id.as_deref() {
+            if let Some(artifacts) = terminal.output_artifacts.as_ref() {
+                if let Ok(value) = serde_json::to_value(artifacts) {
+                    payload["output_artifacts"] = value;
+                }
+            } else if let Some(artifact_id) = terminal.artifact_id.as_deref() {
                 payload["output_artifacts"] = serde_json::json!({ "artifact_id": artifact_id });
+            }
+            if terminal.output_artifacts_unavailable {
+                payload["output_artifacts_unavailable"] = serde_json::json!(true);
             }
             if let Some(error) = terminal.error.as_deref() {
                 payload["error"] = serde_json::json!(error);

@@ -19,6 +19,8 @@ pub const SHELL_MAX_TIMEOUT_SECS: u64 = 600;
 /// Default bounded wait for `native.shell.cancel` (tool and workbench) when
 /// `wait_secs` is omitted.
 pub const DEFAULT_SHELL_CANCEL_WAIT_SECS: u64 = 5;
+/// Hard ceiling for one `native.shell.cancel` bounded wait (tool and workbench).
+pub const MAX_SHELL_CANCEL_WAIT_SECS: u64 = 10;
 const MIB: u64 = 1024 * 1024;
 const GIB: u64 = 1024 * MIB;
 

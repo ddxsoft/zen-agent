@@ -105,6 +105,12 @@ pub struct ShellRunTerminal {
     pub stdout: String,
     pub stderr: String,
     pub artifact_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_artifacts: Option<zen_agent_domain::ProgramOutputArtifacts>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub output_artifacts_unavailable: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub execpolicy_family: Option<String>,
     pub error: Option<String>,
 }
 
@@ -813,7 +819,7 @@ impl ShellAsyncRunManager {
         handle_id: &str,
         wait_secs: u64,
     ) -> Result<ShellCancelOutcome> {
-        let wait_secs = wait_secs.min(MAX_SHELL_POLL_WAIT_SECS);
+        let wait_secs = wait_secs.min(zen_agent_domain::MAX_SHELL_CANCEL_WAIT_SECS);
         let (completion, mut done_rx, token, started_at) = {
             let mut state = self.lock_state();
             let key = (workspace_id.to_owned(), session_id.to_owned());
@@ -896,7 +902,9 @@ impl ShellAsyncRunManager {
                     cwd_relative: entry.cwd_relative.clone(),
                     status,
                     exit_code: terminal.as_ref().and_then(|terminal| terminal.exit_code),
-                    elapsed_ms: elapsed_ms(entry.started_at),
+                    elapsed_ms: terminal
+                        .as_ref()
+                        .map_or_else(|| elapsed_ms(entry.started_at), |t| t.elapsed_ms),
                     completed: terminal.is_some(),
                     progress_tail: progress_tail_of(&entry.shared.progress),
                     artifact_id: terminal.and_then(|terminal| terminal.artifact_id),
@@ -1391,6 +1399,9 @@ mod tests {
             stdout: "ok\n".to_owned(),
             stderr: String::new(),
             artifact_id: None,
+            output_artifacts: None,
+            output_artifacts_unavailable: false,
+            execpolicy_family: None,
             error: None,
         }
     }
@@ -1403,6 +1414,9 @@ mod tests {
             stdout: String::new(),
             stderr: String::new(),
             artifact_id: None,
+            output_artifacts: None,
+            output_artifacts_unavailable: false,
+            execpolicy_family: None,
             error: None,
         }
     }
@@ -2049,6 +2063,21 @@ mod tests {
         assert!(
             other_finished.load(Ordering::SeqCst),
             "shutdown must wait for spawned pre-promotion reservations"
+        );
+    }
+
+    #[tokio::test]
+    async fn completed_tombstone_elapsed_ms_is_frozen_in_list_session_handles() {
+        let manager = Arc::new(ShellAsyncRunManager::new());
+        let runtime = register(&manager, "ws", "s1", "sh_frozen");
+        runtime.complete(completed_terminal(42));
+        tokio::time::sleep(Duration::from_millis(60)).await;
+        let handles = manager.list_session_handles("ws", "s1");
+        assert_eq!(handles.len(), 1);
+        assert!(handles[0].completed);
+        assert_eq!(
+            handles[0].elapsed_ms, 42,
+            "completed tombstone elapsed_ms must stay frozen at terminal.elapsed_ms"
         );
     }
 }
