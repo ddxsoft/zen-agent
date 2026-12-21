@@ -210,6 +210,29 @@ pub struct ProgramRunProgressSnapshot {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShellRunProgressSnapshot {
+    pub execution_id: String,
+    pub handle_id: Option<String>,
+    pub stream: String,
+    pub elapsed_ms: u64,
+    pub line: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShellRunFinishedSnapshot {
+    pub execution_id: String,
+    pub handle_id: Option<String>,
+    pub status: String,
+    pub exit_code: Option<i32>,
+    pub elapsed_ms: u64,
+    pub artifact_id: Option<String>,
+    pub stdout_bytes: u64,
+    pub stderr_bytes: u64,
+    pub truncated: bool,
+    pub wakeup_disposition: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RuntimeToolCompletionSnapshot {
     pub tool_call_id: String,
     pub task_id: String,
@@ -385,6 +408,106 @@ impl RuntimeEventSnapshot {
             subcommand,
             elapsed_ms,
             line_redacted,
+        })
+    }
+
+    pub fn parse_shell_run_progress(
+        &self,
+    ) -> Result<ShellRunProgressSnapshot, RuntimeEventPayloadError> {
+        let value = serde_json::from_str::<serde_json::Value>(&self.payload_json)
+            .map_err(|_| RuntimeEventPayloadError::Malformed)?;
+        let required_str = |key: &'static str| -> Result<String, RuntimeEventPayloadError> {
+            value
+                .get(key)
+                .and_then(|item| item.as_str())
+                .filter(|text| !text.trim().is_empty())
+                .map(str::to_owned)
+                .ok_or(RuntimeEventPayloadError::MissingField(key))
+        };
+        let optional_str = |key: &str| {
+            value
+                .get(key)
+                .and_then(|item| item.as_str())
+                .filter(|text| !text.trim().is_empty())
+                .map(str::to_owned)
+        };
+        let execution_id = required_str("execution_id")?;
+        let handle_id = optional_str("handle_id");
+        let stream = required_str("stream")?;
+        let line = value
+            .get("line")
+            .and_then(|item| item.as_str())
+            .map(str::to_owned)
+            .ok_or(RuntimeEventPayloadError::MissingField("line"))?;
+        let elapsed_ms = value
+            .get("elapsed_ms")
+            .and_then(serde_json::Value::as_u64)
+            .unwrap_or(0);
+        Ok(ShellRunProgressSnapshot {
+            execution_id,
+            handle_id,
+            stream,
+            elapsed_ms,
+            line,
+        })
+    }
+
+    pub fn parse_shell_run_finished(
+        &self,
+    ) -> Result<ShellRunFinishedSnapshot, RuntimeEventPayloadError> {
+        let value = serde_json::from_str::<serde_json::Value>(&self.payload_json)
+            .map_err(|_| RuntimeEventPayloadError::Malformed)?;
+        let required_str = |key: &'static str| -> Result<String, RuntimeEventPayloadError> {
+            value
+                .get(key)
+                .and_then(|item| item.as_str())
+                .filter(|text| !text.trim().is_empty())
+                .map(str::to_owned)
+                .ok_or(RuntimeEventPayloadError::MissingField(key))
+        };
+        let optional_str = |key: &str| {
+            value
+                .get(key)
+                .and_then(|item| item.as_str())
+                .filter(|text| !text.trim().is_empty())
+                .map(str::to_owned)
+        };
+        let execution_id = required_str("execution_id")?;
+        let handle_id = optional_str("handle_id");
+        let status = required_str("status")?;
+        let exit_code = value
+            .get("exit_code")
+            .and_then(serde_json::Value::as_i64)
+            .map(|code| code.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32);
+        let elapsed_ms = value
+            .get("elapsed_ms")
+            .and_then(serde_json::Value::as_u64)
+            .unwrap_or(0);
+        let artifact_id = optional_str("artifact_id");
+        let stdout_bytes = value
+            .get("stdout_bytes")
+            .and_then(serde_json::Value::as_u64)
+            .unwrap_or(0);
+        let stderr_bytes = value
+            .get("stderr_bytes")
+            .and_then(serde_json::Value::as_u64)
+            .unwrap_or(0);
+        let truncated = value
+            .get("truncated")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false);
+        let wakeup_disposition = required_str("wakeup_disposition")?;
+        Ok(ShellRunFinishedSnapshot {
+            execution_id,
+            handle_id,
+            status,
+            exit_code,
+            elapsed_ms,
+            artifact_id,
+            stdout_bytes,
+            stderr_bytes,
+            truncated,
+            wakeup_disposition,
         })
     }
 
@@ -3945,4 +4068,147 @@ pub struct ChannelBindingStatusSnapshot {
     pub identity_binding: Option<ChannelIdentityBindingSnapshot>,
     pub thread_binding: Option<ChannelThreadBindingSnapshot>,
     pub latest_decision: Option<ChannelBindingDecisionSnapshot>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn event(event_type: &str, payload_json: &str) -> RuntimeEventSnapshot {
+        RuntimeEventSnapshot {
+            session_id: "session-1".to_owned(),
+            sequence_no: 7,
+            event_type: event_type.to_owned(),
+            payload_json: payload_json.to_owned(),
+            recorded_at: "2026-12-21T00:00:00Z".to_owned(),
+            requested_after_sequence_no: 6,
+            latest_sequence_no: 7,
+            replay_kind: "LIVE".to_owned(),
+            stream_terminal: false,
+        }
+    }
+
+    #[test]
+    fn parse_shell_run_progress_reads_fields_and_optional_handle() {
+        let progress = event(
+            "shell.run.progress",
+            r#"{"execution_id":"exec-1","handle_id":"sh_exec-1","stream":"stdout","elapsed_ms":42,"line":"building"}"#,
+        );
+        assert_eq!(
+            progress.parse_shell_run_progress(),
+            Ok(ShellRunProgressSnapshot {
+                execution_id: "exec-1".to_owned(),
+                handle_id: Some("sh_exec-1".to_owned()),
+                stream: "stdout".to_owned(),
+                elapsed_ms: 42,
+                line: "building".to_owned(),
+            })
+        );
+
+        let stderr_progress = event(
+            "shell.run.progress",
+            r#"{"execution_id":"exec-2","stream":"stderr","elapsed_ms":8,"line":"warning"}"#,
+        );
+        assert_eq!(
+            stderr_progress.parse_shell_run_progress(),
+            Ok(ShellRunProgressSnapshot {
+                execution_id: "exec-2".to_owned(),
+                handle_id: None,
+                stream: "stderr".to_owned(),
+                elapsed_ms: 8,
+                line: "warning".to_owned(),
+            })
+        );
+    }
+
+    #[test]
+    fn parse_shell_run_progress_rejects_missing_and_malformed() {
+        assert_eq!(
+            event(
+                "shell.run.progress",
+                r#"{"execution_id":"exec-1","line":"x"}"#
+            )
+            .parse_shell_run_progress(),
+            Err(RuntimeEventPayloadError::MissingField("stream"))
+        );
+        assert_eq!(
+            event(
+                "shell.run.progress",
+                r#"{"execution_id":"exec-1","stream":"stdout"}"#
+            )
+            .parse_shell_run_progress(),
+            Err(RuntimeEventPayloadError::MissingField("line"))
+        );
+        assert_eq!(
+            event("shell.run.progress", "not-json-secret").parse_shell_run_progress(),
+            Err(RuntimeEventPayloadError::Malformed)
+        );
+    }
+
+    #[test]
+    fn parse_shell_run_finished_reads_fields_and_optional_values() {
+        let finished = event(
+            "shell.run.finished",
+            r#"{"execution_id":"exec-1","handle_id":"sh_exec-1","status":"completed","exit_code":0,"elapsed_ms":150,"artifact_id":"art-1","stdout_bytes":12,"stderr_bytes":3,"truncated":true,"wakeup_disposition":"notified"}"#,
+        );
+        assert_eq!(
+            finished.parse_shell_run_finished(),
+            Ok(ShellRunFinishedSnapshot {
+                execution_id: "exec-1".to_owned(),
+                handle_id: Some("sh_exec-1".to_owned()),
+                status: "completed".to_owned(),
+                exit_code: Some(0),
+                elapsed_ms: 150,
+                artifact_id: Some("art-1".to_owned()),
+                stdout_bytes: 12,
+                stderr_bytes: 3,
+                truncated: true,
+                wakeup_disposition: "notified".to_owned(),
+            })
+        );
+
+        let inline_finished = event(
+            "shell.run.finished",
+            r#"{"execution_id":"exec-2","status":"cancelled","elapsed_ms":5,"wakeup_disposition":"inline"}"#,
+        );
+        assert_eq!(
+            inline_finished.parse_shell_run_finished(),
+            Ok(ShellRunFinishedSnapshot {
+                execution_id: "exec-2".to_owned(),
+                handle_id: None,
+                status: "cancelled".to_owned(),
+                exit_code: None,
+                elapsed_ms: 5,
+                artifact_id: None,
+                stdout_bytes: 0,
+                stderr_bytes: 0,
+                truncated: false,
+                wakeup_disposition: "inline".to_owned(),
+            })
+        );
+    }
+
+    #[test]
+    fn parse_shell_run_finished_rejects_missing_and_malformed() {
+        assert_eq!(
+            event(
+                "shell.run.finished",
+                r#"{"execution_id":"exec-1","wakeup_disposition":"notified"}"#
+            )
+            .parse_shell_run_finished(),
+            Err(RuntimeEventPayloadError::MissingField("status"))
+        );
+        assert_eq!(
+            event(
+                "shell.run.finished",
+                r#"{"execution_id":"exec-1","status":"completed"}"#
+            )
+            .parse_shell_run_finished(),
+            Err(RuntimeEventPayloadError::MissingField("wakeup_disposition"))
+        );
+        assert_eq!(
+            event("shell.run.finished", "not-json-secret").parse_shell_run_finished(),
+            Err(RuntimeEventPayloadError::Malformed)
+        );
+    }
 }

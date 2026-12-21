@@ -72,6 +72,25 @@ pub enum ChatEventPayload {
         elapsed_ms: u64,
         line_redacted: String,
     },
+    ShellRunProgress {
+        execution_id: String,
+        handle_id: Option<String>,
+        stream: String,
+        elapsed_ms: u64,
+        line: String,
+    },
+    ShellRunFinished {
+        execution_id: String,
+        handle_id: Option<String>,
+        status: String,
+        exit_code: Option<i32>,
+        elapsed_ms: u64,
+        artifact_id: Option<String>,
+        stdout_bytes: u64,
+        stderr_bytes: u64,
+        truncated: bool,
+        wakeup_disposition: String,
+    },
     Unknown {
         event_type: String,
     },
@@ -111,6 +130,8 @@ impl ChatEventPayload {
             Self::TaskStateChanged { .. } => "TaskStateChanged",
             Self::ExecutionTodoChanged(_) => "ExecutionTodoChanged",
             Self::ProgramRunProgress { .. } => "program.run.progress",
+            Self::ShellRunProgress { .. } => "shell.run.progress",
+            Self::ShellRunFinished { .. } => "shell.run.finished",
             Self::Unknown { event_type }
             | Self::Malformed { event_type }
             | Self::MissingField { event_type, .. } => event_type,
@@ -198,6 +219,8 @@ pub fn classify_runtime_event_for_safe_line(
     match event.event_type.as_str() {
         "AssistantDelta" => Some(classify_assistant_delta_line(event)),
         "program.run.progress" => Some(classify_program_run_progress_line(event)),
+        "shell.run.progress" => Some(classify_shell_run_progress_line(event)),
+        "shell.run.finished" => Some(classify_shell_run_finished_line(event)),
         ty if !TYPED_RUNTIME_EVENT_TYPES_REQUIRING_SPECIAL_SUMMARY.contains(&ty) => {
             Some(chat_event_input_from_snapshot(
                 event,
@@ -217,6 +240,51 @@ fn classify_program_run_progress_line(event: &RuntimeEventSnapshot) -> ChatEvent
             run_id: progress.run_id,
             elapsed_ms: progress.elapsed_ms,
             line_redacted: progress.line_redacted,
+        },
+        Err(RuntimeEventPayloadError::Malformed) => ChatEventPayload::Malformed {
+            event_type: event.event_type.clone(),
+        },
+        Err(RuntimeEventPayloadError::MissingField(field)) => ChatEventPayload::MissingField {
+            event_type: event.event_type.clone(),
+            field,
+        },
+    };
+    chat_event_input_from_snapshot(event, payload)
+}
+
+fn classify_shell_run_progress_line(event: &RuntimeEventSnapshot) -> ChatEventInput {
+    let payload = match event.parse_shell_run_progress() {
+        Ok(progress) => ChatEventPayload::ShellRunProgress {
+            execution_id: progress.execution_id,
+            handle_id: progress.handle_id,
+            stream: progress.stream,
+            elapsed_ms: progress.elapsed_ms,
+            line: progress.line,
+        },
+        Err(RuntimeEventPayloadError::Malformed) => ChatEventPayload::Malformed {
+            event_type: event.event_type.clone(),
+        },
+        Err(RuntimeEventPayloadError::MissingField(field)) => ChatEventPayload::MissingField {
+            event_type: event.event_type.clone(),
+            field,
+        },
+    };
+    chat_event_input_from_snapshot(event, payload)
+}
+
+fn classify_shell_run_finished_line(event: &RuntimeEventSnapshot) -> ChatEventInput {
+    let payload = match event.parse_shell_run_finished() {
+        Ok(finished) => ChatEventPayload::ShellRunFinished {
+            execution_id: finished.execution_id,
+            handle_id: finished.handle_id,
+            status: finished.status,
+            exit_code: finished.exit_code,
+            elapsed_ms: finished.elapsed_ms,
+            artifact_id: finished.artifact_id,
+            stdout_bytes: finished.stdout_bytes,
+            stderr_bytes: finished.stderr_bytes,
+            truncated: finished.truncated,
+            wakeup_disposition: finished.wakeup_disposition,
         },
         Err(RuntimeEventPayloadError::Malformed) => ChatEventPayload::Malformed {
             event_type: event.event_type.clone(),
@@ -321,6 +389,35 @@ pub fn project_chat_event(
             elapsed_ms,
             line_redacted,
         } => project_program_run_progress(event, program_id, *elapsed_ms, line_redacted),
+        ChatEventPayload::ShellRunProgress {
+            execution_id,
+            handle_id: _,
+            stream,
+            elapsed_ms,
+            line,
+        } => project_shell_run_progress(event, execution_id, stream, *elapsed_ms, line),
+        ChatEventPayload::ShellRunFinished {
+            execution_id,
+            handle_id: _,
+            status,
+            exit_code,
+            elapsed_ms,
+            artifact_id: _,
+            stdout_bytes,
+            stderr_bytes,
+            truncated,
+            wakeup_disposition,
+        } => project_shell_run_finished(
+            event,
+            execution_id,
+            status,
+            *exit_code,
+            *elapsed_ms,
+            *stdout_bytes,
+            *stderr_bytes,
+            *truncated,
+            wakeup_disposition,
+        ),
         ChatEventPayload::Unknown { event_type } => {
             unknown_document(project_unknown_runtime_event(event_type, event.sequence_no))
         }
@@ -538,6 +635,79 @@ fn project_program_run_progress(
     };
     let code = format!("[{safe_program} {elapsed_ms}ms] {display_line}");
     let restricted = program_restricted || line_restricted;
+    let block = NoticeBlock {
+        meta: static_event_meta(event, &code, restricted),
+        code,
+    };
+    restricted_document(PresentationBlock::Notice(block), "chat_notice", restricted)
+}
+
+fn redact_safe_label(value: &str, max_bytes: usize) -> (String, bool) {
+    let (redacted, restricted) = redact_operator_text(value);
+    let sanitized: String = redacted
+        .chars()
+        .map(|ch| if ch.is_control() { ' ' } else { ch })
+        .collect();
+    let trimmed = sanitized.trim();
+    let (bounded, truncated) = truncate_utf8_prefix(trimmed, max_bytes);
+    let bounded = if truncated {
+        format!("{bounded}...")
+    } else {
+        bounded.to_owned()
+    };
+    (bounded, restricted)
+}
+
+fn project_shell_run_progress(
+    event: &ChatEventInput,
+    execution_id: &str,
+    stream: &str,
+    elapsed_ms: u64,
+    line: &str,
+) -> PresentationDocument {
+    let (safe_stream, stream_restricted) = redact_safe_label(stream, 32);
+    let (safe_execution_id, execution_restricted) = redact_safe_label(execution_id, 128);
+    let (redacted_line, line_restricted) = redact_conversation_text(line);
+    let sanitized_line: String = redacted_line
+        .chars()
+        .map(|ch| if ch.is_control() { ' ' } else { ch })
+        .collect();
+    let trimmed_line = sanitized_line.trim();
+    let (bounded_line, truncated) = truncate_utf8_prefix(trimmed_line, 512);
+    let display_line = if truncated {
+        format!("{bounded_line}...")
+    } else {
+        bounded_line.to_owned()
+    };
+    let code = format!("[{safe_stream}] [{safe_execution_id} {elapsed_ms}ms] {display_line}");
+    let restricted = stream_restricted || execution_restricted || line_restricted;
+    let block = NoticeBlock {
+        meta: static_event_meta(event, &code, restricted),
+        code,
+    };
+    restricted_document(PresentationBlock::Notice(block), "chat_notice", restricted)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn project_shell_run_finished(
+    event: &ChatEventInput,
+    execution_id: &str,
+    status: &str,
+    exit_code: Option<i32>,
+    elapsed_ms: u64,
+    stdout_bytes: u64,
+    stderr_bytes: u64,
+    truncated: bool,
+    wakeup_disposition: &str,
+) -> PresentationDocument {
+    let (safe_execution_id, execution_restricted) = redact_safe_label(execution_id, 128);
+    let (safe_status, status_restricted) = redact_safe_label(status, 64);
+    let (safe_wakeup, wakeup_restricted) = redact_safe_label(wakeup_disposition, 64);
+    let exit_label = exit_code.map_or_else(|| "none".to_owned(), |code| code.to_string());
+    let code = format!(
+        "[{safe_execution_id} finished {safe_status} exit={exit_label} {elapsed_ms}ms stdout={stdout_bytes}B stderr={stderr_bytes}B truncated={truncated} wakeup={safe_wakeup}]"
+    );
+    let restricted = execution_restricted || status_restricted || wakeup_restricted;
     let block = NoticeBlock {
         meta: static_event_meta(event, &code, restricted),
         code,

@@ -206,7 +206,7 @@ impl SequenceProcessor {
 pub fn classify_safe_runtime_event(event: &RuntimeEventSnapshot) -> ChatEventInput {
     if matches!(
         event.event_type.as_str(),
-        "AssistantDelta" | "program.run.progress"
+        "AssistantDelta" | "program.run.progress" | "shell.run.progress" | "shell.run.finished"
     ) {
         if let Some(input) = classify_runtime_event_for_safe_line(event) {
             return input;
@@ -584,5 +584,131 @@ mod tests {
             }
             other => panic!("expected Notice conversation block, got: {other:?}"),
         }
+    }
+
+    #[test]
+    fn sequence_maps_shell_run_progress_and_finished_events() {
+        let snapshot = |sequence_no: u64, event_type: &str, payload_json: serde_json::Value| {
+            RuntimeEventSnapshot {
+                session_id: "session-1".to_owned(),
+                sequence_no,
+                event_type: event_type.to_owned(),
+                payload_json: payload_json.to_string(),
+                recorded_at: "2026-12-21T00:00:00Z".to_owned(),
+                requested_after_sequence_no: sequence_no.saturating_sub(1),
+                latest_sequence_no: sequence_no,
+                replay_kind: "LIVE".to_owned(),
+                stream_terminal: false,
+            }
+        };
+
+        let stdout_event = snapshot(
+            1,
+            "shell.run.progress",
+            serde_json::json!({
+                "execution_id": "exec-1",
+                "handle_id": "sh_exec-1",
+                "stream": "stdout",
+                "elapsed_ms": 120,
+                "line": "building target"
+            }),
+        );
+        let stderr_event = snapshot(
+            2,
+            "shell.run.progress",
+            serde_json::json!({
+                "execution_id": "exec-1",
+                "stream": "stderr",
+                "elapsed_ms": 140,
+                "line": "warning: deprecated flag"
+            }),
+        );
+        let finished_event = snapshot(
+            3,
+            "shell.run.finished",
+            serde_json::json!({
+                "execution_id": "exec-1",
+                "handle_id": "sh_exec-1",
+                "status": "completed",
+                "exit_code": 0,
+                "elapsed_ms": 250,
+                "stdout_bytes": 15,
+                "stderr_bytes": 24,
+                "truncated": false,
+                "wakeup_disposition": "notified"
+            }),
+        );
+
+        let classified: Vec<_> = [&stdout_event, &stderr_event, &finished_event]
+            .into_iter()
+            .map(classify_safe_runtime_event)
+            .collect();
+        assert!(matches!(
+            classified[0].payload,
+            ChatEventPayload::ShellRunProgress {
+                ref stream,
+                elapsed_ms: 120,
+                ..
+            } if stream == "stdout"
+        ));
+        assert!(matches!(
+            classified[1].payload,
+            ChatEventPayload::ShellRunProgress {
+                ref stream,
+                elapsed_ms: 140,
+                ..
+            } if stream == "stderr"
+        ));
+        assert!(matches!(
+            classified[2].payload,
+            ChatEventPayload::ShellRunFinished {
+                ref status,
+                ref wakeup_disposition,
+                ..
+            } if status == "completed" && wakeup_disposition == "notified"
+        ));
+
+        let scope = EffectScope {
+            generation: 1,
+            session_id: Some("session-1".to_owned()),
+        };
+        let mut seq = SequenceProcessor::new(scope.clone(), 0);
+        let outcome = seq.push(ScopedServiceBatch {
+            effect_id: crate::effect::EffectId(1),
+            scope,
+            session_id: "session-1".to_owned(),
+            effective_mode: crate::app::WatchMode::Stream,
+            notice_code: None,
+            events: classified,
+        });
+        let SequenceOutcome::Applied(batch) = outcome else {
+            panic!("expected Applied outcome, got: {outcome:?}");
+        };
+        assert_eq!(batch.conversation.len(), 3);
+        let codes: Vec<&str> = batch
+            .conversation
+            .iter()
+            .map(|block| match block {
+                ConversationBlock::Notice(notice) => notice.code.as_str(),
+                other => panic!("expected Notice conversation block, got: {other:?}"),
+            })
+            .collect();
+        assert!(
+            codes[0].contains("[stdout]") && codes[0].contains("building target"),
+            "stdout progress notice missing stream marker or line: {:?}",
+            codes[0]
+        );
+        assert!(
+            codes[1].contains("[stderr]") && codes[1].contains("warning: deprecated flag"),
+            "stderr progress notice missing stream marker or line: {:?}",
+            codes[1]
+        );
+        assert!(
+            codes[2].contains("completed")
+                && codes[2].contains("notified")
+                && codes[2].contains("exec-1"),
+            "finished notice missing status, wakeup disposition, or execution id: {:?}",
+            codes[2]
+        );
     }
 }
