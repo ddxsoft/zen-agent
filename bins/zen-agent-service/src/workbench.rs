@@ -795,21 +795,74 @@ mod provider_control_tests {
             false,
         )
         .await;
-        let adapter = ServiceWorkbenchProviderControl::new(control);
+        let adapter = ServiceWorkbenchProviderControl::new(control.clone());
         let (first, second) = tokio::join!(
             adapter.switch_model("stub-alt"),
-            adapter.switch_model("stub")
+            control.switch_model("stub")
         );
         let mut previous = vec![
-            first.expect("first switch").previous_model,
-            second.expect("second switch").previous_model,
+            first.expect("workbench switch").previous_model,
+            second.expect("grpc switch").previous_model,
         ];
         previous.sort();
         assert_eq!(
             previous,
             vec!["stub".to_owned(), "stub-alt".to_owned()],
-            "shared switch mutex must serialize concurrent switches"
+            "shared switch mutex must serialize workbench and gRPC switches"
         );
+    }
+
+    #[tokio::test]
+    async fn service_provider_control_does_not_mutate_db_when_model_switch_build_fails() {
+        let (_dir, control, store) = shared_control_with_profiles(
+            vec![json!({
+                "profile_name": "remote",
+                "provider": "openai-compatible",
+                "api_format": "openai_compatible",
+                "auth_source": "credential_ref",
+                "credential_ref": "ZEN_AGENT_TEST_MISSING_PROVIDER_KEY_313_B",
+                "base_url": "https://api.example/v1",
+                "default_model": "gpt-a",
+                "active_model": "gpt-a",
+                "allowed_models": [
+                    {
+                        "model": "gpt-a",
+                        "display_name": "GPT A",
+                        "max_context_units": 8000,
+                        "supports_tools": true,
+                        "supports_streaming": true
+                    },
+                    {
+                        "model": "gpt-b",
+                        "display_name": "GPT B",
+                        "max_context_units": 8000,
+                        "supports_tools": true,
+                        "supports_streaming": true
+                    }
+                ],
+                "max_context_units": 8000,
+                "auto_compact_threshold": 6000
+            })],
+            false,
+        )
+        .await;
+        let adapter = ServiceWorkbenchProviderControl::new(control.clone());
+        let before = control.provider_status_view().await.expect("status before");
+
+        let error = adapter
+            .switch_model("gpt-b")
+            .await
+            .expect_err("missing api key must fail model build");
+        assert!(matches!(error, WorkbenchProviderControlError::InvalidInput));
+        let active = store
+            .get_active_provider_profile()
+            .await
+            .expect("active profile")
+            .expect("profile");
+        assert_eq!(active.active_model, "gpt-a");
+        let after = control.provider_status_view().await.expect("status after");
+        assert_eq!(after.active_model, before.active_model);
+        assert_eq!(after.active_model, "gpt-a");
     }
 
     #[tokio::test]

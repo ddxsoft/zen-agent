@@ -73,19 +73,14 @@ impl ProviderControl for ControlPlaneGrpc {
         &self,
         request: tonic::Request<CreateProviderProfileRequest>,
     ) -> Result<tonic::Response<CreateProviderProfileReply>, tonic::Status> {
-        let profile = provider_profile_from_json(&request.into_inner().profile_json)
-            .map_err(|error| tonic::Status::invalid_argument(error.to_string()))?;
+        let profile_json = request.into_inner().profile_json;
         let profile = self
-            .provider_profiles
-            .upsert_provider_profile(profile)
+            .shared_provider_control()
+            .create_provider_profile(&profile_json)
             .await
-            .map_err(internal_error)?;
+            .map_err(ProviderControlError::into_tonic_status)?;
         Ok(tonic::Response::new(CreateProviderProfileReply {
-            profile: Some(
-                map_provider_profile_snapshot_with_latest(&self.provider_profiles, &profile)
-                    .await
-                    .map_err(internal_error)?,
-            ),
+            profile: Some(profile),
         }))
     }
 

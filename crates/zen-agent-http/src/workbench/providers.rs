@@ -409,6 +409,19 @@ mod tests {
             redact_provider_base_url(Some("http://api.example:8080/v1")),
             Some("http://api.example:8080/v1".to_owned())
         );
+        assert_eq!(
+            redact_provider_base_url(Some("https://user@api.example/v1")),
+            Some("https://api.example/v1".to_owned())
+        );
+        assert_eq!(
+            redact_provider_base_url(Some("https://:secret@api.example/v1")),
+            Some("https://api.example/v1".to_owned())
+        );
+        assert_eq!(
+            redact_provider_base_url(Some("https://api.example/v1/chat#frag?x=1")),
+            Some("https://api.example/v1/chat".to_owned())
+        );
+        assert_eq!(redact_provider_base_url(Some("not a url")), None);
         assert_eq!(redact_provider_base_url(Some("  ")), None);
         assert_eq!(redact_provider_base_url(None), None);
     }

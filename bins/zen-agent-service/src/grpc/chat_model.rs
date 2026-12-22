@@ -1092,18 +1092,6 @@ pub(super) fn map_provider_status_snapshot(
     }
 }
 
-pub(super) async fn map_provider_profile_snapshot_with_latest(
-    store: &SqliteRuntimeStateStore,
-    profile: &ProviderProfile,
-) -> Result<ProtoProviderProfileSnapshot> {
-    let latest_check = store
-        .latest_provider_check_evidence(profile.profile_name.as_str())
-        .await?
-        .map(zen_agent_app::snapshot_from_evidence)
-        .map(map_provider_check_evidence_snapshot);
-    Ok(map_provider_profile_snapshot(profile, latest_check))
-}
-
 pub(super) fn map_provider_profile_snapshot(
     profile: &ProviderProfile,
     latest_check: Option<ProviderCheckEvidenceSnapshot>,
