@@ -23,6 +23,7 @@ pub mod approvals;
 pub mod auth;
 pub mod error;
 pub mod events;
+pub mod files;
 pub mod ops;
 pub mod providers;
 pub mod sessions;
@@ -328,6 +329,18 @@ pub fn router(state: WorkbenchState) -> Router {
         .route(
             "/api/workbench/v1/provider/profile",
             put(providers::switch_provider_profile),
+        )
+        .route(
+            "/api/workbench/v1/sessions/:id/files",
+            get(files::list_files),
+        )
+        .route(
+            "/api/workbench/v1/sessions/:id/files/content",
+            get(files::read_file_content),
+        )
+        .route(
+            "/api/workbench/v1/sessions/:id/files/search",
+            get(files::search_files),
         )
         .fallback(error::not_found)
         .method_not_allowed_fallback(error::method_not_allowed)
