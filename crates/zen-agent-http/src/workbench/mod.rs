@@ -24,6 +24,7 @@ pub mod auth;
 pub mod error;
 pub mod events;
 pub mod ops;
+pub mod providers;
 pub mod sessions;
 pub mod skills;
 #[cfg(test)]
@@ -67,6 +68,7 @@ pub struct WorkbenchState {
     /// Workbench-created session titles are process-local display metadata.
     pub(crate) session_titles: Arc<Mutex<HashMap<String, String>>>,
     pub(crate) event_notifier: Option<WorkbenchEventNotifier>,
+    pub(crate) provider_control: Option<Arc<dyn providers::WorkbenchProviderControlPort>>,
 }
 
 impl WorkbenchState {
@@ -92,11 +94,20 @@ impl WorkbenchState {
             turn_aborts: Arc::new(Mutex::new(HashMap::new())),
             session_titles: Arc::new(Mutex::new(HashMap::new())),
             event_notifier: None,
+            provider_control: None,
         }
     }
 
     pub fn with_event_notifier(mut self, notifier: WorkbenchEventNotifier) -> Self {
         self.event_notifier = Some(notifier);
+        self
+    }
+
+    pub fn with_provider_control(
+        mut self,
+        port: Arc<dyn providers::WorkbenchProviderControlPort>,
+    ) -> Self {
+        self.provider_control = Some(port);
         self
     }
 
@@ -297,6 +308,26 @@ pub fn router(state: WorkbenchState) -> Router {
         .route(
             "/api/workbench/v1/ops/execpolicy",
             get(ops::ops_execpolicy),
+        )
+        .route(
+            "/api/workbench/v1/provider/status",
+            get(providers::provider_status),
+        )
+        .route(
+            "/api/workbench/v1/provider/models",
+            get(providers::provider_models),
+        )
+        .route(
+            "/api/workbench/v1/provider/model",
+            put(providers::switch_model),
+        )
+        .route(
+            "/api/workbench/v1/provider/profiles",
+            get(providers::provider_profiles),
+        )
+        .route(
+            "/api/workbench/v1/provider/profile",
+            put(providers::switch_provider_profile),
         )
         .fallback(error::not_found)
         .method_not_allowed_fallback(error::method_not_allowed)

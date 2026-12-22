@@ -196,6 +196,7 @@ pub(crate) async fn capabilities(State(state): State<WorkbenchState>) -> Json<Va
             "plan_mode": true,
             "sse_events": true,
             "shell_async": shell_async,
+            "provider_control": state.provider_control.is_some(),
         },
         "max_sse_connections": state.max_sse_connections,
     }))
