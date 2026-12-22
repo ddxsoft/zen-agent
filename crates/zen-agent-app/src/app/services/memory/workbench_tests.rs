@@ -73,6 +73,21 @@ async fn memory_workbench_create_list_recall_and_delete_enforces_external_scope_
         .expect("create unscoped");
     assert_eq!(unscoped.external_scope, None);
 
+    let user_memory = app
+        .remember_workbench_memory(RememberWorkbenchMemoryInput {
+            scope: "USER".to_owned(),
+            workspace_id: None,
+            session_id: None,
+            title: "User pref".to_owned(),
+            content: "user only body".to_owned(),
+            authority_level: None,
+            external_scope: None,
+        })
+        .await
+        .expect("create user memory");
+    assert_eq!(user_memory.scope, "USER");
+    assert_eq!(user_memory.workspace_id, None);
+
     let session_memory = app
         .remember_workbench_memory(RememberWorkbenchMemoryInput {
             scope: "SESSION".to_owned(),
@@ -128,6 +143,19 @@ async fn memory_workbench_create_list_recall_and_delete_enforces_external_scope_
     assert!(scoped_ids.contains(&unscoped.memory_id.as_str()));
     assert!(!scoped_ids.contains(&scoped_b.memory_id.as_str()));
     assert!(!scoped_ids.contains(&session_memory.memory_id.as_str()));
+
+    let truncated_list = app
+        .list_workbench_memories(ListWorkbenchMemoriesInput {
+            workspace_id: None,
+            session_id: None,
+            scope: None,
+            external_scope: None,
+            limit: 1,
+        })
+        .await
+        .expect("truncated unscoped list");
+    assert_eq!(truncated_list.items.len(), 1);
+    assert!(truncated_list.truncated);
 
     let session_list = app
         .list_workbench_memories(ListWorkbenchMemoriesInput {
@@ -263,6 +291,15 @@ async fn memory_workbench_create_list_recall_and_delete_enforces_external_scope_
         .await
         .expect_err("invalid uuid must fail");
     assert!(invalid_delete.to_string().contains("invalid"), "{invalid_delete}");
+
+    assert!(app
+        .delete_workbench_memory(user_memory.memory_id.clone())
+        .await
+        .expect("delete user memory"));
+    assert!(app
+        .delete_workbench_memory(session_memory.memory_id.clone())
+        .await
+        .expect("delete session memory"));
 }
 
 #[tokio::test]

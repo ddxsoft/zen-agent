@@ -30,6 +30,8 @@ fn map_memory_error(error: impl std::fmt::Display) -> WorkbenchApiError {
     let message = error.to_string();
     if message.contains("team_edition_denied") {
         WorkbenchApiError::forbidden("memory workbench is not available")
+    } else if message.contains("denied") {
+        WorkbenchApiError::forbidden("memory workbench is denied")
     } else if message.contains("not_found") || message.contains("not found") {
         WorkbenchApiError::not_found()
     } else if message.contains("invalid") {
@@ -184,6 +186,9 @@ pub(crate) async fn recall_memories(
     State(state): State<WorkbenchState>,
     WorkbenchJson(body): WorkbenchJson<RecallMemoriesBody>,
 ) -> Result<Json<Value>, WorkbenchApiError> {
+    if body.query_text.trim().is_empty() || body.query_text.chars().count() > 512 {
+        return Err(WorkbenchApiError::invalid_input());
+    }
     let scopes = match body.scopes {
         Some(scopes) if !scopes.is_empty() => scopes,
         Some(_) => return Err(WorkbenchApiError::invalid_input()),
@@ -199,6 +204,20 @@ pub(crate) async fn recall_memories(
             }
         }
     };
+    if scopes
+        .iter()
+        .any(|scope| !matches!(scope.as_str(), "USER" | "WORKSPACE" | "SESSION"))
+    {
+        return Err(WorkbenchApiError::invalid_input());
+    }
+    if scopes.iter().any(|scope| scope == "SESSION") && body.session_id.is_none() {
+        return Err(WorkbenchApiError::invalid_input());
+    }
+    if let Some(session_id) = body.session_id.as_deref() {
+        if uuid::Uuid::parse_str(session_id).is_err() {
+            return Err(WorkbenchApiError::invalid_input());
+        }
+    }
     let limit = body.limit.unwrap_or(DEFAULT_RECALL_LIMIT);
     if !(1..=MAX_RECALL_LIMIT).contains(&limit) {
         return Err(WorkbenchApiError::invalid_input());
@@ -253,12 +272,13 @@ pub(crate) async fn delete_memory(
 mod tests {
     use axum::http::{Method, StatusCode};
     use serde_json::json;
+    use zen_agent_app::RememberWorkbenchMemoryInput;
 
     use super::super::test_support::{call, fixture};
 
     #[tokio::test]
     async fn workbench_memories_crud_and_scoped_recall_roundtrip() {
-        let (router, _app, _state) = fixture().await;
+        let (router, app, _state) = fixture().await;
 
         let (status, _, body) = call(
             &router,
@@ -423,6 +443,29 @@ mod tests {
             body["citations"].as_array().expect("citations").is_empty(),
             "{body}"
         );
+
+        let foreign = app
+            .memory()
+            .remember_memory_with_metadata(RememberWorkbenchMemoryInput {
+                scope: "WORKSPACE".to_owned(),
+                workspace_id: Some("other-workspace".to_owned()),
+                session_id: None,
+                title: "Foreign".to_owned(),
+                content: "foreign body".to_owned(),
+                authority_level: None,
+                external_scope: None,
+            })
+            .await
+            .expect("foreign memory");
+        let (status, _, body) = call(
+            &router,
+            Method::DELETE,
+            &format!("/api/workbench/v1/memories/{}", foreign.memory_id),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+        assert_eq!(body["error"], "workbench.not_found");
     }
 
     #[tokio::test]
@@ -467,6 +510,11 @@ mod tests {
 
         for payload in [
             json!({"query_text": "alpha", "scopes": [], "extra": 1}),
+            json!({"query_text": "   ", "scopes": ["WORKSPACE"]}),
+            json!({"query_text": "x".repeat(513), "scopes": ["WORKSPACE"]}),
+            json!({"query_text": "alpha", "scopes": ["GLOBAL"]}),
+            json!({"query_text": "alpha", "scopes": ["SESSION"]}),
+            json!({"query_text": "alpha", "scopes": ["WORKSPACE"], "session_id": "not-a-uuid"}),
             json!({"query_text": "alpha", "scopes": ["WORKSPACE"], "limit": 21}),
             json!({"query_text": "alpha", "scopes": ["WORKSPACE"], "char_budget": 0}),
             json!({"query_text": "alpha", "scopes": ["WORKSPACE"], "external_scope": "../Bad"}),

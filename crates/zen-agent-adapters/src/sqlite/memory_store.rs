@@ -156,7 +156,7 @@ impl MemoryStorePort for SqliteRuntimeStateStore {
             .execute(&mut *tx)
             .await?;
         let fts_exists: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM sqlite_master WHERE name = 'memory_fts_v2'",
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'memory_fts_v2'",
         )
         .fetch_one(&mut *tx)
         .await?;
@@ -3155,6 +3155,21 @@ mod v0304_memory_tests {
             .bind(format_timestamp(now)?)
             .execute(&store.pool)
             .await?;
+        sqlx::query("INSERT INTO memory_importance_records (workspace_id, memory_id, tag, signal, source, review_state, operator_note, created_at, updated_at) VALUES (?1, ?2, 'high', 'explicit_user_edict', 'operator_override', 'committed', NULL, ?3, ?4)")
+            .bind("foreign-ws")
+            .bind(&foreign_id)
+            .bind(format_timestamp(now)?)
+            .bind(format_timestamp(now)?)
+            .execute(&store.pool)
+            .await?;
+        sqlx::query("INSERT INTO memory_deposition_candidates (candidate_id, workspace_id, scope, kind, state, source, duplicate_key, duplicate_key_version, title_preview, content_preview, confidence_label, reason, source_event_ids_json, accepted_memory_id, created_at, updated_at) VALUES (?1, 'foreign-ws', 'USER', 'fact', 'accepted', 'test', ?2, 2, 't', 'c', 'high', 'test', '[]', ?3, ?4, ?5)")
+            .bind(uuid::Uuid::new_v4().to_string())
+            .bind(uuid::Uuid::new_v4().to_string())
+            .bind(&foreign_id)
+            .bind(format_timestamp(now)?)
+            .bind(format_timestamp(now)?)
+            .execute(&store.pool)
+            .await?;
         let foreign_memory_id = MemoryId(uuid::Uuid::parse_str(&foreign_id)?);
         assert!(!store.delete_memory(&foreign_memory_id).await?);
         let foreign_rows: i64 =
@@ -3167,8 +3182,22 @@ mod v0304_memory_tests {
                 .bind(&foreign_id)
                 .fetch_one(&store.pool)
                 .await?;
+        let foreign_importance: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM memory_importance_records WHERE memory_id = ?1",
+        )
+        .bind(&foreign_id)
+        .fetch_one(&store.pool)
+        .await?;
+        let foreign_candidates: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM memory_deposition_candidates WHERE accepted_memory_id = ?1",
+        )
+        .bind(&foreign_id)
+        .fetch_one(&store.pool)
+        .await?;
         assert_eq!(foreign_rows, 1);
         assert_eq!(foreign_vectors, 1);
+        assert_eq!(foreign_importance, 1);
+        assert_eq!(foreign_candidates, 1);
         Ok(())
     }
 }
