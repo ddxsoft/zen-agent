@@ -1076,14 +1076,17 @@ impl ZenAgentApp {
             .await
             .map_err(|_| WorkspaceBrowserError::Unavailable)?
             .ok_or(WorkspaceBrowserError::NotFound)?;
-        let root = std::fs::canonicalize(&session.authorization_root)
-            .map_err(|_| WorkspaceBrowserError::NotFound)?;
+        let authorization_root = session.authorization_root;
         let path = input.path;
         let depth = input.depth;
         let limit = input.limit;
-        tokio::task::spawn_blocking(move || list_workspace_files(&root, &path, depth, limit))
-            .await
-            .map_err(|_| WorkspaceBrowserError::Unavailable)?
+        tokio::task::spawn_blocking(move || {
+            let root = std::fs::canonicalize(&authorization_root)
+                .map_err(|_| WorkspaceBrowserError::NotFound)?;
+            list_workspace_files(&root, &path, depth, limit)
+        })
+        .await
+        .map_err(|_| WorkspaceBrowserError::Unavailable)?
     }
 
     pub async fn read_session_workspace_file(
@@ -1105,12 +1108,13 @@ impl ZenAgentApp {
             .await
             .map_err(|_| WorkspaceBrowserError::Unavailable)?
             .ok_or(WorkspaceBrowserError::NotFound)?;
-        let root = std::fs::canonicalize(&session.authorization_root)
-            .map_err(|_| WorkspaceBrowserError::NotFound)?;
+        let authorization_root = session.authorization_root;
         let path = input.path;
         let offset_bytes = input.offset_bytes;
         let limit_bytes = input.limit_bytes;
         tokio::task::spawn_blocking(move || {
+            let root = std::fs::canonicalize(&authorization_root)
+                .map_err(|_| WorkspaceBrowserError::NotFound)?;
             read_workspace_file_slice(&root, &path, offset_bytes, limit_bytes)
         })
         .await
@@ -1136,13 +1140,14 @@ impl ZenAgentApp {
             .await
             .map_err(|_| WorkspaceBrowserError::Unavailable)?
             .ok_or(WorkspaceBrowserError::NotFound)?;
-        let root = std::fs::canonicalize(&session.authorization_root)
-            .map_err(|_| WorkspaceBrowserError::NotFound)?;
+        let authorization_root = session.authorization_root;
         let query = input.query;
         let path = input.path;
         let case_sensitive = input.case_sensitive;
         let limit = input.limit;
         tokio::task::spawn_blocking(move || {
+            let root = std::fs::canonicalize(&authorization_root)
+                .map_err(|_| WorkspaceBrowserError::NotFound)?;
             search_workspace_files(&root, &query, &path, case_sensitive, limit)
         })
         .await

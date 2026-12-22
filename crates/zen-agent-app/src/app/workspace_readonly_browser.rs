@@ -145,6 +145,12 @@ pub(crate) fn validate_browser_relative_path(raw: &str) -> Result<(), WorkspaceB
     Ok(())
 }
 
+fn is_noise_dir(name: &str) -> bool {
+    NOISE_DIRS
+        .iter()
+        .any(|noise| noise.eq_ignore_ascii_case(name))
+}
+
 fn resolve_workspace_path(
     canonical_root: &Path,
     raw: &str,
@@ -216,20 +222,21 @@ pub(crate) fn list_workspace_files(
         return Err(WorkspaceBrowserError::InvalidInput);
     }
     let canonical_root = canonical_root(root)?;
-    let (target, _) = resolve_workspace_path(&canonical_root, relative_path)?;
+    let (target, target_relative) =
+        resolve_workspace_path(&canonical_root, relative_path)?;
     let metadata = std::fs::symlink_metadata(&target).map_err(|_| WorkspaceBrowserError::NotFound)?;
     if !metadata.is_dir() {
         return Err(WorkspaceBrowserError::InvalidInput);
     }
-    let root_path = if relative_path == "." {
+    let root_path = if target_relative.is_empty() {
         ".".to_owned()
     } else {
-        relative_path.to_owned()
+        target_relative.clone()
     };
     let mut entries: Vec<WorkspaceFileEntry> = Vec::new();
     let mut truncated = false;
     let mut queue: VecDeque<(PathBuf, String, usize)> = VecDeque::new();
-    queue.push_back((target, String::new(), 1usize));
+    queue.push_back((target, target_relative, 1usize));
     'outer: while let Some((dir, rel_prefix, level)) = queue.pop_front() {
         if level > depth {
             continue;
@@ -242,7 +249,9 @@ pub(crate) fn list_workspace_files(
             let Ok(item) = item else {
                 continue;
             };
-            let name = item.file_name().to_string_lossy().into_owned();
+            let Some(name) = item.file_name().to_str().map(str::to_owned) else {
+                continue;
+            };
             if name.is_empty()
                 || name.contains('/')
                 || name.contains('\\')
@@ -268,7 +277,7 @@ pub(crate) fn list_workspace_files(
             if zen_agent_domain::is_sensitive_workspace_path(&rel) {
                 continue;
             }
-            if meta.is_dir() && NOISE_DIRS.contains(&name.as_str()) {
+            if meta.is_dir() && is_noise_dir(&name) {
                 continue;
             }
             children.push((name, meta));
@@ -351,19 +360,11 @@ pub(crate) fn read_workspace_file_slice(
     }
     let canonical_root = canonical_root(root)?;
     let (target, relative) = resolve_workspace_path(&canonical_root, relative_path)?;
-    let metadata = std::fs::symlink_metadata(&target).map_err(|_| WorkspaceBrowserError::NotFound)?;
-    if !metadata.is_file() {
-        return Err(WorkspaceBrowserError::InvalidInput);
-    }
-    let total_bytes = metadata.len();
-    let mut file = File::open(&target).map_err(|_| WorkspaceBrowserError::NotFound)?;
-    if !file
+    let mut file = open_workspace_file(&target)?;
+    let total_bytes = file
         .metadata()
         .map_err(|_| WorkspaceBrowserError::Unavailable)?
-        .is_file()
-    {
-        return Err(WorkspaceBrowserError::InvalidInput);
-    }
+        .len();
 
     let probe_len = BINARY_PROBE_BYTES.min(total_bytes) as usize;
     let mut probe = Vec::with_capacity(probe_len);
@@ -443,13 +444,26 @@ pub(crate) fn read_workspace_file_slice(
     }
 
     let slice = &buf[start..];
-    let valid_len = match std::str::from_utf8(slice) {
+    let utf8 = std::str::from_utf8(slice);
+    let invalid_sequence = matches!(&utf8, Err(error) if error.error_len().is_some());
+    let valid_len = match &utf8 {
         Ok(text) => text.len(),
         Err(error) => error.valid_up_to(),
     };
+    let next_offset_bytes = offset_bytes + (start + valid_len) as u64;
+    if invalid_sequence || (valid_len == 0 && next_offset_bytes <= offset_bytes) {
+        return Ok(WorkspaceFileSlice {
+            path: relative,
+            binary: true,
+            total_bytes,
+            offset_bytes,
+            next_offset_bytes: total_bytes,
+            eof: true,
+            content: None,
+        });
+    }
     let content = String::from_utf8(slice[..valid_len].to_vec())
         .map_err(|_| WorkspaceBrowserError::Unavailable)?;
-    let next_offset_bytes = offset_bytes + (start + valid_len) as u64;
     let eof = next_offset_bytes >= total_bytes;
     Ok(WorkspaceFileSlice {
         path: relative,
@@ -481,15 +495,29 @@ fn truncate_utf8_bytes(text: &str, max_bytes: usize) -> String {
 }
 
 fn open_workspace_file(path: &Path) -> Result<File, WorkspaceBrowserError> {
-    let link_metadata =
-        std::fs::symlink_metadata(path).map_err(|_| WorkspaceBrowserError::NotFound)?;
-    if zen_agent_adapters::is_symlink_or_reparse_metadata(&link_metadata) || !link_metadata.is_file() {
+    let link_metadata = std::fs::symlink_metadata(path).map_err(|error| {
+        if error.kind() == std::io::ErrorKind::NotFound {
+            WorkspaceBrowserError::NotFound
+        } else {
+            WorkspaceBrowserError::Unavailable
+        }
+    })?;
+    if zen_agent_adapters::is_symlink_or_reparse_metadata(&link_metadata) {
         return Err(WorkspaceBrowserError::PathForbidden);
     }
-    let file = File::open(path).map_err(|_| WorkspaceBrowserError::NotFound)?;
+    if !link_metadata.is_file() {
+        return Err(WorkspaceBrowserError::InvalidInput);
+    }
+    let file = File::open(path).map_err(|error| {
+        if error.kind() == std::io::ErrorKind::NotFound {
+            WorkspaceBrowserError::NotFound
+        } else {
+            WorkspaceBrowserError::Unavailable
+        }
+    })?;
     let opened = file.metadata().map_err(|_| WorkspaceBrowserError::Unavailable)?;
     if !opened.is_file() {
-        return Err(WorkspaceBrowserError::PathForbidden);
+        return Err(WorkspaceBrowserError::InvalidInput);
     }
     let after_metadata =
         std::fs::symlink_metadata(path).map_err(|_| WorkspaceBrowserError::NotFound)?;
@@ -511,7 +539,9 @@ fn scan_directory_children(
         let Ok(item) = item else {
             continue;
         };
-        let name = item.file_name().to_string_lossy().into_owned();
+        let Some(name) = item.file_name().to_str().map(str::to_owned) else {
+            continue;
+        };
         if name.is_empty()
             || name.contains('/')
             || name.contains('\\')
@@ -537,7 +567,7 @@ fn scan_directory_children(
         if zen_agent_domain::is_sensitive_workspace_path(&rel) {
             continue;
         }
-        if meta.is_dir() && NOISE_DIRS.contains(&name.as_str()) {
+        if meta.is_dir() && is_noise_dir(&name) {
             continue;
         }
         children.push((name, meta));
@@ -563,7 +593,8 @@ pub(crate) fn search_workspace_files(
         return Err(WorkspaceBrowserError::InvalidInput);
     }
     let canonical_root = canonical_root(root)?;
-    let (target, _) = resolve_workspace_path(&canonical_root, relative_path)?;
+    let (target, target_relative) =
+        resolve_workspace_path(&canonical_root, relative_path)?;
     let metadata = std::fs::symlink_metadata(&target).map_err(|_| WorkspaceBrowserError::NotFound)?;
     if !metadata.is_dir() {
         return Err(WorkspaceBrowserError::InvalidInput);
@@ -575,7 +606,7 @@ pub(crate) fn search_workspace_files(
     let mut files_scanned = 0usize;
     let mut total_bytes_read = 0u64;
     let mut queue: VecDeque<(PathBuf, String)> = VecDeque::new();
-    queue.push_back((target, String::new()));
+    queue.push_back((target, target_relative));
 
     'search: while let Some((dir, rel_prefix)) = queue.pop_front() {
         for (name, meta) in scan_directory_children(&dir, &rel_prefix) {
@@ -593,15 +624,17 @@ pub(crate) fn search_workspace_files(
                 break 'search;
             }
             files_scanned += 1;
+            let file_size = meta.len();
+            if file_size == 0 {
+                continue;
+            }
             let remaining_budget = MAX_SEARCH_TOTAL_BYTES.saturating_sub(total_bytes_read);
             if remaining_budget == 0 {
                 truncated = true;
                 break 'search;
             }
-            let file_size = meta.len();
             let read_limit = file_size.min(MAX_SEARCH_FILE_BYTES).min(remaining_budget);
             if read_limit == 0 {
-                truncated = true;
                 continue;
             }
             let Ok(mut file) = open_workspace_file(&dir.join(&name)) else {
@@ -655,10 +688,6 @@ pub(crate) fn search_workspace_files(
                     line_number: (index + 1) as u64,
                     line_preview: truncate_utf8_bytes(line, MAX_LINE_PREVIEW_BYTES),
                 });
-            }
-            if total_bytes_read >= MAX_SEARCH_TOTAL_BYTES {
-                truncated = true;
-                break 'search;
             }
         }
     }
@@ -1095,5 +1124,99 @@ mod tests {
             .expect("file budget search");
         assert!(many.matches.is_empty());
         assert!(many.truncated, "2000 file budget must set truncated");
+    }
+
+    #[test]
+    fn root_relative_filtering_blocks_sensitive_descendants_under_zen_agent_path() {
+        let (_dir, root) = fixture_root();
+        std::fs::write(
+            root.join(".zen-agent/programs.toml"),
+            "NEEDLE_UNDER_ZEN = 1",
+        )
+        .expect("write programs");
+        std::fs::write(
+            root.join(".zen-agent/runtime-outputs/a.stdout"),
+            "NEEDLE_UNDER_ZEN",
+        )
+        .expect("write output");
+        std::fs::create_dir_all(root.join(".zen-agent/skills")).expect("skills");
+        std::fs::write(root.join(".zen-agent/skills/skill.md"), "safe skill").expect("skill");
+
+        let list = list_workspace_files(&root, ".zen-agent", 4, 100).expect("list subdir");
+        let paths: Vec<&str> = list.entries.iter().map(|e| e.path.as_str()).collect();
+        assert_eq!(list.root_path, ".zen-agent");
+        assert!(paths.contains(&".zen-agent/skills/skill.md"), "{paths:?}");
+        for excluded in [
+            ".zen-agent/programs.toml",
+            ".zen-agent/runtime",
+            ".zen-agent/runtime-outputs",
+            ".zen-agent/runtime-outputs/a.stdout",
+        ] {
+            assert!(!paths.contains(&excluded), "{excluded} leaked: {paths:?}");
+        }
+        assert!(paths.iter().all(|p| p.starts_with(".zen-agent/")));
+
+        let search = search_workspace_files(&root, "NEEDLE_UNDER_ZEN", ".zen-agent", false, 50)
+            .expect("search subdir");
+        assert!(search.matches.is_empty(), "{:?}", search.matches);
+
+        let from_src = search_workspace_files(&root, "alpha", "src", false, 50)
+            .expect("search src subdir");
+        assert_eq!(from_src.matches.len(), 1);
+        assert_eq!(from_src.matches[0].path, "src/a.txt");
+    }
+
+    #[test]
+    fn read_file_is_binary_when_invalid_utf8_follows_probe_window_and_search_ignores_empty_files() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path().join("workspace");
+        std::fs::create_dir_all(&root).expect("root");
+        let mut invalid_at_probe_end = vec![b'a'; 8191];
+        invalid_at_probe_end.extend_from_slice(&[0xC2, 0x20]);
+        std::fs::write(root.join("invalid_probe_end.txt"), &invalid_at_probe_end)
+            .expect("write");
+        let slice =
+            read_workspace_file_slice(&root, "invalid_probe_end.txt", 8191, 16).expect("slice");
+        assert!(slice.binary, "{slice:?}");
+        assert_eq!(slice.content, None);
+        assert!(slice.eof);
+
+        let mut invalid_late = vec![b'a'; 9000];
+        invalid_late.push(0xFF);
+        std::fs::write(root.join("invalid_late.txt"), &invalid_late).expect("write");
+        let slice = read_workspace_file_slice(&root, "invalid_late.txt", 9000, 16).expect("slice");
+        assert!(slice.binary, "{slice:?}");
+        assert_eq!(slice.content, None);
+
+        let mut truncated_tail = vec![b'a'; 9000];
+        truncated_tail.extend_from_slice(&[0xE4, 0xB8]);
+        std::fs::write(root.join("truncated_tail.txt"), &truncated_tail).expect("write");
+        let slice = read_workspace_file_slice(&root, "truncated_tail.txt", 9000, 16).expect("slice");
+        assert!(slice.binary, "{slice:?}");
+        assert_eq!(slice.content, None);
+        let slice = read_workspace_file_slice(&root, "truncated_tail.txt", 9001, 1).expect("slice");
+        assert!(
+            slice.binary || slice.next_offset_bytes > 9001 || slice.eof,
+            "{slice:?}"
+        );
+
+        std::fs::write(root.join("empty.txt"), "").expect("empty");
+        std::fs::write(root.join("normal.txt"), "no match here\n").expect("normal");
+        let search =
+            search_workspace_files(&root, "needle-absent", ".", false, 50).expect("search");
+        assert!(search.matches.is_empty());
+        assert!(!search.truncated, "empty files must not set truncated");
+
+        let exact_dir = dir.path().join("exact_budget");
+        std::fs::create_dir_all(&exact_dir).expect("exact");
+        let chunk = vec![b'a'; 1024 * 1024];
+        for index in 0..16 {
+            std::fs::write(exact_dir.join(format!("exact_{index:02}.txt")), &chunk)
+                .expect("write exact");
+        }
+        let exact = search_workspace_files(&exact_dir, "needle-absent", ".", false, 50)
+            .expect("search exact");
+        assert!(exact.matches.is_empty());
+        assert!(!exact.truncated, "exact 16 MiB scan must not set truncated");
     }
 }
