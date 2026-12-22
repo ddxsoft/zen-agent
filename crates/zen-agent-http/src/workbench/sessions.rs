@@ -198,6 +198,7 @@ pub(crate) async fn capabilities(State(state): State<WorkbenchState>) -> Json<Va
             "shell_async": shell_async,
             "provider_control": state.provider_control.is_some(),
             "workspace_files": true,
+            "memories": true,
         },
         "max_sse_connections": state.max_sse_connections,
     }))
@@ -668,6 +669,7 @@ mod tests {
             "plan_mode",
             "sse_events",
             "workspace_files",
+            "memories",
         ] {
             assert_eq!(body["features"][feature], true, "feature {feature}");
         }

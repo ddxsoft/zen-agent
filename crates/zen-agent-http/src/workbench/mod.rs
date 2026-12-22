@@ -24,6 +24,7 @@ pub mod auth;
 pub mod error;
 pub mod events;
 pub mod files;
+pub mod memories;
 pub mod ops;
 pub mod providers;
 pub mod sessions;
@@ -341,6 +342,18 @@ pub fn router(state: WorkbenchState) -> Router {
         .route(
             "/api/workbench/v1/sessions/:id/files/search",
             get(files::search_files),
+        )
+        .route(
+            "/api/workbench/v1/memories",
+            get(memories::list_memories).post(memories::remember_memory),
+        )
+        .route(
+            "/api/workbench/v1/memories/recall",
+            post(memories::recall_memories),
+        )
+        .route(
+            "/api/workbench/v1/memories/:memory_id",
+            delete(memories::delete_memory),
         )
         .fallback(error::not_found)
         .method_not_allowed_fallback(error::method_not_allowed)
