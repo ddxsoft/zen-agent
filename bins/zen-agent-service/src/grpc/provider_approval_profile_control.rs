@@ -7,8 +7,13 @@ impl ProviderControl for ControlPlaneGrpc {
         &self,
         _request: tonic::Request<GetProviderStatusRequest>,
     ) -> Result<tonic::Response<GetProviderStatusReply>, tonic::Status> {
+        let status = self
+            .shared_provider_control()
+            .status_snapshot()
+            .await
+            .map_err(ProviderControlError::into_tonic_status)?;
         Ok(tonic::Response::new(GetProviderStatusReply {
-            status: Some(self.provider_status_snapshot().await?),
+            status: Some(status),
         }))
     }
 
@@ -16,14 +21,14 @@ impl ProviderControl for ControlPlaneGrpc {
         &self,
         _request: tonic::Request<ListModelsRequest>,
     ) -> Result<tonic::Response<ListModelsReply>, tonic::Status> {
-        let status = self.active_provider_status().await?;
+        let list = self
+            .shared_provider_control()
+            .list_models()
+            .await
+            .map_err(ProviderControlError::into_tonic_status)?;
         Ok(tonic::Response::new(ListModelsReply {
-            active_model: status.active_model,
-            models: status
-                .models
-                .into_iter()
-                .map(map_model_descriptor)
-                .collect(),
+            active_model: list.active_model,
+            models: list.models.into_iter().map(map_model_descriptor).collect(),
         }))
     }
 
@@ -38,65 +43,14 @@ impl ProviderControl for ControlPlaneGrpc {
                 .map_err(team_resource_error)?;
         }
         let requested_model = request.into_inner().model;
-        let current_profile = self
-            .provider_profiles
-            .get_active_provider_profile()
+        let outcome = self
+            .shared_provider_control()
+            .switch_model(&requested_model)
             .await
-            .map_err(internal_error)?;
-        let current_status = current_profile
-            .as_ref()
-            .map(resolved_status_from_provider_profile)
-            .unwrap_or(self.provider_status()?);
-        let selected = current_status
-            .models
-            .iter()
-            .find(|entry| entry.model == requested_model)
-            .cloned()
-            .ok_or_else(|| tonic::Status::invalid_argument("requested model is not configured"))?;
-        let mut next_status = if let Some(profile) = current_profile {
-            self.provider_profiles
-                .switch_active_model(SwitchActiveModelRequest {
-                    profile_name: profile.profile_name,
-                    model: requested_model,
-                })
-                .await
-                .map_err(|error| {
-                    tonic::Status::invalid_argument(format!(
-                        "requested model is not configured: {error}"
-                    ))
-                })?
-                .map(|profile| resolved_status_from_provider_profile(&profile))
-                .ok_or_else(|| tonic::Status::not_found("active provider profile not found"))?
-        } else {
-            resolve_switched_provider_status(&current_status, &selected)
-        };
-        apply_service_reliability_timeouts(&mut next_status, &self.provider_state.reliability);
-        let next_model =
-            build_chat_model_from_provider_status(&next_status).map_err(internal_error)?;
-        {
-            let mut model = self
-                .provider_state
-                .inner
-                .write()
-                .map_err(|_| tonic::Status::internal("chat model lock poisoned"))?;
-            *model = next_model;
-        }
-        {
-            let mut status = self
-                .provider_state
-                .status
-                .write()
-                .map_err(|_| tonic::Status::internal("provider status lock poisoned"))?;
-            *status = next_status.clone();
-        }
-
+            .map_err(ProviderControlError::into_tonic_status)?;
         Ok(tonic::Response::new(SwitchModelReply {
-            status: Some(map_provider_status_snapshot(
-                next_status,
-                self.active_runtime_implementation()?,
-                None,
-            )),
-            previous_model: current_status.active_model,
+            status: Some(outcome.status_snapshot),
+            previous_model: outcome.previous_model,
         }))
     }
 
@@ -104,26 +58,14 @@ impl ProviderControl for ControlPlaneGrpc {
         &self,
         _request: tonic::Request<ListProviderProfilesRequest>,
     ) -> Result<tonic::Response<ListProviderProfilesReply>, tonic::Status> {
-        let profiles = self
-            .provider_profiles
+        let view = self
+            .shared_provider_control()
             .list_provider_profiles()
             .await
-            .map_err(internal_error)?;
-        let active_profile_name = self
-            .provider_profiles
-            .get_active_provider_profile()
-            .await
-            .map_err(internal_error)?
-            .map(|profile| profile.profile_name.as_str().to_owned())
-            .unwrap_or_default();
+            .map_err(ProviderControlError::into_tonic_status)?;
         Ok(tonic::Response::new(ListProviderProfilesReply {
-            active_profile_name,
-            profiles: map_provider_profile_snapshots_with_latest(
-                &self.provider_profiles,
-                &profiles,
-            )
-            .await
-            .map_err(internal_error)?,
+            active_profile_name: view.active_profile_name.unwrap_or_default(),
+            profiles: view.snapshots,
         }))
     }
 
@@ -157,49 +99,15 @@ impl ProviderControl for ControlPlaneGrpc {
                 .await
                 .map_err(team_resource_error)?;
         }
-        let previous_profile_name = self
-            .provider_profiles
-            .get_active_provider_profile()
+        let profile_name = request.into_inner().profile_name;
+        let outcome = self
+            .shared_provider_control()
+            .switch_provider_profile(&profile_name)
             .await
-            .map_err(internal_error)?
-            .map(|profile| profile.profile_name.as_str().to_owned())
-            .unwrap_or_default();
-        let profile_name = ProviderProfileName::new(request.into_inner().profile_name)
-            .map_err(|error| tonic::Status::invalid_argument(error.to_string()))?;
-        let profile = self
-            .provider_profiles
-            .switch_active_provider_profile(SwitchActiveProfileRequest { profile_name })
-            .await
-            .map_err(internal_error)?
-            .ok_or_else(|| tonic::Status::not_found("provider profile not found"))?;
-        let mut next_status = resolved_status_from_provider_profile(&profile);
-        apply_service_reliability_timeouts(&mut next_status, &self.provider_state.reliability);
-        let next_model =
-            build_chat_model_from_provider_status(&next_status).map_err(internal_error)?;
-        {
-            let mut model = self
-                .provider_state
-                .inner
-                .write()
-                .map_err(|_| tonic::Status::internal("chat model lock poisoned"))?;
-            *model = next_model;
-        }
-        {
-            let mut status = self
-                .provider_state
-                .status
-                .write()
-                .map_err(|_| tonic::Status::internal("provider status lock poisoned"))?;
-            *status = next_status;
-        }
-
+            .map_err(ProviderControlError::into_tonic_status)?;
         Ok(tonic::Response::new(SwitchProviderProfileReply {
-            profile: Some(
-                map_provider_profile_snapshot_with_latest(&self.provider_profiles, &profile)
-                    .await
-                    .map_err(internal_error)?,
-            ),
-            previous_profile_name,
+            profile: Some(outcome.profile_snapshot),
+            previous_profile_name: outcome.previous_profile_name.unwrap_or_default(),
         }))
     }
 

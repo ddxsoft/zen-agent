@@ -8,7 +8,15 @@ use std::fs::{self, OpenOptions};
 use std::io::{Read, Write};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
+use zen_agent_http::workbench::providers::{
+    redact_provider_base_url, WorkbenchProviderControlError, WorkbenchProviderControlPort,
+    WorkbenchProviderModel, WorkbenchProviderModelSwitch, WorkbenchProviderModels,
+    WorkbenchProviderProfileSwitch, WorkbenchProviderProfileSummary, WorkbenchProviderProfiles,
+    WorkbenchProviderStatus,
+};
 use zeroize::Zeroizing;
+
+use crate::grpc::{ProviderControlError, SharedProviderControl, SharedProviderStatusView};
 
 pub const WORKBENCH_RUNTIME_SCHEMA_VERSION: &str = "zen.workbench.runtime/v1";
 const RUNTIME_DIR_NAME: &str = "runtime";
@@ -499,5 +507,438 @@ mod tests {
         assert!(WorkbenchRuntimeGuard::write(&profile_target, 2, listen, &[], &token).is_err());
         assert_eq!(std::fs::read_to_string(&target)?, "original");
         Ok(())
+    }
+}
+
+pub struct ServiceWorkbenchProviderControl {
+    control: SharedProviderControl,
+}
+
+impl ServiceWorkbenchProviderControl {
+    pub(crate) fn new(control: SharedProviderControl) -> Self {
+        Self { control }
+    }
+
+    fn ensure_personal(&self) -> Result<(), WorkbenchProviderControlError> {
+        if self.control.team_enforced() {
+            Err(WorkbenchProviderControlError::Forbidden)
+        } else {
+            Ok(())
+        }
+    }
+
+    fn map_error(error: ProviderControlError) -> WorkbenchProviderControlError {
+        match error {
+            ProviderControlError::InvalidInput(_) | ProviderControlError::Build(_) => {
+                WorkbenchProviderControlError::InvalidInput
+            }
+            ProviderControlError::NotFound(_) => WorkbenchProviderControlError::NotFound,
+            ProviderControlError::Internal(_) => WorkbenchProviderControlError::Unavailable,
+        }
+    }
+
+    fn status_dto(view: SharedProviderStatusView) -> WorkbenchProviderStatus {
+        WorkbenchProviderStatus {
+            provider: view.provider,
+            active_model: view.active_model,
+            active_profile_name: view.active_profile_name,
+            base_url_redacted: redact_provider_base_url(view.base_url.as_deref()),
+            runtime_implementation: view.runtime_implementation,
+            configured_model_count: view.configured_model_count,
+            latest_check_status: view.latest_check_status,
+        }
+    }
+}
+
+#[axum::async_trait]
+impl WorkbenchProviderControlPort for ServiceWorkbenchProviderControl {
+    async fn get_provider_status(
+        &self,
+    ) -> Result<WorkbenchProviderStatus, WorkbenchProviderControlError> {
+        self.ensure_personal()?;
+        let view = self
+            .control
+            .provider_status_view()
+            .await
+            .map_err(Self::map_error)?;
+        Ok(Self::status_dto(view))
+    }
+
+    async fn list_models(&self) -> Result<WorkbenchProviderModels, WorkbenchProviderControlError> {
+        self.ensure_personal()?;
+        let view = self.control.list_models().await.map_err(Self::map_error)?;
+        Ok(WorkbenchProviderModels {
+            active_model: view.active_model,
+            models: view
+                .models
+                .into_iter()
+                .map(|entry| WorkbenchProviderModel {
+                    model: entry.model,
+                    display_name: entry.display_name,
+                    max_context_units: entry.max_context_units,
+                    supports_tools: entry.supports_tools,
+                    supports_streaming: entry.supports_streaming,
+                })
+                .collect(),
+        })
+    }
+
+    async fn switch_model(
+        &self,
+        model: &str,
+    ) -> Result<WorkbenchProviderModelSwitch, WorkbenchProviderControlError> {
+        self.ensure_personal()?;
+        let outcome = self
+            .control
+            .switch_model(model)
+            .await
+            .map_err(Self::map_error)?;
+        Ok(WorkbenchProviderModelSwitch {
+            previous_model: outcome.previous_model,
+            status: Self::status_dto(outcome.status),
+        })
+    }
+
+    async fn list_provider_profiles(
+        &self,
+    ) -> Result<WorkbenchProviderProfiles, WorkbenchProviderControlError> {
+        self.ensure_personal()?;
+        let view = self
+            .control
+            .list_provider_profiles()
+            .await
+            .map_err(Self::map_error)?;
+        Ok(WorkbenchProviderProfiles {
+            active_profile_name: view.active_profile_name,
+            profiles: view
+                .profiles
+                .into_iter()
+                .map(|profile| WorkbenchProviderProfileSummary {
+                    profile_name: profile.profile_name,
+                    provider: profile.provider,
+                    active_model: profile.active_model,
+                    base_url_redacted: redact_provider_base_url(profile.base_url.as_deref()),
+                    model_count: profile.model_count,
+                    latest_check_status: profile.latest_check_status,
+                })
+                .collect(),
+        })
+    }
+
+    async fn switch_provider_profile(
+        &self,
+        profile_name: &str,
+    ) -> Result<WorkbenchProviderProfileSwitch, WorkbenchProviderControlError> {
+        self.ensure_personal()?;
+        let outcome = self
+            .control
+            .switch_provider_profile(profile_name)
+            .await
+            .map_err(Self::map_error)?;
+        Ok(WorkbenchProviderProfileSwitch {
+            previous_profile_name: outcome.previous_profile_name,
+            status: Self::status_dto(outcome.status),
+        })
+    }
+}
+
+#[cfg(test)]
+mod provider_control_tests {
+    use std::sync::Arc;
+
+    use serde_json::json;
+    use zen_agent_adapters::{SqliteRuntimeStateStore, StubChatModel};
+    use zen_agent_domain::ApprovalTtlPolicy;
+    use zen_agent_http::workbench::providers::{WorkbenchProviderControlError, WorkbenchProviderControlPort};
+    use zen_agent_ports::ProviderProfileStorePort;
+
+    use super::ServiceWorkbenchProviderControl;
+    use crate::config::ResolvedChatModelConfig;
+    use crate::grpc::{ConfiguredChatModel, SharedProviderControl, SwitchableChatModel};
+
+    fn stub_profile(profile_name: &str, active_model: &str, models: &[&str]) -> serde_json::Value {
+        json!({
+            "profile_name": profile_name,
+            "provider": "stub",
+            "api_format": "stub",
+            "auth_source": "none",
+            "default_model": models[0],
+            "active_model": active_model,
+            "allowed_models": models
+                .iter()
+                .map(|model| json!({
+                    "model": model,
+                    "display_name": model.to_uppercase(),
+                    "max_context_units": 8000,
+                    "supports_tools": true,
+                    "supports_streaming": true
+                }))
+                .collect::<Vec<_>>(),
+            "max_context_units": 8000,
+            "auto_compact_threshold": 6000
+        })
+    }
+
+    async fn shared_control_with_profiles(
+        profiles: Vec<serde_json::Value>,
+        team_enforced: bool,
+    ) -> (tempfile::TempDir, SharedProviderControl, SqliteRuntimeStateStore) {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let database = dir.path().join("runtime.sqlite3");
+        let ttl = ApprovalTtlPolicy::new(600, 28_800, 86_400).expect("ttl");
+        let store = SqliteRuntimeStateStore::connect_v0200_fenced(&database, ttl)
+            .await
+            .expect("runtime store");
+        for profile in profiles {
+            let profile = crate::grpc::provider_profile_from_json(&profile.to_string())
+                .expect("profile json");
+            store
+                .upsert_provider_profile(profile)
+                .await
+                .expect("upsert profile");
+        }
+        let config = ResolvedChatModelConfig::stub_default();
+        let provider_state = SwitchableChatModel::new(
+            ConfiguredChatModel::Stub(StubChatModel),
+            config.provider_status(),
+            config.reliability().clone(),
+        );
+        let control = SharedProviderControl::new(
+            Arc::new(tokio::sync::Mutex::new(())),
+            provider_state,
+            store.clone(),
+            team_enforced,
+        );
+        (dir, control, store)
+    }
+
+    #[tokio::test]
+    async fn service_provider_control_switches_model_and_profile_sharing_provider_state() {
+        let (_dir, control, store) = shared_control_with_profiles(
+            vec![
+                stub_profile("default", "stub", &["stub", "stub-alt"]),
+                stub_profile("backup", "backup-model", &["backup-model"]),
+            ],
+            false,
+        )
+        .await;
+        let adapter = ServiceWorkbenchProviderControl::new(control.clone());
+
+        let models = adapter.list_models().await.expect("models");
+        assert_eq!(models.active_model, "stub");
+        assert_eq!(models.models.len(), 2);
+
+        let switched = adapter.switch_model("stub-alt").await.expect("switch model");
+        assert_eq!(switched.previous_model, "stub");
+        assert_eq!(switched.status.active_model, "stub-alt");
+        assert_eq!(
+            store
+                .get_active_provider_profile()
+                .await
+                .expect("active profile")
+                .expect("profile")
+                .active_model,
+            "stub-alt"
+        );
+        let grpc_status = control.status_snapshot().await.expect("grpc status");
+        assert_eq!(grpc_status.active_model, "stub-alt");
+        assert_eq!(
+            control
+                .provider_status_view()
+                .await
+                .expect("provider status view")
+                .active_model,
+            "stub-alt"
+        );
+
+        let profiles = adapter.list_provider_profiles().await.expect("profiles");
+        assert_eq!(profiles.active_profile_name.as_deref(), Some("default"));
+        assert_eq!(profiles.profiles.len(), 2);
+
+        let switched_profile = adapter
+            .switch_provider_profile("backup")
+            .await
+            .expect("switch profile");
+        assert_eq!(
+            switched_profile.previous_profile_name.as_deref(),
+            Some("default")
+        );
+        assert_eq!(
+            switched_profile.status.active_profile_name.as_deref(),
+            Some("backup")
+        );
+        assert_eq!(switched_profile.status.active_model, "backup-model");
+        assert_eq!(
+            store
+                .get_active_provider_profile()
+                .await
+                .expect("active profile")
+                .expect("profile")
+                .profile_name
+                .as_str(),
+            "backup"
+        );
+        assert_eq!(
+            control
+                .status_snapshot()
+                .await
+                .expect("grpc status")
+                .active_model,
+            "backup-model"
+        );
+    }
+
+    #[tokio::test]
+    async fn service_provider_control_serializes_concurrent_switches() {
+        let (_dir, control, _store) = shared_control_with_profiles(
+            vec![stub_profile("default", "stub", &["stub", "stub-alt"])],
+            false,
+        )
+        .await;
+        let adapter = ServiceWorkbenchProviderControl::new(control);
+        let (first, second) = tokio::join!(
+            adapter.switch_model("stub-alt"),
+            adapter.switch_model("stub")
+        );
+        let mut previous = vec![
+            first.expect("first switch").previous_model,
+            second.expect("second switch").previous_model,
+        ];
+        previous.sort();
+        assert_eq!(
+            previous,
+            vec!["stub".to_owned(), "stub-alt".to_owned()],
+            "shared switch mutex must serialize concurrent switches"
+        );
+    }
+
+    #[tokio::test]
+    async fn service_provider_control_does_not_mutate_db_when_model_build_fails() {
+        let missing_env = "ZEN_AGENT_TEST_MISSING_PROVIDER_KEY_313";
+        assert!(std::env::var(missing_env).is_err());
+        let (_dir, control, store) = shared_control_with_profiles(
+            vec![
+                stub_profile("default", "stub", &["stub", "stub-alt"]),
+                json!({
+                    "profile_name": "broken",
+                    "provider": "openai-compatible",
+                    "api_format": "openai_compatible",
+                    "auth_source": "credential_ref",
+                    "credential_ref": missing_env,
+                    "base_url": "https://api.example/v1",
+                    "default_model": "gpt-x",
+                    "active_model": "gpt-x",
+                    "allowed_models": [{
+                        "model": "gpt-x",
+                        "display_name": "GPT X",
+                        "max_context_units": 8000,
+                        "supports_tools": true,
+                        "supports_streaming": true
+                    }],
+                    "max_context_units": 8000,
+                    "auto_compact_threshold": 6000
+                }),
+            ],
+            false,
+        )
+        .await;
+        let adapter = ServiceWorkbenchProviderControl::new(control.clone());
+        let before = control.provider_status_view().await.expect("status before");
+
+        let error = adapter
+            .switch_provider_profile("broken")
+            .await
+            .expect_err("missing api key must fail model build");
+        assert!(matches!(error, WorkbenchProviderControlError::InvalidInput));
+        let active = store
+            .get_active_provider_profile()
+            .await
+            .expect("active profile")
+            .expect("profile");
+        assert_eq!(active.profile_name.as_str(), "default");
+        let after = control.provider_status_view().await.expect("status after");
+        assert_eq!(after.active_model, before.active_model);
+        assert_eq!(after.active_profile_name.as_deref(), Some("default"));
+
+        let error = adapter
+            .switch_model("not-a-model")
+            .await
+            .expect_err("unknown model must be rejected");
+        assert!(matches!(error, WorkbenchProviderControlError::InvalidInput));
+        assert_eq!(
+            store
+                .get_active_provider_profile()
+                .await
+                .expect("active profile")
+                .expect("profile")
+                .active_model,
+            "stub"
+        );
+    }
+
+    #[tokio::test]
+    async fn service_provider_control_redacts_url_userinfo_and_never_exposes_api_key() {
+        let (_dir, control, _store) = shared_control_with_profiles(
+            vec![json!({
+                "profile_name": "remote",
+                "provider": "openai-compatible",
+                "api_format": "openai_compatible",
+                "auth_source": "credential_ref",
+                "credential_ref": "provider.test.redaction.key",
+                "base_url": "https://user:secret@api.example/v1?api_key=sk-123",
+                "default_model": "gpt-x",
+                "active_model": "gpt-x",
+                "allowed_models": [{
+                    "model": "gpt-x",
+                    "display_name": "GPT X",
+                    "max_context_units": 8000,
+                    "supports_tools": true,
+                    "supports_streaming": true
+                }],
+                "max_context_units": 8000,
+                "auto_compact_threshold": 6000
+            })],
+            false,
+        )
+        .await;
+        let adapter = ServiceWorkbenchProviderControl::new(control);
+
+        let status = adapter.get_provider_status().await.expect("provider status");
+        assert_eq!(
+            status.base_url_redacted.as_deref(),
+            Some("https://api.example/v1")
+        );
+        let serialized = serde_json::to_string(&status).expect("serialize");
+        for forbidden in ["user", "secret", "sk-123", "api_key"] {
+            assert!(!serialized.contains(forbidden), "{forbidden}: {serialized}");
+        }
+
+        let profiles = adapter
+            .list_provider_profiles()
+            .await
+            .expect("provider profiles");
+        assert_eq!(
+            profiles.profiles[0].base_url_redacted.as_deref(),
+            Some("https://api.example/v1")
+        );
+        let serialized = serde_json::to_string(&profiles).expect("serialize");
+        for forbidden in ["user", "secret", "sk-123", "api_key"] {
+            assert!(!serialized.contains(forbidden), "{forbidden}: {serialized}");
+        }
+    }
+
+    #[tokio::test]
+    async fn service_provider_control_rejects_team_enforced() {
+        let (_dir, control, _store) = shared_control_with_profiles(
+            vec![stub_profile("default", "stub", &["stub"])],
+            true,
+        )
+        .await;
+        let adapter = ServiceWorkbenchProviderControl::new(control);
+        let error = adapter
+            .get_provider_status()
+            .await
+            .expect_err("team enforced must fail closed");
+        assert!(matches!(error, WorkbenchProviderControlError::Forbidden));
     }
 }

@@ -788,7 +788,7 @@ pub(super) fn resolved_status_from_provider_profile(
     }
 }
 
-pub(super) fn provider_profile_from_json(value: &str) -> Result<ProviderProfile> {
+pub(crate) fn provider_profile_from_json(value: &str) -> Result<ProviderProfile> {
     let value: serde_json::Value = serde_json::from_str(value)?;
     let profile_name = string_field(&value, "profile_name")?;
     let provider = string_field(&value, "provider")?;
@@ -1090,17 +1090,6 @@ pub(super) fn map_provider_status_snapshot(
         latest_provider_error_category: String::new(),
         latest_provider_error_message: String::new(),
     }
-}
-
-pub(super) async fn map_provider_profile_snapshots_with_latest(
-    store: &SqliteRuntimeStateStore,
-    profiles: &[ProviderProfile],
-) -> Result<Vec<ProtoProviderProfileSnapshot>> {
-    let mut snapshots = Vec::with_capacity(profiles.len());
-    for profile in profiles {
-        snapshots.push(map_provider_profile_snapshot_with_latest(store, profile).await?);
-    }
-    Ok(snapshots)
 }
 
 pub(super) async fn map_provider_profile_snapshot_with_latest(
