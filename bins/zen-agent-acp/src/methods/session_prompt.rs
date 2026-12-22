@@ -710,6 +710,21 @@ async fn process_event(
                 .await?;
             Ok(None)
         }
+        MappedZenEvent::ProcessProgress { projection, .. }
+        | MappedZenEvent::ProcessFinished { projection, .. } => {
+            let content = ContentBlock::Text(TextContent::new(projection.summary.clone()));
+            let meta = serde_json::Map::from_iter([(
+                "zen.process.event".to_owned(),
+                serde_json::json!(projection),
+            )]);
+            updates
+                .send_update_acked(
+                    acp_session_id,
+                    SessionUpdate::AgentThoughtChunk(ContentChunk::new(content).meta(meta)),
+                )
+                .await?;
+            Ok(None)
+        }
         MappedZenEvent::Ignored { reason, .. } => {
             if reason == crate::map::events::EventIgnoreReason::WrongTurn {
                 registry.record_wrong_turn().await;
