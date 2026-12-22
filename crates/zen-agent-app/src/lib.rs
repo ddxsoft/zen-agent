@@ -292,6 +292,10 @@ pub fn estimate_messages_units_for_test(messages: &[zen_agent_domain::ModelMessa
 pub use app::composition::boundaries::model::load_model_loop_events_from_store_for_test;
 pub use app::composition::{RuntimeArchitectureSnapshot, RuntimeOptionsSnapshot};
 pub use app::runtime::{ExecPolicyFamilySummary, ExecPolicyInspectionSummary};
+pub use app::workspace_readonly_browser::{
+    ListWorkspaceFilesInput, ReadWorkspaceFileInput, WorkspaceBrowserError, WorkspaceFileEntry,
+    WorkspaceFileList, WorkspaceFileSlice, WORKSPACE_FILE_CONTENT_TRUST,
+};
 #[cfg(any(test, feature = "test-support"))]
 #[doc(hidden)]
 pub use app::constrained_process_descriptor::{

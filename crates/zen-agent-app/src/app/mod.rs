@@ -35,3 +35,4 @@ pub mod test_builders;
 pub mod test_support;
 pub mod tool_hooks;
 pub mod wiring;
+pub(crate) mod workspace_readonly_browser;

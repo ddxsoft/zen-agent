@@ -1057,6 +1057,66 @@ impl ZenAgentApp {
             .await
     }
 
+    pub async fn list_session_workspace_files(
+        &self,
+        input: crate::app::workspace_readonly_browser::ListWorkspaceFilesInput,
+    ) -> Result<
+        crate::app::workspace_readonly_browser::WorkspaceFileList,
+        crate::app::workspace_readonly_browser::WorkspaceBrowserError,
+    > {
+        use crate::app::workspace_readonly_browser::{
+            list_workspace_files, WorkspaceBrowserError,
+        };
+        if self.architecture().options().team_enforced {
+            return Err(WorkspaceBrowserError::Forbidden);
+        }
+        let session = self
+            .session()
+            .get_session(input.session_id)
+            .await
+            .map_err(|_| WorkspaceBrowserError::Unavailable)?
+            .ok_or(WorkspaceBrowserError::NotFound)?;
+        let root = std::fs::canonicalize(&session.authorization_root)
+            .map_err(|_| WorkspaceBrowserError::NotFound)?;
+        let path = input.path;
+        let depth = input.depth;
+        let limit = input.limit;
+        tokio::task::spawn_blocking(move || list_workspace_files(&root, &path, depth, limit))
+            .await
+            .map_err(|_| WorkspaceBrowserError::Unavailable)?
+    }
+
+    pub async fn read_session_workspace_file(
+        &self,
+        input: crate::app::workspace_readonly_browser::ReadWorkspaceFileInput,
+    ) -> Result<
+        crate::app::workspace_readonly_browser::WorkspaceFileSlice,
+        crate::app::workspace_readonly_browser::WorkspaceBrowserError,
+    > {
+        use crate::app::workspace_readonly_browser::{
+            read_workspace_file_slice, WorkspaceBrowserError,
+        };
+        if self.architecture().options().team_enforced {
+            return Err(WorkspaceBrowserError::Forbidden);
+        }
+        let session = self
+            .session()
+            .get_session(input.session_id)
+            .await
+            .map_err(|_| WorkspaceBrowserError::Unavailable)?
+            .ok_or(WorkspaceBrowserError::NotFound)?;
+        let root = std::fs::canonicalize(&session.authorization_root)
+            .map_err(|_| WorkspaceBrowserError::NotFound)?;
+        let path = input.path;
+        let offset_bytes = input.offset_bytes;
+        let limit_bytes = input.limit_bytes;
+        tokio::task::spawn_blocking(move || {
+            read_workspace_file_slice(&root, &path, offset_bytes, limit_bytes)
+        })
+        .await
+        .map_err(|_| WorkspaceBrowserError::Unavailable)?
+    }
+
     pub async fn get_readiness(
         &self,
         request: crate::ReadinessRequest,
