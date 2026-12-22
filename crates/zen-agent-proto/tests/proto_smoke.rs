@@ -736,6 +736,10 @@ fn skill_catalog_proto_constructs_read_only_projection() {
             relative_package_path: "skills/demo".to_owned(),
         }],
         human_summary: "Demo is ready to use.".to_owned(),
+        package_version: Some("1.2.3".to_owned()),
+        manifest_sha256: None,
+        stages: vec!["review".to_owned()],
+        exclusive_group: None,
     };
 
     let projection = SkillCatalogProjectionSnapshot {

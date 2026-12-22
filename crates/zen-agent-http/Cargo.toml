@@ -103,3 +103,7 @@ required-features = ["personal-http"]
 [[test]]
 name = "v0311_workbench_e2e"
 required-features = ["personal-http"]
+
+[[test]]
+name = "v0313_workbench_parity_e2e"
+required-features = ["personal-http"]

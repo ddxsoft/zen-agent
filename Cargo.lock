@@ -6033,6 +6033,7 @@ dependencies = [
  "url",
  "uuid",
  "zen-agent-client",
+ "zen-agent-domain",
  "zen-agent-service",
 ]
 

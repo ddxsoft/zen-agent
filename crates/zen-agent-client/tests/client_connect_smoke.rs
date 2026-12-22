@@ -1251,6 +1251,10 @@ fn skill_catalog_entry_fixture() -> SkillCatalogEntry {
         next_action: "skill.catalog.use_active_version".to_owned(),
         shadowed_sources: Vec::new(),
         human_summary: "Demo is ready to use.".to_owned(),
+        package_version: Some("1.2.3".to_owned()),
+        manifest_sha256: Some("sha256:manifest".to_owned()),
+        stages: vec!["review".to_owned()],
+        exclusive_group: Some("workflow".to_owned()),
     }
 }
 
