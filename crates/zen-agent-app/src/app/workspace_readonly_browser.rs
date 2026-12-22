@@ -434,7 +434,6 @@ pub(crate) fn read_workspace_file_slice(
         let mut extra = vec![0u8; need];
         let extra_filled = read_into(&mut file, &mut extra)?;
         if extra_filled == 0 {
-            eof_after_read = true;
             break;
         }
         buf.extend_from_slice(&extra[..extra_filled]);
