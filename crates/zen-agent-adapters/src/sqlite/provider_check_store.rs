@@ -1,3 +1,5 @@
+use std::collections::{BTreeMap, HashSet};
+
 use anyhow::{anyhow, Result};
 use async_trait::async_trait;
 use sqlx::Row;
@@ -87,6 +89,47 @@ impl ProviderCheckStorePort for SqliteRuntimeStateStore {
         .await?;
 
         row.map(map_provider_check_evidence_row).transpose()
+    }
+
+    async fn latest_provider_check_evidence_batch(
+        &self,
+        profile_names: &[String],
+    ) -> Result<BTreeMap<String, ProviderCheckEvidence>> {
+        if profile_names.is_empty() {
+            return Ok(BTreeMap::new());
+        }
+        let requested: HashSet<&str> = profile_names.iter().map(String::as_str).collect();
+        let rows = sqlx::query(
+            r#"
+            SELECT provider, provider_family, profile_name, profile_id, active_model,
+                   api_format, api_version, base_url_host_summary, transport,
+                   credential_ref, trust_state, endpoint_posture, redaction_marker,
+                   checked_at, status, reason_code, message
+            FROM (
+                SELECT provider, provider_family, profile_name, profile_id, active_model,
+                       api_format, api_version, base_url_host_summary, transport,
+                       credential_ref, trust_state, endpoint_posture, redaction_marker,
+                       checked_at, status, reason_code, message,
+                       ROW_NUMBER() OVER (
+                           PARTITION BY profile_name
+                           ORDER BY checked_at DESC, id DESC
+                       ) AS rn
+                FROM provider_check_evidence
+            )
+            WHERE rn = 1
+            "#,
+        )
+        .fetch_all(&self.pool)
+        .await?;
+
+        let mut results = BTreeMap::new();
+        for row in rows {
+            let evidence = map_provider_check_evidence_row(row)?;
+            if requested.contains(evidence.profile_name.as_str()) {
+                results.insert(evidence.profile_name.clone(), evidence);
+            }
+        }
+        Ok(results)
     }
 }
 

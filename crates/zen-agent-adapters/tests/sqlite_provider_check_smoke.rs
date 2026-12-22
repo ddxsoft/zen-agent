@@ -49,6 +49,20 @@ async fn sqlite_provider_check_store_persists_latest_redacted_evidence_by_profil
     assert_eq!(backup.status, "blocked");
     assert_eq!(backup.profile_name, "anthropic-backup");
 
+    let batch = store
+        .latest_provider_check_evidence_batch(&[
+            "anthropic-runtime".to_owned(),
+            "anthropic-backup".to_owned(),
+            "missing-profile".to_owned(),
+        ])
+        .await?;
+    assert_eq!(batch.len(), 2);
+    assert_eq!(batch["anthropic-runtime"].status, "ready");
+    assert_eq!(batch["anthropic-runtime"].checked_at, "2026-05-28T00:01:00Z");
+    assert_eq!(batch["anthropic-backup"].status, "blocked");
+    assert!(!batch.contains_key("missing-profile"));
+    assert!(store.latest_provider_check_evidence_batch(&[]).await?.is_empty());
+
     let serialized = serde_json::to_string(&latest)?;
     assert!(serialized.contains("ZEN_AGENT_TEST_ANTHROPIC_API_KEY"));
     assert!(!serialized.contains("sk-ant"));

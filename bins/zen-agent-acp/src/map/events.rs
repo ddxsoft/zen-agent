@@ -488,6 +488,10 @@ struct ProgramRunFinishedWire {
     program_id: String,
     #[serde(default)]
     run_id: String,
+    #[serde(default)]
+    execution_id: Option<String>,
+    #[serde(default)]
+    handle_id: Option<String>,
     outcome: String,
     #[serde(default)]
     reason_code: Option<String>,
@@ -611,10 +615,14 @@ fn map_program_run_finished(event: &RuntimeEventSnapshot) -> MappedZenEvent {
     let program_id = bounded_field(&wire.program_id);
     let run_id = bounded_field(&wire.run_id);
     let outcome = bounded_field(&wire.outcome);
-    let summary = bounded_summary(&format!(
-        "program {program_id} finished outcome={outcome} exit_code={:?} wakeup={:?}",
-        wire.exit_code, wire.wakeup_disposition
-    ));
+    let mut summary = format!("program {program_id} finished outcome={outcome}");
+    if let Some(exit_code) = wire.exit_code {
+        summary.push_str(&format!(" exit_code={exit_code}"));
+    }
+    if let Some(wakeup) = wire.wakeup_disposition.as_deref() {
+        summary.push_str(&format!(" wakeup={wakeup}"));
+    }
+    let summary = bounded_summary(&summary);
     MappedZenEvent::ProcessFinished {
         sequence: event.sequence_no,
         projection: ProcessEventProjection {
@@ -623,6 +631,8 @@ fn map_program_run_finished(event: &RuntimeEventSnapshot) -> MappedZenEvent {
             meta: ProcessEventMeta {
                 program_id: Some(program_id),
                 run_id: Some(run_id),
+                execution_id: bounded_optional_field(wire.execution_id),
+                handle_id: bounded_optional_field(wire.handle_id),
                 outcome: Some(outcome),
                 reason_code: bounded_optional_field(wire.reason_code),
                 exit_code: wire.exit_code,
@@ -641,10 +651,21 @@ fn map_shell_run_started(event: &RuntimeEventSnapshot) -> MappedZenEvent {
     };
     let command_preview = truncate_utf8_bytes(&wire.command_preview, PROCESS_EVENT_SUMMARY_MAX_BYTES);
     let cwd_relative = bounded_field(&wire.cwd_relative);
-    let summary = bounded_summary(&format!(
-        "shell started: {command_preview} (cwd: {cwd_relative}, timeout: {:?}s)",
-        wire.timeout_secs
-    ));
+    let mut details = Vec::new();
+    if !cwd_relative.is_empty() {
+        details.push(format!("cwd: {cwd_relative}"));
+    }
+    if let Some(timeout_secs) = wire.timeout_secs {
+        details.push(format!("timeout: {timeout_secs}s"));
+    }
+    let summary = if details.is_empty() {
+        bounded_summary(&format!("shell started: {command_preview}"))
+    } else {
+        bounded_summary(&format!(
+            "shell started: {command_preview} ({})",
+            details.join(", ")
+        ))
+    };
     MappedZenEvent::ProcessProgress {
         sequence: event.sequence_no,
         projection: ProcessEventProjection {
@@ -693,10 +714,15 @@ fn map_shell_run_finished(event: &RuntimeEventSnapshot) -> MappedZenEvent {
         return ignored(event, EventIgnoreReason::UnsupportedProjection);
     };
     let status = bounded_field(&wire.status);
-    let summary = bounded_summary(&format!(
-        "shell finished status={status} exit_code={:?} elapsed_ms={} wakeup={:?}",
-        wire.exit_code, wire.elapsed_ms, wire.wakeup_disposition
-    ));
+    let mut summary = format!("shell finished status={status}");
+    if let Some(exit_code) = wire.exit_code {
+        summary.push_str(&format!(" exit_code={exit_code}"));
+    }
+    summary.push_str(&format!(" elapsed_ms={}", wire.elapsed_ms));
+    if let Some(wakeup) = wire.wakeup_disposition.as_deref() {
+        summary.push_str(&format!(" wakeup={wakeup}"));
+    }
+    let summary = bounded_summary(&summary);
     MappedZenEvent::ProcessFinished {
         sequence: event.sequence_no,
         projection: ProcessEventProjection {
@@ -924,6 +950,7 @@ mod tests {
                 "program.run.finished",
                 json!({
                     "execution_id": "exec-1",
+                    "handle_id": "prog_1",
                     "run_id": "run-1",
                     "program_id": "demo-program",
                     "outcome": "succeeded",
@@ -946,12 +973,18 @@ mod tests {
         assert_eq!(projection.event_type, "program.run.finished");
         assert_eq!(projection.meta.program_id.as_deref(), Some("demo-program"));
         assert_eq!(projection.meta.run_id.as_deref(), Some("run-1"));
+        assert_eq!(projection.meta.execution_id.as_deref(), Some("exec-1"));
+        assert_eq!(projection.meta.handle_id.as_deref(), Some("prog_1"));
         assert_eq!(projection.meta.outcome.as_deref(), Some("succeeded"));
         assert_eq!(projection.meta.reason_code.as_deref(), Some("ok"));
         assert_eq!(projection.meta.exit_code, Some(0));
         assert_eq!(projection.meta.elapsed_ms, Some(1000));
         assert_eq!(projection.meta.wakeup_disposition.as_deref(), Some("inline"));
         assert_eq!(projection.meta.artifact_id.as_deref(), Some("run_run-1"));
+        assert!(projection.summary.contains("exit_code=0"), "{}", projection.summary);
+        assert!(projection.summary.contains("wakeup=inline"), "{}", projection.summary);
+        assert!(!projection.summary.contains("Some("), "{}", projection.summary);
+        assert!(!projection.summary.contains("None"), "{}", projection.summary);
 
         let started = map_zen_event(
             &event(
@@ -981,6 +1014,29 @@ mod tests {
         assert_eq!(projection.meta.timeout_secs, Some(300));
         assert_eq!(projection.meta.classification.as_deref(), Some("read"));
         assert_eq!(projection.meta.handle_id.as_deref(), Some("sh_2"));
+        assert!(projection.summary.contains("timeout: 300s"), "{}", projection.summary);
+        assert!(!projection.summary.contains("Some("), "{}", projection.summary);
+        assert!(!projection.summary.contains("None"), "{}", projection.summary);
+
+        let started_no_timeout = map_zen_event(
+            &event(
+                "shell.run.started",
+                json!({
+                    "command_preview": "echo hi",
+                    "cwd_relative": "."
+                }),
+            ),
+            "turn-1",
+        )
+        .expect("shell started without timeout maps");
+        let MappedZenEvent::ProcessProgress {
+            projection: no_timeout_proj,
+            ..
+        } = started_no_timeout
+        else {
+            panic!("expected ProcessProgress");
+        };
+        assert!(!no_timeout_proj.summary.contains("None"), "{}", no_timeout_proj.summary);
 
         let shell_progress = map_zen_event(
             &event(
@@ -1039,6 +1095,10 @@ mod tests {
         assert_eq!(projection.meta.elapsed_ms, Some(900));
         assert_eq!(projection.meta.artifact_id.as_deref(), Some("shell_sh_2"));
         assert_eq!(projection.meta.wakeup_disposition.as_deref(), Some("notified"));
+        assert!(projection.summary.contains("exit_code=0"), "{}", projection.summary);
+        assert!(projection.summary.contains("wakeup=notified"), "{}", projection.summary);
+        assert!(!projection.summary.contains("Some("), "{}", projection.summary);
+        assert!(!projection.summary.contains("None"), "{}", projection.summary);
 
         let long_line = "中".repeat(1000);
         let long = map_zen_event(

@@ -370,7 +370,7 @@ pub struct ControlPlaneGrpc {
     compatibility: CompatibilityAppService<StaticCompatibilityCatalog>,
     provider_state: SwitchableChatModel,
     provider_profiles: SqliteRuntimeStateStore,
-    provider_switch_lock: Arc<tokio::sync::Mutex<()>>,
+    provider_switch_lock: Arc<tokio::sync::RwLock<()>>,
     web_result_cache: Option<Arc<zen_agent_adapters::SqliteWebResultCache>>,
     provider_credential_env_keys: Arc<BTreeMap<String, String>>,
     zenkb_authorizations: zen_agent_adapters::ZenKbProfileAuthorizations,
@@ -455,7 +455,7 @@ pub(crate) struct SharedProviderProfileSwitchOutcome {
 
 #[derive(Clone)]
 pub(crate) struct SharedProviderControl {
-    switch_lock: Arc<tokio::sync::Mutex<()>>,
+    switch_lock: Arc<tokio::sync::RwLock<()>>,
     provider_state: SwitchableChatModel,
     provider_profiles: SqliteRuntimeStateStore,
     team_enforced: bool,
@@ -464,7 +464,7 @@ pub(crate) struct SharedProviderControl {
 #[cfg_attr(not(feature = "edition-personal"), allow(dead_code))]
 impl SharedProviderControl {
     pub(crate) fn new(
-        switch_lock: Arc<tokio::sync::Mutex<()>>,
+        switch_lock: Arc<tokio::sync::RwLock<()>>,
         provider_state: SwitchableChatModel,
         provider_profiles: SqliteRuntimeStateStore,
         team_enforced: bool,
@@ -539,7 +539,7 @@ impl SharedProviderControl {
     pub(crate) async fn status_snapshot(
         &self,
     ) -> Result<ProviderStatusSnapshot, ProviderControlError> {
-        let _guard = self.switch_lock.lock().await;
+        let _guard = self.switch_lock.read().await;
         let (profile, mut status) = self.active_status_and_profile().await?;
         apply_service_reliability_timeouts(&mut status, &self.provider_state.reliability);
         let runtime_implementation = self.runtime_implementation()?;
@@ -561,7 +561,7 @@ impl SharedProviderControl {
     pub(crate) async fn provider_status_view(
         &self,
     ) -> Result<SharedProviderStatusView, ProviderControlError> {
-        let _guard = self.switch_lock.lock().await;
+        let _guard = self.switch_lock.read().await;
         let (profile, mut status) = self.active_status_and_profile().await?;
         apply_service_reliability_timeouts(&mut status, &self.provider_state.reliability);
         let runtime_implementation = self.runtime_implementation()?;
@@ -585,7 +585,7 @@ impl SharedProviderControl {
     pub(crate) async fn list_models(
         &self,
     ) -> Result<SharedProviderModelsView, ProviderControlError> {
-        let _guard = self.switch_lock.lock().await;
+        let _guard = self.switch_lock.read().await;
         let (_, status) = self.active_status_and_profile().await?;
         Ok(SharedProviderModelsView {
             active_model: status.active_model,
@@ -617,7 +617,7 @@ impl SharedProviderControl {
         &self,
         requested_model: &str,
     ) -> Result<SharedProviderModelSwitchOutcome, ProviderControlError> {
-        let _guard = self.switch_lock.lock().await;
+        let _guard = self.switch_lock.write().await;
         let (current_profile, current_status) = self.active_status_and_profile().await?;
         let selected = current_status
             .models
@@ -625,6 +625,12 @@ impl SharedProviderControl {
             .find(|entry| entry.model == requested_model)
             .cloned()
             .ok_or_else(|| {
+                tracing::warn!(
+                    provider = %current_status.provider,
+                    requested_model = %requested_model,
+                    reason_code = "provider.model_not_configured",
+                    "rejected provider model switch"
+                );
                 ProviderControlError::InvalidInput("requested model is not configured".to_owned())
             })?;
         let previous_model = current_status.active_model.clone();
@@ -640,8 +646,16 @@ impl SharedProviderControl {
             resolve_switched_provider_status(&current_status, &selected)
         };
         apply_service_reliability_timeouts(&mut next_status, &self.provider_state.reliability);
-        let next_model = build_chat_model_from_provider_status(&next_status)
-            .map_err(ProviderControlError::Build)?;
+        let next_model = build_chat_model_from_provider_status(&next_status).map_err(|error| {
+            tracing::warn!(
+                provider = %next_status.provider,
+                previous_model = %previous_model,
+                requested_model = %requested_model,
+                reason_code = "provider.model_build_failed",
+                "provider model switch failed before persisting"
+            );
+            ProviderControlError::Build(error)
+        })?;
         let runtime_implementation = next_model.implementation_label().to_owned();
         if let Some(profile) = &current_profile {
             self.provider_profiles
@@ -651,9 +665,15 @@ impl SharedProviderControl {
                 })
                 .await
                 .map_err(|error| {
-                    ProviderControlError::InvalidInput(format!(
-                        "requested model is not configured: {error}"
-                    ))
+                    tracing::warn!(
+                        provider = %next_status.provider,
+                        profile_name = %profile.profile_name.as_str(),
+                        previous_model = %previous_model,
+                        requested_model = %requested_model,
+                        reason_code = "provider.model_persist_failed",
+                        "failed to persist provider model switch"
+                    );
+                    ProviderControlError::Internal(error)
                 })?
                 .ok_or_else(|| {
                     ProviderControlError::NotFound("active provider profile not found".to_owned())
@@ -663,6 +683,14 @@ impl SharedProviderControl {
         let active_profile_name = current_profile
             .as_ref()
             .map(|profile| profile.profile_name.as_str().to_owned());
+        tracing::info!(
+            provider = %next_status.provider,
+            profile_name = active_profile_name.as_deref().unwrap_or(""),
+            previous_model = %previous_model,
+            active_model = %next_status.active_model,
+            runtime_implementation = %runtime_implementation,
+            "switched active provider model"
+        );
         let latest_check_status = match &active_profile_name {
             Some(profile_name) => self
                 .provider_profiles
@@ -691,7 +719,7 @@ impl SharedProviderControl {
     pub(crate) async fn list_provider_profiles(
         &self,
     ) -> Result<SharedProviderProfilesView, ProviderControlError> {
-        let _guard = self.switch_lock.lock().await;
+        let _guard = self.switch_lock.read().await;
         let profiles = self
             .provider_profiles
             .list_provider_profiles()
@@ -703,14 +731,19 @@ impl SharedProviderControl {
             .await
             .map_err(ProviderControlError::Internal)?
             .map(|profile| profile.profile_name.as_str().to_owned());
+        let profile_names: Vec<String> = profiles
+            .iter()
+            .map(|profile| profile.profile_name.as_str().to_owned())
+            .collect();
+        let latest_checks = self
+            .provider_profiles
+            .latest_provider_check_evidence_batch(&profile_names)
+            .await
+            .map_err(ProviderControlError::Internal)?;
         let mut views = Vec::with_capacity(profiles.len());
         let mut snapshots = Vec::with_capacity(profiles.len());
         for profile in &profiles {
-            let latest_check = self
-                .provider_profiles
-                .latest_provider_check_evidence(profile.profile_name.as_str())
-                .await
-                .map_err(ProviderControlError::Internal)?;
+            let latest_check = latest_checks.get(profile.profile_name.as_str());
             views.push(SharedProviderProfileView {
                 profile_name: profile.profile_name.as_str().to_owned(),
                 provider: profile.provider.clone(),
@@ -718,11 +751,9 @@ impl SharedProviderControl {
                 base_url: profile.base_url.clone(),
                 model_count: profile.allowed_models.len(),
                 latest_check_status: latest_check
-                    .as_ref()
                     .map(|check| check.status.as_str().to_owned()),
             });
             let latest_snapshot = latest_check
-                .as_ref()
                 .map(|evidence| zen_agent_app::snapshot_from_evidence(evidence.clone()))
                 .map(map_provider_check_evidence_snapshot);
             snapshots.push(map_provider_profile_snapshot(profile, latest_snapshot));
@@ -738,7 +769,7 @@ impl SharedProviderControl {
         &self,
         profile_json: &str,
     ) -> Result<ProtoProviderProfileSnapshot, ProviderControlError> {
-        let _guard = self.switch_lock.lock().await;
+        let _guard = self.switch_lock.write().await;
         let profile = provider_profile_from_json(profile_json)
             .map_err(|error| ProviderControlError::InvalidInput(error.to_string()))?;
         let profile = self
@@ -762,7 +793,7 @@ impl SharedProviderControl {
         &self,
         profile_name: &str,
     ) -> Result<SharedProviderProfileSwitchOutcome, ProviderControlError> {
-        let _guard = self.switch_lock.lock().await;
+        let _guard = self.switch_lock.write().await;
         let parsed = ProviderProfileName::new(profile_name.to_owned())
             .map_err(|error| ProviderControlError::InvalidInput(error.to_string()))?;
         let previous_profile_name = self
@@ -776,21 +807,51 @@ impl SharedProviderControl {
             .get_provider_profile_by_name(&parsed)
             .await
             .map_err(ProviderControlError::Internal)?
-            .ok_or_else(|| ProviderControlError::NotFound("provider profile not found".to_owned()))?;
+            .ok_or_else(|| {
+                tracing::warn!(
+                    profile_name = %parsed.as_str(),
+                    reason_code = "provider.profile_not_found",
+                    "rejected provider profile switch"
+                );
+                ProviderControlError::NotFound("provider profile not found".to_owned())
+            })?;
         let mut next_status = resolved_status_from_provider_profile(&target);
         apply_service_reliability_timeouts(&mut next_status, &self.provider_state.reliability);
-        let next_model = build_chat_model_from_provider_status(&next_status)
-            .map_err(ProviderControlError::Build)?;
+        let next_model = build_chat_model_from_provider_status(&next_status).map_err(|error| {
+            tracing::warn!(
+                provider = %next_status.provider,
+                profile_name = %parsed.as_str(),
+                reason_code = "provider.profile_build_failed",
+                "provider profile switch failed before persisting"
+            );
+            ProviderControlError::Build(error)
+        })?;
         let runtime_implementation = next_model.implementation_label().to_owned();
         let switched = self
             .provider_profiles
             .switch_active_provider_profile(SwitchActiveProfileRequest {
-                profile_name: parsed,
+                profile_name: parsed.clone(),
             })
             .await
-            .map_err(ProviderControlError::Internal)?
+            .map_err(|error| {
+                tracing::warn!(
+                    provider = %next_status.provider,
+                    profile_name = %parsed.as_str(),
+                    reason_code = "provider.profile_persist_failed",
+                    "failed to persist provider profile switch"
+                );
+                ProviderControlError::Internal(error)
+            })?
             .ok_or_else(|| ProviderControlError::NotFound("provider profile not found".to_owned()))?;
         self.install_model(next_model, next_status.clone())?;
+        tracing::info!(
+            provider = %next_status.provider,
+            previous_profile_name = previous_profile_name.as_deref().unwrap_or(""),
+            profile_name = %switched.profile_name.as_str(),
+            active_model = %next_status.active_model,
+            runtime_implementation = %runtime_implementation,
+            "switched active provider profile"
+        );
         let latest_check = self
             .provider_profiles
             .latest_provider_check_evidence(switched.profile_name.as_str())
@@ -1699,7 +1760,7 @@ impl ControlPlaneGrpc {
             compatibility: CompatibilityAppService::new(StaticCompatibilityCatalog::for_p5_m4()),
             provider_state,
             provider_profiles,
-            provider_switch_lock: Arc::new(tokio::sync::Mutex::new(())),
+            provider_switch_lock: Arc::new(tokio::sync::RwLock::new(())),
             web_result_cache,
             zenkb_authorizations,
             channel_delivery_ticker_enabled: config.channel_delivery_ticker_enabled,

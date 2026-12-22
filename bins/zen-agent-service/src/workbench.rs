@@ -704,7 +704,7 @@ mod provider_control_tests {
             config.reliability().clone(),
         );
         let control = SharedProviderControl::new(
-            Arc::new(tokio::sync::Mutex::new(())),
+            Arc::new(tokio::sync::RwLock::new(())),
             provider_state,
             store.clone(),
             team_enforced,
@@ -993,5 +993,88 @@ mod provider_control_tests {
             .await
             .expect_err("team enforced must fail closed");
         assert!(matches!(error, WorkbenchProviderControlError::Forbidden));
+    }
+
+    #[tokio::test]
+    async fn service_provider_control_allows_concurrent_reads_and_maps_db_failure_to_unavailable() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let database = dir.path().join("provider-db-err.sqlite3");
+        let database_url = format!("sqlite://{}", database.to_string_lossy().replace('\\', "/"));
+        let store = SqliteRuntimeStateStore::connect(&database_url)
+            .await
+            .expect("runtime store");
+        for profile in [
+            stub_profile("default", "stub", &["stub", "stub-alt"]),
+            stub_profile("backup", "backup-model", &["backup-model"]),
+        ] {
+            let profile = crate::grpc::provider_profile_from_json(&profile.to_string())
+                .expect("profile json");
+            store
+                .upsert_provider_profile(profile)
+                .await
+                .expect("upsert profile");
+        }
+        let config = ResolvedChatModelConfig::stub_default();
+        let provider_state = SwitchableChatModel::new(
+            ConfiguredChatModel::Stub(StubChatModel),
+            config.provider_status(),
+            config.reliability().clone(),
+        );
+        let control = SharedProviderControl::new(
+            Arc::new(tokio::sync::RwLock::new(())),
+            provider_state,
+            store.clone(),
+            false,
+        );
+        let adapter = ServiceWorkbenchProviderControl::new(control.clone());
+
+        let (status, models, profiles) = tokio::join!(
+            adapter.get_provider_status(),
+            adapter.list_models(),
+            adapter.list_provider_profiles(),
+        );
+        assert_eq!(status.expect("status").active_model, "stub");
+        assert_eq!(models.expect("models").models.len(), 2);
+        assert_eq!(profiles.expect("profiles").profiles.len(), 2);
+
+        let options = sqlx::sqlite::SqliteConnectOptions::new().filename(&database);
+        let pool = sqlx::SqlitePool::connect_with(options)
+            .await
+            .expect("sqlite pool");
+        sqlx::query(
+            "CREATE TRIGGER fail_provider_update BEFORE UPDATE ON provider_profiles \
+             BEGIN SELECT RAISE(ABORT, 'simulated db write failure'); END;",
+        )
+        .execute(&pool)
+        .await
+        .expect("create trigger");
+        pool.close().await;
+
+        let error = adapter
+            .switch_model("stub-alt")
+            .await
+            .expect_err("db write failure must return error");
+        assert_eq!(
+            error,
+            WorkbenchProviderControlError::Unavailable,
+            "db failure must map to Unavailable, not InvalidInput"
+        );
+        assert_eq!(
+            store
+                .get_active_provider_profile()
+                .await
+                .expect("active profile")
+                .expect("profile")
+                .active_model,
+            "stub"
+        );
+        assert_eq!(
+            control
+                .provider_status_view()
+                .await
+                .expect("memory status")
+                .active_model,
+            "stub"
+        );
     }
 }

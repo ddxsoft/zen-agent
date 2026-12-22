@@ -247,6 +247,17 @@ pub fn is_symlink_or_reparse_metadata(meta: &std::fs::Metadata) -> bool {
     program_output_artifact_store::is_symlink_or_reparse(meta)
 }
 #[cfg(feature = "core-runtime")]
+pub fn open_readonly_file_nofollow(path: &std::path::Path) -> std::io::Result<std::fs::File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC);
+    }
+    options.open(path)
+}
+#[cfg(feature = "core-runtime")]
 pub use sandbox::docker::{
     activate_prepared_docker_one_shot, activate_prepared_docker_process_session,
     build_docker_create_invocation, build_docker_invocation, build_docker_start_invocation,

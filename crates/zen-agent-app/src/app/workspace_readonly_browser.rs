@@ -138,9 +138,6 @@ pub(crate) fn validate_browser_relative_path(raw: &str) -> Result<(), WorkspaceB
         {
             return Err(WorkspaceBrowserError::InvalidInput);
         }
-        if is_noise_dir(part) {
-            return Err(WorkspaceBrowserError::InvalidInput);
-        }
     }
     if components > 128 {
         return Err(WorkspaceBrowserError::InvalidInput);
@@ -197,6 +194,9 @@ fn resolve_workspace_path(
             };
             if zen_agent_adapters::is_symlink_or_reparse_metadata(&metadata) {
                 return Err(WorkspaceBrowserError::PathForbidden);
+            }
+            if metadata.is_dir() && is_noise_dir(part) {
+                return Err(WorkspaceBrowserError::InvalidInput);
             }
         }
     }
@@ -265,44 +265,7 @@ pub(crate) fn list_workspace_files(
         if level > depth {
             continue;
         }
-        let Ok(read_dir) = std::fs::read_dir(&dir) else {
-            continue;
-        };
-        let mut children: Vec<(String, std::fs::Metadata)> = Vec::new();
-        for item in read_dir {
-            let Ok(item) = item else {
-                continue;
-            };
-            let Some(name) = item.file_name().to_str().map(str::to_owned) else {
-                continue;
-            };
-            if !is_valid_entry_name(&name) {
-                continue;
-            }
-            let Ok(meta) = std::fs::symlink_metadata(item.path()) else {
-                continue;
-            };
-            if zen_agent_adapters::is_symlink_or_reparse_metadata(&meta) {
-                continue;
-            }
-            if !meta.is_dir() && !meta.is_file() {
-                continue;
-            }
-            let rel = if rel_prefix.is_empty() {
-                name.clone()
-            } else {
-                format!("{rel_prefix}/{name}")
-            };
-            if zen_agent_domain::is_sensitive_workspace_path(&rel) {
-                continue;
-            }
-            if meta.is_dir() && is_noise_dir(&name) {
-                continue;
-            }
-            children.push((name, meta));
-        }
-        children.sort_by(|left, right| left.0.cmp(&right.0));
-        for (name, meta) in children {
+        for (name, meta) in scan_directory_children(&dir, &rel_prefix) {
             let rel = if rel_prefix.is_empty() {
                 name.clone()
             } else {
@@ -462,14 +425,7 @@ pub(crate) fn read_workspace_file_slice(
     }
 
     let slice = &buf[start..];
-    let utf8 = std::str::from_utf8(slice);
-    let invalid_sequence = matches!(&utf8, Err(error) if error.error_len().is_some());
-    let valid_len = match &utf8 {
-        Ok(text) => text.len(),
-        Err(error) => error.valid_up_to(),
-    };
-    let next_offset_bytes = offset_bytes + (start + valid_len) as u64;
-    if invalid_sequence || (valid_len == 0 && next_offset_bytes <= offset_bytes) {
+    if slice.contains(&0) {
         return Ok(WorkspaceFileSlice {
             path: relative,
             binary: true,
@@ -480,14 +436,49 @@ pub(crate) fn read_workspace_file_slice(
             content: None,
         });
     }
-    let content = String::from_utf8(slice[..valid_len].to_vec())
+    let utf8 = std::str::from_utf8(slice);
+    let invalid_sequence = matches!(&utf8, Err(error) if error.error_len().is_some());
+    let valid_len = match &utf8 {
+        Ok(text) => text.len(),
+        Err(error) => error.valid_up_to(),
+    };
+    let final_len = if valid_len <= limit_bytes {
+        valid_len
+    } else {
+        let mut end = limit_bytes;
+        while end > 0 && std::str::from_utf8(&slice[..end]).is_err() {
+            end -= 1;
+        }
+        if end > 0 {
+            end
+        } else {
+            std::str::from_utf8(&slice[..valid_len])
+                .ok()
+                .and_then(|text| text.chars().next().map(char::len_utf8))
+                .unwrap_or(0)
+        }
+    };
+    let aligned_offset = offset_bytes + start as u64;
+    let next_offset_bytes = aligned_offset + final_len as u64;
+    if invalid_sequence || (final_len == 0 && next_offset_bytes <= offset_bytes) {
+        return Ok(WorkspaceFileSlice {
+            path: relative,
+            binary: true,
+            total_bytes,
+            offset_bytes,
+            next_offset_bytes: total_bytes,
+            eof: true,
+            content: None,
+        });
+    }
+    let content = String::from_utf8(slice[..final_len].to_vec())
         .map_err(|_| WorkspaceBrowserError::Unavailable)?;
     let eof = next_offset_bytes >= total_bytes;
     Ok(WorkspaceFileSlice {
         path: relative,
         binary: false,
         total_bytes,
-        offset_bytes,
+        offset_bytes: aligned_offset,
         next_offset_bytes,
         eof,
         content: Some(content),
@@ -526,9 +517,11 @@ fn open_workspace_file(path: &Path) -> Result<File, WorkspaceBrowserError> {
     if !link_metadata.is_file() {
         return Err(WorkspaceBrowserError::InvalidInput);
     }
-    let file = File::open(path).map_err(|error| {
+    let file = zen_agent_adapters::open_readonly_file_nofollow(path).map_err(|error| {
         if error.kind() == std::io::ErrorKind::NotFound {
             WorkspaceBrowserError::NotFound
+        } else if error.raw_os_error() == Some(40) || error.kind() == std::io::ErrorKind::PermissionDenied {
+            WorkspaceBrowserError::PathForbidden
         } else {
             WorkspaceBrowserError::Unavailable
         }
@@ -542,7 +535,30 @@ fn open_workspace_file(path: &Path) -> Result<File, WorkspaceBrowserError> {
     if zen_agent_adapters::is_symlink_or_reparse_metadata(&after_metadata) {
         return Err(WorkspaceBrowserError::PathForbidden);
     }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if opened.dev() != link_metadata.dev()
+            || opened.ino() != link_metadata.ino()
+            || opened.dev() != after_metadata.dev()
+            || opened.ino() != after_metadata.ino()
+        {
+            return Err(WorkspaceBrowserError::PathForbidden);
+        }
+    }
     Ok(file)
+}
+
+fn contains_ascii_case_insensitive(haystack: &[u8], needle: &[u8]) -> bool {
+    if needle.is_empty() {
+        return true;
+    }
+    if needle.len() > haystack.len() {
+        return false;
+    }
+    haystack
+        .windows(needle.len())
+        .any(|window| window.eq_ignore_ascii_case(needle))
 }
 
 fn scan_directory_children(
@@ -653,17 +669,42 @@ pub(crate) fn search_workspace_files(
             let Ok(mut file) = open_workspace_file(&dir.join(&name)) else {
                 continue;
             };
-            let mut bytes = Vec::with_capacity(read_limit as usize);
-            if (&mut file).take(read_limit).read_to_end(&mut bytes).is_err() {
+            let probe_limit = BINARY_PROBE_BYTES.min(read_limit);
+            let mut bytes = Vec::with_capacity(probe_limit as usize);
+            if (&mut file)
+                .take(probe_limit)
+                .read_to_end(&mut bytes)
+                .is_err()
+            {
                 continue;
+            }
+            let probe_len = bytes.len() as u64;
+            let probe_is_text = match std::str::from_utf8(&bytes) {
+                Ok(_) => true,
+                Err(error) => error.error_len().is_none() && probe_len < file_size,
+            };
+            if bytes.contains(&0) || !probe_is_text {
+                total_bytes_read += probe_len;
+                continue;
+            }
+            if read_limit > probe_len {
+                let extra_limit = read_limit - probe_len;
+                bytes.reserve(extra_limit as usize);
+                if (&mut file)
+                    .take(extra_limit)
+                    .read_to_end(&mut bytes)
+                    .is_err()
+                {
+                    continue;
+                }
             }
             let read_len = bytes.len() as u64;
             total_bytes_read += read_len;
-            if file_size > read_len {
-                truncated = true;
-            }
             if bytes.contains(&0) {
                 continue;
+            }
+            if file_size > read_len {
+                truncated = true;
             }
             let text = match String::from_utf8(bytes) {
                 Ok(text) => text,
@@ -682,10 +723,14 @@ pub(crate) fn search_workspace_files(
                     }
                 }
             };
+            let query_is_ascii = query.is_ascii();
+            let query_bytes = query.as_bytes();
             for (index, raw_line) in text.split('\n').enumerate() {
                 let line = raw_line.strip_suffix('\r').unwrap_or(raw_line);
                 let matched = if case_sensitive {
                     line.contains(query)
+                } else if query_is_ascii && line.is_ascii() {
+                    contains_ascii_case_insensitive(line.as_bytes(), query_bytes)
                 } else {
                     line.to_lowercase().contains(&query_lower)
                 };
@@ -855,8 +900,12 @@ mod tests {
         let mid = read_workspace_file_slice(&root, "cn.txt", 1, 1).expect("mid offset");
         assert!(!mid.binary);
         assert_eq!(mid.content.as_deref(), Some("文"));
+        assert_eq!(mid.offset_bytes, 3);
         assert_eq!(mid.next_offset_bytes, 6);
-        assert_eq!(mid.offset_bytes, 1);
+        assert_eq!(
+            mid.next_offset_bytes - mid.offset_bytes,
+            mid.content.as_deref().unwrap().len() as u64
+        );
 
         let mut binary = vec![0u8; 128];
         for (index, byte) in binary.iter_mut().enumerate().skip(100) {
@@ -1142,15 +1191,8 @@ mod tests {
     #[test]
     fn explicit_noise_directory_paths_rejected_for_list_search_and_read() {
         let (_dir, root) = fixture_root();
-        for raw in [".git", "target", "node_modules", ".dsh-target", "sub/.git"] {
-            assert!(
-                matches!(
-                    validate_browser_relative_path(raw),
-                    Err(WorkspaceBrowserError::InvalidInput)
-                ),
-                "{raw} must be rejected"
-            );
-        }
+        std::fs::write(root.join("src/target"), "regular file named target\n")
+            .expect("write regular file named target");
         assert!(matches!(
             list_workspace_files(&root, ".git", 1, 10),
             Err(WorkspaceBrowserError::InvalidInput)
@@ -1167,6 +1209,76 @@ mod tests {
             read_workspace_file_slice(&root, "target/x", 0, 1024),
             Err(WorkspaceBrowserError::InvalidInput)
         ));
+        assert!(matches!(
+            list_workspace_files(&root, "node_modules", 1, 10),
+            Err(WorkspaceBrowserError::InvalidInput)
+        ));
+        let listed = list_workspace_files(&root, "src", 2, 50).expect("list src");
+        assert!(
+            listed.entries.iter().any(|entry| entry.path == "src/target"),
+            "regular file src/target should be listed: {:?}",
+            listed.entries
+        );
+        let target_file =
+            read_workspace_file_slice(&root, "src/target", 0, 1024).expect("read src/target");
+        assert!(!target_file.binary);
+        assert_eq!(
+            target_file.content.as_deref(),
+            Some("regular file named target\n")
+        );
+    }
+
+    #[test]
+    fn read_file_enforces_tiny_limit_for_ascii_and_detects_nul_after_probe_window() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path().join("workspace");
+        std::fs::create_dir_all(&root).expect("root");
+        std::fs::write(root.join("ascii.txt"), "abcdefgh").expect("write ascii");
+
+        let one = read_workspace_file_slice(&root, "ascii.txt", 0, 1).expect("limit 1");
+        assert!(!one.binary);
+        assert_eq!(one.offset_bytes, 0);
+        assert_eq!(one.content.as_deref(), Some("a"));
+        assert_eq!(one.next_offset_bytes, 1);
+        assert!(!one.eof);
+
+        let two = read_workspace_file_slice(&root, "ascii.txt", 1, 2).expect("limit 2");
+        assert!(!two.binary);
+        assert_eq!(two.offset_bytes, 1);
+        assert_eq!(two.content.as_deref(), Some("bc"));
+        assert_eq!(two.next_offset_bytes, 3);
+        assert!(!two.eof);
+
+        let mut late_nul = vec![b'a'; 9000];
+        late_nul.push(0);
+        late_nul.extend_from_slice(b"after-nul");
+        std::fs::write(root.join("late_nul.bin"), &late_nul).expect("write late nul");
+        let slice = read_workspace_file_slice(&root, "late_nul.bin", 9000, 16).expect("slice");
+        assert!(slice.binary, "NUL byte after probe window must be binary: {slice:?}");
+        assert_eq!(slice.content, None);
+        assert!(slice.eof);
+    }
+
+    #[test]
+    fn search_skips_oversized_binary_without_setting_truncated_or_exhausting_budget() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path().join("workspace");
+        std::fs::create_dir_all(&root).expect("root");
+        let mut blob = vec![0u8; 1536 * 1024];
+        blob[100..117].copy_from_slice(b"ASCII_CASE_NEEDLE");
+        for index in 0..17 {
+            std::fs::write(root.join(format!("a_blob_{index:02}.bin")), &blob)
+                .expect("write binary blob");
+        }
+        std::fs::write(root.join("z_needle.txt"), "found ASCII_CASE_NEEDLE here\n")
+            .expect("write text");
+
+        let result = search_workspace_files(&root, "ascii_case_needle", ".", false, 50)
+            .expect("search with large binaries");
+        assert!(!result.truncated, "binary files must not mark search truncated");
+        assert_eq!(result.matches.len(), 1, "{:?}", result.matches);
+        assert_eq!(result.matches[0].path, "z_needle.txt");
+        assert_eq!(result.matches[0].line_number, 1);
     }
 
     #[test]

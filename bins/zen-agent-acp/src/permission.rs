@@ -126,6 +126,9 @@ pub struct ApprovalDisplayContext {
 
 impl ApprovalDisplayContext {
     pub fn from_payload(payload: &zen_agent_domain::ApprovalRequiredPayload) -> Self {
+        const MAX_TITLE_BYTES: usize = 512;
+        const MAX_TITLE_COMMAND_BYTES: usize = 256;
+
         let action = zen_agent_domain::redact_credential_text(&payload.requested_action);
         let base_title = if payload.requested_action == "native.shell.run"
             || payload.requested_action.starts_with("native.shell.run:")
@@ -141,24 +144,61 @@ impl ApprovalDisplayContext {
             .as_deref()
             .map(zen_agent_domain::redact_credential_text)
             .filter(|value| !value.is_empty());
+        let cwd_relative = payload
+            .cwd_relative
+            .as_deref()
+            .map(zen_agent_domain::redact_credential_text)
+            .filter(|value| !value.is_empty());
+        let classification = payload
+            .classification
+            .as_deref()
+            .map(zen_agent_domain::redact_credential_text)
+            .filter(|value| !value.is_empty());
+        let execpolicy_family = payload
+            .execpolicy_family
+            .as_deref()
+            .map(zen_agent_domain::redact_credential_text)
+            .filter(|value| !value.is_empty());
+        let execpolicy_digest = payload
+            .execpolicy_digest
+            .as_deref()
+            .map(zen_agent_domain::redact_credential_text)
+            .filter(|value| !value.is_empty());
+
+        let mut tags = String::new();
+        if let Some(cwd) = cwd_relative.as_deref() {
+            tags.push_str(&format!(" [cwd: {cwd}]"));
+        }
+        if let Some(timeout) = payload.timeout_secs {
+            tags.push_str(&format!(" [timeout: {timeout}s]"));
+        }
+        if let Some(classification) = classification.as_deref() {
+            tags.push_str(&format!(" [classification: {classification}]"));
+        }
+        if let Some(family) = execpolicy_family.as_deref() {
+            tags.push_str(&format!(" [execpolicy: {family}]"));
+        }
+
         let mut title = base_title;
         if let Some(command) = command.as_deref() {
             title.push_str(": ");
-            title.push_str(command);
+            let cmd_budget = MAX_TITLE_BYTES
+                .saturating_sub(title.len() + tags.len())
+                .min(MAX_TITLE_COMMAND_BYTES);
+            if command.len() > cmd_budget {
+                let prefix = truncate_approval_text(command, cmd_budget.saturating_sub(3));
+                title.push_str(&prefix);
+                title.push_str("...");
+            } else {
+                title.push_str(command);
+            }
         }
-        if let Some(cwd) = payload.cwd_relative.as_deref() {
-            title.push_str(&format!(" [cwd: {cwd}]"));
-        }
-        if let Some(timeout) = payload.timeout_secs {
-            title.push_str(&format!(" [timeout: {timeout}s]"));
-        }
-        if let Some(classification) = payload.classification.as_deref() {
-            title.push_str(&format!(" [classification: {classification}]"));
-        }
-        if let Some(family) = payload.execpolicy_family.as_deref() {
-            title.push_str(&format!(" [execpolicy: {family}]"));
-        }
-        let title = truncate_approval_text(&title, 512);
+        title.push_str(&tags);
+        let title = truncate_approval_text(
+            &zen_agent_domain::redact_credential_text(&title),
+            MAX_TITLE_BYTES,
+        );
+
         let mut raw = serde_json::Map::new();
         raw.insert(
             "summary".to_owned(),
@@ -167,38 +207,34 @@ impl ApprovalDisplayContext {
         if let Some(command) = command {
             raw.insert("command".to_owned(), serde_json::Value::String(command));
         }
-        if let Some(cwd) = payload.cwd_relative.as_ref() {
-            raw.insert(
-                "cwd_relative".to_owned(),
-                serde_json::Value::String(cwd.clone()),
-            );
+        if let Some(cwd) = cwd_relative {
+            raw.insert("cwd_relative".to_owned(), serde_json::Value::String(cwd));
         }
         if let Some(timeout) = payload.timeout_secs {
             raw.insert("timeout_secs".to_owned(), serde_json::json!(timeout));
         }
-        if let Some(classification) = payload.classification.as_ref() {
+        if let Some(classification) = classification {
             raw.insert(
                 "classification".to_owned(),
-                serde_json::Value::String(classification.clone()),
+                serde_json::Value::String(classification),
             );
         }
-        if let Some(family) = payload.execpolicy_family.as_ref() {
+        if let Some(family) = execpolicy_family {
             raw.insert(
                 "execpolicy_family".to_owned(),
-                serde_json::Value::String(family.clone()),
+                serde_json::Value::String(family),
             );
         }
-        if let Some(digest) = payload.execpolicy_digest.as_ref() {
+        if let Some(digest) = execpolicy_digest {
             raw.insert(
                 "execpolicy_digest".to_owned(),
-                serde_json::Value::String(digest.clone()),
+                serde_json::Value::String(digest),
             );
         }
-        let raw_value = serde_json::Value::Object(raw);
-        let redacted = zen_agent_domain::redact_credential_text(&raw_value.to_string());
-        let raw_input = serde_json::from_str(&redacted)
-            .unwrap_or_else(|_| serde_json::Value::String(redacted));
-        Self { title, raw_input }
+        Self {
+            title,
+            raw_input: serde_json::Value::Object(raw),
+        }
     }
 }
 
@@ -377,6 +413,49 @@ mod tests {
         assert!(plain.tool_call.fields.title.is_none());
         assert!(plain.tool_call.fields.raw_input.is_none());
         assert_eq!(plain.options.len(), 2);
+    }
+
+    #[test]
+    fn permission_request_preserves_security_tags_for_long_command_and_keeps_raw_input_object() {
+        let long_cmd = format!(
+            "python -c '{}' --token 'Bearer sk-secret-long'",
+            "x".repeat(600)
+        );
+        let payload = zen_agent_domain::ApprovalRequiredPayload {
+            approval_request_id: "approval-2".to_owned(),
+            task_id: "task-2".to_owned(),
+            session_id: "session-2".to_owned(),
+            turn_id: "turn-2".to_owned(),
+            tool_call_id: "tool-2".to_owned(),
+            approval_state: "PENDING".to_owned(),
+            expires_at: None,
+            requested_action: "native.shell.run".to_owned(),
+            reason: "sandbox.opaque_shell".to_owned(),
+            command: Some(long_cmd),
+            path: None,
+            workspace_root: None,
+            sandbox_profile_name: "windows_native".to_owned(),
+            estimated_tool_units: 0,
+            risk_reason: "sandbox.opaque_shell".to_owned(),
+            pattern_key: String::new(),
+            operator_explanation: "native.shell.run".to_owned(),
+            cwd_relative: Some("crates/app".to_owned()),
+            timeout_secs: Some(300),
+            classification: Some("write".to_owned()),
+            execpolicy_family: Some("git_write".to_owned()),
+            execpolicy_digest: Some("sha256:execpolicy".to_owned()),
+        };
+        let payload_json = serde_json::to_string(&payload).expect("payload json");
+        let context =
+            approval_display_context_from_payload_json(&payload_json).expect("display context");
+        assert!(context.title.len() <= 512, "{}", context.title.len());
+        assert!(context.title.contains("[cwd: crates/app]"), "{}", context.title);
+        assert!(context.title.contains("[timeout: 300s]"), "{}", context.title);
+        assert!(context.title.contains("[classification: write]"), "{}", context.title);
+        assert!(context.title.contains("[execpolicy: git_write]"), "{}", context.title);
+        assert!(!context.title.contains("sk-secret-long"), "{}", context.title);
+        assert!(context.raw_input.is_object(), "{:?}", context.raw_input);
+        assert!(!context.raw_input.to_string().contains("sk-secret-long"));
     }
 }
 
