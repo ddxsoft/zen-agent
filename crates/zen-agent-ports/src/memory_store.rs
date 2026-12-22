@@ -53,6 +53,9 @@ pub trait MemoryStorePort: Send + Sync {
     async fn create_memory(&self, memory: MemoryRecord) -> Result<MemoryRecord>;
     async fn update_memory(&self, memory: MemoryRecord) -> Result<MemoryRecord>;
     async fn get_memory(&self, memory_id: &MemoryId) -> Result<Option<MemoryRecord>>;
+    async fn delete_memory(&self, _memory_id: &MemoryId) -> Result<bool> {
+        Ok(false)
+    }
     async fn get_memories_by_ids(&self, memory_ids: &[MemoryId]) -> Result<Vec<MemoryRecord>> {
         let mut seen = std::collections::HashSet::new();
         let mut records = Vec::new();

@@ -122,6 +122,54 @@ impl MemoryStorePort for SqliteRuntimeStateStore {
         Ok(memory)
     }
 
+    async fn delete_memory(&self, memory_id: &MemoryId) -> Result<bool> {
+        const LOCAL_OWNER_ID: &str = "00000000-0000-0000-0000-000000000000";
+        let mut tx = self.pool.begin().await?;
+        let exists: Option<i64> = sqlx::query_scalar(
+            "SELECT 1 FROM memories WHERE memory_id = ?1 AND owner_id = ?2",
+        )
+        .bind(memory_id.0.to_string())
+        .bind(LOCAL_OWNER_ID)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if exists.is_none() {
+            tx.rollback().await?;
+            return Ok(false);
+        }
+        sqlx::query("DELETE FROM memory_vector_index WHERE memory_id = ?1")
+            .bind(memory_id.0.to_string())
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("DELETE FROM memory_importance_records WHERE memory_id = ?1")
+            .bind(memory_id.0.to_string())
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query(
+            "UPDATE memory_deposition_candidates SET accepted_memory_id = NULL WHERE accepted_memory_id = ?1",
+        )
+        .bind(memory_id.0.to_string())
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query("DELETE FROM memories WHERE memory_id = ?1 AND owner_id = ?2")
+            .bind(memory_id.0.to_string())
+            .bind(LOCAL_OWNER_ID)
+            .execute(&mut *tx)
+            .await?;
+        let fts_exists: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM sqlite_master WHERE name = 'memory_fts_v2'",
+        )
+        .fetch_one(&mut *tx)
+        .await?;
+        if fts_exists > 0 {
+            sqlx::query("DELETE FROM memory_fts_v2 WHERE memory_id = ?1")
+                .bind(memory_id.0.to_string())
+                .execute(&mut *tx)
+                .await?;
+        }
+        tx.commit().await?;
+        Ok(true)
+    }
+
     async fn get_memory(&self, memory_id: &MemoryId) -> Result<Option<MemoryRecord>> {
         let row = sqlx::query(
             r#"
@@ -2990,6 +3038,137 @@ mod v0304_memory_tests {
             MemoryAuthorityLevel::VerifiedSnapshot
         );
         assert_eq!(loaded.external_scope.as_deref(), Some("project:alpha"));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn sqlite_delete_memory_atomically_cleans_children_fts_and_main_under_fk_on(
+    ) -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let url = format!(
+            "sqlite://{}",
+            dir.path()
+                .join("memory-delete.db")
+                .to_string_lossy()
+                .replace('\\', "/")
+        );
+        let store = SqliteRuntimeStateStore::connect(&url).await?;
+        let foreign_keys_on: i64 = sqlx::query_scalar("PRAGMA foreign_keys")
+            .fetch_one(&store.pool)
+            .await?;
+        assert_eq!(foreign_keys_on, 1, "PRAGMA foreign_keys must be ON");
+
+        let now = OffsetDateTime::now_utc();
+        let mut memory = MemoryRecord::new_workspace(
+            "ws-delete".to_owned(),
+            "Alpha delete title".to_owned(),
+            "alpha delete body".to_owned(),
+            now,
+        );
+        memory.authority_level = MemoryAuthorityLevel::VerifiedSnapshot;
+        memory.external_scope = Some("project:demo".to_owned());
+        let memory = store.create_memory(memory).await?;
+        let memory_id = memory.memory_id.0.to_string();
+
+        sqlx::query("INSERT INTO memory_vector_index (memory_id, workspace_id, scope, index_revision, content_terms, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)")
+            .bind(&memory_id)
+            .bind("ws-delete")
+            .bind("WORKSPACE")
+            .bind(1_i64)
+            .bind("alpha")
+            .bind(format_timestamp(now)?)
+            .execute(&store.pool)
+            .await?;
+        sqlx::query("INSERT INTO memory_importance_records (workspace_id, memory_id, tag, signal, source, review_state, operator_note, created_at, updated_at) VALUES (?1, ?2, 'high', 'explicit_user_edict', 'operator_override', 'committed', NULL, ?3, ?4)")
+            .bind("ws-delete")
+            .bind(&memory_id)
+            .bind(format_timestamp(now)?)
+            .bind(format_timestamp(now)?)
+            .execute(&store.pool)
+            .await?;
+        sqlx::query("INSERT INTO memory_deposition_candidates (candidate_id, workspace_id, scope, kind, state, source, duplicate_key, duplicate_key_version, title_preview, content_preview, confidence_label, reason, source_event_ids_json, accepted_memory_id, created_at, updated_at) VALUES (?1, ?2, 'WORKSPACE', 'fact', 'accepted', 'test', ?3, 2, 't', 'c', 'high', 'test', '[]', ?4, ?5, ?6)")
+            .bind(uuid::Uuid::new_v4().to_string())
+            .bind("ws-delete")
+            .bind(uuid::Uuid::new_v4().to_string())
+            .bind(&memory_id)
+            .bind(format_timestamp(now)?)
+            .bind(format_timestamp(now)?)
+            .execute(&store.pool)
+            .await?;
+
+        let fts_hits_before: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM memory_fts_v2 JOIN memories ON memories.memory_id=memory_fts_v2.memory_id WHERE memory_fts_v2 MATCH 'alpha' AND memories.memory_id=?1",
+        )
+        .bind(&memory_id)
+        .fetch_one(&store.pool)
+        .await?;
+        assert_eq!(fts_hits_before, 1);
+
+        assert!(store.delete_memory(&memory.memory_id).await?);
+        assert!(!store.delete_memory(&memory.memory_id).await?);
+
+        for table in [
+            "memories",
+            "memory_vector_index",
+            "memory_importance_records",
+            "memory_fts_v2",
+        ] {
+            let remaining: i64 =
+                sqlx::query_scalar(&format!("SELECT COUNT(*) FROM {table} WHERE memory_id = ?1"))
+                    .bind(&memory_id)
+                    .fetch_one(&store.pool)
+                    .await?;
+            assert_eq!(remaining, 0, "{table} must be empty after delete_memory");
+        }
+        let fts_hits_after: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM memory_fts_v2 JOIN memories ON memories.memory_id=memory_fts_v2.memory_id WHERE memory_fts_v2 MATCH 'alpha' AND memories.memory_id=?1",
+        )
+        .bind(&memory_id)
+        .fetch_one(&store.pool)
+        .await?;
+        assert_eq!(fts_hits_after, 0);
+        let linked_candidates: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM memory_deposition_candidates WHERE accepted_memory_id = ?1",
+        )
+        .bind(&memory_id)
+        .fetch_one(&store.pool)
+        .await?;
+        assert_eq!(linked_candidates, 0);
+        let cleared_candidates: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM memory_deposition_candidates WHERE workspace_id = 'ws-delete' AND accepted_memory_id IS NULL",
+        )
+        .fetch_one(&store.pool)
+        .await?;
+        assert_eq!(cleared_candidates, 1);
+
+        let foreign_id = uuid::Uuid::new_v4().to_string();
+        let foreign_owner = uuid::Uuid::new_v4().to_string();
+        sqlx::query("INSERT INTO memories (memory_id, workspace_id, scope, session_id, source_task_id, title, content, created_at, updated_at, owner_id, authority_level, external_scope) VALUES (?1, NULL, 'USER', NULL, NULL, 'Foreign', 'foreign', ?2, ?3, ?4, 'advisory_preference', NULL)")
+            .bind(&foreign_id)
+            .bind(format_timestamp(now)?)
+            .bind(format_timestamp(now)?)
+            .bind(&foreign_owner)
+            .execute(&store.pool)
+            .await?;
+        sqlx::query("INSERT INTO memory_vector_index (memory_id, workspace_id, scope, index_revision, content_terms, updated_at) VALUES (?1, NULL, 'USER', 1, 'foreign', ?2)")
+            .bind(&foreign_id)
+            .bind(format_timestamp(now)?)
+            .execute(&store.pool)
+            .await?;
+        let foreign_memory_id = MemoryId(uuid::Uuid::parse_str(&foreign_id)?);
+        assert!(!store.delete_memory(&foreign_memory_id).await?);
+        let foreign_rows: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM memories WHERE memory_id = ?1")
+                .bind(&foreign_id)
+                .fetch_one(&store.pool)
+                .await?;
+        let foreign_vectors: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM memory_vector_index WHERE memory_id = ?1")
+                .bind(&foreign_id)
+                .fetch_one(&store.pool)
+                .await?;
+        assert_eq!(foreign_rows, 1);
+        assert_eq!(foreign_vectors, 1);
         Ok(())
     }
 }
