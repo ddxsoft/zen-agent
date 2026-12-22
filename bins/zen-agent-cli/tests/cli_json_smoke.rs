@@ -578,6 +578,10 @@ fn formats_skill_catalog_json_from_client_snapshot() -> Result<()> {
             next_action: zen_agent_cli::client::SkillCatalogActionCode::ReviewLifecycle,
             shadowed_sources: vec![],
             human_summary: "Demo needs review.".to_owned(),
+            package_version: None,
+            manifest_sha256: None,
+            stages: vec![],
+            exclusive_group: None,
         }],
     };
     let value = serde_json::to_value(snapshot)?;

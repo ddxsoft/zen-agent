@@ -138,6 +138,9 @@ pub(crate) fn validate_browser_relative_path(raw: &str) -> Result<(), WorkspaceB
         {
             return Err(WorkspaceBrowserError::InvalidInput);
         }
+        if is_noise_dir(part) {
+            return Err(WorkspaceBrowserError::InvalidInput);
+        }
     }
     if components > 128 {
         return Err(WorkspaceBrowserError::InvalidInput);
@@ -149,6 +152,27 @@ fn is_noise_dir(name: &str) -> bool {
     NOISE_DIRS
         .iter()
         .any(|noise| noise.eq_ignore_ascii_case(name))
+}
+
+fn is_valid_entry_name(name: &str) -> bool {
+    if name.is_empty()
+        || name.contains('/')
+        || name.contains('\\')
+        || name.contains(':')
+        || name.chars().any(char::is_control)
+        || name.ends_with(['.', ' '])
+    {
+        return false;
+    }
+    let stem = name
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .to_ascii_uppercase();
+    !(matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || (stem.len() == 4
+            && (stem.starts_with("COM") || stem.starts_with("LPT"))
+            && stem.as_bytes()[3].is_ascii_digit()))
 }
 
 fn resolve_workspace_path(
@@ -252,12 +276,7 @@ pub(crate) fn list_workspace_files(
             let Some(name) = item.file_name().to_str().map(str::to_owned) else {
                 continue;
             };
-            if name.is_empty()
-                || name.contains('/')
-                || name.contains('\\')
-                || name.contains(':')
-                || name.chars().any(char::is_control)
-            {
+            if !is_valid_entry_name(&name) {
                 continue;
             }
             let Ok(meta) = std::fs::symlink_metadata(item.path()) else {
@@ -541,12 +560,7 @@ fn scan_directory_children(
         let Some(name) = item.file_name().to_str().map(str::to_owned) else {
             continue;
         };
-        if name.is_empty()
-            || name.contains('/')
-            || name.contains('\\')
-            || name.contains(':')
-            || name.chars().any(char::is_control)
-        {
+        if !is_valid_entry_name(&name) {
             continue;
         }
         let Ok(meta) = std::fs::symlink_metadata(item.path()) else {
@@ -1123,6 +1137,36 @@ mod tests {
             .expect("file budget search");
         assert!(many.matches.is_empty());
         assert!(many.truncated, "2000 file budget must set truncated");
+    }
+
+    #[test]
+    fn explicit_noise_directory_paths_rejected_for_list_search_and_read() {
+        let (_dir, root) = fixture_root();
+        for raw in [".git", "target", "node_modules", ".dsh-target", "sub/.git"] {
+            assert!(
+                matches!(
+                    validate_browser_relative_path(raw),
+                    Err(WorkspaceBrowserError::InvalidInput)
+                ),
+                "{raw} must be rejected"
+            );
+        }
+        assert!(matches!(
+            list_workspace_files(&root, ".git", 1, 10),
+            Err(WorkspaceBrowserError::InvalidInput)
+        ));
+        assert!(matches!(
+            search_workspace_files(&root, "HEAD", ".git", false, 10),
+            Err(WorkspaceBrowserError::InvalidInput)
+        ));
+        assert!(matches!(
+            read_workspace_file_slice(&root, ".git/HEAD", 0, 1024),
+            Err(WorkspaceBrowserError::InvalidInput)
+        ));
+        assert!(matches!(
+            read_workspace_file_slice(&root, "target/x", 0, 1024),
+            Err(WorkspaceBrowserError::InvalidInput)
+        ));
     }
 
     #[test]

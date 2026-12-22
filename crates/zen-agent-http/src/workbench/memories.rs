@@ -28,17 +28,30 @@ const MAX_RECALL_CHAR_BUDGET: usize = 8192;
 
 fn map_memory_error(error: impl std::fmt::Display) -> WorkbenchApiError {
     let message = error.to_string();
-    if message.contains("team_edition_denied") {
-        WorkbenchApiError::forbidden("memory workbench is not available")
-    } else if message.contains("denied") {
-        WorkbenchApiError::forbidden("memory workbench is denied")
-    } else if message.contains("not_found") || message.contains("not found") {
-        WorkbenchApiError::not_found()
-    } else if message.contains("invalid") {
-        WorkbenchApiError::invalid_input()
-    } else {
-        tracing::warn!(reason = %message, "workbench memory operation failed");
-        WorkbenchApiError::unavailable()
+    let code = message.split(':').next().unwrap_or(&message).trim();
+    match code {
+        "memory.team_edition_denied" | "team.retrieval.denied" => {
+            WorkbenchApiError::forbidden("memory workbench is not available")
+        }
+        "memory.not_found" | "memory.session_not_found" | "session not found" => {
+            WorkbenchApiError::not_found()
+        }
+        "memory.workspace_invalid"
+        | "memory.limit_invalid"
+        | "memory.session_id_invalid"
+        | "memory.title_invalid"
+        | "memory.content_invalid"
+        | "memory.external_scope_invalid"
+        | "memory.authority_level_invalid"
+        | "memory.scope_invalid"
+        | "memory.memory_id_invalid" => WorkbenchApiError::invalid_input(),
+        other if other.contains("denied") => {
+            WorkbenchApiError::forbidden("memory workbench is denied")
+        }
+        _ => {
+            tracing::warn!(reason = %message, "workbench memory operation failed");
+            WorkbenchApiError::unavailable()
+        }
     }
 }
 

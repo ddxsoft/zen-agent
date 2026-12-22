@@ -265,6 +265,10 @@ fn catalog_entry() -> SkillCatalogEntrySnapshot {
         next_action: SkillCatalogActionCode::ReviewLifecycle,
         shadowed_sources: vec![],
         human_summary: SECRET.to_owned(),
+        package_version: None,
+        manifest_sha256: None,
+        stages: vec![],
+        exclusive_group: None,
     }
 }
 

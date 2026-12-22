@@ -3440,9 +3440,13 @@ pub struct SkillCatalogEntrySnapshot {
     pub next_action: SkillCatalogActionCode,
     pub shadowed_sources: Vec<SkillCatalogSourceIdentitySnapshot>,
     pub human_summary: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub package_version: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub manifest_sha256: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub stages: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub exclusive_group: Option<String>,
 }
 

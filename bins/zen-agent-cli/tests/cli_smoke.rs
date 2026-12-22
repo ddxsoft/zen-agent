@@ -4687,6 +4687,10 @@ fn skill_catalog_entry_fixture() -> zen_agent_cli::client::SkillCatalogEntrySnap
         next_action: zen_agent_cli::client::SkillCatalogActionCode::UseActiveVersion,
         shadowed_sources: vec![],
         human_summary: "Demo is ready.".to_owned(),
+        package_version: None,
+        manifest_sha256: None,
+        stages: vec![],
+        exclusive_group: None,
     }
 }
 
