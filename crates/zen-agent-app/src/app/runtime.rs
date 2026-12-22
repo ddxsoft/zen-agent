@@ -1117,6 +1117,38 @@ impl ZenAgentApp {
         .map_err(|_| WorkspaceBrowserError::Unavailable)?
     }
 
+    pub async fn search_session_workspace_files(
+        &self,
+        input: crate::app::workspace_readonly_browser::SearchWorkspaceFilesInput,
+    ) -> Result<
+        crate::app::workspace_readonly_browser::WorkspaceFileSearchResult,
+        crate::app::workspace_readonly_browser::WorkspaceBrowserError,
+    > {
+        use crate::app::workspace_readonly_browser::{
+            search_workspace_files, WorkspaceBrowserError,
+        };
+        if self.architecture().options().team_enforced {
+            return Err(WorkspaceBrowserError::Forbidden);
+        }
+        let session = self
+            .session()
+            .get_session(input.session_id)
+            .await
+            .map_err(|_| WorkspaceBrowserError::Unavailable)?
+            .ok_or(WorkspaceBrowserError::NotFound)?;
+        let root = std::fs::canonicalize(&session.authorization_root)
+            .map_err(|_| WorkspaceBrowserError::NotFound)?;
+        let query = input.query;
+        let path = input.path;
+        let case_sensitive = input.case_sensitive;
+        let limit = input.limit;
+        tokio::task::spawn_blocking(move || {
+            search_workspace_files(&root, &query, &path, case_sensitive, limit)
+        })
+        .await
+        .map_err(|_| WorkspaceBrowserError::Unavailable)?
+    }
+
     pub async fn get_readiness(
         &self,
         request: crate::ReadinessRequest,

@@ -293,8 +293,9 @@ pub use app::composition::boundaries::model::load_model_loop_events_from_store_f
 pub use app::composition::{RuntimeArchitectureSnapshot, RuntimeOptionsSnapshot};
 pub use app::runtime::{ExecPolicyFamilySummary, ExecPolicyInspectionSummary};
 pub use app::workspace_readonly_browser::{
-    ListWorkspaceFilesInput, ReadWorkspaceFileInput, WorkspaceBrowserError, WorkspaceFileEntry,
-    WorkspaceFileList, WorkspaceFileSlice, WORKSPACE_FILE_CONTENT_TRUST,
+    ListWorkspaceFilesInput, ReadWorkspaceFileInput, SearchWorkspaceFilesInput,
+    WorkspaceBrowserError, WorkspaceFileEntry, WorkspaceFileList, WorkspaceFileSearchMatch,
+    WorkspaceFileSearchResult, WorkspaceFileSlice, WORKSPACE_FILE_CONTENT_TRUST,
 };
 #[cfg(any(test, feature = "test-support"))]
 #[doc(hidden)]

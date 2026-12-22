@@ -83,6 +83,29 @@ pub struct ReadWorkspaceFileInput {
     pub limit_bytes: usize,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SearchWorkspaceFilesInput {
+    pub session_id: String,
+    pub query: String,
+    pub path: String,
+    pub case_sensitive: bool,
+    pub limit: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkspaceFileSearchMatch {
+    pub path: String,
+    pub line_number: u64,
+    pub line_preview: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkspaceFileSearchResult {
+    pub query: String,
+    pub matches: Vec<WorkspaceFileSearchMatch>,
+    pub truncated: bool,
+}
+
 pub(crate) fn validate_browser_relative_path(raw: &str) -> Result<(), WorkspaceBrowserError> {
     if raw.is_empty() || raw.len() > MAX_RELATIVE_PATH_BYTES || raw.chars().any(char::is_control)
     {
@@ -439,13 +462,220 @@ pub(crate) fn read_workspace_file_slice(
     })
 }
 
+const MAX_SEARCH_QUERY_BYTES: usize = 256;
+const MAX_SEARCH_LIMIT: usize = 100;
+const MAX_SEARCH_FILES: usize = 2000;
+const MAX_SEARCH_FILE_BYTES: u64 = 1024 * 1024;
+const MAX_SEARCH_TOTAL_BYTES: u64 = 16 * 1024 * 1024;
+const MAX_LINE_PREVIEW_BYTES: usize = 256;
+
+fn truncate_utf8_bytes(text: &str, max_bytes: usize) -> String {
+    if text.len() <= max_bytes {
+        return text.to_owned();
+    }
+    let mut end = max_bytes;
+    while end > 0 && !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    text[..end].to_owned()
+}
+
+fn open_workspace_file(path: &Path) -> Result<File, WorkspaceBrowserError> {
+    let link_metadata =
+        std::fs::symlink_metadata(path).map_err(|_| WorkspaceBrowserError::NotFound)?;
+    if zen_agent_adapters::is_symlink_or_reparse_metadata(&link_metadata) || !link_metadata.is_file() {
+        return Err(WorkspaceBrowserError::PathForbidden);
+    }
+    let file = File::open(path).map_err(|_| WorkspaceBrowserError::NotFound)?;
+    let opened = file.metadata().map_err(|_| WorkspaceBrowserError::Unavailable)?;
+    if !opened.is_file() {
+        return Err(WorkspaceBrowserError::PathForbidden);
+    }
+    let after_metadata =
+        std::fs::symlink_metadata(path).map_err(|_| WorkspaceBrowserError::NotFound)?;
+    if zen_agent_adapters::is_symlink_or_reparse_metadata(&after_metadata) {
+        return Err(WorkspaceBrowserError::PathForbidden);
+    }
+    Ok(file)
+}
+
+fn scan_directory_children(
+    dir: &Path,
+    rel_prefix: &str,
+) -> Vec<(String, std::fs::Metadata)> {
+    let Ok(read_dir) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut children: Vec<(String, std::fs::Metadata)> = Vec::new();
+    for item in read_dir {
+        let Ok(item) = item else {
+            continue;
+        };
+        let name = item.file_name().to_string_lossy().into_owned();
+        if name.is_empty()
+            || name.contains('/')
+            || name.contains('\\')
+            || name.contains(':')
+            || name.chars().any(char::is_control)
+        {
+            continue;
+        }
+        let Ok(meta) = std::fs::symlink_metadata(item.path()) else {
+            continue;
+        };
+        if zen_agent_adapters::is_symlink_or_reparse_metadata(&meta) {
+            continue;
+        }
+        if !meta.is_dir() && !meta.is_file() {
+            continue;
+        }
+        let rel = if rel_prefix.is_empty() {
+            name.clone()
+        } else {
+            format!("{rel_prefix}/{name}")
+        };
+        if zen_agent_domain::is_sensitive_workspace_path(&rel) {
+            continue;
+        }
+        if meta.is_dir() && NOISE_DIRS.contains(&name.as_str()) {
+            continue;
+        }
+        children.push((name, meta));
+    }
+    children.sort_by(|left, right| left.0.cmp(&right.0));
+    children
+}
+
+pub(crate) fn search_workspace_files(
+    root: &Path,
+    query: &str,
+    relative_path: &str,
+    case_sensitive: bool,
+    limit: usize,
+) -> Result<WorkspaceFileSearchResult, WorkspaceBrowserError> {
+    if query.is_empty()
+        || query.len() > MAX_SEARCH_QUERY_BYTES
+        || query.chars().any(char::is_control)
+    {
+        return Err(WorkspaceBrowserError::InvalidInput);
+    }
+    if !(1..=MAX_SEARCH_LIMIT).contains(&limit) {
+        return Err(WorkspaceBrowserError::InvalidInput);
+    }
+    let canonical_root = canonical_root(root)?;
+    let (target, _) = resolve_workspace_path(&canonical_root, relative_path)?;
+    let metadata = std::fs::symlink_metadata(&target).map_err(|_| WorkspaceBrowserError::NotFound)?;
+    if !metadata.is_dir() {
+        return Err(WorkspaceBrowserError::InvalidInput);
+    }
+
+    let query_lower = query.to_lowercase();
+    let mut matches: Vec<WorkspaceFileSearchMatch> = Vec::new();
+    let mut truncated = false;
+    let mut files_scanned = 0usize;
+    let mut total_bytes_read = 0u64;
+    let mut queue: VecDeque<(PathBuf, String)> = VecDeque::new();
+    queue.push_back((target, String::new()));
+
+    'search: while let Some((dir, rel_prefix)) = queue.pop_front() {
+        for (name, meta) in scan_directory_children(&dir, &rel_prefix) {
+            let rel = if rel_prefix.is_empty() {
+                name.clone()
+            } else {
+                format!("{rel_prefix}/{name}")
+            };
+            if meta.is_dir() {
+                queue.push_back((dir.join(&name), rel));
+                continue;
+            }
+            if files_scanned >= MAX_SEARCH_FILES {
+                truncated = true;
+                break 'search;
+            }
+            files_scanned += 1;
+            let remaining_budget = MAX_SEARCH_TOTAL_BYTES.saturating_sub(total_bytes_read);
+            if remaining_budget == 0 {
+                truncated = true;
+                break 'search;
+            }
+            let file_size = meta.len();
+            let read_limit = file_size.min(MAX_SEARCH_FILE_BYTES).min(remaining_budget);
+            if read_limit == 0 {
+                truncated = true;
+                continue;
+            }
+            let Ok(mut file) = open_workspace_file(&dir.join(&name)) else {
+                continue;
+            };
+            let mut bytes = Vec::with_capacity(read_limit as usize);
+            if (&mut file).take(read_limit).read_to_end(&mut bytes).is_err() {
+                continue;
+            }
+            let read_len = bytes.len() as u64;
+            total_bytes_read += read_len;
+            if file_size > read_len {
+                truncated = true;
+            }
+            if bytes.contains(&0) {
+                continue;
+            }
+            let text = match String::from_utf8(bytes) {
+                Ok(text) => text,
+                Err(error) => {
+                    let utf8 = error.utf8_error();
+                    if utf8.error_len().is_none() && read_len < file_size {
+                        let valid_up_to = utf8.valid_up_to();
+                        let mut prefix = error.into_bytes();
+                        prefix.truncate(valid_up_to);
+                        match String::from_utf8(prefix) {
+                            Ok(text) => text,
+                            Err(_) => continue,
+                        }
+                    } else {
+                        continue;
+                    }
+                }
+            };
+            for (index, raw_line) in text.split('\n').enumerate() {
+                let line = raw_line.strip_suffix('\r').unwrap_or(raw_line);
+                let matched = if case_sensitive {
+                    line.contains(query)
+                } else {
+                    line.to_lowercase().contains(&query_lower)
+                };
+                if !matched {
+                    continue;
+                }
+                if matches.len() >= limit {
+                    truncated = true;
+                    break 'search;
+                }
+                matches.push(WorkspaceFileSearchMatch {
+                    path: rel.clone(),
+                    line_number: (index + 1) as u64,
+                    line_preview: truncate_utf8_bytes(line, MAX_LINE_PREVIEW_BYTES),
+                });
+            }
+            if total_bytes_read >= MAX_SEARCH_TOTAL_BYTES {
+                truncated = true;
+                break 'search;
+            }
+        }
+    }
+    Ok(WorkspaceFileSearchResult {
+        query: query.to_owned(),
+        matches,
+        truncated,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
 
     use super::{
-        list_workspace_files, read_workspace_file_slice, validate_browser_relative_path,
-        WorkspaceBrowserError,
+        list_workspace_files, read_workspace_file_slice, search_workspace_files,
+        validate_browser_relative_path, WorkspaceBrowserError,
     };
 
     fn fixture_root() -> (tempfile::TempDir, PathBuf) {
@@ -692,5 +922,178 @@ mod tests {
                 "{result:?}"
             );
         }
+    }
+
+    #[test]
+    fn search_matches_literal_and_unicode_case_insensitive_safely() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path().join("workspace");
+        std::fs::create_dir_all(root.join("src")).expect("root");
+        std::fs::write(
+            root.join("src/literal.txt"),
+            "foo(bar).* literal\nFOO(BAR).* upper\nfoooooo should not match\n",
+        )
+        .expect("write literal");
+        let long_line = format!("Straße mit langem Text {}", "中".repeat(300));
+        std::fs::write(
+            root.join("src/unicode.txt"),
+            format!("{long_line}\nİstanbul\n中文内容\n"),
+        )
+        .expect("write unicode");
+
+        let insensitive = search_workspace_files(&root, "foo(bar).*", ".", false, 50)
+            .expect("insensitive search");
+        assert!(!insensitive.truncated);
+        assert_eq!(insensitive.matches.len(), 2, "{:?}", insensitive.matches);
+        assert_eq!(insensitive.matches[0].path, "src/literal.txt");
+        assert_eq!(insensitive.matches[0].line_number, 1);
+        assert_eq!(insensitive.matches[1].line_number, 2);
+        assert!(insensitive.matches.iter().all(|m| m.path != "src/literal.txt" || m.line_number <= 2));
+
+        let sensitive = search_workspace_files(&root, "foo(bar).*", ".", true, 50)
+            .expect("sensitive search");
+        assert_eq!(sensitive.matches.len(), 1);
+        assert_eq!(sensitive.matches[0].line_number, 1);
+
+        let unicode = search_workspace_files(&root, "straße", ".", false, 50)
+            .expect("unicode search");
+        assert_eq!(unicode.matches.len(), 1, "{:?}", unicode.matches);
+        assert_eq!(unicode.matches[0].path, "src/unicode.txt");
+        assert_eq!(unicode.matches[0].line_number, 1);
+        assert!(unicode.matches[0].line_preview.len() <= 256);
+        assert_eq!(
+            unicode.matches[0].line_preview.as_bytes().len(),
+            unicode.matches[0].line_preview.len()
+        );
+        assert!(long_line.starts_with(&unicode.matches[0].line_preview));
+
+        let chinese =
+            search_workspace_files(&root, "中文", ".", false, 50).expect("chinese search");
+        assert_eq!(chinese.matches.len(), 1);
+        assert_eq!(chinese.matches[0].line_number, 3);
+        assert_eq!(chinese.matches[0].line_preview, "中文内容");
+
+        let dotted = search_workspace_files(&root, "i\u{307}stanbul", ".", false, 50)
+            .expect("unicode case-folding search");
+        assert_eq!(dotted.matches.len(), 1, "{:?}", dotted.matches);
+        assert_eq!(dotted.matches[0].line_number, 2);
+    }
+
+    #[test]
+    fn search_never_reads_sensitive_files_or_symlinks_or_binaries() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path().join("workspace");
+        std::fs::create_dir_all(root.join(".zen-agent/runtime")).expect("root");
+        std::fs::write(root.join("visible.txt"), "needle NEEDLE_SECRET_999 here\n").expect("visible");
+        std::fs::write(root.join(".env"), "NEEDLE_SECRET_999\n").expect("env");
+        std::fs::write(
+            root.join(".zen-agent/runtime/workbench.json"),
+            "NEEDLE_SECRET_999",
+        )
+        .expect("workbench");
+        let mut binary = vec![0u8; 4096];
+        binary.extend_from_slice(b"NEEDLE_SECRET_999\n");
+        std::fs::write(root.join("blob.bin"), &binary).expect("binary");
+
+        let result = search_workspace_files(&root, "NEEDLE_SECRET_999", ".", false, 50)
+            .expect("search");
+        assert_eq!(result.matches.len(), 1, "{:?}", result.matches);
+        assert_eq!(result.matches[0].path, "visible.txt");
+        assert_eq!(result.matches[0].line_number, 1);
+
+        let outside = tempfile::tempdir().expect("outside");
+        std::fs::write(outside.path().join("secret.txt"), "NEEDLE_SECRET_999\n")
+            .expect("outside file");
+        let link_path = root.join("link.txt");
+        let created = {
+            #[cfg(unix)]
+            {
+                std::os::unix::fs::symlink(outside.path().join("secret.txt"), &link_path).is_ok()
+            }
+            #[cfg(windows)]
+            {
+                std::os::windows::fs::symlink_file(outside.path().join("secret.txt"), &link_path)
+                    .is_ok()
+            }
+        };
+        if created {
+            let result = search_workspace_files(&root, "NEEDLE_SECRET_999", ".", false, 50)
+                .expect("symlink search");
+            assert_eq!(result.matches.len(), 1, "{:?}", result.matches);
+            assert_eq!(result.matches[0].path, "visible.txt");
+        }
+    }
+
+    #[test]
+    fn search_enforces_query_bounds_and_scan_budgets() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path().join("workspace");
+        std::fs::create_dir_all(&root).expect("root");
+        std::fs::write(root.join("two.txt"), "needle\nneedle\n").expect("two");
+
+        for bad_query in ["", &"x".repeat(257), "a\tb", "a\nb", "a\u{0000}b"] {
+            let result = search_workspace_files(&root, bad_query, ".", false, 50);
+            assert!(
+                matches!(result, Err(WorkspaceBrowserError::InvalidInput)),
+                "{bad_query:?}: {result:?}"
+            );
+        }
+        assert!(matches!(
+            search_workspace_files(&root, "needle", ".", false, 0),
+            Err(WorkspaceBrowserError::InvalidInput)
+        ));
+        assert!(matches!(
+            search_workspace_files(&root, "needle", ".", false, 101),
+            Err(WorkspaceBrowserError::InvalidInput)
+        ));
+        assert!(matches!(
+            search_workspace_files(&root, "needle", "..", false, 50),
+            Err(WorkspaceBrowserError::InvalidInput)
+        ));
+
+        let limited =
+            search_workspace_files(&root, "needle", ".", false, 1).expect("limit search");
+        assert_eq!(limited.matches.len(), 1);
+        assert!(limited.truncated);
+        let exact = search_workspace_files(&root, "needle", ".", true, 1).expect("exact limit");
+        assert_eq!(exact.matches.len(), 1);
+        assert!(exact.truncated);
+        let none = search_workspace_files(&root, "absent", ".", false, 1).expect("no match");
+        assert!(none.matches.is_empty());
+        assert!(!none.truncated);
+
+        let capped_dir = dir.path().join("capped");
+        std::fs::create_dir_all(&capped_dir).expect("capped");
+        let chunk = vec![b'a'; 1024 * 1024];
+        for index in 0..17 {
+            std::fs::write(capped_dir.join(format!("big_{index:02}.txt")), &chunk)
+                .expect("write big file");
+        }
+        let capped = search_workspace_files(&capped_dir, "needle-not-present", ".", false, 50)
+            .expect("budget search");
+        assert!(capped.matches.is_empty());
+        assert!(capped.truncated, "16 MiB total read budget must set truncated");
+
+        let oversized_dir = dir.path().join("oversized");
+        std::fs::create_dir_all(&oversized_dir).expect("oversized");
+        let mut oversized = vec![b'a'; 1024 * 1024];
+        oversized.extend_from_slice(b"\nneedle-after-cap\n");
+        std::fs::write(oversized_dir.join("huge.txt"), &oversized).expect("write oversize");
+        let oversized_result =
+            search_workspace_files(&oversized_dir, "needle-after-cap", ".", false, 50)
+                .expect("oversize search");
+        assert!(oversized_result.matches.is_empty());
+        assert!(oversized_result.truncated);
+
+        let many_dir = dir.path().join("many");
+        std::fs::create_dir_all(&many_dir).expect("many");
+        for index in 0..2001 {
+            std::fs::write(many_dir.join(format!("f_{index:04}.txt")), "nothing\n")
+                .expect("write many");
+        }
+        let many = search_workspace_files(&many_dir, "needle-not-present", ".", false, 50)
+            .expect("file budget search");
+        assert!(many.matches.is_empty());
+        assert!(many.truncated, "2000 file budget must set truncated");
     }
 }
