@@ -2124,7 +2124,12 @@ where
             )
             .with_event_notifier(Arc::new(move || {
                 provider_profiles_for_workbench.subscribe_runtime_events()
-            }));
+            }))
+            .with_provider_control(Arc::new(
+                crate::workbench::ServiceWorkbenchProviderControl::new(
+                    grpc.shared_provider_control(),
+                ),
+            ));
             let service = zen_agent_http::workbench::router(wb_state.clone())
                 .into_make_service_with_connect_info::<std::net::SocketAddr>();
             let stop = wb_state.shutdown_token();
