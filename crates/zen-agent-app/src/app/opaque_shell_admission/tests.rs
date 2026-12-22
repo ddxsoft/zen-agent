@@ -888,6 +888,11 @@ fn approval_display_includes_cwd_relative_only_when_not_dot() {
         risk_reason: "sandbox.opaque_shell".to_owned(),
         pattern_key: String::new(),
         operator_explanation: "native.shell.run".to_owned(),
+        cwd_relative: None,
+        timeout_secs: None,
+        classification: None,
+        execpolicy_family: None,
+        execpolicy_digest: None,
     };
     let display = |input: &str| {
         crate::app::scoped_approval_handoff::with_operator_shell_command(

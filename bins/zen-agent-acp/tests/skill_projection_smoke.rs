@@ -107,7 +107,7 @@ async fn receive(output: &mut BufReader<DuplexStream>) -> Result<Value> {
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn extensions_list_skills_and_require_bound_prepare_and_revision() -> Result<()> {
+async fn acp_skills_stage_detach_and_catalog_metadata() -> Result<()> {
     tokio::task::LocalSet::new().run_until(async {
         let temp = tempfile::tempdir()?;
         let profile = temp.path().join(".zen-agent");
@@ -122,13 +122,13 @@ async fn extensions_list_skills_and_require_bound_prepare_and_revision() -> Resu
             "chat_model": {"provider": "stub"}
         }).to_string())?;
         std::fs::write(package.join("SKILL.md"),
-            "---\nname: skill.summary\ndescription: Summarize sources\nversion: 1.0.0\ncategory: docs\n---\nPrivate instruction body\n")?;
+            "---\nname: skill.summary\ndescription: Summarize sources\nversion: 1.0.0\ncategory: docs\nstages:\n  - review\n  - plan\nexclusive_group: workflow\n---\nPrivate instruction body\n")?;
         let mut config = zen_agent_service::config::resolve_service_config(None, None, Some(profile))?;
         config.scheduler.enabled = false;
         config.skill_daily_use_ui_enabled = true;
         let endpoint = format!("http://{address}");
         let (shutdown, shutdown_rx) = oneshot::channel();
-        let mut backend = tokio::spawn(async move {
+        let mut backend = tokio::task::spawn_local(async move {
             zen_agent_service::run_with_listener_config_shutdown(listener, config, async move {
                 let _ = shutdown_rx.await;
             }).await
@@ -172,9 +172,18 @@ async fn extensions_list_skills_and_require_bound_prepare_and_revision() -> Resu
         let catalog = request(&mut input, &mut output, 3, "zen/skills/catalog", json!({})).await?;
         assert!(catalog["result"].to_string().contains("skill.summary"), "{catalog}");
         assert!(!catalog.to_string().contains("Private instruction body"));
+        let entry = catalog["result"]["entries"]
+            .as_array()
+            .and_then(|entries| entries.iter().find(|entry| entry["skillName"] == "skill.summary"))
+            .expect("catalog entry");
+        assert_eq!(entry["packageVersion"], "1.0.0", "{entry}");
+        assert!(entry["manifestSha256"].as_str().is_some_and(|value| !value.is_empty()), "{entry}");
+        assert_eq!(entry["stages"], json!(["plan", "review"]), "{entry}");
+        assert_eq!(entry["exclusiveGroup"], "workflow", "{entry}");
         let usage = request(&mut input, &mut output, 4, "zen/skills/usage", json!({"sessionId":session})).await?;
         assert_eq!(usage["result"]["sessionId"], session);
         assert_eq!(usage["result"]["revision"], 0);
+        assert!(usage["result"]["activeStage"].is_null(), "{usage}");
 
         let mutation = |proposal: &str, revision| json!({
             "sessionId":session, "skillName":"skill.summary", "proposalId":proposal,
@@ -193,9 +202,42 @@ async fn extensions_list_skills_and_require_bound_prepare_and_revision() -> Resu
         assert!(stale["error"].is_object(), "{stale}");
         let confirmed = request(&mut input, &mut output, 8, "zen/skills/confirm",
             mutation(proposal, revision)).await?;
-        assert_eq!(confirmed["result"]["revision"], revision + 1, "{confirmed}");
+        let confirmed_revision = confirmed["result"]["revision"].as_u64().expect("confirmed revision");
+        assert_eq!(confirmed_revision, revision + 1, "{confirmed}");
         let foreign = request(&mut input, &mut output, 9, "zen/skills/usage", json!({"sessionId":"unbound"})).await?;
         assert_eq!(foreign["error"]["message"], "acp.session.not_found");
+
+        let missing_stage = request(&mut input, &mut output, 20, "zen/skills/stage", json!({
+            "sessionId": session,
+            "expectedRevision": confirmed_revision
+        })).await?;
+        assert!(missing_stage["error"].is_object(), "{missing_stage}");
+        let blank_stage = request(&mut input, &mut output, 21, "zen/skills/stage", json!({
+            "sessionId": session,
+            "stage": "   ",
+            "expectedRevision": confirmed_revision
+        })).await?;
+        assert!(blank_stage["error"].is_object(), "{blank_stage}");
+        let staged = request(&mut input, &mut output, 22, "zen/skills/stage", json!({
+            "sessionId": session,
+            "stage": "review",
+            "expectedRevision": confirmed_revision
+        })).await?;
+        assert_eq!(staged["result"]["activeStage"], "review", "{staged}");
+        let staged_revision = staged["result"]["revision"].as_u64().expect("staged revision");
+        let cleared = request(&mut input, &mut output, 23, "zen/skills/stage", json!({
+            "sessionId": session,
+            "stage": null,
+            "expectedRevision": staged_revision
+        })).await?;
+        assert!(cleared["result"]["activeStage"].is_null(), "{cleared}");
+        let cleared_revision = cleared["result"]["revision"].as_u64().expect("cleared revision");
+        let restaged = request(&mut input, &mut output, 24, "zen/skills/stage", json!({
+            "sessionId": session,
+            "stage": "review",
+            "expectedRevision": cleared_revision
+        })).await?;
+        assert_eq!(restaged["result"]["activeStage"], "review", "{restaged}");
 
         send(&mut input, 10, "session/prompt", json!({
             "sessionId":session, "prompt":[{"type":"text","text":"summarize this"}]
@@ -214,6 +256,19 @@ async fn extensions_list_skills_and_require_bound_prepare_and_revision() -> Resu
             }
         }
         assert!(projected_attachment, "the attached skill should be projected before the turn ends");
+
+        let usage_after = request(&mut input, &mut output, 30, "zen/skills/usage", json!({"sessionId":session})).await?;
+        assert_eq!(usage_after["result"]["activeStage"], "review", "{usage_after}");
+        let usage_revision = usage_after["result"]["revision"]
+            .as_u64()
+            .expect("usage revision");
+        let detached = request(&mut input, &mut output, 31, "zen/skills/detach", json!({
+            "sessionId": session,
+            "skillName": "skill.summary",
+            "expectedRevision": usage_revision
+        })).await?;
+        assert_eq!(detached["result"]["posture"], "detached", "{detached}");
+        assert!(detached["result"]["revision"].as_u64().unwrap() > usage_revision, "{detached}");
 
         bridge.abort();
         match bridge.await {

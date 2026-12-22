@@ -177,6 +177,11 @@ fn v0_15_2_m1_approval_events_roundtrip_identity_state_and_deadline() -> anyhow:
         risk_reason: "shell".to_owned(),
         pattern_key: String::new(),
         operator_explanation: "Review the command.".to_owned(),
+        cwd_relative: None,
+        timeout_secs: None,
+        classification: None,
+        execpolicy_family: None,
+        execpolicy_digest: None,
     };
     let resolved = ApprovalResolvedPayload {
         approval_request_id: required.approval_request_id.clone(),
@@ -214,9 +219,68 @@ fn v0_15_2_m1_historical_approval_events_default_new_fields() -> anyhow::Result<
     assert_eq!(required.session_id, "");
     assert_eq!(required.approval_state, "");
     assert_eq!(required.expires_at, None);
+    assert_eq!(required.cwd_relative, None);
+    assert_eq!(required.timeout_secs, None);
+    assert_eq!(required.classification, None);
+    assert_eq!(required.execpolicy_family, None);
+    assert_eq!(required.execpolicy_digest, None);
     assert_eq!(resolved.session_id, "");
     assert_eq!(resolved.approval_state, "");
     assert_eq!(resolved.expires_at, None);
+    Ok(())
+}
+
+#[test]
+fn approval_required_payload_display_context_fields_roundtrip_and_are_optional(
+) -> anyhow::Result<()> {
+    let payload = ApprovalRequiredPayload {
+        approval_request_id: "approval-1".to_owned(),
+        task_id: "task-1".to_owned(),
+        session_id: "session-1".to_owned(),
+        turn_id: "turn-1".to_owned(),
+        tool_call_id: "tool-1".to_owned(),
+        approval_state: "PENDING".to_owned(),
+        expires_at: None,
+        requested_action: "native.shell.run".to_owned(),
+        reason: "sandbox.opaque_shell".to_owned(),
+        command: Some("echo hello".to_owned()),
+        path: None,
+        workspace_root: None,
+        sandbox_profile_name: "windows_native".to_owned(),
+        estimated_tool_units: 0,
+        risk_reason: "sandbox.opaque_shell".to_owned(),
+        pattern_key: String::new(),
+        operator_explanation: "native.shell.run".to_owned(),
+        cwd_relative: Some("crates/app".to_owned()),
+        timeout_secs: Some(300),
+        classification: Some("read".to_owned()),
+        execpolicy_family: Some("git_read".to_owned()),
+        execpolicy_digest: Some("sha256:execpolicy".to_owned()),
+    };
+    let encoded = serde_json::to_string(&payload)?;
+    let decoded: ApprovalRequiredPayload = serde_json::from_str(&encoded)?;
+    assert_eq!(decoded.cwd_relative.as_deref(), Some("crates/app"));
+    assert_eq!(decoded.timeout_secs, Some(300));
+    assert_eq!(decoded.classification.as_deref(), Some("read"));
+    assert_eq!(decoded.execpolicy_family.as_deref(), Some("git_read"));
+    assert_eq!(decoded.execpolicy_digest.as_deref(), Some("sha256:execpolicy"));
+
+    let mut omitted = payload;
+    omitted.cwd_relative = None;
+    omitted.timeout_secs = None;
+    omitted.classification = None;
+    omitted.execpolicy_family = None;
+    omitted.execpolicy_digest = None;
+    let encoded = serde_json::to_string(&omitted)?;
+    for key in [
+        "cwd_relative",
+        "timeout_secs",
+        "classification",
+        "execpolicy_family",
+        "execpolicy_digest",
+    ] {
+        assert!(!encoded.contains(key), "{key} must be omitted: {encoded}");
+    }
     Ok(())
 }
 
@@ -808,6 +872,11 @@ fn approval_required_event_carries_safety_context() {
             "profile:local|tool:native.shell.run|sandbox:WORKSPACE_SHELL|command:cargo test -q"
                 .to_owned(),
         operator_explanation: "Runs a shell command inside the configured workspace.".to_owned(),
+        cwd_relative: None,
+        timeout_secs: None,
+        classification: None,
+        execpolicy_family: None,
+        execpolicy_digest: None,
     };
 
     assert_eq!(payload.command.as_deref(), Some("cargo test -q"));

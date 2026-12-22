@@ -118,6 +118,109 @@ impl PermissionResponseWaiter {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ApprovalDisplayContext {
+    pub title: String,
+    pub raw_input: serde_json::Value,
+}
+
+impl ApprovalDisplayContext {
+    pub fn from_payload(payload: &zen_agent_domain::ApprovalRequiredPayload) -> Self {
+        let action = zen_agent_domain::redact_credential_text(&payload.requested_action);
+        let base_title = if payload.requested_action == "native.shell.run"
+            || payload.requested_action.starts_with("native.shell.run:")
+        {
+            "Run shell command".to_owned()
+        } else if action.is_empty() {
+            "Approval required".to_owned()
+        } else {
+            action
+        };
+        let command = payload
+            .command
+            .as_deref()
+            .map(zen_agent_domain::redact_credential_text)
+            .filter(|value| !value.is_empty());
+        let mut title = base_title;
+        if let Some(command) = command.as_deref() {
+            title.push_str(": ");
+            title.push_str(command);
+        }
+        if let Some(cwd) = payload.cwd_relative.as_deref() {
+            title.push_str(&format!(" [cwd: {cwd}]"));
+        }
+        if let Some(timeout) = payload.timeout_secs {
+            title.push_str(&format!(" [timeout: {timeout}s]"));
+        }
+        if let Some(classification) = payload.classification.as_deref() {
+            title.push_str(&format!(" [classification: {classification}]"));
+        }
+        if let Some(family) = payload.execpolicy_family.as_deref() {
+            title.push_str(&format!(" [execpolicy: {family}]"));
+        }
+        let title = truncate_approval_text(&title, 512);
+        let mut raw = serde_json::Map::new();
+        raw.insert(
+            "summary".to_owned(),
+            serde_json::Value::String(title.clone()),
+        );
+        if let Some(command) = command {
+            raw.insert("command".to_owned(), serde_json::Value::String(command));
+        }
+        if let Some(cwd) = payload.cwd_relative.as_ref() {
+            raw.insert(
+                "cwd_relative".to_owned(),
+                serde_json::Value::String(cwd.clone()),
+            );
+        }
+        if let Some(timeout) = payload.timeout_secs {
+            raw.insert("timeout_secs".to_owned(), serde_json::json!(timeout));
+        }
+        if let Some(classification) = payload.classification.as_ref() {
+            raw.insert(
+                "classification".to_owned(),
+                serde_json::Value::String(classification.clone()),
+            );
+        }
+        if let Some(family) = payload.execpolicy_family.as_ref() {
+            raw.insert(
+                "execpolicy_family".to_owned(),
+                serde_json::Value::String(family.clone()),
+            );
+        }
+        if let Some(digest) = payload.execpolicy_digest.as_ref() {
+            raw.insert(
+                "execpolicy_digest".to_owned(),
+                serde_json::Value::String(digest.clone()),
+            );
+        }
+        let raw_value = serde_json::Value::Object(raw);
+        let redacted = zen_agent_domain::redact_credential_text(&raw_value.to_string());
+        let raw_input = serde_json::from_str(&redacted)
+            .unwrap_or_else(|_| serde_json::Value::String(redacted));
+        Self { title, raw_input }
+    }
+}
+
+fn truncate_approval_text(text: &str, max_bytes: usize) -> String {
+    if text.len() <= max_bytes {
+        return text.to_owned();
+    }
+    let mut end = max_bytes;
+    while end > 0 && !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    text[..end].to_owned()
+}
+
+pub fn approval_display_context_from_payload_json(
+    payload_json: &str,
+) -> Option<ApprovalDisplayContext> {
+    let payload: zen_agent_domain::ApprovalRequiredPayload =
+        serde_json::from_str(payload_json).ok()?;
+    Some(ApprovalDisplayContext::from_payload(&payload))
+}
+
 pub fn build_permission_request(
     identity: &PermissionIdentity,
 ) -> Result<RequestPermissionRequest, BridgeError> {
@@ -127,6 +230,14 @@ pub fn build_permission_request(
 pub fn build_permission_request_with_session(
     identity: &PermissionIdentity,
     session_allowed: bool,
+) -> Result<RequestPermissionRequest, BridgeError> {
+    build_permission_request_with_session_and_context(identity, session_allowed, None)
+}
+
+pub fn build_permission_request_with_session_and_context(
+    identity: &PermissionIdentity,
+    session_allowed: bool,
+    display_context: Option<&ApprovalDisplayContext>,
 ) -> Result<RequestPermissionRequest, BridgeError> {
     if [
         identity.acp_session_id.as_str(),
@@ -146,12 +257,18 @@ pub fn build_permission_request_with_session(
         ));
     }
 
+    let mut fields = ToolCallUpdateFields::new().status(ToolCallStatus::Pending);
+    if let Some(context) = display_context {
+        if !context.title.is_empty() {
+            fields = fields.title(context.title.clone());
+        }
+        if !context.raw_input.is_null() {
+            fields = fields.raw_input(context.raw_input.clone());
+        }
+    }
     let mut request = RequestPermissionRequest::new(
         identity.acp_session_id.clone(),
-        ToolCallUpdate::new(
-            identity.tool_call_id.clone(),
-            ToolCallUpdateFields::new().status(ToolCallStatus::Pending),
-        ),
+        ToolCallUpdate::new(identity.tool_call_id.clone(), fields),
         vec![
             PermissionOption::new(
                 ALLOW_ONCE_OPTION_ID,
@@ -175,6 +292,92 @@ pub fn build_permission_request_with_session(
         ));
     }
     Ok(request)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn permission_request_projects_redacted_shell_display_context_without_widening_scope() {
+        let payload = zen_agent_domain::ApprovalRequiredPayload {
+            approval_request_id: "approval-1".to_owned(),
+            task_id: "task-1".to_owned(),
+            session_id: "session-1".to_owned(),
+            turn_id: "turn-1".to_owned(),
+            tool_call_id: "tool-1".to_owned(),
+            approval_state: "PENDING".to_owned(),
+            expires_at: None,
+            requested_action: "native.shell.run".to_owned(),
+            reason: "sandbox.opaque_shell".to_owned(),
+            command: Some("curl -H 'Authorization: Bearer sk-secret' https://example.test".to_owned()),
+            path: None,
+            workspace_root: None,
+            sandbox_profile_name: "windows_native".to_owned(),
+            estimated_tool_units: 0,
+            risk_reason: "sandbox.opaque_shell".to_owned(),
+            pattern_key: String::new(),
+            operator_explanation: "native.shell.run".to_owned(),
+            cwd_relative: Some("crates/app".to_owned()),
+            timeout_secs: Some(300),
+            classification: Some("read".to_owned()),
+            execpolicy_family: Some("git_read".to_owned()),
+            execpolicy_digest: Some("sha256:execpolicy".to_owned()),
+        };
+        let payload_json = serde_json::to_string(&payload).expect("payload json");
+        let context =
+            approval_display_context_from_payload_json(&payload_json).expect("display context");
+        let identity = PermissionIdentity {
+            acp_session_id: "acp-1".into(),
+            zen_session_id: "zen-1".into(),
+            turn_id: "turn-1".into(),
+            tool_call_id: "tool-1".into(),
+            approval_request_id: "approval-1".into(),
+            decision_request_id: "decision-1".into(),
+            cleanup_request_id: "cleanup-1".into(),
+        };
+        let request =
+            build_permission_request_with_session_and_context(&identity, false, Some(&context))
+                .expect("permission request");
+        let fields = &request.tool_call.fields;
+        let title = fields.title.as_deref().expect("title");
+        assert!(title.contains("[cwd: crates/app]"), "{title}");
+        assert!(title.contains("[timeout: 300s]"), "{title}");
+        let raw_input = fields.raw_input.as_ref().expect("raw_input").to_string();
+        assert!(raw_input.contains("[cwd: crates/app]"), "{raw_input}");
+        assert!(raw_input.contains("[timeout: 300s]"), "{raw_input}");
+        assert!(!title.contains("sk-secret"), "{title}");
+        assert!(!raw_input.contains("sk-secret"), "{raw_input}");
+        assert!(!raw_input.contains("Bearer sk-secret"), "{raw_input}");
+        assert_eq!(request.options.len(), 2);
+        assert_eq!(
+            request.options[0].option_id.0.as_ref(),
+            ALLOW_ONCE_OPTION_ID
+        );
+        assert_eq!(
+            request.options[1].option_id.0.as_ref(),
+            REJECT_ONCE_OPTION_ID
+        );
+
+        let session_request =
+            build_permission_request_with_session_and_context(&identity, true, Some(&context))
+                .expect("session permission request");
+        assert_eq!(session_request.options.len(), 3);
+        assert_eq!(
+            session_request.options[0].option_id.0.as_ref(),
+            ALLOW_SESSION_OPTION_ID
+        );
+        assert_eq!(
+            session_request.tool_call.fields.title.as_deref(),
+            Some(title)
+        );
+
+        let plain = build_permission_request_with_session(&identity, false)
+            .expect("plain permission request");
+        assert!(plain.tool_call.fields.title.is_none());
+        assert!(plain.tool_call.fields.raw_input.is_none());
+        assert_eq!(plain.options.len(), 2);
+    }
 }
 
 pub fn decode_permission_response(

@@ -927,6 +927,10 @@ message SkillCatalogEntry {
   string next_action = 16;
   repeated SkillCatalogSourceIdentity shadowed_sources = 17;
   string human_summary = 18;
+  optional string package_version = 19;
+  optional string manifest_sha256 = 20;
+  repeated string stages = 21;
+  optional string exclusive_group = 22;
 }
 
 message SkillCatalogProjectionSnapshot {

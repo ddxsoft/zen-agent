@@ -21,6 +21,7 @@ tracing-subscriber.workspace = true
 url.workspace = true
 uuid.workspace = true
 zen-agent-client.workspace = true
+zen-agent-domain = { path = "../../crates/zen-agent-domain" }
 
 [dev-dependencies]
 tempfile = "3"

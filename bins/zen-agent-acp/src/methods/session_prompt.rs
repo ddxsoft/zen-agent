@@ -479,12 +479,15 @@ async fn process_event(
                     selected: None,
                 })
                 .await?;
+            let display_context =
+                crate::permission::approval_display_context_from_payload_json(&event.payload_json);
             let decision = match async {
                 let waiter = permissions
                     .send_permission_request(
-                        crate::permission::build_permission_request_with_session(
+                        crate::permission::build_permission_request_with_session_and_context(
                             &identity,
                             session_allowed,
+                            display_context.as_ref(),
                         )?,
                     )
                     .await?;

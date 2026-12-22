@@ -1907,10 +1907,33 @@ pub(crate) fn scoped_compatibility_projection(
     }
 }
 
+fn approval_shape_string(shape: &serde_json::Value, key: &str) -> Option<String> {
+    shape
+        .get(key)
+        .and_then(serde_json::Value::as_str)
+        .filter(|value| {
+            !value.is_empty()
+                && value.len() <= 512
+                && !value.chars().any(char::is_control)
+        })
+        .map(str::to_owned)
+}
+
+fn approval_shape_timeout_secs(shape: &serde_json::Value) -> Option<u64> {
+    shape
+        .get("timeout_secs")
+        .and_then(serde_json::Value::as_u64)
+        .filter(|value| *value > 0)
+}
+
 pub(crate) fn scoped_approval_required_projection(
     record: &ScopedApprovalRequestRecord,
 ) -> ApprovalRequiredPayload {
     let projection = scoped_compatibility_projection(record);
+    let argument_shape = serde_json::from_str::<serde_json::Value>(
+        &record.summary.execution_summary.argument_shape_json,
+    )
+    .unwrap_or(serde_json::Value::Null);
     ApprovalRequiredPayload {
         approval_request_id: projection.approval_request_id,
         task_id: projection.task_id,
@@ -1932,6 +1955,11 @@ pub(crate) fn scoped_approval_required_projection(
         risk_reason: projection.reason,
         pattern_key: String::new(),
         operator_explanation: projection.operator_explanation.unwrap_or_default(),
+        cwd_relative: approval_shape_string(&argument_shape, "cwd_relative"),
+        timeout_secs: approval_shape_timeout_secs(&argument_shape),
+        classification: approval_shape_string(&argument_shape, "classification"),
+        execpolicy_family: approval_shape_string(&argument_shape, "execpolicy_family"),
+        execpolicy_digest: approval_shape_string(&argument_shape, "execpolicy_digest"),
     }
 }
 
@@ -2070,6 +2098,84 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn scoped_shell_approval_projection_fills_shell_context_fields() -> Result<()> {
+        let now = OffsetDateTime::now_utc();
+        let digest = zen_agent_domain::SecurityDigest::parse(format!(
+            "sha256:{}",
+            "2".repeat(64)
+        ))?;
+        let record_with_shape = |shape: serde_json::Value| -> Result<ScopedApprovalRequestRecord> {
+            let summary = ApprovalPresentationV1 {
+                schema_revision: 1,
+                execution_summary: zen_agent_domain::RedactedApprovalSummary::new(
+                    "native.shell.run",
+                    shape.to_string(),
+                    "[]",
+                    "{}",
+                    "{}",
+                    "{}",
+                )?,
+                reusable_scope_summary: None,
+            };
+            Ok(ScopedApprovalRequestRecord {
+                trust_binding: None,
+                request_id: ScopedApprovalRequestId::parse(&Uuid::new_v4().to_string())?,
+                requested_execution_id: zen_agent_domain::ExecutionIdentity::new(),
+                task_id: TaskId(Uuid::new_v4()),
+                session_id: SessionId(Uuid::new_v4()),
+                turn_id: "turn-1".to_owned(),
+                tool_call_id: "call-1".to_owned(),
+                origin: ExecutionOrigin::LocalInteractive,
+                operator_routing_identity: "local-user".to_owned(),
+                approver_route: zen_agent_domain::ApproverRoute::SelfApproval,
+                target_project_id: None,
+                tool_name: "native.shell.run".to_owned(),
+                tool_descriptor_digest: digest.clone(),
+                risk_classes: [RiskClass::ProcessExecute].into_iter().collect(),
+                reason_codes: ["approval.required".to_owned()].into_iter().collect(),
+                summary,
+                backend: BackendKind::WindowsNative,
+                execution_plan_digest: digest.clone(),
+                candidate_grant_scope_digest: None,
+                candidate_grant_scope_json: None,
+                requested_scope: ApprovalScope::Once,
+                legal_scopes: [ApprovalScope::Once].into_iter().collect(),
+                effective_scope: None,
+                policy_revision: "policy-v1".to_owned(),
+                state: ApprovalRequestLifecycle::Pending,
+                expires_at: now + Duration::minutes(10),
+                decision_actor: None,
+                decision_note: None,
+                created_at: now,
+                updated_at: now,
+            })
+        };
+        let record = record_with_shape(serde_json::json!({
+            "cwd_relative": "crates/app",
+            "classification": "read",
+            "timeout_secs": 300,
+            "execpolicy_family": "git_read",
+            "execpolicy_digest": "sha256:execpolicy"
+        }))?;
+        let event = scoped_approval_required_projection(&record);
+        assert_eq!(event.cwd_relative.as_deref(), Some("crates/app"));
+        assert_eq!(event.timeout_secs, Some(300));
+        assert_eq!(event.classification.as_deref(), Some("read"));
+        assert_eq!(event.execpolicy_family.as_deref(), Some("git_read"));
+        assert_eq!(event.execpolicy_digest.as_deref(), Some("sha256:execpolicy"));
+        assert_eq!(event.requested_action, "native.shell.run");
+
+        let bare = record_with_shape(serde_json::json!({}))?;
+        let bare_event = scoped_approval_required_projection(&bare);
+        assert_eq!(bare_event.cwd_relative, None);
+        assert_eq!(bare_event.timeout_secs, None);
+        assert_eq!(bare_event.classification, None);
+        assert_eq!(bare_event.execpolicy_family, None);
+        assert_eq!(bare_event.execpolicy_digest, None);
+        Ok(())
+    }
+
+    #[test]
     fn operator_shell_command_is_shown_only_when_it_is_plain_text() {
         let event = ApprovalRequiredPayload {
             approval_request_id: "request-1".to_owned(),
@@ -2089,6 +2195,11 @@ pub(crate) mod tests {
             risk_reason: "sandbox.opaque_shell".to_owned(),
             pattern_key: String::new(),
             operator_explanation: "native.shell.run".to_owned(),
+            cwd_relative: None,
+            timeout_secs: None,
+            classification: None,
+            execpolicy_family: None,
+            execpolicy_digest: None,
         };
         let shown =
             with_operator_shell_command(event.clone(), Some("python3 guess_number.py".to_owned()));

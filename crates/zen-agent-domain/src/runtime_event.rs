@@ -1026,6 +1026,16 @@ pub struct ApprovalRequiredPayload {
     pub risk_reason: String,
     pub pattern_key: String,
     pub operator_explanation: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cwd_relative: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout_secs: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub classification: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub execpolicy_family: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub execpolicy_digest: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

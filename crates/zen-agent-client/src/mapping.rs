@@ -2533,6 +2533,10 @@ pub(crate) fn map_skill_catalog_entry_snapshot(
             .map(map_skill_catalog_source_identity)
             .collect(),
         human_summary: entry.human_summary,
+        package_version: entry.package_version,
+        manifest_sha256: entry.manifest_sha256,
+        stages: entry.stages,
+        exclusive_group: entry.exclusive_group,
     })
 }
 
@@ -2850,6 +2854,10 @@ mod tests {
             next_action: "skill.catalog.review_lifecycle".to_owned(),
             shadowed_sources: vec![],
             human_summary: "Demo needs review.".to_owned(),
+            package_version: Some("1.2.3".to_owned()),
+            manifest_sha256: Some("sha256:manifest".to_owned()),
+            stages: vec!["review".to_owned(), "plan".to_owned()],
+            exclusive_group: Some("workflow".to_owned()),
         }
     }
 

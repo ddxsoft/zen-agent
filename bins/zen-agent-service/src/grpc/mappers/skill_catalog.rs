@@ -102,6 +102,10 @@ pub(crate) fn map_skill_catalog_entry(
             .map(map_skill_catalog_source_identity)
             .collect(),
         human_summary: entry.human_summary().to_owned(),
+        package_version: entry.package_version().map(str::to_owned),
+        manifest_sha256: entry.manifest_sha256().map(str::to_owned),
+        stages: entry.stages().to_vec(),
+        exclusive_group: entry.exclusive_group().map(str::to_owned),
     }
 }
 

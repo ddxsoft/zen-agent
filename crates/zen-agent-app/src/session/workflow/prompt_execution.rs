@@ -395,6 +395,11 @@ impl PromptExecutionWorkflow {
             risk_reason: approval.reason.clone(),
             pattern_key: String::new(),
             operator_explanation: String::new(),
+            cwd_relative: None,
+            timeout_secs: None,
+            classification: None,
+            execpolicy_family: None,
+            execpolicy_digest: None,
         }
     }
 

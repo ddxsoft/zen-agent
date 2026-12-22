@@ -3440,6 +3440,10 @@ pub struct SkillCatalogEntrySnapshot {
     pub next_action: SkillCatalogActionCode,
     pub shadowed_sources: Vec<SkillCatalogSourceIdentitySnapshot>,
     pub human_summary: String,
+    pub package_version: Option<String>,
+    pub manifest_sha256: Option<String>,
+    pub stages: Vec<String>,
+    pub exclusive_group: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
