@@ -9,6 +9,9 @@ mod recall;
 #[path = "memory_finalization_tests.rs"]
 mod finalization_tests;
 
+#[cfg(test)]
+mod workbench_tests;
+
 use anyhow::{anyhow, Result};
 use serde_json::json;
 use time::OffsetDateTime;
@@ -16,8 +19,8 @@ use uuid::Uuid;
 use zen_agent_domain::{
     BackgroundJobId, BackgroundJobLifecycleState, BackgroundJobRecord, ContextSignalEmittedPayload,
     MemoryAuthorityLevel, MemoryDepositionPolicy, MemoryEvidenceChunk, MemoryEvidenceQuery, MemoryEvidenceRetrievalScope,
-    MemoryEvidenceSourceKind, MemoryFailureCategory, MemoryQualitySnapshot, MemoryRecord,
-    MemoryRuntimeState, RuntimeEventKind, RuntimeEventRecord, SessionId, SessionRecord,
+    MemoryEvidenceSourceKind, MemoryFailureCategory, MemoryId, MemoryQualitySnapshot, MemoryRecord,
+    MemoryRuntimeState, MemoryScope, RuntimeEventKind, RuntimeEventRecord, SessionId, SessionRecord,
     StewardshipGoalId, TaskId,
 };
 use zen_agent_ports::{
@@ -34,7 +37,10 @@ use crate::{
     },
     memory::{
         diagnostics::MemoryOperatorDiagnosticsProjection,
-        snapshot::{MemoryEvidenceSnapshot, MemorySnapshot},
+        snapshot::{
+            ListWorkbenchMemoriesInput, MemoryEvidenceSnapshot, MemorySnapshot,
+            RememberWorkbenchMemoryInput, WorkbenchMemoryList, WorkbenchMemorySnapshot,
+        },
         workflow::{
             evidence_ingestion::build_memory_evidence_ingest_batch,
             on_demand_recall::{MemoryOnDemandRecallInput, MemoryOnDemandRecallProjection},
@@ -180,6 +186,180 @@ impl MemoryService {
                 .await?
         };
         Ok(build_memory_snapshot(stored))
+    }
+
+    pub(crate) async fn list_memories_for_workbench(
+        &self,
+        input: ListWorkbenchMemoriesInput,
+    ) -> Result<WorkbenchMemoryList> {
+        let workspace_id = input
+            .workspace_id
+            .as_deref()
+            .filter(|value| !value.trim().is_empty())
+            .ok_or_else(|| anyhow!("memory.workspace_invalid"))?
+            .to_owned();
+        if let Some(external_scope) = input.external_scope.as_deref() {
+            zen_agent_domain::validate_external_scope(external_scope)?;
+        }
+        if !(1..=200).contains(&input.limit) {
+            return Err(anyhow!("memory.limit_invalid"));
+        }
+        let scope_filter = match input.scope.as_deref() {
+            Some(raw) => Some(parse_workbench_memory_scope(raw)?),
+            None => None,
+        };
+        let session_id = match input.session_id.as_deref() {
+            Some(raw) => {
+                let parsed = SessionId(
+                    Uuid::parse_str(raw).map_err(|_| anyhow!("memory.session_id_invalid"))?,
+                );
+                let session = self
+                    .deps
+                    .sessions
+                    .get_memory_session(&parsed)
+                    .await?
+                    .ok_or_else(|| anyhow!("memory.session_not_found"))?;
+                anyhow::ensure!(
+                    session.workspace_id == workspace_id,
+                    "memory.session_not_found"
+                );
+                Some(parsed)
+            }
+            None => None,
+        };
+        if scope_filter == Some(MemoryScope::Session) && session_id.is_none() {
+            return Err(anyhow!("memory.session_id_invalid"));
+        }
+        let records = self
+            .deps
+            .memories
+            .list_memories_for_context_scoped(
+                &workspace_id,
+                session_id.as_ref(),
+                input.external_scope.as_deref(),
+            )
+            .await?;
+        let mut items = Vec::new();
+        let mut truncated = false;
+        for record in records {
+            if scope_filter
+                .as_ref()
+                .map_or(false, |scope| record.scope != *scope)
+            {
+                continue;
+            }
+            if items.len() >= input.limit {
+                truncated = true;
+                break;
+            }
+            items.push(build_workbench_memory_snapshot(record)?);
+        }
+        Ok(WorkbenchMemoryList { items, truncated })
+    }
+
+    pub(crate) async fn remember_memory_with_metadata(
+        &self,
+        input: RememberWorkbenchMemoryInput,
+    ) -> Result<WorkbenchMemorySnapshot> {
+        let RememberWorkbenchMemoryInput {
+            scope,
+            workspace_id,
+            session_id,
+            title,
+            content,
+            authority_level,
+            external_scope,
+        } = input;
+        let scope = parse_workbench_memory_scope(&scope)?;
+        anyhow::ensure!(
+            !title.trim().is_empty() && title.len() <= 200,
+            "memory.title_invalid"
+        );
+        anyhow::ensure!(
+            !content.trim().is_empty() && content.len() <= 8192,
+            "memory.content_invalid"
+        );
+        if let Some(external_scope) = external_scope.as_deref() {
+            zen_agent_domain::validate_external_scope(external_scope)?;
+        }
+        let authority_level = match authority_level.as_deref() {
+            None => MemoryAuthorityLevel::AdvisoryPreference,
+            Some(raw) => MemoryAuthorityLevel::parse_canonical(raw)
+                .map_err(|_| anyhow!("memory.authority_level_invalid"))?,
+        };
+        let now = OffsetDateTime::now_utc();
+        let mut record = match scope {
+            MemoryScope::User => {
+                anyhow::ensure!(session_id.is_none(), "memory.session_id_invalid");
+                MemoryRecord::new_user(title, content, now)
+            }
+            MemoryScope::Workspace => {
+                let workspace_id = workspace_id.ok_or_else(|| anyhow!("memory.workspace_invalid"))?;
+                anyhow::ensure!(
+                    !workspace_id.trim().is_empty(),
+                    "memory.workspace_invalid"
+                );
+                anyhow::ensure!(session_id.is_none(), "memory.session_id_invalid");
+                MemoryRecord::new_workspace(workspace_id, title, content, now)
+            }
+            MemoryScope::Session => {
+                let workspace_id = workspace_id.ok_or_else(|| anyhow!("memory.workspace_invalid"))?;
+                anyhow::ensure!(
+                    !workspace_id.trim().is_empty(),
+                    "memory.workspace_invalid"
+                );
+                let session_raw = session_id
+                    .as_deref()
+                    .ok_or_else(|| anyhow!("memory.session_id_invalid"))?;
+                let session_id = SessionId(
+                    Uuid::parse_str(session_raw)
+                        .map_err(|_| anyhow!("memory.session_id_invalid"))?,
+                );
+                let session = self
+                    .deps
+                    .sessions
+                    .get_memory_session(&session_id)
+                    .await?
+                    .ok_or_else(|| anyhow!("memory.session_not_found"))?;
+                anyhow::ensure!(
+                    session.workspace_id == workspace_id,
+                    "memory.session_not_found"
+                );
+                MemoryRecord::new_session(workspace_id, session_id, None, title, content, now)
+            }
+        };
+        record.authority_level = authority_level;
+        record.external_scope = external_scope;
+        let admission = admit_memory_record_write(record);
+        let stored = self.deps.memories.create_memory(admission.record).await?;
+        build_workbench_memory_snapshot(stored)
+    }
+
+    pub(crate) async fn delete_memory_for_workspace(
+        &self,
+        workspace_id: &str,
+        memory_id: &str,
+    ) -> Result<bool> {
+        anyhow::ensure!(
+            !workspace_id.trim().is_empty(),
+            "memory.workspace_invalid"
+        );
+        let parsed =
+            Uuid::parse_str(memory_id).map_err(|_| anyhow!("memory.memory_id_invalid"))?;
+        let memory_id = MemoryId(parsed);
+        let Some(record) = self.deps.memories.get_memory(&memory_id).await? else {
+            return Err(anyhow!("memory.not_found"));
+        };
+        let belongs_to_workspace = match record.scope {
+            MemoryScope::User => true,
+            MemoryScope::Workspace | MemoryScope::Session => {
+                record.workspace_id.as_deref() == Some(workspace_id)
+            }
+        };
+        anyhow::ensure!(belongs_to_workspace, "memory.not_found");
+        let deleted = self.deps.memories.delete_memory(&memory_id).await?;
+        anyhow::ensure!(deleted, "memory.not_found");
+        Ok(true)
     }
 
     pub(crate) async fn list_memory_evidence_for_session(
@@ -591,6 +771,36 @@ impl LearningMemoryEvidenceRecorder for MemoryService {
         .await?;
         Ok(())
     }
+}
+
+fn parse_workbench_memory_scope(raw: &str) -> Result<MemoryScope> {
+    match raw {
+        "USER" => Ok(MemoryScope::User),
+        "WORKSPACE" => Ok(MemoryScope::Workspace),
+        "SESSION" => Ok(MemoryScope::Session),
+        _ => Err(anyhow!("memory.scope_invalid")),
+    }
+}
+
+fn build_workbench_memory_snapshot(memory: MemoryRecord) -> Result<WorkbenchMemorySnapshot> {
+    let created_at = memory
+        .created_at
+        .format(&time::format_description::well_known::Rfc3339)?;
+    let updated_at = memory
+        .updated_at
+        .format(&time::format_description::well_known::Rfc3339)?;
+    Ok(WorkbenchMemorySnapshot {
+        memory_id: memory.memory_id.0.to_string(),
+        workspace_id: memory.workspace_id,
+        scope: memory.scope.as_str().to_owned(),
+        session_id: memory.session_id.map(|id| id.0.to_string()),
+        title: sanitize_memory_write_text(&memory.title),
+        content: sanitize_memory_write_text(&memory.content),
+        authority_level: memory.authority_level.as_str().to_owned(),
+        external_scope: memory.external_scope,
+        created_at,
+        updated_at,
+    })
 }
 
 fn build_memory_snapshot(memory: MemoryRecord) -> MemorySnapshot {

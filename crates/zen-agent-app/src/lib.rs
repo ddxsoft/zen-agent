@@ -577,7 +577,10 @@ pub use mcp::snapshot::{
 pub use memory::diagnostics::{
     MemoryDepositionDiagnosticsSnapshot, MemoryRecallToolDiagnosticsSnapshot,
 };
-pub use memory::snapshot::{MemoryEvidenceSnapshot, MemorySnapshot};
+pub use memory::snapshot::{
+    ListWorkbenchMemoriesInput, MemoryEvidenceSnapshot, MemorySnapshot,
+    RememberWorkbenchMemoryInput, WorkbenchMemoryList, WorkbenchMemorySnapshot,
+};
 pub use memory::workflow::deposition::MemoryDepositionProposalInput;
 pub use memory::workflow::importance::build_recall_candidate_boosts;
 pub use memory::workflow::on_demand_recall::{

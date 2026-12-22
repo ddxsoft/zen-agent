@@ -7,7 +7,10 @@ use zen_agent_domain::{
 use crate::{
     app::services::memory::MemoryService,
     memory::{
-        snapshot::{MemoryEvidenceSnapshot, MemorySnapshot},
+        snapshot::{
+            ListWorkbenchMemoriesInput, MemoryEvidenceSnapshot, MemorySnapshot,
+            RememberWorkbenchMemoryInput, WorkbenchMemoryList, WorkbenchMemorySnapshot,
+        },
         workflow::{
             deposition::MemoryDepositionProposalInput,
             on_demand_recall::{MemoryOnDemandRecallInput, MemoryOnDemandRecallProjection},
@@ -53,6 +56,30 @@ impl<'a> MemoryAppService<'a> {
     ) -> Result<MemorySnapshot> {
         self.service
             .remember_session_memory(session_id, source_task_id, title, content)
+            .await
+    }
+
+    pub async fn list_memories_for_workbench(
+        &self,
+        input: ListWorkbenchMemoriesInput,
+    ) -> Result<WorkbenchMemoryList> {
+        self.service.list_memories_for_workbench(input).await
+    }
+
+    pub async fn remember_memory_with_metadata(
+        &self,
+        input: RememberWorkbenchMemoryInput,
+    ) -> Result<WorkbenchMemorySnapshot> {
+        self.service.remember_memory_with_metadata(input).await
+    }
+
+    pub async fn delete_memory_for_workspace(
+        &self,
+        workspace_id: &str,
+        memory_id: &str,
+    ) -> Result<bool> {
+        self.service
+            .delete_memory_for_workspace(workspace_id, memory_id)
             .await
     }
 

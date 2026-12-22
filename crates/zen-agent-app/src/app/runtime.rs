@@ -1154,6 +1154,72 @@ impl ZenAgentApp {
         .map_err(|_| WorkspaceBrowserError::Unavailable)?
     }
 
+    fn workbench_memory_workspace(&self, requested: Option<&str>) -> anyhow::Result<String> {
+        anyhow::ensure!(
+            !self.architecture().options().team_enforced,
+            "memory.team_edition_denied"
+        );
+        let bootstrap = crate::build_bootstrap_workspace().0;
+        match requested {
+            None => Ok(bootstrap),
+            Some(workspace_id) if workspace_id == bootstrap => Ok(bootstrap),
+            Some(_) => anyhow::bail!("memory.workspace_invalid"),
+        }
+    }
+
+    pub async fn list_workbench_memories(
+        &self,
+        mut input: crate::memory::snapshot::ListWorkbenchMemoriesInput,
+    ) -> anyhow::Result<crate::memory::snapshot::WorkbenchMemoryList> {
+        let workspace = self.workbench_memory_workspace(input.workspace_id.as_deref())?;
+        input.workspace_id = Some(workspace);
+        self.memory().list_memories_for_workbench(input).await
+    }
+
+    pub async fn remember_workbench_memory(
+        &self,
+        mut input: crate::memory::snapshot::RememberWorkbenchMemoryInput,
+    ) -> anyhow::Result<crate::memory::snapshot::WorkbenchMemorySnapshot> {
+        let workspace = self.workbench_memory_workspace(input.workspace_id.as_deref())?;
+        if input.scope == "USER" {
+            input.workspace_id = None;
+        } else {
+            input.workspace_id = Some(workspace);
+        }
+        self.memory().remember_memory_with_metadata(input).await
+    }
+
+    pub async fn recall_workbench_memory(
+        &self,
+        mut input: crate::MemoryOnDemandRecallInput,
+    ) -> anyhow::Result<crate::MemoryOnDemandRecallProjection> {
+        let workspace = self.workbench_memory_workspace(Some(&input.workspace_id))?;
+        if let Some(external_scope) = input.external_scope.as_deref() {
+            zen_agent_domain::validate_external_scope(external_scope)?;
+        }
+        if let Some(session_id) = input.session_id.as_deref() {
+            let session = self
+                .session()
+                .get_session(session_id.to_owned())
+                .await
+                .map_err(|_| anyhow::anyhow!("memory.session_id_invalid"))?
+                .ok_or_else(|| anyhow::anyhow!("memory.session_not_found"))?;
+            anyhow::ensure!(
+                session.workspace_id == workspace,
+                "memory.session_not_found"
+            );
+        }
+        input.workspace_id = workspace;
+        self.memory().recall_memory_on_demand(input).await
+    }
+
+    pub async fn delete_workbench_memory(&self, memory_id: String) -> anyhow::Result<bool> {
+        let workspace = self.workbench_memory_workspace(None)?;
+        self.memory()
+            .delete_memory_for_workspace(&workspace, &memory_id)
+            .await
+    }
+
     pub async fn get_readiness(
         &self,
         request: crate::ReadinessRequest,
