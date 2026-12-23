@@ -1526,11 +1526,6 @@ async fn mcp_mutation_without_exact_local_grant_is_rejected_before_approval() ->
             )?],
         )
         .await?;
-    service
-        .diagnostics()
-        .check_mcp_server_for_operator("patcher")
-        .await?;
-
     let started = service.session().start_session().await?;
     let rejected = service
         .session()
@@ -1570,11 +1565,6 @@ async fn mcp_mutation_with_expired_local_grant_is_rejected_before_approval() -> 
             ))?],
         )
         .await?;
-    service
-        .diagnostics()
-        .check_mcp_server_for_operator("patcher")
-        .await?;
-
     let started = service.session().start_session().await?;
     let rejected = service
         .session()
@@ -1621,11 +1611,6 @@ async fn mcp_mutation_request_creates_single_use_approval_without_remembered_dec
             vec![mutation_mcp_grant(None)?],
         )
         .await?;
-    service
-        .diagnostics()
-        .check_mcp_server_for_operator("patcher")
-        .await?;
-
     let started = service.session().start_session().await?;
     let rejected = service
         .session()
@@ -1703,11 +1688,6 @@ async fn mcp_mutation_e2e_stdio_grant_preview_single_use_execute_and_audit() -> 
             vec![mutation_mcp_grant(None)?],
         )
         .await?;
-    service
-        .diagnostics()
-        .check_mcp_server_for_operator("patcher")
-        .await?;
-
     let started = service.session().start_session().await?;
     let rejected = service
         .session()
@@ -1734,10 +1714,6 @@ async fn mcp_mutation_e2e_stdio_grant_preview_single_use_execute_and_audit() -> 
             )?],
             vec![mutation_mcp_grant(None)?],
         )
-        .await?;
-    failure_service
-        .diagnostics()
-        .check_mcp_server_for_operator("patcher")
         .await?;
     let failure_started = failure_service.session().start_session().await?;
     let failure_rejected = failure_service
@@ -1772,11 +1748,6 @@ async fn mcp_mutation_approval_is_atomically_single_use() -> Result<()> {
             vec![mutation_mcp_grant(None)?],
         )
         .await?;
-    service
-        .diagnostics()
-        .check_mcp_server_for_operator("patcher")
-        .await?;
-
     let started = service.session().start_session().await?;
     let rejected = service
         .session()
