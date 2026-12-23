@@ -1,7 +1,89 @@
 use anyhow::{ensure, Result};
 use serde::{Deserialize, Serialize};
 
-use crate::McpServerId;
+use crate::{is_sensitive_workspace_path, McpServerId, SecurityDigest};
+
+fn is_valid_mcp_grant_approval_mode(approval_mode: &str) -> bool {
+    matches!(approval_mode, "single_use" | "once_or_session")
+}
+
+fn deserialize_optional_approval_mode<'de, D>(
+    deserializer: D,
+) -> std::result::Result<Option<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = Option::<String>::deserialize(deserializer)?;
+    if let Some(mode) = value.as_deref() {
+        if !is_valid_mcp_grant_approval_mode(mode) {
+            return Err(serde::de::Error::custom(
+                "approval_mode must be single_use or once_or_session",
+            ));
+        }
+    }
+    Ok(value)
+}
+
+fn deserialize_optional_config_digest<'de, D>(
+    deserializer: D,
+) -> std::result::Result<Option<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Option::<String>::deserialize(deserializer)?
+        .map(|digest| {
+            SecurityDigest::parse(&digest)
+                .map(|parsed| parsed.as_str().to_owned())
+                .map_err(serde::de::Error::custom)
+        })
+        .transpose()
+}
+
+/// Hardened relative subdirectory rule for MCP stdio write grants: returns a
+/// normalized POSIX relative path that never addresses the workspace root or
+/// sensitive workspace locations.
+pub fn normalize_mcp_mutation_scope(raw: &str) -> Result<String> {
+    const INVALID: &str = "mcp.mutation_scope.invalid";
+    ensure!(!raw.is_empty(), INVALID);
+    ensure!(raw.trim() == raw, INVALID);
+    ensure!(
+        !raw.chars().any(char::is_control) && !raw.contains(['\\', ':']),
+        INVALID
+    );
+    ensure!(!raw.starts_with('/') && !raw.ends_with('/'), INVALID);
+    ensure!(!is_sensitive_workspace_path(raw), INVALID);
+
+    let mut segments = raw.split('/');
+    let first = segments.next().unwrap_or_default();
+    ensure!(
+        !matches!(
+            first.to_ascii_lowercase().as_str(),
+            ".zen-agent" | ".git" | ".ssh" | ".env" | ".vscode" | ".idea"
+        ),
+        INVALID
+    );
+
+    for segment in std::iter::once(first).chain(segments) {
+        ensure!(
+            !segment.is_empty() && segment != "." && segment != "..",
+            INVALID
+        );
+        ensure!(!segment.ends_with(['.', ' ']), INVALID);
+        let stem = segment
+            .split('.')
+            .next()
+            .unwrap_or_default()
+            .to_ascii_uppercase();
+        ensure!(
+            !matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+                && !(stem.len() == 4
+                    && (stem.starts_with("COM") || stem.starts_with("LPT"))
+                    && (b'1'..=b'9').contains(&stem.as_bytes()[3])),
+            INVALID
+        );
+    }
+    Ok(raw.to_owned())
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum McpToolRiskClass {
@@ -44,9 +126,16 @@ pub struct McpToolGrant {
     network_scope: Option<String>,
     max_input_bytes: Option<usize>,
     max_output_bytes: Option<usize>,
+    #[serde(default, deserialize_with = "deserialize_optional_approval_mode")]
     approval_mode: Option<String>,
     expires_at: Option<String>,
     policy_revision: Option<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_optional_config_digest"
+    )]
+    config_digest: Option<String>,
 }
 
 impl McpToolGrant {
@@ -95,6 +184,7 @@ impl McpToolGrant {
             approval_mode: None,
             expires_at: None,
             policy_revision: None,
+            config_digest: None,
         })
     }
 
@@ -122,16 +212,22 @@ impl McpToolGrant {
         ensure!(max_input_bytes > 0, "max_input_bytes must be positive");
         ensure!(max_output_bytes > 0, "max_output_bytes must be positive");
 
-        let workspace_scope = workspace_scope.into().trim().to_owned();
+        let workspace_scope = workspace_scope.into();
+        let workspace_scope = if risk_class == McpToolRiskClass::WriteWorkspace {
+            normalize_mcp_mutation_scope(&workspace_scope)?
+        } else {
+            let trimmed = workspace_scope.trim().to_owned();
+            ensure!(!trimmed.is_empty(), "workspace_scope must not be empty");
+            trimmed
+        };
         let network_scope = network_scope.into().trim().to_owned();
         let approval_mode = approval_mode.into().trim().to_owned();
         let policy_revision = policy_revision.into().trim().to_owned();
-        ensure!(
-            !workspace_scope.is_empty(),
-            "workspace_scope must not be empty"
-        );
         ensure!(!network_scope.is_empty(), "network_scope must not be empty");
-        ensure!(!approval_mode.is_empty(), "approval_mode must not be empty");
+        ensure!(
+            is_valid_mcp_grant_approval_mode(&approval_mode),
+            "approval_mode must be single_use or once_or_session"
+        );
         ensure!(
             !policy_revision.is_empty(),
             "policy_revision must not be empty"
@@ -182,6 +278,37 @@ impl McpToolGrant {
     }
     pub fn policy_revision(&self) -> Option<&str> {
         self.policy_revision.as_deref()
+    }
+    pub fn config_digest(&self) -> Option<&str> {
+        self.config_digest.as_deref()
+    }
+
+    pub fn with_config_digest(mut self, digest: impl Into<String>) -> Result<Self> {
+        let digest = SecurityDigest::parse(digest.into())?;
+        self.config_digest = Some(digest.as_str().to_owned());
+        Ok(self)
+    }
+
+    /// Fail-closed active-grant check: requires a parseable, unexpired expiry,
+    /// an exact config digest match, and an exact workspace scope match.
+    pub fn is_active_for(
+        &self,
+        now: time::OffsetDateTime,
+        expected_config_digest: &str,
+        expected_workspace_scope: &str,
+    ) -> bool {
+        let Some(expires_at) = self.expires_at.as_deref().and_then(|value| {
+            time::OffsetDateTime::parse(value, &time::format_description::well_known::Rfc3339).ok()
+        }) else {
+            return false;
+        };
+        if expires_at <= now {
+            return false;
+        }
+        if self.config_digest.as_deref() != Some(expected_config_digest) {
+            return false;
+        }
+        self.workspace_scope.as_deref() == Some(expected_workspace_scope)
     }
 }
 
@@ -716,5 +843,189 @@ impl ToolSpec {
     pub fn with_availability(mut self, availability: ToolAvailability) -> Self {
         self.availability = availability;
         self
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::normalize_mcp_mutation_scope;
+    use time::format_description::well_known::Rfc3339;
+    use time::OffsetDateTime;
+
+    fn test_digest(fill: char) -> String {
+        format!("sha256:{}", fill.to_string().repeat(64))
+    }
+
+    fn write_grant(
+        workspace_scope: &str,
+        approval_mode: &str,
+        expires_at: Option<&str>,
+    ) -> Result<McpToolGrant> {
+        McpToolGrant::mutation(
+            McpServerId::new("patcher")?,
+            "mcp.patcher.apply_patch".to_owned(),
+            McpToolRiskClass::WriteWorkspace,
+            Some("docker-stdio-write-workspace-v1".to_owned()),
+            workspace_scope,
+            "none",
+            65_536,
+            65_536,
+            approval_mode,
+            expires_at.map(str::to_owned),
+            "v0.32.0-mcp-stdio-write",
+        )
+    }
+
+    fn legacy_grant_json() -> serde_json::Value {
+        serde_json::json!({
+            "server_id": "patcher",
+            "normalized_tool_name": "mcp.patcher.apply_patch",
+            "risk_class": "WriteWorkspace",
+            "sandbox_profile": "docker-stdio-write-workspace-v1",
+            "workspace_scope": "docs/out",
+            "network_scope": "none",
+            "max_input_bytes": 65536,
+            "max_output_bytes": 65536,
+            "approval_mode": "single_use",
+            "expires_at": "2030-01-01T00:00:00Z",
+            "policy_revision": "policy-v1"
+        })
+    }
+
+    #[test]
+    fn mcp_tool_grant_accepts_once_or_session_and_optional_config_digest_roundtrip() -> Result<()> {
+        let grant = write_grant("docs/out", "once_or_session", Some("2030-01-01T00:00:00Z"))?;
+        assert_eq!(grant.approval_mode(), Some("once_or_session"));
+        assert_eq!(grant.workspace_scope(), Some("docs/out"));
+        assert_eq!(grant.config_digest(), None);
+
+        let digest = test_digest('a');
+        let grant = grant.with_config_digest(digest.clone())?;
+        assert_eq!(grant.config_digest(), Some(digest.as_str()));
+
+        let encoded = serde_json::to_value(&grant)?;
+        assert_eq!(
+            encoded["config_digest"],
+            serde_json::Value::String(digest.clone())
+        );
+        let decoded: McpToolGrant = serde_json::from_value(encoded)?;
+        assert_eq!(decoded, grant);
+
+        let without_digest = write_grant("docs/out", "single_use", Some("2030-01-01T00:00:00Z"))?;
+        let encoded_without = serde_json::to_value(&without_digest)?;
+        assert!(encoded_without.get("config_digest").is_none());
+
+        let legacy: McpToolGrant = serde_json::from_value(legacy_grant_json())?;
+        assert_eq!(legacy.config_digest(), None);
+        assert_eq!(legacy.approval_mode(), Some("single_use"));
+        assert_eq!(legacy.workspace_scope(), Some("docs/out"));
+
+        assert!(write_grant("docs/out", "always", Some("2030-01-01T00:00:00Z")).is_err());
+        assert!(write_grant("docs/out", "auto", Some("2030-01-01T00:00:00Z")).is_err());
+        let mut bad_mode = legacy_grant_json();
+        bad_mode["approval_mode"] = serde_json::json!("always");
+        assert!(serde_json::from_value::<McpToolGrant>(bad_mode).is_err());
+        let mut bad_digest = legacy_grant_json();
+        bad_digest["config_digest"] = serde_json::json!("sha256:not-a-digest");
+        assert!(serde_json::from_value::<McpToolGrant>(bad_digest).is_err());
+        assert!(grant.clone().with_config_digest("sha256:short").is_err());
+        assert!(grant
+            .clone()
+            .with_config_digest(format!("sha256:{}", "A".repeat(64)))
+            .is_err());
+
+        let now = OffsetDateTime::parse("2029-01-01T00:00:00Z", &Rfc3339)
+            .expect("parse reference time");
+        assert!(grant.is_active_for(now, &digest, "docs/out"));
+
+        let other_digest = test_digest('b');
+        assert!(!grant.is_active_for(now, &other_digest, "docs/out"));
+        assert!(!grant.is_active_for(now, &digest, "docs/other"));
+
+        let no_digest = write_grant("docs/out", "once_or_session", Some("2030-01-01T00:00:00Z"))?;
+        assert!(!no_digest.is_active_for(now, &digest, "docs/out"));
+
+        let expired = write_grant("docs/out", "once_or_session", Some("2028-12-31T23:59:59Z"))?
+            .with_config_digest(digest.clone())?;
+        assert!(!expired.is_active_for(now, &digest, "docs/out"));
+
+        let expires_exactly_now =
+            write_grant("docs/out", "once_or_session", Some("2029-01-01T00:00:00Z"))?
+                .with_config_digest(digest.clone())?;
+        assert!(!expires_exactly_now.is_active_for(now, &digest, "docs/out"));
+
+        let no_expiry = write_grant("docs/out", "once_or_session", None)?
+            .with_config_digest(digest.clone())?;
+        assert!(!no_expiry.is_active_for(now, &digest, "docs/out"));
+
+        let invalid_expiry = write_grant("docs/out", "once_or_session", Some("not-a-timestamp"))?
+            .with_config_digest(digest.clone())?;
+        assert!(!invalid_expiry.is_active_for(now, &digest, "docs/out"));
+        Ok(())
+    }
+
+    #[test]
+    fn normalize_mcp_mutation_scope_enforces_hardened_subpath_rules() {
+        for accepted in ["src/generated", "docs/out", "output", "a/b/c"] {
+            assert_eq!(
+                normalize_mcp_mutation_scope(accepted).expect("accepted scope"),
+                accepted
+            );
+        }
+
+        let rejected = [
+            "",
+            ".",
+            "./",
+            "/abs",
+            "C:\\abs",
+            "../escape",
+            "a/../b",
+            "a\\b",
+            "a//b",
+            "./docs/out",
+            "docs/out/",
+            "docs/out/.",
+            "a/./b",
+            ".zen-agent",
+            ".zen-agent/mcp",
+            ".ZEN-AGENT",
+            ".git",
+            ".git/hooks",
+            ".GIT",
+            ".ssh",
+            ".SSH/config",
+            ".env",
+            ".env.local",
+            ".ENV",
+            ".vscode",
+            ".idea",
+            "out:stream",
+            "out.",
+            "out ",
+            "docs/out ",
+            "docs /out",
+            " docs/out",
+            "output\n",
+            "docs/\u{0}out",
+            "docs/\u{7}out",
+            "docs/\u{1b}[31m",
+            "CON",
+            "con",
+            "nul.txt",
+            "COM1",
+            "COM9.json",
+            "LPT1",
+            "docs/PRN",
+            "nested/.ssh/config",
+            "nested/.zen-agent/state.sqlite3",
+        ];
+        for raw in rejected {
+            assert!(
+                normalize_mcp_mutation_scope(raw).is_err(),
+                "expected {raw:?} to be rejected"
+            );
+        }
     }
 }

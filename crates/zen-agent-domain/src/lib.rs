@@ -627,10 +627,10 @@ pub use tool_name_projection::{
     ToolNameResolution, ToolNameResolutionDisposition, PROVIDER_SAFE_TOOL_NAME_ALGORITHM_VERSION,
 };
 pub use tool_registry::{
-    ExecutableSourceKind, ExecutableSourceReasonCode, ExecutableSourceState, McpToolGrant,
-    McpToolRiskClass, ToolAvailability, ToolBackend, ToolCategory, ToolExecutionMode,
-    ToolInputField, ToolInputSchema, ToolPermissionLevel, ToolRiskClass, ToolScope, ToolSource,
-    ToolSpec,
+    normalize_mcp_mutation_scope, ExecutableSourceKind, ExecutableSourceReasonCode,
+    ExecutableSourceState, McpToolGrant, McpToolRiskClass, ToolAvailability, ToolBackend,
+    ToolCategory, ToolExecutionMode, ToolInputField, ToolInputSchema, ToolPermissionLevel,
+    ToolRiskClass, ToolScope, ToolSource, ToolSpec,
 };
 pub use transcript::{TranscriptItem, TranscriptItemRole};
 
