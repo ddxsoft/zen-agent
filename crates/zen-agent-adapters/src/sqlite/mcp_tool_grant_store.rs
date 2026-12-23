@@ -331,6 +331,61 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn reconcile_rolls_back_delete_and_upserts_on_sql_error() -> Result<()> {
+        let store = in_memory_store().await?;
+        let writer = McpServerId::new("writer")?;
+        let other = McpServerId::new("other")?;
+        store
+            .upsert_mcp_tool_grant(grant("writer", "existing_tool", Some(DIGEST_A))?)
+            .await?;
+        store
+            .upsert_mcp_tool_grant(grant("other", "other_tool", None)?)
+            .await?;
+        sqlx::query(
+            "CREATE TRIGGER fail_reconcile_insert BEFORE INSERT ON mcp_tool_grants \
+             WHEN NEW.normalized_tool_name = 'mcp.writer.failing_tool' \
+             BEGIN SELECT RAISE(ABORT, 'forced reconcile insert failure'); END",
+        )
+        .execute(&store.pool)
+        .await?;
+
+        let desired = vec![
+            grant("writer", "good_tool", Some(DIGEST_B))?,
+            grant("writer", "failing_tool", Some(DIGEST_B))?,
+        ];
+        assert!(store
+            .reconcile_server_mcp_tool_grants(&writer, desired)
+            .await
+            .is_err());
+
+        let writer_listed = store.list_mcp_tool_grants_for_server(&writer).await?;
+        assert_eq!(
+            writer_listed
+                .iter()
+                .map(McpToolGrant::normalized_tool_name)
+                .collect::<Vec<_>>(),
+            vec!["mcp.writer.existing_tool"]
+        );
+        assert_eq!(writer_listed[0].config_digest(), Some(DIGEST_A));
+        assert!(store
+            .get_mcp_tool_grant(&writer, "mcp.writer.good_tool")
+            .await?
+            .is_none());
+        assert!(store
+            .get_mcp_tool_grant(&writer, "mcp.writer.failing_tool")
+            .await?
+            .is_none());
+        assert_eq!(
+            store
+                .list_mcp_tool_grants_for_server(&other)
+                .await?
+                .len(),
+            1
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn legacy_grant_json_without_config_digest_reads_back_with_none() -> Result<()> {
         let store = in_memory_store().await?;
         let server = McpServerId::new("legacy")?;

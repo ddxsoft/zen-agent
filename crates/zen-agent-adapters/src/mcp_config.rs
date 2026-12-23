@@ -209,7 +209,7 @@ fn load_one(path: &Path) -> Result<McpServerConfig> {
     let transport = McpTransport::parse(&raw.transport)?;
     let read_only = raw
         .read_only
-        .ok_or_else(|| anyhow!("mcp read_only must be true"))?;
+        .ok_or_else(|| anyhow!("mcp read_only must be explicitly set (true or false)"))?;
     let operator_attest_read_only = raw.operator_attest_read_only.unwrap_or(false);
     let allowed_tool_names = raw.allowed_tool_names.unwrap_or_default();
     let has_mutation_fields = raw
@@ -287,7 +287,7 @@ fn load_one(path: &Path) -> Result<McpServerConfig> {
             None,
             DEFAULT_MUTATION_GRANT_TTL_SECS,
             DEFAULT_MUTATION_MAX_INPUT_BYTES,
-            max_response_bytes.min(DEFAULT_MUTATION_MAX_OUTPUT_BYTES),
+            DEFAULT_MUTATION_MAX_OUTPUT_BYTES,
         )
     } else {
         let allowed_mutation_tools = raw.allowed_mutation_tools.unwrap_or_default();

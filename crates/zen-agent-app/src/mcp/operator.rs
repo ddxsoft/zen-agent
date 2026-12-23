@@ -72,7 +72,7 @@ impl Default for McpOperatorConfigInput {
             connect_timeout_secs: 0,
             request_timeout_secs: 0,
             tool_execution_timeout_secs: 0,
-            max_response_bytes: 0,
+            max_response_bytes: 1_048_576,
             allow_localhost: false,
             startup_policy: String::new(),
             allowed_tool_name_prefixes: Vec::new(),

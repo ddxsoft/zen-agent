@@ -55,24 +55,24 @@ pub fn normalize_mcp_mutation_scope(raw: &str) -> Result<String> {
 
     let mut segments = raw.split('/');
     let first = segments.next().unwrap_or_default();
-    ensure!(
-        !matches!(
-            first.to_ascii_lowercase().as_str(),
-            ".zen-agent" | ".git" | ".ssh" | ".env" | ".vscode" | ".idea"
-        ),
-        INVALID
-    );
-
     for segment in std::iter::once(first).chain(segments) {
         ensure!(
             !segment.is_empty() && segment != "." && segment != "..",
             INVALID
         );
         ensure!(!segment.ends_with(['.', ' ']), INVALID);
+        ensure!(
+            !matches!(
+                segment.to_ascii_lowercase().as_str(),
+                ".zen-agent" | ".git" | ".ssh" | ".env" | ".vscode" | ".idea"
+            ),
+            INVALID
+        );
         let stem = segment
             .split('.')
             .next()
             .unwrap_or_default()
+            .trim_end_matches(['.', ' '])
             .to_ascii_uppercase();
         ensure!(
             !matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
@@ -1020,6 +1020,14 @@ mod tests {
             "docs/PRN",
             "nested/.ssh/config",
             "nested/.zen-agent/state.sqlite3",
+            "nested/.zen-agent/skills/manifest.json",
+            "nested/.git/config",
+            "nested/.vscode/settings.json",
+            "nested/.idea/workspace.xml",
+            "nested/.env",
+            "CON .txt",
+            "COM1 .json",
+            "nul .txt",
         ];
         for raw in rejected {
             assert!(
