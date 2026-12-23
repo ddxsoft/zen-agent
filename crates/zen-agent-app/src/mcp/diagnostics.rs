@@ -360,6 +360,7 @@ mod tests {
             redaction_marker: "redacted".to_owned(),
             runtime_resolution: None,
             checked_at: "2026-05-26T00:00:00Z".to_owned(),
+            ..Default::default()
         }
     }
 

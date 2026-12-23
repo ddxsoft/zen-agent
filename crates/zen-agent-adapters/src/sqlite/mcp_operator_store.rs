@@ -345,5 +345,9 @@ fn map_check_evidence_row(row: sqlx::sqlite::SqliteRow) -> Result<McpServerCheck
         redaction_marker: row.get("redaction_marker"),
         checked_at: row.get("checked_at"),
         runtime_resolution: None,
+        grant_status: None,
+        active_mutation_grant_count: 0,
+        mutation_scope: None,
+        descriptor_hint_conflicts: Vec::new(),
     })
 }

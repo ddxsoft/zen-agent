@@ -142,6 +142,10 @@ pub(crate) fn snapshot_for_invalid_mcp_config(
         authorization_redaction_marker: None,
         runtime_resolution: None,
         oauth_registration: None,
+        grant_status: None,
+        active_mutation_grant_count: 0,
+        mutation_scope: None,
+        descriptor_hint_conflicts: Vec::new(),
     }
 }
 
@@ -226,6 +230,19 @@ pub(crate) fn remote_trust_block_reason(
     None
 }
 
+pub(crate) fn stdio_trust_block_reason(policy: &ExternalSourceTrustPolicy) -> Option<String> {
+    if policy.readiness_state != ExternalSourceTrustReadinessState::Trusted {
+        return Some("mcp.trust.missing_policy".to_owned());
+    }
+    if !policy.allowed_transports.contains(&SourceTransport::Stdio) {
+        return Some("mcp.trust.transport_denied".to_owned());
+    }
+    if !policy.allow_local_process {
+        return Some("mcp.trust.local_process_denied".to_owned());
+    }
+    None
+}
+
 pub(crate) fn network_egress_posture(
     config: &McpOperatorConfigInput,
     runtime_state: McpOperatorServerRuntimeState,
@@ -277,6 +294,12 @@ pub(crate) fn mcp_operator_next_action(
     if !enabled {
         return "enable".to_owned();
     }
+    if reason_code == "mcp.mutation.personal_edition_required" {
+        return format!(
+            "MCP stdio write mode is personal-edition only; keep {} read_only = true in team edition.",
+            config.server_id
+        );
+    }
     if reason_code.starts_with("mcp.trust.") {
         let mut command = format!(
             "external-source-trust upsert --source-kind mcp --source-id mcp.{} --transport {}",
@@ -284,6 +307,9 @@ pub(crate) fn mcp_operator_next_action(
         );
         if config.transport == "http" {
             command.push_str(" --allow-network-egress");
+        }
+        if config.transport == "stdio" {
+            command.push_str(" --allow-local-process");
         }
         return command;
     }

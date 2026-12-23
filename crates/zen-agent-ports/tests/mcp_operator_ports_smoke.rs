@@ -304,5 +304,6 @@ fn evidence(id: &str) -> McpServerCheckEvidence {
             "one" => "2026-05-25T00:00:01Z".to_owned(),
             _ => "2026-05-25T00:00:02Z".to_owned(),
         },
+        ..Default::default()
     }
 }

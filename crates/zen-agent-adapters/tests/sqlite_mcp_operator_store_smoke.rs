@@ -277,6 +277,7 @@ fn check_evidence(evidence_id: &str, checked_at: &str) -> McpServerCheckEvidence
         redaction_marker: "[redacted:mcp.docs]".to_owned(),
         runtime_resolution: None,
         checked_at: checked_at.to_owned(),
+        ..Default::default()
     }
 }
 

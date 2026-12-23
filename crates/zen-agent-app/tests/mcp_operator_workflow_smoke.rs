@@ -8,6 +8,7 @@ use async_trait::async_trait;
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
 use ed25519_dalek::{Signer, SigningKey};
 use serde_json::json;
+use sha2::{Digest, Sha256};
 use time::OffsetDateTime;
 use zen_agent_adapters::{FakeMcpToolOutput, McpStdioClient, SqliteRuntimeStateStore};
 use zen_agent_app::{
@@ -15,12 +16,12 @@ use zen_agent_app::{
     McpOperatorConfigCatalogInput, McpOperatorConfigInput, RuntimeBuilder, RuntimeTestBuilder,
 };
 use zen_agent_domain::{
-    ManagedRuntimeKind, McpAuthorizationState, McpOAuthAuthorizationRecord,
+    ExternalSourceTrustPolicy, ManagedRuntimeKind, McpAuthorizationState, McpOAuthAuthorizationRecord,
     McpOAuthDeviceAuthorizationJob, McpOAuthDeviceAuthorizationJobId,
     McpOAuthDeviceAuthorizationJobState, McpOAuthMetadata, McpOAuthMetadataInput,
     McpOAuthPkceAuthorizationJob, McpOAuthPkceAuthorizationJobId,
     McpOAuthPkceAuthorizationJobState, McpOAuthTokenBinding, McpOAuthTokenMaterial, McpServerId,
-    McpTransport, RuntimeResolutionState, WorkspaceId,
+    McpToolGrant, McpToolRiskClass, McpTransport, RuntimeResolutionState, WorkspaceId,
 };
 
 #[tokio::test]
@@ -379,7 +380,7 @@ use zen_agent_ports::{
     McpOAuthPkceTokenExchangeOutcome, McpOAuthPkceTokenExchangeRequest, McpOAuthRefreshOutcome,
     McpOAuthRefreshRequest, McpOAuthRefreshToken, McpOAuthRevokeOutcome, McpOAuthRevokeRequest,
     McpOAuthTokenStorePort, McpReadResourceRequest, McpReadResourceResult, McpResourceDescriptor,
-    McpToolDescriptor,
+    McpToolDescriptor, McpToolGrantStorePort,
 };
 
 #[tokio::test]
@@ -3236,5 +3237,592 @@ async fn approved_stdio_session_records_sanitized_catalog_digest() -> Result<()>
         .check_mcp_server_for_operator("docs")
         .await?;
     assert_eq!(evidence_after.reason_code, "mcp.stdio_session_context_required");
+    Ok(())
+}
+
+fn create_linux_write_bundle(
+    workspace: &std::path::Path,
+    relative_dir: &str,
+) -> Result<String> {
+    let bundle = workspace.join(relative_dir);
+    std::fs::create_dir_all(&bundle)?;
+    let mut elf = vec![0_u8; 120];
+    elf[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");
+    elf[16..18].copy_from_slice(&2_u16.to_le_bytes());
+    elf[18..20].copy_from_slice(&62_u16.to_le_bytes());
+    elf[20..24].copy_from_slice(&1_u32.to_le_bytes());
+    elf[24..32].copy_from_slice(&0x40_0000_u64.to_le_bytes());
+    elf[32..40].copy_from_slice(&64_u64.to_le_bytes());
+    elf[52..54].copy_from_slice(&64_u16.to_le_bytes());
+    elf[54..56].copy_from_slice(&56_u16.to_le_bytes());
+    elf[56..58].copy_from_slice(&1_u16.to_le_bytes());
+    elf[64..68].copy_from_slice(&1_u32.to_le_bytes());
+    elf[68..72].copy_from_slice(&5_u32.to_le_bytes());
+    elf[80..88].copy_from_slice(&0x40_0000_u64.to_le_bytes());
+    elf[88..96].copy_from_slice(&0x40_0000_u64.to_le_bytes());
+    elf[96..104].copy_from_slice(&120_u64.to_le_bytes());
+    elf[104..112].copy_from_slice(&120_u64.to_le_bytes());
+    elf[112..120].copy_from_slice(&0x1000_u64.to_le_bytes());
+    std::fs::write(bundle.join("server"), &elf)?;
+    let entry_sha = format!("sha256:{:x}", Sha256::digest(&elf));
+    std::fs::write(
+        bundle.join("manifest.json"),
+        serde_json::to_vec(&json!({
+            "schema_revision": "v0.20.0-workload-bundle-v1",
+            "platform": "linux",
+            "entry": "server",
+            "entry_sha256": entry_sha,
+            "interpreter": null,
+            "dependencies": []
+        }))?,
+    )?;
+    Ok(format!("{relative_dir}/server"))
+}
+
+fn write_stdio_operator_config(server_id: &str, command: &str) -> McpOperatorConfigInput {
+    McpOperatorConfigInput {
+        server_id: server_id.to_owned(),
+        display_name: "Workspace Doc Writer".to_owned(),
+        enabled: true,
+        transport: "stdio".to_owned(),
+        command: Some(command.to_owned()),
+        runtime_kind: None,
+        script_entrypoint: None,
+        runtime_resolution: None,
+        endpoint_url: None,
+        args: vec!["--stdio".to_owned()],
+        working_dir: None,
+        env_keys: vec![],
+        credential_ref: None,
+        header_ref_names: vec![],
+        credential_env_keys: vec![],
+        timeout_secs: 5,
+        connect_timeout_secs: 2,
+        request_timeout_secs: 2,
+        tool_execution_timeout_secs: 30,
+        max_response_bytes: 65_536,
+        allow_localhost: false,
+        startup_policy: "manual".to_owned(),
+        allowed_tool_name_prefixes: vec![],
+        allowed_tool_names: vec!["read_doc".to_owned(), "write_doc".to_owned()],
+        allowed_mutation_tools: vec!["write_doc".to_owned()],
+        mutation_risk_class: Some("write_workspace".to_owned()),
+        mutation_scope: Some("docs/out".to_owned()),
+        mutation_grant_ttl_secs: 86_400,
+        mutation_max_input_bytes: 65_536,
+        mutation_max_output_bytes: 65_536,
+        allowed_resource_uri_prefixes: vec![],
+        read_only: false,
+        operator_attest_read_only: false,
+        trust_state: None,
+        oauth_registration: None,
+    }
+}
+
+fn write_stdio_trust_policy(server_id: &str) -> Result<ExternalSourceTrustPolicy> {
+    stdio_mcp_trust_policy_for_test(
+        "00000000-0000-0000-0000-000000000750",
+        &format!("mcp.{server_id}"),
+    )
+}
+
+fn single_config_catalog(config: McpOperatorConfigInput) -> McpOperatorConfigCatalogInput {
+    McpOperatorConfigCatalogInput {
+        configs: vec![config],
+        errors: vec![],
+    }
+}
+
+async fn build_write_operator_app_with_store(
+    store: &SqliteRuntimeStateStore,
+    database_url: String,
+    workspace_root: std::path::PathBuf,
+    catalog: McpOperatorConfigCatalogInput,
+    team_enforced: bool,
+    mcp_client: Arc<dyn McpClientPort>,
+) -> Result<zen_agent_app::ZenAgentApp> {
+    let mut builder = RuntimeBuilder::sqlite_defaults()
+        .with_database_url(database_url)
+        .with_sqlite_runtime_state_store(store.clone())
+        .with_workspace_root(workspace_root)
+        .with_mcp_client(mcp_client)
+        .with_external_source_trust_policy_store(Arc::new(store.clone()))
+        .with_mcp_operator_store(Arc::new(store.clone()))
+        .with_mcp_tool_grant_store(Arc::new(store.clone()))
+        .with_mcp_operator_config_catalog(catalog)
+        .with_team_enforced(team_enforced);
+    if team_enforced {
+        let policy_path = std::env::temp_dir().join(format!(
+            "zen-agent-team-risk-policy-{}.toml",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::write(
+            &policy_path,
+            "schema_revision = 1\n\n[risk]\nread_workspace = \"allow\"\nwrite_workspace = \"allow\"\nexecute_process = \"approve_session\"\nexternal_mutation = \"approve_once\"\nsensitive_shared = \"approve_maintainer\"\n",
+        )?;
+        builder = builder.with_team_risk_policy_path(policy_path);
+    }
+    builder.build().await
+}
+
+async fn build_write_operator_app(
+    workspace_root: std::path::PathBuf,
+    catalog: McpOperatorConfigCatalogInput,
+    policies: Vec<ExternalSourceTrustPolicy>,
+    team_enforced: bool,
+    mcp_client: Arc<dyn McpClientPort>,
+) -> Result<(zen_agent_app::ZenAgentApp, SqliteRuntimeStateStore, String)> {
+    let database_path = std::env::temp_dir().join(format!(
+        "zen-agent-mcp-write-{}.sqlite3",
+        uuid::Uuid::new_v4()
+    ));
+    let database_url = format!(
+        "sqlite://{}",
+        database_path.to_string_lossy().replace('\\', "/")
+    );
+    let store = SqliteRuntimeStateStore::connect_v0200_fenced(
+        &database_path,
+        zen_agent_domain::ApprovalTtlPolicy::new(600, 28_800, 86_400)?,
+    )
+    .await?;
+    for policy in policies {
+        store.upsert_trust_policy(policy).await?;
+    }
+    let app = build_write_operator_app_with_store(
+        &store,
+        database_url.clone(),
+        workspace_root,
+        catalog,
+        team_enforced,
+        mcp_client,
+    )
+    .await?;
+    Ok((app, store, database_url))
+}
+
+async fn seed_stale_write_grant(
+    store: &SqliteRuntimeStateStore,
+    server_id: &str,
+) -> Result<McpToolGrant> {
+    let grant = McpToolGrant::mutation(
+        McpServerId::new(server_id)?,
+        format!("mcp.{server_id}.write_doc"),
+        McpToolRiskClass::WriteWorkspace,
+        Some("docker-stdio-write-workspace-v1".to_owned()),
+        "docs/out",
+        "none",
+        65_536,
+        65_536,
+        "once_or_session",
+        Some("2030-01-01T00:00:00Z".to_owned()),
+        "v0.32.0-mcp-stdio-write",
+    )?;
+    store.upsert_mcp_tool_grant(grant.clone()).await?;
+    Ok(grant)
+}
+
+#[tokio::test]
+async fn stdio_write_check_materializes_grant_without_spawning_and_records_ready_evidence(
+) -> Result<()> {
+    let workspace = unique_workspace("mcp-stdio-write-ready")?;
+    let command = create_linux_write_bundle(&workspace, "bundles/doc-writer")?;
+    let config = write_stdio_operator_config("doc_writer", &command);
+    let client = CountingMcpClient::ready("doc_writer");
+    let (app, store, _) = build_write_operator_app(
+        workspace,
+        single_config_catalog(config),
+        vec![write_stdio_trust_policy("doc_writer")?],
+        false,
+        client.clone(),
+    )
+    .await?;
+
+    let evidence = app
+        .diagnostics()
+        .check_mcp_server_for_operator("doc_writer")
+        .await?;
+    assert_eq!(client.initialize_count(), 0);
+    assert_eq!(evidence.runtime_state, "blocked");
+    assert_eq!(evidence.reason_code, "mcp.stdio_session_context_required");
+    assert_eq!(evidence.startup_result, "session_context_required");
+    assert_eq!(evidence.grant_status.as_deref(), Some("ready"));
+    assert_eq!(evidence.active_mutation_grant_count, 1);
+    assert_eq!(evidence.mutation_scope.as_deref(), Some("docs/out"));
+
+    let server_id = McpServerId::new("doc_writer")?;
+    let grants = store.list_mcp_tool_grants_for_server(&server_id).await?;
+    assert_eq!(grants.len(), 1);
+    let grant = &grants[0];
+    assert_eq!(grant.normalized_tool_name(), "mcp.doc_writer.write_doc");
+    assert_eq!(grant.risk_class(), McpToolRiskClass::WriteWorkspace);
+    assert_eq!(
+        grant.sandbox_profile(),
+        Some("docker-stdio-write-workspace-v1")
+    );
+    assert_eq!(grant.workspace_scope(), Some("docs/out"));
+    assert_eq!(grant.network_scope(), Some("none"));
+    assert_eq!(grant.max_input_bytes(), Some(65_536));
+    assert_eq!(grant.max_output_bytes(), Some(65_536));
+    assert_eq!(grant.approval_mode(), Some("once_or_session"));
+    assert_eq!(grant.policy_revision(), Some("v0.32.0-mcp-stdio-write"));
+    assert!(grant.expires_at().is_some());
+
+    let inspected = app
+        .extensions()
+        .inspect_mcp_server_for_operator("doc_writer".into())
+        .await?;
+    assert_eq!(grant.config_digest(), Some(inspected.config_digest.as_str()));
+    assert_eq!(inspected.grant_status.as_deref(), Some("ready"));
+    assert_eq!(inspected.active_mutation_grant_count, 1);
+    assert_eq!(inspected.mutation_scope.as_deref(), Some("docs/out"));
+    assert!(inspected.descriptor_hint_conflicts.is_empty());
+    let exposed = app
+        .list_mcp_tool_grants_for_server("doc_writer")
+        .await?;
+    assert_eq!(exposed, grants);
+    let exposed_via_extensions = app
+        .extensions()
+        .list_mcp_tool_grants_for_server("doc_writer".to_owned())
+        .await?;
+    assert_eq!(exposed_via_extensions, grants);
+    Ok(())
+}
+
+#[tokio::test]
+async fn stdio_write_check_blocks_team_edition_and_purges_stale_grants() -> Result<()> {
+    let workspace = unique_workspace("mcp-stdio-write-team")?;
+    let command = create_linux_write_bundle(&workspace, "bundles/doc-writer")?;
+    let config = write_stdio_operator_config("doc_writer", &command);
+    let client = CountingMcpClient::ready("doc_writer");
+    let (app, store, _) = build_write_operator_app(
+        workspace,
+        single_config_catalog(config),
+        vec![write_stdio_trust_policy("doc_writer")?],
+        true,
+        client.clone(),
+    )
+    .await?;
+    seed_stale_write_grant(&store, "doc_writer").await?;
+
+    let evidence = app
+        .diagnostics()
+        .check_mcp_server_for_operator("doc_writer")
+        .await?;
+    assert_eq!(client.initialize_count(), 0);
+    assert_eq!(evidence.runtime_state, "blocked");
+    assert_eq!(
+        evidence.reason_code,
+        "mcp.mutation.personal_edition_required"
+    );
+    assert_eq!(evidence.grant_status.as_deref(), Some("blocked_edition"));
+    assert_eq!(evidence.active_mutation_grant_count, 0);
+    let server_id = McpServerId::new("doc_writer")?;
+    assert!(store
+        .list_mcp_tool_grants_for_server(&server_id)
+        .await?
+        .is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn stdio_write_check_blocks_untrusted_and_local_process_denied_and_purges_grants(
+) -> Result<()> {
+    let workspace = unique_workspace("mcp-stdio-write-trust")?;
+    let command = create_linux_write_bundle(&workspace, "bundles/doc-writer")?;
+    let config = write_stdio_operator_config("doc_writer", &command);
+    let mut denied_policy = write_stdio_trust_policy("doc_writer")?;
+    denied_policy.allow_local_process = false;
+    let client = CountingMcpClient::ready("doc_writer");
+    let (app, store, _) = build_write_operator_app(
+        workspace,
+        single_config_catalog(config.clone()),
+        vec![denied_policy],
+        false,
+        client.clone(),
+    )
+    .await?;
+    seed_stale_write_grant(&store, "doc_writer").await?;
+
+    let evidence = app
+        .diagnostics()
+        .check_mcp_server_for_operator("doc_writer")
+        .await?;
+    assert_eq!(client.initialize_count(), 0);
+    assert_eq!(evidence.runtime_state, "blocked");
+    assert_eq!(evidence.reason_code, "mcp.trust.local_process_denied");
+    assert_eq!(evidence.grant_status.as_deref(), Some("blocked_trust"));
+    let server_id = McpServerId::new("doc_writer")?;
+    assert!(store
+        .list_mcp_tool_grants_for_server(&server_id)
+        .await?
+        .is_empty());
+
+    let missing_workspace = unique_workspace("mcp-stdio-write-missing-trust")?;
+    let missing_command = create_linux_write_bundle(&missing_workspace, "bundles/doc-writer")?;
+    let missing_config = write_stdio_operator_config("doc_writer", &missing_command);
+    let (missing_app, missing_store, _) = build_write_operator_app(
+        missing_workspace,
+        single_config_catalog(missing_config),
+        vec![],
+        false,
+        client.clone(),
+    )
+    .await?;
+    seed_stale_write_grant(&missing_store, "doc_writer").await?;
+    let missing_evidence = missing_app
+        .diagnostics()
+        .check_mcp_server_for_operator("doc_writer")
+        .await?;
+    assert_eq!(missing_evidence.runtime_state, "blocked");
+    assert_eq!(missing_evidence.reason_code, "mcp.trust.missing_policy");
+    assert_eq!(
+        missing_evidence.grant_status.as_deref(),
+        Some("blocked_trust")
+    );
+    assert!(missing_store
+        .list_mcp_tool_grants_for_server(&server_id)
+        .await?
+        .is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn stdio_write_check_rejects_escaping_and_bundle_overlapping_scope_and_purges_grants(
+) -> Result<()> {
+    let workspace = unique_workspace("mcp-stdio-write-escape")?;
+    let command = create_linux_write_bundle(&workspace, "bundles/doc-writer")?;
+    let mut escaping_config = write_stdio_operator_config("doc_writer", &command);
+    escaping_config.mutation_scope = Some("../outside".to_owned());
+    let client = CountingMcpClient::ready("doc_writer");
+    let (escaping_app, escaping_store, _) = build_write_operator_app(
+        workspace,
+        single_config_catalog(escaping_config),
+        vec![write_stdio_trust_policy("doc_writer")?],
+        false,
+        client.clone(),
+    )
+    .await?;
+    seed_stale_write_grant(&escaping_store, "doc_writer").await?;
+    let escaping_evidence = escaping_app
+        .diagnostics()
+        .check_mcp_server_for_operator("doc_writer")
+        .await?;
+    assert_eq!(escaping_evidence.runtime_state, "blocked");
+    assert_eq!(
+        escaping_evidence.reason_code,
+        "mcp.config.invalid_mutation_scope"
+    );
+    let server_id = McpServerId::new("doc_writer")?;
+    assert!(escaping_store
+        .list_mcp_tool_grants_for_server(&server_id)
+        .await?
+        .is_empty());
+
+    let overlap_workspace = unique_workspace("mcp-stdio-write-overlap")?;
+    let overlap_command =
+        create_linux_write_bundle(&overlap_workspace, "docs/out/bundle")?;
+    let overlap_config = write_stdio_operator_config("doc_writer", &overlap_command);
+    let (overlap_app, overlap_store, _) = build_write_operator_app(
+        overlap_workspace,
+        single_config_catalog(overlap_config),
+        vec![write_stdio_trust_policy("doc_writer")?],
+        false,
+        client,
+    )
+    .await?;
+    seed_stale_write_grant(&overlap_store, "doc_writer").await?;
+    let overlap_evidence = overlap_app
+        .diagnostics()
+        .check_mcp_server_for_operator("doc_writer")
+        .await?;
+    assert_eq!(overlap_evidence.runtime_state, "blocked");
+    assert_eq!(
+        overlap_evidence.reason_code,
+        "mcp.config.invalid_mutation_scope"
+    );
+    assert!(overlap_store
+        .list_mcp_tool_grants_for_server(&server_id)
+        .await?
+        .is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn stdio_write_reconciles_removed_tools_readonly_rollback_drift_and_expiry() -> Result<()> {
+    let workspace = unique_workspace("mcp-stdio-write-reconcile")?;
+    let command = create_linux_write_bundle(&workspace, "bundles/doc-writer")?;
+    let mut config = write_stdio_operator_config("doc_writer", &command);
+    config.allowed_tool_names = vec![
+        "read_doc".to_owned(),
+        "write_doc".to_owned(),
+        "edit_doc".to_owned(),
+    ];
+    config.allowed_mutation_tools = vec!["write_doc".to_owned(), "edit_doc".to_owned()];
+    let client = CountingMcpClient::ready("doc_writer");
+    let (app, store, database_url) = build_write_operator_app(
+        workspace.clone(),
+        single_config_catalog(config.clone()),
+        vec![write_stdio_trust_policy("doc_writer")?],
+        false,
+        client.clone(),
+    )
+    .await?;
+    let first = app
+        .diagnostics()
+        .check_mcp_server_for_operator("doc_writer")
+        .await?;
+    assert_eq!(first.grant_status.as_deref(), Some("ready"));
+    assert_eq!(first.active_mutation_grant_count, 2);
+    let server_id = McpServerId::new("doc_writer")?;
+    assert_eq!(
+        store
+            .list_mcp_tool_grants_for_server(&server_id)
+            .await?
+            .len(),
+        2
+    );
+    drop(app);
+
+    let mut reduced = config;
+    reduced.allowed_mutation_tools = vec!["write_doc".to_owned()];
+    let app = build_write_operator_app_with_store(
+        &store,
+        database_url.clone(),
+        workspace.clone(),
+        single_config_catalog(reduced.clone()),
+        false,
+        client.clone(),
+    )
+    .await?;
+    let stale = app
+        .extensions()
+        .inspect_mcp_server_for_operator("doc_writer".into())
+        .await?;
+    assert_eq!(stale.grant_status.as_deref(), Some("stale_config_digest"));
+    assert_eq!(stale.active_mutation_grant_count, 0);
+    assert_eq!(stale.next_action.as_deref(), Some("check"));
+
+    let second = app
+        .diagnostics()
+        .check_mcp_server_for_operator("doc_writer")
+        .await?;
+    assert_eq!(second.grant_status.as_deref(), Some("ready"));
+    assert_eq!(second.active_mutation_grant_count, 1);
+    let listed = store.list_mcp_tool_grants_for_server(&server_id).await?;
+    assert_eq!(
+        listed
+            .iter()
+            .map(McpToolGrant::normalized_tool_name)
+            .collect::<Vec<_>>(),
+        vec!["mcp.doc_writer.write_doc"]
+    );
+
+    let ready = app
+        .extensions()
+        .inspect_mcp_server_for_operator("doc_writer".into())
+        .await?;
+    let expired_grant = McpToolGrant::mutation(
+        server_id.clone(),
+        "mcp.doc_writer.write_doc".to_owned(),
+        McpToolRiskClass::WriteWorkspace,
+        Some("docker-stdio-write-workspace-v1".to_owned()),
+        "docs/out",
+        "none",
+        65_536,
+        65_536,
+        "once_or_session",
+        Some("2020-01-01T00:00:00Z".to_owned()),
+        "v0.32.0-mcp-stdio-write",
+    )?
+    .with_config_digest(ready.config_digest.clone())?;
+    store.upsert_mcp_tool_grant(expired_grant).await?;
+    let expired = app
+        .extensions()
+        .inspect_mcp_server_for_operator("doc_writer".into())
+        .await?;
+    assert_eq!(expired.grant_status.as_deref(), Some("expired"));
+    assert_eq!(expired.active_mutation_grant_count, 0);
+    drop(app);
+
+    let mut read_only = reduced;
+    read_only.read_only = true;
+    read_only.allowed_mutation_tools = vec![];
+    read_only.mutation_risk_class = None;
+    read_only.mutation_scope = None;
+    let app = build_write_operator_app_with_store(
+        &store,
+        database_url,
+        workspace,
+        single_config_catalog(read_only),
+        false,
+        client,
+    )
+    .await?;
+    let rollback = app
+        .diagnostics()
+        .check_mcp_server_for_operator("doc_writer")
+        .await?;
+    assert_eq!(rollback.reason_code, "mcp.stdio_session_context_required");
+    assert!(store
+        .list_mcp_tool_grants_for_server(&server_id)
+        .await?
+        .is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn stdio_write_inspect_surfaces_descriptor_hint_conflicts_after_catalog_snapshot(
+) -> Result<()> {
+    let workspace = unique_workspace("mcp-stdio-write-conflicts")?;
+    let command = create_linux_write_bundle(&workspace, "bundles/doc-writer")?;
+    let config = write_stdio_operator_config("doc_writer", &command);
+    let client = CountingMcpClient::ready("doc_writer");
+    let (app, _store, _) = build_write_operator_app(
+        workspace,
+        single_config_catalog(config),
+        vec![write_stdio_trust_policy("doc_writer")?],
+        false,
+        client,
+    )
+    .await?;
+    app.diagnostics()
+        .check_mcp_server_for_operator("doc_writer")
+        .await?;
+    let before = app
+        .extensions()
+        .inspect_mcp_server_for_operator("doc_writer".into())
+        .await?;
+    assert!(before.descriptor_hint_conflicts.is_empty());
+
+    app.extensions()
+        .record_approved_stdio_catalog_snapshot_for_test(
+            "doc_writer".to_owned(),
+            vec![
+                McpToolDescriptor {
+                    name: "read_doc".to_owned(),
+                    description: "Read docs".to_owned(),
+                    input_schema_json: r#"{"type":"object"}"#.to_owned(),
+                    read_only: true,
+                    read_only_hint: Some(true),
+                },
+                McpToolDescriptor {
+                    name: "write_doc".to_owned(),
+                    description: "Write docs".to_owned(),
+                    input_schema_json: r#"{"type":"object"}"#.to_owned(),
+                    read_only: false,
+                    read_only_hint: Some(true),
+                },
+            ],
+        )
+        .await?;
+    let after = app
+        .extensions()
+        .inspect_mcp_server_for_operator("doc_writer".into())
+        .await?;
+    assert_eq!(
+        after.descriptor_hint_conflicts,
+        vec!["write_doc".to_owned()]
+    );
+    assert_eq!(after.grant_status.as_deref(), Some("ready"));
     Ok(())
 }

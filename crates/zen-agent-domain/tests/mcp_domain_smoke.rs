@@ -261,6 +261,7 @@ fn mcp_check_evidence_serializes_without_secret_values() {
         redaction_marker: "[redacted:mcp.docs]".to_owned(),
         checked_at: "2026-05-25T00:00:00Z".to_owned(),
         runtime_resolution: None,
+        ..Default::default()
     };
 
     let json = serde_json::to_string(&evidence).expect("serialize");
@@ -295,6 +296,7 @@ fn mcp_check_evidence_includes_transport_metadata_without_endpoint_secrets() {
         redaction_marker: "[redacted:mcp.docs_http]".to_owned(),
         checked_at: "2026-05-25T00:00:00Z".to_owned(),
         runtime_resolution: None,
+        ..Default::default()
     };
 
     let json = serde_json::to_string(&evidence).expect("serialize");
@@ -335,6 +337,7 @@ fn mcp_operator_snapshot_includes_latest_check() {
         authorization_redaction_marker: None,
         runtime_resolution: None,
         oauth_registration: None,
+        ..Default::default()
     };
 
     assert_eq!(snapshot.server_id, "docs");
@@ -384,6 +387,7 @@ fn mcp_check_and_operator_snapshot_carry_redacted_runtime_evidence() {
         redaction_marker: "[redacted:mcp.docs_node]".to_owned(),
         checked_at: "2026-06-05T00:00:00Z".to_owned(),
         runtime_resolution: Some(runtime_resolution.clone()),
+        ..Default::default()
     };
 
     let snapshot = McpServerOperatorSnapshot {
@@ -414,6 +418,7 @@ fn mcp_check_and_operator_snapshot_carry_redacted_runtime_evidence() {
         authorization_redaction_marker: None,
         runtime_resolution: Some(runtime_resolution),
         oauth_registration: None,
+        ..Default::default()
     };
 
     let rendered = format!("{snapshot:?}");

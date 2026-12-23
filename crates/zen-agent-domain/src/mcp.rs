@@ -1556,7 +1556,7 @@ pub struct McpServerEnabledOverride {
     pub updated_at: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct McpServerCheckEvidence {
     pub evidence_id: String,
     pub workspace_id: String,
@@ -1583,6 +1583,14 @@ pub struct McpServerCheckEvidence {
     pub checked_at: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub runtime_resolution: Option<RuntimeResolutionEvidence>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grant_status: Option<String>,
+    #[serde(default)]
+    pub active_mutation_grant_count: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mutation_scope: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub descriptor_hint_conflicts: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1595,7 +1603,7 @@ pub struct McpOperatorOAuthRegistrationSummary {
     pub grant_policy: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct McpServerOperatorSnapshot {
     pub server_id: String,
     pub display_name: String,
@@ -1633,6 +1641,14 @@ pub struct McpServerOperatorSnapshot {
     pub runtime_resolution: Option<RuntimeResolutionEvidence>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub oauth_registration: Option<McpOperatorOAuthRegistrationSummary>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grant_status: Option<String>,
+    #[serde(default)]
+    pub active_mutation_grant_count: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mutation_scope: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub descriptor_hint_conflicts: Vec<String>,
 }
 
 /// Sanitized MCP tool descriptor persisted in catalog snapshots.

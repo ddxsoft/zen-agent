@@ -1441,6 +1441,15 @@ impl ZenAgentApp {
         }
         Ok(projections)
     }
+
+    pub async fn list_mcp_tool_grants_for_server(
+        &self,
+        server_id: &str,
+    ) -> anyhow::Result<Vec<zen_agent_domain::McpToolGrant>> {
+        self.extensions()
+            .list_mcp_tool_grants_for_server(server_id.to_owned())
+            .await
+    }
 }
 
 pub struct DiagnosticsAppService<'a> {

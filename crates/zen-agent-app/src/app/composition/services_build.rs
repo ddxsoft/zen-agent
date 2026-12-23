@@ -204,6 +204,7 @@ impl RuntimeServices {
             mcp_operator_store: options.mcp_operator_store.clone(),
             mcp_registry_store: options.mcp_registry_store.clone(),
             mcp_config_store: options.mcp_config_store.clone(),
+            mcp_tool_grants: options.mcp_tool_grant_store.clone(),
             mcp_operator_config_catalog: Arc::new(std::sync::RwLock::new(
                 options.mcp_operator_config_catalog.clone(),
             )),
@@ -223,6 +224,7 @@ impl RuntimeServices {
             skill_proposal_creation_enabled: options.skill_proposal_creation_enabled,
             session_skill_prompt_inheritance_enabled: options
                 .session_skill_prompt_inheritance_enabled,
+            team_enforced: options.team_enforced || options.team_feishu.is_some(),
             sandbox_process_bridge: options.sandbox_process_bridge.clone(),
         }));
         let learning = Arc::new(LearningService::new(LearningServiceDeps {

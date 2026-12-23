@@ -30,7 +30,8 @@ use zen_agent_domain::{
     McpOperatorReasonCode, McpOperatorServerRuntimeState, McpReadinessReasonCode,
     McpRegistryCandidate, McpRegistryCandidateId, McpRegistryCandidateState, McpRegistryDraft,
     McpRegistryDraftInput, McpServerCheckEvidence, McpServerEnabledOverride, McpServerId,
-    McpServerOperatorSnapshot, RemoteCatalogEntryManifestSnapshot, RemoteRegistryRefreshEvidence,
+    McpServerOperatorSnapshot, McpToolGrant, RemoteCatalogEntryManifestSnapshot,
+    RemoteRegistryRefreshEvidence,
     RuntimeBootstrapEvidence, RuntimeCacheCleanupEvidence, RuntimeCacheEntrySnapshot,
     RuntimeCacheLifecycleReasonCode, RuntimeCachePruneProposal, RuntimeEventKind,
     RuntimeResolutionEvidence, RuntimeResolutionState, SessionRecord, SessionSkillAttachment,
@@ -45,16 +46,15 @@ use zen_agent_ports::{
     McpCompareAndSwapDraftOutcome, McpCompareAndSwapDraftRequest, McpConfigStorePort,
     McpInitializeRequest, McpListResourcesRequest, McpListToolsRequest,
     McpOAuthDeviceAuthorizationStorePort, McpOperatorStorePort, McpReadResourceRequest,
-    McpRegistryStorePort, RemoteRegistryCatalogPort, RemoteRegistryEvidenceStorePort,
-    RemoteRegistryRefreshRequest, RemoteRegistryReviewStorePort, RemoteRegistryStagedProposalQuery,
-    RuntimeBootstrapPort, RuntimeBootstrapRequest, RuntimeCacheCleanupApplyRequest,
-    RuntimeCacheLifecycleInspectRequest, RuntimeCacheLifecycleListRequest,
-    RuntimeCacheLifecyclePort, RuntimeCacheLifecycleVerifyRequest,
-    RuntimeCachePruneProposalRequest, RuntimeResolveRequest, RuntimeResolverPort,
-    SkillPackageStateStorePort, SkillRegistryStorePort, ToolRegistryPort, ToolSpecQuery,
-    MCP_STDIO_SESSION_CONTEXT_REQUIRED,
+    McpRegistryStorePort, McpToolGrantStorePort, RemoteRegistryCatalogPort,
+    RemoteRegistryEvidenceStorePort, RemoteRegistryRefreshRequest, RemoteRegistryReviewStorePort,
+    RemoteRegistryStagedProposalQuery, RuntimeBootstrapPort, RuntimeBootstrapRequest,
+    RuntimeCacheCleanupApplyRequest, RuntimeCacheLifecycleInspectRequest,
+    RuntimeCacheLifecycleListRequest, RuntimeCacheLifecyclePort,
+    RuntimeCacheLifecycleVerifyRequest, RuntimeCachePruneProposalRequest, RuntimeResolveRequest,
+    RuntimeResolverPort, SkillPackageStateStorePort, SkillRegistryStorePort, ToolRegistryPort,
+    ToolSpecQuery, MCP_STDIO_SESSION_CONTEXT_REQUIRED,
 };
-
 use crate::{
     app::contracts::{
         McpCatalogRegistryReader, ReadinessExtensionReader, SessionRuntimeReader,
@@ -139,8 +139,8 @@ use crate::{
         classify_mcp_operator_transport_error, digest_mcp_config, endpoint_summary, error_message,
         is_remote_mcp_transport, mcp_credential_refs, mcp_operator_next_action,
         network_egress_posture, remote_trust_block_reason, runtime_state_for_network,
-        snapshot_for_invalid_mcp_config, tls_policy, McpOperatorConfigCatalogInput,
-        McpOperatorConfigInput,
+        snapshot_for_invalid_mcp_config, stdio_trust_block_reason, tls_policy,
+        McpOperatorConfigCatalogInput, McpOperatorConfigInput,
     },
     mcp::{
         diagnostics::McpRuntimeDiagnosticsInput, resource_read::ReadMcpResourceRequest,
@@ -235,6 +235,7 @@ pub(crate) struct ExtensionServiceDeps {
     pub mcp_operator_store: Option<Arc<dyn McpOperatorStorePort>>,
     pub mcp_registry_store: Option<Arc<dyn McpRegistryStorePort>>,
     pub mcp_config_store: Option<Arc<dyn McpConfigStorePort>>,
+    pub mcp_tool_grants: Option<Arc<dyn McpToolGrantStorePort>>,
     pub mcp_operator_config_catalog: Arc<RwLock<McpOperatorConfigCatalogInput>>,
     pub mcp_authorization_store: Option<Arc<dyn McpAuthorizationStorePort>>,
     pub mcp_oauth_device_authorization_store: Option<Arc<dyn McpOAuthDeviceAuthorizationStorePort>>,
@@ -249,6 +250,7 @@ pub(crate) struct ExtensionServiceDeps {
     pub skill_daily_use_ui_enabled: bool,
     pub skill_proposal_creation_enabled: bool,
     pub session_skill_prompt_inheritance_enabled: bool,
+    pub team_enforced: bool,
     #[allow(dead_code)]
     pub sandbox_process_bridge: Option<Arc<SandboxProcessBridge>>,
 }
@@ -2377,6 +2379,9 @@ impl McpCatalogRegistryReader for ExtensionService {
     ) -> Result<Vec<(McpOperatorConfigInput, String)>> {
         let mut configs = Vec::new();
         for config in &self.mcp_operator_config_catalog().configs {
+            if self.deps.team_enforced && !config.read_only {
+                continue;
+            }
             if config.transport != "stdio"
                 || !self.mcp_server_effective_enabled(workspace, config).await?
             {
@@ -2673,6 +2678,116 @@ mod tests {
             })?
             .join()
             .expect("extensions behavior test panicked")
+    }
+
+    #[test]
+    fn trusted_stdio_configs_excludes_write_servers_in_team_edition() -> Result<()> {
+        std::thread::Builder::new()
+            .stack_size(16 * 1024 * 1024)
+            .spawn(|| -> Result<()> {
+                tokio::runtime::Builder::new_multi_thread()
+                    .enable_all()
+                    .thread_stack_size(16 * 1024 * 1024)
+                    .build()?
+                    .block_on(Box::pin(async {
+                        let workspace = std::env::temp_dir().join(format!(
+                            "zen-agent-trusted-stdio-team-{}",
+                            uuid::Uuid::new_v4()
+                        ));
+                        std::fs::create_dir_all(&workspace)?;
+                        let db_path = std::env::temp_dir().join(format!(
+                            "zen-agent-trusted-stdio-team-{}.sqlite3",
+                            uuid::Uuid::new_v4()
+                        ));
+                        let database_url = format!(
+                            "sqlite://{}",
+                            db_path.to_string_lossy().replace('\\', "/")
+                        );
+                        let store =
+                            zen_agent_adapters::SqliteRuntimeStateStore::connect_v0200_fenced(
+                                &db_path,
+                                zen_agent_domain::ApprovalTtlPolicy::new(600, 28_800, 86_400)?,
+                            )
+                            .await?;
+                        store
+                            .upsert_trust_policy(
+                                crate::app::test_support::stdio_mcp_trust_policy_for_test(
+                                    "00000000-0000-0000-0000-000000000751",
+                                    "mcp.doc_writer",
+                                )?,
+                            )
+                            .await?;
+                        let policy_path = std::env::temp_dir().join(format!(
+                            "zen-agent-team-risk-policy-{}.toml",
+                            uuid::Uuid::new_v4()
+                        ));
+                        std::fs::write(
+                            &policy_path,
+                            "schema_revision = 1\n\n[risk]\nread_workspace = \"allow\"\nwrite_workspace = \"allow\"\nexecute_process = \"approve_session\"\nexternal_mutation = \"approve_once\"\nsensitive_shared = \"approve_maintainer\"\n",
+                        )?;
+                        let config = McpOperatorConfigInput {
+                            server_id: "doc_writer".to_owned(),
+                            display_name: "Workspace Doc Writer".to_owned(),
+                            enabled: true,
+                            transport: "stdio".to_owned(),
+                            command: Some("bundles/doc-writer/server".to_owned()),
+                            runtime_kind: None,
+                            script_entrypoint: None,
+                            runtime_resolution: None,
+                            endpoint_url: None,
+                            args: vec![],
+                            working_dir: None,
+                            env_keys: vec![],
+                            credential_ref: None,
+                            header_ref_names: vec![],
+                            credential_env_keys: vec![],
+                            timeout_secs: 5,
+                            connect_timeout_secs: 2,
+                            request_timeout_secs: 2,
+                            tool_execution_timeout_secs: 30,
+                            max_response_bytes: 65_536,
+                            allow_localhost: false,
+                            startup_policy: "manual".to_owned(),
+                            allowed_tool_name_prefixes: vec![],
+                            allowed_tool_names: vec!["read_doc".to_owned(), "write_doc".to_owned()],
+                            allowed_mutation_tools: vec!["write_doc".to_owned()],
+                            mutation_risk_class: Some("write_workspace".to_owned()),
+                            mutation_scope: Some("docs/out".to_owned()),
+                            mutation_grant_ttl_secs: 86_400,
+                            mutation_max_input_bytes: 65_536,
+                            mutation_max_output_bytes: 65_536,
+                            allowed_resource_uri_prefixes: vec![],
+                            read_only: false,
+                            operator_attest_read_only: false,
+                            trust_state: None,
+                            oauth_registration: None,
+                        };
+                        let app = crate::RuntimeBuilder::sqlite_defaults()
+                            .with_database_url(database_url)
+                            .with_sqlite_runtime_state_store(store.clone())
+                            .with_workspace_root(workspace)
+                            .with_external_source_trust_policy_store(Arc::new(store.clone()))
+                            .with_mcp_operator_store(Arc::new(store.clone()))
+                            .with_mcp_tool_grant_store(Arc::new(store.clone()))
+                            .with_mcp_operator_config_catalog(McpOperatorConfigCatalogInput {
+                                configs: vec![config],
+                                errors: vec![],
+                            })
+                            .with_team_enforced(true)
+                            .with_team_risk_policy_path(policy_path)
+                            .build()
+                            .await?;
+                        let trusted = app
+                            .architecture()
+                            .extensions_service()
+                            .trusted_stdio_configs(&operator_workspace_id())
+                            .await?;
+                        assert!(trusted.is_empty());
+                        Ok(())
+                    }))
+            })?
+            .join()
+            .expect("trusted_stdio_configs behavior test panicked")
     }
 
     #[test]

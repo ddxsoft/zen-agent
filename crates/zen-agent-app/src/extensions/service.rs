@@ -3,7 +3,7 @@ use anyhow::Result;
 use async_trait::async_trait;
 use zen_agent_domain::{
     ExecutableSourceLifecycleEvidence, ExecutableSourceLifecycleSnapshot, McpCatalogSnapshot,
-    McpServerOperatorSnapshot,
+    McpServerOperatorSnapshot, McpToolGrant,
 };
 
 use crate::{
@@ -165,6 +165,15 @@ impl<'a> ExtensionsAppService<'a> {
     ) -> Result<Option<McpCatalogSnapshot>> {
         self.service
             .current_mcp_catalog_snapshot_for_operator(&server_id)
+            .await
+    }
+
+    pub async fn list_mcp_tool_grants_for_server(
+        &self,
+        server_id: String,
+    ) -> Result<Vec<McpToolGrant>> {
+        self.service
+            .list_mcp_tool_grants_for_server(&server_id)
             .await
     }
 
