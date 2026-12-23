@@ -37,11 +37,59 @@ pub struct McpOperatorConfigInput {
     pub startup_policy: String,
     pub allowed_tool_name_prefixes: Vec<String>,
     pub allowed_tool_names: Vec<String>,
+    pub allowed_mutation_tools: Vec<String>,
+    pub mutation_risk_class: Option<String>,
+    pub mutation_scope: Option<String>,
+    pub mutation_grant_ttl_secs: u64,
+    pub mutation_max_input_bytes: u64,
+    pub mutation_max_output_bytes: u64,
     pub allowed_resource_uri_prefixes: Vec<String>,
     pub read_only: bool,
     pub operator_attest_read_only: bool,
     pub trust_state: Option<String>,
     pub oauth_registration: Option<McpOperatorOAuthRegistrationSummary>,
+}
+
+impl Default for McpOperatorConfigInput {
+    fn default() -> Self {
+        Self {
+            server_id: String::new(),
+            display_name: String::new(),
+            enabled: false,
+            transport: String::new(),
+            command: None,
+            runtime_kind: None,
+            script_entrypoint: None,
+            runtime_resolution: None,
+            endpoint_url: None,
+            args: Vec::new(),
+            working_dir: None,
+            env_keys: Vec::new(),
+            credential_ref: None,
+            header_ref_names: Vec::new(),
+            credential_env_keys: Vec::new(),
+            timeout_secs: 0,
+            connect_timeout_secs: 0,
+            request_timeout_secs: 0,
+            tool_execution_timeout_secs: 0,
+            max_response_bytes: 0,
+            allow_localhost: false,
+            startup_policy: String::new(),
+            allowed_tool_name_prefixes: Vec::new(),
+            allowed_tool_names: Vec::new(),
+            allowed_mutation_tools: Vec::new(),
+            mutation_risk_class: None,
+            mutation_scope: None,
+            mutation_grant_ttl_secs: 86_400,
+            mutation_max_input_bytes: 65_536,
+            mutation_max_output_bytes: 131_072,
+            allowed_resource_uri_prefixes: Vec::new(),
+            read_only: true,
+            operator_attest_read_only: false,
+            trust_state: None,
+            oauth_registration: None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -122,6 +170,12 @@ pub fn digest_mcp_config(config: &McpOperatorConfigInput) -> String {
         "startup_policy": config.startup_policy,
         "allowed_tool_name_prefixes": config.allowed_tool_name_prefixes,
         "allowed_tool_names": config.allowed_tool_names,
+        "allowed_mutation_tools": config.allowed_mutation_tools,
+        "mutation_risk_class": config.mutation_risk_class,
+        "mutation_scope": config.mutation_scope,
+        "mutation_grant_ttl_secs": config.mutation_grant_ttl_secs,
+        "mutation_max_input_bytes": config.mutation_max_input_bytes,
+        "mutation_max_output_bytes": config.mutation_max_output_bytes,
         "allowed_resource_uri_prefixes": config.allowed_resource_uri_prefixes,
         "read_only": config.read_only,
         "operator_attest_read_only": config.operator_attest_read_only,
@@ -359,6 +413,7 @@ mod tests {
             operator_attest_read_only: false,
             trust_state: None,
             oauth_registration: None,
+            ..Default::default()
         }
     }
 
@@ -378,6 +433,37 @@ mod tests {
         config.tool_execution_timeout_secs = 300;
         let d2 = digest_mcp_config(&config);
         assert_ne!(d1, d2);
+    }
+
+    #[test]
+    fn digest_mcp_config_changes_when_any_mutation_field_changes() {
+        let base = sample_operator_config();
+        let mutations: Vec<Box<dyn FnOnce(&mut McpOperatorConfigInput)>> = vec![
+            Box::new(|config| {
+                config.allowed_mutation_tools = vec!["write_doc".to_owned()];
+            }),
+            Box::new(|config| {
+                config.mutation_risk_class = Some("write_workspace".to_owned());
+            }),
+            Box::new(|config| {
+                config.mutation_scope = Some("docs/out".to_owned());
+            }),
+            Box::new(|config| {
+                config.mutation_grant_ttl_secs = 172_800;
+            }),
+            Box::new(|config| {
+                config.mutation_max_input_bytes = 32_768;
+            }),
+            Box::new(|config| {
+                config.mutation_max_output_bytes = 65_536;
+            }),
+        ];
+        for mutate in mutations {
+            let mut config = base.clone();
+            let before = digest_mcp_config(&config);
+            mutate(&mut config);
+            assert_ne!(before, digest_mcp_config(&config));
+        }
     }
 
     #[test]

@@ -8,6 +8,15 @@ use anyhow::{anyhow, Result};
 use serde::Deserialize;
 use zen_agent_domain::{McpServerId, McpTransport};
 
+const DEFAULT_MUTATION_GRANT_TTL_SECS: u64 = 86_400;
+const DEFAULT_MUTATION_MAX_INPUT_BYTES: u64 = 65_536;
+const DEFAULT_MUTATION_MAX_OUTPUT_BYTES: u64 = 131_072;
+const MIN_MUTATION_GRANT_TTL_SECS: u64 = 60;
+const MAX_MUTATION_GRANT_TTL_SECS: u64 = 604_800;
+const MIN_MUTATION_BUDGET_BYTES: u64 = 1_024;
+const MAX_MUTATION_INPUT_BYTES: u64 = 1_048_576;
+const MAX_MUTATION_OUTPUT_BYTES: u64 = 131_072;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct McpServerConfig {
     pub server_id: String,
@@ -34,6 +43,12 @@ pub struct McpServerConfig {
     pub startup_policy: String,
     pub allowed_tool_name_prefixes: Vec<String>,
     pub allowed_tool_names: Vec<String>,
+    pub allowed_mutation_tools: Vec<String>,
+    pub mutation_risk_class: Option<String>,
+    pub mutation_scope: Option<String>,
+    pub mutation_grant_ttl_secs: u64,
+    pub mutation_max_input_bytes: u64,
+    pub mutation_max_output_bytes: u64,
     pub allowed_resource_uri_prefixes: Vec<String>,
     pub read_only: bool,
     pub operator_attest_read_only: bool,
@@ -103,6 +118,18 @@ struct RawMcpServerConfig {
     startup_policy: Option<String>,
     allowed_tool_name_prefixes: Option<Vec<String>>,
     allowed_tool_names: Option<Vec<String>>,
+    #[serde(default)]
+    allowed_mutation_tools: Option<Vec<String>>,
+    #[serde(default)]
+    mutation_risk_class: Option<String>,
+    #[serde(default)]
+    mutation_scope: Option<String>,
+    #[serde(default)]
+    mutation_grant_ttl_secs: Option<u64>,
+    #[serde(default)]
+    mutation_max_input_bytes: Option<u64>,
+    #[serde(default)]
+    mutation_max_output_bytes: Option<u64>,
     allowed_resource_uri_prefixes: Option<Vec<String>>,
     read_only: Option<bool>,
     operator_attest_read_only: Option<bool>,
@@ -180,17 +207,41 @@ fn load_one(path: &Path) -> Result<McpServerConfig> {
     let raw: RawMcpServerConfig = toml::from_str(&fs::read_to_string(path)?)?;
     McpServerId::new(raw.server_id.clone())?;
     let transport = McpTransport::parse(&raw.transport)?;
-    if raw.read_only != Some(true) {
-        return Err(anyhow!("mcp read_only must be true"));
-    }
+    let read_only = raw
+        .read_only
+        .ok_or_else(|| anyhow!("mcp read_only must be true"))?;
     let operator_attest_read_only = raw.operator_attest_read_only.unwrap_or(false);
     let allowed_tool_names = raw.allowed_tool_names.unwrap_or_default();
+    let has_mutation_fields = raw
+        .allowed_mutation_tools
+        .as_ref()
+        .is_some_and(|tools| !tools.is_empty())
+        || raw.mutation_risk_class.is_some()
+        || raw.mutation_scope.is_some()
+        || raw.mutation_grant_ttl_secs.is_some()
+        || raw.mutation_max_input_bytes.is_some()
+        || raw.mutation_max_output_bytes.is_some();
+    if read_only && has_mutation_fields {
+        return Err(anyhow!(
+            "mcp.config.mutation_fields_require_write_mode: mutation fields require read_only = false"
+        ));
+    }
+    if !read_only && operator_attest_read_only {
+        return Err(anyhow!(
+            "mcp.config.conflicting_read_only_attest: mcp write mode conflicts with operator_attest_read_only"
+        ));
+    }
     if operator_attest_read_only
         && (allowed_tool_names.is_empty()
             || allowed_tool_names.iter().all(|name| name.trim().is_empty()))
     {
         return Err(anyhow!(
             "mcp operator_attest_read_only requires non-empty allowed_tool_names"
+        ));
+    }
+    if !read_only && !matches!(transport, McpTransport::Stdio) {
+        return Err(anyhow!(
+            "mcp.config.write_requires_stdio: mcp write mode requires stdio transport"
         ));
     }
     let timeout_secs = raw.timeout_secs.unwrap_or(8);
@@ -221,6 +272,100 @@ fn load_one(path: &Path) -> Result<McpServerConfig> {
             "mcp max_response_bytes must be between 1 and 10485760"
         ));
     }
+
+    let (
+        allowed_mutation_tools,
+        mutation_risk_class,
+        mutation_scope,
+        mutation_grant_ttl_secs,
+        mutation_max_input_bytes,
+        mutation_max_output_bytes,
+    ) = if read_only {
+        (
+            Vec::new(),
+            None,
+            None,
+            DEFAULT_MUTATION_GRANT_TTL_SECS,
+            DEFAULT_MUTATION_MAX_INPUT_BYTES,
+            max_response_bytes.min(DEFAULT_MUTATION_MAX_OUTPUT_BYTES),
+        )
+    } else {
+        let allowed_mutation_tools = raw.allowed_mutation_tools.unwrap_or_default();
+        if allowed_mutation_tools.is_empty() {
+            return Err(anyhow!(
+                "mcp.config.mutation_tools_required: mcp write mode requires non-empty allowed_mutation_tools"
+            ));
+        }
+        let allowed_scope = allowed_tool_names
+            .iter()
+            .map(String::as_str)
+            .collect::<BTreeSet<_>>();
+        let mut seen_mutation_tools = BTreeSet::new();
+        for tool_name in &allowed_mutation_tools {
+            if !allowed_scope.contains(tool_name.as_str())
+                || matches!(tool_name.as_str(), "__connect" | "__disconnect")
+                || !seen_mutation_tools.insert(tool_name.as_str())
+            {
+                return Err(anyhow!(
+                    "mcp.config.mutation_tools_not_in_allowlist: allowed_mutation_tools must be unique, listed in allowed_tool_names, and exclude __connect/__disconnect"
+                ));
+            }
+        }
+        let mutation_risk_class = raw
+            .mutation_risk_class
+            .as_deref()
+            .map(str::trim)
+            .unwrap_or_default();
+        if mutation_risk_class != "write_workspace" {
+            return Err(anyhow!(
+                "mcp.config.unsupported_mutation_risk_class: mutation_risk_class must be write_workspace"
+            ));
+        }
+        let raw_mutation_scope = raw.mutation_scope.as_deref().ok_or_else(|| {
+            anyhow!(
+                "mcp.config.invalid_mutation_scope: mutation_scope is required for write mode"
+            )
+        })?;
+        let mutation_scope =
+            zen_agent_domain::normalize_mcp_mutation_scope(raw_mutation_scope).map_err(|_| {
+                anyhow!(
+                    "mcp.config.invalid_mutation_scope: mutation_scope must be a non-root relative subdirectory"
+                )
+            })?;
+        let mutation_grant_ttl_secs = raw
+            .mutation_grant_ttl_secs
+            .unwrap_or(DEFAULT_MUTATION_GRANT_TTL_SECS);
+        if !(MIN_MUTATION_GRANT_TTL_SECS..=MAX_MUTATION_GRANT_TTL_SECS)
+            .contains(&mutation_grant_ttl_secs)
+        {
+            return Err(anyhow!(
+                "mcp.config.invalid_mutation_grant_ttl: mutation_grant_ttl_secs must be between 60 and 604800"
+            ));
+        }
+        let mutation_max_input_bytes = raw
+            .mutation_max_input_bytes
+            .unwrap_or(DEFAULT_MUTATION_MAX_INPUT_BYTES);
+        let mutation_max_output_bytes = raw
+            .mutation_max_output_bytes
+            .unwrap_or(max_response_bytes.min(DEFAULT_MUTATION_MAX_OUTPUT_BYTES));
+        if !(MIN_MUTATION_BUDGET_BYTES..=MAX_MUTATION_INPUT_BYTES)
+            .contains(&mutation_max_input_bytes)
+            || !(MIN_MUTATION_BUDGET_BYTES..=MAX_MUTATION_OUTPUT_BYTES)
+                .contains(&mutation_max_output_bytes)
+        {
+            return Err(anyhow!(
+                "mcp.config.invalid_mutation_budget: mutation_max_input_bytes or mutation_max_output_bytes out of range"
+            ));
+        }
+        (
+            allowed_mutation_tools,
+            Some("write_workspace".to_owned()),
+            Some(mutation_scope),
+            mutation_grant_ttl_secs,
+            mutation_max_input_bytes,
+            mutation_max_output_bytes,
+        )
+    };
 
     let mut command = None;
     let mut runtime_kind = None;
@@ -333,8 +478,14 @@ fn load_one(path: &Path) -> Result<McpServerConfig> {
         startup_policy: raw.startup_policy.unwrap_or_else(|| "manual".to_owned()),
         allowed_tool_name_prefixes: raw.allowed_tool_name_prefixes.unwrap_or_default(),
         allowed_tool_names,
+        allowed_mutation_tools,
+        mutation_risk_class,
+        mutation_scope,
+        mutation_grant_ttl_secs,
+        mutation_max_input_bytes,
+        mutation_max_output_bytes,
         allowed_resource_uri_prefixes: raw.allowed_resource_uri_prefixes.unwrap_or_default(),
-        read_only: raw.read_only.unwrap_or(false),
+        read_only,
         operator_attest_read_only,
         oauth_registration,
     })
@@ -470,7 +621,25 @@ fn validate_header_bindings(
 }
 
 fn classify_config_error(message: &str) -> &'static str {
-    if message.contains("unsupported mcp transport") {
+    if message.contains("mcp.config.mutation_fields_require_write_mode") {
+        "mcp.config.mutation_fields_require_write_mode"
+    } else if message.contains("mcp.config.write_requires_stdio") {
+        "mcp.config.write_requires_stdio"
+    } else if message.contains("mcp.config.conflicting_read_only_attest") {
+        "mcp.config.conflicting_read_only_attest"
+    } else if message.contains("mcp.config.mutation_tools_required") {
+        "mcp.config.mutation_tools_required"
+    } else if message.contains("mcp.config.mutation_tools_not_in_allowlist") {
+        "mcp.config.mutation_tools_not_in_allowlist"
+    } else if message.contains("mcp.config.unsupported_mutation_risk_class") {
+        "mcp.config.unsupported_mutation_risk_class"
+    } else if message.contains("mcp.config.invalid_mutation_scope") {
+        "mcp.config.invalid_mutation_scope"
+    } else if message.contains("mcp.config.invalid_mutation_grant_ttl") {
+        "mcp.config.invalid_mutation_grant_ttl"
+    } else if message.contains("mcp.config.invalid_mutation_budget") {
+        "mcp.config.invalid_mutation_budget"
+    } else if message.contains("unsupported mcp transport") {
         "mcp.transport.unsupported"
     } else if message.contains("requires TLS") {
         "mcp.transport.tls_required"

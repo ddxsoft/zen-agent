@@ -1944,6 +1944,7 @@ fn mutation_mcp_operator_catalog(
             operator_attest_read_only: false,
             trust_state: Some("trusted".to_owned()),
             oauth_registration: None,
+            ..Default::default()
         }],
         errors: Vec::new(),
     }

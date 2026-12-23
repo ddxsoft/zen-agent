@@ -132,6 +132,7 @@ pub async fn build_http_mcp_operator_service_for_test(
                 operator_attest_read_only: false,
                 trust_state: None,
                 oauth_registration: None,
+                ..Default::default()
             }],
             errors: vec![],
         })
@@ -196,6 +197,7 @@ pub async fn build_sse_mcp_operator_service_for_test(
                 operator_attest_read_only: false,
                 trust_state: None,
                 oauth_registration: None,
+                ..Default::default()
             }],
             errors: vec![],
         })
@@ -264,6 +266,7 @@ pub async fn build_runtime_mcp_operator_service_for_test(
                 operator_attest_read_only: false,
                 trust_state: None,
                 oauth_registration: None,
+                ..Default::default()
             }],
             errors: vec![],
         })

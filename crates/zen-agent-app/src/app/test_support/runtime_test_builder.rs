@@ -1565,6 +1565,7 @@ fn mcp_operator_fixture_catalog() -> crate::McpOperatorConfigCatalogInput {
             operator_attest_read_only: false,
             trust_state: Some("trusted".to_owned()),
             oauth_registration: None,
+            ..Default::default()
         }],
         errors: vec![crate::McpOperatorConfigErrorInput {
             file_name: "broken.json".to_owned(),

@@ -201,6 +201,7 @@ mod linux {
                 operator_attest_read_only: false,
                 trust_state: Some("trusted".into()),
                 oauth_registration: None,
+                ..Default::default()
             }],
             errors: Vec::new(),
         }

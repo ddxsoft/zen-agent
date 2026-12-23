@@ -300,6 +300,7 @@ mod tests {
             operator_attest_read_only: false,
             trust_state: None,
             oauth_registration: None,
+            ..Default::default()
         };
         let policy = |allow_local_process| {
             ExternalSourceTrustPolicy::new(
@@ -404,6 +405,7 @@ mod tests {
             operator_attest_read_only: false,
             trust_state: None,
             oauth_registration: None,
+            ..Default::default()
         };
         let before = digest_mcp_config(&config);
         config.credential_env_keys = vec!["DOCS_TOKEN_B".to_owned()];

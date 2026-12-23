@@ -1782,6 +1782,7 @@ fn non_oauth_operator_config() -> McpOperatorConfigInput {
         operator_attest_read_only: false,
         trust_state: None,
         oauth_registration: None,
+        ..Default::default()
     }
 }
 

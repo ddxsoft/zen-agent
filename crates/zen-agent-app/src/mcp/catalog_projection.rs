@@ -184,6 +184,7 @@ mod tests {
             operator_attest_read_only: false,
             trust_state: None,
             oauth_registration: None,
+            ..Default::default()
         }
     }
 
@@ -441,6 +442,7 @@ mod tests {
             operator_attest_read_only: false,
             trust_state: None,
             oauth_registration: None,
+            ..Default::default()
         };
         let tools = project_snapshot_tools_for_config(
             &config,

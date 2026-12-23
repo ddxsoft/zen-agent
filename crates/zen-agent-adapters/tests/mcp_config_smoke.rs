@@ -571,7 +571,7 @@ fn mcp_config_loader_rejects_legacy_or_unsafe_header_bindings() -> Result<()> {
 }
 
 #[test]
-fn mcp_config_loader_uses_v0_6_5_read_only_reason_code() -> Result<()> {
+fn mcp_config_loader_requires_mutation_tools_for_write_mode() -> Result<()> {
     let dir = tempdir()?;
     let mcp_dir = dir.path().join(".zen-agent").join("mcp");
     fs::create_dir_all(&mcp_dir)?;
@@ -596,7 +596,7 @@ read_only = false
     assert_eq!(report.errors.len(), 1);
     assert_eq!(
         report.errors[0].reason_code,
-        "mcp.config.read_only_required"
+        "mcp.config.mutation_tools_required"
     );
     Ok(())
 }
@@ -906,6 +906,227 @@ fn mcp_config_loader_requires_explicit_opt_in_for_private_http() -> Result<()> {
             assert!(report.configs.is_empty());
             assert_eq!(report.errors[0].reason_code, "mcp.transport.tls_required");
         }
+    }
+    Ok(())
+}
+
+fn load_single_toml(contents: &str) -> Result<zen_agent_adapters::McpConfigLoadReport> {
+    let dir = tempdir()?;
+    let mcp_dir = dir.path().join(".zen-agent").join("mcp");
+    fs::create_dir_all(&mcp_dir)?;
+    fs::write(mcp_dir.join("server.toml"), contents)?;
+    load_mcp_server_configs_from_dir(&mcp_dir)
+}
+
+fn assert_single_config_error(contents: &str, expected_reason_code: &str) -> Result<()> {
+    let report = load_single_toml(contents)?;
+    assert!(
+        report.configs.is_empty(),
+        "expected config rejection but got {:?}",
+        report.configs
+    );
+    assert_eq!(report.errors.len(), 1, "{:?}", report.errors);
+    assert_eq!(
+        report.errors[0].reason_code, expected_reason_code,
+        "unexpected reason code with message: {}",
+        report.errors[0].message
+    );
+    Ok(())
+}
+
+fn valid_write_config_toml(extra: &str) -> String {
+    format!(
+        r#"
+server_id = "doc_writer"
+display_name = "Workspace Doc Writer"
+enabled = true
+transport = "stdio"
+command = "bundles/doc-writer/server"
+read_only = false
+allowed_tool_names = ["read_doc", "write_doc"]
+allowed_mutation_tools = ["write_doc"]
+mutation_risk_class = "write_workspace"
+mutation_scope = "docs/out"
+{extra}
+"#
+    )
+}
+
+#[test]
+fn mcp_config_loader_accepts_stdio_write_config_and_defaults() -> Result<()> {
+    let report = load_single_toml(&valid_write_config_toml(""))?;
+    assert!(report.errors.is_empty(), "{:?}", report.errors);
+    assert_eq!(report.configs.len(), 1);
+    let config = &report.configs[0];
+    assert!(!config.read_only);
+    assert_eq!(config.allowed_mutation_tools, vec!["write_doc".to_owned()]);
+    assert_eq!(
+        config.mutation_risk_class.as_deref(),
+        Some("write_workspace")
+    );
+    assert_eq!(config.mutation_scope.as_deref(), Some("docs/out"));
+    assert_eq!(config.mutation_grant_ttl_secs, 86_400);
+    assert_eq!(config.mutation_max_input_bytes, 65_536);
+    assert_eq!(config.mutation_max_output_bytes, 131_072);
+
+    let report = load_single_toml(&valid_write_config_toml(
+        "max_response_bytes = 65536\nmutation_grant_ttl_secs = 60\nmutation_max_input_bytes = 1024\nmutation_max_output_bytes = 1024",
+    ))?;
+    assert!(report.errors.is_empty(), "{:?}", report.errors);
+    let config = &report.configs[0];
+    assert_eq!(config.mutation_grant_ttl_secs, 60);
+    assert_eq!(config.mutation_max_input_bytes, 1024);
+    assert_eq!(config.mutation_max_output_bytes, 1024);
+
+    let report = load_single_toml(&valid_write_config_toml("max_response_bytes = 65536\n"))?;
+    assert!(report.errors.is_empty(), "{:?}", report.errors);
+    assert_eq!(report.configs[0].mutation_max_output_bytes, 65_536);
+    Ok(())
+}
+
+#[test]
+fn mcp_config_loader_requires_explicit_read_only_when_omitted() -> Result<()> {
+    let toml = r#"
+server_id = "omitted"
+transport = "stdio"
+command = "node"
+"#;
+    assert_single_config_error(toml, "mcp.config.read_only_required")
+}
+
+#[test]
+fn mcp_config_loader_rejects_write_mode_for_remote_transports() -> Result<()> {
+    for transport in ["http", "sse"] {
+        let toml = format!(
+            r#"
+server_id = "remote_writer"
+transport = "{transport}"
+endpoint_url = "https://mcp.example.test/rpc"
+read_only = false
+allowed_tool_names = ["write_doc"]
+allowed_mutation_tools = ["write_doc"]
+mutation_risk_class = "write_workspace"
+mutation_scope = "docs/out"
+"#
+        );
+        assert_single_config_error(&toml, "mcp.config.write_requires_stdio")?;
+    }
+    Ok(())
+}
+
+#[test]
+fn mcp_config_loader_rejects_conflicting_read_only_attestation() -> Result<()> {
+    let toml = valid_write_config_toml("operator_attest_read_only = true");
+    assert_single_config_error(&toml, "mcp.config.conflicting_read_only_attest")
+}
+
+#[test]
+fn mcp_config_loader_rejects_invalid_mutation_tool_lists() -> Result<()> {
+    let base = valid_write_config_toml("");
+    let cases = [
+        base.replace(
+            "allowed_mutation_tools = [\"write_doc\"]",
+            "allowed_mutation_tools = [\"missing_doc\"]",
+        ),
+        base.replace(
+            "allowed_mutation_tools = [\"write_doc\"]",
+            "allowed_mutation_tools = [\"write_doc\", \"write_doc\"]",
+        ),
+        base.replace(
+            "allowed_tool_names = [\"read_doc\", \"write_doc\"]",
+            "allowed_tool_names = [\"read_doc\", \"write_doc\", \"__connect\", \"__disconnect\"]",
+        )
+        .replace(
+            "allowed_mutation_tools = [\"write_doc\"]",
+            "allowed_mutation_tools = [\"__connect\"]",
+        ),
+        base.replace(
+            "allowed_tool_names = [\"read_doc\", \"write_doc\"]",
+            "allowed_tool_names = [\"read_doc\", \"write_doc\", \"__connect\", \"__disconnect\"]",
+        )
+        .replace(
+            "allowed_mutation_tools = [\"write_doc\"]",
+            "allowed_mutation_tools = [\"__disconnect\"]",
+        ),
+    ];
+    for toml in cases {
+        assert_single_config_error(&toml, "mcp.config.mutation_tools_not_in_allowlist")?;
+    }
+    Ok(())
+}
+
+#[test]
+fn mcp_config_loader_validates_mutation_risk_class() -> Result<()> {
+    let base = valid_write_config_toml("");
+    let missing = base.replace("mutation_risk_class = \"write_workspace\"\n", "");
+    assert_single_config_error(&missing, "mcp.config.unsupported_mutation_risk_class")?;
+    for risk_class in ["vcs_mutation", "read_only", "write_external"] {
+        let toml = base.replace(
+            "mutation_risk_class = \"write_workspace\"",
+            &format!("mutation_risk_class = \"{risk_class}\""),
+        );
+        assert_single_config_error(&toml, "mcp.config.unsupported_mutation_risk_class")?;
+    }
+    Ok(())
+}
+
+#[test]
+fn mcp_config_loader_validates_mutation_scope() -> Result<()> {
+    let base = valid_write_config_toml("");
+    let missing = base.replace("mutation_scope = \"docs/out\"\n", "");
+    assert_single_config_error(&missing, "mcp.config.invalid_mutation_scope")?;
+    for scope in ["", ".", "../outside", ".zen-agent", ".git", "out:ads"] {
+        let toml = base.replace(
+            "mutation_scope = \"docs/out\"",
+            &format!("mutation_scope = \"{scope}\""),
+        );
+        assert_single_config_error(&toml, "mcp.config.invalid_mutation_scope")?;
+    }
+    Ok(())
+}
+
+#[test]
+fn mcp_config_loader_validates_mutation_grant_ttl() -> Result<()> {
+    for ttl in [59_u64, 604_801_u64] {
+        let toml = valid_write_config_toml(&format!("mutation_grant_ttl_secs = {ttl}"));
+        assert_single_config_error(&toml, "mcp.config.invalid_mutation_grant_ttl")?;
+    }
+    Ok(())
+}
+
+#[test]
+fn mcp_config_loader_validates_mutation_budgets() -> Result<()> {
+    for extra in [
+        "mutation_max_input_bytes = 1023",
+        "mutation_max_input_bytes = 1048577",
+        "mutation_max_output_bytes = 1023",
+        "mutation_max_output_bytes = 131073",
+    ] {
+        let toml = valid_write_config_toml(extra);
+        assert_single_config_error(&toml, "mcp.config.invalid_mutation_budget")?;
+    }
+    Ok(())
+}
+
+#[test]
+fn mcp_config_loader_rejects_mutation_fields_in_read_only_mode() -> Result<()> {
+    let base = r#"
+server_id = "doc_reader"
+transport = "stdio"
+command = "node"
+read_only = true
+allowed_tool_names = ["read_doc", "write_doc"]
+"#;
+    for extra in [
+        "allowed_mutation_tools = [\"write_doc\"]",
+        "mutation_risk_class = \"write_workspace\"",
+        "mutation_scope = \"docs/out\"",
+        "mutation_grant_ttl_secs = 86400",
+        "mutation_max_input_bytes = 65536",
+        "mutation_max_output_bytes = 65536",
+    ] {
+        let toml = format!("{base}{extra}\n");
+        assert_single_config_error(&toml, "mcp.config.mutation_fields_require_write_mode")?;
     }
     Ok(())
 }

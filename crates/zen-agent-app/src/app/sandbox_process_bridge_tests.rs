@@ -53,6 +53,7 @@ pub(super) fn stdio_test_config() -> crate::mcp::operator::McpOperatorConfigInpu
         operator_attest_read_only: false,
         trust_state: None,
         oauth_registration: None,
+        ..Default::default()
     }
 }
 

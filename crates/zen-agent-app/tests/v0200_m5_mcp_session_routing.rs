@@ -220,5 +220,6 @@ fn operator_config(server_id: &str, transport: &str) -> McpOperatorConfigInput {
         operator_attest_read_only: false,
         trust_state: None,
         oauth_registration: None,
+        ..Default::default()
     }
 }

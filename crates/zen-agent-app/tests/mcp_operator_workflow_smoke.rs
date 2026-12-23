@@ -2877,6 +2877,7 @@ fn pilot_config(server_id: &str, tool_name: &str) -> McpOperatorConfigInput {
         operator_attest_read_only: false,
         trust_state: None,
         oauth_registration: None,
+        ..Default::default()
     }
 }
 
@@ -2918,6 +2919,7 @@ fn oauth_http_operator_config(server_id: &str, client_id: &str) -> McpOperatorCo
             resource: None,
             grant_policy: "device_authorization".to_owned(),
         }),
+        ..Default::default()
     }
 }
 
@@ -2952,6 +2954,7 @@ fn sse_operator_config(server_id: &str, allowed_tool_names: Vec<String>) -> McpO
         operator_attest_read_only: false,
         trust_state: None,
         oauth_registration: None,
+        ..Default::default()
     }
 }
 
@@ -3143,6 +3146,7 @@ async fn mcp_inspect_and_check_reflect_persisted_trust_policy_state() -> Result<
             operator_attest_read_only: false,
             trust_state: None,
             oauth_registration: None,
+            ..Default::default()
         }],
         errors: vec![],
     };
