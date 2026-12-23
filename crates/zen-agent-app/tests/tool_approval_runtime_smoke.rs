@@ -1856,7 +1856,7 @@ fn mutation_mcp_grant(
         "mcp.patcher.apply_patch".to_owned(),
         zen_agent_domain::McpToolRiskClass::WriteWorkspace,
         Some("WORKSPACE_WRITE".to_owned()),
-        ".",
+        "docs/out",
         "no_external_access",
         65_536,
         65_536,

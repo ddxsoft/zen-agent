@@ -185,7 +185,7 @@ async fn sqlite_mcp_tool_grant_round_trips_exact_tool_and_expiry() -> Result<()>
         "mcp.patcher.apply_patch".to_owned(),
         McpToolRiskClass::WriteWorkspace,
         Some("WORKSPACE_WRITE".to_owned()),
-        ".",
+        "docs/out",
         "no_external_access",
         4096,
         8192,
