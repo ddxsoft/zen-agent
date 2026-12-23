@@ -720,6 +720,10 @@ fn cli_formats_mcp_operator_list_and_inspect() {
             runtime_version: String::new(),
             runtime_path_label: String::new(),
             runtime_reason_code: String::new(),
+            grant_status: None,
+            active_mutation_grant_count: 0,
+            mutation_scope: None,
+            descriptor_hint_conflicts: Vec::new(),
         }),
         next_action: "none".to_owned(),
         runtime_kind: String::new(),
@@ -732,6 +736,10 @@ fn cli_formats_mcp_operator_list_and_inspect() {
         authorization_reason_code: Some("mcp.authorization.device_pending".to_owned()),
         authorization_expiry: Some("pending".to_owned()),
         authorization_redaction_marker: Some("REDACTED".to_owned()),
+        grant_status: Some("ready".to_owned()),
+        active_mutation_grant_count: 1,
+        mutation_scope: Some("docs/out".to_owned()),
+        descriptor_hint_conflicts: vec!["write_docs".to_owned()],
     };
 
     let listed = zen_agent_cli::format_mcp_server_list(std::slice::from_ref(&server));
@@ -753,6 +761,10 @@ fn cli_formats_mcp_operator_list_and_inspect() {
     ));
     assert!(inspected.contains("runtime: none"));
     assert!(inspected.contains("catalog_digest: sha256:catalog-tavily"));
+    assert!(inspected.contains("grant_status: ready"));
+    assert!(inspected.contains("active_mutation_grants: 1"));
+    assert!(inspected.contains("mutation_scope: docs/out"));
+    assert!(inspected.contains("descriptor_hint_conflicts: write_docs"));
     assert!(!inspected.contains("sk-live-secret"));
     assert!(!listed.contains("sk-live-secret"));
 }
@@ -1018,6 +1030,10 @@ fn cli_formats_mcp_runtime_evidence_from_service_snapshot_without_path_scan() {
         runtime_version: String::new(),
         runtime_path_label: "managed-cache".to_owned(),
         runtime_reason_code: "runtime.setup_needed".to_owned(),
+        grant_status: None,
+        active_mutation_grant_count: 0,
+        mutation_scope: None,
+        descriptor_hint_conflicts: Vec::new(),
     };
 
     let rendered = zen_agent_cli::format_mcp_check_evidence(&evidence);
@@ -1281,6 +1297,10 @@ fn cli_formats_mcp_check_evidence() {
         runtime_version: String::new(),
         runtime_path_label: String::new(),
         runtime_reason_code: String::new(),
+        grant_status: Some("ready".to_owned()),
+        active_mutation_grant_count: 1,
+        mutation_scope: Some("docs/out".to_owned()),
+        descriptor_hint_conflicts: vec!["write_docs".to_owned()],
     };
 
     let rendered = zen_agent_cli::format_mcp_check_evidence(&evidence);
@@ -1293,6 +1313,10 @@ fn cli_formats_mcp_check_evidence() {
     assert!(rendered.contains("tls: not_applicable"));
     assert!(rendered.contains("response_bound: 65536"));
     assert!(rendered.contains("credential refs: DOCS_TOKEN"));
+    assert!(rendered.contains("grant_status: ready"));
+    assert!(rendered.contains("active_mutation_grants: 1"));
+    assert!(rendered.contains("mutation_scope: docs/out"));
+    assert!(rendered.contains("descriptor_hint_conflicts: write_docs"));
     assert!(rendered.contains("startup: skipped"));
     assert!(rendered.contains("runtime: none"));
     assert!(!rendered.contains("DOCS_TOKEN_VALUE"));
@@ -1445,6 +1469,10 @@ fn cli_m3_outputs_do_not_print_secret_values() {
         runtime_version: String::new(),
         runtime_path_label: String::new(),
         runtime_reason_code: String::new(),
+        grant_status: None,
+        active_mutation_grant_count: 0,
+        mutation_scope: None,
+        descriptor_hint_conflicts: Vec::new(),
     };
 
     let rendered = zen_agent_cli::format_mcp_check_evidence(&evidence);

@@ -2181,6 +2181,10 @@ message McpServerCheckEvidence {
   string runtime_version = 27;
   string runtime_path_label = 28;
   string runtime_reason_code = 29;
+  optional string grant_status = 30;
+  uint32 active_mutation_grant_count = 31;
+  optional string mutation_scope = 32;
+  repeated string descriptor_hint_conflicts = 33;
 }
 
 message McpServerOperatorSnapshot {
@@ -2215,6 +2219,10 @@ message McpServerOperatorSnapshot {
   bool operator_attest_read_only = 29;
   string read_only_source = 30;
   string catalog_digest = 31;
+  optional string grant_status = 32;
+  uint32 active_mutation_grant_count = 33;
+  optional string mutation_scope = 34;
+  repeated string descriptor_hint_conflicts = 35;
 }
 
 message ListMcpServersRequest {}

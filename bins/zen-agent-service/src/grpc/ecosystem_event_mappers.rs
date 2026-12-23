@@ -275,6 +275,10 @@ pub(super) fn map_mcp_server_check_evidence(
         runtime_reason_code: runtime_resolution
             .map(|runtime| runtime.reason_code.as_str().to_owned())
             .unwrap_or_default(),
+        grant_status: evidence.grant_status,
+        active_mutation_grant_count: evidence.active_mutation_grant_count,
+        mutation_scope: evidence.mutation_scope,
+        descriptor_hint_conflicts: evidence.descriptor_hint_conflicts,
     }
 }
 
@@ -326,6 +330,10 @@ pub(super) fn map_mcp_server_operator_snapshot(
         authorization_reason_code: snapshot.authorization_reason_code,
         authorization_expiry: snapshot.authorization_expiry,
         authorization_redaction_marker: snapshot.authorization_redaction_marker,
+        grant_status: snapshot.grant_status,
+        active_mutation_grant_count: snapshot.active_mutation_grant_count,
+        mutation_scope: snapshot.mutation_scope,
+        descriptor_hint_conflicts: snapshot.descriptor_hint_conflicts,
     }
 }
 
@@ -1329,5 +1337,79 @@ mod ecosystem_tests {
 
         assert_eq!(proto.side_effects, "none");
         assert_eq!(proto.source_count, 1);
+    }
+}
+
+#[cfg(test)]
+mod mcp_grant_mapping_tests {
+    use super::{map_mcp_server_check_evidence, map_mcp_server_operator_snapshot};
+
+    #[test]
+    fn mcp_operator_mappers_preserve_grant_status_fields() {
+        let evidence = zen_agent_domain::McpServerCheckEvidence {
+            evidence_id: "evidence-1".to_owned(),
+            workspace_id: "default".to_owned(),
+            server_id: "doc_writer".to_owned(),
+            config_digest: "sha256:config".to_owned(),
+            runtime_state: "blocked".to_owned(),
+            reason_code: "mcp.stdio_session_context_required".to_owned(),
+            message: "ready".to_owned(),
+            credential_refs: vec!["DOCS_TOKEN".to_owned()],
+            trust_state: Some("trusted".to_owned()),
+            startup_result: "session_context_required".to_owned(),
+            timeout_ms: 5_000,
+            tool_count: 0,
+            resource_count: 0,
+            degraded_resource_count: 0,
+            degraded_tool_count: 0,
+            transport: "stdio".to_owned(),
+            endpoint_summary: None,
+            network_egress_posture: "not_required".to_owned(),
+            tls_policy: "not_applicable".to_owned(),
+            response_byte_bound: 65_536,
+            transport_error_category: None,
+            redaction_marker: "credential_refs_only".to_owned(),
+            checked_at: "2026-12-23T00:00:00Z".to_owned(),
+            runtime_resolution: None,
+            grant_status: Some("ready".to_owned()),
+            active_mutation_grant_count: 1,
+            mutation_scope: Some("docs/out".to_owned()),
+            descriptor_hint_conflicts: vec!["write_doc".to_owned()],
+        };
+        let proto_evidence = map_mcp_server_check_evidence(evidence.clone());
+        assert_eq!(proto_evidence.grant_status.as_deref(), Some("ready"));
+        assert_eq!(proto_evidence.active_mutation_grant_count, 1);
+        assert_eq!(proto_evidence.mutation_scope.as_deref(), Some("docs/out"));
+        assert_eq!(
+            proto_evidence.descriptor_hint_conflicts,
+            vec!["write_doc".to_owned()]
+        );
+
+        let snapshot = zen_agent_domain::McpServerOperatorSnapshot {
+            server_id: "doc_writer".to_owned(),
+            display_name: "Workspace Doc Writer".to_owned(),
+            enabled: true,
+            transport: "stdio".to_owned(),
+            runtime_state: "blocked".to_owned(),
+            reason_code: "mcp.stdio_session_context_required".to_owned(),
+            config_digest: "sha256:config".to_owned(),
+            latest_check: Some(evidence),
+            grant_status: Some("ready".to_owned()),
+            active_mutation_grant_count: 1,
+            mutation_scope: Some("docs/out".to_owned()),
+            descriptor_hint_conflicts: vec!["write_doc".to_owned()],
+            ..Default::default()
+        };
+        let proto_snapshot = map_mcp_server_operator_snapshot(snapshot);
+        assert_eq!(proto_snapshot.grant_status.as_deref(), Some("ready"));
+        assert_eq!(proto_snapshot.active_mutation_grant_count, 1);
+        assert_eq!(proto_snapshot.mutation_scope.as_deref(), Some("docs/out"));
+        assert_eq!(
+            proto_snapshot.descriptor_hint_conflicts,
+            vec!["write_doc".to_owned()]
+        );
+        let latest = proto_snapshot.latest_check.expect("latest check");
+        assert_eq!(latest.grant_status.as_deref(), Some("ready"));
+        assert_eq!(latest.active_mutation_grant_count, 1);
     }
 }

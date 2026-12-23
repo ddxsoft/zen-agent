@@ -3611,6 +3611,10 @@ pub fn format_mcp_server_inspect(server: &client::McpServerOperatorSnapshot) -> 
             "  read_only_source: {read_only_source}\n",
             "  runtime: {runtime}\n",
             "  credential refs: {credential_refs}\n",
+            "  grant_status: {grant_status}\n",
+            "  active_mutation_grants: {active_mutation_grants}\n",
+            "  mutation_scope: {mutation_scope}\n",
+            "  descriptor_hint_conflicts: {descriptor_hint_conflicts}\n",
             "  latest check: {latest_check}\n",
             "  authorization: {authorization}\n",
             "  next action: {next_action}\n"
@@ -3637,6 +3641,10 @@ pub fn format_mcp_server_inspect(server: &client::McpServerOperatorSnapshot) -> 
             &server.runtime_reason_code,
         ),
         credential_refs = join_or_none(&server.credential_refs),
+        grant_status = optional_as_none(server.grant_status.as_deref()),
+        active_mutation_grants = server.active_mutation_grant_count,
+        mutation_scope = optional_as_none(server.mutation_scope.as_deref()),
+        descriptor_hint_conflicts = join_or_none(&server.descriptor_hint_conflicts),
         latest_check = latest_check,
         authorization = format_mcp_authorization_projection(server),
         next_action = empty_as_none(&server.next_action),
@@ -3659,6 +3667,10 @@ pub fn format_mcp_check_evidence(evidence: &client::McpServerCheckEvidenceSnapsh
             "  transport_error: {transport_error}\n",
             "  runtime: {runtime}\n",
             "  credential refs: {credential_refs}\n",
+            "  grant_status: {grant_status}\n",
+            "  active_mutation_grants: {active_mutation_grants}\n",
+            "  mutation_scope: {mutation_scope}\n",
+            "  descriptor_hint_conflicts: {descriptor_hint_conflicts}\n",
             "  startup: {startup}\n",
             "  tools: {tools}\n",
             "  resources: {resources}\n",
@@ -3685,6 +3697,10 @@ pub fn format_mcp_check_evidence(evidence: &client::McpServerCheckEvidenceSnapsh
             &evidence.runtime_reason_code,
         ),
         credential_refs = join_or_none(&evidence.credential_refs),
+        grant_status = optional_as_none(evidence.grant_status.as_deref()),
+        active_mutation_grants = evidence.active_mutation_grant_count,
+        mutation_scope = optional_as_none(evidence.mutation_scope.as_deref()),
+        descriptor_hint_conflicts = join_or_none(&evidence.descriptor_hint_conflicts),
         startup = empty_as_none(&evidence.startup_result),
         tools = evidence.tool_count,
         resources = evidence.resource_count,
@@ -4083,6 +4099,10 @@ fn empty_as_none(value: &str) -> &str {
     } else {
         value
     }
+}
+
+fn optional_as_none(value: Option<&str>) -> &str {
+    value.map(empty_as_none).unwrap_or("none")
 }
 
 fn empty_or<'a>(value: &'a str, fallback: &'static str) -> &'a str {
@@ -5441,5 +5461,105 @@ mod execpolicy_inspect_output_tests {
             assert!(!rendered.contains("C:\\"));
             assert!(!rendered.contains("/home/"));
         }
+    }
+}
+
+#[cfg(test)]
+mod mcp_grant_output_tests {
+    use super::*;
+
+    fn server_snapshot() -> client::McpServerOperatorSnapshot {
+        client::McpServerOperatorSnapshot {
+            server_id: "doc_writer".to_owned(),
+            display_name: "Workspace Doc Writer".to_owned(),
+            enabled: true,
+            transport: "stdio".to_owned(),
+            endpoint_summary: String::new(),
+            network_egress_posture: "not_required".to_owned(),
+            tls_policy: "not_applicable".to_owned(),
+            runtime_state: "blocked".to_owned(),
+            reason_code: "mcp.stdio_session_context_required".to_owned(),
+            config_digest: "sha256:config".to_owned(),
+            catalog_digest: String::new(),
+            startup_policy: "manual".to_owned(),
+            read_only: false,
+            operator_attest_read_only: false,
+            read_only_source: "none".to_owned(),
+            credential_refs: vec!["DOCS_TOKEN".to_owned()],
+            trust_state: "trusted".to_owned(),
+            allowed_tool_name_prefixes: Vec::new(),
+            allowed_resource_uri_prefixes: Vec::new(),
+            latest_check: None,
+            next_action: "check".to_owned(),
+            runtime_kind: String::new(),
+            runtime_source: String::new(),
+            runtime_resolution_state: String::new(),
+            runtime_version: String::new(),
+            runtime_path_label: String::new(),
+            runtime_reason_code: String::new(),
+            authorization_state: None,
+            authorization_reason_code: None,
+            authorization_expiry: None,
+            authorization_redaction_marker: None,
+            grant_status: Some("ready".to_owned()),
+            active_mutation_grant_count: 1,
+            mutation_scope: Some("docs/out".to_owned()),
+            descriptor_hint_conflicts: vec!["write_doc".to_owned()],
+        }
+    }
+
+    fn evidence_snapshot() -> client::McpServerCheckEvidenceSnapshot {
+        client::McpServerCheckEvidenceSnapshot {
+            evidence_id: "evidence-1".to_owned(),
+            workspace_id: "default".to_owned(),
+            server_id: "doc_writer".to_owned(),
+            config_digest: "sha256:config".to_owned(),
+            runtime_state: "blocked".to_owned(),
+            reason_code: "mcp.stdio_session_context_required".to_owned(),
+            message: "ready".to_owned(),
+            credential_refs: vec!["DOCS_TOKEN".to_owned()],
+            trust_state: "trusted".to_owned(),
+            startup_result: "session_context_required".to_owned(),
+            timeout_ms: 5_000,
+            tool_count: 0,
+            resource_count: 0,
+            degraded_resource_count: 0,
+            degraded_tool_count: 0,
+            transport: "stdio".to_owned(),
+            endpoint_summary: String::new(),
+            network_egress_posture: "not_required".to_owned(),
+            tls_policy: "not_applicable".to_owned(),
+            response_byte_bound: 65_536,
+            transport_error_category: String::new(),
+            redaction_marker: "credential_refs_only".to_owned(),
+            checked_at: "2026-12-23T00:00:00Z".to_owned(),
+            runtime_kind: String::new(),
+            runtime_source: String::new(),
+            runtime_resolution_state: String::new(),
+            runtime_version: String::new(),
+            runtime_path_label: String::new(),
+            runtime_reason_code: String::new(),
+            grant_status: Some("ready".to_owned()),
+            active_mutation_grant_count: 1,
+            mutation_scope: Some("docs/out".to_owned()),
+            descriptor_hint_conflicts: vec!["write_doc".to_owned()],
+        }
+    }
+
+    #[test]
+    fn mcp_inspect_and_check_formatters_print_grant_fields_without_secrets() {
+        let inspected = format_mcp_server_inspect(&server_snapshot());
+        assert!(inspected.contains("grant_status: ready"));
+        assert!(inspected.contains("active_mutation_grants: 1"));
+        assert!(inspected.contains("mutation_scope: docs/out"));
+        assert!(inspected.contains("descriptor_hint_conflicts: write_doc"));
+        assert!(!inspected.contains("DOCS_TOKEN_VALUE"));
+
+        let checked = format_mcp_check_evidence(&evidence_snapshot());
+        assert!(checked.contains("grant_status: ready"));
+        assert!(checked.contains("active_mutation_grants: 1"));
+        assert!(checked.contains("mutation_scope: docs/out"));
+        assert!(checked.contains("descriptor_hint_conflicts: write_doc"));
+        assert!(!checked.contains("DOCS_TOKEN_VALUE"));
     }
 }

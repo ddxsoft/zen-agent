@@ -354,6 +354,10 @@ fn mcp_server(server_id: &str, runtime_state: &str) -> McpServerOperatorSnapshot
             runtime_version: String::new(),
             runtime_path_label: "system-path".to_owned(),
             runtime_reason_code: format!("runtime.{runtime_state}"),
+            grant_status: None,
+            active_mutation_grant_count: 0,
+            mutation_scope: None,
+            descriptor_hint_conflicts: Vec::new(),
         }),
         next_action: String::new(),
         runtime_kind: "system".to_owned(),
@@ -366,6 +370,10 @@ fn mcp_server(server_id: &str, runtime_state: &str) -> McpServerOperatorSnapshot
         authorization_reason_code: None,
         authorization_expiry: None,
         authorization_redaction_marker: None,
+        grant_status: None,
+        active_mutation_grant_count: 0,
+        mutation_scope: None,
+        descriptor_hint_conflicts: Vec::new(),
     }
 }
 

@@ -1747,6 +1747,10 @@ pub struct McpServerCheckEvidenceSnapshot {
     pub runtime_version: String,
     pub runtime_path_label: String,
     pub runtime_reason_code: String,
+    pub grant_status: Option<String>,
+    pub active_mutation_grant_count: u32,
+    pub mutation_scope: Option<String>,
+    pub descriptor_hint_conflicts: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1782,6 +1786,10 @@ pub struct McpServerOperatorSnapshot {
     pub authorization_reason_code: Option<String>,
     pub authorization_expiry: Option<String>,
     pub authorization_redaction_marker: Option<String>,
+    pub grant_status: Option<String>,
+    pub active_mutation_grant_count: u32,
+    pub mutation_scope: Option<String>,
+    pub descriptor_hint_conflicts: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

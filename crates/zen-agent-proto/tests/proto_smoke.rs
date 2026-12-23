@@ -1126,6 +1126,10 @@ fn proto_exposes_mcp_operator_workflow_contract() {
         runtime_version: String::new(),
         runtime_path_label: String::new(),
         runtime_reason_code: String::new(),
+        grant_status: Some("ready".to_owned()),
+        active_mutation_grant_count: 1,
+        mutation_scope: Some("docs/out".to_owned()),
+        descriptor_hint_conflicts: vec!["write_docs".to_owned()],
     };
     let server = McpServerOperatorSnapshot {
         server_id: "docs".to_owned(),
@@ -1159,6 +1163,10 @@ fn proto_exposes_mcp_operator_workflow_contract() {
         authorization_reason_code: None,
         authorization_expiry: None,
         authorization_redaction_marker: None,
+        grant_status: Some("ready".to_owned()),
+        active_mutation_grant_count: 1,
+        mutation_scope: Some("docs/out".to_owned()),
+        descriptor_hint_conflicts: vec!["write_docs".to_owned()],
     };
     let listed = ListMcpServersReply {
         servers: vec![server.clone()],
@@ -1187,6 +1195,30 @@ fn proto_exposes_mcp_operator_workflow_contract() {
     assert_eq!(
         checked.evidence.as_ref().expect("evidence").reason_code,
         "mcp.operator.check.succeeded"
+    );
+    assert_eq!(
+        listed.servers[0].grant_status.as_deref(),
+        Some("ready")
+    );
+    assert_eq!(listed.servers[0].active_mutation_grant_count, 1);
+    assert_eq!(
+        listed.servers[0].mutation_scope.as_deref(),
+        Some("docs/out")
+    );
+    assert_eq!(
+        listed.servers[0].descriptor_hint_conflicts,
+        vec!["write_docs".to_owned()]
+    );
+    let checked_evidence = checked.evidence.as_ref().expect("evidence");
+    assert_eq!(checked_evidence.grant_status.as_deref(), Some("ready"));
+    assert_eq!(checked_evidence.active_mutation_grant_count, 1);
+    assert_eq!(
+        checked_evidence.mutation_scope.as_deref(),
+        Some("docs/out")
+    );
+    assert_eq!(
+        checked_evidence.descriptor_hint_conflicts,
+        vec!["write_docs".to_owned()]
     );
 }
 
@@ -3051,6 +3083,10 @@ fn proto_mcp_check_evidence_preserves_transport_fields() {
         runtime_version: "v22.11.0".to_owned(),
         runtime_path_label: "managed-cache".to_owned(),
         runtime_reason_code: "runtime.ready".to_owned(),
+        grant_status: None,
+        active_mutation_grant_count: 0,
+        mutation_scope: None,
+        descriptor_hint_conflicts: Vec::new(),
     };
 
     assert_eq!(evidence.transport, "http");

@@ -990,6 +990,10 @@ pub(crate) fn map_mcp_server_check_evidence(
         runtime_version: evidence.runtime_version,
         runtime_path_label: evidence.runtime_path_label,
         runtime_reason_code: evidence.runtime_reason_code,
+        grant_status: evidence.grant_status,
+        active_mutation_grant_count: evidence.active_mutation_grant_count,
+        mutation_scope: evidence.mutation_scope,
+        descriptor_hint_conflicts: evidence.descriptor_hint_conflicts,
     }
 }
 
@@ -1028,6 +1032,10 @@ pub(crate) fn map_mcp_server_operator_snapshot(
         authorization_reason_code: snapshot.authorization_reason_code,
         authorization_expiry: snapshot.authorization_expiry,
         authorization_redaction_marker: snapshot.authorization_redaction_marker,
+        grant_status: snapshot.grant_status,
+        active_mutation_grant_count: snapshot.active_mutation_grant_count,
+        mutation_scope: snapshot.mutation_scope,
+        descriptor_hint_conflicts: snapshot.descriptor_hint_conflicts,
     }
 }
 
@@ -3272,6 +3280,10 @@ mod tests {
             display_name: "filesystem".to_owned(),
             enabled: true,
             transport: "stdio".to_owned(),
+            grant_status: Some("ready".to_owned()),
+            active_mutation_grant_count: 2,
+            mutation_scope: Some("docs/out".to_owned()),
+            descriptor_hint_conflicts: vec!["write_docs".to_owned()],
             ..Default::default()
         };
         let snapshot = map_mcp_server_operator_snapshot(server);
@@ -3279,6 +3291,33 @@ mod tests {
         assert_eq!(snapshot.display_name, "filesystem");
         assert!(snapshot.enabled);
         assert_eq!(snapshot.transport, "stdio");
+        assert_eq!(snapshot.grant_status.as_deref(), Some("ready"));
+        assert_eq!(snapshot.active_mutation_grant_count, 2);
+        assert_eq!(snapshot.mutation_scope.as_deref(), Some("docs/out"));
+        assert_eq!(
+            snapshot.descriptor_hint_conflicts,
+            vec!["write_docs".to_owned()]
+        );
+    }
+
+    #[test]
+    fn map_mcp_check_evidence_preserves_grant_fields() {
+        let evidence = ProtoMcpServerCheckEvidence {
+            evidence_id: "evidence-1".to_owned(),
+            grant_status: Some("ready".to_owned()),
+            active_mutation_grant_count: 1,
+            mutation_scope: Some("docs/out".to_owned()),
+            descriptor_hint_conflicts: vec!["write_docs".to_owned()],
+            ..Default::default()
+        };
+        let snapshot = map_mcp_server_check_evidence(evidence);
+        assert_eq!(snapshot.grant_status.as_deref(), Some("ready"));
+        assert_eq!(snapshot.active_mutation_grant_count, 1);
+        assert_eq!(snapshot.mutation_scope.as_deref(), Some("docs/out"));
+        assert_eq!(
+            snapshot.descriptor_hint_conflicts,
+            vec!["write_docs".to_owned()]
+        );
     }
 
     #[test]
