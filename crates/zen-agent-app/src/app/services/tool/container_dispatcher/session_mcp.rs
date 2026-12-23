@@ -328,7 +328,14 @@ impl ToolService {
                         }
                     }
                 }
-                retain_stdio_catalog_descriptors(&config, &mut descriptors);
+                let _ = retain_stdio_catalog_descriptors(
+                    &config,
+                    &mut descriptors,
+                    &[],
+                    time::OffsetDateTime::now_utc(),
+                    &crate::mcp::operator::digest_mcp_config(&config),
+                    config.mutation_scope.as_deref().unwrap_or(""),
+                );
                 raw_catalog_snapshot_tools = descriptors.clone();
                 let catalog = zen_agent_adapters::normalize_mcp_catalog(McpCatalogInput {
                     server_id: server.clone(),

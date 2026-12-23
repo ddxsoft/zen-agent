@@ -39,21 +39,63 @@ pub(crate) fn connection_tool(config: &McpOperatorConfigInput, close: bool) -> T
 pub(crate) fn retain_stdio_catalog_descriptors(
     config: &crate::mcp::operator::McpOperatorConfigInput,
     descriptors: &mut Vec<zen_agent_ports::McpToolDescriptor>,
-) {
-    descriptors.retain(|tool| {
-        config.allowed_tool_names.contains(&tool.name)
-            && !matches!(tool.name.as_str(), "__connect" | "__disconnect")
-            && (tool.read_only
-                || (config.read_only
-                    && config.operator_attest_read_only
-                    && tool.read_only_hint.is_none()))
-    });
-    for tool in descriptors {
-        if config.read_only && config.operator_attest_read_only && tool.read_only_hint.is_none() {
-            tool.read_only = true;
-            tool.read_only_hint = Some(true);
+    active_grants: &[McpToolGrant],
+    now: time::OffsetDateTime,
+    expected_config_digest: &str,
+    expected_scope: &str,
+) -> Vec<String> {
+    if config.read_only {
+        descriptors.retain(|tool| {
+            config.allowed_tool_names.contains(&tool.name)
+                && !matches!(tool.name.as_str(), "__connect" | "__disconnect")
+                && (tool.read_only
+                    || (config.operator_attest_read_only && tool.read_only_hint.is_none()))
+        });
+        for tool in descriptors {
+            if config.operator_attest_read_only && tool.read_only_hint.is_none() {
+                tool.read_only = true;
+                tool.read_only_hint = Some(true);
+            }
         }
+        return Vec::new();
     }
+
+    let allowed = config
+        .allowed_tool_names
+        .iter()
+        .map(String::as_str)
+        .collect::<BTreeSet<_>>();
+    let allowed_mutation = config
+        .allowed_mutation_tools
+        .iter()
+        .map(String::as_str)
+        .collect::<BTreeSet<_>>();
+    let mut conflicts = Vec::new();
+    descriptors.retain(|tool| {
+        if !allowed.contains(tool.name.as_str())
+            || matches!(tool.name.as_str(), "__connect" | "__disconnect")
+        {
+            return false;
+        }
+        if tool.read_only {
+            return true;
+        }
+        if !allowed_mutation.contains(tool.name.as_str()) {
+            return false;
+        }
+        if tool.read_only_hint == Some(true) {
+            conflicts.push(tool.name.clone());
+            return false;
+        }
+        let normalized = format!("mcp.{}.{}", config.server_id, tool.name);
+        active_grants.iter().any(|grant| {
+            grant.normalized_tool_name() == normalized
+                && grant.is_active_for(now, expected_config_digest, expected_scope)
+        })
+    });
+    conflicts.sort();
+    conflicts.dedup();
+    conflicts
 }
 
 pub(crate) struct StdioDescriptor {
@@ -254,11 +296,71 @@ mod tests {
         config
     }
 
+    fn retain_read_only(
+        config: &McpOperatorConfigInput,
+        descriptors: &mut Vec<zen_agent_ports::McpToolDescriptor>,
+    ) {
+        let _ = retain_stdio_catalog_descriptors(
+            config,
+            descriptors,
+            &[],
+            time::OffsetDateTime::now_utc(),
+            "",
+            "",
+        );
+    }
+
+    fn write_config() -> McpOperatorConfigInput {
+        let mut config = crate::app::sandbox_process_bridge_tests::stdio_test_config();
+        config.read_only = false;
+        config.allowed_tool_names = vec![
+            "read_doc".to_owned(),
+            "write_doc".to_owned(),
+            "conflict_doc".to_owned(),
+            "unlisted_doc".to_owned(),
+            "other_doc".to_owned(),
+        ];
+        config.allowed_mutation_tools = vec!["write_doc".to_owned(), "conflict_doc".to_owned()];
+        config.mutation_risk_class = Some("write_workspace".to_owned());
+        config.mutation_scope = Some("docs/out".to_owned());
+        config
+    }
+
+    fn write_grant(tool: &str, expires_at: &str) -> McpToolGrant {
+        McpToolGrant::mutation(
+            McpServerId::new("docs").expect("server id"),
+            format!("mcp.docs.{tool}"),
+            McpToolRiskClass::WriteWorkspace,
+            Some("docker-stdio-write-workspace-v1".to_owned()),
+            "docs/out",
+            "none",
+            65_536,
+            65_536,
+            "once_or_session",
+            Some(expires_at.to_owned()),
+            "v0.32.0-mcp-stdio-write",
+        )
+        .expect("grant")
+        .with_config_digest(TEST_DIGEST)
+        .expect("digest")
+    }
+
+    const TEST_DIGEST: &str = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+
     #[test]
     fn stdio_catalog_drops_an_explicit_write_hint_even_with_attest() {
         let config = attested_config("write_docs");
         let mut descriptors = vec![catalog_tool("write_docs", false, Some(false))];
-        retain_stdio_catalog_descriptors(&config, &mut descriptors);
+        retain_read_only(&config, &mut descriptors);
+        assert!(descriptors.is_empty());
+    }
+
+    #[test]
+    fn stdio_catalog_drops_write_tools_in_read_only_mode_without_attest() {
+        let mut config = attested_config("write_docs");
+        config.operator_attest_read_only = false;
+        let mut descriptors = vec![catalog_tool("write_docs", false, None)];
+        retain_read_only(&config, &mut descriptors);
         assert!(descriptors.is_empty());
     }
 
@@ -266,7 +368,7 @@ mod tests {
     fn stdio_catalog_keeps_a_missing_hint_and_forces_it_read_only() {
         let config = attested_config("project_inspect");
         let mut descriptors = vec![catalog_tool("project_inspect", false, None)];
-        retain_stdio_catalog_descriptors(&config, &mut descriptors);
+        retain_read_only(&config, &mut descriptors);
         assert_eq!(descriptors.len(), 1);
         assert!(descriptors[0].read_only);
         assert_eq!(descriptors[0].read_only_hint, Some(true));
@@ -277,10 +379,99 @@ mod tests {
         let mut config = attested_config("search_docs");
         config.operator_attest_read_only = false;
         let mut descriptors = vec![catalog_tool("search_docs", true, None)];
-        retain_stdio_catalog_descriptors(&config, &mut descriptors);
+        retain_read_only(&config, &mut descriptors);
         assert_eq!(descriptors.len(), 1);
         assert!(descriptors[0].read_only);
         assert_eq!(descriptors[0].read_only_hint, None);
+    }
+
+    #[test]
+    fn stdio_write_catalog_requires_active_grant_and_reports_hint_conflicts() {
+        let config = write_config();
+        let now =
+            time::OffsetDateTime::parse("2029-01-01T00:00:00Z", &time::format_description::well_known::Rfc3339)
+                .expect("now");
+        let descriptors_for_test = || {
+            vec![
+                catalog_tool("read_doc", true, None),
+                catalog_tool("write_doc", false, None),
+                catalog_tool("conflict_doc", false, Some(true)),
+                catalog_tool("unlisted_doc", false, None),
+                catalog_tool("other_doc", false, None),
+            ]
+        };
+
+        let grants = vec![write_grant("write_doc", "2030-01-01T00:00:00Z")];
+        let mut descriptors = descriptors_for_test();
+        let conflicts = retain_stdio_catalog_descriptors(
+            &config,
+            &mut descriptors,
+            &grants,
+            now,
+            TEST_DIGEST,
+            "docs/out",
+        );
+        assert_eq!(
+            descriptors
+                .iter()
+                .map(|tool| tool.name.as_str())
+                .collect::<Vec<_>>(),
+            vec!["read_doc", "write_doc"]
+        );
+        assert!(!descriptors[1].read_only);
+        assert_eq!(conflicts, vec!["conflict_doc".to_owned()]);
+
+        let mut descriptors = descriptors_for_test();
+        let _ = retain_stdio_catalog_descriptors(
+            &config,
+            &mut descriptors,
+            &[],
+            now,
+            TEST_DIGEST,
+            "docs/out",
+        );
+        assert_eq!(
+            descriptors
+                .iter()
+                .map(|tool| tool.name.as_str())
+                .collect::<Vec<_>>(),
+            vec!["read_doc"]
+        );
+
+        let expired = vec![write_grant("write_doc", "2028-01-01T00:00:00Z")];
+        let mut descriptors = descriptors_for_test();
+        let _ = retain_stdio_catalog_descriptors(
+            &config,
+            &mut descriptors,
+            &expired,
+            now,
+            TEST_DIGEST,
+            "docs/out",
+        );
+        assert_eq!(
+            descriptors
+                .iter()
+                .map(|tool| tool.name.as_str())
+                .collect::<Vec<_>>(),
+            vec!["read_doc"]
+        );
+
+        let mut descriptors = descriptors_for_test();
+        let _ = retain_stdio_catalog_descriptors(
+            &config,
+            &mut descriptors,
+            &grants,
+            now,
+            TEST_DIGEST,
+            "docs/other",
+        );
+        assert_eq!(
+            descriptors
+                .iter()
+                .map(|tool| tool.name.as_str())
+                .collect::<Vec<_>>(),
+            vec!["read_doc"]
+        );
     }
 
     #[test]

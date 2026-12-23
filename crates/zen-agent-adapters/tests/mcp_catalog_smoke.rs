@@ -175,7 +175,13 @@ fn mcp_catalog_normalizer_hides_non_read_only_tools() -> Result<()> {
     assert_eq!(source.source.tools[0].scope.as_str(), "internal_only");
     assert_eq!(
         source.source.tools[0].permission_level.as_str(),
-        "dangerous"
+        "write"
     );
+    assert_eq!(
+        source.source.tools[0].risk_class,
+        Some(zen_agent_domain::ToolRiskClass::WriteWorkspace)
+    );
+    assert!(source.source.tools[0].requires_approval_hint);
+    assert!(!source.source.tools[0].concurrency_safe);
     Ok(())
 }

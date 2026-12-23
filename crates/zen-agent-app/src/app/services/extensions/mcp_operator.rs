@@ -804,8 +804,15 @@ impl ExtensionService {
                 continue;
             };
             let trust_state = effective_mcp_trust_state(trust_policy.as_ref(), config);
-            let server_tools =
-                project_snapshot_tools_for_config(config, &snapshot.tools, trust_state.as_deref())?;
+            let (server_tools, _conflicts) = project_snapshot_tools_for_config(
+                config,
+                &snapshot.tools,
+                trust_state.as_deref(),
+                &[],
+                OffsetDateTime::now_utc(),
+                &digest_mcp_config(config),
+                config.mutation_scope.as_deref().unwrap_or(""),
+            )?;
             for tool in server_tools {
                 owners_by_tool
                     .entry(tool.name.clone())

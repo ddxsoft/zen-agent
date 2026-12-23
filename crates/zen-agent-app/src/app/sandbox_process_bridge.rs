@@ -671,7 +671,14 @@ impl SandboxProcessBridge {
                     }
                 }
             }
-            retain_stdio_catalog_descriptors(&config, &mut descriptors);
+            let _ = retain_stdio_catalog_descriptors(
+                &config,
+                &mut descriptors,
+                &[],
+                time::OffsetDateTime::now_utc(),
+                &crate::mcp::operator::digest_mcp_config(&config),
+                config.mutation_scope.as_deref().unwrap_or(""),
+            );
             let catalog =
                 zen_agent_adapters::normalize_mcp_catalog(zen_agent_adapters::McpCatalogInput {
                     server_id: context.server_id.clone(),

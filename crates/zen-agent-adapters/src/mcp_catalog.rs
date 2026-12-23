@@ -1,7 +1,7 @@
 use anyhow::{ensure, Result};
 use zen_agent_domain::{
     McpServerId, ToolAvailability, ToolBackend, ToolCategory, ToolInputSchema, ToolPermissionLevel,
-    ToolScope, ToolSource, ToolSpec,
+    ToolRiskClass, ToolScope, ToolSource, ToolSpec,
 };
 use zen_agent_ports::{McpResourceDescriptor, McpToolDescriptor};
 
@@ -91,6 +91,22 @@ fn normalize_tool(
         "mcp.schema.too_large"
     );
     let read_only_visible = server_available && descriptor.read_only;
+    let (risk_class, permission_level) = if sandbox_capability == "mcp_stdio" {
+        if descriptor.read_only {
+            (ToolRiskClass::ExecuteProcess, ToolPermissionLevel::Read)
+        } else {
+            (ToolRiskClass::WriteWorkspace, ToolPermissionLevel::Write)
+        }
+    } else {
+        (
+            ToolRiskClass::ExternalMutation,
+            if descriptor.read_only {
+                ToolPermissionLevel::Read
+            } else {
+                ToolPermissionLevel::Dangerous
+            },
+        )
+    };
     let mut spec = ToolSpec::native(
         server_id.normalized_tool_name(&descriptor.name)?,
         descriptor.description,
@@ -103,17 +119,9 @@ fn normalize_tool(
             ToolBackend::Mcp
         },
     )
-    .with_risk_class(if sandbox_capability == "mcp_stdio" {
-        zen_agent_domain::ToolRiskClass::ExecuteProcess
-    } else {
-        zen_agent_domain::ToolRiskClass::ExternalMutation
-    })
+    .with_risk_class(risk_class)
     .with_category(ToolCategory::Integration)
-    .with_permission_level(if descriptor.read_only {
-        ToolPermissionLevel::Read
-    } else {
-        ToolPermissionLevel::Dangerous
-    })
+    .with_permission_level(permission_level)
     .with_toolset(server_id.source_name())
     .with_required_sandbox_capabilities(vec![sandbox_capability])
     .with_requires_approval_hint(true)

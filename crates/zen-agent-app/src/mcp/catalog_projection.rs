@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use anyhow::Result;
 use zen_agent_adapters::{normalize_mcp_catalog, McpCatalogInput};
-use zen_agent_domain::ToolSpec;
+use zen_agent_domain::{McpToolGrant, ToolSpec};
 use zen_agent_ports::{McpToolDescriptor, ToolRegistryConflict};
 
 use super::operator::McpOperatorConfigInput;
@@ -12,49 +12,93 @@ pub(crate) struct McpSnapshotRegistryProjection {
     pub conflicts: Vec<ToolRegistryConflict>,
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn project_snapshot_tools_for_config(
     config: &McpOperatorConfigInput,
     snapshot_tools: &[zen_agent_domain::McpCatalogSanitizedToolDescriptor],
     trust_state: Option<&str>,
-) -> Result<Vec<ToolSpec>> {
+    active_grants: &[McpToolGrant],
+    now: time::OffsetDateTime,
+    expected_config_digest: &str,
+    expected_scope: &str,
+) -> Result<(Vec<ToolSpec>, Vec<String>)> {
     if trust_state != Some("trusted") {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), Vec::new()));
     }
     let allowed = config
         .allowed_tool_names
         .iter()
         .map(String::as_str)
         .collect::<std::collections::BTreeSet<_>>();
-    let allow_mutation_projection = config.transport == "stdio";
+    let allowed_mutation = config
+        .allowed_mutation_tools
+        .iter()
+        .map(String::as_str)
+        .collect::<std::collections::BTreeSet<_>>();
+    let mut conflicts = Vec::new();
     let tools = snapshot_tools
         .iter()
-        .filter(|tool| {
-            let attest_applies = config.read_only
-                && config.operator_attest_read_only
-                && tool.read_only_hint.is_none();
-            let effective_read_only = tool.read_only || attest_applies;
-            allowed.contains(tool.name.as_str())
-                && (effective_read_only || allow_mutation_projection)
-        })
-        .map(|tool| {
-            let attest_applies = config.read_only
-                && config.operator_attest_read_only
-                && tool.read_only_hint.is_none();
-            McpToolDescriptor {
+        .filter_map(|tool| {
+            if !allowed.contains(tool.name.as_str())
+                || matches!(tool.name.as_str(), "__connect" | "__disconnect")
+            {
+                return None;
+            }
+            if config.read_only {
+                let attest_applies =
+                    config.operator_attest_read_only && tool.read_only_hint.is_none();
+                if !(tool.read_only || attest_applies) {
+                    return None;
+                }
+                return Some(McpToolDescriptor {
+                    name: tool.name.clone(),
+                    description: tool.description.clone(),
+                    input_schema_json: tool.input_schema_json.clone(),
+                    read_only: tool.read_only || attest_applies,
+                    read_only_hint: if attest_applies {
+                        Some(true)
+                    } else {
+                        tool.read_only_hint
+                    },
+                });
+            }
+            if tool.read_only {
+                return Some(McpToolDescriptor {
+                    name: tool.name.clone(),
+                    description: tool.description.clone(),
+                    input_schema_json: tool.input_schema_json.clone(),
+                    read_only: true,
+                    read_only_hint: tool.read_only_hint,
+                });
+            }
+            if !allowed_mutation.contains(tool.name.as_str()) {
+                return None;
+            }
+            if tool.read_only_hint == Some(true) {
+                conflicts.push(tool.name.clone());
+                return None;
+            }
+            let normalized = format!("mcp.{}.{}", config.server_id, tool.name);
+            let has_active_grant = active_grants.iter().any(|grant| {
+                grant.normalized_tool_name() == normalized
+                    && grant.is_active_for(now, expected_config_digest, expected_scope)
+            });
+            if !has_active_grant {
+                return None;
+            }
+            Some(McpToolDescriptor {
                 name: tool.name.clone(),
                 description: tool.description.clone(),
                 input_schema_json: tool.input_schema_json.clone(),
-                read_only: tool.read_only || attest_applies,
-                read_only_hint: if attest_applies {
-                    Some(true)
-                } else {
-                    tool.read_only_hint
-                },
-            }
+                read_only: false,
+                read_only_hint: tool.read_only_hint,
+            })
         })
         .collect::<Vec<_>>();
+    conflicts.sort();
+    conflicts.dedup();
     if tools.is_empty() {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), conflicts));
     }
     let catalog = normalize_mcp_catalog(McpCatalogInput {
         server_id: config.server_id.clone(),
@@ -67,7 +111,7 @@ pub(crate) fn project_snapshot_tools_for_config(
         tools,
         resources: Vec::new(),
     })?;
-    Ok(catalog.source.tools)
+    Ok((catalog.source.tools, conflicts))
 }
 
 pub(crate) fn read_only_source_label(
@@ -152,6 +196,23 @@ pub(crate) fn resolve_snapshot_projection_conflicts(
 mod tests {
     use super::*;
     use zen_agent_domain::{ToolAvailability, ToolPermissionLevel, ToolScope};
+
+    fn project_snapshot_tools_for_config(
+        config: &McpOperatorConfigInput,
+        snapshot_tools: &[zen_agent_domain::McpCatalogSanitizedToolDescriptor],
+        trust_state: Option<&str>,
+    ) -> Result<Vec<ToolSpec>> {
+        super::project_snapshot_tools_for_config(
+            config,
+            snapshot_tools,
+            trust_state,
+            &[],
+            time::OffsetDateTime::now_utc(),
+            "",
+            "",
+        )
+        .map(|(tools, _)| tools)
+    }
 
     fn base_config(server_id: &str) -> McpOperatorConfigInput {
         McpOperatorConfigInput {
@@ -380,7 +441,7 @@ mod tests {
     }
 
     #[test]
-    fn without_attest_missing_remote_hint_stays_internal_disabled() {
+    fn without_attest_missing_hint_is_dropped_in_read_only_mode() {
         let config = base_config("tavily");
         let tools = project_snapshot_tools_for_config(
             &config,
@@ -388,12 +449,160 @@ mod tests {
             Some("trusted"),
         )
         .expect("project");
-        let tool = tools
+        assert!(tools.is_empty());
+    }
+
+    #[test]
+    fn stdio_write_projection_requires_active_grant_and_reports_hint_conflicts() -> Result<()> {
+        let mut config = base_config("docs");
+        config.read_only = false;
+        config.allowed_tool_names = vec![
+            "read_doc".to_owned(),
+            "write_doc".to_owned(),
+            "conflict_doc".to_owned(),
+            "unlisted_doc".to_owned(),
+        ];
+        config.allowed_mutation_tools = vec!["write_doc".to_owned(), "conflict_doc".to_owned()];
+        config.mutation_risk_class = Some("write_workspace".to_owned());
+        config.mutation_scope = Some("docs/out".to_owned());
+        config
+            .allowed_resource_uri_prefixes
+            .clear();
+        let digest =
+            "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        let now = time::OffsetDateTime::parse(
+            "2029-01-01T00:00:00Z",
+            &time::format_description::well_known::Rfc3339,
+        )?;
+        let grant = zen_agent_domain::McpToolGrant::mutation(
+            zen_agent_domain::McpServerId::new("docs")?,
+            "mcp.docs.write_doc".to_owned(),
+            zen_agent_domain::McpToolRiskClass::WriteWorkspace,
+            Some("docker-stdio-write-workspace-v1".to_owned()),
+            "docs/out",
+            "none",
+            65_536,
+            65_536,
+            "once_or_session",
+            Some("2030-01-01T00:00:00Z".to_owned()),
+            "v0.32.0-mcp-stdio-write",
+        )?
+        .with_config_digest(digest)?;
+        let snapshot = vec![
+            zen_agent_domain::McpCatalogSanitizedToolDescriptor {
+                name: "read_doc".to_owned(),
+                description: "read".to_owned(),
+                input_schema_json: r#"{"type":"object"}"#.to_owned(),
+                read_only: true,
+                read_only_hint: Some(true),
+            },
+            zen_agent_domain::McpCatalogSanitizedToolDescriptor {
+                name: "write_doc".to_owned(),
+                description: "write".to_owned(),
+                input_schema_json: r#"{"type":"object"}"#.to_owned(),
+                read_only: false,
+                read_only_hint: None,
+            },
+            zen_agent_domain::McpCatalogSanitizedToolDescriptor {
+                name: "conflict_doc".to_owned(),
+                description: "conflict".to_owned(),
+                input_schema_json: r#"{"type":"object"}"#.to_owned(),
+                read_only: false,
+                read_only_hint: Some(true),
+            },
+            zen_agent_domain::McpCatalogSanitizedToolDescriptor {
+                name: "unlisted_doc".to_owned(),
+                description: "unlisted".to_owned(),
+                input_schema_json: r#"{"type":"object"}"#.to_owned(),
+                read_only: false,
+                read_only_hint: None,
+            },
+        ];
+
+        let (tools, conflicts) = super::project_snapshot_tools_for_config(
+            &config,
+            &snapshot,
+            Some("trusted"),
+            std::slice::from_ref(&grant),
+            now,
+            digest,
+            "docs/out",
+        )?;
+        assert_eq!(
+            tools.iter().map(|tool| tool.name.as_str()).collect::<Vec<_>>(),
+            vec!["mcp.docs.read_doc", "mcp.docs.write_doc"]
+        );
+        assert_eq!(conflicts, vec!["conflict_doc".to_owned()]);
+        let write_tool = tools
             .iter()
-            .find(|tool| tool.name == "mcp.tavily.tavily_search")
-            .expect("registered");
-        assert_eq!(tool.scope, ToolScope::InternalOnly);
-        assert_eq!(tool.availability, ToolAvailability::Disabled);
+            .find(|tool| tool.name == "mcp.docs.write_doc")
+            .expect("write tool");
+        assert_eq!(write_tool.permission_level, ToolPermissionLevel::Write);
+        assert_eq!(
+            write_tool.risk_class,
+            Some(zen_agent_domain::ToolRiskClass::WriteWorkspace)
+        );
+        assert!(write_tool.requires_approval_hint);
+        assert!(!write_tool.concurrency_safe);
+
+        let (without_grant, conflicts) = super::project_snapshot_tools_for_config(
+            &config,
+            &snapshot,
+            Some("trusted"),
+            &[],
+            now,
+            digest,
+            "docs/out",
+        )?;
+        assert_eq!(
+            without_grant
+                .iter()
+                .map(|tool| tool.name.as_str())
+                .collect::<Vec<_>>(),
+            vec!["mcp.docs.read_doc"]
+        );
+        assert_eq!(conflicts, vec!["conflict_doc".to_owned()]);
+
+        let mut stale_digest_grant = grant;
+        stale_digest_grant = stale_digest_grant.with_config_digest(
+            "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        )?;
+        let (stale, _) = super::project_snapshot_tools_for_config(
+            &config,
+            &snapshot,
+            Some("trusted"),
+            &[stale_digest_grant],
+            now,
+            digest,
+            "docs/out",
+        )?;
+        assert_eq!(
+            stale
+                .iter()
+                .map(|tool| tool.name.as_str())
+                .collect::<Vec<_>>(),
+            vec!["mcp.docs.read_doc"]
+        );
+
+        config.read_only = true;
+        let (read_only, conflicts) = super::project_snapshot_tools_for_config(
+            &config,
+            &snapshot,
+            Some("trusted"),
+            &[],
+            now,
+            digest,
+            "docs/out",
+        )?;
+        assert_eq!(
+            read_only
+                .iter()
+                .map(|tool| tool.name.as_str())
+                .collect::<Vec<_>>(),
+            vec!["mcp.docs.read_doc"]
+        );
+        assert!(conflicts.is_empty());
+        Ok(())
     }
 
     #[test]

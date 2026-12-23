@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::Result;
 use zen_agent_domain::{
@@ -10,6 +10,7 @@ use zen_agent_ports::{
 
 use crate::{
     app::{core_types::PromptExecutionMode, sandbox_process_bridge::McpProcessSessionContext},
+    mcp::operator::{digest_mcp_config, McpOperatorConfigInput},
     session::cancellation::TurnExecutionContext,
     task::workflow::visible_tools::{
         resolve_visible_tools, runtime_visible_tool_sandbox_capabilities, VisibleToolPromptMode,
@@ -97,6 +98,12 @@ impl ToolService {
                             tool.risk_class = tool.risk_class.map(|risk| {
                                 risk.max(zen_agent_domain::ToolRiskClass::ExternalMutation)
                             });
+                        } else if grant.risk_class() == McpToolRiskClass::WriteWorkspace {
+                            tool.risk_class = Some(
+                                tool.risk_class
+                                    .unwrap_or(zen_agent_domain::ToolRiskClass::WriteWorkspace)
+                                    .max(zen_agent_domain::ToolRiskClass::WriteWorkspace),
+                            );
                         }
                     }
                 }
@@ -265,7 +272,9 @@ impl ToolService {
         turn: Option<&TurnExecutionContext>,
     ) -> Result<Vec<ToolSpec>> {
         let mut tools = self.list_registry_tools_merged().await?;
-        if self.is_mobile_session(session).await? {
+        let mut trusted_configs = BTreeMap::<String, McpOperatorConfigInput>::new();
+        let mobile_session = self.is_mobile_session(session).await?;
+        if mobile_session {
             let mut allowed = Vec::new();
             for tool in tools {
                 if self.mobile_tool_allowed(&tool)? {
@@ -308,6 +317,9 @@ impl ToolService {
             let configs = reader
                 .trusted_stdio_configs(&WorkspaceId(session.workspace_id.clone()))
                 .await?;
+            for (config, _) in &configs {
+                trusted_configs.insert(config.server_id.clone(), config.clone());
+            }
             if let Some(bridge) = &self
                 .deps
                 .sandbox_process_bridge
@@ -396,6 +408,31 @@ impl ToolService {
                     && tool.name != "native.shell.cancel"
             });
         }
+        let include_write_mcp = mcp_write_tools_allowed_for_session(
+            self.deps.team_enforced,
+            self.session_workspace.is_some(),
+            mobile_session,
+        );
+        if !include_write_mcp {
+            tools.retain(|tool| !is_mcp_write_tool(tool));
+        } else {
+            let now = time::OffsetDateTime::now_utc();
+            let mut kept = Vec::with_capacity(tools.len());
+            for tool in tools {
+                if !is_mcp_write_tool(&tool)
+                    || mcp_write_tool_has_active_grant(
+                        &tool.name,
+                        &trusted_configs,
+                        self.deps.mcp_tool_grants.as_deref(),
+                        now,
+                    )
+                    .await?
+                {
+                    kept.push(tool);
+                }
+            }
+            tools = kept;
+        }
         self.annotate_registered_risks(tools).await
     }
 
@@ -467,6 +504,7 @@ impl ToolService {
             tools.retain(|tool| subagent_parent || !tool.name.starts_with(zen_agent_domain::SUBAGENT_PARENT_TOOL_PREFIX));
         }
         let plan_mode = self.session_plan_mode(&session.session_id).await?;
+        retain_plan_mode_visible_mcp_tools(&mut tools, plan_mode);
         tools.retain(|tool| {
             !plan_mode
                 || (tool.name != "todo.write"
@@ -499,6 +537,64 @@ impl ToolService {
     pub(crate) async fn list_registry_conflicts(&self) -> Result<Vec<ToolRegistryConflict>> {
         self.list_registry_conflicts_merged().await
     }
+}
+
+fn is_mcp_write_tool(tool: &ToolSpec) -> bool {
+    tool.source == ToolSource::Mcp && tool.permission_level != ToolPermissionLevel::Read
+}
+
+fn mcp_write_tools_allowed_for_session(
+    team_enforced: bool,
+    session_workspace_present: bool,
+    mobile_session: bool,
+) -> bool {
+    !team_enforced && !session_workspace_present && !mobile_session
+}
+
+fn retain_plan_mode_visible_mcp_tools(tools: &mut Vec<ToolSpec>, plan_mode: bool) {
+    if plan_mode {
+        tools.retain(|tool| !is_mcp_write_tool(tool));
+    }
+}
+
+async fn mcp_write_tool_has_active_grant(
+    tool_name: &str,
+    trusted_configs: &BTreeMap<String, McpOperatorConfigInput>,
+    grant_store: Option<&dyn zen_agent_ports::McpToolGrantStorePort>,
+    now: time::OffsetDateTime,
+) -> Result<bool> {
+    let Ok((server_id, raw_tool_name)) =
+        super::admission_gate::parse_normalized_mcp_tool_name(tool_name)
+    else {
+        return Ok(false);
+    };
+    let Some(config) = trusted_configs.get(&server_id) else {
+        return Ok(false);
+    };
+    if config.read_only
+        || !config
+            .allowed_mutation_tools
+            .iter()
+            .any(|tool| tool == &raw_tool_name)
+    {
+        return Ok(false);
+    }
+    let Some(scope) = config.mutation_scope.as_deref() else {
+        return Ok(false);
+    };
+    let Some(store) = grant_store else {
+        return Ok(false);
+    };
+    let Some(grant) = store
+        .get_mcp_tool_grant(&McpServerId::new(server_id)?, tool_name)
+        .await?
+    else {
+        return Ok(false);
+    };
+    if grant.risk_class() != McpToolRiskClass::WriteWorkspace {
+        return Ok(false);
+    }
+    Ok(grant.is_active_for(now, &digest_mcp_config(config), scope))
 }
 
 pub(crate) fn merge_registry_tools_with_snapshot(
@@ -599,4 +695,189 @@ pub(crate) fn filter_tools_by_query(
                 .is_none_or(|backend| &tool.backend == backend)
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use zen_agent_domain::{
+        ApprovalTtlPolicy, McpToolGrant, ToolBackend, ToolInputSchema,
+    };
+    use zen_agent_ports::McpToolGrantStorePort;
+
+    fn tool(name: &str, source: ToolSource, permission: ToolPermissionLevel) -> ToolSpec {
+        let mut tool = ToolSpec::native(name, "test", ToolInputSchema::object(vec![]))
+            .with_backend(ToolBackend::McpStdio)
+            .with_permission_level(permission);
+        tool.source = source;
+        tool
+    }
+
+    fn write_mcp_tool(name: &str) -> ToolSpec {
+        tool(name, ToolSource::Mcp, ToolPermissionLevel::Write)
+    }
+
+    #[test]
+    fn mcp_write_tools_are_hidden_in_team_session_workspace_and_mobile_sessions() {
+        assert!(mcp_write_tools_allowed_for_session(false, false, false));
+        assert!(!mcp_write_tools_allowed_for_session(true, false, false));
+        assert!(!mcp_write_tools_allowed_for_session(false, true, false));
+        assert!(!mcp_write_tools_allowed_for_session(false, false, true));
+    }
+
+    #[test]
+    fn plan_mode_hides_only_mcp_write_tools() {
+        let mcp_read = tool("mcp.docs.read_doc", ToolSource::Mcp, ToolPermissionLevel::Read);
+        let mcp_write = write_mcp_tool("mcp.docs.write_doc");
+        let native_write = tool(
+            "native.fs.write",
+            ToolSource::StaticBuiltin,
+            ToolPermissionLevel::Write,
+        );
+        let mut tools = vec![mcp_read.clone(), mcp_write.clone(), native_write.clone()];
+        retain_plan_mode_visible_mcp_tools(&mut tools, true);
+        assert_eq!(
+            tools.iter().map(|tool| tool.name.as_str()).collect::<Vec<_>>(),
+            vec!["mcp.docs.read_doc", "native.fs.write"]
+        );
+
+        let mut tools = vec![mcp_read, mcp_write, native_write];
+        retain_plan_mode_visible_mcp_tools(&mut tools, false);
+        assert_eq!(tools.len(), 3);
+    }
+
+    #[tokio::test]
+    async fn grant_recheck_rejects_missing_expired_stale_and_mismatched_tools() -> Result<()> {
+        let mut config = McpOperatorConfigInput::default();
+        config.server_id = "docs".to_owned();
+        config.display_name = "Docs".to_owned();
+        config.transport = "stdio".to_owned();
+        config.read_only = false;
+        config.allowed_tool_names = vec!["read_doc".to_owned(), "write_doc".to_owned()];
+        config.allowed_mutation_tools = vec!["write_doc".to_owned()];
+        config.mutation_risk_class = Some("write_workspace".to_owned());
+        config.mutation_scope = Some("docs/out".to_owned());
+        let configs = BTreeMap::from([("docs".to_owned(), config.clone())]);
+        let now = time::OffsetDateTime::parse(
+            "2029-01-01T00:00:00Z",
+            &time::format_description::well_known::Rfc3339,
+        )?;
+        let store = zen_agent_adapters::SqliteRuntimeStateStore::connect_in_memory_with_authority(
+            ApprovalTtlPolicy::new(600, 3_600, 3_600)?,
+        )
+        .await?;
+        assert!(
+            !mcp_write_tool_has_active_grant(
+                "mcp.docs.write_doc",
+                &configs,
+                Some(&store),
+                now
+            )
+            .await?
+        );
+        assert!(
+            !mcp_write_tool_has_active_grant(
+                "mcp.docs.read_doc",
+                &configs,
+                Some(&store),
+                now
+            )
+            .await?
+        );
+        let expected_digest = digest_mcp_config(&config);
+        let grant = McpToolGrant::mutation(
+            McpServerId::new("docs")?,
+            "mcp.docs.write_doc".to_owned(),
+            McpToolRiskClass::WriteWorkspace,
+            Some("docker-stdio-write-workspace-v1".to_owned()),
+            "docs/out",
+            "none",
+            65_536,
+            65_536,
+            "once_or_session",
+            Some("2030-01-01T00:00:00Z".to_owned()),
+            "v0.32.0-mcp-stdio-write",
+        )?
+        .with_config_digest(expected_digest.clone())?;
+        store.upsert_mcp_tool_grant(grant.clone()).await?;
+        assert!(mcp_write_tool_has_active_grant(
+            "mcp.docs.write_doc",
+            &configs,
+            Some(&store),
+            now
+        )
+        .await?);
+
+        let expired = McpToolGrant::mutation(
+            McpServerId::new("docs")?,
+            "mcp.docs.write_doc".to_owned(),
+            McpToolRiskClass::WriteWorkspace,
+            Some("docker-stdio-write-workspace-v1".to_owned()),
+            "docs/out",
+            "none",
+            65_536,
+            65_536,
+            "once_or_session",
+            Some("2028-01-01T00:00:00Z".to_owned()),
+            "v0.32.0-mcp-stdio-write",
+        )?
+        .with_config_digest(expected_digest.clone())?;
+        store.upsert_mcp_tool_grant(expired).await?;
+        assert!(!mcp_write_tool_has_active_grant(
+            "mcp.docs.write_doc",
+            &configs,
+            Some(&store),
+            now
+        )
+        .await?);
+
+        let stale = McpToolGrant::mutation(
+            McpServerId::new("docs")?,
+            "mcp.docs.write_doc".to_owned(),
+            McpToolRiskClass::WriteWorkspace,
+            Some("docker-stdio-write-workspace-v1".to_owned()),
+            "docs/out",
+            "none",
+            65_536,
+            65_536,
+            "once_or_session",
+            Some("2030-01-01T00:00:00Z".to_owned()),
+            "v0.32.0-mcp-stdio-write",
+        )?
+        .with_config_digest(
+            "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        )?;
+        store.upsert_mcp_tool_grant(stale).await?;
+        assert!(!mcp_write_tool_has_active_grant(
+            "mcp.docs.write_doc",
+            &configs,
+            Some(&store),
+            now
+        )
+        .await?);
+
+        let wrong_scope = McpToolGrant::mutation(
+            McpServerId::new("docs")?,
+            "mcp.docs.write_doc".to_owned(),
+            McpToolRiskClass::WriteWorkspace,
+            Some("docker-stdio-write-workspace-v1".to_owned()),
+            "docs/other",
+            "none",
+            65_536,
+            65_536,
+            "once_or_session",
+            Some("2030-01-01T00:00:00Z".to_owned()),
+            "v0.32.0-mcp-stdio-write",
+        )?
+        .with_config_digest(expected_digest)?;
+        store.upsert_mcp_tool_grant(wrong_scope).await?;
+        assert!(!mcp_write_tool_has_active_grant(
+            "mcp.docs.write_doc",
+            &configs,
+            Some(&store),
+            now
+        )
+        .await?);
+        Ok(())
+    }
 }
