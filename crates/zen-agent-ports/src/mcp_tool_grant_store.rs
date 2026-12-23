@@ -11,4 +11,15 @@ pub trait McpToolGrantStorePort: Send + Sync {
         server_id: &McpServerId,
         normalized_tool_name: &str,
     ) -> Result<Option<McpToolGrant>>;
+
+    async fn list_mcp_tool_grants_for_server(
+        &self,
+        server_id: &McpServerId,
+    ) -> Result<Vec<McpToolGrant>>;
+
+    async fn reconcile_server_mcp_tool_grants(
+        &self,
+        server_id: &McpServerId,
+        grants: Vec<McpToolGrant>,
+    ) -> Result<usize>;
 }
