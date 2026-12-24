@@ -413,26 +413,15 @@ impl ToolService {
             self.session_workspace.is_some(),
             mobile_session,
         );
-        if !include_write_mcp {
-            tools.retain(|tool| !is_mcp_write_tool(tool));
-        } else {
-            let now = time::OffsetDateTime::now_utc();
-            let mut kept = Vec::with_capacity(tools.len());
-            for tool in tools {
-                if !is_mcp_write_tool(&tool)
-                    || mcp_write_tool_has_active_grant(
-                        &tool.name,
-                        &trusted_configs,
-                        self.deps.mcp_tool_grants.as_deref(),
-                        now,
-                    )
-                    .await?
-                {
-                    kept.push(tool);
-                }
-            }
-            tools = kept;
-        }
+        let now = time::OffsetDateTime::now_utc();
+        tools = filter_write_mcp_tools_for_registration(
+            tools,
+            include_write_mcp,
+            &trusted_configs,
+            self.deps.mcp_tool_grants.as_deref(),
+            now,
+        )
+        .await?;
         self.annotate_registered_risks(tools).await
     }
 
@@ -555,6 +544,30 @@ fn retain_plan_mode_visible_mcp_tools(tools: &mut Vec<ToolSpec>, plan_mode: bool
     if plan_mode {
         tools.retain(|tool| !is_mcp_write_tool(tool));
     }
+}
+
+async fn filter_write_mcp_tools_for_registration(
+    tools: Vec<ToolSpec>,
+    include_write_mcp: bool,
+    trusted_configs: &BTreeMap<String, McpOperatorConfigInput>,
+    grant_store: Option<&dyn zen_agent_ports::McpToolGrantStorePort>,
+    now: time::OffsetDateTime,
+) -> Result<Vec<ToolSpec>> {
+    if !include_write_mcp {
+        return Ok(tools
+            .into_iter()
+            .filter(|tool| !is_mcp_write_tool(tool))
+            .collect());
+    }
+    let mut kept = Vec::with_capacity(tools.len());
+    for tool in tools {
+        if !is_mcp_write_tool(&tool)
+            || mcp_write_tool_has_active_grant(&tool.name, trusted_configs, grant_store, now).await?
+        {
+            kept.push(tool);
+        }
+    }
+    Ok(kept)
 }
 
 async fn mcp_write_tool_has_active_grant(
@@ -878,6 +891,102 @@ mod tests {
             now
         )
         .await?);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn filter_registration_gates_write_mcp_tools_by_session_and_grant() -> Result<()> {
+        let mut config = McpOperatorConfigInput::default();
+        config.server_id = "docs".to_owned();
+        config.transport = "stdio".to_owned();
+        config.read_only = false;
+        config.allowed_tool_names = vec!["read_doc".to_owned(), "write_doc".to_owned()];
+        config.allowed_mutation_tools = vec!["write_doc".to_owned()];
+        config.mutation_risk_class = Some("write_workspace".to_owned());
+        config.mutation_scope = Some("docs/out".to_owned());
+        let configs = BTreeMap::from([("docs".to_owned(), config.clone())]);
+        let now = time::OffsetDateTime::parse(
+            "2029-01-01T00:00:00Z",
+            &time::format_description::well_known::Rfc3339,
+        )?;
+        let store = zen_agent_adapters::SqliteRuntimeStateStore::connect_in_memory_with_authority(
+            ApprovalTtlPolicy::new(600, 3_600, 3_600)?,
+        )
+        .await?;
+        let grant = McpToolGrant::mutation(
+            McpServerId::new("docs")?,
+            "mcp.docs.write_doc".to_owned(),
+            McpToolRiskClass::WriteWorkspace,
+            Some("docker-stdio-write-workspace-v1".to_owned()),
+            "docs/out",
+            "none",
+            65_536,
+            65_536,
+            "once_or_session",
+            Some("2030-01-01T00:00:00Z".to_owned()),
+            "v0.32.0-mcp-stdio-write",
+        )?
+        .with_config_digest(digest_mcp_config(&config))?;
+        store.upsert_mcp_tool_grant(grant).await?;
+        let tools = || {
+            vec![
+                tool("mcp.docs.read_doc", ToolSource::Mcp, ToolPermissionLevel::Read),
+                write_mcp_tool("mcp.docs.write_doc"),
+                tool(
+                    "native.fs.write",
+                    ToolSource::StaticBuiltin,
+                    ToolPermissionLevel::Write,
+                ),
+            ]
+        };
+
+        let filtered = filter_write_mcp_tools_for_registration(
+            tools(),
+            true,
+            &configs,
+            Some(&store),
+            now,
+        )
+        .await?;
+        assert_eq!(
+            filtered
+                .iter()
+                .map(|tool| tool.name.as_str())
+                .collect::<Vec<_>>(),
+            vec!["mcp.docs.read_doc", "mcp.docs.write_doc", "native.fs.write"]
+        );
+
+        let no_session_write = filter_write_mcp_tools_for_registration(
+            tools(),
+            false,
+            &configs,
+            Some(&store),
+            now,
+        )
+        .await?;
+        assert_eq!(
+            no_session_write
+                .iter()
+                .map(|tool| tool.name.as_str())
+                .collect::<Vec<_>>(),
+            vec!["mcp.docs.read_doc", "native.fs.write"]
+        );
+
+        let missing_grant = filter_write_mcp_tools_for_registration(
+            tools(),
+            true,
+            &configs,
+            None,
+            now,
+        )
+        .await?;
+        assert_eq!(
+            missing_grant
+                .iter()
+                .map(|tool| tool.name.as_str())
+                .collect::<Vec<_>>(),
+            vec!["mcp.docs.read_doc", "native.fs.write"]
+        );
         Ok(())
     }
 }

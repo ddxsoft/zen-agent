@@ -3476,6 +3476,10 @@ async fn stdio_write_check_materializes_grant_without_spawning_and_records_ready
     assert_eq!(inspected.active_mutation_grant_count, 1);
     assert_eq!(inspected.mutation_scope.as_deref(), Some("docs/out"));
     assert!(inspected.descriptor_hint_conflicts.is_empty());
+    let latest_check = inspected.latest_check.as_ref().expect("latest check");
+    assert_eq!(latest_check.grant_status.as_deref(), Some("ready"));
+    assert_eq!(latest_check.active_mutation_grant_count, 1);
+    assert_eq!(latest_check.mutation_scope.as_deref(), Some("docs/out"));
     let exposed = app
         .list_mcp_tool_grants_for_server("doc_writer")
         .await?;
@@ -3824,5 +3828,111 @@ async fn stdio_write_inspect_surfaces_descriptor_hint_conflicts_after_catalog_sn
         vec!["write_doc".to_owned()]
     );
     assert_eq!(after.grant_status.as_deref(), Some("ready"));
+    let latest_check = after.latest_check.as_ref().expect("latest check");
+    assert_eq!(
+        latest_check.descriptor_hint_conflicts,
+        vec!["write_doc".to_owned()]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn stdio_write_check_rejects_invalid_runtime_mutation_config_and_purges_grants(
+) -> Result<()> {
+    let workspace = unique_workspace("mcp-stdio-write-invalid-ttl")?;
+    let command = create_linux_write_bundle(&workspace, "bundles/doc-writer")?;
+    let mut config = write_stdio_operator_config("doc_writer", &command);
+    config.mutation_grant_ttl_secs = 0;
+    let client = CountingMcpClient::ready("doc_writer");
+    let (app, store, _) = build_write_operator_app(
+        workspace,
+        single_config_catalog(config),
+        vec![write_stdio_trust_policy("doc_writer")?],
+        false,
+        client.clone(),
+    )
+    .await?;
+    seed_stale_write_grant(&store, "doc_writer").await?;
+    let evidence = app
+        .diagnostics()
+        .check_mcp_server_for_operator("doc_writer")
+        .await?;
+    assert_eq!(evidence.runtime_state, "blocked");
+    assert_eq!(
+        evidence.reason_code,
+        "mcp.config.invalid_mutation_grant_ttl"
+    );
+    assert_eq!(evidence.grant_status.as_deref(), Some("missing"));
+    let server_id = McpServerId::new("doc_writer")?;
+    assert!(store
+        .list_mcp_tool_grants_for_server(&server_id)
+        .await?
+        .is_empty());
+
+    let workspace = unique_workspace("mcp-stdio-write-empty-tools")?;
+    let command = create_linux_write_bundle(&workspace, "bundles/doc-writer")?;
+    let mut config = write_stdio_operator_config("doc_writer", &command);
+    config.allowed_mutation_tools = Vec::new();
+    let (app, store, _) = build_write_operator_app(
+        workspace,
+        single_config_catalog(config),
+        vec![write_stdio_trust_policy("doc_writer")?],
+        false,
+        client,
+    )
+    .await?;
+    seed_stale_write_grant(&store, "doc_writer").await?;
+    let evidence = app
+        .diagnostics()
+        .check_mcp_server_for_operator("doc_writer")
+        .await?;
+    assert_eq!(evidence.runtime_state, "blocked");
+    assert_eq!(evidence.reason_code, "mcp.config.mutation_tools_required");
+    assert_eq!(evidence.grant_status.as_deref(), Some("missing"));
+    assert!(store
+        .list_mcp_tool_grants_for_server(&server_id)
+        .await?
+        .is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn stdio_write_check_rejects_symlinked_mutation_scope_component() -> Result<()> {
+    let workspace = unique_workspace("mcp-stdio-write-symlink")?;
+    let outside = unique_workspace("mcp-stdio-write-symlink-outside")?;
+    let command = create_linux_write_bundle(&workspace, "bundles/doc-writer")?;
+    let link = workspace.join("linked");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&outside, &link)?;
+    #[cfg(windows)]
+    if std::os::windows::fs::symlink_dir(&outside, &link).is_err() {
+        return Ok(());
+    }
+    let mut config = write_stdio_operator_config("doc_writer", &command);
+    config.mutation_scope = Some("linked/out".to_owned());
+    let client = CountingMcpClient::ready("doc_writer");
+    let (app, store, _) = build_write_operator_app(
+        workspace,
+        single_config_catalog(config),
+        vec![write_stdio_trust_policy("doc_writer")?],
+        false,
+        client,
+    )
+    .await?;
+    seed_stale_write_grant(&store, "doc_writer").await?;
+    let evidence = app
+        .diagnostics()
+        .check_mcp_server_for_operator("doc_writer")
+        .await?;
+    assert_eq!(evidence.runtime_state, "blocked");
+    assert_eq!(
+        evidence.reason_code,
+        "mcp.config.invalid_mutation_scope"
+    );
+    let server_id = McpServerId::new("doc_writer")?;
+    assert!(store
+        .list_mcp_tool_grants_for_server(&server_id)
+        .await?
+        .is_empty());
     Ok(())
 }

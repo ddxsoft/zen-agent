@@ -125,8 +125,8 @@ async fn approved_stdio_handshake_catalog_and_call_are_scoped_and_do_not_report_
         .unwrap()
         .is_empty());
     let config = stdio_test_config();
-    bridge
-        .initialize_mcp_stdio_session(&context, &binding, &config)
+    let _ = bridge
+        .initialize_mcp_stdio_session(&context, &binding, &config, &[])
         .await
         .unwrap();
     let tools = bridge
@@ -224,7 +224,7 @@ async fn failed_stdio_initialize_terminates_and_never_publishes_catalog() {
         .await
         .unwrap();
     assert!(bridge
-        .initialize_mcp_stdio_session(&context, &binding, &stdio_test_config())
+        .initialize_mcp_stdio_session(&context, &binding, &stdio_test_config(), &[])
         .await
         .is_err());
     assert!(bridge

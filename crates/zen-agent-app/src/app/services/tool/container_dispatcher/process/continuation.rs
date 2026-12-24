@@ -268,11 +268,20 @@ impl ToolService {
                     .start_mcp_stdio_session(context.clone(), request)
                     .await
                     .map_err(anyhow::Error::from)?;
-                bridge
+                let active_grants = if let Some(store) = self.deps.mcp_tool_grants.as_deref() {
+                    let stdio_config = stdio_config.as_ref().unwrap();
+                    let server_id =
+                        zen_agent_domain::McpServerId::new(stdio_config.server_id.clone())?;
+                    store.list_mcp_tool_grants_for_server(&server_id).await?
+                } else {
+                    Vec::new()
+                };
+                let _conflicts = bridge
                     .initialize_mcp_stdio_session(
                         &context,
                         &binding,
                         stdio_config.as_ref().unwrap(),
+                        &active_grants,
                     )
                     .await?;
                 Ok((

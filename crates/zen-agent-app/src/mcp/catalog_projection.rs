@@ -2,11 +2,10 @@ use std::collections::BTreeMap;
 
 use anyhow::Result;
 use zen_agent_adapters::{normalize_mcp_catalog, McpCatalogInput};
-use zen_agent_domain::{McpToolGrant, ToolSpec};
+use zen_agent_domain::{McpToolGrant, McpToolRiskClass, ToolSpec};
 use zen_agent_ports::{McpToolDescriptor, ToolRegistryConflict};
 
 use super::operator::McpOperatorConfigInput;
-
 pub(crate) struct McpSnapshotRegistryProjection {
     pub tools: Vec<ToolSpec>,
     pub conflicts: Vec<ToolRegistryConflict>,
@@ -80,7 +79,8 @@ pub(crate) fn project_snapshot_tools_for_config(
             }
             let normalized = format!("mcp.{}.{}", config.server_id, tool.name);
             let has_active_grant = active_grants.iter().any(|grant| {
-                grant.normalized_tool_name() == normalized
+                grant.risk_class() == McpToolRiskClass::WriteWorkspace
+                    && grant.normalized_tool_name() == normalized
                     && grant.is_active_for(now, expected_config_digest, expected_scope)
             });
             if !has_active_grant {
@@ -111,7 +111,9 @@ pub(crate) fn project_snapshot_tools_for_config(
         tools,
         resources: Vec::new(),
     })?;
-    Ok((catalog.source.tools, conflicts))
+    let mut projected = catalog.source.tools;
+    crate::app::mcp_stdio_admission::promote_granted_stdio_write_tools(&mut projected);
+    Ok((projected, conflicts))
 }
 
 pub(crate) fn read_only_source_label(
@@ -544,6 +546,8 @@ mod tests {
         );
         assert!(write_tool.requires_approval_hint);
         assert!(!write_tool.concurrency_safe);
+        assert_eq!(write_tool.scope, ToolScope::ModelVisible);
+        assert_eq!(write_tool.availability, ToolAvailability::Available);
 
         let (without_grant, conflicts) = super::project_snapshot_tools_for_config(
             &config,

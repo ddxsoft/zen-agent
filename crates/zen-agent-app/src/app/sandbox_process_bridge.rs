@@ -12,7 +12,9 @@ use zen_agent_ports::{
     ApprovalAuthorityStorePort, ExecutionAuthority, SandboxRuntimePort, ToolExecutionResult,
 };
 
-use crate::app::mcp_stdio_admission::retain_stdio_catalog_descriptors;
+use crate::app::mcp_stdio_admission::{
+    promote_granted_stdio_write_tools, retain_stdio_catalog_descriptors,
+};
 use crate::sandbox_execution::{
     BrokeredOutputApplyRequest, CoordinateExecutionRequest, CoordinatedOneShotResult,
     CoordinatedOutputApplyResult, CoordinatedProcessSession, CoordinatorError,
@@ -608,7 +610,8 @@ impl SandboxProcessBridge {
         context: &McpProcessSessionContext,
         binding: &McpProcessSessionBinding,
         config: &crate::mcp::operator::McpOperatorConfigInput,
-    ) -> anyhow::Result<()> {
+        active_grants: &[zen_agent_domain::McpToolGrant],
+    ) -> anyhow::Result<Vec<String>> {
         let entry = self
             .mcp_sessions
             .lock()
@@ -671,12 +674,12 @@ impl SandboxProcessBridge {
                     }
                 }
             }
-            let _ = retain_stdio_catalog_descriptors(
-                &config,
+            let conflicts = retain_stdio_catalog_descriptors(
+                config,
                 &mut descriptors,
-                &[],
+                active_grants,
                 time::OffsetDateTime::now_utc(),
-                &crate::mcp::operator::digest_mcp_config(&config),
+                &crate::mcp::operator::digest_mcp_config(config),
                 config.mutation_scope.as_deref().unwrap_or(""),
             );
             let catalog =
@@ -696,8 +699,9 @@ impl SandboxProcessBridge {
                 tool.backend = zen_agent_domain::ToolBackend::McpStdio;
                 tool.max_result_bytes = Some(config.max_response_bytes as usize);
             }
+            promote_granted_stdio_write_tools(&mut tools);
             entry.tools = Some(tools);
-            Ok(())
+            Ok(conflicts)
         }
         .await;
         if result.is_err() {

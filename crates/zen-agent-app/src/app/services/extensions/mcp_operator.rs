@@ -347,6 +347,18 @@ impl ExtensionService {
                 )
                 .await;
         }
+        if let Err(reason_code) = validate_write_mutation_config(config) {
+            return self
+                .record_mcp_write_blocked_check(
+                    config,
+                    reason_code,
+                    "MCP stdio write configuration is invalid".to_owned(),
+                    "config_invalid".to_owned(),
+                    "missing",
+                    None,
+                )
+                .await;
+        }
         let Some(raw_scope) = config.mutation_scope.as_deref() else {
             return self
                 .record_mcp_write_blocked_check(
@@ -644,7 +656,8 @@ impl ExtensionService {
         }
         let expected_digest = digest_mcp_config(config);
         if grants.iter().any(|grant| {
-            grant.config_digest() != Some(expected_digest.as_str())
+            grant.risk_class() != zen_agent_domain::McpToolRiskClass::WriteWorkspace
+                || grant.config_digest() != Some(expected_digest.as_str())
                 || grant.workspace_scope() != Some(scope.as_str())
         }) {
             return Ok(McpGrantStatusProjection {
@@ -1028,6 +1041,13 @@ impl ExtensionService {
                     mcp_operator_next_action(config, enabled, &reason_code)
                 }
             });
+        let latest_check = latest_check.map(|mut check| {
+            check.grant_status = grant_projection.grant_status.clone();
+            check.active_mutation_grant_count = grant_projection.active_mutation_grant_count;
+            check.mutation_scope = grant_projection.mutation_scope.clone();
+            check.descriptor_hint_conflicts = descriptor_hint_conflicts.clone();
+            check
+        });
         let read_only_source = catalog
             .as_ref()
             .map(|snapshot| {
@@ -1618,8 +1638,7 @@ struct McpGrantStatusProjection {
 pub(crate) fn validate_workspace_mutation_scope_on_disk(
     workspace_root: &Path,
     normalized_scope: &str,
-) -> std::result::Result<PathBuf, String> {
-    let invalid = || "mcp.config.invalid_mutation_scope".to_owned();
+) -> std::result::Result<PathBuf, String> {    let invalid = || "mcp.config.invalid_mutation_scope".to_owned();
     let root = std::fs::canonicalize(workspace_root).map_err(|_| invalid())?;
     if !root.is_dir() {
         return Err(invalid());
@@ -1657,6 +1676,40 @@ pub(crate) fn validate_workspace_mutation_scope_on_disk(
         return Err(invalid());
     }
     Ok(candidate)
+}
+
+fn validate_write_mutation_config(
+    config: &McpOperatorConfigInput,
+) -> std::result::Result<(), String> {
+    if config.mutation_risk_class.as_deref().map(str::trim) != Some("write_workspace") {
+        return Err("mcp.config.unsupported_mutation_risk_class".to_owned());
+    }
+    if config.allowed_mutation_tools.is_empty() {
+        return Err("mcp.config.mutation_tools_required".to_owned());
+    }
+    let allowed = config
+        .allowed_tool_names
+        .iter()
+        .map(String::as_str)
+        .collect::<BTreeSet<_>>();
+    let mut seen = BTreeSet::new();
+    for tool in &config.allowed_mutation_tools {
+        if !allowed.contains(tool.as_str())
+            || matches!(tool.as_str(), "__connect" | "__disconnect")
+            || !seen.insert(tool.as_str())
+        {
+            return Err("mcp.config.mutation_tools_not_in_allowlist".to_owned());
+        }
+    }
+    if !(60..=604_800).contains(&config.mutation_grant_ttl_secs) {
+        return Err("mcp.config.invalid_mutation_grant_ttl".to_owned());
+    }
+    if !(1_024..=1_048_576).contains(&config.mutation_max_input_bytes)
+        || !(1_024..=131_072).contains(&config.mutation_max_output_bytes)
+    {
+        return Err("mcp.config.invalid_mutation_budget".to_owned());
+    }
+    Ok(())
 }
 
 fn config_digest_without_prefix(config: &McpOperatorConfigInput) -> String {

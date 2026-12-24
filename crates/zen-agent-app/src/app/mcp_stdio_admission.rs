@@ -89,13 +89,25 @@ pub(crate) fn retain_stdio_catalog_descriptors(
         }
         let normalized = format!("mcp.{}.{}", config.server_id, tool.name);
         active_grants.iter().any(|grant| {
-            grant.normalized_tool_name() == normalized
+            grant.risk_class() == McpToolRiskClass::WriteWorkspace
+                && grant.normalized_tool_name() == normalized
                 && grant.is_active_for(now, expected_config_digest, expected_scope)
         })
     });
     conflicts.sort();
     conflicts.dedup();
     conflicts
+}
+
+pub(crate) fn promote_granted_stdio_write_tools(tools: &mut [ToolSpec]) {
+    for tool in tools {
+        if tool.source == ToolSource::Mcp
+            && tool.permission_level != ToolPermissionLevel::Read
+        {
+            tool.scope = ToolScope::ModelVisible;
+            tool.availability = ToolAvailability::Available;
+        }
+    }
 }
 
 pub(crate) struct StdioDescriptor {

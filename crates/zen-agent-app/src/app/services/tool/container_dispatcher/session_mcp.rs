@@ -1,5 +1,7 @@
 use super::*;
-use crate::app::mcp_stdio_admission::retain_stdio_catalog_descriptors;
+use crate::app::mcp_stdio_admission::{
+    promote_granted_stdio_write_tools, retain_stdio_catalog_descriptors,
+};
 use crate::mcp::operator::McpOperatorConfigInput;
 use std::{
     collections::BTreeMap,
@@ -328,7 +330,8 @@ impl ToolService {
                         }
                     }
                 }
-                let _ = retain_stdio_catalog_descriptors(
+                let pre_retention_descriptors = descriptors.clone();
+                let conflicts = retain_stdio_catalog_descriptors(
                     &config,
                     &mut descriptors,
                     &[],
@@ -336,7 +339,16 @@ impl ToolService {
                     &crate::mcp::operator::digest_mcp_config(&config),
                     config.mutation_scope.as_deref().unwrap_or(""),
                 );
-                raw_catalog_snapshot_tools = descriptors.clone();
+                let mut snapshot_descriptors = descriptors.clone();
+                for conflict in conflicts {
+                    if let Some(tool) = pre_retention_descriptors
+                        .iter()
+                        .find(|tool| tool.name == conflict)
+                    {
+                        snapshot_descriptors.push(tool.clone());
+                    }
+                }
+                raw_catalog_snapshot_tools = snapshot_descriptors;
                 let catalog = zen_agent_adapters::normalize_mcp_catalog(McpCatalogInput {
                     server_id: server.clone(),
                     display_name: config.display_name.clone(),
@@ -353,6 +365,7 @@ impl ToolService {
                     tool.backend = ToolBackend::McpStdio;
                     tool.max_result_bytes = Some(config.max_response_bytes as usize);
                 }
+                promote_granted_stdio_write_tools(&mut entry.tools);
                 Ok::<_, anyhow::Error>(())
             }
             .await;
