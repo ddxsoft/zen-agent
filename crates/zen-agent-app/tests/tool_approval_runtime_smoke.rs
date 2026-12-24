@@ -1822,19 +1822,22 @@ fn mutation_mcp_grant(
     let expires_at = expires_at
         .unwrap_or_else(|| OffsetDateTime::now_utc() + Duration::hours(1))
         .format(&time::format_description::well_known::Rfc3339)?;
+    let config = mutation_mcp_operator_config("patcher", "stdio");
+    let config_digest = zen_agent_app::digest_mcp_config(&config);
     zen_agent_domain::McpToolGrant::mutation(
         zen_agent_domain::McpServerId::new("patcher")?,
         "mcp.patcher.apply_patch".to_owned(),
         zen_agent_domain::McpToolRiskClass::WriteWorkspace,
-        Some("WORKSPACE_WRITE".to_owned()),
+        Some("docker-stdio-write-workspace-v1".to_owned()),
         "docs/out",
-        "no_external_access",
+        "none",
         65_536,
         65_536,
         "single_use",
         Some(expires_at),
-        "static-personal-policy:v0.9.2-m3",
-    )
+        "v0.32.0-mcp-stdio-write",
+    )?
+    .with_config_digest(config_digest)
 }
 
 fn mutation_mcp_client(server_id: &str) -> Arc<dyn McpClientPort> {
@@ -1880,43 +1883,55 @@ fn mutation_mcp_client_with_output(server_id: &str, output_json: String) -> Arc<
     ))
 }
 
+fn mutation_mcp_operator_config(
+    server_id: &str,
+    transport: &str,
+) -> zen_agent_app::McpOperatorConfigInput {
+    zen_agent_app::McpOperatorConfigInput {
+        server_id: server_id.to_owned(),
+        display_name: "Patcher".to_owned(),
+        enabled: true,
+        transport: transport.to_owned(),
+        command: Some("fake-patcher".to_owned()),
+        runtime_kind: None,
+        script_entrypoint: None,
+        runtime_resolution: None,
+        endpoint_url: None,
+        args: vec!["--stdio".to_owned()],
+        working_dir: None,
+        env_keys: Vec::new(),
+        credential_ref: None,
+        header_ref_names: Vec::new(),
+        credential_env_keys: Vec::new(),
+        timeout_secs: 10,
+        connect_timeout_secs: 10,
+        request_timeout_secs: 10,
+        tool_execution_timeout_secs: 30,
+        max_response_bytes: 65536,
+        allow_localhost: false,
+        startup_policy: "manual".to_owned(),
+        allowed_tool_name_prefixes: Vec::new(),
+        allowed_tool_names: vec!["apply_patch".to_owned()],
+        allowed_mutation_tools: vec!["apply_patch".to_owned()],
+        mutation_risk_class: Some("write_workspace".to_owned()),
+        mutation_scope: Some("docs/out".to_owned()),
+        mutation_grant_ttl_secs: 86_400,
+        mutation_max_input_bytes: 65_536,
+        mutation_max_output_bytes: 65_536,
+        allowed_resource_uri_prefixes: Vec::new(),
+        read_only: false,
+        operator_attest_read_only: false,
+        trust_state: Some("trusted".to_owned()),
+        oauth_registration: None,
+    }
+}
+
 fn mutation_mcp_operator_catalog(
     server_id: &str,
     transport: &str,
 ) -> zen_agent_app::McpOperatorConfigCatalogInput {
     zen_agent_app::McpOperatorConfigCatalogInput {
-        configs: vec![zen_agent_app::McpOperatorConfigInput {
-            server_id: server_id.to_owned(),
-            display_name: "Patcher".to_owned(),
-            enabled: true,
-            transport: transport.to_owned(),
-            command: Some("fake-patcher".to_owned()),
-            runtime_kind: None,
-            script_entrypoint: None,
-            runtime_resolution: None,
-            endpoint_url: None,
-            args: vec!["--stdio".to_owned()],
-            working_dir: None,
-            env_keys: Vec::new(),
-            credential_ref: None,
-            header_ref_names: Vec::new(),
-            credential_env_keys: Vec::new(),
-            timeout_secs: 10,
-            connect_timeout_secs: 10,
-            request_timeout_secs: 10,
-            tool_execution_timeout_secs: 30,
-            max_response_bytes: 65536,
-            allow_localhost: false,
-            startup_policy: "manual".to_owned(),
-            allowed_tool_name_prefixes: Vec::new(),
-            allowed_tool_names: vec!["apply_patch".to_owned()],
-            allowed_resource_uri_prefixes: Vec::new(),
-            read_only: false,
-            operator_attest_read_only: false,
-            trust_state: Some("trusted".to_owned()),
-            oauth_registration: None,
-            ..Default::default()
-        }],
+        configs: vec![mutation_mcp_operator_config(server_id, transport)],
         errors: Vec::new(),
     }
 }

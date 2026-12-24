@@ -194,21 +194,15 @@ impl PolicyEvaluatorPort for TomlRiskPolicyEvaluator {
             Some("write_workspace") => risk = risk.max(Risk::WriteWorkspace),
             _ => {}
         }
-        // Approval never replaces the existing MCP mutation scope grant.
+        // Approval never replaces MCP mutation grants, and team edition never
+        // permits MCP stdio write mode even when a personal grant appears verified.
         if matches!(backend, ToolBackend::Mcp | ToolBackend::McpStdio)
             && request
                 .mcp_risk_class
                 .as_deref()
                 .is_some_and(|risk| risk != "read_only")
-            && !request.mcp_grant_verified
         {
-            return Ok(self.denied(
-                &request,
-                request
-                    .mcp_grant_reason
-                    .as_deref()
-                    .unwrap_or("mcp.tool.grant_missing"),
-            ));
+            return Ok(self.denied(&request, "mcp.mutation.personal_edition_required"));
         }
         if let Some(rule) = self.tools.get(&request.tool_name) {
             if rule.decision == "deny" {
@@ -298,6 +292,32 @@ mod tests {
             let decision = policy.evaluate_tool_request(req).await?;
             assert_eq!(decision.outcome, PolicyDecisionOutcome::Deny);
             assert_eq!(decision.reason, "program.team_edition_denied");
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn toml_risk_policy_unconditionally_denies_mcp_mutation_in_team_edition() -> Result<()> {
+        for backend in [ToolBackend::Mcp, ToolBackend::McpStdio] {
+            let mut registered = tool("mcp.writer.write_doc", ToolRiskClass::WriteWorkspace)
+                .with_backend(backend.clone());
+            registered.name = "mcp.writer.write_doc".to_owned();
+            let publish = tool(
+                "workspace.publish_document",
+                ToolRiskClass::ExternalMutation,
+            );
+            let policy =
+                TomlRiskPolicyEvaluator::from_toml(POLICY, &[registered.clone(), publish])?;
+            for verified in [false, true] {
+                let mut req = ToolPolicyRequest::test_tool("mcp.writer.write_doc")
+                    .with_registered_tool(&registered)
+                    .with_mcp_risk_class("write_workspace")
+                    .with_mcp_grant_verified(verified);
+                req.execution_config_digest = Some("a".repeat(64));
+                let decision = policy.evaluate_tool_request(req).await?;
+                assert_eq!(decision.outcome, PolicyDecisionOutcome::Deny);
+                assert_eq!(decision.reason, "mcp.mutation.personal_edition_required");
+            }
         }
         Ok(())
     }

@@ -894,7 +894,7 @@ impl ExtensionService {
         catalog.configs.push(config);
     }
 
-    fn mcp_operator_config(&self, server_id: &str) -> Option<McpOperatorConfigInput> {
+    pub(super) fn mcp_operator_config(&self, server_id: &str) -> Option<McpOperatorConfigInput> {
         self.deps
             .mcp_operator_config_catalog
             .read()

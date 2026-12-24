@@ -3,10 +3,9 @@ use sha2::{Digest, Sha256};
 use time::OffsetDateTime;
 use zen_agent_adapters::build_mcp_mutation_preview;
 use zen_agent_domain::{
-    McpApprovalBinding, McpApprovalBindingInput, McpServerId, McpToolRiskClass, ModelMessage,
-    RuntimeEventKind, ToolCallCompletedPayload, ToolCallLifecycleState, ToolCallRecord,
-    ToolCallRequestedPayload, ToolPermissionLevel, ToolRuntimeOutcome, ToolSource, ToolSpec,
-    WorkspaceId,
+    McpServerId, McpToolRiskClass, ModelMessage, RuntimeEventKind, ToolCallCompletedPayload,
+    ToolCallLifecycleState, ToolCallRecord, ToolCallRequestedPayload, ToolPermissionLevel,
+    ToolRuntimeOutcome, ToolSource, ToolSpec,
 };
 
 use crate::{
@@ -17,6 +16,7 @@ use crate::{
     autonomy::workflow::audit::{
         extract_mcp_mutation_scope_summary, mcp_mutation_risk_class, McpMutationAuditInput,
     },
+    mcp::operator::{digest_mcp_config, stdio_trust_block_reason},
     task::workflow::tool_calls::{tool_event_output_projection, ParsedToolPrompt},
 };
 
@@ -118,65 +118,254 @@ impl ToolService {
         ))
     }
 
+    #[allow(dead_code)]
     pub(crate) async fn resolve_mcp_mutation_grant(
         &self,
         normalized_tool_name: &str,
         input_json: &str,
     ) -> Result<(bool, Option<String>, Option<McpToolRiskClass>)> {
-        let Some(store) = self.deps.mcp_tool_grants.as_deref() else {
-            return Ok((false, Some("mcp.tool.grant_missing".to_owned()), None));
+        let resolution = self
+            .resolve_mcp_mutation_grant_resolution(normalized_tool_name, input_json)
+            .await?;
+        Ok((resolution.verified, resolution.reason, resolution.risk_class))
+    }
+
+    pub(crate) async fn resolve_mcp_mutation_grant_resolution(
+        &self,
+        normalized_tool_name: &str,
+        input_json: &str,
+    ) -> Result<McpMutationGrantResolution> {
+        if self.deps.team_enforced || self.session_workspace.is_some() {
+            return Ok(McpMutationGrantResolution::denied(
+                "mcp.mutation.personal_edition_required",
+                None,
+            ));
+        }
+        let (server_id, raw_tool_name) = parse_normalized_mcp_tool_name(normalized_tool_name)?;
+        let Some(registry) = self.deps.mcp_catalog_registry.as_deref() else {
+            return Ok(McpMutationGrantResolution::denied(
+                "mcp.mutation.config_denied",
+                None,
+            ));
         };
-        let (server_id, _) = parse_normalized_mcp_tool_name(normalized_tool_name)?;
-        let server_id = McpServerId::new(server_id)?;
-        let Some(grant) = store
-            .get_mcp_tool_grant(&server_id, normalized_tool_name)
+        let Some(config) = registry
+            .mcp_operator_config_for_runtime(&server_id)
             .await?
         else {
-            return Ok((false, Some("mcp.tool.grant_missing".to_owned()), None));
+            return Ok(McpMutationGrantResolution::denied(
+                "mcp.mutation.config_denied",
+                None,
+            ));
         };
+        if config.transport != "stdio" || !config.enabled || config.read_only {
+            return Ok(McpMutationGrantResolution::denied(
+                "mcp.mutation.config_denied",
+                None,
+            ));
+        }
+        if !config
+            .allowed_mutation_tools
+            .iter()
+            .any(|tool| tool == &raw_tool_name)
+        {
+            return Ok(McpMutationGrantResolution::denied(
+                "mcp.mutation.tool_not_allowed",
+                None,
+            ));
+        }
+        let Some(policy) = registry
+            .mcp_stdio_trust_policy_for_runtime(&server_id)
+            .await?
+        else {
+            return Ok(McpMutationGrantResolution::denied(
+                "mcp.trust.missing_policy",
+                None,
+            ));
+        };
+        if let Some(reason) = stdio_trust_block_reason(&policy) {
+            return Ok(McpMutationGrantResolution::denied(reason, None));
+        }
+        let expected_scope = match config
+            .mutation_scope
+            .as_deref()
+            .map(zen_agent_domain::normalize_mcp_mutation_scope)
+        {
+            Some(Ok(scope)) => scope,
+            _ => {
+                return Ok(McpMutationGrantResolution::denied(
+                    "mcp.mutation.config_denied",
+                    None,
+                ));
+            }
+        };
+        let expected_config_digest = digest_mcp_config(&config);
+        let Some(store) = self.deps.mcp_tool_grants.as_deref() else {
+            return Ok(McpMutationGrantResolution::denied(
+                "mcp.tool.grant_missing",
+                None,
+            ));
+        };
+        let server = McpServerId::new(server_id.clone())?;
+        let Some(grant) = store
+            .get_mcp_tool_grant(&server, normalized_tool_name)
+            .await?
+        else {
+            return Ok(McpMutationGrantResolution::denied(
+                "mcp.tool.grant_missing",
+                None,
+            ));
+        };
+        let risk_class = Some(grant.risk_class());
+        if grant.risk_class() != McpToolRiskClass::WriteWorkspace {
+            return Ok(McpMutationGrantResolution::denied(
+                "mcp.mutation.risk_class_unsupported",
+                risk_class,
+            ));
+        }
         if !matches!(
-            grant.risk_class(),
-            McpToolRiskClass::WriteWorkspace | McpToolRiskClass::VcsMutation
-        ) || grant.approval_mode() != Some("single_use")
-            || grant.policy_revision().is_none()
+            grant.approval_mode(),
+            Some("single_use" | "once_or_session")
+        ) || grant.policy_revision().is_none()
             || grant.sandbox_profile().is_none()
             || grant.workspace_scope().is_none()
             || grant.network_scope().is_none()
         {
-            return Ok((
-                false,
-                Some("mcp.tool.grant_invalid".to_owned()),
-                Some(grant.risk_class()),
+            return Ok(McpMutationGrantResolution::denied(
+                "mcp.tool.grant_invalid",
+                risk_class,
+            ));
+        }
+        if grant.workspace_scope() != Some(expected_scope.as_str())
+            || grant.config_digest() != Some(expected_config_digest.as_str())
+        {
+            return Ok(McpMutationGrantResolution::denied(
+                "mcp.tool.grant_stale",
+                risk_class,
             ));
         }
         if grant
             .max_input_bytes()
             .is_some_and(|limit| input_json.len() > limit)
         {
-            return Ok((
-                false,
-                Some("mcp.tool.input_too_large".to_owned()),
-                Some(grant.risk_class()),
+            return Ok(McpMutationGrantResolution::denied(
+                "mcp.tool.input_too_large",
+                risk_class,
             ));
         }
-        if let Some(expires_at) = grant.expires_at() {
-            let expires_at =
-                OffsetDateTime::parse(expires_at, &time::format_description::well_known::Rfc3339)?;
-            if expires_at <= OffsetDateTime::now_utc() {
-                return Ok((
-                    false,
-                    Some("mcp.tool.grant_expired".to_owned()),
-                    Some(grant.risk_class()),
+        let now = OffsetDateTime::now_utc();
+        if !grant.is_active_for(now, &expected_config_digest, &expected_scope) {
+            return Ok(McpMutationGrantResolution::denied(
+                "mcp.tool.grant_expired",
+                risk_class,
+            ));
+        }
+        let preview = match build_mcp_mutation_preview(input_json) {
+            Ok(preview) => preview,
+            Err(_) => {
+                return Ok(McpMutationGrantResolution::denied(
+                    "mcp.tool.preview_insufficient",
+                    risk_class,
                 ));
             }
-        }
-        Ok((true, None, Some(grant.risk_class())))
+        };
+        let policy_revision = grant.policy_revision().unwrap_or_default().to_owned();
+        let expires_at = grant.expires_at().unwrap_or_default().to_owned();
+        let mcp_grant_binding_digest = compute_mcp_grant_binding_digest(
+            &server_id,
+            &raw_tool_name,
+            &expected_scope,
+            &expected_config_digest,
+            &policy_revision,
+            &expires_at,
+        );
+        let mcp_approval_binding_digest = compute_mcp_approval_binding_digest(
+            &mcp_grant_binding_digest,
+            &preview.input_digest,
+        );
+        Ok(McpMutationGrantResolution {
+            verified: true,
+            reason: None,
+            risk_class,
+            mcp_grant_binding_digest: Some(mcp_grant_binding_digest),
+            mcp_approval_binding_digest: Some(mcp_approval_binding_digest),
+            config_digest: Some(expected_config_digest),
+            mutation_scope: Some(expected_scope),
+            policy_revision: Some(policy_revision),
+            expires_at: Some(expires_at),
+        })
     }
 }
 
+#[derive(Debug, Clone)]
+#[allow(dead_code)]
+pub(crate) struct McpMutationGrantResolution {
+    pub(crate) verified: bool,
+    pub(crate) reason: Option<String>,
+    pub(crate) risk_class: Option<McpToolRiskClass>,
+    pub(crate) mcp_grant_binding_digest: Option<String>,
+    pub(crate) mcp_approval_binding_digest: Option<String>,
+    pub(crate) config_digest: Option<String>,
+    pub(crate) mutation_scope: Option<String>,
+    pub(crate) policy_revision: Option<String>,
+    pub(crate) expires_at: Option<String>,
+}
+
+impl McpMutationGrantResolution {
+    fn denied(reason: impl Into<String>, risk_class: Option<McpToolRiskClass>) -> Self {
+        Self {
+            verified: false,
+            reason: Some(reason.into()),
+            risk_class,
+            mcp_grant_binding_digest: None,
+            mcp_approval_binding_digest: None,
+            config_digest: None,
+            mutation_scope: None,
+            policy_revision: None,
+            expires_at: None,
+        }
+    }
+}
+
+fn length_prefixed_digest(parts: &[&str]) -> String {
+    let mut hasher = Sha256::new();
+    for part in parts {
+        hasher.update((part.len() as u64).to_be_bytes());
+        hasher.update(part.as_bytes());
+    }
+    format!("sha256:{:x}", hasher.finalize())
+}
+
+pub(crate) fn compute_mcp_grant_binding_digest(
+    server_id: &str,
+    raw_tool_name: &str,
+    mutation_scope: &str,
+    config_digest: &str,
+    policy_revision: &str,
+    expires_at: &str,
+) -> String {
+    length_prefixed_digest(&[
+        server_id,
+        raw_tool_name,
+        mutation_scope,
+        config_digest,
+        policy_revision,
+        expires_at,
+    ])
+}
+
+pub(crate) fn compute_mcp_approval_binding_digest(
+    mcp_grant_binding_digest: &str,
+    canonical_input_digest: &str,
+) -> String {
+    length_prefixed_digest(&[mcp_grant_binding_digest, canonical_input_digest])
+}
+
+#[allow(dead_code)]
 pub(crate) struct McpMutationApprovalMetadata {
     pub(crate) input_json: String,
     pub(crate) binding_digest: String,
+    pub(crate) mcp_grant_binding_digest: String,
+    pub(crate) mcp_approval_binding_digest: String,
     pub(crate) preview_summary_json: String,
     pub(crate) input_digest: String,
     pub(crate) expires_at: String,
@@ -199,20 +388,11 @@ pub(crate) fn enrich_mcp_mutation_audit_context(
     mut context: McpMutationExecutionAuditContext,
     input_json: &str,
 ) -> Result<McpMutationExecutionAuditContext> {
-    if let Some(digest) = serde_json::from_str::<serde_json::Value>(input_json)
-        .ok()
-        .and_then(|value| {
-            value
-                .get("mcp_preview")
-                .and_then(|item| item.get("input_digest"))
-                .and_then(|item| item.as_str())
-                .map(str::to_owned)
-        })
-    {
-        context.input_digest = digest;
-    }
     let sanitized = redact_mcp_mutation_input(input_json)?;
     let preview = build_mcp_mutation_preview(&serde_json::to_string(&sanitized)?)?;
+    if context.input_digest.is_empty() {
+        context.input_digest = preview.input_digest;
+    }
     context.preview_summary_json = preview.summary_json;
     context.rollback_hint = preview.rollback_hint;
     Ok(context)
@@ -252,41 +432,63 @@ pub(crate) fn mcp_mutation_reason_code(error: &str) -> &str {
         .unwrap_or("tool_failed")
 }
 
+#[allow(dead_code)]
 pub(crate) fn build_mcp_mutation_approval_metadata(
     workspace_id: &str,
     normalized_tool_name: &str,
     input_json: &str,
 ) -> Result<McpMutationApprovalMetadata> {
+    build_mcp_mutation_approval_metadata_with_resolution(
+        workspace_id,
+        normalized_tool_name,
+        input_json,
+        None,
+    )
+}
+
+pub(crate) fn build_mcp_mutation_approval_metadata_with_resolution(
+    _workspace_id: &str,
+    normalized_tool_name: &str,
+    input_json: &str,
+    grant_resolution: Option<&McpMutationGrantResolution>,
+) -> Result<McpMutationApprovalMetadata> {
     let sanitized_input = redact_mcp_mutation_input(input_json)?;
+    if !sanitized_input.is_object() {
+        return Err(anyhow!("mcp.tool.preview_insufficient"));
+    }
     let sanitized_input_json = serde_json::to_string(&sanitized_input)?;
     let preview = build_mcp_mutation_preview(&sanitized_input_json)?;
-    let mut execution_input = match sanitized_input {
-        serde_json::Value::Object(map) => map,
-        _ => return Err(anyhow!("mcp.tool.preview_insufficient")),
-    };
-    execution_input.insert(
-        "mcp_preview".to_owned(),
-        serde_json::json!({ "input_digest": preview.input_digest }),
-    );
-    let input_json = serde_json::to_string(&serde_json::Value::Object(execution_input))?;
     let (server_id, raw_tool_name) = parse_normalized_mcp_tool_name(normalized_tool_name)?;
-    let expires_at = OffsetDateTime::now_utc() + time::Duration::minutes(15);
-    let binding = McpApprovalBinding::new(McpApprovalBindingInput {
-        workspace_id: WorkspaceId(workspace_id.to_owned()),
-        server_id: McpServerId::new(server_id)?,
-        raw_tool_name,
-        canonical_input_digest: preview.input_digest.clone(),
-        grant_revision: stable_digest("mcp.mutation.grant.v0.9.2-m3"),
-        policy_revision: "static-personal-policy:v0.9.2-m3".to_owned(),
-        config_digest: stable_digest("mcp.mutation.config.v0.9.2-m3"),
-        catalog_snapshot_digest: stable_digest("mcp.mutation.catalog.v0.9.2-m3"),
-        trust_digest: stable_digest("mcp.mutation.trust.v0.9.2-m3"),
-        descriptor_digest: stable_digest(normalized_tool_name),
-        expires_at,
-    })?;
+    let mcp_grant_binding_digest = grant_resolution
+        .and_then(|resolution| resolution.mcp_grant_binding_digest.clone())
+        .unwrap_or_else(|| {
+            compute_mcp_grant_binding_digest(
+                &server_id,
+                &raw_tool_name,
+                "",
+                "",
+                "v0.32.0-mcp-stdio-write",
+                "",
+            )
+        });
+    let mcp_approval_binding_digest =
+        compute_mcp_approval_binding_digest(&mcp_grant_binding_digest, &preview.input_digest);
+    let mut expires_at = OffsetDateTime::now_utc() + time::Duration::minutes(15);
+    if let Some(grant_expires_at) = grant_resolution
+        .and_then(|resolution| resolution.expires_at.as_deref())
+        .and_then(|value| {
+            OffsetDateTime::parse(value, &time::format_description::well_known::Rfc3339).ok()
+        })
+    {
+        if grant_expires_at < expires_at {
+            expires_at = grant_expires_at;
+        }
+    }
     Ok(McpMutationApprovalMetadata {
-        input_json,
-        binding_digest: binding.digest().as_str().to_owned(),
+        input_json: sanitized_input_json,
+        binding_digest: mcp_approval_binding_digest.clone(),
+        mcp_grant_binding_digest,
+        mcp_approval_binding_digest,
         preview_summary_json: preview.summary_json,
         input_digest: preview.input_digest,
         expires_at: format_timestamp_rfc3339(expires_at),
@@ -303,6 +505,7 @@ pub(crate) fn parse_normalized_mcp_tool_name(tool_name: &str) -> Result<(String,
     Ok((server_id.to_owned(), raw_tool_name.to_owned()))
 }
 
+#[allow(dead_code)]
 pub(crate) fn stable_digest(value: &str) -> String {
     format!("sha256:{:x}", Sha256::digest(value.as_bytes()))
 }
@@ -445,5 +648,72 @@ mod tests {
             r#"{"exit_code":0,"timed_out":false,"stdout_truncated":false,"stderr_truncated":false}"#,
         );
         assert!(find_successful_shell_duplicate(&[legacy_zero], input).is_some());
+    }
+
+    #[test]
+    fn mcp_split_digests_and_metadata_never_inject_preview_into_tool_args() -> Result<()> {
+        let grant_digest = compute_mcp_grant_binding_digest(
+            "doc_writer",
+            "write_doc",
+            "docs/out",
+            "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "v0.32.0-mcp-stdio-write",
+            "2030-01-01T00:00:00Z",
+        );
+        assert!(grant_digest.starts_with("sha256:"));
+        assert_ne!(
+            grant_digest,
+            compute_mcp_grant_binding_digest(
+                "doc_writer",
+                "write_doc",
+                "docs/other",
+                "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "v0.32.0-mcp-stdio-write",
+                "2030-01-01T00:00:00Z",
+            )
+        );
+        let resolution = McpMutationGrantResolution {
+            verified: true,
+            reason: None,
+            risk_class: Some(McpToolRiskClass::WriteWorkspace),
+            mcp_grant_binding_digest: Some(grant_digest.clone()),
+            mcp_approval_binding_digest: None,
+            config_digest: Some(
+                "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                    .to_owned(),
+            ),
+            mutation_scope: Some("docs/out".to_owned()),
+            policy_revision: Some("v0.32.0-mcp-stdio-write".to_owned()),
+            expires_at: Some("2030-01-01T00:00:00Z".to_owned()),
+        };
+        let input_a = r#"{"path":"a.md","content":"hello"}"#;
+        let input_b = r#"{"path":"b.md","content":"hello"}"#;
+        let metadata_a = build_mcp_mutation_approval_metadata_with_resolution(
+            "default",
+            "mcp.doc_writer.write_doc",
+            input_a,
+            Some(&resolution),
+        )?;
+        let metadata_b = build_mcp_mutation_approval_metadata_with_resolution(
+            "default",
+            "mcp.doc_writer.write_doc",
+            input_b,
+            Some(&resolution),
+        )?;
+        assert_eq!(metadata_a.mcp_grant_binding_digest, grant_digest);
+        assert_eq!(metadata_a.mcp_grant_binding_digest, metadata_b.mcp_grant_binding_digest);
+        assert_ne!(
+            metadata_a.mcp_approval_binding_digest,
+            metadata_b.mcp_approval_binding_digest
+        );
+        assert_eq!(
+            metadata_a.binding_digest,
+            metadata_a.mcp_approval_binding_digest
+        );
+        assert!(!metadata_a.input_json.contains("mcp_preview"));
+        assert!(!metadata_b.input_json.contains("mcp_preview"));
+        let parsed_a: serde_json::Value = serde_json::from_str(&metadata_a.input_json)?;
+        assert_eq!(parsed_a, serde_json::to_value(redact_mcp_mutation_input(input_a)?)?);
+        Ok(())
     }
 }

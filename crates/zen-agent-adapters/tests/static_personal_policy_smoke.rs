@@ -110,6 +110,43 @@ async fn static_personal_policy_requires_mcp_risk_metadata_for_allow() -> Result
 }
 
 #[tokio::test]
+async fn static_personal_policy_requires_verified_grant_for_mcp_write_workspace() -> Result<()> {
+    use zen_agent_domain::{ToolBackend, ToolPermissionLevel, ToolRiskClass, ToolSpec, ToolInputSchema};
+    let evaluator = StaticPersonalPolicyEvaluator::new();
+    let registered = ToolSpec::native(
+        "mcp.docs.write_doc",
+        "Write docs",
+        ToolInputSchema::object(vec![]),
+    )
+    .with_backend(ToolBackend::McpStdio)
+    .with_risk_class(ToolRiskClass::WriteWorkspace)
+    .with_permission_level(ToolPermissionLevel::Write);
+
+    let verified = evaluator
+        .evaluate_tool_request(
+            test_request("mcp.docs.write_doc")
+                .with_registered_tool(&registered)
+                .with_mcp_risk_class("write_workspace")
+                .with_mcp_grant_verified(true),
+        )
+        .await?;
+    assert_eq!(verified.outcome, PolicyDecisionOutcome::RequireApproval);
+    assert_eq!(verified.sandbox_profile_name, "WORKSPACE_WRITE");
+
+    let unverified = evaluator
+        .evaluate_tool_request(
+            test_request("mcp.docs.write_doc")
+                .with_registered_tool(&registered)
+                .with_mcp_risk_class("write_workspace")
+                .with_mcp_grant_verified(false),
+        )
+        .await?;
+    assert_eq!(unverified.outcome, PolicyDecisionOutcome::Deny);
+    assert_eq!(unverified.reason, "mcp.tool.grant_missing");
+    Ok(())
+}
+
+#[tokio::test]
 async fn read_only_filesystem_list_and_glob_are_allowed_with_workspace_read_sandbox() -> Result<()>
 {
     let evaluator = StaticPersonalPolicyEvaluator::new();

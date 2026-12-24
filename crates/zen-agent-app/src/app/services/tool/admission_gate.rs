@@ -96,6 +96,18 @@ impl ToolService {
             &session.workspace_id,
             &session.session_id.0.to_string(),
         )?;
+        if let Some(registry) = self.deps.mcp_catalog_registry.as_deref() {
+            if let Some(raw_config) = registry
+                .mcp_operator_config_for_runtime(&context.server_id)
+                .await?
+            {
+                anyhow::ensure!(
+                    raw_config.read_only
+                        || (!self.deps.team_enforced && self.session_workspace.is_none()),
+                    "mcp.mutation.personal_edition_required"
+                );
+            }
+        }
         anyhow::ensure!(
             serde_json::from_str::<serde_json::Value>(&tool_prompt.input_json)?
                 == serde_json::json!({}),
@@ -104,6 +116,10 @@ impl ToolService {
         let (config, trust) = self
             .stdio_config(&session.workspace_id, &context.server_id)
             .await?;
+        anyhow::ensure!(
+            config.read_only || (!self.deps.team_enforced && self.session_workspace.is_none()),
+            "mcp.mutation.personal_edition_required"
+        );
         let descriptor = crate::app::mcp_stdio_admission::descriptor(
             &config,
             &trust,
@@ -705,6 +721,7 @@ impl ToolService {
             }
         }
         let tool_metadata = tool_metadata_for_event(registered_tool.as_ref());
+        let mut mcp_grant_resolution = None;
         let mut policy_request = zen_agent_domain::ToolPolicyRequest::for_tool(
             session.workspace_id.clone(),
             session.session_id.0.to_string(),
@@ -736,40 +753,42 @@ impl ToolService {
                 .to_owned(),
             );
             if tool.permission_level != ToolPermissionLevel::Read {
-                let (verified, reason, grant_risk) = self
-                    .resolve_mcp_mutation_grant(
+                let resolution = self
+                    .resolve_mcp_mutation_grant_resolution(
                         &tool_prompt.requested_tool_name,
                         &tool_prompt.input_json,
                     )
                     .await?;
-                policy_request.mcp_grant_verified = verified;
-                policy_request.mcp_grant_reason = reason;
+                policy_request.mcp_grant_verified = resolution.verified;
+                policy_request.mcp_grant_reason = resolution.reason.clone();
                 if matches!(
-                    grant_risk,
+                    resolution.risk_class,
                     Some(McpToolRiskClass::VcsMutation | McpToolRiskClass::WriteExternal)
                 ) {
                     policy_request.risk_class = policy_request
                         .risk_class
                         .map(|risk| risk.max(zen_agent_domain::ToolRiskClass::ExternalMutation));
                 }
+                mcp_grant_resolution = Some(resolution);
             }
         } else if tool_prompt.requested_tool_name.starts_with("mcp.") {
             // Stdio MCP stays out of the catalog projection. Still classify the
             // stored grant so expiry is distinct, and keep a verified grant from
             // becoming execution authority without a contextful process session.
-            let (verified, reason, _) = self
-                .resolve_mcp_mutation_grant(
+            let resolution = self
+                .resolve_mcp_mutation_grant_resolution(
                     &tool_prompt.requested_tool_name,
                     &tool_prompt.input_json,
                 )
                 .await?;
             policy_request.mcp_risk_class = Some("write_workspace".to_owned());
             policy_request.mcp_grant_verified = false;
-            policy_request.mcp_grant_reason = if verified {
+            policy_request.mcp_grant_reason = if resolution.verified {
                 Some(MCP_STDIO_SESSION_CONTEXT_REQUIRED.to_owned())
             } else {
-                reason
+                resolution.reason.clone()
             };
+            mcp_grant_resolution = Some(resolution);
         }
         let mut policy_decision = if let Some(tool) = registered_tool.as_ref().filter(|t| {
             t.source == ToolSource::Mcp && t.permission_level == ToolPermissionLevel::Read
@@ -1264,10 +1283,11 @@ impl ToolService {
             let mut mcp_input_digest = None;
             let mut mcp_approval_expires_at = None;
             if registered_tool.as_ref().is_some_and(is_mcp_mutation_tool) {
-                let metadata = build_mcp_mutation_approval_metadata(
+                let metadata = build_mcp_mutation_approval_metadata_with_resolution(
                     &session.workspace_id,
                     &tool_prompt.requested_tool_name,
                     &tool_prompt.input_json,
+                    mcp_grant_resolution.as_ref(),
                 )?;
                 approval_input_json = metadata.input_json;
                 mcp_approval_binding_digest = Some(metadata.binding_digest);

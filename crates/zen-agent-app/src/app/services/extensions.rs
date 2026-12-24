@@ -2404,6 +2404,23 @@ impl McpCatalogRegistryReader for ExtensionService {
         Ok(configs)
     }
 
+    async fn mcp_operator_config_for_runtime(
+        &self,
+        server_id: &str,
+    ) -> Result<Option<McpOperatorConfigInput>> {
+        Ok(self.mcp_operator_config(server_id))
+    }
+
+    async fn mcp_stdio_trust_policy_for_runtime(
+        &self,
+        server_id: &str,
+    ) -> Result<Option<zen_agent_domain::ExternalSourceTrustPolicy>> {
+        let Some(config) = self.mcp_operator_config(server_id) else {
+            return Ok(None);
+        };
+        self.mcp_trust_policy_for_config(&config).await
+    }
+
     async fn record_approved_stdio_catalog_snapshot(
         &self,
         config: &McpOperatorConfigInput,

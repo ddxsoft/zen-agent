@@ -926,6 +926,20 @@ pub(crate) trait McpCatalogRegistryReader: Send + Sync {
         Ok(vec![])
     }
 
+    async fn mcp_operator_config_for_runtime(
+        &self,
+        _server_id: &str,
+    ) -> Result<Option<crate::mcp::operator::McpOperatorConfigInput>> {
+        Ok(None)
+    }
+
+    async fn mcp_stdio_trust_policy_for_runtime(
+        &self,
+        _server_id: &str,
+    ) -> Result<Option<zen_agent_domain::ExternalSourceTrustPolicy>> {
+        Ok(None)
+    }
+
     async fn record_approved_stdio_catalog_snapshot(
         &self,
         _config: &crate::mcp::operator::McpOperatorConfigInput,
