@@ -77,14 +77,14 @@ pub(crate) fn retain_stdio_catalog_descriptors(
         {
             return false;
         }
+        if allowed_mutation.contains(tool.name.as_str()) && tool.read_only_hint == Some(true) {
+            conflicts.push(tool.name.clone());
+            return false;
+        }
         if tool.read_only {
             return true;
         }
         if !allowed_mutation.contains(tool.name.as_str()) {
-            return false;
-        }
-        if tool.read_only_hint == Some(true) {
-            conflicts.push(tool.name.clone());
             return false;
         }
         let normalized = format!("mcp.{}.{}", config.server_id, tool.name);

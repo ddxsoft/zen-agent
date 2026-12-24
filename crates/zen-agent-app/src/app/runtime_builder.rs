@@ -630,29 +630,74 @@ impl RuntimeBuilder {
         self
     }
 
-    /// Test-only: install a bridge whose runtime reports the supplied health.
+    /// Test-only: install a bridge sharing the supplied approval authority.
     #[doc(hidden)]
     #[cfg(any(test, feature = "test-support"))]
-    pub async fn with_sandbox_runtime_health_for_test(
+    pub async fn with_sandbox_runtime_and_authority_for_test(
         mut self,
-        health: zen_agent_domain::BackendHealth,
+        runtime: Arc<dyn zen_agent_ports::SandboxRuntimePort>,
+        authority: Arc<dyn ApprovalAuthorityStorePort>,
+    ) -> anyhow::Result<Self> {
+        let ttl = zen_agent_domain::ApprovalTtlPolicy::new(600, 28_800, 86_400)?;
+        let admission = authority.load_effect_admission().await?;
+        let startup = authority
+            .verify_startup_audit_health(admission.epoch, time::OffsetDateTime::now_utc())
+            .await?;
+        anyhow::ensure!(
+            matches!(
+                startup,
+                zen_agent_ports::BreakerMutationOutcome::AlreadyApplied(_)
+            ),
+            "test sandbox authority audit health is not closed"
+        );
+        self.test_overrides.scoped_approval = Some(Arc::new(
+            crate::app::scoped_approval_handoff::ScopedApprovalHandoff::new(
+                authority.clone(),
+                ttl.clone(),
+            ),
+        ));
+        self.test_overrides.policy_tool_approval = Some(Arc::new(PolicyToolApprovalHandoff::new(
+            authority.clone(),
+            ttl,
+        )));
+        let gate = Arc::new(crate::sandbox_execution::EffectAdmissionGate::new());
+        gate.mark_startup_complete_after_empty_recovery();
+        let bridge = Arc::new(
+            crate::app::sandbox_process_bridge::SandboxProcessBridge::new(
+                authority,
+                runtime,
+                gate,
+            ),
+        );
+        self.test_overrides.sandbox_process_bridge = Some(bridge);
+        Ok(self)
+    }
+
+    /// Test-only: install a bridge backed by the supplied sandbox runtime.
+    #[doc(hidden)]
+    #[cfg(any(test, feature = "test-support"))]
+    pub async fn with_sandbox_runtime_for_test(
+        self,
+        runtime: Arc<dyn zen_agent_ports::SandboxRuntimePort>,
     ) -> anyhow::Result<Self> {
         let ttl = zen_agent_domain::ApprovalTtlPolicy::new(600, 28_800, 86_400)?;
         let authority = Arc::new(
             zen_agent_adapters::SqliteApprovalAuthorityStore::connect_in_memory_for_test(ttl)
                 .await?,
         );
-        let gate = Arc::new(crate::sandbox_execution::EffectAdmissionGate::new());
-        gate.mark_startup_complete_after_empty_recovery();
-        let bridge = Arc::new(
-            crate::app::sandbox_process_bridge::SandboxProcessBridge::new(
-                authority,
-                Arc::new(HealthOnlySandboxRuntime(health)),
-                gate,
-            ),
-        );
-        self.test_overrides.sandbox_process_bridge = Some(bridge);
-        Ok(self)
+        self.with_sandbox_runtime_and_authority_for_test(runtime, authority)
+            .await
+    }
+
+    /// Test-only: install a bridge whose runtime reports the supplied health.
+    #[doc(hidden)]
+    #[cfg(any(test, feature = "test-support"))]
+    pub async fn with_sandbox_runtime_health_for_test(
+        self,
+        health: zen_agent_domain::BackendHealth,
+    ) -> anyhow::Result<Self> {
+        self.with_sandbox_runtime_for_test(Arc::new(HealthOnlySandboxRuntime(health)))
+            .await
     }
 
     /// Test-only: install an in-memory scoped approval authority so policy

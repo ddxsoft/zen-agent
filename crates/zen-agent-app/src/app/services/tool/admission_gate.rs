@@ -793,12 +793,11 @@ impl ToolService {
         let mut policy_decision = if let Some(tool) = registered_tool.as_ref().filter(|t| {
             t.source == ToolSource::Mcp && t.permission_level == ToolPermissionLevel::Read
         }) {
-            if self.session_workspace.is_some()
-                && tool.backend == ToolBackend::McpStdio
+            if tool.backend == ToolBackend::McpStdio
                 && tool.availability == zen_agent_domain::ToolAvailability::Available
             {
-                // This catalog came from the trusted Session connection, not the
-                // remote HTTP dispatcher (which deliberately rejects stdio).
+                // Trusted SessionWorkspace or approved SandboxProcessBridge stdio
+                // catalog; the remote HTTP dispatcher deliberately rejects stdio.
                 policy_request.mcp_risk_class = Some("read_only".into());
                 self.deps
                     .policy

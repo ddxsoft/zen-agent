@@ -158,6 +158,16 @@ impl PolicyEvaluatorPort for StaticPersonalPolicyEvaluator {
             }
             tool_name
                 if tool_name.starts_with("mcp.")
+                    && tool_name.ends_with(".__connect") =>
+            {
+                PolicyDecision::require_approval_with_sandbox(
+                    &request.tool_name,
+                    "connect approved stdio MCP server under sandbox",
+                    "LOCAL_PROCESS",
+                )
+            }
+            tool_name
+                if tool_name.starts_with("mcp.")
                     && request.mcp_risk_class.as_deref() == Some("read_only") =>
             {
                 PolicyDecision::allow_with_sandbox(
