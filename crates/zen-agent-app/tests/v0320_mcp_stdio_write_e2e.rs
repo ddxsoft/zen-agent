@@ -455,9 +455,10 @@ struct Harness {
 
 impl Harness {
     async fn rebuild(&self, config: McpOperatorConfigInput, team_enforced: bool) -> Result<ZenAgentApp> {
-        let command = create_linux_write_bundle(&self.workspace, "bundles/writer")?;
         let mut config = config;
-        config.command = Some(command);
+        if config.command.as_deref().is_none_or(str::is_empty) {
+            config.command = Some(create_linux_write_bundle(&self.workspace, "bundles/writer")?);
+        }
         self.store.upsert_trust_policy(trust_policy()).await?;
         let database_url = format!(
             "sqlite://{}",
@@ -537,9 +538,10 @@ async fn harness(
     let dir = tempfile::tempdir()?;
     let workspace = dir.path().join("workspace");
     std::fs::create_dir_all(workspace.join("docs/out"))?;
-    let command = create_linux_write_bundle(&workspace, "bundles/writer")?;
     let mut config = config;
-    config.command = Some(command);
+    if config.command.as_deref().is_none_or(str::is_empty) {
+        config.command = Some(create_linux_write_bundle(&workspace, "bundles/writer")?);
+    }
     let database = dir.path().join("runtime.sqlite3");
     let database_url = format!(
         "sqlite://{}",
@@ -999,8 +1001,8 @@ async fn v0320_fail_closed_non_docker_backend_and_invalid_mutation_scopes() -> R
     let runtime = ScriptedDockerRuntime::new();
     let mut config = write_config("");
     config.mutation_scope = Some("docs/linked".to_owned());
-    let harness = harness(config, false, runtime.clone()).await?;
-    let workspace = &harness.workspace;
+    let symlink_fixture = harness(config, false, runtime.clone()).await?;
+    let workspace = &symlink_fixture.workspace;
     std::fs::create_dir_all(workspace.join("real"))?;
     let link = workspace.join("docs/linked");
     #[cfg(unix)]
@@ -1010,21 +1012,57 @@ async fn v0320_fail_closed_non_docker_backend_and_invalid_mutation_scopes() -> R
     #[cfg(not(any(unix, windows)))]
     let linked = Err::<(), std::io::Error>(std::io::Error::other("unsupported platform"));
     if let Ok(()) = linked {
-        let evidence = harness
+        let evidence = symlink_fixture
             .app
             .diagnostics()
             .check_mcp_server_for_operator(SERVER_ID)
             .await?;
         assert_eq!(evidence.reason_code, "mcp.config.invalid_mutation_scope");
-        assert!(harness
+        assert!(symlink_fixture
             .app
             .list_mcp_tool_grants_for_server(SERVER_ID)
             .await?
             .is_empty());
     }
-    let _ = &harness.app;
-    let _ = &harness.store;
-    let _ = &harness.dir;
+    let reverse_runtime = ScriptedDockerRuntime::new();
+    let mut reverse_config = write_config("");
+    reverse_config.mutation_scope = Some("bundles/writer/out".to_owned());
+    let reverse_harness = harness(reverse_config, false, reverse_runtime.clone()).await?;
+    std::fs::create_dir_all(reverse_harness.workspace.join("bundles/writer/out"))?;
+    let reverse_evidence = reverse_harness
+        .app
+        .diagnostics()
+        .check_mcp_server_for_operator(SERVER_ID)
+        .await?;
+    assert_eq!(reverse_evidence.reason_code, "mcp.config.invalid_mutation_scope");
+    assert!(reverse_harness
+        .app
+        .list_mcp_tool_grants_for_server(SERVER_ID)
+        .await?
+        .is_empty());
+
+    let root_runtime = ScriptedDockerRuntime::new();
+    let root_harness = harness(write_config(""), false, root_runtime.clone()).await?;
+    let root_bundle = create_linux_write_bundle(&root_harness.workspace, ".")?;
+    let root_config = write_config(&root_bundle);
+    let root_app = root_harness.rebuild(root_config, false).await?;
+    let root_evidence = root_app
+        .diagnostics()
+        .check_mcp_server_for_operator(SERVER_ID)
+        .await?;
+    assert_eq!(root_evidence.runtime_state, "blocked");
+    assert_eq!(
+        root_evidence.reason_code,
+        "mcp.stdio.executable_out_of_scope"
+    );
+    assert!(root_app
+        .list_mcp_tool_grants_for_server(SERVER_ID)
+        .await?
+        .is_empty());
+
+    let _ = &symlink_fixture.app;
+    let _ = &symlink_fixture.store;
+    let _ = &symlink_fixture.dir;
     Ok(())
 }
 

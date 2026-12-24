@@ -42,7 +42,7 @@ fn map_mcp_error(error: impl std::fmt::Display) -> WorkbenchApiError {
 }
 
 fn redacted_text(value: &str, max_chars: usize) -> String {
-    zen_agent_domain::redact_credential_text(value)
+    zen_agent_domain::redact_metadata_text(value)
         .chars()
         .filter(|ch| !ch.is_control())
         .take(max_chars)
@@ -116,12 +116,14 @@ pub(crate) async fn list_grants(
         .await
         .map_err(map_mcp_error)?;
     let now = time::OffsetDateTime::now_utc();
+    let server_grant_ready = server.grant_status.as_deref() == Some("ready");
     let items = grants
         .into_iter()
         .map(|grant| {
-            let is_active = server.mutation_scope.as_deref().is_some_and(|scope| {
-                grant.is_active_for(now, &server.config_digest, scope)
-            });
+            let is_active = server_grant_ready
+                && server.mutation_scope.as_deref().is_some_and(|scope| {
+                    grant.is_active_for(now, &server.config_digest, scope)
+                });
             json!({
                 "normalized_tool_name": redacted_text(grant.normalized_tool_name(), 256),
                 "risk_class": grant.risk_class().as_str(),
@@ -189,7 +191,7 @@ mod tests {
     fn write_config() -> McpOperatorConfigInput {
         McpOperatorConfigInput {
             server_id: "writer".to_owned(),
-            display_name: "Writer ghp_displaysecret0123456789".to_owned(),
+            display_name: "Writer_ghp_displaysecret0123456789".to_owned(),
             enabled: true,
             transport: "stdio".to_owned(),
             command: Some("bundle/server".to_owned()),

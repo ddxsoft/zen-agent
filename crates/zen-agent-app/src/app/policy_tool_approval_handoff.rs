@@ -983,16 +983,20 @@ fn risk_classes(
     mcp_workspace_write: bool,
 ) -> BTreeSet<RiskClass> {
     let mut classes = BTreeSet::new();
-    if tool_name.contains("credential") || tool_name.contains("secret") {
+    let normalized_tool_name = tool_name.to_ascii_lowercase();
+    if normalized_tool_name.contains("credential") || normalized_tool_name.contains("secret") {
         classes.insert(RiskClass::CredentialAccess);
     }
-    if tool_name.contains("elevat") || tool_name.contains("host_admin") {
+    if normalized_tool_name.contains("elevat") || normalized_tool_name.contains("host_admin") {
         classes.insert(RiskClass::HostElevation);
     }
-    if tool_name.contains("install") {
+    if normalized_tool_name.contains("install") {
         classes.insert(RiskClass::Install);
     }
-    if tool_name.contains("delete") || tool_name.contains("destroy") || tool_name.contains("wipe") {
+    if normalized_tool_name.contains("delete")
+        || normalized_tool_name.contains("destroy")
+        || normalized_tool_name.contains("wipe")
+    {
         classes.insert(RiskClass::Destructive);
     }
     if tool_name == "repository.publish_branch"
@@ -1797,6 +1801,60 @@ mod mcp_write_handoff_tests {
         )
         .expect_err("local workbench must not admit Session scope");
         assert!(error.to_string().contains("approval.scope.unavailable"));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn mcp_write_mixed_case_destructive_and_credential_names_stay_fail_closed() -> Result<()> {
+        let (_dir, workspace) = workspace_fixture("mcp-handoff-mixed-case")?;
+        let (handoff, _) = handoff(3_600).await?;
+        let grant_expires_text =
+            (OffsetDateTime::now_utc() + Duration::minutes(5)).format(&Rfc3339)?;
+        for tool_name in ["mcp.writer.DeleteDoc", "mcp.writer.WipeAll"] {
+            let admission = handoff
+                .admit(mcp_request(
+                    &workspace,
+                    existing_client_ingress(),
+                    tool_name,
+                    r#"{"path":"docs/out/a.md"}"#,
+                    &grant_digest('a'),
+                    &grant_expires_text,
+                )?)
+                .await?;
+            assert_eq!(
+                admission.record.risk_classes,
+                BTreeSet::from([RiskClass::Destructive]),
+                "{tool_name}"
+            );
+            assert_eq!(
+                admission.record.legal_scopes,
+                BTreeSet::from([ApprovalScope::Once]),
+                "{tool_name}"
+            );
+            assert!(admission.record.candidate_grant_scope_json.is_none());
+            assert!(handoff
+                .reuse_workspace_session(&admission.record)
+                .await?
+                .is_none());
+        }
+        for tool_name in ["mcp.writer.UpdateSecret", "mcp.writer.ReadCredential"] {
+            let error = handoff
+                .admit(mcp_request(
+                    &workspace,
+                    existing_client_ingress(),
+                    tool_name,
+                    r#"{"path":"docs/out/a.md"}"#,
+                    &grant_digest('a'),
+                    &grant_expires_text,
+                )?)
+                .await
+                .err()
+                .expect("credential tool names must be denied");
+            assert!(
+                error.to_string().contains("approval.credential_access_denied"),
+                "{tool_name}: {error}"
+            );
+        }
         Ok(())
     }
 }

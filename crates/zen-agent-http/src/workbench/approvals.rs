@@ -26,34 +26,6 @@ use super::{
 
 const WORKBENCH_SCHEMA_VERSION: &str = "zen.workbench/v1";
 
-fn redact_metadata_text(raw: &str) -> String {
-    let base = zen_agent_domain::redact_credential_text(raw);
-    let prefixes = ["ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_"];
-    let mut output = String::with_capacity(base.len());
-    let mut index = 0;
-    while index < base.len() {
-        let rest = &base[index..];
-        if let Some(prefix) = prefixes.iter().find(|prefix| rest.starts_with(**prefix)) {
-            let mut end = prefix.len();
-            for ch in rest[end..].chars() {
-                if !(ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-')) {
-                    break;
-                }
-                end += ch.len_utf8();
-            }
-            if end > prefix.len() {
-                output.push_str("[REDACTED]");
-                index += end;
-                continue;
-            }
-        }
-        let ch = rest.chars().next().expect("within text");
-        output.push(ch);
-        index += ch.len_utf8();
-    }
-    output
-}
-
 fn redacted_mcp_metadata(shape: Option<&Value>, key: &str, max_bytes: usize) -> Option<String> {
     let raw = shape?.get(key)?.as_str()?;
     if raw.is_empty()
@@ -62,7 +34,7 @@ fn redacted_mcp_metadata(shape: Option<&Value>, key: &str, max_bytes: usize) -> 
     {
         return None;
     }
-    Some(redact_metadata_text(raw))
+    Some(zen_agent_domain::redact_metadata_text(raw))
 }
 
 fn mcp_approval_metadata(
@@ -126,6 +98,20 @@ fn approval_card_value(snapshot: ApprovalRequestSnapshot) -> Value {
         .and_then(|context| context.path.clone());
     let (mcp_server_id, mcp_raw_tool_name, mcp_mutation_scope) =
         mcp_approval_metadata(sandbox);
+    let requested_action = zen_agent_domain::redact_metadata_text(&snapshot.requested_action);
+    let reason = zen_agent_domain::redact_metadata_text(&snapshot.reason);
+    let resolution_note = snapshot
+        .resolution_note
+        .as_deref()
+        .map(zen_agent_domain::redact_metadata_text);
+    let command = command
+        .as_deref()
+        .map(zen_agent_domain::redact_metadata_text);
+    let path = path.as_deref().map(zen_agent_domain::redact_metadata_text);
+    let operator_explanation = snapshot
+        .operator_explanation
+        .as_deref()
+        .map(zen_agent_domain::redact_metadata_text);
     json!({
         "schema_version": WORKBENCH_SCHEMA_VERSION,
         "approval_request_id": snapshot.approval_request_id,
@@ -134,9 +120,9 @@ fn approval_card_value(snapshot: ApprovalRequestSnapshot) -> Value {
         "turn_id": snapshot.turn_id,
         "tool_call_id": snapshot.tool_call_id,
         "approval_state": snapshot.approval_state,
-        "requested_action": snapshot.requested_action,
-        "reason": snapshot.reason,
-        "resolution_note": snapshot.resolution_note,
+        "requested_action": requested_action,
+        "reason": reason,
+        "resolution_note": resolution_note,
         "command": command,
         "path": path,
         "server_id": mcp_server_id,
@@ -152,7 +138,7 @@ fn approval_card_value(snapshot: ApprovalRequestSnapshot) -> Value {
         "risks": risks,
         "policy_revision": policy_revision,
         "backend": backend,
-        "operator_explanation": snapshot.operator_explanation,
+        "operator_explanation": operator_explanation,
         "expires_at": expires_at,
         "created_at": snapshot.created_at,
         "updated_at": snapshot.updated_at,
@@ -1281,12 +1267,12 @@ mod tests {
             turn_id: Some("turn-1".to_owned()),
             tool_call_id: Some("call-1".to_owned()),
             approval_state: "PENDING".to_owned(),
-            requested_action: "mcp.writer.write_doc".to_owned(),
-            reason: "approval.required".to_owned(),
+            requested_action: "mcp.writer.write_doc_ghp_actionsecret0123456789".to_owned(),
+            reason: "approval.required ghp_reasonsecret0123456789".to_owned(),
             resolution_note: None,
             safety_context: None,
             approval_pattern_key: None,
-            operator_explanation: None,
+            operator_explanation: Some("explain_ghp_explainsecret0123456789".to_owned()),
             remembered_decision_state: "SCOPED_AUTHORITY".to_owned(),
             sandbox_approval: Some(zen_agent_app::SandboxApprovalProtocolSnapshot {
                 execution_summary: summary,
@@ -1327,6 +1313,10 @@ mod tests {
         let rendered = card.to_string();
         assert!(!rendered.contains("ghp_cardsecret"), "{rendered}");
         assert!(!rendered.contains("ghp_payloadsecret"), "{rendered}");
+        assert!(!rendered.contains("ghp_actionsecret"), "{rendered}");
+        assert!(!rendered.contains("ghp_reasonsecret"), "{rendered}");
+        assert!(!rendered.contains("ghp_explainsecret"), "{rendered}");
+        assert!(rendered.contains("[REDACTED]"), "{rendered}");
         assert!(!rendered.contains("redacted_shape"), "{rendered}");
     }
 }

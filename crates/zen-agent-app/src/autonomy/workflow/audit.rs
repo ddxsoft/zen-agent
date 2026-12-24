@@ -26,7 +26,7 @@ pub struct McpMutationAuditInput {
 }
 
 fn bounded_redacted_text(text: &str, max_bytes: usize) -> String {
-    let redacted = zen_agent_domain::redact_credential_text(text);
+    let redacted = zen_agent_domain::redact_metadata_text(text);
     if redacted.len() <= max_bytes {
         return redacted;
     }
@@ -87,11 +87,19 @@ pub fn extract_mcp_mutation_scope_summary(summary_json: &str) -> String {
 }
 
 pub fn build_mcp_mutation_audit_output_json(input: McpMutationAuditInput) -> Result<String> {
-    let raw_tool_name = raw_tool_name_from_normalized(&input.normalized_tool_name);
+    let normalized_tool_name = bounded_redacted_text(&input.normalized_tool_name, 512);
+    let raw_tool_name = raw_tool_name_from_normalized(&input.normalized_tool_name)
+        .map(|name| bounded_redacted_text(&name, 256));
     let server_id = input
         .server_id
         .clone()
-        .or_else(|| server_id_from_normalized(&input.normalized_tool_name));
+        .or_else(|| server_id_from_normalized(&input.normalized_tool_name))
+        .map(|server| bounded_redacted_text(&server, 256));
+    let mutation_scope = input
+        .mutation_scope
+        .as_deref()
+        .map(|scope| bounded_redacted_text(scope, 512));
+    let scope_summary = bounded_redacted_text(&input.scope_summary, 512);
     let rollback_hint = input
         .rollback_hint
         .clone()
@@ -107,13 +115,13 @@ pub fn build_mcp_mutation_audit_output_json(input: McpMutationAuditInput) -> Res
         "approval_request_id": input.approval_request_id,
         "approval_binding_digest": input.approval_binding_digest,
         "risk_class": input.risk_class,
-        "scope_summary": input.scope_summary,
+        "scope_summary": scope_summary,
         "result_category": input.result_category,
         "rollback_hint": rollback_hint,
-        "normalized_tool_name": input.normalized_tool_name,
+        "normalized_tool_name": normalized_tool_name,
         "server_id": server_id,
         "raw_tool_name": raw_tool_name,
-        "mutation_scope": input.mutation_scope,
+        "mutation_scope": mutation_scope,
         "config_digest": input.config_digest,
         "policy_revision": input.policy_revision,
         "approval_scope": input.approval_scope,
@@ -310,6 +318,45 @@ mod tests {
         );
         assert!(!failure.contains("bearer.secret.value"));
         assert!(!failure.contains("sk-live-secret"));
+        Ok(())
+    }
+
+    #[test]
+    fn mcp_mutation_audit_redacts_embedded_tokens_in_metadata_names() -> Result<()> {
+        let output = build_mcp_mutation_audit_output_json(McpMutationAuditInput {
+            approval_request_id: Some("approval-1".to_owned()),
+            approval_binding_digest: "sha256:abc".to_owned(),
+            risk_class: "write_workspace".to_owned(),
+            scope_summary: "path=docs/out/write_doc_ghp_scopesecret0123456789".to_owned(),
+            result_category: "succeeded".to_owned(),
+            rollback_hint: Some("restore foo_sk-snapshotsecret".to_owned()),
+            normalized_tool_name: "mcp.writer.write_doc_ghp_toolsecret0123456789".to_owned(),
+            server_id: None,
+            input_digest: None,
+            reason_code: None,
+            message: None,
+            original_bytes: None,
+            returned_bytes: None,
+            truncated: None,
+            mutation_scope: Some("docs/out_writer_ghp_scopesecret0123456789".to_owned()),
+            config_digest: None,
+            policy_revision: None,
+            approval_scope: None,
+            result_summary: Some("ok".to_owned()),
+        })?;
+        let value: serde_json::Value = serde_json::from_str(&output)?;
+        assert!(value["normalized_tool_name"]
+            .as_str()
+            .is_some_and(|name| name.contains("[REDACTED]")));
+        assert!(value["raw_tool_name"]
+            .as_str()
+            .is_some_and(|name| name.contains("[REDACTED]")));
+        assert!(value["mutation_scope"]
+            .as_str()
+            .is_some_and(|scope| scope.contains("[REDACTED]")));
+        assert!(!output.contains("toolsecret"));
+        assert!(!output.contains("scopesecret"));
+        assert!(!output.contains("snapshotsecret"));
         Ok(())
     }
 }

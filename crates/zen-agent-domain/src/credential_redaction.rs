@@ -12,6 +12,52 @@ pub fn redact_credential_text(value: &str) -> String {
     redact_text(value)
 }
 
+/// Metadata-safe credential redaction for attacker-influenced identifiers
+/// (server ids, tool names, display names). Unlike free-form text redaction,
+/// known token prefixes are also redacted when embedded after separators such
+/// as `_` or `-` inside an identifier.
+pub fn redact_metadata_text(value: &str) -> String {
+    let base = redact_credential_text(value);
+    const PREFIXES: [&str; 7] = [
+        "ghp_",
+        "gho_",
+        "ghu_",
+        "ghs_",
+        "ghr_",
+        "github_pat_",
+        "sk-",
+    ];
+    let mut output = String::with_capacity(base.len());
+    let mut index = 0;
+    while index < base.len() {
+        let rest = &base[index..];
+        if let Some(prefix) = PREFIXES.iter().find(|prefix| rest.starts_with(**prefix)) {
+            let boundary_ok = base[..index]
+                .chars()
+                .next_back()
+                .is_none_or(|ch| !ch.is_ascii_alphanumeric());
+            if boundary_ok {
+                let mut end = prefix.len();
+                for ch in rest[end..].chars() {
+                    if !(ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-')) {
+                        break;
+                    }
+                    end += ch.len_utf8();
+                }
+                if end.saturating_sub(prefix.len()) >= 4 {
+                    output.push_str(REDACTED);
+                    index += end;
+                    continue;
+                }
+            }
+        }
+        let ch = rest.chars().next().expect("within text");
+        output.push(ch);
+        index += ch.len_utf8();
+    }
+    output
+}
+
 fn sensitive_key(key: &str) -> bool {
     [
         "api_key",
@@ -233,6 +279,18 @@ fn redact_text(text: &str) -> String {
 #[cfg(test)]
 mod presigned_url_tests {
     use super::*;
+
+    #[test]
+    fn metadata_redaction_catches_embedded_tokens_without_corrupting_task_ids() {
+        let input = "mcp.writer.write_doc_ghp_abcdefghijklmnopqrstuvwxyz0123456789 foo_sk-live-secret task-1 risk-report";
+        let redacted = redact_metadata_text(input);
+        assert!(!redacted.contains("ghp_"), "{redacted}");
+        assert!(!redacted.contains("sk-live-secret"), "{redacted}");
+        assert!(redacted.contains("[REDACTED]"), "{redacted}");
+        assert!(redacted.contains("task-1"), "{redacted}");
+        assert!(redacted.contains("risk-report"), "{redacted}");
+        assert_eq!(redact_metadata_text(&redacted), redacted);
+    }
 
     #[test]
     fn redacts_oss_presigned_query_parameters_but_keeps_path_and_processing_param() {

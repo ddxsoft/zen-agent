@@ -587,7 +587,20 @@ impl ExtensionService {
         }
         let canonical_bundle = std::fs::canonicalize(&bundle_dir)
             .map_err(|_| "mcp.stdio.bundle_setup_needed".to_owned())?;
-        if canonical_bundle.starts_with(&scope_dir) {
+        let bundle_relative = canonical_bundle
+            .strip_prefix(&workspace_root)
+            .map_err(|_| "mcp.stdio.executable_out_of_scope".to_owned())?
+            .to_string_lossy()
+            .replace('\\', "/");
+        if bundle_relative.is_empty()
+            || zen_agent_domain::normalize_mcp_mutation_scope(&bundle_relative)
+                .ok()
+                .as_deref()
+                != Some(bundle_relative.as_str())
+        {
+            return Err("mcp.stdio.executable_out_of_scope".to_owned());
+        }
+        if canonical_bundle.starts_with(&scope_dir) || scope_dir.starts_with(&canonical_bundle) {
             return Err("mcp.config.invalid_mutation_scope".to_owned());
         }
         Ok(())
