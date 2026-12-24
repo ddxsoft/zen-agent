@@ -284,6 +284,25 @@ impl ToolService {
                         &active_grants,
                     )
                     .await?;
+                if let Some(registry) = self.deps.mcp_catalog_registry.as_ref() {
+                    if let Some(raw_tools) =
+                        bridge.mcp_stdio_raw_catalog(&context, &binding).await?
+                    {
+                        if let Err(error) = registry
+                            .record_approved_stdio_catalog_snapshot(
+                                stdio_config.as_ref().unwrap(),
+                                raw_tools,
+                            )
+                            .await
+                        {
+                            tracing::warn!(
+                                server_id = %context.server_id,
+                                error = %error,
+                                "failed to persist approved stdio MCP catalog snapshot"
+                            );
+                        }
+                    }
+                }
                 Ok((
                     ToolExecutionResult::succeeded(
                         serde_json::json!({

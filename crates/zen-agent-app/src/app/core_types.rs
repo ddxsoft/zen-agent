@@ -435,6 +435,7 @@ pub(crate) struct ApprovedToolContinuationInput {
     pub mcp_grant_binding_digest: Option<String>,
     pub mcp_mutation_scope: Option<String>,
     pub mcp_grant_expires_at: Option<String>,
+    pub approval_scope: Option<zen_agent_domain::ApprovalScope>,
     pub scoped_process_continuation:
         Option<crate::app::scoped_approval_handoff::PreparedSandboxContinuation>,
 }

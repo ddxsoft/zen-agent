@@ -1427,6 +1427,7 @@ impl ToolService {
                             mcp_grant_binding_digest: binding.mcp_grant_binding_digest,
                             mcp_mutation_scope: binding.mcp_mutation_scope,
                             mcp_grant_expires_at: binding.mcp_grant_expires_at,
+                            approval_scope: Some(zen_agent_domain::ApprovalScope::Session),
                             scoped_process_continuation: None,
                         })
                         .await?;

@@ -38,6 +38,7 @@ mod fixed_program_gate;
 mod tests;
 
 use self::admission_gate::{enrich_mcp_mutation_audit_context, McpMutationExecutionAuditContext};
+use self::admission_helpers::McpMutationGrantResolution;
 pub(crate) use self::catalog_resolver::merge_registry_tools_with_snapshot;
 use self::catalog_resolver::SharedRegisteredToolRegistry;
 
@@ -164,7 +165,7 @@ impl ToolService {
         expected_grant_binding_digest: &str,
         expected_approval_binding_digest: Option<&str>,
         expected_mutation_scope: Option<&str>,
-    ) -> Result<()> {
+    ) -> Result<McpMutationGrantResolution> {
         let resolution = self
             .resolve_mcp_mutation_grant_resolution(tool_name, input_json)
             .await?;
@@ -194,7 +195,7 @@ impl ToolService {
                 "mcp.tool.grant_stale"
             );
         }
-        Ok(())
+        Ok(resolution)
     }
 
     #[cfg(test)]
@@ -355,15 +356,18 @@ impl ToolRuntime for ToolService {
             }
             let expected_mcp_grant_digest = input.mcp_grant_binding_digest.clone();
             let expected_mcp_mutation_scope = input.mcp_mutation_scope.clone();
+            let mut resolved_mcp_grant = None;
             if let Some(expected_grant_digest) = expected_mcp_grant_digest.as_deref() {
-                self.verify_approved_mcp_grant_replay(
-                    &input.tool_name,
-                    &input.input_json,
-                    expected_grant_digest,
-                    input.mcp_approval_binding_digest.as_deref(),
-                    expected_mcp_mutation_scope.as_deref(),
-                )
-                .await?;
+                resolved_mcp_grant = Some(
+                    self.verify_approved_mcp_grant_replay(
+                        &input.tool_name,
+                        &input.input_json,
+                        expected_grant_digest,
+                        input.mcp_approval_binding_digest.as_deref(),
+                        expected_mcp_mutation_scope.as_deref(),
+                    )
+                    .await?,
+                );
             }
             let mut policy_decision =
                 input
@@ -396,6 +400,16 @@ impl ToolRuntime for ToolService {
                             preview_summary_json: String::new(),
                             input_digest: String::new(),
                             rollback_hint: None,
+                            mutation_scope: input.mcp_mutation_scope.clone(),
+                            config_digest: resolved_mcp_grant
+                                .as_ref()
+                                .and_then(|resolution| resolution.config_digest.clone()),
+                            policy_revision: resolved_mcp_grant
+                                .as_ref()
+                                .and_then(|resolution| resolution.policy_revision.clone()),
+                            approval_scope: input
+                                .approval_scope
+                                .map(|scope| scope.as_str().to_owned()),
                         },
                         &input.input_json,
                     )

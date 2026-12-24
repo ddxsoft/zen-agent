@@ -544,6 +544,109 @@ impl DockerSnapshotStore {
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
+    pub fn seal_mcp_write_bundle_owned(
+        &self,
+        execution: &ExecutionIdentity,
+        bundle_binding: Option<&ResourceBinding>,
+        bundle_path: &Path,
+        approved_bindings: &[ResourceBinding],
+        max_input_bytes: u64,
+        service_instance: &str,
+        generation: BackendGeneration,
+    ) -> Result<DockerSealedSnapshot, SandboxRuntimeError> {
+        if approved_bindings.is_empty() || max_input_bytes == 0 {
+            return Err(resource_changed());
+        }
+        let bundle_path = canonical_directory(bundle_path)?;
+        let expected_bundle_digest = if let Some(bundle_binding) = bundle_binding {
+            if !approved_bindings
+                .iter()
+                .any(|binding| binding == bundle_binding)
+            {
+                return Err(resource_changed());
+            }
+            bundle_binding
+                .resource_identity()
+                .content_digest()
+                .ok_or_else(resource_changed)?
+                .clone()
+        } else {
+            let (digest, bytes, _) = measure_snapshot_tree(&bundle_path)?;
+            if bytes > max_input_bytes {
+                return Err(resource_changed());
+            }
+            digest
+        };
+        self.with_owned_staging(
+            execution,
+            service_instance,
+            generation,
+            |execution_root, staging| {
+                let max_files = u32::try_from(self.max_entries.min(u64::from(u32::MAX)))
+                    .map_err(|_| resource_changed())?;
+                let copied = copy_resource(
+                    &bundle_path,
+                    staging,
+                    max_input_bytes,
+                    max_files,
+                    self.max_entries,
+                )?;
+                if copied.entries > self.max_entries || copied.digest != expected_bundle_digest {
+                    return Err(resource_changed());
+                }
+                let tree_digest = copied.digest;
+                let snapshot_parent = execution_root.join("snapshot");
+                create_private_directory(&snapshot_parent)?;
+                let published =
+                    snapshot_parent.join(tree_digest.as_str().trim_start_matches("sha256:"));
+                if published.exists() {
+                    return Err(resource_changed());
+                }
+                std::fs::rename(staging, &published).map_err(|_| backend_unavailable())?;
+                let mut prepared = Vec::with_capacity(approved_bindings.len());
+                let mut handles = BTreeSet::new();
+                for approved in approved_bindings {
+                    let bytes = zen_agent_domain::canonical_bytes(
+                        &approved.to_canonical_value(),
+                    )
+                    .map_err(|_| resource_changed())?;
+                    let binding_digest = security_digest(bytes)?;
+                    let handle = format!(
+                        "docker-snapshot:v1:{}:{}:{}",
+                        self.authority_digest
+                            .as_str()
+                            .trim_start_matches("sha256:"),
+                        tree_digest.as_str().trim_start_matches("sha256:"),
+                        binding_digest.as_str().trim_start_matches("sha256:")
+                    );
+                    if !handles.insert(handle.clone()) {
+                        return Err(resource_changed());
+                    }
+                    prepared.push(PreparedResourceBinding::new(approved.clone(), handle)?);
+                }
+                let control_mounts = create_control_files(execution_root, &self.policy)?;
+                verify_tree_authority(execution_root, &self.policy)?;
+                let mut authority_manifest =
+                    capture_authority_manifest(&published, &self.policy, self.max_entries)?;
+                authority_manifest.extend(capture_authority_manifest(
+                    &execution_root.join("control"),
+                    &self.policy,
+                    CONTROL_FILE_ENTRIES,
+                )?);
+                Ok(DockerSealedSnapshot {
+                    root: published,
+                    digest: tree_digest,
+                    bindings: prepared,
+                    control_mounts,
+                    policy: self.policy.clone(),
+                    authority_manifest,
+                    max_entries: self.max_entries,
+                })
+            },
+        )
+    }
+
     fn with_owned_staging<F>(
         &self,
         execution: &ExecutionIdentity,

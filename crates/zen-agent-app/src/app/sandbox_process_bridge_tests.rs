@@ -183,6 +183,128 @@ async fn approved_stdio_handshake_catalog_and_call_are_scoped_and_do_not_report_
 }
 
 #[tokio::test]
+async fn write_stdio_session_caps_output_by_grant_and_redacts_credentials() -> anyhow::Result<()> {
+    let fixture = process_fixture(CancellationToken::new());
+    let digest = fixture.request.plan.tool_descriptor_digest().clone();
+    let store = RecordingApprovalAuthorityStore::new(
+        (0..20).map(|_| Script::Value(admitted())).collect(),
+        vec![Script::Value(BeginExecutionIntentOutcome::Created(
+            fixture.intent.clone(),
+        ))],
+        vec![
+            fixture.prepared.clone(),
+            fixture.starting.clone(),
+            fixture.running.clone(),
+            fixture.succeeded.clone(),
+        ]
+        .into_iter()
+        .map(|record| Script::Value(AdvanceExecutionOutcome::Advanced(record)))
+        .collect(),
+        vec![],
+    );
+    let secret_output = "token ghp_abcdefghijklmnopqrstuvwxyz0123456789 sk-live-secret Bearer bearer.secret.value";
+    let responses = [
+        serde_json::json!({"protocolVersion":"2024-11-05","capabilities":{"tools":{}},"serverInfo":{"name":"fixture","version":"1"}}),
+        serde_json::json!({}),
+        serde_json::json!({"tools":[{"name":"write","inputSchema":{"type":"object"},"annotations":{"readOnlyHint":false}}]}),
+        serde_json::json!({"content":[{"type":"text","text":secret_output}],"isError":false}),
+    ];
+    let replies = responses
+        .into_iter()
+        .enumerate()
+        .map(|(index, result)| {
+            let mut payload = serde_json::to_vec(
+                &serde_json::json!({"jsonrpc":"2.0","id":index+1,"result":result}),
+            )
+            .unwrap();
+            payload.push(b'\n');
+            Ok(BoundedStdioReply::new(payload, false, 4096).unwrap())
+        })
+        .collect();
+    let runtime = ScriptedSandboxRuntime::new(
+        vec![Ok(fixture.lease)],
+        vec![],
+        vec![Ok(SandboxTermination::Terminated)],
+        vec![],
+    )
+    .with_process_session(replies);
+    let gate = Arc::new(EffectAdmissionGate::new());
+    gate.mark_startup_complete_after_empty_recovery();
+    let bridge = SandboxProcessBridge::new(store, runtime.clone(), gate);
+    let context = McpProcessSessionContext::new("docs", "workspace-1", "session-1").unwrap();
+    let binding = bridge
+        .start_mcp_stdio_session(context.clone(), fixture.request)
+        .await
+        .unwrap();
+
+    let mut config = stdio_test_config();
+    config.read_only = false;
+    config.max_response_bytes = 4_096;
+    config.allowed_tool_name_prefixes = vec!["mcp.docs.".into()];
+    config.allowed_tool_names = vec!["write".into()];
+    config.allowed_mutation_tools = vec!["write".into()];
+    config.mutation_risk_class = Some("write_workspace".into());
+    config.mutation_scope = Some("docs/out".into());
+    let expires_at = (time::OffsetDateTime::now_utc() + time::Duration::hours(1))
+        .format(&time::format_description::well_known::Rfc3339)?
+        .to_owned();
+    let grant = zen_agent_domain::McpToolGrant::mutation(
+        zen_agent_domain::McpServerId::new("docs")?,
+        "mcp.docs.write".to_owned(),
+        zen_agent_domain::McpToolRiskClass::WriteWorkspace,
+        Some("docker-stdio-write-workspace-v1".to_owned()),
+        "docs/out",
+        "none",
+        65_536,
+        512,
+        "once_or_session",
+        Some(expires_at),
+        "v0.32.0-mcp-stdio-write",
+    )?
+    .with_config_digest(crate::mcp::operator::digest_mcp_config(&config))?;
+    let active_grants = vec![grant];
+    let conflicts = bridge
+        .initialize_mcp_stdio_session(&context, &binding, &config, &active_grants)
+        .await?;
+    assert!(conflicts.is_empty());
+    let tools = bridge.ready_mcp_stdio_tools(&context, &digest).await?;
+    assert_eq!(tools.len(), 1);
+    assert_eq!(tools[0].name, "mcp.docs.write");
+    assert_eq!(tools[0].max_result_bytes, Some(512));
+    let raw_catalog = bridge
+        .mcp_stdio_raw_catalog(&context, &binding)
+        .await?
+        .expect("approved raw catalog");
+    assert_eq!(raw_catalog.len(), 1);
+    let result = bridge
+        .invoke_mcp_stdio_tool(
+            &context,
+            &digest,
+            "write",
+            r#"{"path":"docs/out/a.md"}"#,
+            &config,
+        )
+        .await?;
+    assert!(result.output_json.len() <= 512, "{}", result.output_json);
+    assert!(result
+        .output_json
+        .contains("\"content_trust\":\"untrusted_external_tool_output\""));
+    for secret in [
+        "ghp_abcdefghijklmnopqrstuvwxyz0123456789",
+        "sk-live-secret",
+        "Bearer bearer.secret.value",
+    ] {
+        assert!(
+            !result.output_json.contains(secret),
+            "output leaked {secret}: {}",
+            result.output_json
+        );
+    }
+    bridge.close_mcp_server(&context).await?;
+    Ok(())
+}
+
+#[tokio::test]
 async fn failed_stdio_initialize_terminates_and_never_publishes_catalog() {
     let fixture = process_fixture(CancellationToken::new());
     let digest = fixture.request.plan.tool_descriptor_digest().clone();

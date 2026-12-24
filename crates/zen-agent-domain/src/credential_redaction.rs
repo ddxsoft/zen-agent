@@ -204,6 +204,14 @@ fn redact_text(text: &str) -> String {
                     .is_some_and(|v| v.eq_ignore_ascii_case("sk-"))
                     && (index == 0 || !key_byte(text.as_bytes()[index - 1])))
                 .then(|| (index, token_end(text, index)))
+            })
+            .or_else(|| {
+                let rest = text.get(index..)?;
+                let matched = ["ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_"]
+                    .iter()
+                    .any(|prefix| rest.starts_with(prefix));
+                (matched && (index == 0 || !key_byte(text.as_bytes()[index - 1])))
+                    .then(|| (index, token_end(text, index)))
             });
         if let Some((start, end)) = range.filter(|(start, end)| end > start) {
             output.push_str(&text[copied..start]);

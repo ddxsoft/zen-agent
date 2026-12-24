@@ -1,7 +1,7 @@
 use crate::mcp::operator::{digest_mcp_config, McpOperatorConfigInput};
 use anyhow::{anyhow, ensure, Result};
 use sha2::{Digest, Sha256};
-use std::{collections::{BTreeMap, BTreeSet}, path::Path, sync::Arc};
+use std::{collections::{BTreeMap, BTreeSet}, path::{Path, PathBuf}, sync::Arc};
 use zen_agent_domain::*;
 
 pub(crate) fn connection_tool(config: &McpOperatorConfigInput, close: bool) -> ToolSpec {
@@ -110,11 +110,73 @@ pub(crate) fn promote_granted_stdio_write_tools(tools: &mut [ToolSpec]) {
     }
 }
 
+enum StdioDescriptorMode {
+    ReadOnly {
+        root: ResourceBinding,
+    },
+    Write {
+        workspace_root: ResourceBinding,
+        working_directory: ResourceBinding,
+        bundle: ResourceBinding,
+        mutation_scope: String,
+        mount_target: String,
+        max_bytes: u64,
+        max_files: u32,
+    },
+}
+
 pub(crate) struct StdioDescriptor {
     pub digest: SecurityDigest,
-    root: ResourceBinding,
+    mode: StdioDescriptorMode,
     executable: ResourceBinding,
     argv: Vec<String>,
+}
+
+fn snapshot_binding(path: &Path, digest: SecurityDigest) -> Result<ResourceBinding> {
+    ResourceBinding::new(
+        path.to_string_lossy()
+            .trim_start_matches(r"\\?\")
+            .replace('\\', "/"),
+        ResourceIdentity::snapshot(digest)?,
+    )
+}
+
+fn write_path_binding(path: &Path) -> Result<ResourceBinding> {
+    let canonical = std::fs::canonicalize(path)?;
+    let display = canonical
+        .to_string_lossy()
+        .trim_start_matches(r"\\?\")
+        .replace('\\', "/");
+    let digest = SecurityDigest::parse(format!(
+        "sha256:{:x}",
+        Sha256::digest(format!("zen-agent/mcp-write-bind/v1\0{display}").as_bytes())
+    ))?;
+    ResourceBinding::new(display, ResourceIdentity::snapshot(digest)?)
+}
+
+fn resolve_write_scope_on_disk(workspace: &Path, scope: &str) -> Result<PathBuf> {
+    let invalid = || anyhow!("mcp.config.invalid_mutation_scope");
+    let root = std::fs::canonicalize(workspace).map_err(|_| invalid())?;
+    if !root.is_dir() {
+        return Err(invalid());
+    }
+    let mut current = root.clone();
+    for component in scope.split('/') {
+        current.push(component);
+        let metadata = std::fs::symlink_metadata(&current).map_err(|_| invalid())?;
+        if !metadata.is_dir()
+            || metadata.file_type().is_symlink()
+            || super::sandbox_process_bootstrap::is_windows_reparse(&metadata)
+        {
+            return Err(invalid());
+        }
+        let canonical = std::fs::canonicalize(&current).map_err(|_| invalid())?;
+        if canonical == root || !canonical.starts_with(&root) {
+            return Err(invalid());
+        }
+        current = canonical;
+    }
+    Ok(current)
 }
 
 pub(crate) fn descriptor(
@@ -122,11 +184,9 @@ pub(crate) fn descriptor(
     trust_digest: &str,
     workspace: &Path,
 ) -> Result<StdioDescriptor> {
-    ensure!(
-        config.transport == "stdio" && config.read_only,
-        "mcp.stdio.config_invalid"
-    );
+    ensure!(config.transport == "stdio", "mcp.stdio.config_invalid");
     let workspace = std::fs::canonicalize(workspace)?;
+    ensure!(workspace.is_dir(), "mcp.stdio.config_invalid");
     let command = config
         .command
         .as_deref()
@@ -138,17 +198,6 @@ pub(crate) fn descriptor(
         executable.starts_with(&workspace),
         "mcp.stdio.executable_out_of_scope"
     );
-    let root = match &config.working_dir {
-        Some(path) => std::fs::canonicalize(workspace.join(path))?,
-        None => executable
-            .parent()
-            .ok_or_else(|| anyhow!("mcp.stdio.bundle_setup_needed"))?
-            .to_path_buf(),
-    };
-    ensure!(
-        root.starts_with(&workspace) && executable.starts_with(&root),
-        "mcp.stdio.executable_out_of_scope"
-    );
     let metadata = std::fs::symlink_metadata(&executable)?;
     ensure!(
         metadata.is_file()
@@ -156,9 +205,12 @@ pub(crate) fn descriptor(
             && !super::sandbox_process_bootstrap::is_windows_reparse(&metadata),
         "mcp.stdio.bundle_setup_needed"
     );
-    let bundle = executable.parent().unwrap();
+    let bundle = executable
+        .parent()
+        .ok_or_else(|| anyhow!("mcp.stdio.bundle_setup_needed"))?
+        .to_path_buf();
     let manifest = zen_agent_sandbox_protocol::WorkloadBundleManifest::load_and_verify_linux_abi(
-        bundle,
+        &bundle,
         "linux/amd64",
     )
     .map_err(|_| anyhow!("mcp.stdio.bundle_setup_needed"))?;
@@ -166,36 +218,102 @@ pub(crate) fn descriptor(
         executable.file_name().and_then(|value| value.to_str()) == Some(manifest.entry.as_str()),
         "mcp.stdio.bundle_setup_needed"
     );
-    let (tree, bytes, _) = zen_agent_adapters::measure_snapshot_tree(&root)?;
-    ensure!(bytes <= 64 * 1024 * 1024, "mcp.stdio.snapshot_too_large");
     let executable_digest = SecurityDigest::parse(format!(
         "sha256:{:x}",
         Sha256::digest(std::fs::read(&executable)?)
     ))?;
+    let mut argv = vec![format!("/.zen-bundle/{}", manifest.entry)];
+    argv.extend(config.args.clone());
+
+    if config.read_only {
+        let root = match &config.working_dir {
+            Some(path) => std::fs::canonicalize(workspace.join(path))?,
+            None => bundle.clone(),
+        };
+        ensure!(
+            root.starts_with(&workspace) && executable.starts_with(&root),
+            "mcp.stdio.executable_out_of_scope"
+        );
+        let (tree, bytes, _) = zen_agent_adapters::measure_snapshot_tree(&root)?;
+        ensure!(bytes <= 64 * 1024 * 1024, "mcp.stdio.snapshot_too_large");
+        let digest = SecurityDigest::parse(format!(
+            "sha256:{:x}",
+            Sha256::digest(format!(
+                "{}\0{}\0{}\0{}",
+                digest_mcp_config(config),
+                trust_digest,
+                tree.as_str(),
+                executable_digest.as_str()
+            ))
+        ))?;
+        return Ok(StdioDescriptor {
+            digest,
+            mode: StdioDescriptorMode::ReadOnly {
+                root: snapshot_binding(&root, tree)?,
+            },
+            executable: snapshot_binding(&executable, executable_digest)?,
+            argv,
+        });
+    }
+
+    ensure!(
+        config.mutation_risk_class.as_deref() == Some("write_workspace"),
+        "mcp.config.unsupported_mutation_risk_class"
+    );
+    ensure!(
+        !config.allowed_mutation_tools.is_empty(),
+        "mcp.config.mutation_tools_required"
+    );
+    ensure!(
+        config
+            .allowed_mutation_tools
+            .iter()
+            .all(|tool| config.allowed_tool_names.contains(tool)),
+        "mcp.config.mutation_tools_not_in_allowlist"
+    );
+    ensure!(
+        config.mutation_max_input_bytes > 0 && config.mutation_max_output_bytes > 0,
+        "mcp.config.invalid_mutation_budget"
+    );
+    let mutation_scope = config
+        .mutation_scope
+        .as_deref()
+        .ok_or_else(|| anyhow!("mcp.config.invalid_mutation_scope"))?;
+    let mutation_scope = normalize_mcp_mutation_scope(mutation_scope)
+        .map_err(|_| anyhow!("mcp.config.invalid_mutation_scope"))?;
+    let scope_host = resolve_write_scope_on_disk(&workspace, &mutation_scope)?;
+    ensure!(
+        !bundle.starts_with(&scope_host) && !scope_host.starts_with(&bundle),
+        "mcp.config.invalid_mutation_scope"
+    );
+    let (tree, bytes, _) = zen_agent_adapters::measure_snapshot_tree(&bundle)?;
+    ensure!(bytes <= 64 * 1024 * 1024, "mcp.stdio.snapshot_too_large");
     let digest = SecurityDigest::parse(format!(
         "sha256:{:x}",
         Sha256::digest(format!(
-            "{}\0{}\0{}\0{}",
+            "{}\0{}\0{}\0{}\0{}",
             digest_mcp_config(config),
             trust_digest,
             tree.as_str(),
-            executable_digest.as_str()
+            executable_digest.as_str(),
+            mutation_scope.as_str()
         ))
     ))?;
-    let binding = |path: &Path, digest| {
-        ResourceBinding::new(
-            path.to_string_lossy()
-                .trim_start_matches(r"\\?\")
-                .replace('\\', "/"),
-            ResourceIdentity::snapshot(digest)?,
-        )
-    };
-    let mut argv = vec![format!("/.zen-bundle/{}", manifest.entry)];
-    argv.extend(config.args.clone());
+    let max_bytes = config
+        .mutation_max_input_bytes
+        .max(config.mutation_max_output_bytes);
     Ok(StdioDescriptor {
         digest,
-        root: binding(&root, tree)?,
-        executable: binding(&executable, executable_digest)?,
+        mode: StdioDescriptorMode::Write {
+            workspace_root: write_path_binding(&workspace)?,
+            working_directory: write_path_binding(&scope_host)?,
+            bundle: snapshot_binding(&bundle, tree)?,
+            mount_target: format!("/workspace/{mutation_scope}"),
+            mutation_scope,
+            max_bytes,
+            max_files: 1_024,
+        },
+        executable: snapshot_binding(&executable, executable_digest)?,
         argv,
     })
 }
@@ -230,6 +348,65 @@ pub(crate) fn prepare(
         Vec::new(),
         resources.max_output_bytes(),
     )?;
+    let descriptor_digest = descriptor.digest.clone();
+    let executable = descriptor.executable;
+    let argv = descriptor.argv;
+    let request_identity = SandboxRequestIdentity::from_normalized(
+        &argv,
+        SecurityDigest::parse(format!("sha256:{:x}", Sha256::digest([])))?,
+        0,
+    )?;
+    let (
+        authorization_root,
+        working_directory,
+        inputs,
+        mounts,
+        risk_classes,
+        risk_reason,
+    ) = match descriptor.mode {
+        StdioDescriptorMode::ReadOnly { root } => (
+            root.clone(),
+            root.clone(),
+            Vec::new(),
+            vec![MountRule::new(
+                root,
+                "/workspace",
+                MountAccess::ReadOnly,
+                None,
+                None,
+            )?],
+            vec![RiskClass::Read, RiskClass::ProcessExecute],
+            "mcp.stdio.connect",
+        ),
+        StdioDescriptorMode::Write {
+            workspace_root,
+            working_directory,
+            bundle,
+            mutation_scope,
+            mount_target,
+            max_bytes,
+            max_files,
+        } => {
+            ensure!(
+                mount_target == format!("/workspace/{mutation_scope}"),
+                "mcp.config.invalid_mutation_scope"
+            );
+            (
+                workspace_root,
+                working_directory.clone(),
+                vec![bundle],
+                vec![MountRule::new(
+                    working_directory,
+                    mount_target,
+                    MountAccess::ReadWrite,
+                    Some(max_bytes),
+                    Some(max_files),
+                )?],
+                vec![RiskClass::WorkspaceWrite, RiskClass::ProcessExecute],
+                "mcp.stdio.write_connect",
+            )
+        }
+    };
     let plan = Arc::new(SandboxExecutionPlan::new(SandboxExecutionPlanInput {
         execution_id: ExecutionIdentity::new(),
         schema_revision: 1,
@@ -239,26 +416,16 @@ pub(crate) fn prepare(
         task_id,
         origin,
         tool_name: connection_tool(config, false).name,
-        tool_descriptor_digest: descriptor.digest.clone(),
+        tool_descriptor_digest: descriptor_digest.clone(),
         backend: BackendKind::Docker,
         backend_version: attestation.backend_version().into(),
         backend_attestation_digest: attestation.attestation_digest().clone(),
-        authorization_root: descriptor.root.clone(),
-        working_directory: descriptor.root.clone(),
-        executable: descriptor.executable,
-        inputs: vec![],
-        request_identity: SandboxRequestIdentity::from_normalized(
-            &descriptor.argv,
-            SecurityDigest::parse(format!("sha256:{:x}", Sha256::digest([])))?,
-            0,
-        )?,
-        mounts: vec![MountRule::new(
-            descriptor.root,
-            "/workspace",
-            MountAccess::ReadOnly,
-            None,
-            None,
-        )?],
+        authorization_root,
+        working_directory,
+        executable,
+        inputs,
+        request_identity,
+        mounts,
         network: NetworkMode::None,
         environment: EnvironmentPolicy::new([], config.env_keys.clone())?,
         environment_values: BTreeMap::new(),
@@ -270,11 +437,8 @@ pub(crate) fn prepare(
             kill_process_tree: true,
         },
         process_session_ttl_seconds: Some(300),
-        normalized_action_digest: descriptor.digest,
-        risk: RiskAssessment::new(
-            [RiskClass::Read, RiskClass::ProcessExecute],
-            ["mcp.stdio.connect"],
-        )?,
+        normalized_action_digest: descriptor_digest,
+        risk: RiskAssessment::new(risk_classes, [risk_reason])?,
         approval_mode: ApprovalMode::ApproveOnce,
         legal_approval_scopes: BTreeSet::from([ApprovalScope::Once]),
         required_controls: attestation.supported_controls().clone(),
@@ -556,5 +720,180 @@ mod tests {
                 .into_owned(),
         );
         assert!(descriptor(&config, "trust-1", workspace.path()).is_err());
+    }
+
+    fn mcp_write_elf() -> Vec<u8> {
+        let mut elf = vec![0_u8; 120];
+        let size = elf.len() as u64;
+        elf[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");
+        elf[16..18].copy_from_slice(&2_u16.to_le_bytes());
+        elf[18..20].copy_from_slice(&62_u16.to_le_bytes());
+        elf[20..24].copy_from_slice(&1_u32.to_le_bytes());
+        elf[24..32].copy_from_slice(&0x40_0000_u64.to_le_bytes());
+        elf[32..40].copy_from_slice(&64_u64.to_le_bytes());
+        elf[52..54].copy_from_slice(&64_u16.to_le_bytes());
+        elf[54..56].copy_from_slice(&56_u16.to_le_bytes());
+        elf[56..58].copy_from_slice(&1_u16.to_le_bytes());
+        elf[64..68].copy_from_slice(&1_u32.to_le_bytes());
+        elf[68..72].copy_from_slice(&5_u32.to_le_bytes());
+        elf[80..88].copy_from_slice(&0x40_0000_u64.to_le_bytes());
+        elf[88..96].copy_from_slice(&0x40_0000_u64.to_le_bytes());
+        elf[96..104].copy_from_slice(&size.to_le_bytes());
+        elf[104..112].copy_from_slice(&size.to_le_bytes());
+        elf[112..120].copy_from_slice(&0x1000_u64.to_le_bytes());
+        elf
+    }
+
+    fn write_mcp_bundle(bundle: &Path) {
+        std::fs::create_dir_all(bundle).unwrap();
+        let elf = mcp_write_elf();
+        std::fs::write(bundle.join("server"), &elf).unwrap();
+        std::fs::write(
+            bundle.join("manifest.json"),
+            serde_json::to_vec(&serde_json::json!({
+                "schema_revision": "v0.20.0-workload-bundle-v1",
+                "platform": "linux",
+                "entry": "server",
+                "entry_sha256": format!("sha256:{:x}", Sha256::digest(&elf)),
+                "interpreter": null,
+                "dependencies": []
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+    }
+
+    fn docker_controls() -> CapabilitySet {
+        CapabilitySet::new([
+            SandboxControl::ReadOnlyRoot,
+            SandboxControl::FilesystemPolicy,
+            SandboxControl::NetworkIsolation,
+            SandboxControl::EnvironmentAllowlist,
+            SandboxControl::SuspendedStart,
+            SandboxControl::ProcessTreeContainment,
+            SandboxControl::CpuLimit,
+            SandboxControl::MemoryLimit,
+            SandboxControl::PidsLimit,
+            SandboxControl::DiskLimit,
+            SandboxControl::WritableLayerLimit,
+            SandboxControl::ScratchLimit,
+            SandboxControl::WallClockLimit,
+            SandboxControl::InputLimit,
+            SandboxControl::OutputLimit,
+            SandboxControl::ResourceIdentity,
+            SandboxControl::NoNewPrivileges,
+            SandboxControl::RunAsNonRoot,
+        ])
+    }
+
+    fn docker_attestation() -> SandboxAttestation {
+        SandboxAttestation::new(
+            BackendKind::Docker,
+            "docker-27.3.1".to_owned(),
+            docker_controls(),
+            None,
+            BackendGeneration::new(1).unwrap(),
+            Vec::new(),
+        )
+        .unwrap()
+    }
+
+    fn native_attestation() -> SandboxAttestation {
+        SandboxAttestation::new(
+            BackendKind::WindowsNative,
+            "native-local-v1".to_owned(),
+            CapabilitySet::new(std::iter::empty::<SandboxControl>()),
+            None,
+            BackendGeneration::new(1).unwrap(),
+            Vec::new(),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn write_descriptor_binds_scope_and_prepares_closed_rw_plan() -> Result<()> {
+        let workspace = tempfile::tempdir()?;
+        write_mcp_bundle(&workspace.path().join("bundle"));
+        std::fs::create_dir_all(workspace.path().join("docs/out"))?;
+        std::fs::create_dir_all(workspace.path().join("docs/other"))?;
+        let mut config = write_config();
+        config.command = Some("bundle/server".into());
+        config.args = vec!["--stdio".into()];
+        let first = descriptor(&config, "trust-1", workspace.path())?;
+        config.mutation_scope = Some("docs/other".into());
+        let second = descriptor(&config, "trust-1", workspace.path())?;
+        assert_ne!(first.digest, second.digest);
+        config.mutation_scope = Some("docs/out".into());
+
+        let (plan, exec) = prepare(
+            &config,
+            descriptor(&config, "trust-1", workspace.path())?,
+            "workspace-1".into(),
+            "session-1".into(),
+            "task-1".into(),
+            ExecutionOrigin::LocalInteractive,
+            docker_attestation(),
+        )?;
+        assert_eq!(plan.process().operation, ProcessOperationKind::McpStdioServer);
+        assert_eq!(plan.network(), NetworkMode::None);
+        assert_eq!(plan.mounts().len(), 1);
+        let mount = &plan.mounts()[0];
+        assert_eq!(mount.target(), "/workspace/docs/out");
+        assert_eq!(mount.access(), MountAccess::ReadWrite);
+        assert!(mount.max_bytes().is_some_and(|value| value > 0));
+        assert!(mount.max_files().is_some_and(|value| value > 0));
+        assert_eq!(plan.inputs().len(), 1);
+        assert!(plan.risk().classes().contains(&RiskClass::WorkspaceWrite));
+        assert!(plan.risk().classes().contains(&RiskClass::ProcessExecute));
+        assert_eq!(
+            plan.working_directory().display_path(),
+            mount.source().display_path()
+        );
+        assert_eq!(exec.argv(), &["/.zen-bundle/server", "--stdio"]);
+
+        let error = prepare(
+            &config,
+            descriptor(&config, "trust-1", workspace.path())?,
+            "workspace-1".into(),
+            "session-1".into(),
+            "task-1".into(),
+            ExecutionOrigin::LocalInteractive,
+            native_attestation(),
+        )
+        .err()
+        .expect("non-Docker backend must be rejected");
+        assert!(error.to_string().contains("mcp.stdio.docker_required"));
+
+        let mut nested = config.clone();
+        write_mcp_bundle(&workspace.path().join("docs/out/bundle"));
+        nested.command = Some("docs/out/bundle/server".into());
+        let error = descriptor(&nested, "trust-1", workspace.path())
+            .err()
+            .expect("bundle inside mutation scope must be rejected");
+        assert!(error.to_string().contains("mcp.config.invalid_mutation_scope"));
+        Ok(())
+    }
+
+    #[test]
+    fn write_descriptor_rejects_symlinked_mutation_scope() -> Result<()> {
+        let workspace = tempfile::tempdir()?;
+        write_mcp_bundle(&workspace.path().join("bundle"));
+        std::fs::create_dir_all(workspace.path().join("real"))?;
+        std::fs::create_dir_all(workspace.path().join("docs"))?;
+        let link = workspace.path().join("docs/linked");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(workspace.path().join("real"), &link)?;
+        #[cfg(windows)]
+        if std::os::windows::fs::symlink_dir(workspace.path().join("real"), &link).is_err() {
+            return Ok(());
+        }
+        let mut config = write_config();
+        config.command = Some("bundle/server".into());
+        config.mutation_scope = Some("docs/linked".into());
+        let error = descriptor(&config, "trust-1", workspace.path())
+            .err()
+            .expect("symlinked mutation scope must be rejected");
+        assert!(error.to_string().contains("mcp.config.invalid_mutation_scope"));
+        Ok(())
     }
 }

@@ -268,6 +268,7 @@ impl ApprovedToolContinuationService {
                     mcp_grant_binding_digest,
                     mcp_mutation_scope,
                     mcp_grant_expires_at,
+                    approval_scope: Some(resolution.effective_scope),
                     scoped_process_continuation: scoped,
                 })
                 .await?

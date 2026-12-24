@@ -182,6 +182,7 @@ pub async fn prepare_stopped_docker_container<C: DockerPrepareControl>(
             project_workspace_path(plan, plan.working_directory().display_path())?;
         let authorization_root = std::fs::canonicalize(plan.authorization_root().display_path())
             .map_err(|_| capability_mismatch())?;
+        let is_mcp_write = is_mcp_write_plan(plan);
         let repository_projection = if plan.process().operation
             == zen_agent_domain::ProcessOperationKind::ReadonlyGitQuery
         {
@@ -199,10 +200,14 @@ pub async fn prepare_stopped_docker_container<C: DockerPrepareControl>(
         let executable = std::fs::canonicalize(plan.executable().display_path())
             .map_err(|_| capability_mismatch())?;
         let bundle_source = executable.parent().ok_or_else(capability_mismatch)?;
-        let bundle_relative = bundle_source
-            .strip_prefix(&authorization_root)
-            .map_err(|_| capability_mismatch())?;
-        let bundle_root = snapshot.root().join(bundle_relative);
+        let bundle_root = if is_mcp_write {
+            snapshot.root().to_path_buf()
+        } else {
+            let bundle_relative = bundle_source
+                .strip_prefix(&authorization_root)
+                .map_err(|_| capability_mismatch())?;
+            snapshot.root().join(bundle_relative)
+        };
         let bundle_manifest =
             zen_agent_sandbox_protocol::WorkloadBundleManifest::load_and_verify_linux_abi(
                 &bundle_root,
@@ -268,6 +273,18 @@ pub async fn prepare_stopped_docker_container<C: DockerPrepareControl>(
         }
         if output_requested {
             input = input.with_output_bind(snapshot.prepare_output_bind()?)?;
+        }
+        if is_mcp_write {
+            let mount = plan
+                .mounts()
+                .iter()
+                .find(|mount| {
+                    mount.access() == MountAccess::ReadWrite
+                        && mount.target().starts_with("/workspace/")
+                })
+                .ok_or_else(capability_mismatch)?;
+            input = input
+                .with_mcp_write_mount(Path::new(mount.source().display_path()), mount.target())?;
         }
         let recovery_identity = input
             .recovery_identity()
@@ -445,7 +462,18 @@ fn project_workspace_path(
     }
 }
 
+fn is_mcp_write_plan(plan: &SandboxExecutionPlan) -> bool {
+    plan.process().operation == zen_agent_domain::ProcessOperationKind::McpStdioServer
+        && plan
+            .risk()
+            .classes()
+            .contains(&zen_agent_domain::RiskClass::WorkspaceWrite)
+}
+
 fn validate_workspace_projection(plan: &SandboxExecutionPlan) -> Result<(), SandboxRuntimeError> {
+    if is_mcp_write_plan(plan) {
+        return validate_mcp_write_projection(plan);
+    }
     if plan.process().operation == zen_agent_domain::ProcessOperationKind::DocumentRender {
         return document_input_directory(plan).map(|_| ());
     }
@@ -488,6 +516,73 @@ fn validate_workspace_projection(plan: &SandboxExecutionPlan) -> Result<(), Sand
     }
     if !exposes_authorization_root {
         return Err(capability_mismatch());
+    }
+    Ok(())
+}
+
+fn validate_mcp_write_projection(plan: &SandboxExecutionPlan) -> Result<(), SandboxRuntimeError> {
+    use zen_agent_domain::{ExecutionMode, NetworkMode, ProcessOperationKind, RiskClass};
+    if plan.process().operation != ProcessOperationKind::McpStdioServer
+        || plan.process().mode != ExecutionMode::ProcessSession
+        || !plan.process().allow_children
+        || !plan.process().kill_process_tree
+        || !plan.risk().classes().contains(&RiskClass::WorkspaceWrite)
+        || plan.network() != NetworkMode::None
+        || plan.mounts().len() != 1
+    {
+        return Err(capability_mismatch());
+    }
+    let mount = &plan.mounts()[0];
+    if mount.access() != MountAccess::ReadWrite
+        || mount.max_bytes().is_none_or(|value| value == 0)
+        || mount.max_files().is_none_or(|value| value == 0)
+    {
+        return Err(capability_mismatch());
+    }
+    let root = std::fs::canonicalize(plan.authorization_root().display_path())
+        .map_err(|_| capability_mismatch())?;
+    let scope = std::fs::canonicalize(mount.source().display_path())
+        .map_err(|_| capability_mismatch())?;
+    if scope == root || !scope.starts_with(&root) {
+        return Err(capability_mismatch());
+    }
+    let relative = scope
+        .strip_prefix(&root)
+        .map_err(|_| capability_mismatch())?
+        .to_string_lossy()
+        .replace('\\', "/");
+    let normalized =
+        zen_agent_domain::normalize_mcp_mutation_scope(&relative).map_err(|_| capability_mismatch())?;
+    if normalized != relative || mount.target() != format!("/workspace/{normalized}") {
+        return Err(capability_mismatch());
+    }
+    let working = std::fs::canonicalize(plan.working_directory().display_path())
+        .map_err(|_| capability_mismatch())?;
+    if working != scope || plan.working_directory() != mount.source() {
+        return Err(capability_mismatch());
+    }
+    let executable = std::fs::canonicalize(plan.executable().display_path())
+        .map_err(|_| capability_mismatch())?;
+    let bundle = executable.parent().ok_or_else(capability_mismatch)?;
+    if !bundle.starts_with(&root)
+        || !executable.starts_with(&root)
+        || executable == scope
+        || executable.starts_with(&scope)
+        || bundle == scope
+        || bundle.starts_with(&scope)
+        || scope.starts_with(&bundle)
+    {
+        return Err(capability_mismatch());
+    }
+    if plan.inputs().len() > 1 {
+        return Err(capability_mismatch());
+    }
+    if let Some(input) = plan.inputs().first() {
+        if std::fs::canonicalize(input.display_path()).map_err(|_| capability_mismatch())?
+            != bundle
+        {
+            return Err(capability_mismatch());
+        }
     }
     Ok(())
 }
@@ -1071,6 +1166,296 @@ pub(super) mod test_support {
             .is_err());
     }
 
+    #[test]
+    fn mcp_write_projection_bundle_only_snapshot_spec_and_inspect_contract() {
+        let workspace_dir = tempfile::tempdir().unwrap();
+        let workspace = std::fs::canonicalize(workspace_dir.path()).unwrap();
+        std::fs::create_dir_all(workspace.join("src")).unwrap();
+        let bundle = workspace.join("bundle");
+        write_bundle(&bundle);
+        let scope = workspace.join("docs/out");
+        std::fs::create_dir_all(&scope).unwrap();
+        std::fs::create_dir_all(workspace.join(".git")).unwrap();
+        std::fs::write(workspace.join(".git/secret"), b"do-not-copy").unwrap();
+        let scope = std::fs::canonicalize(scope).unwrap();
+        let root_binding = binding(&workspace, directory_digest(&workspace));
+        let scope_binding = binding(&scope, directory_digest(&scope));
+        let bundle_binding = binding(&bundle, directory_digest(&bundle));
+        let executable = bundle.join("tool");
+        let executable_binding = binding(&executable, digest_bytes(&elf()));
+        let mut input = plan_input(&workspace, &attestation());
+        input.tool_name = "mcp.writer.__connect".into();
+        input.authorization_root = root_binding.clone();
+        input.working_directory = scope_binding.clone();
+        input.executable = executable_binding;
+        input.inputs = vec![bundle_binding.clone()];
+        input.request_identity = SandboxRequestIdentity::from_normalized(
+            &["/.zen-bundle/tool"],
+            digest_bytes(&[]),
+            0,
+        )
+        .unwrap();
+        input.mounts = vec![MountRule::new(
+            scope_binding.clone(),
+            "/workspace/docs/out",
+            MountAccess::ReadWrite,
+            Some(1_048_576),
+            Some(1_024),
+        )
+        .unwrap()];
+        input.process.operation = ProcessOperationKind::McpStdioServer;
+        input.process.mode = ExecutionMode::ProcessSession;
+        input.process.allow_children = true;
+        input.process_session_ttl_seconds = Some(300);
+        input.risk = RiskAssessment::new(
+            [RiskClass::WorkspaceWrite, RiskClass::ProcessExecute],
+            ["mcp.stdio.write_connect"],
+        )
+        .unwrap();
+        let plan = SandboxExecutionPlan::new(input.clone()).unwrap();
+        super::validate_workspace_projection(&plan).unwrap();
+        assert_eq!(
+            super::project_workspace_path(&plan, plan.working_directory().display_path()).unwrap(),
+            "/workspace/docs/out"
+        );
+
+        let mut non_mcp = input.clone();
+        non_mcp.process.operation = ProcessOperationKind::OpaqueShell;
+        non_mcp.tool_name = "native.shell.run".into();
+        assert!(super::validate_workspace_projection(
+            &SandboxExecutionPlan::new(non_mcp).unwrap()
+        )
+        .is_err());
+        let mut root_mount = input.clone();
+        root_mount.mounts[0] = MountRule::new(
+            scope_binding.clone(),
+            "/workspace",
+            MountAccess::ReadWrite,
+            Some(1_048_576),
+            Some(1_024),
+        )
+        .unwrap();
+        assert!(super::validate_workspace_projection(
+            &SandboxExecutionPlan::new(root_mount).unwrap()
+        )
+        .is_err());
+        let git = workspace.join(".git");
+        let git = std::fs::canonicalize(git).unwrap();
+        let mut sensitive = input.clone();
+        sensitive.working_directory = binding(&git, directory_digest(&git));
+        sensitive.mounts[0] = MountRule::new(
+            sensitive.working_directory.clone(),
+            "/workspace/.git",
+            MountAccess::ReadWrite,
+            Some(1_048_576),
+            Some(1_024),
+        )
+        .unwrap();
+        assert!(super::validate_workspace_projection(
+            &SandboxExecutionPlan::new(sensitive).unwrap()
+        )
+        .is_err());
+
+        let service = tempfile::tempdir().unwrap();
+        #[cfg(windows)]
+        protect_fixture_dacl(service.path());
+        let policy = inspect_docker_service_root_policy(service.path()).unwrap();
+        let store = DockerSnapshotStore::new(policy, 32).unwrap();
+        let approved = plan
+            .approved_resource_bindings()
+            .into_iter()
+            .cloned()
+            .collect::<Vec<_>>();
+        let snapshot = store
+            .seal_mcp_write_bundle_owned(
+                plan.execution_id(),
+                Some(&bundle_binding),
+                &bundle,
+                &approved,
+                plan.resources().max_input_bytes(),
+                "service-a",
+                BackendGeneration::new(7).unwrap(),
+            )
+            .unwrap();
+        assert!(snapshot.root().join("tool").is_file());
+        assert!(!snapshot.root().join("docs").exists());
+        assert!(!snapshot.root().join(".git").exists());
+        assert_eq!(snapshot.bindings().len(), approved.len());
+        let request_for_evidence = SandboxPrepareRequest::new(
+            SandboxLeaseId::parse("00000000-0000-4000-8000-000000000002").unwrap(),
+            LeaseNonce::parse("0123456789abcdef0123456789abcdef").unwrap(),
+            LeaseOwnerToken::parse("fedcba9876543210fedcba9876543210").unwrap(),
+        );
+        zen_agent_domain::PreparedSandboxEvidence::new(
+            &plan,
+            &attestation(),
+            request_for_evidence,
+            SandboxArtifactIdentity::parse(format!("docker-container:v1:{}", "a".repeat(64)))
+                .unwrap(),
+            Vec::new(),
+            snapshot.bindings().to_vec(),
+        )
+        .unwrap();
+
+        let control_root = snapshot.control_mounts()[0]
+            .host_path()
+            .parent()
+            .unwrap()
+            .to_path_buf();
+        let profile = crate::sandbox::docker::spec::test_docker_profile();
+        let config_root = service.path().join("docker-control-config");
+        let lease_id = "00000000-0000-4000-8000-000000000002";
+        let spec_input = DockerPreparedSpecInput::new(
+            plan.execution_id().to_string(),
+            lease_id.to_owned(),
+            digest_bytes(b"owner-token"),
+            digest_bytes(b"nonce"),
+            plan.execution_plan_digest().clone(),
+            7,
+            "service-a",
+            snapshot.root(),
+            snapshot.root(),
+            &control_root,
+            plan.process().allow_children,
+        )
+        .unwrap()
+        .with_resource_limits(plan.resources().clone())
+        .unwrap()
+        .with_mcp_write_mount(&scope, "/workspace/docs/out")
+        .unwrap();
+        assert!(spec_input
+            .clone()
+            .with_mcp_write_mount(&scope, "/workspace")
+            .is_err());
+        assert!(spec_input
+            .clone()
+            .with_mcp_write_mount(&scope, "/workspace/.git")
+            .is_err());
+        let invocation =
+            super::build_docker_create_invocation(&profile, &config_root, &spec_input).unwrap();
+        let argv = invocation.argv();
+        let write_mount = argv
+            .iter()
+            .find(|arg| arg.contains("target=/workspace/docs/out"))
+            .expect("writable mutation scope mount");
+        assert!(!write_mount.contains("readonly"));
+        assert!(!argv
+            .iter()
+            .any(|arg| arg == "--mount=type=bind,source=/workspace,target=/workspace,readonly"
+                || arg.contains("target=/workspace,readonly")
+                || arg.ends_with("target=/workspace")));
+        assert!(argv.iter().any(|arg| arg == "--network=none"));
+        assert!(argv.iter().any(|arg| {
+            arg.contains("target=/.zen-bundle") && arg.contains("readonly")
+        }));
+
+        let limits = plan.resources();
+        let tmpfs = serde_json::json!({
+            "/tmp": format!(
+                "rw,noexec,nosuid,nodev,size={},nr_inodes={}",
+                limits.tmpfs_bytes(),
+                profile.inode_limits.tmpfs
+            ),
+            "/scratch": format!(
+                "rw,noexec,nosuid,nodev,size={},nr_inodes={}",
+                limits.scratch_bytes(),
+                profile.inode_limits.scratch
+            ),
+            "/output": format!(
+                "rw,noexec,nosuid,nodev,size={},nr_inodes={}",
+                limits.output_root_bytes(),
+                profile.inode_limits.output
+            ),
+        });
+        let bind_source = crate::sandbox::docker::spec::docker_bind_source;
+        let mounts = serde_json::json!([
+            {
+                "Type": "bind",
+                "Source": bind_source(snapshot.root()).unwrap(),
+                "Destination": "/.zen-bundle",
+                "RW": false
+            },
+            {
+                "Type": "bind",
+                "Source": bind_source(&control_root.join("hosts")).unwrap(),
+                "Destination": "/etc/hosts",
+                "RW": false
+            },
+            {
+                "Type": "bind",
+                "Source": bind_source(&control_root.join("hostname")).unwrap(),
+                "Destination": "/etc/hostname",
+                "RW": false
+            },
+            {
+                "Type": "bind",
+                "Source": bind_source(&control_root.join("resolv.conf")).unwrap(),
+                "Destination": "/etc/resolv.conf",
+                "RW": false
+            },
+            {
+                "Type": "bind",
+                "Source": bind_source(&scope).unwrap(),
+                "Destination": "/workspace/docs/out",
+                "RW": true
+            }
+        ]);
+        let container_id = "e".repeat(64);
+        let wire = serde_json::json!({
+            "Id": container_id,
+            "State": {"Running": false},
+            "Image": profile.image_identity.config_digest,
+            "Path": crate::sandbox::docker::spec::INIT_PATH,
+            "Args": ["--protocol", "v1"],
+            "Config": {
+                "User": format!("{}:{}", profile.container_identity.uid, profile.container_identity.gid),
+                "Env": ["PATH="],
+                "Entrypoint": [crate::sandbox::docker::spec::INIT_PATH],
+                "Healthcheck": null,
+                "Volumes": null,
+                "Labels": spec_input.labels()
+            },
+            "HostConfig": {
+                "ReadonlyRootfs": true,
+                "NetworkMode": "none",
+                "IpcMode": "none",
+                "PidsLimit": spec_input.container_pids_limit(limits) as i64,
+                "Memory": limits.memory_bytes() as i64,
+                "MemorySwap": limits.memory_bytes() as i64,
+                "NanoCpus": i64::from(limits.cpu_millis()) * 1_000_000,
+                "CapDrop": ["ALL"],
+                "SecurityOpt": ["no-new-privileges"],
+                "Tmpfs": tmpfs
+            },
+            "Mounts": mounts
+        });
+        super::super::verify_docker_prepared_inspect(
+            &serde_json::to_vec(&wire).unwrap(),
+            &container_id,
+            &profile,
+            &spec_input,
+        )
+        .unwrap();
+        let mut wrong = wire.clone();
+        wrong["Mounts"][4]["Destination"] = serde_json::json!("/workspace");
+        assert!(super::super::verify_docker_prepared_inspect(
+            &serde_json::to_vec(&wrong).unwrap(),
+            &container_id,
+            &profile,
+            &spec_input
+        )
+        .is_err());
+        let mut read_only = wire;
+        read_only["Mounts"][4]["RW"] = serde_json::json!(false);
+        assert!(super::super::verify_docker_prepared_inspect(
+            &serde_json::to_vec(&read_only).unwrap(),
+            &container_id,
+            &profile,
+            &spec_input
+        )
+        .is_err());
+    }
+
     fn limits() -> ResourceLimits {
         ResourceLimits::new(
             1_000,
@@ -1129,8 +1514,10 @@ pub(super) mod test_support {
     }
 
     fn binding(path: &std::path::Path, digest: SecurityDigest) -> ResourceBinding {
+        let display = path.to_string_lossy().replace('\\', "/");
+        let display = display.strip_prefix("//?/").unwrap_or(&display).to_owned();
         ResourceBinding::new(
-            path.to_string_lossy().replace('\\', "/"),
+            display,
             ResourceIdentity::snapshot(digest).unwrap(),
         )
         .unwrap()

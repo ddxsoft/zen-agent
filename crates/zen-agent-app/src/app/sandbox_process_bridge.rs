@@ -107,6 +107,7 @@ struct McpProcessSessionEntry {
     framing: zen_agent_adapters::McpStdioFraming,
     pending_bytes: Vec<u8>,
     tools: Option<Vec<zen_agent_domain::ToolSpec>>,
+    raw_tools: Option<Vec<zen_agent_ports::McpToolDescriptor>>,
 }
 
 impl McpProcessSessionEntry {
@@ -443,6 +444,7 @@ impl SandboxProcessBridge {
             framing: zen_agent_adapters::McpStdioFraming::new(),
             pending_bytes: Vec::new(),
             tools: None,
+            raw_tools: None,
         };
         let binding = entry.binding();
         let deadline = binding.lease_expires_at;
@@ -674,6 +676,7 @@ impl SandboxProcessBridge {
                     }
                 }
             }
+            let raw_tools = descriptors.clone();
             let conflicts = retain_stdio_catalog_descriptors(
                 config,
                 &mut descriptors,
@@ -695,12 +698,28 @@ impl SandboxProcessBridge {
                     resources: vec![],
                 })?;
             let mut tools = catalog.source.tools;
+            let expected_config_digest = crate::mcp::operator::digest_mcp_config(config);
+            let expected_scope = config.mutation_scope.as_deref().unwrap_or("");
+            let now = time::OffsetDateTime::now_utc();
             for tool in &mut tools {
                 tool.backend = zen_agent_domain::ToolBackend::McpStdio;
-                tool.max_result_bytes = Some(config.max_response_bytes as usize);
+                let grant_cap = active_grants
+                    .iter()
+                    .find(|grant| {
+                        grant.risk_class() == zen_agent_domain::McpToolRiskClass::WriteWorkspace
+                            && grant.normalized_tool_name() == tool.name
+                            && grant.is_active_for(now, &expected_config_digest, expected_scope)
+                    })
+                    .and_then(|grant| grant.max_output_bytes())
+                    .map(|bytes| bytes as u64);
+                let cap = grant_cap
+                    .map(|bytes| bytes.min(config.max_response_bytes))
+                    .unwrap_or(config.max_response_bytes);
+                tool.max_result_bytes = Some(cap as usize);
             }
             promote_granted_stdio_write_tools(&mut tools);
             entry.tools = Some(tools);
+            entry.raw_tools = Some(raw_tools);
             Ok(conflicts)
         }
         .await;
@@ -709,6 +728,26 @@ impl SandboxProcessBridge {
                 .await?;
         }
         result
+    }
+
+    pub(crate) async fn mcp_stdio_raw_catalog(
+        &self,
+        context: &McpProcessSessionContext,
+        binding: &McpProcessSessionBinding,
+    ) -> anyhow::Result<Option<Vec<zen_agent_ports::McpToolDescriptor>>> {
+        let entry = self
+            .mcp_sessions
+            .lock()
+            .await
+            .get(context)
+            .cloned()
+            .ok_or_else(session_not_found)?;
+        let entry = entry.lock().await;
+        anyhow::ensure!(
+            entry.matches(context, binding) && !entry.closing,
+            "mcp.stdio.binding_mismatch"
+        );
+        Ok(entry.raw_tools.clone())
     }
 
     pub(crate) async fn ready_mcp_stdio_tools(
@@ -751,12 +790,14 @@ impl SandboxProcessBridge {
         config: &crate::mcp::operator::McpOperatorConfigInput,
     ) -> anyhow::Result<ToolExecutionResult> {
         let tools = self.ready_mcp_stdio_tools(context, digest).await?;
-        anyhow::ensure!(
-            tools
-                .iter()
-                .any(|tool| tool.name == format!("mcp.{}.{}", context.server_id, raw_name)),
-            "mcp.stdio.session_context_required"
-        );
+        let tool = tools
+            .iter()
+            .find(|tool| tool.name == format!("mcp.{}.{}", context.server_id, raw_name))
+            .ok_or_else(|| anyhow::anyhow!("mcp.stdio.session_context_required"))?;
+        let max_result_bytes = tool
+            .max_result_bytes
+            .unwrap_or(config.max_response_bytes as usize)
+            .min(config.max_response_bytes as usize) as u64;
         let entry = self
             .mcp_sessions
             .lock()
@@ -775,7 +816,7 @@ impl SandboxProcessBridge {
                 serde_json::json!({"name":raw_name,"arguments":arguments}),
                 vec![],
                 config.tool_execution_timeout_secs,
-                config.max_response_bytes,
+                max_result_bytes,
             )
             .await;
         drop(entry);
@@ -787,21 +828,24 @@ impl SandboxProcessBridge {
                         server_id: context.server_id.clone(),
                         raw_tool_name: raw_name.into(),
                         input_json: input_json.into(),
-                        max_result_bytes: config.max_response_bytes as usize,
+                        max_result_bytes: max_result_bytes as usize,
                     },
                 )?;
+                let redacted_output = zen_agent_domain::redact_credential_text(&output.output_json);
+                let result_value =
+                    serde_json::from_str::<serde_json::Value>(&redacted_output)
+                        .unwrap_or(serde_json::Value::String(redacted_output));
                 let final_json = serde_json::json!({
                     "contract_kind": "mcp_tool_execution_result",
                     "transport": "stdio",
                     "server_id": context.server_id,
                     "raw_tool_name": raw_name,
-                    "result": serde_json::from_str::<serde_json::Value>(&output.output_json)?,
+                    "content_trust": "untrusted_external_tool_output",
+                    "result": result_value,
                 })
                 .to_string();
-                let (final_json, _, _, _) = zen_agent_adapters::bound_mcp_json_output(
-                    final_json,
-                    config.max_response_bytes as usize,
-                )?;
+                let (final_json, _, _, _) =
+                    zen_agent_adapters::bound_mcp_json_output(final_json, max_result_bytes as usize)?;
                 if output.is_error {
                     Ok(ToolExecutionResult::failed_with_evidence(
                         "mcp.tool.remote_error",

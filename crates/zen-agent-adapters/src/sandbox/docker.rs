@@ -9,10 +9,11 @@ use sha2::{Digest, Sha256};
 use zen_agent_core::DockerSandboxProfileConfig;
 use zen_agent_domain::{
     BackendGeneration, BackendHealth, BackendKind, BoundedStdioExchange, BoundedStdioReply,
-    CapabilitySet, EnvironmentPolicy, ProcessSessionHandle, ProcessSessionId, ReconcileOutcome,
-    ReconcileRequest, SandboxAttestation, SandboxErrorCode, SandboxExecRequest, SandboxExecResult,
-    SandboxExecutionPlan, SandboxLease, SandboxLeaseState, SandboxPrepareRequest,
-    SandboxProbeRequest, SandboxRuntimeError, SandboxTermination, SecurityDigest,
+    CapabilitySet, EnvironmentPolicy, ProcessOperationKind, ProcessSessionHandle, ProcessSessionId,
+    ReconcileOutcome, ReconcileRequest, RiskClass, SandboxAttestation, SandboxErrorCode,
+    SandboxExecRequest, SandboxExecResult, SandboxExecutionPlan, SandboxLease, SandboxLeaseState,
+    SandboxPrepareRequest, SandboxProbeRequest, SandboxRuntimeError, SandboxTermination,
+    SecurityDigest,
 };
 use zen_agent_sandbox_protocol::{Frame, ProtocolLimits};
 
@@ -711,23 +712,48 @@ where
             .into_iter()
             .cloned()
             .collect::<Vec<_>>();
-        let snapshot = snapshot_store.seal_plan_bindings_owned(
-            plan.execution_id(),
-            plan.authorization_root(),
-            &approved,
-            if plan.process().operation == zen_agent_domain::ProcessOperationKind::ReadonlyGitQuery
-            {
-                crate::tools::READONLY_GIT_EXECUTION_VIEW_BYTES
-            } else if plan.process().operation
-                == zen_agent_domain::ProcessOperationKind::DocumentRender
-            {
-                zen_agent_domain::document_delivery::DOCUMENT_EXECUTION_VIEW_MAX
-            } else {
-                plan.resources().max_input_bytes()
-            },
-            &self.service_instance,
-            self.generation,
-        )?;
+        let snapshot = if plan.process().operation == ProcessOperationKind::McpStdioServer
+            && plan.risk().classes().contains(&RiskClass::WorkspaceWrite)
+        {
+            let capability =
+                || SandboxRuntimeError::from_code(SandboxErrorCode::CapabilityMismatch);
+            let executable = std::fs::canonicalize(plan.executable().display_path())
+                .map_err(|_| capability())?;
+            let bundle_source = executable
+                .parent()
+                .ok_or_else(capability)?
+                .to_path_buf();
+            let bundle_binding = plan.inputs().iter().find(|binding| {
+                std::fs::canonicalize(binding.display_path())
+                    .ok()
+                    .as_deref()
+                    == Some(bundle_source.as_path())
+            });
+            snapshot_store.seal_mcp_write_bundle_owned(
+                plan.execution_id(),
+                bundle_binding,
+                &bundle_source,
+                &approved,
+                plan.resources().max_input_bytes(),
+                &self.service_instance,
+                self.generation,
+            )?
+        } else {
+            snapshot_store.seal_plan_bindings_owned(
+                plan.execution_id(),
+                plan.authorization_root(),
+                &approved,
+                if plan.process().operation == ProcessOperationKind::ReadonlyGitQuery {
+                    crate::tools::READONLY_GIT_EXECUTION_VIEW_BYTES
+                } else if plan.process().operation == ProcessOperationKind::DocumentRender {
+                    zen_agent_domain::document_delivery::DOCUMENT_EXECUTION_VIEW_MAX
+                } else {
+                    plan.resources().max_input_bytes()
+                },
+                &self.service_instance,
+                self.generation,
+            )?
+        };
         let docker_config_root = self.service_root.root.join("docker-control-config");
         let result = prepare_stopped_docker_container(
             &self.config,

@@ -98,6 +98,12 @@ impl DockerCreateRecoveryIdentity {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct DockerWriteMount {
+    source: PathBuf,
+    target: String,
+}
+
 #[derive(Debug, Clone)]
 pub struct DockerPreparedSpecInput {
     execution_id: String,
@@ -116,6 +122,7 @@ pub struct DockerPreparedSpecInput {
     document_render: bool,
     resource_limits: Option<ResourceLimits>,
     output_bind: Option<PathBuf>,
+    mcp_write_mount: Option<DockerWriteMount>,
 }
 
 impl DockerPreparedSpecInput {
@@ -175,6 +182,7 @@ impl DockerPreparedSpecInput {
             document_render: false,
             resource_limits: None,
             output_bind: None,
+            mcp_write_mount: None,
         })
     }
 
@@ -227,8 +235,10 @@ impl DockerPreparedSpecInput {
         self.document_render = true;
         Ok(self)
     }
-    pub(crate) fn workspace_target(&self) -> &'static str {
-        if self.document_render {
+    pub(crate) fn workspace_target(&self) -> &str {
+        if let Some(target) = self.mcp_write_mount_target() {
+            target
+        } else if self.document_render {
             "/input"
         } else {
             "/workspace"
@@ -313,6 +323,63 @@ impl DockerPreparedSpecInput {
         self.allow_children
     }
 
+    pub(crate) fn with_mcp_write_mount(
+        mut self,
+        source: &Path,
+        target: &str,
+    ) -> Result<Self, SandboxRuntimeError> {
+        let scope = target
+            .strip_prefix("/workspace/")
+            .ok_or_else(capability_mismatch)?;
+        if scope.is_empty()
+            || zen_agent_domain::normalize_mcp_mutation_scope(scope).ok().as_deref() != Some(scope)
+        {
+            return Err(capability_mismatch());
+        }
+        let source = std::fs::canonicalize(source).map_err(|_| capability_mismatch())?;
+        let metadata = std::fs::symlink_metadata(&source).map_err(|_| capability_mismatch())?;
+        if !metadata.is_dir() || metadata.file_type().is_symlink() || !safe_mount_root(&source) {
+            return Err(capability_mismatch());
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt;
+            if metadata.file_attributes() & 0x400 != 0 {
+                return Err(capability_mismatch());
+            }
+        }
+        let snapshot_root =
+            std::fs::canonicalize(&self.snapshot_root).map_err(|_| capability_mismatch())?;
+        if source == snapshot_root
+            || source.starts_with(&snapshot_root)
+            || snapshot_root.starts_with(&source)
+        {
+            return Err(capability_mismatch());
+        }
+        self.workspace_root = source.clone();
+        self.mcp_write_mount = Some(DockerWriteMount {
+            source,
+            target: target.to_owned(),
+        });
+        Ok(self)
+    }
+
+    fn mcp_write_mount(&self) -> Option<&DockerWriteMount> {
+        self.mcp_write_mount.as_ref()
+    }
+
+    pub(crate) fn mcp_write_mount_source(&self) -> Option<&Path> {
+        self.mcp_write_mount
+            .as_ref()
+            .map(|mount| mount.source.as_path())
+    }
+
+    pub(crate) fn mcp_write_mount_target(&self) -> Option<&str> {
+        self.mcp_write_mount
+            .as_ref()
+            .map(|mount| mount.target.as_str())
+    }
+
     /// The fixed Git worker never forks. Its approved task budget also covers
     /// the init's blocking I/O threads, which count against the pids cgroup.
     /// Keep the legacy closed-process cap for other workload contracts.
@@ -366,6 +433,11 @@ pub fn build_docker_create_invocation(
             config.inode_limits.output
         )
     };
+    let workspace_mount = if let Some(mount) = input.mcp_write_mount() {
+        bind_mount_writable(&mount.source, &mount.target)?
+    } else {
+        bind_mount(&input.workspace_root, input.workspace_target())?
+    };
     let mut argv = vec![
         "--host".to_owned(),
         config.control.endpoint.clone(),
@@ -400,7 +472,7 @@ pub fn build_docker_create_invocation(
             config.inode_limits.scratch
         ),
         output_mount,
-        bind_mount(&input.workspace_root, input.workspace_target())?,
+        workspace_mount,
         bind_mount(&input.bundle_root, "/.zen-bundle")?,
         bind_mount(&input.control_root.join("hosts"), "/etc/hosts")?,
         bind_mount(&input.control_root.join("hostname"), "/etc/hostname")?,
@@ -469,6 +541,121 @@ fn safe_mount_root(path: &Path) -> bool {
 
 fn capability_mismatch() -> SandboxRuntimeError {
     SandboxRuntimeError::from_code(SandboxErrorCode::CapabilityMismatch)
+}
+
+#[cfg(test)]
+pub(crate) fn test_docker_profile() -> DockerSandboxProfileConfig {
+    use std::collections::BTreeSet;
+    use zen_agent_core::{
+        DockerContainerIdentityProfileConfig, DockerControlProfileConfig, DockerDaemonProfile,
+        DockerImageIdentityProfileConfig, DockerInodeLimitProfileConfig, DockerPullPolicyProfile,
+        NetworkProfile, WorkspaceMountProfile,
+    };
+    DockerSandboxProfileConfig {
+        enabled: true,
+        image: format!("agentos/runner@sha256:{}", "a".repeat(64)),
+        pull_policy: DockerPullPolicyProfile::Never,
+        daemon: DockerDaemonProfile::LocalOnly,
+        workspace_mount: WorkspaceMountProfile::Policy,
+        read_only_rootfs: true,
+        network: NetworkProfile::None,
+        memory_mb: 512,
+        cpu_millis: 1_000,
+        pids_limit: 32,
+        tmpfs_mb: 64,
+        writable_layer_mb: 64,
+        scratch_mb: 8,
+        output_mb: 4,
+        timeout_seconds: 120,
+        max_input_bytes: 1_048_576,
+        max_output_bytes: 65_536,
+        cap_drop_all: true,
+        no_new_privileges: true,
+        run_as_non_root: true,
+        control: DockerControlProfileConfig {
+            cli_path: std::env::current_exe()
+                .unwrap()
+                .to_string_lossy()
+                .into_owned(),
+            cli_trust_root: std::env::current_exe()
+                .unwrap()
+                .parent()
+                .unwrap()
+                .to_string_lossy()
+                .into_owned(),
+            allowed_cli_owners: BTreeSet::from(["operator-owner".to_owned()]),
+            allowed_cli_write_principals: BTreeSet::from(["operator-owner".to_owned()]),
+            allowed_cli_versions: BTreeSet::from(["27.3.1".to_owned()]),
+            cli_sha256: None,
+            endpoint: "unix:///var/run/docker.sock".to_owned(),
+            allowed_endpoint_owners: BTreeSet::from(["0:0:0660".to_owned()]),
+            windows_pipe_servers: Vec::new(),
+            control_timeout_seconds: 15,
+        },
+        image_identity: DockerImageIdentityProfileConfig {
+            platform: "linux/amd64".to_owned(),
+            index_digest: None,
+            manifest_digest: format!("sha256:{}", "a".repeat(64)),
+            config_digest: format!("sha256:{}", "c".repeat(64)),
+            metadata_path: std::env::temp_dir()
+                .join("zen-agent-docker-test-identity.json")
+                .to_string_lossy()
+                .into_owned(),
+            metadata_sha256: "d".repeat(64),
+        },
+        container_identity: DockerContainerIdentityProfileConfig {
+            uid: 65_532,
+            gid: 65_532,
+        },
+        inode_limits: DockerInodeLimitProfileConfig {
+            tmpfs: 4_096,
+            scratch: 2_048,
+            output: 1_024,
+        },
+        snapshot_max_entries: 10_000,
+    }
+}
+
+#[cfg(test)]
+mod mcp_write_spec_tests {
+    use super::*;
+
+    #[test]
+    fn mcp_write_mount_accepts_only_closed_scope_and_emits_writable_bind_without_workspace_root() {
+        let fixture =
+            crate::sandbox::docker::prepare::test_support::prepared_process_session_fixture();
+        let scope_dir = tempfile::tempdir().unwrap();
+        let scope = std::fs::canonicalize(scope_dir.path()).unwrap();
+        let input = fixture
+            .prepared
+            .spec_input()
+            .clone()
+            .with_mcp_write_mount(&scope, "/workspace/docs/out")
+            .unwrap();
+        assert_eq!(input.workspace_root(), scope);
+        assert_eq!(input.workspace_target(), "/workspace/docs/out");
+        assert!(input
+            .clone()
+            .with_mcp_write_mount(&scope, "/workspace")
+            .is_err());
+        assert!(input
+            .clone()
+            .with_mcp_write_mount(&scope, "/workspace/.git")
+            .is_err());
+        let invocation = build_docker_create_invocation(
+            &test_docker_profile(),
+            &fixture._service.path().join("docker-control-config"),
+            &input,
+        )
+        .unwrap();
+        let argv = invocation.argv();
+        assert!(argv.iter().any(|arg| {
+            arg.contains("target=/workspace/docs/out") && !arg.contains("readonly")
+        }));
+        assert!(!argv
+            .iter()
+            .any(|arg| arg.contains("target=/workspace,readonly") || arg.ends_with("target=/workspace")));
+    }
 }
 
 #[cfg(all(test, windows))]

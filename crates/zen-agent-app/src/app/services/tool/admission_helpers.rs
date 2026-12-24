@@ -380,6 +380,10 @@ pub(crate) struct McpMutationExecutionAuditContext {
     pub(crate) preview_summary_json: String,
     pub(crate) input_digest: String,
     pub(crate) rollback_hint: Option<String>,
+    pub(crate) mutation_scope: Option<String>,
+    pub(crate) config_digest: Option<String>,
+    pub(crate) policy_revision: Option<String>,
+    pub(crate) approval_scope: Option<String>,
 }
 
 pub(crate) fn is_mcp_mutation_tool(tool: &ToolSpec) -> bool {
@@ -424,6 +428,11 @@ pub(crate) fn build_mcp_mutation_audit_input(
         original_bytes: None,
         returned_bytes: None,
         truncated: None,
+        mutation_scope: audit.mutation_scope.clone(),
+        config_digest: audit.config_digest.clone(),
+        policy_revision: audit.policy_revision.clone(),
+        approval_scope: audit.approval_scope.clone(),
+        result_summary: None,
     })
 }
 

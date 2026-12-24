@@ -18,6 +18,39 @@ pub struct McpMutationAuditInput {
     pub original_bytes: Option<u64>,
     pub returned_bytes: Option<u64>,
     pub truncated: Option<bool>,
+    pub mutation_scope: Option<String>,
+    pub config_digest: Option<String>,
+    pub policy_revision: Option<String>,
+    pub approval_scope: Option<String>,
+    pub result_summary: Option<String>,
+}
+
+fn bounded_redacted_text(text: &str, max_bytes: usize) -> String {
+    let redacted = zen_agent_domain::redact_credential_text(text);
+    if redacted.len() <= max_bytes {
+        return redacted;
+    }
+    const SUFFIX: &str = "[truncated]";
+    let limit = max_bytes.saturating_sub(SUFFIX.len());
+    let mut end = limit.min(redacted.len());
+    while end > 0 && !redacted.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}{SUFFIX}", &redacted[..end])
+}
+
+fn raw_tool_name_from_normalized(normalized_tool_name: &str) -> Option<String> {
+    normalized_tool_name
+        .strip_prefix("mcp.")
+        .and_then(|rest| rest.split_once('.'))
+        .map(|(_, raw)| raw.to_owned())
+}
+
+fn server_id_from_normalized(normalized_tool_name: &str) -> Option<String> {
+    normalized_tool_name
+        .strip_prefix("mcp.")
+        .and_then(|rest| rest.split_once('.'))
+        .map(|(server, _)| server.to_owned())
 }
 
 pub fn mcp_mutation_risk_class(permission_level: ToolPermissionLevel) -> &'static str {
@@ -54,6 +87,21 @@ pub fn extract_mcp_mutation_scope_summary(summary_json: &str) -> String {
 }
 
 pub fn build_mcp_mutation_audit_output_json(input: McpMutationAuditInput) -> Result<String> {
+    let raw_tool_name = raw_tool_name_from_normalized(&input.normalized_tool_name);
+    let server_id = input
+        .server_id
+        .clone()
+        .or_else(|| server_id_from_normalized(&input.normalized_tool_name));
+    let rollback_hint = input
+        .rollback_hint
+        .clone()
+        .or_else(|| {
+            input
+                .mutation_scope
+                .as_ref()
+                .map(|scope| format!("Inspect workspace diff / restore under {scope}"))
+        })
+        .map(|hint| bounded_redacted_text(&hint, 512));
     Ok(json!({
         "contract_kind": "mcp_mutation_outcome",
         "approval_request_id": input.approval_request_id,
@@ -61,15 +109,22 @@ pub fn build_mcp_mutation_audit_output_json(input: McpMutationAuditInput) -> Res
         "risk_class": input.risk_class,
         "scope_summary": input.scope_summary,
         "result_category": input.result_category,
-        "rollback_hint": input.rollback_hint,
+        "rollback_hint": rollback_hint,
         "normalized_tool_name": input.normalized_tool_name,
-        "server_id": input.server_id,
+        "server_id": server_id,
+        "raw_tool_name": raw_tool_name,
+        "mutation_scope": input.mutation_scope,
+        "config_digest": input.config_digest,
+        "policy_revision": input.policy_revision,
+        "approval_scope": input.approval_scope,
         "input_digest": input.input_digest,
         "reason_code": input.reason_code,
-        "message": input.message,
+        "message": input.message.as_deref().map(|message| bounded_redacted_text(message, 2_048)),
+        "result_summary": input.result_summary.as_deref().map(|summary| bounded_redacted_text(summary, 2_048)),
         "original_bytes": input.original_bytes,
         "returned_bytes": input.returned_bytes,
         "truncated": input.truncated,
+        "content_trust": "untrusted_external_tool_output",
         "redaction_marker": "mcp_mutation_audit_v0.9.2_m3",
     })
     .to_string())
@@ -117,6 +172,13 @@ pub fn project_mcp_mutation_success_output(
     input.truncated = executor
         .get("truncated")
         .and_then(serde_json::Value::as_bool);
+    let result_candidate = executor
+        .get("result")
+        .or_else(|| executor.get("output_json"))
+        .unwrap_or(&executor);
+    if let Ok(result_text) = serde_json::to_string(result_candidate) {
+        input.result_summary = Some(bounded_redacted_text(&result_text, 2_048));
+    }
     input.result_category = "succeeded".to_owned();
     build_mcp_mutation_audit_output_json(input)
 }
@@ -126,10 +188,12 @@ pub fn project_mcp_mutation_failure_output(
     reason_code: &str,
     message: &str,
 ) -> Result<String> {
+    let safe_message = bounded_redacted_text(message, 2_048);
     build_mcp_mutation_audit_output_json(McpMutationAuditInput {
         result_category: "failed".to_owned(),
         reason_code: Some(reason_code.to_owned()),
-        message: Some(message.to_owned()),
+        message: Some(safe_message.clone()),
+        result_summary: Some(safe_message),
         ..audit_input
     })
 }
@@ -155,11 +219,97 @@ mod tests {
             original_bytes: Some(12),
             returned_bytes: Some(12),
             truncated: Some(false),
+            mutation_scope: Some("docs/out".to_owned()),
+            config_digest: Some("sha256:config".to_owned()),
+            policy_revision: Some("v0.32.0-mcp-stdio-write".to_owned()),
+            approval_scope: Some("once".to_owned()),
+            result_summary: Some("status=ok".to_owned()),
         })?;
 
         assert!(output.contains("\"contract_kind\":\"mcp_mutation_outcome\""));
+        assert!(output.contains("\"mutation_scope\":\"docs/out\""));
+        assert!(output.contains("\"config_digest\":\"sha256:config\""));
+        assert!(output.contains("\"policy_revision\":\"v0.32.0-mcp-stdio-write\""));
+        assert!(output.contains("\"approval_scope\":\"once\""));
+        assert!(output.contains("\"content_trust\":\"untrusted_external_tool_output\""));
         assert!(!output.contains("output_json"));
         assert!(!output.contains("ACCESS_TOKEN_M3_SENTINEL"));
+        Ok(())
+    }
+
+    #[test]
+    fn mcp_mutation_projection_emits_redacted_write_fields_and_bounded_result() -> Result<()> {
+        let base = McpMutationAuditInput {
+            approval_request_id: Some("approval-1".to_owned()),
+            approval_binding_digest: "sha256:abc".to_owned(),
+            risk_class: "write_workspace".to_owned(),
+            scope_summary: "unknown".to_owned(),
+            result_category: String::new(),
+            rollback_hint: None,
+            normalized_tool_name: "mcp.writer.write_doc".to_owned(),
+            server_id: Some("writer".to_owned()),
+            input_digest: Some("sha256:def".to_owned()),
+            reason_code: None,
+            message: None,
+            original_bytes: Some(64),
+            returned_bytes: Some(32),
+            truncated: Some(false),
+            mutation_scope: Some("docs/out".to_owned()),
+            config_digest: Some("sha256:config".to_owned()),
+            policy_revision: Some("v0.32.0-mcp-stdio-write".to_owned()),
+            approval_scope: Some("once".to_owned()),
+            result_summary: None,
+        };
+        let executor = serde_json::json!({
+            "contract_kind": "mcp_tool_execution_result",
+            "server_id": "writer",
+            "raw_tool_name": "write_doc",
+            "result": {
+                "content": [{
+                    "type": "text",
+                    "text": "ghp_abcdefghijklmnopqrstuvwxyz0123456789 sk-live-secret Bearer bearer.secret.value"
+                }]
+            }
+        })
+        .to_string();
+        let output = project_mcp_mutation_success_output(&executor, base.clone())?;
+        let value: serde_json::Value = serde_json::from_str(&output)?;
+        assert_eq!(value["contract_kind"], "mcp_mutation_outcome");
+        assert_eq!(value["server_id"], "writer");
+        assert_eq!(value["raw_tool_name"], "write_doc");
+        assert_eq!(value["mutation_scope"], "docs/out");
+        assert_eq!(value["config_digest"], "sha256:config");
+        assert_eq!(value["policy_revision"], "v0.32.0-mcp-stdio-write");
+        assert_eq!(value["approval_scope"], "once");
+        assert_eq!(value["content_trust"], "untrusted_external_tool_output");
+        assert_eq!(
+            value["rollback_hint"],
+            "Inspect workspace diff / restore under docs/out"
+        );
+        let summary = value["result_summary"].as_str().unwrap_or_default();
+        assert!(summary.len() <= 2_048);
+        for secret in [
+            "ghp_abcdefghijklmnopqrstuvwxyz0123456789",
+            "sk-live-secret",
+            "bearer.secret.value",
+            "input_json",
+        ] {
+            assert!(!output.contains(secret), "audit leaked {secret}: {output}");
+        }
+
+        let failure = project_mcp_mutation_failure_output(
+            base,
+            "mcp.tool.remote_error",
+            "failed with Bearer bearer.secret.value and sk-live-secret",
+        )?;
+        let failure_value: serde_json::Value = serde_json::from_str(&failure)?;
+        assert_eq!(failure_value["result_category"], "failed");
+        assert_eq!(
+            failure_value["content_trust"],
+            "untrusted_external_tool_output"
+        );
+        assert!(!failure.contains("bearer.secret.value"));
+        assert!(!failure.contains("sk-live-secret"));
         Ok(())
     }
 }

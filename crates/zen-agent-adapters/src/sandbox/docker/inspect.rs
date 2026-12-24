@@ -121,10 +121,6 @@ pub fn verify_docker_prepared_inspect(
     ]);
     let mut expected_mounts = BTreeMap::from([
         (
-            input.workspace_target().to_owned(),
-            docker_bind_source(input.workspace_root()).map_err(|_| capability_mismatch())?,
-        ),
-        (
             "/.zen-bundle".to_owned(),
             docker_bind_source(input.bundle_root()).map_err(|_| capability_mismatch())?,
         ),
@@ -144,6 +140,23 @@ pub fn verify_docker_prepared_inspect(
                 .map_err(|_| capability_mismatch())?,
         ),
     ]);
+    if let (Some(source), Some(target)) = (
+        input.mcp_write_mount_source(),
+        input.mcp_write_mount_target(),
+    ) {
+        expected_mounts.insert(
+            target.to_owned(),
+            docker_bind_source(source).map_err(|_| capability_mismatch())?,
+        );
+    } else {
+        expected_mounts.insert(
+            input.workspace_target().to_owned(),
+            docker_bind_source(input.workspace_root()).map_err(|_| capability_mismatch())?,
+        );
+    }
+    if input.mcp_write_mount_target().is_some() {
+        expected_mounts.remove("/workspace");
+    }
     if let Some(output) = input.output_bind() {
         expected_mounts.insert(
             "/output".to_owned(),
@@ -160,24 +173,26 @@ pub fn verify_docker_prepared_inspect(
         );
     }
     let mut mounts = BTreeMap::new();
-    let mut output_writable = false;
+    let mut writable_mounts = BTreeSet::new();
     for mount in wire.mounts {
         if mount.kind != "bind" {
             return Err(capability_mismatch());
         }
-        if mount.destination == "/output" {
-            if !mount.read_write || output_writable {
+        if mount.read_write {
+            let allowed = mount.destination == "/output"
+                || input.mcp_write_mount_target() == Some(mount.destination.as_str());
+            if !allowed || !writable_mounts.insert(mount.destination.clone()) {
                 return Err(capability_mismatch());
             }
-            output_writable = true;
-        } else if mount.read_write {
-            return Err(capability_mismatch());
         }
         if mounts.insert(mount.destination, mount.source).is_some() {
             return Err(capability_mismatch());
         }
     }
-    if input.output_bind().is_some() != output_writable
+    if input.output_bind().is_some() != writable_mounts.contains("/output")
+        || input
+            .mcp_write_mount_target()
+            .is_some_and(|target| !writable_mounts.contains(target))
         || wire.id != expected_id
         || wire.state.running
         || wire.image != profile.image_identity.config_digest
@@ -245,4 +260,142 @@ fn healthcheck_is_disabled(value: Option<&serde_json::Value>) -> bool {
 
 fn capability_mismatch() -> SandboxRuntimeError {
     SandboxRuntimeError::from_code(SandboxErrorCode::CapabilityMismatch)
+}
+
+#[cfg(test)]
+mod mcp_write_inspect_tests {
+    use super::*;
+    use std::path::Path;
+
+    fn write_mount_wire(
+        input: &DockerPreparedSpecInput,
+        profile: &DockerSandboxProfileConfig,
+        scope: &Path,
+    ) -> serde_json::Value {
+        let limits = input.resource_limits().unwrap();
+        let tmpfs = serde_json::json!({
+            "/tmp": format!(
+                "rw,noexec,nosuid,nodev,size={},nr_inodes={}",
+                limits.tmpfs_bytes(),
+                profile.inode_limits.tmpfs
+            ),
+            "/scratch": format!(
+                "rw,noexec,nosuid,nodev,size={},nr_inodes={}",
+                limits.scratch_bytes(),
+                profile.inode_limits.scratch
+            ),
+            "/output": format!(
+                "rw,noexec,nosuid,nodev,size={},nr_inodes={}",
+                limits.output_root_bytes(),
+                profile.inode_limits.output
+            ),
+        });
+        let mounts = serde_json::json!([
+            {
+                "Type": "bind",
+                "Source": docker_bind_source(input.bundle_root()).unwrap(),
+                "Destination": "/.zen-bundle",
+                "RW": false
+            },
+            {
+                "Type": "bind",
+                "Source": docker_bind_source(&input.control_root().join("hosts")).unwrap(),
+                "Destination": "/etc/hosts",
+                "RW": false
+            },
+            {
+                "Type": "bind",
+                "Source": docker_bind_source(&input.control_root().join("hostname")).unwrap(),
+                "Destination": "/etc/hostname",
+                "RW": false
+            },
+            {
+                "Type": "bind",
+                "Source": docker_bind_source(&input.control_root().join("resolv.conf")).unwrap(),
+                "Destination": "/etc/resolv.conf",
+                "RW": false
+            },
+            {
+                "Type": "bind",
+                "Source": docker_bind_source(scope).unwrap(),
+                "Destination": "/workspace/docs/out",
+                "RW": true
+            }
+        ]);
+        serde_json::json!({
+            "Id": "e".repeat(64),
+            "State": {"Running": false},
+            "Image": profile.image_identity.config_digest,
+            "Path": INIT_PATH,
+            "Args": ["--protocol", "v1"],
+            "Config": {
+                "User": format!("{}:{}", profile.container_identity.uid, profile.container_identity.gid),
+                "Env": ["PATH="],
+                "Entrypoint": [INIT_PATH],
+                "Healthcheck": null,
+                "Volumes": null,
+                "Labels": input.labels()
+            },
+            "HostConfig": {
+                "ReadonlyRootfs": true,
+                "NetworkMode": "none",
+                "IpcMode": "none",
+                "PidsLimit": input.container_pids_limit(limits) as i64,
+                "Memory": limits.memory_bytes() as i64,
+                "MemorySwap": limits.memory_bytes() as i64,
+                "NanoCpus": i64::from(limits.cpu_millis()) * 1_000_000,
+                "CapDrop": ["ALL"],
+                "SecurityOpt": ["no-new-privileges"],
+                "Tmpfs": tmpfs
+            },
+            "Mounts": mounts
+        })
+    }
+
+    #[test]
+    fn mcp_write_inspect_allows_only_the_single_writable_scope_mount() {
+        let fixture =
+            crate::sandbox::docker::prepare::test_support::prepared_process_session_fixture();
+        let scope_dir = tempfile::tempdir().unwrap();
+        let scope = std::fs::canonicalize(scope_dir.path()).unwrap();
+        let input = fixture
+            .prepared
+            .spec_input()
+            .clone()
+            .with_mcp_write_mount(&scope, "/workspace/docs/out")
+            .unwrap();
+        let profile = crate::sandbox::docker::spec::test_docker_profile();
+        let wire = write_mount_wire(&input, &profile, &scope);
+        let id = "e".repeat(64);
+        verify_docker_prepared_inspect(
+            &serde_json::to_vec(&wire).unwrap(),
+            &id,
+            &profile,
+            &input,
+        )
+        .unwrap();
+        let mut extra_root = wire.clone();
+        extra_root["Mounts"].as_array_mut().unwrap().push(serde_json::json!({
+            "Type": "bind",
+            "Source": docker_bind_source(&scope).unwrap(),
+            "Destination": "/workspace",
+            "RW": false
+        }));
+        assert!(verify_docker_prepared_inspect(
+            &serde_json::to_vec(&extra_root).unwrap(),
+            &id,
+            &profile,
+            &input
+        )
+        .is_err());
+        let mut swapped = wire.clone();
+        swapped["Mounts"][4]["Destination"] = serde_json::json!("/workspace");
+        assert!(verify_docker_prepared_inspect(
+            &serde_json::to_vec(&swapped).unwrap(),
+            &id,
+            &profile,
+            &input
+        )
+        .is_err());
+    }
 }
