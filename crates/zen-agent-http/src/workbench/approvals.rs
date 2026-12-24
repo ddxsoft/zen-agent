@@ -26,6 +26,60 @@ use super::{
 
 const WORKBENCH_SCHEMA_VERSION: &str = "zen.workbench/v1";
 
+fn redact_metadata_text(raw: &str) -> String {
+    let base = zen_agent_domain::redact_credential_text(raw);
+    let prefixes = ["ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_"];
+    let mut output = String::with_capacity(base.len());
+    let mut index = 0;
+    while index < base.len() {
+        let rest = &base[index..];
+        if let Some(prefix) = prefixes.iter().find(|prefix| rest.starts_with(**prefix)) {
+            let mut end = prefix.len();
+            for ch in rest[end..].chars() {
+                if !(ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-')) {
+                    break;
+                }
+                end += ch.len_utf8();
+            }
+            if end > prefix.len() {
+                output.push_str("[REDACTED]");
+                index += end;
+                continue;
+            }
+        }
+        let ch = rest.chars().next().expect("within text");
+        output.push(ch);
+        index += ch.len_utf8();
+    }
+    output
+}
+
+fn redacted_mcp_metadata(shape: Option<&Value>, key: &str, max_bytes: usize) -> Option<String> {
+    let raw = shape?.get(key)?.as_str()?;
+    if raw.is_empty()
+        || raw.len() > max_bytes
+        || raw.chars().any(char::is_control)
+    {
+        return None;
+    }
+    Some(redact_metadata_text(raw))
+}
+
+fn mcp_approval_metadata(
+    sandbox: Option<&zen_agent_app::SandboxApprovalProtocolSnapshot>,
+) -> (Option<String>, Option<String>, Option<String>) {
+    let shape = sandbox.and_then(|sandbox| {
+        serde_json::from_str::<Value>(&sandbox.execution_summary.argument_shape_json).ok()
+    });
+    let shape = shape.as_ref();
+    let server_id = redacted_mcp_metadata(shape, "server_id", 128);
+    let raw_tool_name = redacted_mcp_metadata(shape, "raw_tool_name", 128);
+    let mutation_scope = redacted_mcp_metadata(shape, "mutation_scope", 256).filter(|scope| {
+        !scope.starts_with('/') && !scope.contains(['\\', ':'])
+    });
+    (server_id, raw_tool_name, mutation_scope)
+}
+
 fn approval_card_value(snapshot: ApprovalRequestSnapshot) -> Value {
     let sandbox = snapshot.sandbox_approval.as_ref();
     let risks = sandbox
@@ -70,6 +124,8 @@ fn approval_card_value(snapshot: ApprovalRequestSnapshot) -> Value {
         .safety_context
         .as_ref()
         .and_then(|context| context.path.clone());
+    let (mcp_server_id, mcp_raw_tool_name, mcp_mutation_scope) =
+        mcp_approval_metadata(sandbox);
     json!({
         "schema_version": WORKBENCH_SCHEMA_VERSION,
         "approval_request_id": snapshot.approval_request_id,
@@ -83,6 +139,9 @@ fn approval_card_value(snapshot: ApprovalRequestSnapshot) -> Value {
         "resolution_note": snapshot.resolution_note,
         "command": command,
         "path": path,
+        "server_id": mcp_server_id,
+        "raw_tool_name": mcp_raw_tool_name,
+        "mutation_scope": mcp_mutation_scope,
         "cwd_relative": snapshot.cwd_relative,
         "classification": classification,
         "execpolicy_family": snapshot.execpolicy_family,
@@ -1193,5 +1252,81 @@ mod tests {
                 .is_some_and(|items| items.iter().any(|item| item["role"] == "assistant" && item["text"] == "Done")),
             "session B must have resumed and completed: {transcript_b}"
         );
+    }
+
+    #[test]
+    fn mcp_write_approval_card_exposes_redacted_metadata_and_once_only() {
+        use std::collections::BTreeSet;
+
+        let shape = json!({
+            "server_id": "writer",
+            "raw_tool_name": "write_doc_ghp_cardsecret0123456789",
+            "mutation_scope": "docs/out",
+            "redacted_shape": {"type": "object"},
+            "raw_payload": "ghp_payloadsecret0123456789",
+        });
+        let summary = zen_agent_domain::RedactedApprovalSummary::new(
+            "mcp.writer.write_doc",
+            shape.to_string(),
+            "[]",
+            "{}",
+            "{}",
+            "{}",
+        )
+        .unwrap();
+        let snapshot = zen_agent_app::ApprovalRequestSnapshot {
+            approval_request_id: "approval-1".to_owned(),
+            task_id: "task-1".to_owned(),
+            session_id: "session-1".to_owned(),
+            turn_id: Some("turn-1".to_owned()),
+            tool_call_id: Some("call-1".to_owned()),
+            approval_state: "PENDING".to_owned(),
+            requested_action: "mcp.writer.write_doc".to_owned(),
+            reason: "approval.required".to_owned(),
+            resolution_note: None,
+            safety_context: None,
+            approval_pattern_key: None,
+            operator_explanation: None,
+            remembered_decision_state: "SCOPED_AUTHORITY".to_owned(),
+            sandbox_approval: Some(zen_agent_app::SandboxApprovalProtocolSnapshot {
+                execution_summary: summary,
+                reusable_scope_summary: None,
+                legal_scopes: BTreeSet::from([
+                    zen_agent_domain::ApprovalScope::Once,
+                    zen_agent_domain::ApprovalScope::Session,
+                ]),
+                requested_scope: zen_agent_domain::ApprovalScope::Session,
+                effective_scope: None,
+                origin: zen_agent_domain::ExecutionOrigin::LocalInteractive,
+                risks: vec!["workspace_write".to_owned()],
+                policy_revision: "policy-v1".to_owned(),
+                backend: zen_agent_domain::BackendKind::BrokeredInProcess,
+                bounded_attestation: "sha256:test".to_owned(),
+                expires_at: "2030-01-01T00:00:00Z".to_owned(),
+                execution_state: "pending".to_owned(),
+            }),
+            created_at: Some("2026-01-01T00:00:00Z".to_owned()),
+            updated_at: "2026-01-01T00:00:00Z".to_owned(),
+            expires_at: Some("2030-01-01T00:00:00Z".to_owned()),
+            requested_scope: Some("session".to_owned()),
+            effective_scope: None,
+            policy_revision: Some("policy-v1".to_owned()),
+            backend: Some("brokered_in_process".to_owned()),
+            cwd_relative: None,
+            classification: None,
+            execpolicy_family: None,
+            execpolicy_digest: None,
+        };
+        let card = super::approval_card_value(snapshot);
+        assert_eq!(card["server_id"], "writer");
+        assert!(card["raw_tool_name"]
+            .as_str()
+            .is_some_and(|name| name.contains("[REDACTED]")));
+        assert_eq!(card["mutation_scope"], "docs/out");
+        assert_eq!(card["allowed_scopes"], json!(["once"]));
+        let rendered = card.to_string();
+        assert!(!rendered.contains("ghp_cardsecret"), "{rendered}");
+        assert!(!rendered.contains("ghp_payloadsecret"), "{rendered}");
+        assert!(!rendered.contains("redacted_shape"), "{rendered}");
     }
 }

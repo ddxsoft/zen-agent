@@ -418,6 +418,7 @@ struct TestOverrides {
     constrained_process: Option<ConstrainedProcessDescriptorRegistration>,
     scoped_approval: Option<Arc<ScopedApprovalHandoff>>,
     policy_tool_approval: Option<Arc<PolicyToolApprovalHandoff>>,
+    sandbox_process_bridge: Option<Arc<crate::app::sandbox_process_bridge::SandboxProcessBridge>>,
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -434,7 +435,112 @@ impl TestOverrides {
         if let Some(handoff) = &self.policy_tool_approval {
             options.policy_tool_approval_handoff = Some(handoff.clone());
         }
+        if let Some(bridge) = &self.sandbox_process_bridge {
+            options.sandbox_process_bridge = Some(bridge.clone());
+        }
         Ok(())
+    }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+struct HealthOnlySandboxRuntime(zen_agent_domain::BackendHealth);
+
+#[cfg(any(test, feature = "test-support"))]
+#[async_trait]
+impl zen_agent_ports::SandboxRuntimePort for HealthOnlySandboxRuntime {
+    async fn probe(
+        &self,
+        _request: zen_agent_domain::SandboxProbeRequest,
+    ) -> Result<zen_agent_domain::SandboxAttestation, zen_agent_domain::SandboxRuntimeError> {
+        Err(zen_agent_domain::SandboxRuntimeError::from_code(
+            zen_agent_domain::SandboxErrorCode::BackendUnavailable,
+        ))
+    }
+
+    async fn prepare(
+        &self,
+        _plan: zen_agent_domain::SandboxExecutionPlan,
+        _request: zen_agent_domain::SandboxPrepareRequest,
+    ) -> Result<zen_agent_domain::SandboxLease, zen_agent_domain::SandboxRuntimeError> {
+        Err(zen_agent_domain::SandboxRuntimeError::from_code(
+            zen_agent_domain::SandboxErrorCode::BackendUnavailable,
+        ))
+    }
+
+    async fn activate_one_shot(
+        &self,
+        _lease: &mut zen_agent_domain::SandboxLease,
+        _request: zen_agent_domain::SandboxExecRequest,
+    ) -> Result<zen_agent_domain::SandboxExecResult, zen_agent_domain::SandboxRuntimeError> {
+        Err(zen_agent_domain::SandboxRuntimeError::from_code(
+            zen_agent_domain::SandboxErrorCode::BackendUnavailable,
+        ))
+    }
+
+    async fn collect_successful_output_candidate(
+        &self,
+        _lease: &mut zen_agent_domain::SandboxLease,
+    ) -> Result<
+        Option<zen_agent_domain::BrokeredOutputCandidateEvidence>,
+        zen_agent_domain::SandboxRuntimeError,
+    > {
+        Err(zen_agent_domain::SandboxRuntimeError::from_code(
+            zen_agent_domain::SandboxErrorCode::BackendUnavailable,
+        ))
+    }
+
+    async fn activate_process_session(
+        &self,
+        _lease: &mut zen_agent_domain::SandboxLease,
+        _request: zen_agent_domain::SandboxExecRequest,
+    ) -> Result<zen_agent_domain::ProcessSessionHandle, zen_agent_domain::SandboxRuntimeError> {
+        Err(zen_agent_domain::SandboxRuntimeError::from_code(
+            zen_agent_domain::SandboxErrorCode::BackendUnavailable,
+        ))
+    }
+
+    async fn exchange(
+        &self,
+        _session: &zen_agent_domain::ProcessSessionHandle,
+        _request: zen_agent_domain::BoundedStdioExchange,
+    ) -> Result<zen_agent_domain::BoundedStdioReply, zen_agent_domain::SandboxRuntimeError> {
+        Err(zen_agent_domain::SandboxRuntimeError::from_code(
+            zen_agent_domain::SandboxErrorCode::BackendUnavailable,
+        ))
+    }
+
+    async fn terminate(
+        &self,
+        _lease: &mut zen_agent_domain::SandboxLease,
+    ) -> Result<zen_agent_domain::SandboxTermination, zen_agent_domain::SandboxRuntimeError> {
+        Err(zen_agent_domain::SandboxRuntimeError::from_code(
+            zen_agent_domain::SandboxErrorCode::BackendUnavailable,
+        ))
+    }
+
+    async fn reconcile(
+        &self,
+        _request: zen_agent_domain::ReconcileRequest,
+    ) -> Result<zen_agent_domain::ReconcileOutcome, zen_agent_domain::SandboxRuntimeError> {
+        Err(zen_agent_domain::SandboxRuntimeError::from_code(
+            zen_agent_domain::SandboxErrorCode::BackendUnavailable,
+        ))
+    }
+
+    async fn reconcile_startup(
+        &self,
+        _request: zen_agent_domain::SandboxStartupReconcileRequest,
+    ) -> Result<
+        zen_agent_domain::SandboxStartupReconcileReport,
+        zen_agent_domain::SandboxRuntimeError,
+    > {
+        Err(zen_agent_domain::SandboxRuntimeError::from_code(
+            zen_agent_domain::SandboxErrorCode::BackendUnavailable,
+        ))
+    }
+
+    async fn health(&self) -> zen_agent_domain::BackendHealth {
+        self.0.clone()
     }
 }
 
@@ -522,6 +628,31 @@ impl RuntimeBuilder {
         self.config.trust_runtime_epoch = Some(runtime_epoch.into());
         self.config.trust_policy_revision = Some(trust_policy_revision.into());
         self
+    }
+
+    /// Test-only: install a bridge whose runtime reports the supplied health.
+    #[doc(hidden)]
+    #[cfg(any(test, feature = "test-support"))]
+    pub async fn with_sandbox_runtime_health_for_test(
+        mut self,
+        health: zen_agent_domain::BackendHealth,
+    ) -> anyhow::Result<Self> {
+        let ttl = zen_agent_domain::ApprovalTtlPolicy::new(600, 28_800, 86_400)?;
+        let authority = Arc::new(
+            zen_agent_adapters::SqliteApprovalAuthorityStore::connect_in_memory_for_test(ttl)
+                .await?,
+        );
+        let gate = Arc::new(crate::sandbox_execution::EffectAdmissionGate::new());
+        gate.mark_startup_complete_after_empty_recovery();
+        let bridge = Arc::new(
+            crate::app::sandbox_process_bridge::SandboxProcessBridge::new(
+                authority,
+                Arc::new(HealthOnlySandboxRuntime(health)),
+                gate,
+            ),
+        );
+        self.test_overrides.sandbox_process_bridge = Some(bridge);
+        Ok(self)
     }
 
     /// Test-only: install an in-memory scoped approval authority so policy

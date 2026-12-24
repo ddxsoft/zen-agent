@@ -24,6 +24,7 @@ pub mod auth;
 pub mod error;
 pub mod events;
 pub mod files;
+pub mod mcp;
 pub mod memories;
 pub mod ops;
 pub mod providers;
@@ -288,6 +289,14 @@ pub fn router(state: WorkbenchState) -> Router {
         .route(
             "/api/workbench/v1/sessions/:id/skills/:skill_name",
             delete(skills::detach_skill),
+        )
+        .route(
+            "/api/workbench/v1/mcp/servers",
+            get(mcp::list_servers),
+        )
+        .route(
+            "/api/workbench/v1/mcp/grants",
+            get(mcp::list_grants),
         )
         .route("/api/workbench/v1/programs", get(ops::list_programs))
         .route(

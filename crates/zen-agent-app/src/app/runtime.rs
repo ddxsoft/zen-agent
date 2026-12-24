@@ -364,6 +364,25 @@ impl ZenAgentApp {
         )
     }
 
+    /// Whether this personal process may execute stdio MCP write tools.
+    ///
+    /// Team editions stay read-only, and stdio write tools require a healthy
+    /// Docker sandbox backend.
+    pub async fn supports_mcp_write(&self) -> bool {
+        let options = self.architecture().options();
+        if options.team_enforced || options.team_feishu.is_some() {
+            return false;
+        }
+        let Some(bridge) = options.sandbox_process_bridge.as_ref() else {
+            return false;
+        };
+        matches!(
+            bridge.backend_health().await,
+            zen_agent_domain::BackendHealth::Ready(attestation)
+                if attestation.backend() == zen_agent_domain::BackendKind::Docker
+        )
+    }
+
     fn ensure_shell_async_edition_allowed(&self) -> anyhow::Result<()> {
         let options = self.architecture().options();
         anyhow::ensure!(
