@@ -647,6 +647,12 @@ fn daily_usage_fixture() -> zen_agent_client::SessionSkillUsageSnapshot {
             missing_requirement_names: vec![],
             primary_action: SkillUsageAction::Remove,
             removal_available: true,
+            capabilities: zen_agent_client::SkillActionCapabilities {
+                can_remove: true,
+                primary_action: SkillUsageAction::Remove,
+                ..Default::default()
+            },
+            reasons: vec![],
             truncated: false,
             omitted_count: 0,
         }],
@@ -749,6 +755,12 @@ fn daily_review_projects_only_redacted_metadata_and_scope() {
         missing_requirement_names: vec!["PATH".into()],
         reason_codes: vec!["skill.preview.ready".into()],
         primary_action: SkillUsageAction::Confirm,
+        capabilities: zen_agent_client::SkillActionCapabilities {
+            can_confirm: true,
+            primary_action: SkillUsageAction::Confirm,
+            ..Default::default()
+        },
+        reasons: vec![],
         truncated: true,
         omitted_count: 2,
     };

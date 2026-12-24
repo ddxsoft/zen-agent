@@ -2411,6 +2411,14 @@ impl McpCatalogRegistryReader for ExtensionService {
         Ok(self.mcp_operator_config(server_id))
     }
 
+    async fn mcp_server_enabled_for_runtime(
+        &self,
+        config: &McpOperatorConfigInput,
+    ) -> Result<bool> {
+        self.mcp_server_effective_enabled(&operator_workspace_id(), config)
+            .await
+    }
+
     async fn mcp_stdio_trust_policy_for_runtime(
         &self,
         server_id: &str,

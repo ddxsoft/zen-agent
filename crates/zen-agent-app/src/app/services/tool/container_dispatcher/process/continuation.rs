@@ -264,35 +264,30 @@ impl ToolService {
                     plan.workspace_id(),
                     plan.session_id(),
                 )?;
+                let config = stdio_config
+                    .as_ref()
+                    .ok_or_else(|| anyhow!("mcp.stdio.binding_stale"))?;
+                let active_grants = match self.deps.mcp_tool_grants.as_deref() {
+                    Some(store) if !config.read_only => {
+                        let server_id =
+                            zen_agent_domain::McpServerId::new(config.server_id.clone())?;
+                        store.list_mcp_tool_grants_for_server(&server_id).await?
+                    }
+                    _ => Vec::new(),
+                };
                 let binding = bridge
                     .start_mcp_stdio_session(context.clone(), request)
                     .await
                     .map_err(anyhow::Error::from)?;
-                let active_grants = if let Some(store) = self.deps.mcp_tool_grants.as_deref() {
-                    let stdio_config = stdio_config.as_ref().unwrap();
-                    let server_id =
-                        zen_agent_domain::McpServerId::new(stdio_config.server_id.clone())?;
-                    store.list_mcp_tool_grants_for_server(&server_id).await?
-                } else {
-                    Vec::new()
-                };
                 let _conflicts = bridge
-                    .initialize_mcp_stdio_session(
-                        &context,
-                        &binding,
-                        stdio_config.as_ref().unwrap(),
-                        &active_grants,
-                    )
+                    .initialize_mcp_stdio_session(&context, &binding, config, &active_grants)
                     .await?;
                 if let Some(registry) = self.deps.mcp_catalog_registry.as_ref() {
                     if let Some(raw_tools) =
                         bridge.mcp_stdio_raw_catalog(&context, &binding).await?
                     {
                         if let Err(error) = registry
-                            .record_approved_stdio_catalog_snapshot(
-                                stdio_config.as_ref().unwrap(),
-                                raw_tools,
-                            )
+                            .record_approved_stdio_catalog_snapshot(config, raw_tools)
                             .await
                         {
                             tracing::warn!(

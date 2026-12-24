@@ -1252,7 +1252,7 @@ async fn mcp_grant_replay_verification_fails_closed_on_drift_and_expiry() -> any
     let config = crate::McpOperatorConfigInput {
         server_id: "writer".to_owned(),
         display_name: "Writer".to_owned(),
-        enabled: true,
+        enabled: false,
         transport: "stdio".to_owned(),
         command: Some("fake-writer".to_owned()),
         args: vec!["--stdio".to_owned()],
@@ -1317,6 +1317,10 @@ async fn mcp_grant_replay_verification_fails_closed_on_drift_and_expiry() -> any
                 "mcp.writer",
             )?],
         )
+        .await?;
+    // The override enables admission while the grant stays bound to the original config.
+    app.extensions()
+        .enable_mcp_server_for_operator("writer".into())
         .await?;
     store.upsert_mcp_tool_grant(grant.clone()).await?;
     let tool_service = app.architecture().tool_service();

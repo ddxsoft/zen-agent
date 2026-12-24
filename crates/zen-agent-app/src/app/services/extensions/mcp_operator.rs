@@ -1042,7 +1042,8 @@ impl ExtensionService {
             .as_ref()
             .and_then(|authorization| authorization.next_action.clone())
             .unwrap_or_else(|| {
-                if config.transport == "stdio"
+                if enabled
+                    && config.transport == "stdio"
                     && !config.read_only
                     && matches!(
                         grant_projection.grant_status.as_deref(),

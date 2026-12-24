@@ -933,6 +933,11 @@ pub(crate) trait McpCatalogRegistryReader: Send + Sync {
         Ok(None)
     }
 
+    async fn mcp_server_enabled_for_runtime(
+        &self,
+        config: &crate::mcp::operator::McpOperatorConfigInput,
+    ) -> Result<bool>;
+
     async fn mcp_stdio_trust_policy_for_runtime(
         &self,
         _server_id: &str,

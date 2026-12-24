@@ -1,6 +1,6 @@
 # Zen Agent 操作指南
 
-本指南适用于当前 `master` 源码的 `0.26.0-rc.1`。仓库已有同名 RC 标签，主干在标签之后增加了个人版写入审批复用、技能评审修正和 ZenKB 契约 3.1 重排兼容。正式版仍有待验收项；需要复现候选包时，从同一个标签构建服务端和客户端。[发布候选收尾记录](../architecture/v0.26/v0.26.0/2026-11-30-zen-agent-v0.26.0-rc.1-release-closure.md)
+当前源码版本为 `0.32.0`。个人版使用 Docker 运行 stdio MCP 写工具时，请先配置可写子目录并运行 `zen mcp check <server_id>`。服务端和客户端应从同一提交构建。[MCP 写入配置与审批说明](../superpowers/specs/2026-12-23-v0.32.0-mcp-stdio-write-governance-design.md)
 
 | 使用场景 | 运行入口 | 配置 |
 | --- | --- | --- |

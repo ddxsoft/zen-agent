@@ -1,6 +1,6 @@
 use std::process::Command;
 
-const RELEASE_VERSION: &str = "0.26.0-rc.1";
+const RELEASE_VERSION: &str = "0.32.0";
 const WORKSPACE_PACKAGE_COUNT: usize = 25;
 
 fn workspace_root() -> std::path::PathBuf {

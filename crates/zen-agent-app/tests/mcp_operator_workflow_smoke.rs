@@ -3493,6 +3493,37 @@ async fn stdio_write_check_materializes_grant_without_spawning_and_records_ready
 }
 
 #[tokio::test]
+async fn disabled_stdio_writer_suggests_enable_even_after_check() -> Result<()> {
+    let workspace = unique_workspace("mcp-disabled-writer")?;
+    let command = create_linux_write_bundle(&workspace, "bundles/doc-writer")?;
+    let (app, _, _) = build_write_operator_app(
+        workspace,
+        single_config_catalog(write_stdio_operator_config("doc_writer", &command)),
+        vec![write_stdio_trust_policy("doc_writer")?],
+        false,
+        CountingMcpClient::ready("doc_writer"),
+    )
+    .await?;
+    let extensions = app.extensions();
+    extensions
+        .disable_mcp_server_for_operator("doc_writer".into(), None)
+        .await?;
+    app.diagnostics()
+        .check_mcp_server_for_operator("doc_writer")
+        .await?;
+    let disabled = extensions
+        .inspect_mcp_server_for_operator("doc_writer".into())
+        .await?;
+    assert!(!disabled.enabled);
+    assert_eq!(disabled.next_action.as_deref(), Some("enable"));
+    let enabled = extensions
+        .enable_mcp_server_for_operator("doc_writer".into())
+        .await?;
+    assert_eq!(enabled.next_action.as_deref(), Some("check"));
+    Ok(())
+}
+
+#[tokio::test]
 async fn stdio_write_check_blocks_team_edition_and_purges_stale_grants() -> Result<()> {
     let workspace = unique_workspace("mcp-stdio-write-team")?;
     let command = create_linux_write_bundle(&workspace, "bundles/doc-writer")?;

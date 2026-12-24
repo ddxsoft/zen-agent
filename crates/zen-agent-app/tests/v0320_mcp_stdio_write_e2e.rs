@@ -648,6 +648,46 @@ async fn connect_writer(app: &ZenAgentApp, session_id: &str) -> Result<()> {
 }
 
 #[tokio::test]
+async fn v0320_grant_lookup_failure_prevents_stdio_process_prepare() -> Result<()> {
+    let runtime = ScriptedDockerRuntime::new();
+    let harness = harness(write_config(""), false, runtime.clone()).await?;
+    let app = &harness.app;
+    app.diagnostics()
+        .check_mcp_server_for_operator(SERVER_ID)
+        .await?;
+    let started = app.session().start_session().await?;
+    let waiting = submit_local(
+        app,
+        &started.session_id,
+        format!("tool:mcp.{SERVER_ID}.__connect {{}}"),
+    )
+    .await?;
+    let approval_id = waiting.approval_request_id.context("connect approval")?;
+
+    let database = harness
+        .dir
+        .path()
+        .join("runtime.sqlite3")
+        .join("runtime-v0200.sqlite3");
+    let options = sqlx::sqlite::SqliteConnectOptions::new().filename(database);
+    let pool = sqlx::SqlitePool::connect_with(options).await?;
+    let changed = sqlx::query("UPDATE mcp_tool_grants SET grant_json = '{}' WHERE server_id = ?")
+        .bind(SERVER_ID)
+        .execute(&pool)
+        .await?;
+    assert!(changed.rows_affected() > 0);
+    pool.close().await;
+    assert!(app
+        .list_mcp_tool_grants_for_server(SERVER_ID)
+        .await
+        .is_err());
+    let approval = approve_local(app, approval_id, ApprovalScope::Once).await;
+    assert!(approval.is_err(), "corrupt grants must fail connection");
+    assert_eq!(*runtime.prepared.lock().unwrap(), 0, "{approval:?}");
+    Ok(())
+}
+
+#[tokio::test]
 async fn v0320_stdio_write_once_happy_path_mounts_approves_redacts_and_audits() -> Result<()> {
     let runtime = ScriptedDockerRuntime::new();
     let harness = harness(write_config(""), false, runtime.clone()).await?;

@@ -301,8 +301,8 @@ mod tests {
         };
         let report = build_compat_bundle_report(
             "windows-x86_64",
-            "0.26.0-rc.1",
-            "0.26.0-rc.1",
+            env!("CARGO_PKG_VERSION"),
+            env!("CARGO_PKG_VERSION"),
             program_entries_from_snapshot(&program_snapshot, None),
             vec![CompatMcpServerEntry {
                 server_id: "demo_mcp".to_owned(),

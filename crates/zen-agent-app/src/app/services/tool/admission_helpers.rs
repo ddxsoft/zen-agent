@@ -157,7 +157,10 @@ impl ToolService {
                 None,
             ));
         };
-        if config.transport != "stdio" || !config.enabled || config.read_only {
+        if config.transport != "stdio"
+            || config.read_only
+            || !registry.mcp_server_enabled_for_runtime(&config).await?
+        {
             return Ok(McpMutationGrantResolution::denied(
                 "mcp.mutation.config_denied",
                 None,
@@ -390,15 +393,21 @@ pub(crate) fn is_mcp_mutation_tool(tool: &ToolSpec) -> bool {
     tool.source == ToolSource::Mcp && tool.permission_level != ToolPermissionLevel::Read
 }
 
+fn mcp_mutation_audit_preview(input_json: &str) -> Result<zen_agent_adapters::McpMutationPreview> {
+    // Bind both approval and audit to the complete input, but display only sanitized fields.
+    let input_digest = build_mcp_mutation_preview(input_json)?.input_digest;
+    let sanitized = redact_mcp_mutation_input(input_json)?;
+    let mut preview = build_mcp_mutation_preview(&serde_json::to_string(&sanitized)?)?;
+    preview.input_digest = input_digest;
+    Ok(preview)
+}
+
 pub(crate) fn enrich_mcp_mutation_audit_context(
     mut context: McpMutationExecutionAuditContext,
     input_json: &str,
 ) -> Result<McpMutationExecutionAuditContext> {
-    let sanitized = redact_mcp_mutation_input(input_json)?;
-    let preview = build_mcp_mutation_preview(&serde_json::to_string(&sanitized)?)?;
-    if context.input_digest.is_empty() {
-        context.input_digest = preview.input_digest;
-    }
+    let preview = mcp_mutation_audit_preview(input_json)?;
+    context.input_digest = preview.input_digest;
     context.preview_summary_json = preview.summary_json;
     context.rollback_hint = preview.rollback_hint;
     Ok(context)
@@ -468,10 +477,7 @@ pub(crate) fn build_mcp_mutation_approval_metadata_with_resolution(
     if !raw_input.is_object() || raw_input.get("mcp_preview").is_some() {
         return Err(anyhow!("mcp.tool.preview_insufficient"));
     }
-    let preview = build_mcp_mutation_preview(input_json)?;
-    let sanitized_input = redact_mcp_mutation_input(input_json)?;
-    let sanitized_input_json = serde_json::to_string(&sanitized_input)?;
-    let sanitized_preview = build_mcp_mutation_preview(&sanitized_input_json)?;
+    let preview = mcp_mutation_audit_preview(input_json)?;
     let (server_id, raw_tool_name) = parse_normalized_mcp_tool_name(normalized_tool_name)?;
     let mcp_grant_binding_digest = grant_resolution
         .and_then(|resolution| resolution.mcp_grant_binding_digest.clone())
@@ -506,7 +512,7 @@ pub(crate) fn build_mcp_mutation_approval_metadata_with_resolution(
         binding_digest: mcp_approval_binding_digest.clone(),
         mcp_grant_binding_digest,
         mcp_approval_binding_digest,
-        preview_summary_json: sanitized_preview.summary_json,
+        preview_summary_json: preview.summary_json,
         input_digest: preview.input_digest,
         expires_at: format_timestamp_rfc3339(expires_at),
         mutation_scope,
@@ -743,6 +749,25 @@ mod tests {
             Some(&resolution),
         )?;
         assert_eq!(secret_metadata.input_json, secret_input);
+        let audit = enrich_mcp_mutation_audit_context(
+            McpMutationExecutionAuditContext {
+                approval_request_id: "approval".into(),
+                approval_binding_digest: secret_metadata.binding_digest.clone(),
+                preview_summary_json: String::new(),
+                input_digest: String::new(),
+                rollback_hint: None,
+                mutation_scope: resolution.mutation_scope.clone(),
+                config_digest: resolution.config_digest.clone(),
+                policy_revision: resolution.policy_revision.clone(),
+                approval_scope: Some("once".into()),
+            },
+            secret_input,
+        )?;
+        assert_eq!(audit.input_digest, secret_metadata.input_digest);
+        assert_eq!(
+            audit.preview_summary_json,
+            secret_metadata.preview_summary_json
+        );
         assert!(!secret_metadata
             .preview_summary_json
             .contains("ACCESS_TOKEN_SENTINEL"));
