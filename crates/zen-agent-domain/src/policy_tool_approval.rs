@@ -411,6 +411,12 @@ pub struct PolicyToolReplayInput {
     pub mcp_binding_json: Option<String>,
     pub mcp_approval_binding_digest: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mcp_grant_binding_digest: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mcp_mutation_scope: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mcp_grant_expires_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub policy_decision: Option<crate::PolicyDecision>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sealed_binding: Option<SealedToolBinding>,
@@ -631,6 +637,36 @@ impl PolicyToolReplayInput {
             if digest.is_empty() || digest.len() > 256 || digest.chars().any(char::is_control) {
                 bail!("policy tool replay MCP approval binding digest is invalid");
             }
+        }
+        if let Some(digest) = &self.mcp_grant_binding_digest {
+            crate::SecurityDigest::parse(digest.clone())
+                .map_err(|_| anyhow::anyhow!("policy tool replay MCP grant binding digest is invalid"))?;
+            if self.mcp_approval_binding_digest.is_none() {
+                bail!("policy tool replay MCP approval binding digest is required");
+            }
+            let Some(scope) = self.mcp_mutation_scope.as_deref() else {
+                bail!("policy tool replay MCP mutation scope is required");
+            };
+            if crate::normalize_mcp_mutation_scope(scope)
+                .ok()
+                .as_deref()
+                != Some(scope)
+            {
+                bail!("policy tool replay MCP mutation scope is invalid");
+            }
+            let Some(expires_at) = self.mcp_grant_expires_at.as_deref() else {
+                bail!("policy tool replay MCP grant expiry is required");
+            };
+            if OffsetDateTime::parse(
+                expires_at,
+                &time::format_description::well_known::Rfc3339,
+            )
+            .is_err()
+            {
+                bail!("policy tool replay MCP grant expiry is invalid");
+            }
+        } else if self.mcp_mutation_scope.is_some() || self.mcp_grant_expires_at.is_some() {
+            bail!("policy tool replay MCP grant binding digest is required");
         }
         if let Some(continuation) = &self.continuation {
             continuation.validate()?;

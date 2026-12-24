@@ -157,6 +157,46 @@ impl ToolService {
         }
     }
 
+    async fn verify_approved_mcp_grant_replay(
+        &self,
+        tool_name: &str,
+        input_json: &str,
+        expected_grant_binding_digest: &str,
+        expected_approval_binding_digest: Option<&str>,
+        expected_mutation_scope: Option<&str>,
+    ) -> Result<()> {
+        let resolution = self
+            .resolve_mcp_mutation_grant_resolution(tool_name, input_json)
+            .await?;
+        anyhow::ensure!(
+            resolution.verified,
+            "{}",
+            resolution
+                .reason
+                .as_deref()
+                .unwrap_or("mcp.tool.grant_stale")
+        );
+        anyhow::ensure!(
+            resolution.mcp_grant_binding_digest.as_deref()
+                == Some(expected_grant_binding_digest),
+            "mcp.tool.grant_stale"
+        );
+        if let Some(expected_approval_binding_digest) = expected_approval_binding_digest {
+            anyhow::ensure!(
+                resolution.mcp_approval_binding_digest.as_deref()
+                    == Some(expected_approval_binding_digest),
+                "mcp.tool.grant_stale"
+            );
+        }
+        if let Some(expected_mutation_scope) = expected_mutation_scope {
+            anyhow::ensure!(
+                resolution.mutation_scope.as_deref() == Some(expected_mutation_scope),
+                "mcp.tool.grant_stale"
+            );
+        }
+        Ok(())
+    }
+
     #[cfg(test)]
     pub(crate) fn program_write_lock_held_for_test(
         &self,
@@ -313,6 +353,18 @@ impl ToolRuntime for ToolService {
             if let Some(binding_digest) = input.mcp_approval_binding_digest.as_deref() {
                 let _ = McpApprovalBindingDigest::parse(binding_digest.to_owned())?;
             }
+            let expected_mcp_grant_digest = input.mcp_grant_binding_digest.clone();
+            let expected_mcp_mutation_scope = input.mcp_mutation_scope.clone();
+            if let Some(expected_grant_digest) = expected_mcp_grant_digest.as_deref() {
+                self.verify_approved_mcp_grant_replay(
+                    &input.tool_name,
+                    &input.input_json,
+                    expected_grant_digest,
+                    input.mcp_approval_binding_digest.as_deref(),
+                    expected_mcp_mutation_scope.as_deref(),
+                )
+                .await?;
+            }
             let mut policy_decision =
                 input
                     .policy_decision
@@ -391,6 +443,16 @@ impl ToolRuntime for ToolService {
                 } => {
                     return Err(anyhow::anyhow!("{reason_code}: {message}"));
                 }
+            }
+            if let Some(expected_grant_digest) = expected_mcp_grant_digest.as_deref() {
+                self.verify_approved_mcp_grant_replay(
+                    &input.tool_name,
+                    &effective_input_json,
+                    expected_grant_digest,
+                    input.mcp_approval_binding_digest.as_deref(),
+                    expected_mcp_mutation_scope.as_deref(),
+                )
+                .await?;
             }
             self.execute_allowed_tool_request(
                 Some(input.turn_context),

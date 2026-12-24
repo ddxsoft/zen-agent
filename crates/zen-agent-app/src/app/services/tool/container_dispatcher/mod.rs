@@ -858,6 +858,29 @@ impl ToolService {
                 let (config, trust) = self
                     .stdio_config(&session.workspace_id, &context.server_id)
                     .await?;
+                if !config.read_only {
+                    let resolution = self
+                        .resolve_mcp_mutation_grant_resolution(
+                            &tool_call.tool_name,
+                            &tool_call.input_json,
+                        )
+                        .await?;
+                    anyhow::ensure!(
+                        resolution.verified,
+                        "{}",
+                        resolution
+                            .reason
+                            .as_deref()
+                            .unwrap_or("mcp.tool.grant_stale")
+                    );
+                    let arguments: serde_json::Value =
+                        serde_json::from_str(&tool_call.input_json)?;
+                    anyhow::ensure!(arguments.is_object(), "mcp.tool.input_invalid");
+                    anyhow::ensure!(
+                        arguments.get("mcp_preview").is_none(),
+                        "mcp.tool.preview_insufficient"
+                    );
+                }
                 let descriptor = crate::app::mcp_stdio_admission::descriptor(
                     &config,
                     &trust,

@@ -7,7 +7,7 @@
 
 use std::{collections::BTreeSet, fmt, sync::Arc};
 
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{anyhow, bail, ensure, Context, Result};
 use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_adapters::{current_host_native_backend, inspect_native_resource_identity};
@@ -172,10 +172,16 @@ impl PolicyToolApprovalHandoff {
             "approval.route_policy_invalid"
         );
         let configuration = binding.session_program_configuration()?;
+        let mcp_workspace_write = binding.mcp_grant_binding_digest.is_some()
+            && input.policy_decision.sandbox_profile_name == "WORKSPACE_WRITE";
         let derived_risk_classes = if candidate_risk_is_session(&configuration) {
             BTreeSet::from([RiskClass::ProcessExecute])
         } else {
-            risk_classes(&input.tool_name, &input.policy_decision)
+            risk_classes(
+                &input.tool_name,
+                &input.policy_decision,
+                mcp_workspace_write,
+            )
         };
         if derived_risk_classes.contains(&RiskClass::CredentialAccess) {
             bail!("approval.credential_access_denied");
@@ -201,8 +207,10 @@ impl PolicyToolApprovalHandoff {
                 input.ingress.approval_source(),
                 input.ingress.actor().is_some(),
                 input.session.project_id.is_some(),
+                input.ingress.is_local_workbench(),
                 &input.tool_name,
                 &derived_risk_classes,
+                mcp_workspace_write,
             );
         let policy_revision = if workspace_session {
             POLICY_TOOL_WORKSPACE_SESSION_POLICY_REVISION.to_owned()
@@ -300,6 +308,23 @@ impl PolicyToolApprovalHandoff {
                     }
                 }
             }
+            summary.execution_summary.argument_shape_json = serde_json::to_string(&shape)?;
+        }
+        if binding.mcp_grant_binding_digest.is_some() {
+            let mut shape: serde_json::Value =
+                serde_json::from_str(&summary.execution_summary.argument_shape_json)?;
+            if let Some((server_id, raw_tool_name)) = mcp_tool_parts(&input.tool_name) {
+                shape["server_id"] = serde_json::Value::String(server_id.to_owned());
+                shape["raw_tool_name"] = serde_json::Value::String(raw_tool_name.to_owned());
+            }
+            if let Some(scope) = &binding.mcp_mutation_scope {
+                shape["mutation_scope"] = serde_json::Value::String(scope.clone());
+            }
+            if let Some(digest) = &binding.mcp_grant_binding_digest {
+                shape["mcp_grant_binding_digest"] = serde_json::Value::String(digest.clone());
+            }
+            shape["redacted_shape"] =
+                redacted_mcp_shape(&binding.input_json, &binding.mcp_mutation_scope);
             summary.execution_summary.argument_shape_json = serde_json::to_string(&shape)?;
         }
         if matches!(
@@ -638,13 +663,17 @@ fn workspace_session_allowed(
     approval_source: zen_agent_domain::ApprovalSource,
     actor_present: bool,
     project_present: bool,
+    local_workbench: bool,
     tool_name: &str,
     risk_classes: &BTreeSet<RiskClass>,
+    mcp_workspace_write: bool,
 ) -> bool {
     approval_source == zen_agent_domain::ApprovalSource::ExistingClient
         && !actor_present
         && !project_present
-        && is_workspace_write_tool(tool_name)
+        && !local_workbench
+        && (is_workspace_write_tool(tool_name)
+            || is_mcp_workspace_write_tool(tool_name, mcp_workspace_write))
         && *risk_classes == BTreeSet::from([RiskClass::WorkspaceWrite])
 }
 
@@ -655,6 +684,100 @@ fn is_workspace_write_tool(tool_name: &str) -> bool {
     )
 }
 
+fn is_mcp_workspace_write_tool(tool_name: &str, mcp_workspace_write: bool) -> bool {
+    mcp_workspace_write && tool_name.starts_with("mcp.")
+}
+
+fn mcp_tool_parts(tool_name: &str) -> Option<(&str, &str)> {
+    tool_name.strip_prefix("mcp.")?.split_once('.')
+}
+
+fn redacted_mcp_shape(input_json: &str, mutation_scope: &Option<String>) -> serde_json::Value {
+    let value = serde_json::from_str::<serde_json::Value>(input_json)
+        .unwrap_or(serde_json::Value::Null);
+    let mut shape = redact_presentation_value(value);
+    if let Some(object) = shape.as_object_mut() {
+        object.insert(
+            "mutation_scope".to_owned(),
+            serde_json::Value::String(mutation_scope.clone().unwrap_or_default()),
+        );
+    }
+    shape
+}
+
+fn redact_presentation_value(value: serde_json::Value) -> serde_json::Value {
+    match value {
+        serde_json::Value::Object(map) => serde_json::Value::Object(
+            map.into_iter()
+                .filter_map(|(key, value)| {
+                    let key_lower = key.to_ascii_lowercase();
+                    let sensitive = [
+                        "token",
+                        "secret",
+                        "password",
+                        "authorization",
+                        "raw_body",
+                    ]
+                    .iter()
+                    .any(|needle| key_lower.contains(needle));
+                    (!sensitive).then(|| (key, redact_presentation_value(value)))
+                })
+                .collect(),
+        ),
+        serde_json::Value::Array(values) => serde_json::Value::Array(
+            values
+                .into_iter()
+                .map(redact_presentation_value)
+                .collect(),
+        ),
+        serde_json::Value::String(text) => serde_json::Value::String(redact_github_tokens(
+            &zen_agent_domain::redact_credential_text(&text),
+        )),
+        other => other,
+    }
+}
+
+fn redact_github_tokens(text: &str) -> String {
+    let mut output = String::with_capacity(text.len());
+    let mut index = 0;
+    while index < text.len() {
+        let rest = &text[index..];
+        let prefix = ["ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_"]
+            .into_iter()
+            .find(|prefix| rest.starts_with(prefix));
+        let boundary_ok = index == 0
+            || !text[..index]
+                .chars()
+                .next_back()
+                .is_some_and(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-'));
+        if let (Some(prefix), true) = (prefix, boundary_ok) {
+            let mut end = index + prefix.len();
+            for ch in text[end..].chars() {
+                if ch.is_whitespace() || matches!(ch, ',' | ';' | '}' | ']' | ')' | '"' | '\'') {
+                    break;
+                }
+                end += ch.len_utf8();
+            }
+            output.push_str("[REDACTED]");
+            index = end;
+        } else {
+            let ch = rest.chars().next().expect("within text");
+            output.push(ch);
+            index += ch.len_utf8();
+        }
+    }
+    output
+}
+
+fn native_resource_binding(canonical: &std::path::Path) -> Result<ResourceBinding> {
+    let identity = inspect_native_resource_identity(canonical, current_host_native_backend())?;
+    let mut display = canonical.to_string_lossy().replace('\\', "/");
+    if let Some(stripped) = display.strip_prefix("//?/") {
+        display = stripped.to_owned();
+    }
+    ResourceBinding::new(display, identity)
+}
+
 fn workspace_root_binding(path: &std::path::Path) -> Result<ResourceBinding> {
     let canonical = std::fs::canonicalize(path).with_context(|| {
         format!(
@@ -662,12 +785,50 @@ fn workspace_root_binding(path: &std::path::Path) -> Result<ResourceBinding> {
             path.display()
         )
     })?;
-    let identity = inspect_native_resource_identity(&canonical, current_host_native_backend())?;
-    let mut display = canonical.to_string_lossy().replace('\\', "/");
-    if let Some(stripped) = display.strip_prefix("//?/") {
-        display = stripped.to_owned();
+    native_resource_binding(&canonical)
+}
+
+fn workspace_scope_binding(
+    workspace_root: &std::path::Path,
+    mutation_scope: &str,
+) -> Result<ResourceBinding> {
+    let scope = zen_agent_domain::normalize_mcp_mutation_scope(mutation_scope)?;
+    let root = std::fs::canonicalize(workspace_root).with_context(|| {
+        format!(
+            "canonicalize workspace authorization root {}",
+            workspace_root.display()
+        )
+    })?;
+    ensure!(root.is_dir(), "approval.mcp_mutation_scope_invalid");
+    let mut current = root.clone();
+    for component in scope.split('/') {
+        current.push(component);
+        let metadata = std::fs::symlink_metadata(&current).with_context(|| {
+            format!(
+                "inspect workspace mutation scope {}",
+                current.display()
+            )
+        })?;
+        ensure!(
+            metadata.is_dir()
+                && !metadata.file_type().is_symlink()
+                && !crate::app::sandbox_process_bootstrap::is_windows_reparse(&metadata),
+            "approval.mcp_mutation_scope_invalid"
+        );
+        let canonical = std::fs::canonicalize(&current).with_context(|| {
+            format!(
+                "canonicalize workspace mutation scope {}",
+                current.display()
+            )
+        })?;
+        ensure!(
+            canonical != root && canonical.starts_with(&root),
+            "approval.mcp_mutation_scope_invalid"
+        );
+        current = canonical;
     }
-    ResourceBinding::new(display, identity)
+    ensure!(current != root, "approval.mcp_mutation_scope_invalid");
+    native_resource_binding(&current)
 }
 
 fn workspace_write_session_grant(
@@ -676,7 +837,36 @@ fn workspace_write_session_grant(
     now: OffsetDateTime,
     ttl: &ApprovalTtlPolicy,
 ) -> Result<GrantScope> {
-    let authorization_root = workspace_root_binding(&input.session.authorization_root)?;
+    let session_ttl_seconds = ttl
+        .max_grant_ttl_seconds(ApprovalScope::Session)
+        .ok_or_else(|| anyhow!("workspace session grant TTL is unavailable"))?;
+    let session_expires_at =
+        now + time::Duration::seconds(session_ttl_seconds as i64);
+    let (authorization_root, expires_at) = if input.mcp_grant_binding_digest.is_some() {
+        let scope = input
+            .mcp_mutation_scope
+            .as_deref()
+            .ok_or_else(|| anyhow!("approval.mcp_mutation_scope_required"))?;
+        let grant_expires_at = input
+            .mcp_grant_expires_at
+            .as_deref()
+            .ok_or_else(|| anyhow!("approval.mcp_grant_expiry_required"))?;
+        let grant_expires_at = OffsetDateTime::parse(
+            grant_expires_at,
+            &time::format_description::well_known::Rfc3339,
+        )
+        .map_err(|_| anyhow!("approval.mcp_grant_expiry_invalid"))?;
+        ensure!(grant_expires_at > now, "approval.mcp_grant_expired");
+        (
+            workspace_scope_binding(&input.session.authorization_root, scope)?,
+            session_expires_at.min(grant_expires_at),
+        )
+    } else {
+        (
+            workspace_root_binding(&input.session.authorization_root)?,
+            session_expires_at,
+        )
+    };
     let resources = ResourceLimits::new(
         2000,
         4 * 1024 * 1024 * 1024,
@@ -712,12 +902,7 @@ fn workspace_write_session_grant(
             resource_ceiling: resources,
             brokered_writeback: false,
             normalized_action_digest: None,
-            expires_at: now
-                + time::Duration::seconds(
-                    ttl.max_grant_ttl_seconds(ApprovalScope::Session)
-                        .ok_or_else(|| anyhow!("workspace session grant TTL is unavailable"))?
-                        as i64,
-                ),
+            expires_at,
         },
         now,
         ttl,
@@ -745,6 +930,9 @@ pub(crate) fn policy_tool_action(
         completion_mode: binding.completion_mode.clone(),
         provider_tool_call_id: binding.provider_tool_call_id.clone(),
         mcp_approval_binding_digest: binding.mcp_approval_binding_digest.clone(),
+        mcp_grant_binding_digest: binding.mcp_grant_binding_digest.clone(),
+        mcp_mutation_scope: binding.mcp_mutation_scope.clone(),
+        mcp_grant_expires_at: binding.mcp_grant_expires_at.clone(),
     })
 }
 
@@ -766,6 +954,9 @@ fn replay_input(input: &PolicyToolApprovalRequest) -> Result<PolicyToolReplayInp
         web_binding_json,
         mcp_binding_json: None,
         mcp_approval_binding_digest: input.mcp_approval_binding_digest.clone(),
+        mcp_grant_binding_digest: input.mcp_grant_binding_digest.clone(),
+        mcp_mutation_scope: input.mcp_mutation_scope.clone(),
+        mcp_grant_expires_at: input.mcp_grant_expires_at.clone(),
         policy_decision: input
             .policy_decision
             .policy_revision
@@ -783,6 +974,7 @@ fn candidate_risk_is_session(configuration: &Option<SecurityDigest>) -> bool {
 fn risk_classes(
     tool_name: &str,
     decision: &zen_agent_domain::PolicyDecision,
+    mcp_workspace_write: bool,
 ) -> BTreeSet<RiskClass> {
     let mut classes = BTreeSet::new();
     if tool_name.contains("credential") || tool_name.contains("secret") {
@@ -797,9 +989,9 @@ fn risk_classes(
     if tool_name.contains("delete") || tool_name.contains("destroy") || tool_name.contains("wipe") {
         classes.insert(RiskClass::Destructive);
     }
-    if tool_name.starts_with("native.web.")
-        || tool_name.contains("mcp")
-        || tool_name == "repository.publish_branch"
+    if tool_name == "repository.publish_branch"
+        || (!mcp_workspace_write
+            && (tool_name.starts_with("native.web.") || tool_name.contains("mcp")))
     {
         classes.insert(RiskClass::Network);
     }
@@ -864,7 +1056,7 @@ fn descriptor_digest(
     binding: &PolicyToolReplayInput,
     revision: &str,
 ) -> Result<SecurityDigest> {
-    let object = canonical_object(vec![
+    let mut fields = vec![
         (
             "policy_revision",
             CanonicalJsonValue::String(revision.to_owned()),
@@ -877,7 +1069,14 @@ fn descriptor_digest(
             "tool_name",
             CanonicalJsonValue::String(tool_name.to_owned()),
         ),
-    ]);
+    ];
+    if let Some(digest) = &binding.mcp_grant_binding_digest {
+        fields.push((
+            "mcp_grant_binding_digest",
+            CanonicalJsonValue::String(digest.clone()),
+        ));
+    }
+    let object = canonical_object(fields);
     domain_digest(
         "zen-agent/policy-tool-descriptor/v1",
         &canonical_bytes(&object)?,
@@ -1031,4 +1230,524 @@ fn canonical_object(mut fields: Vec<(&str, CanonicalJsonValue)>) -> CanonicalJso
             .map(|(key, value)| (key.to_owned(), value))
             .collect(),
     )
+}
+
+#[cfg(test)]
+mod mcp_write_handoff_tests {
+    use super::*;
+    use std::path::PathBuf;
+    use time::{format_description::well_known::Rfc3339, Duration};
+    use zen_agent_adapters::SqliteApprovalAuthorityStore;
+    use zen_agent_domain::{
+        ApprovalTtlPolicy, SessionId, SessionLifecycleState, SessionRecord, TaskId,
+        TaskLifecycleState, TaskRecord, ToolApprovalMode, ToolRiskClass, UserId,
+    };
+
+    fn grant_digest(fill: char) -> String {
+        format!("sha256:{}", fill.to_string().repeat(64))
+    }
+
+    fn mcp_request(
+        workspace: &std::path::Path,
+        ingress: crate::session::api::TrustedIngressContext,
+        tool_name: &str,
+        input_json: &str,
+        grant_binding_digest: &str,
+        grant_expires_at: &str,
+    ) -> Result<PolicyToolApprovalRequest> {
+        let now = OffsetDateTime::now_utc();
+        let session_id = SessionId(Uuid::new_v5(
+            &Uuid::NAMESPACE_OID,
+            format!("session:{}", workspace.display()).as_bytes(),
+        ));
+        let task_id = TaskId(Uuid::new_v5(
+            &Uuid::NAMESPACE_OID,
+            format!("task:{}", workspace.display()).as_bytes(),
+        ));
+        let session = SessionRecord {
+            owner_id: UserId::local_single_user(),
+            project_id: None,
+            repository_binding_id: None,
+            repository_binding_version: None,
+            base_sha: None,
+            head_branch: None,
+            session_id: session_id.clone(),
+            workspace_id: "workspace-1".to_owned(),
+            authorization_root: workspace.to_path_buf(),
+            working_directory: workspace.to_path_buf(),
+            lifecycle_state: SessionLifecycleState::Idle,
+            created_at: now,
+            updated_at: now,
+        };
+        let task = TaskRecord {
+            task_id,
+            session_id,
+            turn_id: "turn-1".to_owned(),
+            workspace_id: "workspace-1".to_owned(),
+            input_text: format!("tool:{tool_name}"),
+            lifecycle_state: TaskLifecycleState::WaitingApproval,
+            created_at: now,
+            updated_at: now,
+        };
+        Ok(PolicyToolApprovalRequest {
+            web_approval_binding: None,
+            sealed_binding: None,
+            ingress,
+            session,
+            task,
+            tool_name: tool_name.to_owned(),
+            input_json: input_json.to_owned(),
+            provider_tool_call_id: Some(format!("call-{}", Uuid::new_v4())),
+            policy_decision: zen_agent_domain::PolicyDecision {
+                tool_name: tool_name.to_owned(),
+                outcome: zen_agent_domain::PolicyDecisionOutcome::RequireApproval,
+                reason: "mcp mutation review".to_owned(),
+                sandbox_profile_name: "WORKSPACE_WRITE".to_owned(),
+                estimated_tool_units: 1,
+                risk_reason: None,
+                approval_pattern_key: None,
+                risk_class: Some(ToolRiskClass::WriteWorkspace),
+                approval_mode: Some(ToolApprovalMode::ApproveOnce),
+                policy_revision: None,
+            },
+            sequence_start: 1,
+            completion_mode: "tool_prompt".to_owned(),
+            approval_source: zen_agent_domain::ApprovalSource::ExistingClient,
+            mcp_approval_binding_digest: Some(grant_digest('b')),
+            mcp_grant_binding_digest: Some(grant_binding_digest.to_owned()),
+            mcp_mutation_scope: Some("docs/out".to_owned()),
+            mcp_grant_expires_at: Some(grant_expires_at.to_owned()),
+            mcp_preview_summary_json: None,
+            mcp_input_digest: None,
+            mcp_approval_expires_at: None,
+        })
+    }
+
+    fn existing_client_ingress() -> crate::session::api::TrustedIngressContext {
+        crate::session::api::TrustedIngressContext::local_loopback_control_plane(
+            "127.0.0.1:50051".parse().unwrap(),
+            Some("127.0.0.1:50052".parse().unwrap()),
+        )
+        .unwrap()
+    }
+
+    fn workbench_ingress() -> crate::session::api::TrustedIngressContext {
+        let verifier =
+            crate::session::api::LocalWorkbenchTokenVerifier::new("mcp-handoff-test-token")
+                .unwrap();
+        let proof = verifier.verify_bearer("mcp-handoff-test-token").unwrap();
+        crate::session::api::TrustedIngressContext::local_workbench(
+            "127.0.0.1:50051".parse().unwrap(),
+            "127.0.0.1:50052".parse().unwrap(),
+            proof,
+        )
+        .unwrap()
+    }
+
+    async fn handoff(
+        session_ttl_seconds: u64,
+    ) -> Result<(PolicyToolApprovalHandoff, ApprovalTtlPolicy)> {
+        let ttl = ApprovalTtlPolicy::new(600, session_ttl_seconds, 86_400)?;
+        let authority =
+            SqliteApprovalAuthorityStore::connect_in_memory_for_test(ttl.clone()).await?;
+        Ok((
+            PolicyToolApprovalHandoff::new(Arc::new(authority), ttl.clone()),
+            ttl,
+        ))
+    }
+
+    fn workspace_fixture(label: &str) -> Result<(tempfile::TempDir, PathBuf)> {
+        let dir = tempfile::tempdir()?;
+        let workspace = dir.path().join(label);
+        std::fs::create_dir_all(workspace.join("docs/out"))?;
+        let canonical = std::fs::canonicalize(workspace)?;
+        Ok((dir, canonical))
+    }
+
+    async fn approve_and_consume(
+        handoff: &PolicyToolApprovalHandoff,
+        record: &ScopedApprovalRequestRecord,
+        scope: ApprovalScope,
+    ) -> Result<PolicyToolReplayInput> {
+        let decided = handoff
+            .decide_for_actor(
+                None,
+                record,
+                zen_agent_ports::ApprovalDecision::Approve,
+                scope,
+                "operator".to_owned(),
+                "test approval".to_owned(),
+                OffsetDateTime::now_utc(),
+            )
+            .await?;
+        let resolved = match decided {
+            zen_agent_ports::DecideScopedApprovalOutcome::Resolved(record) => record,
+            other => bail!("unexpected decision outcome: {other:?}"),
+        };
+        assert_eq!(resolved.effective_scope, Some(scope));
+        match handoff
+            .consume_for_actor(
+                None,
+                &resolved.request_id,
+                resolved.updated_at,
+                OffsetDateTime::now_utc(),
+            )
+            .await?
+        {
+            zen_agent_ports::ConsumePolicyToolOutcome::Consumed(binding) => Ok(binding),
+            _ => bail!("unexpected consume outcome"),
+        }
+    }
+
+    #[tokio::test]
+    async fn mcp_write_approval_presentation_is_redacted_and_session_capable() -> Result<()> {
+        let (_dir, workspace) = workspace_fixture("mcp-handoff-presentation")?;
+        let (handoff, _) = handoff(3_600).await?;
+        let grant_expires = OffsetDateTime::now_utc() + Duration::minutes(5);
+        let grant_expires_text = grant_expires.format(&Rfc3339)?;
+        let input = r#"{"path":"docs/out/a.md","content":"ghp_abcdefghijklmnopqrstuvwxyz0123456789 sk-live-secret Bearer bearer.secret.value","token":"sk-token-secret","client_secret":"ghp_key_secret"}"#;
+        let request = mcp_request(
+            &workspace,
+            existing_client_ingress(),
+            "mcp.writer.write_doc",
+            input,
+            &grant_digest('a'),
+            &grant_expires_text,
+        )?;
+        let admission = handoff.admit(request).await?;
+        let record = &admission.record;
+        assert_eq!(
+            record.risk_classes,
+            BTreeSet::from([RiskClass::WorkspaceWrite])
+        );
+        assert_eq!(
+            record.legal_scopes,
+            BTreeSet::from([ApprovalScope::Once, ApprovalScope::Session])
+        );
+        assert_eq!(record.requested_scope, ApprovalScope::Session);
+        assert_eq!(record.backend, BackendKind::BrokeredInProcess);
+
+        let candidate_json = record
+            .candidate_grant_scope_json
+            .as_deref()
+            .expect("session candidate grant");
+        let grant = GrantScope::from_persistence_json(
+            candidate_json,
+            record.created_at,
+            &handoff.ttl_policy(),
+        )?;
+        assert_eq!(grant.scope(), ApprovalScope::Session);
+        assert_eq!(
+            Some(grant.grant_scope_digest()),
+            record.candidate_grant_scope_digest.as_ref()
+        );
+        let candidate_coverage = grant.coverage_request();
+        assert_eq!(candidate_coverage.backend, BackendKind::BrokeredInProcess);
+        assert_eq!(candidate_coverage.allowed_tool_family, "mcp.writer.write_doc");
+        assert_eq!(
+            candidate_coverage.allowed_tool_family_digest,
+            record.tool_descriptor_digest
+        );
+        assert_eq!(grant.expires_at(), grant_expires);
+        let expected_scope_path = std::fs::canonicalize(workspace.join("docs/out"))?;
+        let expected_display = expected_scope_path
+            .to_string_lossy()
+            .replace('\\', "/")
+            .trim_start_matches("//?/")
+            .to_owned();
+        assert_eq!(
+            candidate_coverage.authorization_root.display_path(),
+            expected_display
+        );
+
+        let presentation = serde_json::to_string(&record.summary)?;
+        for secret in [
+            "ghp_abcdefghijklmnopqrstuvwxyz0123456789",
+            "sk-live-secret",
+            "Bearer bearer.secret.value",
+            "sk-token-secret",
+            "ghp_key_secret",
+        ] {
+            assert!(
+                !presentation.contains(secret),
+                "presentation leaked {secret}: {presentation}"
+            );
+        }
+        let shape: serde_json::Value =
+            serde_json::from_str(&record.summary.execution_summary.argument_shape_json)?;
+        assert_eq!(shape["server_id"], "writer");
+        assert_eq!(shape["raw_tool_name"], "write_doc");
+        assert_eq!(shape["mutation_scope"], "docs/out");
+        assert!(shape["redacted_shape"].is_object());
+        assert!(record.tool_descriptor_digest.as_str().starts_with("sha256:"));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn mcp_write_once_is_consumed_once_and_next_call_prompts_again() -> Result<()> {
+        let (_dir, workspace) = workspace_fixture("mcp-handoff-once")?;
+        let (handoff, _) = handoff(3_600).await?;
+        let grant_expires_text =
+            (OffsetDateTime::now_utc() + Duration::minutes(5)).format(&Rfc3339)?;
+        let first = handoff
+            .admit(mcp_request(
+                &workspace,
+                existing_client_ingress(),
+                "mcp.writer.write_doc",
+                r#"{"path":"docs/out/a.md","content":"a"}"#,
+                &grant_digest('a'),
+                &grant_expires_text,
+            )?)
+            .await?;
+        let consumed = approve_and_consume(&handoff, &first.record, ApprovalScope::Once).await?;
+        assert_eq!(
+            consumed.input_json,
+            r#"{"path":"docs/out/a.md","content":"a"}"#
+        );
+        let persisted = handoff
+            .get_request(&first.record.request_id)
+            .await?
+            .expect("request persisted");
+        assert_eq!(persisted.state, ApprovalRequestLifecycle::Consumed);
+        let second = handoff
+            .admit(mcp_request(
+                &workspace,
+                existing_client_ingress(),
+                "mcp.writer.write_doc",
+                r#"{"path":"docs/out/b.md","content":"b"}"#,
+                &grant_digest('a'),
+                &grant_expires_text,
+            )?)
+            .await?;
+        assert_ne!(first.record.request_id, second.record.request_id);
+        assert_eq!(second.record.state, ApprovalRequestLifecycle::Pending);
+        assert!(handoff
+            .reuse_workspace_session(&second.record)
+            .await?
+            .is_none());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn mcp_write_session_reuses_for_different_arguments_only_same_tool_and_grant(
+    ) -> Result<()> {
+        let (_dir, workspace) = workspace_fixture("mcp-handoff-session")?;
+        let (handoff, _) = handoff(3_600).await?;
+        let grant_expires = OffsetDateTime::now_utc() + Duration::minutes(5);
+        let grant_expires_text = grant_expires.format(&Rfc3339)?;
+        let first = handoff
+            .admit(mcp_request(
+                &workspace,
+                existing_client_ingress(),
+                "mcp.writer.write_doc",
+                r#"{"path":"docs/out/a.md","content":"a"}"#,
+                &grant_digest('a'),
+                &grant_expires_text,
+            )?)
+            .await?;
+        let first_binding =
+            approve_and_consume(&handoff, &first.record, ApprovalScope::Session).await?;
+        assert_eq!(
+            first_binding.mcp_grant_binding_digest,
+            Some(grant_digest('a'))
+        );
+        assert_eq!(
+            first_binding.mcp_mutation_scope.as_deref(),
+            Some("docs/out")
+        );
+        assert_eq!(
+            first_binding.mcp_grant_expires_at.as_deref(),
+            Some(grant_expires_text.as_str())
+        );
+
+        let second = handoff
+            .admit(mcp_request(
+                &workspace,
+                existing_client_ingress(),
+                "mcp.writer.write_doc",
+                r#"{"path":"docs/out/b.md","content":"b"}"#,
+                &grant_digest('a'),
+                &grant_expires_text,
+            )?)
+            .await?;
+        let reused = handoff
+            .reuse_workspace_session(&second.record)
+            .await?
+            .expect("different arguments on the same tool must reuse the session grant");
+        assert_ne!(reused.input_json, first_binding.input_json);
+        assert!(reused.input_json.contains("docs/out/b.md"));
+
+        let other_tool = handoff
+            .admit(mcp_request(
+                &workspace,
+                existing_client_ingress(),
+                "mcp.writer.edit_doc",
+                r#"{"path":"docs/out/b.md","content":"edit"}"#,
+                &grant_digest('a'),
+                &grant_expires_text,
+            )?)
+            .await?;
+        assert!(handoff
+            .reuse_workspace_session(&other_tool.record)
+            .await?
+            .is_none());
+
+        let drifted = handoff
+            .admit(mcp_request(
+                &workspace,
+                existing_client_ingress(),
+                "mcp.writer.write_doc",
+                r#"{"path":"docs/out/c.md","content":"c"}"#,
+                &grant_digest('d'),
+                &grant_expires_text,
+            )?)
+            .await?;
+        assert_ne!(
+            drifted.record.tool_descriptor_digest,
+            first.record.tool_descriptor_digest
+        );
+        assert_ne!(
+            drifted.record.candidate_grant_scope_digest,
+            first.record.candidate_grant_scope_digest
+        );
+        assert!(handoff
+            .reuse_workspace_session(&drifted.record)
+            .await?
+            .is_none());
+
+        let destructive = handoff
+            .admit(mcp_request(
+                &workspace,
+                existing_client_ingress(),
+                "mcp.writer.delete_doc",
+                r#"{"path":"docs/out/a.md"}"#,
+                &grant_digest('a'),
+                &grant_expires_text,
+            )?)
+            .await?;
+        assert_eq!(
+            destructive.record.risk_classes,
+            BTreeSet::from([RiskClass::Destructive])
+        );
+        assert_eq!(
+            destructive.record.legal_scopes,
+            BTreeSet::from([ApprovalScope::Once])
+        );
+        assert_eq!(
+            destructive.record.requested_scope,
+            ApprovalScope::Once
+        );
+        assert!(destructive.record.candidate_grant_scope_json.is_none());
+        assert!(handoff
+            .reuse_workspace_session(&destructive.record)
+            .await?
+            .is_none());
+
+        let expired = handoff
+            .admit(mcp_request(
+                &workspace,
+                existing_client_ingress(),
+                "mcp.writer.write_doc",
+                r#"{"path":"docs/out/e.md","content":"e"}"#,
+                &grant_digest('a'),
+                &grant_expires_text,
+            )?)
+            .await?;
+        assert!(handoff
+            .authority()
+            .authorize_policy_tool_workspace_session_from_grant(
+                &expired.record.request_id,
+                grant_expires + Duration::seconds(1),
+            )
+            .await?
+            .is_none());
+        assert!(handoff
+            .reuse_workspace_session(&expired.record)
+            .await?
+            .is_some());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn mcp_write_session_ttl_bounds_grant_expiry() -> Result<()> {
+        let (_dir, workspace) = workspace_fixture("mcp-handoff-ttl")?;
+        let (handoff, _) = handoff(1).await?;
+        let grant_expires = OffsetDateTime::now_utc() + Duration::minutes(5);
+        let grant_expires_text = grant_expires.format(&Rfc3339)?;
+        let admission = handoff
+            .admit(mcp_request(
+                &workspace,
+                existing_client_ingress(),
+                "mcp.writer.write_doc",
+                r#"{"path":"docs/out/a.md","content":"a"}"#,
+                &grant_digest('a'),
+                &grant_expires_text,
+            )?)
+            .await?;
+        let candidate_json = admission
+            .record
+            .candidate_grant_scope_json
+            .as_deref()
+            .unwrap();
+        let grant = GrantScope::from_persistence_json(
+            candidate_json,
+            admission.record.created_at,
+            &handoff.ttl_policy(),
+        )?;
+        assert!(grant.expires_at() < grant_expires);
+        assert!(grant.expires_at() <= OffsetDateTime::now_utc() + Duration::seconds(2));
+        let binding =
+            approve_and_consume(&handoff, &admission.record, ApprovalScope::Session).await?;
+        assert_eq!(binding.mcp_grant_binding_digest, Some(grant_digest('a')));
+        let after = handoff
+            .admit(mcp_request(
+                &workspace,
+                existing_client_ingress(),
+                "mcp.writer.write_doc",
+                r#"{"path":"docs/out/b.md","content":"b"}"#,
+                &grant_digest('a'),
+                &grant_expires_text,
+            )?)
+            .await?;
+        assert!(handoff
+            .authority()
+            .authorize_policy_tool_workspace_session_from_grant(
+                &after.record.request_id,
+                grant.expires_at() + Duration::seconds(1),
+            )
+            .await?
+            .is_none());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn mcp_write_local_workbench_is_once_only() -> Result<()> {
+        let (_dir, workspace) = workspace_fixture("mcp-handoff-workbench")?;
+        let (handoff, _) = handoff(3_600).await?;
+        let grant_expires_text =
+            (OffsetDateTime::now_utc() + Duration::minutes(5)).format(&Rfc3339)?;
+        let admission = handoff
+            .admit(mcp_request(
+                &workspace,
+                workbench_ingress(),
+                "mcp.writer.write_doc",
+                r#"{"path":"docs/out/a.md","content":"a"}"#,
+                &grant_digest('a'),
+                &grant_expires_text,
+            )?)
+            .await?;
+        let record = &admission.record;
+        assert_eq!(record.legal_scopes, BTreeSet::from([ApprovalScope::Once]));
+        assert_eq!(record.requested_scope, ApprovalScope::Once);
+        assert!(record.candidate_grant_scope_json.is_none());
+        assert_eq!(record.backend, BackendKind::BrokeredInProcess);
+        let error = crate::app::scoped_approval_handoff::select_approval_scope(
+            Some(ApprovalScope::Session),
+            false,
+            &record.legal_scopes,
+        )
+        .expect_err("local workbench must not admit Session scope");
+        assert!(error.to_string().contains("approval.scope.unavailable"));
+        Ok(())
+    }
 }

@@ -432,6 +432,9 @@ pub(crate) struct ApprovedToolContinuationInput {
     pub estimated_tool_units: u32,
     pub sequence_start: i64,
     pub mcp_approval_binding_digest: Option<String>,
+    pub mcp_grant_binding_digest: Option<String>,
+    pub mcp_mutation_scope: Option<String>,
+    pub mcp_grant_expires_at: Option<String>,
     pub scoped_process_continuation:
         Option<crate::app::scoped_approval_handoff::PreparedSandboxContinuation>,
 }
@@ -451,6 +454,9 @@ pub(crate) struct PolicyToolApprovalRequest {
     pub completion_mode: String,
     pub approval_source: zen_agent_domain::ApprovalSource,
     pub mcp_approval_binding_digest: Option<String>,
+    pub mcp_grant_binding_digest: Option<String>,
+    pub mcp_mutation_scope: Option<String>,
+    pub mcp_grant_expires_at: Option<String>,
     pub mcp_preview_summary_json: Option<String>,
     pub mcp_input_digest: Option<String>,
     pub mcp_approval_expires_at: Option<String>,
@@ -528,6 +534,9 @@ pub(crate) struct ApprovalPolicyToolAction {
     pub completion_mode: String,
     pub provider_tool_call_id: Option<String>,
     pub mcp_approval_binding_digest: Option<String>,
+    pub mcp_grant_binding_digest: Option<String>,
+    pub mcp_mutation_scope: Option<String>,
+    pub mcp_grant_expires_at: Option<String>,
 }
 
 #[derive(Debug, Clone)]

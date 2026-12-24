@@ -238,6 +238,15 @@ impl ApprovedToolContinuationService {
             let mcp_approval_binding_digest = action
                 .as_ref()
                 .and_then(|action| action.mcp_approval_binding_digest.clone());
+            let mcp_grant_binding_digest = action
+                .as_ref()
+                .and_then(|action| action.mcp_grant_binding_digest.clone());
+            let mcp_mutation_scope = action
+                .as_ref()
+                .and_then(|action| action.mcp_mutation_scope.clone());
+            let mcp_grant_expires_at = action
+                .as_ref()
+                .and_then(|action| action.mcp_grant_expires_at.clone());
             let outcome = match runtime
                 .execute_approved_tool_call(ApprovedToolContinuationInput {
                     policy_decision: action.as_ref().and_then(|action| action.policy_decision.clone()),
@@ -256,6 +265,9 @@ impl ApprovedToolContinuationService {
                     estimated_tool_units,
                     sequence_start: next_sequence_no,
                     mcp_approval_binding_digest,
+                    mcp_grant_binding_digest,
+                    mcp_mutation_scope,
+                    mcp_grant_expires_at,
                     scoped_process_continuation: scoped,
                 })
                 .await?

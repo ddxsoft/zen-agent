@@ -369,6 +369,8 @@ pub(crate) struct McpMutationApprovalMetadata {
     pub(crate) preview_summary_json: String,
     pub(crate) input_digest: String,
     pub(crate) expires_at: String,
+    pub(crate) mutation_scope: Option<String>,
+    pub(crate) grant_expires_at: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -473,9 +475,12 @@ pub(crate) fn build_mcp_mutation_approval_metadata_with_resolution(
         });
     let mcp_approval_binding_digest =
         compute_mcp_approval_binding_digest(&mcp_grant_binding_digest, &preview.input_digest);
+    let mutation_scope = grant_resolution.and_then(|resolution| resolution.mutation_scope.clone());
+    let grant_expires_at =
+        grant_resolution.and_then(|resolution| resolution.expires_at.clone());
     let mut expires_at = OffsetDateTime::now_utc() + time::Duration::minutes(15);
-    if let Some(grant_expires_at) = grant_resolution
-        .and_then(|resolution| resolution.expires_at.as_deref())
+    if let Some(grant_expires_at) = grant_expires_at
+        .as_deref()
         .and_then(|value| {
             OffsetDateTime::parse(value, &time::format_description::well_known::Rfc3339).ok()
         })
@@ -492,6 +497,8 @@ pub(crate) fn build_mcp_mutation_approval_metadata_with_resolution(
         preview_summary_json: preview.summary_json,
         input_digest: preview.input_digest,
         expires_at: format_timestamp_rfc3339(expires_at),
+        mutation_scope,
+        grant_expires_at,
     })
 }
 

@@ -7,6 +7,21 @@ fn validate_approval_expiry_limit(limit: usize) -> Result<()> {
     Ok(())
 }
 
+fn validate_local_workbench_approval_scope(
+    workspace_session_permitted: bool,
+    decision: ApprovalDecision,
+    requested_scope: Option<zen_agent_domain::ApprovalScope>,
+) -> Result<()> {
+    if !workspace_session_permitted
+        && decision == ApprovalDecision::Approve
+        && requested_scope
+            .is_some_and(|scope| scope != zen_agent_domain::ApprovalScope::Once)
+    {
+        bail!("approval.scope.once_required");
+    }
+    Ok(())
+}
+
 impl TaskService {
     pub(crate) async fn approval_turn_binding(
         &self,
@@ -774,6 +789,11 @@ impl TaskService {
             "approval.output.path_retired"
         );
         let workspace_session_permitted = !input.ingress.is_local_workbench();
+        validate_local_workbench_approval_scope(
+            workspace_session_permitted,
+            decision,
+            input.requested_scope,
+        )?;
         let default_reusable_scope = record
             .reason_codes
             .contains(zen_agent_domain::POLICY_TOOL_SESSION_REASON_CODE)
@@ -1116,6 +1136,9 @@ impl TaskService {
                 provider_tool_call_id: action.provider_tool_call_id,
                 web_approval_binding: action.web_approval_binding,
                 mcp_approval_binding_digest: action.mcp_approval_binding_digest,
+                mcp_grant_binding_digest: action.mcp_grant_binding_digest,
+                mcp_mutation_scope: action.mcp_mutation_scope,
+                mcp_grant_expires_at: action.mcp_grant_expires_at,
             });
         Ok(ApprovalResponseResolution {
             decision_only: false,
@@ -1997,5 +2020,39 @@ impl ApprovalCommands for TaskService {
         Ok(PolicyToolApprovalOutcome::WaitingApproval(
             admission.snapshot,
         ))
+    }
+}
+
+#[cfg(test)]
+mod local_workbench_scope_guard_tests {
+    use super::*;
+
+    #[test]
+    fn local_workbench_rejects_session_scope_as_once_required() {
+        assert!(validate_local_workbench_approval_scope(
+            true,
+            ApprovalDecision::Approve,
+            Some(zen_agent_domain::ApprovalScope::Session),
+        )
+        .is_ok());
+        assert!(validate_local_workbench_approval_scope(
+            false,
+            ApprovalDecision::Approve,
+            Some(zen_agent_domain::ApprovalScope::Once),
+        )
+        .is_ok());
+        assert!(validate_local_workbench_approval_scope(
+            false,
+            ApprovalDecision::Deny,
+            Some(zen_agent_domain::ApprovalScope::Session),
+        )
+        .is_ok());
+        let error = validate_local_workbench_approval_scope(
+            false,
+            ApprovalDecision::Approve,
+            Some(zen_agent_domain::ApprovalScope::Session),
+        )
+        .unwrap_err();
+        assert_eq!(error.to_string(), "approval.scope.once_required");
     }
 }

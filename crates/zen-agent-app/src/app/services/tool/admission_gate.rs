@@ -1279,6 +1279,9 @@ impl ToolService {
                 sealed_binding = Some(sealed);
             }
             let mut mcp_approval_binding_digest = None;
+            let mut mcp_grant_binding_digest = None;
+            let mut mcp_mutation_scope = None;
+            let mut mcp_grant_expires_at = None;
             let mut mcp_preview_summary_json = None;
             let mut mcp_input_digest = None;
             let mut mcp_approval_expires_at = None;
@@ -1291,6 +1294,14 @@ impl ToolService {
                 )?;
                 approval_input_json = metadata.input_json;
                 mcp_approval_binding_digest = Some(metadata.binding_digest);
+                if mcp_grant_resolution
+                    .as_ref()
+                    .is_some_and(|resolution| resolution.verified)
+                {
+                    mcp_grant_binding_digest = Some(metadata.mcp_grant_binding_digest);
+                    mcp_mutation_scope = metadata.mutation_scope;
+                    mcp_grant_expires_at = metadata.grant_expires_at;
+                }
                 mcp_preview_summary_json = Some(metadata.preview_summary_json);
                 mcp_input_digest = Some(metadata.input_digest);
                 mcp_approval_expires_at = Some(metadata.expires_at);
@@ -1376,6 +1387,9 @@ impl ToolService {
                     completion_mode,
                     approval_source,
                     mcp_approval_binding_digest,
+                    mcp_grant_binding_digest,
+                    mcp_mutation_scope,
+                    mcp_grant_expires_at,
                     mcp_preview_summary_json,
                     mcp_input_digest,
                     mcp_approval_expires_at,
@@ -1410,6 +1424,9 @@ impl ToolService {
                             estimated_tool_units: binding.estimated_tool_units,
                             sequence_start: next_sequence_no,
                             mcp_approval_binding_digest: binding.mcp_approval_binding_digest,
+                            mcp_grant_binding_digest: binding.mcp_grant_binding_digest,
+                            mcp_mutation_scope: binding.mcp_mutation_scope,
+                            mcp_grant_expires_at: binding.mcp_grant_expires_at,
                             scoped_process_continuation: None,
                         })
                         .await?;

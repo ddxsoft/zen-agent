@@ -13,6 +13,9 @@ pub(crate) struct PolicyToolApprovalAction {
     pub(crate) completion_mode: String,
     pub(crate) provider_tool_call_id: Option<String>,
     pub(crate) mcp_approval_binding_digest: Option<String>,
+    pub(crate) mcp_grant_binding_digest: Option<String>,
+    pub(crate) mcp_mutation_scope: Option<String>,
+    pub(crate) mcp_grant_expires_at: Option<String>,
 }
 
 pub(crate) fn build_approval_request_snapshot(
@@ -151,6 +154,18 @@ pub(crate) fn parse_policy_tool_approval_action(
         .get("mcp_approval_binding_digest")
         .and_then(|item| item.as_str())
         .map(ToOwned::to_owned);
+    let mcp_grant_binding_digest = value
+        .get("mcp_grant_binding_digest")
+        .and_then(|item| item.as_str())
+        .map(ToOwned::to_owned);
+    let mcp_mutation_scope = value
+        .get("mcp_mutation_scope")
+        .and_then(|item| item.as_str())
+        .map(ToOwned::to_owned);
+    let mcp_grant_expires_at = value
+        .get("mcp_grant_expires_at")
+        .and_then(|item| item.as_str())
+        .map(ToOwned::to_owned);
 
     Ok(Some(PolicyToolApprovalAction {
         web_approval_binding: value
@@ -165,6 +180,9 @@ pub(crate) fn parse_policy_tool_approval_action(
         completion_mode: completion_mode.to_owned(),
         provider_tool_call_id,
         mcp_approval_binding_digest,
+        mcp_grant_binding_digest,
+        mcp_mutation_scope,
+        mcp_grant_expires_at,
     }))
 }
 

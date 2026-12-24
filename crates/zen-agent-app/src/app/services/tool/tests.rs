@@ -1240,3 +1240,160 @@ async fn fixed_program_continuation_emits_finished_event_when_one_shot_execution
     assert_eq!(finished_json["timed_out"], false);
     Ok(())
 }
+
+#[tokio::test]
+async fn mcp_grant_replay_verification_fails_closed_on_drift_and_expiry() -> anyhow::Result<()> {
+    use zen_agent_ports::McpToolGrantStorePort;
+    let workspace = std::env::temp_dir().join(format!(
+        "zen-agent-mcp-replay-{}",
+        uuid::Uuid::new_v4()
+    ));
+    std::fs::create_dir_all(workspace.join("docs/out"))?;
+    let config = crate::McpOperatorConfigInput {
+        server_id: "writer".to_owned(),
+        display_name: "Writer".to_owned(),
+        enabled: true,
+        transport: "stdio".to_owned(),
+        command: Some("fake-writer".to_owned()),
+        args: vec!["--stdio".to_owned()],
+        allowed_tool_names: vec!["write_doc".to_owned()],
+        allowed_mutation_tools: vec!["write_doc".to_owned()],
+        mutation_risk_class: Some("write_workspace".to_owned()),
+        mutation_scope: Some("docs/out".to_owned()),
+        mutation_grant_ttl_secs: 86_400,
+        mutation_max_input_bytes: 65_536,
+        mutation_max_output_bytes: 65_536,
+        read_only: false,
+        trust_state: Some("trusted".to_owned()),
+        ..Default::default()
+    };
+    let config_digest = crate::digest_mcp_config(&config);
+    let catalog = crate::McpOperatorConfigCatalogInput {
+        configs: vec![config],
+        errors: Vec::new(),
+    };
+    let client: std::sync::Arc<dyn zen_agent_ports::McpClientPort> = std::sync::Arc::new(
+        zen_agent_adapters::McpStdioClient::fake_for_test_with_runtime(
+            "writer",
+            vec![zen_agent_ports::McpToolDescriptor {
+                name: "write_doc".to_owned(),
+                description: "Write a document".to_owned(),
+                input_schema_json: serde_json::json!({"type": "object"}).to_string(),
+                read_only: false,
+                read_only_hint: None,
+            }],
+            Vec::new(),
+            Vec::new(),
+            vec![zen_agent_adapters::FakeMcpToolOutput {
+                raw_tool_name: "write_doc".to_owned(),
+                output_json: "{}".to_owned(),
+            }],
+        ),
+    );
+    let expiry = (OffsetDateTime::now_utc() + time::Duration::hours(1))
+        .format(&time::format_description::well_known::Rfc3339)?
+        .to_owned();
+    let grant = zen_agent_domain::McpToolGrant::mutation(
+        zen_agent_domain::McpServerId::new("writer")?,
+        "mcp.writer.write_doc".to_owned(),
+        zen_agent_domain::McpToolRiskClass::WriteWorkspace,
+        Some("docker-stdio-write-workspace-v1".to_owned()),
+        "docs/out",
+        "none",
+        65_536,
+        65_536,
+        "once_or_session",
+        Some(expiry.clone()),
+        "v0.32.0-mcp-stdio-write",
+    )?
+    .with_config_digest(config_digest.clone())?;
+    let (app, store) = crate::RuntimeTestBuilder::sqlite()
+        .with_workspace_root(workspace)
+        .build_mcp_operator_with_config_and_store(
+            client,
+            catalog,
+            vec![crate::stdio_mcp_trust_policy_for_test(
+                "00000000-0000-0000-0000-000000000749",
+                "mcp.writer",
+            )?],
+        )
+        .await?;
+    store.upsert_mcp_tool_grant(grant.clone()).await?;
+    let tool_service = app.architecture().tool_service();
+    let input = r#"{"path":"docs/out/a.md","content":"a"}"#;
+    let resolution = tool_service
+        .resolve_mcp_mutation_grant_resolution("mcp.writer.write_doc", input)
+        .await?;
+    assert!(resolution.verified, "{:?}", resolution.reason);
+    let grant_digest = resolution.mcp_grant_binding_digest.clone().unwrap();
+    let approval_digest = resolution.mcp_approval_binding_digest.clone().unwrap();
+    tool_service
+        .verify_approved_mcp_grant_replay(
+            "mcp.writer.write_doc",
+            input,
+            &grant_digest,
+            Some(&approval_digest),
+            Some("docs/out"),
+        )
+        .await?;
+    let changed_args = r#"{"path":"docs/out/b.md","content":"b"}"#;
+    let error = tool_service
+        .verify_approved_mcp_grant_replay(
+            "mcp.writer.write_doc",
+            changed_args,
+            &grant_digest,
+            Some(&approval_digest),
+            Some("docs/out"),
+        )
+        .await
+        .expect_err("changed arguments must fail replay binding verification");
+    assert!(error.to_string().contains("mcp.tool.grant_stale"), "{error}");
+
+    let changed_grant = grant
+        .clone()
+        .with_config_digest(format!("sha256:{}", "f".repeat(64)))?;
+    store.upsert_mcp_tool_grant(changed_grant).await?;
+    let error = tool_service
+        .verify_approved_mcp_grant_replay(
+            "mcp.writer.write_doc",
+            input,
+            &grant_digest,
+            Some(&approval_digest),
+            Some("docs/out"),
+        )
+        .await
+        .expect_err("changed config digest must fail replay grant verification");
+    assert!(error.to_string().contains("mcp.tool.grant_stale"), "{error}");
+
+    let expired = zen_agent_domain::McpToolGrant::mutation(
+        zen_agent_domain::McpServerId::new("writer")?,
+        "mcp.writer.write_doc".to_owned(),
+        zen_agent_domain::McpToolRiskClass::WriteWorkspace,
+        Some("docker-stdio-write-workspace-v1".to_owned()),
+        "docs/out",
+        "none",
+        65_536,
+        65_536,
+        "once_or_session",
+        Some(
+            (OffsetDateTime::now_utc() - time::Duration::minutes(1))
+                .format(&time::format_description::well_known::Rfc3339)?
+                .to_owned(),
+        ),
+        "v0.32.0-mcp-stdio-write",
+    )?
+    .with_config_digest(config_digest)?;
+    store.upsert_mcp_tool_grant(expired).await?;
+    let error = tool_service
+        .verify_approved_mcp_grant_replay(
+            "mcp.writer.write_doc",
+            input,
+            &grant_digest,
+            Some(&approval_digest),
+            Some("docs/out"),
+        )
+        .await
+        .expect_err("expired grant must fail replay verification");
+    assert!(error.to_string().contains("mcp.tool.grant_expired"), "{error}");
+    Ok(())
+}
