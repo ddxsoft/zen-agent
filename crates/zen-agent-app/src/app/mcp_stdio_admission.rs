@@ -281,6 +281,19 @@ pub(crate) fn descriptor(
         .ok_or_else(|| anyhow!("mcp.config.invalid_mutation_scope"))?;
     let mutation_scope = normalize_mcp_mutation_scope(mutation_scope)
         .map_err(|_| anyhow!("mcp.config.invalid_mutation_scope"))?;
+    let bundle_relative = bundle
+        .strip_prefix(&workspace)
+        .map_err(|_| anyhow!("mcp.stdio.executable_out_of_scope"))?
+        .to_string_lossy()
+        .replace('\\', "/");
+    ensure!(
+        !bundle_relative.is_empty()
+            && normalize_mcp_mutation_scope(&bundle_relative)
+                .ok()
+                .as_deref()
+                == Some(bundle_relative.as_str()),
+        "mcp.stdio.executable_out_of_scope"
+    );
     let scope_host = resolve_write_scope_on_disk(&workspace, &mutation_scope)?;
     ensure!(
         !bundle.starts_with(&scope_host) && !scope_host.starts_with(&bundle),
@@ -871,6 +884,14 @@ mod tests {
             .err()
             .expect("bundle inside mutation scope must be rejected");
         assert!(error.to_string().contains("mcp.config.invalid_mutation_scope"));
+
+        let mut sensitive_bundle = config.clone();
+        write_mcp_bundle(&workspace.path().join(".git/bundle"));
+        sensitive_bundle.command = Some(".git/bundle/server".into());
+        let error = descriptor(&sensitive_bundle, "trust-1", workspace.path())
+            .err()
+            .expect("bundle under a sensitive path must be rejected");
+        assert!(error.to_string().contains("mcp.stdio.executable_out_of_scope"));
         Ok(())
     }
 

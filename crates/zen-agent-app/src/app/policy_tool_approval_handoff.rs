@@ -693,80 +693,86 @@ fn mcp_tool_parts(tool_name: &str) -> Option<(&str, &str)> {
 }
 
 fn redacted_mcp_shape(input_json: &str, mutation_scope: &Option<String>) -> serde_json::Value {
-    let value = serde_json::from_str::<serde_json::Value>(input_json)
-        .unwrap_or(serde_json::Value::Null);
-    let mut shape = redact_presentation_value(value);
-    if let Some(object) = shape.as_object_mut() {
-        object.insert(
-            "mutation_scope".to_owned(),
-            serde_json::Value::String(mutation_scope.clone().unwrap_or_default()),
-        );
+    let value =
+        serde_json::from_str::<serde_json::Value>(input_json).unwrap_or(serde_json::Value::Null);
+    let bounded = serde_json::json!({
+        "mutation_scope": mutation_scope.clone().unwrap_or_default(),
+        "argument_shape": bounded_argument_shape(&value, 0),
+    });
+    if bounded
+        .to_string()
+        .len()
+        <= 1_200
+    {
+        bounded
+    } else {
+        serde_json::json!({
+            "mutation_scope": mutation_scope.clone().unwrap_or_default(),
+            "argument_shape": {
+                "type": "object",
+                "bounded": true,
+                "field_count": value.as_object().map(|object| object.len()).unwrap_or(0),
+            },
+        })
     }
-    shape
 }
 
-fn redact_presentation_value(value: serde_json::Value) -> serde_json::Value {
+fn bounded_argument_shape(value: &serde_json::Value, depth: usize) -> serde_json::Value {
     match value {
-        serde_json::Value::Object(map) => serde_json::Value::Object(
-            map.into_iter()
-                .filter_map(|(key, value)| {
-                    let key_lower = key.to_ascii_lowercase();
-                    let sensitive = [
-                        "token",
-                        "secret",
-                        "password",
-                        "authorization",
-                        "raw_body",
-                    ]
-                    .iter()
-                    .any(|needle| key_lower.contains(needle));
-                    (!sensitive).then(|| (key, redact_presentation_value(value)))
-                })
-                .collect(),
-        ),
-        serde_json::Value::Array(values) => serde_json::Value::Array(
-            values
-                .into_iter()
-                .map(redact_presentation_value)
-                .collect(),
-        ),
-        serde_json::Value::String(text) => serde_json::Value::String(redact_github_tokens(
-            &zen_agent_domain::redact_credential_text(&text),
-        )),
-        other => other,
-    }
-}
-
-fn redact_github_tokens(text: &str) -> String {
-    let mut output = String::with_capacity(text.len());
-    let mut index = 0;
-    while index < text.len() {
-        let rest = &text[index..];
-        let prefix = ["ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_"]
-            .into_iter()
-            .find(|prefix| rest.starts_with(prefix));
-        let boundary_ok = index == 0
-            || !text[..index]
-                .chars()
-                .next_back()
-                .is_some_and(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-'));
-        if let (Some(prefix), true) = (prefix, boundary_ok) {
-            let mut end = index + prefix.len();
-            for ch in text[end..].chars() {
-                if ch.is_whitespace() || matches!(ch, ',' | ';' | '}' | ']' | ')' | '"' | '\'') {
-                    break;
-                }
-                end += ch.len_utf8();
+        serde_json::Value::Object(map) => {
+            if depth >= 2 {
+                return serde_json::json!({
+                    "type": "object",
+                    "field_count": map.len(),
+                    "fields_omitted": true,
+                });
             }
-            output.push_str("[REDACTED]");
-            index = end;
-        } else {
-            let ch = rest.chars().next().expect("within text");
-            output.push(ch);
-            index += ch.len_utf8();
+            let mut keys = map.keys().cloned().collect::<Vec<_>>();
+            keys.sort();
+            let total = keys.len();
+            let mut fields = serde_json::Map::new();
+            for key in keys.into_iter().take(16) {
+                let safe_key = if key.len() <= 48 && !key.chars().any(char::is_control) {
+                    key.clone()
+                } else {
+                    format!("<key:{}>", key.len())
+                };
+                fields.insert(
+                    safe_key,
+                    bounded_argument_shape(&map[&key], depth + 1),
+                );
+            }
+            let mut shape = serde_json::Map::new();
+            shape.insert("type".to_owned(), serde_json::Value::String("object".to_owned()));
+            shape.insert(
+                "field_count".to_owned(),
+                serde_json::Value::Number(total.into()),
+            );
+            shape.insert(
+                "fields".to_owned(),
+                serde_json::Value::Object(fields),
+            );
+            if total > 16 {
+                shape.insert("fields_truncated".to_owned(), serde_json::Value::Bool(true));
+            }
+            serde_json::Value::Object(shape)
         }
+        serde_json::Value::Array(values) => serde_json::json!({
+            "type": "array",
+            "len": values.len(),
+            "item": values.first().map(|value| bounded_argument_shape(value, depth + 1)),
+        }),
+        serde_json::Value::String(text) => serde_json::json!({
+            "type": "string",
+            "len": text.len(),
+        }),
+        serde_json::Value::Bool(value) => serde_json::json!({
+            "type": "bool",
+            "value": value,
+        }),
+        serde_json::Value::Number(_) => serde_json::json!({"type": "number"}),
+        serde_json::Value::Null => serde_json::json!({"type": "null"}),
     }
-    output
 }
 
 fn native_resource_binding(canonical: &std::path::Path) -> Result<ResourceBinding> {
@@ -1669,9 +1675,52 @@ mod mcp_write_handoff_tests {
     }
 
     #[tokio::test]
+    async fn mcp_write_large_arguments_use_bounded_redacted_presentation() -> Result<()> {
+        let (_dir, workspace) = workspace_fixture("mcp-handoff-large-input")?;
+        let (handoff, _) = handoff(3_600).await?;
+        let grant_expires_text =
+            (OffsetDateTime::now_utc() + Duration::minutes(5)).format(&Rfc3339)?;
+        let large_content = format!(
+            "{} ghp_abcdefghijklmnopqrstuvwxyz0123456789 sk-live-secret",
+            "A".repeat(8_000)
+        );
+        let input = serde_json::json!({
+            "path": "docs/out/a.md",
+            "content": large_content,
+            "labels": (0..64).map(|index| format!("label-{index}")).collect::<Vec<_>>(),
+        })
+        .to_string();
+        let admission = handoff
+            .admit(mcp_request(
+                &workspace,
+                existing_client_ingress(),
+                "mcp.writer.write_doc",
+                &input,
+                &grant_digest('a'),
+                &grant_expires_text,
+            )?)
+            .await?;
+        let presentation = serde_json::to_string(&admission.record.summary)?;
+        assert!(presentation.len() < 4_096, "presentation too large");
+        assert!(presentation.contains("redacted_shape"));
+        assert!(!presentation.contains("ghp_abcdefghijklmnopqrstuvwxyz0123456789"));
+        assert!(!presentation.contains("sk-live-secret"));
+        assert!(!presentation.contains(&"A".repeat(64)));
+        let shape: serde_json::Value = serde_json::from_str(
+            &admission.record.summary.execution_summary.argument_shape_json,
+        )?;
+        assert_eq!(shape["redacted_shape"]["argument_shape"]["type"], "object");
+        assert_eq!(
+            shape["redacted_shape"]["argument_shape"]["field_count"],
+            3
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn mcp_write_session_ttl_bounds_grant_expiry() -> Result<()> {
         let (_dir, workspace) = workspace_fixture("mcp-handoff-ttl")?;
-        let (handoff, _) = handoff(1).await?;
+        let (handoff, _) = handoff(60).await?;
         let grant_expires = OffsetDateTime::now_utc() + Duration::minutes(5);
         let grant_expires_text = grant_expires.format(&Rfc3339)?;
         let admission = handoff
@@ -1695,7 +1744,7 @@ mod mcp_write_handoff_tests {
             &handoff.ttl_policy(),
         )?;
         assert!(grant.expires_at() < grant_expires);
-        assert!(grant.expires_at() <= OffsetDateTime::now_utc() + Duration::seconds(2));
+        assert!(grant.expires_at() <= OffsetDateTime::now_utc() + Duration::seconds(65));
         let binding =
             approve_and_consume(&handoff, &admission.record, ApprovalScope::Session).await?;
         assert_eq!(binding.mcp_grant_binding_digest, Some(grant_digest('a')));

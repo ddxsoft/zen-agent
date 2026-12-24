@@ -30,6 +30,7 @@ pub const RESERVED_APPROVAL_INPUT_KEYS: &[&str] = &[
     "__zen_workspace_binding",
     "__zen_repository_binding",
     "__zen_continuation",
+    "mcp_preview",
 ];
 
 /// Rejects any JSON object (at root or nested) carrying a reserved legacy

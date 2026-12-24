@@ -1367,6 +1367,12 @@ impl ToolService {
                         .session_authority_restriction(&session.session_id)
                         .await?,
                 );
+            if turn_context
+                .as_ref()
+                .is_some_and(TurnExecutionContext::is_local_workbench)
+            {
+                approval_ingress = approval_ingress.with_local_workbench_provenance();
+            }
             if let Some(actor) = turn_context.as_ref().and_then(TurnExecutionContext::actor) {
                 approval_ingress = approval_ingress.with_actor(actor.clone())?;
             }

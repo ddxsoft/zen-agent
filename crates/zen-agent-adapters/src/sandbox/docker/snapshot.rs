@@ -612,14 +612,29 @@ impl DockerSnapshotStore {
                     )
                     .map_err(|_| resource_changed())?;
                     let binding_digest = security_digest(bytes)?;
-                    let handle = format!(
-                        "docker-snapshot:v1:{}:{}:{}",
-                        self.authority_digest
-                            .as_str()
-                            .trim_start_matches("sha256:"),
-                        tree_digest.as_str().trim_start_matches("sha256:"),
-                        binding_digest.as_str().trim_start_matches("sha256:")
-                    );
+                    let in_snapshot = bundle_binding
+                        .is_some_and(|binding| approved == binding)
+                        || std::fs::canonicalize(approved.display_path())
+                            .ok()
+                            .is_some_and(|path| path.starts_with(&bundle_path));
+                    let handle = if in_snapshot {
+                        format!(
+                            "docker-snapshot:v1:{}:{}:{}",
+                            self.authority_digest
+                                .as_str()
+                                .trim_start_matches("sha256:"),
+                            tree_digest.as_str().trim_start_matches("sha256:"),
+                            binding_digest.as_str().trim_start_matches("sha256:")
+                        )
+                    } else {
+                        format!(
+                            "docker-live-bind:v1:{}:{}",
+                            self.authority_digest
+                                .as_str()
+                                .trim_start_matches("sha256:"),
+                            binding_digest.as_str().trim_start_matches("sha256:")
+                        )
+                    };
                     if !handles.insert(handle.clone()) {
                         return Err(resource_changed());
                     }

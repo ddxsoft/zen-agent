@@ -81,6 +81,7 @@ struct ActiveTurnEntry {
     quarantined: AtomicBool,
     request_results: Mutex<HashMap<String, CancelTurnResult>>,
     actor: OnceLock<zen_agent_domain::ActorContext>,
+    local_workbench: OnceLock<()>,
     interaction: OnceLock<(zen_agent_domain::ExecutionOrigin, Vec<zen_agent_domain::InteractionKind>)>,
     interaction_claim: OnceLock<zen_agent_ports::InteractionClaim>,
     interaction_claim_closed: AtomicBool,
@@ -241,6 +242,9 @@ impl TurnExecutionContext {
         if let Some(origin) = ingress.origin() {
             self.bind_interactions(origin, ingress.interaction_capabilities(session.owner_id).to_vec());
         }
+        if ingress.is_local_workbench() {
+            let _ = self.entry.local_workbench.set(());
+        }
         if let Some(actor) = ingress.actor() {
             if actor.user_id() == session.owner_id {
                 let _ = self.entry.actor.set(actor.clone());
@@ -269,6 +273,10 @@ impl TurnExecutionContext {
     }
     pub(crate) fn actor(&self) -> Option<&zen_agent_domain::ActorContext> {
         self.entry.actor.get()
+    }
+
+    pub(crate) fn is_local_workbench(&self) -> bool {
+        self.entry.local_workbench.get().is_some()
     }
 
     pub(crate) fn web_research_turn(
@@ -564,6 +572,7 @@ impl TurnCancellationRegistry {
             quarantined: AtomicBool::new(false),
             request_results: Mutex::new(HashMap::new()),
             actor: OnceLock::new(),
+            local_workbench: OnceLock::new(),
             interaction: OnceLock::new(),
             interaction_claim: OnceLock::new(),
             interaction_claim_closed: AtomicBool::new(false),
@@ -1036,6 +1045,53 @@ mod tests {
         };
         assert!(!reason.contains('\n'));
         assert_eq!(reason.chars().count(), 256);
+    }
+
+    #[tokio::test]
+    async fn turn_context_binds_local_workbench_provenance_from_trusted_ingress() {
+        let registry = TurnCancellationRegistry::new(4);
+        let context = registry.register(key(1), task_id(1)).unwrap();
+        let verifier =
+            crate::session::api::LocalWorkbenchTokenVerifier::new("provenance-token").unwrap();
+        let proof = verifier.verify_bearer("provenance-token").unwrap();
+        let ingress = crate::session::api::TrustedIngressContext::local_workbench(
+            "127.0.0.1:50051".parse().unwrap(),
+            "127.0.0.1:50052".parse().unwrap(),
+            proof,
+        )
+        .unwrap();
+        let now = time::OffsetDateTime::now_utc();
+        let session = zen_agent_domain::SessionRecord {
+            owner_id: zen_agent_domain::UserId::local_single_user(),
+            project_id: None,
+            repository_binding_id: None,
+            repository_binding_version: None,
+            base_sha: None,
+            head_branch: None,
+            session_id: zen_agent_domain::SessionId(Uuid::parse_str(&key(1).session_id).unwrap()),
+            workspace_id: "workspace-1".to_owned(),
+            authorization_root: "/workspace".into(),
+            working_directory: "/workspace".into(),
+            lifecycle_state: zen_agent_domain::SessionLifecycleState::Idle,
+            created_at: now,
+            updated_at: now,
+        };
+        assert!(!context.is_local_workbench());
+        context.bind_history_ingress(&session, &ingress).await;
+        assert!(context.is_local_workbench());
+
+        let control = registry.register(key_for_session(2), task_id(2)).unwrap();
+        let plain = crate::session::api::TrustedIngressContext::local_loopback_control_plane(
+            "127.0.0.1:50051".parse().unwrap(),
+            Some("127.0.0.1:50052".parse().unwrap()),
+        )
+        .unwrap();
+        let mut session_two = session.clone();
+        session_two.session_id = zen_agent_domain::SessionId(
+            Uuid::parse_str(&key_for_session(2).session_id).unwrap(),
+        );
+        control.bind_history_ingress(&session_two, &plain).await;
+        assert!(!control.is_local_workbench());
     }
 
     #[test]

@@ -463,12 +463,15 @@ pub(crate) fn build_mcp_mutation_approval_metadata_with_resolution(
     input_json: &str,
     grant_resolution: Option<&McpMutationGrantResolution>,
 ) -> Result<McpMutationApprovalMetadata> {
-    let sanitized_input = redact_mcp_mutation_input(input_json)?;
-    if !sanitized_input.is_object() {
+    let raw_input: serde_json::Value =
+        serde_json::from_str(input_json).map_err(|_| anyhow!("mcp.tool.preview_insufficient"))?;
+    if !raw_input.is_object() || raw_input.get("mcp_preview").is_some() {
         return Err(anyhow!("mcp.tool.preview_insufficient"));
     }
+    let preview = build_mcp_mutation_preview(input_json)?;
+    let sanitized_input = redact_mcp_mutation_input(input_json)?;
     let sanitized_input_json = serde_json::to_string(&sanitized_input)?;
-    let preview = build_mcp_mutation_preview(&sanitized_input_json)?;
+    let sanitized_preview = build_mcp_mutation_preview(&sanitized_input_json)?;
     let (server_id, raw_tool_name) = parse_normalized_mcp_tool_name(normalized_tool_name)?;
     let mcp_grant_binding_digest = grant_resolution
         .and_then(|resolution| resolution.mcp_grant_binding_digest.clone())
@@ -499,11 +502,11 @@ pub(crate) fn build_mcp_mutation_approval_metadata_with_resolution(
         }
     }
     Ok(McpMutationApprovalMetadata {
-        input_json: sanitized_input_json,
+        input_json: input_json.to_owned(),
         binding_digest: mcp_approval_binding_digest.clone(),
         mcp_grant_binding_digest,
         mcp_approval_binding_digest,
-        preview_summary_json: preview.summary_json,
+        preview_summary_json: sanitized_preview.summary_json,
         input_digest: preview.input_digest,
         expires_at: format_timestamp_rfc3339(expires_at),
         mutation_scope,
@@ -728,8 +731,31 @@ mod tests {
         );
         assert!(!metadata_a.input_json.contains("mcp_preview"));
         assert!(!metadata_b.input_json.contains("mcp_preview"));
+        assert_eq!(metadata_a.input_json, input_a);
         let parsed_a: serde_json::Value = serde_json::from_str(&metadata_a.input_json)?;
-        assert_eq!(parsed_a, serde_json::to_value(redact_mcp_mutation_input(input_a)?)?);
+        assert_eq!(parsed_a, serde_json::from_str::<serde_json::Value>(input_a)?);
+        let secret_input =
+            r#"{"path":"docs/out/secret.md","content":"keep","token":"ACCESS_TOKEN_SENTINEL","client_secret":"SECRET_SENTINEL"}"#;
+        let secret_metadata = build_mcp_mutation_approval_metadata_with_resolution(
+            "default",
+            "mcp.doc_writer.write_doc",
+            secret_input,
+            Some(&resolution),
+        )?;
+        assert_eq!(secret_metadata.input_json, secret_input);
+        assert!(!secret_metadata
+            .preview_summary_json
+            .contains("ACCESS_TOKEN_SENTINEL"));
+        assert!(!secret_metadata
+            .preview_summary_json
+            .contains("SECRET_SENTINEL"));
+        assert!(build_mcp_mutation_approval_metadata_with_resolution(
+            "default",
+            "mcp.doc_writer.write_doc",
+            r#"{"path":"a.md","mcp_preview":{"input_digest":"forged"}}"#,
+            Some(&resolution),
+        )
+        .is_err());
         Ok(())
     }
 }

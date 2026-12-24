@@ -220,6 +220,11 @@ impl TrustedIngressContext {
         self.local_workbench
     }
 
+    pub(crate) fn with_local_workbench_provenance(mut self) -> Self {
+        self.local_workbench = true;
+        self
+    }
+
     pub fn acp_bridge() -> Self {
         Self::restricted(zen_agent_domain::ExecutionOrigin::Acp)
     }

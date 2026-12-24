@@ -351,6 +351,15 @@ impl ToolRuntime for ToolService {
             // MCP mutations were already consumed exactly once on the single scoped
             // authority before continuation. The legacy approval table is no longer a
             // second authorization source; only the sealed digest shape is verified.
+            match (
+                input.mcp_grant_binding_digest.as_deref(),
+                input.mcp_approval_binding_digest.as_deref(),
+            ) {
+                (Some(_), None) | (None, Some(_)) => {
+                    anyhow::bail!("mcp.tool.grant_stale")
+                }
+                _ => {}
+            }
             if let Some(binding_digest) = input.mcp_approval_binding_digest.as_deref() {
                 let _ = McpApprovalBindingDigest::parse(binding_digest.to_owned())?;
             }

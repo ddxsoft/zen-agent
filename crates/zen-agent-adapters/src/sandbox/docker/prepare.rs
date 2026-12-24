@@ -755,7 +755,11 @@ pub(super) mod test_support {
     };
 
     use super::{DockerOutputLimits, DockerPreparedLease, DockerPreparedSpecInput};
-    use crate::sandbox::docker::{inspect_docker_service_root_policy, DockerSnapshotStore};
+    use crate::sandbox::docker::{
+        inspect_docker_service_root_policy, DockerCommandOutput, DockerCreateRecoveryIdentity,
+        DockerInvocation, DockerPrepareControl, DockerReconcileObservation, DockerSnapshotStore,
+    };
+    use zen_agent_domain::SandboxRuntimeError;
 
     pub(in crate::sandbox::docker) struct PreparedFixture {
         pub(in crate::sandbox::docker) _source: tempfile::TempDir,
@@ -1166,8 +1170,51 @@ pub(super) mod test_support {
             .is_err());
     }
 
-    #[test]
-    fn mcp_write_projection_bundle_only_snapshot_spec_and_inspect_contract() {
+    #[tokio::test]
+    async fn mcp_write_projection_bundle_only_snapshot_spec_and_inspect_contract() {
+        struct MockPrepareControl {
+            container_id: String,
+            inspect_wire: Vec<u8>,
+            create_argv: std::sync::Mutex<Vec<String>>,
+        }
+        #[async_trait::async_trait]
+        impl DockerPrepareControl for MockPrepareControl {
+            async fn create(
+                &self,
+                invocation: DockerInvocation,
+            ) -> Result<DockerCommandOutput, SandboxRuntimeError> {
+                *self.create_argv.lock().unwrap() = invocation.argv().to_vec();
+                Ok(DockerCommandOutput {
+                    exit_code: 0,
+                    stdout: format!("{}
+", self.container_id).into_bytes(),
+                    stderr: Vec::new(),
+                })
+            }
+            async fn inspect(
+                &self,
+                container_id: &str,
+            ) -> Result<DockerCommandOutput, SandboxRuntimeError> {
+                assert_eq!(container_id, self.container_id);
+                Ok(DockerCommandOutput {
+                    exit_code: 0,
+                    stdout: self.inspect_wire.clone(),
+                    stderr: Vec::new(),
+                })
+            }
+            async fn discover_create(
+                &self,
+                _identity: &DockerCreateRecoveryIdentity,
+            ) -> Result<Vec<DockerReconcileObservation>, SandboxRuntimeError> {
+                Ok(Vec::new())
+            }
+            async fn remove(&self, _container_id: &str) -> Result<(), SandboxRuntimeError> {
+                Ok(())
+            }
+            async fn verify_absent(&self, _container_id: &str) -> Result<bool, SandboxRuntimeError> {
+                Ok(true)
+            }
+        }
         let workspace_dir = tempfile::tempdir().unwrap();
         let workspace = std::fs::canonicalize(workspace_dir.path()).unwrap();
         std::fs::create_dir_all(workspace.join("src")).unwrap();
@@ -1281,7 +1328,19 @@ pub(super) mod test_support {
         assert!(!snapshot.root().join("docs").exists());
         assert!(!snapshot.root().join(".git").exists());
         assert_eq!(snapshot.bindings().len(), approved.len());
-        let request_for_evidence = SandboxPrepareRequest::new(
+        for prepared in snapshot.bindings() {
+            let approved_path = std::fs::canonicalize(prepared.approved().display_path()).unwrap();
+            if approved_path.starts_with(&bundle) {
+                assert!(prepared
+                    .handle_token()
+                    .starts_with("docker-snapshot:v1:"));
+            } else {
+                assert!(prepared
+                    .handle_token()
+                    .starts_with("docker-live-bind:v1:"));
+            }
+        }
+        let request = SandboxPrepareRequest::new(
             SandboxLeaseId::parse("00000000-0000-4000-8000-000000000002").unwrap(),
             LeaseNonce::parse("0123456789abcdef0123456789abcdef").unwrap(),
             LeaseOwnerToken::parse("fedcba9876543210fedcba9876543210").unwrap(),
@@ -1289,7 +1348,7 @@ pub(super) mod test_support {
         zen_agent_domain::PreparedSandboxEvidence::new(
             &plan,
             &attestation(),
-            request_for_evidence,
+            request.clone(),
             SandboxArtifactIdentity::parse(format!("docker-container:v1:{}", "a".repeat(64)))
                 .unwrap(),
             Vec::new(),
@@ -1308,8 +1367,8 @@ pub(super) mod test_support {
         let spec_input = DockerPreparedSpecInput::new(
             plan.execution_id().to_string(),
             lease_id.to_owned(),
-            digest_bytes(b"owner-token"),
-            digest_bytes(b"nonce"),
+            digest_bytes(request.owner_token().as_str().as_bytes()),
+            digest_bytes(request.nonce().as_str().as_bytes()),
             plan.execution_plan_digest().clone(),
             7,
             "service-a",
@@ -1429,8 +1488,9 @@ pub(super) mod test_support {
             },
             "Mounts": mounts
         });
+        let inspect_wire = serde_json::to_vec(&wire).unwrap();
         super::super::verify_docker_prepared_inspect(
-            &serde_json::to_vec(&wire).unwrap(),
+            &inspect_wire,
             &container_id,
             &profile,
             &spec_input,
@@ -1454,6 +1514,31 @@ pub(super) mod test_support {
             &spec_input
         )
         .is_err());
+
+        let mock = MockPrepareControl {
+            container_id: container_id.clone(),
+            inspect_wire,
+            create_argv: std::sync::Mutex::new(Vec::new()),
+        };
+        let prepared = super::prepare_stopped_docker_container(
+            &profile,
+            &config_root,
+            BackendGeneration::new(7).unwrap(),
+            "service-a",
+            &plan,
+            &attestation(),
+            request,
+            snapshot,
+            &mock,
+        )
+        .await
+        .unwrap();
+        assert_eq!(prepared.container_id(), container_id);
+        let created_argv = mock.create_argv.lock().unwrap().clone();
+        assert!(created_argv.iter().any(|arg| arg.contains("target=/workspace/docs/out") && !arg.contains("readonly")));
+        assert!(!created_argv.iter().any(|arg| arg.ends_with("target=/workspace")));
+        assert!(created_argv.iter().any(|arg| arg == "--network=none"));
+        prepared.into_parts();
     }
 
     fn limits() -> ResourceLimits {
