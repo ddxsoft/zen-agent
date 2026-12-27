@@ -340,10 +340,10 @@
         },
         "responses": {
           "200": {
-            "description": "Updated approval card",
+            "description": "Approval decision outcome",
             "content": {
               "application/json": {
-                "schema": { "$ref": "#/components/schemas/ApprovalCard" }
+                "schema": { "$ref": "#/components/schemas/RespondApprovalResponse" }
               }
             }
           },
@@ -489,10 +489,10 @@
         },
         "responses": {
           "200": {
-            "description": "Updated session skill state",
+            "description": "Confirmed skill outcome with updated session skill state",
             "content": {
               "application/json": {
-                "schema": { "$ref": "#/components/schemas/SessionSkillStateResponse" }
+                "schema": { "$ref": "#/components/schemas/SessionSkillMutationResponse" }
               }
             }
           },
@@ -524,10 +524,10 @@
         },
         "responses": {
           "200": {
-            "description": "Updated session skill state",
+            "description": "Confirmed skill outcome with updated session skill state",
             "content": {
               "application/json": {
-                "schema": { "$ref": "#/components/schemas/SessionSkillStateResponse" }
+                "schema": { "$ref": "#/components/schemas/SessionSkillMutationResponse" }
               }
             }
           },
@@ -547,10 +547,10 @@
         ],
         "responses": {
           "200": {
-            "description": "Updated session skill state",
+            "description": "Confirmed skill outcome with updated session skill state",
             "content": {
               "application/json": {
-                "schema": { "$ref": "#/components/schemas/SessionSkillStateResponse" }
+                "schema": { "$ref": "#/components/schemas/SessionSkillMutationResponse" }
               }
             }
           },
@@ -692,9 +692,10 @@
         "parameters": [
           { "$ref": "#/components/parameters/SessionId" },
           { "name": "artifact_id", "in": "path", "required": true, "schema": { "type": "string" } },
-          { "name": "stream", "in": "query", "schema": { "type": "string", "enum": ["stdout", "stderr", "combined"] } },
+          { "name": "stream", "in": "query", "schema": { "type": "string", "enum": ["stdout", "stderr"] } },
           { "name": "offset_bytes", "in": "query", "schema": { "type": "integer", "minimum": 0 } },
-          { "name": "limit_bytes", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 65536 } }
+          { "name": "limit_bytes", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 32768 } },
+          { "name": "grep_pattern", "in": "query", "schema": { "type": "string" } }
         ],
         "responses": {
           "200": {
@@ -711,6 +712,7 @@
         "tags": ["ops"],
         "summary": "Get read-only zen.ops.metrics/v1 unit-economics telemetry report",
         "parameters": [
+          { "name": "workspace_id", "in": "query", "schema": { "type": "string" } },
           { "name": "session_id", "in": "query", "schema": { "type": "string" } },
           { "name": "intent_id", "in": "query", "schema": { "type": "string" } },
           { "name": "since", "in": "query", "schema": { "type": "string" } },
@@ -894,10 +896,10 @@
         "summary": "Run bounded literal keyword search across readonly workspace files",
         "parameters": [
           { "$ref": "#/components/parameters/SessionId" },
-          { "name": "query", "in": "query", "required": true, "schema": { "type": "string" } },
+          { "name": "q", "in": "query", "required": true, "schema": { "type": "string" } },
           { "name": "path", "in": "query", "schema": { "type": "string" } },
           { "name": "case_sensitive", "in": "query", "schema": { "type": "boolean" } },
-          { "name": "limit", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 200 } }
+          { "name": "limit", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 100 } }
         ],
         "responses": {
           "200": {
@@ -1125,6 +1127,23 @@
           "workspace_id": { "type": ["string", "null"] }
         }
       },
+      "SessionListItem": {
+        "type": "object",
+        "required": ["session_id"],
+        "properties": {
+          "session_id": { "type": "string" },
+          "title": { "type": ["string", "null"] },
+          "workspace_id": { "type": "string" },
+          "lifecycle_state": { "type": "string" },
+          "active_stage": { "type": ["string", "null"] },
+          "plan_mode": { "type": "boolean" },
+          "runtime_event_count": { "type": "integer" },
+          "last_event_type": { "type": ["string", "null"] },
+          "latest_task_lifecycle_state": { "type": ["string", "null"] },
+          "latest_approval_request_id": { "type": ["string", "null"] },
+          "latest_approval_request_state": { "type": ["string", "null"] }
+        }
+      },
       "SessionSummary": {
         "type": "object",
         "required": ["schema_version", "session_id"],
@@ -1133,9 +1152,14 @@
           "session_id": { "type": "string" },
           "title": { "type": ["string", "null"] },
           "workspace_id": { "type": "string" },
+          "lifecycle_state": { "type": "string" },
           "active_stage": { "type": ["string", "null"] },
           "plan_mode": { "type": "boolean" },
-          "busy": { "type": "boolean" }
+          "runtime_event_count": { "type": "integer" },
+          "last_event_type": { "type": ["string", "null"] },
+          "latest_task_lifecycle_state": { "type": ["string", "null"] },
+          "latest_approval_request_id": { "type": ["string", "null"] },
+          "latest_approval_request_state": { "type": ["string", "null"] }
         }
       },
       "SessionListResponse": {
@@ -1143,15 +1167,18 @@
         "required": ["schema_version", "items"],
         "properties": {
           "schema_version": { "type": "string", "const": "zen.workbench/v1" },
-          "items": { "type": "array", "items": { "$ref": "#/components/schemas/SessionSummary" } }
+          "items": { "type": "array", "items": { "$ref": "#/components/schemas/SessionListItem" } }
         }
       },
       "TranscriptResponse": {
         "type": "object",
-        "required": ["schema_version", "session_id", "items"],
+        "required": ["schema_version", "session_id", "items", "runtime_event_count", "latest_sequence_no"],
         "properties": {
           "schema_version": { "type": "string", "const": "zen.workbench/v1" },
           "session_id": { "type": "string" },
+          "runtime_event_count": { "type": "integer" },
+          "latest_sequence_no": { "type": "integer" },
+          "last_event_type": { "type": ["string", "null"] },
           "items": { "type": "array", "items": { "type": "object" } }
         }
       },
@@ -1169,11 +1196,13 @@
       },
       "SubmitTurnResponse": {
         "type": "object",
-        "required": ["schema_version", "session_id", "turn_id"],
+        "required": ["schema_version", "session_id", "turn_id", "status", "events_url"],
         "properties": {
           "schema_version": { "type": "string", "const": "zen.workbench/v1" },
           "session_id": { "type": "string" },
-          "turn_id": { "type": "string" }
+          "turn_id": { "type": "string" },
+          "status": { "type": "string" },
+          "events_url": { "type": "string" }
         }
       },
       "CancelTurnRequest": {
@@ -1220,13 +1249,34 @@
       },
       "RespondApprovalRequest": {
         "type": "object",
-        "required": ["decision", "expected_updated_at"],
+        "required": ["decision"],
         "additionalProperties": false,
         "properties": {
           "decision": { "type": "string", "enum": ["approve", "deny"] },
-          "scope": { "type": ["string", "null"], "enum": ["once", "session", "exact_rule", null] },
+          "approval_scope": { "type": ["string", "null"], "enum": ["once", "session", "exact_rule", null] },
           "note": { "type": ["string", "null"] },
-          "expected_updated_at": { "type": "string" }
+          "expected_updated_at": { "type": ["string", "null"] },
+          "remember_for_profile": { "type": ["boolean", "null"] },
+          "session_id": { "type": ["string", "null"] },
+          "turn_id": { "type": ["string", "null"] },
+          "tool_call_id": { "type": ["string", "null"] },
+          "request_id": { "type": ["string", "null"] }
+        }
+      },
+      "RespondApprovalResponse": {
+        "type": "object",
+        "required": ["schema_version", "approval_request_id", "approval_state", "task_id", "session_id"],
+        "properties": {
+          "schema_version": { "type": "string", "const": "zen.workbench/v1" },
+          "approval_request_id": { "type": "string" },
+          "approval_state": { "type": "string" },
+          "effective_scope": { "type": ["string", "null"] },
+          "task_id": { "type": "string" },
+          "task_lifecycle_state": { "type": ["string", "null"] },
+          "session_id": { "type": "string" },
+          "turn_id": { "type": ["string", "null"] },
+          "tool_call_id": { "type": ["string", "null"] },
+          "request_id": { "type": ["string", "null"] }
         }
       },
       "RememberedApprovalListResponse": {
@@ -1237,14 +1287,66 @@
           "items": { "type": "array", "items": { "type": "object" } }
         }
       },
+      "InteractionDecision": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": ["kind", "option_id"],
+            "additionalProperties": false,
+            "properties": {
+              "kind": { "type": "string", "const": "choose_option" },
+              "option_id": { "type": "string" }
+            }
+          },
+          {
+            "type": "object",
+            "required": ["kind", "text"],
+            "additionalProperties": false,
+            "properties": {
+              "kind": { "type": "string", "const": "answer_text" },
+              "text": { "type": "string" }
+            }
+          },
+          {
+            "type": "object",
+            "required": ["kind", "plan_id", "plan_revision", "digest"],
+            "additionalProperties": false,
+            "properties": {
+              "kind": { "type": "string", "const": "approve_plan" },
+              "plan_id": { "type": "string" },
+              "plan_revision": { "type": "integer", "minimum": 0 },
+              "digest": { "type": "string" }
+            }
+          },
+          {
+            "type": "object",
+            "required": ["kind", "plan_id", "plan_revision", "digest", "feedback"],
+            "additionalProperties": false,
+            "properties": {
+              "kind": { "type": "string", "const": "return_plan" },
+              "plan_id": { "type": "string" },
+              "plan_revision": { "type": "integer", "minimum": 0 },
+              "digest": { "type": "string" },
+              "feedback": { "type": "string" }
+            }
+          },
+          {
+            "type": "object",
+            "required": ["kind"],
+            "additionalProperties": false,
+            "properties": {
+              "kind": { "type": "string", "const": "cancel_interaction" }
+            }
+          }
+        ]
+      },
       "ResolveInteractionRequest": {
         "type": "object",
-        "required": ["decision"],
+        "required": ["revision", "decision"],
         "additionalProperties": false,
         "properties": {
-          "decision": { "type": "string" },
-          "answer": { "type": ["string", "null"] },
-          "note": { "type": ["string", "null"] }
+          "revision": { "type": "integer", "minimum": 0 },
+          "decision": { "$ref": "#/components/schemas/InteractionDecision" }
         }
       },
       "SkillCatalogResponse": {
@@ -1254,6 +1356,18 @@
           "schema_version": { "type": "string", "const": "zen.workbench/v1" },
           "workspace_id": { "type": "string" },
           "items": { "type": "array", "items": { "type": "object" } }
+        }
+      },
+      "SessionSkillStateObject": {
+        "type": "object",
+        "required": ["session_id", "revision", "active", "pending"],
+        "properties": {
+          "session_id": { "type": "string" },
+          "revision": { "type": "integer" },
+          "active_stage": { "type": ["string", "null"] },
+          "active": { "type": "array", "items": { "type": "object" } },
+          "pending": { "type": "array", "items": { "type": "object" } },
+          "updated_at_unix_secs": { "type": "integer" }
         }
       },
       "SessionSkillStateResponse": {
@@ -1267,6 +1381,15 @@
           "active": { "type": "array", "items": { "type": "object" } },
           "pending": { "type": "array", "items": { "type": "object" } },
           "updated_at_unix_secs": { "type": "integer" }
+        }
+      },
+      "SessionSkillMutationResponse": {
+        "type": "object",
+        "required": ["schema_version", "session_id", "state"],
+        "properties": {
+          "schema_version": { "type": "string", "const": "zen.workbench/v1" },
+          "session_id": { "type": "string" },
+          "state": { "$ref": "#/components/schemas/SessionSkillStateObject" }
         }
       },
       "McpServerListResponse": {
@@ -1296,10 +1419,12 @@
       },
       "ShellRunListResponse": {
         "type": "object",
-        "required": ["schema_version", "items"],
+        "required": ["schema_version", "session_id", "active", "recent_completed"],
         "properties": {
           "schema_version": { "type": "string", "const": "zen.workbench/v1" },
-          "items": { "type": "array", "items": { "type": "object" } }
+          "session_id": { "type": "string" },
+          "active": { "type": "array", "items": { "type": "object" } },
+          "recent_completed": { "type": "array", "items": { "type": "object" } }
         }
       },
       "ProviderStatusResponse": {

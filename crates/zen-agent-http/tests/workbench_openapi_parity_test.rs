@@ -124,4 +124,14 @@ fn workbench_openapi_matches_router_operations_1_to_1() {
             "workbench-v1.openapi.json must not contain downstream literal {forbidden:?}"
         );
     }
+    let words: BTreeSet<&str> = lowered
+        .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+        .filter(|w| !w.is_empty())
+        .collect();
+    for forbidden_word in ["shot", "scene"] {
+        assert!(
+            !words.contains(forbidden_word),
+            "workbench-v1.openapi.json must not contain downstream word {forbidden_word:?}"
+        );
+    }
 }
