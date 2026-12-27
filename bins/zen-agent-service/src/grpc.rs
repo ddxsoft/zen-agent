@@ -2046,6 +2046,7 @@ where
             wb_listener,
             wb_local_addr,
             wb.allowed_origins.clone(),
+            wb.static_dir.clone(),
             wb.max_sse_connections,
             token,
             guard,
@@ -2215,6 +2216,7 @@ where
             wb_listener,
             wb_local_addr,
             wb_allowed_origins,
+            wb_static_dir,
             wb_max_sse_connections,
             token,
             guard,
@@ -2226,6 +2228,7 @@ where
                 zen_agent_http::workbench::WorkbenchConfig {
                     listen_address: wb_local_addr,
                     allowed_origins: wb_allowed_origins,
+                    static_dir: wb_static_dir,
                     max_sse_connections: wb_max_sse_connections,
                 },
                 token.as_str(),

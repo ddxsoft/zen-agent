@@ -34,10 +34,11 @@ pub(crate) async fn authorize(
     if !state.listen_address.ip().is_loopback() || !peer.ip().is_loopback() {
         return apply_security_headers(WorkbenchApiError::non_loopback_peer().into_response(), None);
     }
-    if let Err(error) = validate_host(&state, request.headers(), request.uri()) {
-        return apply_security_headers(error.into_response(), None);
-    }
-    let cors_origin = match validate_origin(&state, request.headers()) {
+    let validated_host = match validate_host(&state, request.headers(), request.uri()) {
+        Ok(host) => host,
+        Err(error) => return apply_security_headers(error.into_response(), None),
+    };
+    let cors_origin = match validate_origin(&state, request.headers(), &validated_host) {
         Ok(origin) => origin,
         Err(error) => return apply_security_headers(error.into_response(), None),
     };
@@ -78,7 +79,7 @@ pub(crate) async fn authorize(
     apply_security_headers(response, cors_origin.as_deref())
 }
 
-fn query_contains_token(uri: &axum::http::Uri) -> bool {
+pub(crate) fn query_contains_token(uri: &axum::http::Uri) -> bool {
     uri.query().is_some_and(|query| {
         url::form_urlencoded::parse(query.as_bytes()).any(|(key, _)| {
             let key = key.to_ascii_lowercase();
@@ -120,11 +121,11 @@ fn authorities_match(listen_address: SocketAddr, a: &str, b: &str) -> bool {
     false
 }
 
-fn validate_host(
+pub(crate) fn validate_host(
     state: &WorkbenchState,
     headers: &HeaderMap,
     uri: &axum::http::Uri,
-) -> Result<(), WorkbenchApiError> {
+) -> Result<String, WorkbenchApiError> {
     let hosts = headers.get_all(header::HOST).iter().collect::<Vec<_>>();
     if hosts.len() != 1 {
         return Err(WorkbenchApiError::host_denied());
@@ -144,12 +145,13 @@ fn validate_host(
     {
         return Err(WorkbenchApiError::host_denied());
     }
-    Ok(())
+    Ok(host.to_owned())
 }
 
 fn validate_origin(
     state: &WorkbenchState,
     headers: &HeaderMap,
+    validated_host: &str,
 ) -> Result<Option<String>, WorkbenchApiError> {
     let origins = headers.get_all(header::ORIGIN).iter().collect::<Vec<_>>();
     if origins.len() > 1 {
@@ -170,6 +172,10 @@ fn validate_origin(
         .any(|allowed| allowed == origin)
     {
         Ok(Some(origin.to_owned()))
+    } else if state.static_dir.is_some()
+        && origin.eq_ignore_ascii_case(&format!("http://{validated_host}"))
+    {
+        Ok(None)
     } else {
         Err(WorkbenchApiError::origin_denied())
     }
@@ -277,6 +283,7 @@ async fn test_state() -> WorkbenchState {
                 ALLOWED_ORIGIN_LOCALHOST.to_owned(),
                 "tauri://localhost".to_owned(),
             ],
+            static_dir: None,
             max_sse_connections: 8,
         },
         TOKEN,
@@ -456,6 +463,7 @@ async fn accepts_loopback_host_aliases_and_ipv6_bindings() {
         WorkbenchConfig {
             listen_address: "[::1]:54321".parse().unwrap(),
             allowed_origins: vec![ALLOWED_ORIGIN.to_owned()],
+            static_dir: None,
             max_sse_connections: 8,
         },
         TOKEN,
@@ -485,6 +493,7 @@ async fn accepts_loopback_host_aliases_and_ipv6_bindings() {
         WorkbenchConfig {
             listen_address: "127.0.0.1:80".parse().unwrap(),
             allowed_origins: vec![ALLOWED_ORIGIN.to_owned()],
+            static_dir: None,
             max_sse_connections: 8,
         },
         TOKEN,

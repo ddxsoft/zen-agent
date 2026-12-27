@@ -112,6 +112,7 @@ impl Fixture {
                     "http://localhost:5173".to_owned(),
                     "tauri://localhost".to_owned(),
                 ],
+                static_dir: None,
                 max_sse_connections,
             },
             TOKEN,

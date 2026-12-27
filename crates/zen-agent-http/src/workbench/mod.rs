@@ -1,11 +1,12 @@
 use std::collections::{HashMap, HashSet};
 use std::net::SocketAddr;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axum::{
     middleware,
-    routing::{delete, get, post, put},
+    routing::{any, delete, get, post, put},
     Router,
 };
 use tokio::sync::Semaphore;
@@ -30,6 +31,7 @@ pub mod ops;
 pub mod providers;
 pub mod sessions;
 pub mod skills;
+pub mod static_assets;
 #[cfg(test)]
 pub(crate) mod test_support;
 
@@ -37,6 +39,7 @@ pub(crate) mod test_support;
 pub struct WorkbenchConfig {
     pub listen_address: SocketAddr,
     pub allowed_origins: Vec<String>,
+    pub static_dir: Option<PathBuf>,
     pub max_sse_connections: usize,
 }
 
@@ -61,6 +64,7 @@ pub struct WorkbenchState {
     pub(crate) app: ZenAgentApp,
     pub(crate) listen_address: SocketAddr,
     pub(crate) allowed_origins: Vec<String>,
+    pub(crate) static_dir: Option<PathBuf>,
     pub(crate) token_verifier: Arc<LocalWorkbenchTokenVerifier>,
     pub(crate) sse_permits: Arc<Semaphore>,
     pub(crate) max_sse_connections: usize,
@@ -88,6 +92,7 @@ impl WorkbenchState {
             app,
             listen_address: config.listen_address,
             allowed_origins: config.allowed_origins,
+            static_dir: config.static_dir,
             token_verifier: Arc::new(token_verifier),
             sse_permits: Arc::new(Semaphore::new(sse_permits)),
             max_sse_connections: sse_permits,
@@ -207,7 +212,7 @@ impl WorkbenchState {
 }
 
 pub fn router(state: WorkbenchState) -> Router {
-    Router::<WorkbenchState>::new()
+    let api_router = Router::<WorkbenchState>::new()
         .route("/api/workbench/v1/capabilities", get(sessions::capabilities))
         .route(
             "/api/workbench/v1/sessions",
@@ -363,9 +368,23 @@ pub fn router(state: WorkbenchState) -> Router {
         .route(
             "/api/workbench/v1/memories/:memory_id",
             delete(memories::delete_memory),
-        )
-        .fallback(error::not_found)
-        .method_not_allowed_fallback(error::method_not_allowed)
-        .layer(middleware::from_fn_with_state(state.clone(), auth::authorize))
-        .with_state(state)
+        );
+
+    if state.static_dir.is_some() {
+        let protected_api = api_router
+            .route("/api", any(error::not_found))
+            .route("/api/*rest", any(error::not_found))
+            .method_not_allowed_fallback(error::method_not_allowed)
+            .layer(middleware::from_fn_with_state(state.clone(), auth::authorize));
+        let static_router = Router::<WorkbenchState>::new()
+            .route("/", any(static_assets::serve_static))
+            .route("/*path", any(static_assets::serve_static));
+        protected_api.merge(static_router).with_state(state)
+    } else {
+        api_router
+            .fallback(error::not_found)
+            .method_not_allowed_fallback(error::method_not_allowed)
+            .layer(middleware::from_fn_with_state(state.clone(), auth::authorize))
+            .with_state(state)
+    }
 }
