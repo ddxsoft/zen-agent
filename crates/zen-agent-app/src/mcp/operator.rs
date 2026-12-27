@@ -146,6 +146,8 @@ pub(crate) fn snapshot_for_invalid_mcp_config(
         active_mutation_grant_count: 0,
         mutation_scope: None,
         descriptor_hint_conflicts: Vec::new(),
+        mutation_risk_class: None,
+        network_scope: None,
     }
 }
 

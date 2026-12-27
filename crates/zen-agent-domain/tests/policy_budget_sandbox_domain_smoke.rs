@@ -56,6 +56,18 @@ fn sandbox_profile_defaults_to_no_external_access() {
 }
 
 #[test]
+fn sandbox_profile_external_mutation_allows_only_network() {
+    let profile = SandboxProfile::external_mutation();
+
+    assert_eq!(profile.name, "EXTERNAL_MUTATION");
+    assert!(profile.allows(SandboxCapability::Network));
+    assert!(!profile.allows(SandboxCapability::FilesystemRead));
+    assert!(!profile.allows(SandboxCapability::FilesystemWrite));
+    assert!(!profile.allows(SandboxCapability::Shell));
+    assert!(!profile.allows(SandboxCapability::LocalProcess));
+}
+
+#[test]
 fn tool_policy_request_carries_context_and_estimated_budget() {
     let request =
         ToolPolicyRequest::for_tool("workspace-1", "session-1", "task-1", "native.echo", 1);

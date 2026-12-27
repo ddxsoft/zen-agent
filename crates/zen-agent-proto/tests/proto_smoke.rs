@@ -1167,6 +1167,8 @@ fn proto_exposes_mcp_operator_workflow_contract() {
         active_mutation_grant_count: 1,
         mutation_scope: Some("docs/out".to_owned()),
         descriptor_hint_conflicts: vec!["write_docs".to_owned()],
+        mutation_risk_class: Some("write_workspace".to_owned()),
+        network_scope: None,
     };
     let listed = ListMcpServersReply {
         servers: vec![server.clone()],

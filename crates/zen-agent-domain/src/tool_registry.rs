@@ -85,6 +85,40 @@ pub fn normalize_mcp_mutation_scope(raw: &str) -> Result<String> {
     Ok(raw.to_owned())
 }
 
+/// Hardened Origin normalization for remote HTTP/SSE MCP write grants.
+/// Enforces TLS by default, permitting `http://` only for exact loopback hosts
+/// (`localhost`, `127.0.0.1`, `[::1]`) when `allow_localhost` is true.
+pub fn normalize_mcp_network_scope(endpoint_url: &str, allow_localhost: bool) -> Result<String> {
+    const INVALID: &str = "mcp.network_scope.invalid";
+    const WRITE_REQUIRES_TLS: &str = "mcp.config.write_requires_tls";
+
+    ensure!(!endpoint_url.is_empty(), INVALID);
+    ensure!(endpoint_url.trim() == endpoint_url, INVALID);
+    ensure!(!endpoint_url.chars().any(char::is_control), INVALID);
+
+    let parsed = url::Url::parse(endpoint_url).map_err(|_| anyhow::anyhow!(INVALID))?;
+    ensure!(
+        parsed.username().is_empty() && parsed.password().is_none(),
+        INVALID
+    );
+    ensure!(matches!(parsed.scheme(), "http" | "https"), INVALID);
+    let Some(host) = parsed.host() else {
+        anyhow::bail!(INVALID);
+    };
+    let is_loopback = match host {
+        url::Host::Domain(domain) => domain.eq_ignore_ascii_case("localhost"),
+        url::Host::Ipv4(ip) => ip.is_loopback(),
+        url::Host::Ipv6(ip) => ip.is_loopback(),
+    };
+    if parsed.scheme() == "http" {
+        ensure!(allow_localhost && is_loopback, WRITE_REQUIRES_TLS);
+    }
+
+    let origin = parsed.origin().ascii_serialization();
+    ensure!(origin != "null" && !origin.is_empty(), INVALID);
+    Ok(origin)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum McpToolRiskClass {
     Unknown,
@@ -116,7 +150,30 @@ impl McpToolRiskClass {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+struct RawMcpToolGrant {
+    server_id: McpServerId,
+    normalized_tool_name: String,
+    risk_class: McpToolRiskClass,
+    sandbox_profile: Option<String>,
+    workspace_scope: Option<String>,
+    network_scope: Option<String>,
+    max_input_bytes: Option<usize>,
+    max_output_bytes: Option<usize>,
+    #[serde(default, deserialize_with = "deserialize_optional_approval_mode")]
+    approval_mode: Option<String>,
+    expires_at: Option<String>,
+    policy_revision: Option<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_optional_config_digest"
+    )]
+    config_digest: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "RawMcpToolGrant")]
 pub struct McpToolGrant {
     server_id: McpServerId,
     normalized_tool_name: String,
@@ -138,6 +195,82 @@ pub struct McpToolGrant {
     config_digest: Option<String>,
 }
 
+impl TryFrom<RawMcpToolGrant> for McpToolGrant {
+    type Error = anyhow::Error;
+
+    fn try_from(raw: RawMcpToolGrant) -> Result<Self> {
+        let normalized_tool_name = raw.normalized_tool_name.trim().to_owned();
+        let expected_prefix = format!("mcp.{}.", raw.server_id.as_str());
+        ensure!(
+            normalized_tool_name.starts_with(&expected_prefix)
+                && normalized_tool_name.len() <= 256
+                && !normalized_tool_name.chars().any(char::is_whitespace),
+            "normalized_tool_name must be an exact normalized MCP tool name"
+        );
+        let sandbox_profile = raw
+            .sandbox_profile
+            .map(|value| value.trim().to_owned())
+            .filter(|value| !value.is_empty());
+
+        match raw.risk_class {
+            McpToolRiskClass::Unknown => {
+                anyhow::bail!("unknown risk_class is never grantable");
+            }
+            McpToolRiskClass::ReadOnly => {}
+            McpToolRiskClass::WriteWorkspace => {
+                ensure!(
+                    sandbox_profile.is_some(),
+                    "sandboxed stdio grant requires a sandbox profile"
+                );
+                if let Some(net) = raw.network_scope.as_deref() {
+                    ensure!(
+                        matches!(net, "none" | "no_external_access"),
+                        "workspace write grant network_scope must be none or no_external_access"
+                    );
+                }
+            }
+            McpToolRiskClass::WriteExternal | McpToolRiskClass::VcsMutation => {
+                ensure!(
+                    sandbox_profile.as_deref() == Some("EXTERNAL_MUTATION"),
+                    "remote mutation grant requires EXTERNAL_MUTATION sandbox profile"
+                );
+                ensure!(
+                    raw.workspace_scope.is_none(),
+                    "remote mutation grant must not declare workspace_scope"
+                );
+                let net = raw
+                    .network_scope
+                    .as_deref()
+                    .ok_or_else(|| anyhow::anyhow!("remote mutation grant requires network_scope"))?;
+                let canonical = normalize_mcp_network_scope(net, true)?;
+                ensure!(
+                    canonical == net,
+                    "remote mutation grant network_scope must be a canonical origin"
+                );
+                ensure!(
+                    raw.approval_mode.as_deref() == Some("single_use"),
+                    "remote mutation grant requires single_use approval_mode"
+                );
+            }
+        }
+
+        Ok(Self {
+            server_id: raw.server_id,
+            normalized_tool_name,
+            risk_class: raw.risk_class,
+            sandbox_profile,
+            workspace_scope: raw.workspace_scope,
+            network_scope: raw.network_scope,
+            max_input_bytes: raw.max_input_bytes,
+            max_output_bytes: raw.max_output_bytes,
+            approval_mode: raw.approval_mode,
+            expires_at: raw.expires_at,
+            policy_revision: raw.policy_revision,
+            config_digest: raw.config_digest,
+        })
+    }
+}
+
 impl McpToolGrant {
     pub fn new(
         server_id: McpServerId,
@@ -146,11 +279,8 @@ impl McpToolGrant {
         sandbox_profile: Option<String>,
     ) -> Result<Self> {
         ensure!(
-            !matches!(
-                risk_class,
-                McpToolRiskClass::Unknown | McpToolRiskClass::WriteExternal
-            ),
-            "unknown and write_external are never grantable"
+            risk_class != McpToolRiskClass::Unknown,
+            "unknown risk_class is never grantable"
         );
         let normalized_tool_name = normalized_tool_name.trim().to_owned();
         let expected_prefix = format!("mcp.{}.", server_id.as_str());
@@ -163,14 +293,20 @@ impl McpToolGrant {
         let sandbox_profile = sandbox_profile
             .map(|value| value.trim().to_owned())
             .filter(|value| !value.is_empty());
-        if matches!(
-            risk_class,
-            McpToolRiskClass::WriteWorkspace | McpToolRiskClass::VcsMutation
-        ) {
-            ensure!(
-                sandbox_profile.is_some(),
-                "sandboxed stdio grant requires a sandbox profile"
-            );
+        match risk_class {
+            McpToolRiskClass::WriteWorkspace => {
+                ensure!(
+                    sandbox_profile.is_some(),
+                    "sandboxed stdio grant requires a sandbox profile"
+                );
+            }
+            McpToolRiskClass::WriteExternal | McpToolRiskClass::VcsMutation => {
+                ensure!(
+                    sandbox_profile.as_deref() == Some("EXTERNAL_MUTATION"),
+                    "remote mutation grant requires EXTERNAL_MUTATION sandbox profile"
+                );
+            }
+            McpToolRiskClass::ReadOnly | McpToolRiskClass::Unknown => {}
         }
         Ok(Self {
             server_id,
@@ -203,23 +339,13 @@ impl McpToolGrant {
         policy_revision: impl Into<String>,
     ) -> Result<Self> {
         ensure!(
-            matches!(
-                risk_class,
-                McpToolRiskClass::WriteWorkspace | McpToolRiskClass::VcsMutation
-            ),
-            "mutation grant requires a grantable mutation risk class"
+            risk_class == McpToolRiskClass::WriteWorkspace,
+            "mutation grant requires write_workspace risk class"
         );
         ensure!(max_input_bytes > 0, "max_input_bytes must be positive");
         ensure!(max_output_bytes > 0, "max_output_bytes must be positive");
 
-        let workspace_scope = workspace_scope.into();
-        let workspace_scope = if risk_class == McpToolRiskClass::WriteWorkspace {
-            normalize_mcp_mutation_scope(&workspace_scope)?
-        } else {
-            let trimmed = workspace_scope.trim().to_owned();
-            ensure!(!trimmed.is_empty(), "workspace_scope must not be empty");
-            trimmed
-        };
+        let workspace_scope = normalize_mcp_mutation_scope(&workspace_scope.into())?;
         let network_scope = network_scope.into().trim().to_owned();
         let approval_mode = approval_mode.into().trim().to_owned();
         let policy_revision = policy_revision.into().trim().to_owned();
@@ -239,6 +365,52 @@ impl McpToolGrant {
         grant.max_input_bytes = Some(max_input_bytes);
         grant.max_output_bytes = Some(max_output_bytes);
         grant.approval_mode = Some(approval_mode);
+        grant.expires_at = expires_at
+            .map(|value| value.trim().to_owned())
+            .filter(|value| !value.is_empty());
+        grant.policy_revision = Some(policy_revision);
+        Ok(grant)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn remote_mutation(
+        server_id: McpServerId,
+        normalized_tool_name: String,
+        risk_class: McpToolRiskClass,
+        network_scope: impl Into<String>,
+        max_input_bytes: usize,
+        max_output_bytes: usize,
+        expires_at: Option<String>,
+        policy_revision: impl Into<String>,
+    ) -> Result<Self> {
+        ensure!(
+            matches!(
+                risk_class,
+                McpToolRiskClass::WriteExternal | McpToolRiskClass::VcsMutation
+            ),
+            "remote mutation grant requires write_external or vcs_mutation risk class"
+        );
+        ensure!(max_input_bytes > 0, "max_input_bytes must be positive");
+        ensure!(max_output_bytes > 0, "max_output_bytes must be positive");
+
+        let canonical_origin = normalize_mcp_network_scope(&network_scope.into(), true)?;
+        let policy_revision = policy_revision.into().trim().to_owned();
+        ensure!(
+            !policy_revision.is_empty(),
+            "policy_revision must not be empty"
+        );
+
+        let mut grant = Self::new(
+            server_id,
+            normalized_tool_name,
+            risk_class,
+            Some("EXTERNAL_MUTATION".to_owned()),
+        )?;
+        grant.workspace_scope = None;
+        grant.network_scope = Some(canonical_origin);
+        grant.max_input_bytes = Some(max_input_bytes);
+        grant.max_output_bytes = Some(max_output_bytes);
+        grant.approval_mode = Some("single_use".to_owned());
         grant.expires_at = expires_at
             .map(|value| value.trim().to_owned())
             .filter(|value| !value.is_empty());
@@ -309,6 +481,45 @@ impl McpToolGrant {
             return false;
         }
         self.workspace_scope.as_deref() == Some(expected_workspace_scope)
+    }
+
+    /// Fail-closed active-grant check for remote HTTP/SSE write tools:
+    /// requires remote mutation risk class, EXTERNAL_MUTATION profile, no
+    /// workspace scope, single_use approval mode, exact origin and config
+    /// digest match, and a parseable unexpired RFC3339 expiry.
+    pub fn is_active_for_remote(
+        &self,
+        now: time::OffsetDateTime,
+        expected_config_digest: &str,
+        expected_network_scope: &str,
+    ) -> bool {
+        if !matches!(
+            self.risk_class,
+            McpToolRiskClass::WriteExternal | McpToolRiskClass::VcsMutation
+        ) {
+            return false;
+        }
+        if self.sandbox_profile.as_deref() != Some("EXTERNAL_MUTATION") {
+            return false;
+        }
+        if self.workspace_scope.is_some() {
+            return false;
+        }
+        if self.approval_mode.as_deref() != Some("single_use") {
+            return false;
+        }
+        let Some(expires_at) = self.expires_at.as_deref().and_then(|value| {
+            time::OffsetDateTime::parse(value, &time::format_description::well_known::Rfc3339).ok()
+        }) else {
+            return false;
+        };
+        if expires_at <= now {
+            return false;
+        }
+        if self.config_digest.as_deref() != Some(expected_config_digest) {
+            return false;
+        }
+        self.network_scope.as_deref() == Some(expected_network_scope)
     }
 }
 

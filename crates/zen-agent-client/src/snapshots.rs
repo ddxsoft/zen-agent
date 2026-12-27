@@ -1790,6 +1790,8 @@ pub struct McpServerOperatorSnapshot {
     pub active_mutation_grant_count: u32,
     pub mutation_scope: Option<String>,
     pub descriptor_hint_conflicts: Vec<String>,
+    pub mutation_risk_class: Option<String>,
+    pub network_scope: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

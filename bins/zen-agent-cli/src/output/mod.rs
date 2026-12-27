@@ -5510,6 +5510,8 @@ mod mcp_grant_output_tests {
             active_mutation_grant_count: 1,
             mutation_scope: Some("docs/out".to_owned()),
             descriptor_hint_conflicts: vec!["write_doc".to_owned()],
+            mutation_risk_class: Some("write_workspace".to_owned()),
+            network_scope: None,
         }
     }
 

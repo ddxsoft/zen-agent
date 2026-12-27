@@ -1649,6 +1649,10 @@ pub struct McpServerOperatorSnapshot {
     pub mutation_scope: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub descriptor_hint_conflicts: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mutation_risk_class: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub network_scope: Option<String>,
 }
 
 /// Sanitized MCP tool descriptor persisted in catalog snapshots.

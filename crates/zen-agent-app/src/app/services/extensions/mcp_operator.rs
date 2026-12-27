@@ -1129,6 +1129,16 @@ impl ExtensionService {
             active_mutation_grant_count: grant_projection.active_mutation_grant_count,
             mutation_scope: grant_projection.mutation_scope,
             descriptor_hint_conflicts,
+            mutation_risk_class: config.mutation_risk_class.clone(),
+            network_scope: if !config.read_only
+                && matches!(config.transport.as_str(), "http" | "sse")
+            {
+                config.endpoint_url.as_deref().and_then(|url| {
+                    zen_agent_domain::normalize_mcp_network_scope(url, config.allow_localhost).ok()
+                })
+            } else {
+                None
+            },
         })
     }
 

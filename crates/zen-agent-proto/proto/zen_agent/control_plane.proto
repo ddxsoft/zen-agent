@@ -2223,6 +2223,8 @@ message McpServerOperatorSnapshot {
   uint32 active_mutation_grant_count = 33;
   optional string mutation_scope = 34;
   repeated string descriptor_hint_conflicts = 35;
+  optional string mutation_risk_class = 36;
+  optional string network_scope = 37;
 }
 
 message ListMcpServersRequest {}

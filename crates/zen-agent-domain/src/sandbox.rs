@@ -83,6 +83,13 @@ impl SandboxProfile {
         }
     }
 
+    pub fn external_mutation() -> Self {
+        Self {
+            name: "EXTERNAL_MUTATION".to_owned(),
+            capabilities: vec![SandboxCapability::Network],
+        }
+    }
+
     pub fn allows(&self, capability: SandboxCapability) -> bool {
         self.capabilities.contains(&capability)
     }

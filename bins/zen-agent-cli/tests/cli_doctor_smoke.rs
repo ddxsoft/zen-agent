@@ -374,6 +374,8 @@ fn mcp_server(server_id: &str, runtime_state: &str) -> McpServerOperatorSnapshot
         active_mutation_grant_count: 0,
         mutation_scope: None,
         descriptor_hint_conflicts: Vec::new(),
+        mutation_risk_class: None,
+        network_scope: None,
     }
 }
 

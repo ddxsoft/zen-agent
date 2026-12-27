@@ -1,9 +1,10 @@
 use zen_agent_domain::{
-    ManagedRuntimeKind, ManagedRuntimeReasonCode, McpRegistryCandidate, McpRegistryCandidateInput,
-    McpRegistryCandidateState, McpRegistryDraft, McpRegistryDraftInput, McpServerId, McpToolGrant,
-    McpToolRiskClass, McpTransport, RuntimeResolutionEvidence, RuntimeResolutionSource,
-    RuntimeResolutionState, RuntimeSideEffectMode, ToolAvailability, ToolBackend, ToolCategory,
-    ToolExecutionMode, ToolInputSchema, ToolPermissionLevel, ToolScope, ToolSource, ToolSpec,
+    normalize_mcp_network_scope, ManagedRuntimeKind, ManagedRuntimeReasonCode,
+    McpRegistryCandidate, McpRegistryCandidateInput, McpRegistryCandidateState, McpRegistryDraft,
+    McpRegistryDraftInput, McpServerId, McpToolGrant, McpToolRiskClass, McpTransport,
+    RuntimeResolutionEvidence, RuntimeResolutionSource, RuntimeResolutionState,
+    RuntimeSideEffectMode, ToolAvailability, ToolBackend, ToolCategory, ToolExecutionMode,
+    ToolInputSchema, ToolPermissionLevel, ToolScope, ToolSource, ToolSpec,
 };
 
 fn mcp_registry_candidate() -> McpRegistryCandidate {
@@ -101,7 +102,7 @@ fn mcp_registry_draft_digest_changes_when_allowed_tool_name_changes() {
 }
 
 #[test]
-fn mcp_tool_grant_rejects_external_writes_and_requires_stdio_sandbox() {
+fn mcp_tool_grant_rejects_external_writes_without_external_mutation_profile_and_requires_stdio_sandbox() {
     let server_id = McpServerId::new("docs-server").expect("server id");
     assert!(McpToolGrant::new(
         server_id.clone(),
@@ -111,12 +112,182 @@ fn mcp_tool_grant_rejects_external_writes_and_requires_stdio_sandbox() {
     )
     .is_err());
     assert!(McpToolGrant::new(
+        server_id.clone(),
+        "mcp.docs-server.write".to_owned(),
+        McpToolRiskClass::WriteExternal,
+        Some("WORKSPACE_WRITE".to_owned()),
+    )
+    .is_err());
+    assert!(McpToolGrant::new(
         server_id,
         "mcp.docs-server.write".to_owned(),
         McpToolRiskClass::WriteWorkspace,
         None,
     )
     .is_err());
+}
+
+#[test]
+fn normalize_mcp_network_scope_enforces_tls_loopback_and_canonical_origin() {
+    assert_eq!(
+        normalize_mcp_network_scope("https://MCP.Example.COM:443/rpc?a=1", false)
+            .expect("canonical https default port"),
+        "https://mcp.example.com"
+    );
+    assert_eq!(
+        normalize_mcp_network_scope("https://mcp.example.com:8443/v1", false)
+            .expect("canonical https custom port"),
+        "https://mcp.example.com:8443"
+    );
+
+    let err_no_localhost = normalize_mcp_network_scope("http://127.0.0.1:8080/mcp", false)
+        .expect_err("http loopback must require allow_localhost");
+    assert!(err_no_localhost
+        .to_string()
+        .contains("mcp.config.write_requires_tls"));
+
+    assert_eq!(
+        normalize_mcp_network_scope("http://127.0.0.1:8080/mcp", true)
+            .expect("ipv4 loopback allowed"),
+        "http://127.0.0.1:8080"
+    );
+    assert_eq!(
+        normalize_mcp_network_scope("http://[::1]:8080/mcp", true)
+            .expect("ipv6 loopback allowed"),
+        "http://[::1]:8080"
+    );
+    assert_eq!(
+        normalize_mcp_network_scope("http://localhost:8080/mcp", true)
+            .expect("localhost allowed"),
+        "http://localhost:8080"
+    );
+
+    let err_sub_localhost = normalize_mcp_network_scope("http://sub.localhost:8080/mcp", true)
+        .expect_err("subdomain of localhost must be rejected");
+    assert!(err_sub_localhost
+        .to_string()
+        .contains("mcp.config.write_requires_tls"));
+
+    let err_userinfo = normalize_mcp_network_scope("https://user:pass@mcp.example.com/rpc", false)
+        .expect_err("userinfo must be rejected");
+    assert!(err_userinfo
+        .to_string()
+        .contains("mcp.network_scope.invalid"));
+}
+
+#[test]
+fn mcp_tool_grant_remote_mutation_enforces_single_use_origin_and_serde_invariants() {
+    let server_id = McpServerId::new("github_remote").expect("server id");
+    let digest = format!("sha256:{}", "a".repeat(64));
+    let future = "2099-01-01T00:00:00Z".to_owned();
+    let now = time::OffsetDateTime::parse(
+        "2026-12-27T12:00:00Z",
+        &time::format_description::well_known::Rfc3339,
+    )
+    .expect("now");
+
+    let write_ext = McpToolGrant::remote_mutation(
+        server_id.clone(),
+        "mcp.github_remote.create_issue".to_owned(),
+        McpToolRiskClass::WriteExternal,
+        "https://mcp.example.com",
+        65_536,
+        131_072,
+        Some(future.clone()),
+        "v0.34.0-mcp-remote-write",
+    )
+    .expect("valid WriteExternal remote grant")
+    .with_config_digest(digest.clone())
+    .expect("digest");
+
+    assert_eq!(write_ext.sandbox_profile(), Some("EXTERNAL_MUTATION"));
+    assert_eq!(write_ext.workspace_scope(), None);
+    assert_eq!(write_ext.network_scope(), Some("https://mcp.example.com"));
+    assert_eq!(write_ext.approval_mode(), Some("single_use"));
+    assert!(write_ext.is_active_for_remote(now, &digest, "https://mcp.example.com"));
+    assert!(!write_ext.is_active_for_remote(now, &digest, "https://other.example.com"));
+    assert!(!write_ext.is_active_for_remote(
+        now,
+        &format!("sha256:{}", "b".repeat(64)),
+        "https://mcp.example.com"
+    ));
+
+    let vcs_grant = McpToolGrant::remote_mutation(
+        server_id.clone(),
+        "mcp.github_remote.merge_pr".to_owned(),
+        McpToolRiskClass::VcsMutation,
+        "https://mcp.example.com",
+        65_536,
+        131_072,
+        Some(future.clone()),
+        "v0.34.0-mcp-remote-write",
+    )
+    .expect("valid VcsMutation remote grant")
+    .with_config_digest(digest.clone())
+    .expect("digest");
+    assert!(vcs_grant.is_active_for_remote(now, &digest, "https://mcp.example.com"));
+
+    // Rejects network_scope = "none" and Unknown risk class.
+    assert!(McpToolGrant::remote_mutation(
+        server_id.clone(),
+        "mcp.github_remote.create_issue".to_owned(),
+        McpToolRiskClass::WriteExternal,
+        "none",
+        65_536,
+        131_072,
+        Some(future.clone()),
+        "v0.34.0-mcp-remote-write",
+    )
+    .is_err());
+    assert!(McpToolGrant::remote_mutation(
+        server_id.clone(),
+        "mcp.github_remote.create_issue".to_owned(),
+        McpToolRiskClass::Unknown,
+        "https://mcp.example.com",
+        65_536,
+        131_072,
+        Some(future.clone()),
+        "v0.34.0-mcp-remote-write",
+    )
+    .is_err());
+
+    // Serde round-trip for valid remote grant.
+    let serialized = serde_json::to_string(&write_ext).expect("serialize remote grant");
+    let deserialized: McpToolGrant =
+        serde_json::from_str(&serialized).expect("deserialize valid remote grant");
+    assert_eq!(deserialized, write_ext);
+
+    // Serde try_from rejects tampered JSON (once_or_session, workspace_scope, wrong sandbox_profile).
+    let tampered_mode = serialized.replace("\"single_use\"", "\"once_or_session\"");
+    assert!(serde_json::from_str::<McpToolGrant>(&tampered_mode).is_err());
+
+    let tampered_workspace =
+        serialized.replace("\"workspace_scope\":null", "\"workspace_scope\":\"docs/out\"");
+    assert!(serde_json::from_str::<McpToolGrant>(&tampered_workspace).is_err());
+
+    let tampered_profile =
+        serialized.replace("\"EXTERNAL_MUTATION\"", "\"WORKSPACE_WRITE\"");
+    assert!(serde_json::from_str::<McpToolGrant>(&tampered_profile).is_err());
+
+    // Preserves legacy WriteWorkspace JSON with network_scope = "no_external_access" or null.
+    let legacy_json = serde_json::json!({
+        "server_id": "patcher",
+        "normalized_tool_name": "mcp.patcher.apply_patch",
+        "risk_class": "WriteWorkspace",
+        "sandbox_profile": "WORKSPACE_WRITE",
+        "workspace_scope": "docs/out",
+        "network_scope": "no_external_access",
+        "max_input_bytes": 4096,
+        "max_output_bytes": 16384,
+        "approval_mode": "once_or_session",
+        "expires_at": future,
+        "policy_revision": "policy-v1",
+        "config_digest": digest,
+    })
+    .to_string();
+    let legacy: McpToolGrant =
+        serde_json::from_str(&legacy_json).expect("legacy WriteWorkspace row must still load");
+    assert_eq!(legacy.network_scope(), Some("no_external_access"));
 }
 
 #[test]

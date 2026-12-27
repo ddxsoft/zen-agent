@@ -29,7 +29,24 @@ impl SandboxProfileCatalogPort for StaticSandboxProfileCatalog {
             "WORKSPACE_SHELL" => Ok(SandboxProfile::workspace_shell()),
             "LOCAL_PROCESS" => Ok(SandboxProfile::local_process()),
             "FIXED_PROGRAM" => Ok(SandboxProfile::fixed_program()),
+            "EXTERNAL_MUTATION" => Ok(SandboxProfile::external_mutation()),
             other => Err(anyhow!("unknown sandbox profile: {other}")),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use zen_agent_domain::SandboxCapability;
+
+    #[tokio::test]
+    async fn standard_catalog_exposes_external_mutation_with_network_only() {
+        let profile = StaticSandboxProfileCatalog::standard()
+            .get_sandbox_profile("EXTERNAL_MUTATION")
+            .await
+            .expect("EXTERNAL_MUTATION profile must be registered");
+        assert_eq!(profile.name, "EXTERNAL_MUTATION");
+        assert_eq!(profile.capabilities, vec![SandboxCapability::Network]);
     }
 }

@@ -740,6 +740,8 @@ fn cli_formats_mcp_operator_list_and_inspect() {
         active_mutation_grant_count: 1,
         mutation_scope: Some("docs/out".to_owned()),
         descriptor_hint_conflicts: vec!["write_docs".to_owned()],
+        mutation_risk_class: None,
+        network_scope: None,
     };
 
     let listed = zen_agent_cli::format_mcp_server_list(std::slice::from_ref(&server));

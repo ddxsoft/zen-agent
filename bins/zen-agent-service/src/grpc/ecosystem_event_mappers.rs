@@ -334,6 +334,8 @@ pub(super) fn map_mcp_server_operator_snapshot(
         active_mutation_grant_count: snapshot.active_mutation_grant_count,
         mutation_scope: snapshot.mutation_scope,
         descriptor_hint_conflicts: snapshot.descriptor_hint_conflicts,
+        mutation_risk_class: snapshot.mutation_risk_class,
+        network_scope: snapshot.network_scope,
     }
 }
 
