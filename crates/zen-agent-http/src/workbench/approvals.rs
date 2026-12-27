@@ -39,7 +39,13 @@ fn redacted_mcp_metadata(shape: Option<&Value>, key: &str, max_bytes: usize) -> 
 
 fn mcp_approval_metadata(
     sandbox: Option<&zen_agent_app::SandboxApprovalProtocolSnapshot>,
-) -> (Option<String>, Option<String>, Option<String>) {
+) -> (
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+) {
     let shape = sandbox.and_then(|sandbox| {
         serde_json::from_str::<Value>(&sandbox.execution_summary.argument_shape_json).ok()
     });
@@ -49,7 +55,15 @@ fn mcp_approval_metadata(
     let mutation_scope = redacted_mcp_metadata(shape, "mutation_scope", 256).filter(|scope| {
         !scope.starts_with('/') && !scope.contains(['\\', ':'])
     });
-    (server_id, raw_tool_name, mutation_scope)
+    let mcp_risk_class = redacted_mcp_metadata(shape, "mcp_risk_class", 64);
+    let mcp_network_scope = redacted_mcp_metadata(shape, "mcp_network_scope", 256);
+    (
+        server_id,
+        raw_tool_name,
+        mutation_scope,
+        mcp_risk_class,
+        mcp_network_scope,
+    )
 }
 
 fn approval_card_value(snapshot: ApprovalRequestSnapshot) -> Value {
@@ -57,8 +71,20 @@ fn approval_card_value(snapshot: ApprovalRequestSnapshot) -> Value {
     let risks = sandbox
         .map(|sandbox| sandbox.risks.clone())
         .unwrap_or_default();
-    let workspace_write_only_once = risks.iter().any(|risk| risk == "workspace_write");
-    let allowed_scopes: Vec<String> = if workspace_write_only_once {
+    let (
+        mcp_server_id,
+        mcp_raw_tool_name,
+        mcp_mutation_scope,
+        mcp_risk_class,
+        mcp_network_scope,
+    ) = mcp_approval_metadata(sandbox);
+    let write_only_once = risks.iter().any(|risk| {
+        matches!(
+            risk.as_str(),
+            "workspace_write" | "write_external" | "vcs_mutation" | "external_mutation"
+        )
+    }) || mcp_network_scope.is_some();
+    let allowed_scopes: Vec<String> = if write_only_once {
         vec!["once".to_owned()]
     } else {
         sandbox
@@ -96,8 +122,6 @@ fn approval_card_value(snapshot: ApprovalRequestSnapshot) -> Value {
         .safety_context
         .as_ref()
         .and_then(|context| context.path.clone());
-    let (mcp_server_id, mcp_raw_tool_name, mcp_mutation_scope) =
-        mcp_approval_metadata(sandbox);
     let requested_action = zen_agent_domain::redact_metadata_text(&snapshot.requested_action);
     let reason = zen_agent_domain::redact_metadata_text(&snapshot.reason);
     let resolution_note = snapshot
@@ -128,6 +152,8 @@ fn approval_card_value(snapshot: ApprovalRequestSnapshot) -> Value {
         "server_id": mcp_server_id,
         "raw_tool_name": mcp_raw_tool_name,
         "mutation_scope": mcp_mutation_scope,
+        "mcp_risk_class": mcp_risk_class,
+        "mcp_network_scope": mcp_network_scope,
         "cwd_relative": snapshot.cwd_relative,
         "classification": classification,
         "execpolicy_family": snapshot.execpolicy_family,
@@ -257,6 +283,8 @@ fn map_approval_action_error(error: impl std::fmt::Display) -> WorkbenchApiError
         WorkbenchApiError::invalid_input()
     } else if message.contains("approval.request.expired")
         || message.contains("approval.trust.request_expired")
+        || message.contains("mcp.tool.grant_missing")
+        || message.contains("mcp.tool.grant_expired")
         || message.contains("turn.terminal_lost")
         || message.contains("conflict")
         || message.contains("stale")

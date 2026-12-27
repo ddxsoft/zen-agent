@@ -117,5 +117,9 @@ name = "v0330_workbench_static_hosting_e2e"
 required-features = ["personal-http"]
 
 [[test]]
+name = "v0340_workbench_mcp_controls_e2e"
+required-features = ["personal-http"]
+
+[[test]]
 name = "workbench_openapi_parity_test"
 required-features = ["personal-http"]
