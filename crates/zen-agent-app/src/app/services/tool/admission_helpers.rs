@@ -938,6 +938,10 @@ mod tests {
                 input_digest: String::new(),
                 rollback_hint: None,
                 mutation_scope: resolution.mutation_scope.clone(),
+                risk_class: resolution
+                    .risk_class
+                    .map(|risk| risk.as_str().to_owned()),
+                network_scope: resolution.network_scope.clone(),
                 config_digest: resolution.config_digest.clone(),
                 policy_revision: resolution.policy_revision.clone(),
                 approval_scope: Some("once".into()),

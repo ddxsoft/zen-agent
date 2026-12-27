@@ -292,6 +292,8 @@ fn sse_client_with_request_timeout(
         header_ref_names: vec![],
         connect_timeout_secs: 5,
         request_timeout_secs,
+        tool_execution_timeout_secs: None,
+        allow_localhost: None,
         max_response_bytes,
     }])
 }
