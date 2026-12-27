@@ -769,6 +769,49 @@ impl ExtensionService {
         store.list_mcp_tool_grants_for_server(&server_id).await
     }
 
+    pub(crate) async fn revoke_mcp_tool_grants_for_server(&self, server_id: &str) -> Result<usize> {
+        if self.deps.team_enforced {
+            return Err(anyhow!("mcp.mutation.personal_edition_required"));
+        }
+        if self.mcp_operator_config(server_id).is_none() {
+            return Err(anyhow!("unknown MCP server: {server_id}"));
+        }
+        let store = self
+            .deps
+            .mcp_tool_grants
+            .as_deref()
+            .ok_or_else(|| anyhow!("MCP tool grant store is not configured"))?;
+        let server_id = McpServerId::new(server_id.to_owned())?;
+        let existing = store.list_mcp_tool_grants_for_server(&server_id).await?;
+        let count = existing.len();
+        store
+            .reconcile_server_mcp_tool_grants(&server_id, Vec::new())
+            .await?;
+        Ok(count)
+    }
+
+    pub(crate) async fn revoke_mcp_tool_grant(
+        &self,
+        server_id: &str,
+        normalized_tool_name: &str,
+    ) -> Result<bool> {
+        if self.deps.team_enforced {
+            return Err(anyhow!("mcp.mutation.personal_edition_required"));
+        }
+        if self.mcp_operator_config(server_id).is_none() {
+            return Err(anyhow!("unknown MCP server: {server_id}"));
+        }
+        let store = self
+            .deps
+            .mcp_tool_grants
+            .as_deref()
+            .ok_or_else(|| anyhow!("MCP tool grant store is not configured"))?;
+        let server_id = McpServerId::new(server_id.to_owned())?;
+        store
+            .delete_mcp_tool_grant(&server_id, normalized_tool_name)
+            .await
+    }
+
     pub(super) async fn mcp_check_stdio_trust_block_reason(
         &self,
         config: &McpOperatorConfigInput,

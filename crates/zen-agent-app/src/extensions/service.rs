@@ -177,6 +177,22 @@ impl<'a> ExtensionsAppService<'a> {
             .await
     }
 
+    pub async fn revoke_mcp_tool_grants_for_server(&self, server_id: String) -> Result<usize> {
+        self.service
+            .revoke_mcp_tool_grants_for_server(&server_id)
+            .await
+    }
+
+    pub async fn revoke_mcp_tool_grant(
+        &self,
+        server_id: String,
+        normalized_tool_name: String,
+    ) -> Result<bool> {
+        self.service
+            .revoke_mcp_tool_grant(&server_id, &normalized_tool_name)
+            .await
+    }
+
     #[cfg(any(test, feature = "test-support"))]
     #[doc(hidden)]
     pub async fn record_approved_stdio_catalog_snapshot_for_test(

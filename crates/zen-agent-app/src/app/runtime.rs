@@ -383,6 +383,19 @@ impl ZenAgentApp {
         )
     }
 
+    /// Whether this personal process can execute remote HTTP/SSE MCP write tools
+    /// (independent of Docker availability).
+    pub fn supports_mcp_remote_write(&self) -> bool {
+        let options = self.architecture().options();
+        !(options.team_enforced || options.team_feishu.is_some()) && options.mcp_client.is_some()
+    }
+
+    /// Whether this personal process exposes controlled Workbench MCP check/revoke operations.
+    pub fn supports_mcp_controls(&self) -> bool {
+        let options = self.architecture().options();
+        !(options.team_enforced || options.team_feishu.is_some())
+    }
+
     fn ensure_shell_async_edition_allowed(&self) -> anyhow::Result<()> {
         let options = self.architecture().options();
         anyhow::ensure!(
@@ -1467,6 +1480,36 @@ impl ZenAgentApp {
     ) -> anyhow::Result<Vec<zen_agent_domain::McpToolGrant>> {
         self.extensions()
             .list_mcp_tool_grants_for_server(server_id.to_owned())
+            .await
+    }
+
+    /// Atomically revokes all persisted MCP mutation tool grants for one server.
+    /// Fails closed in team edition.
+    pub async fn revoke_mcp_tool_grants_for_server(&self, server_id: &str) -> anyhow::Result<usize> {
+        let options = self.architecture().options();
+        anyhow::ensure!(
+            !(options.team_enforced || options.team_feishu.is_some()),
+            "mcp.mutation.personal_edition_required"
+        );
+        self.extensions()
+            .revoke_mcp_tool_grants_for_server(server_id.to_owned())
+            .await
+    }
+
+    /// Deletes one persisted MCP mutation tool grant by server and normalized tool name.
+    /// Fails closed in team edition.
+    pub async fn revoke_mcp_tool_grant(
+        &self,
+        server_id: &str,
+        normalized_tool_name: &str,
+    ) -> anyhow::Result<bool> {
+        let options = self.architecture().options();
+        anyhow::ensure!(
+            !(options.team_enforced || options.team_feishu.is_some()),
+            "mcp.mutation.personal_edition_required"
+        );
+        self.extensions()
+            .revoke_mcp_tool_grant(server_id.to_owned(), normalized_tool_name.to_owned())
             .await
     }
 }

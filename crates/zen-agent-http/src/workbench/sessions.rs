@@ -184,6 +184,8 @@ pub(crate) async fn require_session(
 pub(crate) async fn capabilities(State(state): State<WorkbenchState>) -> Json<Value> {
     let shell_async = state.app.supports_shell_async().await;
     let mcp_write = state.app.supports_mcp_write().await;
+    let mcp_remote_write = state.app.supports_mcp_remote_write();
+    let mcp_controls = state.app.supports_mcp_controls();
     Json(json!({
         "schema_version": WORKBENCH_SCHEMA_VERSION,
         "edition": "personal",
@@ -198,6 +200,8 @@ pub(crate) async fn capabilities(State(state): State<WorkbenchState>) -> Json<Va
             "sse_events": true,
             "shell_async": shell_async,
             "mcp_write": mcp_write,
+            "mcp_remote_write": mcp_remote_write,
+            "mcp_controls": mcp_controls,
             "provider_control": state.provider_control.is_some(),
             "workspace_files": true,
             "memories": true,

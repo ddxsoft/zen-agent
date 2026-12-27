@@ -35,7 +35,7 @@ pub mod static_assets;
 #[cfg(test)]
 pub(crate) mod test_support;
 
-/// Authoritative single source of truth for all 42 paths / 44 operations
+/// Authoritative single source of truth for all 45 paths / 47 operations
 /// exposed under `/api/workbench/v1/*`. Verified 1:1 against
 /// `docs/contracts/workbench-v1.openapi.json` by `workbench_openapi_parity_test`.
 pub const WORKBENCH_V1_OPERATIONS: &[(&str, &str)] = &[
@@ -63,6 +63,9 @@ pub const WORKBENCH_V1_OPERATIONS: &[(&str, &str)] = &[
     ("PUT", "/api/workbench/v1/sessions/:id/skills/stage"),
     ("DELETE", "/api/workbench/v1/sessions/:id/skills/:skill_name"),
     ("GET", "/api/workbench/v1/mcp/servers"),
+    ("POST", "/api/workbench/v1/mcp/servers/:server_id/check"),
+    ("DELETE", "/api/workbench/v1/mcp/servers/:server_id/grants"),
+    ("DELETE", "/api/workbench/v1/mcp/servers/:server_id/grants/:tool_name"),
     ("GET", "/api/workbench/v1/mcp/grants"),
     ("GET", "/api/workbench/v1/programs"),
     ("GET", "/api/workbench/v1/programs/runs"),
@@ -121,6 +124,7 @@ pub struct WorkbenchState {
     pub(crate) shutdown: CancellationToken,
     pub(crate) tasks: TaskTracker,
     pub(crate) active_turns: Arc<Mutex<HashSet<String>>>,
+    pub(crate) in_flight_mcp_checks: Arc<Mutex<HashSet<String>>>,
     pub(crate) turn_aborts: Arc<Mutex<HashMap<String, TrackedAbort>>>,
     /// Workbench-created session titles are process-local display metadata.
     pub(crate) session_titles: Arc<Mutex<HashMap<String, String>>>,
@@ -149,6 +153,7 @@ impl WorkbenchState {
             shutdown: CancellationToken::new(),
             tasks: TaskTracker::new(),
             active_turns: Arc::new(Mutex::new(HashSet::new())),
+            in_flight_mcp_checks: Arc::new(Mutex::new(HashSet::new())),
             turn_aborts: Arc::new(Mutex::new(HashMap::new())),
             session_titles: Arc::new(Mutex::new(HashMap::new())),
             event_notifier: None,
@@ -348,6 +353,18 @@ pub fn router(state: WorkbenchState) -> Router {
         .route(
             "/api/workbench/v1/mcp/servers",
             get(mcp::list_servers),
+        )
+        .route(
+            "/api/workbench/v1/mcp/servers/:server_id/check",
+            post(mcp::check_server),
+        )
+        .route(
+            "/api/workbench/v1/mcp/servers/:server_id/grants",
+            delete(mcp::revoke_server_grants),
+        )
+        .route(
+            "/api/workbench/v1/mcp/servers/:server_id/grants/:tool_name",
+            delete(mcp::revoke_tool_grant),
         )
         .route(
             "/api/workbench/v1/mcp/grants",
