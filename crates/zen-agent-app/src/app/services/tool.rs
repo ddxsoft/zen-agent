@@ -165,6 +165,7 @@ impl ToolService {
         expected_grant_binding_digest: &str,
         expected_approval_binding_digest: Option<&str>,
         expected_mutation_scope: Option<&str>,
+        expected_network_scope: Option<&str>,
         approval_scope: Option<zen_agent_domain::ApprovalScope>,
     ) -> Result<McpMutationGrantResolution> {
         let resolution = self
@@ -193,6 +194,12 @@ impl ToolService {
         if let Some(expected_mutation_scope) = expected_mutation_scope {
             anyhow::ensure!(
                 resolution.mutation_scope.as_deref() == Some(expected_mutation_scope),
+                "mcp.tool.grant_stale"
+            );
+        }
+        if let Some(expected_network_scope) = expected_network_scope {
+            anyhow::ensure!(
+                resolution.network_scope.as_deref() == Some(expected_network_scope),
                 "mcp.tool.grant_stale"
             );
         }
@@ -374,6 +381,7 @@ impl ToolRuntime for ToolService {
             }
             let expected_mcp_grant_digest = input.mcp_grant_binding_digest.clone();
             let expected_mcp_mutation_scope = input.mcp_mutation_scope.clone();
+            let expected_mcp_network_scope = input.mcp_network_scope.clone();
             let mut resolved_mcp_grant = None;
             if let Some(expected_grant_digest) = expected_mcp_grant_digest.as_deref() {
                 resolved_mcp_grant = Some(
@@ -383,6 +391,7 @@ impl ToolRuntime for ToolService {
                         expected_grant_digest,
                         input.mcp_approval_binding_digest.as_deref(),
                         expected_mcp_mutation_scope.as_deref(),
+                        expected_mcp_network_scope.as_deref(),
                         input.approval_scope,
                     )
                     .await?,
@@ -484,6 +493,7 @@ impl ToolRuntime for ToolService {
                     expected_grant_digest,
                     input.mcp_approval_binding_digest.as_deref(),
                     expected_mcp_mutation_scope.as_deref(),
+                    expected_mcp_network_scope.as_deref(),
                     input.approval_scope,
                 )
                 .await?;

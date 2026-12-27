@@ -1118,6 +1118,8 @@ impl TaskService {
                 mcp_approval_binding_digest: action.mcp_approval_binding_digest,
                 mcp_grant_binding_digest: action.mcp_grant_binding_digest,
                 mcp_mutation_scope: action.mcp_mutation_scope,
+                mcp_network_scope: None,
+                mcp_risk_class: None,
                 mcp_grant_expires_at: action.mcp_grant_expires_at,
             });
         Ok(ApprovalResponseResolution {

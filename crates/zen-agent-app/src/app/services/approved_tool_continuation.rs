@@ -244,6 +244,12 @@ impl ApprovedToolContinuationService {
             let mcp_mutation_scope = action
                 .as_ref()
                 .and_then(|action| action.mcp_mutation_scope.clone());
+            let mcp_network_scope = action
+                .as_ref()
+                .and_then(|action| action.mcp_network_scope.clone());
+            let mcp_risk_class = action
+                .as_ref()
+                .and_then(|action| action.mcp_risk_class.clone());
             let mcp_grant_expires_at = action
                 .as_ref()
                 .and_then(|action| action.mcp_grant_expires_at.clone());
@@ -267,6 +273,8 @@ impl ApprovedToolContinuationService {
                     mcp_approval_binding_digest,
                     mcp_grant_binding_digest,
                     mcp_mutation_scope,
+                    mcp_network_scope,
+                    mcp_risk_class,
                     mcp_grant_expires_at,
                     approval_scope: Some(resolution.effective_scope),
                     scoped_process_continuation: scoped,

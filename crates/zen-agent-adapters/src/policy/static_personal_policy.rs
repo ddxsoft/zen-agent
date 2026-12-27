@@ -187,6 +187,20 @@ impl PolicyEvaluatorPort for StaticPersonalPolicyEvaluator {
                     "WORKSPACE_WRITE",
                 )
             }
+            tool_name
+                if tool_name.starts_with("mcp.")
+                    && matches!(
+                        request.mcp_risk_class.as_deref(),
+                        Some("write_external" | "vcs_mutation")
+                    )
+                    && request.mcp_grant_verified =>
+            {
+                PolicyDecision::require_approval_with_sandbox(
+                    &request.tool_name,
+                    "mcp.tool.mutation_grant_verified",
+                    "EXTERNAL_MUTATION",
+                )
+            }
             tool_name if tool_name.starts_with("mcp.") => PolicyDecision::deny(
                 &request.tool_name,
                 request
@@ -240,6 +254,29 @@ mod tests {
             .await?;
         assert_eq!(cancel.outcome, PolicyDecisionOutcome::Allow);
         assert_eq!(cancel.sandbox_profile_name, "WORKSPACE_SHELL");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn static_personal_policy_requires_external_mutation_approval_for_verified_remote_write()
+    -> Result<()> {
+        let evaluator = StaticPersonalPolicyEvaluator::new();
+        for risk_class in ["write_external", "vcs_mutation"] {
+            let mut req = request("mcp.github_remote.create_issue");
+            req.mcp_risk_class = Some(risk_class.to_owned());
+            req.mcp_grant_verified = true;
+            let decision = evaluator.evaluate_tool_request(req).await?;
+            assert_eq!(decision.outcome, PolicyDecisionOutcome::RequireApproval);
+            assert_eq!(decision.sandbox_profile_name, "EXTERNAL_MUTATION");
+
+            let mut unverified = request("mcp.github_remote.create_issue");
+            unverified.mcp_risk_class = Some(risk_class.to_owned());
+            unverified.mcp_grant_verified = false;
+            unverified.mcp_grant_reason = Some("mcp.tool.grant_missing".to_owned());
+            let denied = evaluator.evaluate_tool_request(unverified).await?;
+            assert_eq!(denied.outcome, PolicyDecisionOutcome::Deny);
+            assert_eq!(denied.reason, "mcp.tool.grant_missing");
+        }
         Ok(())
     }
 }

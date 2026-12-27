@@ -157,7 +157,9 @@ impl ToolService {
                 None,
             ));
         };
-        if config.transport != "stdio"
+        let is_stdio = config.transport == "stdio";
+        let is_remote = matches!(config.transport.as_str(), "http" | "sse");
+        if (!is_stdio && !is_remote)
             || config.read_only
             || !registry.mcp_server_enabled_for_runtime(&config).await?
         {
@@ -185,6 +187,139 @@ impl ToolService {
                 None,
             ));
         };
+        let expected_config_digest = digest_mcp_config(&config);
+        let Some(store) = self.deps.mcp_tool_grants.as_deref() else {
+            return Ok(McpMutationGrantResolution::denied(
+                "mcp.tool.grant_missing",
+                None,
+            ));
+        };
+        let server = McpServerId::new(server_id.clone())?;
+
+        if is_remote {
+            if let Some(reason) =
+                crate::mcp::operator::remote_trust_block_reason(&policy, &config.transport)
+            {
+                return Ok(McpMutationGrantResolution::denied(reason, None));
+            }
+            if config.allow_insecure_http || config.mutation_scope.is_some() {
+                return Ok(McpMutationGrantResolution::denied(
+                    "mcp.mutation.config_denied",
+                    None,
+                ));
+            }
+            let expected_risk_class = match config.mutation_risk_class.as_deref() {
+                Some("write_external") => McpToolRiskClass::WriteExternal,
+                Some("vcs_mutation") => McpToolRiskClass::VcsMutation,
+                _ => {
+                    return Ok(McpMutationGrantResolution::denied(
+                        "mcp.mutation.risk_class_unsupported",
+                        None,
+                    ));
+                }
+            };
+            let canonical_origin = match config.endpoint_url.as_deref().map(|url| {
+                zen_agent_domain::normalize_mcp_network_scope(url, config.allow_localhost)
+            }) {
+                Some(Ok(origin)) => origin,
+                _ => {
+                    return Ok(McpMutationGrantResolution::denied(
+                        "mcp.mutation.config_denied",
+                        None,
+                    ));
+                }
+            };
+            let Some(grant) = store
+                .get_mcp_tool_grant(&server, normalized_tool_name)
+                .await?
+            else {
+                return Ok(McpMutationGrantResolution::denied(
+                    "mcp.tool.grant_missing",
+                    Some(expected_risk_class),
+                ));
+            };
+            let risk_class = Some(grant.risk_class());
+            if grant.risk_class() != expected_risk_class {
+                return Ok(McpMutationGrantResolution::denied(
+                    "mcp.mutation.risk_class_unsupported",
+                    risk_class,
+                ));
+            }
+            if grant.approval_mode() != Some("single_use")
+                || grant.sandbox_profile() != Some("EXTERNAL_MUTATION")
+                || grant.workspace_scope().is_some()
+                || grant.policy_revision().is_none()
+                || grant.network_scope().is_none()
+            {
+                return Ok(McpMutationGrantResolution::denied(
+                    "mcp.tool.grant_invalid",
+                    risk_class,
+                ));
+            }
+            if grant.network_scope() != Some(canonical_origin.as_str())
+                || grant.config_digest() != Some(expected_config_digest.as_str())
+            {
+                return Ok(McpMutationGrantResolution::denied(
+                    "mcp.tool.grant_stale",
+                    risk_class,
+                ));
+            }
+            if grant
+                .max_input_bytes()
+                .is_some_and(|limit| input_json.len() > limit)
+            {
+                return Ok(McpMutationGrantResolution::denied(
+                    "mcp.tool.input_too_large",
+                    risk_class,
+                ));
+            }
+            let now = OffsetDateTime::now_utc();
+            if !grant.is_active_for_remote(now, &expected_config_digest, &canonical_origin) {
+                return Ok(McpMutationGrantResolution::denied(
+                    "mcp.tool.grant_expired",
+                    risk_class,
+                ));
+            }
+            let preview = match build_mcp_mutation_preview(input_json) {
+                Ok(preview) => preview,
+                Err(_) => {
+                    return Ok(McpMutationGrantResolution::denied(
+                        "mcp.tool.preview_insufficient",
+                        risk_class,
+                    ));
+                }
+            };
+            let policy_revision = grant.policy_revision().unwrap_or_default().to_owned();
+            let expires_at = grant.expires_at().unwrap_or_default().to_owned();
+            let mcp_grant_binding_digest = compute_remote_mcp_grant_binding_digest(
+                &server_id,
+                &raw_tool_name,
+                expected_risk_class.as_str(),
+                &canonical_origin,
+                &expected_config_digest,
+                &policy_revision,
+                &expires_at,
+            );
+            let mcp_approval_binding_digest = compute_mcp_approval_binding_digest(
+                &mcp_grant_binding_digest,
+                &preview.input_digest,
+            );
+            return Ok(McpMutationGrantResolution {
+                verified: true,
+                allows_session: false,
+                reason: None,
+                risk_class,
+                mcp_grant_binding_digest: Some(mcp_grant_binding_digest),
+                mcp_approval_binding_digest: Some(mcp_approval_binding_digest),
+                config_digest: Some(expected_config_digest),
+                mutation_scope: None,
+                network_scope: Some(canonical_origin),
+                policy_revision: Some(policy_revision),
+                expires_at: Some(expires_at),
+                max_output_bytes: grant.max_output_bytes(),
+            });
+        }
+
         if let Some(reason) = stdio_trust_block_reason(&policy) {
             return Ok(McpMutationGrantResolution::denied(reason, None));
         }
@@ -201,14 +336,6 @@ impl ToolService {
                 ));
             }
         };
-        let expected_config_digest = digest_mcp_config(&config);
-        let Some(store) = self.deps.mcp_tool_grants.as_deref() else {
-            return Ok(McpMutationGrantResolution::denied(
-                "mcp.tool.grant_missing",
-                None,
-            ));
-        };
-        let server = McpServerId::new(server_id.clone())?;
         let Some(grant) = store
             .get_mcp_tool_grant(&server, normalized_tool_name)
             .await?
@@ -296,8 +423,10 @@ impl ToolService {
             mcp_approval_binding_digest: Some(mcp_approval_binding_digest),
             config_digest: Some(expected_config_digest),
             mutation_scope: Some(expected_scope),
+            network_scope: None,
             policy_revision: Some(policy_revision),
             expires_at: Some(expires_at),
+            max_output_bytes: grant.max_output_bytes(),
         })
     }
 }
@@ -313,8 +442,10 @@ pub(crate) struct McpMutationGrantResolution {
     pub(crate) mcp_approval_binding_digest: Option<String>,
     pub(crate) config_digest: Option<String>,
     pub(crate) mutation_scope: Option<String>,
+    pub(crate) network_scope: Option<String>,
     pub(crate) policy_revision: Option<String>,
     pub(crate) expires_at: Option<String>,
+    pub(crate) max_output_bytes: Option<usize>,
 }
 
 impl McpMutationGrantResolution {
@@ -328,8 +459,10 @@ impl McpMutationGrantResolution {
             mcp_approval_binding_digest: None,
             config_digest: None,
             mutation_scope: None,
+            network_scope: None,
             policy_revision: None,
             expires_at: None,
+            max_output_bytes: None,
         }
     }
 }
@@ -363,6 +496,27 @@ pub(crate) fn compute_mcp_grant_binding_digest(
     ])
 }
 
+pub(crate) fn compute_remote_mcp_grant_binding_digest(
+    server_id: &str,
+    raw_tool_name: &str,
+    risk_class: &str,
+    network_scope: &str,
+    config_digest: &str,
+    policy_revision: &str,
+    expires_at: &str,
+) -> String {
+    length_prefixed_digest(&[
+        "v0.34.0-remote",
+        server_id,
+        raw_tool_name,
+        risk_class,
+        network_scope,
+        config_digest,
+        policy_revision,
+        expires_at,
+    ])
+}
+
 pub(crate) fn compute_mcp_approval_binding_digest(
     mcp_grant_binding_digest: &str,
     canonical_input_digest: &str,
@@ -380,6 +534,8 @@ pub(crate) struct McpMutationApprovalMetadata {
     pub(crate) input_digest: String,
     pub(crate) expires_at: String,
     pub(crate) mutation_scope: Option<String>,
+    pub(crate) network_scope: Option<String>,
+    pub(crate) risk_class: Option<String>,
     pub(crate) grant_expires_at: Option<String>,
 }
 
@@ -502,6 +658,10 @@ pub(crate) fn build_mcp_mutation_approval_metadata_with_resolution(
     let mcp_approval_binding_digest =
         compute_mcp_approval_binding_digest(&mcp_grant_binding_digest, &preview.input_digest);
     let mutation_scope = grant_resolution.and_then(|resolution| resolution.mutation_scope.clone());
+    let network_scope = grant_resolution.and_then(|resolution| resolution.network_scope.clone());
+    let risk_class = grant_resolution
+        .and_then(|resolution| resolution.risk_class)
+        .map(|risk| risk.as_str().to_owned());
     let grant_expires_at =
         grant_resolution.and_then(|resolution| resolution.expires_at.clone());
     let mut expires_at = OffsetDateTime::now_utc() + time::Duration::minutes(15);
@@ -524,6 +684,8 @@ pub(crate) fn build_mcp_mutation_approval_metadata_with_resolution(
         input_digest: preview.input_digest,
         expires_at: format_timestamp_rfc3339(expires_at),
         mutation_scope,
+        network_scope,
+        risk_class,
         grant_expires_at,
     })
 }
@@ -719,8 +881,10 @@ mod tests {
                     .to_owned(),
             ),
             mutation_scope: Some("docs/out".to_owned()),
+            network_scope: None,
             policy_revision: Some("v0.32.0-mcp-stdio-write".to_owned()),
             expires_at: Some("2030-01-01T00:00:00Z".to_owned()),
+            max_output_bytes: Some(65_536),
         };
         let input_a = r#"{"path":"a.md","content":"hello"}"#;
         let input_b = r#"{"path":"b.md","content":"hello"}"#;

@@ -434,6 +434,8 @@ pub(crate) struct ApprovedToolContinuationInput {
     pub mcp_approval_binding_digest: Option<String>,
     pub mcp_grant_binding_digest: Option<String>,
     pub mcp_mutation_scope: Option<String>,
+    pub mcp_network_scope: Option<String>,
+    pub mcp_risk_class: Option<String>,
     pub mcp_grant_expires_at: Option<String>,
     pub approval_scope: Option<zen_agent_domain::ApprovalScope>,
     pub scoped_process_continuation:
@@ -457,6 +459,8 @@ pub(crate) struct PolicyToolApprovalRequest {
     pub mcp_approval_binding_digest: Option<String>,
     pub mcp_grant_binding_digest: Option<String>,
     pub mcp_mutation_scope: Option<String>,
+    pub mcp_network_scope: Option<String>,
+    pub mcp_risk_class: Option<String>,
     pub mcp_grant_expires_at: Option<String>,
     pub mcp_grant_allows_session: bool,
     pub mcp_preview_summary_json: Option<String>,
@@ -538,6 +542,8 @@ pub(crate) struct ApprovalPolicyToolAction {
     pub mcp_approval_binding_digest: Option<String>,
     pub mcp_grant_binding_digest: Option<String>,
     pub mcp_mutation_scope: Option<String>,
+    pub mcp_network_scope: Option<String>,
+    pub mcp_risk_class: Option<String>,
     pub mcp_grant_expires_at: Option<String>,
 }
 

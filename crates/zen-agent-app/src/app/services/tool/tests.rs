@@ -1338,6 +1338,7 @@ async fn mcp_grant_replay_verification_fails_closed_on_drift_and_expiry() -> any
             &grant_digest,
             Some(&approval_digest),
             Some("docs/out"),
+            None,
             Some(zen_agent_domain::ApprovalScope::Session),
         )
         .await?;
@@ -1349,6 +1350,7 @@ async fn mcp_grant_replay_verification_fails_closed_on_drift_and_expiry() -> any
             &grant_digest,
             Some(&approval_digest),
             Some("docs/out"),
+            None,
             Some(zen_agent_domain::ApprovalScope::Session),
         )
         .await
@@ -1367,6 +1369,7 @@ async fn mcp_grant_replay_verification_fails_closed_on_drift_and_expiry() -> any
             &grant_digest,
             Some(&approval_digest),
             Some("docs/out"),
+            None,
             Some(zen_agent_domain::ApprovalScope::Once),
         )
         .await
@@ -1388,6 +1391,7 @@ async fn mcp_grant_replay_verification_fails_closed_on_drift_and_expiry() -> any
                 single.mcp_grant_binding_digest.as_deref().unwrap(),
                 single.mcp_approval_binding_digest.as_deref(),
                 Some("docs/out"),
+                None,
                 Some(scope),
             )
             .await;
@@ -1410,6 +1414,7 @@ async fn mcp_grant_replay_verification_fails_closed_on_drift_and_expiry() -> any
             &grant_digest,
             Some(&approval_digest),
             Some("docs/out"),
+            None,
             Some(zen_agent_domain::ApprovalScope::Session),
         )
         .await
@@ -1442,6 +1447,7 @@ async fn mcp_grant_replay_verification_fails_closed_on_drift_and_expiry() -> any
             &grant_digest,
             Some(&approval_digest),
             Some("docs/out"),
+            None,
             Some(zen_agent_domain::ApprovalScope::Session),
         )
         .await

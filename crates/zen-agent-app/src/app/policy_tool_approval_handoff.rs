@@ -325,6 +325,12 @@ impl PolicyToolApprovalHandoff {
             if let Some(scope) = &binding.mcp_mutation_scope {
                 shape["mutation_scope"] = serde_json::Value::String(scope.clone());
             }
+            if let Some(network_scope) = &binding.mcp_network_scope {
+                shape["mcp_network_scope"] = serde_json::Value::String(network_scope.clone());
+            }
+            if let Some(risk_class) = &binding.mcp_risk_class {
+                shape["mcp_risk_class"] = serde_json::Value::String(risk_class.clone());
+            }
             if let Some(digest) = &binding.mcp_grant_binding_digest {
                 shape["mcp_grant_binding_digest"] = serde_json::Value::String(digest.clone());
             }
@@ -403,7 +409,7 @@ impl PolicyToolApprovalHandoff {
             } else if candidate.is_some() {
                 BackendKind::Docker
             } else {
-                backend_kind(&input.tool_name)
+                backend_kind(&input.tool_name, &input.policy_decision.sandbox_profile_name)
             },
             execution_plan_digest,
             candidate_grant_scope_digest: candidate
@@ -943,6 +949,8 @@ pub(crate) fn policy_tool_action(
         mcp_approval_binding_digest: binding.mcp_approval_binding_digest.clone(),
         mcp_grant_binding_digest: binding.mcp_grant_binding_digest.clone(),
         mcp_mutation_scope: binding.mcp_mutation_scope.clone(),
+        mcp_network_scope: binding.mcp_network_scope.clone(),
+        mcp_risk_class: binding.mcp_risk_class.clone(),
         mcp_grant_expires_at: binding.mcp_grant_expires_at.clone(),
     })
 }
@@ -967,8 +975,8 @@ fn replay_input(input: &PolicyToolApprovalRequest) -> Result<PolicyToolReplayInp
         mcp_approval_binding_digest: input.mcp_approval_binding_digest.clone(),
         mcp_grant_binding_digest: input.mcp_grant_binding_digest.clone(),
         mcp_mutation_scope: input.mcp_mutation_scope.clone(),
-        mcp_network_scope: None,
-        mcp_risk_class: None,
+        mcp_network_scope: input.mcp_network_scope.clone(),
+        mcp_risk_class: input.mcp_risk_class.clone(),
         mcp_grant_expires_at: input.mcp_grant_expires_at.clone(),
         policy_decision: input
             .policy_decision
@@ -1003,6 +1011,8 @@ fn risk_classes(
     if normalized_tool_name.contains("delete")
         || normalized_tool_name.contains("destroy")
         || normalized_tool_name.contains("wipe")
+        || normalized_tool_name.contains("drop")
+        || normalized_tool_name.contains("force")
     {
         classes.insert(RiskClass::Destructive);
     }
@@ -1030,8 +1040,11 @@ fn risk_classes(
     classes
 }
 
-fn backend_kind(tool_name: &str) -> BackendKind {
-    if tool_name.starts_with("native.web.") || tool_name == "repository.publish_branch" {
+fn backend_kind(tool_name: &str, sandbox_profile_name: &str) -> BackendKind {
+    if sandbox_profile_name == "EXTERNAL_MUTATION"
+        || tool_name.starts_with("native.web.")
+        || tool_name == "repository.publish_branch"
+    {
         BackendKind::RemoteEgress
     } else {
         BackendKind::BrokeredInProcess
@@ -1345,6 +1358,8 @@ mod mcp_write_handoff_tests {
             mcp_approval_binding_digest: Some(grant_digest('b')),
             mcp_grant_binding_digest: Some(grant_binding_digest.to_owned()),
             mcp_mutation_scope: Some("docs/out".to_owned()),
+            mcp_network_scope: None,
+            mcp_risk_class: None,
             mcp_grant_expires_at: Some(grant_expires_at.to_owned()),
             mcp_grant_allows_session: true,
             mcp_preview_summary_json: None,
@@ -1914,6 +1929,49 @@ mod mcp_write_handoff_tests {
                 "{tool_name}: {error}"
             );
         }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn remote_external_mutation_handoff_enforces_once_only_remote_egress_and_metadata()
+    -> Result<()> {
+        let (_dir, workspace) = workspace_fixture("mcp-handoff-remote-write")?;
+        let (handoff, _) = handoff(3_600).await?;
+        let grant_expires_text =
+            (OffsetDateTime::now_utc() + Duration::minutes(5)).format(&Rfc3339)?;
+        let mut req = mcp_request(
+            &workspace,
+            existing_client_ingress(),
+            "mcp.github_remote.drop_table",
+            r#"{"table":"tmp"}"#,
+            &grant_digest('c'),
+            &grant_expires_text,
+        )?;
+        req.policy_decision.sandbox_profile_name = "EXTERNAL_MUTATION".to_owned();
+        req.mcp_mutation_scope = None;
+        req.mcp_network_scope = Some("https://mcp.example.com".to_owned());
+        req.mcp_risk_class = Some("write_external".to_owned());
+        req.mcp_grant_allows_session = false;
+
+        let admission = handoff.admit(req).await?;
+        assert_eq!(admission.record.backend, BackendKind::RemoteEgress);
+        assert!(admission.record.risk_classes.contains(&RiskClass::Network));
+        assert!(admission
+            .record
+            .risk_classes
+            .contains(&RiskClass::Destructive));
+        assert_eq!(
+            admission.record.legal_scopes,
+            BTreeSet::from([ApprovalScope::Once])
+        );
+        assert!(admission.record.candidate_grant_scope_json.is_none());
+
+        let shape: serde_json::Value = serde_json::from_str(
+            &admission.record.summary.execution_summary.argument_shape_json,
+        )?;
+        assert_eq!(shape["mcp_risk_class"], "write_external");
+        assert_eq!(shape["mcp_network_scope"], "https://mcp.example.com");
+        assert_eq!(shape["approval_mode"], "single_use");
         Ok(())
     }
 }

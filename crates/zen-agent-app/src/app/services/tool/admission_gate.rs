@@ -744,21 +744,22 @@ impl ToolService {
             .as_ref()
             .filter(|tool| tool.source == ToolSource::Mcp)
         {
-            policy_request.mcp_risk_class = Some(
-                if tool.permission_level == ToolPermissionLevel::Read {
-                    "read_only"
-                } else {
-                    "write_workspace"
-                }
-                .to_owned(),
-            );
-            if tool.permission_level != ToolPermissionLevel::Read {
+            if tool.permission_level == ToolPermissionLevel::Read {
+                policy_request.mcp_risk_class = Some("read_only".to_owned());
+            } else {
                 let resolution = self
                     .resolve_mcp_mutation_grant_resolution(
                         &tool_prompt.requested_tool_name,
                         &tool_prompt.input_json,
                     )
                     .await?;
+                policy_request.mcp_risk_class = Some(
+                    resolution
+                        .risk_class
+                        .map(|risk| risk.as_str())
+                        .unwrap_or("write_workspace")
+                        .to_owned(),
+                );
                 policy_request.mcp_grant_verified = resolution.verified;
                 policy_request.mcp_grant_reason = resolution.reason.clone();
                 if matches!(
@@ -781,10 +782,20 @@ impl ToolService {
                     &tool_prompt.input_json,
                 )
                 .await?;
-            policy_request.mcp_risk_class = Some("write_workspace".to_owned());
+            policy_request.mcp_risk_class = Some(
+                resolution
+                    .risk_class
+                    .map(|risk| risk.as_str())
+                    .unwrap_or("write_workspace")
+                    .to_owned(),
+            );
             policy_request.mcp_grant_verified = false;
             policy_request.mcp_grant_reason = if resolution.verified {
-                Some(MCP_STDIO_SESSION_CONTEXT_REQUIRED.to_owned())
+                if resolution.mutation_scope.is_some() {
+                    Some(MCP_STDIO_SESSION_CONTEXT_REQUIRED.to_owned())
+                } else {
+                    Some("mcp.tool.grant_missing".to_owned())
+                }
             } else {
                 resolution.reason.clone()
             };
@@ -1280,6 +1291,8 @@ impl ToolService {
             let mut mcp_approval_binding_digest = None;
             let mut mcp_grant_binding_digest = None;
             let mut mcp_mutation_scope = None;
+            let mut mcp_network_scope = None;
+            let mut mcp_risk_class = None;
             let mut mcp_grant_expires_at = None;
             let mut mcp_preview_summary_json = None;
             let mut mcp_input_digest = None;
@@ -1299,6 +1312,8 @@ impl ToolService {
                 {
                     mcp_grant_binding_digest = Some(metadata.mcp_grant_binding_digest);
                     mcp_mutation_scope = metadata.mutation_scope;
+                    mcp_network_scope = metadata.network_scope;
+                    mcp_risk_class = metadata.risk_class;
                     mcp_grant_expires_at = metadata.grant_expires_at;
                 }
                 mcp_preview_summary_json = Some(metadata.preview_summary_json);
@@ -1394,6 +1409,8 @@ impl ToolService {
                     mcp_approval_binding_digest,
                     mcp_grant_binding_digest,
                     mcp_mutation_scope,
+                    mcp_network_scope,
+                    mcp_risk_class,
                     mcp_grant_expires_at,
                     mcp_grant_allows_session: mcp_grant_resolution
                         .as_ref()
@@ -1434,6 +1451,8 @@ impl ToolService {
                             mcp_approval_binding_digest: binding.mcp_approval_binding_digest,
                             mcp_grant_binding_digest: binding.mcp_grant_binding_digest,
                             mcp_mutation_scope: binding.mcp_mutation_scope,
+                            mcp_network_scope: binding.mcp_network_scope,
+                            mcp_risk_class: binding.mcp_risk_class,
                             mcp_grant_expires_at: binding.mcp_grant_expires_at,
                             approval_scope: Some(zen_agent_domain::ApprovalScope::Session),
                             scoped_process_continuation: None,
