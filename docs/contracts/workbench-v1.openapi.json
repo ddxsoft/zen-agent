@@ -1493,7 +1493,7 @@
           "reason_code": { "type": "string" },
           "grant_status": {
             "type": ["string", "null"],
-            "description": "One of ready, partial, missing, expired, drifted, blocked_edition, blocked_trust, not_applicable"
+            "description": "One of ready, partial, missing, expired, stale_config_digest, blocked_edition, blocked_trust, not_applicable"
           },
           "active_mutation_grant_count": { "type": "integer" },
           "mutation_risk_class": {

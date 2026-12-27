@@ -83,7 +83,10 @@ fn approval_card_value(snapshot: ApprovalRequestSnapshot) -> Value {
             risk.as_str(),
             "workspace_write" | "write_external" | "vcs_mutation" | "external_mutation"
         )
-    }) || mcp_network_scope.is_some();
+    }) || matches!(
+        mcp_risk_class.as_deref(),
+        Some("write_external" | "vcs_mutation")
+    ) || mcp_network_scope.is_some();
     let allowed_scopes: Vec<String> = if write_only_once {
         vec!["once".to_owned()]
     } else {
