@@ -3995,3 +3995,320 @@ async fn stdio_write_check_rejects_symlinked_mutation_scope_component() -> Resul
         .is_empty());
     Ok(())
 }
+
+fn write_remote_http_operator_config(server_id: &str) -> McpOperatorConfigInput {
+    McpOperatorConfigInput {
+        server_id: server_id.to_owned(),
+        display_name: "GitHub Remote MCP".to_owned(),
+        enabled: true,
+        transport: "http".to_owned(),
+        endpoint_url: Some("https://mcp.example.com/rpc".to_owned()),
+        timeout_secs: 5,
+        connect_timeout_secs: 2,
+        request_timeout_secs: 2,
+        tool_execution_timeout_secs: 30,
+        max_response_bytes: 65_536,
+        allow_localhost: false,
+        allow_insecure_http: false,
+        startup_policy: "manual".to_owned(),
+        allowed_tool_names: vec![
+            "list_issues".to_owned(),
+            "create_issue".to_owned(),
+            "close_issue".to_owned(),
+        ],
+        allowed_mutation_tools: vec!["create_issue".to_owned(), "close_issue".to_owned()],
+        mutation_risk_class: Some("write_external".to_owned()),
+        mutation_scope: None,
+        mutation_grant_ttl_secs: 86_400,
+        mutation_max_input_bytes: 65_536,
+        mutation_max_output_bytes: 65_536,
+        read_only: false,
+        operator_attest_read_only: false,
+        ..Default::default()
+    }
+}
+
+fn write_remote_http_trust_policy(server_id: &str) -> Result<ExternalSourceTrustPolicy> {
+    http_mcp_trust_policy_for_test(
+        "00000000-0000-0000-0000-000000000751",
+        &format!("mcp.{server_id}"),
+    )
+}
+
+#[tokio::test]
+async fn remote_write_check_reconciles_live_probed_grants_and_reports_ready_and_partial()
+-> Result<()> {
+    let workspace = unique_workspace("mcp-remote-write-partial-ready")?;
+    let config = write_remote_http_operator_config("github_remote");
+    let server_id = McpServerId::new("github_remote")?;
+
+    // Case A: close_issue has read_only_hint == Some(true) -> conflict, partial grant_status.
+    let partial_client = CountingMcpClient::with_catalog(
+        "github_remote",
+        vec![
+            McpToolDescriptor {
+                name: "list_issues".to_owned(),
+                description: "List issues".to_owned(),
+                input_schema_json: r#"{"type":"object"}"#.to_owned(),
+                read_only: true,
+                read_only_hint: Some(true),
+            },
+            McpToolDescriptor {
+                name: "create_issue".to_owned(),
+                description: "Create issue".to_owned(),
+                input_schema_json: r#"{"type":"object"}"#.to_owned(),
+                read_only: false,
+                read_only_hint: Some(false),
+            },
+            McpToolDescriptor {
+                name: "close_issue".to_owned(),
+                description: "Close issue".to_owned(),
+                input_schema_json: r#"{"type":"object"}"#.to_owned(),
+                read_only: false,
+                read_only_hint: Some(true),
+            },
+        ],
+        vec![],
+    );
+    let (app, store, database_url) = build_write_operator_app(
+        workspace.clone(),
+        single_config_catalog(config.clone()),
+        vec![write_remote_http_trust_policy("github_remote")?],
+        false,
+        partial_client,
+    )
+    .await?;
+
+    let evidence = app
+        .diagnostics()
+        .check_mcp_server_for_operator("github_remote")
+        .await?;
+    assert_eq!(evidence.runtime_state, "ready");
+    assert_eq!(evidence.grant_status.as_deref(), Some("partial"));
+    assert_eq!(evidence.active_mutation_grant_count, 1);
+    assert_eq!(evidence.mutation_scope, None);
+    assert_eq!(
+        evidence.descriptor_hint_conflicts,
+        vec!["close_issue".to_owned()]
+    );
+
+    let grants = store.list_mcp_tool_grants_for_server(&server_id).await?;
+    assert_eq!(grants.len(), 1);
+    assert_eq!(grants[0].normalized_tool_name(), "mcp.github_remote.create_issue");
+    assert_eq!(grants[0].risk_class(), McpToolRiskClass::WriteExternal);
+    assert_eq!(grants[0].sandbox_profile(), Some("EXTERNAL_MUTATION"));
+    assert_eq!(grants[0].network_scope(), Some("https://mcp.example.com"));
+    assert_eq!(grants[0].approval_mode(), Some("single_use"));
+    assert_eq!(grants[0].policy_revision(), Some("v0.34.0-mcp-remote-write"));
+
+    let inspected = app
+        .extensions()
+        .inspect_mcp_server_for_operator("github_remote".into())
+        .await?;
+    assert_eq!(inspected.grant_status.as_deref(), Some("partial"));
+    assert_eq!(inspected.active_mutation_grant_count, 1);
+    assert_eq!(
+        inspected.mutation_risk_class.as_deref(),
+        Some("write_external")
+    );
+    assert_eq!(
+        inspected.network_scope.as_deref(),
+        Some("https://mcp.example.com")
+    );
+    assert_eq!(
+        inspected.descriptor_hint_conflicts,
+        vec!["close_issue".to_owned()]
+    );
+
+    // Case B: both mutation tools non-conflicting -> grant_status == "ready".
+    let ready_client = CountingMcpClient::with_catalog(
+        "github_remote",
+        vec![
+            McpToolDescriptor {
+                name: "list_issues".to_owned(),
+                description: "List issues".to_owned(),
+                input_schema_json: r#"{"type":"object"}"#.to_owned(),
+                read_only: true,
+                read_only_hint: Some(true),
+            },
+            McpToolDescriptor {
+                name: "create_issue".to_owned(),
+                description: "Create issue".to_owned(),
+                input_schema_json: r#"{"type":"object"}"#.to_owned(),
+                read_only: false,
+                read_only_hint: Some(false),
+            },
+            McpToolDescriptor {
+                name: "close_issue".to_owned(),
+                description: "Close issue".to_owned(),
+                input_schema_json: r#"{"type":"object"}"#.to_owned(),
+                read_only: false,
+                read_only_hint: None,
+            },
+        ],
+        vec![],
+    );
+    let ready_app = build_write_operator_app_with_store(
+        &store,
+        database_url,
+        workspace,
+        single_config_catalog(config),
+        false,
+        ready_client,
+    )
+    .await?;
+    let ready_evidence = ready_app
+        .diagnostics()
+        .check_mcp_server_for_operator("github_remote")
+        .await?;
+    assert_eq!(ready_evidence.runtime_state, "ready");
+    assert_eq!(ready_evidence.grant_status.as_deref(), Some("ready"));
+    assert_eq!(ready_evidence.active_mutation_grant_count, 2);
+    assert!(ready_evidence.descriptor_hint_conflicts.is_empty());
+
+    let ready_inspected = ready_app
+        .extensions()
+        .inspect_mcp_server_for_operator("github_remote".into())
+        .await?;
+    assert_eq!(ready_inspected.grant_status.as_deref(), Some("ready"));
+    assert_eq!(ready_inspected.active_mutation_grant_count, 2);
+    Ok(())
+}
+
+async fn seed_remote_write_grant(
+    store: &SqliteRuntimeStateStore,
+    server_id: &McpServerId,
+) -> Result<()> {
+    let grant = McpToolGrant::remote_mutation(
+        server_id.clone(),
+        "mcp.github_remote.create_issue".to_owned(),
+        McpToolRiskClass::WriteExternal,
+        "https://mcp.example.com",
+        65_536,
+        65_536,
+        Some("2099-01-01T00:00:00Z".to_owned()),
+        "v0.34.0-mcp-remote-write",
+    )?;
+    store.upsert_mcp_tool_grant(grant).await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn remote_write_check_purges_grants_on_team_trust_disable_probe_failure_and_readonly_switch()
+-> Result<()> {
+    let workspace = unique_workspace("mcp-remote-write-purges")?;
+    let config = write_remote_http_operator_config("github_remote");
+    let server_id = McpServerId::new("github_remote")?;
+
+    // 1. team_enforced == true purges grants.
+    let (team_app, team_store, _) = build_write_operator_app(
+        workspace.clone(),
+        single_config_catalog(config.clone()),
+        vec![write_remote_http_trust_policy("github_remote")?],
+        true,
+        CountingMcpClient::ready("github_remote"),
+    )
+    .await?;
+    seed_remote_write_grant(&team_store, &server_id).await?;
+    let team_ev = team_app
+        .diagnostics()
+        .check_mcp_server_for_operator("github_remote")
+        .await?;
+    assert_eq!(team_ev.runtime_state, "blocked");
+    assert_eq!(team_ev.reason_code, "mcp.mutation.personal_edition_required");
+    assert_eq!(team_ev.grant_status.as_deref(), Some("blocked_edition"));
+    assert!(team_store
+        .list_mcp_tool_grants_for_server(&server_id)
+        .await?
+        .is_empty());
+
+    // 2. Untrusted (missing trust policy) purges grants.
+    let (untrusted_app, untrusted_store, _) = build_write_operator_app(
+        workspace.clone(),
+        single_config_catalog(config.clone()),
+        vec![],
+        false,
+        CountingMcpClient::ready("github_remote"),
+    )
+    .await?;
+    seed_remote_write_grant(&untrusted_store, &server_id).await?;
+    let untrusted_ev = untrusted_app
+        .diagnostics()
+        .check_mcp_server_for_operator("github_remote")
+        .await?;
+    assert_eq!(untrusted_ev.runtime_state, "blocked");
+    assert_eq!(untrusted_ev.grant_status.as_deref(), Some("blocked_trust"));
+    assert!(untrusted_store
+        .list_mcp_tool_grants_for_server(&server_id)
+        .await?
+        .is_empty());
+
+    // 3. Disabled server purges grants.
+    let mut disabled_cfg = config.clone();
+    disabled_cfg.enabled = false;
+    let (disabled_app, disabled_store, _) = build_write_operator_app(
+        workspace.clone(),
+        single_config_catalog(disabled_cfg),
+        vec![write_remote_http_trust_policy("github_remote")?],
+        false,
+        CountingMcpClient::ready("github_remote"),
+    )
+    .await?;
+    seed_remote_write_grant(&disabled_store, &server_id).await?;
+    let disabled_ev = disabled_app
+        .diagnostics()
+        .check_mcp_server_for_operator("github_remote")
+        .await?;
+    assert_eq!(disabled_ev.runtime_state, "disabled");
+    assert!(disabled_store
+        .list_mcp_tool_grants_for_server(&server_id)
+        .await?
+        .is_empty());
+
+    // 4. Failed initialize probe purges grants.
+    let (fail_app, fail_store, _) = build_write_operator_app(
+        workspace.clone(),
+        single_config_catalog(config.clone()),
+        vec![write_remote_http_trust_policy("github_remote")?],
+        false,
+        CountingMcpClient::initialize_error("github_remote", "connection refused"),
+    )
+    .await?;
+    seed_remote_write_grant(&fail_store, &server_id).await?;
+    let fail_ev = fail_app
+        .diagnostics()
+        .check_mcp_server_for_operator("github_remote")
+        .await?;
+    assert_eq!(fail_ev.runtime_state, "degraded");
+    assert_eq!(fail_ev.grant_status.as_deref(), Some("missing"));
+    assert!(fail_store
+        .list_mcp_tool_grants_for_server(&server_id)
+        .await?
+        .is_empty());
+
+    // 5. Switching config back to read_only = true purges grants.
+    let mut ro_cfg = config;
+    ro_cfg.read_only = true;
+    ro_cfg.allowed_mutation_tools.clear();
+    ro_cfg.mutation_risk_class = None;
+    let (ro_app, ro_store, _) = build_write_operator_app(
+        workspace,
+        single_config_catalog(ro_cfg),
+        vec![write_remote_http_trust_policy("github_remote")?],
+        false,
+        CountingMcpClient::ready("github_remote"),
+    )
+    .await?;
+    seed_remote_write_grant(&ro_store, &server_id).await?;
+    let ro_ev = ro_app
+        .diagnostics()
+        .check_mcp_server_for_operator("github_remote")
+        .await?;
+    assert_eq!(ro_ev.runtime_state, "ready");
+    assert!(ro_store
+        .list_mcp_tool_grants_for_server(&server_id)
+        .await?
+        .is_empty());
+
+    Ok(())
+}

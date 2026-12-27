@@ -69,13 +69,11 @@ impl ExtensionService {
             .as_ref()
             .map(|record| record.enabled)
             .unwrap_or(config.enabled);
-        if config.transport == "stdio" && config.read_only {
+        if config.read_only {
             self.purge_mcp_tool_grants_for_server(server_id).await?;
         }
         if !effective_enabled {
-            if config.transport == "stdio" {
-                self.purge_mcp_tool_grants_for_server(server_id).await?;
-            }
+            self.purge_mcp_tool_grants_for_server(server_id).await?;
             let evidence = self
                 .build_mcp_check_evidence(
                     &config,
@@ -100,6 +98,12 @@ impl ExtensionService {
         if config.transport == "stdio" && !config.read_only {
             return self
                 .check_stdio_write_mcp_server_for_operator(&config, store)
+                .await;
+        }
+
+        if is_remote_mcp_transport(&config.transport) && !config.read_only {
+            return self
+                .check_remote_write_mcp_server_for_operator(&config, store)
                 .await;
         }
 
@@ -462,6 +466,245 @@ impl ExtensionService {
         Ok(evidence)
     }
 
+    async fn check_remote_write_mcp_server_for_operator(
+        &self,
+        config: &McpOperatorConfigInput,
+        store: &dyn McpOperatorStorePort,
+    ) -> Result<McpServerCheckEvidence> {
+        if self.deps.team_enforced {
+            return self
+                .record_mcp_write_blocked_check(
+                    config,
+                    "mcp.mutation.personal_edition_required".to_owned(),
+                    "MCP remote write mode is personal-edition only".to_owned(),
+                    "edition_blocked".to_owned(),
+                    "blocked_edition",
+                    None,
+                )
+                .await;
+        }
+        if let Some(reason_code) = self.mcp_check_trust_block_reason(config).await? {
+            return self
+                .record_mcp_write_blocked_check(
+                    config,
+                    reason_code,
+                    "MCP remote write check is blocked by trust policy".to_owned(),
+                    "trust_blocked".to_owned(),
+                    "blocked_trust",
+                    None,
+                )
+                .await;
+        }
+        let (risk_class, canonical_origin) = match validate_remote_write_mutation_config(config) {
+            Ok(validated) => validated,
+            Err(reason_code) => {
+                return self
+                    .record_mcp_write_blocked_check(
+                        config,
+                        reason_code,
+                        "MCP remote write configuration is invalid".to_owned(),
+                        "config_invalid".to_owned(),
+                        "missing",
+                        None,
+                    )
+                    .await;
+            }
+        };
+
+        let mcp_client = self
+            .deps
+            .mcp_client
+            .clone()
+            .ok_or_else(|| anyhow!("MCP client is not configured"))?;
+        let timeout_ms = config.timeout_secs.saturating_mul(1000);
+        let init_result = mcp_client
+            .initialize(McpInitializeRequest {
+                server_id: config.server_id.clone(),
+            })
+            .await;
+        let (status_message, sanitized) = match init_result {
+            Ok(status) => {
+                let tools = mcp_client
+                    .list_tools(McpListToolsRequest {
+                        server_id: config.server_id.clone(),
+                    })
+                    .await;
+                let resources = mcp_client
+                    .list_resources(McpListResourcesRequest {
+                        server_id: config.server_id.clone(),
+                    })
+                    .await;
+                match (tools, resources) {
+                    (Ok(tools), Ok(resources)) => (
+                        status.message,
+                        sanitize_mcp_catalog_for_snapshot(tools, resources),
+                    ),
+                    (tools, resources) => {
+                        self.purge_mcp_tool_grants_for_server(&config.server_id)
+                            .await?;
+                        let evidence = self
+                            .build_mcp_check_evidence_with_grants(
+                                config,
+                                McpOperatorServerRuntimeState::Degraded,
+                                McpOperatorReasonCode::CatalogDegraded.as_str().to_owned(),
+                                format!(
+                                    "MCP catalog check failed after initialize: tools={} resources={}",
+                                    error_message(tools.err()),
+                                    error_message(resources.err())
+                                ),
+                                "initialized_catalog_degraded".to_owned(),
+                                timeout_ms,
+                                None,
+                                0,
+                                0,
+                                0,
+                                0,
+                                Some("missing".to_owned()),
+                                0,
+                                None,
+                                Vec::new(),
+                            )
+                            .await?;
+                        store
+                            .record_mcp_server_check_evidence(evidence.clone())
+                            .await?;
+                        return Ok(evidence);
+                    }
+                }
+            }
+            Err(error) => {
+                self.purge_mcp_tool_grants_for_server(&config.server_id)
+                    .await?;
+                let (reason_code, transport_error_category) =
+                    classify_mcp_operator_transport_error(&error);
+                let evidence = self
+                    .build_mcp_check_evidence_with_grants(
+                        config,
+                        McpOperatorServerRuntimeState::Degraded,
+                        reason_code.as_str().to_owned(),
+                        format!("MCP initialize failed: {error}"),
+                        "failed".to_owned(),
+                        timeout_ms,
+                        Some(transport_error_category),
+                        0,
+                        0,
+                        0,
+                        0,
+                        Some("missing".to_owned()),
+                        0,
+                        None,
+                        Vec::new(),
+                    )
+                    .await?;
+                store
+                    .record_mcp_server_check_evidence(evidence.clone())
+                    .await?;
+                return Ok(evidence);
+            }
+        };
+
+        let server_id = McpServerId::new(config.server_id.clone())?;
+        let grant_store = self
+            .deps
+            .mcp_tool_grants
+            .as_deref()
+            .ok_or_else(|| anyhow!("MCP tool grant store is not configured"))?;
+        let now = OffsetDateTime::now_utc();
+        let expires_at = (now + time::Duration::seconds(config.mutation_grant_ttl_secs as i64))
+            .format(&time::format_description::well_known::Rfc3339)?;
+        let config_digest = digest_mcp_config(config);
+
+        let live_tools_by_name = sanitized
+            .tools
+            .iter()
+            .map(|tool| (tool.name.as_str(), tool))
+            .collect::<std::collections::HashMap<_, _>>();
+        let mut desired = Vec::new();
+        let mut descriptor_hint_conflicts = Vec::new();
+        for tool_name in &config.allowed_mutation_tools {
+            let Some(live_tool) = live_tools_by_name.get(tool_name.as_str()) else {
+                continue;
+            };
+            if live_tool.read_only_hint == Some(true) {
+                descriptor_hint_conflicts.push(tool_name.clone());
+                continue;
+            }
+            let grant = McpToolGrant::remote_mutation(
+                server_id.clone(),
+                format!("mcp.{}.{}", config.server_id, tool_name),
+                risk_class,
+                canonical_origin.clone(),
+                config.mutation_max_input_bytes as usize,
+                config.mutation_max_output_bytes as usize,
+                Some(expires_at.clone()),
+                "v0.34.0-mcp-remote-write",
+            )?
+            .with_config_digest(config_digest.clone())?;
+            desired.push(grant);
+        }
+        descriptor_hint_conflicts.sort();
+        descriptor_hint_conflicts.dedup();
+
+        let active_count = grant_store
+            .reconcile_server_mcp_tool_grants(&server_id, desired)
+            .await? as u32;
+        let grant_status = if active_count == 0 {
+            "missing"
+        } else if active_count as usize == config.allowed_mutation_tools.len() {
+            "ready"
+        } else {
+            "partial"
+        };
+
+        let tool_count = sanitized.tools.len() as u32;
+        let resource_count = sanitized.resources.len() as u32;
+        let evidence = self
+            .build_mcp_check_evidence_with_grants(
+                config,
+                McpOperatorServerRuntimeState::Ready,
+                McpOperatorReasonCode::CheckSucceeded.as_str().to_owned(),
+                status_message,
+                "initialized".to_owned(),
+                timeout_ms,
+                None,
+                tool_count,
+                resource_count,
+                sanitized.degraded_resource_count,
+                sanitized.degraded_tool_count,
+                Some(grant_status.to_owned()),
+                active_count,
+                None,
+                descriptor_hint_conflicts,
+            )
+            .await?;
+        store
+            .record_mcp_server_check_evidence(evidence.clone())
+            .await?;
+
+        let workspace_id = build_bootstrap_workspace();
+        let trust_policy = self.mcp_trust_policy_for_config(config).await?;
+        let snapshot = McpCatalogSnapshot {
+            workspace_id: workspace_id.0.clone(),
+            server_id: config.server_id.clone(),
+            config_digest,
+            policy_revision: catalog_snapshot_query_for_config(
+                config,
+                &workspace_id.0,
+                trust_policy.as_ref(),
+            )
+            .policy_revision,
+            tools: sanitized.tools,
+            resources: sanitized.resources,
+            tool_count,
+            resource_count,
+            degraded_tool_count: sanitized.degraded_tool_count,
+            degraded_resource_count: sanitized.degraded_resource_count,
+            captured_at: evidence.checked_at.clone(),
+        };
+        store.replace_catalog_snapshot(snapshot).await?;
+        Ok(evidence)
+    }
+
     #[allow(clippy::too_many_arguments)]
     async fn record_mcp_write_blocked_check(
         &self,
@@ -612,8 +855,16 @@ impl ExtensionService {
         &self,
         config: &McpOperatorConfigInput,
     ) -> Result<McpGrantStatusProjection> {
-        let is_write = config.transport == "stdio" && !config.read_only;
-        let normalized_scope = if is_write {
+        let is_stdio_write = config.transport == "stdio" && !config.read_only;
+        let is_remote_write = is_remote_mcp_transport(&config.transport) && !config.read_only;
+        if !is_stdio_write && !is_remote_write {
+            return Ok(McpGrantStatusProjection {
+                grant_status: Some("not_applicable".to_owned()),
+                active_mutation_grant_count: 0,
+                mutation_scope: None,
+            });
+        }
+        let normalized_scope = if is_stdio_write {
             config
                 .mutation_scope
                 .as_deref()
@@ -621,13 +872,6 @@ impl ExtensionService {
         } else {
             None
         };
-        if !is_write {
-            return Ok(McpGrantStatusProjection {
-                grant_status: Some("not_applicable".to_owned()),
-                active_mutation_grant_count: 0,
-                mutation_scope: None,
-            });
-        }
         if self.deps.team_enforced {
             return Ok(McpGrantStatusProjection {
                 grant_status: Some("blocked_edition".to_owned()),
@@ -635,87 +879,134 @@ impl ExtensionService {
                 mutation_scope: normalized_scope,
             });
         }
-        if self
-            .mcp_check_stdio_trust_block_reason(config)
-            .await?
-            .is_some()
-        {
+        let trust_blocked = if is_stdio_write {
+            self.mcp_check_stdio_trust_block_reason(config)
+                .await?
+                .is_some()
+        } else {
+            self.mcp_check_trust_block_reason(config).await?.is_some()
+        };
+        if trust_blocked {
             return Ok(McpGrantStatusProjection {
                 grant_status: Some("blocked_trust".to_owned()),
                 active_mutation_grant_count: 0,
                 mutation_scope: normalized_scope,
             });
         }
-        let Some(scope) = normalized_scope else {
-            return Ok(McpGrantStatusProjection {
-                grant_status: Some("missing".to_owned()),
-                active_mutation_grant_count: 0,
-                mutation_scope: None,
-            });
-        };
+
         let Some(store) = self.deps.mcp_tool_grants.as_deref() else {
             return Ok(McpGrantStatusProjection {
                 grant_status: Some("missing".to_owned()),
                 active_mutation_grant_count: 0,
-                mutation_scope: Some(scope),
+                mutation_scope: normalized_scope,
             });
         };
         let server_id = McpServerId::new(config.server_id.clone())?;
         let grants = store.list_mcp_tool_grants_for_server(&server_id).await?;
-        if grants.is_empty() {
-            return Ok(McpGrantStatusProjection {
-                grant_status: Some("missing".to_owned()),
-                active_mutation_grant_count: 0,
-                mutation_scope: Some(scope),
-            });
-        }
         let expected_digest = digest_mcp_config(config);
-        if grants.iter().any(|grant| {
-            grant.risk_class() != zen_agent_domain::McpToolRiskClass::WriteWorkspace
-                || grant.config_digest() != Some(expected_digest.as_str())
-                || grant.workspace_scope() != Some(scope.as_str())
-        }) {
-            return Ok(McpGrantStatusProjection {
-                grant_status: Some("stale_config_digest".to_owned()),
-                active_mutation_grant_count: 0,
-                mutation_scope: Some(scope),
-            });
-        }
         let now = OffsetDateTime::now_utc();
-        let active_grants = grants
-            .iter()
-            .filter(|grant| grant.is_active_for(now, &expected_digest, &scope))
-            .collect::<Vec<_>>();
-        let active_mutation_grant_count = active_grants.len() as u32;
-        if active_grants.len() != grants.len() || active_mutation_grant_count == 0 {
-            return Ok(McpGrantStatusProjection {
-                grant_status: Some("expired".to_owned()),
-                active_mutation_grant_count,
-                mutation_scope: Some(scope),
-            });
-        }
         let expected_names = config
             .allowed_mutation_tools
             .iter()
             .map(|tool| format!("mcp.{}.{}", config.server_id, tool))
             .collect::<BTreeSet<_>>();
+
+        let active_grants = if is_stdio_write {
+            let Some(scope) = normalized_scope.as_deref() else {
+                return Ok(McpGrantStatusProjection {
+                    grant_status: Some("missing".to_owned()),
+                    active_mutation_grant_count: 0,
+                    mutation_scope: None,
+                });
+            };
+            if grants.is_empty() {
+                return Ok(McpGrantStatusProjection {
+                    grant_status: Some("missing".to_owned()),
+                    active_mutation_grant_count: 0,
+                    mutation_scope: Some(scope.to_owned()),
+                });
+            }
+            if grants.iter().any(|grant| {
+                grant.risk_class() != zen_agent_domain::McpToolRiskClass::WriteWorkspace
+                    || grant.config_digest() != Some(expected_digest.as_str())
+                    || grant.workspace_scope() != Some(scope)
+            }) {
+                return Ok(McpGrantStatusProjection {
+                    grant_status: Some("stale_config_digest".to_owned()),
+                    active_mutation_grant_count: 0,
+                    mutation_scope: Some(scope.to_owned()),
+                });
+            }
+            grants
+                .iter()
+                .filter(|grant| grant.is_active_for(now, &expected_digest, scope))
+                .collect::<Vec<_>>()
+        } else {
+            let Ok((expected_risk_class, canonical_origin)) =
+                validate_remote_write_mutation_config(config)
+            else {
+                return Ok(McpGrantStatusProjection {
+                    grant_status: Some("missing".to_owned()),
+                    active_mutation_grant_count: 0,
+                    mutation_scope: None,
+                });
+            };
+            if grants.is_empty() {
+                return Ok(McpGrantStatusProjection {
+                    grant_status: Some("missing".to_owned()),
+                    active_mutation_grant_count: 0,
+                    mutation_scope: None,
+                });
+            }
+            if grants.iter().any(|grant| {
+                grant.risk_class() != expected_risk_class
+                    || grant.config_digest() != Some(expected_digest.as_str())
+                    || grant.network_scope() != Some(canonical_origin.as_str())
+            }) {
+                return Ok(McpGrantStatusProjection {
+                    grant_status: Some("stale_config_digest".to_owned()),
+                    active_mutation_grant_count: 0,
+                    mutation_scope: None,
+                });
+            }
+            grants
+                .iter()
+                .filter(|grant| {
+                    grant.is_active_for_remote(now, &expected_digest, &canonical_origin)
+                })
+                .collect::<Vec<_>>()
+        };
+
+        let active_mutation_grant_count = active_grants.len() as u32;
+        if active_grants.len() != grants.len() || active_mutation_grant_count == 0 {
+            return Ok(McpGrantStatusProjection {
+                grant_status: Some("expired".to_owned()),
+                active_mutation_grant_count,
+                mutation_scope: normalized_scope,
+            });
+        }
         let active_names = active_grants
             .iter()
             .map(|grant| grant.normalized_tool_name())
             .collect::<BTreeSet<_>>();
-        if active_names.len() != expected_names.len()
-            || !active_names.iter().all(|name| expected_names.contains(*name))
-        {
+        if !active_names.iter().all(|name| expected_names.contains(*name)) {
             return Ok(McpGrantStatusProjection {
-                grant_status: Some("missing".to_owned()),
-                active_mutation_grant_count,
-                mutation_scope: Some(scope),
+                grant_status: Some("stale_config_digest".to_owned()),
+                active_mutation_grant_count: 0,
+                mutation_scope: normalized_scope,
             });
         }
+        let status = if active_names.len() == expected_names.len() && !expected_names.is_empty() {
+            "ready"
+        } else if active_mutation_grant_count > 0 {
+            "partial"
+        } else {
+            "missing"
+        };
         Ok(McpGrantStatusProjection {
-            grant_status: Some("ready".to_owned()),
+            grant_status: Some(status.to_owned()),
             active_mutation_grant_count,
-            mutation_scope: Some(scope),
+            mutation_scope: normalized_scope,
         })
     }
 
@@ -1019,7 +1310,9 @@ impl ExtensionService {
             .ok()
             .flatten();
         let grant_projection = self.project_mcp_grant_status(config).await?;
-        let descriptor_hint_conflicts = if config.transport == "stdio" && !config.read_only {
+        let descriptor_hint_conflicts = if !config.read_only
+            && (config.transport == "stdio" || is_remote_mcp_transport(&config.transport))
+        {
             let mut conflicts = catalog
                 .as_ref()
                 .map(|snapshot| {
@@ -1045,11 +1338,11 @@ impl ExtensionService {
             .and_then(|authorization| authorization.next_action.clone())
             .unwrap_or_else(|| {
                 if enabled
-                    && config.transport == "stdio"
                     && !config.read_only
+                    && (config.transport == "stdio" || is_remote_mcp_transport(&config.transport))
                     && matches!(
                         grant_projection.grant_status.as_deref(),
-                        Some("stale_config_digest" | "expired" | "missing")
+                        Some("stale_config_digest" | "expired" | "missing" | "partial")
                     )
                 {
                     "check".to_owned()
@@ -1131,6 +1424,7 @@ impl ExtensionService {
             descriptor_hint_conflicts,
             mutation_risk_class: config.mutation_risk_class.clone(),
             network_scope: if !config.read_only
+                && !config.allow_insecure_http
                 && matches!(config.transport.as_str(), "http" | "sse")
             {
                 config.endpoint_url.as_deref().and_then(|url| {
@@ -1703,6 +1997,63 @@ pub(crate) fn validate_workspace_mutation_scope_on_disk(
         return Err(invalid());
     }
     Ok(candidate)
+}
+
+fn validate_remote_write_mutation_config(
+    config: &McpOperatorConfigInput,
+) -> std::result::Result<(zen_agent_domain::McpToolRiskClass, String), String> {
+    let risk_class = match config.mutation_risk_class.as_deref().map(str::trim) {
+        Some("write_external") => zen_agent_domain::McpToolRiskClass::WriteExternal,
+        Some("vcs_mutation") => zen_agent_domain::McpToolRiskClass::VcsMutation,
+        _ => return Err("mcp.config.unsupported_mutation_risk_class".to_owned()),
+    };
+    if config.mutation_scope.is_some() {
+        return Err("mcp.config.invalid_mutation_scope".to_owned());
+    }
+    if config.allow_insecure_http {
+        return Err("mcp.config.write_requires_tls".to_owned());
+    }
+    let endpoint_url = config
+        .endpoint_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| "mcp.transport.endpoint.invalid".to_owned())?;
+    let canonical_origin =
+        zen_agent_domain::normalize_mcp_network_scope(endpoint_url, config.allow_localhost)
+            .map_err(|err| {
+                if err.to_string().contains("mcp.config.write_requires_tls") {
+                    "mcp.config.write_requires_tls".to_owned()
+                } else {
+                    "mcp.transport.endpoint.invalid".to_owned()
+                }
+            })?;
+    if config.allowed_mutation_tools.is_empty() {
+        return Err("mcp.config.mutation_tools_required".to_owned());
+    }
+    let allowed = config
+        .allowed_tool_names
+        .iter()
+        .map(String::as_str)
+        .collect::<BTreeSet<_>>();
+    let mut seen = BTreeSet::new();
+    for tool in &config.allowed_mutation_tools {
+        if !allowed.contains(tool.as_str())
+            || matches!(tool.as_str(), "__connect" | "__disconnect")
+            || !seen.insert(tool.as_str())
+        {
+            return Err("mcp.config.mutation_tools_not_in_allowlist".to_owned());
+        }
+    }
+    if !(60..=604_800).contains(&config.mutation_grant_ttl_secs) {
+        return Err("mcp.config.invalid_mutation_grant_ttl".to_owned());
+    }
+    if !(1_024..=1_048_576).contains(&config.mutation_max_input_bytes)
+        || !(1_024..=131_072).contains(&config.mutation_max_output_bytes)
+    {
+        return Err("mcp.config.invalid_mutation_budget".to_owned());
+    }
+    Ok((risk_class, canonical_origin))
 }
 
 fn validate_write_mutation_config(

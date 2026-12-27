@@ -301,7 +301,7 @@ pub(crate) fn mcp_operator_next_action(
     }
     if reason_code == "mcp.mutation.personal_edition_required" {
         return format!(
-            "MCP stdio write mode is personal-edition only; keep {} read_only = true in team edition.",
+            "MCP write mode is personal-edition only; keep {} read_only = true in team edition.",
             config.server_id
         );
     }
@@ -310,7 +310,7 @@ pub(crate) fn mcp_operator_next_action(
             "external-source-trust upsert --source-kind mcp --source-id mcp.{} --transport {}",
             config.server_id, config.transport
         );
-        if config.transport == "http" {
+        if matches!(config.transport.as_str(), "http" | "sse") {
             command.push_str(" --allow-network-egress");
         }
         if config.transport == "stdio" {
