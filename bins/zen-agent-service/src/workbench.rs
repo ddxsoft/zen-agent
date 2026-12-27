@@ -56,6 +56,9 @@ struct WorkbenchRuntimeDocument<'a> {
     pid: u32,
     listen_address: String,
     base_url: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ui_url: Option<String>,
+    static_ui_enabled: bool,
     allowed_origins: &'a [String],
     bootstrap_token: &'a str,
     started_at: String,
@@ -92,6 +95,7 @@ impl WorkbenchRuntimeGuard {
         pid: u32,
         listen_address: SocketAddr,
         allowed_origins: &[String],
+        static_ui_enabled: bool,
         token: &WorkbenchBootstrapToken,
     ) -> Result<Self> {
         let runtime_dir = profile_dir.join(RUNTIME_DIR_NAME);
@@ -105,6 +109,8 @@ impl WorkbenchRuntimeGuard {
             pid,
             listen_address: listen_address.to_string(),
             base_url: format!("http://{listen_address}/api/workbench/v1"),
+            ui_url: static_ui_enabled.then(|| format!("http://{listen_address}/")),
+            static_ui_enabled,
             allowed_origins,
             bootstrap_token: token.as_str(),
             started_at,
@@ -379,7 +385,7 @@ mod tests {
             "tauri://localhost".to_owned(),
         ];
         let guard =
-            WorkbenchRuntimeGuard::write(&profile, 4242, listen, &origins, &token)?;
+            WorkbenchRuntimeGuard::write(&profile, 4242, listen, &origins, true, &token)?;
         let path = profile.join("runtime").join("workbench.json");
         assert_eq!(guard.path(), path);
         let document: Value = serde_json::from_slice(&std::fs::read(&path)?)?;
@@ -390,6 +396,8 @@ mod tests {
             document["base_url"],
             "http://127.0.0.1:54321/api/workbench/v1"
         );
+        assert_eq!(document["ui_url"], "http://127.0.0.1:54321/");
+        assert_eq!(document["static_ui_enabled"], true);
         assert_eq!(
             document["allowed_origins"],
             serde_json::json!(["http://127.0.0.1:5173", "tauri://localhost"])
@@ -430,7 +438,7 @@ mod tests {
         let token = WorkbenchBootstrapToken::generate()?;
         let listen: std::net::SocketAddr = "127.0.0.1:54324".parse()?;
         let origins = vec!["a".repeat(17 * 1024)];
-        let error = WorkbenchRuntimeGuard::write(&profile, 7, listen, &origins, &token)
+        let error = WorkbenchRuntimeGuard::write(&profile, 7, listen, &origins, false, &token)
             .err()
             .expect("oversized runtime document must fail");
         assert!(error.to_string().contains("workbench.runtime_file_too_large"));
@@ -446,7 +454,7 @@ mod tests {
         std::fs::create_dir_all(&profile)?;
         let token = WorkbenchBootstrapToken::generate()?;
         let listen: std::net::SocketAddr = "127.0.0.1:54325".parse()?;
-        let guard = WorkbenchRuntimeGuard::write(&profile, 333, listen, &[], &token)?;
+        let guard = WorkbenchRuntimeGuard::write(&profile, 333, listen, &[], false, &token)?;
         let path = profile.join("runtime").join("workbench.json");
         std::fs::write(&path, "{not valid json")?;
         guard.cleanup();
@@ -461,7 +469,7 @@ mod tests {
         std::fs::create_dir_all(&profile)?;
         let token = WorkbenchBootstrapToken::generate()?;
         let listen: std::net::SocketAddr = "127.0.0.1:54322".parse()?;
-        let guard = WorkbenchRuntimeGuard::write(&profile, 111, listen, &[], &token)?;
+        let guard = WorkbenchRuntimeGuard::write(&profile, 111, listen, &[], false, &token)?;
         let path = profile.join("runtime").join("workbench.json");
         std::fs::write(
             &path,
@@ -497,14 +505,14 @@ mod tests {
         std::fs::create_dir_all(&profile_link)?;
         std::fs::create_dir_all(&outside)?;
         symlink(&outside, profile_link.join("runtime"))?;
-        assert!(WorkbenchRuntimeGuard::write(&profile_link, 1, listen, &[], &token).is_err());
+        assert!(WorkbenchRuntimeGuard::write(&profile_link, 1, listen, &[], false, &token).is_err());
 
         let profile_target = temp.path().join("profile-target");
         std::fs::create_dir_all(profile_target.join("runtime"))?;
         let target = outside.join("target.json");
         std::fs::write(&target, "original")?;
         symlink(&target, profile_target.join("runtime").join("workbench.json"))?;
-        assert!(WorkbenchRuntimeGuard::write(&profile_target, 2, listen, &[], &token).is_err());
+        assert!(WorkbenchRuntimeGuard::write(&profile_target, 2, listen, &[], false, &token).is_err());
         assert_eq!(std::fs::read_to_string(&target)?, "original");
         Ok(())
     }

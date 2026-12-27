@@ -2039,6 +2039,7 @@ where
             std::process::id(),
             wb_local_addr,
             &wb.allowed_origins,
+            wb.static_dir.is_some(),
             &token,
         )?;
         Some((

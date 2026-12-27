@@ -107,6 +107,7 @@ pub struct ResolvedMobileHttpConfig {
 pub struct ResolvedLocalWorkbenchConfig {
     pub listen_address: SocketAddr,
     pub allowed_origins: Vec<String>,
+    pub static_dir: Option<PathBuf>,
     pub max_sse_connections: usize,
 }
 
@@ -115,6 +116,7 @@ pub fn resolve_local_workbench(
     team_enforced: bool,
     bind_address: SocketAddr,
     mobile_http_listen_address: Option<SocketAddr>,
+    profile_dir: &std::path::Path,
 ) -> Result<Option<ResolvedLocalWorkbenchConfig>> {
     let Some(configured) = configured.filter(|config| config.enabled) else {
         return Ok(None);
@@ -122,14 +124,17 @@ pub fn resolve_local_workbench(
     if team_enforced || !cfg!(feature = "edition-personal") {
         return Err(anyhow!("workbench.team_edition_denied"));
     }
-    let (listen_address, allowed_origins) = zen_agent_core::validate_local_workbench_profile(
-        configured,
-        Some(bind_address),
-        mobile_http_listen_address,
-    )?;
+    let (listen_address, allowed_origins, static_dir) =
+        zen_agent_core::validate_local_workbench_profile(
+            configured,
+            Some(bind_address),
+            mobile_http_listen_address,
+            Some(profile_dir),
+        )?;
     Ok(Some(ResolvedLocalWorkbenchConfig {
         listen_address,
         allowed_origins,
+        static_dir,
         max_sse_connections: configured.max_sse_connections,
     }))
 }
@@ -1099,6 +1104,7 @@ fn resolve_service_config_from_profile(
         team_enforced,
         bind_address,
         mobile_http.as_ref().map(|mobile| mobile.listen_address),
+        &profile_dir,
     )?;
     Ok(ResolvedServiceConfig {
         feishu: profile.as_ref().and_then(|p| p.feishu.clone()),
@@ -2444,25 +2450,30 @@ mod local_workbench_config_tests {
                 "http://localhost:5173".to_owned(),
                 "tauri://localhost".to_owned(),
             ],
+            static_dir: None,
             max_sse_connections: 8,
         }
     }
 
     #[test]
     fn resolve_local_workbench_fail_closed_matrix() {
+        let temp = tempfile::tempdir().unwrap();
+        let profile_dir = temp.path().join(".zen-agent");
+        std::fs::create_dir_all(&profile_dir).unwrap();
         let bind: SocketAddr = "127.0.0.1:50051".parse().unwrap();
 
         let mut disabled = valid_workbench_config();
         disabled.enabled = false;
         assert_eq!(
-            resolve_local_workbench(Some(&disabled), false, bind, None).unwrap(),
+            resolve_local_workbench(Some(&disabled), false, bind, None, &profile_dir).unwrap(),
             None
         );
 
         for raw in ["0.0.0.0:8787", "192.168.1.5:8787"] {
             let mut config = valid_workbench_config();
             config.listen_address = raw.to_owned();
-            let error = resolve_local_workbench(Some(&config), false, bind, None).unwrap_err();
+            let error =
+                resolve_local_workbench(Some(&config), false, bind, None, &profile_dir).unwrap_err();
             assert!(
                 error
                     .to_string()
@@ -2505,7 +2516,8 @@ mod local_workbench_config_tests {
                 allowed_origins: vec![origin.clone()],
                 ..valid_workbench_config()
             };
-            let error = resolve_local_workbench(Some(&config), false, bind, None).unwrap_err();
+            let error =
+                resolve_local_workbench(Some(&config), false, bind, None, &profile_dir).unwrap_err();
             assert!(
                 error
                     .to_string()
@@ -2515,7 +2527,8 @@ mod local_workbench_config_tests {
         }
         let mut invalid_listen = valid_workbench_config();
         invalid_listen.listen_address = "not-a-socket-address".to_owned();
-        let error = resolve_local_workbench(Some(&invalid_listen), false, bind, None).unwrap_err();
+        let error = resolve_local_workbench(Some(&invalid_listen), false, bind, None, &profile_dir)
+            .unwrap_err();
         assert!(
             error
                 .to_string()
@@ -2531,7 +2544,7 @@ mod local_workbench_config_tests {
             "http://127.0.0.1:5173".to_owned(),
         ];
         let ipv6_resolved =
-            resolve_local_workbench(Some(&ipv6_config), false, bind, None)
+            resolve_local_workbench(Some(&ipv6_config), false, bind, None, &profile_dir)
                 .unwrap()
                 .expect("ipv6 workbench config");
         assert_eq!(
@@ -2547,7 +2560,8 @@ mod local_workbench_config_tests {
             ]
         );
         for config in [empty_origins, too_many, wildcard, with_path, remote_http] {
-            let error = resolve_local_workbench(Some(&config), false, bind, None).unwrap_err();
+            let error =
+                resolve_local_workbench(Some(&config), false, bind, None, &profile_dir).unwrap_err();
             assert!(
                 error
                     .to_string()
@@ -2559,7 +2573,8 @@ mod local_workbench_config_tests {
         for limit in [0, 17] {
             let mut config = valid_workbench_config();
             config.max_sse_connections = limit;
-            let error = resolve_local_workbench(Some(&config), false, bind, None).unwrap_err();
+            let error =
+                resolve_local_workbench(Some(&config), false, bind, None, &profile_dir).unwrap_err();
             assert!(
                 error.to_string().contains("workbench.invalid_sse_limit"),
                 "unexpected error for limit {limit}: {error}"
@@ -2568,7 +2583,8 @@ mod local_workbench_config_tests {
 
         let mut conflict_bind = valid_workbench_config();
         conflict_bind.listen_address = "127.0.0.1:50051".to_owned();
-        let error = resolve_local_workbench(Some(&conflict_bind), false, bind, None).unwrap_err();
+        let error = resolve_local_workbench(Some(&conflict_bind), false, bind, None, &profile_dir)
+            .unwrap_err();
         assert!(
             error
                 .to_string()
@@ -2579,8 +2595,14 @@ mod local_workbench_config_tests {
         let mobile: SocketAddr = "127.0.0.1:8787".parse().unwrap();
         let mut conflict_mobile = valid_workbench_config();
         conflict_mobile.listen_address = "127.0.0.1:8787".to_owned();
-        let error =
-            resolve_local_workbench(Some(&conflict_mobile), false, bind, Some(mobile)).unwrap_err();
+        let error = resolve_local_workbench(
+            Some(&conflict_mobile),
+            false,
+            bind,
+            Some(mobile),
+            &profile_dir,
+        )
+        .unwrap_err();
         assert!(
             error
                 .to_string()
@@ -2588,14 +2610,26 @@ mod local_workbench_config_tests {
             "unexpected error: {error}"
         );
 
-        let team = resolve_local_workbench(Some(&valid_workbench_config()), true, bind, None)
-            .unwrap_err();
+        let team = resolve_local_workbench(
+            Some(&valid_workbench_config()),
+            true,
+            bind,
+            None,
+            &profile_dir,
+        )
+        .unwrap_err();
         assert!(
             team.to_string().contains("workbench.team_edition_denied"),
             "unexpected error: {team}"
         );
 
-        let resolved = resolve_local_workbench(Some(&valid_workbench_config()), false, bind, None);
+        let resolved = resolve_local_workbench(
+            Some(&valid_workbench_config()),
+            false,
+            bind,
+            None,
+            &profile_dir,
+        );
         if cfg!(feature = "edition-personal") {
             let resolved = resolved.unwrap().expect("resolved workbench config");
             assert_eq!(
@@ -2611,6 +2645,32 @@ mod local_workbench_config_tests {
                 ]
             );
             assert_eq!(resolved.max_sse_connections, 8);
+            assert_eq!(resolved.static_dir, None);
+
+            let web_dir = temp.path().join("workbench-web");
+            std::fs::create_dir_all(&web_dir).unwrap();
+            std::fs::write(web_dir.join("index.html"), "<html></html>").unwrap();
+            let static_only = LocalWorkbenchProfileConfig {
+                enabled: true,
+                listen_address: "127.0.0.1:0".to_owned(),
+                allowed_origins: vec![],
+                static_dir: Some("./workbench-web".to_owned()),
+                max_sse_connections: 8,
+            };
+            let resolved_static = resolve_local_workbench(
+                Some(&static_only),
+                false,
+                bind,
+                None,
+                &profile_dir,
+            )
+            .unwrap()
+            .expect("resolved static workbench config");
+            assert!(resolved_static.allowed_origins.is_empty());
+            assert_eq!(
+                resolved_static.static_dir,
+                Some(std::fs::canonicalize(&web_dir).unwrap())
+            );
         } else {
             let error = resolved.unwrap_err();
             assert!(

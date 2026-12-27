@@ -224,6 +224,8 @@ pub struct WorkbenchStatusReport {
     pub pid_alive: bool,
     pub listen_address: Option<String>,
     pub base_url: Option<String>,
+    pub static_ui_enabled: bool,
+    pub ui_url: Option<String>,
     pub allowed_origins: Vec<String>,
     pub token_present: bool,
     pub runtime_file_permissions_ok: bool,
@@ -357,6 +359,8 @@ struct ParsedWorkbenchRuntime {
     pid: u32,
     listen_address: SocketAddr,
     base_url: String,
+    static_ui_enabled: bool,
+    ui_url: Option<String>,
     allowed_origins: Vec<String>,
     token_present: bool,
 }
@@ -395,6 +399,28 @@ fn parse_workbench_runtime_document(
     if base_url != expected_base_url {
         return Err("workbench.runtime_file_invalid");
     }
+    let static_ui_enabled = match object.get("static_ui_enabled") {
+        None => false,
+        Some(serde_json::Value::Bool(enabled)) => *enabled,
+        Some(_) => return Err("workbench.runtime_file_invalid"),
+    };
+    let expected_ui_url = format!("http://{listen_address}/");
+    let ui_url = match object.get("ui_url") {
+        None | Some(serde_json::Value::Null) => {
+            if static_ui_enabled {
+                Some(expected_ui_url)
+            } else {
+                None
+            }
+        }
+        Some(serde_json::Value::String(raw)) => {
+            if raw != &expected_ui_url {
+                return Err("workbench.runtime_file_invalid");
+            }
+            Some(raw.to_owned())
+        }
+        Some(_) => return Err("workbench.runtime_file_invalid"),
+    };
     let raw_origins = object
         .get("allowed_origins")
         .and_then(serde_json::Value::as_array)
@@ -422,6 +448,8 @@ fn parse_workbench_runtime_document(
         pid,
         listen_address,
         base_url: base_url.to_owned(),
+        static_ui_enabled,
+        ui_url,
         allowed_origins,
         token_present,
     })
@@ -537,14 +565,21 @@ fn inspect_workbench_status(profile_dir: &Path) -> WorkbenchStatusReport {
                     };
                     if config_parse_ok {
                         match zen_agent_core::validate_local_workbench_profile(
-                            config, bind, mobile,
+                            config,
+                            bind,
+                            mobile,
+                            Some(profile_dir),
                         ) {
-                            Ok((address, origins)) => {
+                            Ok((address, origins, static_dir)) => {
                                 report.listen_address = Some(address.to_string());
                                 report.allowed_origins = origins;
                                 report.base_url = Some(format!(
                                     "http://{address}/api/workbench/v1"
                                 ));
+                                report.static_ui_enabled = static_dir.is_some();
+                                report.ui_url = static_dir
+                                    .as_ref()
+                                    .map(|_| format!("http://{address}/"));
                             }
                             Err(error) => report.diagnostics.push(error.to_string()),
                         }
@@ -611,6 +646,8 @@ fn inspect_workbench_status(profile_dir: &Path) -> WorkbenchStatusReport {
                             report.listen_address =
                                 Some(parsed.listen_address.to_string());
                             report.base_url = Some(parsed.base_url);
+                            report.static_ui_enabled = parsed.static_ui_enabled;
+                            report.ui_url = parsed.ui_url;
                             report.allowed_origins = parsed.allowed_origins;
                             report.token_present = parsed.token_present;
                         }
@@ -777,13 +814,18 @@ mod workbench_status_tests {
             "{human}"
         );
         assert!(human.contains("token_present=true"), "{human}");
+        #[cfg(unix)]
         assert!(human.contains("runtime_file_permissions_ok=true"), "{human}");
+        #[cfg(not(unix))]
+        assert!(human.contains("runtime_file_permissions_ok=false"), "{human}");
         assert!(!human.contains(&token), "{human}");
         assert!(!human.contains("deadbeef"), "{human}");
         assert_eq!(data["configured"], true);
         assert_eq!(data["enabled"], true);
         assert_eq!(data["running"], true);
         assert_eq!(data["pid"], pid);
+        assert_eq!(data["static_ui_enabled"], false);
+        assert_eq!(data["ui_url"], Value::Null);
 
         let (mode, data, legacy) = run_status(&profile, true).await;
         assert_eq!(mode, OutputMode::Json);
@@ -794,13 +836,26 @@ mod workbench_status_tests {
         assert_eq!(data["pid_alive"], true);
         assert_eq!(data["listen_address"], "127.0.0.1:43123");
         assert_eq!(data["base_url"], "http://127.0.0.1:43123/api/workbench/v1");
+        assert_eq!(data["static_ui_enabled"], false);
+        assert_eq!(data["ui_url"], Value::Null);
         assert_eq!(
             data["allowed_origins"],
             serde_json::json!(["http://127.0.0.1:5173", "tauri://localhost"])
         );
         assert_eq!(data["token_present"], true);
-        assert_eq!(data["runtime_file_permissions_ok"], true);
-        assert_eq!(data["diagnostics"], serde_json::json!([]));
+        #[cfg(unix)]
+        {
+            assert_eq!(data["runtime_file_permissions_ok"], true);
+            assert_eq!(data["diagnostics"], serde_json::json!([]));
+        }
+        #[cfg(not(unix))]
+        {
+            assert_eq!(data["runtime_file_permissions_ok"], false);
+            assert_eq!(
+                data["diagnostics"],
+                serde_json::json!(["workbench.runtime_file_permissions_unverified"])
+            );
+        }
         let rendered = format!("{data} {legacy}");
         assert!(!rendered.contains(&token), "{rendered}");
         assert!(!rendered.contains("deadbeef"), "{rendered}");

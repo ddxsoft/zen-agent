@@ -5350,6 +5350,8 @@ pub fn workbench_status_json_value(
         "pid_alive": report.pid_alive,
         "listen_address": report.listen_address,
         "base_url": report.base_url,
+        "static_ui_enabled": report.static_ui_enabled,
+        "ui_url": report.ui_url,
         "allowed_origins": report.allowed_origins,
         "token_present": report.token_present,
         "runtime_file_permissions_ok": report.runtime_file_permissions_ok,
@@ -5364,13 +5366,14 @@ pub fn format_workbench_status(report: &crate::dispatch::WorkbenchStatusReport) 
         .unwrap_or_else(|| "none".to_owned());
     let listen_address = report.listen_address.as_deref().unwrap_or("none");
     let base_url = report.base_url.as_deref().unwrap_or("none");
+    let ui_url = report.ui_url.as_deref().unwrap_or("none");
     let allowed_origins = if report.allowed_origins.is_empty() {
         "none".to_owned()
     } else {
         report.allowed_origins.join(",")
     };
     let mut output = format!(
-        "Workbench: configured={} enabled={} running={} pid={} pid_alive={} listen_address={} base_url={} allowed_origins={} token_present={} runtime_file_permissions_ok={}\n",
+        "Workbench: configured={} enabled={} running={} pid={} pid_alive={} listen_address={} base_url={} static_ui_enabled={} ui_url={} allowed_origins={} token_present={} runtime_file_permissions_ok={}\n",
         report.configured,
         report.enabled,
         report.running,
@@ -5378,6 +5381,8 @@ pub fn format_workbench_status(report: &crate::dispatch::WorkbenchStatusReport) 
         report.pid_alive,
         listen_address,
         base_url,
+        report.static_ui_enabled,
+        ui_url,
         allowed_origins,
         report.token_present,
         report.runtime_file_permissions_ok,

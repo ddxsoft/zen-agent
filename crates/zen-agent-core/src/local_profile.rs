@@ -383,12 +383,148 @@ pub struct LocalWorkbenchProfileConfig {
     pub listen_address: String,
     #[serde(default)]
     pub allowed_origins: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub static_dir: Option<String>,
     #[serde(default = "default_workbench_max_sse_connections")]
     pub max_sse_connections: usize,
 }
 
 fn default_workbench_max_sse_connections() -> usize {
     8
+}
+
+fn is_symlink_or_reparse_metadata(metadata: &fs::Metadata) -> bool {
+    if metadata.file_type().is_symlink() {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+        if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return true;
+        }
+    }
+    false
+}
+
+fn path_contains_sensitive_static_component(path: &Path) -> bool {
+    for component in path.components() {
+        if let std::path::Component::Normal(segment) = component {
+            let lowered = segment.to_string_lossy().to_ascii_lowercase();
+            let cleaned = lowered
+                .split(':')
+                .next()
+                .unwrap_or(&lowered)
+                .trim_end_matches(['.', ' ']);
+            if matches!(cleaned, ".zen-agent" | ".git" | ".ssh") {
+                return true;
+            }
+        }
+    }
+    zen_agent_domain::is_sensitive_workspace_path(&path.to_string_lossy())
+}
+
+fn validate_local_workbench_static_dir_syntax(raw: &str) -> anyhow::Result<()> {
+    const MAX_STATIC_DIR_BYTES: usize = 512;
+    if raw.is_empty()
+        || raw.len() > MAX_STATIC_DIR_BYTES
+        || raw.trim().is_empty()
+        || raw.trim() != raw
+        || raw.chars().any(|ch| ch.is_control())
+    {
+        anyhow::bail!("workbench.invalid_static_dir");
+    }
+    let raw_path = Path::new(raw);
+    if !raw_path.is_absolute() && (raw.contains('\\') || raw.contains(':')) {
+        anyhow::bail!("workbench.invalid_static_dir");
+    }
+    for component in raw_path.components() {
+        if matches!(component, std::path::Component::ParentDir) {
+            anyhow::bail!("workbench.invalid_static_dir");
+        }
+        if !raw_path.is_absolute() && matches!(component, std::path::Component::Prefix(_)) {
+            anyhow::bail!("workbench.invalid_static_dir");
+        }
+    }
+    if path_contains_sensitive_static_component(raw_path) {
+        anyhow::bail!("workbench.invalid_static_dir");
+    }
+    Ok(())
+}
+
+/// Fail-closed validation and canonicalization of `[local_workbench].static_dir`.
+pub fn validate_local_workbench_static_dir(
+    raw: &str,
+    profile_dir: &Path,
+) -> anyhow::Result<PathBuf> {
+    validate_local_workbench_static_dir_syntax(raw)?;
+    let raw_path = Path::new(raw);
+    let candidate = if raw_path.is_absolute() {
+        let mut cursor = PathBuf::new();
+        for component in raw_path.components() {
+            cursor.push(component.as_os_str());
+            if matches!(component, std::path::Component::Normal(_)) {
+                #[cfg(target_os = "macos")]
+                if cursor == Path::new("/var") || cursor == Path::new("/tmp") {
+                    continue;
+                }
+                let meta = fs::symlink_metadata(&cursor)
+                    .map_err(|_| anyhow::anyhow!("workbench.invalid_static_dir"))?;
+                if is_symlink_or_reparse_metadata(&meta) {
+                    anyhow::bail!("workbench.invalid_static_dir");
+                }
+            }
+        }
+        raw_path.to_path_buf()
+    } else {
+        let canonical_profile_dir = fs::canonicalize(profile_dir)
+            .map_err(|_| anyhow::anyhow!("workbench.invalid_static_dir"))?;
+        let base = canonical_profile_dir
+            .parent()
+            .ok_or_else(|| anyhow::anyhow!("workbench.invalid_static_dir"))?;
+        let mut cursor = base.to_path_buf();
+        for component in raw_path.components() {
+            match component {
+                std::path::Component::CurDir => {}
+                std::path::Component::Normal(seg) => {
+                    cursor.push(seg);
+                    let meta = fs::symlink_metadata(&cursor)
+                        .map_err(|_| anyhow::anyhow!("workbench.invalid_static_dir"))?;
+                    if is_symlink_or_reparse_metadata(&meta) {
+                        anyhow::bail!("workbench.invalid_static_dir");
+                    }
+                }
+                _ => anyhow::bail!("workbench.invalid_static_dir"),
+            }
+        }
+        cursor
+    };
+
+    let dir_meta = fs::symlink_metadata(&candidate)
+        .map_err(|_| anyhow::anyhow!("workbench.invalid_static_dir"))?;
+    if is_symlink_or_reparse_metadata(&dir_meta) || !dir_meta.is_dir() {
+        anyhow::bail!("workbench.invalid_static_dir");
+    }
+    let canonical = fs::canonicalize(&candidate)
+        .map_err(|_| anyhow::anyhow!("workbench.invalid_static_dir"))?;
+    if path_contains_sensitive_static_component(&canonical) {
+        anyhow::bail!("workbench.invalid_static_dir");
+    }
+
+    let index_path = canonical.join("index.html");
+    let index_meta = fs::symlink_metadata(&index_path)
+        .map_err(|_| anyhow::anyhow!("workbench.invalid_static_dir"))?;
+    if is_symlink_or_reparse_metadata(&index_meta) || !index_meta.is_file() {
+        anyhow::bail!("workbench.invalid_static_dir");
+    }
+    let canonical_index = fs::canonicalize(&index_path)
+        .map_err(|_| anyhow::anyhow!("workbench.invalid_static_dir"))?;
+    if !canonical_index.starts_with(&canonical) {
+        anyhow::bail!("workbench.invalid_static_dir");
+    }
+
+    Ok(canonical)
 }
 
 /// Shared fail-closed validation for the local embedded workbench config.
@@ -398,7 +534,8 @@ pub fn validate_local_workbench_profile(
     configured: &LocalWorkbenchProfileConfig,
     bind_address: Option<std::net::SocketAddr>,
     mobile_http_listen_address: Option<std::net::SocketAddr>,
-) -> anyhow::Result<(std::net::SocketAddr, Vec<String>)> {
+    profile_dir: Option<&Path>,
+) -> anyhow::Result<(std::net::SocketAddr, Vec<String>, Option<PathBuf>)> {
     let listen_address: std::net::SocketAddr = configured
         .listen_address
         .parse()
@@ -406,7 +543,19 @@ pub fn validate_local_workbench_profile(
     if !listen_address.ip().is_loopback() {
         anyhow::bail!("workbench.non_loopback_listen_forbidden");
     }
-    if configured.allowed_origins.is_empty() || configured.allowed_origins.len() > 16 {
+    let static_dir = match configured.static_dir.as_deref() {
+        Some(raw) => match profile_dir {
+            Some(dir) => Some(validate_local_workbench_static_dir(raw, dir)?),
+            None => {
+                validate_local_workbench_static_dir_syntax(raw)?;
+                None
+            }
+        },
+        None => None,
+    };
+    if configured.allowed_origins.len() > 16
+        || (configured.allowed_origins.is_empty() && configured.static_dir.is_none())
+    {
         anyhow::bail!("workbench.invalid_allowed_origin");
     }
     if !(1..=16).contains(&configured.max_sse_connections) {
@@ -426,7 +575,7 @@ pub fn validate_local_workbench_profile(
     {
         anyhow::bail!("workbench.listen_address_conflict");
     }
-    Ok((listen_address, allowed_origins))
+    Ok((listen_address, allowed_origins, static_dir))
 }
 
 pub fn validate_local_workbench_origin(raw: &str) -> anyhow::Result<String> {
@@ -1051,7 +1200,7 @@ impl ServiceProfileConfig {
                     .as_ref()
                     .filter(|mobile| mobile.enabled)
                     .and_then(|mobile| mobile.listen_address.parse::<std::net::SocketAddr>().ok());
-                validate_local_workbench_profile(workbench, bind_address, mobile_listen)?;
+                validate_local_workbench_profile(workbench, bind_address, mobile_listen, None)?;
             }
         }
         Ok(())
@@ -2138,5 +2287,126 @@ mod auth_origin_tests {
                 .to_string()
                 .contains("workbench.non_loopback_listen_forbidden")
         );
+    }
+
+    #[test]
+    fn local_workbench_static_dir_validation_matrix() -> anyhow::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        let profile_dir = root.join(".zen-agent");
+        std::fs::create_dir_all(&profile_dir)?;
+
+        let web_dir = root.join("workbench-web");
+        std::fs::create_dir_all(&web_dir)?;
+        std::fs::write(web_dir.join("index.html"), "<!doctype html><html></html>")?;
+
+        // 1. static_dir omitted + empty allowed_origins -> workbench.invalid_allowed_origin
+        let no_static_no_origins = LocalWorkbenchProfileConfig {
+            enabled: true,
+            listen_address: "127.0.0.1:0".to_owned(),
+            allowed_origins: vec![],
+            static_dir: None,
+            max_sse_connections: 8,
+        };
+        let err = validate_local_workbench_profile(
+            &no_static_no_origins,
+            None,
+            None,
+            Some(&profile_dir),
+        )
+        .unwrap_err();
+        assert!(
+            err.to_string().contains("workbench.invalid_allowed_origin"),
+            "unexpected error: {err}"
+        );
+
+        // 2. Valid static_dir + empty allowed_origins -> succeeds, returns canonical PathBuf
+        let valid_relative = LocalWorkbenchProfileConfig {
+            enabled: true,
+            listen_address: "127.0.0.1:0".to_owned(),
+            allowed_origins: vec![],
+            static_dir: Some("./workbench-web".to_owned()),
+            max_sse_connections: 8,
+        };
+        let (addr, origins, resolved_static) = validate_local_workbench_profile(
+            &valid_relative,
+            None,
+            None,
+            Some(&profile_dir),
+        )?;
+        assert_eq!(addr, "127.0.0.1:0".parse::<std::net::SocketAddr>()?);
+        assert!(origins.is_empty());
+        assert_eq!(resolved_static, Some(std::fs::canonicalize(&web_dir)?));
+
+        // 3. Invalid static_dir cases -> workbench.invalid_static_dir
+        let missing_index_dir = root.join("no-index");
+        std::fs::create_dir_all(&missing_index_dir)?;
+
+        let inside_zen_agent = profile_dir.join("web");
+        std::fs::create_dir_all(&inside_zen_agent)?;
+        std::fs::write(inside_zen_agent.join("index.html"), "<html></html>")?;
+
+        let inside_git = root.join(".GIT").join("web");
+        std::fs::create_dir_all(&inside_git)?;
+        std::fs::write(inside_git.join("index.html"), "<html></html>")?;
+
+        let inside_ssh = root.join(".ssh").join("web");
+        std::fs::create_dir_all(&inside_ssh)?;
+        std::fs::write(inside_ssh.join("index.html"), "<html></html>")?;
+
+        let inside_env = root.join(".env").join("web");
+        std::fs::create_dir_all(&inside_env)?;
+        std::fs::write(inside_env.join("index.html"), "<html></html>")?;
+
+        for bad_static in [
+            "".to_owned(),
+            "   ".to_owned(),
+            "../workbench-web".to_owned(),
+            "sub\\workbench-web".to_owned(),
+            format!("a/{}", "x".repeat(520)),
+            "web\0dir".to_owned(),
+            "./does-not-exist".to_owned(),
+            "./no-index".to_owned(),
+            "./.zen-agent/web".to_owned(),
+            "./.GIT/web".to_owned(),
+            "./.ssh/web".to_owned(),
+            "./.env/web".to_owned(),
+            inside_zen_agent.to_string_lossy().into_owned(),
+        ] {
+            let cfg = LocalWorkbenchProfileConfig {
+                enabled: true,
+                listen_address: "127.0.0.1:0".to_owned(),
+                allowed_origins: vec![],
+                static_dir: Some(bad_static.clone()),
+                max_sse_connections: 8,
+            };
+            let err =
+                validate_local_workbench_profile(&cfg, None, None, Some(&profile_dir)).unwrap_err();
+            assert!(
+                err.to_string().contains("workbench.invalid_static_dir"),
+                "expected invalid_static_dir for {bad_static:?}, got: {err}"
+            );
+        }
+
+        // 4. team_enforced == true with static_dir -> workbench.team_edition_denied
+        let team_profile: ServiceProfileConfig = serde_json::from_str(
+            r#"{
+  "bind_address":"127.0.0.1:50051",
+  "auth":{"mode":"team_enforced","listen_address":"127.0.0.1:8080"},
+  "chat_model":{"provider":"stub"},
+  "local_workbench":{
+    "enabled":true,
+    "listen_address":"127.0.0.1:0",
+    "allowed_origins":[],
+    "static_dir":"./workbench-web"
+  }
+}"#,
+        )?;
+        let err = team_profile.validate_security().unwrap_err();
+        assert!(
+            err.to_string().contains("workbench.team_edition_denied"),
+            "unexpected team error: {err}"
+        );
+        Ok(())
     }
 }
