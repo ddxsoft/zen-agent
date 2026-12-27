@@ -435,6 +435,9 @@ fn validate_local_workbench_static_dir_syntax(raw: &str) -> anyhow::Result<()> {
     {
         anyhow::bail!("workbench.invalid_static_dir");
     }
+    if raw.starts_with("\\\\") || raw.starts_with("//") {
+        anyhow::bail!("workbench.invalid_static_dir");
+    }
     let raw_path = Path::new(raw);
     if !raw_path.is_absolute() && (raw.contains('\\') || raw.contains(':')) {
         anyhow::bail!("workbench.invalid_static_dir");
@@ -443,8 +446,17 @@ fn validate_local_workbench_static_dir_syntax(raw: &str) -> anyhow::Result<()> {
         if matches!(component, std::path::Component::ParentDir) {
             anyhow::bail!("workbench.invalid_static_dir");
         }
-        if !raw_path.is_absolute() && matches!(component, std::path::Component::Prefix(_)) {
-            anyhow::bail!("workbench.invalid_static_dir");
+        if let std::path::Component::Prefix(prefix) = component {
+            if !raw_path.is_absolute()
+                || matches!(
+                    prefix.kind(),
+                    std::path::Prefix::UNC(..)
+                        | std::path::Prefix::VerbatimUNC(..)
+                        | std::path::Prefix::DeviceNS(..)
+                )
+            {
+                anyhow::bail!("workbench.invalid_static_dir");
+            }
         }
     }
     if path_contains_sensitive_static_component(raw_path) {
@@ -2371,6 +2383,8 @@ mod auth_origin_tests {
             "./.GIT/web".to_owned(),
             "./.ssh/web".to_owned(),
             "./.env/web".to_owned(),
+            r"\\server\share\web".to_owned(),
+            "//server/share/web".to_owned(),
             inside_zen_agent.to_string_lossy().into_owned(),
         ] {
             let cfg = LocalWorkbenchProfileConfig {

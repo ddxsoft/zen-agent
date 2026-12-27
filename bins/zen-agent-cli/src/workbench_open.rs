@@ -40,10 +40,14 @@ struct WorkbenchProfileSnippet {
     local_workbench: Option<zen_agent_core::LocalWorkbenchProfileConfig>,
 }
 
-#[derive(Debug, Default, serde::Deserialize)]
+fn default_auth_mode() -> zen_agent_core::AuthMode {
+    zen_agent_core::AuthMode::TeamEnforced
+}
+
+#[derive(Debug, serde::Deserialize)]
 struct WorkbenchAuthSnippet {
-    #[serde(default)]
-    mode: Option<zen_agent_core::AuthMode>,
+    #[serde(default = "default_auth_mode")]
+    mode: zen_agent_core::AuthMode,
 }
 
 #[derive(Debug, Default, serde::Deserialize)]
@@ -288,8 +292,7 @@ fn validate_profile_for_workbench_open(profile_dir: &Path) -> Result<()> {
     if profile
         .auth
         .as_ref()
-        .and_then(|a| a.mode)
-        == Some(zen_agent_core::AuthMode::TeamEnforced)
+        .is_some_and(|a| a.mode == zen_agent_core::AuthMode::TeamEnforced)
     {
         bail!("workbench.team_edition_denied");
     }

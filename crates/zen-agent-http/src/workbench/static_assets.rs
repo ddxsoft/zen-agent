@@ -6,6 +6,7 @@
 //! and deterministic SPA fallback.
 
 use std::fs;
+use std::io::Read;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
@@ -79,6 +80,13 @@ pub(crate) async fn serve_static(
         Ok(segments) => segments,
         Err(error) => return apply_static_security_headers(error.into_response(), None),
     };
+
+    if segments
+        .first()
+        .is_some_and(|seg| seg.eq_ignore_ascii_case("api"))
+    {
+        return apply_static_security_headers(WorkbenchApiError::not_found().into_response(), None);
+    }
 
     if segments.is_empty() {
         return serve_index_html(canonical_root, is_head);
@@ -262,9 +270,16 @@ fn serve_regular_file(
     let bytes = if is_head {
         Vec::new()
     } else {
-        match fs::read(&canonical) {
-            Ok(bytes) => {
-                if bytes.len() as u64 > MAX_STATIC_FILE_BYTES {
+        match fs::File::open(&canonical) {
+            Ok(file) => {
+                let mut buf = Vec::new();
+                if file.take(MAX_STATIC_FILE_BYTES + 1).read_to_end(&mut buf).is_err() {
+                    return apply_static_security_headers(
+                        WorkbenchApiError::not_found().into_response(),
+                        None,
+                    );
+                }
+                if buf.len() as u64 > MAX_STATIC_FILE_BYTES {
                     return apply_static_security_headers(
                         WorkbenchApiError::new(
                             StatusCode::PAYLOAD_TOO_LARGE,
@@ -276,7 +291,7 @@ fn serve_regular_file(
                         None,
                     );
                 }
-                bytes
+                buf
             }
             Err(_) => {
                 return apply_static_security_headers(

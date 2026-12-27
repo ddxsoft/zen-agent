@@ -184,17 +184,24 @@ async fn static_hosting_serves_spa_assets_and_enforces_security_boundaries() -> 
     let missing_body = missing_asset.text().await?;
     assert!(!missing_body.contains("zen-workbench-root"));
 
-    // 3. Unknown /api/workbench/v1/* returns JSON 404 (never SPA fallback); POST / returns 405
-    let unknown_api = fx
-        .client
-        .get(fx.url("/api/workbench/v1/unknown"))
-        .header("Authorization", format!("Bearer {TOKEN}"))
-        .send()
-        .await?;
-    assert_eq!(unknown_api.status(), StatusCode::NOT_FOUND);
-    let unknown_json: Value = unknown_api.json().await?;
-    assert_eq!(unknown_json["schema_version"], "zen.workbench.error/v1");
-    assert_eq!(unknown_json["error"], "workbench.not_found");
+    // 3. Unknown /api, /api/, /api/workbench/v1/*, and //api/* return JSON 404 (never SPA fallback); POST / returns 405
+    for api_path in [
+        "/api/workbench/v1/unknown",
+        "/api",
+        "/api/",
+        "//api/workbench/v1/unknown",
+    ] {
+        let unknown_api = fx
+            .client
+            .get(fx.url(api_path))
+            .header("Authorization", format!("Bearer {TOKEN}"))
+            .send()
+            .await?;
+        assert_eq!(unknown_api.status(), StatusCode::NOT_FOUND, "path {api_path}");
+        let unknown_json: Value = unknown_api.json().await?;
+        assert_eq!(unknown_json["schema_version"], "zen.workbench.error/v1");
+        assert_eq!(unknown_json["error"], "workbench.not_found");
+    }
 
     let head_root = fx.client.head(fx.url("/")).send().await?;
     assert_eq!(head_root.status(), StatusCode::OK);

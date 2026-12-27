@@ -373,6 +373,7 @@ pub fn router(state: WorkbenchState) -> Router {
     if state.static_dir.is_some() {
         let protected_api = api_router
             .route("/api", any(error::not_found))
+            .route("/api/", any(error::not_found))
             .route("/api/*rest", any(error::not_found))
             .method_not_allowed_fallback(error::method_not_allowed)
             .layer(middleware::from_fn_with_state(state.clone(), auth::authorize));

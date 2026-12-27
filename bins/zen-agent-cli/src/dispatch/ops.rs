@@ -281,10 +281,14 @@ struct LocalWorkbenchServiceProfile {
     local_workbench: Option<zen_agent_core::LocalWorkbenchProfileConfig>,
 }
 
-#[derive(Debug, Default, serde::Deserialize)]
+fn default_workbench_auth_mode() -> zen_agent_core::AuthMode {
+    zen_agent_core::AuthMode::TeamEnforced
+}
+
+#[derive(Debug, serde::Deserialize)]
 struct LocalWorkbenchAuthProfile {
-    #[serde(default)]
-    mode: Option<zen_agent_core::AuthMode>,
+    #[serde(default = "default_workbench_auth_mode")]
+    mode: zen_agent_core::AuthMode,
 }
 
 #[derive(Debug, Default, serde::Deserialize)]
@@ -549,8 +553,7 @@ fn inspect_workbench_status(profile_dir: &Path) -> WorkbenchStatusReport {
                     if profile
                         .auth
                         .as_ref()
-                        .and_then(|auth| auth.mode)
-                        == Some(zen_agent_core::AuthMode::TeamEnforced)
+                        .is_some_and(|auth| auth.mode == zen_agent_core::AuthMode::TeamEnforced)
                     {
                         report
                             .diagnostics

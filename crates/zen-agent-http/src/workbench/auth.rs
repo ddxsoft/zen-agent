@@ -173,7 +173,9 @@ fn validate_origin(
     {
         Ok(Some(origin.to_owned()))
     } else if state.static_dir.is_some()
-        && origin.eq_ignore_ascii_case(&format!("http://{validated_host}"))
+        && origin.len() > 7
+        && origin[..7].eq_ignore_ascii_case("http://")
+        && authorities_match(state.listen_address, &origin[7..], validated_host)
     {
         Ok(None)
     } else {
