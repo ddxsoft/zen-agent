@@ -1554,6 +1554,8 @@ impl ControlPlaneGrpc {
                     header_bindings: mcp.header_bindings.clone(),
                     connect_timeout_secs: mcp.connect_timeout_secs,
                     request_timeout_secs: mcp.request_timeout_secs,
+                    tool_execution_timeout_secs: Some(mcp.tool_execution_timeout_secs),
+                    allow_localhost: Some(mcp.allow_localhost),
                     max_response_bytes: mcp.max_response_bytes,
                 })
                 .collect(),
@@ -1572,6 +1574,8 @@ impl ControlPlaneGrpc {
                     header_ref_names: Vec::new(),
                     connect_timeout_secs: mcp.connect_timeout_secs,
                     request_timeout_secs: mcp.request_timeout_secs,
+                    tool_execution_timeout_secs: Some(mcp.tool_execution_timeout_secs),
+                    allow_localhost: Some(mcp.allow_localhost),
                     max_response_bytes: mcp.max_response_bytes,
                 })
                 .collect(),

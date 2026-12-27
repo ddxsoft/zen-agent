@@ -268,6 +268,8 @@ async fn live_external_contract() -> Result<()> {
         header_bindings: config.header_bindings.clone(),
         connect_timeout_secs: config.connect_timeout_secs,
         request_timeout_secs: config.request_timeout_secs,
+        tool_execution_timeout_secs: None,
+        allow_localhost: None,
         max_response_bytes: config.max_response_bytes,
     };
     let definitions = config

@@ -547,6 +547,8 @@ pub(crate) struct McpMutationExecutionAuditContext {
     pub(crate) input_digest: String,
     pub(crate) rollback_hint: Option<String>,
     pub(crate) mutation_scope: Option<String>,
+    pub(crate) risk_class: Option<String>,
+    pub(crate) network_scope: Option<String>,
     pub(crate) config_digest: Option<String>,
     pub(crate) policy_revision: Option<String>,
     pub(crate) approval_scope: Option<String>,
@@ -584,7 +586,10 @@ pub(crate) fn build_mcp_mutation_audit_input(
     Ok(McpMutationAuditInput {
         approval_request_id: Some(audit.approval_request_id.clone()),
         approval_binding_digest: audit.approval_binding_digest.clone(),
-        risk_class: mcp_mutation_risk_class(tool_spec.permission_level.clone()).to_owned(),
+        risk_class: audit
+            .risk_class
+            .clone()
+            .unwrap_or_else(|| mcp_mutation_risk_class(tool_spec.permission_level.clone()).to_owned()),
         scope_summary: extract_mcp_mutation_scope_summary(&audit.preview_summary_json),
         result_category: String::new(),
         rollback_hint: audit.rollback_hint.clone(),
@@ -601,6 +606,7 @@ pub(crate) fn build_mcp_mutation_audit_input(
         returned_bytes: None,
         truncated: None,
         mutation_scope: audit.mutation_scope.clone(),
+        network_scope: audit.network_scope.clone(),
         config_digest: audit.config_digest.clone(),
         policy_revision: audit.policy_revision.clone(),
         approval_scope: audit.approval_scope.clone(),

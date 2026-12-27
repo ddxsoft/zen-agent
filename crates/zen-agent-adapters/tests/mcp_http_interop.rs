@@ -153,6 +153,8 @@ impl Fixture {
             header_bindings: vec![],
             connect_timeout_secs: timeout,
             request_timeout_secs: timeout,
+            tool_execution_timeout_secs: None,
+            allow_localhost: None,
             max_response_bytes: bound,
         }
     }

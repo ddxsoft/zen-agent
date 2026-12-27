@@ -556,6 +556,8 @@ async fn dynamic_pool_discovers_authorization_after_startup_and_blocks_revoke_be
             }],
             connect_timeout_secs: 2,
             request_timeout_secs: 2,
+            tool_execution_timeout_secs: None,
+            allow_localhost: None,
             max_response_bytes: 4096,
         }],
         pool.clone(),

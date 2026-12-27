@@ -19,6 +19,7 @@ pub struct McpMutationAuditInput {
     pub returned_bytes: Option<u64>,
     pub truncated: Option<bool>,
     pub mutation_scope: Option<String>,
+    pub network_scope: Option<String>,
     pub config_digest: Option<String>,
     pub policy_revision: Option<String>,
     pub approval_scope: Option<String>,
@@ -99,11 +100,22 @@ pub fn build_mcp_mutation_audit_output_json(input: McpMutationAuditInput) -> Res
         .mutation_scope
         .as_deref()
         .map(|scope| bounded_redacted_text(scope, 512));
+    let network_scope = input
+        .network_scope
+        .as_deref()
+        .map(|scope| bounded_redacted_text(scope, 512));
     let scope_summary = bounded_redacted_text(&input.scope_summary, 512);
     let rollback_hint = input
         .mutation_scope
         .as_ref()
         .map(|scope| format!("Inspect workspace diff / restore under {scope}"))
+        .or_else(|| {
+            network_scope.as_ref().map(|origin| {
+                format!(
+                    "External side effect on {origin}; inspect remote target to revert if needed"
+                )
+            })
+        })
         .or(input.rollback_hint)
         .map(|hint| bounded_redacted_text(&hint, 512));
     Ok(json!({
@@ -118,6 +130,7 @@ pub fn build_mcp_mutation_audit_output_json(input: McpMutationAuditInput) -> Res
         "server_id": server_id,
         "raw_tool_name": raw_tool_name,
         "mutation_scope": mutation_scope,
+        "network_scope": network_scope,
         "config_digest": input.config_digest,
         "policy_revision": input.policy_revision,
         "approval_scope": input.approval_scope,
@@ -224,6 +237,7 @@ mod tests {
             returned_bytes: Some(12),
             truncated: Some(false),
             mutation_scope: Some("docs/out".to_owned()),
+            network_scope: None,
             config_digest: Some("sha256:config".to_owned()),
             policy_revision: Some("v0.32.0-mcp-stdio-write".to_owned()),
             approval_scope: Some("once".to_owned()),
@@ -259,6 +273,7 @@ mod tests {
             returned_bytes: Some(32),
             truncated: Some(false),
             mutation_scope: Some("docs/out".to_owned()),
+            network_scope: None,
             config_digest: Some("sha256:config".to_owned()),
             policy_revision: Some("v0.32.0-mcp-stdio-write".to_owned()),
             approval_scope: Some("once".to_owned()),
@@ -335,6 +350,7 @@ mod tests {
             returned_bytes: None,
             truncated: None,
             mutation_scope: Some("docs/out_writer_ghp_scopesecret0123456789".to_owned()),
+            network_scope: None,
             config_digest: None,
             policy_revision: None,
             approval_scope: None,

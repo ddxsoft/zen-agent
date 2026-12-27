@@ -42,6 +42,8 @@ pub struct McpSseServerConfig {
     pub header_ref_names: Vec<String>,
     pub connect_timeout_secs: u64,
     pub request_timeout_secs: u64,
+    pub tool_execution_timeout_secs: Option<u64>,
+    pub allow_localhost: Option<bool>,
     pub max_response_bytes: u64,
 }
 type PendingReplies =
@@ -147,15 +149,22 @@ impl McpSseClient {
         let mut clients = BTreeMap::new();
         let mut gates = BTreeMap::new();
         let mut indexed = BTreeMap::new();
-        let resolver = policy.dns_resolver();
         for config in configs {
+            let effective_tool_timeout = config
+                .tool_execution_timeout_secs
+                .unwrap_or(config.request_timeout_secs);
             ensure!(
                 config.connect_timeout_secs > 0
                     && config.request_timeout_secs > 0
+                    && effective_tool_timeout > 0
                     && config.max_response_bytes > 0,
                 "mcp.config.invalid_timeout_or_bound"
             );
-            validate_sse_endpoint(&config.endpoint_url, &policy)?;
+            let mut server_policy = policy.clone();
+            if let Some(allow_localhost) = config.allow_localhost {
+                server_policy.allow_loopback = policy.allow_loopback && allow_localhost;
+            }
+            validate_sse_endpoint(&config.endpoint_url, &server_policy)?;
             if !bindings.contains_key(&config.server_id) {
                 let legacy = match &config.credential_ref {
                     Some(reference) => {
@@ -194,7 +203,7 @@ impl McpSseClient {
                 reqwest::Client::builder()
                     .no_proxy()
                     .redirect(reqwest::redirect::Policy::none())
-                    .dns_resolver(resolver.clone())
+                    .dns_resolver(server_policy.dns_resolver())
                     .connect_timeout(Duration::from_secs(config.connect_timeout_secs))
                     .build()?,
             );
@@ -490,7 +499,17 @@ impl McpSseClient {
             extract_mcp_response(response, request_id)
                 .map_err(|_| anyhow!("mcp.sse.event_malformed"))
         };
-        match tokio::time::timeout(self.timeout(server_id)?, operation).await {
+        let timeout = if method == "tools/call" {
+            let config = self.config(server_id)?;
+            Duration::from_secs(
+                config
+                    .tool_execution_timeout_secs
+                    .unwrap_or(config.request_timeout_secs),
+            )
+        } else {
+            self.timeout(server_id)?
+        };
+        match tokio::time::timeout(timeout, operation).await {
             Ok(result) => result,
             Err(_) => {
                 // PendingRequest::drop removes request_id and marks it cancelled

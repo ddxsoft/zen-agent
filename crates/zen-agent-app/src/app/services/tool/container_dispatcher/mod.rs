@@ -946,7 +946,7 @@ impl ToolService {
                     sandbox_profile,
                 },
                 backend: Some(tool_spec.backend.clone()),
-                max_result_bytes: None,
+                max_result_bytes: tool_spec.max_result_bytes,
             };
             if let Some(research) = &web_research {
                 use crate::retrieval::research_dispatch::{WebResearchApprovalFallback, WebResearchCallOutcome};

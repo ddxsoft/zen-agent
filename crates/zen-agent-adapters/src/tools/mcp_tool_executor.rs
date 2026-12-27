@@ -325,11 +325,24 @@ impl ToolExecutorPort for McpToolExecutor {
             .cloned()
             .unwrap_or_else(|| "stdio".to_owned());
         let input_bytes = request.input_json.len();
-        let is_mutation = request
+        let is_remote_mutation = request.context.sandbox_profile.name == "EXTERNAL_MUTATION";
+        let is_stdio_mutation = request
             .context
             .sandbox_profile
             .allows(SandboxCapability::FilesystemWrite);
-        let (preview, input_json) = if is_mutation {
+        let (preview, input_json) = if is_remote_mutation {
+            if !matches!(transport.as_str(), "http" | "sse")
+                || request.backend != Some(ToolBackend::Mcp)
+            {
+                return Err(anyhow!("mcp.tool.remote_mutation_requires_http_or_sse"));
+            }
+            let input_obj = parse_json_object(&request.input_json)?;
+            if input_obj.contains_key(MCP_PREVIEW_FIELD) {
+                return Err(anyhow!("mcp.tool.preview_insufficient"));
+            }
+            let preview = build_mcp_mutation_preview(&request.input_json)?;
+            (Some(preview), request.input_json)
+        } else if is_stdio_mutation {
             enforce_mcp_mutation_transport(request.backend, &transport)?;
             let (preview, input_json) = validate_mcp_mutation_preview(&request.input_json)?;
             enforce_mcp_mutation_workspace_scope(
@@ -341,11 +354,14 @@ impl ToolExecutorPort for McpToolExecutor {
         } else {
             (None, request.input_json)
         };
-        let max_result_bytes = self
+        let server_cap = self
             .max_result_bytes_by_server_id
             .get(&server_id)
             .copied()
             .unwrap_or(DEFAULT_MCP_TOOL_MAX_RESULT_BYTES);
+        let max_result_bytes = server_cap
+            .min(request.max_result_bytes.unwrap_or(usize::MAX))
+            .max(1);
         let execution_timeout = self.tool_execution_timeout_for(&server_id);
         let result = tokio::time::timeout(
             execution_timeout,
@@ -358,6 +374,7 @@ impl ToolExecutorPort for McpToolExecutor {
         )
         .await
         .map_err(|_| anyhow!("mcp.tool.execution_timeout"))??;
+        let redacted_result_output = zen_agent_domain::redact_credential_text(&result.output_json);
         let output_json = serde_json::json!({
             "contract_kind": "mcp_tool_output",
             "backend": "mcp",
@@ -375,7 +392,7 @@ impl ToolExecutorPort for McpToolExecutor {
                 "summary_json": preview.summary_json,
                 "rollback_hint": preview.rollback_hint,
             })),
-            "output_json": result.output_json
+            "output_json": redacted_result_output
         })
         .to_string();
 

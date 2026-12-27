@@ -33,6 +33,8 @@ async fn sse_authenticates_get_and_post_and_rechecks_credentials_before_send() -
         header_ref_names: vec![],
         connect_timeout_secs: 1,
         request_timeout_secs: 1,
+        tool_execution_timeout_secs: None,
+        allow_localhost: None,
         max_response_bytes: 65536,
     };
     let pool = Arc::new(LocalCredentialPool::new(vec![CredentialDefinition::env(

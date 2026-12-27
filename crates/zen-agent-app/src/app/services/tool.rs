@@ -429,6 +429,15 @@ impl ToolRuntime for ToolService {
                             input_digest: String::new(),
                             rollback_hint: None,
                             mutation_scope: input.mcp_mutation_scope.clone(),
+                            risk_class: resolved_mcp_grant
+                                .as_ref()
+                                .and_then(|resolution| resolution.risk_class)
+                                .map(|risk| risk.as_str().to_owned())
+                                .or_else(|| input.mcp_risk_class.clone()),
+                            network_scope: resolved_mcp_grant
+                                .as_ref()
+                                .and_then(|resolution| resolution.network_scope.clone())
+                                .or_else(|| input.mcp_network_scope.clone()),
                             config_digest: resolved_mcp_grant
                                 .as_ref()
                                 .and_then(|resolution| resolution.config_digest.clone()),

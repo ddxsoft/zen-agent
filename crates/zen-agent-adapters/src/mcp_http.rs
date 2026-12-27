@@ -39,6 +39,8 @@ pub struct McpHttpServerConfig {
     pub header_bindings: Vec<McpHeaderBinding>,
     pub connect_timeout_secs: u64,
     pub request_timeout_secs: u64,
+    pub tool_execution_timeout_secs: Option<u64>,
+    pub allow_localhost: Option<bool>,
     pub max_response_bytes: u64,
 }
 #[derive(Clone)]
@@ -107,21 +109,27 @@ impl McpHttpClient {
     ) -> Result<Self> {
         let mut clients = BTreeMap::new();
         let mut indexed = BTreeMap::new();
-        let resolver = policy.dns_resolver();
         for config in configs {
+            let effective_tool_timeout = config
+                .tool_execution_timeout_secs
+                .unwrap_or(config.request_timeout_secs);
             ensure!(
                 config.connect_timeout_secs > 0
                     && config.request_timeout_secs > 0
+                    && effective_tool_timeout > 0
                     && config.max_response_bytes > 0,
                 "mcp.config.invalid_timeout_or_bound"
             );
-            validate_http_endpoint_with_policy(&config.endpoint_url, &policy)?;
+            let mut server_policy = policy.clone();
+            if let Some(allow_localhost) = config.allow_localhost {
+                server_policy.allow_loopback = policy.allow_loopback && allow_localhost;
+            }
+            validate_http_endpoint_with_policy(&config.endpoint_url, &server_policy)?;
             let client = reqwest::Client::builder()
                 .no_proxy()
                 .redirect(reqwest::redirect::Policy::none())
-                .dns_resolver(resolver.clone())
+                .dns_resolver(server_policy.dns_resolver())
                 .connect_timeout(Duration::from_secs(config.connect_timeout_secs))
-                .timeout(Duration::from_secs(config.request_timeout_secs))
                 .build()?;
             clients.insert(config.server_id.clone(), client);
             ensure!(
@@ -342,10 +350,19 @@ impl McpHttpClient {
             .next_id
             .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
             .map_err(|_| anyhow!("mcp.operator.transport.protocol_invalid"))?;
+        let config = self.config(server_id)?;
+        let rpc_timeout_secs = if method == "tools/call" {
+            config
+                .tool_execution_timeout_secs
+                .unwrap_or(config.request_timeout_secs)
+        } else {
+            config.request_timeout_secs
+        };
         let (builder, has_session_id) = self
             .request_builder(server_id, session_key, reqwest::Method::POST, method == "initialize")
             .await?;
         let mut response = builder
+            .timeout(Duration::from_secs(rpc_timeout_secs))
             .json(&build_mcp_json_rpc_request(request_id, method, params))
             .send()
             .await
