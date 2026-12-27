@@ -1909,6 +1909,7 @@ fn mutation_mcp_operator_config(
         tool_execution_timeout_secs: 30,
         max_response_bytes: 65536,
         allow_localhost: false,
+        allow_insecure_http: false,
         startup_policy: "manual".to_owned(),
         allowed_tool_name_prefixes: Vec::new(),
         allowed_tool_names: vec!["apply_patch".to_owned()],

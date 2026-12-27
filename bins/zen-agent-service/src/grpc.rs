@@ -1445,6 +1445,7 @@ impl ControlPlaneGrpc {
                     tool_execution_timeout_secs: mcp.tool_execution_timeout_secs,
                     max_response_bytes: mcp.max_response_bytes,
                     allow_localhost: mcp.allow_localhost,
+                    allow_insecure_http: mcp.allow_insecure_http,
                     startup_policy: mcp.startup_policy.clone(),
                     allowed_tool_name_prefixes: mcp.allowed_tool_name_prefixes.clone(),
                     allowed_tool_names: mcp.allowed_tool_names.clone(),

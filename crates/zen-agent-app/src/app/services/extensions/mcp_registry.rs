@@ -260,6 +260,7 @@ fn mcp_operator_config_from_registry_draft(
         tool_execution_timeout_secs: 30,
         max_response_bytes: 65_536,
         allow_localhost: false,
+        allow_insecure_http: false,
         startup_policy: "manual".to_owned(),
         allowed_tool_name_prefixes: vec![],
         allowed_tool_names,

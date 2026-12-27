@@ -239,11 +239,6 @@ fn load_one(path: &Path) -> Result<McpServerConfig> {
             "mcp operator_attest_read_only requires non-empty allowed_tool_names"
         ));
     }
-    if !read_only && !matches!(transport, McpTransport::Stdio) {
-        return Err(anyhow!(
-            "mcp.config.write_requires_stdio: mcp write mode requires stdio transport"
-        ));
-    }
     let timeout_secs = raw.timeout_secs.unwrap_or(8);
     if timeout_secs == 0 || timeout_secs > 120 {
         return Err(anyhow!("mcp timeout_secs must be between 1 and 120"));
@@ -316,22 +311,68 @@ fn load_one(path: &Path) -> Result<McpServerConfig> {
             .as_deref()
             .map(str::trim)
             .unwrap_or_default();
-        if mutation_risk_class != "write_workspace" {
-            return Err(anyhow!(
-                "mcp.config.unsupported_mutation_risk_class: mutation_risk_class must be write_workspace"
-            ));
-        }
-        let raw_mutation_scope = raw.mutation_scope.as_deref().ok_or_else(|| {
-            anyhow!(
-                "mcp.config.invalid_mutation_scope: mutation_scope is required for write mode"
-            )
-        })?;
-        let mutation_scope =
-            zen_agent_domain::normalize_mcp_mutation_scope(raw_mutation_scope).map_err(|_| {
-                anyhow!(
-                    "mcp.config.invalid_mutation_scope: mutation_scope must be a non-root relative subdirectory"
+        let (validated_risk_class, mutation_scope) = match transport {
+            McpTransport::Stdio => {
+                if mutation_risk_class != "write_workspace" {
+                    return Err(anyhow!(
+                        "mcp.config.unsupported_mutation_risk_class: stdio write mode requires mutation_risk_class = write_workspace"
+                    ));
+                }
+                let raw_mutation_scope = raw.mutation_scope.as_deref().ok_or_else(|| {
+                    anyhow!(
+                        "mcp.config.invalid_mutation_scope: mutation_scope is required for stdio write mode"
+                    )
+                })?;
+                let mutation_scope =
+                    zen_agent_domain::normalize_mcp_mutation_scope(raw_mutation_scope).map_err(
+                        |_| {
+                            anyhow!(
+                                "mcp.config.invalid_mutation_scope: mutation_scope must be a non-root relative subdirectory"
+                            )
+                        },
+                    )?;
+                ("write_workspace".to_owned(), Some(mutation_scope))
+            }
+            McpTransport::Http | McpTransport::Sse => {
+                if !matches!(mutation_risk_class, "write_external" | "vcs_mutation") {
+                    return Err(anyhow!(
+                        "mcp.config.unsupported_mutation_risk_class: remote write mode requires mutation_risk_class write_external or vcs_mutation"
+                    ));
+                }
+                if raw.mutation_scope.is_some() {
+                    return Err(anyhow!(
+                        "mcp.config.invalid_mutation_scope: mutation_scope must be omitted for remote http/sse write mode"
+                    ));
+                }
+                if raw.allow_insecure_http.unwrap_or(false) {
+                    return Err(anyhow!(
+                        "mcp.config.write_requires_tls: allow_insecure_http is forbidden in remote write mode"
+                    ));
+                }
+                let raw_endpoint = raw
+                    .endpoint_url
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+                    .ok_or_else(|| {
+                        anyhow!("mcp {} endpoint_url must be set", transport.as_str())
+                    })?;
+                zen_agent_domain::normalize_mcp_network_scope(
+                    raw_endpoint,
+                    raw.allow_localhost.unwrap_or(false),
                 )
-            })?;
+                .map_err(|err| {
+                    if err.to_string().contains("mcp.config.write_requires_tls") {
+                        anyhow!(
+                            "mcp.config.write_requires_tls: remote write mode requires https (or loopback http with allow_localhost = true)"
+                        )
+                    } else {
+                        anyhow!("mcp {} endpoint_url is invalid", transport.as_str())
+                    }
+                })?;
+                (mutation_risk_class.to_owned(), None)
+            }
+        };
         // TOML integers are signed. Route negatives through the same field-specific
         // range checks as zero instead of reporting a generic decode error.
         let nonnegative = |value: i64| value.max(0) as u64;
@@ -365,8 +406,8 @@ fn load_one(path: &Path) -> Result<McpServerConfig> {
         }
         (
             allowed_mutation_tools,
-            Some("write_workspace".to_owned()),
-            Some(mutation_scope),
+            Some(validated_risk_class),
+            mutation_scope,
             mutation_grant_ttl_secs,
             mutation_max_input_bytes,
             mutation_max_output_bytes,
@@ -627,7 +668,9 @@ fn validate_header_bindings(
 }
 
 fn classify_config_error(message: &str) -> &'static str {
-    if message.contains("mcp.config.mutation_fields_require_write_mode") {
+    if message.contains("mcp.config.write_requires_tls") {
+        "mcp.config.write_requires_tls"
+    } else if message.contains("mcp.config.mutation_fields_require_write_mode") {
         "mcp.config.mutation_fields_require_write_mode"
     } else if message.contains("mcp.config.write_requires_stdio") {
         "mcp.config.write_requires_stdio"
@@ -725,26 +768,28 @@ fn validate_remote_endpoint(
         .map(str::trim)
         .filter(|value| !value.is_empty())
         .ok_or_else(|| anyhow!("mcp {transport} endpoint_url must be set"))?;
-    let (scheme, rest) = endpoint_url
-        .split_once("://")
-        .ok_or_else(|| anyhow!("mcp {transport} endpoint_url must include scheme"))?;
+    let parsed = url::Url::parse(endpoint_url)
+        .map_err(|_| anyhow!("mcp {transport} endpoint_url is invalid"))?;
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err(anyhow!(
+            "mcp {transport} endpoint_url must not include userinfo"
+        ));
+    }
+    let scheme = parsed.scheme();
     if scheme != "https" && scheme != "http" {
         return Err(anyhow!("mcp {transport} endpoint_url scheme is invalid"));
     }
-    let authority = rest.split('/').next().unwrap_or_default();
-    let host = authority
-        .rsplit('@')
-        .next()
-        .unwrap_or(authority)
-        .split(':')
-        .next()
-        .unwrap_or_default()
-        .trim_matches(['[', ']']);
-    if host.is_empty() {
+    let Some(host) = parsed.host() else {
         return Err(anyhow!("mcp {transport} endpoint_url host is invalid"));
-    }
-    let localhost =
-        matches!(host, "localhost" | "127.0.0.1" | "::1") || host.ends_with(".localhost");
+    };
+    let localhost = match host {
+        url::Host::Domain(domain) => {
+            domain.eq_ignore_ascii_case("localhost")
+                || domain.to_ascii_lowercase().ends_with(".localhost")
+        }
+        url::Host::Ipv4(ip) => ip.is_loopback(),
+        url::Host::Ipv6(ip) => ip.is_loopback(),
+    };
     if localhost && !allow_localhost {
         return Err(anyhow!(
             "mcp {transport} endpoint_url localhost is denied unless allow_localhost is true"

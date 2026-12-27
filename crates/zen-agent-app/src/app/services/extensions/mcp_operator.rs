@@ -1233,6 +1233,7 @@ impl ExtensionService {
             tool_execution_timeout_secs: config.tool_execution_timeout_secs,
             max_response_bytes: config.max_response_bytes,
             allow_localhost: config.allow_localhost,
+            allow_insecure_http: config.allow_insecure_http,
             startup_policy: config.startup_policy.clone(),
             allowed_tool_name_prefixes: config.allowed_tool_name_prefixes.clone(),
             allowed_tool_names: config.allowed_tool_names.clone(),

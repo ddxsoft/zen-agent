@@ -995,7 +995,111 @@ command = "node"
 }
 
 #[test]
-fn mcp_config_loader_rejects_write_mode_for_remote_transports() -> Result<()> {
+fn mcp_config_loader_validates_remote_write_tls_origin_risk_and_scope_matrix() -> Result<()> {
+    // 1. Valid http + write_external + https endpoint (no mutation_scope)
+    let valid_http = r#"
+server_id = "github_remote"
+display_name = "GitHub Remote"
+transport = "http"
+endpoint_url = "https://mcp.example.com/rpc"
+read_only = false
+allowed_tool_names = ["list_issues", "create_issue"]
+allowed_mutation_tools = ["create_issue"]
+mutation_risk_class = "write_external"
+"#;
+    let dir = tempfile::tempdir()?;
+    let mcp_dir = dir.path().join(".zen-agent").join("mcp");
+    std::fs::create_dir_all(&mcp_dir)?;
+    std::fs::write(mcp_dir.join("github_remote.toml"), valid_http)?;
+    let report = load_mcp_server_configs_from_dir(&mcp_dir)?;
+    assert!(report.errors.is_empty(), "unexpected errors: {:?}", report.errors);
+    assert_eq!(report.configs.len(), 1);
+    assert_eq!(
+        report.configs[0].mutation_risk_class.as_deref(),
+        Some("write_external")
+    );
+    assert_eq!(report.configs[0].mutation_scope, None);
+
+    // 2. Valid sse + vcs_mutation + IPv6 loopback http://[::1]:8080/sse + allow_localhost = true
+    let valid_sse_loopback = r#"
+server_id = "vcs_remote"
+display_name = "VCS Remote"
+transport = "sse"
+endpoint_url = "http://[::1]:8080/sse"
+allow_localhost = true
+read_only = false
+allowed_tool_names = ["list_prs", "merge_pr"]
+allowed_mutation_tools = ["merge_pr"]
+mutation_risk_class = "vcs_mutation"
+"#;
+    let dir2 = tempfile::tempdir()?;
+    let mcp_dir2 = dir2.path().join(".zen-agent").join("mcp");
+    std::fs::create_dir_all(&mcp_dir2)?;
+    std::fs::write(mcp_dir2.join("vcs_remote.toml"), valid_sse_loopback)?;
+    let report2 = load_mcp_server_configs_from_dir(&mcp_dir2)?;
+    assert!(
+        report2.errors.is_empty(),
+        "unexpected errors: {:?}",
+        report2.errors
+    );
+    assert_eq!(report2.configs.len(), 1);
+    assert_eq!(
+        report2.configs[0].mutation_risk_class.as_deref(),
+        Some("vcs_mutation")
+    );
+
+    // 3. Rejects write mode with allow_insecure_http = true -> mcp.config.write_requires_tls
+    for transport in ["http", "sse"] {
+        let toml = format!(
+            r#"
+server_id = "remote_writer"
+transport = "{transport}"
+endpoint_url = "https://mcp.example.com/rpc"
+allow_insecure_http = true
+read_only = false
+allowed_tool_names = ["create_issue"]
+allowed_mutation_tools = ["create_issue"]
+mutation_risk_class = "write_external"
+"#
+        );
+        assert_single_config_error(&toml, "mcp.config.write_requires_tls")?;
+    }
+
+    // 4. Rejects plain http loopback when allow_localhost = false -> mcp.config.write_requires_tls
+    for transport in ["http", "sse"] {
+        let toml = format!(
+            r#"
+server_id = "remote_writer"
+transport = "{transport}"
+endpoint_url = "http://127.0.0.1:8080/mcp"
+allow_localhost = false
+read_only = false
+allowed_tool_names = ["create_issue"]
+allowed_mutation_tools = ["create_issue"]
+mutation_risk_class = "write_external"
+"#
+        );
+        assert_single_config_error(&toml, "mcp.config.write_requires_tls")?;
+    }
+
+    // 5. Rejects plain http non-loopback even when allow_localhost = true -> mcp.config.write_requires_tls
+    for transport in ["http", "sse"] {
+        let toml = format!(
+            r#"
+server_id = "remote_writer"
+transport = "{transport}"
+endpoint_url = "http://example.com/mcp"
+allow_localhost = true
+read_only = false
+allowed_tool_names = ["create_issue"]
+allowed_mutation_tools = ["create_issue"]
+mutation_risk_class = "write_external"
+"#
+        );
+        assert_single_config_error(&toml, "mcp.config.write_requires_tls")?;
+    }
+
+    // 6. Rejects remote write_workspace -> mcp.config.unsupported_mutation_risk_class
     for transport in ["http", "sse"] {
         let toml = format!(
             r#"
@@ -1006,11 +1110,47 @@ read_only = false
 allowed_tool_names = ["write_doc"]
 allowed_mutation_tools = ["write_doc"]
 mutation_risk_class = "write_workspace"
+"#
+        );
+        assert_single_config_error(&toml, "mcp.config.unsupported_mutation_risk_class")?;
+    }
+
+    // 7. Rejects stdio write_external -> mcp.config.unsupported_mutation_risk_class
+    let stdio_external = valid_write_config_toml("").replace(
+        "mutation_risk_class = \"write_workspace\"",
+        "mutation_risk_class = \"write_external\"",
+    );
+    assert_single_config_error(&stdio_external, "mcp.config.unsupported_mutation_risk_class")?;
+
+    // 8. Rejects remote write with mutation_scope set -> mcp.config.invalid_mutation_scope
+    for transport in ["http", "sse"] {
+        let toml = format!(
+            r#"
+server_id = "remote_writer"
+transport = "{transport}"
+endpoint_url = "https://mcp.example.test/rpc"
+read_only = false
+allowed_tool_names = ["create_issue"]
+allowed_mutation_tools = ["create_issue"]
+mutation_risk_class = "write_external"
 mutation_scope = "docs/out"
 "#
         );
-        assert_single_config_error(&toml, "mcp.config.write_requires_stdio")?;
+        assert_single_config_error(&toml, "mcp.config.invalid_mutation_scope")?;
     }
+
+    // 9. Rejects URL with userinfo
+    let userinfo = r#"
+server_id = "remote_writer"
+transport = "http"
+endpoint_url = "https://user:pass@mcp.example.com/rpc"
+read_only = false
+allowed_tool_names = ["create_issue"]
+allowed_mutation_tools = ["create_issue"]
+mutation_risk_class = "write_external"
+"#;
+    assert_single_config_error(userinfo, "mcp.transport.endpoint.invalid")?;
+
     Ok(())
 }
 

@@ -34,6 +34,7 @@ pub struct McpOperatorConfigInput {
     pub tool_execution_timeout_secs: u64,
     pub max_response_bytes: u64,
     pub allow_localhost: bool,
+    pub allow_insecure_http: bool,
     pub startup_policy: String,
     pub allowed_tool_name_prefixes: Vec<String>,
     pub allowed_tool_names: Vec<String>,
@@ -74,6 +75,7 @@ impl Default for McpOperatorConfigInput {
             tool_execution_timeout_secs: 0,
             max_response_bytes: 1_048_576,
             allow_localhost: false,
+            allow_insecure_http: false,
             startup_policy: String::new(),
             allowed_tool_name_prefixes: Vec::new(),
             allowed_tool_names: Vec::new(),
@@ -173,6 +175,7 @@ pub fn digest_mcp_config(config: &McpOperatorConfigInput) -> String {
         "tool_execution_timeout_secs": config.tool_execution_timeout_secs,
         "max_response_bytes": config.max_response_bytes,
         "allow_localhost": config.allow_localhost,
+        "allow_insecure_http": config.allow_insecure_http,
         "startup_policy": config.startup_policy,
         "allowed_tool_name_prefixes": config.allowed_tool_name_prefixes,
         "allowed_tool_names": config.allowed_tool_names,
@@ -484,6 +487,9 @@ mod tests {
             }),
             Box::new(|config| {
                 config.mutation_max_output_bytes = 65_536;
+            }),
+            Box::new(|config| {
+                config.allow_insecure_http = true;
             }),
         ];
         for mutate in mutations {
