@@ -35,6 +35,56 @@ pub mod static_assets;
 #[cfg(test)]
 pub(crate) mod test_support;
 
+/// Authoritative single source of truth for all 42 paths / 44 operations
+/// exposed under `/api/workbench/v1/*`. Verified 1:1 against
+/// `docs/contracts/workbench-v1.openapi.json` by `workbench_openapi_parity_test`.
+pub const WORKBENCH_V1_OPERATIONS: &[(&str, &str)] = &[
+    ("GET", "/api/workbench/v1/capabilities"),
+    ("GET", "/api/workbench/v1/sessions"),
+    ("POST", "/api/workbench/v1/sessions"),
+    ("GET", "/api/workbench/v1/sessions/:id"),
+    ("GET", "/api/workbench/v1/sessions/:id/transcript"),
+    ("POST", "/api/workbench/v1/sessions/:id/turns"),
+    ("POST", "/api/workbench/v1/sessions/:id/turns/:turn_id/cancel"),
+    ("POST", "/api/workbench/v1/sessions/:id/interrupt"),
+    ("PUT", "/api/workbench/v1/sessions/:id/plan-mode"),
+    ("GET", "/api/workbench/v1/sessions/:id/events"),
+    ("GET", "/api/workbench/v1/sessions/:id/approvals"),
+    ("GET", "/api/workbench/v1/approvals/:approval_id"),
+    ("GET", "/api/workbench/v1/approvals/remembered"),
+    ("DELETE", "/api/workbench/v1/approvals/remembered/:id"),
+    ("POST", "/api/workbench/v1/approvals/:approval_id/respond"),
+    ("GET", "/api/workbench/v1/sessions/:id/interaction"),
+    ("POST", "/api/workbench/v1/sessions/:id/interaction/:interaction_id/resolve"),
+    ("GET", "/api/workbench/v1/skills/catalog"),
+    ("GET", "/api/workbench/v1/sessions/:id/skills"),
+    ("POST", "/api/workbench/v1/sessions/:id/skills/prepare"),
+    ("POST", "/api/workbench/v1/sessions/:id/skills/confirm"),
+    ("PUT", "/api/workbench/v1/sessions/:id/skills/stage"),
+    ("DELETE", "/api/workbench/v1/sessions/:id/skills/:skill_name"),
+    ("GET", "/api/workbench/v1/mcp/servers"),
+    ("GET", "/api/workbench/v1/mcp/grants"),
+    ("GET", "/api/workbench/v1/programs"),
+    ("GET", "/api/workbench/v1/programs/runs"),
+    ("GET", "/api/workbench/v1/sessions/:id/shell-runs"),
+    ("POST", "/api/workbench/v1/sessions/:id/shell-runs/:handle_id/cancel"),
+    ("GET", "/api/workbench/v1/sessions/:id/output-artifacts/:artifact_id"),
+    ("GET", "/api/workbench/v1/ops/metrics"),
+    ("GET", "/api/workbench/v1/ops/execpolicy"),
+    ("GET", "/api/workbench/v1/provider/status"),
+    ("GET", "/api/workbench/v1/provider/models"),
+    ("PUT", "/api/workbench/v1/provider/model"),
+    ("GET", "/api/workbench/v1/provider/profiles"),
+    ("PUT", "/api/workbench/v1/provider/profile"),
+    ("GET", "/api/workbench/v1/sessions/:id/files"),
+    ("GET", "/api/workbench/v1/sessions/:id/files/content"),
+    ("GET", "/api/workbench/v1/sessions/:id/files/search"),
+    ("GET", "/api/workbench/v1/memories"),
+    ("POST", "/api/workbench/v1/memories"),
+    ("POST", "/api/workbench/v1/memories/recall"),
+    ("DELETE", "/api/workbench/v1/memories/:memory_id"),
+];
+
 #[derive(Debug, Clone)]
 pub struct WorkbenchConfig {
     pub listen_address: SocketAddr,
