@@ -94,12 +94,10 @@ fn validate_bootstrap_token(token: &str) -> Result<()> {
     Ok(())
 }
 
-/// Validates a loopback `ui_url` and 64-hex `bootstrap_token`, returning the
-/// direct non-shell `(program, argv)` pair for launching the OS browser.
-pub fn build_browser_launch_spec(
+fn build_browser_launch_spec_zeroizing(
     ui_url: &str,
     bootstrap_token: &str,
-) -> Result<(String, Vec<String>)> {
+) -> Result<(String, Vec<Zeroizing<String>>)> {
     validate_loopback_ui_url(ui_url)?;
     validate_bootstrap_token(bootstrap_token)?;
     let handoff_url = Zeroizing::new(format!("{ui_url}#zen_bootstrap={bootstrap_token}"));
@@ -109,24 +107,33 @@ pub fn build_browser_launch_spec(
         Ok((
             "rundll32.exe".to_owned(),
             vec![
-                "url.dll,FileProtocolHandler".to_owned(),
-                handoff_url.to_string(),
+                Zeroizing::new("url.dll,FileProtocolHandler".to_owned()),
+                handoff_url,
             ],
         ))
     }
     #[cfg(target_os = "macos")]
     {
-        Ok(("open".to_owned(), vec![handoff_url.to_string()]))
+        Ok(("open".to_owned(), vec![handoff_url]))
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
-        Ok(("xdg-open".to_owned(), vec![handoff_url.to_string()]))
+        Ok(("xdg-open".to_owned(), vec![handoff_url]))
     }
 }
 
+/// Validates a loopback `ui_url` and 64-hex `bootstrap_token`, returning the
+/// direct non-shell `(program, argv)` pair for launching the OS browser.
+pub fn build_browser_launch_spec(
+    ui_url: &str,
+    bootstrap_token: &str,
+) -> Result<(String, Vec<String>)> {
+    let (program, args) = build_browser_launch_spec_zeroizing(ui_url, bootstrap_token)?;
+    Ok((program, args.into_iter().map(|a| a.to_string()).collect()))
+}
+
 fn launch_browser_url(ui_url: &str, bootstrap_token: &str) -> Result<()> {
-    let (program, args) = build_browser_launch_spec(ui_url, bootstrap_token)?;
-    let args: Vec<Zeroizing<String>> = args.into_iter().map(Zeroizing::new).collect();
+    let (program, args) = build_browser_launch_spec_zeroizing(ui_url, bootstrap_token)?;
     let mut command = Command::new(&program);
     for arg in &args {
         command.arg(arg.as_str());
@@ -139,7 +146,10 @@ fn launch_browser_url(ui_url: &str, bootstrap_token: &str) -> Result<()> {
     Ok(())
 }
 
-fn read_bounded_regular(path: &Path, max_bytes: u64) -> Result<Option<(Vec<u8>, fs::Metadata)>> {
+fn read_bounded_regular(
+    path: &Path,
+    max_bytes: u64,
+) -> Result<Option<(Zeroizing<Vec<u8>>, fs::Metadata)>> {
     let metadata = match fs::symlink_metadata(path) {
         Ok(meta) => meta,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -169,7 +179,7 @@ fn read_bounded_regular(path: &Path, max_bytes: u64) -> Result<Option<(Vec<u8>, 
     if opened.len() > max_bytes {
         bail!("workbench.file_too_large");
     }
-    let mut bytes = Vec::new();
+    let mut bytes = Zeroizing::new(Vec::new());
     file.take(max_bytes + 1).read_to_end(&mut bytes)?;
     if bytes.len() as u64 > max_bytes {
         bail!("workbench.file_too_large");
@@ -286,7 +296,7 @@ fn validate_profile_for_workbench_open(profile_dir: &Path) -> Result<()> {
     else {
         bail!("workbench.not_configured: configure local_workbench.enabled=true and static_dir in service.json");
     };
-    let raw = String::from_utf8(bytes).map_err(|_| anyhow!("workbench.config_invalid"))?;
+    let raw = String::from_utf8(bytes.to_vec()).map_err(|_| anyhow!("workbench.config_invalid"))?;
     let profile: WorkbenchProfileSnippet =
         serde_json::from_str(&raw).map_err(|_| anyhow!("workbench.config_invalid"))?;
     if profile
