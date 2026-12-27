@@ -47,7 +47,7 @@ pub use lifecycle::{
 };
 pub use prepare::{prepare_stopped_docker_container, DockerPrepareControl, DockerPreparedLease};
 pub use snapshot::{
-    copy_bounded_snapshot_inputs, inspect_docker_service_root_policy, measure_snapshot_tree,
+    bounded_snapshot_digest, copy_bounded_snapshot_inputs, inspect_docker_service_root_policy, measure_snapshot_tree,
     DockerControlMount, DockerOutputCandidate, DockerOutputLimits, DockerSealedSnapshot,
     DockerSnapshotRequest, DockerSnapshotStore,
 };

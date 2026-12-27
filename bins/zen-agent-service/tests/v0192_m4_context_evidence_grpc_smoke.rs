@@ -374,6 +374,7 @@ async fn start_and_submit(endpoint: &str, prompt: &str) -> Result<String> {
     let mut client = SessionControlClient::connect(endpoint.to_owned()).await?;
     client
         .submit_prompt(SubmitPromptRequest {
+            subagent_preset: None,
             interaction_capabilities: Vec::new(),
             session_id: session_id.clone(),
             prompt_text: prompt.to_owned(),

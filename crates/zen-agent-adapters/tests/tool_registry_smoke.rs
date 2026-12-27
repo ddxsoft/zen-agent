@@ -313,6 +313,11 @@ async fn static_registry_lists_canonical_p4_m3_tools() -> Result<()> {
             "native.history.read",
             "knowledge.feedback",
             "knowledge.usage_report",
+            "native.agent.spawn",
+            "native.agent.list",
+            "native.agent.wait",
+            "native.agent.result",
+            "native.agent.cancel",
             "legacy.echo",
         ]
     );
@@ -634,12 +639,12 @@ async fn static_registry_filters_by_metadata_query_fields() -> Result<()> {
     let visible = registry
         .list_tools(ToolSpecQuery::all().with_scope(ToolScope::ModelVisible))
         .await?;
-    assert_eq!(visible.len(), 16);
+    assert_eq!(visible.len(), 21);
 
     let available = registry
         .list_tools(ToolSpecQuery::all().with_availability(ToolAvailability::Available))
         .await?;
-    assert_eq!(available.len(), 8);
+    assert_eq!(available.len(), 13);
 
     let native_backend = registry
         .list_tools(ToolSpecQuery::all().with_backend(ToolBackend::NativeBuiltin))
@@ -665,6 +670,11 @@ async fn static_registry_filters_by_metadata_query_fields() -> Result<()> {
             "native.history.read",
             "knowledge.feedback",
             "knowledge.usage_report",
+            "native.agent.spawn",
+            "native.agent.list",
+            "native.agent.wait",
+            "native.agent.result",
+            "native.agent.cancel",
         ]
     );
     Ok(())
@@ -698,6 +708,11 @@ async fn high_frequency_query_behavior_is_unchanged() -> Result<()> {
             "native.history.read",
             "knowledge.feedback",
             "knowledge.usage_report",
+            "native.agent.spawn",
+            "native.agent.list",
+            "native.agent.wait",
+            "native.agent.result",
+            "native.agent.cancel",
         ]
     );
     Ok(())
@@ -732,6 +747,11 @@ async fn static_native_and_legacy_sources_are_separate_queryable_registries() ->
             "native.history.read",
             "knowledge.feedback",
             "knowledge.usage_report",
+            "native.agent.spawn",
+            "native.agent.list",
+            "native.agent.wait",
+            "native.agent.result",
+            "native.agent.cancel",
         ]
     );
 
@@ -777,6 +797,11 @@ async fn composite_registry_merges_static_native_and_legacy_sources() -> Result<
             "native.history.read",
             "knowledge.feedback",
             "knowledge.usage_report",
+            "native.agent.spawn",
+            "native.agent.list",
+            "native.agent.wait",
+            "native.agent.result",
+            "native.agent.cancel",
             "legacy.echo",
         ]
     );
@@ -832,6 +857,11 @@ async fn composite_registry_preserves_metadata_query_behavior() -> Result<()> {
             "native.history.read",
             "knowledge.feedback",
             "knowledge.usage_report",
+            "native.agent.spawn",
+            "native.agent.list",
+            "native.agent.wait",
+            "native.agent.result",
+            "native.agent.cancel",
         ]
     );
     Ok(())
@@ -931,7 +961,8 @@ async fn composite_registry_merges_mcp_source_with_static_sources() -> Result<()
 
     let tools = registry.list_tools(ToolSpecQuery::all()).await?;
 
-    assert_eq!(tools.len(), 17);
+    let base = StaticToolRegistry::for_v0_6_2_m2_with_mcp_sources(vec![]);
+    assert_eq!(tools.len(), base.list_tools(ToolSpecQuery::all()).await?.len() + 1);
     assert!(tools.iter().any(|tool| tool.name == "mcp.docs.search_docs"));
     assert!(registry.list_conflicts().await?.is_empty());
     Ok(())

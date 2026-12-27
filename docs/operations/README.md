@@ -2,6 +2,10 @@
 
 当前源码版本为 `0.32.0`。个人版使用 Docker 运行 stdio MCP 写工具时，请先配置可写子目录并运行 `zen mcp check <server_id>`。服务端和客户端应从同一提交构建。[MCP 写入配置与审批说明](../superpowers/specs/2026-12-23-v0.32.0-mcp-stdio-write-governance-design.md)
 
+写工具的 Linux 工作负载包（含清单和依赖）须在 1 MiB 以内。若检查返回 `mcp.stdio.snapshot_too_large`，请移除调试符号及无关文件，更新清单中的文件摘要后重试。该限制独立于单次工具调用的输入输出额度。
+
+升级后，旧版审批摘要不再匹配，请重新审批。已有 `single_use` 授权只能单次使用，Workbench 也只允许单次写入。新写调用的 `tool_calls.input_json` 仅保存参数摘要，升级不会清理历史记录。
+
 | 使用场景 | 运行入口 | 配置 |
 | --- | --- | --- |
 | 自己在 Windows、macOS 或 Linux 上运行 | `zen-personal` 本地服务 + `zen` CLI/TUI，可加 `zen-agent-acp` | 工作区下的 `.zen-agent/`，`auth.mode = "local_dev_single_user"` |

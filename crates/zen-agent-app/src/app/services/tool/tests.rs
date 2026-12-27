@@ -1338,6 +1338,7 @@ async fn mcp_grant_replay_verification_fails_closed_on_drift_and_expiry() -> any
             &grant_digest,
             Some(&approval_digest),
             Some("docs/out"),
+            Some(zen_agent_domain::ApprovalScope::Session),
         )
         .await?;
     let changed_args = r#"{"path":"docs/out/b.md","content":"b"}"#;
@@ -1348,10 +1349,55 @@ async fn mcp_grant_replay_verification_fails_closed_on_drift_and_expiry() -> any
             &grant_digest,
             Some(&approval_digest),
             Some("docs/out"),
+            Some(zen_agent_domain::ApprovalScope::Session),
         )
         .await
         .expect_err("changed arguments must fail replay binding verification");
     assert!(error.to_string().contains("mcp.tool.grant_stale"), "{error}");
+
+    let mut restricted = serde_json::to_value(&grant)?;
+    restricted["approval_mode"] = serde_json::json!("single_use");
+    store
+        .upsert_mcp_tool_grant(serde_json::from_value(restricted)?)
+        .await?;
+    let error = tool_service
+        .verify_approved_mcp_grant_replay(
+            "mcp.writer.write_doc",
+            input,
+            &grant_digest,
+            Some(&approval_digest),
+            Some("docs/out"),
+            Some(zen_agent_domain::ApprovalScope::Once),
+        )
+        .await
+        .expect_err("single_use must invalidate an earlier once_or_session approval");
+    assert!(error.to_string().contains("mcp.tool.grant_stale"), "{error}");
+
+    let single = tool_service
+        .resolve_mcp_mutation_grant_resolution("mcp.writer.write_doc", input)
+        .await?;
+    assert!(single.verified, "{:?}", single.reason);
+    for scope in [
+        zen_agent_domain::ApprovalScope::Once,
+        zen_agent_domain::ApprovalScope::Session,
+    ] {
+        let replay = tool_service
+            .verify_approved_mcp_grant_replay(
+                "mcp.writer.write_doc",
+                input,
+                single.mcp_grant_binding_digest.as_deref().unwrap(),
+                single.mcp_approval_binding_digest.as_deref(),
+                Some("docs/out"),
+                Some(scope),
+            )
+            .await;
+        if scope == zen_agent_domain::ApprovalScope::Once {
+            replay?;
+        } else {
+            let error = replay.expect_err("single_use must reject Session even with fresh digests");
+            assert!(error.to_string().contains("mcp.tool.grant_stale"), "{error}");
+        }
+    }
 
     let changed_grant = grant
         .clone()
@@ -1364,6 +1410,7 @@ async fn mcp_grant_replay_verification_fails_closed_on_drift_and_expiry() -> any
             &grant_digest,
             Some(&approval_digest),
             Some("docs/out"),
+            Some(zen_agent_domain::ApprovalScope::Session),
         )
         .await
         .expect_err("changed config digest must fail replay grant verification");
@@ -1395,6 +1442,7 @@ async fn mcp_grant_replay_verification_fails_closed_on_drift_and_expiry() -> any
             &grant_digest,
             Some(&approval_digest),
             Some("docs/out"),
+            Some(zen_agent_domain::ApprovalScope::Session),
         )
         .await
         .expect_err("expired grant must fail replay verification");

@@ -23,6 +23,7 @@ use zen_agent_domain::{
 };
 use zen_agent_ports::{
     ApprovalAuthorityStorePort, ExternalSourceTrustPolicyStorePort, SandboxRuntimePort,
+    ToolCallStorePort,
 };
 
 const SERVER_ID: &str = "writer";
@@ -759,6 +760,20 @@ async fn v0320_stdio_write_once_happy_path_mounts_approves_redacts_and_audits() 
         .iter()
         .find(|call| call.tool_name == "mcp.writer.write_doc")
         .context("write tool call persisted")?;
+    let stored = harness
+        .store
+        .get_tool_call(&zen_agent_domain::ToolCallId(uuid::Uuid::parse_str(
+            &completed.tool_call_id,
+        )?))
+        .await?
+        .context("stored write call")?;
+    assert!(!stored.input_json.contains(SECRET_OUTPUT));
+    assert!(!stored.input_json.contains("hello"));
+    let preview = zen_agent_adapters::build_mcp_mutation_preview(&input.to_string())?;
+    assert_eq!(
+        serde_json::from_str::<Value>(&stored.input_json)?,
+        json!({"input_digest": preview.input_digest})
+    );
     let output = completed.output_json.as_deref().unwrap_or_default();
     assert!(output.contains("untrusted_external_tool_output"), "{output}");
     assert!(!output.contains(SECRET_OUTPUT), "secret leaked: {output}");
@@ -787,6 +802,94 @@ async fn v0320_stdio_write_once_happy_path_mounts_approves_redacts_and_audits() 
     let _ = &harness.dir;
     let _ = harness.workspace;
     let _ = harness.store;
+    Ok(())
+}
+
+#[tokio::test]
+async fn v0320_invisible_mcp_call_keeps_only_input_digest() -> Result<()> {
+    use zen_agent_domain::{
+        ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult, ModelMessage,
+        ModelMessageRole, ModelToolCall, TaskId,
+    };
+
+    #[derive(Clone)]
+    struct InvisibleToolModel;
+
+    #[async_trait]
+    impl zen_agent_ports::ChatModelPort for InvisibleToolModel {
+        async fn complete(&self, request: ChatCompletionRequest) -> Result<ChatCompletionResult> {
+            let outcome = if request
+                .messages
+                .last()
+                .is_some_and(|m| m.role == ModelMessageRole::Tool)
+            {
+                ChatCompletionOutcome::FinalAssistantMessage {
+                    assistant_message: ModelMessage::assistant("done"),
+                }
+            } else {
+                ChatCompletionOutcome::ToolCalls {
+                    tool_calls: vec![ModelToolCall {
+                        tool_call_id: uuid::Uuid::new_v4().to_string(),
+                        tool_name: "mcp.writer.write_doc".into(),
+                        arguments_json: json!({"content": SECRET_OUTPUT}).to_string(),
+                    }],
+                }
+            };
+            Ok(ChatCompletionResult { outcome })
+        }
+    }
+
+    let runtime = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_with_chat_model(InvisibleToolModel)
+        .await?;
+    let session = runtime.app.session().start_session().await?;
+    let result = runtime
+        .app
+        .session()
+        .submit_prompt(session.session_id, "try writing".into())
+        .await?;
+    let store = SqliteRuntimeStateStore::connect(&runtime.database_url).await?;
+    let calls = store
+        .list_task_tool_calls(&TaskId(uuid::Uuid::parse_str(&result.task_id)?))
+        .await?;
+    assert_eq!(calls.len(), 1);
+    assert!(calls[0]
+        .output_json
+        .as_deref()
+        .unwrap_or_default()
+        .contains("unknown_or_invisible_tool"));
+    let preview = zen_agent_adapters::build_mcp_mutation_preview(
+        &json!({"content": SECRET_OUTPUT}).to_string(),
+    )?;
+    assert_eq!(
+        serde_json::from_str::<Value>(&calls[0].input_json)?,
+        json!({"input_digest": preview.input_digest})
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn v0320_mixed_server_reads_without_mutation_approval() -> Result<()> {
+    let runtime = ScriptedDockerRuntime::new();
+    let fixture = harness(write_config(""), false, runtime.clone()).await?;
+    let app = &fixture.app;
+    app.diagnostics()
+        .check_mcp_server_for_operator(SERVER_ID)
+        .await?;
+    let started = app.session().start_session().await?;
+    connect_writer(app, &started.session_id).await?;
+    let input = json!({"path": "docs/out/a.md"});
+    let read = submit_local(
+        app,
+        &started.session_id,
+        format!("tool:{SERVER_TOOL_PREFIX}read_doc {input}"),
+    )
+    .await?;
+    assert!(read.approval_request_id.is_none());
+    let calls = runtime.tool_calls();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].raw_name, "read_doc");
+    assert_eq!(calls[0].arguments, input);
     Ok(())
 }
 
@@ -833,6 +936,16 @@ async fn v0320_stdio_write_session_reuses_same_tool_and_keeps_other_or_destructi
     assert_eq!(calls.len(), 2, "second call must execute without a prompt");
     assert_eq!(calls[1].raw_name, "write_doc");
     assert_eq!(calls[1].arguments, second_input);
+    let stored = harness
+        .store
+        .list_task_tool_calls(&zen_agent_domain::TaskId(uuid::Uuid::parse_str(&second.task_id)?))
+        .await?;
+    assert_eq!(stored.len(), 1);
+    let preview = zen_agent_adapters::build_mcp_mutation_preview(&second_input.to_string())?;
+    assert_eq!(
+        serde_json::from_str::<Value>(&stored[0].input_json)?,
+        json!({"input_digest": preview.input_digest})
+    );
 
     let edit = submit_local(
         app,

@@ -133,7 +133,13 @@ impl ToolService {
                 task_id: executing_task.task_id.clone(),
                 session_id: session.session_id.clone(),
                 tool_name: model_tool_call.tool_name.clone(),
-                input_json: model_tool_call.arguments_json.clone(),
+                input_json: if model_tool_call.tool_name.starts_with("mcp.")
+                    || model_tool_call.tool_name.starts_with("mcp__")
+                {
+                    super::mcp_stored_input(&model_tool_call.arguments_json)
+                } else {
+                    model_tool_call.arguments_json
+                },
                 lifecycle_state: ToolCallLifecycleState::Requested,
                 output_json: None,
                 created_at: now,

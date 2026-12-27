@@ -25,11 +25,9 @@ pub(crate) mod shared_handle_cache;
 mod shared {
     pub(crate) use crate::shared_handle_cache as handle_cache;
 }
-mod retrieval {
-    pub(crate) mod guard {
-        pub use zen_agent_app::retrieval_test_support::RetrievalContentGuard;
-    }
-}
+#[path = "support/v0223_history_context.rs"]
+mod history_context;
+pub(crate) use history_context::{app, retrieval};
 
 use anyhow::Result;
 use history_access::HistoryAccessService;

@@ -1488,6 +1488,7 @@ mod pending_output_process_tests {
             mcp_grant_binding_digest: None,
             mcp_mutation_scope: None,
             mcp_grant_expires_at: None,
+            mcp_grant_allows_session: false,
             sealed_binding: None,
             mcp_preview_summary_json: None,
             mcp_input_digest: None,

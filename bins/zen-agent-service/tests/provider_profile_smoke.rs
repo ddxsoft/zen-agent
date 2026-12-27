@@ -88,6 +88,7 @@ async fn switched_model_is_reflected_in_model_call_started_event() -> Result<()>
         .into_inner();
     let _ = session
         .submit_prompt(SubmitPromptRequest {
+            subagent_preset: None,
             interaction_capabilities: Vec::new(),
             session_id: started.session_id.clone(),
             prompt_text: "hello".to_owned(),
@@ -149,6 +150,7 @@ async fn unsupported_capability_is_classified_in_diagnostics() -> Result<()> {
         .into_inner();
     let error = session
         .submit_prompt(SubmitPromptRequest {
+            subagent_preset: None,
             interaction_capabilities: Vec::new(),
             session_id: started.session_id.clone(),
             prompt_text: "hello unsupported".to_owned(),
@@ -442,6 +444,7 @@ async fn anthropic_provider_profile_switch_builds_runtime_model() -> Result<()> 
         .into_inner();
     let reply = session
         .submit_prompt(SubmitPromptRequest {
+            subagent_preset: None,
             interaction_capabilities: Vec::new(),
             session_id: started.session_id.clone(),
             prompt_text: "service hello".to_owned(),

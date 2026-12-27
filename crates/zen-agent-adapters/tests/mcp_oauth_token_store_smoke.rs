@@ -142,6 +142,9 @@ async fn unavailable_protected_backend_fails_closed_without_secret_text() -> Res
 async fn unavailable_backend_leaves_no_sqlite_authorization_or_token_trace() -> Result<()> {
     let db_url = temp_sqlite_database_url("mcp-oauth-token-unavailable");
     let _sqlite = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let pool = sqlx::SqlitePool::connect(&db_url).await?;
+    let tables = "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name";
+    let before: Vec<String> = sqlx::query_scalar(tables).fetch_all(&pool).await?;
     let store = McpOAuthProtectedTokenStore::new(UnavailableBackend::default());
     let binding = sample_binding(CONFIG_DIGEST)?;
 
@@ -161,7 +164,6 @@ async fn unavailable_backend_leaves_no_sqlite_authorization_or_token_trace() -> 
     assert!(!rendered.contains("ACCESS_TOKEN_FINAL_SENTINEL"));
     assert!(!rendered.contains("REFRESH_TOKEN_FINAL_SENTINEL"));
 
-    let pool = sqlx::SqlitePool::connect(&db_url).await?;
     let authorization_rows: i64 =
         sqlx::query("SELECT COUNT(*) AS count FROM mcp_oauth_authorizations")
             .fetch_one(&pool)
@@ -169,14 +171,21 @@ async fn unavailable_backend_leaves_no_sqlite_authorization_or_token_trace() -> 
             .get("count");
     assert_eq!(authorization_rows, 0);
 
-    let table_names: Vec<String> =
-        sqlx::query("SELECT name FROM sqlite_master WHERE type = 'table'")
-            .fetch_all(&pool)
-            .await?
-            .into_iter()
-            .map(|row| row.get("name"))
-            .collect();
-    assert!(!table_names.iter().any(|name| name.contains("token")));
+    // Team accounting and API tokens have their own tables in the shared schema.
+    let after: Vec<String> = sqlx::query_scalar(tables).fetch_all(&pool).await?;
+    assert_eq!(before, after);
+    assert!(!after.iter().any(|name| name.starts_with("mcp_") && name.contains("token")));
+    let path = db_url.strip_prefix("sqlite://").unwrap();
+    for suffix in ["", "-wal", "-journal"] {
+        let file = format!("{path}{suffix}");
+        if !std::path::Path::new(&file).try_exists()? {
+            continue;
+        }
+        let bytes = std::fs::read(file)?;
+        for secret in ["ACCESS_TOKEN_FINAL_SENTINEL", "REFRESH_TOKEN_FINAL_SENTINEL"] {
+            assert!(!bytes.windows(secret.len()).any(|window| window == secret.as_bytes()));
+        }
+    }
     Ok(())
 }
 

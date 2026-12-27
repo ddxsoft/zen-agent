@@ -1234,6 +1234,17 @@ fn digest_records(records: &[TreeRecord]) -> Result<SecurityDigest, SandboxRunti
     security_digest_bytes(hasher.finalize().as_slice())
 }
 
+/// Returns None when the tree exceeds the byte budget. Invalid resources
+/// remain errors, including files that change while being read.
+pub fn bounded_snapshot_digest(
+    root: &Path,
+    max_bytes: u64,
+) -> Result<Option<SecurityDigest>, SandboxRuntimeError> {
+    try_directory_digest(root, 10_000, max_bytes)?
+        .map(|(records, _, _)| digest_records(&records))
+        .transpose()
+}
+
 pub fn measure_snapshot_tree(
     root: &Path,
 ) -> Result<(SecurityDigest, u64, u64), SandboxRuntimeError> {
@@ -1461,6 +1472,14 @@ fn copy_directory_digest_only(
     max_entries: u64,
     max_bytes: u64,
 ) -> Result<(Vec<TreeRecord>, u64, u64), SandboxRuntimeError> {
+    try_directory_digest(root, max_entries, max_bytes)?.ok_or_else(resource_changed)
+}
+
+fn try_directory_digest(
+    root: &Path,
+    max_entries: u64,
+    max_bytes: u64,
+) -> Result<Option<(Vec<TreeRecord>, u64, u64)>, SandboxRuntimeError> {
     let mut pending = vec![(root.to_path_buf(), PathBuf::new())];
     let mut records = Vec::new();
     let mut bytes = 0_u64;
@@ -1485,6 +1504,9 @@ fn copy_directory_digest_only(
                 pending.push((child.path(), relative));
             } else if metadata.is_file() {
                 let remaining = max_bytes.checked_sub(bytes).ok_or_else(resource_changed)?;
+                if metadata.len() > remaining {
+                    return Ok(None);
+                }
                 let (digest, size) = digest_file(&child.path(), remaining)?;
                 bytes = bytes.checked_add(size).ok_or_else(resource_changed)?;
                 records.push(TreeRecord::File(relative, size, digest));
@@ -1494,7 +1516,7 @@ fn copy_directory_digest_only(
         }
     }
     records.sort_by(|left, right| snapshot_record_key(left).cmp(&snapshot_record_key(right)));
-    Ok((records, bytes, entries))
+    Ok(Some((records, bytes, entries)))
 }
 
 fn digest_file(path: &Path, max_bytes: u64) -> Result<(SecurityDigest, u64), SandboxRuntimeError> {

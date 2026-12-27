@@ -7,7 +7,8 @@ param(
     [Parameter(Mandatory)][ValidatePattern('^[^@\s]+@sha256:[0-9a-f]{64}$')][string]$Image,
     [Parameter(Mandatory)][string]$ImageIdentityManifest,
     [Parameter(Mandatory)][string]$FixtureBinary,
-    [Parameter(Mandatory)][string]$EvidenceDirectory
+    [Parameter(Mandatory)][string]$EvidenceDirectory,
+    [switch]$WriteTest
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -63,15 +64,20 @@ $env:ZEN_AGENT_M6_CLI_VERSIONS = (@($version.Client.Version, $version.Server.Ver
 foreach ($name in @('DOCKER_HOST','DOCKER_CONTEXT','DOCKER_CONFIG','DOCKER_CERT_PATH','DOCKER_TLS_VERIFY','DOCKER_API_VERSION','DOCKER_CLI_PLUGIN_EXTRA_DIRS','DOCKER_AUTH_CONFIG','DOCKER_CONTENT_TRUST','DOCKER_CONTENT_TRUST_SERVER','DOCKER_CUSTOM_HEADERS','DOCKER_DEFAULT_PLATFORM','HTTP_PROXY','HTTPS_PROXY','ALL_PROXY','NO_PROXY','http_proxy','https_proxy','all_proxy','no_proxy')) {
     Remove-Item -LiteralPath "Env:$name" -ErrorAction SilentlyContinue
 }
+$testName = if ($WriteTest) { 'mcp_stdio_docker_write_product_live' } else { 'mcp_stdio_docker_product_live' }
 Push-Location $repo
 try {
     # Production control calls repeatedly hash the CLI and pipe-server binaries.
     # Optimize the hash implementation in this debug test; retain every identity check.
-    & cargo test --config 'profile.test.package.sha2.opt-level=3' -p zen-agent-service --test v0200_m6_product_approval_live mcp_stdio_docker_product_live -- --ignored --exact --nocapture *> (Join-Path $evidenceRoot 'product.log')
+    & cargo test --config 'profile.test.package.sha2.opt-level=3' -p zen-agent-service --test v0200_m6_product_approval_live $testName -- --ignored --exact --nocapture *> (Join-Path $evidenceRoot 'product.log')
     $testExitCode = $LASTEXITCODE
+    if ($testExitCode -eq 0 -and -not (Select-String -LiteralPath (Join-Path $evidenceRoot 'product.log') -SimpleMatch 'test result: ok. 1 passed' -Quiet)) {
+        $testExitCode = 1
+    }
 } finally { Pop-Location }
 $report = [ordered]@{
     schema_revision = 'mcp-stdio-docker-development-v1'
+    test_name = $testName
     status = if ($testExitCode -eq 0) { 'DEV_PASS' } else { 'FAILED' }
     release_ready = $false
     image = $Image

@@ -56,6 +56,14 @@ use super::admission_gate::{
     McpMutationExecutionAuditContext,
 };
 
+fn mcp_stored_input(input_json: &str) -> String {
+    // Invisible tools can have malformed arguments. Never fall back to storing the payload.
+    let digest = zen_agent_adapters::build_mcp_mutation_preview(input_json)
+        .ok()
+        .map(|preview| preview.input_digest);
+    serde_json::json!({ "input_digest": digest }).to_string()
+}
+
 impl ToolService {
     pub(crate) async fn execute_delegated_research_tool(
         &self,
@@ -569,6 +577,13 @@ impl ToolService {
             )
         };
         let now = OffsetDateTime::now_utc();
+        // Every lifecycle update reuses this record, including cancellation and failure.
+        // Keep the mutation payload separate for grant verification and execution only.
+        let (stored_input, mutation_input) = if is_mcp_mutation_tool(&tool_spec) {
+            (mcp_stored_input(&tool_prompt.input_json), Some(tool_prompt.input_json))
+        } else {
+            (tool_prompt.input_json, None)
+        };
         let mut tool_call = self
             .deps
             .tool_calls
@@ -577,7 +592,7 @@ impl ToolService {
                 task_id: executing_task.task_id.clone(),
                 session_id: session.session_id.clone(),
                 tool_name: tool_prompt.requested_tool_name,
-                input_json: tool_prompt.input_json,
+                input_json: stored_input,
                 lifecycle_state: ToolCallLifecycleState::Requested,
                 output_json: None,
                 created_at: now,
@@ -858,11 +873,12 @@ impl ToolService {
                 let (config, trust) = self
                     .stdio_config(&session.workspace_id, &context.server_id)
                     .await?;
-                if !config.read_only {
+                let input_json = mutation_input.as_deref().unwrap_or(&tool_call.input_json);
+                if mutation_input.is_some() {
                     let resolution = self
                         .resolve_mcp_mutation_grant_resolution(
                             &tool_call.tool_name,
-                            &tool_call.input_json,
+                            input_json,
                         )
                         .await?;
                     anyhow::ensure!(
@@ -874,7 +890,7 @@ impl ToolService {
                             .unwrap_or("mcp.tool.grant_stale")
                     );
                     let arguments: serde_json::Value =
-                        serde_json::from_str(&tool_call.input_json)?;
+                        serde_json::from_str(input_json)?;
                     anyhow::ensure!(arguments.is_object(), "mcp.tool.input_invalid");
                     anyhow::ensure!(
                         arguments.get("mcp_preview").is_none(),
@@ -895,7 +911,7 @@ impl ToolService {
                         &context,
                         &descriptor.digest,
                         raw_name,
-                        &tool_call.input_json,
+                        input_json,
                         &config,
                     )
                     .await
@@ -918,7 +934,7 @@ impl ToolService {
         } else {
             let request = ToolExecutionRequest {
                 tool_name: tool_call.tool_name.clone(),
-                input_json: tool_call.input_json.clone(),
+                input_json: mutation_input.as_ref().unwrap_or(&tool_call.input_json).clone(),
                 context: ToolExecutionContext {
                     workspace_id: session.workspace_id.clone(),
                     session_id: session.session_id.0.to_string(),
@@ -1098,7 +1114,7 @@ impl ToolService {
                 session_id: session.session_id.0.to_string(),
                 task_id: waiting_task.task_id.0.to_string(),
                 tool_name: tool_call.tool_name.clone(),
-                input_json: tool_call.input_json.clone(),
+                input_json: mutation_input.unwrap_or_else(|| tool_call.input_json.clone()),
                 output_json: execution.output_json.clone(),
                 succeeded: tool_execution_failure_message(&tool_call.tool_name, &execution)
                     .is_none(),

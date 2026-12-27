@@ -1087,7 +1087,7 @@ fn mcp_config_loader_validates_mutation_scope() -> Result<()> {
 
 #[test]
 fn mcp_config_loader_validates_mutation_grant_ttl() -> Result<()> {
-    for ttl in [59_u64, 604_801_u64] {
+    for ttl in [-1, 59, 604_801] {
         let toml = valid_write_config_toml(&format!("mutation_grant_ttl_secs = {ttl}"));
         assert_single_config_error(&toml, "mcp.config.invalid_mutation_grant_ttl")?;
     }
@@ -1097,6 +1097,8 @@ fn mcp_config_loader_validates_mutation_grant_ttl() -> Result<()> {
 #[test]
 fn mcp_config_loader_validates_mutation_budgets() -> Result<()> {
     for extra in [
+        "mutation_max_input_bytes = -1",
+        "mutation_max_output_bytes = -1",
         "mutation_max_input_bytes = 1023",
         "mutation_max_input_bytes = 1048577",
         "mutation_max_output_bytes = 1023",

@@ -14,7 +14,7 @@ use zen_agent_ports::{
 use super::SqliteRuntimeStateStore;
 
 pub(super) async fn apply_schema(pool: &SqlitePool) -> Result<()> {
-    sqlx::raw_sql(
+    sqlx::Executor::execute(pool, sqlx::raw_sql(
         "CREATE TABLE IF NOT EXISTS research_runs (
             task_id TEXT PRIMARY KEY NOT NULL,
             workspace_id TEXT NOT NULL,
@@ -79,8 +79,7 @@ pub(super) async fn apply_schema(pool: &SqlitePool) -> Result<()> {
             FOREIGN KEY (task_id, call_id) REFERENCES research_run_calls(task_id, call_id)
                 ON DELETE CASCADE
         );",
-    )
-    .execute(pool)
+    ))
     .await?;
     Ok(())
 }

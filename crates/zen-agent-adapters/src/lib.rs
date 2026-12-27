@@ -260,7 +260,7 @@ pub fn open_readonly_file_nofollow(path: &std::path::Path) -> std::io::Result<st
 #[cfg(feature = "core-runtime")]
 pub use sandbox::docker::{
     activate_prepared_docker_one_shot, activate_prepared_docker_process_session,
-    build_docker_create_invocation, build_docker_invocation, build_docker_start_invocation,
+    bounded_snapshot_digest, build_docker_create_invocation, build_docker_invocation, build_docker_start_invocation,
     collect_successful_docker_lease, copy_bounded_snapshot_inputs, create_verified_docker_canary,
     docker_adapter_supported_controls, docker_container_is_absent, drive_one_shot_attached,
     inspect_docker_service_root_policy, measure_snapshot_tree, parse_docker_canary_identity,

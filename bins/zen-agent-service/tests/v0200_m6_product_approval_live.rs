@@ -70,6 +70,16 @@ fn product_live_allowlist_deduplicates_identical_cli_versions() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires a provisioned Docker identity and Linux MCP fixture"]
 async fn mcp_stdio_docker_product_live() -> Result<()> {
+    run_mcp_stdio_docker_product_live(false).await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires a provisioned Docker identity and Linux MCP write fixture"]
+async fn mcp_stdio_docker_write_product_live() -> Result<()> {
+    run_mcp_stdio_docker_product_live(true).await
+}
+
+async fn run_mcp_stdio_docker_product_live(write: bool) -> Result<()> {
     let image = required_env("ZEN_AGENT_M6_IMAGE")?;
     ensure!(image_is_immutable_digest(&image), "mcp_live_image_invalid");
     let docker = LiveDockerControl::from_env(&image)?;
@@ -99,9 +109,22 @@ async fn mcp_stdio_docker_product_live() -> Result<()> {
     )?;
     let configs = root.join(".zen-agent/mcp");
     std::fs::create_dir_all(&configs)?;
+    let policy = if write {
+        std::fs::create_dir_all(root.join("docs/out"))?;
+        std::fs::write(root.join("outside-scope.txt"), "private")?;
+        r#"allowed_tool_names = ["search_docs", "write_docs"]
+read_only = false
+allowed_mutation_tools = ["write_docs"]
+mutation_risk_class = "write_workspace"
+mutation_scope = "docs/out""#
+    } else {
+        r#"allowed_tool_names = ["search_docs"]
+read_only = true"#
+    };
     std::fs::write(
         configs.join("docker-live.toml"),
-        r#"
+        format!(
+            r#"
 server_id = "docker_live"
 enabled = true
 transport = "stdio"
@@ -112,9 +135,9 @@ request_timeout_secs = 60
 tool_execution_timeout_secs = 60
 max_response_bytes = 4096
 startup_policy = "manual"
-allowed_tool_names = ["search_docs"]
-read_only = true
-"#,
+{policy}
+"#
+        ),
     )?;
     let mut config =
         zen_agent_service::config::resolve_service_config(None, None, Some(layout.profile_dir))?;
@@ -153,6 +176,17 @@ read_only = true
             },
         )
         .await?;
+        if write {
+            let check = zen_agent_client::check_mcp_server(endpoint.clone(), "docker_live".into())
+                .await?
+                .context("mcp_live_missing_check")?;
+            ensure!(
+                check.grant_status.as_deref() == Some("ready")
+                    && check.active_mutation_grant_count == 1,
+                "mcp_live_grant_not_ready:{}",
+                check.reason_code
+            );
+        }
         let session =
             zen_agent_client::start_session_in_directory(endpoint.clone(), root.clone()).await?;
         eprintln!("MCP_DOCKER_PRODUCT_LIVE phase=connect_approval");
@@ -183,6 +217,43 @@ read_only = true
         )
         .await?;
         wait_for_task_state(&endpoint, &session.session_id, "COMPLETED").await?;
+        if write {
+            let marker = root.join("docs/out/live.txt");
+            let pending = submit_prompt(
+                endpoint.clone(),
+                session.session_id.clone(),
+                r#"tool:mcp.docker_live.write_docs {"path":"docs/out/live.txt","content":"MCP_DOCKER_WRITE"}"#.into(),
+            )
+            .await?;
+            ensure!(
+                pending.task_lifecycle_state == "WAITING_APPROVAL"
+                    && !pending.approval_request_id.is_empty()
+                    && !marker.try_exists()?,
+                "mcp_live_write_not_gated"
+            );
+            respond_approval_scoped(
+                endpoint.clone(),
+                ScopedApprovalResponseRequest {
+                    approval_request_id: pending.approval_request_id,
+                    session_id: String::new(),
+                    turn_id: String::new(),
+                    tool_call_id: String::new(),
+                    request_id: String::new(),
+                    decision: "approve".into(),
+                    note: "MCP live write".into(),
+                    approval_scope: ApprovalScopeSnapshot::Once,
+                },
+            )
+            .await?;
+            wait_for_task_state(&endpoint, &session.session_id, "COMPLETED").await?;
+            ensure!(
+                std::fs::read_to_string(marker)? == "MCP_DOCKER_WRITE"
+                    && std::fs::read_to_string(root.join("outside-scope.txt"))? == "private"
+                    && !root.join("outside-write.txt").try_exists()?,
+                "mcp_live_write_scope_mismatch"
+            );
+            eprintln!("MCP_DOCKER_PRODUCT_LIVE phase=write_verified scope=docs/out approval=once");
+        }
         eprintln!("MCP_DOCKER_PRODUCT_LIVE phase=actual_call");
         let actual = submit_prompt(
             endpoint.clone(),
@@ -800,7 +871,7 @@ async fn wait_for_approval(
 }
 
 async fn wait_for_task_state(endpoint: &str, session_id: &str, expected: &str) -> Result<()> {
-    for _ in 0..120 {
+    for _ in 0..300 {
         let snapshot = get_session(endpoint, session_id).await?;
         if snapshot.latest_task_lifecycle_state == expected {
             return Ok(());

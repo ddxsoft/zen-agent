@@ -113,14 +113,14 @@ pub(super) async fn probe_tx_generation(tx: &mut Transaction<'_, Sqlite>) -> Res
 }
 
 pub(super) async fn install(pool: &sqlx::SqlitePool) -> Result<()> {
-    sqlx::raw_sql("CREATE VIRTUAL TABLE IF NOT EXISTS memory_fts_v2 USING fts5(memory_id UNINDEXED,title,content,tokenize='unicode61');
+    sqlx::Executor::execute(pool, sqlx::raw_sql("CREATE VIRTUAL TABLE IF NOT EXISTS memory_fts_v2 USING fts5(memory_id UNINDEXED,title,content,tokenize='unicode61');
         CREATE TABLE IF NOT EXISTS memory_fts_v2_metadata(singleton INTEGER PRIMARY KEY CHECK(singleton=1),lexical_revision INTEGER NOT NULL);
         CREATE TRIGGER IF NOT EXISTS memory_fts_v2_delete AFTER DELETE ON memories BEGIN
             DELETE FROM memory_fts_v2 WHERE memory_id=old.memory_id;
         END;
         CREATE TRIGGER IF NOT EXISTS memory_fts_v2_update AFTER UPDATE ON memories BEGIN
             DELETE FROM memory_fts_v2 WHERE memory_id=old.memory_id;
-        END;").execute(pool).await?;
+        END;")).await?;
     // A populated index with missing metadata must be rebuilt before reuse.
     sqlx::query(
         "INSERT OR IGNORE INTO memory_fts_v2_metadata

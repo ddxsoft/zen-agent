@@ -165,6 +165,7 @@ impl ToolService {
         expected_grant_binding_digest: &str,
         expected_approval_binding_digest: Option<&str>,
         expected_mutation_scope: Option<&str>,
+        approval_scope: Option<zen_agent_domain::ApprovalScope>,
     ) -> Result<McpMutationGrantResolution> {
         let resolution = self
             .resolve_mcp_mutation_grant_resolution(tool_name, input_json)
@@ -195,6 +196,14 @@ impl ToolService {
                 "mcp.tool.grant_stale"
             );
         }
+        anyhow::ensure!(
+            match approval_scope {
+                Some(zen_agent_domain::ApprovalScope::Once) => true,
+                Some(zen_agent_domain::ApprovalScope::Session) => resolution.allows_session,
+                _ => false,
+            },
+            "mcp.tool.grant_stale"
+        );
         Ok(resolution)
     }
 
@@ -374,6 +383,7 @@ impl ToolRuntime for ToolService {
                         expected_grant_digest,
                         input.mcp_approval_binding_digest.as_deref(),
                         expected_mcp_mutation_scope.as_deref(),
+                        input.approval_scope,
                     )
                     .await?,
                 );
@@ -474,6 +484,7 @@ impl ToolRuntime for ToolService {
                     expected_grant_digest,
                     input.mcp_approval_binding_digest.as_deref(),
                     expected_mcp_mutation_scope.as_deref(),
+                    input.approval_scope,
                 )
                 .await?;
             }

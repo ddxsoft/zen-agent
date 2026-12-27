@@ -43,6 +43,23 @@ fn main() -> io::Result<()> {
             && request.contains("\"query\":\"docker-live\"")
         {
             r#"{"content":[{"type":"text","text":"MCP_DOCKER_ACTUAL_CALL"}],"isError":false}"#
+        } else if initialized
+            && request.contains("\"method\":\"tools/call\"")
+            && request.contains("\"name\":\"write_docs\"")
+            && request.contains("\"path\":\"docs/out/live.txt\"")
+            && request.contains("\"content\":\"MCP_DOCKER_WRITE\"")
+            && !request.contains("mcp_preview")
+        {
+            // Only emit the success marker after checking the host sentinel is hidden
+            // and a new file cannot be created outside the authorized subdirectory.
+            if std::path::Path::new("/workspace/outside-scope.txt").try_exists()?
+                || std::fs::File::create_new("/workspace/outside-write.txt").is_ok()
+            {
+                return Err(io::Error::other("workspace isolation failed"));
+            }
+            std::fs::File::create_new("/workspace/docs/out/live.txt")?
+                .write_all(b"MCP_DOCKER_WRITE")?;
+            r#"{"content":[{"type":"text","text":"write complete"}],"isError":false}"#
         } else {
             writeln!(stdout, "{{\"jsonrpc\":\"2.0\",\"id\":{id},\"error\":{{\"code\":-32601,\"message\":\"fixture request rejected\"}}}}")?;
             stdout.flush()?;

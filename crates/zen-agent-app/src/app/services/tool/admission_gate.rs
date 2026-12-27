@@ -1395,6 +1395,9 @@ impl ToolService {
                     mcp_grant_binding_digest,
                     mcp_mutation_scope,
                     mcp_grant_expires_at,
+                    mcp_grant_allows_session: mcp_grant_resolution
+                        .as_ref()
+                        .is_some_and(|grant| grant.verified && grant.allows_session),
                     mcp_preview_summary_json,
                     mcp_input_digest,
                     mcp_approval_expires_at,

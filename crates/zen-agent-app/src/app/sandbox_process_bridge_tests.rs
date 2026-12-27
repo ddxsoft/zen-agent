@@ -182,6 +182,15 @@ async fn approved_stdio_handshake_catalog_and_call_are_scoped_and_do_not_report_
     );
 }
 
+#[test]
+fn mcp_stdio_output_budget_respects_all_limits() {
+    use super::sandbox_process_bridge::stdio_result_limit;
+    assert_eq!(stdio_result_limit(Some(65_536), 131_072, Some(131_072)), 65_536);
+    assert_eq!(stdio_result_limit(Some(65_536), 4_096, Some(8_192)), 4_096);
+    assert_eq!(stdio_result_limit(Some(65_536), 4_096, Some(512)), 512);
+    assert_eq!(stdio_result_limit(None, 4_096, None), 4_096);
+}
+
 #[tokio::test]
 async fn write_stdio_session_caps_output_by_grant_and_redacts_credentials() -> anyhow::Result<()> {
     let fixture = process_fixture(CancellationToken::new());

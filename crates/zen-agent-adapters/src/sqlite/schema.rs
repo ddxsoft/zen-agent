@@ -2266,8 +2266,7 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
 
     super::memory_fts_v2::install(pool).await?;
     // Retire the derived index left by pre-release builds.
-    sqlx::raw_sql("DROP TABLE IF EXISTS memory_fts; DROP TABLE IF EXISTS memory_fts_metadata;")
-        .execute(pool)
+    sqlx::Executor::execute(pool, sqlx::raw_sql("DROP TABLE IF EXISTS memory_fts; DROP TABLE IF EXISTS memory_fts_metadata;"))
         .await?;
     ensure_column(
         pool,

@@ -603,6 +603,8 @@ impl ExtensionService {
         if canonical_bundle.starts_with(&scope_dir) || scope_dir.starts_with(&canonical_bundle) {
             return Err("mcp.config.invalid_mutation_scope".to_owned());
         }
+        crate::app::mcp_stdio_admission::stdio_snapshot_digest(&canonical_bundle)
+            .map_err(|error| error.to_string())?;
         Ok(())
     }
 

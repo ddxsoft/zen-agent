@@ -66,7 +66,9 @@ async fn final_executor_envelope_obeys_server_budget_even_with_escaped_remote_er
             "{} exceeds {budget}",
             result.output_json.len()
         );
-        let _: serde_json::Value = serde_json::from_str(&result.output_json)?;
+        let value: serde_json::Value = serde_json::from_str(&result.output_json)?;
+        assert_eq!(value["content_trust"], "untrusted_external_tool_output");
+        assert_eq!(value["truncated"], true);
     }
     Ok(())
 }

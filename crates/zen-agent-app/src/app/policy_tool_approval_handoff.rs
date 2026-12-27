@@ -210,7 +210,7 @@ impl PolicyToolApprovalHandoff {
                 input.ingress.is_local_workbench(),
                 &input.tool_name,
                 &derived_risk_classes,
-                mcp_workspace_write,
+                mcp_workspace_write && input.mcp_grant_allows_session,
             );
         let policy_revision = if workspace_session {
             POLICY_TOOL_WORKSPACE_SESSION_POLICY_REVISION.to_owned()
@@ -314,6 +314,11 @@ impl PolicyToolApprovalHandoff {
             let mut shape: serde_json::Value =
                 serde_json::from_str(&summary.execution_summary.argument_shape_json)?;
             if let Some((server_id, raw_tool_name)) = mcp_tool_parts(&input.tool_name) {
+                shape["approval_mode"] = serde_json::json!(if workspace_session {
+                    "once_or_session"
+                } else {
+                    "single_use"
+                });
                 shape["server_id"] = serde_json::Value::String(server_id.to_owned());
                 shape["raw_tool_name"] = serde_json::Value::String(raw_tool_name.to_owned());
             }
@@ -1327,6 +1332,7 @@ mod mcp_write_handoff_tests {
             mcp_grant_binding_digest: Some(grant_binding_digest.to_owned()),
             mcp_mutation_scope: Some("docs/out".to_owned()),
             mcp_grant_expires_at: Some(grant_expires_at.to_owned()),
+            mcp_grant_allows_session: true,
             mcp_preview_summary_json: None,
             mcp_input_digest: None,
             mcp_approval_expires_at: None,
@@ -1490,6 +1496,42 @@ mod mcp_write_handoff_tests {
         assert_eq!(shape["mutation_scope"], "docs/out");
         assert!(shape["redacted_shape"].is_object());
         assert!(record.tool_descriptor_digest.as_str().starts_with("sha256:"));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn mcp_write_single_use_excludes_existing_session_and_only_offers_once() -> Result<()> {
+        let (_dir, workspace) = workspace_fixture("mcp-handoff-single-use")?;
+        let (handoff, _) = handoff(3_600).await?;
+        let expires = (OffsetDateTime::now_utc() + Duration::minutes(5)).format(&Rfc3339)?;
+        let request = |args: &str| {
+            mcp_request(
+                &workspace,
+                existing_client_ingress(),
+                "mcp.writer.write_doc",
+                args,
+                &grant_digest('a'),
+                &expires,
+            )
+        };
+        let first = handoff
+            .admit(request(r#"{"path":"docs/out/a.md","content":"a"}"#)?)
+            .await?;
+        approve_and_consume(&handoff, &first.record, ApprovalScope::Session).await?;
+
+        // Hold the digest constant to exercise scope enforcement independently of drift.
+        let mut restricted = request(r#"{"path":"docs/out/b.md","content":"b"}"#)?;
+        restricted.mcp_grant_allows_session = false;
+        let record = handoff.admit(restricted).await?.record;
+        assert_eq!(record.legal_scopes, BTreeSet::from([ApprovalScope::Once]));
+        assert_eq!(record.requested_scope, ApprovalScope::Once);
+        assert!(record.candidate_grant_scope_json.is_none());
+        assert!(record.candidate_grant_scope_digest.is_none());
+        assert!(handoff.reuse_workspace_session(&record).await?.is_none());
+        let shape: serde_json::Value =
+            serde_json::from_str(&record.summary.execution_summary.argument_shape_json)?;
+        assert_eq!(shape["approval_mode"], "single_use");
+        approve_and_consume(&handoff, &record, ApprovalScope::Once).await?;
         Ok(())
     }
 
@@ -1794,6 +1836,9 @@ mod mcp_write_handoff_tests {
         assert_eq!(record.requested_scope, ApprovalScope::Once);
         assert!(record.candidate_grant_scope_json.is_none());
         assert_eq!(record.backend, BackendKind::BrokeredInProcess);
+        let shape: serde_json::Value =
+            serde_json::from_str(&record.summary.execution_summary.argument_shape_json)?;
+        assert_eq!(shape["approval_mode"], "single_use");
         let error = crate::app::scoped_approval_handoff::select_approval_scope(
             Some(ApprovalScope::Session),
             false,

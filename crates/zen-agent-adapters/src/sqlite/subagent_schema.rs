@@ -29,7 +29,7 @@ pub(super) async fn apply(pool: &SqlitePool) -> Result<()> {
     ] {
         ensure_column(pool, "delegated_task_plans", column, definition).await?;
     }
-    sqlx::raw_sql(
+    sqlx::Executor::execute(pool, sqlx::raw_sql(
         r#"
         CREATE INDEX IF NOT EXISTS idx_tasks_lease_expiry ON tasks(lease_until_us)
             WHERE lifecycle_state IN ('QUEUED','PLANNED','EXECUTING','WAITING_TOOL');
@@ -111,8 +111,7 @@ pub(super) async fn apply(pool: &SqlitePool) -> Result<()> {
         CREATE UNIQUE INDEX IF NOT EXISTS idx_subagent_budget_root_dimension
             ON subagent_budget_reservations(root_task_id, dimension) WHERE child_task_id IS NULL;
         "#,
-    )
-    .execute(pool)
+    ))
     .await?;
     apply_research_schema(pool).await?;
     Ok(())
@@ -123,7 +122,7 @@ pub(super) async fn apply(pool: &SqlitePool) -> Result<()> {
 /// no legacy readonly row is granted an active research root.
 async fn apply_research_schema(pool: &SqlitePool) -> Result<()> {
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-    sqlx::raw_sql(r#"
+    sqlx::Executor::execute(&mut *tx, sqlx::raw_sql(r#"
 CREATE TABLE IF NOT EXISTS delegation_roots (
     root_task_id TEXT PRIMARY KEY REFERENCES tasks(task_id),
     session_id TEXT NOT NULL REFERENCES sessions(session_id),
@@ -198,7 +197,7 @@ CREATE INDEX IF NOT EXISTS idx_resume_requests_due
     ON subagent_resume_requests(state, next_attempt_us);
 CREATE INDEX IF NOT EXISTS idx_parent_evidence_child
     ON research_parent_evidence(child_task_id, child_generation);
-    "#).execute(&mut *tx).await?;
+    "#)).await?;
     for (table, column, definition) in [
         ("research_runs", "root_task_id", "TEXT"),
         ("research_runs", "parent_task_id", "TEXT"),
@@ -219,7 +218,7 @@ CREATE INDEX IF NOT EXISTS idx_parent_evidence_child
     }
     // Unlike the readonly view, the research authority is durable after a
     // normal foreground exit. Scope and current team membership remain mandatory.
-    sqlx::raw_sql(r#"
+    sqlx::Executor::execute(&mut *tx, sqlx::raw_sql(r#"
         CREATE VIEW IF NOT EXISTS authorized_research_roots AS
         SELECT r.*
           FROM delegation_roots r
@@ -275,7 +274,7 @@ CREATE INDEX IF NOT EXISTS idx_parent_evidence_child
                            AND c.state IN ('QUEUED', 'RUNNING', 'CANCELLING'))
            AND NOT EXISTS (SELECT 1 FROM delegated_task_plans p WHERE p.parent_task_id = r.root_task_id
                            AND p.state = 'drafted');
-    "#).execute(&mut *tx).await?;
+    "#)).await?;
     tx.commit().await?;
     Ok(())
 }

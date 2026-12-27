@@ -458,6 +458,7 @@ pub(crate) struct PolicyToolApprovalRequest {
     pub mcp_grant_binding_digest: Option<String>,
     pub mcp_mutation_scope: Option<String>,
     pub mcp_grant_expires_at: Option<String>,
+    pub mcp_grant_allows_session: bool,
     pub mcp_preview_summary_json: Option<String>,
     pub mcp_input_digest: Option<String>,
     pub mcp_approval_expires_at: Option<String>,

@@ -16,7 +16,7 @@ use zen_agent_ports::{
 use super::{runtime_event_store::append_runtime_event_on, SqliteRuntimeStateStore};
 
 pub(super) async fn apply_schema(pool: &SqlitePool) -> Result<()> {
-    sqlx::raw_sql(
+    sqlx::Executor::execute(pool, sqlx::raw_sql(
         r#"
         CREATE TABLE IF NOT EXISTS web_research_grants (
             grant_id TEXT PRIMARY KEY,
@@ -48,8 +48,7 @@ pub(super) async fn apply_schema(pool: &SqlitePool) -> Result<()> {
         CREATE INDEX IF NOT EXISTS ix_web_research_open_calls
         ON web_research_calls(grant_id, call_id) WHERE closed = 0;
     "#,
-    )
-    .execute(pool)
+    ))
     .await?;
     Ok(())
 }

@@ -3422,6 +3422,33 @@ async fn seed_stale_write_grant(
 }
 
 #[tokio::test]
+async fn stdio_write_check_rejects_bundle_larger_than_docker_snapshot_budget() -> Result<()> {
+    let workspace = unique_workspace("mcp-stdio-write-oversize")?;
+    let command = create_linux_write_bundle(&workspace, "bundles/doc-writer")?;
+    let executable = workspace.join(&command);
+    let mut bytes = std::fs::read(&executable)?;
+    bytes.resize(1_048_577, 0);
+    std::fs::write(&executable, &bytes)?;
+    let manifest = executable.with_file_name("manifest.json");
+    let mut metadata: serde_json::Value = serde_json::from_slice(&std::fs::read(&manifest)?)?;
+    metadata["entry_sha256"] = json!(format!("sha256:{:x}", Sha256::digest(&bytes)));
+    std::fs::write(manifest, serde_json::to_vec(&metadata)?)?;
+    let config = write_stdio_operator_config("doc_writer", &command);
+    let (app, store, _) = build_write_operator_app(
+        workspace,
+        single_config_catalog(config),
+        vec![write_stdio_trust_policy("doc_writer")?],
+        false,
+        CountingMcpClient::ready("doc_writer"),
+    )
+    .await?;
+    let evidence = app.diagnostics().check_mcp_server_for_operator("doc_writer").await?;
+    assert_eq!(evidence.reason_code, "mcp.stdio.snapshot_too_large");
+    assert!(store.list_mcp_tool_grants_for_server(&McpServerId::new("doc_writer")?).await?.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
 async fn stdio_write_check_materializes_grant_without_spawning_and_records_ready_evidence(
 ) -> Result<()> {
     let workspace = unique_workspace("mcp-stdio-write-ready")?;

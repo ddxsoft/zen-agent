@@ -1,4 +1,5 @@
 use anyhow::Result;
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use zen_agent_adapters::{
     EncryptedFileSecretBackend, EncryptedFileSecretConfig, McpOAuthProtectedTokenStore,
@@ -9,7 +10,10 @@ use zen_agent_ports::RepositorySecretsPort;
 
 fn write_kek_file(path: &std::path::Path, content: &[u8], mode: u32) -> Result<()> {
     std::fs::write(path, content)?;
+    #[cfg(unix)]
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))?;
+    #[cfg(not(unix))]
+    let _ = mode;
     Ok(())
 }
 
@@ -39,8 +43,11 @@ async fn encrypted_file_secret_backend_roundtrips_secrets_with_0600_storage_and_
         !raw_file.contains("ghp_super_secret_pat_12345"),
         "secret plaintext must never be written to disk"
     );
-    let store_mode = std::fs::symlink_metadata(&store_path)?.permissions().mode() & 0o777;
-    assert_eq!(store_mode, 0o600, "encrypted store file must be 0600");
+    #[cfg(unix)]
+    {
+        let store_mode = std::fs::symlink_metadata(&store_path)?.permissions().mode() & 0o777;
+        assert_eq!(store_mode, 0o600, "encrypted store file must be 0600");
+    }
 
     // Reopen fresh instance to prove persistence across restarts
     let reopened = EncryptedFileSecretBackend::new(EncryptedFileSecretConfig::from_paths(
@@ -101,9 +108,9 @@ async fn encrypted_file_secret_backend_prefers_systemd_credentials_directory_and
     Ok(())
 }
 
+#[cfg(unix)]
 #[tokio::test]
-async fn encrypted_file_secret_backend_fails_closed_on_insecure_kek_permissions_and_tampering(
-) -> Result<()> {
+async fn encrypted_file_secret_backend_rejects_insecure_unix_kek_permissions() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let kek_path = temp.path().join("secret.kek");
     let store_path = temp.path().join("secrets.enc.json");
@@ -123,11 +130,28 @@ async fn encrypted_file_secret_backend_fails_closed_on_insecure_kek_permissions_
         assert!(backend.set_secret("a", "b").await.is_err());
     }
 
-    // Symlink KEK must fail closed
+    Ok(())
+}
+
+#[cfg(any(unix, windows))]
+#[test]
+fn encrypted_file_secret_backend_rejects_non_regular_kek() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let store_path = temp.path().join("secrets.enc.json");
     let real_kek = temp.path().join("real.kek");
     write_kek_file(&real_kek, &[0x22u8; 32], 0o600)?;
     let link_kek = temp.path().join("link.kek");
+    #[cfg(unix)]
     std::os::unix::fs::symlink(&real_kek, &link_kek)?;
+    #[cfg(windows)]
+    if let Err(error) = std::os::windows::fs::symlink_file(&real_kek, &link_kek) {
+        // Creating symlinks requires Developer Mode or SeCreateSymbolicLinkPrivilege.
+        if error.raw_os_error() != Some(1314) {
+            return Err(error.into());
+        }
+        // Still exercise rejection of a non-regular KEK without that privilege.
+        std::fs::create_dir(&link_kek)?;
+    }
     let link_backend = EncryptedFileSecretBackend::new(EncryptedFileSecretConfig::from_paths(
         store_path.clone(),
         link_kek,
@@ -137,6 +161,14 @@ async fn encrypted_file_secret_backend_fails_closed_on_insecure_kek_permissions_
         Err(SecretBackendPreflightError::KekInsecurePermissions)
     );
 
+    Ok(())
+}
+
+#[tokio::test]
+async fn encrypted_file_secret_backend_rejects_invalid_kek_and_tampering() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let kek_path = temp.path().join("secret.kek");
+    let store_path = temp.path().join("secrets.enc.json");
     // Invalid KEK length must fail closed
     write_kek_file(&kek_path, b"too-short", 0o600)?;
     let bad_len = EncryptedFileSecretBackend::new(EncryptedFileSecretConfig::from_paths(

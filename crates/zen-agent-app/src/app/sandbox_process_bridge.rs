@@ -712,10 +712,11 @@ impl SandboxProcessBridge {
                     })
                     .and_then(|grant| grant.max_output_bytes())
                     .map(|bytes| bytes as u64);
-                let cap = grant_cap
-                    .map(|bytes| bytes.min(config.max_response_bytes))
-                    .unwrap_or(config.max_response_bytes);
-                tool.max_result_bytes = Some(cap as usize);
+                tool.max_result_bytes = Some(stdio_result_limit(
+                    tool.max_result_bytes,
+                    config.max_response_bytes,
+                    grant_cap,
+                ));
             }
             promote_granted_stdio_write_tools(&mut tools);
             entry.tools = Some(tools);
@@ -979,6 +980,11 @@ fn authority_identity_digest(authority: &ExecutionAuthority) -> SecurityDigest {
     }
     SecurityDigest::parse(format!("sha256:{:x}", hasher.finalize()))
         .expect("SHA-256 always produces a valid security digest")
+}
+
+pub(super) fn stdio_result_limit(catalog: Option<usize>, server: u64, grant: Option<u64>) -> usize {
+    let limit = server.min(grant.unwrap_or(u64::MAX));
+    catalog.unwrap_or(usize::MAX).min(usize::try_from(limit).unwrap_or(usize::MAX))
 }
 
 fn admission_denied() -> CoordinatorError {

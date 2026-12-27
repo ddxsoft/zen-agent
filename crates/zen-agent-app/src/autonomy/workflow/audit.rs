@@ -101,14 +101,10 @@ pub fn build_mcp_mutation_audit_output_json(input: McpMutationAuditInput) -> Res
         .map(|scope| bounded_redacted_text(scope, 512));
     let scope_summary = bounded_redacted_text(&input.scope_summary, 512);
     let rollback_hint = input
-        .rollback_hint
-        .clone()
-        .or_else(|| {
-            input
-                .mutation_scope
-                .as_ref()
-                .map(|scope| format!("Inspect workspace diff / restore under {scope}"))
-        })
+        .mutation_scope
+        .as_ref()
+        .map(|scope| format!("Inspect workspace diff / restore under {scope}"))
+        .or(input.rollback_hint)
         .map(|hint| bounded_redacted_text(&hint, 512));
     Ok(json!({
         "contract_kind": "mcp_mutation_outcome",
@@ -253,7 +249,7 @@ mod tests {
             risk_class: "write_workspace".to_owned(),
             scope_summary: "unknown".to_owned(),
             result_category: String::new(),
-            rollback_hint: None,
+            rollback_hint: Some("caller-provided instruction".to_owned()),
             normalized_tool_name: "mcp.writer.write_doc".to_owned(),
             server_id: Some("writer".to_owned()),
             input_digest: Some("sha256:def".to_owned()),

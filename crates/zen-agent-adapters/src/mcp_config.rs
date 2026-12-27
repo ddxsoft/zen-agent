@@ -125,11 +125,11 @@ struct RawMcpServerConfig {
     #[serde(default)]
     mutation_scope: Option<String>,
     #[serde(default)]
-    mutation_grant_ttl_secs: Option<u64>,
+    mutation_grant_ttl_secs: Option<i64>,
     #[serde(default)]
-    mutation_max_input_bytes: Option<u64>,
+    mutation_max_input_bytes: Option<i64>,
     #[serde(default)]
-    mutation_max_output_bytes: Option<u64>,
+    mutation_max_output_bytes: Option<i64>,
     allowed_resource_uri_prefixes: Option<Vec<String>>,
     read_only: Option<bool>,
     operator_attest_read_only: Option<bool>,
@@ -332,8 +332,12 @@ fn load_one(path: &Path) -> Result<McpServerConfig> {
                     "mcp.config.invalid_mutation_scope: mutation_scope must be a non-root relative subdirectory"
                 )
             })?;
+        // TOML integers are signed. Route negatives through the same field-specific
+        // range checks as zero instead of reporting a generic decode error.
+        let nonnegative = |value: i64| value.max(0) as u64;
         let mutation_grant_ttl_secs = raw
             .mutation_grant_ttl_secs
+            .map(nonnegative)
             .unwrap_or(DEFAULT_MUTATION_GRANT_TTL_SECS);
         if !(MIN_MUTATION_GRANT_TTL_SECS..=MAX_MUTATION_GRANT_TTL_SECS)
             .contains(&mutation_grant_ttl_secs)
@@ -344,9 +348,11 @@ fn load_one(path: &Path) -> Result<McpServerConfig> {
         }
         let mutation_max_input_bytes = raw
             .mutation_max_input_bytes
+            .map(nonnegative)
             .unwrap_or(DEFAULT_MUTATION_MAX_INPUT_BYTES);
         let mutation_max_output_bytes = raw
             .mutation_max_output_bytes
+            .map(nonnegative)
             .unwrap_or(max_response_bytes.min(DEFAULT_MUTATION_MAX_OUTPUT_BYTES));
         if !(MIN_MUTATION_BUDGET_BYTES..=MAX_MUTATION_INPUT_BYTES)
             .contains(&mutation_max_input_bytes)

@@ -4,6 +4,15 @@ use sha2::{Digest, Sha256};
 use std::{collections::{BTreeMap, BTreeSet}, path::{Path, PathBuf}, sync::Arc};
 use zen_agent_domain::*;
 
+// Docker seals the bundle against the same input budget carried by the plan.
+const STDIO_PLAN_INPUT_BYTES: u64 = 1024 * 1024;
+
+pub(crate) fn stdio_snapshot_digest(root: &Path) -> Result<SecurityDigest> {
+    zen_agent_adapters::bounded_snapshot_digest(root, STDIO_PLAN_INPUT_BYTES)
+        .map_err(|_| anyhow!("mcp.stdio.bundle_setup_needed"))?
+        .ok_or_else(|| anyhow!("mcp.stdio.snapshot_too_large"))
+}
+
 pub(crate) fn connection_tool(config: &McpOperatorConfigInput, close: bool) -> ToolSpec {
     ToolSpec {
         name: format!(
@@ -234,8 +243,7 @@ pub(crate) fn descriptor(
             root.starts_with(&workspace) && executable.starts_with(&root),
             "mcp.stdio.executable_out_of_scope"
         );
-        let (tree, bytes, _) = zen_agent_adapters::measure_snapshot_tree(&root)?;
-        ensure!(bytes <= 64 * 1024 * 1024, "mcp.stdio.snapshot_too_large");
+        let tree = stdio_snapshot_digest(&root)?;
         let digest = SecurityDigest::parse(format!(
             "sha256:{:x}",
             Sha256::digest(format!(
@@ -299,8 +307,7 @@ pub(crate) fn descriptor(
         !bundle.starts_with(&scope_host) && !scope_host.starts_with(&bundle),
         "mcp.config.invalid_mutation_scope"
     );
-    let (tree, bytes, _) = zen_agent_adapters::measure_snapshot_tree(&bundle)?;
-    ensure!(bytes <= 64 * 1024 * 1024, "mcp.stdio.snapshot_too_large");
+    let tree = stdio_snapshot_digest(&bundle)?;
     let digest = SecurityDigest::parse(format!(
         "sha256:{:x}",
         Sha256::digest(format!(
@@ -353,7 +360,7 @@ pub(crate) fn prepare(
         16 * 1024 * 1024,
         16 * 1024 * 1024,
         300_000,
-        1024 * 1024,
+        STDIO_PLAN_INPUT_BYTES,
         config.max_response_bytes.min(128 * 1024) as u64,
     )?;
     let exec = SandboxExecRequest::new(
@@ -715,6 +722,11 @@ mod tests {
             descriptor(&config, "trust-1", workspace.path())
                 .unwrap()
                 .digest
+        );
+        std::fs::write(root.join("settings.json"), vec![0; STDIO_PLAN_INPUT_BYTES as usize]).unwrap();
+        assert_eq!(
+            descriptor(&config, "trust-1", workspace.path()).err().unwrap().to_string(),
+            "mcp.stdio.snapshot_too_large"
         );
         config.command = Some("node".into());
         assert_eq!(

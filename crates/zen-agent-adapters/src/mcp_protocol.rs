@@ -277,18 +277,30 @@ pub fn bound_mcp_json_output(
     if original_bytes <= max_result_bytes {
         return Ok((raw, original_bytes, original_bytes, false));
     }
+    let mark_untrusted = serde_json::from_str::<serde_json::Value>(&raw)
+        .is_ok_and(|value| value["content_trust"] == "untrusted_external_tool_output");
     let envelope = |end: usize| {
-        serde_json::json!({
+        let mut value = serde_json::json!({
             "contract_kind": "mcp_output_truncated",
             "content_prefix": &raw[..end],
             "truncated": true
-        })
-        .to_string()
+        });
+        if mark_untrusted {
+            value["content_trust"] = "untrusted_external_tool_output".into();
+        }
+        value.to_string()
     };
-    ensure!(
-        envelope(0).len() <= max_result_bytes,
-        "mcp.output_budget_too_small"
-    );
+    if envelope(0).len() > max_result_bytes {
+        // A small budget may fit only the trust and truncation flags.
+        let flags = serde_json::json!({
+            "content_trust": "untrusted_external_tool_output",
+            "truncated": true
+        })
+        .to_string();
+        ensure!(mark_untrusted && flags.len() <= max_result_bytes, "mcp.output_budget_too_small");
+        let returned_bytes = flags.len();
+        return Ok((flags, original_bytes, returned_bytes, true));
+    }
     let (mut low, mut high) = (0, raw.len().min(max_result_bytes));
     while low < high {
         let mut mid = low + (high - low).div_ceil(2);
@@ -312,6 +324,19 @@ pub fn bound_mcp_json_output(
 #[cfg(test)]
 mod lifecycle_tests {
     use super::*;
+    #[test]
+    fn truncated_mcp_result_keeps_trust_metadata() {
+        let raw = serde_json::json!({
+            "contract_kind": "mcp_tool_execution_result",
+            "content_trust": "untrusted_external_tool_output",
+            "result": "测试".repeat(200),
+        }).to_string();
+        let (output, _, bytes, truncated) = bound_mcp_json_output(raw, 256).unwrap();
+        assert!(truncated && bytes <= 256);
+        let value: serde_json::Value = serde_json::from_str(&output).unwrap();
+        assert_eq!(value["content_trust"], "untrusted_external_tool_output");
+    }
+
     #[test]
     fn negotiates_only_supported_versions_and_declared_capabilities() {
         let params = mcp_initialize_params("2025-06-18");

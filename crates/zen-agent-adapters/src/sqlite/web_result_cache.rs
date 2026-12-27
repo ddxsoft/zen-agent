@@ -53,7 +53,7 @@ impl SqliteWebResultCache {
             .acquire_timeout(Duration::from_millis(250))
             .connect_with(options)
             .await?;
-        sqlx::raw_sql(
+        sqlx::Executor::execute(&pool, sqlx::raw_sql(
             "CREATE TABLE IF NOT EXISTS web_cache_generations (
                 workspace TEXT NOT NULL, owner TEXT NOT NULL, generation INTEGER NOT NULL,
                 PRIMARY KEY (workspace, owner)
@@ -66,8 +66,7 @@ impl SqliteWebResultCache {
                 UNIQUE (workspace, owner, cache_key)
              );
              CREATE INDEX IF NOT EXISTS web_cache_expiry ON web_cache_entries (expires_at);",
-        )
-        .execute(&pool)
+        ))
         .await?;
         let cache = Self {
             pool,

@@ -1493,14 +1493,16 @@ async fn channel_worker_lease_concurrent_acquire_has_single_winner() -> Result<(
             )
             .await?;
 
+        // Finish schema setup before racing lease acquisition. A connection
+        // failure must not strand the other participants at the barrier.
+        let first = SqliteRuntimeStateStore::connect(&db_url).await?;
+        let second = SqliteRuntimeStateStore::connect(&db_url).await?;
         let barrier = Arc::new(Barrier::new(3));
         let mut tasks = Vec::new();
-        for holder in ["worker-a", "worker-b"] {
-            let db_url = db_url.clone();
+        for (holder, store) in [("worker-a", first), ("worker-b", second)] {
             let holder_id = holder.to_owned();
             let barrier = Arc::clone(&barrier);
             tasks.push(tokio::spawn(async move {
-                let store = SqliteRuntimeStateStore::connect(&db_url).await?;
                 barrier.wait().await;
                 store
                     .acquire_or_renew_channel_delivery_worker_lease(

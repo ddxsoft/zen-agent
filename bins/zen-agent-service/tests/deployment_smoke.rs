@@ -51,6 +51,7 @@ async fn local_profile_database_persists_runtime_state_across_restart() -> Resul
             .into_inner();
         session
             .submit_prompt(SubmitPromptRequest {
+                subagent_preset: None,
                 interaction_capabilities: Vec::new(),
                 session_id: started.session_id.clone(),
                 prompt_text: "hello persisted deployment".to_owned(),

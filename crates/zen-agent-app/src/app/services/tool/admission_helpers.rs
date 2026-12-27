@@ -273,6 +273,7 @@ impl ToolService {
         };
         let policy_revision = grant.policy_revision().unwrap_or_default().to_owned();
         let expires_at = grant.expires_at().unwrap_or_default().to_owned();
+        let approval_mode = grant.approval_mode().unwrap_or_default();
         let mcp_grant_binding_digest = compute_mcp_grant_binding_digest(
             &server_id,
             &raw_tool_name,
@@ -280,6 +281,7 @@ impl ToolService {
             &expected_config_digest,
             &policy_revision,
             &expires_at,
+            approval_mode,
         );
         let mcp_approval_binding_digest = compute_mcp_approval_binding_digest(
             &mcp_grant_binding_digest,
@@ -287,6 +289,7 @@ impl ToolService {
         );
         Ok(McpMutationGrantResolution {
             verified: true,
+            allows_session: approval_mode == "once_or_session",
             reason: None,
             risk_class,
             mcp_grant_binding_digest: Some(mcp_grant_binding_digest),
@@ -303,6 +306,7 @@ impl ToolService {
 #[allow(dead_code)]
 pub(crate) struct McpMutationGrantResolution {
     pub(crate) verified: bool,
+    pub(crate) allows_session: bool,
     pub(crate) reason: Option<String>,
     pub(crate) risk_class: Option<McpToolRiskClass>,
     pub(crate) mcp_grant_binding_digest: Option<String>,
@@ -317,6 +321,7 @@ impl McpMutationGrantResolution {
     fn denied(reason: impl Into<String>, risk_class: Option<McpToolRiskClass>) -> Self {
         Self {
             verified: false,
+            allows_session: false,
             reason: Some(reason.into()),
             risk_class,
             mcp_grant_binding_digest: None,
@@ -345,6 +350,7 @@ pub(crate) fn compute_mcp_grant_binding_digest(
     config_digest: &str,
     policy_revision: &str,
     expires_at: &str,
+    approval_mode: &str,
 ) -> String {
     length_prefixed_digest(&[
         server_id,
@@ -353,6 +359,7 @@ pub(crate) fn compute_mcp_grant_binding_digest(
         config_digest,
         policy_revision,
         expires_at,
+        approval_mode,
     ])
 }
 
@@ -488,6 +495,7 @@ pub(crate) fn build_mcp_mutation_approval_metadata_with_resolution(
                 "",
                 "",
                 "v0.32.0-mcp-stdio-write",
+                "",
                 "",
             )
         });
@@ -684,6 +692,7 @@ mod tests {
             "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             "v0.32.0-mcp-stdio-write",
             "2030-01-01T00:00:00Z",
+            "once_or_session",
         );
         assert!(grant_digest.starts_with("sha256:"));
         assert_ne!(
@@ -695,10 +704,12 @@ mod tests {
                 "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                 "v0.32.0-mcp-stdio-write",
                 "2030-01-01T00:00:00Z",
+                "once_or_session",
             )
         );
         let resolution = McpMutationGrantResolution {
             verified: true,
+            allows_session: true,
             reason: None,
             risk_class: Some(McpToolRiskClass::WriteWorkspace),
             mcp_grant_binding_digest: Some(grant_digest.clone()),

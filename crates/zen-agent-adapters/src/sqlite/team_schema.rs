@@ -106,7 +106,7 @@ pub async fn apply_team_schema(pool: &SqlitePool) -> Result<()> {
     .execute(pool)
     .await?;
 
-    sqlx::raw_sql(r#"
+    sqlx::Executor::execute(pool, sqlx::raw_sql(r#"
         CREATE TABLE IF NOT EXISTS team_login_requests (
             device_hash TEXT PRIMARY KEY,
             user_code_hash TEXT NOT NULL UNIQUE,
@@ -140,7 +140,7 @@ pub async fn apply_team_schema(pool: &SqlitePool) -> Result<()> {
             redeemed_at INTEGER,
             revoked_at INTEGER
         );
-    "#).execute(pool).await?;
+    "#)).await?;
     // SQLite serializes both the host and API account updates. A disable,
     // its device revocations, and any existing governance/audit triggers
     // commit or roll back together.
