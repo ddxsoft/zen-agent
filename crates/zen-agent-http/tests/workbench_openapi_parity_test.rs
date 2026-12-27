@@ -1,6 +1,6 @@
 //! Contract-parity test ensuring `docs/contracts/workbench-v1.openapi.json`
 //! stays 1:1 synchronized with `zen_agent_http::workbench::WORKBENCH_V1_OPERATIONS`
-//! (42 distinct paths / 44 `(method, path)` operations) and documents the
+//! (45 distinct paths / 47 `(method, path)` operations) and documents the
 //! canonical error envelope, SSE event envelope, stop_directive categories,
 //! and wakeup_disposition values.
 
@@ -67,10 +67,10 @@ fn workbench_openapi_matches_router_operations_1_to_1() {
         .map(|(_, path)| (*path).to_owned())
         .collect();
 
-    assert_eq!(router_paths.len(), 42, "expected 42 distinct workbench paths");
-    assert_eq!(router_ops.len(), 44, "expected 44 workbench operations");
-    assert_eq!(spec_paths.len(), 42, "OpenAPI must define 42 distinct paths");
-    assert_eq!(spec_ops.len(), 44, "OpenAPI must define 44 operations");
+    assert_eq!(router_paths.len(), 45, "expected 45 distinct workbench paths");
+    assert_eq!(router_ops.len(), 47, "expected 47 workbench operations");
+    assert_eq!(spec_paths.len(), 45, "OpenAPI must define 45 distinct paths");
+    assert_eq!(spec_ops.len(), 47, "OpenAPI must define 47 operations");
     assert_eq!(
         spec_ops, router_ops,
         "OpenAPI operations drifted from WORKBENCH_V1_OPERATIONS"
@@ -79,14 +79,30 @@ fn workbench_openapi_matches_router_operations_1_to_1() {
     let schemas = doc["components"]["schemas"]
         .as_object()
         .expect("components.schemas must exist");
-    assert!(
-        schemas.contains_key("WorkbenchErrorEnvelope"),
-        "missing WorkbenchErrorEnvelope (zen.workbench.error/v1)"
-    );
-    assert!(
-        schemas.contains_key("WorkbenchEventEnvelope"),
-        "missing WorkbenchEventEnvelope (zen.workbench.events/v1)"
-    );
+    for required_schema in [
+        "WorkbenchErrorEnvelope",
+        "WorkbenchEventEnvelope",
+        "McpServerSnapshot",
+        "McpServerCheckResponse",
+        "McpRevokeServerGrantsResponse",
+        "McpRevokeToolGrantResponse",
+    ] {
+        assert!(
+            schemas.contains_key(required_schema),
+            "missing required schema {required_schema}"
+        );
+    }
+    let cap_features = schemas["CapabilitiesResponse"]["properties"]["features"]["properties"]
+        .as_object()
+        .expect("CapabilitiesResponse.features.properties");
+    assert!(cap_features.contains_key("mcp_remote_write"));
+    assert!(cap_features.contains_key("mcp_controls"));
+
+    let approval_props = schemas["ApprovalCard"]["properties"]
+        .as_object()
+        .expect("ApprovalCard.properties");
+    assert!(approval_props.contains_key("mcp_risk_class"));
+    assert!(approval_props.contains_key("mcp_network_scope"));
 
     let stop_categories: BTreeSet<&str> = schemas["StopDirectiveCategory"]["enum"]
         .as_array()

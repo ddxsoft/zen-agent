@@ -126,6 +126,7 @@ jobs:
           --test v0311_workbench_ops_e2e
           --test v0312_shell_async_e2e
           --test v0320_mcp_stdio_write_e2e
+          --test v0340_mcp_remote_write_e2e
 
       - name: Test adapter storage, isolation, SSRF, and native local sandbox behavior
         run: >-
@@ -203,6 +204,7 @@ jobs:
           --test v0313_workbench_parity_e2e
           --test v0320_workbench_mcp_write_e2e
           --test v0330_workbench_static_hosting_e2e
+          --test v0340_workbench_mcp_controls_e2e
           --test workbench_openapi_parity_test
           && cargo test --locked -p zen-agent-cli --no-fail-fast
           --test personal_daemon_auto_launch_p_m1_2_smoke
