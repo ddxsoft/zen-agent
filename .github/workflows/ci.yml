@@ -106,6 +106,7 @@ jobs:
           cargo test --locked -p zen-agent-domain --no-fail-fast
           --test v024_m2_t6_approval_semantics_matrix
           --test v024_maintenance_domain_smoke
+          --test v0300_m1_program_domain_contract
 
       - name: Test application behavior
         run: >-
@@ -116,6 +117,15 @@ jobs:
           --test v024_maintenance_runtime_smoke
           --test channel_ingress_smoke
           --test plan_mode_hooks_and_parallel_readonly_p_m1_3_smoke
+          --test v0300_fixed_program_e2e
+          --test v0301_fixed_program_write_recovery_e2e
+          --test v0302_fixed_program_async_platform_e2e
+          --test v0310_shell_execpolicy_e2e
+          --test v0310_shell_output_offload_e2e
+          --test v0311_workbench_approvals_listing_e2e
+          --test v0311_workbench_ops_e2e
+          --test v0312_shell_async_e2e
+          --test v0320_mcp_stdio_write_e2e
 
       - name: Test adapter storage, isolation, SSRF, and native local sandbox behavior
         run: >-
@@ -188,7 +198,15 @@ jobs:
       - name: Test zen-personal edition contract, auto-launch daemon, ACP, and lightweight client
         run: >-
           cargo test --locked -p zen-personal --no-fail-fast
-          && cargo test --locked -p zen-agent-cli --test personal_daemon_auto_launch_p_m1_2_smoke --no-fail-fast
+          && cargo test --locked -p zen-agent-http --features personal-http --no-fail-fast
+          --test v0311_workbench_e2e
+          --test v0313_workbench_parity_e2e
+          --test v0320_workbench_mcp_write_e2e
+          --test v0330_workbench_static_hosting_e2e
+          --test workbench_openapi_parity_test
+          && cargo test --locked -p zen-agent-cli --no-fail-fast
+          --test personal_daemon_auto_launch_p_m1_2_smoke
+          --test v0330_workbench_open_cli_smoke
           && cargo test --locked -p zen-agent-client --lib --no-fail-fast
           && cargo test --locked -p zen-agent-acp --lib --test acp_sdk_contract_smoke --test approval_fail_closed_smoke --no-fail-fast
 
