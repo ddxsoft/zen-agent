@@ -926,6 +926,13 @@ pub(crate) trait McpCatalogRegistryReader: Send + Sync {
         Ok(vec![])
     }
 
+    async fn trusted_remote_configs(
+        &self,
+        _workspace: &zen_agent_domain::WorkspaceId,
+    ) -> Result<Vec<(crate::mcp::operator::McpOperatorConfigInput, String)>> {
+        Ok(vec![])
+    }
+
     async fn mcp_operator_config_for_runtime(
         &self,
         _server_id: &str,

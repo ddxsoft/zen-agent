@@ -1,11 +1,23 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use anyhow::Result;
 use zen_agent_adapters::{normalize_mcp_catalog, McpCatalogInput};
-use zen_agent_domain::{McpToolGrant, McpToolRiskClass, ToolSpec};
+use zen_agent_domain::{
+    McpToolGrant, McpToolRiskClass, ToolAvailability, ToolBackend, ToolPermissionLevel,
+    ToolRiskClass, ToolScope, ToolSpec,
+};
 use zen_agent_ports::{McpToolDescriptor, ToolRegistryConflict};
 
 use super::operator::McpOperatorConfigInput;
+
+#[allow(dead_code)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum McpMutationScopeTarget<'a> {
+    None,
+    Workspace(&'a str),
+    Network(&'a str),
+}
+
 pub(crate) struct McpSnapshotRegistryProjection {
     pub tools: Vec<ToolSpec>,
     pub conflicts: Vec<ToolRegistryConflict>,
@@ -19,7 +31,7 @@ pub(crate) fn project_snapshot_tools_for_config(
     active_grants: &[McpToolGrant],
     now: time::OffsetDateTime,
     expected_config_digest: &str,
-    expected_scope: &str,
+    expected_scope: McpMutationScopeTarget<'_>,
 ) -> Result<(Vec<ToolSpec>, Vec<String>)> {
     if trust_state != Some("trusted") {
         return Ok((Vec::new(), Vec::new()));
@@ -35,6 +47,7 @@ pub(crate) fn project_snapshot_tools_for_config(
         .map(String::as_str)
         .collect::<std::collections::BTreeSet<_>>();
     let mut conflicts = Vec::new();
+    let mut remote_grant_output_caps = HashMap::<String, usize>::new();
     let tools = snapshot_tools
         .iter()
         .filter_map(|tool| {
@@ -78,13 +91,36 @@ pub(crate) fn project_snapshot_tools_for_config(
                 return None;
             }
             let normalized = format!("mcp.{}.{}", config.server_id, tool.name);
-            let has_active_grant = active_grants.iter().any(|grant| {
-                grant.risk_class() == McpToolRiskClass::WriteWorkspace
-                    && grant.normalized_tool_name() == normalized
-                    && grant.is_active_for(now, expected_config_digest, expected_scope)
-            });
-            if !has_active_grant {
+            let matching_grant = match expected_scope {
+                McpMutationScopeTarget::Workspace(scope) => active_grants.iter().find(|grant| {
+                    grant.risk_class() == McpToolRiskClass::WriteWorkspace
+                        && grant.normalized_tool_name() == normalized
+                        && grant.is_active_for(now, expected_config_digest, scope)
+                }),
+                McpMutationScopeTarget::Network(origin) => {
+                    let expected_risk = match config.mutation_risk_class.as_deref() {
+                        Some("write_external") => Some(McpToolRiskClass::WriteExternal),
+                        Some("vcs_mutation") => Some(McpToolRiskClass::VcsMutation),
+                        _ => None,
+                    };
+                    expected_risk.and_then(|risk| {
+                        active_grants.iter().find(|grant| {
+                            grant.risk_class() == risk
+                                && grant.normalized_tool_name() == normalized
+                                && grant.is_active_for_remote(now, expected_config_digest, origin)
+                        })
+                    })
+                }
+                McpMutationScopeTarget::None => None,
+            };
+            let Some(grant) = matching_grant else {
                 return None;
+            };
+            if matches!(expected_scope, McpMutationScopeTarget::Network(_)) {
+                let grant_cap = grant
+                    .max_output_bytes()
+                    .unwrap_or(config.mutation_max_output_bytes as usize);
+                remote_grant_output_caps.insert(normalized, grant_cap);
             }
             Some(McpToolDescriptor {
                 name: tool.name.clone(),
@@ -112,7 +148,27 @@ pub(crate) fn project_snapshot_tools_for_config(
         resources: Vec::new(),
     })?;
     let mut projected = catalog.source.tools;
-    crate::app::mcp_stdio_admission::promote_granted_stdio_write_tools(&mut projected);
+    if config.transport == "stdio" {
+        crate::app::mcp_stdio_admission::promote_granted_stdio_write_tools(&mut projected);
+    } else if matches!(config.transport.as_str(), "http" | "sse") && !config.read_only {
+        for tool in &mut projected {
+            if tool.permission_level == ToolPermissionLevel::Read {
+                continue;
+            }
+            if let Some(&grant_cap) = remote_grant_output_caps.get(&tool.name) {
+                tool.scope = ToolScope::ModelVisible;
+                tool.availability = ToolAvailability::Available;
+                tool.permission_level = ToolPermissionLevel::Write;
+                tool.risk_class = Some(ToolRiskClass::ExternalMutation);
+                tool.backend = ToolBackend::Mcp;
+                tool.requires_approval_hint = true;
+                tool.concurrency_safe = false;
+                let existing_cap = tool.max_result_bytes.unwrap_or(usize::MAX);
+                let config_cap = config.max_response_bytes as usize;
+                tool.max_result_bytes = Some(existing_cap.min(config_cap).min(grant_cap));
+            }
+        }
+    }
     Ok((projected, conflicts))
 }
 
@@ -211,7 +267,7 @@ mod tests {
             &[],
             time::OffsetDateTime::now_utc(),
             "",
-            "",
+            super::McpMutationScopeTarget::None,
         )
         .map(|(tools, _)| tools)
     }
@@ -528,7 +584,7 @@ mod tests {
             std::slice::from_ref(&grant),
             now,
             digest,
-            "docs/out",
+            super::McpMutationScopeTarget::Workspace("docs/out"),
         )?;
         assert_eq!(
             tools.iter().map(|tool| tool.name.as_str()).collect::<Vec<_>>(),
@@ -556,7 +612,7 @@ mod tests {
             &[],
             now,
             digest,
-            "docs/out",
+            super::McpMutationScopeTarget::Workspace("docs/out"),
         )?;
         assert_eq!(
             without_grant
@@ -578,7 +634,7 @@ mod tests {
             &[stale_digest_grant],
             now,
             digest,
-            "docs/out",
+            super::McpMutationScopeTarget::Workspace("docs/out"),
         )?;
         assert_eq!(
             stale
@@ -596,7 +652,7 @@ mod tests {
             &[],
             now,
             digest,
-            "docs/out",
+            super::McpMutationScopeTarget::Workspace("docs/out"),
         )?;
         assert_eq!(
             read_only
@@ -695,6 +751,115 @@ mod tests {
             Some("trusted"),
         )?;
         assert!(prefix_only.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn remote_write_snapshot_tools_promote_to_model_visible_write_external_mutation_and_cap_output()
+    -> Result<()> {
+        let mut config = base_config("github_remote");
+        config.transport = "http".to_owned();
+        config.endpoint_url = Some("https://mcp.example.com/rpc".to_owned());
+        config.read_only = false;
+        config.max_response_bytes = 65_536;
+        config.allowed_tool_names = vec![
+            "list_issues".to_owned(),
+            "create_issue".to_owned(),
+            "conflict_issue".to_owned(),
+        ];
+        config.allowed_mutation_tools = vec![
+            "create_issue".to_owned(),
+            "conflict_issue".to_owned(),
+        ];
+        config.mutation_risk_class = Some("write_external".to_owned());
+        config.mutation_scope = None;
+
+        let digest = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        let now = time::OffsetDateTime::parse(
+            "2029-01-01T00:00:00Z",
+            &time::format_description::well_known::Rfc3339,
+        )?;
+        let grant = McpToolGrant::remote_mutation(
+            zen_agent_domain::McpServerId::new("github_remote")?,
+            "mcp.github_remote.create_issue".to_owned(),
+            McpToolRiskClass::WriteExternal,
+            "https://mcp.example.com",
+            65_536,
+            4096,
+            Some("2030-01-01T00:00:00Z".to_owned()),
+            "v0.34.0-mcp-remote-write",
+        )?
+        .with_config_digest(digest)?;
+
+        let snapshot = vec![
+            zen_agent_domain::McpCatalogSanitizedToolDescriptor {
+                name: "list_issues".to_owned(),
+                description: "List issues".to_owned(),
+                input_schema_json: r#"{"type":"object"}"#.to_owned(),
+                read_only: true,
+                read_only_hint: Some(true),
+            },
+            zen_agent_domain::McpCatalogSanitizedToolDescriptor {
+                name: "create_issue".to_owned(),
+                description: "Create issue".to_owned(),
+                input_schema_json: r#"{"type":"object"}"#.to_owned(),
+                read_only: false,
+                read_only_hint: Some(false),
+            },
+            zen_agent_domain::McpCatalogSanitizedToolDescriptor {
+                name: "conflict_issue".to_owned(),
+                description: "Conflict issue".to_owned(),
+                input_schema_json: r#"{"type":"object"}"#.to_owned(),
+                read_only: false,
+                read_only_hint: Some(true),
+            },
+        ];
+
+        let (tools, conflicts) = super::project_snapshot_tools_for_config(
+            &config,
+            &snapshot,
+            Some("trusted"),
+            std::slice::from_ref(&grant),
+            now,
+            digest,
+            super::McpMutationScopeTarget::Network("https://mcp.example.com"),
+        )?;
+        assert_eq!(conflicts, vec!["conflict_issue".to_owned()]);
+        assert_eq!(
+            tools.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(),
+            vec!["mcp.github_remote.list_issues", "mcp.github_remote.create_issue"]
+        );
+        let write_tool = tools
+            .iter()
+            .find(|t| t.name == "mcp.github_remote.create_issue")
+            .expect("promoted remote write tool");
+        assert_eq!(write_tool.scope, ToolScope::ModelVisible);
+        assert_eq!(write_tool.availability, ToolAvailability::Available);
+        assert_eq!(write_tool.permission_level, ToolPermissionLevel::Write);
+        assert_eq!(
+            write_tool.risk_class,
+            Some(zen_agent_domain::ToolRiskClass::ExternalMutation)
+        );
+        assert_eq!(write_tool.backend, zen_agent_domain::ToolBackend::Mcp);
+        assert!(!write_tool.concurrency_safe);
+        assert!(write_tool.requires_approval_hint);
+        assert_eq!(write_tool.max_result_bytes, Some(4096));
+
+        let visible = crate::task::workflow::visible_tools::resolve_visible_tools(
+            tools,
+            crate::task::workflow::visible_tools::VisibleToolResolverContext {
+                sandbox_capabilities:
+                    crate::task::workflow::visible_tools::runtime_visible_tool_sandbox_capabilities(),
+                ..Default::default()
+            },
+        );
+        assert!(
+            visible
+                .visible_tools
+                .iter()
+                .any(|t| t.name == "mcp.github_remote.create_issue"),
+            "promoted remote write tool must pass visible_tools filter"
+        );
         Ok(())
     }
 }

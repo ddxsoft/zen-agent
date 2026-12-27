@@ -1107,6 +1107,9 @@ impl ExtensionService {
             if config.transport == "stdio" {
                 continue;
             }
+            if self.deps.team_enforced && !config.read_only {
+                continue;
+            }
             if !self
                 .mcp_server_effective_enabled(&workspace_id, config)
                 .await?
@@ -1123,14 +1126,40 @@ impl ExtensionService {
                 continue;
             };
             let trust_state = effective_mcp_trust_state(trust_policy.as_ref(), config);
+            let (grants, canonical_origin) = if !config.read_only
+                && is_remote_mcp_transport(&config.transport)
+                && !config.allow_insecure_http
+            {
+                let origin = config.endpoint_url.as_deref().and_then(|url| {
+                    zen_agent_domain::normalize_mcp_network_scope(url, config.allow_localhost).ok()
+                });
+                let grants = if let (Some(grant_store), Ok(server_id)) = (
+                    self.deps.mcp_tool_grants.as_deref(),
+                    McpServerId::new(config.server_id.clone()),
+                ) {
+                    grant_store
+                        .list_mcp_tool_grants_for_server(&server_id)
+                        .await
+                        .unwrap_or_default()
+                } else {
+                    Vec::new()
+                };
+                (grants, origin)
+            } else {
+                (Vec::new(), None)
+            };
+            let scope_target = match canonical_origin.as_deref() {
+                Some(origin) => crate::mcp::catalog_projection::McpMutationScopeTarget::Network(origin),
+                None => crate::mcp::catalog_projection::McpMutationScopeTarget::None,
+            };
             let (server_tools, _conflicts) = project_snapshot_tools_for_config(
                 config,
                 &snapshot.tools,
                 trust_state.as_deref(),
-                &[],
+                &grants,
                 OffsetDateTime::now_utc(),
                 &digest_mcp_config(config),
-                config.mutation_scope.as_deref().unwrap_or(""),
+                scope_target,
             )?;
             for tool in server_tools {
                 owners_by_tool

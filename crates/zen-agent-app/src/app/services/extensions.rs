@@ -2404,6 +2404,40 @@ impl McpCatalogRegistryReader for ExtensionService {
         Ok(configs)
     }
 
+    async fn trusted_remote_configs(
+        &self,
+        workspace: &WorkspaceId,
+    ) -> Result<Vec<(McpOperatorConfigInput, String)>> {
+        let mut configs = Vec::new();
+        for config in &self.mcp_operator_config_catalog().configs {
+            if self.deps.team_enforced && !config.read_only {
+                continue;
+            }
+            if !is_remote_mcp_transport(&config.transport)
+                || !self.mcp_server_effective_enabled(workspace, config).await?
+            {
+                continue;
+            }
+            if self.mcp_check_trust_block_reason(config).await?.is_some() {
+                continue;
+            }
+            if let Some(policy) = self.mcp_trust_policy_for_config(config).await? {
+                let required_transport = if config.transport == "sse" {
+                    zen_agent_domain::SourceTransport::Sse
+                } else {
+                    zen_agent_domain::SourceTransport::Http
+                };
+                if !policy.allow_network_egress
+                    || !policy.allowed_transports.contains(&required_transport)
+                {
+                    continue;
+                }
+                configs.push((config.clone(), serde_json::to_string(&policy)?));
+            }
+        }
+        Ok(configs)
+    }
+
     async fn mcp_operator_config_for_runtime(
         &self,
         server_id: &str,

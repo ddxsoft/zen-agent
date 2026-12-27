@@ -314,6 +314,12 @@ impl ToolService {
             }
         }
         if let Some(reader) = &self.deps.mcp_catalog_registry {
+            let remote_configs = reader
+                .trusted_remote_configs(&WorkspaceId(session.workspace_id.clone()))
+                .await?;
+            for (config, _) in &remote_configs {
+                trusted_configs.insert(config.server_id.clone(), config.clone());
+            }
             let configs = reader
                 .trusted_stdio_configs(&WorkspaceId(session.workspace_id.clone()))
                 .await?;
@@ -592,9 +598,6 @@ async fn mcp_write_tool_has_active_grant(
     {
         return Ok(false);
     }
-    let Some(scope) = config.mutation_scope.as_deref() else {
-        return Ok(false);
-    };
     let Some(store) = grant_store else {
         return Ok(false);
     };
@@ -604,10 +607,41 @@ async fn mcp_write_tool_has_active_grant(
     else {
         return Ok(false);
     };
-    if grant.risk_class() != McpToolRiskClass::WriteWorkspace {
-        return Ok(false);
+    let expected_digest = digest_mcp_config(config);
+    match config.transport.as_str() {
+        "stdio" => {
+            let Some(scope) = config.mutation_scope.as_deref() else {
+                return Ok(false);
+            };
+            if grant.risk_class() != McpToolRiskClass::WriteWorkspace {
+                return Ok(false);
+            }
+            Ok(grant.is_active_for(now, &expected_digest, scope))
+        }
+        "http" | "sse" => {
+            if config.allow_insecure_http {
+                return Ok(false);
+            }
+            let expected_risk = match config.mutation_risk_class.as_deref() {
+                Some("write_external") => McpToolRiskClass::WriteExternal,
+                Some("vcs_mutation") => McpToolRiskClass::VcsMutation,
+                _ => return Ok(false),
+            };
+            let Some(endpoint_url) = config.endpoint_url.as_deref() else {
+                return Ok(false);
+            };
+            let Ok(canonical_origin) =
+                zen_agent_domain::normalize_mcp_network_scope(endpoint_url, config.allow_localhost)
+            else {
+                return Ok(false);
+            };
+            if grant.risk_class() != expected_risk {
+                return Ok(false);
+            }
+            Ok(grant.is_active_for_remote(now, &expected_digest, &canonical_origin))
+        }
+        _ => Ok(false),
     }
-    Ok(grant.is_active_for(now, &digest_mcp_config(config), scope))
 }
 
 pub(crate) fn merge_registry_tools_with_snapshot(
@@ -986,6 +1020,108 @@ mod tests {
                 .map(|tool| tool.name.as_str())
                 .collect::<Vec<_>>(),
             vec!["mcp.docs.read_doc", "native.fs.write"]
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn remote_write_mcp_tools_require_active_remote_grant_and_hide_in_plan_mode() -> Result<()>
+    {
+        let mut config = McpOperatorConfigInput::default();
+        config.server_id = "github_remote".to_owned();
+        config.transport = "http".to_owned();
+        config.endpoint_url = Some("https://mcp.example.com/rpc".to_owned());
+        config.read_only = false;
+        config.allowed_tool_names = vec!["list_issues".to_owned(), "create_issue".to_owned()];
+        config.allowed_mutation_tools = vec!["create_issue".to_owned()];
+        config.mutation_risk_class = Some("write_external".to_owned());
+        config.mutation_scope = None;
+
+        let configs = BTreeMap::from([("github_remote".to_owned(), config.clone())]);
+        let now = time::OffsetDateTime::parse(
+            "2029-01-01T00:00:00Z",
+            &time::format_description::well_known::Rfc3339,
+        )?;
+        let store = zen_agent_adapters::SqliteRuntimeStateStore::connect_in_memory_with_authority(
+            ApprovalTtlPolicy::new(600, 3_600, 3_600)?,
+        )
+        .await?;
+        let server_id = McpServerId::new("github_remote")?;
+        let grant = McpToolGrant::remote_mutation(
+            server_id.clone(),
+            "mcp.github_remote.create_issue".to_owned(),
+            McpToolRiskClass::WriteExternal,
+            "https://mcp.example.com",
+            65_536,
+            65_536,
+            Some("2030-01-01T00:00:00Z".to_owned()),
+            "v0.34.0-mcp-remote-write",
+        )?
+        .with_config_digest(digest_mcp_config(&config))?;
+        store.upsert_mcp_tool_grant(grant).await?;
+
+        let tools = || {
+            vec![
+                tool(
+                    "mcp.github_remote.list_issues",
+                    ToolSource::Mcp,
+                    ToolPermissionLevel::Read,
+                ),
+                write_mcp_tool("mcp.github_remote.create_issue"),
+            ]
+        };
+
+        let mut filtered =
+            filter_write_mcp_tools_for_registration(tools(), true, &configs, Some(&store), now)
+                .await?;
+        assert_eq!(
+            filtered
+                .iter()
+                .map(|t| t.name.as_str())
+                .collect::<Vec<_>>(),
+            vec![
+                "mcp.github_remote.list_issues",
+                "mcp.github_remote.create_issue"
+            ]
+        );
+
+        // Plan Mode hides remote write tool.
+        retain_plan_mode_visible_mcp_tools(&mut filtered, true);
+        assert_eq!(
+            filtered
+                .iter()
+                .map(|t| t.name.as_str())
+                .collect::<Vec<_>>(),
+            vec!["mcp.github_remote.list_issues"]
+        );
+
+        // Team edition / include_write_mcp = false drops remote write tool.
+        let team_filtered =
+            filter_write_mcp_tools_for_registration(tools(), false, &configs, Some(&store), now)
+                .await?;
+        assert_eq!(
+            team_filtered
+                .iter()
+                .map(|t| t.name.as_str())
+                .collect::<Vec<_>>(),
+            vec!["mcp.github_remote.list_issues"]
+        );
+
+        // Revoking grant drops remote write tool immediately.
+        assert!(
+            store
+                .delete_mcp_tool_grant(&server_id, "mcp.github_remote.create_issue")
+                .await?
+        );
+        let revoked_filtered =
+            filter_write_mcp_tools_for_registration(tools(), true, &configs, Some(&store), now)
+                .await?;
+        assert_eq!(
+            revoked_filtered
+                .iter()
+                .map(|t| t.name.as_str())
+                .collect::<Vec<_>>(),
+            vec!["mcp.github_remote.list_issues"]
         );
         Ok(())
     }
