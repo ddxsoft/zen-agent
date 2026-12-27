@@ -288,6 +288,7 @@ fn map_approval_action_error(error: impl std::fmt::Display) -> WorkbenchApiError
         || message.contains("approval.trust.request_expired")
         || message.contains("mcp.tool.grant_missing")
         || message.contains("mcp.tool.grant_expired")
+        || message.contains("mcp.tool.grant_stale")
         || message.contains("turn.terminal_lost")
         || message.contains("conflict")
         || message.contains("stale")

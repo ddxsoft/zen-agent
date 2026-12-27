@@ -1827,13 +1827,13 @@ impl ControlPlaneGrpc {
             return Err(mcp_trust_invalid("mcp.trust.policy_invalid"));
         }
         match server.transport.as_str() {
-            "http" if !request.allow_network_egress => {
+            "http" | "sse" if !request.allow_network_egress => {
                 return Err(mcp_trust_invalid("mcp.trust.network_egress_denied"));
             }
             "stdio" if !request.allow_local_process => {
                 return Err(mcp_trust_invalid("mcp.trust.local_process_denied"));
             }
-            "http" | "stdio" => {}
+            "http" | "sse" | "stdio" => {}
             _ => return Err(mcp_trust_invalid("mcp.trust.transport_denied")),
         }
         ExternalSourceTrustPolicy::new(
@@ -1845,6 +1845,7 @@ impl ControlPlaneGrpc {
             vec![ToolPermissionLevel::Read],
             vec![match server.transport.as_str() {
                 "http" => SourceTransport::Http,
+                "sse" => SourceTransport::Sse,
                 "stdio" => SourceTransport::Stdio,
                 _ => unreachable!("validated above"),
             }],
