@@ -103,6 +103,7 @@ impl ReadonlyToolDispatchPort for ReadonlyDispatcher {
                 tool_name: name,
                 input_json: args.to_string(),
                 backend: Some(ToolBackend::Mcp),
+                max_result_bytes: None,
                 context: ToolExecutionContext {
                     workspace_id: ingress.workspace_id().into(),
                     session_id: ingress.invocation_id().into(),

@@ -33,6 +33,7 @@ async fn legacy_local_plugin_executor_denies_before_host_side_effect() -> Result
 
     let error = executor
         .execute_tool(ToolExecutionRequest {
+            max_result_bytes: None,
             tool_name: "plugin.runtime.echo.run".to_owned(),
             input_json: "{}".to_owned(),
             context: test_context_with_root(&workspace, SandboxProfile::local_process()),
@@ -140,6 +141,7 @@ async fn native_and_legacy_executor_denies_local_plugin_backend() -> Result<()> 
     let executor = NativeAndLegacyToolExecutor::for_p4_m3_with_local_plugin_executor(local_plugin);
     let error = executor
         .execute_tool(ToolExecutionRequest {
+            max_result_bytes: None,
             tool_name: "plugin.runtime.echo.run".to_owned(),
             input_json: "{}".to_owned(),
             context: test_context_with_root(&workspace, SandboxProfile::local_process()),

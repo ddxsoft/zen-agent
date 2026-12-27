@@ -135,6 +135,7 @@ async fn sample_case(
     let started = Instant::now();
     let executed = executor
         .execute_tool(ToolExecutionRequest {
+            max_result_bytes: None,
             tool_name: normalized.clone(),
             input_json: case.arguments.to_string(),
             context: ToolExecutionContext::test_default(),
@@ -456,6 +457,7 @@ async fn live_external_contract() -> Result<()> {
     ensure!(
         executor
             .execute_tool(ToolExecutionRequest {
+                max_result_bytes: None,
                 tool_name: format!("mcp.{}.{}", config.server_id, first.raw_tool_name),
                 input_json: first.arguments.to_string(),
                 context,

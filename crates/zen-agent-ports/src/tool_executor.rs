@@ -37,6 +37,8 @@ pub struct ToolExecutionRequest {
     pub input_json: String,
     pub context: ToolExecutionContext,
     pub backend: Option<ToolBackend>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_result_bytes: Option<usize>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

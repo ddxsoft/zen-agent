@@ -416,6 +416,10 @@ pub struct PolicyToolReplayInput {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mcp_mutation_scope: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mcp_network_scope: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mcp_risk_class: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mcp_grant_expires_at: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub policy_decision: Option<crate::PolicyDecision>,
@@ -645,15 +649,49 @@ impl PolicyToolReplayInput {
             if self.mcp_approval_binding_digest.is_none() {
                 bail!("policy tool replay MCP approval binding digest is required");
             }
-            let Some(scope) = self.mcp_mutation_scope.as_deref() else {
-                bail!("policy tool replay MCP mutation scope is required");
-            };
-            if crate::normalize_mcp_mutation_scope(scope)
-                .ok()
-                .as_deref()
-                != Some(scope)
-            {
-                bail!("policy tool replay MCP mutation scope is invalid");
+            match self.sandbox_profile_name.as_str() {
+                "WORKSPACE_WRITE" => {
+                    if self.mcp_network_scope.is_some() {
+                        bail!("policy tool replay WORKSPACE_WRITE must not declare mcp_network_scope");
+                    }
+                    if self
+                        .mcp_risk_class
+                        .as_deref()
+                        .is_some_and(|risk| risk != "write_workspace")
+                    {
+                        bail!("policy tool replay WORKSPACE_WRITE mcp_risk_class is invalid");
+                    }
+                    let Some(scope) = self.mcp_mutation_scope.as_deref() else {
+                        bail!("policy tool replay MCP mutation scope is required");
+                    };
+                    if crate::normalize_mcp_mutation_scope(scope).ok().as_deref() != Some(scope) {
+                        bail!("policy tool replay MCP mutation scope is invalid");
+                    }
+                }
+                "EXTERNAL_MUTATION" => {
+                    if self.mcp_mutation_scope.is_some() {
+                        bail!("policy tool replay EXTERNAL_MUTATION must not declare mcp_mutation_scope");
+                    }
+                    let Some(origin) = self.mcp_network_scope.as_deref() else {
+                        bail!("policy tool replay MCP network scope is required");
+                    };
+                    if crate::normalize_mcp_network_scope(origin, true)
+                        .ok()
+                        .as_deref()
+                        != Some(origin)
+                    {
+                        bail!("policy tool replay MCP network scope is invalid");
+                    }
+                    if !matches!(
+                        self.mcp_risk_class.as_deref(),
+                        Some("write_external" | "vcs_mutation")
+                    ) {
+                        bail!("policy tool replay EXTERNAL_MUTATION mcp_risk_class is invalid");
+                    }
+                }
+                _ => {
+                    bail!("policy tool replay MCP grant requires WORKSPACE_WRITE or EXTERNAL_MUTATION sandbox profile");
+                }
             }
             let Some(expires_at) = self.mcp_grant_expires_at.as_deref() else {
                 bail!("policy tool replay MCP grant expiry is required");
@@ -666,7 +704,11 @@ impl PolicyToolReplayInput {
             {
                 bail!("policy tool replay MCP grant expiry is invalid");
             }
-        } else if self.mcp_mutation_scope.is_some() || self.mcp_grant_expires_at.is_some() {
+        } else if self.mcp_mutation_scope.is_some()
+            || self.mcp_network_scope.is_some()
+            || self.mcp_risk_class.is_some()
+            || self.mcp_grant_expires_at.is_some()
+        {
             bail!("policy tool replay MCP grant binding digest is required");
         }
         if let Some(continuation) = &self.continuation {
@@ -679,6 +721,22 @@ impl PolicyToolReplayInput {
             );
         }
         Ok(())
+    }
+
+    pub fn canonical_replay_digest(&self) -> Result<SecurityDigest> {
+        let input_digest = canonical_json_digest(&self.input_json)?;
+        let payload = serde_json::json!({
+            "workspace_id": self.workspace_id,
+            "sandbox_profile_name": self.sandbox_profile_name,
+            "input_digest": input_digest.as_str(),
+            "mcp_grant_binding_digest": self.mcp_grant_binding_digest,
+            "mcp_approval_binding_digest": self.mcp_approval_binding_digest,
+            "mcp_mutation_scope": self.mcp_mutation_scope,
+            "mcp_network_scope": self.mcp_network_scope,
+            "mcp_risk_class": self.mcp_risk_class,
+        });
+        let bytes = serde_json::to_vec(&payload)?;
+        domain_digest("zen-agent/policy-tool-replay/v1", &bytes)
     }
 }
 
@@ -749,4 +807,79 @@ fn validate_absolute_path(label: &str, value: &Path) -> Result<()> {
         bail!("policy tool replay {label} must not contain parent traversal");
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn base_replay_input(sandbox_profile_name: &str) -> PolicyToolReplayInput {
+        let root = std::env::temp_dir().join("zen-agent-replay-test");
+        let digest = format!("sha256:{}", "a".repeat(64));
+        PolicyToolReplayInput {
+            workspace_id: "ws-1".to_owned(),
+            authorization_root: root.clone(),
+            working_directory: root,
+            sandbox_profile_name: sandbox_profile_name.to_owned(),
+            estimated_tool_units: 1,
+            completion_mode: "model_turn_loop".to_owned(),
+            input_json: r#"{"title":"hi"}"#.to_owned(),
+            provider_tool_call_id: None,
+            web_binding_json: None,
+            mcp_binding_json: None,
+            mcp_approval_binding_digest: Some("approval-digest-1".to_owned()),
+            mcp_grant_binding_digest: Some(digest),
+            mcp_mutation_scope: None,
+            mcp_network_scope: None,
+            mcp_risk_class: None,
+            mcp_grant_expires_at: Some("2099-01-01T00:00:00Z".to_owned()),
+            policy_decision: None,
+            sealed_binding: None,
+            continuation: None,
+        }
+    }
+
+    #[test]
+    fn policy_tool_replay_input_validates_external_mutation_xor_rules() {
+        let mut remote = base_replay_input("EXTERNAL_MUTATION");
+        remote.mcp_network_scope = Some("https://mcp.example.com".to_owned());
+        remote.mcp_risk_class = Some("write_external".to_owned());
+        remote.validate().expect("valid EXTERNAL_MUTATION replay");
+
+        let mut vcs = remote.clone();
+        vcs.mcp_risk_class = Some("vcs_mutation".to_owned());
+        vcs.validate().expect("valid vcs_mutation replay");
+
+        // Changing mcp_network_scope or mcp_risk_class changes canonical replay digest.
+        let digest_a = remote.canonical_replay_digest().expect("digest a");
+        let mut changed_scope = remote.clone();
+        changed_scope.mcp_network_scope = Some("https://other.example.com".to_owned());
+        assert_ne!(
+            digest_a,
+            changed_scope.canonical_replay_digest().expect("digest b")
+        );
+        assert_ne!(digest_a, vcs.canonical_replay_digest().expect("digest vcs"));
+
+        // EXTERNAL_MUTATION with mcp_mutation_scope must fail.
+        let mut with_workspace = remote.clone();
+        with_workspace.mcp_mutation_scope = Some("docs/out".to_owned());
+        assert!(with_workspace.validate().is_err());
+
+        // EXTERNAL_MUTATION missing mcp_network_scope must fail.
+        let mut missing_net = remote.clone();
+        missing_net.mcp_network_scope = None;
+        assert!(missing_net.validate().is_err());
+
+        // EXTERNAL_MUTATION with write_workspace risk class must fail.
+        let mut wrong_risk = remote.clone();
+        wrong_risk.mcp_risk_class = Some("write_workspace".to_owned());
+        assert!(wrong_risk.validate().is_err());
+
+        // WORKSPACE_WRITE with mcp_network_scope must fail.
+        let mut workspace = base_replay_input("WORKSPACE_WRITE");
+        workspace.mcp_mutation_scope = Some("docs/out".to_owned());
+        workspace.validate().expect("valid WORKSPACE_WRITE replay");
+        workspace.mcp_network_scope = Some("https://mcp.example.com".to_owned());
+        assert!(workspace.validate().is_err());
+    }
 }

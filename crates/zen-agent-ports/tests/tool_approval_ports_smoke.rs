@@ -177,6 +177,7 @@ async fn tool_and_approval_ports_smoke() -> Result<()> {
         .expect("latest approval should exist");
     let execution = ports
         .execute_tool(ToolExecutionRequest {
+            max_result_bytes: None,
             tool_name: "echo".to_owned(),
             input_json: r#"{"text":"hello"}"#.to_owned(),
             context: ToolExecutionContext::test_default(),

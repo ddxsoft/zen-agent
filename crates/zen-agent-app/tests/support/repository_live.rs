@@ -146,7 +146,7 @@ assert 'helper' not in (r/'.git/config').read_text()
 print(json.dumps({'private_object_absent':True,'private_ref_absent':True,'no_secret_or_helper':True}))"#;
         let probe=run(&files,b,sb,vec!["/usr/local/bin/python3".into(),"-I".into(),"-c".into(),probe.into(),sha.clone()],vec![]).await?;
         ensure!(probe.exit_code==0,"clone separation probe failed");
-        let request=zen_agent_ports::ToolExecutionRequest {tool_name:"native.git.log".into(),input_json:"{\"max_count\":1}".into(),backend:Some(ToolBackend::NativeBuiltin),context:zen_agent_ports::ToolExecutionContext {workspace_id:bindings[0].0.0.clone(),session_id:sa.0.to_string(),task_id:uuid::Uuid::new_v4().to_string(),authorization_root:PathBuf::from("/workspace"),working_directory:PathBuf::from("/workspace/repo"),sandbox_profile:SandboxProfile::filesystem_read()}};
+        let request=zen_agent_ports::ToolExecutionRequest {max_result_bytes:None,tool_name:"native.git.log".into(),input_json:"{\"max_count\":1}".into(),backend:Some(ToolBackend::NativeBuiltin),context:zen_agent_ports::ToolExecutionContext {workspace_id:bindings[0].0.0.clone(),session_id:sa.0.to_string(),task_id:uuid::Uuid::new_v4().to_string(),authorization_root:PathBuf::from("/workspace"),working_directory:PathBuf::from("/workspace/repo"),sandbox_profile:SandboxProfile::filesystem_read()}};
         let native=run(&files,a,sa,vec!["/opt/zen-agent/session-worker".into()],serde_json::to_vec(&request)?).await?;
         let native:zen_agent_ports::ToolExecutionResult=serde_json::from_slice(&native.stdout)?;
         ensure!(!native.is_failed() && native.output_json.contains(&sha),"local native Git did not query the bound clone");

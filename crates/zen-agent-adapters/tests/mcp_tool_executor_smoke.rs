@@ -23,6 +23,7 @@ async fn mcp_is_error_is_a_failed_tool_result() -> Result<()> {
     .await?;
     let result = McpToolExecutor::new(mcp)
         .execute_tool(ToolExecutionRequest {
+            max_result_bytes: None,
             tool_name: "mcp.docs.search".into(),
             input_json: "{}".into(),
             context: ToolExecutionContext::test_default(),
@@ -54,6 +55,7 @@ async fn final_executor_envelope_obeys_server_budget_even_with_escaped_remote_er
         );
         let result = executor
             .execute_tool(ToolExecutionRequest {
+                max_result_bytes: None,
                 tool_name: "mcp.docs.search".into(),
                 input_json: "{}".into(),
                 context: ToolExecutionContext::test_default(),
@@ -99,6 +101,7 @@ async fn mcp_tool_executor_invokes_raw_tool_from_normalized_name() -> Result<()>
 
     let result = executor
         .execute_tool(ToolExecutionRequest {
+            max_result_bytes: None,
             tool_name: "mcp.docs.search_docs".to_owned(),
             input_json: serde_json::json!({ "query": "ok" }).to_string(),
             context: ToolExecutionContext::test_default(),
@@ -147,6 +150,7 @@ async fn mcp_tool_executor_accepts_transport_neutral_backend_and_records_transpo
 
     let result = executor
         .execute_tool(ToolExecutionRequest {
+            max_result_bytes: None,
             tool_name: "mcp.docs_http.search_docs".to_owned(),
             input_json: serde_json::json!({ "query": "ok" }).to_string(),
             context: ToolExecutionContext::test_default(),
@@ -175,6 +179,7 @@ async fn mcp_tool_executor_rejects_malformed_normalized_names() -> Result<()> {
 
     let error = executor
         .execute_tool(ToolExecutionRequest {
+            max_result_bytes: None,
             tool_name: "mcp.docs".to_owned(),
             input_json: "{}".to_owned(),
             context: ToolExecutionContext::test_default(),
@@ -215,6 +220,7 @@ async fn mcp_tool_executor_rejects_mutation_without_canonical_preview() -> Resul
 
     let error = executor
         .execute_tool(ToolExecutionRequest {
+            max_result_bytes: None,
             tool_name: "mcp.patcher.apply_patch".to_owned(),
             input_json: serde_json::json!({
                 "path": "src/lib.rs",
@@ -300,6 +306,7 @@ async fn workspace_binding_mcp_mutation_resolves_paths_from_working_directory() 
     let accepted = mutation_input_with_preview(serde_json::json!({ "path": "note.txt" }))?;
     executor
         .execute_tool(ToolExecutionRequest {
+            max_result_bytes: None,
             tool_name: "mcp.patcher.apply_patch".to_owned(),
             input_json: accepted,
             context: context.clone(),
@@ -310,6 +317,7 @@ async fn workspace_binding_mcp_mutation_resolves_paths_from_working_directory() 
     let escaped = mutation_input_with_preview(serde_json::json!({ "path": "../../outside.txt" }))?;
     let error = executor
         .execute_tool(ToolExecutionRequest {
+            max_result_bytes: None,
             tool_name: "mcp.patcher.apply_patch".to_owned(),
             input_json: escaped,
             context,
@@ -374,6 +382,7 @@ async fn mcp_tool_executor_times_out_using_per_server_map() -> Result<()> {
         [("docs".to_owned(), 1_u64)].into(),
     );
     let request = ToolExecutionRequest {
+        max_result_bytes: None,
         tool_name: "mcp.docs.search_docs".to_owned(),
         input_json: "{}".to_owned(),
         context: ToolExecutionContext::test_default(),
@@ -396,6 +405,7 @@ async fn mcp_tool_executor_cancellation_safety_uses_per_server_timeout() -> Resu
         [("docs".to_owned(), 45_u64)].into(),
     );
     let request = ToolExecutionRequest {
+        max_result_bytes: None,
         tool_name: "mcp.docs.search_docs".to_owned(),
         input_json: "{}".to_owned(),
         context: ToolExecutionContext::test_default(),

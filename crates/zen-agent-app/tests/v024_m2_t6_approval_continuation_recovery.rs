@@ -67,6 +67,8 @@ fn server_overwrites_untrusted_bindings_and_rejects_smuggled_magic_keys() -> Res
             mcp_approval_binding_digest: None,
             mcp_grant_binding_digest: None,
             mcp_mutation_scope: None,
+            mcp_network_scope: None,
+            mcp_risk_class: None,
             mcp_grant_expires_at: None,
             policy_decision: None,
             sealed_binding: None,
@@ -123,6 +125,8 @@ fn server_overwrites_untrusted_bindings_and_rejects_smuggled_magic_keys() -> Res
         mcp_approval_binding_digest: None,
         mcp_grant_binding_digest: None,
         mcp_mutation_scope: None,
+        mcp_network_scope: None,
+        mcp_risk_class: None,
         mcp_grant_expires_at: None,
         policy_decision: Some(PolicyDecision {
             tool_name: "workspace.publish_document".into(),
@@ -355,6 +359,8 @@ async fn policy_tool_revocation_rebinding_input_mutation_duplicate_and_ambiguous
             mcp_approval_binding_digest: None,
             mcp_grant_binding_digest: None,
             mcp_mutation_scope: None,
+            mcp_network_scope: None,
+            mcp_risk_class: None,
             mcp_grant_expires_at: None,
             policy_decision: Some(PolicyDecision {
                 tool_name: "workspace.publish_document".into(),

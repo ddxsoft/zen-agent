@@ -22,4 +22,10 @@ pub trait McpToolGrantStorePort: Send + Sync {
         server_id: &McpServerId,
         grants: Vec<McpToolGrant>,
     ) -> Result<usize>;
+
+    async fn delete_mcp_tool_grant(
+        &self,
+        server_id: &McpServerId,
+        normalized_tool_name: &str,
+    ) -> Result<bool>;
 }

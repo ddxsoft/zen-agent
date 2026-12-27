@@ -158,6 +158,7 @@ impl ToolService {
             tool_name: spec.name,
             input_json: call.arguments_json.clone(),
             backend: Some(spec.backend),
+            max_result_bytes: None,
             context: ToolExecutionContext {
                 workspace_id: session.workspace_id.clone(),
                 session_id: session.session_id.0.to_string(),
@@ -297,6 +298,7 @@ impl ToolService {
                 sandbox_profile,
             },
             backend: Some(tool_spec.backend),
+            max_result_bytes: None,
         };
         let mcp_scope = zen_agent_ports::McpSessionScope::new(
             session.owner_id.0.clone(),
@@ -944,6 +946,7 @@ impl ToolService {
                     sandbox_profile,
                 },
                 backend: Some(tool_spec.backend.clone()),
+                max_result_bytes: None,
             };
             if let Some(research) = &web_research {
                 use crate::retrieval::research_dispatch::{WebResearchApprovalFallback, WebResearchCallOutcome};

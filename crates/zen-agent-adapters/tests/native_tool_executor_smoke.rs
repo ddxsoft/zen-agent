@@ -77,6 +77,7 @@ async fn retrieval_tools_require_session_runtime_instead_of_native_fallback() ->
     ] {
         let result = NativeToolExecutor::for_p4_m3()
             .execute_tool(ToolExecutionRequest {
+                max_result_bytes: None,
                 tool_name: name.into(),
                 input_json: "{}".into(),
                 context: ToolExecutionContext::test_default(),
@@ -132,6 +133,7 @@ async fn native_echo_tool_returns_structured_json_output() -> Result<()> {
     let executor = NativeToolExecutor::for_p4_m3();
     let result = executor
         .execute_tool(ToolExecutionRequest {
+            max_result_bytes: None,
             tool_name: "native.echo".to_owned(),
             input_json: serde_json::json!({ "text": "hello" }).to_string(),
             context: ToolExecutionContext::test_default(),
@@ -152,6 +154,7 @@ async fn native_fs_read_reads_workspace_relative_file() -> Result<()> {
 
     let result = NativeToolExecutor::for_p4_m3()
         .execute_tool(ToolExecutionRequest {
+            max_result_bytes: None,
             tool_name: "native.fs.read".to_owned(),
             input_json: serde_json::json!({ "path": "note.txt" }).to_string(),
             context: test_context_with_root(&workspace, SandboxProfile::filesystem_read()),
@@ -181,6 +184,7 @@ async fn workspace_binding_native_fs_read_uses_working_directory_and_authorizati
     let executor = NativeToolExecutor::for_p4_m3();
     let relative = executor
         .execute_tool(ToolExecutionRequest {
+            max_result_bytes: None,
             tool_name: "native.fs.read".to_owned(),
             input_json: serde_json::json!({ "path": "note.txt" }).to_string(),
             context: test_context_with_binding(
@@ -196,6 +200,7 @@ async fn workspace_binding_native_fs_read_uses_working_directory_and_authorizati
 
     let sibling = executor
         .execute_tool(ToolExecutionRequest {
+            max_result_bytes: None,
             tool_name: "native.fs.read".to_owned(),
             input_json: serde_json::json!({ "path": "../project-b/sibling.txt" }).to_string(),
             context: test_context_with_binding(
@@ -217,6 +222,7 @@ async fn native_fs_write_writes_workspace_relative_file() -> Result<()> {
 
     let result = NativeToolExecutor::for_p4_m3()
         .execute_tool(ToolExecutionRequest {
+            max_result_bytes: None,
             tool_name: "native.fs.write".to_owned(),
             input_json: serde_json::json!({
                 "path": "note.txt",
@@ -245,6 +251,7 @@ async fn native_fs_edit_replaces_exact_text_and_returns_mutation_outcome() -> Re
 
     let result = NativeToolExecutor::for_p4_m3()
         .execute_tool(ToolExecutionRequest {
+            max_result_bytes: None,
             tool_name: "native.fs.edit".to_owned(),
             input_json: serde_json::json!({
                 "path": "note.txt",
@@ -287,6 +294,7 @@ async fn native_fs_edit_reports_missing_old_text_without_writing() -> Result<()>
 
     let result = NativeToolExecutor::for_p4_m3()
         .execute_tool(ToolExecutionRequest {
+            max_result_bytes: None,
             tool_name: "native.fs.edit".to_owned(),
             input_json: serde_json::json!({
                 "path": "note.txt",
@@ -314,6 +322,7 @@ async fn native_fs_edit_rejects_missing_filesystem_write_capability() -> Result<
 
     let error = NativeToolExecutor::for_p4_m3()
         .execute_tool(ToolExecutionRequest {
+            max_result_bytes: None,
             tool_name: "native.fs.edit".to_owned(),
             input_json: serde_json::json!({
                 "path": "note.txt",
@@ -340,6 +349,7 @@ async fn native_fs_patch_applies_strict_patch_and_returns_mutation_outcome() -> 
 
     let result = NativeToolExecutor::for_p4_m3()
         .execute_tool(ToolExecutionRequest {
+            max_result_bytes: None,
             tool_name: "native.fs.patch".to_owned(),
             input_json: serde_json::json!({
                 "patch": "--- a/src/lib.rs\n+++ b/src/lib.rs\n@@ -1 +1 @@\n-old\n+new\n",
@@ -373,6 +383,7 @@ async fn workspace_binding_native_fs_edit_and_patch_use_working_directory() -> R
 
     let edit = executor
         .execute_tool(ToolExecutionRequest {
+            max_result_bytes: None,
             tool_name: "native.fs.edit".to_owned(),
             input_json: serde_json::json!({
                 "path": "src/lib.rs",
@@ -393,6 +404,7 @@ async fn workspace_binding_native_fs_edit_and_patch_use_working_directory() -> R
 
     let patch = executor
         .execute_tool(ToolExecutionRequest {
+            max_result_bytes: None,
             tool_name: "native.fs.patch".to_owned(),
             input_json: serde_json::json!({
                 "patch": "--- a/src/lib.rs\n+++ b/src/lib.rs\n@@ -1 +1 @@\n-welcome old\n+welcome new\n",
@@ -423,6 +435,7 @@ async fn native_fs_patch_reports_context_mismatch_without_writing() -> Result<()
 
     let result = NativeToolExecutor::for_p4_m3()
         .execute_tool(ToolExecutionRequest {
+            max_result_bytes: None,
             tool_name: "native.fs.patch".to_owned(),
             input_json: serde_json::json!({
                 "patch": "--- a/src/lib.rs\n+++ b/src/lib.rs\n@@ -1 +1 @@\n-old\n+new\n",
@@ -448,6 +461,7 @@ async fn native_fs_patch_rejects_missing_filesystem_write_capability() -> Result
     let workspace = unique_workspace("fs-patch-cap")?;
     let error = NativeToolExecutor::for_p4_m3()
         .execute_tool(ToolExecutionRequest {
+            max_result_bytes: None,
             tool_name: "native.fs.patch".to_owned(),
             input_json: serde_json::json!({
                 "patch": "--- a/src/lib.rs\n+++ b/src/lib.rs\n@@ -1 +1 @@\n-old\n+new\n"
@@ -469,6 +483,7 @@ async fn native_git_status_fails_closed_without_verified_process_backend() -> Re
 
     let error = NativeToolExecutor::for_p4_m3()
         .execute_tool(ToolExecutionRequest {
+            max_result_bytes: None,
             tool_name: "native.git.status".to_owned(),
             input_json: serde_json::json!({}).to_string(),
             context: test_context_with_root(&workspace, SandboxProfile::filesystem_read()),
@@ -487,6 +502,7 @@ async fn native_git_diff_fails_closed_before_pathspec_validation() -> Result<()>
 
     let error = NativeToolExecutor::for_p4_m3()
         .execute_tool(ToolExecutionRequest {
+            max_result_bytes: None,
             tool_name: "native.git.diff".to_owned(),
             input_json: serde_json::json!({
                 "scope": "working_tree",
@@ -509,6 +525,7 @@ async fn native_git_status_fails_closed_before_repository_discovery() -> Result<
 
     let error = NativeToolExecutor::for_p4_m3()
         .execute_tool(ToolExecutionRequest {
+            max_result_bytes: None,
             tool_name: "native.git.status".to_owned(),
             input_json: serde_json::json!({}).to_string(),
             context: test_context_with_root(&workspace, SandboxProfile::filesystem_read()),
@@ -529,6 +546,7 @@ async fn workspace_binding_native_git_still_fails_closed_without_process_backend
 
     let error = NativeToolExecutor::for_p4_m3()
         .execute_tool(ToolExecutionRequest {
+            max_result_bytes: None,
             tool_name: "native.git.status".to_owned(),
             input_json: serde_json::json!({}).to_string(),
             context: test_context_with_binding(
@@ -550,6 +568,7 @@ async fn native_fs_tools_reject_workspace_escape_paths() -> Result<()> {
     let workspace = unique_workspace("fs-boundary")?;
     let read_error = NativeToolExecutor::for_p4_m3()
         .execute_tool(ToolExecutionRequest {
+            max_result_bytes: None,
             tool_name: "native.fs.read".to_owned(),
             input_json: serde_json::json!({ "path": "../outside.txt" }).to_string(),
             context: test_context_with_root(&workspace, SandboxProfile::filesystem_read()),
@@ -565,6 +584,7 @@ async fn native_fs_tools_reject_workspace_escape_paths() -> Result<()> {
         .join(format!("outside-{}.txt", uuid::Uuid::new_v4()));
     let write_error = NativeToolExecutor::for_p4_m3()
         .execute_tool(ToolExecutionRequest {
+            max_result_bytes: None,
             tool_name: "native.fs.write".to_owned(),
             input_json: serde_json::json!({
                 "path": outside.to_string_lossy(),
@@ -588,6 +608,7 @@ async fn native_fs_read_truncates_large_file() -> Result<()> {
 
     let result = NativeToolExecutor::for_p4_m3()
         .execute_tool(ToolExecutionRequest {
+            max_result_bytes: None,
             tool_name: "native.fs.read".to_owned(),
             input_json: serde_json::json!({ "path": "large.txt" }).to_string(),
             context: test_context_with_root(&workspace, SandboxProfile::filesystem_read()),
@@ -611,6 +632,7 @@ async fn native_shell_run_is_unavailable_without_typed_bridge() -> Result<()> {
     let workspace = unique_workspace("shell-denied")?;
     let error = NativeToolExecutor::for_p4_m3()
         .execute_tool(ToolExecutionRequest {
+            max_result_bytes: None,
             tool_name: "native.shell.run".to_owned(),
             input_json: serde_json::json!({ "command": "echo must-not-run" }).to_string(),
             context: test_context_with_root(&workspace, SandboxProfile::workspace_shell()),

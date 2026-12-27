@@ -12,6 +12,7 @@ pub async fn call(root: &Path, name: &str, input: Value) -> Result<Value> {
 pub async fn call_in_directory(root: &Path, cwd: &Path, name: &str, input: Value) -> Result<Value> {
     let output = NativeToolExecutor::for_p4_m3()
         .execute_tool(ToolExecutionRequest {
+            max_result_bytes: None,
             tool_name: name.to_owned(),
             input_json: input.to_string(),
             context: ToolExecutionContext {

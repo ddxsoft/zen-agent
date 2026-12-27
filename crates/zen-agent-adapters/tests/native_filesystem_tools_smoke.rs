@@ -60,6 +60,7 @@ async fn native_fs_list_rejects_missing_filesystem_read_capability() -> Result<(
     let workspace = unique_workspace("fs-list-cap")?;
     let error = NativeToolExecutor::for_p4_m3()
         .execute_tool(ToolExecutionRequest {
+            max_result_bytes: None,
             tool_name: "native.fs.list".to_owned(),
             input_json: serde_json::json!({ "path": "." }).to_string(),
             context: test_context_with_root(&workspace, SandboxProfile::no_external_access()),
@@ -77,6 +78,7 @@ async fn native_fs_list_rejects_workspace_escape_paths() -> Result<()> {
     let workspace = unique_workspace("fs-list-boundary")?;
     let error = NativeToolExecutor::for_p4_m3()
         .execute_tool(ToolExecutionRequest {
+            max_result_bytes: None,
             tool_name: "native.fs.list".to_owned(),
             input_json: serde_json::json!({ "path": "../outside" }).to_string(),
             context: test_context_with_root(&workspace, SandboxProfile::filesystem_read()),
@@ -98,6 +100,7 @@ async fn native_fs_list_returns_workspace_relative_entries() -> Result<()> {
 
     let result = NativeToolExecutor::for_p4_m3()
         .execute_tool(ToolExecutionRequest {
+            max_result_bytes: None,
             tool_name: "native.fs.list".to_owned(),
             input_json: serde_json::json!({
                 "path": ".",
@@ -134,6 +137,7 @@ async fn native_fs_list_ignores_default_ignored_directories() -> Result<()> {
 
     let result = NativeToolExecutor::for_p4_m3()
         .execute_tool(ToolExecutionRequest {
+            max_result_bytes: None,
             tool_name: "native.fs.list".to_owned(),
             input_json: serde_json::json!({ "path": ".", "max_depth": 2 }).to_string(),
             context: test_context_with_root(&workspace, SandboxProfile::filesystem_read()),
@@ -163,6 +167,7 @@ async fn native_fs_list_truncates_to_limit_deterministically() -> Result<()> {
 
     let result = NativeToolExecutor::for_p4_m3()
         .execute_tool(ToolExecutionRequest {
+            max_result_bytes: None,
             tool_name: "native.fs.list".to_owned(),
             input_json: serde_json::json!({ "path": ".", "limit": 2 }).to_string(),
             context: test_context_with_root(&workspace, SandboxProfile::filesystem_read()),
@@ -194,6 +199,7 @@ async fn native_fs_list_reports_large_output_boundary_fields() -> Result<()> {
 
     let result = NativeToolExecutor::for_p4_m3()
         .execute_tool(ToolExecutionRequest {
+            max_result_bytes: None,
             tool_name: "native.fs.list".to_owned(),
             input_json: serde_json::json!({ "path": "." }).to_string(),
             context: test_context_with_root(&workspace, SandboxProfile::filesystem_read()),
@@ -217,6 +223,7 @@ async fn native_fs_glob_returns_workspace_relative_matches() -> Result<()> {
 
     let result = NativeToolExecutor::for_p4_m3()
         .execute_tool(ToolExecutionRequest {
+            max_result_bytes: None,
             tool_name: "native.fs.glob".to_owned(),
             input_json: serde_json::json!({ "pattern": "**/*.rs", "path": "." }).to_string(),
             context: test_context_with_root(&workspace, SandboxProfile::filesystem_read()),
@@ -241,6 +248,7 @@ async fn native_fs_glob_rejects_invalid_patterns() -> Result<()> {
     let workspace = unique_workspace("fs-glob-invalid")?;
     let error = NativeToolExecutor::for_p4_m3()
         .execute_tool(ToolExecutionRequest {
+            max_result_bytes: None,
             tool_name: "native.fs.glob".to_owned(),
             input_json: serde_json::json!({ "pattern": "../*.rs" }).to_string(),
             context: test_context_with_root(&workspace, SandboxProfile::filesystem_read()),
@@ -262,6 +270,7 @@ async fn native_fs_glob_ignores_default_ignored_directories() -> Result<()> {
 
     let result = NativeToolExecutor::for_p4_m3()
         .execute_tool(ToolExecutionRequest {
+            max_result_bytes: None,
             tool_name: "native.fs.glob".to_owned(),
             input_json: serde_json::json!({ "pattern": "**/*.rs" }).to_string(),
             context: test_context_with_root(&workspace, SandboxProfile::filesystem_read()),
@@ -290,6 +299,7 @@ async fn native_fs_glob_omits_opaque_shell_snapshot_copies() -> Result<()> {
 
     let result = NativeToolExecutor::for_p4_m3()
         .execute_tool(ToolExecutionRequest {
+            max_result_bytes: None,
             tool_name: "native.fs.glob".to_owned(),
             input_json: serde_json::json!({ "pattern": "**/guess_number.py" }).to_string(),
             context: test_context_with_root(&workspace, SandboxProfile::filesystem_read()),
@@ -316,6 +326,7 @@ async fn native_fs_glob_truncates_to_limit_deterministically() -> Result<()> {
 
     let result = NativeToolExecutor::for_p4_m3()
         .execute_tool(ToolExecutionRequest {
+            max_result_bytes: None,
             tool_name: "native.fs.glob".to_owned(),
             input_json: serde_json::json!({ "pattern": "*.rs", "limit": 2 }).to_string(),
             context: test_context_with_root(&workspace, SandboxProfile::filesystem_read()),
@@ -347,6 +358,7 @@ async fn native_fs_glob_reports_large_output_boundary_fields() -> Result<()> {
 
     let result = NativeToolExecutor::for_p4_m3()
         .execute_tool(ToolExecutionRequest {
+            max_result_bytes: None,
             tool_name: "native.fs.glob".to_owned(),
             input_json: serde_json::json!({ "pattern": "*.rs" }).to_string(),
             context: test_context_with_root(&workspace, SandboxProfile::filesystem_read()),
@@ -365,6 +377,7 @@ async fn native_fs_grep_rejects_missing_filesystem_read_capability() -> Result<(
     let workspace = unique_workspace("fs-grep-cap")?;
     let error = NativeToolExecutor::for_p4_m3()
         .execute_tool(ToolExecutionRequest {
+            max_result_bytes: None,
             tool_name: "native.fs.grep".to_owned(),
             input_json: serde_json::json!({ "query": "needle", "path": "." }).to_string(),
             context: test_context_with_root(&workspace, SandboxProfile::no_external_access()),
@@ -382,6 +395,7 @@ async fn native_fs_grep_rejects_workspace_escape_paths() -> Result<()> {
     let workspace = unique_workspace("fs-grep-boundary")?;
     let error = NativeToolExecutor::for_p4_m3()
         .execute_tool(ToolExecutionRequest {
+            max_result_bytes: None,
             tool_name: "native.fs.grep".to_owned(),
             input_json: serde_json::json!({ "query": "needle", "path": "../outside" }).to_string(),
             context: test_context_with_root(&workspace, SandboxProfile::filesystem_read()),
@@ -399,6 +413,7 @@ async fn native_fs_grep_rejects_empty_query() -> Result<()> {
     let workspace = unique_workspace("fs-grep-empty")?;
     let error = NativeToolExecutor::for_p4_m3()
         .execute_tool(ToolExecutionRequest {
+            max_result_bytes: None,
             tool_name: "native.fs.grep".to_owned(),
             input_json: serde_json::json!({ "query": "   ", "path": "." }).to_string(),
             context: test_context_with_root(&workspace, SandboxProfile::filesystem_read()),
@@ -416,6 +431,7 @@ async fn native_fs_grep_rejects_invalid_include_pattern() -> Result<()> {
     let workspace = unique_workspace("fs-grep-invalid-include")?;
     let error = NativeToolExecutor::for_p4_m3()
         .execute_tool(ToolExecutionRequest {
+            max_result_bytes: None,
             tool_name: "native.fs.grep".to_owned(),
             input_json: serde_json::json!({ "query": "needle", "include": "../*.rs" }).to_string(),
             context: test_context_with_root(&workspace, SandboxProfile::filesystem_read()),
@@ -440,6 +456,7 @@ async fn native_fs_grep_returns_workspace_relative_line_matches() -> Result<()> 
 
     let result = NativeToolExecutor::for_p4_m3()
         .execute_tool(ToolExecutionRequest {
+            max_result_bytes: None,
             tool_name: "native.fs.grep".to_owned(),
             input_json: serde_json::json!({
                 "query": "needle",
@@ -477,6 +494,7 @@ async fn native_fs_grep_supports_case_insensitive_literal_search() -> Result<()>
 
     let result = NativeToolExecutor::for_p4_m3()
         .execute_tool(ToolExecutionRequest {
+            max_result_bytes: None,
             tool_name: "native.fs.grep".to_owned(),
             input_json: serde_json::json!({
                 "query": "needle",
@@ -507,6 +525,7 @@ async fn native_fs_grep_ignores_default_ignored_directories() -> Result<()> {
 
     let result = NativeToolExecutor::for_p4_m3()
         .execute_tool(ToolExecutionRequest {
+            max_result_bytes: None,
             tool_name: "native.fs.grep".to_owned(),
             input_json: serde_json::json!({ "query": "needle", "include": "**/*.rs" }).to_string(),
             context: test_context_with_root(&workspace, SandboxProfile::filesystem_read()),
@@ -534,6 +553,7 @@ async fn native_fs_grep_skips_binary_and_large_files() -> Result<()> {
 
     let result = NativeToolExecutor::for_p4_m3()
         .execute_tool(ToolExecutionRequest {
+            max_result_bytes: None,
             tool_name: "native.fs.grep".to_owned(),
             input_json: serde_json::json!({
                 "query": "needle",
@@ -561,6 +581,7 @@ async fn native_fs_grep_truncates_to_limit_deterministically() -> Result<()> {
 
     let first = NativeToolExecutor::for_p4_m3()
         .execute_tool(ToolExecutionRequest {
+            max_result_bytes: None,
             tool_name: "native.fs.grep".to_owned(),
             input_json: serde_json::json!({
                 "query": "needle",
@@ -574,6 +595,7 @@ async fn native_fs_grep_truncates_to_limit_deterministically() -> Result<()> {
         .await?;
     let second = NativeToolExecutor::for_p4_m3()
         .execute_tool(ToolExecutionRequest {
+            max_result_bytes: None,
             tool_name: "native.fs.grep".to_owned(),
             input_json: serde_json::json!({
                 "query": "needle",
@@ -610,6 +632,7 @@ async fn native_fs_grep_truncates_to_max_result_bytes_deterministically() -> Res
 
     let result = NativeToolExecutor::for_p4_m3()
         .execute_tool(ToolExecutionRequest {
+            max_result_bytes: None,
             tool_name: "native.fs.grep".to_owned(),
             input_json: serde_json::json!({
                 "query": "needle",

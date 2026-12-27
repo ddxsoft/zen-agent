@@ -20,6 +20,7 @@ async fn legacy_native_shell_executor_is_fail_closed_without_host_side_effect() 
 
     let error = NativeToolExecutor::for_p4_m3()
         .execute_tool(ToolExecutionRequest {
+            max_result_bytes: None,
             tool_name: "native.shell.run".to_owned(),
             input_json: serde_json::json!({"command": command}).to_string(),
             context: ToolExecutionContext {

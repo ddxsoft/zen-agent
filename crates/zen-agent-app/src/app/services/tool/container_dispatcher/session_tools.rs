@@ -107,6 +107,7 @@ impl ToolService {
             tool_name: tool.name.clone(),
             input_json,
             backend: Some(tool.backend.clone()),
+            max_result_bytes: None,
             context: ToolExecutionContext {
                 workspace_id: session.workspace_id.clone(),
                 session_id: session.session_id.0.to_string(),

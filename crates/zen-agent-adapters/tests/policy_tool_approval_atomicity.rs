@@ -186,6 +186,8 @@ fn policy_fixture(
         mcp_approval_binding_digest: None,
         mcp_grant_binding_digest: None,
         mcp_mutation_scope: None,
+        mcp_network_scope: None,
+        mcp_risk_class: None,
         mcp_grant_expires_at: None,
         sealed_binding: None,
         continuation: None,

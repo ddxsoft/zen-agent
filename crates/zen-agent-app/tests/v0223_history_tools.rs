@@ -264,6 +264,7 @@ fn tool_request(
     input: serde_json::Value,
 ) -> zen_agent_ports::ToolExecutionRequest {
     zen_agent_ports::ToolExecutionRequest {
+        max_result_bytes: None,
         tool_name: name.into(),
         input_json: input.to_string(),
         backend: Some(ToolBackend::NativeBuiltin),

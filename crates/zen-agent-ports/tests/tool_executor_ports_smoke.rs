@@ -15,6 +15,7 @@ fn tool_execution_context_carries_authorization_root_and_working_directory() {
 #[test]
 fn tool_execution_request_can_carry_resolved_backend() {
     let request = zen_agent_ports::ToolExecutionRequest {
+        max_result_bytes: None,
         tool_name: "native.echo".to_owned(),
         input_json: "{}".to_owned(),
         context: zen_agent_ports::ToolExecutionContext::test_default(),

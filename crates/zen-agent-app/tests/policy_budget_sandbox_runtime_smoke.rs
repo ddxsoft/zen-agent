@@ -205,6 +205,7 @@ async fn mcp_mutation_rejects_http_write_and_sandbox_scope_escape() -> Result<()
     );
     let http_error = http_executor
         .execute_tool(ToolExecutionRequest {
+            max_result_bytes: None,
             tool_name: "mcp.patcher.apply_patch".to_owned(),
             input_json: mutation_input_with_preview(serde_json::json!({
                 "path": "src/lib.rs",
@@ -222,6 +223,7 @@ async fn mcp_mutation_rejects_http_write_and_sandbox_scope_escape() -> Result<()
     let stdio_executor = McpToolExecutor::new(mcp);
     let scope_error = stdio_executor
         .execute_tool(ToolExecutionRequest {
+            max_result_bytes: None,
             tool_name: "mcp.patcher.apply_patch".to_owned(),
             input_json: mutation_input_with_preview(serde_json::json!({
                 "path": "../outside.txt",

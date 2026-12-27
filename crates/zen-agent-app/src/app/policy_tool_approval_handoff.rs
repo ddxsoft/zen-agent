@@ -967,6 +967,8 @@ fn replay_input(input: &PolicyToolApprovalRequest) -> Result<PolicyToolReplayInp
         mcp_approval_binding_digest: input.mcp_approval_binding_digest.clone(),
         mcp_grant_binding_digest: input.mcp_grant_binding_digest.clone(),
         mcp_mutation_scope: input.mcp_mutation_scope.clone(),
+        mcp_network_scope: None,
+        mcp_risk_class: None,
         mcp_grant_expires_at: input.mcp_grant_expires_at.clone(),
         policy_decision: input
             .policy_decision
@@ -1089,6 +1091,18 @@ fn descriptor_digest(
         fields.push((
             "mcp_grant_binding_digest",
             CanonicalJsonValue::String(digest.clone()),
+        ));
+    }
+    if let Some(network_scope) = &binding.mcp_network_scope {
+        fields.push((
+            "mcp_network_scope",
+            CanonicalJsonValue::String(network_scope.clone()),
+        ));
+    }
+    if let Some(risk_class) = &binding.mcp_risk_class {
+        fields.push((
+            "mcp_risk_class",
+            CanonicalJsonValue::String(risk_class.clone()),
         ));
     }
     let object = canonical_object(fields);

@@ -8,6 +8,7 @@ async fn legacy_compatibility_adapter_maps_legacy_echo_to_native_shape() -> Resu
     let executor = LegacyToolCompatibilityExecutor::for_p4_m3();
     let result = executor
         .execute_tool(ToolExecutionRequest {
+            max_result_bytes: None,
             tool_name: "legacy.echo".to_owned(),
             input_json: serde_json::json!({ "text": "hello" }).to_string(),
             context: ToolExecutionContext::test_default(),

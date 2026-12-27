@@ -418,6 +418,8 @@ async fn team_sessions_overview_and_pending_approvals_enforce_ownership_and_main
         mcp_grant_binding_digest: None,
         mcp_grant_expires_at: None,
         mcp_mutation_scope: None,
+        mcp_network_scope: None,
+        mcp_risk_class: None,
         policy_decision: Some(PolicyDecision {
             tool_name: "workspace.publish_document".into(),
             outcome: PolicyDecisionOutcome::RequireApproval,

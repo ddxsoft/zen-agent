@@ -186,6 +186,7 @@ async fn configured_executor_admission_protects_agent_path() {
     let admission = Arc::new(McpResultAdmission::new(r.clone()));
     let executor = AdmittingMcpExecutor::new(inner, r, admission).unwrap();
     let request = ToolExecutionRequest {
+        max_result_bytes: None,
         tool_name: b.normalized_tool_name(),
         input_json: input().to_string(),
         context: ToolExecutionContext::test_default(),
@@ -207,6 +208,7 @@ async fn validated_domain_failure_remains_available_for_direct_error_projection(
     let executor = AdmittingMcpExecutor::new(inner, r, admission.clone()).unwrap();
     let output = executor
         .execute_tool(ToolExecutionRequest {
+            max_result_bytes: None,
             tool_name: b.normalized_tool_name(),
             input_json: input().to_string(),
             context: ToolExecutionContext::test_default(),

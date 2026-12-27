@@ -7,6 +7,7 @@ use zen_agent_ports::{ToolExecutionContext, ToolExecutionRequest, ToolExecutorPo
 async fn composite_executor_routes_native_tool_by_backend_metadata() -> Result<()> {
     let result = NativeAndLegacyToolExecutor::for_p4_m3()
         .execute_tool(ToolExecutionRequest {
+            max_result_bytes: None,
             tool_name: "native.echo".to_owned(),
             input_json: serde_json::json!({ "text": "hello" }).to_string(),
             context: ToolExecutionContext::test_default(),
@@ -23,6 +24,7 @@ async fn composite_executor_routes_native_tool_by_backend_metadata() -> Result<(
 async fn composite_executor_routes_legacy_tool_by_backend_metadata() -> Result<()> {
     let result = NativeAndLegacyToolExecutor::for_p4_m3()
         .execute_tool(ToolExecutionRequest {
+            max_result_bytes: None,
             tool_name: "legacy.echo".to_owned(),
             input_json: serde_json::json!({ "text": "hello" }).to_string(),
             context: ToolExecutionContext::test_default(),
@@ -39,6 +41,7 @@ async fn composite_executor_routes_legacy_tool_by_backend_metadata() -> Result<(
 async fn composite_executor_rejects_missing_backend_metadata() -> Result<()> {
     let error = NativeAndLegacyToolExecutor::for_p4_m3()
         .execute_tool(ToolExecutionRequest {
+            max_result_bytes: None,
             tool_name: "native.echo".to_owned(),
             input_json: serde_json::json!({ "text": "hello" }).to_string(),
             context: ToolExecutionContext::test_default(),
@@ -55,6 +58,7 @@ async fn composite_executor_rejects_missing_backend_metadata() -> Result<()> {
 async fn composite_executor_does_not_route_by_name_prefix_when_backend_disagrees() -> Result<()> {
     let error = NativeAndLegacyToolExecutor::for_p4_m3()
         .execute_tool(ToolExecutionRequest {
+            max_result_bytes: None,
             tool_name: "native.echo".to_owned(),
             input_json: serde_json::json!({ "text": "hello" }).to_string(),
             context: ToolExecutionContext::test_default(),

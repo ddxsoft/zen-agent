@@ -18,6 +18,7 @@ use zen_agent_ports::{
 
 fn request(tool_name: &str, backend: ToolBackend) -> ToolExecutionRequest {
     ToolExecutionRequest {
+        max_result_bytes: None,
         tool_name: tool_name.to_owned(),
         input_json: "{}".to_owned(),
         context: ToolExecutionContext::test_default(),
@@ -166,6 +167,7 @@ async fn legacy_native_shell_denies_before_delayed_side_effect() -> Result<()> {
         format!("sleep 1.2; printf done > '{}'", marker.to_string_lossy())
     };
     let request = ToolExecutionRequest {
+        max_result_bytes: None,
         tool_name: "native.shell.run".to_owned(),
         input_json: serde_json::json!({ "command": command }).to_string(),
         context: ToolExecutionContext {

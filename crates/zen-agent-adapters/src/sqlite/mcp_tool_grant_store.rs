@@ -106,6 +106,21 @@ impl McpToolGrantStorePort for SqliteRuntimeStateStore {
         tx.commit().await?;
         Ok(grants.len())
     }
+
+    async fn delete_mcp_tool_grant(
+        &self,
+        server_id: &McpServerId,
+        normalized_tool_name: &str,
+    ) -> Result<bool> {
+        let result = sqlx::query(
+            "DELETE FROM mcp_tool_grants WHERE server_id = ?1 AND normalized_tool_name = ?2",
+        )
+        .bind(server_id.as_str())
+        .bind(normalized_tool_name)
+        .execute(&self.pool)
+        .await?;
+        Ok(result.rows_affected() > 0)
+    }
 }
 
 #[cfg(test)]
@@ -422,6 +437,56 @@ mod tests {
         let listed = store.list_mcp_tool_grants_for_server(&server).await?;
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0].config_digest(), None);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn delete_mcp_tool_grant_removes_exact_row_and_preserves_siblings() -> Result<()> {
+        let store = in_memory_store().await?;
+        let writer = McpServerId::new("writer")?;
+        let other = McpServerId::new("other")?;
+        store
+            .upsert_mcp_tool_grant(grant("writer", "tool_a", Some(DIGEST_A))?)
+            .await?;
+        store
+            .upsert_mcp_tool_grant(grant("writer", "tool_b", Some(DIGEST_B))?)
+            .await?;
+        store
+            .upsert_mcp_tool_grant(grant("other", "tool_a", Some(DIGEST_A))?)
+            .await?;
+
+        assert!(
+            store
+                .delete_mcp_tool_grant(&writer, "mcp.writer.tool_a")
+                .await?
+        );
+        assert!(
+            !store
+                .delete_mcp_tool_grant(&writer, "mcp.writer.tool_a")
+                .await?
+        );
+        assert!(
+            !store
+                .delete_mcp_tool_grant(&writer, "mcp.writer.nonexistent")
+                .await?
+        );
+
+        let writer_listed = store.list_mcp_tool_grants_for_server(&writer).await?;
+        assert_eq!(
+            writer_listed
+                .iter()
+                .map(McpToolGrant::normalized_tool_name)
+                .collect::<Vec<_>>(),
+            vec!["mcp.writer.tool_b"]
+        );
+        let other_listed = store.list_mcp_tool_grants_for_server(&other).await?;
+        assert_eq!(
+            other_listed
+                .iter()
+                .map(McpToolGrant::normalized_tool_name)
+                .collect::<Vec<_>>(),
+            vec!["mcp.other.tool_a"]
+        );
         Ok(())
     }
 }
