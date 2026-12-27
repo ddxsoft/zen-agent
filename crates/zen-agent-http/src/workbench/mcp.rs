@@ -21,21 +21,23 @@ const WORKBENCH_SCHEMA_VERSION: &str = "zen.workbench/v1";
 #[serde(deny_unknown_fields)]
 pub(crate) struct EmptyCheckBody {}
 
-struct InFlightMcpCheckGuard {
+struct InFlightMcpServerOpGuard {
     state: WorkbenchState,
     server_id: String,
 }
 
-impl InFlightMcpCheckGuard {
-    fn acquire(state: &WorkbenchState, server_id: &str) -> Result<Self, WorkbenchApiError> {
+impl InFlightMcpServerOpGuard {
+    fn acquire(
+        state: &WorkbenchState,
+        server_id: &str,
+        conflict_message: &'static str,
+    ) -> Result<Self, WorkbenchApiError> {
         let mut in_flight = state
             .in_flight_mcp_checks
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         if !in_flight.insert(server_id.to_owned()) {
-            return Err(WorkbenchApiError::conflict(
-                "an MCP check is already in flight for this server",
-            ));
+            return Err(WorkbenchApiError::conflict(conflict_message));
         }
         Ok(Self {
             state: state.clone(),
@@ -44,7 +46,7 @@ impl InFlightMcpCheckGuard {
     }
 }
 
-impl Drop for InFlightMcpCheckGuard {
+impl Drop for InFlightMcpServerOpGuard {
     fn drop(&mut self) {
         self.state
             .in_flight_mcp_checks
@@ -52,22 +54,6 @@ impl Drop for InFlightMcpCheckGuard {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .remove(&self.server_id);
     }
-}
-
-fn ensure_mcp_check_not_in_flight(
-    state: &WorkbenchState,
-    server_id: &str,
-) -> Result<(), WorkbenchApiError> {
-    let in_flight = state
-        .in_flight_mcp_checks
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    if in_flight.contains(server_id) {
-        return Err(WorkbenchApiError::conflict(
-            "cannot modify MCP grants while a server check is in flight",
-        ));
-    }
-    Ok(())
 }
 
 fn parse_query(
@@ -301,7 +287,11 @@ pub(crate) async fn check_server(
             "MCP controls are only available in personal edition",
         ));
     }
-    let _guard = InFlightMcpCheckGuard::acquire(&state, server_id.as_str())?;
+    let _guard = InFlightMcpServerOpGuard::acquire(
+        &state,
+        server_id.as_str(),
+        "an MCP operation is already in flight for this server",
+    )?;
     let evidence = state
         .app
         .diagnostics()
@@ -342,7 +332,11 @@ pub(crate) async fn revoke_server_grants(
     parse_query(params, &[])?;
     let server_id = zen_agent_domain::McpServerId::new(raw_server_id)
         .map_err(|_| WorkbenchApiError::invalid_input())?;
-    ensure_mcp_check_not_in_flight(&state, server_id.as_str())?;
+    let _guard = InFlightMcpServerOpGuard::acquire(
+        &state,
+        server_id.as_str(),
+        "cannot modify MCP grants while another MCP operation is in flight",
+    )?;
     let revoked_count = state
         .app
         .revoke_mcp_tool_grants_for_server(server_id.as_str())
@@ -373,7 +367,11 @@ pub(crate) async fn revoke_tool_grant(
     let server_id = zen_agent_domain::McpServerId::new(raw_server_id)
         .map_err(|_| WorkbenchApiError::invalid_input())?;
     validate_normalized_tool_name(&server_id, &tool_name)?;
-    ensure_mcp_check_not_in_flight(&state, server_id.as_str())?;
+    let _guard = InFlightMcpServerOpGuard::acquire(
+        &state,
+        server_id.as_str(),
+        "cannot modify MCP grants while another MCP operation is in flight",
+    )?;
     let revoked = state
         .app
         .revoke_mcp_tool_grant(server_id.as_str(), &tool_name)
@@ -1081,6 +1079,39 @@ mod tests {
         assert!(
             !state.in_flight_mcp_checks.lock().unwrap().contains("writer"),
             "in_flight guard must be released after check"
+        );
+
+        // Symmetric RAII guard: acquiring for an in-flight revoke blocks check & revoke with 409 and releases on drop
+        {
+            let _op_guard = super::InFlightMcpServerOpGuard::acquire(
+                &state,
+                "writer",
+                "in-flight revoke",
+            )
+            .expect("acquire symmetric op guard");
+            let (status, _, body) = call(
+                &router,
+                Method::POST,
+                "/api/workbench/v1/mcp/servers/writer/check",
+                Some(&json!({})),
+            )
+            .await;
+            assert_eq!(status, 409, "{body}");
+            assert_eq!(body["error"], "workbench.conflict");
+
+            let (status, _, body) = call(
+                &router,
+                Method::DELETE,
+                "/api/workbench/v1/mcp/servers/writer/grants",
+                None,
+            )
+            .await;
+            assert_eq!(status, 409, "{body}");
+            assert_eq!(body["error"], "workbench.conflict");
+        }
+        assert!(
+            !state.in_flight_mcp_checks.lock().unwrap().contains("writer"),
+            "symmetric RAII guard must release on drop"
         );
     }
 }
