@@ -84,6 +84,12 @@ pub enum OpsWorkbenchCommand {
         #[arg(long)]
         json: bool,
     },
+    /// Open the local static workbench UI in the default browser using a zero-query #fragment handoff.
+    Open {
+        /// Print the redacted workbench UI URL without launching a browser.
+        #[arg(long)]
+        no_browser: bool,
+    },
 }
 
 #[derive(Debug, Subcommand)]

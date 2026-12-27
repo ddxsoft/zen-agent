@@ -176,6 +176,11 @@ pub enum Command {
         #[command(subcommand)]
         command: DaemonCommand,
     },
+    /// Local personal web workbench commands (`zen workbench open|status`).
+    Workbench {
+        #[command(subcommand)]
+        command: OpsWorkbenchCommand,
+    },
     /// Team governance commands using the current authenticated login.
     Team {
         /// CLI result rendering (the audit export uses --output for its file).

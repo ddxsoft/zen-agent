@@ -6199,6 +6199,7 @@ dependencies = [
  "zen-agent-proto",
  "zen-agent-service",
  "zen-agent-tui",
+ "zeroize",
 ]
 
 [[package]]

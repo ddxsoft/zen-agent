@@ -23,6 +23,7 @@ tokio.workspace = true
 tokio-util.workspace = true
 toml.workspace = true
 uuid.workspace = true
+zeroize.workspace = true
 zen-agent-client = { path = "../../crates/zen-agent-client" }
 zen-agent-core = { path = "../../crates/zen-agent-core" }
 zen-agent-app = { path = "../../crates/zen-agent-app", default-features = false }
@@ -54,6 +55,10 @@ stack-probe = []
 [[test]]
 name = "default_entry_pty_smoke"
 path = "tests/default_entry_pty_smoke.rs"
+
+[[test]]
+name = "v0330_workbench_open_cli_smoke"
+path = "tests/v0330_workbench_open_cli_smoke.rs"
 
 [[bench]]
 name = "output_baseline"

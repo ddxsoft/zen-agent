@@ -184,11 +184,27 @@ pub(crate) async fn dispatch_typed(context: &CommandContext, command: OpsCommand
                     .unwrap_or_else(crate::config::default_profile_dir);
                 dispatch_workbench_status(&profile_dir, json)
             }
+            OpsWorkbenchCommand::Open { no_browser } => {
+                let profile_dir = context
+                    .profile_dir
+                    .clone()
+                    .unwrap_or_else(crate::config::default_profile_dir);
+                dispatch_workbench_open(
+                    profile_dir,
+                    Some(context.client.endpoint().to_owned()),
+                    no_browser,
+                )
+                .await
+            }
         },
     }
 }
 
-pub(crate) async fn dispatch_local(profile_dir: &Path, command: OpsCommand) -> CommandResult {
+pub(crate) async fn dispatch_local(
+    profile_dir: &Path,
+    endpoint: Option<String>,
+    command: OpsCommand,
+) -> CommandResult {
     match command {
         OpsCommand::Execpolicy { command: OpsExecpolicyCommand::Inspect { json } } => {
             dispatch_execpolicy_inspect(profile_dir, json)
@@ -196,8 +212,29 @@ pub(crate) async fn dispatch_local(profile_dir: &Path, command: OpsCommand) -> C
         OpsCommand::Workbench { command: OpsWorkbenchCommand::Status { json } } => {
             dispatch_workbench_status(profile_dir, json)
         }
+        OpsCommand::Workbench { command: OpsWorkbenchCommand::Open { no_browser } } => {
+            dispatch_workbench_open(profile_dir.to_path_buf(), endpoint, no_browser).await
+        }
         _ => unreachable!("dispatch_local only handles offline ops commands"),
     }
+}
+
+async fn dispatch_workbench_open(
+    profile_dir: std::path::PathBuf,
+    endpoint: Option<String>,
+    no_browser: bool,
+) -> CommandResult {
+    let report = tokio::task::spawn_blocking(move || {
+        crate::workbench_open::open_workbench(&profile_dir, endpoint, no_browser)
+    })
+    .await
+    .map_err(|err| super::map_anyhow_error(anyhow::anyhow!("workbench.open_join_error: {err}")))?
+    .map_err(super::map_anyhow_error)?;
+    let human = format!(
+        "Workbench UI: url={} pid={} static_ui_enabled={} opened_browser={}\n",
+        report.ui_url, report.pid, report.static_ui_enabled, report.opened_browser
+    );
+    super::snapshot_outcome(&report, human, None)
 }
 
 fn dispatch_execpolicy_inspect(profile_dir: &Path, json: bool) -> CommandResult {

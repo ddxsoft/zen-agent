@@ -204,6 +204,30 @@
       "operation_or_control_kind": "local_daemon_stop_signal",
       "contract_revision": "v0.25.0-p-m1-2-personal-daemon-v1",
       "dynamic_test": "personal_daemon_auto_launch_p_m1_2_smoke"
+    },
+    {
+      "path": "bins/zen-agent-cli/src/workbench_open.rs",
+      "owner_type": "module",
+      "enclosing_function": "launch_browser_url",
+      "constructor": "std::process::Command",
+      "callsite_anchor": "launch_browser_url::std::process::Command::new#1",
+      "expected_cardinality": 1,
+      "boundary_kind": "personal_cli_workbench_open",
+      "operation_or_control_kind": "local_workbench_browser_launch",
+      "contract_revision": "v0.33.0-workbench-open-v1",
+      "dynamic_test": "v0330_workbench_open_cli_smoke"
+    },
+    {
+      "path": "bins/zen-agent-cli/src/workbench_open.rs",
+      "owner_type": "module",
+      "enclosing_function": "launch_browser_url",
+      "constructor": "std::process::Command::spawn",
+      "callsite_anchor": "launch_browser_url::std::process::Command::spawn#1",
+      "expected_cardinality": 1,
+      "boundary_kind": "personal_cli_workbench_open",
+      "operation_or_control_kind": "local_workbench_browser_launch",
+      "contract_revision": "v0.33.0-workbench-open-v1",
+      "dynamic_test": "v0330_workbench_open_cli_smoke"
     }
   ]
 }

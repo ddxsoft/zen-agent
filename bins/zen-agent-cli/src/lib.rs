@@ -16,6 +16,7 @@ pub mod output;
 pub mod program_ops;
 pub mod skill_feedback;
 pub mod skill_review;
+pub mod workbench_open;
 
 pub(crate) use args::{Cli, CompletionShell};
 

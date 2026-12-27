@@ -158,6 +158,9 @@ pub enum TaskCommand {
 pub fn into_canonical(command: super::Command) -> CanonicalCommand {
     match command {
         super::Command::Daemon { command } => CanonicalCommand::Daemon(command),
+        super::Command::Workbench { command } => {
+            CanonicalCommand::Ops(OpsCommand::Workbench { command })
+        }
         super::Command::Auth { command } => CanonicalCommand::Auth(command),
         super::Command::Chat {
             session_id,

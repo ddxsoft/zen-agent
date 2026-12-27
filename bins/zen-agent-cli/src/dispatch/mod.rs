@@ -436,7 +436,7 @@ pub async fn run_cli_typed_with_control(
         let resolved_profile = profile_dir
             .clone()
             .unwrap_or_else(crate::config::default_profile_dir);
-        let result = ops::dispatch_local(&resolved_profile, cmd).await;
+        let result = ops::dispatch_local(&resolved_profile, endpoint.clone(), cmd).await;
         return RootExecution::command(result, output, color);
     }
     let explicit_endpoint = endpoint.is_some()
