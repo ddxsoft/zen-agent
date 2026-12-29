@@ -1,3 +1,6 @@
+#[path = "support/fixture_database.rs"]
+mod fixture_database;
+use fixture_database::fixture_database_url;
 use anyhow::Result;
 use zen_agent_domain::*;
 use zen_agent_ports::*;
@@ -183,7 +186,8 @@ async fn grpc_external_source_trust_knowledge_uses_real_assembly_and_fixed_polic
         .policy
         .unwrap();
     assert_eq!(first.source_id, second.source_id);
-    let store = zen_agent_adapters::SqliteRuntimeStateStore::connect(&database_url).await?;
+    let url = fixture_database_url(&database_url).await?;
+    let store = zen_agent_adapters::SqliteRuntimeStateStore::connect(&url).await?;
     let policy = store
         .get_trust_policy_for_source(
             ExternalSourceKind::Knowledge,

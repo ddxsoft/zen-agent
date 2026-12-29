@@ -72,7 +72,8 @@ impl MemoryStorePort for SqliteRuntimeStateStore {
     async fn create_memory(&self, memory: MemoryRecord) -> Result<MemoryRecord> {
         memory.validate()?;
 
-        let mut tx = self.pool.begin().await?;
+        // Owner resolution reads before the insert. Keep both on a writable snapshot.
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         insert_memory_tx(&mut tx, &memory, &self.fts_readiness).await?;
         tx.commit().await?;
 
@@ -2617,7 +2618,8 @@ impl SqliteRuntimeStateStore {
         accepted_memory: Option<MemoryRecord>,
         allow_review_update: bool,
     ) -> Result<zen_agent_domain::MemoryDepositionAdmissionReceipt> {
-        let mut tx = self.pool.begin().await?;
+        // Admission checks and the resulting writes must share a writable snapshot.
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let receipt = admit_deposition_tx(
             &mut tx,
             candidate,

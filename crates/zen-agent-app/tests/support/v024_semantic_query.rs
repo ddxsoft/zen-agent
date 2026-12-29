@@ -246,6 +246,10 @@ async fn v024_t32_worker_builds_requested_owner_partition() -> Result<()> {
         )
         .with_sqlite_runtime_state_store((*f.store).clone())
         .with_workspace_root(f._dir.path().join("workspace"))
+        .with_session_workspace(Arc::new(zen_agent_app::workspace::WorkspaceService::new(
+            f.store.clone(),
+            f._dir.path().join("workspace"),
+        )?))
         .with_team_enforced(true)
         .with_team_risk_policy_path(
             std::path::Path::new(env!("CARGO_MANIFEST_DIR"))

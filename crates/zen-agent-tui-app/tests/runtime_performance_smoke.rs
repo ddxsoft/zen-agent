@@ -89,7 +89,7 @@ impl PerfHarness {
             })),
             CycleControl::Continue
         );
-        let watch_id = effects.lock().expect("effects lock").last().unwrap().id;
+        let watch_id = latest_watch_id(&effects);
         driver.run_cycle().await.expect("bootstrap cycle");
         assert_eq!(driver.state().dirty, DirtyRegions::NONE);
         assert!(
@@ -138,6 +138,17 @@ impl PerfHarness {
         }
         println!("{line}");
     }
+}
+
+fn latest_watch_id(effects: &Mutex<Vec<Effect>>) -> EffectId {
+    effects
+        .lock()
+        .expect("effects lock")
+        .iter()
+        .rev()
+        .find(|effect| matches!(effect.kind, EffectKind::WatchEvents { .. }))
+        .expect("session watch")
+        .id
 }
 
 fn delta(session_id: &str, sequence_no: u64) -> ChatEventInput {
@@ -326,13 +337,7 @@ async fn session_switch_latency_rejects_retired_scope() {
         max_us = max_us.max(elapsed);
 
         harness.scope = harness.driver.state().effect_scope();
-        harness.watch_id = harness
-            .effects
-            .lock()
-            .expect("effects lock")
-            .last()
-            .expect("replacement watch")
-            .id;
+        harness.watch_id = latest_watch_id(&harness.effects);
         harness.session_id = next_id;
 
         let mut retired = harness.batch(vec![delta("session-1", 1)]);
@@ -509,7 +514,13 @@ async fn delta_batches_coalesce_without_input_starvation() {
             started.elapsed() <= DEADLINE,
             "delta drain exceeded deadline"
         );
-        let report = harness.driver.run_cycle().await.expect("coalesce cycle");
+        let report = tokio::time::timeout(
+            DEADLINE.saturating_sub(started.elapsed()),
+            harness.driver.run_cycle(),
+        )
+        .await
+        .expect("delta drain exceeded deadline")
+        .expect("coalesce cycle");
         service_seen = service_seen.saturating_add(report.service_events);
         if report.control == CycleControl::Exit {
             break;
@@ -642,13 +653,7 @@ async fn gap_resync_restores_exact_cursor() {
     assert_eq!(harness.driver.state().conversation.applied_sequence, 10);
     assert!(started.elapsed() <= DEADLINE);
 
-    let replacement_watch_id = harness
-        .effects
-        .lock()
-        .expect("effects lock")
-        .last()
-        .unwrap()
-        .id;
+    let replacement_watch_id = latest_watch_id(&harness.effects);
     let mut resumed = harness.batch(vec![delta("session-1", 11)]);
     resumed.effect_id = replacement_watch_id;
     harness.ingress.send_service(resumed).await.expect("resume");

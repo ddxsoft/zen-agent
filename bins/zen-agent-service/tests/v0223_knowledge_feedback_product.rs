@@ -1,3 +1,6 @@
+#[path = "support/fixture_database.rs"]
+mod fixture_database;
+use fixture_database::fixture_database_url;
 #[path = "support/v0221_product_server.rs"]
 #[allow(dead_code)]
 mod product_server;
@@ -300,7 +303,7 @@ async fn disabled_feedback_collects_nothing_and_explicit_entries_return_error() 
 #[tokio::test]
 async fn failed_diagnostics_preserve_retrieval_and_final_answer_with_visible_drops() -> Result<()> {
     let f = Fixture::start_mode(true, false, false).await?;
-    let raw = sqlx::SqlitePool::connect(&f.url).await?;
+    let raw = sqlx::SqlitePool::connect(&fixture_database_url(&f.url).await?).await?;
     sqlx::query("CREATE TRIGGER fixture_diagnostic_failure BEFORE INSERT ON knowledge_use_events BEGIN SELECT RAISE(ABORT,'fixture full disk'); END").execute(&raw).await?;
     f.submit().await?;
     let report = f.report().await?;
@@ -345,18 +348,35 @@ async fn user_rpc_checks_version_idempotency_and_current_session_authority() -> 
     );
     let id = SessionId(uuid::Uuid::parse_str(&f.service.session)?);
     let original = f.service.store.get_session(&id).await?.unwrap();
+    let raw = sqlx::SqlitePool::connect(&fixture_database_url(&f.url).await?).await?;
     for change_root in [true, false] {
         let mut changed = original.clone();
         if change_root {
             changed.authorization_root = f._dir.path().join("different-authorization-root");
+            f.service.store.update_session(changed).await?;
         } else {
             changed.workspace_id = "different-workspace".into();
+            let error = f.service.store.update_session(changed).await.unwrap_err();
+            assert_eq!(error.to_string(), "session.ownership_immutable_or_not_found");
+            // Simulate out-of-band drift to exercise the RPC's independent authority check.
+            let result = sqlx::query("UPDATE sessions SET workspace_id=? WHERE session_id=?")
+                .bind("different-workspace")
+                .bind(&f.service.session)
+                .execute(&raw)
+                .await?;
+            assert_eq!(result.rows_affected(), 1);
         }
-        f.service.store.update_session(changed).await?;
         assert!(matches!(
             zen_agent_client::record_knowledge_feedback(f.service.endpoint.clone(),f.input("useful")).await.unwrap_err(),
             zen_agent_client::ClientError::RpcFailed{code,..} if code=="PERMISSION_DENIED"
         ));
+        if !change_root {
+            sqlx::query("UPDATE sessions SET workspace_id=? WHERE session_id=?")
+                .bind(&original.workspace_id)
+                .bind(&f.service.session)
+                .execute(&raw)
+                .await?;
+        }
         f.service.store.update_session(original.clone()).await?;
     }
     f.service
@@ -374,7 +394,7 @@ async fn user_rpc_checks_version_idempotency_and_current_session_authority() -> 
 async fn explicit_write_failure_returns_error_without_adding_feedback_rows() -> Result<()> {
     let f = Fixture::start(true, false).await?;
     f.submit().await?;
-    let raw = sqlx::SqlitePool::connect(&f.url).await?;
+    let raw = sqlx::SqlitePool::connect(&fixture_database_url(&f.url).await?).await?;
     sqlx::query("CREATE TRIGGER fixture_feedback_write_failure BEFORE INSERT ON knowledge_feedback BEGIN SELECT RAISE(ABORT,'fixture full disk'); END").execute(&raw).await?;
     let before: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM knowledge_feedback")
         .fetch_one(&raw)

@@ -217,9 +217,13 @@ async fn remote_session_is_restricted_before_its_first_message() -> Result<()> {
     use zen_agent_ports::SessionStorePort;
     let f = Fixture::new().await?;
     let session = f.session().await?;
+    let layout = zen_agent_adapters::migrate_approval_authority_v0200(
+        &f.dir.path().join("runtime.sqlite3"),
+    )
+    .await?;
     let db = zen_agent_adapters::SqliteRuntimeStateStore::connect(&format!(
         "sqlite://{}",
-        f.dir.path().join("runtime.sqlite3").display()
+        layout.database_path.display()
     ))
     .await?;
     let restriction = db

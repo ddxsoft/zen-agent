@@ -2,7 +2,9 @@ use anyhow::Result;
 use sqlx::{Executor, SqlitePool};
 
 pub(super) async fn apply(pool: &SqlitePool) -> Result<()> {
-    let mut tx = pool.begin().await?;
+    // The queue backfill always writes. Reserve the writer before reading the
+    // schema so concurrent startup cannot invalidate a deferred read snapshot.
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     // Explicit rowid aliases keep queue checkpoints and FTS links stable across
     // VACUUM. The queue contains metadata only, never another copy of payloads.
     (&mut *tx)

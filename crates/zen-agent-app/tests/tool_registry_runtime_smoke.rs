@@ -538,6 +538,11 @@ async fn runtime_registry_exposes_existing_tool_metadata_without_behavior_change
             "native.history.read",
             "knowledge.feedback",
             "knowledge.usage_report",
+            "native.agent.spawn",
+            "native.agent.list",
+            "native.agent.wait",
+            "native.agent.result",
+            "native.agent.cancel",
             "native.fs.edit",
             "native.fs.patch",
             "native.git.status",
@@ -548,6 +553,9 @@ async fn runtime_registry_exposes_existing_tool_metadata_without_behavior_change
             "skill.recommend",
             "skill.preview",
             "skill.read_reference",
+            "ask_user_question",
+            "plan.submit",
+            "todo.write",
             "legacy.echo",
         ]
     );
@@ -576,12 +584,20 @@ async fn runtime_registry_exposes_existing_tool_metadata_without_behavior_change
             "native.history.read",
             "knowledge.feedback",
             "knowledge.usage_report",
+            "native.agent.spawn",
+            "native.agent.list",
+            "native.agent.wait",
+            "native.agent.result",
+            "native.agent.cancel",
             "native.fs.edit",
             "native.fs.patch",
             "native.git.status",
             "native.git.log",
             "native.git.diff",
             "native.git.show",
+            "ask_user_question",
+            "plan.submit",
+            "todo.write",
         ]
     );
 
@@ -630,7 +646,7 @@ async fn runtime_registry_uses_composite_registry_without_normal_conflicts() -> 
     assert!(conflicts.is_empty());
 
     let tools = service.list_registered_tools(ToolSpecQuery::all()).await?;
-    assert_eq!(tools.len(), 25);
+    assert_eq!(tools.len(), 34);
     assert!(tools
         .iter()
         .any(|tool| tool.source.as_str() == "static_builtin"));
@@ -663,6 +679,7 @@ async fn runtime_resolves_visible_tools_from_composite_registry() -> Result<()> 
             "native.fs.edit",
             "native.fs.patch",
             "memory.recall_on_demand",
+            "todo.write",
             "legacy.echo",
         ]
     );
@@ -693,6 +710,7 @@ async fn visible_tools_preserve_existing_high_frequency_subset() -> Result<()> {
             "native.fs.grep",
             "native.fs.edit",
             "native.fs.patch",
+            "todo.write",
         ]
     );
     Ok(())
@@ -706,16 +724,18 @@ async fn runtime_exposes_tool_diagnostics_with_visibility_and_metadata() -> Resu
 
     let diagnostics = service.diagnostics().inspect_tool_diagnostics().await?;
 
-    assert_eq!(diagnostics.registered_tool_count, 25);
-    assert_eq!(diagnostics.visible_tool_count, 10);
+    assert_eq!(diagnostics.registered_tool_count, 34);
+    assert_eq!(diagnostics.visible_tool_count, 11);
     assert_eq!(diagnostics.conflict_count, 0);
     assert_eq!(
         diagnostics.toolsets,
         vec![
+            "agent",
             "core",
             "filesystem",
             "git",
             "history",
+            "interaction",
             "knowledge",
             "legacy",
             "memory",
@@ -808,7 +828,12 @@ async fn runtime_can_resolve_visible_mcp_tools_from_composite_registry() -> Resu
 
     let diagnostics = service.diagnostics().inspect_tool_diagnostics().await?;
 
-    assert_eq!(diagnostics.registered_tool_count, 17);
+    use zen_agent_ports::ToolRegistryPort;
+    let base = zen_agent_adapters::StaticToolRegistry::for_v0_6_2_m2_with_mcp_sources(vec![]);
+    assert_eq!(
+        diagnostics.registered_tool_count as usize,
+        base.list_tools(ToolSpecQuery::all()).await?.len() + 1
+    );
     let mcp = diagnostics
         .tools
         .iter()
@@ -1064,16 +1089,20 @@ async fn mcp_operator_attest_makes_missing_readonly_hint_model_visible() -> Resu
     Ok(())
 }
 
+#[path = "support/mcp_write_bundle.rs"]
+mod mcp_write_bundle;
+
 #[tokio::test]
 async fn mcp_catalog_projects_mutation_tools_as_hidden_until_granted() -> Result<()> {
+    let workspace = tempfile::tempdir()?;
+    let command = mcp_write_bundle::create_linux_write_bundle(workspace.path(), "bundles/patcher")?;
+    let mut catalog = mutation_mcp_operator_catalog("patcher", "stdio");
+    catalog.configs[0].command = Some(command);
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .with_workspace_root(std::env::temp_dir().join(format!(
-            "zen-agent-mcp-mutation-snapshot-{}",
-            uuid::Uuid::new_v4()
-        )))
+        .with_workspace_root(workspace.path().to_path_buf())
         .build_mcp_operator_with_config(
             mutation_mcp_client("patcher"),
-            mutation_mcp_operator_catalog("patcher", "stdio"),
+            catalog,
             vec![zen_agent_app::stdio_mcp_trust_policy_for_test(
                 "00000000-0000-0000-0000-000000000731",
                 "mcp.patcher",
@@ -1266,6 +1295,12 @@ fn mutation_mcp_operator_catalog(
             startup_policy: "manual".to_owned(),
             allowed_tool_name_prefixes: Vec::new(),
             allowed_tool_names: vec!["apply_patch".to_owned()],
+            allowed_mutation_tools: vec!["apply_patch".to_owned()],
+            mutation_risk_class: Some("write_workspace".to_owned()),
+            mutation_scope: Some("docs/out".to_owned()),
+            mutation_grant_ttl_secs: 86_400,
+            mutation_max_input_bytes: 65_536,
+            mutation_max_output_bytes: 65_536,
             allowed_resource_uri_prefixes: Vec::new(),
             read_only: false,
             operator_attest_read_only: false,

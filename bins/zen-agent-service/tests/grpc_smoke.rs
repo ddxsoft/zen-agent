@@ -1,3 +1,6 @@
+#[path = "support/fixture_database.rs"]
+mod fixture_database;
+use fixture_database::fixture_database_url;
 use anyhow::Result;
 use async_trait::async_trait;
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
@@ -14,7 +17,7 @@ use zen_agent_app::{
     RuntimeTestBuilder,
 };
 use zen_agent_domain::{
-    ApprovalRequestId, ApprovalRequestState, ApprovalRequiredPayload, ChatCompletionOutcome,
+    ApprovalRequiredPayload, ChatCompletionOutcome,
     ChatCompletionRequest, ChatCompletionResult, ContextReductionPolicy,
     McpOAuthDeviceAuthorizationJob, McpOAuthDeviceAuthorizationJobId, McpOAuthGrantPolicy,
     McpOAuthMetadata, McpOAuthMetadataInput, McpOAuthRegistration, McpOAuthRegistrationInput,
@@ -24,7 +27,7 @@ use zen_agent_domain::{
     MemoryId, MemoryImportanceSignal, MemoryImportanceTag, MemoryScope, ModelMessage,
 };
 use zen_agent_ports::{
-    ApprovalRequestStorePort, ChatModelCapabilityMetadata, ChatModelPort,
+    ChatModelCapabilityMetadata, ChatModelPort,
     McpOAuthDeviceAuthorizationStorePort, McpOAuthMetadataRecord, ReductionMetricsStorePort,
 };
 use zen_agent_proto::control::{
@@ -798,7 +801,7 @@ async fn mcp_registry_apply_maps_redacted_cas_conflict() -> Result<()> {
             .replace('\\', "/")
     );
     let setup_app = RuntimeTestBuilder::sqlite()
-        .with_database_url(&db_url)
+        .with_database_url(fixture_database_url(&db_url).await?)
         .build_app()
         .await?;
     let discovered = setup_app
@@ -2288,7 +2291,7 @@ async fn grpc_unified_ingress_preserves_gateway_and_channel_results() -> Result<
         })
         .await?;
     let channel = channels
-        .submit_ingress(SubmitIngressRequest {
+        .submit_ingress(bridge_request(SubmitIngressRequest {
             ingress_kind: "channel".to_owned(),
             adapter_id: "feishu.default".to_owned(),
             external_message_id: Some("unified-grpc-message".to_owned()),
@@ -2297,7 +2300,7 @@ async fn grpc_unified_ingress_preserves_gateway_and_channel_results() -> Result<
             text: "hello channel".to_owned(),
             attachments_json: Some("[]".to_owned()),
             skill_names: vec![],
-        })
+        }))
         .await?
         .into_inner();
     assert_eq!(channel.ingress_kind, "channel");
@@ -2333,7 +2336,7 @@ async fn grpc_unified_ingress_maps_validation_and_delegated_errors() -> Result<(
     assert_eq!(invalid.code(), tonic::Code::InvalidArgument);
 
     let unknown = channels
-        .submit_ingress(SubmitIngressRequest {
+        .submit_ingress(bridge_request(SubmitIngressRequest {
             ingress_kind: "future".to_owned(),
             adapter_id: "gateway.loopback".to_owned(),
             external_message_id: None,
@@ -2342,10 +2345,11 @@ async fn grpc_unified_ingress_maps_validation_and_delegated_errors() -> Result<(
             text: "must fail".to_owned(),
             attachments_json: None,
             skill_names: vec![],
-        })
+        }))
         .await
         .expect_err("unknown ingress kind must be rejected");
-    assert_eq!(unknown.code(), tonic::Code::InvalidArgument);
+    assert_eq!(unknown.code(), tonic::Code::PermissionDenied);
+    assert_eq!(unknown.message(), "channel.bridge.channel_only");
 
     let valid_after_invalid = channels
         .submit_ingress(SubmitIngressRequest {
@@ -2386,7 +2390,7 @@ async fn grpc_unified_ingress_maps_validation_and_delegated_errors() -> Result<(
         .list_channels(zen_agent_proto::control::ListChannelsRequest {})
         .await?;
     let disabled_channel = channels
-        .submit_ingress(SubmitIngressRequest {
+        .submit_ingress(bridge_request(SubmitIngressRequest {
             ingress_kind: "channel".to_owned(),
             adapter_id: "feishu.default".to_owned(),
             external_message_id: Some("disabled-message".to_owned()),
@@ -2395,7 +2399,7 @@ async fn grpc_unified_ingress_maps_validation_and_delegated_errors() -> Result<(
             text: "must fail".to_owned(),
             attachments_json: Some("[]".to_owned()),
             skill_names: vec![],
-        })
+        }))
         .await
         .expect_err("disabled channel must remain a precondition failure");
     assert_eq!(disabled_channel.code(), tonic::Code::FailedPrecondition);
@@ -2465,8 +2469,8 @@ async fn shared_client_unified_ingress_round_trips_both_route_results() -> Resul
             enabled: true,
         })
         .await?;
-    let channel = zen_agent_client::submit_ingress(
-        endpoint.clone(),
+    let channel = zen_agent_client::submit_ingress_with_service_client(
+        &mut channels,
         zen_agent_client::UnifiedIngressRequest {
             ingress_kind: zen_agent_client::IngressKind::Channel,
             adapter_id: "email.default".to_owned(),
@@ -2477,6 +2481,7 @@ async fn shared_client_unified_ingress_round_trips_both_route_results() -> Resul
             attachments_json: Some("[]".to_owned()),
             skill_names: vec![],
         },
+        bridge_request(()).metadata().clone(),
     )
     .await?;
     let zen_agent_client::UnifiedIngressResult::Channel(channel) = channel.result else {
@@ -2555,7 +2560,7 @@ async fn grpc_channel_control_lists_binds_and_tests_channels() -> Result<()> {
     assert_eq!(test.status, "CONTRACT_READY");
 
     let submit = client
-        .submit_channel_ingress(SubmitChannelIngressRequest {
+        .submit_channel_ingress(bridge_request(SubmitChannelIngressRequest {
             adapter_id: "feishu.default".to_owned(),
             external_message_id: "m1".to_owned(),
             external_thread_id: "thread-1".to_owned(),
@@ -2563,7 +2568,7 @@ async fn grpc_channel_control_lists_binds_and_tests_channels() -> Result<()> {
             text: "hello via grpc channel".to_owned(),
             attachments_json: "[]".to_owned(),
             skill_names: vec![],
-        })
+        }))
         .await?
         .into_inner();
     assert_eq!(submit.binding_state, "REVIEW_NEEDED");
@@ -2588,14 +2593,14 @@ async fn channeld_feishu_callback_bridge_matches_http_challenge_semantics() -> R
         .await?;
 
     let reply = client
-        .forward_feishu_callback(zen_agent_proto::control::ForwardFeishuCallbackRequest {
+        .forward_feishu_callback(bridge_request(zen_agent_proto::control::ForwardFeishuCallbackRequest {
             adapter_id: "feishu.default".to_owned(),
             body: br#"{"type":"url_verification","token":"fixture-token","challenge":"challenge-grpc"}"#.to_vec(),
             received_at_rfc3339: time::OffsetDateTime::now_utc()
                 .format(&time::format_description::well_known::Rfc3339)?,
             remote_addr_summary: "127.0.0.1".to_owned(),
             ..Default::default()
-        })
+        }))
         .await?
         .into_inner();
 
@@ -2633,14 +2638,14 @@ async fn channeld_feishu_callback_bridge_uses_service_owned_verification() -> Re
         .await?;
 
     let reply = client
-        .forward_feishu_callback(zen_agent_proto::control::ForwardFeishuCallbackRequest {
+        .forward_feishu_callback(bridge_request(zen_agent_proto::control::ForwardFeishuCallbackRequest {
             adapter_id: "feishu.default".to_owned(),
             body: br#"{"type":"url_verification","token":"wrong-token","challenge":"secret-challenge"}"#.to_vec(),
             received_at_rfc3339: time::OffsetDateTime::now_utc()
                 .format(&time::format_description::well_known::Rfc3339)?,
             remote_addr_summary: "127.0.0.1".to_owned(),
             ..Default::default()
-        })
+        }))
         .await?
         .into_inner();
 
@@ -2658,19 +2663,20 @@ async fn channeld_feishu_callback_bridge_uses_service_owned_verification() -> Re
 #[tokio::test]
 async fn channeld_feishu_callback_bridge_rejects_oversized_body_without_logging_payload(
 ) -> Result<()> {
-    let (endpoint, _config, shutdown_tx, server_task) = spawn_test_server_with_config().await?;
+    let (endpoint, config, shutdown_tx, server_task) = spawn_test_server_with_config().await?;
+    seed_grpc_feishu_callback_config(&config).await?;
     let mut client = ChannelControlClient::connect(endpoint).await?;
     let body = vec![b'x'; 256 * 1024 + 1];
 
     let reply = client
-        .forward_feishu_callback(zen_agent_proto::control::ForwardFeishuCallbackRequest {
+        .forward_feishu_callback(bridge_request(zen_agent_proto::control::ForwardFeishuCallbackRequest {
             adapter_id: "feishu.default".to_owned(),
             body,
             received_at_rfc3339: time::OffsetDateTime::now_utc()
                 .format(&time::format_description::well_known::Rfc3339)?,
             remote_addr_summary: "127.0.0.1".to_owned(),
             ..Default::default()
-        })
+        }))
         .await?
         .into_inner();
 
@@ -2703,7 +2709,7 @@ async fn channeld_email_unified_ingress_matches_legacy_channel_rpc() -> Result<(
     let mut official = zen_agent_channeld::client::ChanneldServiceClient::connect(
         &zen_agent_channeld::config::ServiceBridgeConfig {
             grpc_endpoint: unified_endpoint,
-            channel_bridge_secret_ref: None,
+            channel_bridge_secret_ref: Some(bridge_secret_ref()),
             connect_timeout_ms: 1_000,
             request_timeout_ms: 2_000,
         },
@@ -2726,7 +2732,7 @@ async fn channeld_email_unified_ingress_matches_legacy_channel_rpc() -> Result<(
     };
 
     let legacy = legacy_control
-        .submit_channel_ingress(SubmitChannelIngressRequest {
+        .submit_channel_ingress(bridge_request(SubmitChannelIngressRequest {
             adapter_id: "email.default".to_owned(),
             external_message_id: "email-m4-parity".to_owned(),
             external_thread_id: "email-thread-m4-parity".to_owned(),
@@ -2734,7 +2740,7 @@ async fn channeld_email_unified_ingress_matches_legacy_channel_rpc() -> Result<(
             text: "hello from fixture email poll bridge".to_owned(),
             attachments_json: "[]".to_owned(),
             skill_names: vec![],
-        })
+        }))
         .await?
         .into_inner();
 
@@ -2763,7 +2769,7 @@ async fn channeld_unified_ingress_runtime_error_is_classified_and_redacted() -> 
     let mut official = zen_agent_channeld::client::ChanneldServiceClient::connect(
         &zen_agent_channeld::config::ServiceBridgeConfig {
             grpc_endpoint: endpoint,
-            channel_bridge_secret_ref: None,
+            channel_bridge_secret_ref: Some(bridge_secret_ref()),
             connect_timeout_ms: 1_000,
             request_timeout_ms: 2_000,
         },
@@ -2844,7 +2850,7 @@ async fn feishu_transport_check_uses_service_owned_transport_without_delivery_si
     let (endpoint, config, shutdown_tx, server_task) =
         spawn_test_server_with_feishu_transport_check().await?;
     let service = RuntimeTestBuilder::sqlite()
-        .with_database_url(&config.database_url)
+        .with_database_url(fixture_database_url(&config.database_url).await?)
         .with_workspace_root(config.workspace_root.clone())
         .build_app()
         .await?;
@@ -3003,7 +3009,7 @@ async fn channel_delivery_ticker_sends_due_feishu_attempts_when_enabled() -> Res
         })
         .await?;
     client
-        .submit_channel_ingress(SubmitChannelIngressRequest {
+        .submit_channel_ingress(bridge_request(SubmitChannelIngressRequest {
             adapter_id: "feishu.default".to_owned(),
             external_message_id: "ticker-feishu-enabled-msg".to_owned(),
             external_thread_id: "oc_ticker_feishu_chat".to_owned(),
@@ -3011,7 +3017,7 @@ async fn channel_delivery_ticker_sends_due_feishu_attempts_when_enabled() -> Res
             text: "produce an auto queued feishu completion".to_owned(),
             attachments_json: "[]".to_owned(),
             skill_names: vec![],
-        })
+        }))
         .await?;
 
     let mut sent = false;
@@ -3106,7 +3112,7 @@ async fn grpc_channel_binding_review_blocks_then_approves_ingress() -> Result<()
         .await?;
 
     let blocked = client
-        .submit_channel_ingress(SubmitChannelIngressRequest {
+        .submit_channel_ingress(bridge_request(SubmitChannelIngressRequest {
             adapter_id: "feishu.default".to_owned(),
             external_message_id: "grpc-review-m1".to_owned(),
             external_thread_id: "grpc-review-thread".to_owned(),
@@ -3114,7 +3120,7 @@ async fn grpc_channel_binding_review_blocks_then_approves_ingress() -> Result<()
             text: "needs binding review".to_owned(),
             attachments_json: "[]".to_owned(),
             skill_names: vec![],
-        })
+        }))
         .await?
         .into_inner();
     assert_eq!(blocked.binding_state, "REVIEW_NEEDED");
@@ -3133,7 +3139,7 @@ async fn grpc_channel_binding_review_blocks_then_approves_ingress() -> Result<()
         .await?;
 
     let accepted = client
-        .submit_channel_ingress(SubmitChannelIngressRequest {
+        .submit_channel_ingress(bridge_request(SubmitChannelIngressRequest {
             adapter_id: "feishu.default".to_owned(),
             external_message_id: "grpc-review-m2".to_owned(),
             external_thread_id: "grpc-review-thread".to_owned(),
@@ -3141,7 +3147,7 @@ async fn grpc_channel_binding_review_blocks_then_approves_ingress() -> Result<()
             text: "accepted after review".to_owned(),
             attachments_json: "[]".to_owned(),
             skill_names: vec![],
-        })
+        }))
         .await?
         .into_inner();
     assert_eq!(accepted.binding_state, "ACTIVE");
@@ -3167,7 +3173,7 @@ async fn grpc_channel_binding_review_blocks_then_approves_ingress() -> Result<()
 async fn grpc_channel_delivery_tick_reports_retry_and_degraded_diagnostics() -> Result<()> {
     let (endpoint, config, shutdown_tx, server_task) = spawn_test_server_with_config().await?;
     let service = RuntimeTestBuilder::sqlite()
-        .with_database_url(&config.database_url)
+        .with_database_url(fixture_database_url(&config.database_url).await?)
         .with_workspace_root(config.workspace_root.clone())
         .build_app()
         .await?;
@@ -3602,7 +3608,7 @@ async fn grpc_autonomy_audit_reports_explicit_workspace() -> Result<()> {
 async fn grpc_channel_message_trigger_reports_fired_reason() -> Result<()> {
     let (endpoint, config, shutdown_tx, server_task) = spawn_test_server_with_config().await?;
     let service = RuntimeTestBuilder::sqlite()
-        .with_database_url(&config.database_url)
+        .with_database_url(fixture_database_url(&config.database_url).await?)
         .with_workspace_root(config.workspace_root.clone())
         .build_app()
         .await?;
@@ -3696,7 +3702,7 @@ async fn grpc_task_outcome_trigger_reports_fired_reason() -> Result<()> {
     let (endpoint, config, shutdown_tx, server_task) =
         spawn_test_server_without_background_scheduler_with_config().await?;
     let service = RuntimeTestBuilder::sqlite()
-        .with_database_url(&config.database_url)
+        .with_database_url(fixture_database_url(&config.database_url).await?)
         .with_workspace_root(config.workspace_root.clone())
         .build_app()
         .await?;
@@ -4072,7 +4078,7 @@ async fn grpc_profile_control_lists_explains_disables_and_resets_profile_facts()
 async fn grpc_memory_evidence_control_lists_session_scoped_chunks() -> Result<()> {
     let (endpoint, config, shutdown_tx, server_task) = spawn_test_server_with_config().await?;
     let service = RuntimeTestBuilder::sqlite()
-        .with_database_url(&config.database_url)
+        .with_database_url(fixture_database_url(&config.database_url).await?)
         .with_workspace_root(config.workspace_root.clone())
         .build_app()
         .await?;
@@ -4143,7 +4149,7 @@ async fn memory_recall_and_deposition_diagnostics_round_trip() -> Result<()> {
         ..MemoryDepositionPolicy::default()
     };
     let service = RuntimeTestBuilder::sqlite()
-        .with_database_url(&config.database_url)
+        .with_database_url(fixture_database_url(&config.database_url).await?)
         .with_workspace_root(config.workspace_root.clone())
         .with_memory_deposition_policy(policy)
         .build_memory_aware()
@@ -4237,12 +4243,9 @@ async fn memory_recall_and_deposition_diagnostics_round_trip() -> Result<()> {
     assert_eq!(recall_tool.state, "ok");
     assert_eq!(recall_tool.reason, "matched");
     assert_eq!(recall_tool.citation_count, 1);
-    assert_eq!(recall_tool.adapter_path, "fts");
+    assert_eq!(recall_tool.adapter_path, "model_projection");
     assert_eq!(recall_tool.selected_count, 1);
-    assert!(recall_tool
-        .top_result_breakdown
-        .as_deref()
-        .is_some_and(|value| value.contains("path=fts")));
+    assert!(recall_tool.top_result_breakdown.is_none());
 
     let _ = shutdown_tx.send(());
     server_task.await??;
@@ -4315,7 +4318,7 @@ async fn grpc_memory_quality_round_trip_is_metadata_only() -> Result<()> {
         ..MemoryDepositionPolicy::default()
     };
     let service = RuntimeTestBuilder::sqlite()
-        .with_database_url(&config.database_url)
+        .with_database_url(fixture_database_url(&config.database_url).await?)
         .with_workspace_root(config.workspace_root.clone())
         .with_memory_deposition_policy(policy)
         .build_memory_aware()
@@ -4376,7 +4379,7 @@ async fn memory_importance_and_tool_rule_diagnostics_round_trip() -> Result<()> 
         ..MemoryDepositionPolicy::default()
     };
     let service = RuntimeTestBuilder::sqlite()
-        .with_database_url(&config.database_url)
+        .with_database_url(fixture_database_url(&config.database_url).await?)
         .with_workspace_root(config.workspace_root.clone())
         .with_memory_deposition_policy(policy)
         .build_memory_aware()
@@ -4472,7 +4475,7 @@ async fn memory_importance_review_round_trip_is_metadata_only() -> Result<()> {
         ..MemoryDepositionPolicy::default()
     };
     let service = RuntimeTestBuilder::sqlite()
-        .with_database_url(&config.database_url)
+        .with_database_url(fixture_database_url(&config.database_url).await?)
         .with_workspace_root(config.workspace_root.clone())
         .with_memory_deposition_policy(policy)
         .build_memory_aware()
@@ -5150,23 +5153,54 @@ async fn grpc_approval_expiry_reconciles_on_restart_and_late_approve_conflicts()
     let _ = shutdown_tx.send(());
     server_task.await??;
 
-    let store = zen_agent_adapters::SqliteRuntimeStateStore::connect(&database_url).await?;
-    let approval_id = ApprovalRequestId(Uuid::parse_str(&waiting.approval_request_id)?);
-    let mut approval = store
-        .get_approval_request(&approval_id)
+    use zen_agent_domain::{ApprovalRequestLifecycle, ApprovalTtlPolicy, ScopedApprovalRequestId};
+    use zen_agent_ports::{
+        ApprovalAuthorityStorePort, TransitionScopedRequestCommand, TransitionScopedRequestOutcome,
+    };
+
+    // Age both scoped Once requests without changing their TTL or waiting a minute.
+    let url = fixture_database_url(&database_url).await?;
+    let pool = sqlx::SqlitePool::connect(&url).await?;
+    let aged = sqlx::query(
+        "UPDATE scoped_approval_requests_v1
+         SET created_at = strftime('%Y-%m-%dT%H:%M:%fZ', created_at, '-1 day'),
+             updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', updated_at, '-1 day'),
+             expires_at = strftime('%Y-%m-%dT%H:%M:%fZ', expires_at, '-1 day')
+         WHERE request_id IN (?, ?) AND lifecycle_state = 'PENDING'",
+    )
+    .bind(&waiting.approval_request_id)
+    .bind(&crash_window.approval_request_id)
+    .execute(&pool)
+    .await?;
+    assert_eq!(aged.rows_affected(), 2);
+    pool.close().await;
+
+    // Simulate a crash after the authority transition but before task finalization.
+    let authority = zen_agent_adapters::SqliteApprovalAuthorityStore::connect_v0200_fenced(
+        &temp_root.join("approval-expiry.sqlite3"),
+        ApprovalTtlPolicy::new(600, 28_800, 86_400)?,
+    )
+    .await?;
+    let crash_id = ScopedApprovalRequestId::parse(&crash_window.approval_request_id)?;
+    let crash = authority
+        .get_scoped_request(&crash_id)
         .await?
-        .expect("approval");
-    approval.expires_at = Some(time::OffsetDateTime::now_utc() - time::Duration::seconds(1));
-    store.update_approval_request(approval).await?;
-    let crash_approval_id = ApprovalRequestId(Uuid::parse_str(&crash_window.approval_request_id)?);
-    store
-        .resolve_pending_approval(
-            &crash_approval_id,
-            ApprovalRequestState::Denied,
-            "approval_expired_fail_closed",
-            time::OffsetDateTime::now_utc(),
-        )
+        .expect("pending approval");
+    let outcome = authority
+        .transition_scoped_request(TransitionScopedRequestCommand {
+            request_id: crash_id,
+            expected_state: ApprovalRequestLifecycle::Pending,
+            expected_updated_at: crash.updated_at,
+            next_state: ApprovalRequestLifecycle::Expired,
+            reason_code: "approval_expired_fail_closed".to_owned(),
+            now: time::OffsetDateTime::now_utc(),
+        })
         .await?;
+    assert!(matches!(
+        outcome,
+        TransitionScopedRequestOutcome::Transitioned(_)
+    ));
+    drop(authority);
 
     let (endpoint, shutdown_tx, server_task) = spawn_service_with_resolved_config(config).await?;
     let mut tasks = TaskControlClient::connect(endpoint.clone()).await?;
@@ -5179,7 +5213,7 @@ async fn grpc_approval_expiry_reconciles_on_restart_and_late_approve_conflicts()
         .task
         .expect("task");
     assert_eq!(task.lifecycle_state, "CANCELED");
-    assert_eq!(task.latest_approval_request_state, "DENIED");
+    assert_eq!(task.latest_approval_request_state, "EXPIRED");
     let recovered = tasks
         .get_task(GetTaskRequest {
             task_id: crash_window.task_id,
@@ -5189,7 +5223,7 @@ async fn grpc_approval_expiry_reconciles_on_restart_and_late_approve_conflicts()
         .task
         .expect("crash-window task");
     assert_eq!(recovered.lifecycle_state, "CANCELED");
-    assert_eq!(recovered.latest_approval_request_state, "DENIED");
+    assert_eq!(recovered.latest_approval_request_state, "EXPIRED");
 
     let mut approvals = ApprovalControlClient::connect(endpoint).await?;
     let late = approvals
@@ -5203,6 +5237,7 @@ async fn grpc_approval_expiry_reconciles_on_restart_and_late_approve_conflicts()
         .await
         .expect_err("late approval must fail closed");
     assert_eq!(late.code(), tonic::Code::FailedPrecondition);
+    assert_eq!(late.message(), "approval.request.conflict");
 
     let _ = shutdown_tx.send(());
     server_task.await??;
@@ -6274,7 +6309,7 @@ async fn grpc_approval_safety_and_remembered_approvals_smoke() -> Result<()> {
         })
         .await?
         .into_inner();
-    let waiting = session_client
+    let denied = session_client
         .submit_prompt(SubmitPromptRequest {
             subagent_preset: None,
             interaction_capabilities: Vec::new(),
@@ -6283,8 +6318,34 @@ async fn grpc_approval_safety_and_remembered_approvals_smoke() -> Result<()> {
             skill_names: vec![],
             turn_id: String::new(),
         })
+        .await
+        .expect_err("unconfigured shell must fail before approval");
+    assert_eq!(denied.code(), tonic::Code::Internal);
+    assert_eq!(denied.message(), "sandbox.backend_unavailable");
+    assert!(approval_client
+        .list_remembered_approvals(ListRememberedApprovalsRequest {})
+        .await?
+        .into_inner()
+        .decisions
+        .is_empty());
+
+    // Workspace writes offer a reusable session grant on the scoped authority.
+    let started = session_client
+        .start_session(StartSessionRequest {
+            working_directory: String::new(),
+        })
         .await?
         .into_inner();
+    let waiting = session_client
+        .submit_prompt(SubmitPromptRequest {
+            session_id: started.session_id.clone(),
+            prompt_text: r#"tool:native.fs.write {"path":"session-note.txt","content":"approved"}"#
+                .to_owned(),
+            ..Default::default()
+        })
+        .await?
+        .into_inner();
+    assert_eq!(waiting.task_lifecycle_state, "WAITING_APPROVAL");
 
     let diagnostics = diagnostics_client
         .get_session_diagnostics(GetSessionDiagnosticsRequest {
@@ -6295,34 +6356,37 @@ async fn grpc_approval_safety_and_remembered_approvals_smoke() -> Result<()> {
         .await?
         .into_inner();
     let latest_approval = diagnostics.latest_approval.expect("latest approval");
-    assert_eq!(latest_approval.requested_action, "legacy approval");
     assert_eq!(
-        latest_approval.reason,
-        "legacy approval details unavailable"
+        latest_approval.approval_request_id,
+        waiting.approval_request_id
     );
+    assert_eq!(latest_approval.requested_action, "native.fs.write");
+    assert!(latest_approval
+        .reason
+        .contains("policy_tool_workspace_session"));
     assert!(latest_approval.command.is_none());
     assert!(latest_approval.path.is_none());
     assert!(latest_approval.workspace_root.is_none());
     assert!(latest_approval.authorization_root.is_none());
     assert!(latest_approval.working_directory.is_none());
     assert!(latest_approval.pattern_key.is_empty());
-    assert_eq!(latest_approval.remembered_decision_state, "NONE");
+    assert_eq!(
+        latest_approval.remembered_decision_state,
+        "SCOPED_AUTHORITY"
+    );
 
-    let denied_admission = approval_client
+    let approved = approval_client
         .respond_approval(RespondApprovalRequest {
             approval_request_id: waiting.approval_request_id,
             decision: "approve".to_owned(),
-            note: "remember".to_owned(),
-            remember_for_profile: true,
+            note: "allow for this session".to_owned(),
+            approval_scope: ApprovalScopeValue::Session as i32,
             ..Default::default()
         })
-        .await
-        .expect_err("legacy process approval cannot synthesize scoped execution authority");
-    assert_eq!(denied_admission.code(), tonic::Code::Internal);
-    assert_eq!(
-        denied_admission.message(),
-        "approval.execution_admission_denied"
-    );
+        .await?
+        .into_inner();
+    assert_eq!(approved.effective_scope, ApprovalScopeValue::Session as i32);
+    assert_eq!(approved.task_lifecycle_state, "COMPLETED");
 
     let remembered = approval_client
         .list_remembered_approvals(ListRememberedApprovalsRequest {})
@@ -6331,7 +6395,7 @@ async fn grpc_approval_safety_and_remembered_approvals_smoke() -> Result<()> {
     assert_eq!(remembered.decisions.len(), 1);
     assert!(remembered.decisions[0]
         .pattern_key
-        .contains("native.shell.run"));
+        .contains("native.fs.write"));
 
     let revoked = approval_client
         .revoke_remembered_approval(RevokeRememberedApprovalRequest {
@@ -6340,6 +6404,12 @@ async fn grpc_approval_safety_and_remembered_approvals_smoke() -> Result<()> {
         .await?
         .into_inner();
     assert!(revoked.revoked);
+    assert!(approval_client
+        .list_remembered_approvals(ListRememberedApprovalsRequest {})
+        .await?
+        .into_inner()
+        .decisions
+        .is_empty());
 
     let _ = shutdown_tx.send(());
     server_task.await??;
@@ -6636,7 +6706,7 @@ async fn grpc_session_diagnostics_reports_v0_10_3_effective_units() -> Result<()
 async fn grpc_session_diagnostics_maps_compression_retry_surface() -> Result<()> {
     let (endpoint, config, shutdown_tx, server_task) = spawn_test_server_with_config().await?;
     let service = RuntimeTestBuilder::sqlite()
-        .with_database_url(&config.database_url)
+        .with_database_url(fixture_database_url(&config.database_url).await?)
         .with_workspace_root(config.workspace_root.clone())
         .with_context_reduction_policy(ContextReductionPolicy {
             global_context_planner_enabled: false,
@@ -7324,7 +7394,7 @@ async fn grpc_task_diagnostics_returns_channel_source_evidence() -> Result<()> {
         .await?;
 
     let accepted = client
-        .submit_channel_ingress(SubmitChannelIngressRequest {
+        .submit_channel_ingress(bridge_request(SubmitChannelIngressRequest {
             adapter_id: "email.default".to_owned(),
             external_message_id: "grpc-m2-msg".to_owned(),
             external_thread_id: "subject:v0.5.2-pilot".to_owned(),
@@ -7332,7 +7402,7 @@ async fn grpc_task_diagnostics_returns_channel_source_evidence() -> Result<()> {
             text: "grpc evidence".to_owned(),
             attachments_json: "[]".to_owned(),
             skill_names: vec![],
-        })
+        }))
         .await?
         .into_inner();
 
@@ -7427,7 +7497,7 @@ async fn grpc_draft_resume_followup_returns_draft_snapshot() -> Result<()> {
 async fn grpc_aggregated_diagnostics_returns_goal_evidence_graph() -> Result<()> {
     let (endpoint, config, shutdown_tx, server_task) = spawn_test_server_with_config().await?;
     let service = RuntimeTestBuilder::sqlite()
-        .with_database_url(&config.database_url)
+        .with_database_url(fixture_database_url(&config.database_url).await?)
         .with_workspace_root(config.workspace_root.clone())
         .build_app()
         .await?;
@@ -8064,7 +8134,7 @@ async fn grpc_session_diagnostics_returns_tool_catalog_metadata() -> Result<()> 
     let tools = reply.tool_diagnostics.expect("tool diagnostics");
     let names: Vec<_> = tools.tools.iter().map(|tool| tool.name.clone()).collect();
     assert_eq!(
-        tools.registered_tool_count, 21,
+        tools.registered_tool_count, 34,
         "registered tools={names:?}"
     );
     assert_eq!(
@@ -8308,6 +8378,30 @@ async fn grpc_list_sessions_rejects_unsupported_status_filter() -> Result<()> {
     let _ = shutdown_tx.send(());
     server_task.await??;
     Ok(())
+}
+
+const BRIDGE_SECRET: &str = "grpc-smoke-synthetic-bridge-token-32-bytes";
+
+fn bridge_secret_ref() -> String {
+    static KEY: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    let key = KEY.get_or_init(|| {
+        let key = format!("ZEN_GRPC_BRIDGE_{}", Uuid::new_v4().simple());
+        std::env::set_var(&key, BRIDGE_SECRET);
+        key
+    });
+    format!("env:{key}")
+}
+
+fn configure_bridge(config: &mut zen_agent_service::config::ResolvedServiceConfig) {
+    config.auth.as_mut().expect("fixture auth").channel_bridge_secret_ref = bridge_secret_ref();
+}
+
+fn bridge_request<T>(body: T) -> tonic::Request<T> {
+    let mut request = tonic::Request::new(body);
+    let mut credential = tonic::metadata::MetadataValue::try_from(BRIDGE_SECRET).unwrap();
+    credential.set_sensitive(true);
+    request.metadata_mut().insert("x-zen-channel-bridge", credential);
+    request
 }
 
 async fn spawn_test_server() -> Result<(
@@ -8601,7 +8695,8 @@ grant_policy = "device_authorization"
 }
 
 async fn seed_pending_oauth_authorization(database_url: &str, config_digest: &str) -> Result<()> {
-    let store = zen_agent_adapters::SqliteRuntimeStateStore::connect(database_url).await?;
+    let url = fixture_database_url(database_url).await?;
+    let store = zen_agent_adapters::SqliteRuntimeStateStore::connect(&url).await?;
     let workspace_id = build_bootstrap_workspace();
     let server_id = McpServerId::new("docs_http")?;
     let config_digest = config_digest
@@ -8792,7 +8887,7 @@ async fn spawn_test_server_with_feishu_channel_delivery_ticker() -> Result<(
     // Seed Feishu delivery config before the server/ticker opens the DB.
     {
         let service = RuntimeTestBuilder::sqlite()
-            .with_database_url(&config.database_url)
+            .with_database_url(fixture_database_url(&config.database_url).await?)
             .with_workspace_root(config.workspace_root.clone())
             .build_app()
             .await?;
@@ -8824,8 +8919,9 @@ async fn spawn_test_server_with_feishu_channel_delivery_ticker() -> Result<(
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let endpoint = format!("http://{}", listener.local_addr()?);
     let (shutdown_tx, shutdown_rx) = oneshot::channel();
+    configure_bridge(&mut config);
     let returned_config = config.clone();
-    let server_task = tokio::spawn(async move {
+    let mut server_task = tokio::spawn(async move {
         zen_agent_service::grpc::serve_with_listener_shutdown_config_and_feishu_transport_for_test(
             listener,
             config,
@@ -8836,7 +8932,7 @@ async fn spawn_test_server_with_feishu_channel_delivery_ticker() -> Result<(
         )
         .await
     });
-    wait_for_health(endpoint.clone()).await?;
+    wait_for_health(endpoint.clone(), &mut server_task).await?;
 
     Ok((endpoint, returned_config, shutdown_tx, server_task))
 }
@@ -8867,7 +8963,7 @@ async fn seed_email_channel_flow_via_grpc(
         })
         .await?;
     client
-        .submit_channel_ingress(SubmitChannelIngressRequest {
+        .submit_channel_ingress(bridge_request(SubmitChannelIngressRequest {
             adapter_id: "email.default".to_owned(),
             external_message_id: external_message_id.to_owned(),
             external_thread_id: external_thread_id.to_owned(),
@@ -8875,7 +8971,7 @@ async fn seed_email_channel_flow_via_grpc(
             text: text.to_owned(),
             attachments_json: "[]".to_owned(),
             skill_names: vec![],
-        })
+        }))
         .await?;
     Ok(())
 }
@@ -8913,8 +9009,9 @@ async fn spawn_test_server_with_feishu_transport_check() -> Result<(
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let endpoint = format!("http://{}", listener.local_addr()?);
     let (shutdown_tx, shutdown_rx) = oneshot::channel();
+    configure_bridge(&mut config);
     let returned_config = config.clone();
-    let server_task = tokio::spawn(async move {
+    let mut server_task = tokio::spawn(async move {
         zen_agent_service::grpc::serve_with_listener_shutdown_config_and_feishu_transport_for_test(
             listener,
             config,
@@ -8925,7 +9022,7 @@ async fn spawn_test_server_with_feishu_transport_check() -> Result<(
         )
         .await
     });
-    wait_for_health(endpoint.clone()).await?;
+    wait_for_health(endpoint.clone(), &mut server_task).await?;
 
     Ok((endpoint, returned_config, shutdown_tx, server_task))
 }
@@ -8984,7 +9081,7 @@ async fn seed_grpc_feishu_callback_config(
     config: &zen_agent_service::config::ResolvedServiceConfig,
 ) -> Result<()> {
     let service = RuntimeTestBuilder::sqlite()
-        .with_database_url(&config.database_url)
+        .with_database_url(fixture_database_url(&config.database_url).await?)
         .with_workspace_root(config.workspace_root.clone())
         .build_app()
         .await?;
@@ -9003,7 +9100,9 @@ async fn seed_grpc_feishu_callback_config(
 fn grpc_feishu_callback_config(adapter_id: &str) -> zen_agent_domain::FeishuChannelConfig {
     let mut config = feishu_delivery_config(adapter_id);
     config.app_secret_ref = "credential://channel/feishu/app-secret".to_owned();
-    config.verification_token_ref = "credential://channel/feishu/verification-token".to_owned();
+    let key = format!("ZEN_GRPC_FEISHU_TOKEN_{}", Uuid::new_v4().simple());
+    std::env::set_var(&key, "fixture-token");
+    config.verification_token_ref = format!("env:{key}");
     config.outbound_text_enabled = false;
     config
 }
@@ -9042,6 +9141,7 @@ async fn spawn_service_with_openai_compatible_profile(
         format!(
             r#"{{
   "bind_address":"127.0.0.1:50051",
+  "auth":{{"mode":"local_dev_single_user"}},
   "database_url":null,
   "workspace_root":null,
   "background_scheduler":{{"enabled":false,"tick_interval_ms":100}},
@@ -9067,7 +9167,7 @@ async fn spawn_service_with_openai_compatible_profile(
 }
 
 async fn spawn_service_with_resolved_config(
-    config: zen_agent_service::config::ResolvedServiceConfig,
+    mut config: zen_agent_service::config::ResolvedServiceConfig,
 ) -> Result<(
     String,
     oneshot::Sender<()>,
@@ -9076,13 +9176,14 @@ async fn spawn_service_with_resolved_config(
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let endpoint = format!("http://{}", listener.local_addr()?);
     let (shutdown_tx, shutdown_rx) = oneshot::channel();
-    let server_task = tokio::spawn(async move {
+    configure_bridge(&mut config);
+    let mut server_task = tokio::spawn(async move {
         zen_agent_service::run_with_listener_config_shutdown(listener, config, async move {
             let _ = shutdown_rx.await;
         })
         .await
     });
-    wait_for_health(endpoint.clone()).await?;
+    wait_for_health(endpoint.clone(), &mut server_task).await?;
 
     Ok((endpoint, shutdown_tx, server_task))
 }
@@ -9103,22 +9204,30 @@ async fn spawn_profile_service_with_config(
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let endpoint = format!("http://{}", listener.local_addr()?);
     let (shutdown_tx, shutdown_rx) = oneshot::channel();
-    let server_config = config.clone();
-    let server_task = tokio::spawn(async move {
+    let mut server_config = config.clone();
+    configure_bridge(&mut server_config);
+    let mut server_task = tokio::spawn(async move {
         zen_agent_service::run_with_listener_config_shutdown(listener, server_config, async move {
             let _ = shutdown_rx.await;
         })
         .await
     });
-    wait_for_health(endpoint.clone()).await?;
+    wait_for_health(endpoint.clone(), &mut server_task).await?;
 
     Ok((endpoint, config, shutdown_tx, server_task))
 }
 
-async fn wait_for_health(endpoint: String) -> Result<()> {
+async fn wait_for_health(
+    endpoint: String,
+    server: &mut tokio::task::JoinHandle<Result<()>>,
+) -> Result<()> {
     use tokio::time::{sleep, Duration};
 
     for _ in 0..40 {
+        if server.is_finished() {
+            server.await??;
+            anyhow::bail!("gRPC server exited before becoming healthy");
+        }
         if let Ok(mut client) = HealthControlClient::connect(endpoint.clone()).await {
             if client.check(HealthCheckRequest {}).await.is_ok() {
                 return Ok(());
@@ -9232,7 +9341,8 @@ async fn seed_canary_promotion_metric_samples(
     database_url: &str,
     workspace_id: &str,
 ) -> Result<()> {
-    let store = zen_agent_adapters::SqliteRuntimeStateStore::connect(database_url).await?;
+    let url = fixture_database_url(database_url).await?;
+    let store = zen_agent_adapters::SqliteRuntimeStateStore::connect(&url).await?;
     let baseline_key = canary_promotion_domain_key(
         workspace_id,
         "sha256:baseline",
@@ -9270,7 +9380,8 @@ async fn seed_grpc_llm_reduction_metric_samples(
     database_url: &str,
     workspace_id: &str,
 ) -> Result<()> {
-    let store = zen_agent_adapters::SqliteRuntimeStateStore::connect(database_url).await?;
+    let url = fixture_database_url(database_url).await?;
+    let store = zen_agent_adapters::SqliteRuntimeStateStore::connect(&url).await?;
     let key = canary_promotion_domain_key(
         workspace_id,
         "sha256:llm-canary",
@@ -9576,7 +9687,9 @@ fn channel_stream_config_is_disabled_by_default_and_redaction_safe() -> anyhow::
         2
     );
 
-    let config = zen_agent_service::config::resolve_service_config(None, None, None)?;
+    let root = tempfile::tempdir()?;
+    let layout = zen_agent_core::initialize_workspace_local_profile(root.path())?;
+    let config = zen_agent_service::config::resolve_service_config(None, None, Some(layout.profile_dir))?;
     assert!(!config.channel_streaming.enabled);
     assert_eq!(config.channel_streaming.stream_update_interval_ms, 1_500);
     assert_eq!(config.channel_streaming.stream_min_chars_delta, 48);

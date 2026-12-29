@@ -8,6 +8,14 @@ use zen_agent_ports::ChatModelPort;
 
 #[derive(Clone)]
 struct Answer;
+
+async fn runtime_pool(url: &str) -> Result<sqlx::SqlitePool> {
+    let path = std::path::Path::new(url.strip_prefix("sqlite://").expect("SQLite fixture"));
+    let layout = zen_agent_adapters::migrate_approval_authority_v0200(path).await?;
+    let options = sqlx::sqlite::SqliteConnectOptions::new().filename(layout.database_path);
+    Ok(sqlx::sqlite::SqlitePoolOptions::new().connect_with(options).await?)
+}
+
 #[async_trait]
 impl ChatModelPort for Answer {
     async fn complete(&self, _: ChatCompletionRequest) -> Result<ChatCompletionResult> {
@@ -292,7 +300,7 @@ async fn review_shadow_evidence_write_failure_preserves_model_and_core_signal() 
         app.memory()
             .remember_workspace_memory(session.workspace_id, "signal".into(), "signal fact".into())
             .await?;
-        let raw = sqlx::SqlitePool::connect(&url).await?;
+        let raw = runtime_pool(&url).await?;
         if fail_shadow {
             sqlx::query("CREATE TRIGGER fail_shadow_evidence BEFORE INSERT ON runtime_events WHEN NEW.event_kind = 'MemoryRecallShadowCompared' BEGIN SELECT RAISE(ABORT,'synthetic shadow write failure'); END").execute(&raw).await?;
         }
@@ -364,7 +372,7 @@ async fn review_core_context_journal_failure_still_stops_model_call() -> Result<
         .build_with_chat_model(model.clone())
         .await?;
     let session = app.session().start_session().await?;
-    let raw = sqlx::SqlitePool::connect(&url).await?;
+    let raw = runtime_pool(&url).await?;
     sqlx::query("CREATE TRIGGER fail_core_signal BEFORE INSERT ON runtime_events WHEN NEW.event_kind = 'ContextSignalEmitted' BEGIN SELECT RAISE(ABORT,'synthetic core journal failure'); END").execute(&raw).await?;
     assert!(app
         .session()
@@ -403,7 +411,7 @@ async fn review_legacy_store_failure_keeps_actual_runtime_evidence() -> Result<(
             .build_with_chat_model(model.clone())
             .await?;
         let session = app.session().start_session().await?;
-        let raw = sqlx::SqlitePool::connect(&url).await?;
+        let raw = runtime_pool(&url).await?;
         sqlx::query("ALTER TABLE memories RENAME TO inaccessible_memories")
             .execute(&raw)
             .await?;

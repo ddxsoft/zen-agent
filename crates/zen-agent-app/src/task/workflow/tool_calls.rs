@@ -35,13 +35,50 @@ pub(crate) struct LatestToolOutcomeProjection {
 }
 
 pub(crate) fn build_tool_call_snapshot(tool_call: ToolCallRecord) -> ToolCallSnapshot {
+    let output_json = if tool_call.tool_name == "memory.recall_on_demand"
+        && tool_call.lifecycle_state == zen_agent_domain::ToolCallLifecycleState::Succeeded
+    {
+        tool_call.output_json.as_deref().and_then(recall_metadata)
+    } else {
+        tool_call.output_json
+    };
     ToolCallSnapshot {
         tool_call_id: tool_call.tool_call_id.0.to_string(),
         task_id: tool_call.task_id.0.to_string(),
         tool_name: tool_call.tool_name,
         lifecycle_state: tool_call.lifecycle_state.as_str().to_owned(),
-        output_json: tool_call.output_json,
+        output_json,
     }
+}
+
+// Only the model receives excerpts. Keep the task view useful for tracing citations.
+fn recall_metadata(output: &str) -> Option<String> {
+    let value: serde_json::Value = serde_json::from_str(output).ok()?;
+    let state = value["state"].as_str()?;
+    let reason = value["reason"].as_str()?;
+    if !matches!(
+        (state, reason),
+        ("ok", "matched")
+            | ("skipped", "no_match" | "budget_exhausted")
+            | ("degraded", "team.retrieval.denied" | "validation_failed"
+                | "service_unavailable" | "serialization_failed")
+    ) {
+        return None;
+    }
+    let citations = value["citations"]
+        .as_array()?
+        .iter()
+        .map(|citation| {
+            let id = uuid::Uuid::parse_str(citation["memory_id"].as_str()?).ok()?;
+            Some(json!({"memory_id": id.to_string()}))
+        })
+        .collect::<Option<Vec<_>>>()?;
+    Some(json!({
+        "state": state,
+        "reason": reason,
+        "selected_count": citations.len(),
+        "citations": citations,
+    }).to_string())
 }
 
 pub(crate) fn parse_tool_prompt(prompt_text: &str) -> Option<ParsedToolPrompt> {
@@ -273,6 +310,24 @@ pub(crate) fn latest_tool_outcome_projection(
 #[cfg(test)]
 mod tests {
     use super::{tool_event_output_projection, TOOL_EVENT_OUTPUT_PROJECTION_MAX_BYTES};
+
+    #[test]
+    fn recall_privacy_preserves_degraded_reasons_without_content() {
+        for reason in [
+            "team.retrieval.denied",
+            "validation_failed",
+            "service_unavailable",
+            "serialization_failed",
+        ] {
+            let value = serde_json::json!({"state":"degraded","reason":reason,
+                "citations":[],"summary":"private"});
+            let output = super::recall_metadata(&value.to_string()).expect("degraded metadata");
+            assert!(!output.contains("private"));
+            let parsed: serde_json::Value = serde_json::from_str(&output).unwrap();
+            assert_eq!(parsed["reason"], reason);
+            assert_eq!(parsed["selected_count"], 0);
+        }
+    }
 
     #[test]
     fn tool_event_output_projection_uses_fixed_budget() -> anyhow::Result<()> {

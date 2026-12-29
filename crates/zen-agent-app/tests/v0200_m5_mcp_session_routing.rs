@@ -181,12 +181,11 @@ fn product_stdio_sources_contain_no_host_process_or_session_map() {
     }
     assert!(!client.contains("BTreeMap<String, McpStdioSession>"));
 
-    let tool = std::fs::read_to_string(
-        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/app/services/tool.rs"),
-    )
-    .unwrap();
-    assert!(tool.contains("initialize_mcp_stdio_session"));
-    assert!(tool.contains("invoke_mcp_stdio_tool"));
+    let dispatcher = root.join("zen-agent-app/src/app/services/tool/container_dispatcher");
+    let continuation = std::fs::read_to_string(dispatcher.join("process/continuation.rs")).unwrap();
+    let dispatch = std::fs::read_to_string(dispatcher.join("mod.rs")).unwrap();
+    assert!(continuation.contains(".initialize_mcp_stdio_session("));
+    assert!(dispatch.contains(".invoke_mcp_stdio_tool("));
 }
 
 fn operator_config(server_id: &str, transport: &str) -> McpOperatorConfigInput {

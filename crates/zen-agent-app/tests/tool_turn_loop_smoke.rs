@@ -2395,18 +2395,38 @@ async fn model_without_tool_support_preserves_provider_capability_error() -> Res
 }
 
 #[tokio::test]
-async fn mcp_tool_execution_uses_policy_sandbox_budget_and_executor() -> Result<()> {
+async fn mcp_stdio_without_process_bridge_cannot_use_the_generic_executor() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
         .with_workspace_root(unique_workspace("mcp-runtime")?)
         .build_fake_mcp_runtime()
         .await?;
     let started = service.session().start_session().await?;
 
-    let reply = service
+    let error = service
         .session()
         .submit_prompt(
             started.session_id.clone(),
             "tool:mcp.docs.search_docs {\"query\":\"hello\"}".to_owned(),
+        )
+        .await
+        .expect_err("stdio requires the sandbox process bridge");
+    assert!(error.to_string().contains("sandbox.backend_unavailable"), "{error:#}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn mcp_tool_execution_uses_policy_sandbox_budget_and_executor() -> Result<()> {
+    // HTTP still uses the generic MCP executor. Stdio uses a sandbox process session.
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_workspace_root(unique_workspace("mcp-executor")?)
+        .build_fake_http_mcp_runtime()
+        .await?;
+    let started = service.session().start_session().await?;
+    let reply = service
+        .session()
+        .submit_prompt(
+            started.session_id.clone(),
+            "tool:mcp.docs_http.search_docs {\"query\":\"hello\"}".to_owned(),
         )
         .await?;
     let tool_calls = service
@@ -2420,7 +2440,7 @@ async fn mcp_tool_execution_uses_policy_sandbox_budget_and_executor() -> Result<
 
     assert_eq!(reply.task_lifecycle_state, "COMPLETED");
     assert_eq!(tool_calls.len(), 1);
-    assert_eq!(tool_calls[0].tool_name, "mcp.docs.search_docs");
+    assert_eq!(tool_calls[0].tool_name, "mcp.docs_http.search_docs");
     assert_eq!(tool_calls[0].lifecycle_state, "SUCCEEDED");
     assert!(tool_calls[0]
         .output_json
@@ -2436,8 +2456,8 @@ async fn mcp_tool_execution_uses_policy_sandbox_budget_and_executor() -> Result<
         .and_then(|diagnostics| diagnostics.mcp_runtime)
         .expect("mcp runtime diagnostics");
     let invoke = mcp.latest_tool_invoke.expect("latest mcp invoke");
-    assert_eq!(invoke.server_id, "docs");
-    assert_eq!(invoke.normalized_tool_name, "mcp.docs.search_docs");
+    assert_eq!(invoke.server_id, "docs_http");
+    assert_eq!(invoke.normalized_tool_name, "mcp.docs_http.search_docs");
     assert_eq!(invoke.raw_tool_name, "search_docs");
     assert_eq!(invoke.reason_code, "mcp.tool.invoke_succeeded");
     assert!(invoke.returned_bytes > 0);

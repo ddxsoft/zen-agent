@@ -1,3 +1,6 @@
+#[path = "support/fixture_database.rs"]
+mod fixture_database;
+use fixture_database::fixture_database_url;
 #[path = "support/v0221_product_server.rs"]
 #[allow(dead_code)]
 mod product_server;
@@ -352,7 +355,7 @@ async fn exercise(
         })
         .await?;
     // T5 owns the background worker; the product test does not manually project.
-    let raw = sqlx::SqlitePool::connect(&config.database_url).await?;
+    let raw = sqlx::SqlitePool::connect(&fixture_database_url(&config.database_url).await?).await?;
     if enabled {
         tokio::time::timeout(std::time::Duration::from_secs(10), async {
             loop {

@@ -75,8 +75,7 @@ impl Fixture {
     async fn start() -> Result<Self> {
         let temp = TempDir::new()?;
         let workspace = temp.path().join("workspace");
-        let profile = workspace.join(".zen-agent");
-        std::fs::create_dir_all(&profile)?;
+        let profile = zen_agent_service::initialize_profile(Some(&workspace))?.profile_dir;
         let mut config =
             zen_agent_service::config::resolve_service_config(None, None, Some(profile))?;
         config.scheduler.enabled = false;

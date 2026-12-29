@@ -182,11 +182,18 @@ fn serve_skeleton_returns_snapshot_when_all_runtime_features_are_disabled() -> a
 #[tokio::test]
 async fn serve_runtime_accepts_enabled_features_in_m4() -> anyhow::Result<()> {
     let mut config = zen_agent_channeld::config::ChanneldConfig::default();
+    let key = format!("CHANNELD_CONFIG_SMOKE_BRIDGE_{}", std::process::id());
+    config.service.channel_bridge_secret_ref = Some(format!("env:{key}"));
     config.feishu_webhook.enabled = true;
+    config.feishu_webhook.listen_addr = "127.0.0.1:0".to_owned();
     config.email_poll.enabled = true;
     config.health.enabled = true;
+    config.health.listen_addr = "127.0.0.1:0".to_owned();
 
-    let snapshot = zen_agent_channeld::run_channeld_runtime(config, async {}).await?;
+    std::env::set_var(&key, "channeld-config-smoke-bridge-fixture");
+    let result = zen_agent_channeld::run_channeld_runtime(config, async {}).await;
+    std::env::remove_var(&key);
+    let snapshot = result?;
 
     assert!(snapshot.feishu_webhook_enabled);
     assert!(snapshot.email_poll_enabled);

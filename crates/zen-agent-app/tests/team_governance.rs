@@ -478,13 +478,11 @@ async fn r4_publication_requires_another_target_maintainer_and_executes_as_owner
         &store.get_user(&original.user_id()).await?.unwrap(),
         ExecutionOrigin::LocalInteractive,
     );
-    let policy = std::fs::read_to_string(
+    std::fs::copy(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../packaging/policies/team-risk-policy.toml"),
+        temp.path().join("risk-policy.toml"),
     )?;
-    std::fs::write(temp.path().join("risk-policy.toml"), format!(
-        "{policy}\n[tools.\"workspace.publish_document\"]\nrisk_class = \"sensitive_shared\"\ndecision = \"approve_maintainer\"\n"
-    ))?;
     let project = TeamProject {
         project_id: ProjectId(uuid::Uuid::new_v4()),
         name: "target documents".into(),

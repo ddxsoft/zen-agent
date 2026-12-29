@@ -64,8 +64,7 @@ async fn table_driven_r0_r4_decisions() -> Result<()> {
         tool("repository.publish_branch", Risk::ExternalMutation),
         tool("workspace.publish_document", Risk::ExternalMutation),
     ];
-    let source = format!("{POLICY}\n[tools.\"workspace.publish_document\"]\nrisk_class = \"sensitive_shared\"\ndecision = \"approve_maintainer\"\n");
-    let policy = TomlRiskPolicyEvaluator::from_toml(&source, &tools)?;
+    let policy = TomlRiskPolicyEvaluator::from_toml(POLICY, &tools)?;
     for (tool, expected, mode) in tools
         .iter()
         .zip([
@@ -119,14 +118,21 @@ async fn table_driven_r0_r4_decisions() -> Result<()> {
             Some(Risk::ExecuteProcess)
         );
     }
-    let changed = TomlRiskPolicyEvaluator::from_toml(&format!("{source}\n"), &tools)?;
+    let changed = TomlRiskPolicyEvaluator::from_toml(&format!("{POLICY}\n"), &tools)?;
     assert_ne!(policy.revision(), changed.revision());
     Ok(())
 }
 
 #[tokio::test]
 async fn unknown_missing_downgrade_and_bad_toml_rejected() -> Result<()> {
-    let tools = vec![tool("native.shell.run", ToolRiskClass::ExecuteProcess)];
+    let tools = vec![
+        tool("native.shell.run", ToolRiskClass::ExecuteProcess),
+        tool("workspace.publish_document", ToolRiskClass::ExternalMutation),
+    ];
+    assert!(TomlRiskPolicyEvaluator::from_toml(POLICY, &tools[..1])
+        .unwrap_err()
+        .to_string()
+        .contains("policy.override_unknown_tool: workspace.publish_document"));
     let policy = TomlRiskPolicyEvaluator::from_toml(POLICY, &tools)?;
     let denied = TomlRiskPolicyEvaluator::from_toml(
         &format!("{POLICY}\n[tools.\"native.shell.run\"]\ndecision = \"deny\"\n"),

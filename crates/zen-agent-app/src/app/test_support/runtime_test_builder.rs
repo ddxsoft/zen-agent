@@ -455,9 +455,14 @@ impl RuntimeTestBuilder {
 
     pub async fn build_remote_registry(self, index_url: impl Into<String>) -> Result<ZenAgentApp> {
         let (database_url, workspace_root) = self.fixture_locations();
-        let store = zen_agent_adapters::SqliteRuntimeStateStore::connect(&database_url).await?;
+        let store = zen_agent_adapters::SqliteRuntimeStateStore::connect_v0200_fenced(
+            std::path::Path::new(database_url.strip_prefix("sqlite://").expect("fixture sqlite path")),
+            zen_agent_domain::ApprovalTtlPolicy::new(600, 28_800, 86_400)?,
+        )
+        .await?;
         RuntimeBuilder::sqlite_defaults()
             .with_database_url(database_url)
+            .with_sqlite_runtime_state_store(store.clone())
             .with_workspace_root(workspace_root)
             .with_external_source_trust_policy_store(std::sync::Arc::new(store.clone()))
             .with_remote_registry_catalog(std::sync::Arc::new(
@@ -480,8 +485,7 @@ impl RuntimeTestBuilder {
     ) -> Result<ZenAgentApp> {
         let (_, workspace_root) = self.fixture_locations();
         std::fs::create_dir_all(&workspace_root)?;
-        let database_url = fixture_database_url("zen-agent-mcp-registry");
-        let store = zen_agent_adapters::SqliteRuntimeStateStore::connect(&database_url).await?;
+        let store = fenced_fixture_store("zen-agent-mcp-registry").await?;
         Self::build_with_tooling(
             store.clone(),
             workspace_root,
@@ -665,8 +669,7 @@ Use this fixture only for runtime setup-needed smoke tests.
     pub async fn build_fake_mcp_runtime(self) -> Result<ZenAgentApp> {
         let (_, workspace_root) = self.fixture_locations();
         std::fs::create_dir_all(&workspace_root)?;
-        let database_url = fixture_database_url("zen-agent-mcp-runtime");
-        let store = zen_agent_adapters::SqliteRuntimeStateStore::connect(&database_url).await?;
+        let store = fenced_fixture_store("zen-agent-mcp-runtime").await?;
         let tool = zen_agent_ports::McpToolDescriptor {
             name: "search_docs".to_owned(),
             description: "Search docs".to_owned(),
@@ -763,8 +766,7 @@ Use this fixture only for runtime setup-needed smoke tests.
     pub async fn build_fake_http_mcp_runtime(self) -> Result<ZenAgentApp> {
         let (_, workspace_root) = self.fixture_locations();
         std::fs::create_dir_all(&workspace_root)?;
-        let database_url = fixture_database_url("zen-agent-mcp-http-runtime");
-        let store = zen_agent_adapters::SqliteRuntimeStateStore::connect(&database_url).await?;
+        let store = fenced_fixture_store("zen-agent-mcp-http-runtime").await?;
         let tool = zen_agent_ports::McpToolDescriptor {
             name: "search_docs".to_owned(),
             description: "Search docs".to_owned(),
@@ -1247,8 +1249,7 @@ Use this fixture only for runtime setup-needed smoke tests.
         }
         extension_catalog =
             extension_catalog.with_local_executable_sources(executable_sources.clone());
-        let database_url = fixture_database_url(db_prefix);
-        let store = zen_agent_adapters::SqliteRuntimeStateStore::connect(&database_url).await?;
+        let store = fenced_fixture_store(db_prefix).await?;
         let plugin_sources = executable_sources
             .iter()
             .filter_map(zen_agent_adapters::local_plugin_executable_registry_source_from_snapshot)
@@ -1439,9 +1440,13 @@ Use this fixture only for bounded local executable smoke tests.
     }
 }
 
-fn fixture_database_url(prefix: &str) -> String {
+async fn fenced_fixture_store(prefix: &str) -> Result<zen_agent_adapters::SqliteRuntimeStateStore> {
     let path = std::env::temp_dir().join(format!("{prefix}-{}.sqlite3", uuid::Uuid::new_v4()));
-    format!("sqlite://{}", path.to_string_lossy().replace('\\', "/"))
+    zen_agent_adapters::SqliteRuntimeStateStore::connect_v0200_fenced(
+        &path,
+        zen_agent_domain::ApprovalTtlPolicy::new(600, 28_800, 86_400)?,
+    )
+    .await
 }
 
 fn unique_temp_workspace_root(prefix: &str) -> PathBuf {

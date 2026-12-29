@@ -1,3 +1,6 @@
+#[path = "support/fixture_database.rs"]
+mod fixture_database;
+use fixture_database::fixture_database_url;
 use anyhow::Result;
 use time::{Duration, OffsetDateTime};
 use tokio::{net::TcpListener, sync::oneshot};
@@ -79,7 +82,8 @@ async fn enabled_service_automatically_executes_background_job() -> Result<()> {
         .await?
         .into_inner();
     let job_id = BackgroundJobId(uuid::Uuid::parse_str(&submitted.background_job_id)?);
-    let store = zen_agent_adapters::SqliteRuntimeStateStore::connect(&database_url).await?;
+    let url = fixture_database_url(&database_url).await?;
+    let store = zen_agent_adapters::SqliteRuntimeStateStore::connect(&url).await?;
     let mut succeeded = false;
     for _ in 0..80 {
         if store
@@ -112,7 +116,8 @@ async fn stewardship_switch_controls_unattended_automation() -> Result<()> {
         } else {
             "stewardship-disabled"
         });
-        let store = zen_agent_adapters::SqliteRuntimeStateStore::connect(&database_url).await?;
+        let url = fixture_database_url(&database_url).await?;
+        let store = zen_agent_adapters::SqliteRuntimeStateStore::connect(&url).await?;
         let now = OffsetDateTime::now_utc();
         let run = seed_reserved_observe_run(&store, now).await?;
         let root =
@@ -167,7 +172,8 @@ async fn stewardship_switch_controls_unattended_automation() -> Result<()> {
 #[tokio::test]
 async fn two_services_share_one_scheduled_automation_owner() -> Result<()> {
     let database_url = temp_sqlite_database_url("two-service-owner");
-    let store = zen_agent_adapters::SqliteRuntimeStateStore::connect(&database_url).await?;
+    let url = fixture_database_url(&database_url).await?;
+    let store = zen_agent_adapters::SqliteRuntimeStateStore::connect(&url).await?;
     let run = seed_reserved_observe_run(&store, OffsetDateTime::now_utc()).await?;
     let mut shutdowns = Vec::new();
     let mut servers = Vec::new();

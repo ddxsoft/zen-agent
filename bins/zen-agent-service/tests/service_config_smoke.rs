@@ -360,6 +360,7 @@ fn scheduler_profile_resolves_three_workers_and_safe_defaults() -> anyhow::Resul
     std::fs::write(
         &layout.service_config_path,
         r#"{
+  "auth":{"mode":"local_dev_single_user"},
   "bind_address":"127.0.0.1:50051",
   "scheduler": {
     "enabled": true, "holder_id": "service-a", "shutdown_grace_ms": 2500,
@@ -457,6 +458,7 @@ fn scheduler_rejects_unbounded_or_inconsistent_values() -> anyhow::Result<()> {
         std::fs::write(
             &layout.service_config_path,
             serde_json::to_vec_pretty(&serde_json::json!({
+                "auth":{"mode":"local_dev_single_user"},
                 "bind_address":"127.0.0.1:50051",
                 "scheduler": scheduler,
                 "chat_model":{"provider":"stub"}
@@ -480,6 +482,7 @@ fn resolved_service_config_prefers_explicit_then_env_then_profile_then_default(
     std::fs::write(
         &layout.service_config_path,
         r#"{
+  "auth":{"mode":"local_dev_single_user"},
   "bind_address":"127.0.0.1:50111",
   "database_url":"sqlite://./.zen-agent/custom.sqlite3",
   "workspace_root":"./explicit-workspace",
@@ -632,6 +635,7 @@ fn llm_compaction_profile_resolves_enabled_llm_assisted_policy() -> anyhow::Resu
     std::fs::write(
         &layout.service_config_path,
         r#"{
+  "auth":{"mode":"local_dev_single_user"},
   "bind_address":"127.0.0.1:50051",
   "database_url":null,
   "llm_compaction": {
@@ -684,6 +688,7 @@ fn memory_deposition_threshold_config_is_explicit_and_bounded() -> anyhow::Resul
     std::fs::write(
         &layout.service_config_path,
         r#"{
+  "auth":{"mode":"local_dev_single_user"},
   "bind_address":"127.0.0.1:50051",
   "database_url":null,
   "memory_deposition": {
@@ -723,6 +728,7 @@ fn memory_deposition_threshold_config_rejects_implicit_enablement() -> anyhow::R
     std::fs::write(
         &layout.service_config_path,
         r#"{
+  "auth":{"mode":"local_dev_single_user"},
   "bind_address":"127.0.0.1:50051",
   "database_url":null,
   "memory_deposition": {
@@ -755,6 +761,7 @@ fn resolved_service_config_falls_back_to_profile_parent_for_workspace_root() -> 
     std::fs::write(
         &layout.service_config_path,
         r#"{
+  "auth":{"mode":"local_dev_single_user"},
   "bind_address":"127.0.0.1:50111",
   "database_url":null,
   "chat_model": {
@@ -810,6 +817,7 @@ fn resolved_service_config_rejects_incomplete_openai_compatible_profile() -> any
     std::fs::write(
         &layout.service_config_path,
         r#"{
+  "auth":{"mode":"local_dev_single_user"},
   "bind_address":"127.0.0.1:50111",
   "database_url":null,
   "chat_model": {
@@ -842,6 +850,7 @@ fn resolved_service_config_carries_provider_capabilities_and_model_entries() -> 
     std::fs::write(
         &layout.service_config_path,
         r#"{
+  "auth":{"mode":"local_dev_single_user"},
   "bind_address":"127.0.0.1:50111",
   "database_url":null,
   "workspace_root":null,
@@ -891,6 +900,7 @@ fn model_capabilities_override_provider_defaults_with_stable_reasons() -> anyhow
     std::fs::write(
         &layout.service_config_path,
         r#"{
+  "auth":{"mode":"local_dev_single_user"},
   "bind_address":"127.0.0.1:50111",
   "database_url":null,
   "workspace_root":null,
@@ -947,6 +957,7 @@ fn synthesized_active_model_is_allowed_only_without_explicit_models() -> anyhow:
     std::fs::write(
         &layout.service_config_path,
         r#"{
+  "auth":{"mode":"local_dev_single_user"},
   "bind_address":"127.0.0.1:50111",
   "database_url":null,
   "workspace_root":null,
@@ -992,6 +1003,7 @@ fn explicit_model_set_rejects_missing_active_model() -> anyhow::Result<()> {
     std::fs::write(
         &layout.service_config_path,
         r#"{
+  "auth":{"mode":"local_dev_single_user"},
   "bind_address":"127.0.0.1:50111",
   "database_url":null,
   "workspace_root":null,
@@ -1043,6 +1055,7 @@ fn explicit_model_set_rejects_duplicate_model_ids() -> anyhow::Result<()> {
     std::fs::write(
         &layout.service_config_path,
         r#"{
+  "auth":{"mode":"local_dev_single_user"},
   "bind_address":"127.0.0.1:50111",
   "database_url":null,
   "workspace_root":null,
@@ -1096,6 +1109,7 @@ fn provider_capability_rejects_supported_state_with_unsupported_reason() -> anyh
     std::fs::write(
         &layout.service_config_path,
         r#"{
+  "auth":{"mode":"local_dev_single_user"},
   "bind_address":"127.0.0.1:50111",
   "database_url":null,
   "chat_model":{
@@ -1135,6 +1149,7 @@ fn model_capability_rejects_supported_state_with_unsupported_reason() -> anyhow:
     std::fs::write(
         &layout.service_config_path,
         r#"{
+  "auth":{"mode":"local_dev_single_user"},
   "bind_address":"127.0.0.1:50111",
   "database_url":null,
   "chat_model":{
@@ -1176,6 +1191,7 @@ fn model_capability_rejects_non_positive_max_context() -> anyhow::Result<()> {
     std::fs::write(
         &layout.service_config_path,
         r#"{
+  "auth":{"mode":"local_dev_single_user"},
   "bind_address":"127.0.0.1:50111",
   "database_url":null,
   "chat_model":{
@@ -1236,6 +1252,7 @@ fn channel_delivery_worker_lease_profile_and_env_are_bounded() -> anyhow::Result
     std::fs::write(
         &layout.service_config_path,
         r#"{
+  "auth":{"mode":"local_dev_single_user"},
   "bind_address":"127.0.0.1:50051",
   "database_url":null,
   "channel_delivery_ticker": {
@@ -1312,6 +1329,7 @@ fn tool_name_policy_defaults_resolves_and_validates() -> anyhow::Result<()> {
     std::fs::write(
         &layout.service_config_path,
         r#"{
+  "auth":{"mode":"local_dev_single_user"},
   "bind_address":"127.0.0.1:50111",
   "chat_model":{
     "provider":"openai-compatible",
@@ -1338,6 +1356,7 @@ fn tool_name_policy_defaults_resolves_and_validates() -> anyhow::Result<()> {
     std::fs::write(
         &layout.service_config_path,
         r#"{
+  "auth":{"mode":"local_dev_single_user"},
   "bind_address":"127.0.0.1:50111",
   "chat_model":{
     "provider":"openai-compatible",
@@ -1365,6 +1384,7 @@ fn model_reliability_defaults_are_bounded_and_fallback_is_off() -> anyhow::Resul
     std::fs::write(
         &layout.service_config_path,
         r#"{
+      "auth":{"mode":"local_dev_single_user"},
       "bind_address":"127.0.0.1:50051",
       "chat_model":{"provider":"stub"}
     }"#,
@@ -1391,6 +1411,7 @@ fn calibration_rollout_profile_is_explicit_bounded_and_default_safe() -> anyhow:
     std::fs::write(
         &layout.service_config_path,
         r#"{
+          "auth":{"mode":"local_dev_single_user"},
           "bind_address":"127.0.0.1:50051",
           "chat_model":{"provider":"stub"}
         }"#,
@@ -1405,6 +1426,7 @@ fn calibration_rollout_profile_is_explicit_bounded_and_default_safe() -> anyhow:
     std::fs::write(
         &layout.service_config_path,
         r#"{
+          "auth":{"mode":"local_dev_single_user"},
           "bind_address":"127.0.0.1:50051",
           "calibration_rollout":{"mode":"canary","canary_basis_points":10000,"kill_switch":false},
           "chat_model":{"provider":"stub"}
@@ -1427,6 +1449,7 @@ fn calibration_rollout_profile_is_explicit_bounded_and_default_safe() -> anyhow:
     std::fs::write(
         &layout.service_config_path,
         r#"{
+          "auth":{"mode":"local_dev_single_user"},
           "bind_address":"127.0.0.1:50051",
           "calibration_rollout":{"mode":"canary","canary_basis_points":10001,"kill_switch":false},
           "chat_model":{"provider":"stub"}
@@ -1445,6 +1468,7 @@ fn calibration_rollout_profile_is_explicit_bounded_and_default_safe() -> anyhow:
     std::fs::write(
         &layout.service_config_path,
         r#"{
+          "auth":{"mode":"local_dev_single_user"},
           "bind_address":"127.0.0.1:50051",
           "calibration_rollout":{"mode":"release_default","kill_switch":false},
           "chat_model":{"provider":"stub"}
@@ -1468,6 +1492,7 @@ fn model_reliability_resolves_model_timeouts_and_explicit_fallback() -> anyhow::
     std::fs::write(
         &layout.service_config_path,
         r#"{
+      "auth":{"mode":"local_dev_single_user"},
       "bind_address":"127.0.0.1:50051",
       "chat_model":{
         "provider":"openai-compatible",
@@ -1587,6 +1612,7 @@ fn model_reliability_rejects_unsafe_or_unbounded_profiles_before_provider_build(
         let layout = zen_agent_core::initialize_workspace_local_profile(temp.path())?;
         let json = format!(
             r#"{{
+          "auth":{{"mode":"local_dev_single_user"}},
           "bind_address":"127.0.0.1:50051",
           "chat_model":{{"provider":"stub","reliability":{{{reliability}}}}}
         }}"#
@@ -1606,6 +1632,7 @@ fn model_reliability_rejects_unsafe_or_unbounded_profiles_before_provider_build(
     std::fs::write(
         &layout.service_config_path,
         r#"{
+      "auth":{"mode":"local_dev_single_user"},
       "bind_address":"127.0.0.1:50051",
       "chat_model":{"provider":"stub","reliability":{"fallback":{"enabled":true,"routes":[{
         "provider":"openai-compatible","model":"fallback","api_key_env":"FALLBACK_KEY",
@@ -1637,6 +1664,7 @@ fn session_tool_budget_defaults_to_unlimited_and_accepts_a_positive_cap() -> any
     std::fs::write(
         &layout.service_config_path,
         r#"{
+      "auth":{"mode":"local_dev_single_user"},
       "bind_address":"127.0.0.1:50051",
       "session_tool_budget": null,
       "chat_model":{"provider":"stub"}
@@ -1652,6 +1680,7 @@ fn session_tool_budget_defaults_to_unlimited_and_accepts_a_positive_cap() -> any
     std::fs::write(
         &layout.service_config_path,
         r#"{
+      "auth":{"mode":"local_dev_single_user"},
       "bind_address":"127.0.0.1:50051",
       "session_tool_budget": 64,
       "chat_model":{"provider":"stub"}
@@ -1667,6 +1696,7 @@ fn session_tool_budget_defaults_to_unlimited_and_accepts_a_positive_cap() -> any
     std::fs::write(
         &layout.service_config_path,
         r#"{
+      "auth":{"mode":"local_dev_single_user"},
       "bind_address":"127.0.0.1:50051",
       "session_tool_budget": 0,
       "chat_model":{"provider":"stub"}
@@ -1729,7 +1759,7 @@ fn single_request_configuration_requires_outer_limits() -> anyhow::Result<()> {
     let layout = zen_agent_core::initialize_workspace_local_profile(temp.path())?;
     std::fs::write(
         &layout.service_config_path,
-        r#"{"bind_address":"127.0.0.1:50051","chat_model":{"provider":"openai-compatible","base_url":"http://127.0.0.1:9","model":"test-model","api_key_env":"TEST_KEY"}}"#,
+        r#"{"auth":{"mode":"local_dev_single_user"},"bind_address":"127.0.0.1:50051","chat_model":{"provider":"openai-compatible","base_url":"http://127.0.0.1:9","model":"test-model","api_key_env":"TEST_KEY"}}"#,
     )?;
     unsafe {
         std::env::set_var(key, "4096");
@@ -1748,7 +1778,7 @@ fn single_request_configuration_requires_outer_limits() -> anyhow::Result<()> {
     );
     std::fs::write(
         &layout.service_config_path,
-        r#"{"bind_address":"127.0.0.1:50051","chat_model":{"provider":"openai-compatible","base_url":"http://127.0.0.1:9","model":"test-model","api_key_env":"TEST_KEY","reliability":{"transient_recovery_enabled":false,"max_attempts_per_provider":1,"max_total_attempts":1,"client_rebuild_after_failures":null,"fallback":{"enabled":false,"routes":[]}}}}"#,
+        r#"{"auth":{"mode":"local_dev_single_user"},"bind_address":"127.0.0.1:50051","chat_model":{"provider":"openai-compatible","base_url":"http://127.0.0.1:9","model":"test-model","api_key_env":"TEST_KEY","reliability":{"transient_recovery_enabled":false,"max_attempts_per_provider":1,"max_total_attempts":1,"client_rebuild_after_failures":null,"fallback":{"enabled":false,"routes":[]}}}}"#,
     )?;
     for value in ["4096", "0", "bad"] {
         unsafe {

@@ -823,15 +823,35 @@ async fn memory_deposition_and_recall_tool_diagnostics_are_service_owned() -> Re
     assert_eq!(recall.state, "ok");
     assert_eq!(recall.reason, "matched");
     assert_eq!(recall.citation_count, 1);
-    assert!(recall
-        .summary
-        .as_deref()
-        .is_some_and(|value| value.contains("score=")));
+    assert_eq!(recall.adapter_path, "model_projection");
+    assert_eq!(recall.selected_count, recall.citation_count);
+    assert!(recall.summary.is_none());
+    assert!(recall.top_result_breakdown.is_none());
 
     let rendered = format!("{diagnostics:?}");
     assert!(!rendered.contains("Decision: use concise plans"));
     assert!(!rendered.contains("raw-diagnostic-secret"));
     assert!(!rendered.contains("provider response"));
+    let completed = diagnostics.runtime_events.iter().find(|event| {
+        event.event_kind == "ToolCallCompleted" && event.payload_json.contains("memory.recall_on_demand")
+    }).expect("recall completion");
+    let payload: zen_agent_domain::ToolCallCompletedPayload =
+        serde_json::from_str(&completed.payload_json)?;
+    assert_eq!(payload.output_json, "{}");
+    assert!(payload.output_projection_json.is_none());
+    let page = service.session().inspect_session(
+        diagnostics.session.session_id.clone(), completed.sequence_no, 100,
+    ).await?;
+    assert!(page.runtime_events.iter().any(|event| event.event_kind == "AssistantTurnCompleted"));
+    assert!(!format!("{page:?}").contains("Decision: use concise plans"));
+    let original = service
+        .session()
+        .list_runtime_events_after(diagnostics.session.session_id.clone(), 0)
+        .await?;
+    assert!(original.iter().any(|event| {
+        event.sequence_no == completed.sequence_no
+            && event.payload_json.contains("Decision: use concise plans")
+    }));
     Ok(())
 }
 
@@ -2475,7 +2495,7 @@ async fn hook_audit_app_service_observes_trust_and_deferred_actions() -> Result<
 #[tokio::test]
 async fn hook_lifecycle_readiness_uses_registry_without_side_effects() -> Result<()> {
     let db_url = temp_db_url("hook-readiness-registry-ready");
-    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let store = hook_fixture_store(&db_url).await?;
     store
         .upsert_hook_definition(hook_definition_for_diagnostics(
             "00000000-0000-0000-0000-000000000655",
@@ -2488,6 +2508,7 @@ async fn hook_lifecycle_readiness_uses_registry_without_side_effects() -> Result
     let service = zen_agent_app::RuntimeBuilder::sqlite_defaults()
         .with_database_url(db_url.clone())
         .with_workspace_root(unique_workspace("hook-readiness")?)
+        .with_sqlite_runtime_state_store(store.clone())
         .with_hook_registry(Arc::new(store))
         .build()
         .await?;
@@ -2539,7 +2560,7 @@ async fn session_diagnostics_include_local_ecosystem_summary() -> Result<()> {
 #[tokio::test]
 async fn hook_lifecycle_readiness_blocks_external_hook_actions_from_registry() -> Result<()> {
     let db_url = temp_db_url("hook-readiness-registry-blocked");
-    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let store = hook_fixture_store(&db_url).await?;
     store
         .upsert_hook_definition(hook_definition_for_diagnostics(
             "00000000-0000-0000-0000-000000000656",
@@ -2552,6 +2573,7 @@ async fn hook_lifecycle_readiness_blocks_external_hook_actions_from_registry() -
     let service = zen_agent_app::RuntimeBuilder::sqlite_defaults()
         .with_database_url(db_url.clone())
         .with_workspace_root(unique_workspace("hook-runtime")?)
+        .with_sqlite_runtime_state_store(store.clone())
         .with_hook_registry(Arc::new(store))
         .build()
         .await?;
@@ -3801,7 +3823,7 @@ async fn readiness_reports_default_tool_visibility_counts() -> Result<()> {
     assert_eq!(tools.category, "tools");
     assert_eq!(tools.state, "ready");
     assert_eq!(tools.reason_code, "readiness.tools.ready");
-    assert!(tools.evidence_json.contains("\"registered_tool_count\":17"));
+    assert!(tools.evidence_json.contains("\"registered_tool_count\":34"));
     assert!(tools.evidence_json.contains("\"visible_tool_count\":11"));
     assert!(tools.evidence_json.contains("\"conflict_count\":0"));
     assert!(tools.evidence_json.contains("\"filesystem\""));
@@ -6413,7 +6435,7 @@ async fn session_diagnostics_include_tool_catalog_visibility_metadata() -> Resul
         .await?;
 
     let tool_diagnostics = diagnostics.tool_diagnostics.expect("tool diagnostics");
-    assert_eq!(tool_diagnostics.registered_tool_count, 17);
+    assert_eq!(tool_diagnostics.registered_tool_count, 34);
     assert_eq!(tool_diagnostics.visible_tool_count, 11);
     assert_eq!(
         tool_diagnostics
@@ -6483,19 +6505,24 @@ async fn aggregated_diagnostics_include_tool_catalog_counts() -> Result<()> {
         })
         .await?;
 
-    assert_eq!(diagnostics.tool_registered_count, 17);
+    assert_eq!(diagnostics.tool_registered_count, 34);
     assert_eq!(diagnostics.tool_visible_count, 11);
     assert_eq!(diagnostics.tool_conflict_count, 0);
     assert_eq!(
         diagnostics.toolsets,
         vec![
+            "agent",
             "core",
             "filesystem",
             "git",
+            "history",
+            "interaction",
+            "knowledge",
             "legacy",
             "memory",
             "shell",
-            "skill.discovery"
+            "skill.discovery",
+            "web",
         ]
     );
     Ok(())
@@ -6659,7 +6686,8 @@ async fn grep_policy_sandbox_budget_events_include_filesystem_metadata() -> Resu
 #[tokio::test]
 async fn grep_large_output_evidence_reaches_session_diagnostics() -> Result<()> {
     let workspace = unique_workspace("app-fs-grep-diagnostics")?;
-    std::fs::write(workspace.join("main.rs"), "needle\n".repeat(100))?;
+    let line = format!("needle {}\n", "context ".repeat(32));
+    std::fs::write(workspace.join("main.rs"), line.repeat(100))?;
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
         .with_workspace_root(workspace)
         .build_app()
@@ -6832,6 +6860,14 @@ async fn seed_and_activate_lifecycle_skill_for_test(
         .await?
         .expect("activated");
     Ok(imported)
+}
+
+async fn hook_fixture_store(url: &str) -> Result<SqliteRuntimeStateStore> {
+    SqliteRuntimeStateStore::connect_v0200_fenced(
+        std::path::Path::new(url.strip_prefix("sqlite://").expect("fixture sqlite path")),
+        zen_agent_domain::ApprovalTtlPolicy::new(600, 28_800, 86_400)?,
+    )
+    .await
 }
 
 fn temp_db_url(name: &str) -> String {

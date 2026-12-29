@@ -8,7 +8,7 @@ use std::sync::{
     atomic::{AtomicUsize, Ordering},
     Arc,
 };
-use zen_agent_adapters::{FilesystemSkillCatalog, SqliteRuntimeStateStore, TavilyWebRetrieval};
+use zen_agent_adapters::{FilesystemSkillCatalog, TavilyWebRetrieval};
 use zen_agent_app::{RuntimeBuilder, RuntimeWebRetrievalDeps};
 use zen_agent_domain::*;
 use zen_agent_ports::{ChatModelCapabilityMetadata, ChatModelPort};
@@ -133,12 +133,10 @@ async fn chinese_briefing_waits_for_approval_then_searches_once_and_persists_fin
             .to_string_lossy()
             .replace('\\', "/")
     );
-    let store = SqliteRuntimeStateStore::connect(&database_url).await?;
     let model = BriefingModel::default();
     let app = RuntimeBuilder::sqlite_defaults()
         .with_database_url(database_url)
         .with_workspace_root(temp.path().to_path_buf())
-        .with_sqlite_runtime_state_store(store)
         .with_credential_pool(pool.clone())
         .with_web_retrieval_deps(RuntimeWebRetrievalDeps::new(config, port, pool.clone()))
         .build_with_chat_model_and_extension_catalog(model.clone(), catalog)

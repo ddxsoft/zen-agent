@@ -2,7 +2,8 @@ use anyhow::Result;
 use sqlx::{Executor, SqlitePool};
 
 pub(super) async fn apply(pool: &SqlitePool) -> Result<()> {
-    let mut tx = pool.begin().await?;
+    // Reserve the writer before checking the schema and seeding retention rows.
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     (&mut *tx).execute(r#"
         CREATE TABLE IF NOT EXISTS knowledge_feedback_retention (
             scope TEXT PRIMARY KEY, retention_days INTEGER NOT NULL DEFAULT 30 CHECK(retention_days BETWEEN 1 AND 30),

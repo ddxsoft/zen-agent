@@ -610,6 +610,97 @@ impl SessionService {
     }
 }
 
+// Diagnostics expose event metadata, not recalled excerpts or assistant echoes.
+// Derive the page and its recall scope from one snapshot, including prior pages.
+fn diagnostic_event_page(
+    events: &[RuntimeEventRecord],
+    after: i64,
+    limit: usize,
+) -> Result<Vec<RuntimeEventDeltaSnapshot>> {
+    #[derive(serde::Deserialize)]
+    struct ToolIdentity {
+        tool_name: String,
+    }
+    let mut recalled = std::collections::HashSet::new();
+    for event in events {
+        if event.event_kind != RuntimeEventKind::ToolCallCompleted {
+            continue;
+        }
+        let Ok(identity) = serde_json::from_str::<ToolIdentity>(&event.payload_json) else {
+            continue;
+        };
+        if identity.tool_name != "memory.recall_on_demand" {
+            continue;
+        }
+        let tool: zen_agent_domain::ToolCallCompletedPayload =
+            serde_json::from_str(&event.payload_json)?;
+        let output = serde_json::from_str::<serde_json::Value>(&tool.output_json).ok();
+        // A denied or empty recall cannot have supplied an excerpt to the model.
+        if matches!(tool.outcome.as_str(), "DENIED" | "FAILED")
+            || output.as_ref().is_some_and(|o| {
+                matches!(o["state"].as_str(), Some("skipped" | "degraded"))
+                    && o["entries"].as_array().is_none_or(Vec::is_empty)
+            })
+        {
+            continue;
+        }
+        recalled.insert(tool.task_id);
+    }
+    let mut page = Vec::new();
+    for event in events
+        .iter()
+        .filter(|e| e.sequence_no > after)
+        .take(limit.clamp(1, 512))
+    {
+        let mut payload_json = event.payload_json.clone();
+        if !recalled.is_empty()
+            && matches!(
+                event.event_kind,
+                RuntimeEventKind::ToolCallCompleted
+                    | RuntimeEventKind::AssistantDelta
+                    | RuntimeEventKind::AssistantThinkingDelta
+                    | RuntimeEventKind::AssistantTurnInterrupted
+                    | RuntimeEventKind::AssistantTurnCompleted
+            )
+        {
+            let mut payload: serde_json::Value = serde_json::from_str(&payload_json)?;
+            if payload["task_id"]
+                .as_str()
+                .is_some_and(|id| recalled.contains(id))
+            {
+                match event.event_kind {
+                    RuntimeEventKind::ToolCallCompleted
+                        if payload["tool_name"] == "memory.recall_on_demand" =>
+                    {
+                        payload["output_json"] = json!("{}");
+                        payload["output_projection_json"] = serde_json::Value::Null;
+                    }
+                    RuntimeEventKind::AssistantDelta | RuntimeEventKind::AssistantThinkingDelta => {
+                        payload["delta_text"] = json!("[redacted]");
+                    }
+                    RuntimeEventKind::AssistantTurnCompleted => {
+                        payload["assistant_text"] = json!("[redacted]");
+                    }
+                    RuntimeEventKind::AssistantTurnInterrupted => {
+                        payload["partial_text"] = json!("[redacted]");
+                    }
+                    _ => {}
+                }
+                payload_json = serde_json::to_string(&payload)?;
+            }
+        }
+        page.push(RuntimeEventDeltaSnapshot {
+            sequence_no: event.sequence_no,
+            event_kind: event.event_kind.as_str().to_owned(),
+            payload_json,
+            recorded_at: event
+                .recorded_at
+                .format(&time::format_description::well_known::Rfc3339)?,
+        });
+    }
+    Ok(page)
+}
+
 #[async_trait]
 impl SessionDiagnosticsReader for SessionService {
     async fn read_session_diagnostics_base(
@@ -624,12 +715,7 @@ impl SessionDiagnosticsReader for SessionService {
             .get_session(session_id.to_owned())
             .await?
             .ok_or_else(|| anyhow!("session not found"))?;
-        let session_record = self
-            .deps
-            .sessions
-            .get_session(&session_id_value)
-            .await?
-            .ok_or_else(|| anyhow!("session not found"))?;
+        let session_record = self.public_session_record(&session_id_value).await?;
         let all_runtime_events = self
             .deps
             .runtime_events
@@ -639,9 +725,7 @@ impl SessionDiagnosticsReader for SessionService {
             .last()
             .map(|event| event.sequence_no)
             .unwrap_or(0);
-        let runtime_events = self
-            .list_runtime_events_after_bounded(session_id.to_owned(), after_sequence_no, limit)
-            .await?;
+        let runtime_events = diagnostic_event_page(&all_runtime_events, after_sequence_no, limit)?;
 
         Ok(SessionDiagnosticsBaseInput {
             session,
@@ -911,10 +995,59 @@ mod tests {
     use zen_agent_ports::{RuntimeEventStorePort, SessionStorePort};
 
     use super::{SessionService, SessionServiceDeps};
+
     use crate::{
         app::test_support::{FullHistorySpyMode, ProjectionReadSpyRuntimeEventStore},
         session::session_skill_state::SessionSkillStateService,
     };
+
+    #[test]
+    fn recall_privacy_interruption_and_empty_results_across_pages() -> Result<()> {
+        let session_id = SessionId(Uuid::new_v4());
+        let event = |sequence_no, event_kind, payload: serde_json::Value| RuntimeEventRecord {
+            event_id: RuntimeEventId(Uuid::new_v4()),
+            session_id: session_id.clone(),
+            sequence_no,
+            event_kind,
+            payload_json: payload.to_string(),
+            recorded_at: OffsetDateTime::UNIX_EPOCH,
+        };
+        let recall = |seq, task, output: &str| {
+            event(
+                seq,
+                RuntimeEventKind::ToolCallCompleted,
+                serde_json::json!({"task_id":task, "tool_call_id":"fixture", "tool_name":"memory.recall_on_demand",
+                "outcome":"SUCCEEDED", "output_json":output}),
+            )
+        };
+        let events = [
+            recall(
+                1,
+                "a",
+                r#"{"state":"ok","reason":"matched","entries":[{"excerpt":"private"}]}"#,
+            ),
+            event(
+                2,
+                RuntimeEventKind::AssistantTurnInterrupted,
+                serde_json::json!({"task_id":"a","partial_text":"private"}),
+            ),
+            recall(
+                3,
+                "b",
+                r#"{"state":"skipped","reason":"no_match","entries":[],"citations":[]}"#,
+            ),
+            event(
+                4,
+                RuntimeEventKind::AssistantTurnCompleted,
+                serde_json::json!({"task_id":"b","assistant_text":"no results"}),
+            ),
+        ];
+        let page = super::diagnostic_event_page(&events, 1, 3)?;
+        assert_eq!(page.len(), 3);
+        assert!(!page[0].payload_json.contains("private"));
+        assert!(page[2].payload_json.contains("no results"));
+        Ok(())
+    }
 
     #[tokio::test]
     async fn list_sessions_uses_one_batch_call_per_runtime_projection() -> Result<()> {

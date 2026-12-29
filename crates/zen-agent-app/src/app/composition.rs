@@ -707,15 +707,21 @@ mod team_risk_catalog_tests {
         .with_risk_class(ToolRiskClass::ReadWorkspace);
         let source = format!("{}\n[tools.\"mcp.docs.search\"]\nrisk_class = \"sensitive_shared\"\ndecision = \"approve_maintainer\"\n",
             include_str!("../../../../packaging/policies/team-risk-policy.toml"));
+        let publish = ToolSpec::native(
+            "workspace.publish_document",
+            "publish project document",
+            ToolInputSchema::object(vec![]),
+        )
+        .with_risk_class(ToolRiskClass::ExternalMutation);
         let mut adapters = original.adapters.clone();
         adapters.policy = Arc::new(zen_agent_adapters::TomlRiskPolicyEvaluator::from_toml(
             &source,
-            &[tool.clone()],
+            &[tool.clone(), publish.clone()],
         )?);
         adapters.tool_registry = Arc::new(zen_agent_adapters::CompositeToolRegistry::from_sources(
             vec![zen_agent_adapters::ToolRegistrySource {
                 source_name: "dynamic-test".into(),
-                tools: vec![tool],
+                tools: vec![tool, publish],
             }],
         ));
         let services = RuntimeServices::build(

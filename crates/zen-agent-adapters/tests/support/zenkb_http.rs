@@ -204,10 +204,10 @@ impl HttpCase {
             .next()
             .expect("fixture config");
         let trust = Arc::new(
-            SqliteRuntimeStateStore::connect(&format!(
-                "sqlite://{}?mode=rwc",
-                root.path().join("trust.sqlite").display()
-            ))
+            SqliteRuntimeStateStore::connect_v0200_fenced(
+                &root.path().join("trust.sqlite"),
+                ApprovalTtlPolicy::new(600, 28_800, 86_400)?,
+            )
             .await?,
         );
         trust.upsert_trust_policy(trusted_policy(&config)?).await?;

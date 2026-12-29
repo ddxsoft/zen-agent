@@ -26,6 +26,10 @@ async fn index_for(
         )
         .with_sqlite_runtime_state_store((*store).clone())
         .with_workspace_root(f._dir.path().join("workspace"))
+        .with_session_workspace(Arc::new(zen_agent_app::workspace::WorkspaceService::new(
+            store.clone(),
+            f._dir.path().join("workspace"),
+        )?))
         .with_team_enforced(true)
         .with_team_risk_policy_path(
             std::path::Path::new(env!("CARGO_MANIFEST_DIR"))

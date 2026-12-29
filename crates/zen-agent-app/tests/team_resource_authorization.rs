@@ -107,6 +107,7 @@ async fn private_resources_are_scoped_before_pagination_and_mutation() -> Result
         .with_database_url(url)
         .with_sqlite_runtime_state_store((*store).clone())
         .with_workspace_root(temp.path().join("users"))
+        .with_session_workspace(Arc::new(workspaces))
         .build()
         .await?;
     for actor in [a, admin] {

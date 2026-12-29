@@ -129,14 +129,14 @@ async fn feishu_stream_path_finalizes_or_falls_back_under_explicit_config() -> R
     let stream_delivery = Arc::new(RecordingStreamDelivery::default());
     let registry = zen_agent_channel_composition::ChannelTransportRegistry::default()
         .with_feishu_stream_for_test(stream_delivery.clone());
-    let database_url = temp_sqlite_database_url("v0-11-2-release-stream");
-    let workspace_root = std::env::temp_dir().join(format!(
-        "zen-agent-v0-11-2-release-stream-{}",
-        Uuid::new_v4()
-    ));
+    let workspace = tempfile::tempdir()?;
+    let database_url = format!(
+        "sqlite://{}",
+        workspace.path().join("stream.sqlite").display()
+    );
     let service = RuntimeBuilder::sqlite_defaults()
         .with_database_url(database_url)
-        .with_workspace_root(workspace_root)
+        .with_workspace_root(workspace.path().to_path_buf())
         .with_channel_transport_registry(Arc::new(registry))
         .with_channel_streaming_config_for_test(ChannelStreamSupervisorConfig {
             enabled: true,
@@ -210,11 +210,6 @@ async fn feishu_stream_path_finalizes_or_falls_back_under_explicit_config() -> R
     assert!(!rendered.contains("app_secret"));
     assert!(!rendered.contains("Bearer "));
     Ok(())
-}
-
-fn temp_sqlite_database_url(name: &str) -> String {
-    let path = std::env::temp_dir().join(format!("zen-agent-{name}-{}.sqlite", Uuid::new_v4()));
-    format!("sqlite://{}?mode=rwc", path.display())
 }
 
 fn feishu_delivery_config(adapter_id: &str) -> FeishuChannelConfig {
