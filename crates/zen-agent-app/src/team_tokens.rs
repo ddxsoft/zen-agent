@@ -189,7 +189,7 @@ impl TeamBudgetChatModel {
         let result = match self.model.complete_bounded_attempt(request, attempt, max_output_tokens).await {
             Ok(result) => result,
             Err(error) => {
-                if is_unbilled_provider_error(&error) {
+                if error.to_string() == "subagent.model_route_unavailable" || is_unbilled_provider_error(&error) {
                     let _ = self.ledger.release_user_tokens(
                         &attempt.identity.attempt_id, "provider_error_unbilled",
                     ).await;
@@ -428,6 +428,16 @@ impl ChatModelPort for TeamBudgetChatModel {
     }
     fn reliability_policy(&self) -> zen_agent_domain::ModelReliabilityPolicy {
         self.model.reliability_policy()
+    }
+    async fn validate_resume_route(&self) -> Result<()> {
+        self.model.validate_resume_route().await
+    }
+    fn delegated_route_fingerprint(&self, fallback: Option<usize>) -> Result<Option<String>> {
+        self.model.delegated_route_fingerprint(fallback)
+    }
+
+    fn research_route_fingerprint(&self) -> Result<Option<String>> {
+        self.model.research_route_fingerprint()
     }
     fn primary_route(&self) -> zen_agent_ports::ModelRouteDescriptor {
         self.model.primary_route()

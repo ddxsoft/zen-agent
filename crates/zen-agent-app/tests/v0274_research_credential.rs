@@ -26,6 +26,7 @@ async fn operator_cannot_approve_research_when_pilot_disabled() -> Result<()> {
     sqlx::query("UPDATE tasks SET subagent_preset='web_research' WHERE task_id=?")
         .bind(request.parent.task_id.0.to_string()).execute(&mut db).await?;
     store.open_research_root(NewResearchRoot{
+        model_profile_id: None,
         parent:request.parent.clone(),workspace_id:"workspace".into(),project_id:None,
         policy_digest:"fixture-policy".into(),web_config_digest:"fixture-web".into(),research_digest:"fixture-research".into(),
         deadline_us:(request.now+Duration::minutes(30)).unix_timestamp()*1_000_000,

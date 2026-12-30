@@ -22,6 +22,13 @@ pub enum SubagentPreset {
     Legacy,
 }
 
+impl SubagentPreset {
+    // JSON Schema maxLength counts Unicode scalar values, not UTF-8 bytes.
+    pub const MAX_TITLE_CHARS: usize = 160;
+    pub const MAX_TASK_CHARS: usize = 4096;
+    pub const MAX_CONTEXT_CHARS: usize = 8192;
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum SubagentState {

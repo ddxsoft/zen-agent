@@ -29,6 +29,11 @@ async fn v0273_spawn_receipt_replays_persisted_decision_and_respects_cancellatio
     let pending = store
         .create_delegated_plan_atomically(request.clone())
         .await?;
+    let plan_id = pending.plan_id.0.to_string();
+    assert!(app.task().approve_delegated_task_plan(plan_id.clone(), "legacy".into()).await.is_err());
+    assert!(app.task().reject_delegated_task_plan(plan_id, "legacy".into()).await.is_err());
+    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM tasks").fetch_one(&mut db).await?;
+    assert_eq!(count, 1, "legacy review must not create an orphan child");
     let approved = store
         .review_delegated_plan_atomically(support::review_request(
             &request,
@@ -37,6 +42,14 @@ async fn v0273_spawn_receipt_replays_persisted_decision_and_respects_cancellatio
         ))
         .await?;
     assert_eq!(approved.state, DelegatedTaskPlanState::Approved);
+    let child = approved.child_id.as_ref().unwrap().0.to_string();
+    let denied = app.task().consume_queued_delegated_subtask(child.clone(), |_, _| async {
+        panic!("legacy consumer must not claim a managed child")
+    }).await;
+    assert!(denied.is_err());
+    let state: String = sqlx::query_scalar("SELECT lifecycle_state FROM tasks WHERE task_id=?")
+        .bind(child).fetch_one(&mut db).await?;
+    assert_eq!(state, "QUEUED");
     assert_eq!(
         app.await_subagent_plan_receipt(&request.parent, pending, CancellationToken::new())
             .await?,

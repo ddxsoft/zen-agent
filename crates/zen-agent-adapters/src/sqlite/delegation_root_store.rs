@@ -44,10 +44,11 @@ pub(super) async fn open(store: &SqliteRuntimeStateStore, request: NewResearchRo
     ensure!(permitted, "subagent.not_found_or_forbidden");
     sqlx::query(
         "INSERT INTO delegation_roots (root_task_id,session_id,owner_id,project_id,workspace_id,state,
-          policy_digest,web_config_digest,research_digest,deadline_us,created_at,updated_at)
-         VALUES (?,?,?,?,?,'OPEN',?,?,?,?,?,?) ON CONFLICT(root_task_id) DO NOTHING"
+          policy_digest,web_config_digest,research_digest,model_profile_id,deadline_us,created_at,updated_at)
+         VALUES (?,?,?,?,?,'OPEN',?,?,?,?,?,?,?) ON CONFLICT(root_task_id) DO NOTHING"
     ).bind(&root).bind(&session).bind(&owner).bind(&request.project_id).bind(&request.workspace_id)
         .bind(&request.policy_digest).bind(&request.web_config_digest).bind(&request.research_digest)
+        .bind(&request.model_profile_id)
         .bind(request.deadline_us).bind(&at).bind(&at).execute(&mut *tx).await?;
     let row = sqlx::query("SELECT * FROM delegation_roots WHERE root_task_id=?")
         .bind(&root).fetch_one(&mut *tx).await?;
@@ -60,6 +61,7 @@ pub(super) async fn open(store: &SqliteRuntimeStateStore, request: NewResearchRo
             && row.get::<&str, _>("policy_digest") == request.policy_digest
             && row.get::<&str, _>("web_config_digest") == request.web_config_digest
             && row.get::<&str, _>("research_digest") == request.research_digest
+            && row.get::<Option<String>, _>("model_profile_id") == request.model_profile_id
             && row.get::<i64, _>("deadline_us") == request.deadline_us,
         "subagent.research_root_conflict"
     );

@@ -681,6 +681,7 @@ impl ControlPlaneGrpc {
                 let worker = uuid::Uuid::new_v4();
                 let mut interval = tokio::time::interval(StdDuration::from_secs(1));
                 let mut active = tokio::task::JoinSet::new();
+                let mut prefer_resume = true;
                 loop {
                     tokio::select! {
                         biased;
@@ -696,45 +697,54 @@ impl ControlPlaneGrpc {
                                 tracing::warn!(%error, "delegated child reconciliation failed");
                                 continue;
                             }
-                            while active.len() < subagents.max_running as usize && !stop.is_cancelled() {
-                                let lease = match store.claim_child(ClaimChild {
-                                    now, worker, max_running: subagents.max_running,
-                                    lease_secs: subagents.lease_secs as u32,
-                                }).await {
-                                    Ok(Some(lease)) => lease,
-                                    Ok(None) => break,
-                                    Err(error) => {
-                                        tracing::warn!(%error, "delegated child claim failed");
-                                        break;
-                                    }
-                                };
-                                let (app, store, config, stop) =
-                                    (app.clone(), store.clone(), subagents.clone(), stop.clone());
-                                active.spawn(async move {
-                                    if let Err(error) = app.execute_delegated_child(&store, lease, &config, stop).await {
-                                        tracing::warn!(%error, "delegated child execution ended");
-                                    }
-                                });
-                            }
-                            while research_enabled && active.len() < subagents.max_running as usize && !stop.is_cancelled() {
-                                let lease = match store.claim_research_resume(ClaimResearchResume {
-                                    now: time::OffsetDateTime::now_utc(),
-                                    worker,
-                                    lease_secs: subagents.lease_secs as u32,
-                                }).await {
-                                    Ok(Some(lease)) => lease,
-                                    Ok(None) => break,
-                                    Err(error) => {
-                                        tracing::warn!(%error, "research resume claim failed");
-                                        break;
-                                    }
-                                };
-                                let (app, stop) = (app.clone(), stop.clone());
-                                active.spawn(async move {
-                                    if let Err(error) = app.execute_research_resume(lease, stop).await {
-                                        tracing::warn!(%error, "research resume execution ended");
-                                    }
-                                });
+                            // Alternate successful claims across ticks, even when only one slot
+                            // opens at a time. An empty queue never reserves a worker.
+                            let mut resumes = research_enabled;
+                            let mut children = true;
+                            while (resumes || children) && active.len() < subagents.max_running as usize && !stop.is_cancelled() {
+                                if resumes && (prefer_resume || !children) {
+                                    let lease = match store.claim_research_resume(ClaimResearchResume {
+                                        now: time::OffsetDateTime::now_utc(),
+                                        worker,
+                                        lease_secs: subagents.lease_secs as u32,
+                                    }).await {
+                                        Ok(Some(lease)) => lease,
+                                        Ok(None) => { resumes = false; continue; },
+                                        Err(error) => {
+                                            tracing::warn!(%error, "research resume claim failed");
+                                            resumes = false;
+                                            continue;
+                                        }
+                                    };
+                                    prefer_resume = false;
+                                    let (app, stop) = (app.clone(), stop.clone());
+                                    active.spawn(async move {
+                                        if let Err(error) = app.execute_research_resume(lease, stop).await {
+                                            tracing::warn!(%error, "research resume execution ended");
+                                        }
+                                    });
+                                } else {
+                                    let lease = match store.claim_child(ClaimChild {
+                                        now: time::OffsetDateTime::now_utc(), worker, max_running: subagents.max_running,
+                                        lease_secs: subagents.lease_secs as u32,
+                                    }).await {
+                                        Ok(Some(lease)) => lease,
+                                        Ok(None) => { children = false; continue; },
+                                        Err(error) => {
+                                            tracing::warn!(%error, "delegated child claim failed");
+                                            children = false;
+                                            continue;
+                                        }
+                                    };
+                                    prefer_resume = true;
+                                    let (app, store, config, stop) =
+                                        (app.clone(), store.clone(), subagents.clone(), stop.clone());
+                                    active.spawn(async move {
+                                        if let Err(error) = app.execute_delegated_child(&store, lease, &config, stop).await {
+                                            tracing::warn!(%error, "delegated child execution ended");
+                                        }
+                                    });
+                                }
                             }
                         }
                     }

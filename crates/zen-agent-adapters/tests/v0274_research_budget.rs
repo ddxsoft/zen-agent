@@ -9,6 +9,18 @@ use zen_agent_ports::{ClaimChild, DispatchCommit, DispatchIntent, NewResearchRoo
     ResearchResumeLease, ResearchRunKey, ResearchRunStorePort, ResearchChildAuthority, SubagentRunStorePort,
     TaskDelegationPlanStorePort};
 
+const ATTEMPT: SubagentResourceLimit = SubagentResourceLimit {
+    model_steps: 1, input_tokens: 1000, output_tokens: 250,
+};
+
+fn parent_scope() -> DelegatedResearchScope {
+    DelegatedResearchScope {
+        web_config_digest: "fixture-web".into(),
+        research_digest: "fixture-research".into(),
+        include_domains: vec![], exclude_domains: vec![], allow_advanced: false,
+    }
+}
+
 #[tokio::test]
 async fn parent_and_child_use_one_ledger_and_replays_cannot_charge_twice() -> Result<()> {
     let (_temporary, store, mut db, mut request) = support::active_parent().await?;
@@ -16,6 +28,7 @@ async fn parent_and_child_use_one_ledger_and_replays_cannot_charge_twice() -> Re
     sqlx::query("UPDATE tasks SET subagent_preset='web_research' WHERE task_id=?")
         .bind(&root).execute(&mut db).await?;
     store.open_research_root(NewResearchRoot{
+        model_profile_id: None,
         parent:request.parent.clone(), workspace_id:"workspace".into(), project_id:None,
         policy_digest:"fixture-policy".into(), web_config_digest:"fixture-web".into(),
         research_digest:"fixture-research".into(),
@@ -28,10 +41,16 @@ async fn parent_and_child_use_one_ledger_and_replays_cannot_charge_twice() -> Re
         turn_id:request.parent.turn_id.to_string(), child_authority:None, resume_lease:None,
     };
     store.start_research_run(&parent, request.now).await?;
-    let bound=store.commit_parent_research_attempt(&parent,"first-attempt",request.now).await?.unwrap();
+    let mut changed = parent_scope();
+    changed.research_digest = "another-route".into();
+    let rejected = store.commit_parent_research_attempt(
+        &parent, "first-attempt", request.now, "fixture-policy", &changed, ATTEMPT,
+    ).await.unwrap_err();
+    assert_eq!(rejected.to_string(), "subagent.research_scope_changed");
+    let bound=store.commit_parent_research_attempt(&parent,"first-attempt",request.now,"fixture-policy",&parent_scope(), ATTEMPT).await?.unwrap();
     assert_eq!(bound.model_steps,1);
     assert_eq!(bound.input_tokens,1000);
-    assert!(store.commit_parent_research_attempt(&parent,"first-attempt",request.now).await.is_err());
+    assert!(store.commit_parent_research_attempt(&parent,"first-attempt",request.now,"fixture-policy",&parent_scope(), ATTEMPT).await.is_err());
     assert_eq!(store.advance_research_model_step(&parent,request.now).await?,2);
     let used:i64=sqlx::query_scalar("SELECT consumed FROM subagent_budget_reservations WHERE root_task_id=? AND child_task_id IS NULL AND dimension='model_steps'")
         .bind(&root).fetch_one(&mut db).await?;
@@ -52,7 +71,19 @@ async fn parent_and_child_use_one_ledger_and_replays_cannot_charge_twice() -> Re
         web_config_digest:"fixture-web".into(),research_digest:"fixture-research".into(),
         include_domains:vec!["example.com".into()],exclude_domains:vec![],allow_advanced:false,
     });
+    let scope = request.research.as_mut().unwrap();
+    scope.include_domains.push("example.org".into());
+    scope.exclude_domains = vec!["a.example.com".into(), "b.example.org".into()];
     let pending=store.create_delegated_plan_atomically(request.clone()).await?;
+    let mut replay = request.clone();
+    let scope = replay.research.as_mut().unwrap();
+    scope.include_domains.reverse();
+    scope.exclude_domains.reverse();
+    let same = store.create_delegated_plan_atomically(replay.clone()).await?;
+    assert_eq!(pending.plan_id, same.plan_id);
+    replay.research.as_mut().unwrap().exclude_domains.pop();
+    let conflict = store.create_delegated_plan_atomically(replay).await.unwrap_err();
+    assert_eq!(conflict.to_string(), "subagent.idempotency_conflict");
     store.review_delegated_plan_atomically(support::review_request(&request,pending.plan_id,DelegatedTaskPlanDecision::Approve)).await?;
     let lease=store.claim_child(ClaimChild{worker:Uuid::new_v4(),now:request.now,max_running:2,lease_secs:30}).await?.unwrap();
     let child=ResearchRunKey{
@@ -99,6 +130,7 @@ async fn resumed_parent_uses_original_remainder_and_old_task_cannot_charge() -> 
     sqlx::query("UPDATE tasks SET subagent_preset='web_research' WHERE task_id=?")
         .bind(&root).execute(&mut db).await?;
     store.open_research_root(NewResearchRoot{
+        model_profile_id: None,
         parent:request.parent.clone(),workspace_id:"workspace".into(),project_id:None,
         policy_digest:"fixture-policy".into(),web_config_digest:"fixture-web".into(),research_digest:"fixture-research".into(),
         deadline_us:(request.now+Duration::minutes(30)).unix_timestamp()*1_000_000,
@@ -107,7 +139,7 @@ async fn resumed_parent_uses_original_remainder_and_old_task_cannot_charge() -> 
     let initial=ResearchRunKey{workspace_id:"workspace".into(),owner_id:request.parent.owner_id.to_string(),
         session_id:request.parent.session_id.0.to_string(),task_id:root.clone(),turn_id:request.parent.turn_id.to_string(),child_authority:None,resume_lease:None};
     store.start_research_run(&initial,request.now).await?;
-    for i in 0..7 { store.commit_parent_research_attempt(&initial,&format!("initial-{i}"),request.now).await?; }
+    for i in 0..7 { store.commit_parent_research_attempt(&initial,&format!("initial-{i}"),request.now,"fixture-policy",&parent_scope(), ATTEMPT).await?; }
     store.seal_research_root(&request.parent.task_id,request.now).await?;
     // Seed a claimed merge task to exercise only the budget linkage; T08 owns
     // transactional terminal-barrier/claim creation.
@@ -131,6 +163,7 @@ async fn resumed_parent_uses_original_remainder_and_old_task_cannot_charge() -> 
         .bind(lease_until).bind(request.now.unix_timestamp()*1_000_000).bind(&at).bind(&at).bind(worker.to_string())
         .execute(&mut db).await?;
     resume.resume_lease = Some(ResearchResumeLease {
+        model_profile_id: None,
         resume_id,
         root_task_id: request.parent.task_id.clone(),
         task_id: zen_agent_domain::TaskId(Uuid::parse_str(&resume.task_id)?),
@@ -143,9 +176,24 @@ async fn resumed_parent_uses_original_remainder_and_old_task_cannot_charge() -> 
     });
     store.start_research_run(&resume,request.now).await?;
     assert_eq!(store.advance_research_model_step(&resume,request.now).await?,8);
-    assert!(store.commit_parent_research_attempt(&initial,"late-original",request.now).await.is_err());
-    store.commit_parent_research_attempt(&resume,"merge-final",request.now).await?;
-    assert!(store.commit_parent_research_attempt(&resume,"merge-over",request.now).await.is_err());
+    assert!(store.commit_parent_research_attempt(&initial,"late-original",request.now,"fixture-policy",&parent_scope(), ATTEMPT).await.is_err());
+    // A restarted worker may have a larger output cap than the original allocation.
+    // Rejection must leave the last step and the same attempt ID available.
+    for oversized in [
+        SubagentResourceLimit { output_tokens: 500, ..ATTEMPT },
+        SubagentResourceLimit { input_tokens: 1001, ..ATTEMPT },
+    ] {
+        let error = store.commit_parent_research_attempt(
+            &resume, "merge-final", request.now, "fixture-policy", &parent_scope(), oversized,
+        ).await.unwrap_err();
+        assert_eq!(error.to_string(), "subagent.model_input_limit");
+    }
+    let dispatched: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM task_events WHERE task_id=? AND event_kind='subagent.dispatch.committed'",
+    ).bind(&resume.task_id).fetch_one(&mut db).await?;
+    assert_eq!(dispatched, 0);
+    store.commit_parent_research_attempt(&resume,"merge-final",request.now,"fixture-policy",&parent_scope(), ATTEMPT).await?;
+    assert!(store.commit_parent_research_attempt(&resume,"merge-over",request.now,"fixture-policy",&parent_scope(), ATTEMPT).await.is_err());
     let used:i64=sqlx::query_scalar("SELECT consumed FROM subagent_budget_reservations WHERE root_task_id=? AND child_task_id IS NULL AND dimension='model_steps'")
         .bind(&root).fetch_one(&mut db).await?;
     assert_eq!(used,8);
@@ -158,6 +206,7 @@ async fn concurrent_approval_can_only_allocate_one_final_child_share() -> Result
     let root=request.parent.task_id.0.to_string();
     sqlx::query("UPDATE tasks SET subagent_preset='web_research' WHERE task_id=?").bind(&root).execute(&mut db).await?;
     store.open_research_root(NewResearchRoot{
+        model_profile_id: None,
         parent:request.parent.clone(),workspace_id:"workspace".into(),project_id:None,
         policy_digest:"fixture-policy".into(),web_config_digest:"fixture-web".into(),research_digest:"fixture-research".into(),
         deadline_us:(request.now+Duration::minutes(30)).unix_timestamp()*1_000_000,

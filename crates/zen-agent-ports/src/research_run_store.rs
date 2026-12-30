@@ -94,9 +94,12 @@ pub trait ResearchRunStorePort: Send + Sync {
     ) -> Result<u32>;
 
     /// Parallel parent attempts use the durable allocation, including retries.
+    /// Reject requests exceeding that allocation before charging or recording dispatch.
     /// None is returned for ordinary research; a duplicate attempt is rejected.
     async fn commit_parent_research_attempt(
         &self, _key: &ResearchRunKey, _attempt_id: &str, _now: OffsetDateTime,
+        _policy_digest: &str, _scope: &zen_agent_domain::DelegatedResearchScope,
+        _requested: zen_agent_domain::SubagentResourceLimit,
     ) -> Result<Option<zen_agent_domain::SubagentResourceLimit>> {
         anyhow::bail!("research.state_unavailable")
     }

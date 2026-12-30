@@ -394,12 +394,22 @@ impl ResearchRunStorePort for SqliteRuntimeStateStore {
     }
 
     async fn commit_parent_research_attempt(
-        &self,key:&ResearchRunKey,attempt_id:&str,now:OffsetDateTime,
-    )->Result<Option<SubagentResourceLimit>> {
+        &self, key: &ResearchRunKey, attempt_id: &str, now: OffsetDateTime,
+        policy_digest: &str, scope: &zen_agent_domain::DelegatedResearchScope,
+        requested: SubagentResourceLimit,
+    ) -> Result<Option<SubagentResourceLimit>> {
         let mut tx=self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let row=load_active(&mut tx,key,now).await?;
         let Some(root)=&row.root_task_id else { return Ok(None) };
         if row.credential_id.is_some() || attempt_id.is_empty() || attempt_id.len()>256 { return Err(unavailable()); }
+        // Check the approved binding in the same transaction as the charge.
+        // This applies to the original parent and to every resumed attempt.
+        let matches: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM authorized_research_roots
+             WHERE root_task_id=? AND policy_digest=? AND web_config_digest=? AND research_digest=?)",
+        ).bind(root).bind(policy_digest).bind(&scope.web_config_digest)
+            .bind(&scope.research_digest).fetch_one(&mut *tx).await?;
+        anyhow::ensure!(matches, "subagent.research_scope_changed");
         let id=Uuid::new_v5(&Uuid::parse_str(root)?,format!("research-parent:{}:{}",key.task_id,attempt_id).as_bytes());
         let exists:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM task_events WHERE event_id=?)")
             .bind(id.to_string()).fetch_one(&mut *tx).await?;
@@ -409,10 +419,15 @@ impl ResearchRunStorePort for SqliteRuntimeStateStore {
         let input=input/i64::from(ResearchBudget::PARENT.model_steps);
         let output=output/i64::from(ResearchBudget::PARENT.model_steps);
         if input<=0 || output<=0 { return Err(unavailable()); }
+        let bound=SubagentResourceLimit{model_steps:1,input_tokens:input.try_into()?,output_tokens:output.try_into()?};
+        anyhow::ensure!(
+            requested.model_steps == 1 && requested.input_tokens <= bound.input_tokens
+                && requested.output_tokens <= bound.output_tokens,
+            "subagent.model_input_limit"
+        );
         for (dim,units) in [("model_steps",1),("input_tokens",input),("output_tokens",output)] {
             charge_shared(&mut tx,&row,key,dim,units,now).await?;
         }
-        let bound=SubagentResourceLimit{model_steps:1,input_tokens:input.try_into()?,output_tokens:output.try_into()?};
         sqlx::query("UPDATE research_runs SET model_steps_used=model_steps_used+1 WHERE task_id=?")
             .bind(&key.task_id).execute(&mut *tx).await?;
         super::subagent_plan_store::append_event(&mut tx,&key.task_id,id,TaskEventKind::SubagentDispatchCommitted,

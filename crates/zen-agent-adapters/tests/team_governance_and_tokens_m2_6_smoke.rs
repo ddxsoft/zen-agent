@@ -312,7 +312,8 @@ async fn claim_queued_delegated_subtask_is_atomic_and_respects_governance_stop()
     };
     use zen_agent_ports::{SessionStorePort, TaskGraphStorePort, TaskStorePort};
 
-    let store = SqliteRuntimeStateStore::connect(&temp_sqlite_url("claim-subtask")).await?;
+    let url = temp_sqlite_url("claim-subtask");
+    let store = SqliteRuntimeStateStore::connect(&url).await?;
     let now = OffsetDateTime::now_utc();
     let user_id = UserId(Uuid::new_v4());
     store
@@ -344,9 +345,11 @@ async fn claim_queued_delegated_subtask_is_atomic_and_respects_governance_stop()
 
     let parent_id = TaskId(Uuid::new_v4());
     let child_id = TaskId(Uuid::new_v4());
+    let orphan_id = TaskId(Uuid::new_v4());
     for (tid, state, text) in [
         (&parent_id, TaskLifecycleState::Executing, "parent task"),
         (&child_id, TaskLifecycleState::Queued, "delegated subtask goal"),
+        (&orphan_id, TaskLifecycleState::Queued, "managed child without run"),
     ] {
         store
             .create_task(TaskRecord {
@@ -356,7 +359,7 @@ async fn claim_queued_delegated_subtask_is_atomic_and_respects_governance_stop()
                 workspace_id: "ws-subtask".into(),
                 input_text: text.into(),
                 lifecycle_state: state,
-                created_at: now,
+                created_at: if tid == &orphan_id { now - time::Duration::seconds(1) } else { now },
                 updated_at: now,
             })
             .await?;
@@ -387,7 +390,22 @@ async fn claim_queued_delegated_subtask_is_atomic_and_respects_governance_stop()
         scope,
         now,
     )?;
+    let mut orphan = edge.clone();
+    orphan.edge_id = TaskGraphEdgeId(Uuid::new_v4());
+    orphan.child_task_id = orphan_id.clone();
+    orphan.scope.preset = zen_agent_domain::SubagentPreset::Readonly;
+    store.upsert_task_graph_edge(orphan).await?;
     store.upsert_task_graph_edge(edge).await?;
+
+    // Old graphs predate the preset field. A managed edge without a run
+    // must neither be claimed directly nor block this later legacy task.
+    let pool = sqlx::SqlitePool::connect(&url).await?;
+    sqlx::query("UPDATE task_graph_edges SET scope_json=json_remove(scope_json,'$.preset') WHERE child_task_id=?")
+        .bind(child_id.0.to_string())
+        .execute(&pool)
+        .await?;
+    assert!(store.claim_queued_delegated_subtask(Some(&orphan_id)).await?.is_none());
+    assert_eq!(store.get_task(&orphan_id).await?.unwrap().lifecycle_state, TaskLifecycleState::Queued);
 
     // First atomic claim succeeds and transitions Queued -> Executing.
     let claimed = store

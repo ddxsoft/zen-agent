@@ -8,7 +8,10 @@ use crate::{
     app::{
         composition::RuntimeArchitecture,
         core_types::PromptExecutionMode,
-        services::model_turn_loop::{ModelTurnLoopInput, ModelTurnLoopService},
+        services::{
+            model_assistant_completion::ModelAssistantCompletionRuntimePort,
+            model_turn_loop::{ModelTurnLoopInput, ModelTurnLoopService},
+        },
     },
     retrieval::research_run::run_key_for_turn,
     session::{
@@ -25,6 +28,18 @@ pub(crate) fn resume_tool(name: &str) -> bool {
     matches!(name, "native.agent.list" | "native.agent.result")
 }
 
+// Initialization needs the session workspace to construct the renewal key.
+// Until then all lookups and authorization must fit inside the original claim.
+async fn within_initial_lease<T>(
+    until_us: i64,
+    setup: impl std::future::Future<Output = Result<T>>,
+) -> Result<T> {
+    let now = i64::try_from(OffsetDateTime::now_utc().unix_timestamp_nanos() / 1000)?;
+    ensure!(until_us > now, "subagent.stale_lease");
+    let remaining = std::time::Duration::from_micros((until_us - now) as u64);
+    tokio::time::timeout(remaining, setup).await.context("subagent.stale_lease")?
+}
+
 impl ZenAgentApp {
     pub async fn execute_research_resume(
         &self,
@@ -33,11 +48,8 @@ impl ZenAgentApp {
     ) -> Result<SubmitPromptResult> {
         let runtime = self.architecture();
         let now_us = i64::try_from(OffsetDateTime::now_utc().unix_timestamp_nanos() / 1000)?;
-        let remaining = std::time::Duration::from_micros(
-            lease.lease_until_us.saturating_sub(now_us).max(0) as u64,
-        );
         ensure!(
-            !remaining.is_zero() && !stopping.is_cancelled(),
+            lease.lease_until_us > now_us && !stopping.is_cancelled(),
             "subagent.stale_lease"
         );
         let turn = runtime.turn_cancellations.register(
@@ -50,11 +62,18 @@ impl ZenAgentApp {
         let result = tokio::select! {
             biased;
             _ = stopping.cancelled() => Err(anyhow::anyhow!("subagent.disabled")),
-            _ = tokio::time::sleep(remaining) => Err(anyhow::anyhow!("subagent.stale_lease")),
             result = runtime.run_research_resume(lease, &turn) => result,
         };
         if !turn.is_cancelled() {
             runtime.turn_cancellations.abandon(&turn);
+        }
+        // Publishing closes the resume lease. Run best-effort observers only
+        // after the heartbeat is dropped and the turn is durably terminal.
+        if result.as_ref().is_ok_and(|reply| {
+            reply.last_event_type.as_deref()
+                == Some(zen_agent_domain::RuntimeEventKind::AssistantTurnCompleted.as_str())
+        }) {
+            runtime.observe_assistant_turn_completed_hook().await;
         }
         result
     }
@@ -104,6 +123,32 @@ impl RuntimeArchitecture {
         lease: ResearchResumeLease,
         turn: &TurnExecutionContext,
     ) -> Result<SubmitPromptResult> {
+        let profile_id = lease.model_profile_id.clone();
+        let (session, task, key) = within_initial_lease(
+            lease.lease_until_us,
+            self.prepare_research_resume(lease, turn),
+        ).await?;
+        let route_scope = zen_agent_ports::ModelRouteScope {
+            session_id: Some(session.session_id.0.to_string()),
+            project_id: session.project_id.map(|id| id.0.to_string()),
+            profile_id,
+        };
+        let execution = zen_agent_ports::with_model_route_scope(
+            route_scope,
+            self.execute_research_resume_model(session, task, turn, key.clone()),
+        );
+        tokio::select! {
+            biased;
+            result = execution => result,
+            result = self.maintain_resume_lease(&key) => match result? {},
+        }
+    }
+
+    async fn prepare_research_resume(
+        &self,
+        lease: ResearchResumeLease,
+        turn: &TurnExecutionContext,
+    ) -> Result<(SessionRecord, TaskRecord, ResearchRunKey)> {
         let sessions = self.feedback_sessions();
         let session = sessions
             .get_session(&lease.session_id)
@@ -130,16 +175,36 @@ impl RuntimeArchitecture {
         self.tool_service()
             .authorize_execution_context(&session, &task, Some(turn))
             .await?;
-        let route_scope = zen_agent_ports::ModelRouteScope {
-            session_id: Some(session.session_id.0.to_string()),
-            project_id: session.project_id.map(|id| id.0.to_string()),
-            profile_id: None,
-        };
-        zen_agent_ports::with_model_route_scope(
-            route_scope,
-            self.execute_research_resume_model(session, task, turn, key),
-        )
-        .await
+        Ok((session, task, key))
+    }
+
+    async fn maintain_resume_lease(
+        &self,
+        key: &ResearchRunKey,
+    ) -> Result<std::convert::Infallible> {
+        use tokio::time::{interval, timeout, Duration, MissedTickBehavior};
+
+        let config = &self.options().subagents;
+        let store = self.options().subagent_runs.as_ref().context("subagent.disabled")?;
+        let mut until = key.resume_lease.as_ref().context("subagent.stale_lease")?.lease_until_us;
+        // Renew immediately after setup, then heartbeat only while the model loop runs.
+        let mut ticks = interval(Duration::from_secs(config.lease_renew_secs));
+        ticks.set_missed_tick_behavior(MissedTickBehavior::Delay);
+        loop {
+            let now = i64::try_from(OffsetDateTime::now_utc().unix_timestamp_nanos() / 1000)?;
+            ensure!(until > now, "subagent.stale_lease");
+            let remaining = Duration::from_micros((until - now) as u64);
+            // Bound both the wait and the transaction by the current lease.
+            until = timeout(remaining, async {
+                ticks.tick().await;
+                store.renew_research_resume(
+                    key, OffsetDateTime::now_utc(), config.lease_secs.try_into()?,
+                ).await
+            })
+            .await
+            .context("subagent.stale_lease")??
+            .context("subagent.stale_lease")?;
+        }
     }
 
     async fn execute_research_resume_model(
@@ -196,5 +261,19 @@ impl RuntimeArchitecture {
             &mut Vec::new(),
         )
         .await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn stalled_resume_initialization_cannot_outlive_the_claim() {
+        let until = (OffsetDateTime::now_utc().unix_timestamp_nanos() / 1000) as i64 + 1_000_000;
+        let started = tokio::time::Instant::now();
+        let result = within_initial_lease(until, std::future::pending::<Result<()>>()).await;
+        assert_eq!(result.unwrap_err().to_string(), "subagent.stale_lease");
+        assert!(started.elapsed() < std::time::Duration::from_secs(2));
     }
 }

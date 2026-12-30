@@ -71,9 +71,20 @@ impl OwnedProductService {
             shutdown: Some(shutdown),
             server: Some(server),
         };
-        let started = zen_agent_client::start_session(owned.endpoint.clone())
+        // Keep the authenticated client transport, but isolate loopback tests from
+        // the host credential vault and any credentials held by the developer.
+        let client = zen_agent_client::auth::TeamAuthClient::with_backend(
+            &owned.endpoint,
+            zen_agent_client::InMemoryProtectedSecretBackend::default(),
+        )?;
+        let mut sessions = zen_agent_proto::control::session_control_client::SessionControlClient::new(
+            client.channel().await?,
+        );
+        let started = sessions
+            .start_session(zen_agent_proto::control::StartSessionRequest::default())
             .await
-            .context("product start session")?;
+            .context("product start session")?
+            .into_inner();
         owned.session = started.session_id;
         owned.workspace = started.workspace_id;
         Ok(owned)

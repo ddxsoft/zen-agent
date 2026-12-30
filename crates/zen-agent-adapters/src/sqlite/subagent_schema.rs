@@ -208,6 +208,7 @@ CREATE INDEX IF NOT EXISTS idx_parent_evidence_child
         ("subagent_results", "sealed_generation", "INTEGER NOT NULL DEFAULT 0"),
         ("research_parent_evidence", "result_tool_call_id", "TEXT NOT NULL DEFAULT ''"),
         ("subagent_resume_requests", "worker_id", "TEXT"),
+        ("delegation_roots", "model_profile_id", "TEXT"),
     ] {
         let rows = sqlx::query(&format!("PRAGMA table_info({table})"))
             .fetch_all(&mut *tx).await?;
@@ -264,7 +265,8 @@ CREATE INDEX IF NOT EXISTS idx_parent_evidence_child
              AND s.governance_stop_required=0
          WHERE c.state='ACTIVE';
 
-        CREATE VIEW IF NOT EXISTS ready_research_merges AS
+        DROP VIEW IF EXISTS ready_research_merges;
+        CREATE VIEW ready_research_merges AS
         SELECT r.root_task_id, r.session_id, r.deadline_us
           FROM authorized_research_roots r
          WHERE r.state = 'SEALED'
@@ -273,7 +275,7 @@ CREATE INDEX IF NOT EXISTS idx_parent_evidence_child
            AND NOT EXISTS (SELECT 1 FROM subagent_runs c WHERE c.root_task_id = r.root_task_id
                            AND c.state IN ('QUEUED', 'RUNNING', 'CANCELLING'))
            AND NOT EXISTS (SELECT 1 FROM delegated_task_plans p WHERE p.parent_task_id = r.root_task_id
-                           AND p.state = 'drafted');
+                           AND p.request_key IS NOT NULL AND p.state = 'drafted');
     "#)).await?;
     tx.commit().await?;
     Ok(())

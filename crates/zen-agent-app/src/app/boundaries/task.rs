@@ -58,7 +58,7 @@ impl TaskAppRuntimePort for RuntimeArchitecture {
         Ok(())
     }
 
-    async fn create_delegated_task_plan_for_test(
+    async fn create_legacy_delegated_task_plan(
         &self,
         parent_task_id: String,
         goal: String,
@@ -69,7 +69,7 @@ impl TaskAppRuntimePort for RuntimeArchitecture {
         operator_reason: String,
     ) -> anyhow::Result<crate::task::snapshot::DelegatedTaskPlanSnapshot> {
         TaskGraphService::new(self.task_graph_store())
-            .create_delegated_task_plan_for_test(
+            .create_legacy_delegated_task_plan(
                 parent_task_id,
                 goal,
                 requested_toolsets,

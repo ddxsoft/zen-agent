@@ -90,25 +90,78 @@ fn safe_model_terminal_message(category: &str) -> &'static str {
 
 pub fn format_runtime_event_line(event: &client::RuntimeEventSnapshot) -> String {
     if event.event_type == "subagent.spawn.requested" {
-        if let Ok(payload) = serde_json::from_str::<serde_json::Value>(&event.payload_json) {
+        if let Ok(payload) = event.parse_subagent_review() {
             if let Some(plan) = payload["plan_id"].as_str().and_then(|id| uuid::Uuid::parse_str(id).ok()) {
                 let preview = &payload["operator_preview"];
-                let title = preview["title"].as_str().unwrap_or_default();
-                let title = title.replace(char::is_control, " ");
-                let safe_title = zen_agent_presentation::redact_conversation_stream_text(&title).0;
-                let mut details = if safe_title.is_empty() {
-                    format!("delegation plan {plan} awaits review")
-                } else {
-                    format!("delegation plan {plan} awaits review (readonly): {safe_title}")
+                let preset = match preview["preset"].as_str() {
+                    Some("readonly") => "readonly",
+                    Some("web_research") => "web_research",
+                    _ => "unknown",
                 };
-                let route = preview["model"].as_str().unwrap_or_default().replace(char::is_control, " ");
-                let route = zen_agent_presentation::redact_conversation_stream_text(&route).0;
+                let clean = |value: &str| {
+                    let text = value.replace(char::is_control, " ");
+                    zen_agent_presentation::redact_conversation_stream_text(&text).0
+                };
+                let list = |value: &serde_json::Value| {
+                    value.as_array().into_iter().flatten()
+                        .filter_map(|v| v.as_str()).map(clean).collect::<Vec<_>>().join(",")
+                };
+                let title = clean(preview["title"].as_str().unwrap_or_default());
+                let mut details = format!("delegation plan {plan} awaits review ({preset}): {title}");
+                if let Some(summary) = preview["task_summary"].as_str() {
+                    details.push_str(&format!(" [task={:?}]", clean(summary)));
+                }
+                if let Some(chars) = preview["context_chars"].as_u64() {
+                    details.push_str(&format!(" [context_chars={chars}]"));
+                }
+                let tools = list(&preview["tools"]);
+                if !tools.is_empty() {
+                    details.push_str(&format!(" [tools={tools}]"));
+                }
+                if preset == "web_research" {
+                    let provider = clean(preview["research_provider"].as_str().unwrap_or("unknown"));
+                    let research = &preview["research"];
+                    let include = list(&research["include_domains"]);
+                    let exclude = list(&research["exclude_domains"]);
+                    let include = if include.is_empty() { "all" } else { &include };
+                    let exclude = if exclude.is_empty() { "none" } else { &exclude };
+                    details.push_str(&format!(" [web={provider}, include={include}, exclude={exclude}]"));
+                    if let Some(advanced) = research["allow_advanced"].as_bool() {
+                        details.push_str(&format!(" [advanced={advanced}]"));
+                    }
+                    let outbound = list(&research["outbound"]);
+                    if !outbound.is_empty() {
+                        details.push_str(&format!(" [outbound={outbound}]"));
+                    }
+                    for field in ["web_units", "search_batches", "extract_batches", "continuations"] {
+                        if let Some(value) = preview["research_budget"][field].as_u64() {
+                            details.push_str(&format!(" [{field}={value}]"));
+                        }
+                    }
+                }
+                let expires = preview["expires_at_us"].as_i64().or_else(|| payload["expires_at_us"].as_i64());
+                for (label, micros) in [
+                    ("approval_expires", expires),
+                    ("parent_deadline", preview["parent_deadline_us"].as_i64()),
+                ] {
+                    if let Some(at) = micros.and_then(|t| time::OffsetDateTime::from_unix_timestamp_nanos(i128::from(t) * 1000).ok()) {
+                        details.push_str(&format!(" [{label}={at}]"));
+                    }
+                }
+                if let Some(seconds) = preview["child_wall_clock_secs"].as_u64() {
+                    details.push_str(&format!(" [execution<={seconds}s after approval]"));
+                }
+                for field in ["provider", "model", "route_id"] {
+                    if let Some(value) = preview[field].as_str() {
+                        details.push_str(&format!(" [{field}={}]", clean(value)));
+                    }
+                }
                 if let (Some(steps), Some(input), Some(output)) = (
                     preview["limit"]["model_steps"].as_u64(),
                     preview["limit"]["input_tokens"].as_u64(),
                     preview["limit"]["output_tokens"].as_u64(),
                 ) {
-                    details.push_str(&format!(" [model={route}, steps={steps}, input<={input}, output<={output}]"));
+                    details.push_str(&format!(" [steps={steps}, input<={input}, output<={output}]"));
                 }
                 return format_runtime_event_prefix(event, &details);
             }

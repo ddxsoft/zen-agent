@@ -71,6 +71,11 @@ impl SubagentRunStorePort for SqliteRuntimeStateStore {
     async fn claim_research_resume(&self, claim: ClaimResearchResume) -> Result<Option<ResearchResumeLease>> {
         super::research_resume_store::claim(self, claim).await
     }
+    async fn renew_research_resume(
+        &self, key: &zen_agent_ports::ResearchRunKey, now: OffsetDateTime, lease_secs: u32,
+    ) -> Result<Option<i64>> {
+        super::research_resume_store::renew(self, key, now, lease_secs).await
+    }
     async fn publish_research_resume(
         &self, key: &zen_agent_ports::ResearchRunKey, report: &str, now: OffsetDateTime,
     ) -> Result<i64> {
@@ -324,8 +329,14 @@ impl SubagentRunStorePort for SqliteRuntimeStateStore {
         );
         let now_us = epoch_us(request.now);
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        // Favor unserved parents only for the first lease interval. Older work
+        // is FIFO, so new arrivals cannot indefinitely displace a waiting sibling.
         let row = sqlx::query(
             "SELECT r.*, t.lease_generation AS prior_generation, t.turn_id, e.scope_json, d.credential_id,
+                    (SELECT COUNT(*) FROM subagent_runs sibling
+                     JOIN tasks slot ON slot.task_id = sibling.child_task_id
+                     WHERE sibling.parent_task_id = r.parent_task_id
+                       AND sibling.state IN ('RUNNING','CANCELLING') AND slot.lease_until_us > ?1) AS active_siblings,
                     (SELECT reserved FROM subagent_budget_reservations WHERE child_task_id = t.task_id
                         AND dimension = 'model_steps' AND state = 'RESERVED') AS model_steps,
                     (SELECT reserved FROM subagent_budget_reservations WHERE child_task_id = t.task_id
@@ -347,12 +358,12 @@ impl SubagentRunStorePort for SqliteRuntimeStateStore {
                   OR (r.preset = 'web_research' AND research.deadline_us > ?1))
                 AND t.lifecycle_state = 'QUEUED' AND t.claimed_by IS NULL AND t.attempt_count < 2
                 AND t.delegation_stopped_at_us IS NULL
-                AND (SELECT COUNT(*) FROM subagent_runs sibling
-                     JOIN tasks slot ON slot.task_id = sibling.child_task_id
-                     WHERE sibling.parent_task_id = r.parent_task_id
-                      AND sibling.state IN ('RUNNING','CANCELLING') AND slot.lease_until_us > ?1) < ?2
-              ORDER BY r.created_at, r.child_task_id LIMIT 1",
-        ).bind(now_us).bind(request.max_running).fetch_optional(&mut *tx).await?;
+                AND active_siblings < ?2
+              ORDER BY CASE WHEN julianday(r.created_at) <= julianday(?1/1000000.0 - ?3, 'unixepoch')
+                            THEN -1 ELSE active_siblings END,
+                       julianday(r.created_at), r.rowid LIMIT 1",
+        ).bind(now_us).bind(request.max_running).bind(request.lease_secs)
+            .fetch_optional(&mut *tx).await?;
         let Some(row) = row else {
             tx.commit().await?;
             return Ok(None);

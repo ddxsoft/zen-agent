@@ -77,6 +77,20 @@ impl ModelToolCallRuntimePort for RuntimeArchitecture {
         Ok(())
     }
 
+    async fn execute_spawn_batch(
+        &self,
+        session: &SessionRecord,
+        task: &TaskRecord,
+        calls: Vec<ModelToolCall>,
+        visible_names: &[String],
+    ) -> anyhow::Result<Vec<zen_agent_domain::ModelMessage>> {
+        let turn = self.turn_cancellations
+            .context(&session.session_id.0.to_string(), &task.turn_id)?
+            .ok_or_else(|| anyhow::anyhow!("turn.context_not_found"))?;
+        anyhow::ensure!(turn.research_resume().is_none(), "subagent.not_found_or_forbidden");
+        self.execute_subagent_spawns(session, task, &turn, calls, visible_names).await
+    }
+
     async fn execute_model_requested_tool_call(
         &self,
         session: SessionRecord,

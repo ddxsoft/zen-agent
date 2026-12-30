@@ -42,6 +42,30 @@ pub(super) async fn check(
     Ok(())
 }
 
+pub(super) async fn renew(
+    store: &SqliteRuntimeStateStore,
+    key: &ResearchRunKey,
+    now: OffsetDateTime,
+    lease_secs: u32,
+) -> Result<Option<i64>> {
+    ensure!((1..=300).contains(&lease_secs), "subagent.invalid_resume_lease");
+    let mut tx = store.pool.begin_with("BEGIN IMMEDIATE").await?;
+    // The same worker, generation, authority and deadline checks guard dispatch and renewal.
+    let Some((root, deadline)) = resume_binding(&mut tx, key, Some(epoch_us(now))).await? else {
+        return Ok(None);
+    };
+    let until = epoch_us(now + Duration::seconds(i64::from(lease_secs))).min(deadline);
+    let at = format_timestamp(now)?;
+    let task = sqlx::query("UPDATE tasks SET lease_until_us=?,updated_at=? WHERE task_id=?")
+        .bind(until).bind(&at).bind(&key.task_id).execute(&mut *tx).await?;
+    let request = sqlx::query("UPDATE subagent_resume_requests SET lease_until_us=?,updated_at=?
+        WHERE root_task_id=? AND resume_task_id=? AND state='STARTED'")
+        .bind(until).bind(&at).bind(root).bind(&key.task_id).execute(&mut *tx).await?;
+    ensure!(task.rows_affected() == 1 && request.rows_affected() == 1, "subagent.resume_conflict");
+    tx.commit().await?;
+    Ok(Some(until))
+}
+
 pub(super) async fn publish(
     store: &SqliteRuntimeStateStore,
     key: &ResearchRunKey,
@@ -127,6 +151,7 @@ pub(super) async fn publish(
 
 #[derive(FromRow)]
 struct PendingResume {
+    model_profile_id: Option<String>,
     resume_id: String,
     root_task_id: String,
     resume_task_id: Option<String>,
@@ -150,7 +175,7 @@ pub(super) async fn claim(
     let mut tx = store.pool.begin_with("BEGIN IMMEDIATE").await?;
     let pending: Option<PendingResume> = sqlx::query_as(
         "SELECT q.resume_id, q.root_task_id, q.resume_task_id, q.session_id,
-                r.owner_id, r.deadline_us, q.attempts, q.lease_generation
+                r.owner_id, r.model_profile_id, r.deadline_us, q.attempts, q.lease_generation
          FROM subagent_resume_requests q JOIN authorized_research_roots r
            ON r.root_task_id = q.root_task_id AND r.session_id = q.session_id
          WHERE q.state = 'PENDING' AND q.next_attempt_us <= ? AND q.attempts < 3 AND r.deadline_us > ?
@@ -161,7 +186,7 @@ pub(super) async fn claim(
            AND NOT EXISTS (SELECT 1 FROM tasks busy WHERE busy.session_id = q.session_id
              AND busy.task_id IS NOT q.resume_task_id AND busy.lifecycle_state IN
                ('QUEUED','PLANNED','EXECUTING','WAITING_TOOL','WAITING_INTERACTION','WAITING_APPROVAL'))
-         ORDER BY q.next_attempt_us, q.resume_id LIMIT 1",
+         ORDER BY r.deadline_us, q.next_attempt_us, q.resume_id LIMIT 1",
     )
     .bind(now)
     .bind(now)
@@ -246,6 +271,7 @@ pub(super) async fn claim(
         "subagent.resume_conflict"
     );
     let lease = ResearchResumeLease {
+        model_profile_id: pending.model_profile_id,
         resume_id,
         root_task_id: TaskId(Uuid::parse_str(&pending.root_task_id)?),
         task_id: TaskId(task_id),

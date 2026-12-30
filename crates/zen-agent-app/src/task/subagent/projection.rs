@@ -8,7 +8,7 @@ use zen_agent_domain::{
     ModelMessage, ModelToolCall, SessionRecord, SubagentPreset, SubagentResourceLimit, TaskId,
     TaskRecord, SUBAGENT_READONLY_TOOLS,
 };
-use zen_agent_ports::{CreateDelegatedPlan, DelegatedExecutionLimits, DelegationParent, ResearchResultEvidenceRequest};
+use zen_agent_ports::{CreateDelegatedPlan, DelegatedExecutionLimits, DelegatedPlanReceipt, DelegationParent, ResearchResultEvidenceRequest};
 
 use crate::{
     app::{
@@ -67,9 +67,45 @@ struct Cancel {
     child_id: TaskId,
 }
 
+struct SubagentScope {
+    parent: DelegationParent,
+    evidence_parent: DelegationParent,
+    preset: SubagentPreset,
+    deadline: OffsetDateTime,
+}
+
 fn parse<T: serde::de::DeserializeOwned>(input: &str) -> Result<T> {
     ensure!(input.len() <= 80 * 1024, "subagent.invalid_arguments");
     serde_json::from_str(input).context("subagent.invalid_arguments")
+}
+
+fn parse_spawn(input: &str) -> Result<Spawn> {
+    // An escaped supplementary scalar uses 12 bytes. Allow full-size text fields
+    // plus both domain lists, while still rejecting unbounded raw JSON.
+    ensure!(input.len() <= 256 * 1024, "subagent.invalid_arguments");
+    let spawn: Spawn = serde_json::from_str(input).context("subagent.invalid_arguments")?;
+    ensure!(
+        spawn.title.chars().count() <= SubagentPreset::MAX_TITLE_CHARS
+            && spawn.task.chars().count() <= SubagentPreset::MAX_TASK_CHARS
+            && spawn.context.chars().count() <= SubagentPreset::MAX_CONTEXT_CHARS,
+        "subagent.invalid_plan"
+    );
+    Ok(spawn)
+}
+
+fn approved_spawn(
+    child_id: &TaskId,
+    next_cursor: i64,
+    snapshot: Option<&zen_agent_ports::SubagentList>,
+) -> Value {
+    match snapshot.and_then(|list| list.children.iter().find(|child| &child.child_id == child_id)) {
+        Some(child) => json!({"child_id":child_id, "state":child.state, "next_cursor":next_cursor}),
+        // UNKNOWN is a durable terminal state. A failed poll cannot establish one.
+        None => json!({
+            "child_id":child_id, "state":null, "next_cursor":next_cursor,
+            "reason_code":"subagent.snapshot_unavailable", "retry_tool":"native.agent.list"
+        }),
+    }
 }
 
 impl RuntimeArchitecture {
@@ -86,6 +122,20 @@ impl RuntimeArchitecture {
             .call_subagent_tool(session, &task, turn, &call, visible_names)
             .await;
         turn.checkpoint()?;
+        let output = Self::subagent_message(&task, call, response);
+        Ok(RegisteredToolCallAppOutcome::Executed(
+            RegisteredToolExecutionOutcome {
+                task,
+                tool_result_message: output,
+                next_sequence_no: sequence,
+                pending_task_transitions: Vec::new(),
+                recommended_task_transition: None,
+                is_unknown_or_invisible_reject: false,
+            },
+        ))
+    }
+
+    fn subagent_message(task: &TaskRecord, call: ModelToolCall, response: Result<Value>) -> ModelMessage {
         let response = response.unwrap_or_else(|error| {
             let reason = error.to_string();
             if reason.len() <= 64
@@ -100,31 +150,21 @@ impl RuntimeArchitecture {
                 json!({"reason_code": "subagent.unavailable"})
             }
         });
-        let output = ModelMessage::tool(
+        ModelMessage::tool(
             call.tool_call_id,
             Some(call.tool_name),
             response.to_string(),
-        );
-        Ok(RegisteredToolCallAppOutcome::Executed(
-            RegisteredToolExecutionOutcome {
-                task,
-                tool_result_message: output,
-                next_sequence_no: sequence,
-                pending_task_transitions: Vec::new(),
-                recommended_task_transition: None,
-                is_unknown_or_invisible_reject: false,
-            },
-        ))
+        )
     }
 
-    async fn call_subagent_tool(
+    async fn authorize_subagent_tool(
         &self,
         session: &SessionRecord,
         task: &TaskRecord,
         turn: &TurnExecutionContext,
         call: &ModelToolCall,
         visible_names: &[String],
-    ) -> Result<Value> {
+    ) -> Result<SubagentScope> {
         ensure!(
             visible_names.contains(&call.tool_name),
             "subagent.not_found_or_forbidden"
@@ -154,29 +194,93 @@ impl RuntimeArchitecture {
                 .await?,
             "subagent.not_found_or_forbidden"
         );
-        let store = self
-            .options()
-            .subagent_runs
-            .as_ref()
-            .context("subagent.unavailable")?;
         let config = &self.options().subagents;
-        let task_deadline = if preset==SubagentPreset::WebResearch {
+        let deadline = if preset==SubagentPreset::WebResearch {
             task.created_at + time::Duration::minutes(30)
         } else { task.created_at + time::Duration::seconds(config.child_wall_clock_secs as i64) };
+        ensure!(deadline > OffsetDateTime::now_utc(), "subagent.parent_deadline");
+        Ok(SubagentScope { parent, evidence_parent, preset, deadline })
+    }
+
+    pub(crate) async fn execute_subagent_spawns(
+        &self,
+        session: &SessionRecord,
+        task: &TaskRecord,
+        turn: &TurnExecutionContext,
+        calls: Vec<ModelToolCall>,
+        visible_names: &[String],
+    ) -> Result<Vec<ModelMessage>> {
+        // Persist drafts in provider order so competing calls keep deterministic
+        // quota admission. Each draft still needs its own operator decision.
+        let mut drafts = Vec::with_capacity(calls.len());
+        for call in calls {
+            turn.checkpoint()?;
+            let draft = async {
+                ensure!(call.tool_name == "native.agent.spawn", "subagent.not_found_or_forbidden");
+                let scope = self.authorize_subagent_tool(session, task, turn, &call, visible_names).await?;
+                let input = parse_spawn(&call.arguments_json)?;
+                ensure!(input.preset == scope.preset, "subagent.invalid_preset");
+                let pending = self.begin_spawn(
+                    scope.parent.clone(), scope.deadline, input, &call, turn, visible_names,
+                ).await?;
+                Ok((scope, pending))
+            }.await;
+            drafts.push((call, draft));
+        }
+        let mut decisions = Vec::with_capacity(drafts.len());
+        let mut approved_parent = None;
+        for (call, draft) in drafts {
+            let decision = match draft {
+                Ok((scope, pending)) => {
+                    let result = self.finish_spawn(&scope, pending, turn).await;
+                    if result.as_ref().is_ok_and(|r| r.child_id.is_some()) {
+                        approved_parent = Some(scope.parent);
+                    }
+                    result
+                }
+                Err(error) => Err(error),
+            };
+            turn.checkpoint()?;
+            decisions.push((call, decision));
+        }
+        // Earlier approvals may already be running while later ones await review.
+        // Refresh once for this turn, retaining each approval's original cursor.
+        let snapshot = if let Some(parent) = approved_parent {
+            let store = self.options().subagent_runs.as_ref().context("subagent.unavailable")?;
+            let list = store.list_subagents(&parent).await;
+            turn.checkpoint()?;
+            list.ok()
+        } else {
+            None
+        };
+        Ok(decisions.into_iter().map(|(call, decision)| {
+            let response = decision.map(|receipt| {
+                if let Some(child_id) = receipt.child_id {
+                    approved_spawn(&child_id, receipt.next_cursor, snapshot.as_ref())
+                } else {
+                    json!({"reason_code":receipt.reason_code, "next_cursor":receipt.next_cursor})
+                }
+            });
+            Self::subagent_message(task, call, response)
+        }).collect())
+    }
+
+    async fn call_subagent_tool(
+        &self,
+        session: &SessionRecord,
+        task: &TaskRecord,
+        turn: &TurnExecutionContext,
+        call: &ModelToolCall,
+        visible_names: &[String],
+    ) -> Result<Value> {
+        let SubagentScope { parent, evidence_parent, deadline, .. } =
+            self.authorize_subagent_tool(session, task, turn, call, visible_names).await?;
+        let store = self.options().subagent_runs.as_ref().context("subagent.unavailable")?;
+        let config = &self.options().subagents;
         let remaining =
-            Duration::try_from(task_deadline - OffsetDateTime::now_utc()).unwrap_or_default();
-        ensure!(!remaining.is_zero(), "subagent.parent_deadline");
+            Duration::try_from(deadline - OffsetDateTime::now_utc()).unwrap_or_default();
 
         Ok(match call.tool_name.as_str() {
-            "native.agent.spawn" => {
-                let input: Spawn = parse(&call.arguments_json)?;
-                ensure!(
-                    input.preset == preset,
-                    "subagent.invalid_preset"
-                );
-                self.begin_spawn(parent, task_deadline, input, call, turn, visible_names)
-                    .await?
-            }
             "native.agent.list" => {
                 let _: List = parse(&call.arguments_json)?;
                 let list = store.list_subagents(&parent).await?;
@@ -256,11 +360,11 @@ impl RuntimeArchitecture {
         call: &ModelToolCall,
         turn: &TurnExecutionContext,
         visible_names: &[String],
-    ) -> Result<Value> {
+    ) -> Result<DelegatedPlanReceipt> {
         let now = OffsetDateTime::now_utc();
         let route = turn
             .interaction_model_route()
-            .unwrap_or_else(|| self.chat_model().primary_route());
+            .context("subagent.model_route_unavailable")?;
         let input_tokens = u64::from(
             route
                 .max_context_units
@@ -283,7 +387,21 @@ impl RuntimeArchitecture {
             .max(1)
             .try_into()? };
         let child_steps = if is_research { zen_agent_domain::ResearchBudget::CHILD.model_steps } else { config.child_model_steps.min(parent_steps) };
+        let model = self.chat_model();
+        model.validate_resume_route().await?;
+        let fallback = if route == model.primary_route() {
+            None
+        } else {
+            ensure!(!is_research, "subagent.model_route_unavailable");
+            Some(model.fallback_routes().iter().position(|entry| *entry == route)
+                .context("subagent.model_route_unavailable")?)
+        };
+        let fingerprint = model.delegated_route_fingerprint(fallback)?;
+        turn.check_spawn_route(&route, fingerprint.as_deref())?;
         let mut model_route = serde_json::to_value(&route)?;
+        if let Some(value) = &fingerprint {
+            model_route["approved_route_fingerprint"] = json!(value);
+        }
         if let Some(scope) = zen_agent_ports::current_model_route_scope() {
             model_route["delegated_scope"] = serde_json::to_value(scope)?;
         }
@@ -296,7 +414,7 @@ impl RuntimeArchitecture {
         let expires = deadline.min(now + time::Duration::seconds(300));
         let research=if is_research{
             ensure!(route==self.chat_model().primary_route(),"subagent.model_route_unavailable");
-            let mut scope=self.parallel_research_scope().await?;
+            let mut scope=self.parallel_scope_for_route(&route, fingerprint.as_deref()).await?;
             scope.include_domains=input.include_domains;
             scope.exclude_domains=input.exclude_domains;
             Some(scope.normalized()?)
@@ -305,7 +423,7 @@ impl RuntimeArchitecture {
             None
         };
         let request = CreateDelegatedPlan {
-            parent: parent.clone(),
+            parent,
             tool_call_id: call.tool_call_id.clone(),
             title: input.title,
             task: input.task,
@@ -333,21 +451,72 @@ impl RuntimeArchitecture {
             max_children: config.max_children,
             research,
         };
-        let store = self.task_graph_store();
-        let pending = store.create_delegated_plan_atomically(request).await?;
+        turn.checkpoint()?;
+        self.task_graph_store().create_delegated_plan_atomically(request).await
+    }
+
+    async fn finish_spawn(
+        &self,
+        scope: &SubagentScope,
+        pending: DelegatedPlanReceipt,
+        turn: &TurnExecutionContext,
+    ) -> Result<DelegatedPlanReceipt> {
         let receipt = super::coordinator::await_spawn_receipt(
-            store,
-            &parent,
+            self.task_graph_store(),
+            &scope.parent,
             pending,
             turn.cancellation_token(),
         )
         .await?;
+        let preset = match scope.preset {
+            SubagentPreset::Readonly => "readonly",
+            SubagentPreset::WebResearch => "web_research",
+            SubagentPreset::Legacy => "legacy",
+        };
         tracing::info!(target: "zen_agent::subagents", observation = "subagent_spawn_total",
-            preset = "readonly", result = receipt.reason_code.as_deref().unwrap_or("subagent.unavailable"));
-        Ok(if let Some(child_id) = receipt.child_id {
-            json!({"child_id":child_id, "state":"QUEUED", "next_cursor":receipt.next_cursor})
-        } else {
-            json!({"reason_code":receipt.reason_code, "next_cursor":receipt.next_cursor})
-        })
+            preset, result = receipt.reason_code.as_deref().unwrap_or("subagent.unavailable"));
+        Ok(receipt)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use zen_agent_domain::SubagentState;
+    use zen_agent_ports::{SubagentList, SubagentSnapshot};
+
+    #[test]
+    fn spawn_accepts_both_encodings_of_the_same_maximum_context() {
+        let text = "\u{1f980}".repeat(SubagentPreset::MAX_CONTEXT_CHARS);
+        let raw = json!({
+            "preset":"readonly", "title":"review", "task":"inspect", "context":text,
+        }).to_string();
+        let escaped = raw.replace('\u{1f980}', r"\uD83E\uDD80");
+        assert_eq!(parse_spawn(&raw).unwrap().context, text);
+        assert_eq!(parse_spawn(&escaped).unwrap().context, text);
+        assert!(parse_spawn(&raw.replace(&text, &format!("{text}x"))).is_err());
+        assert!(parse_spawn(&format!("{}{}", " ".repeat(256 * 1024), raw)).is_err());
+    }
+
+    #[test]
+    fn snapshot_unavailable_does_not_imply_terminal_unknown() {
+        let id = TaskId(uuid::Uuid::new_v4());
+        let mut list = SubagentList { children: vec![], used_slots: 1, next_cursor: 10 };
+        for snapshot in [None, Some(&list)] {
+            let output = approved_spawn(&id, 7, snapshot);
+            assert_eq!(output["child_id"], json!(id));
+            assert_eq!(output["next_cursor"], 7);
+            assert!(output["state"].is_null());
+            assert_eq!(output["reason_code"], "subagent.snapshot_unavailable");
+        }
+        list.children.push(SubagentSnapshot {
+            child_id: id.clone(),
+            state: SubagentState::Unknown,
+            reason_code: None,
+            result_available: false,
+        });
+        let output = approved_spawn(&id, 7, Some(&list));
+        assert_eq!(output["state"], "UNKNOWN");
+        assert!(output.get("reason_code").is_none());
     }
 }

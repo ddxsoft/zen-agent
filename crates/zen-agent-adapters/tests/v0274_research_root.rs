@@ -40,6 +40,7 @@ async fn root_is_idempotent_cannot_reopen_and_keeps_original_owner() -> Result<(
     let (_temporary, store, mut db, create) = support::active_parent().await?;
     let parent = create.parent.clone();
     let root = NewResearchRoot {
+        model_profile_id: None,
         parent: parent.clone(),
         workspace_id: "workspace".into(),
         project_id: None,
@@ -58,6 +59,12 @@ async fn root_is_idempotent_cannot_reopen_and_keeps_original_owner() -> Result<(
     assert!(store.open_research_root(foreign).await.is_err());
     store.open_research_root(root.clone()).await?;
     store.open_research_root(root.clone()).await?;
+    let mut switched = root.clone();
+    switched.model_profile_id = Some("other".into());
+    assert_eq!(
+        store.open_research_root(switched).await.unwrap_err().to_string(),
+        "subagent.research_root_conflict"
+    );
     let state = |id: &TaskId| id.0.to_string();
     let exists: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM delegation_roots WHERE root_task_id=? AND state='OPEN'")
         .bind(state(&parent.task_id)).fetch_one(&mut db).await?;
@@ -94,6 +101,7 @@ async fn check_sealed_research_child(disable_research: bool) -> Result<()> {
     sqlx::query("UPDATE tasks SET subagent_preset='web_research' WHERE task_id=?")
         .bind(&root_id).execute(&mut db).await?;
     store.open_research_root(NewResearchRoot {
+        model_profile_id: None,
         parent: parent.clone(), workspace_id: "workspace".into(), project_id: None,
         policy_digest: "fixture-policy".into(), web_config_digest: "fixture-web".into(),
         research_digest: "fixture-research".into(),

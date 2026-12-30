@@ -388,13 +388,15 @@ async fn delegated_task_plan_approval_creates_child_task_and_graph_edge() -> Res
             "operator requested child".to_owned(),
         )
         .await?;
-    let approved = service
-        .task()
-        .approve_delegated_task_plan_for_test(
-            plan.plan_id.clone(),
-            "approved bounded child".to_owned(),
-        )
-        .await?;
+    let tasks = service.task();
+    let (first, second) = tokio::join!(
+        tasks.approve_delegated_task_plan(plan.plan_id.clone(), "approved bounded child".into()),
+        tasks.approve_delegated_task_plan(plan.plan_id.clone(), "second operator".into()),
+    );
+    assert_ne!(first.is_ok(), second.is_ok(), "only one decision may create a child");
+    let loser = first.as_ref().err().or_else(|| second.as_ref().err()).unwrap();
+    assert_eq!(loser.to_string(), "delegated task plan is already reviewed");
+    let approved = first.or(second)?;
 
     let child_task_id = approved.child_task_id.clone().expect("child task id");
     let child = service

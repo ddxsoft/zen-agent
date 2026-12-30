@@ -216,18 +216,15 @@ impl SharedProviderControl {
         next_model: ConfiguredChatModel,
         next_status: ResolvedProviderStatus,
     ) -> Result<(), ProviderControlError> {
-        {
-            let mut model = self.provider_state.inner.write().map_err(|_| {
-                ProviderControlError::Internal(anyhow::anyhow!("chat model lock poisoned"))
-            })?;
-            *model = next_model;
-        }
-        {
-            let mut status = self.provider_state.status.write().map_err(|_| {
-                ProviderControlError::Internal(anyhow::anyhow!("provider status lock poisoned"))
-            })?;
-            *status = next_status;
-        }
+        // Acquire both locks in the same order as the dispatch snapshot.
+        let mut model = self.provider_state.inner.write().map_err(|_| {
+            ProviderControlError::Internal(anyhow::anyhow!("chat model lock poisoned"))
+        })?;
+        let mut status = self.provider_state.status.write().map_err(|_| {
+            ProviderControlError::Internal(anyhow::anyhow!("provider status lock poisoned"))
+        })?;
+        *model = next_model;
+        *status = next_status;
         Ok(())
     }
 

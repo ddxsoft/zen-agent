@@ -88,6 +88,8 @@ pub struct ModelAttemptContext {
     /// Server-resolved task for quota holds and provider admission.
     pub token_task_id: Option<zen_agent_domain::TaskId>,
     pub identity: ModelAttemptIdentity,
+    /// Trusted endpoint binding for delegated calls. Never populated from tool arguments.
+    pub approved_route_fingerprint: Option<String>,
     pub provider_generation: u32,
     pub fallback_route_index: Option<usize>,
     pub route: ModelRouteDescriptor,
@@ -107,6 +109,7 @@ impl ModelAttemptContext {
         Self {
             token_owner: None,
             token_task_id: None,
+            approved_route_fingerprint: None,
             identity: ModelAttemptIdentity::new(
                 turn_id,
                 model_call_id,
@@ -319,6 +322,18 @@ pub trait ChatModelPort: Send + Sync {
 
     async fn validate_resume_route(&self) -> Result<()> {
         Ok(())
+    }
+
+    /// Switchable providers bind research to the effective endpoint and credential reference.
+    /// Never return raw URLs, environment contents or credentials.
+    fn delegated_route_fingerprint(&self, fallback: Option<usize>) -> Result<Option<String>> {
+        anyhow::ensure!(fallback.is_none() || self.research_route_fingerprint()?.is_none(),
+            "subagent.model_route_unavailable");
+        self.research_route_fingerprint()
+    }
+
+    fn research_route_fingerprint(&self) -> Result<Option<String>> {
+        Ok(None)
     }
 
     fn primary_route(&self) -> ModelRouteDescriptor {
