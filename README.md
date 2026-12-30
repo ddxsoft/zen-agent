@@ -33,11 +33,11 @@ bash packaging/editions/build-zen-personal.sh --profile release
 - **`zen-team` 组装边界**：`bins/zen-team` 经 `cargo metadata` 依赖红线测试确保零桌面/CLI/TUI 生产依赖。
 - **`zen-personal` 组装边界**：`bins/zen-personal` 负责单用户本地运行时，`zen`（`zen-agent-cli`）与 `zen-agent-acp` 仅依赖轻量 `zen-agent-client`/`zen-agent-proto`。
 
-## 当前状态（v0.32.0）
+## 当前状态（v0.34.0）
 
-- 个人版支持通过 Docker 运行 stdio MCP 写工具。使用 `zen mcp check <server_id>` 核对配置并生成授权。CLI 和 TUI 支持单次或会话审批，Workbench 仅支持单次写入审批。[配置与审批说明](docs/superpowers/specs/2026-12-23-v0.32.0-mcp-stdio-write-governance-design.md)
-
-- **技能架构发布候选**：33 个旧技能 gRPC 路由已退役，技能请求统一由 `SkillControl` 提供。CLI、TUI、Personal 和 Team HTTP、ACP 已接入相应技能能力。候选范围与待完成的正式版门禁见 [v0.26.0-rc.1 收尾记录](docs/architecture/v0.26/v0.26.0/2026-11-30-zen-agent-v0.26.0-rc.1-release-closure.md)。
-- **公共基线已落地**：`v0.25.0-m0-baseline`（`112a6229`）已完成无飞书 Team HTTP/Web 闭环、`profile_facts` 跨用户隔离、无头 Linux 加密凭据后端、`RUST_LOG`/JSON 日志、Dockerfile 与 CI 补盲。 [M0 验收报告](docs/plans/v0.25.0/evidence/m0/m0-acceptance-report.md)
-- **双发行版架构与路线**：[Monorepo 共享内核与双发行版设计方案](docs/architecture/v0.25/v0.25.0/2026-11-24-zen-agent-monorepo-dual-edition-design.md) · [分阶段实施计划](docs/plans/v0.25.0/2026-11-24-monorepo-dual-edition-implementation-plan.md)
-- **历史台账**：[v0.24 开发台账](docs/plans/v0.24.0/README.md) · [v0.24 架构收敛设计](docs/architecture/v0.24/v0.24.0/2026-11-17-zen-agent-v0.24.0-architecture-convergence-design.md)
+- **远端 HTTP/SSE MCP 写治理与受控 Workbench 操作（v0.34.0）**：个人版支持 TLS 默认、Origin 绑定的远端 `http`/`sse` MCP 写工具（`write_external`、`vcs_mutation`、`EXTERNAL_MUTATION` 沙箱、严格 `Once`-only `RemoteEgress` 审批与脱敏审计）；Local Web Workbench 新增受控 MCP 检查与单工具/全量撤销路由（对称 RAII 并发保护），权威 OpenAPI 3.1 契约覆盖 45 paths / 47 operations。[设计规格](docs/superpowers/specs/2026-12-27-v0.34.0-remote-mcp-write-governance-and-workbench-controls-design.md) · [OpenAPI 3.1 契约](docs/contracts/workbench-v1.openapi.json)
+- **Local Web Workbench 同源托管与 CLI 启动（v0.33.0）**：支持 fail-closed `static_dir` 同源静态资源托管、CSP 防护、`workbench.json` 发现与 `zen workbench open` 零 query fragment 握手。[设计规格](docs/superpowers/specs/2026-12-27-v0.33.0-local-workbench-frontend-design.md)
+- **Docker 隔离 stdio MCP 写治理（v0.32.0）**：个人版支持通过 Docker 运行 stdio MCP 写工具。使用 `zen mcp check <server_id>` 核对配置并生成授权。CLI 和 TUI 支持单次或会话审批，Workbench 仅支持单次写入审批。[配置与审批说明](docs/superpowers/specs/2026-12-23-v0.32.0-mcp-stdio-write-governance-design.md)
+- **子智能体终态汇总等待与路由绑定加固（M2）**：`native.agent.wait` 支持 `mode: "all_terminal"` 一次等待所选直属子任务进入终态，并加固审批模型路由绑定与原子模型切换。[最小升级方案](docs/architecture/2026-12-30-subagent-minimal-upgrade-design.md) · [M2 验收记录](docs/operations/2026-12-30-subagent-m2-acceptance.md)
+- **版本收尾记录**：[v0.34.0 发布收尾记录](docs/operations/2026-12-30-zen-agent-v0.34.0-release-closure.md)
+- **历史基线与路线**：[v0.26.0-rc.1 收尾记录](docs/architecture/v0.26/v0.26.0/2026-11-30-zen-agent-v0.26.0-rc.1-release-closure.md) · [Monorepo 双发行版设计](docs/architecture/v0.25/v0.25.0/2026-11-24-zen-agent-monorepo-dual-edition-design.md) · [v0.24 开发台账](docs/plans/v0.24.0/README.md)

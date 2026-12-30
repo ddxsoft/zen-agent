@@ -1,6 +1,6 @@
 # Zen Agent 操作指南
 
-当前源码版本为 `0.32.0`。个人版使用 Docker 运行 stdio MCP 写工具时，请先配置可写子目录并运行 `zen mcp check <server_id>`。服务端和客户端应从同一提交构建。[MCP 写入配置与审批说明](../superpowers/specs/2026-12-23-v0.32.0-mcp-stdio-write-governance-design.md)
+当前源码版本为 `0.34.0`。服务端和客户端应从同一提交构建。个人版现支持 Docker 隔离的 stdio MCP 写工具（需配置可写子目录并运行 `zen mcp check <server_id>`）、默认 TLS 与 Origin 绑定的远端 `http`/`sse` MCP 写工具（严格 `Once`-only 审批）、Local Web Workbench 同源静态托管与受控 MCP 运维（`zen workbench open`），以及子智能体 `native.agent.wait` 的 `all_terminal` 终态等待模式。[v0.34.0 发布收尾](2026-12-30-zen-agent-v0.34.0-release-closure.md) · [stdio MCP 写治理](../superpowers/specs/2026-12-23-v0.32.0-mcp-stdio-write-governance-design.md) · [远端 MCP 写治理](../superpowers/specs/2026-12-27-v0.34.0-remote-mcp-write-governance-and-workbench-controls-design.md)
 
 写工具的 Linux 工作负载包（含清单和依赖）须在 1 MiB 以内。若检查返回 `mcp.stdio.snapshot_too_large`，请移除调试符号及无关文件，更新清单中的文件摘要后重试。该限制独立于单次工具调用的输入输出额度。
 
