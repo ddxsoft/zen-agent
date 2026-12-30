@@ -6,7 +6,12 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use zen_agent_domain::{
-    ApprovalMode, ApprovalScope, ApprovalTtlPolicy, ElevatedOperationKind, ResourceLimits,
+    path_contains_sensitive_static_component, validate_local_workbench_profile_syntax,
+    validate_local_workbench_static_dir_syntax, ApprovalMode, ApprovalScope, ApprovalTtlPolicy,
+    ElevatedOperationKind, ResourceLimits,
+};
+pub use zen_agent_domain::{
+    validate_local_workbench_origin, AuthMode, LocalWorkbenchProfileConfig,
 };
 
 const PROFILE_DIR_NAME: &str = ".zen-agent";
@@ -180,8 +185,14 @@ impl SubagentProfileConfig {
     pub fn validate_research(&self, web_enabled: bool) -> Result<()> {
         self.validate()?;
         if self.research_enabled {
-            anyhow::ensure!(self.enabled, "subagents.research_enabled requires subagents.enabled");
-            anyhow::ensure!(web_enabled, "subagents.research_enabled requires web_retrieval.enabled");
+            anyhow::ensure!(
+                self.enabled,
+                "subagents.research_enabled requires subagents.enabled"
+            );
+            anyhow::ensure!(
+                web_enabled,
+                "subagents.research_enabled requires web_retrieval.enabled"
+            );
             anyhow::ensure!(
                 self.max_children >= zen_agent_domain::ResearchBudget::MAX_CHILDREN
                     && self.max_running == zen_agent_domain::ResearchBudget::MAX_CHILDREN,
@@ -194,15 +205,42 @@ impl SubagentProfileConfig {
     pub fn validate(&self) -> Result<()> {
         let defaults = Self::default();
         for (name, value, maximum) in [
-            ("max_children", u64::from(self.max_children), u64::from(defaults.max_children)),
-            ("max_running", u64::from(self.max_running), u64::from(defaults.max_running)),
-            ("child_model_steps", u64::from(self.child_model_steps), u64::from(defaults.child_model_steps)),
-            ("child_wall_clock_secs", self.child_wall_clock_secs, defaults.child_wall_clock_secs),
+            (
+                "max_children",
+                u64::from(self.max_children),
+                u64::from(defaults.max_children),
+            ),
+            (
+                "max_running",
+                u64::from(self.max_running),
+                u64::from(defaults.max_running),
+            ),
+            (
+                "child_model_steps",
+                u64::from(self.child_model_steps),
+                u64::from(defaults.child_model_steps),
+            ),
+            (
+                "child_wall_clock_secs",
+                self.child_wall_clock_secs,
+                defaults.child_wall_clock_secs,
+            ),
             ("lease_secs", self.lease_secs, defaults.lease_secs),
-            ("lease_renew_secs", self.lease_renew_secs, defaults.lease_renew_secs),
-            ("wait_hold_secs", self.wait_hold_secs, defaults.wait_hold_secs),
+            (
+                "lease_renew_secs",
+                self.lease_renew_secs,
+                defaults.lease_renew_secs,
+            ),
+            (
+                "wait_hold_secs",
+                self.wait_hold_secs,
+                defaults.wait_hold_secs,
+            ),
         ] {
-            anyhow::ensure!((1..=maximum).contains(&value), "subagents.{name} must be between 1 and {maximum}");
+            anyhow::ensure!(
+                (1..=maximum).contains(&value),
+                "subagents.{name} must be between 1 and {maximum}"
+            );
         }
         anyhow::ensure!(
             self.lease_renew_secs < self.lease_secs,
@@ -244,13 +282,6 @@ pub struct AuthProfileConfig {
     pub listen_address: String,
     #[serde(default)]
     pub public_origin: Option<String>,
-}
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum AuthMode {
-    #[default]
-    TeamEnforced,
-    LocalDevSingleUser,
 }
 impl AuthProfileConfig {
     pub fn local_dev() -> Self {
@@ -375,23 +406,6 @@ pub struct MobileHttpProfileConfig {
     #[serde(default = "mobile_shutdown_grace")]
     pub shutdown_grace_seconds: u64,
 }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct LocalWorkbenchProfileConfig {
-    #[serde(default)]
-    pub enabled: bool,
-    pub listen_address: String,
-    #[serde(default)]
-    pub allowed_origins: Vec<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub static_dir: Option<String>,
-    #[serde(default = "default_workbench_max_sse_connections")]
-    pub max_sse_connections: usize,
-}
-
-fn default_workbench_max_sse_connections() -> usize {
-    8
-}
 
 fn is_symlink_or_reparse_metadata(metadata: &fs::Metadata) -> bool {
     if metadata.file_type().is_symlink() {
@@ -406,63 +420,6 @@ fn is_symlink_or_reparse_metadata(metadata: &fs::Metadata) -> bool {
         }
     }
     false
-}
-
-fn path_contains_sensitive_static_component(path: &Path) -> bool {
-    for component in path.components() {
-        if let std::path::Component::Normal(segment) = component {
-            let lowered = segment.to_string_lossy().to_ascii_lowercase();
-            let cleaned = lowered
-                .split(':')
-                .next()
-                .unwrap_or(&lowered)
-                .trim_end_matches(['.', ' ']);
-            if matches!(cleaned, ".zen-agent" | ".git" | ".ssh") {
-                return true;
-            }
-        }
-    }
-    zen_agent_domain::is_sensitive_workspace_path(&path.to_string_lossy())
-}
-
-fn validate_local_workbench_static_dir_syntax(raw: &str) -> anyhow::Result<()> {
-    const MAX_STATIC_DIR_BYTES: usize = 512;
-    if raw.is_empty()
-        || raw.len() > MAX_STATIC_DIR_BYTES
-        || raw.trim().is_empty()
-        || raw.trim() != raw
-        || raw.chars().any(|ch| ch.is_control())
-    {
-        anyhow::bail!("workbench.invalid_static_dir");
-    }
-    if raw.starts_with("\\\\") || raw.starts_with("//") {
-        anyhow::bail!("workbench.invalid_static_dir");
-    }
-    let raw_path = Path::new(raw);
-    if !raw_path.is_absolute() && (raw.contains('\\') || raw.contains(':')) {
-        anyhow::bail!("workbench.invalid_static_dir");
-    }
-    for component in raw_path.components() {
-        if matches!(component, std::path::Component::ParentDir) {
-            anyhow::bail!("workbench.invalid_static_dir");
-        }
-        if let std::path::Component::Prefix(prefix) = component {
-            if !raw_path.is_absolute()
-                || matches!(
-                    prefix.kind(),
-                    std::path::Prefix::UNC(..)
-                        | std::path::Prefix::VerbatimUNC(..)
-                        | std::path::Prefix::DeviceNS(..)
-                )
-            {
-                anyhow::bail!("workbench.invalid_static_dir");
-            }
-        }
-    }
-    if path_contains_sensitive_static_component(raw_path) {
-        anyhow::bail!("workbench.invalid_static_dir");
-    }
-    Ok(())
 }
 
 /// Fail-closed validation and canonicalization of `[local_workbench].static_dir`.
@@ -548,13 +505,11 @@ pub fn validate_local_workbench_profile(
     mobile_http_listen_address: Option<std::net::SocketAddr>,
     profile_dir: Option<&Path>,
 ) -> anyhow::Result<(std::net::SocketAddr, Vec<String>, Option<PathBuf>)> {
-    let listen_address: std::net::SocketAddr = configured
-        .listen_address
-        .parse()
-        .map_err(|_| anyhow::anyhow!("workbench.non_loopback_listen_forbidden"))?;
-    if !listen_address.ip().is_loopback() {
-        anyhow::bail!("workbench.non_loopback_listen_forbidden");
-    }
+    let (listen_address, allowed_origins) = validate_local_workbench_profile_syntax(
+        configured,
+        bind_address,
+        mobile_http_listen_address,
+    )?;
     let static_dir = match configured.static_dir.as_deref() {
         Some(raw) => match profile_dir {
             Some(dir) => Some(validate_local_workbench_static_dir(raw, dir)?),
@@ -565,88 +520,7 @@ pub fn validate_local_workbench_profile(
         },
         None => None,
     };
-    if configured.allowed_origins.len() > 16
-        || (configured.allowed_origins.is_empty() && configured.static_dir.is_none())
-    {
-        anyhow::bail!("workbench.invalid_allowed_origin");
-    }
-    if !(1..=16).contains(&configured.max_sse_connections) {
-        anyhow::bail!("workbench.invalid_sse_limit");
-    }
-    let mut allowed_origins = Vec::new();
-    for raw in &configured.allowed_origins {
-        let origin = validate_local_workbench_origin(raw)?;
-        if !allowed_origins.contains(&origin) {
-            allowed_origins.push(origin);
-        }
-    }
-    let port = listen_address.port();
-    if port != 0
-        && (bind_address.is_some_and(|address| address.port() == port)
-            || mobile_http_listen_address.is_some_and(|address| address.port() == port))
-    {
-        anyhow::bail!("workbench.listen_address_conflict");
-    }
     Ok((listen_address, allowed_origins, static_dir))
-}
-
-pub fn validate_local_workbench_origin(raw: &str) -> anyhow::Result<String> {
-    const MAX_ORIGIN_BYTES: usize = 512;
-    if raw.is_empty()
-        || raw.len() > MAX_ORIGIN_BYTES
-        || raw.trim() != raw
-        || raw.chars().any(|ch| ch.is_control() || ch.is_whitespace())
-        || raw.contains('*')
-        || raw.ends_with('/')
-    {
-        anyhow::bail!("workbench.invalid_allowed_origin");
-    }
-    let Some((_, authority_and_more)) = raw.split_once("://") else {
-        anyhow::bail!("workbench.invalid_allowed_origin");
-    };
-    if authority_and_more.is_empty()
-        || authority_and_more.ends_with(':')
-        || authority_and_more.contains(['/', '\\', '?', '#', '@'])
-    {
-        anyhow::bail!("workbench.invalid_allowed_origin");
-    }
-    let url =
-        url::Url::parse(raw).map_err(|_| anyhow::anyhow!("workbench.invalid_allowed_origin"))?;
-    let scheme = url.scheme();
-    if !matches!(scheme, "http" | "https" | "tauri" | "app")
-        || !url.username().is_empty()
-        || url.password().is_some()
-        || url.query().is_some()
-        || url.fragment().is_some()
-        || !(url.path().is_empty() || url.path() == "/")
-    {
-        anyhow::bail!("workbench.invalid_allowed_origin");
-    }
-    if url.port() == Some(0) {
-        anyhow::bail!("workbench.invalid_allowed_origin");
-    }
-    let Some(host) = url.host_str() else {
-        anyhow::bail!("workbench.invalid_allowed_origin");
-    };
-    if matches!(scheme, "http" | "https") {
-        if !matches!(host, "localhost" | "127.0.0.1" | "[::1]") {
-            anyhow::bail!("workbench.invalid_allowed_origin");
-        }
-    } else if host.is_empty()
-        || host.starts_with('.')
-        || host.ends_with('.')
-        || !host
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'.'))
-    {
-        anyhow::bail!("workbench.invalid_allowed_origin");
-    }
-    let mut origin = format!("{scheme}://{host}");
-    if let Some(port) = url.port() {
-        origin.push(':');
-        origin.push_str(&port.to_string());
-    }
-    Ok(origin)
 }
 
 fn mobile_shutdown_grace() -> u64 {
@@ -914,7 +788,10 @@ impl WebRetrievalProfileConfig {
                 "web.configuration_invalid"
             );
             if let Some(reference) = &route.brave_credential_ref {
-                anyhow::ensure!(reference != &self.credential_ref, "web.credential_reference_conflict");
+                anyhow::ensure!(
+                    reference != &self.credential_ref,
+                    "web.credential_reference_conflict"
+                );
                 zen_agent_domain::CredentialReference::new(reference)
                     .map_err(|_| anyhow::anyhow!("web.configuration_invalid"))?;
             }
@@ -1128,10 +1005,16 @@ impl ServiceProfileConfig {
         if let Some(config) = &self.subagents {
             config.validate_research(self.web_retrieval.as_ref().is_some_and(|web| web.enabled))?;
             if config.research_enabled {
-                anyhow::ensure!(self.web_retrieval.as_ref().is_some_and(|web| {
-                    web.provider == "tavily"
-                        && web.search_routing.as_ref().is_none_or(|route| !route.uses_brave())
-                }), "research subagents require fixed Tavily routing");
+                anyhow::ensure!(
+                    self.web_retrieval.as_ref().is_some_and(|web| {
+                        web.provider == "tavily"
+                            && web
+                                .search_routing
+                                .as_ref()
+                                .is_none_or(|route| !route.uses_brave())
+                    }),
+                    "research subagents require fixed Tavily routing"
+                );
             }
         }
         if let Some(auth) = &self.auth {
@@ -2292,13 +2175,11 @@ mod auth_origin_tests {
 }"#,
         )
         .expect("parse profile");
-        assert!(
-            bad_profile
-                .validate_security()
-                .unwrap_err()
-                .to_string()
-                .contains("workbench.non_loopback_listen_forbidden")
-        );
+        assert!(bad_profile
+            .validate_security()
+            .unwrap_err()
+            .to_string()
+            .contains("workbench.non_loopback_listen_forbidden"));
     }
 
     #[test]
@@ -2320,13 +2201,9 @@ mod auth_origin_tests {
             static_dir: None,
             max_sse_connections: 8,
         };
-        let err = validate_local_workbench_profile(
-            &no_static_no_origins,
-            None,
-            None,
-            Some(&profile_dir),
-        )
-        .unwrap_err();
+        let err =
+            validate_local_workbench_profile(&no_static_no_origins, None, None, Some(&profile_dir))
+                .unwrap_err();
         assert!(
             err.to_string().contains("workbench.invalid_allowed_origin"),
             "unexpected error: {err}"
@@ -2340,12 +2217,8 @@ mod auth_origin_tests {
             static_dir: Some("./workbench-web".to_owned()),
             max_sse_connections: 8,
         };
-        let (addr, origins, resolved_static) = validate_local_workbench_profile(
-            &valid_relative,
-            None,
-            None,
-            Some(&profile_dir),
-        )?;
+        let (addr, origins, resolved_static) =
+            validate_local_workbench_profile(&valid_relative, None, None, Some(&profile_dir))?;
         assert_eq!(addr, "127.0.0.1:0".parse::<std::net::SocketAddr>()?);
         assert!(origins.is_empty());
         assert_eq!(resolved_static, Some(std::fs::canonicalize(&web_dir)?));

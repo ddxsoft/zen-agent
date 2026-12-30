@@ -43,6 +43,7 @@ pub use auth::{
 pub use autonomy::*;
 pub use call::*;
 pub use channel::*;
+pub use chat_session::WebResearchCommand;
 pub use chat_session::{
     format_skill_status, parse_skill_directive, ActiveSkillSet, ChatEventLoopBatch,
     ChatEventLoopConfig, ChatEventLoopNotice, ChatEventMode, ChatEventWatcher, ChatSessionDriver,
@@ -52,7 +53,8 @@ pub use chat_session::{
 pub use compatibility::*;
 pub use config::{
     default_profile_dir, load_client_profile_config, resolve_service_endpoint, service_endpoint,
-    service_endpoint_with_profile, ClientProfileConfig, LocalProfileLayout,
+    service_endpoint_with_profile, validate_local_workbench_profile,
+    validate_local_workbench_static_dir, ClientProfileConfig, LocalProfileLayout,
     DEFAULT_SERVICE_ENDPOINT,
 };
 pub use connect::{connect_channel, connect_channel_lazy, map_status};
@@ -66,14 +68,12 @@ pub use knowledge::*;
 pub use mcp::*;
 pub use memory::*;
 pub use ops_metrics::*;
-pub use zen_agent_domain::{OpsMetricsFilter, OpsMetricsReport};
 pub use probe::probe_service;
 pub use profile::*;
 pub use program::*;
 pub use provider::*;
 pub use scheduler::*;
 pub use session::*;
-pub use chat_session::WebResearchCommand;
 pub use skill::*;
 pub use skill_client::SkillClient;
 pub use skill_effectiveness::*;
@@ -82,6 +82,7 @@ pub use snapshots::*;
 pub use stewardship::*;
 pub use task::*;
 pub use util::{non_empty, non_zero, non_zero_i64};
+pub use zen_agent_domain::{OpsMetricsFilter, OpsMetricsReport};
 
 use std::time::Duration;
 

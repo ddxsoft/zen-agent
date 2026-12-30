@@ -157,7 +157,7 @@ fn assert_retention(model: &CaptureModel, before: usize, state: &str, history: &
 fn v024_t12_mode_pressure_restart_matrix() -> Result<()> {
     in_runtime(|| async {
         for mode in [Mode::Default, Mode::Bounded, Mode::Legacy, Mode::Shadow] {
-            for max in [None, Some(6000)] {
+            for max in [None, Some(9000)] {
                 let dir = tempfile::tempdir()?;
                 let store = SqliteRuntimeStateStore::connect_v0200_fenced(
                     &dir.path().join("state.db"),

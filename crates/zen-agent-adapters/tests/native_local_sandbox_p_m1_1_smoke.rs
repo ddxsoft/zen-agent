@@ -4,7 +4,7 @@ use std::time::Duration;
 use sha2::{Digest, Sha256};
 use zen_agent_adapters::{
     current_host_native_backend, default_native_shell_executable, inspect_native_resource_identity,
-    NativeLocalSandboxConfig, NativeLocalSandboxRuntime,
+    normalize_native_display_path, NativeLocalSandboxConfig, NativeLocalSandboxRuntime,
 };
 use zen_agent_core::personal_profile::{
     initialize_personal_profile, load_personal_service_profile_config,
@@ -57,16 +57,16 @@ fn build_native_plan_with_stdin(
     let shell_canon = std::fs::canonicalize(default_native_shell_executable()).unwrap();
 
     let auth_binding = ResourceBinding::new(
-        auth_canon.to_string_lossy().into_owned(),
+        normalize_native_display_path(&auth_canon),
         inspect_native_resource_identity(&auth_canon, backend).unwrap(),
     )
     .unwrap();
     let work_binding = ResourceBinding::new(
-        work_canon.to_string_lossy().into_owned(),
+        normalize_native_display_path(&work_canon),
         inspect_native_resource_identity(&work_canon, backend).unwrap(),
     )
     .unwrap();
-    let exec_display = shell_canon.to_string_lossy().into_owned();
+    let exec_display = normalize_native_display_path(&shell_canon);
     let exec_binding = ResourceBinding::new(
         exec_display.clone(),
         inspect_native_resource_identity(&shell_canon, backend).unwrap(),

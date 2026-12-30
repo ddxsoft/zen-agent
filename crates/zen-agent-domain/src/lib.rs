@@ -44,6 +44,7 @@ pub use team_management::*;
 mod knowledge;
 mod learning;
 mod llm;
+mod local_workbench;
 mod maintenance_job;
 mod managed_runtime;
 mod mcp;
@@ -66,12 +67,12 @@ mod retrieval_text;
 pub use retrieval_owner::RetrievalOwner;
 pub use retrieval_query::*;
 pub use retrieval_text::*;
+pub mod execpolicy;
 mod readonly_git_protocol;
 mod runtime_event;
 mod sandbox;
 mod sandbox_plan;
 mod sandbox_runtime;
-pub mod execpolicy;
 pub use execpolicy::*;
 pub mod shell_cwd;
 pub use shell_cwd::*;
@@ -91,9 +92,9 @@ mod skill_name;
 pub mod skill_render;
 pub mod skill_safety;
 pub use skill_name::{SkillName, SkillNameError, MAX_SKILL_NAME_BYTES};
+mod delegation;
 mod stewardship;
 mod subagent;
-mod delegation;
 mod task;
 mod task_event;
 mod tool_call;
@@ -130,8 +131,7 @@ pub use session_skill::{
     DEFAULT_SKILL_ATTACHMENT_PROPOSAL_TTL_SECONDS, MAX_ACTIVE_SESSION_SKILLS,
     MAX_PENDING_SKILL_PROPOSALS_PER_SESSION, MAX_SESSION_SKILL_IDENTITY_BYTES,
     MAX_SESSION_SKILL_NAME_BYTES, MAX_SESSION_SKILL_REASON_CODES,
-    MAX_SESSION_SKILL_REASON_CODE_BYTES, MAX_SESSION_SKILL_REVISION,
-    MAX_SESSION_SKILL_STAGE_BYTES,
+    MAX_SESSION_SKILL_REASON_CODE_BYTES, MAX_SESSION_SKILL_REVISION, MAX_SESSION_SKILL_STAGE_BYTES,
 };
 
 pub use approval::{
@@ -150,10 +150,10 @@ pub use approval_lifecycle::{
     AuditBreakerIncidentId, AuditBreakerIncidentRecord, AuditIncidentState, ExecutionAuditEventId,
     ExecutionAuditState, ExecutionEffectKind, ExecutionIntentRecord, RedactedApprovalSummary,
     ScopedApprovalRequestId, ScopedApprovalRequestRecord, TrustedSessionApprovalBinding,
-    APPROVAL_AUTHORITY_RUNTIME_EPOCH,
-    APPROVAL_AUTHORITY_SCHEMA_REVISION, MAX_APPROVAL_ACTOR_BYTES, MAX_APPROVAL_IDENTITY_BYTES,
-    MAX_APPROVAL_NOTE_BYTES, MAX_APPROVAL_PRESENTATION_BYTES, MAX_APPROVAL_REASON_CODES,
-    MAX_APPROVAL_REASON_CODE_BYTES, MAX_APPROVAL_SUMMARY_FIELD_BYTES, MAX_APPROVAL_TOOL_NAME_BYTES,
+    APPROVAL_AUTHORITY_RUNTIME_EPOCH, APPROVAL_AUTHORITY_SCHEMA_REVISION, MAX_APPROVAL_ACTOR_BYTES,
+    MAX_APPROVAL_IDENTITY_BYTES, MAX_APPROVAL_NOTE_BYTES, MAX_APPROVAL_PRESENTATION_BYTES,
+    MAX_APPROVAL_REASON_CODES, MAX_APPROVAL_REASON_CODE_BYTES, MAX_APPROVAL_SUMMARY_FIELD_BYTES,
+    MAX_APPROVAL_TOOL_NAME_BYTES,
 };
 pub use autonomy::{
     AutonomyActionKind, AutonomyAuditEvent, AutonomyAuditEventId, AutonomyAuditEventKind,
@@ -316,28 +316,32 @@ pub use credential::{
     CredentialAuditEvent, CredentialId, CredentialKind, CredentialRedactionPolicy,
     CredentialReference, CredentialScope, CredentialSource, CredentialState,
 };
+pub use delegation::{
+    DelegatedCredentialState, DelegatedResearchScope, DelegationRootState, ResearchBudget,
+    ResumeRequestState,
+};
 pub use ecosystem::{
     EcosystemReasonCode, EcosystemReasonMapping, EcosystemRollbackPosture, EcosystemSourceKind,
     EcosystemSourceSnapshot, EcosystemSourceState, EcosystemToolSnapshot, EcosystemToolVisibility,
     LocalEcosystemSnapshot,
 };
 pub use extensions::{
-    is_valid_skill_reference_path, MAX_SKILL_REFERENCE_PATH_BYTES,
-    ExecutableSourceLifecycleAction, ExecutableSourceLifecycleEvidence,
-    ExecutableSourceLifecycleReasonCode, ExecutableSourceLifecycleSnapshot, ExtensionAccessMode,
-    GatewayDescriptor, InstallReviewDecision, LocalExecutableEntrypointRef,
-    LocalExecutableSourceSnapshot, LocalExecutableToolManifestSnapshot, PluginDescriptor,
-    RemoteCatalogEntryKind, RemoteCatalogEntryManifestSnapshot, RemoteCatalogEntryState,
-    RemoteRegistryInstallReviewRecord, RemoteRegistryReasonCode, RemoteRegistryRefreshEvidence,
-    RemoteRegistrySourceConfig, RemoteRegistrySourceSpec, RemoteRegistryStagedInstallProposal,
-    RemoteRegistryTransport, SkillAuthoringDiagnosticIssue, SkillAuthoringDiagnosticReasonCode,
+    is_valid_skill_reference_path, ExecutableSourceLifecycleAction,
+    ExecutableSourceLifecycleEvidence, ExecutableSourceLifecycleReasonCode,
+    ExecutableSourceLifecycleSnapshot, ExtensionAccessMode, GatewayDescriptor,
+    InstallReviewDecision, LocalExecutableEntrypointRef, LocalExecutableSourceSnapshot,
+    LocalExecutableToolManifestSnapshot, PluginDescriptor, RemoteCatalogEntryKind,
+    RemoteCatalogEntryManifestSnapshot, RemoteCatalogEntryState, RemoteRegistryInstallReviewRecord,
+    RemoteRegistryReasonCode, RemoteRegistryRefreshEvidence, RemoteRegistrySourceConfig,
+    RemoteRegistrySourceSpec, RemoteRegistryStagedInstallProposal, RemoteRegistryTransport,
+    SkillAuthoringDiagnosticIssue, SkillAuthoringDiagnosticReasonCode,
     SkillAuthoringDiagnosticSeverity, SkillAuthoringDiagnosticStatus, SkillAuthoringDiagnostics,
     SkillContextBlock, SkillDescriptor, SkillLinkedFileDescriptor, SkillLinkedFileKind,
     SkillLinkedFileScanState, SkillPackageConditionSummary, SkillPackageDescriptor,
     SkillPackageFileViewDescriptor, SkillPackageFormat, SkillPackageMetadata,
     SkillPackageReadiness, SkillPackageReadinessReasonCode, SkillPackageRuntimeState,
     SkillPackageScanReport, SkillPackageScanVerdict, SkillPackageSource, SkillPackageSourceKind,
-    SkillPackageStateRecord,
+    SkillPackageStateRecord, MAX_SKILL_REFERENCE_PATH_BYTES,
 };
 pub use external_source_trust::{
     ExternalSourceId, ExternalSourceKind, ExternalSourceTrustPolicy, ExternalSourceTrustPolicyId,
@@ -359,6 +363,11 @@ pub use learning::{
 pub use llm::{
     ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult, ChatModelStreamEvent,
     ModelMessage, ModelMessageRole, ModelToolCall,
+};
+pub use local_workbench::{
+    path_contains_sensitive_static_component, validate_local_workbench_origin,
+    validate_local_workbench_profile_syntax, validate_local_workbench_static_dir_syntax, AuthMode,
+    LocalWorkbenchProfileConfig,
 };
 pub use maintenance_job::{
     MaintenanceClaim, MaintenanceFailure, MaintenanceFailureCode, MaintenanceJobId,
@@ -398,29 +407,29 @@ pub use mcp::{
 pub use memory::{
     derive_memory_deposition_duplicate_key, derive_memory_deposition_duplicate_key_v2,
     derive_memory_deposition_duplicate_key_v3, evaluate_memory_archivist_threshold,
-    memory_vector_source_digest, MemoryArchivistMode, MemoryArchivistPageCommit,
-    MemoryArchivistPageCommitOutcome, MemoryArchivistPageItem, MemoryArchivistPreset,
-    MemoryArchivistProgress, MemoryArchivistThresholdEvaluation, MemoryArchivistThresholdInput,
+    external_scope_matches, memory_vector_source_digest, validate_external_scope,
+    MemoryArchivistMode, MemoryArchivistPageCommit, MemoryArchivistPageCommitOutcome,
+    MemoryArchivistPageItem, MemoryArchivistPreset, MemoryArchivistProgress,
+    MemoryArchivistThresholdEvaluation, MemoryArchivistThresholdInput,
     MemoryArchivistThresholdOutcome, MemoryArchivistThresholds, MemoryArchivistTrigger,
-    MemoryArchivistWindowMetrics, MemoryDepositionAdmission, MemoryDepositionAdmissionReceipt,
-    MemoryDepositionCandidate, MemoryDepositionCandidateId, MemoryDepositionDecision,
-    MemoryDepositionDegradedReason, MemoryDepositionKind, MemoryDepositionPolicy,
-    MemoryDepositionRunId, MemoryDepositionRunSummary, MemoryDepositionSkipReason,
-    MemoryDepositionSource, MemoryDepositionState, MemoryEvidenceChunk, MemoryEvidenceChunkId,
-    MemoryEvidenceIngestBatch, MemoryEvidenceIngestReceipt, MemoryEvidenceLifecycleState,
-    MemoryEvidenceProvenance, MemoryEvidenceQuery, MemoryEvidenceRetrievalScope,
-    MemoryEvidenceReviewState, MemoryEvidenceSourceKind, MemoryEvidenceSourceLink,
-    MemoryFailureCategory, MemoryFtsBackfillStatus, MemoryId, MemoryAuthorityLevel,
-    MemoryImportanceRecord,
-    MemoryImportanceReviewState, MemoryImportanceSignal, MemoryImportanceSource,
-    MemoryImportanceTag, MemoryQualityMetrics, MemoryQualitySnapshot, MemoryRecallAdapterPath,
-    MemoryRecallDegradedReason, MemoryRecallDiagnostics, MemoryRecallExecutionStatus,
-    MemoryRecallOutcome, MemoryRecallQuery, MemoryRecallReason, MemoryRecallResult,
-    MemoryRecallScoreBreakdown, MemoryRecallStateRate, MemoryRecallZeroMatchBucket, MemoryRecord,
-    MemoryRuntimeState, MemoryScope, MemoryVectorCandidate, MemoryVectorIndexScope,
-    MemoryVectorIndexState, MemoryVectorQueryContext, MemoryZeroMatchBucketRate,
-    validate_external_scope, external_scope_matches, MAX_EXTERNAL_SCOPE_BYTES,
-    VectorCandidateReadiness,
+    MemoryArchivistWindowMetrics, MemoryAuthorityLevel, MemoryDepositionAdmission,
+    MemoryDepositionAdmissionReceipt, MemoryDepositionCandidate, MemoryDepositionCandidateId,
+    MemoryDepositionDecision, MemoryDepositionDegradedReason, MemoryDepositionKind,
+    MemoryDepositionPolicy, MemoryDepositionRunId, MemoryDepositionRunSummary,
+    MemoryDepositionSkipReason, MemoryDepositionSource, MemoryDepositionState, MemoryEvidenceChunk,
+    MemoryEvidenceChunkId, MemoryEvidenceIngestBatch, MemoryEvidenceIngestReceipt,
+    MemoryEvidenceLifecycleState, MemoryEvidenceProvenance, MemoryEvidenceQuery,
+    MemoryEvidenceRetrievalScope, MemoryEvidenceReviewState, MemoryEvidenceSourceKind,
+    MemoryEvidenceSourceLink, MemoryFailureCategory, MemoryFtsBackfillStatus, MemoryId,
+    MemoryImportanceRecord, MemoryImportanceReviewState, MemoryImportanceSignal,
+    MemoryImportanceSource, MemoryImportanceTag, MemoryQualityMetrics, MemoryQualitySnapshot,
+    MemoryRecallAdapterPath, MemoryRecallDegradedReason, MemoryRecallDiagnostics,
+    MemoryRecallExecutionStatus, MemoryRecallOutcome, MemoryRecallQuery, MemoryRecallReason,
+    MemoryRecallResult, MemoryRecallScoreBreakdown, MemoryRecallStateRate,
+    MemoryRecallZeroMatchBucket, MemoryRecord, MemoryRuntimeState, MemoryScope,
+    MemoryVectorCandidate, MemoryVectorIndexScope, MemoryVectorIndexState,
+    MemoryVectorQueryContext, MemoryZeroMatchBucketRate, VectorCandidateReadiness,
+    MAX_EXTERNAL_SCOPE_BYTES,
 };
 pub use memory_recall::{
     MemoryIdentity, RecallCandidate, RecallCandidateBoosts, RecallChannel, RecallChannelBatch,
@@ -437,6 +446,11 @@ pub use memory_recall::{
 pub use model_reliability::{
     classify_recovery, deterministic_retry_delay_ms, ModelAttemptIdentity, ModelOutputEvidence,
     ModelReliabilityPolicy, RecoveryDisposition,
+};
+pub use ops_metrics::{
+    AutonomyMetrics, HumanInteractionMetrics, LlmUsageMetrics, ManagedProgramMetrics,
+    OpsMetricsFilter, OpsMetricsReport, PauseReasonBreakdown, ProviderModelUsageSummary,
+    SkillVersionAttributionSummary, OPS_METRICS_SCHEMA_VERSION,
 };
 pub use policy::{
     ApprovalSemantics, PolicyDecision, PolicyDecisionOutcome, PromptGuardReasonCode,
@@ -457,19 +471,14 @@ pub use policy_tool_workspace::{
 pub use profile::{
     ProfileFact, ProfileFactId, ProfileFactKind, ProfileFactScope, ProfileFactState,
 };
-pub use ops_metrics::{
-    AutonomyMetrics, HumanInteractionMetrics, LlmUsageMetrics, ManagedProgramMetrics,
-    OpsMetricsFilter, OpsMetricsReport, PauseReasonBreakdown, ProviderModelUsageSummary,
-    SkillVersionAttributionSummary, OPS_METRICS_SCHEMA_VERSION,
-};
 pub use program::{
     PreConfirmLinkSpec, ProgramAsyncWakeupMode, ProgramContractSpec, ProgramEnvelopeMode,
     ProgramOutcome, ProgramRegistration, ProgramRegistryDiagnostic, ProgramRegistrySnapshot,
-    ProgramSubcommandClass, ProgramTraceEnvSpec, ProgramWriteLockScope,
-    DEFAULT_ACTION_ID_DOMAIN, DEFAULT_ACTIVE_LINK_DIR, DEFAULT_MAX_AUTO_RESUME_PER_SESSION,
-    DEFAULT_MAX_CONCURRENT_WRITES, DEFAULT_PENDING_LINK_DIR,
-    DEFAULT_PROGRAM_OUTPUT_INLINE_BUDGET_BYTES, DEFAULT_PROGRAM_OUTPUT_OFFLOAD_MAX_BYTES,
-    MAX_AUTO_RESUME_PER_SESSION, MAX_CONCURRENT_WRITES, SHELL_OFFLOAD_OUTPUT_MAX_BYTES,
+    ProgramSubcommandClass, ProgramTraceEnvSpec, ProgramWriteLockScope, DEFAULT_ACTION_ID_DOMAIN,
+    DEFAULT_ACTIVE_LINK_DIR, DEFAULT_MAX_AUTO_RESUME_PER_SESSION, DEFAULT_MAX_CONCURRENT_WRITES,
+    DEFAULT_PENDING_LINK_DIR, DEFAULT_PROGRAM_OUTPUT_INLINE_BUDGET_BYTES,
+    DEFAULT_PROGRAM_OUTPUT_OFFLOAD_MAX_BYTES, MAX_AUTO_RESUME_PER_SESSION, MAX_CONCURRENT_WRITES,
+    SHELL_OFFLOAD_OUTPUT_MAX_BYTES,
 };
 pub use program_run::*;
 pub use provider_error::NormalizedProviderError;
@@ -501,12 +510,12 @@ pub use runtime_event::{
     ProviderCostEstimatedPayload, ProviderErrorClassifiedPayload, ProviderUsageRecordedPayload,
     ReactiveRetryAttemptRecordedPayload, RuntimeEventId, RuntimeEventKind, RuntimeEventRecord,
     SandboxProfileSelectedPayload, SessionInterruptedPayload, SessionResumedPayload,
-    SessionSkillMutationEventPayload, SessionSkillStateRestoredPayload,
-    ShellRunFinishedPayload, ShellRunProgressPayload, ShellRunStartedPayload,
-    SkillContextAttachedPayload, SkillContextSkippedPayload, SkillDiscoveryEventPayload,
-    SkillPromptIndexMeasuredPayload, SkillProposalEventPayload, TaskStateChangedPayload,
-    ToolCallCompletedPayload, ToolCallRequestedPayload, ToolCallStartedPayload,
-    TurnCancelledPayload, UserPromptSubmittedPayload,
+    SessionSkillMutationEventPayload, SessionSkillStateRestoredPayload, ShellRunFinishedPayload,
+    ShellRunProgressPayload, ShellRunStartedPayload, SkillContextAttachedPayload,
+    SkillContextSkippedPayload, SkillDiscoveryEventPayload, SkillPromptIndexMeasuredPayload,
+    SkillProposalEventPayload, TaskStateChangedPayload, ToolCallCompletedPayload,
+    ToolCallRequestedPayload, ToolCallStartedPayload, TurnCancelledPayload,
+    UserPromptSubmittedPayload,
 };
 pub use sandbox::{SandboxCapability, SandboxProfile};
 pub use sandbox_plan::{
@@ -580,10 +589,10 @@ pub use skill_effectiveness::{
 };
 pub use skill_eval::{
     compare_eval_baseline, evaluate_case_assertions, extract_strict_json_object,
-    sanitize_failure_reason, SkillEvalAssertion, SkillEvalAssertionOutcome,
-    SkillEvalBaselineDiff, SkillEvalCaseInput, SkillEvalCaseResult, SkillEvalMode,
-    SkillEvalModelIdentity, SkillEvalReport, SkillEvalSkillSummary, SkillEvalSummary,
-    MAX_SKILL_EVAL_FAILURE_REASON_BYTES, SKILL_EVAL_SCHEMA_VERSION,
+    sanitize_failure_reason, SkillEvalAssertion, SkillEvalAssertionOutcome, SkillEvalBaselineDiff,
+    SkillEvalCaseInput, SkillEvalCaseResult, SkillEvalMode, SkillEvalModelIdentity,
+    SkillEvalReport, SkillEvalSkillSummary, SkillEvalSummary, MAX_SKILL_EVAL_FAILURE_REASON_BYTES,
+    SKILL_EVAL_SCHEMA_VERSION,
 };
 pub use skill_lifecycle::{
     SkillFilesystemProvenance, SkillFilesystemProvenanceKind, SkillLifecycleReadinessReasonCode,
@@ -605,7 +614,6 @@ pub use subagent::{
     SubagentPreset, SubagentResourceLimit, SubagentResult, SubagentState,
     SUBAGENT_PARENT_TOOL_PREFIX, SUBAGENT_READONLY_TOOLS, SUBAGENT_WEB_RESEARCH_TOOLS,
 };
-pub use delegation::{DelegatedCredentialState, DelegatedResearchScope, DelegationRootState, ResearchBudget, ResumeRequestState};
 pub use task::{
     DelegatedTaskPlanDecision, DelegatedTaskPlanId, DelegatedTaskPlanRecord,
     DelegatedTaskPlanState, DelegatedTaskScope, TaskGraphEdge, TaskGraphEdgeId,

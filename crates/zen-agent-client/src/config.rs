@@ -107,6 +107,123 @@ pub fn service_endpoint_with_profile(
     resolve_service_endpoint(explicit, explicit_profile_dir)
 }
 
+fn is_symlink_or_reparse_metadata(metadata: &fs::Metadata) -> bool {
+    if metadata.file_type().is_symlink() {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+        if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return true;
+        }
+    }
+    false
+}
+
+/// Fail-closed validation and canonicalization of `[local_workbench].static_dir`
+/// for client/CLI offline checks without pulling `zen-agent-core`.
+pub fn validate_local_workbench_static_dir(
+    raw: &str,
+    profile_dir: &Path,
+) -> anyhow::Result<PathBuf> {
+    zen_agent_domain::validate_local_workbench_static_dir_syntax(raw)?;
+    let raw_path = Path::new(raw);
+    let candidate = if raw_path.is_absolute() {
+        let mut cursor = PathBuf::new();
+        for component in raw_path.components() {
+            cursor.push(component.as_os_str());
+            if matches!(component, std::path::Component::Normal(_)) {
+                #[cfg(target_os = "macos")]
+                if cursor == Path::new("/var") || cursor == Path::new("/tmp") {
+                    continue;
+                }
+                let meta = fs::symlink_metadata(&cursor)
+                    .map_err(|_| anyhow::anyhow!("workbench.invalid_static_dir"))?;
+                if is_symlink_or_reparse_metadata(&meta) {
+                    anyhow::bail!("workbench.invalid_static_dir");
+                }
+            }
+        }
+        raw_path.to_path_buf()
+    } else {
+        let canonical_profile_dir = fs::canonicalize(profile_dir)
+            .map_err(|_| anyhow::anyhow!("workbench.invalid_static_dir"))?;
+        let base = canonical_profile_dir
+            .parent()
+            .ok_or_else(|| anyhow::anyhow!("workbench.invalid_static_dir"))?;
+        let mut cursor = base.to_path_buf();
+        for component in raw_path.components() {
+            match component {
+                std::path::Component::CurDir => {}
+                std::path::Component::Normal(seg) => {
+                    cursor.push(seg);
+                    let meta = fs::symlink_metadata(&cursor)
+                        .map_err(|_| anyhow::anyhow!("workbench.invalid_static_dir"))?;
+                    if is_symlink_or_reparse_metadata(&meta) {
+                        anyhow::bail!("workbench.invalid_static_dir");
+                    }
+                }
+                _ => anyhow::bail!("workbench.invalid_static_dir"),
+            }
+        }
+        cursor
+    };
+
+    let dir_meta = fs::symlink_metadata(&candidate)
+        .map_err(|_| anyhow::anyhow!("workbench.invalid_static_dir"))?;
+    if is_symlink_or_reparse_metadata(&dir_meta) || !dir_meta.is_dir() {
+        anyhow::bail!("workbench.invalid_static_dir");
+    }
+    let canonical = fs::canonicalize(&candidate)
+        .map_err(|_| anyhow::anyhow!("workbench.invalid_static_dir"))?;
+    if zen_agent_domain::path_contains_sensitive_static_component(&canonical) {
+        anyhow::bail!("workbench.invalid_static_dir");
+    }
+
+    let index_path = canonical.join("index.html");
+    let index_meta = fs::symlink_metadata(&index_path)
+        .map_err(|_| anyhow::anyhow!("workbench.invalid_static_dir"))?;
+    if is_symlink_or_reparse_metadata(&index_meta) || !index_meta.is_file() {
+        anyhow::bail!("workbench.invalid_static_dir");
+    }
+    let canonical_index = fs::canonicalize(&index_path)
+        .map_err(|_| anyhow::anyhow!("workbench.invalid_static_dir"))?;
+    if !canonical_index.starts_with(&canonical) {
+        anyhow::bail!("workbench.invalid_static_dir");
+    }
+
+    Ok(canonical)
+}
+
+/// Shared fail-closed validation for `[local_workbench]` in CLI offline diagnostics
+/// without pulling `zen-agent-core`.
+pub fn validate_local_workbench_profile(
+    configured: &zen_agent_domain::LocalWorkbenchProfileConfig,
+    bind_address: Option<std::net::SocketAddr>,
+    mobile_http_listen_address: Option<std::net::SocketAddr>,
+    profile_dir: Option<&Path>,
+) -> anyhow::Result<(std::net::SocketAddr, Vec<String>, Option<PathBuf>)> {
+    let (listen_address, allowed_origins) =
+        zen_agent_domain::validate_local_workbench_profile_syntax(
+            configured,
+            bind_address,
+            mobile_http_listen_address,
+        )?;
+    let static_dir = match configured.static_dir.as_deref() {
+        Some(raw) => match profile_dir {
+            Some(dir) => Some(validate_local_workbench_static_dir(raw, dir)?),
+            None => {
+                zen_agent_domain::validate_local_workbench_static_dir_syntax(raw)?;
+                None
+            }
+        },
+        None => None,
+    };
+    Ok((listen_address, allowed_origins, static_dir))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

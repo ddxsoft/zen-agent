@@ -37,17 +37,17 @@ struct WorkbenchProfileSnippet {
     #[serde(default)]
     mobile_http: Option<WorkbenchMobileSnippet>,
     #[serde(default)]
-    local_workbench: Option<zen_agent_core::LocalWorkbenchProfileConfig>,
+    local_workbench: Option<zen_agent_domain::LocalWorkbenchProfileConfig>,
 }
 
-fn default_auth_mode() -> zen_agent_core::AuthMode {
-    zen_agent_core::AuthMode::TeamEnforced
+fn default_auth_mode() -> zen_agent_domain::AuthMode {
+    zen_agent_domain::AuthMode::TeamEnforced
 }
 
 #[derive(Debug, serde::Deserialize)]
 struct WorkbenchAuthSnippet {
     #[serde(default = "default_auth_mode")]
-    mode: zen_agent_core::AuthMode,
+    mode: zen_agent_domain::AuthMode,
 }
 
 #[derive(Debug, Default, serde::Deserialize)]
@@ -67,7 +67,9 @@ struct LiveWorkbenchRuntime {
 fn validate_loopback_ui_url(ui_url: &str) -> Result<()> {
     if ui_url.is_empty()
         || ui_url.len() > 256
-        || ui_url.chars().any(|ch| ch.is_control() || ch.is_whitespace())
+        || ui_url
+            .chars()
+            .any(|ch| ch.is_control() || ch.is_whitespace())
         || ui_url.contains(['?', '#', '@', '\\'])
     {
         bail!("workbench.invalid_ui_url");
@@ -302,12 +304,14 @@ fn validate_profile_for_workbench_open(profile_dir: &Path) -> Result<()> {
     if profile
         .auth
         .as_ref()
-        .is_some_and(|a| a.mode == zen_agent_core::AuthMode::TeamEnforced)
+        .is_some_and(|a| a.mode == zen_agent_domain::AuthMode::TeamEnforced)
     {
         bail!("workbench.team_edition_denied");
     }
     let Some(wb) = profile.local_workbench.as_ref().filter(|wb| wb.enabled) else {
-        bail!("workbench.disabled: set local_workbench.enabled=true and static_dir in service.json");
+        bail!(
+            "workbench.disabled: set local_workbench.enabled=true and static_dir in service.json"
+        );
     };
     let bind = profile
         .bind_address
@@ -320,7 +324,7 @@ fn validate_profile_for_workbench_open(profile_dir: &Path) -> Result<()> {
         .and_then(|m| m.listen_address.as_deref())
         .and_then(|raw| raw.parse::<SocketAddr>().ok());
     let (_, _, static_dir) =
-        zen_agent_core::validate_local_workbench_profile(wb, bind, mobile, Some(profile_dir))?;
+        zen_agent_client::validate_local_workbench_profile(wb, bind, mobile, Some(profile_dir))?;
     if static_dir.is_none() {
         bail!("workbench.static_ui_not_configured: set local_workbench.static_dir in service.json");
     }

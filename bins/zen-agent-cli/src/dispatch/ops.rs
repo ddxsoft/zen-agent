@@ -206,15 +206,15 @@ pub(crate) async fn dispatch_local(
     command: OpsCommand,
 ) -> CommandResult {
     match command {
-        OpsCommand::Execpolicy { command: OpsExecpolicyCommand::Inspect { json } } => {
-            dispatch_execpolicy_inspect(profile_dir, json)
-        }
-        OpsCommand::Workbench { command: OpsWorkbenchCommand::Status { json } } => {
-            dispatch_workbench_status(profile_dir, json)
-        }
-        OpsCommand::Workbench { command: OpsWorkbenchCommand::Open { no_browser } } => {
-            dispatch_workbench_open(profile_dir.to_path_buf(), endpoint, no_browser).await
-        }
+        OpsCommand::Execpolicy {
+            command: OpsExecpolicyCommand::Inspect { json },
+        } => dispatch_execpolicy_inspect(profile_dir, json),
+        OpsCommand::Workbench {
+            command: OpsWorkbenchCommand::Status { json },
+        } => dispatch_workbench_status(profile_dir, json),
+        OpsCommand::Workbench {
+            command: OpsWorkbenchCommand::Open { no_browser },
+        } => dispatch_workbench_open(profile_dir.to_path_buf(), endpoint, no_browser).await,
         _ => unreachable!("dispatch_local only handles offline ops commands"),
     }
 }
@@ -278,17 +278,17 @@ struct LocalWorkbenchServiceProfile {
     #[serde(default)]
     mobile_http: Option<LocalMobileHttpProfile>,
     #[serde(default)]
-    local_workbench: Option<zen_agent_core::LocalWorkbenchProfileConfig>,
+    local_workbench: Option<zen_agent_domain::LocalWorkbenchProfileConfig>,
 }
 
-fn default_workbench_auth_mode() -> zen_agent_core::AuthMode {
-    zen_agent_core::AuthMode::TeamEnforced
+fn default_workbench_auth_mode() -> zen_agent_domain::AuthMode {
+    zen_agent_domain::AuthMode::TeamEnforced
 }
 
 #[derive(Debug, serde::Deserialize)]
 struct LocalWorkbenchAuthProfile {
     #[serde(default = "default_workbench_auth_mode")]
-    mode: zen_agent_core::AuthMode,
+    mode: zen_agent_domain::AuthMode,
 }
 
 #[derive(Debug, Default, serde::Deserialize)]
@@ -411,10 +411,11 @@ fn parse_workbench_runtime_document(
 ) -> std::result::Result<ParsedWorkbenchRuntime, &'static str> {
     let value: serde_json::Value =
         serde_json::from_slice(bytes).map_err(|_| "workbench.runtime_file_invalid")?;
-    let object = value
-        .as_object()
-        .ok_or("workbench.runtime_file_invalid")?;
-    match object.get("schema_version").and_then(serde_json::Value::as_str) {
+    let object = value.as_object().ok_or("workbench.runtime_file_invalid")?;
+    match object
+        .get("schema_version")
+        .and_then(serde_json::Value::as_str)
+    {
         Some("zen.workbench.runtime/v1") => {}
         _ => return Err("workbench.runtime_schema_unsupported"),
     }
@@ -471,10 +472,8 @@ fn parse_workbench_runtime_document(
     }
     let mut allowed_origins = Vec::with_capacity(raw_origins.len());
     for origin in raw_origins {
-        let raw = origin
-            .as_str()
-            .ok_or("workbench.runtime_file_invalid")?;
-        let normalized = zen_agent_core::validate_local_workbench_origin(raw)
+        let raw = origin.as_str().ok_or("workbench.runtime_file_invalid")?;
+        let normalized = zen_agent_domain::validate_local_workbench_origin(raw)
             .map_err(|_| "workbench.runtime_file_invalid")?;
         if !allowed_origins.contains(&normalized) {
             allowed_origins.push(normalized);
@@ -553,7 +552,7 @@ fn inspect_workbench_status(profile_dir: &Path) -> WorkbenchStatusReport {
                     if profile
                         .auth
                         .as_ref()
-                        .is_some_and(|auth| auth.mode == zen_agent_core::AuthMode::TeamEnforced)
+                        .is_some_and(|auth| auth.mode == zen_agent_domain::AuthMode::TeamEnforced)
                     {
                         report
                             .diagnostics
@@ -577,10 +576,7 @@ fn inspect_workbench_status(profile_dir: &Path) -> WorkbenchStatusReport {
                                 .expect("default service bind address"),
                         ),
                     };
-                    let mobile = match profile
-                        .mobile_http
-                        .as_ref()
-                        .filter(|mobile| mobile.enabled)
+                    let mobile = match profile.mobile_http.as_ref().filter(|mobile| mobile.enabled)
                     {
                         Some(mobile) => match mobile.listen_address.as_deref() {
                             Some(raw) => match raw.parse::<SocketAddr>() {
@@ -604,7 +600,7 @@ fn inspect_workbench_status(profile_dir: &Path) -> WorkbenchStatusReport {
                         None => None,
                     };
                     if config_parse_ok {
-                        match zen_agent_core::validate_local_workbench_profile(
+                        match zen_agent_client::validate_local_workbench_profile(
                             config,
                             bind,
                             mobile,
@@ -613,13 +609,11 @@ fn inspect_workbench_status(profile_dir: &Path) -> WorkbenchStatusReport {
                             Ok((address, origins, static_dir)) => {
                                 report.listen_address = Some(address.to_string());
                                 report.allowed_origins = origins;
-                                report.base_url = Some(format!(
-                                    "http://{address}/api/workbench/v1"
-                                ));
+                                report.base_url =
+                                    Some(format!("http://{address}/api/workbench/v1"));
                                 report.static_ui_enabled = static_dir.is_some();
-                                report.ui_url = static_dir
-                                    .as_ref()
-                                    .map(|_| format!("http://{address}/"));
+                                report.ui_url =
+                                    static_dir.as_ref().map(|_| format!("http://{address}/"));
                             }
                             Err(error) => report.diagnostics.push(error.to_string()),
                         }
@@ -631,7 +625,7 @@ fn inspect_workbench_status(profile_dir: &Path) -> WorkbenchStatusReport {
                     if let Ok(origins) = config
                         .allowed_origins
                         .iter()
-                        .map(|raw| zen_agent_core::validate_local_workbench_origin(raw))
+                        .map(|raw| zen_agent_domain::validate_local_workbench_origin(raw))
                         .collect::<Result<Vec<_>, _>>()
                     {
                         report.allowed_origins = origins;
@@ -683,8 +677,7 @@ fn inspect_workbench_status(profile_dir: &Path) -> WorkbenchStatusReport {
                             report.pid = Some(parsed.pid);
                             report.pid_alive = workbench_pid_is_alive(parsed.pid);
                             report.running = report.pid_alive;
-                            report.listen_address =
-                                Some(parsed.listen_address.to_string());
+                            report.listen_address = Some(parsed.listen_address.to_string());
                             report.base_url = Some(parsed.base_url);
                             report.static_ui_enabled = parsed.static_ui_enabled;
                             report.ui_url = parsed.ui_url;
@@ -696,9 +689,7 @@ fn inspect_workbench_status(profile_dir: &Path) -> WorkbenchStatusReport {
                 }
                 Err(error) => {
                     let code = match error {
-                        BoundedFileError::Symlink => {
-                            "workbench.runtime_file_symlink_rejected"
-                        }
+                        BoundedFileError::Symlink => "workbench.runtime_file_symlink_rejected",
                         BoundedFileError::NotRegular => "workbench.runtime_file_invalid",
                         BoundedFileError::TooLarge => "workbench.runtime_file_too_large",
                         BoundedFileError::Unreadable => "workbench.runtime_file_unreadable",
@@ -841,10 +832,7 @@ mod workbench_status_tests {
         assert!(human.contains("running=true"), "{human}");
         assert!(human.contains(&format!("pid={pid}")), "{human}");
         assert!(human.contains("pid_alive=true"), "{human}");
-        assert!(
-            human.contains("listen_address=127.0.0.1:43123"),
-            "{human}"
-        );
+        assert!(human.contains("listen_address=127.0.0.1:43123"), "{human}");
         assert!(
             human.contains("base_url=http://127.0.0.1:43123/api/workbench/v1"),
             "{human}"
@@ -855,9 +843,15 @@ mod workbench_status_tests {
         );
         assert!(human.contains("token_present=true"), "{human}");
         #[cfg(unix)]
-        assert!(human.contains("runtime_file_permissions_ok=true"), "{human}");
+        assert!(
+            human.contains("runtime_file_permissions_ok=true"),
+            "{human}"
+        );
         #[cfg(not(unix))]
-        assert!(human.contains("runtime_file_permissions_ok=false"), "{human}");
+        assert!(
+            human.contains("runtime_file_permissions_ok=false"),
+            "{human}"
+        );
         assert!(!human.contains(&token), "{human}");
         assert!(!human.contains("deadbeef"), "{human}");
         assert_eq!(data["configured"], true);
@@ -900,7 +894,9 @@ mod workbench_status_tests {
         assert!(!rendered.contains(&token), "{rendered}");
         assert!(!rendered.contains("deadbeef"), "{rendered}");
         assert!(!rendered.contains("bootstrap_token"), "{rendered}");
-        assert!(!data.to_string().contains(&profile.to_string_lossy().into_owned()));
+        assert!(!data
+            .to_string()
+            .contains(&profile.to_string_lossy().into_owned()));
         Ok(())
     }
 
@@ -947,8 +943,8 @@ mod workbench_status_tests {
     }
 
     #[tokio::test]
-    async fn ops_workbench_status_rejects_oversized_or_symlink_runtime_file(
-    ) -> anyhow::Result<()> {
+    async fn ops_workbench_status_rejects_oversized_or_symlink_runtime_file() -> anyhow::Result<()>
+    {
         let dir = tempfile::tempdir()?;
         let oversized = dir.path().join("oversized-profile");
         std::fs::create_dir_all(oversized.join("runtime"))?;
@@ -968,10 +964,7 @@ mod workbench_status_tests {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(
-                &oversized_path,
-                std::fs::Permissions::from_mode(0o600),
-            )?;
+            std::fs::set_permissions(&oversized_path, std::fs::Permissions::from_mode(0o600))?;
         }
         for json in [false, true] {
             let (_, data, human) = run_status(&oversized, json).await;
@@ -1009,10 +1002,7 @@ mod workbench_status_tests {
                     "started_at": "2026-12-20T11:00:00Z"
                 }))?,
             )?;
-            symlink(
-                &outside,
-                symlinked.join("runtime").join("workbench.json"),
-            )?;
+            symlink(&outside, symlinked.join("runtime").join("workbench.json"))?;
             let (_, data, human) = run_status(&symlinked, true).await;
             assert_eq!(data["token_present"], false);
             assert_eq!(data["running"], false);
@@ -1112,10 +1102,7 @@ mod workbench_status_tests {
         for (index, (config, expected)) in cases.into_iter().enumerate() {
             let profile = dir.path().join(format!("case-{index}"));
             std::fs::create_dir_all(&profile)?;
-            std::fs::write(
-                profile.join("service.json"),
-                serde_json::to_vec(&config)?,
-            )?;
+            std::fs::write(profile.join("service.json"), serde_json::to_vec(&config)?)?;
             let (_, data, human) = run_status(&profile, true).await;
             let diagnostics = data["diagnostics"].as_array().expect("diagnostics");
             assert!(

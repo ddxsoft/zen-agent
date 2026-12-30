@@ -349,8 +349,6 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
     .execute(pool)
     .await?;
 
-    super::subagent_schema::apply(pool).await?;
-
     sqlx::query(
         r#"
         CREATE TABLE IF NOT EXISTS experience_records (
@@ -2266,8 +2264,11 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
 
     super::memory_fts_v2::install(pool).await?;
     // Retire the derived index left by pre-release builds.
-    sqlx::Executor::execute(pool, sqlx::raw_sql("DROP TABLE IF EXISTS memory_fts; DROP TABLE IF EXISTS memory_fts_metadata;"))
-        .await?;
+    sqlx::Executor::execute(
+        pool,
+        sqlx::raw_sql("DROP TABLE IF EXISTS memory_fts; DROP TABLE IF EXISTS memory_fts_metadata;"),
+    )
+    .await?;
     ensure_column(
         pool,
         "memories",
@@ -4174,6 +4175,7 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
     .await?;
 
     super::team_schema::apply_team_schema(pool).await?;
+    super::subagent_schema::apply(pool).await?;
     super::workspace_files::install(pool).await?;
     super::session_workspace::install(pool).await?;
     super::repository::install(pool).await?;
