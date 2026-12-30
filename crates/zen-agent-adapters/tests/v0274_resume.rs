@@ -14,6 +14,10 @@ use zen_agent_ports::{
     TaskDelegationPlanStorePort,
 };
 
+const ATTEMPT: SubagentResourceLimit = SubagentResourceLimit {
+    model_steps: 1, input_tokens: 1000, output_tokens: 250,
+};
+
 async fn root_with_children(
     count: usize,
 ) -> Result<(
@@ -30,6 +34,7 @@ async fn root_with_children(
         .await?;
     store
         .open_research_root(NewResearchRoot {
+            model_profile_id: None,
             parent: request.parent.clone(),
             workspace_id: "workspace".into(),
             project_id: None,
@@ -84,6 +89,89 @@ async fn root_with_children(
         );
     }
     Ok((temporary, store, db, request, children))
+}
+
+#[tokio::test]
+async fn legacy_plans_cannot_target_managed_tasks_or_block_research_merge() -> Result<()> {
+    use zen_agent_domain::{
+        DelegatedTaskPlanId, DelegatedTaskPlanRecord, DelegatedTaskScope, SubagentPreset,
+        TaskGraphPropagationPolicy,
+    };
+
+    let (_dir, store, mut db, request, children) = root_with_children(2).await?;
+    let raw: String = sqlx::query_scalar("SELECT scope_json FROM delegated_task_plans LIMIT 1")
+        .fetch_one(&mut db).await?;
+    let mut scope: DelegatedTaskScope = serde_json::from_str(&raw)?;
+    scope.preset = SubagentPreset::Legacy;
+    scope.allowed_toolsets = vec!["core".into()];
+    scope.allowed_tools.clear();
+    scope.sandbox_capabilities = vec!["workspace_read".into()];
+    scope.approval_posture = "parent_or_stricter".into();
+    scope.budget_cap_units = 1;
+    let draft = |parent| DelegatedTaskPlanRecord::new_draft(
+        DelegatedTaskPlanId(Uuid::new_v4()), parent, scope.clone(),
+        TaskGraphPropagationPolicy::NoAutoCancel, request.now,
+    );
+    let root = request.parent.task_id.clone();
+    let old = draft(root.clone())?;
+    for plan in [old.clone(), draft(children[0].child_id.clone())?] {
+        let error = store.upsert_delegated_task_plan(plan).await.unwrap_err();
+        assert_eq!(error.to_string(), "subagent.not_found_or_forbidden");
+    }
+    // Simulate a legacy draft left on a research root by a previous version.
+    sqlx::query("INSERT INTO delegated_task_plans
+        (plan_id,parent_task_id,scope_json,propagation_policy,state,review_reason,created_at)
+        SELECT ?,parent_task_id,?,'no_auto_cancel','drafted','',created_at
+        FROM delegated_task_plans WHERE request_key IS NOT NULL LIMIT 1")
+        .bind(old.plan_id.0.to_string()).bind(serde_json::to_string(&old.scope)?)
+        .execute(&mut db).await?;
+    let error = store.approve_legacy_plan_atomically(&old.plan_id, "approve".into(), request.now)
+        .await.unwrap_err();
+    assert_eq!(error.to_string(), "subagent.not_found_or_forbidden");
+    for child in children {
+        store.finish_child(&child, ChildTerminal::Failed, request.now).await?;
+    }
+    sqlx::query("UPDATE tasks SET lifecycle_state='COMPLETED' WHERE task_id=?")
+        .bind(root.0.to_string()).execute(&mut db).await?;
+    store.reconcile_children(request.now, true, true, false).await?;
+    let resume = store.claim_research_resume(ClaimResearchResume {
+        worker: Uuid::new_v4(), now: request.now, lease_secs: 30,
+    }).await?.expect("an old legacy draft cannot block a ready merge");
+    let error = store.upsert_delegated_task_plan(draft(resume.task_id)?).await.unwrap_err();
+    assert_eq!(error.to_string(), "subagent.not_found_or_forbidden");
+    Ok(())
+}
+
+#[tokio::test]
+async fn resume_renewal_fences_stale_workers_and_never_extends_the_root() -> Result<()> {
+    let (_dir, store, mut db, request, children) = root_with_children(2).await?;
+    for child in children {
+        store.finish_child(&child, ChildTerminal::Failed, request.now).await?;
+    }
+    sqlx::query("UPDATE tasks SET lifecycle_state='COMPLETED' WHERE task_id=?")
+        .bind(request.parent.task_id.0.to_string()).execute(&mut db).await?;
+    store.reconcile_children(request.now, true, true, false).await?;
+    let lease = store.claim_research_resume(ClaimResearchResume {
+        worker: Uuid::new_v4(), now: request.now, lease_secs: 30,
+    }).await?.unwrap();
+    let key = ResearchRunKey {
+        workspace_id: "workspace".into(), owner_id: lease.owner_id.to_string(),
+        session_id: lease.session_id.0.to_string(), task_id: lease.task_id.0.to_string(),
+        turn_id: lease.turn_id.to_string(), child_authority: None, resume_lease: Some(lease.clone()),
+    };
+    let mut stale = key.clone();
+    stale.resume_lease.as_mut().unwrap().generation += 1;
+    let at = |seconds| request.now + Duration::seconds(seconds);
+    assert!(store.renew_research_resume(&stale, at(15), 30).await?.is_none());
+    let until = store.renew_research_resume(&key, at(15), 30).await?.unwrap();
+    assert_eq!(until, at(45).unix_timestamp() * 1_000_000);
+    store.reconcile_children(at(31), true, true, false).await?;
+    store.start_research_run(&key, at(31)).await?;
+    let cutoff = at(42).unix_timestamp() * 1_000_000;
+    sqlx::query("UPDATE delegation_roots SET deadline_us=?").bind(cutoff).execute(&mut db).await?;
+    assert_eq!(store.renew_research_resume(&key, at(32), 30).await?, Some(cutoff));
+    assert!(store.renew_research_resume(&key, at(42), 30).await?.is_none());
+    Ok(())
 }
 
 #[tokio::test]
@@ -426,22 +514,22 @@ async fn recovery_reuses_the_same_task_until_dispatch_becomes_uncertain() -> Res
     let mut stale = key.clone();
     stale.resume_lease = None;
     assert!(store
-        .commit_parent_research_attempt(&stale, "missing-worker-authority", later)
+        .commit_parent_research_attempt(&stale, "missing-worker-authority", later, "fixture-policy", request.research.as_ref().unwrap(), ATTEMPT)
         .await
         .is_err());
     stale.resume_lease = Some(initial);
     assert!(store
-        .commit_parent_research_attempt(&stale, "old-worker-authority", later)
+        .commit_parent_research_attempt(&stale, "old-worker-authority", later, "fixture-policy", request.research.as_ref().unwrap(), ATTEMPT)
         .await
         .is_err());
     assert!(store.finish_research_run(&stale, later).await.is_err());
     assert!(store
-        .commit_parent_research_attempt(&key, "potentially-sent", later)
+        .commit_parent_research_attempt(&key, "potentially-sent", later, "fixture-policy", request.research.as_ref().unwrap(), ATTEMPT)
         .await?
         .is_some());
     let expired = later + Duration::seconds(31);
     assert!(store
-        .commit_parent_research_attempt(&key, "after-lease", expired)
+        .commit_parent_research_attempt(&key, "after-lease", expired, "fixture-policy", request.research.as_ref().unwrap(), ATTEMPT)
         .await
         .is_err());
     store.reconcile_children(expired, true, true, true).await?;
@@ -540,7 +628,7 @@ async fn resume_delivery_commits_the_transcript_and_terminal_state_once() -> Res
         .is_err());
     store.start_research_run(&key, request.now).await?;
     assert!(store
-        .commit_parent_research_attempt(&key, "merge-attempt", request.now)
+        .commit_parent_research_attempt(&key, "merge-attempt", request.now, "fixture-policy", request.research.as_ref().unwrap(), ATTEMPT)
         .await?
         .is_some());
     assert!(store

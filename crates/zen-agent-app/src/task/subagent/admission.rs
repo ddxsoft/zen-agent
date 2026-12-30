@@ -27,12 +27,24 @@ impl RuntimeArchitecture {
     }
 
     pub(crate) async fn parallel_research_scope(&self)->Result<zen_agent_domain::DelegatedResearchScope>{
+        let route = self.chat_model().primary_route();
+        let fingerprint = self.chat_model().research_route_fingerprint()?;
+        self.parallel_scope_for_route(&route, fingerprint.as_deref()).await
+    }
+
+    pub(crate) async fn parallel_scope_for_route(
+        &self,
+        route: &zen_agent_ports::ModelRouteDescriptor,
+        fingerprint: Option<&str>,
+    ) -> Result<zen_agent_domain::DelegatedResearchScope> {
         self.ensure_parallel_research_qualified()?;
         let web=self.options().web_retrieval.as_ref().expect("qualified web");
         let digest=crate::retrieval::admission::WebAdmission::new(Some(web.config.profile().clone()),web.credentials.clone())
             .fixed_tavily_configuration_digest().await?;
+        self.chat_model().validate_resume_route().await
+            .map_err(|_| anyhow::anyhow!("subagent.model_route_unavailable"))?;
         Ok(zen_agent_domain::DelegatedResearchScope{web_config_digest:digest,
-            research_digest:crate::retrieval::research_run::parallel_research_digest(&self.chat_model().primary_route())?,
+            research_digest:crate::retrieval::research_run::parallel_research_digest(route, fingerprint)?,
             include_domains:vec![],exclude_domains:vec![],allow_advanced:false})
     }
 

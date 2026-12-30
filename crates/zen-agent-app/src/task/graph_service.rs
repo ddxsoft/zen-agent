@@ -2,7 +2,7 @@ use anyhow::{anyhow, Result};
 use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_domain::{
-    DelegatedTaskPlanId, DelegatedTaskPlanRecord, TaskGraphEdge, TaskGraphEdgeId,
+    DelegatedTaskPlanId, DelegatedTaskPlanRecord, SubagentPreset, TaskGraphEdge, TaskGraphEdgeId,
     TaskGraphPropagationPolicy, TaskId, TaskLifecycleState, TaskRecord, TaskRelationshipKind,
 };
 use zen_agent_ports::{TaskDelegationPlanStorePort, TaskGraphStorePort, TaskStorePort};
@@ -87,7 +87,7 @@ where
         ))
     }
 
-    pub(crate) async fn resume_parent_from_task_graph_for_test(
+    pub(crate) async fn resume_parent_from_task_graph(
         &self,
         parent_task_id: String,
         operator_reason: String,
@@ -157,7 +157,7 @@ where
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(crate) async fn create_delegated_task_plan_for_test(
+    pub(crate) async fn create_legacy_delegated_task_plan(
         &self,
         parent_task_id: String,
         goal: String,
@@ -173,6 +173,13 @@ where
             .get_task(&parent_task_id)
             .await?
             .ok_or_else(|| anyhow!("parent task not found: {}", parent_task_id.0))?;
+        anyhow::ensure!(
+            self.store.get_task_graph_edge_by_child(&parent_task_id).await?
+                .is_none_or(|edge| edge.scope.preset == SubagentPreset::Legacy),
+            "subagent.not_found_or_forbidden"
+        );
+        // Preserve the restricted echo-only compatibility contract. These
+        // capabilities are never used to construct a managed child's scope.
         let scope = build_delegated_scope_from_parent(
             &parent,
             DelegatedTaskPlanInput {
@@ -199,64 +206,33 @@ where
         Ok(delegated_plan_snapshot(&plan))
     }
 
-    pub(crate) async fn reject_delegated_task_plan_for_test(
+    async fn legacy_plan(&self, plan_id: &str) -> Result<DelegatedTaskPlanRecord> {
+        let plan_id = DelegatedTaskPlanId(Uuid::parse_str(plan_id)?);
+        self.store.get_delegated_task_plan(&plan_id).await?
+            .filter(|plan| plan.scope.preset == SubagentPreset::Legacy)
+            .ok_or_else(|| anyhow!("delegated task plan not found: {}", plan_id.0))
+    }
+
+    pub(crate) async fn reject_legacy_delegated_task_plan(
         &self,
         plan_id: String,
         review_reason: String,
     ) -> Result<DelegatedTaskPlanSnapshot> {
-        let plan_id = DelegatedTaskPlanId(Uuid::parse_str(&plan_id)?);
-        let mut plan = self
-            .store
-            .get_delegated_task_plan(&plan_id)
-            .await?
-            .ok_or_else(|| anyhow!("delegated task plan not found: {}", plan_id.0))?;
+        let mut plan = self.legacy_plan(&plan_id).await?;
         plan.reject(review_reason, OffsetDateTime::now_utc())?;
         let plan = self.store.upsert_delegated_task_plan(plan).await?;
         Ok(delegated_plan_snapshot(&plan))
     }
 
-    pub(crate) async fn approve_delegated_task_plan_for_test(
+    pub(crate) async fn approve_legacy_delegated_task_plan(
         &self,
         plan_id: String,
         review_reason: String,
     ) -> Result<DelegatedTaskPlanSnapshot> {
-        let plan_id = DelegatedTaskPlanId(Uuid::parse_str(&plan_id)?);
-        let mut plan = self
-            .store
-            .get_delegated_task_plan(&plan_id)
-            .await?
-            .ok_or_else(|| anyhow!("delegated task plan not found: {}", plan_id.0))?;
-        let parent = self
-            .store
-            .get_task(&plan.parent_task_id)
-            .await?
-            .ok_or_else(|| anyhow!("parent task not found: {}", plan.parent_task_id.0))?;
-        let now = OffsetDateTime::now_utc();
-        let child = self
-            .store
-            .create_task(TaskRecord {
-                task_id: TaskId(Uuid::new_v4()),
-                session_id: plan.scope.session_id.clone(),
-                turn_id: String::new(),
-                workspace_id: parent.workspace_id,
-                input_text: plan.scope.goal.clone(),
-                lifecycle_state: TaskLifecycleState::Queued,
-                created_at: now,
-                updated_at: now,
-            })
-            .await?;
-        plan.approve(child.task_id.clone(), review_reason, now)?;
-        let plan = self.store.upsert_delegated_task_plan(plan).await?;
-        let edge = TaskGraphEdge::new(
-            TaskGraphEdgeId(Uuid::new_v4()),
-            plan.parent_task_id.clone(),
-            child.task_id,
-            TaskRelationshipKind::DelegatedSubtask,
-            plan.propagation_policy,
-            plan.scope.clone(),
-            now,
-        )?;
-        self.store.upsert_task_graph_edge(edge).await?;
+        let id = DelegatedTaskPlanId(Uuid::parse_str(&plan_id)?);
+        let plan = self.store.approve_legacy_plan_atomically(
+            &id, review_reason, OffsetDateTime::now_utc(),
+        ).await?;
         Ok(delegated_plan_snapshot(&plan))
     }
 
@@ -274,36 +250,21 @@ where
         Fut: std::future::Future<Output = Result<()>>,
     {
         let task_id = TaskId(Uuid::parse_str(&child_task_id)?);
-        let claimed = self
+        // A denied or unavailable atomic claim is final. Falling back to
+        // get/update would bypass governance checks and the managed worker.
+        let mut child = self
             .store
             .claim_queued_delegated_subtask(Some(&task_id))
-            .await?;
-        let mut child = match claimed {
-            Some(task) => task,
-            None => {
-                // Fallback for mock stores that do not override claim_queued_delegated_subtask.
-                let mut existing = self
-                    .store
-                    .get_task(&task_id)
-                    .await?
-                    .ok_or_else(|| anyhow!("delegated child task not found: {}", task_id.0))?;
-                anyhow::ensure!(
-                    existing.lifecycle_state == TaskLifecycleState::Queued,
-                    "delegated.subtask.not_queued"
-                );
-                existing.lifecycle_state = TaskLifecycleState::Executing;
-                existing.updated_at = OffsetDateTime::now_utc();
-                self.store.update_task(existing.clone()).await?;
-                existing
-            }
-        };
+            .await?
+            .ok_or_else(|| anyhow!("delegated.subtask.not_queued"))?;
         let edge = self
             .store
             .get_task_graph_edge_by_child(&child.task_id)
             .await?
             .ok_or_else(|| anyhow!("delegated.subtask.edge_missing"))?;
         anyhow::ensure!(
-            edge.relationship_kind == TaskRelationshipKind::DelegatedSubtask,
+            edge.relationship_kind == TaskRelationshipKind::DelegatedSubtask
+                && edge.scope.preset == SubagentPreset::Legacy,
             "delegated.subtask.invalid_relationship"
         );
 
@@ -333,7 +294,8 @@ where
             return Ok(None);
         };
         let edge = match self.store.get_task_graph_edge_by_child(&child.task_id).await? {
-            Some(edge) if edge.relationship_kind == TaskRelationshipKind::DelegatedSubtask => edge,
+            Some(edge) if edge.relationship_kind == TaskRelationshipKind::DelegatedSubtask
+                && edge.scope.preset == SubagentPreset::Legacy => edge,
             _ => {
                 child.lifecycle_state = TaskLifecycleState::Failed;
                 child.updated_at = OffsetDateTime::now_utc();

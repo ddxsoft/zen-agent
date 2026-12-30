@@ -20,3 +20,13 @@ async fn a_restored_parent_publishes_one_report_using_only_child_evidence_tools(
 async fn a_restored_parent_cannot_dispatch_after_a_model_route_change() -> Result<()> {
     run_children(Scenario::ResumeRouteChanged).await
 }
+
+#[tokio::test]
+async fn matching_model_names_do_not_authorize_a_replacement_endpoint() -> Result<()> {
+    run_children(Scenario::ResumeEndpointChanged).await
+}
+
+#[tokio::test]
+async fn changing_endpoint_during_review_blocks_the_foreground_parent() -> Result<()> {
+    run_children(Scenario::ForegroundEndpointChanged).await
+}

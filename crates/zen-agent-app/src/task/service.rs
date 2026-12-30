@@ -51,7 +51,7 @@ pub(crate) trait TaskAppRuntimePort: Sync {
     async fn cancel_local_graph_subagent(&self, parent: &TaskId, child: &TaskId) -> Result<()>;
 
     #[allow(clippy::too_many_arguments)]
-    async fn create_delegated_task_plan_for_test(
+    async fn create_legacy_delegated_task_plan(
         &self,
         parent_task_id: String,
         goal: String,
@@ -226,7 +226,9 @@ where
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub async fn create_delegated_task_plan_for_test(
+    /// Compatibility entry point for legacy graph tasks. Managed subagents
+    /// require the authenticated, atomic spawn and review protocol.
+    pub async fn create_delegated_task_plan(
         &self,
         parent_task_id: String,
         goal: String,
@@ -237,7 +239,7 @@ where
         operator_reason: String,
     ) -> Result<DelegatedTaskPlanSnapshot> {
         self.runtime
-            .create_delegated_task_plan_for_test(
+            .create_legacy_delegated_task_plan(
                 parent_task_id,
                 goal,
                 requested_toolsets,
@@ -250,7 +252,8 @@ where
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub async fn create_delegated_task_plan(
+    #[cfg(any(test, feature = "test-support"))]
+    pub async fn create_delegated_task_plan_for_test(
         &self,
         parent_task_id: String,
         goal: String,
@@ -260,7 +263,7 @@ where
         requested_approval_posture: String,
         operator_reason: String,
     ) -> Result<DelegatedTaskPlanSnapshot> {
-        self.create_delegated_task_plan_for_test(
+        self.create_delegated_task_plan(
             parent_task_id,
             goal,
             requested_toolsets,
@@ -612,22 +615,23 @@ where
             .await
     }
 
-    pub async fn resume_parent_from_task_graph_for_test(
-        &self,
-        parent_task_id: String,
-        operator_reason: String,
-    ) -> Result<TaskGraphResumeProjectionSnapshot> {
-        TaskGraphService::new(self.task_store)
-            .resume_parent_from_task_graph_for_test(parent_task_id, operator_reason)
-            .await
-    }
-
     pub async fn resume_parent_from_task_graph(
         &self,
         parent_task_id: String,
         operator_reason: String,
     ) -> Result<TaskGraphResumeProjectionSnapshot> {
-        self.resume_parent_from_task_graph_for_test(parent_task_id, operator_reason)
+        TaskGraphService::new(self.task_store)
+            .resume_parent_from_task_graph(parent_task_id, operator_reason)
+            .await
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub async fn resume_parent_from_task_graph_for_test(
+        &self,
+        parent_task_id: String,
+        operator_reason: String,
+    ) -> Result<TaskGraphResumeProjectionSnapshot> {
+        self.resume_parent_from_task_graph(parent_task_id, operator_reason)
             .await
     }
 
@@ -672,7 +676,7 @@ where
         child_task_id: String,
         note: String,
     ) -> Result<TaskGraphDiagnosticsSnapshot> {
-        self.cancel_child_task_for_test(child_task_id, note).await
+        self.cancel_child_task_with_local_operator(child_task_id, note, None).await
     }
 
     pub async fn cancel_task_graph_for_test(
@@ -741,17 +745,7 @@ where
         root_task_id: String,
         note: String,
     ) -> Result<TaskGraphDiagnosticsSnapshot> {
-        self.cancel_task_graph_for_test(root_task_id, note).await
-    }
-
-    pub async fn reject_delegated_task_plan_for_test(
-        &self,
-        plan_id: String,
-        review_reason: String,
-    ) -> Result<DelegatedTaskPlanSnapshot> {
-        TaskGraphService::new(self.task_store)
-            .reject_delegated_task_plan_for_test(plan_id, review_reason)
-            .await
+        self.cancel_task_graph_with_local_operator(root_task_id, note, None).await
     }
 
     pub async fn reject_delegated_task_plan(
@@ -759,17 +753,18 @@ where
         plan_id: String,
         review_reason: String,
     ) -> Result<DelegatedTaskPlanSnapshot> {
-        self.reject_delegated_task_plan_for_test(plan_id, review_reason)
+        TaskGraphService::new(self.task_store)
+            .reject_legacy_delegated_task_plan(plan_id, review_reason)
             .await
     }
 
-    pub async fn approve_delegated_task_plan_for_test(
+    #[cfg(any(test, feature = "test-support"))]
+    pub async fn reject_delegated_task_plan_for_test(
         &self,
         plan_id: String,
         review_reason: String,
     ) -> Result<DelegatedTaskPlanSnapshot> {
-        TaskGraphService::new(self.task_store)
-            .approve_delegated_task_plan_for_test(plan_id, review_reason)
+        self.reject_delegated_task_plan(plan_id, review_reason)
             .await
     }
 
@@ -778,7 +773,18 @@ where
         plan_id: String,
         review_reason: String,
     ) -> Result<DelegatedTaskPlanSnapshot> {
-        self.approve_delegated_task_plan_for_test(plan_id, review_reason)
+        TaskGraphService::new(self.task_store)
+            .approve_legacy_delegated_task_plan(plan_id, review_reason)
+            .await
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub async fn approve_delegated_task_plan_for_test(
+        &self,
+        plan_id: String,
+        review_reason: String,
+    ) -> Result<DelegatedTaskPlanSnapshot> {
+        self.approve_delegated_task_plan(plan_id, review_reason)
             .await
     }
 

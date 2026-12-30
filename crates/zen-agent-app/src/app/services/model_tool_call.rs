@@ -205,6 +205,14 @@ pub(crate) trait ModelToolCallRuntimePort: Sync {
         provider_callable_tool_names: Option<Vec<String>>,
     ) -> Result<RegisteredToolCallAppOutcome>;
 
+    async fn execute_spawn_batch(
+        &self,
+        session: &SessionRecord,
+        task: &TaskRecord,
+        calls: Vec<ModelToolCall>,
+        visible_names: &[String],
+    ) -> Result<Vec<ModelMessage>>;
+
     async fn prefetch_readonly_tool_calls(
         &self,
         _turn_context: &crate::session::cancellation::TurnExecutionContext,
@@ -317,8 +325,23 @@ impl ModelToolCallOutcomeService {
                 }
             };
         }
-        for batch in partition_tool_call_batches(tool_calls) {
+        let mut batches = partition_tool_call_batches(tool_calls).into_iter().peekable();
+        while let Some(batch) = batches.next() {
             let (batch_calls, prefetched) = match batch {
+                // Only adjacent spawns can share a review window. A read, write,
+                // wait or cancellation between them must observe normal ordering.
+                ToolCallBatch::Sequential(first) if first.tool_name == "native.agent.spawn" => {
+                    let mut calls = vec![first];
+                    while let Some(ToolCallBatch::Sequential(call)) = batches.next_if(|batch| {
+                        matches!(batch, ToolCallBatch::Sequential(next) if next.tool_name == "native.agent.spawn")
+                    }) {
+                        calls.push(call);
+                    }
+                    messages.extend(runtime.execute_spawn_batch(
+                        &session, &executing_task, calls, visible_tool_names.as_deref().unwrap_or_default(),
+                    ).await?);
+                    continue;
+                }
                 ToolCallBatch::ParallelReadOnly(calls) => {
                     let results = runtime
                         .prefetch_readonly_tool_calls(

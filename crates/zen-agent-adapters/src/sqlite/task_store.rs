@@ -235,6 +235,14 @@ impl TaskStorePort for SqliteRuntimeStateStore {
             JOIN sessions s ON s.session_id = t.session_id
             WHERE t.lifecycle_state = 'QUEUED'
               AND e.relationship_kind = 'delegated_subtask'
+              -- Only a missing preset defaults to legacy. An orphaned managed
+              -- edge is still ineligible, even if its run row is absent.
+              AND CASE WHEN json_valid(e.scope_json) THEN
+                  json_type(e.scope_json) = 'object' AND (
+                      json_type(e.scope_json, '$.preset') IS NULL
+                      OR json_extract(e.scope_json, '$.preset') = 'legacy'
+                  )
+                  ELSE 0 END
               AND NOT EXISTS (SELECT 1 FROM subagent_runs r WHERE r.child_task_id = t.task_id)
               AND s.governance_stop_required = 0
               AND (?1 IS NULL OR t.task_id = ?1)

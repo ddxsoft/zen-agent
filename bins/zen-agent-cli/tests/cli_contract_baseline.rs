@@ -125,6 +125,60 @@ fn runtime_event(event_type: &str, payload_json: &str) -> zen_agent_client::Runt
     }
 }
 
+#[test]
+fn subagent_review_shows_real_scope_without_internal_fields() {
+    for preset in ["web_research", "readonly", "unknown"] {
+        let payload = serde_json::json!({
+            "plan_id": "00000000-0000-4000-8000-000000000001",
+            "operator_preview": {
+                "preset":preset, "title":"inspect\nsource", "model":"demo", "provider":"fixture",
+                "task_summary":"Check release notes", "context_chars":42,
+                "child_wall_clock_secs":90, "parent_deadline_us":1700000300000000_i64,
+                "tools":["native.web.search"], "research_provider":"tavily",
+                "research":{"include_domains":["example.org"],"exclude_domains":["private.example.org"],
+                            "allow_advanced":false, "outbound":["search_queries","public_urls"],
+                            "web_config_digest":"never-print-this"},
+                "research_budget":{"web_units":3,"search_batches":1,"extract_batches":1,"continuations":2},
+                "expires_at_us":1700000000000000_i64,
+                "limit":{"model_steps":6,"input_tokens":6000,"output_tokens":1000}
+            }
+        });
+        let event = runtime_event("subagent.spawn.requested", &payload.to_string());
+        let line = zen_agent_cli::format_runtime_event_line(&event);
+        assert!(line.contains(&format!("({preset})")), "{line}");
+        assert!(!line.contains("never-print-this") && !line.contains('\n'));
+        for field in ["Check release notes", "context_chars=42", "provider=fixture", "model=demo",
+                      "approval_expires=", "execution<=90s", "parent_deadline="] {
+            assert!(line.contains(field), "{line}");
+        }
+        if preset == "web_research" {
+            for field in ["tavily","include=example.org","exclude=private.example.org",
+                          "web_units=3","native.web.search","steps=6","advanced=false",
+                          "search_batches=1","extract_batches=1","continuations=2",
+                          "outbound=search_queries,public_urls"] {
+                assert!(line.contains(field), "{line}");
+            }
+        } else {
+            assert!(!line.contains("outbound=") && !line.contains("web_units="));
+        }
+    }
+}
+
+#[test]
+fn subagent_review_is_visible_during_json_stream_without_writing_stdout() {
+    use zen_agent_cli::output::{ColorMode, OutputMode, OutputSink};
+    let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+    let event = zen_agent_cli::dispatch::CommandEvent {
+        event_type: "chat.event",
+        session_id: None,
+        data: serde_json::json!({"event_type":"subagent.spawn.requested","rendered":"review plan 123"}),
+    };
+    OutputSink::new(&mut stdout, &mut stderr, OutputMode::Json, ColorMode::Never, false)
+        .write_event(&event).unwrap();
+    assert!(stdout.is_empty());
+    assert_eq!(stderr, b"review plan 123\n");
+}
+
 fn assert_line_fixture(name: &str, actual: &str, relative: &str) {
     let expected = std::fs::read_to_string(fixture_dir().join(relative))
         .unwrap_or_else(|err| panic!("read fixture {relative}: {err}"));

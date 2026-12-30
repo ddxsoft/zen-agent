@@ -84,6 +84,7 @@ pub struct ClaimResearchResume {
 
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub struct ResearchResumeLease {
+    pub model_profile_id: Option<String>,
     pub resume_id: Uuid,
     pub root_task_id: TaskId,
     pub task_id: TaskId,
@@ -150,6 +151,7 @@ pub enum ChildTerminal {
 /// Trusted service-side root admission, before any parent model attempt.
 #[derive(Debug, Clone)]
 pub struct NewResearchRoot {
+    pub model_profile_id: Option<String>,
     pub parent: DelegationParent,
     pub workspace_id: String,
     pub project_id: Option<String>,
@@ -198,6 +200,15 @@ pub trait SubagentRunStorePort: Send + Sync {
         _claim: ClaimResearchResume,
     ) -> Result<Option<ResearchResumeLease>> {
         Ok(None)
+    }
+    /// Return the renewed expiry (UTC microseconds), or None if ownership was lost.
+    async fn renew_research_resume(
+        &self,
+        _key: &crate::ResearchRunKey,
+        _now: OffsetDateTime,
+        _lease_secs: u32,
+    ) -> Result<Option<i64>> {
+        anyhow::bail!("subagent.resume_unavailable")
     }
     /// Publish a verified resume report and settle its assignment in one transaction.
     async fn publish_research_resume(

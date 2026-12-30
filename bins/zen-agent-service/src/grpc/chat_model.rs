@@ -139,7 +139,68 @@ impl SwitchableChatModel {
             })
     }
 
+    fn fingerprint(status: &ResolvedProviderStatus) -> Result<String> {
+        use sha2::{Digest, Sha256};
+        let binding = serde_json::to_vec(&(
+            &status.base_url,
+            &status.api_format,
+            &status.api_version,
+            &status.api_key_env,
+        ))?;
+        Ok(format!("{:x}", Sha256::digest(binding)))
+    }
+
+    fn primary_descriptor(&self, status: ResolvedProviderStatus) -> ModelRouteDescriptor {
+        ModelRouteDescriptor::from_provider_status(
+            "primary",
+            status.provider,
+            status.active_model,
+            status.tool_calls,
+            status.streaming,
+            status.max_context_units,
+            // Reliability config (service.json chat_model.timeout_secs) is SSOT for long-request budgets.
+            StdDuration::from_secs(self.reliability.request_timeout_secs),
+            StdDuration::from_secs(self.reliability.stream_idle_timeout_secs),
+        )
+    }
+
+    // A scoped entry is already a pair under one lock. Never silently fall
+    // through to a session or global model after an explicit profile disappears.
+    fn dispatch_entry(&self) -> Result<(ConfiguredChatModel, ResolvedProviderStatus)> {
+        if let Some(id) = zen_agent_ports::current_model_route_scope().and_then(|s| s.profile_id) {
+            return self.scoped_routes.read().ok()
+                .and_then(|routes| routes.get(&format!("profile:{id}")).cloned())
+                .ok_or_else(|| anyhow::anyhow!("subagent.model_route_unavailable"));
+        }
+        if let Some(entry) = self.resolve_scoped_entry()? {
+            return Ok(entry);
+        }
+        let model = self.inner.read().map_err(|_| anyhow::anyhow!("subagent.model_route_unavailable"))?;
+        let status = self.status.read().map_err(|_| anyhow::anyhow!("subagent.model_route_unavailable"))?;
+        Ok((model.clone(), status.clone()))
+    }
+
     fn model_for_attempt(&self, attempt: &ModelAttemptContext) -> Result<ConfiguredChatModel> {
+        // Authorizations may await quota or storage. Compare the actual target
+        // after those awaits and send through this exact clone.
+        if let Some(expected) = &attempt.approved_route_fingerprint {
+            if let Some(index) = attempt.fallback_route_index {
+                if let Some(id) = zen_agent_ports::current_model_route_scope().and_then(|s| s.profile_id) {
+                    anyhow::ensure!(self.has_scoped_model(&format!("profile:{id}")),
+                        "subagent.model_route_unavailable");
+                }
+                let status = self.reliability.fallback_routes.get(index)
+                    .ok_or_else(|| anyhow::anyhow!("subagent.model_route_unavailable"))?;
+                anyhow::ensure!(Self::fingerprint(status)? == *expected
+                    && provider_status_route(format!("fallback-{index}"), status) == attempt.route,
+                    "subagent.model_route_unavailable");
+                return build_chat_model_from_provider_status(status);
+            }
+            let (model, status) = self.dispatch_entry()?;
+            anyhow::ensure!(Self::fingerprint(&status)? == *expected
+                && self.primary_descriptor(status) == attempt.route, "subagent.model_route_unavailable");
+            return Ok(model);
+        }
         if attempt.fallback_route_index.is_none() {
             if let Some(scoped) = self.resolve_scoped_model()? {
                 return Ok(scoped);
@@ -369,19 +430,21 @@ impl ChatModelPort for SwitchableChatModel {
         Ok(())
     }
 
+    fn research_route_fingerprint(&self) -> Result<Option<String>> {
+        self.delegated_route_fingerprint(None)
+    }
+
+    fn delegated_route_fingerprint(&self, fallback: Option<usize>) -> Result<Option<String>> {
+        let status = match fallback {
+            Some(index) => self.reliability.fallback_routes.get(index).cloned()
+                .ok_or_else(|| anyhow::anyhow!("subagent.model_route_unavailable"))?,
+            None => self.dispatch_entry()?.1,
+        };
+        Self::fingerprint(&status).map(Some)
+    }
+
     fn primary_route(&self) -> ModelRouteDescriptor {
-        let status = self.effective_status();
-        ModelRouteDescriptor::from_provider_status(
-            "primary",
-            status.provider,
-            status.active_model,
-            status.tool_calls,
-            status.streaming,
-            status.max_context_units,
-            // Reliability config (service.json chat_model.timeout_secs) is SSOT for long-request budgets.
-            StdDuration::from_secs(self.reliability.request_timeout_secs),
-            StdDuration::from_secs(self.reliability.stream_idle_timeout_secs),
-        )
+        self.primary_descriptor(self.effective_status())
     }
 
     fn fallback_routes(&self) -> Vec<ModelRouteDescriptor> {

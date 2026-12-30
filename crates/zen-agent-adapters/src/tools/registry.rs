@@ -208,12 +208,15 @@ pub struct StaticNativeToolRegistry {
 impl StaticNativeToolRegistry {
     fn subagent_tools() -> Vec<ToolSpec> {
         use serde_json::json;
+        use zen_agent_domain::SubagentPreset;
         let child_id = json!({"type":"string","format":"uuid"});
         [
             (
                 "native.agent.spawn", "Propose a read-only child task. This waits for the user to review the delegation.",
-                json!({"title":{"type":"string","maxLength":160},"task":{"type":"string","maxLength":4096},
-                    "context":{"type":"string","maxLength":8192},"preset":{"type":"string","enum":["readonly"]}}),
+                json!({"title":{"type":"string","maxLength":SubagentPreset::MAX_TITLE_CHARS},
+                    "task":{"type":"string","maxLength":SubagentPreset::MAX_TASK_CHARS},
+                    "context":{"type":"string","maxLength":SubagentPreset::MAX_CONTEXT_CHARS},
+                    "preset":{"type":"string","enum":["readonly"]}}),
                 vec!["title", "task", "preset"], ToolPermissionLevel::Write,
             ),
             (

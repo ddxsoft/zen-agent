@@ -1,6 +1,13 @@
 use crate::snapshots::{AssistantDeltaSnapshot, RuntimeEventPayloadError, RuntimeEventSnapshot};
 
 impl RuntimeEventSnapshot {
+    pub fn parse_subagent_review(&self) -> Result<serde_json::Value, RuntimeEventPayloadError> {
+        if self.event_type != "subagent.spawn.requested" {
+            return Err(RuntimeEventPayloadError::Malformed);
+        }
+        parse_payload_object(&self.payload_json)
+    }
+
     pub fn parse_task_transition(
         &self,
     ) -> Result<(String, String, String, String), RuntimeEventPayloadError> {

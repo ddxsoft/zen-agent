@@ -53,7 +53,9 @@ impl<'a, WOut: Write, WErr: Write> OutputSink<'a, WOut, WErr> {
                 );
                 self.write_stdout(text.as_bytes())
             }
-            OutputMode::Human | OutputMode::Plain
+            // JSON stdout remains a single final document. The operator must
+            // still receive the plan ID on stderr while submit is waiting.
+            OutputMode::Human | OutputMode::Plain | OutputMode::Json
                 if event.data["event_type"] == "subagent.spawn.requested" =>
             {
                 let line = super::error::sanitize_output_text(

@@ -16,6 +16,7 @@ async fn research_w2_is_the_only_credential_issuer_and_replay_is_idempotent() ->
     sqlx::query("UPDATE tasks SET subagent_preset='web_research' WHERE task_id=?")
         .bind(&root).execute(&mut db).await?;
     store.open_research_root(NewResearchRoot{
+        model_profile_id: None,
         parent:request.parent.clone(),workspace_id:"workspace".into(),project_id:None,
         policy_digest:"fixture-policy".into(),web_config_digest:"fixture-web".into(),research_digest:"fixture-research".into(),
         deadline_us:(request.now+Duration::minutes(30)).unix_timestamp()*1_000_000,
@@ -28,7 +29,25 @@ async fn research_w2_is_the_only_credential_issuer_and_replay_is_idempotent() ->
         include_domains:vec!["Example.COM.".into()],exclude_domains:vec!["blocked.example.com".into()],
         allow_advanced:false,
     });
+    request.task = "Check release notes\nUsing token=hide_this_token".into();
+    request.context = "private context stays out of the event".into();
     let pending=store.create_delegated_plan_atomically(request.clone()).await?;
+    let payload: String = sqlx::query_scalar(
+        "SELECT payload_json FROM runtime_events WHERE event_kind='subagent.spawn.requested'"
+    ).fetch_one(&mut db).await?;
+    let event: serde_json::Value = serde_json::from_str(&payload)?;
+    let preview = &event["operator_preview"];
+    assert!(preview["task_summary"].as_str().unwrap().starts_with("Check release notes"));
+    assert_eq!(preview["context_chars"], request.context.chars().count());
+    assert_eq!(preview["child_wall_clock_secs"], request.execution.child_wall_clock_secs);
+    assert_eq!(preview["expires_at_us"], pending.expires_at_us);
+    assert_eq!(preview["research"]["include_domains"][0], "example.com");
+    assert_eq!(preview["research"]["allow_advanced"], false);
+    assert_eq!(preview["research"]["outbound"], serde_json::json!(["search_queries", "public_urls"]));
+    assert_eq!(preview["research_budget"]["continuations"], 2);
+    for forbidden in ["hide_this_token", "private context", "fixture-web", "fixture-research"] {
+        assert!(!payload.contains(forbidden), "operator preview leaked {forbidden}");
+    }
     assert_eq!(pending.state, DelegatedTaskPlanState::Drafted);
     assert!(pending.credential_id.is_none());
     for table in ["subagent_runs","delegated_research_credentials"] {
@@ -42,7 +61,14 @@ async fn research_w2_is_the_only_credential_issuer_and_replay_is_idempotent() ->
     assert_eq!(first.state,DelegatedTaskPlanState::Approved);
     assert!(first.credential_id.is_some());
     assert_eq!(store.review_delegated_plan_atomically(review).await?,first);
+    request.research.as_mut().unwrap().include_domains = vec!["example.com".into()];
     assert_eq!(store.create_delegated_plan_atomically(request.clone()).await?,first);
+    let mut changed = request.clone();
+    changed.research.as_mut().unwrap().exclude_domains.clear();
+    assert_eq!(
+        store.create_delegated_plan_atomically(changed).await.unwrap_err().to_string(),
+        "subagent.idempotency_conflict"
+    );
     request.tool_call_id="second-research-child".into();
     let pending=store.create_delegated_plan_atomically(request.clone()).await?;
     let second=store.review_delegated_plan_atomically(support::review_request(&request,pending.plan_id,DelegatedTaskPlanDecision::Approve)).await?;

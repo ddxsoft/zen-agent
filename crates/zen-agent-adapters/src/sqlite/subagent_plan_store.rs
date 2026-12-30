@@ -30,6 +30,25 @@ fn research_scope_digest(plan: Uuid, scope: &DelegatedTaskScope, execution: &Pla
         &serde_json::to_vec(&(plan, scope, execution))?)?.as_str().to_owned())
 }
 
+// This excerpt is persisted on the operator's session stream. Redact before
+// shortening so a clipped credential cannot evade prefix or URL detection.
+fn review_excerpt(text: &str) -> String {
+    let (safe, _) = zen_agent_domain::redact_presigned_urls(text);
+    let safe = zen_agent_domain::redact_metadata_text(&safe);
+    let line = safe.split_whitespace()
+        .map(|word| if word.contains("://") { "[URL]" } else { word })
+        .collect::<Vec<_>>()
+        .join(" ");
+    let mut chars = line.chars().filter(|c| {
+        !c.is_control() && !matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+    });
+    let mut excerpt: String = chars.by_ref().take(240).collect();
+    if chars.next().is_some() {
+        excerpt.push('…');
+    }
+    excerpt
+}
+
 pub(super) async fn verify_credential_binding(
     db: &mut SqliteConnection, lease: &zen_agent_ports::ChildLease,
     check: &zen_agent_ports::ResearchCredentialCheck,
@@ -202,6 +221,49 @@ async fn receipt(
     })
 }
 
+fn effective_tools(research: bool, requested: &[String]) -> Vec<String> {
+    let allowed: &[&str] = if research { &SUBAGENT_WEB_RESEARCH_TOOLS } else { &SUBAGENT_READONLY_TOOLS };
+    allowed.iter().copied()
+        .filter(|tool| requested.iter().any(|name| name == tool))
+        .map(str::to_owned)
+        .collect()
+}
+
+// Domain order does not change authority. Sort only comparison copies so the
+// credential and its recorded digest remain byte-for-byte unchanged.
+fn replay_scope(mut scope: DelegatedResearchScope) -> DelegatedResearchScope {
+    scope.include_domains.sort_unstable();
+    scope.exclude_domains.sort_unstable();
+    scope
+}
+
+// Reconstruct the approved input from the persisted plan. A retry may arrive
+// later, but can neither extend its deadlines nor change the work or authority.
+fn verify_replay(row: &SqliteRow, request: CreateDelegatedPlan) -> Result<()> {
+    let saved: PlannedExecution = serde_json::from_str(row.get("execution_json"))?;
+    ensure!(saved.parent == request.parent, "subagent.not_found_or_forbidden");
+    let scope: DelegatedTaskScope = serde_json::from_str(row.get("scope_json"))?;
+    let research = request.research.map(DelegatedResearchScope::normalized).transpose()?;
+    let limits = DelegatedExecutionLimits {
+        parent_deadline_us: saved.limits.parent_deadline_us,
+        model_route_json: saved.limits.model_route_json.clone(),
+        ..request.execution.clone()
+    };
+    ensure!(
+        scope.goal == request.title
+            && serde_json::from_str::<Value>(&scope.input_summary)?
+                == json!({"task": request.task, "context": request.context})
+            && scope.allowed_tools == effective_tools(research.is_some(), &request.allowed_tools)
+            && saved.research.map(replay_scope) == research.map(replay_scope)
+            && saved.max_children == request.max_children
+            && saved.limits == limits
+            && serde_json::from_str::<Value>(&saved.limits.model_route_json)?
+                == serde_json::from_str::<Value>(&request.execution.model_route_json)?,
+        "subagent.idempotency_conflict"
+    );
+    Ok(())
+}
+
 pub(super) async fn create(
     store: &SqliteRuntimeStateStore,
     request: CreateDelegatedPlan,
@@ -221,11 +283,7 @@ pub(super) async fn create(
     .fetch_optional(&mut *tx)
     .await?
     {
-        let execution: PlannedExecution = serde_json::from_str(row.get("execution_json"))?;
-        ensure!(
-            execution.parent == request.parent,
-            "subagent.not_found_or_forbidden"
-        );
+        verify_replay(&row, request)?;
         let result = receipt(&mut tx, Uuid::parse_str(row.get("plan_id"))?, &row).await?;
         tx.commit().await?;
         return Ok(result);
@@ -275,10 +333,10 @@ pub(super) async fn create(
     );
     ensure!(
         !request.title.trim().is_empty()
-            && request.title.len() <= 256
+            && request.title.chars().count() <= SubagentPreset::MAX_TITLE_CHARS
             && !request.task.trim().is_empty()
-            && request.task.len() <= 4096
-            && request.context.len() <= 8192,
+            && request.task.chars().count() <= SubagentPreset::MAX_TASK_CHARS
+            && request.context.chars().count() <= SubagentPreset::MAX_CONTEXT_CHARS,
         "subagent.invalid_plan"
     );
     let used: i64 = sqlx::query_scalar(
@@ -289,7 +347,6 @@ pub(super) async fn create(
         "subagent.child_limit"
     );
 
-    let allowed: &[&str] = if is_research { &SUBAGENT_WEB_RESEARCH_TOOLS } else { &SUBAGENT_READONLY_TOOLS };
     let scope = DelegatedTaskScope {
         preset: if is_research { SubagentPreset::WebResearch } else { SubagentPreset::Readonly },
         workspace_id: parent.get("workspace_id"),
@@ -300,16 +357,7 @@ pub(super) async fn create(
         )?,
         allowed_toolsets: vec![if is_research { "web" } else { "filesystem" }.to_owned()],
         denied_toolsets: Vec::new(),
-        allowed_tools: allowed
-            .iter()
-            .filter(|tool| {
-                request
-                    .allowed_tools
-                    .iter()
-                    .any(|allowed| allowed == **tool)
-            })
-            .map(|tool| (*tool).to_owned())
-            .collect(),
+        allowed_tools: effective_tools(is_research, &request.allowed_tools),
         sandbox_capabilities: if is_research { vec!["network".to_owned()] } else { Vec::new() },
         budget_cap_units: request.execution.child_limit.model_steps,
         approval_posture: if is_research { "bounded_research_credential" } else { "deny_required" }.to_owned(),
@@ -347,6 +395,14 @@ pub(super) async fn create(
     .await?;
     let kind = TaskEventKind::SubagentSpawnRequested;
     let route: Value = serde_json::from_str(&execution.limits.model_route_json)?;
+    // Only publish operator-facing fields. Never copy the context, route
+    // configuration, or credential and policy bindings into session history.
+    let research_preview = execution.research.as_ref().map(|research| json!({
+        "include_domains": research.include_domains,
+        "exclude_domains": research.exclude_domains,
+        "allow_advanced": research.allow_advanced,
+        "outbound": ["search_queries", "public_urls"],
+    }));
     let next_cursor = append_projected_event(
         &mut tx,
         &parent_id,
@@ -354,16 +410,21 @@ pub(super) async fn create(
         kind,
         json!({ "plan_id": plan, "request_key": key, "expires_at_us": expires_at_us }),
         Some(json!({
-            "title": scope.goal,
+            "title": review_excerpt(&scope.goal),
+            "task_summary": review_excerpt(&request.task),
+            "context_chars": request.context.chars().count(),
             "preset": scope.preset,
             "tools": scope.allowed_tools,
-            "provider": route["provider"],
-            "model": route["model"],
+            "provider": route["provider"].as_str().map(review_excerpt),
+            "model": route["model"].as_str().map(review_excerpt),
+            "route_id": route["route_id"].as_str().map(review_excerpt),
             "limit": execution.limits.child_limit,
-            "research": execution.research,
+            "research": research_preview,
             "research_budget": execution.research.as_ref().map(|_| ResearchBudget::CHILD),
             "research_provider": execution.research.as_ref().map(|_| "tavily"),
             "expires_at_us": expires_at_us,
+            "parent_deadline_us": execution.limits.parent_deadline_us,
+            "child_wall_clock_secs": execution.limits.child_wall_clock_secs,
         })),
         &at,
     )

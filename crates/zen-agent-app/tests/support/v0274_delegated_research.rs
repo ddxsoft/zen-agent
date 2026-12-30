@@ -41,6 +41,8 @@ pub(super) enum Scenario {
     ParentDefersMerge,
     ParentResumes,
     ResumeRouteChanged,
+    ResumeEndpointChanged,
+    ForegroundEndpointChanged,
 }
 
 impl Scenario {
@@ -49,7 +51,7 @@ impl Scenario {
     }
 
     fn parent_defers_merge(self) -> bool {
-        matches!(self, Self::ParentDefersMerge | Self::ParentResumes | Self::ResumeRouteChanged)
+        matches!(self, Self::ParentDefersMerge | Self::ParentResumes | Self::ResumeRouteChanged | Self::ResumeEndpointChanged)
     }
 
     fn parent_evidence(self) -> bool {
@@ -171,11 +173,16 @@ impl ChatModelPort for ResearchModel {
         Some(32768)
     }
     fn model_label(&self) -> String {
-        if self.1.route_changed.load(Ordering::SeqCst) {
+        if self.0 == Scenario::ResumeRouteChanged && self.1.route_changed.load(Ordering::SeqCst) {
             "replacement".to_owned()
         } else {
             "configured".to_owned()
         }
+    }
+
+    fn research_route_fingerprint(&self) -> Result<Option<String>> {
+        let replaced = matches!(self.0, Scenario::ResumeEndpointChanged | Scenario::ForegroundEndpointChanged) && self.1.route_changed.load(Ordering::SeqCst);
+        Ok(Some(if replaced { "endpoint-b" } else { "endpoint-a" }.into()))
     }
 
     async fn complete(&self, _: ChatCompletionRequest) -> Result<ChatCompletionResult> {
@@ -199,6 +206,11 @@ impl ChatModelPort for ResearchModel {
             .starts_with("Parallel research:");
         let outcome = if request.messages[0].content.starts_with("Resume parallel research:") {
             assert!(self.0 == Scenario::ParentResumes);
+            assert_eq!(
+                zen_agent_ports::current_model_route_scope().and_then(|scope| scope.profile_id).as_deref(),
+                Some("requested-profile"),
+                "resume must retain the foreground profile even outside its task-local scope"
+            );
             let mut names: Vec<&str> = request.tools.iter().map(|spec| spec.name.as_str()).collect();
             names.sort_unstable();
             let allowed = [wire("native.agent.list"), wire("native.agent.result")];
@@ -206,9 +218,14 @@ impl ChatModelPort for ResearchModel {
             expected.sort_unstable();
             assert_eq!(names, expected);
             match outputs.as_slice() {
-                [] => ChatCompletionOutcome::ToolCalls {
-                    tool_calls: vec![tool("resume-list", "native.agent.list", json!({}))],
-                },
+                [] => {
+                    // Outlive the short initial lease. The configured renewal interval is
+                    // longer, so a delayed first heartbeat would lose this assignment.
+                    tokio::time::sleep(Duration::from_millis(2200)).await;
+                    ChatCompletionOutcome::ToolCalls {
+                        tool_calls: vec![tool("resume-list", "native.agent.list", json!({}))],
+                    }
+                }
                 [listing] => {
                     let child = listing["children"][0]["child_id"].as_str().context("missing resumed child")?;
                     ChatCompletionOutcome::ToolCalls {
@@ -225,6 +242,8 @@ impl ChatModelPort for ResearchModel {
                 _ => anyhow::bail!("unplanned resume call"),
             }
         } else if parent {
+            assert!(!(self.0 == Scenario::ForegroundEndpointChanged && !outputs.is_empty()),
+                "a changed endpoint received the foreground research context");
             if outputs.is_empty() {
                 ChatCompletionOutcome::ToolCalls { tool_calls: ["first", "second"].into_iter().map(|id|
                     tool(id, "native.agent.spawn", json!({
@@ -238,6 +257,16 @@ impl ChatModelPort for ResearchModel {
                     outputs.iter().filter(|m| m["child_id"].is_string()).count(),
                     2
                 );
+                if self.0 == Scenario::Verified {
+                    let ids: Vec<_> = request.messages.iter()
+                        .filter_map(|m| m.tool_call_id.as_deref()).collect();
+                    assert_eq!(ids, ["first", "second"]);
+                    assert_eq!(outputs[1]["state"], "RUNNING");
+                    // The operator approved the second plan first. The model must
+                    // still receive both receipts in the original tool-call order.
+                    assert!(outputs[0]["next_cursor"].as_i64().unwrap()
+                        > outputs[1]["next_cursor"].as_i64().unwrap());
+                }
                 let gap = if self.0.parent_defers_merge() {
                     "PREMATURE_PARENT_DRAFT"
                 } else {
@@ -663,6 +692,33 @@ async fn assert_scoped_child_evidence(
     Ok(())
 }
 
+#[derive(Default)]
+struct SlowResumeHook {
+    armed: AtomicBool,
+    finished: AtomicBool,
+}
+
+#[async_trait::async_trait]
+impl zen_agent_ports::HookLifecycleObserverPort for SlowResumeHook {
+    async fn observe_lifecycle_event(
+        &self,
+        request: zen_agent_ports::HookLifecycleObservationRequest,
+    ) -> Result<zen_agent_ports::HookLifecycleObservationSnapshot> {
+        if request.lifecycle_event == zen_agent_domain::HookLifecycleEvent::AssistantTurnCompleted
+            && self.armed.swap(false, Ordering::SeqCst)
+        {
+            // Cross a heartbeat tick after publication has closed the lease.
+            tokio::time::sleep(Duration::from_millis(1100)).await;
+            self.finished.store(true, Ordering::SeqCst);
+        }
+        Ok(zen_agent_ports::HookLifecycleObservationSnapshot::from_audit_events(
+            request.lifecycle_event,
+            vec![],
+            0,
+        ))
+    }
+}
+
 pub(super) async fn run_children(scenario: Scenario) -> Result<()> {
     let tmp = tempfile::tempdir()?;
     let database =
@@ -702,11 +758,15 @@ pub(super) async fn run_children(scenario: Scenario) -> Result<()> {
         pool.clone(),
         &http.endpoint(),
     )?);
-    let config = SubagentProfileConfig {
+    let mut config = SubagentProfileConfig {
         enabled: true,
         research_enabled: true,
         ..Default::default()
     };
+    let hook = Arc::new(SlowResumeHook::default());
+    if scenario == Scenario::ParentResumes {
+        config.lease_renew_secs = 1;
+    }
     let builder = RuntimeBuilder::sqlite_defaults()
         .with_frontier_release_default(FrontierRuntimeMode::Legacy)
         .with_database_url(database.clone())
@@ -719,6 +779,8 @@ pub(super) async fn run_children(scenario: Scenario) -> Result<()> {
         .with_subagents(config.clone());
     let builder = if scenario == Scenario::BlockedHook {
         builder.with_tool_interceptor(Arc::new(BlockChildWeb))
+    } else if scenario == Scenario::ParentResumes {
+        builder.with_hook_lifecycle_observer(hook.clone())
     } else {
         builder
     };
@@ -740,20 +802,24 @@ pub(super) async fn run_children(scenario: Scenario) -> Result<()> {
     let workers = async {
         let mut db = SqliteConnection::connect(&database).await?;
         let mut leases = Vec::new();
-        for _ in 0..2 {
-            let plan_id: String =
-                tokio::time::timeout(Duration::from_secs(8), async {
-                    loop {
-                        if let Some(id) = sqlx::query_scalar(
-                        "SELECT plan_id FROM delegated_task_plans WHERE state='drafted' LIMIT 1"
-                    ).fetch_optional(&mut db).await? {
-                        break Ok::<_, sqlx::Error>(id);
-                    }
-                        tokio::time::sleep(Duration::from_millis(20)).await;
-                    }
-                })
-                .await
-                .context("parent did not present a W2 review")??;
+        let mut plans = tokio::time::timeout(Duration::from_secs(8), async {
+            loop {
+                let ids: Vec<String> = sqlx::query_scalar(
+                    "SELECT plan_id FROM delegated_task_plans WHERE state='drafted' ORDER BY rowid"
+                ).fetch_all(&mut db).await?;
+                if ids.len() == 2 {
+                    break Ok::<_, sqlx::Error>(ids);
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        }).await.context("both plans must be visible before the first review")??;
+        if scenario == Scenario::ForegroundEndpointChanged {
+            evidence_ready.route_changed.store(true, Ordering::SeqCst);
+        }
+        if scenario == Scenario::Verified {
+            plans.reverse();
+        }
+        for plan_id in plans {
             assert_eq!(http.request_count(), 0);
             app.review_subagent_plan(ReviewDelegatedPlan {
                 plan_id: DelegatedTaskPlanId(uuid::Uuid::parse_str(&plan_id)?),
@@ -817,10 +883,28 @@ pub(super) async fn run_children(scenario: Scenario) -> Result<()> {
         Ok::<_, anyhow::Error>((db, leases))
     };
     let sessions = app.session();
-    let (parent, children) = tokio::try_join!(
-        sessions.submit_prompt_from_ingress(parent_input, ingress),
+    let outcome = tokio::try_join!(
+        zen_agent_ports::with_model_route_scope(
+            zen_agent_ports::ModelRouteScope {
+                session_id: Some(session.clone()),
+                project_id: None,
+                profile_id: scenario.parent_defers_merge().then(|| "requested-profile".to_owned()),
+            },
+            sessions.submit_prompt_from_ingress(parent_input, ingress),
+        ),
         workers
-    )?;
+    );
+    if scenario == Scenario::ForegroundEndpointChanged {
+        assert!(outcome.is_err(), "changed route must fail before the second call");
+        assert!(evidence_ready.route_changed.load(Ordering::SeqCst));
+        let mut db = SqliteConnection::connect(&database).await?;
+        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM task_events
+            WHERE event_kind='subagent.dispatch.committed'").fetch_one(&mut db).await?;
+        assert_eq!(count, 1, "only the first parent attempt may be charged");
+        assert_eq!(http.request_count(), 0);
+        return Ok(());
+    }
+    let (parent, children) = outcome?;
     let (mut db, leases) = children;
     if scenario.parent_defers_merge() {
         assert_eq!(parent.assistant_text, "Waiting for approved research tasks to finish.");
@@ -967,6 +1051,8 @@ pub(super) async fn run_children(scenario: Scenario) -> Result<()> {
                 | Scenario::ParentDefersMerge
                 | Scenario::ParentResumes
                 | Scenario::ResumeRouteChanged
+                | Scenario::ForegroundEndpointChanged
+                | Scenario::ResumeEndpointChanged
                 | Scenario::Expired => unreachable!(),
             }
             assert_eq!(
@@ -1025,11 +1111,11 @@ pub(super) async fn run_children(scenario: Scenario) -> Result<()> {
         let requests: Vec<String> = sqlx::query_scalar("SELECT state FROM subagent_resume_requests WHERE root_task_id=?")
             .bind(&parent.task_id).fetch_all(&mut db).await?;
         assert_eq!(requests, ["PENDING"]);
-        if matches!(scenario, Scenario::ParentResumes | Scenario::ResumeRouteChanged) {
+        if scenario != Scenario::ParentDefersMerge {
             let resume = store.claim_research_resume(ClaimResearchResume {
-                worker: uuid::Uuid::new_v4(), now, lease_secs: 60,
+                worker: uuid::Uuid::new_v4(), now: time::OffsetDateTime::now_utc(), lease_secs: 2,
             }).await?.context("missing resume lease")?;
-            if scenario == Scenario::ResumeRouteChanged {
+            if matches!(scenario, Scenario::ResumeRouteChanged | Scenario::ResumeEndpointChanged) {
                 evidence_ready.route_changed.store(true, Ordering::SeqCst);
                 let task_id = resume.task_id.0.to_string();
                 let error = app.execute_research_resume(resume, CancellationToken::new()).await
@@ -1042,7 +1128,9 @@ pub(super) async fn run_children(scenario: Scenario) -> Result<()> {
                 assert_eq!(http.request_count(), 4);
                 return Ok(());
             }
+            hook.armed.store(true, Ordering::SeqCst);
             let result = app.execute_research_resume(resume.clone(), CancellationToken::new()).await?;
+            assert!(hook.finished.load(Ordering::SeqCst), "completion hook was dropped");
             assert!(result.assistant_text.contains(QUOTE), "{}", result.assistant_text);
             assert!(result.assistant_text.contains("## Sources"));
             let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM runtime_events WHERE session_id=?

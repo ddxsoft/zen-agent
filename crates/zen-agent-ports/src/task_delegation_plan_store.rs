@@ -111,6 +111,16 @@ pub trait TaskDelegationPlanStorePort: Send + Sync {
         Ok(None)
     }
 
+    /// Commit a legacy decision, its queued child and the graph edge together.
+    async fn approve_legacy_plan_atomically(
+        &self,
+        _id: &DelegatedTaskPlanId,
+        _reason: String,
+        _now: OffsetDateTime,
+    ) -> Result<DelegatedTaskPlanRecord> {
+        anyhow::bail!("delegated.legacy_approval_unavailable")
+    }
+
     async fn upsert_delegated_task_plan(
         &self,
         plan: DelegatedTaskPlanRecord,

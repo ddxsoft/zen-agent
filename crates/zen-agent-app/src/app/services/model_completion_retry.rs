@@ -124,6 +124,8 @@ pub(crate) trait ModelCompletionRetryRuntimePort: Sync {
 
     fn model_primary_route(&self) -> ModelRouteDescriptor;
 
+    fn delegated_route_fingerprint(&self, fallback: Option<usize>) -> Result<Option<String>>;
+
     fn model_fallback_routes(&self) -> Vec<ModelRouteDescriptor>;
 
     fn calibration_rollout_mode(&self) -> zen_agent_domain::CalibrationRolloutMode;
@@ -289,7 +291,7 @@ impl ModelCompletionReliabilityService {
 
         loop {
             input.turn_context.checkpoint()?;
-            let attempt = state.next_attempt(&input, &route);
+            let mut attempt = state.next_attempt(&input, &route);
             let resolved_calibration = runtime
                 .resolve_attempt_calibration(
                     &input.session.workspace_id,
@@ -464,8 +466,13 @@ impl ModelCompletionReliabilityService {
                 return Err(anyhow!(reason));
             }
             let result =
-                await_model_completion(&input.turn_context, runtime.model_cancellation_safety(), {
+                await_model_completion(&input.turn_context, runtime.model_cancellation_safety(), async {
                     debug_assert_eq!(guard_state, FinalGuardState::Safe);
+                    // Bind each attempt before dispatch, including fallback retries.
+                    if request_tools.iter().any(|tool| tool.name == "native.agent.spawn") {
+                        attempt.approved_route_fingerprint =
+                            runtime.delegated_route_fingerprint(attempt.fallback_route_index)?;
+                    }
                     runtime.execute_model_completion_request(
                         &input.session,
                         &input.executing_task,
@@ -475,7 +482,7 @@ impl ModelCompletionReliabilityService {
                         provider_request,
                         &tool_name_projection,
                         &attempt,
-                    )
+                    ).await
                 })
                 .await;
 
@@ -500,7 +507,9 @@ impl ModelCompletionReliabilityService {
                         )
                         .await?;
                     }
-                    input.turn_context.record_interaction_model_route(&route);
+                    input.turn_context.record_interaction_model_route(
+                        &route, attempt.approved_route_fingerprint.as_deref(),
+                    );
                     return Ok(accepted);
                 }
                 Err(error) => {
@@ -557,7 +566,9 @@ impl ModelCompletionReliabilityService {
                                 tool_name_projection,
                             };
                             if accepts_result(&attempt.identity, &accepted.identity) {
-                                input.turn_context.record_interaction_model_route(&route);
+                                input.turn_context.record_interaction_model_route(
+                                    &route, attempt.approved_route_fingerprint.as_deref(),
+                                );
                                 return Ok(accepted);
                             }
                             continue;

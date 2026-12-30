@@ -169,7 +169,9 @@ impl ModelTurnLoopService {
         use zen_agent_ports::{DispatchCommit, DispatchIntent, ModelAttemptContext, ModelRouteDescriptor};
 
         let model = runtime.chat_model();
-        let route: ModelRouteDescriptor = serde_json::from_str(&lease.model_route_json)?;
+        let route_json: serde_json::Value = serde_json::from_str(&lease.model_route_json)?;
+        let fingerprint = route_json["approved_route_fingerprint"].as_str().map(str::to_owned);
+        let route: ModelRouteDescriptor = serde_json::from_value(route_json)?;
         let research = lease.scope.preset == zen_agent_domain::SubagentPreset::WebResearch;
         anyhow::ensure!(model.supports_bounded_attempts(), "subagent.model_route_unavailable");
         let fallback_index = if model.primary_route() == route {
@@ -237,13 +239,21 @@ impl ModelTurnLoopService {
                 format!("{}:{}:{}", lease.child_id.0, lease.generation, step),
                 1, 0, fallback_index, &route,
             );
+            attempt.approved_route_fingerprint = fingerprint.clone();
             attempt.token_owner = turn.actor().map(|actor| actor.user_id());
             if !research {
                 attempt.token_task_id = Some(task.task_id.clone());
             }
             let authorize = async {
+                model.validate_resume_route().await?;
+                let current = match fallback_index {
+                    None => Some(model.primary_route()),
+                    Some(i) => model.fallback_routes().get(i).cloned(),
+                };
+                anyhow::ensure!(current.as_ref() == Some(&route)
+                    && model.delegated_route_fingerprint(fallback_index)? == fingerprint,
+                    "subagent.model_route_unavailable");
                 if research {
-                    anyhow::ensure!(model.primary_route() == route, "subagent.model_route_unavailable");
                     runtime.check_delegated_research(store, lease).await?;
                 }
                 turn.checkpoint()?;

@@ -86,7 +86,7 @@ struct ActiveTurnEntry {
     interaction_claim: OnceLock<zen_agent_ports::InteractionClaim>,
     interaction_claim_closed: AtomicBool,
     interaction_approval_replay: Mutex<Option<InteractionApprovalReplay>>,
-    interaction_model_route: Mutex<Option<zen_agent_ports::ModelRouteDescriptor>>,
+    interaction_model_route: Mutex<Option<(zen_agent_ports::ModelRouteDescriptor, Option<String>)>>,
     project_id: OnceLock<Option<zen_agent_domain::ProjectId>>,
     history_grant: OnceLock<crate::history::access::HistoryTurnGrant>,
     web_research_turn: OnceLock<crate::retrieval::research_grant::VerifiedWebResearchTurn>,
@@ -313,12 +313,27 @@ impl TurnExecutionContext {
         let _ = self.entry.interaction_claim.set(claim);
     }
 
-    pub(crate) fn record_interaction_model_route(&self, route: &zen_agent_ports::ModelRouteDescriptor) {
-        *self.entry.interaction_model_route.lock().unwrap() = Some(route.clone());
+    pub(crate) fn record_interaction_model_route(&self, route: &zen_agent_ports::ModelRouteDescriptor, fingerprint: Option<&str>) {
+        *self.entry.interaction_model_route.lock().unwrap() = Some((route.clone(), fingerprint.map(str::to_owned)));
     }
 
     pub(crate) fn interaction_model_route(&self) -> Option<zen_agent_ports::ModelRouteDescriptor> {
-        self.entry.interaction_model_route.lock().unwrap().clone()
+        self.entry.interaction_model_route.lock().unwrap().as_ref().map(|(route, _)| route.clone())
+    }
+
+    pub(crate) fn check_spawn_route(
+        &self,
+        route: &zen_agent_ports::ModelRouteDescriptor,
+        fingerprint: Option<&str>,
+    ) -> Result<()> {
+        let binding = self.entry.interaction_model_route.lock().unwrap();
+        anyhow::ensure!(
+            binding.as_ref().is_some_and(|(used, endpoint)| {
+                used == route && endpoint.as_deref() == fingerprint
+            }),
+            "subagent.model_route_unavailable"
+        );
+        Ok(())
     }
 
     pub(crate) fn interaction_claim(&self) -> Option<&zen_agent_ports::InteractionClaim> {
@@ -915,6 +930,22 @@ mod tests {
             reason: "client requested cancellation".to_owned(),
             request_id: request_id.to_owned(),
         }
+    }
+
+    #[test]
+    fn spawn_requires_the_endpoint_used_by_the_successful_parent_attempt() {
+        let registry = TurnCancellationRegistry::new(2);
+        let turn = registry.register(key(1), task_id(1)).unwrap();
+        let route = zen_agent_ports::ModelRouteDescriptor::from_provider_status(
+            "primary", "cloud", "same-model", true, true, Some(4096),
+            std::time::Duration::from_secs(30), std::time::Duration::from_secs(30),
+        );
+        turn.record_interaction_model_route(&route, Some("endpoint-a"));
+        assert!(turn.check_spawn_route(&route, Some("endpoint-a")).is_ok());
+        assert!(turn.check_spawn_route(&route, Some("endpoint-b")).is_err());
+        assert!(turn.check_spawn_route(&route, None).is_err());
+        turn.record_interaction_model_route(&route, None);
+        assert!(turn.check_spawn_route(&route, None).is_ok());
     }
 
     #[test]

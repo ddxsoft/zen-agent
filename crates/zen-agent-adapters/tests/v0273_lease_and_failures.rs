@@ -17,6 +17,39 @@ use zen_agent_ports::{
 };
 
 #[tokio::test]
+async fn available_slots_favor_parents_without_running_children() -> Result<()> {
+    let (_dir, store, mut db, first) = active_parent().await?;
+    approve_children(&store, &first, 2).await?;
+    let second = support::seed_parent(&mut db, first.now + Duration::seconds(1)).await?;
+    approve_children(&store, &second, 1).await?;
+    let claim = || ClaimChild {
+        now: second.now, worker: Uuid::new_v4(), max_running: 2, lease_secs: 30,
+    };
+    assert_eq!(store.claim_child(claim()).await?.unwrap().parent_id, first.parent.task_id);
+    assert_eq!(store.claim_child(claim()).await?.unwrap().parent_id, second.parent.task_id);
+    Ok(())
+}
+
+#[tokio::test]
+async fn waiting_one_lease_prevents_new_parents_from_starving_a_sibling() -> Result<()> {
+    let (_dir, store, mut db, first) = active_parent().await?;
+    approve_children(&store, &first, 2).await?;
+    let claim = |seconds| ClaimChild {
+        now: first.now + Duration::seconds(seconds),
+        worker: Uuid::new_v4(),
+        max_running: 2,
+        lease_secs: 30,
+    };
+    let running = store.claim_child(claim(20)).await?.unwrap();
+    let newer = support::seed_parent(&mut db, first.now + Duration::seconds(31)).await?;
+    approve_children(&store, &newer, 1).await?;
+    let aged = store.claim_child(claim(31)).await?.unwrap();
+    assert_eq!(aged.parent_id, first.parent.task_id);
+    assert_ne!(aged.child_id, running.child_id);
+    Ok(())
+}
+
+#[tokio::test]
 async fn v0273_migration_is_idempotent() -> Result<()> {
     let temporary = tempfile::tempdir()?;
     let path = temporary.path().join("runtime.sqlite");
@@ -113,12 +146,19 @@ async fn v0273_plan_quota_last_slot() -> Result<()> {
         other => panic!("expected one last slot winner, got {other:?}"),
     };
     assert_eq!(denied.to_string(), "subagent.child_limit");
-    replay.title = "Ignored replay text".into();
+    replay.now += Duration::seconds(1);
+    replay.expires_at_us += 1_000_000;
+    replay.execution.parent_deadline_us += 1_000_000;
     assert_eq!(
         store
             .create_delegated_plan_atomically(replay.clone())
             .await?,
         winner
+    );
+    replay.title = "Different replay text".into();
+    assert_eq!(
+        store.create_delegated_plan_atomically(replay.clone()).await.unwrap_err().to_string(),
+        "subagent.idempotency_conflict"
     );
     let events = store.list_task_events(&create.parent.task_id).await?;
     assert_eq!(
@@ -128,6 +168,49 @@ async fn v0273_plan_quota_last_slot() -> Result<()> {
             .count(),
         4
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn replay_checks_approved_content_and_unicode_limits() -> Result<()> {
+    let (_temporary, store, _db, mut create) = active_parent().await?;
+    create.title = "测".repeat(160);
+    create.task = "试".repeat(4096);
+    create.context = "🦀".repeat(8192);
+    let pending = store.create_delegated_plan_atomically(create.clone()).await?;
+    let approved = store.review_delegated_plan_atomically(review_request(
+        &create, pending.plan_id, DelegatedTaskPlanDecision::Approve,
+    )).await?;
+    create.allowed_tools.reverse();
+    assert_eq!(store.create_delegated_plan_atomically(create.clone()).await?, approved);
+    for field in ["title", "task", "context", "allowed_tools", "policy"] {
+        let mut changed = create.clone();
+        match field {
+            "title" => changed.title = "其他标题".into(),
+            "task" => changed.task = "其他任务".into(),
+            "context" => changed.context.clear(),
+            "allowed_tools" => changed.allowed_tools.push("native.fs.glob".into()),
+            _ => changed.execution.policy_digest = "other-policy".into(),
+        }
+        assert_eq!(
+            store.create_delegated_plan_atomically(changed).await.unwrap_err().to_string(),
+            "subagent.idempotency_conflict", "{field}"
+        );
+    }
+    for field in ["title", "task", "context"] {
+        let mut too_long = create.clone();
+        too_long.tool_call_id = field.into();
+        match field {
+            "title" => too_long.title.push('字'),
+            "task" => too_long.task.push('字'),
+            _ => too_long.context.push('字'),
+        }
+        assert_eq!(
+            store.create_delegated_plan_atomically(too_long).await.unwrap_err().to_string(),
+            "subagent.invalid_plan", "{field}"
+        );
+    }
+    assert_eq!(store.list_subagents(&create.parent).await?.used_slots, 1);
     Ok(())
 }
 

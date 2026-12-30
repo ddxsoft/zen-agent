@@ -285,11 +285,14 @@ impl ModelCompletionRetryRuntimePort for RuntimeArchitecture {
                     matches!(tool.name.as_str(),"native.agent.spawn"|"native.agent.list"|"native.agent.wait"|"native.agent.result"|"native.agent.cancel")));
                 if run.usage.root_task_id.is_some() {
                     for tool in tools.iter_mut().filter(|tool|tool.name=="native.agent.spawn") {
+                        use zen_agent_domain::SubagentPreset;
                         tool.description="Propose a bounded public web research child. Requires user approval.".into();
                         tool.input_schema=zen_agent_domain::ToolInputSchema::from_json_schema(serde_json::json!({
                            "type":"object","additionalProperties":false,
-                           "properties":{"title":{"type":"string","maxLength":160},"task":{"type":"string","maxLength":4096},
-                             "context":{"type":"string","maxLength":8192},"preset":{"type":"string","enum":["web_research"]},
+                           "properties":{"title":{"type":"string","maxLength":SubagentPreset::MAX_TITLE_CHARS},
+                             "task":{"type":"string","maxLength":SubagentPreset::MAX_TASK_CHARS},
+                             "context":{"type":"string","maxLength":SubagentPreset::MAX_CONTEXT_CHARS},
+                             "preset":{"type":"string","enum":["web_research"]},
                              "include_domains":{"type":"array","maxItems":20,"items":{"type":"string"}},
                              "exclude_domains":{"type":"array","maxItems":20,"items":{"type":"string"}}},
                            "required":["title","task","preset"]
@@ -310,6 +313,10 @@ impl ModelCompletionRetryRuntimePort for RuntimeArchitecture {
 
     fn model_reliability_policy(&self) -> zen_agent_domain::ModelReliabilityPolicy {
         self.adapters.chat_model.reliability_policy()
+    }
+
+    fn delegated_route_fingerprint(&self, fallback: Option<usize>) -> anyhow::Result<Option<String>> {
+        self.chat_model().delegated_route_fingerprint(fallback)
     }
 
     fn model_primary_route(&self) -> zen_agent_ports::ModelRouteDescriptor {
@@ -383,6 +390,7 @@ impl ModelCompletionRetryRuntimePort for RuntimeArchitecture {
         let turn = self.turn_cancellations.context(&session.session_id.0.to_string(), &executing_task.turn_id)?;
         let research = ResearchRun::load(run_store, run_key_for_turn(session, executing_task, turn.as_ref())).await?;
         let buffer_assistant_output = research.is_some();
+        let mut owned_attempt = attempt.clone();
         let mut bounded_output_tokens=None;
         let mut authorize_bounded_dispatch: Option<zen_agent_ports::ModelDispatchAuthorization<'_>> = None;
         if buffer_assistant_output {
@@ -402,27 +410,32 @@ impl ModelCompletionRetryRuntimePort for RuntimeArchitecture {
             anyhow::ensure!(attempt.route.max_context_units.is_some_and(|limit|bytes.saturating_add(framing)<=limit as usize),
                 "subagent.model_input_limit");
             let input = u64::try_from(bytes.saturating_add(framing))?;
-            if run.key.resume_lease.is_some() {
-                let turn = turn.as_ref().ok_or_else(|| anyhow!("research.state_unavailable"))?;
-                let limit = self.parallel_parent_limit()?;
-                let cap = limit.output_tokens / u64::from(limit.model_steps);
-                bounded_output_tokens = Some(cap.try_into()?);
-                authorize_bounded_dispatch = Some(Box::pin(async move {
-                    self.tool_service().authorize_execution_context(session, executing_task, Some(turn)).await?;
-                    self.check_research_resume(&run.key).await?;
-                    turn.checkpoint()?;
-                    anyhow::ensure!(self.adapters.chat_model.primary_route() == attempt.route, "subagent.model_route_unavailable");
-                    let bound = run.store.commit_parent_research_attempt(&run.key, &attempt.identity.attempt_id, time::OffsetDateTime::now_utc())
-                        .await?.ok_or_else(|| anyhow!("research.state_unavailable"))?;
-                    anyhow::ensure!(input <= bound.input_tokens && cap <= bound.output_tokens, "subagent.model_input_limit");
-                    turn.checkpoint()
-                }));
-            } else {
-                let bound=run.store.commit_parent_research_attempt(&run.key,&attempt.identity.attempt_id,time::OffsetDateTime::now_utc()).await?
-                    .ok_or_else(||anyhow!("research.state_unavailable"))?;
-                anyhow::ensure!(input<=bound.input_tokens,"subagent.model_input_limit");
-                bounded_output_tokens=Some(bound.output_tokens.try_into()?);
+            let turn = turn.as_ref().ok_or_else(|| anyhow!("research.state_unavailable"))?;
+            let limit = self.parallel_parent_limit()?;
+            let cap = limit.output_tokens / u64::from(limit.model_steps);
+            bounded_output_tokens = Some(cap.try_into()?);
+            let fingerprint = self.chat_model().research_route_fingerprint()?;
+            if attempt.approved_route_fingerprint.is_some() {
+                anyhow::ensure!(attempt.approved_route_fingerprint == fingerprint,
+                    "subagent.model_route_unavailable");
             }
+            owned_attempt.approved_route_fingerprint = fingerprint.clone();
+            authorize_bounded_dispatch = Some(Box::pin(async move {
+                self.tool_service().authorize_execution_context(session, executing_task, Some(turn)).await?;
+                let scope = self.parallel_scope_for_route(&attempt.route, fingerprint.as_deref()).await?;
+                turn.checkpoint()?;
+                let model = self.chat_model();
+                anyhow::ensure!(attempt.fallback_route_index.is_none() && model.primary_route() == attempt.route
+                    && model.research_route_fingerprint()? == fingerprint, "subagent.model_route_unavailable");
+                run.store.commit_parent_research_attempt(
+                    &run.key, &attempt.identity.attempt_id, time::OffsetDateTime::now_utc(),
+                    self.subagent_policy_revision(), &scope,
+                    zen_agent_domain::SubagentResourceLimit {
+                        model_steps: 1, input_tokens: input, output_tokens: cap,
+                    },
+                ).await?.ok_or_else(|| anyhow!("research.state_unavailable"))?;
+                turn.checkpoint()
+            }));
         }
         let tracked = self
             .options
@@ -443,7 +456,6 @@ impl ModelCompletionRetryRuntimePort for RuntimeArchitecture {
                 let ids = tracker.references_in_request(&owner, &request);
                 Some((tracker.clone(), owner, ids))
             });
-        let mut owned_attempt = attempt.clone();
         owned_attempt.token_owner = Some(session.owner_id);
         owned_attempt.token_task_id = Some(executing_task.task_id.clone());
         let result = ModelChatRequestService::execute_chat_model_request(
@@ -629,7 +641,6 @@ impl ModelAssistantCompletionRuntimePort for RuntimeArchitecture {
         *next = sequence.saturating_add(1);
         task.lifecycle_state = TaskLifecycleState::Completed;
         task.updated_at = now;
-        self.observe_assistant_turn_completed_hook().await;
         Ok(ToolExecutionAppOutcome {
             task,
             assistant_text,
@@ -1180,6 +1191,7 @@ impl PromptSubmitExecutor for RuntimeArchitecture {
         let now=time::OffsetDateTime::now_utc();
         let store=self.options().subagent_runs.as_ref().ok_or_else(||anyhow!("subagent.disabled"))?;
         store.open_research_root(zen_agent_ports::NewResearchRoot{
+            model_profile_id: zen_agent_ports::current_model_route_scope().and_then(|s| s.profile_id),
             parent:zen_agent_ports::DelegationParent{task_id:task.task_id.clone(),session_id:session.session_id.clone(),
                 owner_id:session.owner_id.0,turn_id:Uuid::parse_str(&task.turn_id)?},
             workspace_id:session.workspace_id.clone(), project_id:session.project_id.map(|p|p.0.to_string()),
