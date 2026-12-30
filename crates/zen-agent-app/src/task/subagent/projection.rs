@@ -39,14 +39,95 @@ struct Spawn {
 #[serde(deny_unknown_fields)]
 struct List {}
 
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum WaitMode {
+    #[default]
+    Changes,
+    AllTerminal,
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Wait {
     #[serde(default)]
-    child_ids: Vec<TaskId>,
+    mode: WaitMode,
     #[serde(default)]
-    after_cursor: i64,
+    child_ids: Vec<TaskId>,
+    #[serde(default, deserialize_with = "present_cursor")]
+    after_cursor: Option<i64>,
     timeout_ms: Option<u64>,
+}
+
+// An explicit zero is still a cursor. Preserve the old rejection of JSON null.
+fn present_cursor<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<i64>, D::Error> {
+    i64::deserialize(d).map(Some)
+}
+
+impl Wait {
+    async fn execute_until_cancelled(
+        &self,
+        store: &dyn zen_agent_ports::SubagentRunStorePort,
+        parent: &DelegationParent,
+        hold: Duration,
+        canceled: tokio_util::sync::CancellationToken,
+    ) -> Result<Value> {
+        let started = std::time::Instant::now();
+        let response = tokio::select! {
+            biased;
+            _ = canceled.cancelled() => {
+                tracing::info!(target: "zen_agent::subagents", observation = "subagent_wait_seconds",
+                    outcome = "canceled", seconds = started.elapsed().as_secs_f64());
+                anyhow::bail!("turn.cancelled");
+            }
+            result = self.execute(store, parent, hold) => result?,
+        };
+        tracing::info!(target: "zen_agent::subagents", observation = "subagent_wait_seconds",
+            outcome = if response["timed_out"] == true { "timeout" } else { "changed" },
+            seconds = started.elapsed().as_secs_f64());
+        Ok(response)
+    }
+
+    async fn execute(
+        &self,
+        store: &dyn zen_agent_ports::SubagentRunStorePort,
+        parent: &DelegationParent,
+        hold: Duration,
+    ) -> Result<Value> {
+        use zen_agent_domain::SubagentState::{Canceled, Completed, Failed, Unknown};
+
+        if matches!(self.mode, WaitMode::Changes) {
+            let after = self.after_cursor.unwrap_or_default();
+            let changes = store.wait_subagents(parent, &self.child_ids, after, hold).await?;
+            let next = changes.last().map_or(after, |change| change.cursor);
+            return Ok(json!({"timed_out":changes.is_empty(), "changes":changes, "next_cursor":next}));
+        }
+
+        let ids = &self.child_ids;
+        ensure!(
+            self.after_cursor.is_none() && (1..=4).contains(&ids.len())
+                && ids.iter().enumerate().all(|(i, id)| !ids[..i].contains(id)),
+            "subagent.invalid_arguments"
+        );
+        let deadline = tokio::time::Instant::now() + hold;
+        loop {
+            // The snapshot and cursor share one transaction. A change between
+            // this read and the wait is replayed by the existing event store.
+            let list = store.list_subagents(parent).await?;
+            let mut children = Vec::with_capacity(ids.len());
+            for id in ids {
+                let child = list.children.iter().find(|c| &c.child_id == id)
+                    .context("subagent.not_found_or_forbidden")?;
+                children.push(child);
+            }
+            let done = children.iter().all(|c| matches!(c.state, Completed | Failed | Canceled | Unknown));
+            let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+            if done || left.is_zero() {
+                return Ok(json!({"all_terminal":done, "timed_out":!done, "children":children}));
+            }
+            store.wait_subagents(parent, ids, list.next_cursor, left).await?;
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -291,25 +372,15 @@ impl RuntimeArchitecture {
                 let input: Wait = parse(&call.arguments_json)?;
                 let hold_ms = config.wait_hold_secs * 1000;
                 let timeout = input.timeout_ms.unwrap_or(hold_ms).min(hold_ms);
-                let canceled = turn.cancellation_token();
-                let started = std::time::Instant::now();
-                let changes = tokio::select! {
-                    biased;
-                    _ = canceled.cancelled() => {
-                        tracing::info!(target: "zen_agent::subagents", observation = "subagent_wait_seconds",
-                            outcome = "canceled", seconds = started.elapsed().as_secs_f64());
-                        anyhow::bail!("turn.cancelled");
-                    }
-                    changes = store.wait_subagents(&parent, &input.child_ids, input.after_cursor,
-                        remaining.min(Duration::from_millis(timeout))) => changes?,
-                };
-                tracing::info!(target: "zen_agent::subagents", observation = "subagent_wait_seconds",
-                    outcome = if changes.is_empty() { "timeout" } else { "changed" },
-                    seconds = started.elapsed().as_secs_f64());
-                let next = changes
-                    .last()
-                    .map_or(input.after_cursor, |change| change.cursor);
-                json!({"timed_out":changes.is_empty(), "changes":changes, "next_cursor":next})
+                let response = input.execute_until_cancelled(
+                    store.as_ref(), &parent, remaining.min(Duration::from_millis(timeout)),
+                    turn.cancellation_token(),
+                ).await?;
+                #[cfg(feature = "test-support")]
+                tracing::info!(target: "zen_agent::subagents", event = "subagent.wait.test",
+                    parent_id = %parent.task_id.0, arguments = %call.arguments_json,
+                    done = response["all_terminal"] == true);
+                response
             }
             "native.agent.result" => {
                 let input: ResultPage = parse(&call.arguments_json)?;
@@ -484,6 +555,146 @@ mod tests {
     use super::*;
     use zen_agent_domain::SubagentState;
     use zen_agent_ports::{SubagentList, SubagentSnapshot};
+
+    mod fixture {
+        include!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../zen-agent-adapters/tests/support/v0273_subagents.rs"
+        ));
+    }
+
+    #[tokio::test]
+    async fn wait_modes_preserve_cursor_and_reject_invalid_selections() -> Result<()> {
+        use zen_agent_ports::SubagentRunStorePort;
+        let (_temp, store, mut db, create) = fixture::active_parent().await?;
+        fixture::approve_children(&store, &create, 1).await?;
+        let parent = &create.parent;
+        let list = store.list_subagents(parent).await?;
+        let id = &list.children[0].child_id;
+        for args in [
+            json!({"after_cursor":list.next_cursor}),
+            json!({"mode":"changes","after_cursor":list.next_cursor}),
+        ] {
+            let response = parse::<Wait>(&args.to_string())?
+                .execute(&store, parent, Duration::ZERO).await?;
+            assert_eq!(response, json!({"changes":[],"next_cursor":list.next_cursor,"timed_out":true}));
+        }
+        assert!(parse::<Wait>(r#"{"after_cursor":null}"#).is_err());
+        assert!(parse::<Wait>(r#"{"mode":"unknown"}"#).is_err());
+        for args in [
+            json!({"mode":"all_terminal"}),
+            json!({"mode":"all_terminal","child_ids":[id,id]}),
+            json!({"mode":"all_terminal","child_ids":(0..5).map(|_| uuid::Uuid::new_v4()).collect::<Vec<_>>()}),
+            json!({"mode":"all_terminal","child_ids":[id],"after_cursor":0}),
+        ] {
+            let err = parse::<Wait>(&args.to_string())?
+                .execute(&store, parent, Duration::ZERO).await.unwrap_err();
+            assert_eq!(err.to_string(), "subagent.invalid_arguments");
+        }
+        let foreign = fixture::seed_parent(&mut db, create.now).await?;
+        let input = parse::<Wait>(&json!({"mode":"all_terminal","child_ids":[id]}).to_string())?;
+        let err = input.execute(&store, &foreign.parent, Duration::ZERO).await.unwrap_err();
+        assert_eq!(err.to_string(), "subagent.not_found_or_forbidden");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn wait_all_returns_ordered_snapshots_and_ignores_unselected_children() -> Result<()> {
+        use zen_agent_ports::{ChildTerminal, ClaimChild, SubagentRunStorePort};
+        let (_temp, store, _db, create) = fixture::active_parent().await?;
+        fixture::approve_children(&store, &create, 2).await?;
+        let claim = || ClaimChild {
+            worker: uuid::Uuid::new_v4(), now: create.now, max_running: 2, lease_secs: 30,
+        };
+        let first = store.claim_child(claim()).await?.context("first child")?;
+        let second = store.claim_child(claim()).await?.context("second child")?;
+        let parent = &create.parent;
+        let input = parse::<Wait>(&json!({
+            "mode":"all_terminal","child_ids":[second.child_id,first.child_id]
+        }).to_string())?;
+        let finish = async {
+            store.finish_child(&first, ChildTerminal::Failed, create.now).await?;
+            let subset = parse::<Wait>(&json!({
+                "mode":"all_terminal","child_ids":[first.child_id]
+            }).to_string())?;
+            let one = subset.execute(&store, parent, Duration::ZERO).await?;
+            assert_eq!(one["all_terminal"], true);
+            assert_eq!(one["children"].as_array().unwrap().len(), 1);
+            let partial = input.execute(&store, parent, Duration::ZERO).await?;
+            assert_eq!(partial["timed_out"], true);
+            assert_eq!(partial["children"][1]["state"], "FAILED");
+            assert_eq!(partial["children"][0]["state"], "RUNNING");
+            assert_eq!(partial["all_terminal"], false);
+            let expired = input.execute(&store, parent, Duration::from_millis(30)).await?;
+            assert_eq!(expired, partial);
+            store.finish_child(&second, ChildTerminal::Completed {
+                summary: "done".into(), body: "report".into(), sources: vec![], gaps: vec![],
+            }, create.now).await?;
+            Ok::<_, anyhow::Error>(())
+        };
+        let (done, ()) = tokio::try_join!(
+            input.execute(&store, parent, Duration::from_secs(5)), finish
+        )?;
+        assert_eq!(done["all_terminal"], true);
+        assert_eq!(done["timed_out"], false);
+        assert_eq!(done["children"].as_array().unwrap().len(), 2);
+        assert_eq!(done["children"][0]["child_id"], json!(second.child_id));
+        assert_eq!(done["children"][0]["result_available"], true);
+        assert_eq!(done["children"][1]["state"], "FAILED");
+        assert!(done.get("next_cursor").is_none());
+        assert_eq!(input.execute(&store, parent, Duration::ZERO).await?, done);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn wait_replays_changes_and_collects_unknown_and_canceled_once() -> Result<()> {
+        use zen_agent_ports::{ClaimChild, DispatchIntent, SubagentRunStorePort};
+        let (_temp, store, _db, create) = fixture::active_parent().await?;
+        fixture::approve_children(&store, &create, 2).await?;
+        let parent = &create.parent;
+        let claim = ClaimChild {
+            worker: uuid::Uuid::new_v4(), now: create.now, max_running: 2, lease_secs: 30,
+        };
+        let first = store.claim_child(claim.clone()).await?.context("first")?;
+        let second = store.claim_child(claim).await?.context("second")?;
+        store.commit_dispatch(DispatchIntent {
+            lease: first.clone(), step: 1, now: create.now,
+            resources: SubagentResourceLimit { model_steps: 1, input_tokens: 1000, output_tokens: 250 },
+        }).await?;
+        let ids = [first.child_id.clone(), second.child_id.clone()];
+        let all = parse::<Wait>(&json!({"mode":"all_terminal","child_ids":ids}).to_string())?;
+        let before = store.list_subagents(parent).await?;
+        let cancel = tokio_util::sync::CancellationToken::new();
+        let pending = all.execute_until_cancelled(&store, parent, Duration::from_secs(60), cancel.clone());
+        tokio::pin!(pending);
+        assert!(futures::poll!(&mut pending).is_pending());
+        cancel.cancel();
+        assert_eq!(pending.await.unwrap_err().to_string(), "turn.cancelled");
+        let timeout = all.execute(&store, parent, Duration::from_millis(30)).await?;
+        assert_eq!(timeout["timed_out"], true);
+        assert_eq!(timeout["children"].as_array().unwrap().len(), 2);
+        let events = async {
+            // Commit before subscribing: the snapshot cursor must replay this event.
+            store.cancel_subagent(parent, &second.child_id, create.now).await?;
+            let changes = |after: i64| Wait {
+                mode: WaitMode::Changes, child_ids: ids.to_vec(),
+                after_cursor: Some(after), timeout_ms: None,
+            };
+            let partial = changes(before.next_cursor).execute(&store, parent, Duration::ZERO).await?;
+            assert_eq!(partial["changes"][0]["state"], "CANCELLING");
+            let cursor = partial["next_cursor"].as_i64().context("cursor")?;
+            store.reconcile_children(create.now + time::Duration::seconds(1), true, false, true).await?;
+            let end = changes(cursor).execute(&store, parent, Duration::ZERO).await?;
+            assert_eq!(end["changes"].as_array().unwrap().len(), 2);
+            Ok::<_, anyhow::Error>(())
+        };
+        let (end, ()) = tokio::try_join!(all.execute(&store, parent, Duration::from_secs(5)), events)?;
+        assert_eq!(end["all_terminal"], true);
+        assert_eq!(end["children"][0]["state"], "UNKNOWN");
+        assert_eq!(end["children"][1]["state"], "CANCELED");
+        assert_eq!(store.list_subagents(parent).await?.used_slots, before.used_slots);
+        Ok(())
+    }
 
     #[test]
     fn spawn_accepts_both_encodings_of_the_same_maximum_context() {

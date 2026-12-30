@@ -491,6 +491,9 @@ impl ModelTurnLoopService {
             let provider_callable_tool_names = Some(tool_name_projection.callable_wire_names());
             reduction_request_tools = request_tools.clone();
 
+            #[cfg(feature = "test-support")]
+            tracing::info!(target: "zen_agent::subagents", event = "subagent.parent_turn.test",
+                parent_id = %executing_task.task_id.0, round = turn_index + 1);
             match completion.outcome {
                 ChatCompletionOutcome::FinalAssistantMessage { assistant_message } => {
                     turn_context.checkpoint()?;

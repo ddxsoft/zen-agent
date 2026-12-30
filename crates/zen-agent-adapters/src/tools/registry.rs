@@ -224,8 +224,9 @@ impl StaticNativeToolRegistry {
                 json!({}), vec![], ToolPermissionLevel::Read,
             ),
             (
-                "native.agent.wait", "Wait for changes to selected delegated tasks after an event cursor.",
-                json!({"child_ids":{"type":"array","maxItems":4,"items":child_id},
+                "native.agent.wait", "Default changes waits after an event cursor. To gather results, use all_terminal with 1-4 distinct direct child_ids and no after_cursor. Returns ordered states on completion or timeout. Read available reports with native.agent.result.",
+                json!({"mode":{"type":"string","enum":["changes","all_terminal"]},
+                    "child_ids":{"type":"array","maxItems":4,"items":child_id},
                     "after_cursor":{"type":"integer","minimum":0},
                     "timeout_ms":{"type":"integer","minimum":0,"maximum":120000}}),
                 vec![], ToolPermissionLevel::Read,

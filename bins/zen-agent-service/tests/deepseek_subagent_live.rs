@@ -11,6 +11,63 @@ use zen_agent_proto::control::{
 };
 use zen_agent_service::{config::resolve_service_config, grpc::ControlPlaneGrpc};
 
+fn matches_wait(args: &Value, done: bool, approved: &[String]) -> bool {
+    done && args["mode"] == "all_terminal"
+        && args.get("after_cursor").is_none()
+        && approved.len() == 2
+        && approved[0] != approved[1]
+        && args["child_ids"].as_array().is_some_and(|ids| {
+            ids.len() == 2
+                && approved
+                    .iter()
+                    .all(|id| ids.iter().any(|v| v == id.as_str()))
+        })
+}
+
+fn matches_answer(title: &str, body: &str, report: &str) -> bool {
+    let expected = match title {
+        "Alpha" => "421",
+        "Beta" => "493",
+        _ => return false,
+    };
+    let mut lines = report.lines().filter(|line| line.contains(title));
+    body.trim() == expected
+        && lines.next().is_some_and(|line| {
+            line.split(|c: char| !c.is_ascii_alphanumeric())
+                .filter(|word| !word.is_empty())
+                .next_back()
+                == Some(expected)
+        })
+        && lines.next().is_none()
+}
+
+#[test]
+fn report_binds_each_answer_to_its_own_child() {
+    let answer = "Both child tasks completed; results retrieved from each child.\n\
+        - **Alpha** (child `a`): `421`\n- **Beta** (child `b`): `493`";
+    assert!(matches_answer("Alpha", "421", answer));
+    assert!(matches_answer("Beta", "493", answer));
+    assert!(!matches_answer("Alpha", "493", answer));
+    assert!(!matches_answer("Beta", "421 493", answer));
+    assert!(!matches_answer("Alpha", "421", "Alpha: 493\nBeta: 421"));
+}
+
+#[test]
+fn acceptance_requires_both_approved_children_in_one_successful_wait() {
+    let ids = ["a".to_owned(), "b".to_owned()];
+    let args = json!({"mode":"all_terminal","child_ids":["b","a"]});
+    assert!(matches_wait(&args, true, &ids));
+    assert!(!matches_wait(&args, false, &ids));
+    for invalid in [
+        json!({"mode":"changes","child_ids":ids}),
+        json!({"mode":"all_terminal","child_ids":["a","a"]}),
+        json!({"mode":"all_terminal","child_ids":["a","other"]}),
+        json!({"mode":"all_terminal","child_ids":ids,"after_cursor":0}),
+    ] {
+        assert!(!matches_wait(&invalid, true, &ids));
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "requires configured DeepSeek credentials and incurs API charges"]
 async fn deepseek_review() -> Result<()> {
@@ -40,6 +97,13 @@ async fn deepseek_review() -> Result<()> {
     );
     println!("configured cloud: {model}, api.deepseek.com, no fallback");
     let tmp = tempfile::tempdir()?;
+    let trace_path = tmp.path().join("parent.jsonl");
+    tracing_subscriber::fmt()
+        .json()
+        .with_env_filter("zen_agent::subagents=info")
+        .with_writer(std::fs::File::create(&trace_path)?)
+        .try_init()
+        .map_err(|e| anyhow::anyhow!("test trace: {e}"))?;
     let profile = zen_agent_core::initialize_workspace_local_profile(tmp.path())?;
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let addr = listener.local_addr()?;
@@ -95,18 +159,25 @@ async fn deepseek_review() -> Result<()> {
         .await?
         .into_inner();
     let mut submit = sessions.clone();
-    let prompt = r#"Please make exactly TWO agent spawn tool calls in a SINGLE assistant message now. Make both calls before waiting for any results. Both arguments are provided below. Preserve the exact required keys in each tool call, including preset. Do not use any other tools until both are spawned.
+    let prompt = r#"Make exactly TWO agent spawn calls, preferably in one message. If only one can be submitted at a time, issue the other immediately upon receipt. Make both calls before waiting for any results. Both arguments are provided below. Preserve the exact required keys in each tool call, including preset. Do not use any other tools until both are spawned.
 {"preset":"readonly","title":"Alpha","task":"Return only the sum 173+248. No tools."}
 {"preset":"readonly","title":"Beta","task":"Return only the product 17*29. No tools."}
-Then wait for completion and retrieve BOTH child results using agent result. Return Alpha and Beta with the two results. Never answer from your own calculation."#.to_owned();
+After both approvals, call the agent wait tool with mode="all_terminal", child_ids containing BOTH distinct approved child IDs, timeout_ms=120000 and NO after_cursor. If timed out, wait again for the same pair. Then retrieve BOTH available child results using agent result, one per child. Return two lines, Alpha: <sum> and Beta: <product>. Never answer from your own calculation."#.to_owned();
     let req = SubmitPromptRequest {
         session_id: sid.clone(),
         prompt_text: prompt,
         subagent_preset: Some("readonly".to_owned()),
         ..Default::default()
     };
+    let started = std::time::Instant::now();
     let mut submit = tokio::spawn(async move { submit.submit_prompt(req).await });
-    // Collect both independent drafts before approving either one.
+    // Prefer reverse review for a batch. A single-call model may need the
+    // first receipt before it can issue the second spawn.
+    let mut pending = Vec::new();
+    let mut titles = std::collections::HashMap::new();
+    let grace = tokio::time::sleep(Duration::ZERO);
+    tokio::pin!(grace);
+    let mut approved = Vec::new();
     let mut plans = Vec::new();
     let deadline = tokio::time::sleep(Duration::from_secs(255));
     tokio::pin!(deadline);
@@ -135,46 +206,104 @@ Then wait for completion and retrieve BOTH child results using agent result. Ret
                 }
                 let id = payload["plan_id"].as_str().context("missing plan ID")?.to_owned();
                 ensure!(!plans.contains(&id), "duplicate plan");
-                plans.push(id);
-                if plans.len() == 2 {
-                    for id in plans.iter().rev() {
-                        let plan = operator.review_delegated_task_plan(ReviewDelegatedTaskPlanRequest {
-                            plan_id: id.clone(),
-                            decision: "approve".into(),
-                            operator_reason: "isolated synthetic arithmetic validation".into(),
-                        }).await?.into_inner().plan.context("missing review result")?;
-                        ensure!(!plan.child_task_id.is_empty(), "delegation was not approved");
-                    }
-                    println!("Approved two pending read-only plans in reverse order");
+                println!("Received draft {}", plans.len() + 1);
+                plans.push(id.clone());
+                let title = preview["title"].as_str().context("missing title")?;
+                ensure!(matches!(title, "Alpha" | "Beta"), "unexpected child title");
+                pending.push((id, title.to_owned()));
+                if plans.len() == 1 {
+                    grace.as_mut().reset(tokio::time::Instant::now() + Duration::from_secs(2));
+                    continue;
                 }
             }
+            _ = &mut grace, if !pending.is_empty() => {}
+        }
+        while let Some((id, title)) = pending.pop() {
+            let plan = operator
+                .review_delegated_task_plan(ReviewDelegatedTaskPlanRequest {
+                    plan_id: id,
+                    decision: "approve".into(),
+                    operator_reason: "isolated synthetic arithmetic validation".into(),
+                })
+                .await?
+                .into_inner()
+                .plan
+                .context("missing review result")?;
+            ensure!(
+                !plan.child_task_id.is_empty(),
+                "delegation was not approved"
+            );
+            println!("Approved child {}", plan.child_task_id);
+            ensure!(!titles.values().any(|old| old == &title), "duplicate title");
+            titles.insert(plan.child_task_id.clone(), title);
+            approved.push(plan.child_task_id);
         }
     };
     ensure!(
-        plans.len() == 2,
+        plans.len() == 2 && approved.len() == 2,
         "model did not produce two pending delegations"
     );
+    let elapsed = started.elapsed();
+    println!("Parent report after {elapsed:?}: {answer}");
     use sqlx::{Connection, SqliteConnection};
     let mut conn = SqliteConnection::connect(&format!("{db}/runtime-v0200.sqlite3")).await?;
-    let rows: Vec<(String, Option<String>)> = sqlx::query_as(
-        "SELECT r.state,b.body_json FROM subagent_runs r LEFT JOIN subagent_results b USING(child_task_id)"
+    let rows: Vec<(String, Option<String>, String)> = sqlx::query_as(
+        "SELECT r.state,b.body_json,r.child_task_id FROM subagent_runs r LEFT JOIN subagent_results b USING(child_task_id)"
     ).fetch_all(&mut conn).await?;
+    let parent: String =
+        sqlx::query_scalar("SELECT parent_task_id FROM subagent_runs WHERE child_task_id = ?")
+            .bind(&approved[0])
+            .fetch_one(&mut conn)
+            .await?;
     stop.cancel();
     ensure!(
         rows.len() == 2 && rows.iter().all(|r| r.0 == "COMPLETED"),
         "expected two completed child runs"
     );
-    let results = rows
-        .iter()
-        .map(|r| r.1.as_deref().unwrap_or_default())
-        .collect::<Vec<_>>();
+    let mut results = Vec::new();
+    for (_, body, id) in rows {
+        let title = titles.get(&id).context("unapproved result")?;
+        let text: String = serde_json::from_str(&body.context("missing result")?)?;
+        ensure!(
+            matches_answer(title, &text, &answer),
+            "incorrect child or report for {title}"
+        );
+        results.push((title, text));
+    }
+    let mut rounds = 0;
+    let mut observed = false;
+    let mut read = std::collections::HashSet::new();
+    for line in std::fs::read_to_string(trace_path)?.lines() {
+        let record: Value = serde_json::from_str(line)?;
+        let fields = &record["fields"];
+        if fields["parent_id"] != parent {
+            continue;
+        }
+        match fields["event"].as_str() {
+            Some("subagent.parent_turn.test") => rounds += 1,
+            Some("subagent.wait.test") => {
+                let args: Value =
+                    serde_json::from_str(fields["arguments"].as_str().context("wait args")?)?;
+                let done = fields["done"] == true;
+                println!("wait={args} all_terminal={done}");
+                observed |= matches_wait(&args, done, &approved);
+            }
+            Some("subagent.result.projected") if observed => {
+                read.insert(fields["child_id"].as_str().context("result ID")?.to_owned());
+            }
+            _ => {}
+        }
+    }
+    println!("parent rounds={rounds} elapsed={elapsed:?} children={results:?} report={answer}");
+    ensure!(rounds > 0, "missing parent model turns");
     ensure!(
-        answer.contains("421")
-            && answer.contains("493")
-            && ((results[0].contains("421") && results[1].contains("493"))
-                || (results[1].contains("421") && results[0].contains("493"))),
-        "expected distinct child answers and a matching parent report"
+        observed,
+        "legacy flow passed, all_terminal for the approved pair not verified"
     );
-    println!("Verified child results and parent report: 421, 493");
+    ensure!(
+        approved.iter().all(|id| read.contains(id)),
+        "missing result reads after wait"
+    );
+    println!("Verified all_terminal and both child result reads");
     Ok(())
 }

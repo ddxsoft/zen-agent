@@ -80,6 +80,17 @@ impl ChatModelPort for Parent {
                 "native.web.search",
             ]
         );
+        let wait = request
+            .tools
+            .iter()
+            .find(|tool| tool.name == "native.agent.wait")
+            .expect("parallel parent has a wait tool");
+        let schema = wait.input_schema.raw_json_schema.as_ref().expect("wait schema");
+        assert_eq!(
+            schema["properties"]["mode"]["enum"],
+            serde_json::json!(["changes", "all_terminal"])
+        );
+        assert_eq!(schema["required"], serde_json::json!([]));
         let spawn = request
             .tools
             .iter()
