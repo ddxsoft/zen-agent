@@ -71,10 +71,25 @@ impl SessionAppRuntimeBoundary for RuntimeArchitecture {
     async fn cancel_turn(&self, input: CancelTurnInput) -> anyhow::Result<CancelTurnResult> {
         use crate::session::cancellation::{CancelRegistration, TURN_CANCELLATION_DEADLINE};
         match self.turn_cancellations.request_cancel(input.clone())? {
-            CancelRegistration::Immediate(mut result) if result.outcome == crate::CancelTurnOutcome::NotFound => {
+            CancelRegistration::Immediate(mut result)
+                if result.outcome == crate::CancelTurnOutcome::NotFound =>
+            {
                 let session_id = SessionId(Uuid::parse_str(&input.session_id)?);
                 if let Some(session) = self.repos.core.sessions.get_session(&session_id).await? {
-                    if let Some(sequence) = self.repos.core.interactions.cancel_interaction_turn(&session_id, session.owner_id, &input.turn_id, &input.request_id, &input.reason, OffsetDateTime::now_utc()).await? {
+                    if let Some(sequence) = self
+                        .repos
+                        .core
+                        .interactions
+                        .cancel_interaction_turn(
+                            &session_id,
+                            session.owner_id,
+                            &input.turn_id,
+                            &input.request_id,
+                            &input.reason,
+                            OffsetDateTime::now_utc(),
+                        )
+                        .await?
+                    {
                         result.outcome = crate::CancelTurnOutcome::Accepted;
                         result.terminal_state = Some("CANCELLED".to_owned());
                         result.last_event_sequence = sequence;
@@ -89,68 +104,19 @@ impl SessionAppRuntimeBoundary for RuntimeArchitecture {
                 reason,
                 ..
             } => {
-                let task_id = zen_agent_domain::TaskId(Uuid::parse_str(context.task_id())?);
-                let (fence, quiescence) = tokio::join!(
-                    self.task_graph_store().fence_parent_delegation(&task_id, OffsetDateTime::now_utc()),
-                    tokio::time::timeout(TURN_CANCELLATION_DEADLINE, context.wait_quiescent()),
-                );
-                fence?;
-                match quiescence {
-                    Ok(()) => {
-                        let finalization = async {
-                            let session_id = SessionId(Uuid::parse_str(context.session_id())?);
-                            if let Some(session) = self.repos.core.sessions.get_session(&session_id).await? {
-                                if let Some(sequence) = self.repos.core.interactions.cancel_interaction_turn(&session_id, session.owner_id, context.turn_id(), &request_id, &reason, OffsetDateTime::now_utc()).await? {
-                                    return self.turn_cancellations.complete_cancel(&context, &request_id, sequence);
-                                }
-                            }
-                            let mut convergence = self
-                                .services
-                                .task
-                                .converge_turn_for_cancellation(
-                                    &session_id,
-                                    context.turn_id(),
-                                    &reason,
-                                )
-                                .await?;
-                            let event = self
-                                .append_runtime_event(
-                                    &session_id,
-                                    &mut convergence.next_sequence_no,
-                                    RuntimeEventKind::TurnCancelled,
-                                    serde_json::to_string(&TurnCancelledPayload {
-                                        session_id: context.session_id().to_owned(),
-                                        task_id: convergence.task.task_id.0.to_string(),
-                                        turn_id: context.turn_id().to_owned(),
-                                        cancel_request_id: request_id.clone(),
-                                        reason: reason.clone(),
-                                        quiesced_at: crate::shared::time::format_rfc3339(
-                                            OffsetDateTime::now_utc(),
-                                        )?,
-                                        last_tool_call_id: convergence.last_tool_call_id,
-                                        terminal_outcome: "CANCELLED".to_owned(),
-                                    })?,
-                                )
-                                .await?;
-                            self.turn_cancellations.complete_cancel(
-                                &context,
-                                &request_id,
-                                event.sequence_no as u64,
-                            )
-                        }
+                // Cancellation has won. Its durable work must survive a dropped
+                // RPC while the approval dispatcher or a tool drains.
+                let runtime = self.clone();
+                tokio::spawn(async move {
+                    let result = runtime
+                        .finish_cancelled_turn(&context, &request_id, &reason)
                         .await;
-                        if finalization.is_err() {
-                            self.turn_cancellations.quarantine(&context);
-                        }
-                        finalization
+                    if result.is_err() {
+                        runtime.turn_cancellations.quarantine(&context);
                     }
-                    Err(_) => {
-                        self.turn_cancellations.quarantine(&context);
-                        Err(anyhow::anyhow!(
-                            "turn.cancellation.quiescence_deadline_exceeded"
-                        ))
-                    }
-                }
+                    result
+                })
+                .await?
             }
             CancelRegistration::DuplicateAccepted {
                 context,
@@ -211,5 +177,71 @@ impl SessionAppRuntimeBoundary for RuntimeArchitecture {
         session_id: &str,
     ) -> anyhow::Result<crate::session::snapshot::SessionDiagnosticsSnapshot> {
         RuntimeArchitecture::inspect_session_diagnostics(self, session_id).await
+    }
+}
+
+impl RuntimeArchitecture {
+    async fn finish_cancelled_turn(
+        &self,
+        context: &crate::session::cancellation::TurnExecutionContext,
+        request_id: &str,
+        reason: &str,
+    ) -> anyhow::Result<CancelTurnResult> {
+        use crate::session::cancellation::TURN_CANCELLATION_DEADLINE;
+
+        let task_id = zen_agent_domain::TaskId(Uuid::parse_str(context.task_id())?);
+        let (fence, quiescence) = tokio::join!(
+            self.task_graph_store()
+                .fence_parent_delegation(&task_id, OffsetDateTime::now_utc()),
+            tokio::time::timeout(TURN_CANCELLATION_DEADLINE, context.wait_quiescent()),
+        );
+        fence?;
+        quiescence
+            .map_err(|_| anyhow::anyhow!("turn.cancellation.quiescence_deadline_exceeded"))?;
+        let session_id = SessionId(Uuid::parse_str(context.session_id())?);
+        if let Some(session) = self.repos.core.sessions.get_session(&session_id).await? {
+            if let Some(sequence) = self
+                .repos
+                .core
+                .interactions
+                .cancel_interaction_turn(
+                    &session_id,
+                    session.owner_id,
+                    context.turn_id(),
+                    request_id,
+                    reason,
+                    OffsetDateTime::now_utc(),
+                )
+                .await?
+            {
+                return self
+                    .turn_cancellations
+                    .complete_cancel(context, request_id, sequence);
+            }
+        }
+        let mut convergence = self
+            .services
+            .task
+            .converge_turn_for_cancellation(&session_id, context.turn_id(), reason)
+            .await?;
+        let event = self
+            .append_runtime_event(
+                &session_id,
+                &mut convergence.next_sequence_no,
+                RuntimeEventKind::TurnCancelled,
+                serde_json::to_string(&TurnCancelledPayload {
+                    session_id: context.session_id().to_owned(),
+                    task_id: convergence.task.task_id.0.to_string(),
+                    turn_id: context.turn_id().to_owned(),
+                    cancel_request_id: request_id.to_owned(),
+                    reason: reason.to_owned(),
+                    quiesced_at: crate::shared::time::format_rfc3339(OffsetDateTime::now_utc())?,
+                    last_tool_call_id: convergence.last_tool_call_id,
+                    terminal_outcome: "CANCELLED".to_owned(),
+                })?,
+            )
+            .await?;
+        self.turn_cancellations
+            .complete_cancel(context, request_id, event.sequence_no as u64)
     }
 }

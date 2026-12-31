@@ -303,6 +303,15 @@ async fn restart_policy_disconnect_after_decision_before_event_completes_without
 
 #[tokio::test]
 async fn restart_policy_cancel_before_decision_creates_no_session_grant() -> Result<()> {
+    cancel_before_policy_decision(false).await
+}
+
+#[tokio::test]
+async fn restart_policy_turn_cancel_settles_after_caller_disconnects() -> Result<()> {
+    cancel_before_policy_decision(true).await
+}
+
+async fn cancel_before_policy_decision(disconnect: bool) -> Result<()> {
     let dir = tempfile::tempdir()?;
     let (app, request) = pending_write(&dir).await?;
     let service = app.architecture().task_service();
@@ -336,10 +345,32 @@ async fn restart_policy_cancel_before_decision_creates_no_session_grant() -> Res
         _ = context.cancelled() => (),
         _ = &mut cancel => bail!("cancellation skipped approval quiescence"),
     }
-    gate.resume.notify_one();
-    let (answer, outcome) = tokio::join!(waiter, cancel);
-    assert!(answer.is_err());
-    assert_eq!(outcome?.outcome, crate::CancelTurnOutcome::Accepted);
+    if disconnect {
+        drop(cancel);
+        gate.resume.notify_one();
+        assert!(waiter.await.is_err());
+        tokio::time::timeout(std::time::Duration::from_secs(5), context.wait_terminal()).await?;
+    } else {
+        gate.resume.notify_one();
+        let (answer, outcome) = tokio::join!(waiter, cancel);
+        assert!(answer.is_err());
+        assert_eq!(outcome?.outcome, crate::CancelTurnOutcome::Accepted);
+    }
+    let task = service
+        .deps
+        .tasks
+        .get_task(&request.task_id)
+        .await?
+        .unwrap();
+    assert_eq!(task.lifecycle_state, TaskLifecycleState::Canceled);
+    let events = service.deps.journal.list(&request.session_id).await?;
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| event.event_kind == RuntimeEventKind::TurnCancelled)
+            .count(),
+        1
+    );
     assert!(policy
         .authority()
         .list_active_grants(1, OffsetDateTime::now_utc())
