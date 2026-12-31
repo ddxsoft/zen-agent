@@ -940,7 +940,11 @@ fn core_services_do_not_reference_compatibility_runtime() {
         "app/services/task.rs",
         "app/services/tool.rs",
     ] {
-        let source = app_source(file);
+        let source = app_source(file)
+            .lines()
+            .filter(|line| !line.trim_start().starts_with("//"))
+            .collect::<Vec<_>>()
+            .join("\n");
         assert!(
             !source.contains("SessionRuntimeAppService"),
             "{file} must not depend on compatibility runtime"
@@ -4315,15 +4319,7 @@ fn legacy_model_turn_loop_delegates_final_assistant_completion_branch() {
         "model assistant completion seam should live outside session_runtime"
     );
 
-    let final_branch = {
-        let start = model_turn_loop_service
-            .find("ChatCompletionOutcome::FinalAssistantMessage")
-            .expect("final assistant outcome");
-        model_turn_loop_service[start..]
-            .split("ChatCompletionOutcome::ToolCalls")
-            .next()
-            .expect("final assistant outcome branch")
-    };
+    let (final_branch, _) = legacy_model_outcome_branches(&model_turn_loop_service);
 
     assert!(
         final_branch
@@ -4494,10 +4490,7 @@ fn legacy_model_turn_loop_delegates_tool_calls_completion_branch() {
         "session_runtime must not define model tool-call orchestration seam types"
     );
 
-    let tool_calls_branch = model_turn_loop_service
-        .split("ChatCompletionOutcome::ToolCalls { tool_calls } =>")
-        .nth(1)
-        .expect("tool calls outcome branch");
+    let (_, tool_calls_branch) = legacy_model_outcome_branches(&model_turn_loop_service);
 
     assert!(
         tool_calls_branch.contains("ModelToolCallOutcomeService::handle_model_tool_calls_outcome"),
@@ -9251,6 +9244,38 @@ fn app_source(relative: &str) -> String {
         .replace("\r\n", "\n")
 }
 
+fn legacy_model_outcome_branches(source: &str) -> (&str, &str) {
+    // The delegated child has an independent completion match earlier in the file.
+    let main = source
+        .split_once("async fn execute_model_turn_loop<")
+        .expect("main loop")
+        .1
+        .split_once("async fn prepare_and_execute_model_completion<")
+        .expect("end of main loop")
+        .0;
+    let outcomes = main
+        .split_once("ChatCompletionOutcome::FinalAssistantMessage { assistant_message } =>")
+        .expect("main final assistant outcome")
+        .1;
+    outcomes
+        .split_once("ChatCompletionOutcome::ToolCalls { tool_calls } =>")
+        .expect("main tool calls outcome")
+}
+
+fn test_sidecars(source: &str) -> impl Iterator<Item = &str> {
+    source
+        .lines()
+        .zip(source.lines().skip(1))
+        .filter_map(|(attribute, line)| {
+            if attribute != "#[cfg(test)]" {
+                return None;
+            }
+            let name = line.strip_prefix("mod ")?.strip_suffix(';')?;
+            (!name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'))
+                .then_some(name)
+        })
+}
+
 fn module_source_files(root_file: &std::path::Path) -> Vec<PathBuf> {
     fn collect(directory: &std::path::Path, files: &mut Vec<PathBuf>) {
         for entry in fs::read_dir(directory).expect("module directory") {
@@ -9274,14 +9299,25 @@ fn module_source_files(root_file: &std::path::Path) -> Vec<PathBuf> {
     if directory.is_dir() {
         collect(&directory, &mut files);
     }
-    // A separately declared #[cfg(test)] mod tests is not production code.
-    let root_source = fs::read_to_string(root_file)
-        .expect("module source")
-        .replace("\r\n", "\n");
-    if root_source.contains("#[cfg(test)]\nmod tests;") {
-        let test_file = directory.join("tests.rs");
-        files.retain(|path| path != &test_file);
+    // A declaration excludes its own file and descendants only. A name like
+    // tests.rs or an unrelated sibling does not confer an exemption.
+    let mut test_paths = Vec::new();
+    for file in &files {
+        let source = fs::read_to_string(file).expect("module source");
+        let base = if file.file_name().is_some_and(|name| name == "mod.rs") {
+            file.parent().expect("module parent").to_path_buf()
+        } else {
+            file.with_extension("")
+        };
+        for name in test_sidecars(&source) {
+            test_paths.push(base.join(name));
+        }
     }
+    files.retain(|path| {
+        !test_paths
+            .iter()
+            .any(|tree| path.starts_with(tree) || *path == tree.with_extension("rs"))
+    });
     files.sort();
     files.dedup();
     files
@@ -9292,9 +9328,15 @@ fn assert_module_has_no_forbidden_dependency(root_file: &std::path::Path, forbid
         let content = fs::read_to_string(&path)
             .expect("app source should be readable")
             .replace("\r\n", "\n");
-        // Existing conservative text rule: exclude each file's trailing test module.
-        // This is a source boundary guard, not Rust name resolution.
-        let prod_only = content.split("\n#[cfg(test)]").next().unwrap_or(&content);
+        // Keep scanning production items after test-only out-of-line modules.
+        let mut production = content.clone();
+        for name in test_sidecars(&content) {
+            production = production.replace(&format!("#[cfg(test)]\nmod {name};"), "");
+        }
+        let prod_only = production
+            .split("\n#[cfg(test)]")
+            .next()
+            .unwrap_or(&production);
         for dependency in forbidden {
             assert!(
                 !prod_only.contains(dependency),
@@ -9520,26 +9562,35 @@ fn extensions_service_owns_catalog_backed_skill_recommendation_use_case() {
 }
 
 #[test]
-fn skill_recommendation_m3_keeps_cli_tui_and_chat_surfaces_absent() {
+fn skill_recommendation_is_limited_to_the_explicit_cli_skill_command() {
     let workspace_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .ancestors()
         .nth(2)
         .expect("workspace root");
-    let surfaces = ["bins/zen-agent-cli", "bins/zen-agent-tui"];
-
-    for surface in surfaces {
-        let path = workspace_root.join(surface).join("src");
-        assert!(
-            path.exists(),
-            "recommendation surface path missing: {surface}"
-        );
-        let matches = collect_rust_source_matches(&path, &["RecommendSkills", "recommend_skills"]);
-        assert!(
-            matches.is_empty(),
-            "{surface} unexpectedly exposes recommendation surface: {}",
-            matches.join(", ")
-        );
+    let tokens = ["RecommendSkills", "recommend_skills"];
+    let cli = workspace_root.join("bins/zen-agent-cli/src");
+    let tui = workspace_root.join("bins/zen-agent-tui/src");
+    let dispatch = cli.join("dispatch/skills.rs");
+    // v0.13.3 added the typed CLI request. No additional entry point should
+    // invoke the recommendation service implicitly or bypass the client.
+    assert_eq!(
+        collect_rust_source_matches(&cli, &tokens),
+        [dispatch.to_string_lossy().replace('\\', "/")]
+    );
+    assert!(collect_rust_source_matches(&tui, &tokens).is_empty());
+    let cli_source = fs::read_to_string(dispatch).expect("CLI skill dispatch");
+    let command = cli_source
+        .split_once("SkillsCommand::Recommend {")
+        .expect("explicit recommendation command")
+        .1
+        .split_once("SkillsCommand::Create {")
+        .expect("next skill command")
+        .0;
+    for token in tokens {
+        assert_eq!(cli_source.matches(token).count(), 1);
+        assert!(command.contains(token));
     }
+    assert!(command.contains("session_id: None"));
 }
 
 #[test]
@@ -10263,6 +10314,37 @@ fn v024_facade_dependency_guard_rejects_nested_aliases_and_allows_test_fixture()
     )
     .unwrap();
     assert_module_has_no_forbidden_dependency(&root, &["ZenAgentApp"]);
+}
+
+#[test]
+fn dependency_guard_distinguishes_nested_test_trees_from_production_siblings() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("services.rs");
+    let task = dir.path().join("services/task.rs");
+    let tree = dir.path().join("services/task/restart_tests");
+    fs::create_dir_all(&tree).unwrap();
+    fs::write(&root, "mod task;\n").unwrap();
+    fs::write(&task, "#[cfg(test)]\nmod restart_tests;\nstruct Service;\n").unwrap();
+    fs::write(
+        tree.with_extension("rs"),
+        "mod fixtures;\nuse crate::ZenAgentApp;\n",
+    )
+    .unwrap();
+    fs::write(tree.join("fixtures.rs"), "use crate::ZenAgentApp;\n").unwrap();
+    let check = || assert_module_has_no_forbidden_dependency(&root, &["ZenAgentApp"]);
+    check();
+    let sibling = tree.parent().unwrap().join("production.rs");
+    fs::write(&sibling, "use crate::ZenAgentApp;\n").unwrap();
+    assert!(std::panic::catch_unwind(check).is_err());
+    fs::write(&sibling, "struct Production;\n").unwrap();
+    fs::write(
+        &task,
+        "struct Service;\n#[cfg(test)]\nmod restart_tests;\nuse crate::ZenAgentApp;\n",
+    )
+    .unwrap();
+    assert!(std::panic::catch_unwind(check).is_err());
+    fs::write(&task, "mod restart_tests;\n").unwrap();
+    assert!(std::panic::catch_unwind(check).is_err());
 }
 
 #[test]
