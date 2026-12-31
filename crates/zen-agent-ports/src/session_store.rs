@@ -98,6 +98,16 @@ pub trait SessionStorePort: Send + Sync {
 
     async fn get_session(&self, session_id: &SessionId) -> Result<Option<SessionRecord>>;
 
+    /// Operator readiness has no actor. Only return a local, non-project user
+    /// session, filtering the storage row before decoding any private fields.
+    /// An unscoped lookup can leak a malformed tenant record through errors.
+    async fn get_local_session_for_readiness(
+        &self,
+        _session_id: &SessionId,
+    ) -> Result<Option<SessionRecord>> {
+        Ok(None)
+    }
+
     /// First repository snapshot only, while initial preparation is incomplete.
     /// Ordinary update_session cannot change these fields.
     async fn freeze_session_repository(

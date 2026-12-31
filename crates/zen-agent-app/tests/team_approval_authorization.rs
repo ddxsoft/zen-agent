@@ -665,7 +665,7 @@ async fn readiness_does_not_infer_a_team_actor_from_a_session_id() -> Result<()>
         Ok::<_, anyhow::Error>((
             value["memory_count"].as_u64().expect("memory count"),
             value["input_units"].as_u64().expect("input units"),
-            snapshot.workspace_id,
+            snapshot.workspace_id != session.workspace_id,
             snapshot
                 .checks
                 .iter()
@@ -698,7 +698,7 @@ async fn readiness_does_not_infer_a_team_actor_from_a_session_id() -> Result<()>
         "Personal memory changed the Team estimate"
     );
     assert_eq!(initial, owner, "a session id granted access to tenant data");
-    assert_ne!(initial.2, session.workspace_id);
+    assert!(initial.2, "private workspace disclosed");
     assert!(initial.3, "do not disclose whether the Team session exists");
     // A trusted reader can still resolve A and Personal independently.
     let allowed = store

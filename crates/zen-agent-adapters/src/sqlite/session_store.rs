@@ -197,6 +197,21 @@ impl SessionStorePort for SqliteRuntimeStateStore {
         row.map(map_session_row).transpose()
     }
 
+    async fn get_local_session_for_readiness(
+        &self,
+        session_id: &SessionId,
+    ) -> Result<Option<SessionRecord>> {
+        let row = sqlx::query(
+            "SELECT * FROM sessions WHERE session_id = ?1 AND owner_id = ?2
+               AND project_id IS NULL AND session_kind = 'user'",
+        )
+        .bind(session_id.0.to_string())
+        .bind(zen_agent_domain::UserId::local_single_user().0.to_string())
+        .fetch_optional(&self.read_pool)
+        .await?;
+        row.map(map_session_row).transpose()
+    }
+
     async fn update_session(&self, session: SessionRecord) -> Result<SessionRecord> {
         let result = sqlx::query(
             r#"

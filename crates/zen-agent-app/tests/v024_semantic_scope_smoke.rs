@@ -617,12 +617,49 @@ async fn v024_t31_actorless_team_readiness_requires_trusted_context() -> Result<
     let evidence: serde_json::Value = serde_json::from_str(&semantic.evidence_json)?;
     assert_eq!(evidence["reason_code"], "team.retrieval.denied");
     assert!(!semantic.evidence_json.contains("OWNER:"));
-    assert_ne!(snapshot.workspace_id, session.workspace_id);
+    assert!(
+        snapshot.workspace_id != session.workspace_id,
+        "private workspace disclosed"
+    );
     assert!(snapshot
         .checks
         .iter()
         .any(|check| check.reason_code == "readiness.foundation.session_not_found"));
 
+    // Even a malformed private row must not reach the public session decoder.
+    let pool = sqlx::SqlitePool::connect_with(
+        sqlx::sqlite::SqliteConnectOptions::new()
+            .filename(f._dir.path().join("state.db/runtime-v0200.sqlite3")),
+    )
+    .await?;
+    let updated = sqlx::query("UPDATE sessions SET lifecycle_state=? WHERE session_id=?")
+        .bind("PRIVATE_LIFECYCLE")
+        .bind(session.session_id.0.to_string())
+        .execute(&pool)
+        .await?;
+    assert_eq!(updated.rows_affected(), 1);
+    pool.close().await;
+    for id in [uuid::Uuid::new_v4(), session.session_id.0] {
+        let observed = app
+            .get_readiness(zen_agent_app::ReadinessRequest {
+                session_id: Some(id.to_string()),
+                ..Default::default()
+            })
+            .await
+            .map_err(|_| anyhow::anyhow!("private session decode reached operator readiness"))?;
+        assert!(
+            observed.workspace_id == snapshot.workspace_id,
+            "workspace mismatch"
+        );
+        assert!(observed
+            .checks
+            .iter()
+            .any(|c| c.reason_code == "readiness.foundation.session_not_found"));
+        assert!(observed.checks.iter().all(|c| {
+            !c.evidence_json.contains("PRIVATE_LIFECYCLE")
+                && !c.evidence_json.contains(&session.workspace_id)
+        }));
+    }
     // The same Personal runtime can still estimate its own session. The
     // fixture seeds one user memory for each of the three owners.
     let local = app.session().start_session().await?;
