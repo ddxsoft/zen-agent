@@ -14,6 +14,7 @@ use zen_agent_domain::{
 use zen_agent_ports::{
     ChatModelPort, ContextProjectionStorePort, ExtensionCatalogPort, MemoryEvidenceStorePort,
     MemoryStorePort, ProfileFactStorePort, PromptGuardPort, RuntimeEventStorePort,
+    UnreadableSessionProjection,
 };
 
 use crate::app::{
@@ -41,6 +42,7 @@ use crate::session::diagnostics::{
 };
 use crate::session::workflow::{
     replay::load_read_only_prompt_context_for_frontier_policy,
+    replay_projection::projection_is_readable,
     skill_attachment::SkillAttachmentResolution,
     submit_prompt::{
         assemble_turn_messages_with_trace_and_sections, CompressionPromptContext,
@@ -533,11 +535,24 @@ impl PromptContextDiagnosticsReader for TurnService {
         latest_runtime_sequence_no: Option<i64>,
         events: &[RuntimeEventRecord],
     ) -> Result<SessionProjectionDiagnosticsInput> {
-        let latest_projection = self
+        let latest_compression_summary = match self
             .deps
             .context_projections
             .get_latest_session_projection(session_id)
-            .await?;
+            .await
+        {
+            Ok(Some(projection))
+                if projection_is_readable(&projection, latest_runtime_sequence_no.unwrap_or(0)) =>
+            {
+                Some(format!(
+                    "{} through={}",
+                    projection.compression_reason, projection.through_sequence_no
+                ))
+            }
+            Ok(None) => None,
+            Err(error) if !error.is::<UnreadableSessionProjection>() => return Err(error),
+            _ => Some("projection=degraded".to_owned()),
+        };
         let latest_checkpoint_diagnostics = build_latest_compaction_checkpoint_diagnostics(
             self.deps.context_projections.as_ref(),
             session_id,
@@ -553,16 +568,7 @@ impl PromptContextDiagnosticsReader for TurnService {
         .await?;
 
         Ok(SessionProjectionDiagnosticsInput {
-            latest_compression_summary: latest_projection.map(|projection| {
-                if !crate::session::workflow::replay_projection::projection_is_readable(&projection)
-                {
-                    return "projection=degraded".to_owned();
-                }
-                format!(
-                    "{} through={}",
-                    projection.compression_reason, projection.through_sequence_no
-                )
-            }),
+            latest_compression_summary,
             latest_checkpoint_id: latest_checkpoint_diagnostics.checkpoint_id,
             latest_checkpoint_layer: latest_checkpoint_diagnostics.layer,
             latest_checkpoint_trigger_reason: latest_checkpoint_diagnostics.trigger_reason,

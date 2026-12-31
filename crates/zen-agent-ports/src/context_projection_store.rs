@@ -9,6 +9,19 @@ use zen_agent_domain::{
     ToolOutputContextProjectionRecord,
 };
 
+/// The store returned a row, but its projection data could not be decoded.
+/// Query failures must remain distinguishable from malformed stored data.
+#[derive(Debug)]
+pub struct UnreadableSessionProjection;
+
+impl std::fmt::Display for UnreadableSessionProjection {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("unreadable session projection")
+    }
+}
+
+impl std::error::Error for UnreadableSessionProjection {}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionProjectionRowToken {
     pub session_id: SessionId,
@@ -145,6 +158,24 @@ impl SessionProjectionRowEnvelope {
             anyhow::bail!("projection row compression reason must not be blank");
         }
         Ok(())
+    }
+}
+
+impl From<SessionProjectionRowEnvelope> for SessionContextProjectionRecord {
+    fn from(row: SessionProjectionRowEnvelope) -> Self {
+        Self {
+            projection_id: row.token.projection_id,
+            session_id: row.token.session_id,
+            workspace_id: row.token.workspace_id,
+            through_sequence_no: row.token.through_sequence_no,
+            source_first_sequence_no: row.source_first_sequence_no,
+            source_last_sequence_no: row.source_last_sequence_no,
+            source_event_count: row.source_event_count,
+            compression_reason: row.compression_reason,
+            compressed_transcript: row.encoded_payload,
+            created_at: row.created_at,
+            updated_at: row.updated_at,
+        }
     }
 }
 

@@ -21,7 +21,7 @@ use zen_agent_ports::{
 #[tokio::test]
 async fn bounded_submit_freezes_pre_user_target_without_unbounded_replay() -> Result<()> {
     let events = SubmitEventSpy::default();
-    let projections = EmptyProjectionStore;
+    let projections = ProjectionSpy::BeyondSummary;
     let prepared = prepare_bounded_submit_frontier_for_test(
         FrontierRuntimeMode::Bounded,
         &session_id(),
@@ -106,7 +106,7 @@ async fn shadow_inspection_uses_one_frozen_boundary_without_storage_writes() -> 
             &session_id(),
             "workspace",
             &events,
-            &EmptyProjectionStore,
+            &ProjectionSpy::CorruptJson,
             &zen_agent_core::ContextCompressionPolicy::for_p4_m2(),
             None,
         )
@@ -114,9 +114,28 @@ async fn shadow_inspection_uses_one_frozen_boundary_without_storage_writes() -> 
     assert_eq!(events.summary_calls.load(Ordering::SeqCst), 1);
     assert_eq!(events.append_calls.load(Ordering::SeqCst), 0);
     assert_eq!(context.latest_sequence_no, 6);
+    assert!(!context.used_persisted_projection);
     assert_eq!(context.through_sequence_no, Some(2));
     assert_eq!(context.replay_events.last().unwrap().sequence_no, 6);
     assert!(context.frontier_invocation.is_none());
+    Ok(())
+}
+
+#[tokio::test]
+async fn legacy_inspection_rejects_projection_past_frozen_events() -> Result<()> {
+    let events = SubmitEventSpy::default();
+    let context =
+        zen_agent_context::workflow::replay::load_legacy_session_prompt_context_read_only(
+            &session_id(),
+            "workspace",
+            &events,
+            &ProjectionSpy::BeyondSummary,
+            &zen_agent_core::ContextCompressionPolicy::for_p4_m2(),
+        )
+        .await?;
+    assert_eq!(context.latest_sequence_no, 6);
+    assert_eq!(context.projection_source, "degraded");
+    assert!(context.compressed_block.is_none());
     Ok(())
 }
 
@@ -194,10 +213,14 @@ impl RuntimeEventStorePort for SubmitEventSpy {
     }
 }
 
-struct EmptyProjectionStore;
+// A newer row is visible via the legacy getter after the frozen envelope read.
+enum ProjectionSpy {
+    BeyondSummary,
+    CorruptJson,
+}
 
 #[async_trait]
-impl ContextProjectionStorePort for EmptyProjectionStore {
+impl ContextProjectionStorePort for ProjectionSpy {
     async fn get_latest_session_projection_row_envelope(
         &self,
         _session_id: &SessionId,
@@ -212,9 +235,22 @@ impl ContextProjectionStorePort for EmptyProjectionStore {
     }
     async fn get_latest_session_projection(
         &self,
-        _session_id: &SessionId,
+        session_id: &SessionId,
     ) -> Result<Option<SessionContextProjectionRecord>> {
-        Ok(None)
+        let (end, reason) = match self {
+            Self::BeyondSummary => (7, "threshold_exceeded"),
+            Self::CorruptJson => (2, "deterministic_frontier_v1"),
+        };
+        Ok(Some(SessionContextProjectionRecord::new_for_compression(
+            session_id.clone(),
+            "workspace".into(),
+            1,
+            end,
+            end as usize,
+            reason.into(),
+            "PRIVATE_INVALID_PROJECTION".into(),
+            OffsetDateTime::UNIX_EPOCH,
+        )))
     }
     async fn insert_tool_output_projection(
         &self,

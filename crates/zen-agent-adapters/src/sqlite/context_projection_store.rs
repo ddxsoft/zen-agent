@@ -1,4 +1,4 @@
-use anyhow::Result;
+use anyhow::{Context, Result};
 use async_trait::async_trait;
 use sqlx::Row;
 use uuid::Uuid;
@@ -15,7 +15,7 @@ use zen_agent_domain::{
 use zen_agent_ports::{
     ContextProjectionStorePort, FrontierCommitCommand, FrontierCommitOutcome,
     ProjectionRepairCommand, ProjectionRepairOutcome, SessionProjectionPayloadEncoding,
-    SessionProjectionRowEnvelope, SessionProjectionRowToken,
+    SessionProjectionRowEnvelope, SessionProjectionRowToken, UnreadableSessionProjection,
 };
 
 use super::session_store::{format_timestamp, parse_timestamp};
@@ -152,7 +152,9 @@ impl ContextProjectionStorePort for SqliteRuntimeStateStore {
         .fetch_optional(&self.pool)
         .await?;
 
-        row.map(map_projection_row).transpose()
+        row.map(map_projection_row)
+            .transpose()
+            .context(UnreadableSessionProjection)
     }
 
     async fn get_latest_session_projection_row_envelope(
@@ -173,7 +175,9 @@ impl ContextProjectionStorePort for SqliteRuntimeStateStore {
         .fetch_optional(&self.pool)
         .await?;
 
-        row.map(map_projection_envelope_row).transpose()
+        row.map(map_projection_envelope_row)
+            .transpose()
+            .context(UnreadableSessionProjection)
     }
 
     async fn insert_tool_output_projection(
@@ -550,22 +554,22 @@ impl ContextProjectionStorePort for SqliteRuntimeStateStore {
 }
 
 fn map_projection_row(row: sqlx::sqlite::SqliteRow) -> Result<SessionContextProjectionRecord> {
-    let through_sequence_no: i64 = row.get("through_sequence_no");
-    let source_event_count: i64 = row.get("source_event_count");
+    let through_sequence_no: i64 = row.try_get("through_sequence_no")?;
+    let source_event_count: i64 = row.try_get("source_event_count")?;
     Ok(SessionContextProjectionRecord {
         projection_id: SessionContextProjectionId(Uuid::parse_str(
-            row.get::<&str, _>("projection_id"),
+            row.try_get::<&str, _>("projection_id")?,
         )?),
-        session_id: SessionId(Uuid::parse_str(row.get::<&str, _>("session_id"))?),
-        workspace_id: row.get("workspace_id"),
+        session_id: SessionId(Uuid::parse_str(row.try_get::<&str, _>("session_id")?)?),
+        workspace_id: row.try_get("workspace_id")?,
         through_sequence_no,
-        source_first_sequence_no: row.get("source_first_sequence_no"),
-        source_last_sequence_no: row.get("source_last_sequence_no"),
+        source_first_sequence_no: row.try_get("source_first_sequence_no")?,
+        source_last_sequence_no: row.try_get("source_last_sequence_no")?,
         source_event_count: usize::try_from(source_event_count)?,
-        compression_reason: row.get("compression_reason"),
-        compressed_transcript: row.get("compressed_transcript"),
-        created_at: parse_timestamp(row.get::<&str, _>("created_at"))?,
-        updated_at: parse_timestamp(row.get::<&str, _>("updated_at"))?,
+        compression_reason: row.try_get("compression_reason")?,
+        compressed_transcript: row.try_get("compressed_transcript")?,
+        created_at: parse_timestamp(row.try_get::<&str, _>("created_at")?)?,
+        updated_at: parse_timestamp(row.try_get::<&str, _>("updated_at")?)?,
     })
 }
 
@@ -575,22 +579,22 @@ fn map_projection_envelope_row(
     let envelope = SessionProjectionRowEnvelope {
         token: SessionProjectionRowToken {
             projection_id: SessionContextProjectionId(Uuid::parse_str(
-                row.get::<&str, _>("projection_id"),
+                row.try_get::<&str, _>("projection_id")?,
             )?),
-            session_id: SessionId(Uuid::parse_str(row.get::<&str, _>("session_id"))?),
-            workspace_id: row.get("workspace_id"),
-            through_sequence_no: row.get("through_sequence_no"),
+            session_id: SessionId(Uuid::parse_str(row.try_get::<&str, _>("session_id")?)?),
+            workspace_id: row.try_get("workspace_id")?,
+            through_sequence_no: row.try_get("through_sequence_no")?,
         },
-        source_first_sequence_no: row.get("source_first_sequence_no"),
-        source_last_sequence_no: row.get("source_last_sequence_no"),
-        source_event_count: usize::try_from(row.get::<i64, _>("source_event_count"))?,
-        compression_reason: row.get("compression_reason"),
+        source_first_sequence_no: row.try_get("source_first_sequence_no")?,
+        source_last_sequence_no: row.try_get("source_last_sequence_no")?,
+        source_event_count: usize::try_from(row.try_get::<i64, _>("source_event_count")?)?,
+        compression_reason: row.try_get("compression_reason")?,
         payload_encoding: parse_session_projection_payload_encoding(
-            row.get::<&str, _>("payload_encoding"),
+            row.try_get::<&str, _>("payload_encoding")?,
         )?,
-        encoded_payload: row.get("compressed_transcript"),
-        created_at: parse_timestamp(row.get::<&str, _>("created_at"))?,
-        updated_at: parse_timestamp(row.get::<&str, _>("updated_at"))?,
+        encoded_payload: row.try_get("compressed_transcript")?,
+        created_at: parse_timestamp(row.try_get::<&str, _>("created_at")?)?,
+        updated_at: parse_timestamp(row.try_get::<&str, _>("updated_at")?)?,
     };
     envelope.validate_metadata()?;
     Ok(envelope)

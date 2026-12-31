@@ -1,4 +1,4 @@
-use anyhow::Result;
+use anyhow::{Context, Result};
 use time::OffsetDateTime;
 use zen_agent_core::{compress_transcript_for_context, ContextCompressionPolicy};
 use zen_agent_domain::{
@@ -8,7 +8,10 @@ use zen_agent_domain::{
     SessionContextProjectionRecord, SessionId, ToolCallCompletedPayload, TranscriptItem,
     TranscriptItemRole, TurnCancelledPayload, UserPromptSubmittedPayload,
 };
-use zen_agent_ports::{ContextProjectionStorePort, RuntimeEventStorePort};
+use zen_agent_ports::{
+    ContextProjectionStorePort, RuntimeEventStorePort, SessionProjectionRowEnvelope,
+    UnreadableSessionProjection,
+};
 
 use super::{
     bounded_frontier::{
@@ -50,16 +53,51 @@ pub async fn prepare_bounded_submit_frontier(
     projection_store: &dyn ContextProjectionStorePort,
     budget: ReplayLoadBudget,
 ) -> Result<PreparedFrontierInvocation> {
+    let (prepared, _) = prepare_bounded_frontier(
+        mode,
+        session_id,
+        event_store,
+        projection_store,
+        budget,
+        false,
+    )
+    .await?;
+    Ok(prepared)
+}
+
+async fn prepare_bounded_frontier(
+    mode: FrontierRuntimeMode,
+    session_id: &SessionId,
+    event_store: &dyn RuntimeEventStorePort,
+    projection_store: &dyn ContextProjectionStorePort,
+    budget: ReplayLoadBudget,
+    inspect: bool,
+) -> Result<(
+    PreparedFrontierInvocation,
+    Option<SessionProjectionRowEnvelope>,
+)> {
     if mode == FrontierRuntimeMode::Legacy {
         anyhow::bail!("legacy submit path does not prepare a bounded frontier");
     }
-    let projection = decode_replay_projection(
-        projection_store
-            .get_latest_session_projection_row_envelope(session_id)
-            .await?,
-    )?;
+    let row = projection_store
+        .get_latest_session_projection_row_envelope(session_id)
+        .await?;
+    let through = row.as_ref().map(|row| row.token.through_sequence_no);
+    // Shadow renders the Legacy transcript. Keep the exact row decoded here
+    // so a concurrent write cannot replace it between validation and rendering.
+    let shadow_row = if inspect && mode == FrontierRuntimeMode::Shadow {
+        row.clone()
+    } else {
+        None
+    };
+    let projection = decode_replay_projection(row).context(UnreadableSessionProjection)?;
     let summary = event_store.summarize_session_events(session_id).await?;
-    freeze_frontier_invocation(mode, session_id.clone(), summary, projection, budget)
+    if inspect && through.is_some_and(|end| end > summary.last_sequence_no.unwrap_or(0)) {
+        anyhow::bail!(UnreadableSessionProjection);
+    }
+    let prepared =
+        freeze_frontier_invocation(mode, session_id.clone(), summary, projection, budget)?;
+    Ok((prepared, shadow_row))
 }
 
 pub async fn load_submit_prompt_context_for_frontier_policy(
@@ -141,7 +179,17 @@ async fn load_frozen_prompt_context(
         anyhow::ensure!(limit >= 0, "invalid frozen replay boundary");
     }
     if resolved.effective_mode == FrontierRuntimeMode::Legacy {
-        let mut context = if inspect {
+        let mut context = if let Some(limit) = through {
+            load_legacy_session_prompt_context(
+                session_id,
+                workspace_id,
+                event_store,
+                projection_store,
+                policy,
+                LegacySource::Through(limit),
+            )
+            .await?
+        } else {
             load_legacy_session_prompt_context_read_only(
                 session_id,
                 workspace_id,
@@ -150,34 +198,26 @@ async fn load_frozen_prompt_context(
                 policy,
             )
             .await?
-        } else {
-            load_legacy_session_prompt_context(
-                session_id,
-                workspace_id,
-                event_store,
-                projection_store,
-                policy,
-                false,
-                through,
-            )
-            .await?
         };
         context.frontier_policy = Some(resolved);
         return Ok(context);
     }
 
     let budget = ReplayLoadBudget::new(16_384, 256, 8 * 1024 * 1024, 2_000_000)?;
-    let mut prepared = match prepare_bounded_submit_frontier(
+    let (mut prepared, shadow_row) = match prepare_bounded_frontier(
         resolved.effective_mode,
         session_id,
         event_store,
         projection_store,
         budget,
+        inspect,
     )
     .await
     {
         Ok(prepared) => prepared,
-        Err(_) if inspect => return Ok(degraded_replay(Some(resolved), 0, Vec::new())),
+        Err(error) if inspect && error.is::<UnreadableSessionProjection>() => {
+            return Ok(degraded_replay(Some(resolved), 0, Vec::new()))
+        }
         Err(error) => return Err(error),
     };
     if let ReplayProjectionDecodeStatus::Decoded { token, .. }
@@ -234,8 +274,14 @@ async fn load_frozen_prompt_context(
             event_store,
             projection_store,
             policy,
-            false,
-            Some(prepared.high_water()),
+            if inspect {
+                LegacySource::Inspection {
+                    end: prepared.high_water(),
+                    row: shadow_row.map(SessionContextProjectionRecord::from),
+                }
+            } else {
+                LegacySource::Through(prepared.high_water())
+            },
         )
         .await?;
         context.frontier_policy = Some(resolved);
@@ -559,8 +605,7 @@ where
         event_store,
         projection_store,
         policy,
-        true,
-        None,
+        LegacySource::Submit,
     )
     .await
 }
@@ -576,16 +621,38 @@ where
     E: RuntimeEventStorePort + ?Sized,
     P: ContextProjectionStorePort + ?Sized,
 {
+    let end = event_store
+        .summarize_session_events(session_id)
+        .await?
+        .last_sequence_no
+        .unwrap_or(0);
+    let row = match projection_store
+        .get_latest_session_projection(session_id)
+        .await
+    {
+        Err(error) if error.is::<UnreadableSessionProjection>() => {
+            return Ok(degraded_replay(None, end, Vec::new()))
+        }
+        result => result?,
+    };
     load_legacy_session_prompt_context(
         session_id,
         workspace_id,
         event_store,
         projection_store,
         policy,
-        false,
-        None,
+        LegacySource::Inspection { end, row },
     )
     .await
+}
+
+enum LegacySource {
+    Submit,
+    Through(i64),
+    Inspection {
+        end: i64,
+        row: Option<SessionContextProjectionRecord>,
+    },
 }
 
 async fn load_legacy_session_prompt_context<E, P>(
@@ -594,13 +661,25 @@ async fn load_legacy_session_prompt_context<E, P>(
     event_store: &E,
     projection_store: &P,
     policy: &ContextCompressionPolicy,
-    persist_rebuild: bool,
-    through: Option<i64>,
+    source: LegacySource,
 ) -> Result<SessionPromptContext>
 where
     E: RuntimeEventStorePort + ?Sized,
     P: ContextProjectionStorePort + ?Sized,
 {
+    let load_projection = || projection_store.get_latest_session_projection(session_id);
+    let (persist_rebuild, through, stored) = match source {
+        LegacySource::Submit => (true, None, load_projection().await),
+        LegacySource::Through(end) => (false, Some(end), load_projection().await),
+        LegacySource::Inspection { end, row } => {
+            if row.as_ref().is_some_and(|record| {
+                !super::replay_projection::projection_is_readable(record, end)
+            }) {
+                return Ok(degraded_replay(None, end, Vec::new()));
+            }
+            (false, Some(end), Ok(row))
+        }
+    };
     let load_events = || async {
         let mut events = event_store.list_session_events(session_id).await?;
         if let Some(end) = through {
@@ -608,26 +687,12 @@ where
         }
         Ok::<_, anyhow::Error>(events)
     };
-    match projection_store
-        .get_latest_session_projection(session_id)
-        .await
-    {
+    match stored {
         Ok(Some(projection)) if through.is_none_or(|end| projection.through_sequence_no <= end) => {
             anyhow::ensure!(
                 projection.session_id == *session_id && projection.workspace_id == workspace_id,
                 "context projection ownership mismatch"
             );
-            if !persist_rebuild
-                && through.is_none()
-                && !super::replay_projection::projection_is_readable(&projection)
-            {
-                let latest = event_store.summarize_session_events(session_id).await?;
-                return Ok(degraded_replay(
-                    None,
-                    latest.last_sequence_no.unwrap_or(0),
-                    Vec::new(),
-                ));
-            }
             let mut replay_events = event_store
                 .list_session_events_after(session_id, projection.through_sequence_no)
                 .await?;

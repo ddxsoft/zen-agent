@@ -172,7 +172,7 @@ pub use context_projection_store::{
     ContextProjectionStorePort, ExpectedFrontier, FrontierCommitCommand, FrontierCommitOutcome,
     FrontierCommitRejectionReason, ProjectionRepairCommand, ProjectionRepairOutcome,
     ProjectionRepairRejectionReason, SessionProjectionPayloadEncoding,
-    SessionProjectionRowEnvelope, SessionProjectionRowToken,
+    SessionProjectionRowEnvelope, SessionProjectionRowToken, UnreadableSessionProjection,
 };
 pub use credential_pool::{
     CredentialLookupRequest, CredentialMetadataSnapshot, CredentialPoolPort,

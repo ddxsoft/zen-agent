@@ -68,8 +68,9 @@ pub fn decode_replay_projection(
 
 // Legacy readers can encounter a deterministic row after a workspace rollback.
 // Never treat a malformed JSON projection as a verbatim transcript.
-pub fn projection_is_readable(record: &SessionContextProjectionRecord) -> bool {
-    record.validate().is_ok()
+pub fn projection_is_readable(record: &SessionContextProjectionRecord, high_water: i64) -> bool {
+    record.through_sequence_no <= high_water
+        && record.validate().is_ok()
         && (record.compression_reason != "deterministic_frontier_v1"
             || decode_frontier_payload(
                 &record.compressed_transcript,

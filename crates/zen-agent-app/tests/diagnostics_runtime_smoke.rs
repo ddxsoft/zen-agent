@@ -3422,6 +3422,121 @@ async fn session_diagnostics_include_latest_executable_lifecycle_transition() ->
 }
 
 #[tokio::test]
+async fn inspection_rejects_projection_without_events() -> Result<()> {
+    check_unreadable_projection(None).await
+}
+
+#[tokio::test]
+async fn inspection_rejects_malformed_projection_fields() -> Result<()> {
+    for column in ["projection_id", "created_at", "updated_at"] {
+        check_unreadable_projection(Some(column)).await?;
+    }
+    Ok(())
+}
+
+async fn check_unreadable_projection(corrupt_column: Option<&str>) -> Result<()> {
+    use sqlx::Connection;
+    use zen_agent_ports::RuntimeEventStorePort;
+
+    let url = temp_db_url("projection-inspection");
+    let app = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_database_url(&url)
+        .with_workspace_root(unique_workspace("projection-inspection")?)
+        .build_memory_aware()
+        .await?;
+    let started = app.session().start_session().await?;
+    let sid = started.session_id;
+    let id = SessionId(Uuid::parse_str(&sid)?);
+    let store = SqliteRuntimeStateStore::connect(&url).await?;
+    let mut observer = sqlx::SqliteConnection::connect(&url).await?;
+    if corrupt_column.is_none() {
+        // start_session normally persists one event. Model a projection with no source left.
+        sqlx::query("DELETE FROM runtime_events WHERE session_id = ?")
+            .bind(&sid)
+            .execute(&mut observer)
+            .await?;
+        assert_eq!(
+            store.summarize_session_events(&id).await?.last_sequence_no,
+            None
+        );
+    }
+    store
+        .upsert_latest_session_projection(
+            zen_agent_domain::SessionContextProjectionRecord::new_for_compression(
+                id,
+                started.workspace_id.clone(),
+                1,
+                1,
+                1,
+                "threshold_exceeded".into(),
+                "PRIVATE_INVALID_PROJECTION".into(),
+                OffsetDateTime::now_utc(),
+            ),
+        )
+        .await?;
+    if let Some(column) = corrupt_column {
+        sqlx::query(&format!(
+            "UPDATE session_context_projections SET {column} = 'invalid' WHERE session_id = ?"
+        ))
+        .bind(&sid)
+        .execute(&mut observer)
+        .await?;
+    }
+    let snapshot = app.session().inspect_session(sid.clone(), 0, 100).await?;
+    assert_eq!(
+        snapshot.latest_compression_summary.as_deref(),
+        Some("projection=degraded")
+    );
+    for mode in [
+        FrontierRuntimeMode::Legacy,
+        FrontierRuntimeMode::Shadow,
+        FrontierRuntimeMode::Bounded,
+    ] {
+        app.upsert_workspace_frontier_runtime_policy_override(
+            started.workspace_id.clone(),
+            zen_agent_domain::FrontierRuntimePolicyOverride { mode },
+            "operator:read-only".into(),
+        )
+        .await?;
+        let preview = app
+            .build_prompt_context_snapshot_for_test(sid.clone(), "next")
+            .await?;
+        assert_eq!(preview.session_prompt_context.projection_source, "degraded");
+        assert!(!preview
+            .messages
+            .iter()
+            .any(|m| m.content.contains("PRIVATE_INVALID_PROJECTION")));
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn inspection_rejects_storage_failure_instead_of_reporting_corruption() -> Result<()> {
+    use sqlx::Connection;
+    let url = temp_db_url("projection-unavailable");
+    let app = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_database_url(&url)
+        .with_workspace_root(unique_workspace("projection-unavailable")?)
+        .build_memory_aware()
+        .await?;
+    let sid = app.session().start_session().await?.session_id;
+    let mut observer = sqlx::SqliteConnection::connect(&url).await?;
+    sqlx::query("ALTER TABLE session_context_projections RENAME TO unavailable_projections")
+        .execute(&mut observer)
+        .await?;
+    assert!(app
+        .session()
+        .inspect_session(sid.clone(), 0, 100)
+        .await
+        .is_err());
+    assert!(app
+        .build_prompt_context_snapshot_for_test(sid, "next")
+        .await
+        .is_err());
+    Ok(())
+}
+
+#[tokio::test]
 async fn readiness_preserves_next_request() -> Result<()> {
     use sqlx::Connection;
     use zen_agent_ports::RuntimeEventStorePort;
