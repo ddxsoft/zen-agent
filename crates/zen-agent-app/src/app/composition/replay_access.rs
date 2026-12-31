@@ -80,6 +80,17 @@ fn empty_replay_result(name: &str, output: &Value) -> Result<bool> {
     Ok(true)
 }
 
+fn copies(value: &Value, matches: &impl Fn(&str) -> bool) -> bool {
+    match value {
+        Value::String(s) => matches(s),
+        Value::Array(items) => items.iter().any(|item| copies(item, matches)),
+        Value::Object(fields) => fields
+            .iter()
+            .any(|(key, item)| matches(key) || copies(item, matches)),
+        _ => false,
+    }
+}
+
 /// A later tool call is immutable. Never edit arguments that were approved
 /// against a digest. Reject the exchange if it copies a now-denied result.
 fn ensure_no_replay_copy<'a>(
@@ -90,7 +101,28 @@ fn ensure_no_replay_copy<'a>(
         match value {
             Value::Object(fields) => {
                 for (key, field) in fields {
-                    if matches!(key.as_str(), "content" | "excerpt" | "title") {
+                    if key == "metadata" {
+                        if let Some(fields) = field.as_object() {
+                            result.extend(
+                                fields
+                                    .values()
+                                    .filter_map(Value::as_str)
+                                    .map(str::trim)
+                                    .filter(|s| !s.is_empty()),
+                            );
+                        }
+                    }
+                    if matches!(
+                        key.as_str(),
+                        "content"
+                            | "excerpt"
+                            | "title"
+                            | "uri"
+                            | "source_id"
+                            | "document_id"
+                            | "chunk_id"
+                            | "relative_path"
+                    ) {
                         if let Some(text) = field.as_str().map(str::trim).filter(|s| !s.is_empty())
                         {
                             result.push(text);
@@ -101,17 +133,6 @@ fn ensure_no_replay_copy<'a>(
             }
             Value::Array(items) => items.iter().for_each(|item| excerpts(item, result)),
             _ => {}
-        }
-    }
-
-    fn copies(value: &Value, matches: &impl Fn(&str) -> bool) -> bool {
-        match value {
-            Value::String(s) => matches(s),
-            Value::Array(items) => items.iter().any(|item| copies(item, matches)),
-            Value::Object(fields) => fields
-                .iter()
-                .any(|(key, item)| matches(key) || copies(item, matches)),
-            _ => false,
         }
     }
 
@@ -160,8 +181,63 @@ impl RetrievalReceipt {
         Ok(receipt.replay_sources)
     }
 }
-
 impl RuntimeArchitecture {
+    /// A new lookup on approval or answer can select different sources. Persist
+    /// the receipts for this pass as well as for the initial prompt.
+    pub(crate) async fn record_prompt_sources(
+        &self,
+        session: &SessionRecord,
+        turn: &TurnExecutionContext,
+        knowledge: &crate::app::services::knowledge::KnowledgePromptOutcome,
+        next_sequence_no: &mut i64,
+    ) -> Result<()> {
+        let sources = &knowledge.projection.replay_sources;
+        turn.bind_prompt_sources(sources);
+        let Some(payload) = knowledge.to_runtime_payload() else {
+            return Ok(());
+        };
+        let mut payload = serde_json::to_value(payload)?;
+        if !sources.is_empty() {
+            payload["replay_sources"] =
+                serde_json::to_value(sources.iter().map(|s| &s.receipt).collect::<Vec<_>>())?;
+        }
+        self.append_runtime_event(
+            &session.session_id,
+            next_sequence_no,
+            RuntimeEventKind::KnowledgeRetrievalCompleted,
+            serde_json::to_string(&payload)?,
+        )
+        .await?;
+        Ok(())
+    }
+
+    /// Only store opaque grant receipts, never a second copy of tool inputs.
+    pub(crate) fn copied_prompt_sources(
+        turn: &TurnExecutionContext,
+        calls: &[ModelToolCall],
+    ) -> Vec<String> {
+        let bindings = turn.prompt_sources();
+        if bindings.is_empty() {
+            return Vec::new();
+        }
+        let mut dependencies = std::collections::BTreeSet::new();
+        for call in calls {
+            let parsed = serde_json::from_str::<Value>(&call.arguments_json);
+            for binding in bindings.iter() {
+                let matches =
+                    |value: &str| binding.fragments.iter().any(|text| value.contains(text));
+                if matches(&call.tool_call_id)
+                    || matches(&call.tool_name)
+                    || matches(&call.arguments_json)
+                    || parsed.as_ref().map_or(true, |args| copies(args, &matches))
+                {
+                    dependencies.insert(binding.receipt.clone());
+                }
+            }
+        }
+        dependencies.into_iter().collect()
+    }
+
     /// The evidence index stores detached fragments of the same tool results.
     /// Restricted output can only be replayed via its verified, paired message.
     pub(super) async fn replay_evidence_allowed(
@@ -333,70 +409,91 @@ impl RuntimeArchitecture {
         &self,
         session: &SessionRecord,
         turn: &TurnExecutionContext,
-        through: i64,
+        prior_through: i64,
     ) -> Result<()> {
-        // Bounded replay can omit diagnostic events from its message tail. Read
-        // only provenance records, up to the same immutable pre-turn boundary.
+        use crate::app::services::model_tool_call::ToolBatchCompletion;
+        use RuntimeEventKind::{
+            KnowledgeRetrievalCompleted, ModelCallCompleted, ToolCallCompleted,
+        };
+        // Bounded replay may omit diagnostic events. Freeze the cursor and
+        // materialize only receipts and control events, in bounded pages.
+        let store = &self.repos.core.runtime_events;
+        let through = store
+            .summarize_session_events(&session.session_id)
+            .await?
+            .last_sequence_no
+            .unwrap_or(0);
+        ensure!(through >= prior_through, DENIED);
         let mut allowed = None;
-        if through > 0 {
-            let store = &self.repos.core.runtime_events;
-            let mut after = None;
-            while after.is_none_or(|cursor| cursor < through) {
-                turn.checkpoint()?;
-                let page = store
-                    .list_session_event_replay_metadata_page(
-                        &session.session_id,
-                        after,
-                        through,
-                        256,
-                    )
-                    .await?;
-                let last = page.last().ok_or_else(|| anyhow!(DENIED))?.sequence_no;
-                ensure!(last <= through && last > after.unwrap_or(0), DENIED);
-                after = Some(last);
-                let ids = page
-                    .into_iter()
-                    .filter(|item| {
-                        matches!(
-                            item.event_kind,
-                            RuntimeEventKind::ToolCallCompleted
-                                | RuntimeEventKind::KnowledgeRetrievalCompleted
-                        )
-                    })
-                    .map(|item| item.event_id)
-                    .collect::<Vec<_>>();
-                if !ids.is_empty() {
-                    let events = store
-                        .materialize_session_events_by_ids(&session.session_id, &ids)
-                        .await?;
-                    ensure!(events.len() == ids.len(), DENIED);
-                    for event in events
-                        .iter()
-                        .filter(|e| e.event_kind == RuntimeEventKind::KnowledgeRetrievalCompleted)
-                    {
-                        ensure!(event.session_id == session.session_id, DENIED);
-                        let receipts = RetrievalReceipt::sources(&event.payload_json)?;
-                        if receipts.is_empty() {
+        let mut active = Vec::new();
+        let mut after = None;
+        while after.unwrap_or(0) < through {
+            turn.checkpoint()?;
+            let page = store
+                .list_session_event_replay_metadata_page(&session.session_id, after, through, 256)
+                .await?;
+            let last = page.last().ok_or_else(|| anyhow!(DENIED))?.sequence_no;
+            ensure!(last <= through && last > after.unwrap_or(0), DENIED);
+            after = Some(last);
+            let ids = page
+                .into_iter()
+                .filter(|item| match item.event_kind {
+                    KnowledgeRetrievalCompleted => true,
+                    ToolCallCompleted => item.sequence_no <= prior_through,
+                    ModelCallCompleted => item.sequence_no > prior_through,
+                    _ => false,
+                })
+                .map(|item| item.event_id)
+                .collect::<Vec<_>>();
+            if ids.is_empty() {
+                continue;
+            }
+            let events = store
+                .materialize_session_events_by_ids(&session.session_id, &ids)
+                .await?;
+            ensure!(events.iter().map(|e| &e.event_id).eq(&ids), DENIED);
+            for event in &events {
+                ensure!(event.session_id == session.session_id, DENIED);
+                let receipts = match event.event_kind {
+                    KnowledgeRetrievalCompleted => {
+                        let sources = RetrievalReceipt::sources(&event.payload_json)?;
+                        if event.sequence_no > prior_through {
+                            active = sources;
                             continue;
                         }
-                        let grants = match &allowed {
-                            Some(grants) => grants,
-                            None => allowed.insert(
-                                self.knowledge_service()
-                                    .authorized_prompt_sources(
-                                        session,
-                                        self.options.team_knowledge_store.as_deref(),
-                                    )
-                                    .await
-                                    .map_err(|_| anyhow!(DENIED))?,
-                            ),
-                        };
-                        ensure!(receipts.iter().all(|id| grants.contains(id)), DENIED);
+                        sources
                     }
-                    self.authorize_history_results(session, turn, &events)
-                        .await?;
+                    ModelCallCompleted => {
+                        // Live tool arguments are bound to the original dispatch.
+                        // Old batches need every source if copy evidence is absent.
+                        let batch: ToolBatchCompletion = serde_json::from_str(&event.payload_json)
+                            .map_err(|_| anyhow!(DENIED))?;
+                        batch
+                            .approval_resume
+                            .and_then(|resume| resume.copied_sources)
+                            .unwrap_or_else(|| active.clone())
+                    }
+                    _ => continue,
+                };
+                if receipts.is_empty() {
+                    continue;
                 }
+                let grants = match &allowed {
+                    Some(grants) => grants,
+                    None => allowed.insert(
+                        self.knowledge_service()
+                            .authorized_prompt_sources(
+                                session,
+                                self.options.team_knowledge_store.as_deref(),
+                            )
+                            .await
+                            .map_err(|_| anyhow!(DENIED))?,
+                    ),
+                };
+                ensure!(receipts.iter().all(|id| grants.contains(id)), DENIED);
             }
+            self.authorize_history_results(session, turn, &events)
+                .await?;
         }
         Ok(())
     }

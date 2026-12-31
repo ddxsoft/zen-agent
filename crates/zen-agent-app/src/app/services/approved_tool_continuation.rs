@@ -128,6 +128,8 @@ pub(crate) trait ApprovedToolContinuationRuntimePort: Sync {
         executing_task: &TaskRecord,
         next_sequence_no: &mut i64,
         trace: &PromptAssemblyTrace,
+        turn: &TurnExecutionContext,
+        knowledge: &crate::app::services::knowledge::KnowledgePromptOutcome,
     ) -> Result<()>;
 }
 
@@ -446,7 +448,14 @@ impl ApprovedToolContinuationService {
             crate::session::context_evidence::build_context_evidence(&context_evidence_source).ok();
         trace.context_evidence_source = Some(context_evidence_source);
         runtime
-            .emit_approved_tool_context_signal(&session, &executing_task, next_sequence_no, &trace)
+            .emit_approved_tool_context_signal(
+                &session,
+                &executing_task,
+                next_sequence_no,
+                &trace,
+                &turn_context,
+                &snapshot.knowledge,
+            )
             .await?;
         Ok(ApprovedToolModelLoopReplay {
             session,

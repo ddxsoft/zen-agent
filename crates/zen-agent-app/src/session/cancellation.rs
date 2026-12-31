@@ -87,6 +87,7 @@ struct ActiveTurnEntry {
     interaction_claim: OnceLock<zen_agent_ports::InteractionClaim>,
     interaction_claim_closed: AtomicBool,
     interaction_approval_replay: Mutex<Option<InteractionApprovalReplay>>,
+    prompt_sources: Mutex<Arc<[crate::knowledge::PromptSourceBinding]>>,
     interaction_model_route: Mutex<Option<(zen_agent_ports::ModelRouteDescriptor, Option<String>)>>,
     project_id: OnceLock<Option<zen_agent_domain::ProjectId>>,
     history_grant: OnceLock<crate::history::access::HistoryTurnGrant>,
@@ -348,6 +349,14 @@ impl TurnExecutionContext {
 
     pub(crate) fn interactions(&self) -> Option<&(zen_agent_domain::ExecutionOrigin, Vec<zen_agent_domain::InteractionKind>)> {
         self.entry.interaction.get()
+    }
+
+    pub(crate) fn bind_prompt_sources(&self, sources: &[crate::knowledge::PromptSourceBinding]) {
+        *self.entry.prompt_sources.lock().unwrap() = Arc::from(sources);
+    }
+
+    pub(crate) fn prompt_sources(&self) -> Arc<[crate::knowledge::PromptSourceBinding]> {
+        self.entry.prompt_sources.lock().unwrap().clone()
     }
 
     pub(crate) fn bind_interaction_claim(&self, claim: zen_agent_ports::InteractionClaim) {
@@ -690,6 +699,7 @@ impl TurnCancellationRegistry {
             interaction_claim_closed: AtomicBool::new(false),
             interaction_approval_replay: Mutex::new(None),
             interaction_model_route: Mutex::new(None),
+            prompt_sources: Mutex::default(),
             project_id: OnceLock::new(),
             history_grant: OnceLock::new(),
             web_research_turn: OnceLock::new(),

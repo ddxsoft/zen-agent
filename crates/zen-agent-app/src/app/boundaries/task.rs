@@ -469,7 +469,11 @@ impl ApprovedToolContinuationRuntimePort for RuntimeArchitecture {
         executing_task: &TaskRecord,
         next_sequence_no: &mut i64,
         trace: &PromptAssemblyTrace,
+        turn: &TurnExecutionContext,
+        knowledge: &crate::app::services::knowledge::KnowledgePromptOutcome,
     ) -> anyhow::Result<()> {
+        self.record_prompt_sources(session, turn, knowledge, next_sequence_no)
+            .await?;
         self.emit_context_signal(
             &session.session_id,
             next_sequence_no,

@@ -1796,22 +1796,13 @@ impl PromptSubmitExecutor for RuntimeArchitecture {
             )
             .await?;
         }
-        let Some(payload) = input.knowledge.to_runtime_payload() else {
-            return Ok(());
-        };
-        let mut payload = serde_json::to_value(payload)?;
-        if !input.knowledge.projection.replay_sources.is_empty() {
-            payload["replay_sources"] =
-                serde_json::to_value(&input.knowledge.projection.replay_sources)?;
-        }
-        self.append_runtime_event(
-            &input.inline.session.session_id,
+        self.record_prompt_sources(
+            &input.inline.session,
+            &input.inline.turn_context,
+            &input.knowledge,
             next_sequence_no,
-            RuntimeEventKind::KnowledgeRetrievalCompleted,
-            serde_json::to_string(&payload)?,
         )
-        .await?;
-        Ok(())
+        .await
     }
 
     async fn abort_model_prompt_if_knowledge_blocked(

@@ -159,6 +159,10 @@ impl ModelToolCallRuntimePort for RuntimeArchitecture {
                     route_id: route.route_id,
                     profile_id,
                     route_fingerprint,
+                    copied_sources: Some(Self::copied_prompt_sources(
+                        &input.turn_context,
+                        &input.tool_calls,
+                    )),
                 }),
             })?,
         )

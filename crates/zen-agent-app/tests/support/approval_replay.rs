@@ -48,6 +48,9 @@ pub enum Change {
     RestartAfterAnswer,
     RestrictedTools { revoked: bool },
     CopyRevokedArgument,
+    CopyAuto,
+    CopyMetadata,
+    RefreshHistory,
     AutoHistory { revoked: bool },
     MissingHistoryProof,
     MemoryOnlyRevoked,
@@ -58,7 +61,8 @@ pub enum Change {
 struct Model {
     mode: Resume,
     restricted_tools: bool,
-    copy_argument: bool,
+    copy_argument: Option<&'static str>,
+    refresh_history: bool,
     requests: Arc<Mutex<Vec<ChatCompletionRequest>>>,
 }
 
@@ -191,19 +195,26 @@ impl ChatModelPort for Model {
             ChatCompletionOutcome::ToolCalls {
                 tool_calls: question(),
             }
-        } else if step == 1 + usize::from(interaction || self.mode.has_history()) {
+        } else if step == 1 + usize::from(interaction || self.mode.has_history())
+            || (self.refresh_history && step == 3 + usize::from(interaction))
+        {
             ChatCompletionOutcome::ToolCalls {
                 tool_calls: {
                     let mut calls = batch();
-                    if self.copy_argument {
-                        calls[1].arguments_json = r#"{"command":"echo SEARCH_EXCERPT"}"#.into();
+                    if let Some(value) = self.copy_argument {
+                        calls[1].arguments_json =
+                            serde_json::json!({"command": format!("echo {value}")}).to_string();
                     }
                     calls
                 },
             }
         } else {
             ChatCompletionOutcome::FinalAssistantMessage {
-                assistant_message: ModelMessage::assistant("done"),
+                assistant_message: ModelMessage::assistant(if self.refresh_history {
+                    "Replied with KNOWLEDGE_CURRENT"
+                } else {
+                    "done"
+                }),
             }
         };
         Ok(ChatCompletionWithUsage {
@@ -368,7 +379,7 @@ impl KnowledgeRetrieverPort for Knowledge {
             content: KnowledgeDocumentContent::new("FETCH_EXCERPT")?,
             content_type: None,
             freshness: KnowledgeFreshness { updated_at: None },
-            metadata: KnowledgeMetadata::empty(),
+            metadata: KnowledgeMetadata::try_from_iter([("case", "PRIVATE_CASE_7")])?,
         }))
     }
 }
@@ -566,6 +577,27 @@ async fn revoked_copy_in_tool_arguments_blocks_approval() -> Result<()> {
 }
 
 #[tokio::test]
+async fn refreshed_auto_copy_blocks_the_side_effect() -> Result<()> {
+    for mode in [Resume::Ordinary, Resume::Restart, Resume::Interaction] {
+        exercise_changed(mode, Change::CopyAuto).await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn refreshed_metadata_copy_blocks_the_side_effect() -> Result<()> {
+    exercise_changed(Resume::Restart, Change::CopyMetadata).await
+}
+
+#[tokio::test]
+async fn refreshed_sources_must_be_rechecked_next_turn() -> Result<()> {
+    for mode in [Resume::Ordinary, Resume::Interaction] {
+        exercise_changed(mode, Change::RefreshHistory).await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn revoked_auto_only_history_blocks_approval() -> Result<()> {
     for mode in [Resume::History, Resume::CompressedHistory] {
         for revoked in [true, false] {
@@ -638,12 +670,16 @@ pub async fn exercise_changed(mode: Resume, change: Change) -> Result<()> {
     seed_policy(&store, &session).await?;
     let restricted_tools = matches!(
         change,
-        Change::RestrictedTools { .. } | Change::CopyRevokedArgument | Change::MemoryOnlyRevoked
+        Change::RestrictedTools { .. }
+            | Change::CopyRevokedArgument
+            | Change::MemoryOnlyRevoked
+            | Change::CopyMetadata
     );
     let revoked = matches!(
         change,
         Change::RestrictedTools { revoked: true }
             | Change::CopyRevokedArgument
+            | Change::CopyMetadata
             | Change::MemoryOnlyRevoked
             | Change::AutoHistory { revoked: true }
             | Change::MissingHistoryProof
@@ -672,7 +708,13 @@ pub async fn exercise_changed(mode: Resume, change: Change) -> Result<()> {
     let model = Model {
         mode,
         restricted_tools,
-        copy_argument: change == Change::CopyRevokedArgument,
+        copy_argument: match change {
+            Change::CopyRevokedArgument => Some("SEARCH_EXCERPT"),
+            Change::CopyAuto => Some("KNOWLEDGE_FIRST"),
+            Change::CopyMetadata => Some("PRIVATE_CASE_7"),
+            _ => None,
+        },
+        refresh_history: change == Change::RefreshHistory,
         requests: Arc::default(),
     };
     let knowledge = Arc::new(Knowledge::default());
@@ -832,12 +874,18 @@ pub async fn exercise_changed(mode: Resume, change: Change) -> Result<()> {
             .bind(project.project_id.0.to_string()).execute(&pool).await?;
         assert_eq!(changed.rows_affected(), 1);
     }
-    if revoked && restricted_tools && change != Change::CopyRevokedArgument {
+    if revoked
+        && restricted_tools
+        && !matches!(change, Change::CopyRevokedArgument | Change::CopyMetadata)
+    {
         let removed = sqlx::query("DELETE FROM memories WHERE memory_id=?")
             .bind(memory.unwrap().memory_id.0.to_string())
             .execute(&pool)
             .await?;
         assert_eq!(removed.rows_affected(), 1);
+    }
+    if change == Change::CopyMetadata {
+        assert!(result_for(&model.requests.lock().unwrap()[2], "fetch").contains("PRIVATE_CASE_7"));
     }
     let persisted = store
         .list_session_events_by_kinds(&session.session_id, &["ModelCallCompleted"])
@@ -945,7 +993,7 @@ pub async fn exercise_changed(mode: Resume, change: Change) -> Result<()> {
             std::fs::write(path, saved.replace("SKILL_A", "UNAPPROVED_REPLACEMENT"))?;
         }
         Change::BackendUnavailable => knowledge.unavailable.store(true, Ordering::SeqCst),
-        Change::SourceRebound => {
+        Change::SourceRebound | Change::CopyAuto | Change::RefreshHistory => {
             let changed = sqlx::query("UPDATE team_knowledge_sources SET source_id='current' WHERE project_id=? AND backend_id='docs' AND source_id='guide'")
                 .bind(project.project_id.0.to_string()).execute(&pool).await?;
             assert_eq!(changed.rows_affected(), 1);
@@ -966,6 +1014,7 @@ pub async fn exercise_changed(mode: Resume, change: Change) -> Result<()> {
         | Change::RestartAfterAnswer
         | Change::EarlierSkillInvalid
         | Change::CopyRevokedArgument
+        | Change::CopyMetadata
         | Change::AutoHistory { .. }
         | Change::MemoryOnlyRevoked
         | Change::MissingHistoryProof
@@ -997,12 +1046,19 @@ pub async fn exercise_changed(mode: Resume, change: Change) -> Result<()> {
         assert_eq!(*container.calls.lock().unwrap(), ["native.fs.write"]);
         return Ok(());
     }
-    if change == Change::CopyRevokedArgument {
+    if matches!(
+        change,
+        Change::CopyRevokedArgument | Change::CopyMetadata | Change::CopyAuto
+    ) {
         let requests = model.requests.lock().unwrap();
-        if requests.len() > 3 {
-            assert_no_excerpts(requests.last().unwrap());
+        let prior = 1 + usize::from(interaction) + 2 * usize::from(restricted_tools);
+        if requests.len() > prior {
+            let last = requests.last().unwrap();
+            let all = serde_json::to_string(&(&last.messages, &last.tools))?;
+            let leaked = model.copy_argument.unwrap();
+            assert!(!all.contains(leaked), "copied a revoked argument");
         }
-        assert_eq!(requests.len(), 3);
+        assert_eq!(requests.len(), prior);
         assert!(approved
             .err()
             .expect("unsafe call must not resume")
@@ -1070,6 +1126,58 @@ pub async fn exercise_changed(mode: Resume, change: Change) -> Result<()> {
         return Ok(());
     }
     assert_eq!(approved?.task_lifecycle_state, "COMPLETED");
+    if change == Change::RefreshHistory {
+        {
+            let requests = model.requests.lock().unwrap();
+            check_policy(requests.last().unwrap(), "KNOWLEDGE_CURRENT");
+        }
+        let next = app
+            .session()
+            .submit_prompt_from_ingress(
+                SubmitPromptInput {
+                    session_id: session.session_id.0.to_string(),
+                    turn_id: None,
+                    skill_names: vec![],
+                    prompt_text: "rotated source".into(),
+                },
+                ingress()?,
+            )
+            .await?;
+        assert_eq!(next.task_lifecycle_state, "WAITING_APPROVAL");
+        // Restore the original grant. Only the source fetched during resume is now revoked.
+        let changed = sqlx::query("UPDATE team_knowledge_sources SET source_id='guide' WHERE project_id=? AND backend_id='docs' AND source_id='current'")
+            .bind(project.project_id.0.to_string()).execute(&pool).await?;
+        assert_eq!(changed.rows_affected(), 1);
+        let prior = model.requests.lock().unwrap().len();
+        let decision = app
+            .task()
+            .respond_approval_from_ingress(
+                next.approval_request_id.expect("second approval"),
+                "approve".into(),
+                "fixture".into(),
+                RespondApprovalOptions {
+                    requested_scope: Some(ApprovalScope::Once),
+                    ..Default::default()
+                },
+                ingress()?,
+            )
+            .await;
+        assert_eq!(
+            model.requests.lock().unwrap().len(),
+            prior,
+            "replayed an answer from a revoked refresh"
+        );
+        assert!(decision
+            .err()
+            .expect("unverified refresh must stop")
+            .chain()
+            .any(|e| e.to_string().contains("replay.source_denied")));
+        assert_eq!(
+            *container.calls.lock().unwrap(),
+            ["native.fs.write", "native.shell.run", "native.fs.write"]
+        );
+        return Ok(());
+    }
     assert_eq!(
         *container.calls.lock().unwrap(),
         ["native.fs.write", "native.shell.run"]

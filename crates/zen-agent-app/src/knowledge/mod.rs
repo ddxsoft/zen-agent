@@ -9,7 +9,7 @@ pub use feedback::{KnowledgeTrackingDiagnostics, KnowledgeUseTracker};
 mod ranking;
 
 pub(crate) use context_projection::{
-    project_guarded_knowledge_hits_with_options, KnowledgeContextProjection,
+    project_guarded_knowledge_hits_with_options, KnowledgeContextProjection, PromptSourceBinding,
 };
 pub use coordinator::{
     KnowledgeCoordinator, KnowledgeCoordinatorError, KnowledgeCoordinatorErrorKind,

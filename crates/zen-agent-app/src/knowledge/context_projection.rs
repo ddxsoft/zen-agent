@@ -1,11 +1,19 @@
 use zen_agent_domain::{KnowledgeBackendId, KnowledgeCitation, KnowledgeHit};
 
+/// Match only fragments that survived projection, even with citations disabled.
+/// These short-lived fragments are never part of the serialized receipt.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PromptSourceBinding {
+    pub receipt: String,
+    pub fragments: Vec<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(crate) struct KnowledgeContextProjection {
     pub rendered: String,
     pub required_bytes: usize,
     pub selected_hit_count: usize,
-    pub replay_sources: Vec<String>,
+    pub replay_sources: Vec<PromptSourceBinding>,
     pub citation_count: usize,
     pub rendered_bytes: usize,
     pub guard_blocked_count: usize,
@@ -66,8 +74,22 @@ pub(crate) fn project_guarded_knowledge_hits_with_options(
         if quoted.is_empty() {
             break;
         }
-        replay_sources
-            .push(source_receipt(hit).ok_or_else(|| hit.citation.reference.backend_id.clone())?);
+        let mut fragments = vec![hit.citation.title.as_str().to_owned()];
+        fragments.extend(
+            quoted
+                .lines()
+                .map(|line| line.trim_start_matches("  > ").trim_end_matches('…').trim())
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned),
+        );
+        if include_citations {
+            fragments.push(render_citation(&hit.citation));
+        }
+        replay_sources.push(PromptSourceBinding {
+            receipt: source_receipt(hit)
+                .ok_or_else(|| hit.citation.reference.backend_id.clone())?,
+            fragments,
+        });
         rendered.push_str(&prefix);
         rendered.push_str(&quoted);
         rendered.push_str(&suffix);

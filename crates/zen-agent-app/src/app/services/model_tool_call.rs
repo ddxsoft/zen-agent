@@ -149,6 +149,9 @@ pub(crate) struct ApprovalResumeCheckpoint {
     pub profile_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub route_fingerprint: Option<String>,
+    // None is an old dispatch that did not track automatic-source dependencies.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copied_sources: Option<Vec<String>>,
 }
 
 pub(crate) struct ModelToolCallsOutcomeInput<'a> {
