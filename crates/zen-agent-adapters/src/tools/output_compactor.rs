@@ -1823,28 +1823,68 @@ fn compact_output(
         ));
     }
 
-    Ok((
-        ToolOutputCompactionRule::ShellOutputHeadTail,
-        attach_shell_preserved_fields_to_json(
-            json!({
-            "exit_code": exit_code,
-            "summary_kind": "shell_head_tail",
-            "sandbox_working_directory": parsed.get("sandbox_working_directory"),
-            "workspace_view": parsed.get("workspace_view"),
-            "host_absolute_paths_available": parsed.get("host_absolute_paths_available"),
-            "workspace_path_hint": parsed.get("workspace_path_hint"),
-            "stdout_head": first_lines(stdout, 12),
-            "stdout_tail": last_lines(stdout, 12),
-            "stderr_tail": last_lines(stderr, 8),
-            "stdout_line_count": stdout.lines().count(),
-            "stderr_line_count": stderr.lines().count(),
-            "stdout_truncated": stdout_truncated,
-            "stderr_truncated": stderr_truncated,
-            })
-            .to_string(),
-            &parsed,
-        ),
-    ))
+    let summary = attach_shell_preserved_fields_to_json(
+        json!({
+        "exit_code": exit_code,
+        "summary_kind": "shell_head_tail",
+        "sandbox_working_directory": parsed.get("sandbox_working_directory"),
+        "workspace_view": parsed.get("workspace_view"),
+        "host_absolute_paths_available": parsed.get("host_absolute_paths_available"),
+        "workspace_path_hint": parsed.get("workspace_path_hint"),
+        "stdout_head": first_lines(stdout, 12),
+        "stdout_tail": last_lines(stdout, 12),
+        "stderr_tail": last_lines(stderr, 8),
+        "stdout_line_count": stdout.lines().count(),
+        "stderr_line_count": stderr.lines().count(),
+        "stdout_truncated": stdout_truncated,
+        "stderr_truncated": stderr_truncated,
+        })
+        .to_string(),
+        &parsed,
+    );
+    // A short stream appears in both head and tail. If the summary expands,
+    // keep only the replay fields whose stream contents already fit in full.
+    if summary.len() > original_output_json.len()
+        && original_output_json.len() <= budget
+        && stdout.lines().count() <= 24
+        && stderr.lines().count() <= 8
+        && parsed
+            .get("stdout")
+            .is_some_and(serde_json::Value::is_string)
+        && parsed
+            .get("stderr")
+            .is_some_and(serde_json::Value::is_string)
+    {
+        let mut inline = parsed;
+        if let Some(fields) = inline.as_object_mut() {
+            fields.retain(|key, _| {
+                matches!(
+                    key.as_str(),
+                    "exit_code"
+                        | "stdout"
+                        | "stderr"
+                        | "timed_out"
+                        | "stdout_truncated"
+                        | "stderr_truncated"
+                        | "content_trust"
+                        | "cwd_relative"
+                        | "execpolicy_family"
+                        | "sandbox_working_directory"
+                        | "workspace_view"
+                        | "host_absolute_paths_available"
+                        | "workspace_path_hint"
+                )
+            });
+            let inline = inline.to_string();
+            let rule = if inline == original_output_json {
+                ToolOutputCompactionRule::None
+            } else {
+                ToolOutputCompactionRule::JsonFieldPrune
+            };
+            return Ok((rule, inline));
+        }
+    }
+    Ok((ToolOutputCompactionRule::ShellOutputHeadTail, summary))
 }
 
 fn compact_skill_discovery_output(
@@ -3287,6 +3327,43 @@ mod mcp_compactor_tests {
 mod shell_offload_compaction_tests {
     use super::*;
     use zen_agent_domain::ContextReductionPolicy;
+
+    #[tokio::test]
+    async fn small_shell_result_keeps_success_without_expanding_the_replay() -> Result<()> {
+        let result = json!({
+            "stdout": "APPROVED_ONCE\n",
+            "stderr": "",
+            "exit_code": 0,
+            "timed_out": false,
+            "content_trust": "untrusted",
+        });
+        for with_extra in [false, true] {
+            let mut source = result.clone();
+            if with_extra {
+                source["internal_metadata"] = json!("not for replay");
+            }
+            let original = source.to_string();
+            let projected = BuiltinToolOutputCompactor
+                .compact_tool_output(ToolOutputCompactionRequest {
+                    workspace_id: "default".to_owned(),
+                    session_id: "s".to_owned(),
+                    task_id: "t".to_owned(),
+                    tool_call_id: "approved".to_owned(),
+                    tool_name: "native.shell.run".to_owned(),
+                    original_output_json: original.clone(),
+                    reduction_policy: ContextReductionPolicy {
+                        new_reduction_stages_enabled: false,
+                        ..Default::default()
+                    },
+                })
+                .await?;
+            assert!(projected.compacted_output_json.len() <= original.len());
+            let value: serde_json::Value = serde_json::from_str(&projected.compacted_output_json)?;
+            assert_eq!(value, result);
+            assert_eq!(projected.evidence.degraded_reason, None);
+        }
+        Ok(())
+    }
 
     #[test]
     fn shell_result_retains_output_artifacts_and_content_trust_under_tight_budget() -> Result<()> {
