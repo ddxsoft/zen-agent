@@ -61,6 +61,15 @@ async fn history_read_uses_visible_neighbors_and_source_order_with_zero_and_ten_
     assert_eq!(page.messages[0].excerpt, "唯一锚点");
     let page = f.store.read_anchor(&scope(&f), &a, 10, 10, None).await?;
     assert_eq!(page.messages.len(), 21);
+    let mut anchors: Vec<_> = page.messages.iter().map(|hit| hit.anchor.clone()).collect();
+    f.store.verify_read_anchors(&scope(&f), &anchors).await?;
+    assert!(f.store.verify_anchors(&scope(&f), &anchors).await.is_err());
+    anchors.push(a.clone());
+    assert!(f
+        .store
+        .verify_read_anchors(&scope(&f), &anchors)
+        .await
+        .is_err());
     assert_eq!(page.messages[0].excerpt, "之前 2");
     assert_eq!(page.messages[20].excerpt, "之后 9");
     assert!(page
@@ -255,6 +264,35 @@ async fn history_read_large_neighbors_make_progress_within_source_page_budget() 
     assert!(cursor.is_none());
     assert_eq!(sizes.len(), 4);
     assert!(sizes.values().all(|n| *n >= 180_000));
+    Ok(())
+}
+
+#[tokio::test]
+async fn history_read_replay_checks_one_full_page_and_preserves_search_budget() -> Result<()> {
+    let f = fixture().await?;
+    // Two complete events fill the read budget exactly, including JSON framing.
+    for word in ["azalea", "juniper"] {
+        let prefix = format!("{word} ");
+        let bytes = serde_json::json!({"prompt_text":prefix}).to_string().len();
+        let text = prefix + &"x".repeat(HISTORY_SOURCE_BYTES - bytes);
+        let event = message(&f, &text).await?;
+        assert_eq!(event.payload_json.len(), HISTORY_SOURCE_PAGE_BYTES / 2);
+    }
+    message(&f, "cedar").await?;
+    let mut anchors = Vec::new();
+    for word in ["azalea", "juniper", "cedar"] {
+        anchors.push(anchor(&f, word).await?);
+    }
+    let scope = scope(&f);
+    f.store.verify_read_anchors(&scope, &anchors[..2]).await?;
+    assert!(f.store.verify_anchors(&scope, &anchors[..2]).await.is_err());
+    assert!(f.store.verify_read_anchors(&scope, &anchors).await.is_err());
+    anchors[1].source_digest = "0".repeat(64);
+    assert!(f
+        .store
+        .verify_read_anchors(&scope, &anchors[..2])
+        .await
+        .is_err());
     Ok(())
 }
 

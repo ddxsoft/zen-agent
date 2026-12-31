@@ -30,6 +30,15 @@ pub trait HistoryStorePort: Send + Sync {
     ) -> Result<()> {
         anyhow::bail!("history.source_verification_unavailable")
     }
+    /// Revalidate one saved read page without reissuing handles. Stores that
+    /// only support the stricter search budget may reject larger read pages.
+    async fn verify_read_anchors(
+        &self,
+        scope: &HistoryAccessScope,
+        anchors: &[HistoryAnchor],
+    ) -> Result<()> {
+        self.verify_anchors(scope, anchors).await
+    }
     async fn request_reindex(&self, desired_nonce: u64) -> Result<()>;
     async fn project_page(&self, limit: u16) -> Result<HistoryProjectionProgress>;
     async fn search(

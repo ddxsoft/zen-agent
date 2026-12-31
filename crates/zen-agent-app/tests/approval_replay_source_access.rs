@@ -65,7 +65,7 @@ impl ChatModelPort for Model {
                         call(
                             "read",
                             "native.history.read",
-                            json!({"reference":handle,"before":0,"after":0}),
+                            json!({"reference":handle,"before":0,"after":1}),
                         ),
                         call(
                             "mismatch",
@@ -84,6 +84,7 @@ impl ChatModelPort for Model {
                 if requests.len() == 2 {
                     assert!(result(&request, "search").contains("HISTORY_EXCERPT"));
                     assert!(result(&request, "read").contains("HISTORY_EXCERPT"));
+                    assert!(result(&request, "read").contains("NEIGHBOR_EXCERPT"));
                     assert!(result(&request, "skill").contains("SKILL_EXCERPT"));
                     assert!(result(&request, "mismatch").contains("history.cursor_query_mismatch"));
                     assert!(result(&request, "absent").contains("skill.reference_not_allowed"));
@@ -159,14 +160,22 @@ async fn exercise(revoke: bool) -> Result<()> {
     let source = SessionId(Uuid::parse_str(
         &app.session().start_session().await?.session_id,
     )?);
-    for _ in 0..2 {
+    // The visible page fits in two excerpts. The original events together
+    // exceed a search pass (256 KiB) but fit the read budget (512 KiB).
+    // Both search candidates have an identical neighbor, irrespective of
+    // tie-breaking, and provide a second page for the cursor mismatch case.
+    let pair = [
+        format!("azalealedger HISTORY_EXCERPT {}", "x".repeat(6 * 1024)),
+        format!("NEIGHBOR_EXCERPT {}", "y".repeat(252 * 1024)),
+    ];
+    for text in pair.iter().chain(&pair) {
         store
             .append_event(RuntimeEventRecord {
                 event_id: RuntimeEventId(Uuid::new_v4()),
                 session_id: source.clone(),
                 sequence_no: 0,
                 event_kind: RuntimeEventKind::UserPromptSubmitted,
-                payload_json: json!({"prompt_text":"azalealedger HISTORY_EXCERPT"}).to_string(),
+                payload_json: json!({"prompt_text":text}).to_string(),
                 recorded_at: time::OffsetDateTime::now_utc(),
             })
             .await?;
@@ -228,14 +237,17 @@ async fn exercise(revoke: bool) -> Result<()> {
     assert!(result(resumed, "skill").contains("SKILL_EXCERPT"));
     assert!(result(resumed, "mismatch").contains("history.cursor_query_mismatch"));
     assert!(result(resumed, "absent").contains("skill.reference_not_allowed"));
+    assert_eq!(
+        result(resumed, "read").contains("NEIGHBOR_EXCERPT"),
+        !revoke
+    );
     for id in ["search", "read"] {
         assert_eq!(result(resumed, id).contains("HISTORY_EXCERPT"), !revoke);
     }
     if revoke {
-        assert!(!resumed
-            .messages
-            .iter()
-            .any(|m| m.content.contains("HISTORY_EXCERPT")));
+        assert!(!resumed.messages.iter().any(
+            |m| m.content.contains("HISTORY_EXCERPT") || m.content.contains("NEIGHBOR_EXCERPT")
+        ));
     }
     Ok(())
 }

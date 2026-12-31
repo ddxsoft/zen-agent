@@ -110,8 +110,10 @@ impl RuntimeHistoryDeps {
             grant.ensure_context(turn)?;
             let access = HistoryAccessService::new(sessions);
             let scope = access.resolve(grant).await?;
-            for page in anchors.chunks(20) {
-                self.0.store.verify_anchors(&scope, page).await?;
+            if name == "native.history.read" {
+                self.0.store.verify_read_anchors(&scope, &anchors).await?;
+            } else {
+                self.0.store.verify_anchors(&scope, &anchors).await?;
             }
             ensure!(
                 self.is_ready() && scope == access.resolve(grant).await?,

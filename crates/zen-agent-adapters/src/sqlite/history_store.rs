@@ -68,25 +68,22 @@ impl HistoryStorePort for SqliteRuntimeStateStore {
         scope: &HistoryAccessScope,
         anchors: &[HistoryAnchor],
     ) -> Result<()> {
-        super::history_search::validate_scope(scope)?;
         ensure!(anchors.len() <= 20, "history.source_page_budget");
-        let mut tx = self.pool.begin().await?;
-        let mut materialized = HISTORY_SOURCE_PAGE_BYTES / 2;
-        for anchor in anchors {
-            ensure!(
-                scope.allowed_session_ids.contains(&anchor.session_id),
-                "history.access_denied"
-            );
-            let allowed =
-                super::history_search::session_authorized(&mut tx, scope, &anchor.session_id)
-                    .await?;
-            ensure!(allowed, "history.access_denied");
-            super::history_search::verified_source(&mut tx, anchor, &mut materialized)
-                .await
-                .map_err(|_| anyhow::anyhow!("history.source_changed"))?;
-        }
-        tx.commit().await?;
-        Ok(())
+        // The initial search consumes the other half of its authority budget.
+        verify_history_anchors(self, scope, anchors, HISTORY_SOURCE_PAGE_BYTES / 2).await
+    }
+    async fn verify_read_anchors(
+        &self,
+        scope: &HistoryAccessScope,
+        anchors: &[HistoryAnchor],
+    ) -> Result<()> {
+        ensure!(
+            (1..=21).contains(&anchors.len()),
+            "history.source_page_budget"
+        );
+        // A saved read has only anchors. Its one verification pass can consume
+        // the same full source budget as the original read, including neighbors.
+        verify_history_anchors(self, scope, anchors, 0).await
     }
     async fn request_reindex(&self, desired_nonce: u64) -> Result<()> {
         let mut tx = self.pool.begin().await?;
@@ -229,6 +226,30 @@ impl HistoryStorePort for SqliteRuntimeStateStore {
     ) -> Result<HistoryReadPage> {
         super::history_read::read(self, scope, anchor, before, after, cursor).await
     }
+}
+
+async fn verify_history_anchors(
+    store: &SqliteRuntimeStateStore,
+    scope: &HistoryAccessScope,
+    anchors: &[HistoryAnchor],
+    mut materialized: usize,
+) -> Result<()> {
+    super::history_search::validate_scope(scope)?;
+    let mut tx = store.pool.begin().await?;
+    for anchor in anchors {
+        ensure!(
+            scope.allowed_session_ids.contains(&anchor.session_id),
+            "history.access_denied"
+        );
+        let allowed =
+            super::history_search::session_authorized(&mut tx, scope, &anchor.session_id).await?;
+        ensure!(allowed, "history.access_denied");
+        super::history_search::verified_source(&mut tx, anchor, &mut materialized)
+            .await
+            .map_err(|_| anyhow::anyhow!("history.source_changed"))?;
+    }
+    tx.commit().await?;
+    Ok(())
 }
 
 pub(super) struct VisibleMessage {
