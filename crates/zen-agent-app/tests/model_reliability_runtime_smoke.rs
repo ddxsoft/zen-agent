@@ -1090,7 +1090,9 @@ async fn invalid_fallback_after_compacted_retry_records_guard_and_fails_task() -
         event.event_kind == "ContextFinalGuardEvaluated"
             && event.payload_json.contains("fallback-model-0")
             && event.payload_json.contains("envelope_invalid")
-            && event.payload_json.contains(r#""provider_call_allowed":false"#)
+            && event
+                .payload_json
+                .contains(r#""provider_call_allowed":false"#)
     }));
     assert!(events.iter().any(|event| {
         event.event_kind == "TaskStateChanged"

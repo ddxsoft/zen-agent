@@ -13,9 +13,7 @@ use crate::{
     session::workflow::context_pressure::{
         ContextPressureController, ContextPressureControllerInput, ContextPressureDecisionKind,
     },
-    session::workflow::skill_context::{
-        render_available_skill_index, SkillIndexEntry,
-    },
+    session::workflow::skill_context::{render_available_skill_index, SkillIndexEntry},
 };
 
 use zen_agent_context::prompt_sections::{normalize_prompt_sections, prompt_section_kind_for_test};

@@ -6216,14 +6216,19 @@ async fn prompt_too_long_triggers_single_reactive_retry_without_tool_or_approval
     );
     // Normal replay owns the completed turn. The transient retry must neither
     // replace that checkpoint nor extend it over the current prompt.
-    let checkpoint = diagnostics.latest_checkpoint_id.as_deref().expect("history");
+    let checkpoint = diagnostics
+        .latest_checkpoint_id
+        .as_deref()
+        .expect("history");
     assert_eq!(
         diagnostics.latest_checkpoint_layer.as_deref(),
         Some("session_memory_checkpoint")
     );
     assert_eq!(diagnostics.latest_checkpoint_source_sequence_start, Some(2));
     assert_eq!(diagnostics.latest_checkpoint_source_sequence_end, Some(3));
-    assert!(diagnostics.latest_checkpoint_gap.is_some_and(|gap| gap >= 0));
+    assert!(diagnostics
+        .latest_checkpoint_gap
+        .is_some_and(|gap| gap >= 0));
     assert!(!diagnostics.runtime_events.iter().any(|event| matches!(
         event.event_kind.as_str(),
         "ToolCallRequested" | "ToolCallStarted" | "ToolCallCompleted" | "ApprovalRequired"

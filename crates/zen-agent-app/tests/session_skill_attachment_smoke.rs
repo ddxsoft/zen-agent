@@ -543,12 +543,13 @@ async fn skill_selection_is_atomic() -> Result<()> {
             .with_database_url(&db_url)
             .with_context_budget_policy(policy);
         if limit == exact {
-            builder = builder.with_context_reduction_policy(zen_agent_domain::ContextReductionPolicy {
-                global_context_planner_enabled: false,
-                global_context_planner_shadow_enabled: true,
-                composable_reduction_pipeline_enabled: false,
-                ..Default::default()
-            });
+            builder =
+                builder.with_context_reduction_policy(zen_agent_domain::ContextReductionPolicy {
+                    global_context_planner_enabled: false,
+                    global_context_planner_shadow_enabled: true,
+                    composable_reduction_pipeline_enabled: false,
+                    ..Default::default()
+                });
         }
         let app = builder.build_app_with_chat_model(model.clone()).await?;
         let id = app.session().start_session().await?.session_id;

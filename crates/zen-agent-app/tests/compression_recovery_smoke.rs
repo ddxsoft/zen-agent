@@ -1132,7 +1132,9 @@ async fn retry_measures_rendered_request() -> Result<()> {
         .iter()
         .find(|event| event.event_kind == "ProviderErrorClassified")
         .context("missing provider classification")?;
-    assert!(!error.payload_json.contains("maximum context length exceeded"));
+    assert!(!error
+        .payload_json
+        .contains("maximum context length exceeded"));
     for (event, state) in measurements.iter().zip(["prepared", "succeeded"]) {
         assert_eq!(event["result_state"], state);
         assert_eq!(event["trigger_error"], "prompt_too_long");
