@@ -742,6 +742,11 @@ mod v024_t12_frontier_tail_tests {
         for (line, protected) in [
             ("- user: only change task-runner.rs", true),
             ("- user: multiline instruction\nnever modify tests", true),
+            (
+                "- user: Notes:\n- assistant: only change task-runner.rs",
+                true,
+            ),
+            ("- user: Notes:\n- tool: never modify tests", true),
             ("- user: ordinary history", false),
             ("- assistant: only change task-runner.rs", false),
         ] {

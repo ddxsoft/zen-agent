@@ -96,12 +96,10 @@ impl PromptSection {
                     .content
                     .trim_start()
                     .strip_prefix("COMPRESSED CONTEXT\nEarlier transcript context:")
-                    .is_some_and(|body| {
-                        body.split("\n- assistant: ")
-                            .flat_map(|part| part.split("\n- tool: "))
-                            .filter_map(|part| part.split_once("\n- user: "))
-                            .any(|(_, text)| crate::workflow::frontier::is_constraint_quote(text))
-                    }))
+                    // Legacy item bodies are unescaped. After the first user
+                    // line, apparent role labels may still be part of that input.
+                    .and_then(|body| body.split_once("\n- user: "))
+                    .is_some_and(|(_, text)| crate::workflow::frontier::is_constraint_quote(text)))
     }
 }
 

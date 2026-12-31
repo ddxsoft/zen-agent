@@ -615,14 +615,18 @@ where
     let transcript_items = project_transcript(&prior_events)?;
     // Legacy and Shadow construct a verbatim transcript prefix before any
     // Frontier decision. Check the original items before choosing a durable
-    // cursor. A truncated user constraint cannot stand in for the original.
+    // cursor. Keep the raw event if the unescaped Legacy format would
+    // truncate a rule or confuse one of its lines with a new message.
     let head_len = transcript_items.len().saturating_sub(policy.tail_items);
     let decision = if transcript_items
         .iter()
         .any(|item| super::frontier::contains_secret_like(&item.text))
         || transcript_items[..head_len].iter().any(|item| {
             item.role == TranscriptItemRole::User
-                && item.text.chars().count() > policy.max_chars_per_item
+                && (item.text.chars().count() > policy.max_chars_per_item
+                    || ["\n- assistant: ", "\n- tool: ", "\n- user: "]
+                        .iter()
+                        .any(|label| item.text.contains(label)))
                 && super::frontier::is_constraint_quote(&item.text)
         }) {
         zen_agent_core::ContextCompressionDecision {

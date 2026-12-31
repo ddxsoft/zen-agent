@@ -123,6 +123,7 @@ enum Mode {
     Default,
     Bounded,
     Legacy,
+    LegacyPlanned,
     Shadow,
 }
 
@@ -171,7 +172,7 @@ async fn build_scene_with_budget(
     if !matches!(mode, Mode::Default) {
         builder = builder.with_frontier_release_default(match mode {
             Mode::Bounded => FrontierRuntimeMode::Bounded,
-            Mode::Legacy => FrontierRuntimeMode::Legacy,
+            Mode::Legacy | Mode::LegacyPlanned => FrontierRuntimeMode::Legacy,
             Mode::Shadow => FrontierRuntimeMode::Shadow,
             Mode::Default => unreachable!(),
         });
@@ -596,21 +597,137 @@ fn legacy_and_shadow_do_not_truncate_an_oversized_user_rule() -> Result<()> {
     })
 }
 
+fn compression_budget(bytes: Option<usize>, units: Option<u32>) -> ContextBudgetPolicy {
+    use zen_agent_domain::{ContextSectionBudget, ContextSectionPriority};
+    ContextBudgetPolicy {
+        section_budgets: vec![ContextSectionBudget {
+            kind: "compression".into(),
+            priority: ContextSectionPriority::High,
+            max_rendered_bytes: bytes,
+            max_context_units: units,
+        }],
+        ..Default::default()
+    }
+}
+
+#[test]
+fn planned_legacy_projection_caps_exhaust_context_before_provider_dispatch() -> Result<()> {
+    in_runtime(|| async {
+        let mut unguarded = Vec::new();
+        for (bytes, units) in [(Some(32), None), (None, Some(4)), (None, None)] {
+            let (dir, store) = constraint_store().await?;
+            let model = CaptureModel::default();
+            let persisted = bytes.is_none() && units.is_none();
+            let mut budget = compression_budget(bytes, units);
+            if persisted {
+                budget.max_context_units = Some(2_600);
+            }
+            let app = build_scene_with_budget(
+                dir.path(),
+                store.clone(),
+                model.clone(),
+                Mode::LegacyPlanned,
+                budget,
+            )
+            .await?;
+            let session = app.session().start_session().await?;
+            let sid = SessionId(uuid::Uuid::parse_str(&session.session_id)?);
+            let rule = "only change task-runner.rs";
+            if persisted {
+                store.upsert_latest_session_projection(
+                    zen_agent_domain::SessionContextProjectionRecord::new_for_compression(
+                        sid.clone(), session.workspace_id, 1, 1, 1, "threshold_exceeded".into(),
+                        format!("COMPRESSED CONTEXT\nEarlier transcript context:\n- user: {rule} {}\n", "x".repeat(14_000)),
+                        time::OffsetDateTime::now_utc(),
+                    ),
+                ).await?;
+            } else {
+                for input in [rule, "follow-up one", "follow-up two"] {
+                    submit_completed(&app, &sid, input).await?;
+                }
+            }
+            let before = model.raw_requests.lock().unwrap().len();
+            let result = app
+                .session()
+                .submit_prompt(session.session_id.clone(), RECENT.into())
+                .await;
+            assert!(!result.is_ok_and(|turn| turn.task_lifecycle_state == "COMPLETED"));
+            assert_eq!(model.raw_requests.lock().unwrap().len(), before);
+            assert!(store
+                .get_latest_session_projection(&sid)
+                .await?
+                .is_some_and(|p| p.compressed_transcript.contains(rule)));
+            let events = app
+                .session()
+                .list_runtime_events_after(session.session_id, 0)
+                .await?;
+            let guard = events
+                .iter()
+                .rev()
+                .find(|event| event.event_kind == "ContextFinalGuardEvaluated")
+                .map(|event| {
+                    serde_json::from_str::<zen_agent_domain::ContextFinalGuardEvaluatedPayload>(
+                        &event.payload_json,
+                    )
+                })
+                .transpose()?;
+            if !guard.is_some_and(|g| g.state == "context_exhausted" && !g.provider_call_allowed) {
+                unguarded.push((bytes, units));
+            }
+        }
+        assert!(
+            unguarded.is_empty(),
+            "missing final guard for caps {unguarded:?}"
+        );
+        Ok(())
+    })
+}
+
+#[test]
+fn legacy_and_shadow_keep_role_like_user_lines_in_raw_replay() -> Result<()> {
+    in_runtime(|| async {
+        for mode in [Mode::Legacy, Mode::Shadow] {
+            for role in ["assistant", "tool"] {
+                let rule = format!("Notes:\n- {role}: only change task-runner.rs");
+                let (dir, store) = constraint_store().await?;
+                let model = CaptureModel::default();
+                let app = build_scene_with_budget(
+                    dir.path(),
+                    store.clone(),
+                    model.clone(),
+                    mode,
+                    compression_budget(Some(32), None),
+                )
+                .await?;
+                let session = app.session().start_session().await?;
+                let sid = SessionId(uuid::Uuid::parse_str(&session.session_id)?);
+                for input in [rule.as_str(), "follow-up one", "follow-up two", RECENT] {
+                    submit_completed(&app, &sid, input).await?;
+                }
+                assert!(model
+                    .raw_requests
+                    .lock()
+                    .unwrap()
+                    .last()
+                    .unwrap()
+                    .messages
+                    .iter()
+                    .any(|m| m.role == ModelMessageRole::User && m.content == rule));
+                assert!(store.get_latest_session_projection(&sid).await?.is_none());
+            }
+        }
+        Ok(())
+    })
+}
+
 #[test]
 fn legacy_and_shadow_preserve_short_rules_across_compression_caps() -> Result<()> {
-    use zen_agent_domain::{ContextSectionBudget, ContextSectionPriority};
     in_runtime(|| async {
         for mode in [Mode::Legacy, Mode::Shadow] {
             for rule in ["only change task-runner.rs", "ordinary background"] {
                 let (dir, store) = constraint_store().await?;
                 let model = CaptureModel::default();
-                let mut budget = ContextBudgetPolicy::default();
-                budget.section_budgets = vec![ContextSectionBudget {
-                    kind: "compression".into(),
-                    priority: ContextSectionPriority::High,
-                    max_rendered_bytes: Some(32),
-                    max_context_units: None,
-                }];
+                let budget = compression_budget(Some(32), None);
                 let app =
                     build_scene_with_budget(dir.path(), store.clone(), model.clone(), mode, budget)
                         .await?;

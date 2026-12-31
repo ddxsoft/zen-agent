@@ -94,6 +94,42 @@ pub(crate) enum ProviderAttemptPreparationError {
 }
 
 impl ProviderAttemptPreparationError {
+    fn is_protected_budget_failure(&self, seed: &ContextPlanningSeed) -> bool {
+        use zen_agent_domain::ContextDecisionReason;
+        match self {
+            Self::Planning(ContextPlanningError::CriticalInputExceedsBudget { .. }) => {
+                seed.candidates.iter().any(|candidate| {
+                    candidate.required
+                        && matches!(
+                            candidate.source,
+                            ContextSourceKind::Replay
+                                | ContextSourceKind::ActiveToolChain
+                                | ContextSourceKind::SessionProjection
+                        )
+                })
+            }
+            Self::Planning(ContextPlanningError::InvalidRequiredCandidate {
+                candidate_id,
+                reason,
+            }) => {
+                seed.candidates.iter().any(|candidate| {
+                    candidate.id == *candidate_id
+                        && candidate.required
+                        && candidate.source == ContextSourceKind::SessionProjection
+                        && (matches!(
+                            ContextDecisionReason::parse_canonical(reason),
+                            Some(ContextDecisionReason::ExplicitByteCap | ContextDecisionReason::ExplicitUnitCap)
+                        )
+                        // The planner validates minimum allocation before applying unit caps.
+                        || (reason == "minimum_exceeds_maximum"
+                            && candidate.min_units == candidate.estimated_units
+                            && candidate.max_units.is_some_and(|cap| candidate.min_units > cap)))
+                })
+            }
+            _ => false,
+        }
+    }
+
     pub(crate) fn kind(&self) -> &'static str {
         match self {
             Self::Projection => "projection_failed",
@@ -401,24 +437,16 @@ pub(crate) async fn prepare_provider_attempt(
                     &all_candidate_ids,
                     estimator,
                 )
-                .map_err(|error| match error {
-                    ProviderAttemptPreparationError::Planning(
-                        ContextPlanningError::CriticalInputExceedsBudget { .. },
-                    ) if seed.candidates.iter().any(|candidate| {
-                        candidate.required
-                            && matches!(
-                                candidate.source,
-                                ContextSourceKind::Replay | ContextSourceKind::ActiveToolChain
-                            )
-                    }) =>
-                    {
+                .map_err(|error| {
+                    if error.is_protected_budget_failure(&seed) {
                         ProviderAttemptPreparationError::FinalGuard {
                             state: FinalGuardState::ContextExhausted.canonical_name(),
                             reason: zen_agent_domain::FinalGuardReason::FinalHardLimitExceeded
                                 .canonical_name(),
                         }
+                    } else {
+                        error
                     }
-                    error => error,
                 })?;
                 if input.pipeline_enabled {
                     let reduced = reduction
@@ -734,6 +762,65 @@ mod t5_context_orchestration_tests {
                 zen_agent_domain::ContextPlanningError::CriticalInputExceedsBudget { .. }
             ))
         ));
+    }
+
+    #[tokio::test]
+    async fn protected_projection_does_not_mask_other_planning_errors_or_shadow_diagnostics() {
+        use zen_agent_domain::ContextPlanningRuntimeMode::{Planned, Shadow};
+        let messages = [
+            ModelMessage::system("history"),
+            ModelMessage::user("follow-up"),
+        ];
+        for (mode, malformed) in [(Planned, true), (Planned, false), (Shadow, false)] {
+            let mut seed = make_seed(&messages, mode, false);
+            let estimator = CharFallbackContextUnitEstimator;
+            let mut projection = super::candidate_from_system_note("history", &estimator);
+            projection.source = zen_agent_domain::ContextSourceKind::SessionProjection;
+            if malformed {
+                projection.rendered_bytes += 1;
+            } else if mode == Shadow {
+                projection.max_rendered_bytes = Some(1);
+            } else {
+                let mut other = super::candidate_from_system_note("system", &estimator);
+                other.id =
+                    zen_agent_domain::ContextCandidateId::new("section:other".to_owned()).unwrap();
+                other.max_rendered_bytes = Some(1);
+                seed.candidates.push(other);
+            }
+            seed.candidates.push(projection);
+            let result = prepare_provider_attempt(
+                ProviderAttemptPreparationInput {
+                    seed: &seed,
+                    legacy_messages: &messages,
+                    canonical_tools: &[],
+                    route: &test_route(8_000),
+                    tool_name_policy: EffectiveToolNamePolicy::ProviderSafeV1,
+                    mode,
+                    pipeline_enabled: false,
+                    calibration: AttemptCalibration::Cold {
+                        reason: CalibrationRuntimeDecisionReason::MissingState,
+                    },
+                },
+                &AppliedSubmitPromptReduction,
+            )
+            .await;
+            if mode == Shadow {
+                let attempt = result.expect("shadow retains the original request");
+                assert_eq!(
+                    attempt.shadow_trace.state.canonical_name(),
+                    "planner_rejected"
+                );
+            } else {
+                let error = result.err().expect("invalid required candidate");
+                assert_eq!(
+                    error
+                        .downcast_ref::<super::ProviderAttemptPreparationError>()
+                        .unwrap()
+                        .kind(),
+                    "planning_failed"
+                );
+            }
+        }
     }
 
     #[test]
