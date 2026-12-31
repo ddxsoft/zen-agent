@@ -21,14 +21,69 @@ use crate::task::{
 };
 use crate::{ChannelPromptEvidenceSnapshot, DraftFollowUpResumeSnapshot};
 
+// Only the diagnostic copies are changed. The approval screen and transcript
+// continue to read the complete records through their own queries.
+pub(crate) fn redact_diagnostic_payloads(
+    task: Option<&mut TaskRuntimeSnapshot>,
+    approval: Option<&mut ApprovalRequestSnapshot>,
+    jobs: &mut [BackgroundJobSnapshot],
+) {
+    if let Some(task) = task {
+        task.input_text = "[redacted]".to_owned();
+    }
+    for job in jobs {
+        job.payload_json = "{}".to_owned();
+        job.output_json = None;
+    }
+    if let Some(approval) = approval {
+        // Scoped reason codes and a server-produced tool name are safe.
+        // The operator-facing action can contain arbitrary prompt or query text.
+        approval.requested_action = match approval.sandbox_approval.take() {
+            Some(protocol) => {
+                let action = protocol.execution_summary.safe_action;
+                if action
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+                {
+                    action
+                } else {
+                    "[redacted]".to_owned()
+                }
+            }
+            None => {
+                approval.reason.clear();
+                "[redacted]".to_owned()
+            }
+        };
+        approval.operator_explanation = None;
+        approval.resolution_note = None;
+        approval.safety_context = None;
+        approval.approval_pattern_key = None;
+        approval.cwd_relative = None;
+    }
+}
+
 pub(crate) fn build_task_diagnostics_snapshot(
-    task: TaskRuntimeSnapshot,
-    latest_approval: Option<ApprovalRequestSnapshot>,
-    background_jobs: Vec<BackgroundJobSnapshot>,
-    tool_calls: Vec<ToolCallSnapshot>,
-    task_events: Vec<TaskEventDeltaSnapshot>,
+    mut task: TaskRuntimeSnapshot,
+    mut latest_approval: Option<ApprovalRequestSnapshot>,
+    mut background_jobs: Vec<BackgroundJobSnapshot>,
+    mut tool_calls: Vec<ToolCallSnapshot>,
+    mut task_events: Vec<TaskEventDeltaSnapshot>,
     session_runtime_events: &[RuntimeEventRecord],
 ) -> TaskDiagnosticsSnapshot {
+    redact_diagnostic_payloads(
+        Some(&mut task),
+        latest_approval.as_mut(),
+        &mut background_jobs,
+    );
+    for call in &mut tool_calls {
+        call.output_json = None;
+    }
+    for event in &mut task_events {
+        if event.event_kind == zen_agent_domain::TaskEventKind::TaskCreated.as_str() {
+            event.payload_json = r#"{"input_text":"[redacted]"}"#.to_owned();
+        }
+    }
     let channel_prompt_evidence =
         latest_channel_prompt_evidence(session_runtime_events, Some(&task.task_id));
     let draft_follow_up_resume =

@@ -723,11 +723,11 @@ async fn draft_only_scheduled_automation_creates_draft_and_no_delivery_attempt(
         )
     );
     assert!(runs[0].delivery_attempt_id.is_none());
-    let draft = service
-        .task()
-        .inspect_task(runs[0].draft_task_id.clone().expect("draft task"), 0, 20)
-        .await?;
-    assert!(draft.task.input_text.contains("scheduled automation"));
+    let id = runs[0].draft_task_id.clone().expect("draft task");
+    let draft = service.task().get_task(id.clone()).await?.expect("draft");
+    assert!(draft.input_text.contains("scheduled automation"));
+    let diagnostics = service.task().inspect_task(id, 0, 20).await?;
+    assert!(!format!("{diagnostics:?}").contains("scheduled automation"));
     Ok(())
 }
 
@@ -1593,11 +1593,23 @@ async fn draft_only_ready_followup_creates_draft_task_with_diagnostics() -> anyh
         .task()
         .inspect_task(draft.draft_task_id.clone(), 0, 50)
         .await?;
-    assert!(inspected
+    let task = service
+        .task()
+        .get_task(draft.draft_task_id.clone())
+        .await?
+        .expect("draft");
+    assert!(task.input_text.contains("Draft a follow-up response"));
+    assert!(task.input_text.contains(&goal.goal_id));
+    let created = inspected
+        .task_events
+        .iter()
+        .find(|event| event.event_kind == "TaskCreated")
+        .expect("task creation metadata");
+    assert!(!created.payload_json.contains("Draft a follow-up response"));
+    assert!(!inspected
         .task
         .input_text
         .contains("Draft a follow-up response"));
-    assert!(inspected.task.input_text.contains(&goal.goal_id));
     let requests = service.captured_requests_for_test();
     let draft_request = requests.last().expect("draft model request");
     assert!(draft_request.tools.is_empty());

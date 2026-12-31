@@ -649,23 +649,44 @@ fn diagnostic_event_page(
     {
         let mut payload_json = event.payload_json.clone();
         crate::session::snapshot::strip_private_replay_data(&event.event_kind, &mut payload_json)?;
-        let field = match event.event_kind {
-            UserPromptSubmitted => Some("prompt_text"),
-            AssistantDelta | AssistantThinkingDelta => Some("delta_text"),
-            AssistantTurnCompleted => Some("assistant_text"),
-            AssistantTurnInterrupted => Some("partial_text"),
-            ToolCallCompleted | BackgroundJobCompleted => Some("output_json"),
-            _ => None,
+        let hidden: &[&str] = match event.event_kind {
+            UserPromptSubmitted => &["prompt_text"],
+            AssistantDelta | AssistantThinkingDelta => &["delta_text"],
+            AssistantTurnCompleted => &["assistant_text"],
+            AssistantTurnInterrupted => &["partial_text"],
+            ToolCallCompleted | BackgroundJobCompleted => &["output_json"],
+            ApprovalRequired => &[
+                "requested_action",
+                "reason",
+                "operator_explanation",
+                "pattern_key",
+                "risk_reason",
+                "command",
+                "path",
+                "workspace_root",
+                "cwd_relative",
+            ],
+            ApprovalResolved => &["note"],
+            ApprovalRememberedDecisionApplied | ApprovalRememberedDecisionRejected => {
+                &["pattern_key", "reason"]
+            }
+            ShellRunStarted => &["command_preview", "cwd_relative"],
+            ShellRunProgress => &["line"],
+            ProgramRunProgress => &["line_redacted"],
+            _ => &[],
         };
-        if let Some(field) = field {
+        if !hidden.is_empty() {
             let mut payload: serde_json::Map<String, serde_json::Value> =
                 serde_json::from_str(&payload_json)?;
-            let value = if field == "output_json" {
-                "{}"
-            } else {
-                "[redacted]"
-            };
-            payload.insert(field.to_owned(), json!(value));
+            for &field in hidden {
+                if let Some(value) = payload.get_mut(field).filter(|v| !v.is_null()) {
+                    *value = if field == "output_json" {
+                        json!("{}")
+                    } else {
+                        json!("[redacted]")
+                    };
+                }
+            }
             if event.event_kind == ToolCallCompleted {
                 payload.remove("output_projection_json");
             }

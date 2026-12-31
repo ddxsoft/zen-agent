@@ -405,11 +405,7 @@ where
         after_sequence_no: i64,
         limit: usize,
     ) -> Result<TaskDiagnosticsSnapshot> {
-        let id = TaskId(Uuid::parse_str(&task_id)?);
-        anyhow::ensure!(
-            !self.task.is_internal_subagent_task(&id).await?,
-            "team.resource.not_found"
-        );
+        // The runtime checks ownership and session kind before loading any task data.
         self.runtime
             .inspect_task(task_id, after_sequence_no, limit)
             .await

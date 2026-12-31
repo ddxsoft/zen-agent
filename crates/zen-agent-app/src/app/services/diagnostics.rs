@@ -178,16 +178,14 @@ impl DiagnosticsService {
         let latest_stuck_reason = self.inspect_session_stuck_reason(&task_diagnostics);
         let SessionTaskDiagnosticsInput {
             mut latest_task,
-            latest_approval,
+            mut latest_approval,
             mut latest_background_job,
         } = task_diagnostics;
-        if let Some(task) = &mut latest_task {
-            task.input_text = "[redacted]".to_owned();
-        }
-        if let Some(job) = &mut latest_background_job {
-            job.payload_json = "{}".to_owned();
-            job.output_json = None;
-        }
+        crate::task::diagnostics::redact_diagnostic_payloads(
+            latest_task.as_mut(),
+            latest_approval.as_mut(),
+            latest_background_job.as_mut_slice(),
+        );
         let learning_diagnostics = self
             .inspect_session_learning_diagnostics(&session_id_value, &session.workspace_id, 100)
             .await?;

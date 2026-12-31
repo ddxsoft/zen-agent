@@ -47,6 +47,12 @@ pub trait TaskStorePort: Send + Sync {
 
     async fn get_task(&self, task_id: &TaskId) -> Result<Option<TaskRecord>>;
 
+    /// Actorless diagnostics may read metadata for a local, non-project user
+    /// session only. Implementations must scope before decoding task data.
+    async fn get_local_task_for_diagnostics(&self, _id: &TaskId) -> Result<Option<TaskRecord>> {
+        Ok(None)
+    }
+
     async fn get_task_for_turn(
         &self,
         session_id: &SessionId,

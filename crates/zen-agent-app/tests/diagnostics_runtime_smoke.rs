@@ -5197,7 +5197,7 @@ async fn inspect_task_surfaces_completed_tool_calls() -> Result<()> {
 }
 
 #[tokio::test]
-async fn inspect_session_surfaces_denied_approval_resolution_note() -> Result<()> {
+async fn diagnostics_keep_approval_state_but_omit_actions_and_notes() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
         .build_memory_aware()
         .await?;
@@ -5210,23 +5210,31 @@ async fn inspect_session_surfaces_denied_approval_resolution_note() -> Result<()
         )
         .await?;
 
+    let id = waiting.approval_request_id.expect("approval id");
     service
         .task()
-        .respond_approval(
-            waiting.approval_request_id.expect("approval id"),
-            "deny".to_owned(),
-            "not safe".to_owned(),
-        )
+        .respond_approval(id.clone(), "deny".to_owned(), "not safe".to_owned())
         .await?;
 
+    let original = service
+        .task()
+        .get_approval_request(id)
+        .await?
+        .expect("original approval");
+    assert_eq!(original.resolution_note.as_deref(), Some("not safe"));
+    assert!(original.requested_action.contains("deploy prod"));
+    let task = service.task().inspect_task(waiting.task_id, 0, 12).await?;
     let snapshot = service
         .session()
         .inspect_session(started.session_id, 0, 12)
         .await?;
 
+    let rendered = format!("{snapshot:?} {task:?}");
+    assert!(!rendered.contains("deploy prod"));
+    assert!(!rendered.contains("not safe"));
     let approval = snapshot.latest_approval.expect("latest approval");
     assert_eq!(approval.approval_state, "DENIED");
-    assert_eq!(approval.resolution_note.as_deref(), Some("not safe"));
+    assert!(approval.resolution_note.is_none());
     assert_eq!(
         snapshot.latest_task.expect("latest task").lifecycle_state,
         "CANCELED"

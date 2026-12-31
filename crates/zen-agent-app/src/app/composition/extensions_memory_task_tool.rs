@@ -317,13 +317,27 @@ impl RuntimeArchitecture {
         after_sequence_no: i64,
         limit: usize,
     ) -> anyhow::Result<TaskDiagnosticsSnapshot> {
+        anyhow::ensure!(
+            !self.options.team_enforced
+                && self.options.team_feishu.is_none()
+                && self.options.session_workspace.is_none(),
+            "team.resource.not_found"
+        );
+        let id = zen_agent_domain::TaskId(Uuid::parse_str(&task_id)?);
+        let record = self
+            .repos
+            .core
+            .tasks
+            .get_local_task_for_diagnostics(&id)
+            .await?
+            .filter(|record| record.task_id == id)
+            .ok_or_else(|| anyhow!("team.resource.not_found"))?;
+        let session_id = record.session_id.clone();
         let task = self
             .task_service()
             .queries()
-            .get_task(task_id.clone())
-            .await?
-            .ok_or_else(|| anyhow!("task not found"))?;
-        let session_id = SessionId(Uuid::parse_str(&task.session_id)?);
+            .build_runtime_snapshot(record)
+            .await?;
         let latest_approval = match task.latest_approval_request_id.clone() {
             Some(approval_id) => {
                 self.task_service()

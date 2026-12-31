@@ -120,6 +120,22 @@ impl TaskStorePort for SqliteRuntimeStateStore {
         row.map(map_task_row).transpose()
     }
 
+    async fn get_local_task_for_diagnostics(&self, id: &TaskId) -> Result<Option<TaskRecord>> {
+        let row = sqlx::query(
+            "SELECT t.task_id, t.session_id, COALESCE(t.turn_id, '') AS turn_id,
+                    t.workspace_id, '[redacted]' AS input_text, t.lifecycle_state,
+                    t.created_at, t.updated_at
+               FROM tasks t JOIN sessions s ON s.session_id = t.session_id
+              WHERE t.task_id = ?1 AND s.owner_id = ?2
+                AND s.project_id IS NULL AND s.session_kind = 'user'",
+        )
+        .bind(id.0.to_string())
+        .bind(zen_agent_domain::UserId::local_single_user().0.to_string())
+        .fetch_optional(&self.read_pool)
+        .await?;
+        row.map(map_task_row).transpose()
+    }
+
     async fn get_task_for_turn(
         &self,
         session_id: &SessionId,
