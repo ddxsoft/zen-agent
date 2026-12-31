@@ -65,12 +65,19 @@ fn call(id: &str, name: &str, args: &str) -> ModelToolCall {
     }
 }
 
-fn question() -> ModelToolCall {
-    call(
-        "question",
-        "ask_user_question",
-        r#"{"question":"Choose a format"}"#,
-    )
+fn question() -> Vec<ModelToolCall> {
+    vec![
+        call(
+            "question",
+            "ask_user_question",
+            r#"{"question":"Choose a format"}"#,
+        ),
+        call(
+            "after-question",
+            "memory.recall_on_demand",
+            r#"{"query_text":"skipped","scopes":["WORKSPACE"],"limit":1}"#,
+        ),
+    ]
 }
 
 fn retrieval() -> Vec<ModelToolCall> {
@@ -129,6 +136,11 @@ fn batch() -> Vec<ModelToolCall> {
             "native.fs.write",
             r#"{"path":"later.txt","content":"skipped"}"#,
         ),
+        call(
+            "after-approval",
+            "knowledge.search",
+            r#"{"query":"skipped"}"#,
+        ),
     ]
 }
 
@@ -172,7 +184,7 @@ impl ChatModelPort for Model {
             }
         } else if interaction && step == 1 {
             ChatCompletionOutcome::ToolCalls {
-                tool_calls: vec![question()],
+                tool_calls: question(),
             }
         } else if step == 1 + usize::from(interaction || self.mode.has_history()) {
             ChatCompletionOutcome::ToolCalls {
@@ -443,7 +455,7 @@ fn check_pairs(
     revoked: bool,
 ) {
     let mut expected = if interaction {
-        vec![vec![question()], batch()]
+        vec![question(), batch()]
     } else {
         vec![batch()]
     };
@@ -479,13 +491,26 @@ fn check_pairs(
                 "recall" => "MEMORY_EXCERPT",
                 "fetch" => "FETCH_EXCERPT",
                 "question" => "Markdown",
+                "after-question" => {
+                    r#"{"status":"skipped","reason_code":"interaction.batch_skipped"}"#
+                }
+                "after-approval" => {
+                    r#"{"status":"skipped","reason_code":"approval.batch_skipped"}"#
+                }
                 "write" => "WROTE_ONCE",
                 "approved" => "APPROVED_ONCE",
                 "later" => "approval.batch_skipped",
                 _ => unreachable!(),
             };
             assert!(
-                result.content.contains(marker),
+                if matches!(
+                    call.tool_call_id.as_str(),
+                    "after-question" | "after-approval"
+                ) {
+                    result.content == marker
+                } else {
+                    result.content.contains(marker)
+                },
                 "wrong result for {}",
                 call.tool_call_id
             );
@@ -788,6 +813,13 @@ pub async fn exercise_changed(mode: Resume, change: Change) -> Result<()> {
             return Ok(());
         }
         assert!(app.resume_one_turn_interaction().await?);
+        assert!(
+            result_for(
+                model.requests.lock().unwrap().last().unwrap(),
+                "after-question"
+            ) == r#"{"status":"skipped","reason_code":"interaction.batch_skipped"}"#,
+            "answer changed a skipped memory call"
+        );
         if change == Change::None {
             assert!(
                 knowledge.queries.load(Ordering::SeqCst) > before_answer,
