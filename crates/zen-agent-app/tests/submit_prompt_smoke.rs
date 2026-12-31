@@ -1108,6 +1108,12 @@ async fn tool_rule_projection_does_not_displace_session_continuity() -> Result<(
     assert!(context
         .payload_json
         .contains("\"tool_rule_projection_count\":1"));
+    let signal: zen_agent_domain::ContextSignalEmittedPayload =
+        serde_json::from_str(&context.payload_json)?;
+    assert_eq!(signal.memory_recall_selected_count, Some(1));
+    assert_eq!(signal.memory_recall_citations.len(), 1);
+    assert_eq!(signal.memory_recall_citations[0].scope, "SESSION");
+    assert_ne!(signal.memory_recall_citations[0].memory_id, rule.memory_id);
     assert!(!context.payload_json.contains("tool-rule-marker"));
     Ok(())
 }

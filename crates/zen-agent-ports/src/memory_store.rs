@@ -71,9 +71,13 @@ pub trait MemoryStorePort: Send + Sync {
     }
     async fn get_memories_by_ids_for_owner(
         &self,
-        _owner: &UserId,
+        owner: &UserId,
         memory_ids: &[MemoryId],
     ) -> Result<Vec<MemoryRecord>> {
+        anyhow::ensure!(
+            owner == &UserId::local_single_user(),
+            "team.retrieval.unavailable"
+        );
         self.get_memories_by_ids(memory_ids).await
     }
     async fn load_fts_recall_channel(
@@ -350,6 +354,34 @@ pub trait MemoryDepositionStorePort: Send + Sync {
         workspace_id: &str,
         limit: usize,
     ) -> Result<Vec<MemoryId>>;
+
+    /// Return unique rule IDs in projection order, followed by any other
+    /// accepted rules in the recall result. Only the first `limit` are rendered.
+    /// Shared stores must filter owner and workspace before applying the limit.
+    /// Only local single-user stores can use the bounded compatibility lookup.
+    async fn list_tool_rule_ids_for_prompt(
+        &self,
+        owner: &UserId,
+        workspace_id: &str,
+        limit: usize,
+        recalled: &[MemoryId],
+    ) -> Result<Vec<MemoryId>> {
+        anyhow::ensure!(
+            owner == &UserId::local_single_user(),
+            "team.retrieval.unavailable"
+        );
+        let scan = if recalled.is_empty() {
+            limit
+        } else {
+            limit.max(128)
+        };
+        let mut ids = self
+            .list_accepted_workspace_tool_rule_memory_ids(workspace_id, scan)
+            .await?;
+        let mut seen = std::collections::HashSet::new();
+        ids.retain(|id| seen.insert(id.clone()) && (seen.len() <= limit || recalled.contains(id)));
+        Ok(ids)
+    }
 
     async fn persist_memory_deposition_run(
         &self,

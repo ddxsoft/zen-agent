@@ -1940,7 +1940,83 @@ async fn sqlite_lists_only_accepted_workspace_tool_rules() -> Result<()> {
     let ids = store
         .list_accepted_workspace_tool_rule_memory_ids("workspace-1", 10)
         .await?;
-    assert_eq!(ids, vec![newest.memory_id, oldest.memory_id]);
+    assert_eq!(
+        ids,
+        vec![newest.memory_id.clone(), oldest.memory_id.clone()]
+    );
+
+    // A newer Team rule and an external rule must not take the local slot.
+    use zen_agent_domain::{OrgRole, TeamUser, UserId};
+    use zen_agent_ports::TeamIdentityStorePort;
+    let team = TeamUser {
+        user_id: UserId(Uuid::new_v4()),
+        display_name: "tool scope".into(),
+        org_role: OrgRole::Member,
+        enabled: true,
+    };
+    store.create_user(&team).await?;
+    let team_rule = store
+        .create_memory_for_owner(
+            &team.user_id,
+            make_workspace_memory("workspace-1", "team", "team rule"),
+        )
+        .await?;
+    let mut external = make_workspace_memory("workspace-1", "channel", "channel rule");
+    external.external_scope = Some("channel-a".into());
+    let external = store.create_memory(external).await?;
+    for record in [&team_rule, &external] {
+        let mut candidate = make_memory_deposition_candidate_for_test("workspace-1");
+        candidate.duplicate_key = format!("WORKSPACE:tool_rule:{}:test", record.memory_id.0);
+        candidate.state = MemoryDepositionState::Accepted;
+        candidate.accepted_memory_id = Some(record.memory_id.clone());
+        candidate.updated_at = OffsetDateTime::UNIX_EPOCH + time::Duration::seconds(4);
+        store.persist_memory_deposition_candidate(candidate).await?;
+    }
+    let owner = UserId::local_single_user();
+    let recalled = [
+        oldest.memory_id.clone(),
+        team_rule.memory_id.clone(),
+        external.memory_id,
+    ];
+    assert_eq!(
+        store
+            .list_tool_rule_ids_for_prompt(&owner, "workspace-1", 1, &[])
+            .await?,
+        vec![newest.memory_id.clone()]
+    );
+    assert_eq!(
+        store
+            .list_tool_rule_ids_for_prompt(&owner, "workspace-1", 1, &recalled)
+            .await?,
+        vec![newest.memory_id.clone(), oldest.memory_id.clone()]
+    );
+    assert_eq!(
+        store
+            .list_tool_rule_ids_for_prompt(&team.user_id, "workspace-1", 1, &recalled)
+            .await?,
+        vec![team_rule.memory_id]
+    );
+    assert_eq!(
+        store
+            .list_tool_rule_ids_for_prompt(&owner, "workspace-1", 2, &[])
+            .await?,
+        vec![newest.memory_id, oldest.memory_id.clone()]
+    );
+
+    // RFC 3339 drops trailing zeros. A fractional timestamp must sort after
+    // the whole second even when the text comparison would reverse them.
+    let mut latest = make_memory_deposition_candidate_for_test("workspace-1");
+    latest.duplicate_key = "WORKSPACE:tool_rule:subsecond:test".to_owned();
+    latest.state = MemoryDepositionState::Accepted;
+    latest.accepted_memory_id = Some(oldest.memory_id.clone());
+    latest.updated_at = OffsetDateTime::UNIX_EPOCH + time::Duration::nanoseconds(3_000_000_001);
+    store.persist_memory_deposition_candidate(latest).await?;
+    assert_eq!(
+        store
+            .list_tool_rule_ids_for_prompt(&owner, "workspace-1", 1, &[])
+            .await?,
+        vec![oldest.memory_id]
+    );
     Ok(())
 }
 

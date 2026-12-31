@@ -136,10 +136,20 @@ impl PromptContextService {
         &self,
         query: MemoryRecallQuery,
     ) -> Result<MemoryRecallExecution> {
+        self.recall_with_rule_partition(query, None).await
+    }
+
+    async fn recall_with_rule_partition(
+        &self,
+        query: MemoryRecallQuery,
+        rules: Option<&PromptRuleSnapshot>,
+    ) -> Result<MemoryRecallExecution> {
         let runtime =
             resolve_recall_runtime_decision(&self.recall_rollout_policy, &query.workspace_id)?;
         if runtime.effective_production == RecallProductionPath::Normalized {
-            return self.recall_normalized_memories_for_prompt(query).await;
+            return self
+                .recall_normalized_memories_for_prompt(query, rules)
+                .await;
         }
         // Expand candidates independently of the final caller budget/limit.
         // This bounded source read must not select away facts before importance.
@@ -284,6 +294,8 @@ impl PromptContextService {
         let (mut outcome, note) = self
             .apply_importance_to_prompt_recall(&query.workspace_id, outcome, usize::MAX)
             .await;
+        self.partition_tool_rules(rules, &query, &mut outcome.results, |hit| &hit.record)
+            .await?;
         // Finalize production selection before evidence and the Shadow comparison.
         // Keep Legacy's existing order and oversized-record skip behavior.
         let before_budget = outcome.results.len();
@@ -333,7 +345,7 @@ impl PromptContextService {
         if execution.runtime.shadow_compare {
             let (shadow, failure) = match tokio::time::timeout(
                 SHADOW_COMPARISON_TIMEOUT,
-                self.recall_normalized_memories_for_prompt(query),
+                self.recall_normalized_memories_for_prompt(query, rules),
             )
             .await
             {
@@ -494,6 +506,7 @@ impl PromptContextService {
     async fn recall_normalized_memories_for_prompt(
         &self,
         query: MemoryRecallQuery,
+        rules: Option<&PromptRuleSnapshot>,
     ) -> Result<MemoryRecallExecution> {
         use zen_agent_domain::{
             MemoryRecallAdapterPath, MemoryRecallDegradedReason, RecallChannel,
@@ -622,8 +635,12 @@ impl PromptContextService {
                 &policy,
             )
         };
+        let mut admitted = gate.admitted.clone();
+        self.partition_tool_rules(rules, &query, &mut admitted, |hit| &hit.candidate.record)
+            .await?;
+        let only_partitioned = admitted.is_empty() && !gate.admitted.is_empty();
         let selection = finalize_recall_selection(
-            gate.admitted.clone(),
+            admitted,
             &boosts,
             &policy,
             RecallSelectionPolicy {
@@ -665,6 +682,9 @@ impl PromptContextService {
             MemoryRecallAdapterPath::KeywordFallback
         };
         let mut outcome = normalized_candidates_to_outcome(selection.clone(), &fusion.report);
+        // Relevance precedes prompt partitioning. Its count still includes
+        // eligible rules, while the selection counts only ordinary memories.
+        outcome.diagnostics.post_min_score_count = gate.admitted.len() as u32;
         let has_terms = query
             .prompt
             .split(|c: char| !c.is_alphanumeric())
@@ -711,6 +731,8 @@ impl PromptContextService {
             MemoryRecallExecutionStatus::NoLexicalMatch
         } else if gate.admitted.is_empty() && invalid_scores && !below_gate {
             MemoryRecallExecutionStatus::AllChannelsFailed
+        } else if only_partitioned {
+            MemoryRecallExecutionStatus::NoLexicalMatch
         } else if below_gate {
             MemoryRecallExecutionStatus::BelowRelevanceGate
         } else if gate.admitted.is_empty() {
@@ -873,13 +895,16 @@ impl PromptContextService {
             )),
             now: OffsetDateTime::now_utc(),
         };
-        let (memory_recall_result, knowledge_result) =
-            tokio::join!(self.recall_memories_for_prompt(recall_query), async {
+        let rules = PromptRuleSnapshot::new();
+        let (memory_recall_result, knowledge_result) = tokio::join!(
+            self.recall_with_rule_partition(recall_query, Some(&rules)),
+            async {
                 match &self.deps.knowledge {
                     Some(service) => service.search_prompt_automatic(&session_id, &input).await,
                     None => Ok(Default::default()),
                 }
-            });
+            }
+        );
         anyhow::ensure!(
             !input.knowledge_cancellation.is_cancelled(),
             "turn.cancelled"
@@ -887,8 +912,22 @@ impl PromptContextService {
         // All recoverable failures carry their own diagnostics and blocker.
         // A cancellation or scope mismatch must escape the context fallback.
         let knowledge = knowledge_result?;
+        let tool_rule_projection = match rules.into_inner() {
+            Some((loaded, _)) => loaded,
+            // A failed recall can exit before the selection step. The
+            // dedicated rule lookup is still required for this request.
+            None => {
+                self.load_tool_rule_projection(&input.owner_id, &input.workspace_id, &[])
+                    .await
+            }
+        };
+        if mode == PromptSourceMode::Approval
+            && tool_rule_projection.state == MemoryRuntimeState::Degraded.as_note_str()
+        {
+            anyhow::bail!("approval.tool_rules_unavailable");
+        }
         let mut recall_evidence = None;
-        let mut memory_recall = match memory_recall_result {
+        let memory_recall = match memory_recall_result {
             Ok(execution) => {
                 recall_evidence = Some(execution.evidence());
                 let vector_count = execution.vector_candidate_count;
@@ -943,27 +982,9 @@ impl PromptContextService {
                 memory_recall_index_state: None,
             },
         };
-        let tool_rule_projection = self
-            .load_tool_rule_projection(&input.owner_id, &input.workspace_id)
-            .await;
-        if mode == PromptSourceMode::Approval
-            && tool_rule_projection.state == MemoryRuntimeState::Degraded.as_note_str()
-        {
-            anyhow::bail!("approval.tool_rules_unavailable");
-        }
         let working_memory = self
             .load_working_memory_partition(&input.owner_id, &input.workspace_id, &session_id)
             .await;
-        let projected_ids = tool_rule_projection
-            .memories
-            .iter()
-            .map(|memory| memory.memory_id.clone())
-            .collect::<HashSet<_>>();
-        if !projected_ids.is_empty() {
-            memory_recall
-                .memories
-                .retain(|memory| !projected_ids.contains(&memory.memory_id));
-        }
         let (memory_evidence, memory_evidence_degraded_reason) = match self
             .load_memory_evidence(
                 &input.workspace_id,
@@ -1089,6 +1110,9 @@ struct WorkingMemorySourceData {
 }
 
 struct ToolRuleProjectionSourceData {
+    // None means the catalog failed. A text read failure still leaves a
+    // complete list of rules to exclude from ordinary memory.
+    reserved_ids: Option<HashSet<zen_agent_domain::MemoryId>>,
     memories: Vec<MemoryRecord>,
     state: String,
     count: u32,
@@ -1097,7 +1121,63 @@ struct ToolRuleProjectionSourceData {
     note: String,
 }
 
+// One invocation shares the rendered rules and the IDs it classified with
+// Shadow. Standalone on-demand and model recall have no prompt partition.
+type PromptRuleSnapshot = tokio::sync::OnceCell<(
+    ToolRuleProjectionSourceData,
+    HashSet<zen_agent_domain::MemoryId>,
+)>;
+
 impl PromptContextService {
+    async fn partition_tool_rules<T>(
+        &self,
+        rules: Option<&PromptRuleSnapshot>,
+        query: &MemoryRecallQuery,
+        results: &mut Vec<T>,
+        record: fn(&T) -> &MemoryRecord,
+    ) -> Result<()> {
+        let Some(rules) = rules else { return Ok(()) };
+        let workspace_ids = results
+            .iter()
+            .map(record)
+            .filter(|memory| memory.scope == MemoryScope::Workspace)
+            .map(|memory| memory.memory_id.clone())
+            .collect::<Vec<_>>();
+        let (projection, classified) = rules
+            .get_or_init(|| async {
+                let projection = self
+                    .load_tool_rule_projection(&query.owner_id, &query.workspace_id, &workspace_ids)
+                    .await;
+                (projection, workspace_ids.iter().cloned().collect())
+            })
+            .await;
+        let Some(reserved) = &projection.reserved_ids else {
+            results.retain(|hit| record(hit).scope != MemoryScope::Workspace);
+            return Ok(());
+        };
+        // Shadow may have found additional workspace IDs. Only classify
+        // those IDs, never fetch their bodies or change the production page.
+        let extra = workspace_ids
+            .into_iter()
+            .filter(|id| !classified.contains(id) && !reserved.contains(id))
+            .collect::<Vec<_>>();
+        let additional = if extra.is_empty() {
+            HashSet::new()
+        } else {
+            self.deps
+                .memory_deposition
+                .list_tool_rule_ids_for_prompt(&query.owner_id, &query.workspace_id, 0, &extra)
+                .await?
+                .into_iter()
+                .collect()
+        };
+        results.retain(|hit| {
+            let id = &record(hit).memory_id;
+            !reserved.contains(id) && !additional.contains(id)
+        });
+        Ok(())
+    }
+
     async fn load_working_memory_partition(
         &self,
         owner_id: &zen_agent_domain::UserId,
@@ -1431,19 +1511,23 @@ impl PromptContextService {
         &self,
         owner_id: &zen_agent_domain::UserId,
         workspace_id: &str,
+        recalled: &[zen_agent_domain::MemoryId],
     ) -> ToolRuleProjectionSourceData {
         let ids = match self
             .deps
             .memory_deposition
-            .list_accepted_workspace_tool_rule_memory_ids(
+            .list_tool_rule_ids_for_prompt(
+                owner_id,
                 workspace_id,
                 MAX_TOOL_RULE_PROJECTION_CANDIDATES,
+                recalled,
             )
             .await
         {
             Ok(ids) => ids,
             Err(_) => {
                 return ToolRuleProjectionSourceData {
+                    reserved_ids: None,
                     memories: Vec::new(),
                     state: MemoryRuntimeState::Degraded.as_note_str().to_owned(),
                     count: 0,
@@ -1456,6 +1540,7 @@ impl PromptContextService {
 
         if ids.is_empty() {
             return ToolRuleProjectionSourceData {
+                reserved_ids: Some(HashSet::new()),
                 memories: Vec::new(),
                 state: MemoryRuntimeState::Skipped.as_note_str().to_owned(),
                 count: 0,
@@ -1465,10 +1550,12 @@ impl PromptContextService {
             };
         }
 
-        let mut seen = HashSet::new();
-        let mut unique_ids = Vec::with_capacity(ids.len());
+        let mut reserved_ids = HashSet::new();
+        let mut unique_ids = Vec::new();
         for id in ids {
-            if seen.insert(id.clone()) {
+            if reserved_ids.insert(id.clone())
+                && unique_ids.len() < MAX_TOOL_RULE_PROJECTION_CANDIDATES
+            {
                 unique_ids.push(id);
             }
         }
@@ -1481,6 +1568,7 @@ impl PromptContextService {
             Ok(records) => records,
             Err(_) => {
                 return ToolRuleProjectionSourceData {
+                    reserved_ids: Some(reserved_ids),
                     memories: Vec::new(),
                     state: MemoryRuntimeState::Degraded.as_note_str().to_owned(),
                     count: 0,
@@ -1512,6 +1600,7 @@ impl PromptContextService {
 
         if memories.is_empty() {
             return ToolRuleProjectionSourceData {
+                reserved_ids: Some(reserved_ids),
                 memories: Vec::new(),
                 state: MemoryRuntimeState::Skipped.as_note_str().to_owned(),
                 count: 0,
@@ -1527,6 +1616,7 @@ impl PromptContextService {
             self.context_policy.tool_rule_prompt_char_cap,
         );
         ToolRuleProjectionSourceData {
+            reserved_ids: Some(reserved_ids),
             count: candidate_count,
             memories: bounded_memories,
             state: MemoryRuntimeState::Ok.as_note_str().to_owned(),
@@ -3152,6 +3242,7 @@ mod tests {
     }
     #[derive(Default)]
     struct FakeMemoryDepositionStore {
+        fail_rule_catalog: bool,
         fail_lookup: bool,
         quality_ready: bool,
         annotations: Vec<AcceptedMemoryImportance>,
@@ -3238,6 +3329,7 @@ mod tests {
             _workspace_id: &str,
             limit: usize,
         ) -> Result<Vec<MemoryId>> {
+            anyhow::ensure!(!self.fail_rule_catalog, "tool rule lookup failed");
             Ok(self
                 .accepted_tool_rule_ids
                 .iter()
@@ -3981,6 +4073,7 @@ mod tests {
             .load_tool_rule_projection(
                 &zen_agent_domain::UserId::local_single_user(),
                 "workspace-1",
+                &[],
             )
             .await;
         assert_eq!(
@@ -4020,6 +4113,7 @@ mod tests {
             .load_tool_rule_projection(
                 &zen_agent_domain::UserId::local_single_user(),
                 "workspace-1",
+                &[],
             )
             .await;
         assert_eq!(
@@ -4028,6 +4122,217 @@ mod tests {
         );
         assert_eq!(degraded.note, "tool_rule_memory_lookup_failed");
         Ok(())
+    }
+
+    #[tokio::test]
+    async fn tool_rules_reserve_no_ordinary_slots_and_unknown_catalog_skips_workspace() -> Result<()>
+    {
+        let session = SessionId(Uuid::new_v4());
+        let rule = MemoryRecord::new_workspace(
+            "workspace-1".into(),
+            "routelimit".into(),
+            "routelimit workspace rule".into(),
+            OffsetDateTime::UNIX_EPOCH,
+        );
+        let fact = MemoryRecord::new_session(
+            "workspace-1".into(),
+            session.clone(),
+            None,
+            "session fact".into(),
+            "routelimit current fact".into(),
+            OffsetDateTime::UNIX_EPOCH,
+        );
+        let hit = |record, score| MemoryRecallResult {
+            record,
+            score,
+            reason: zen_agent_domain::MemoryRecallReason::ContentTermMatch,
+            matched_terms: vec!["routelimit".into()],
+            degraded_reason: None,
+            score_breakdown: None,
+        };
+        for rollout in [
+            RecallRolloutPolicy::default(),
+            RecallRolloutPolicy::release_default(),
+        ] {
+            // Allow only one by count, then only one by character budget.
+            for (limit, chars, fail_rule_catalog) in
+                [(1, 4096, false), (2, 48, false), (2, 4096, true)]
+            {
+                let mut store = FakeMemoryStore::with_recall_results(vec![
+                    hit(rule.clone(), 900),
+                    hit(fact.clone(), 60),
+                ]);
+                store.memories.push(rule.clone());
+                let mut service = prompt_context_service_with_rollout_and_deposition(
+                    Arc::new(store),
+                    Arc::new(FakeMemoryDepositionStore {
+                        accepted_tool_rule_ids: vec![rule.memory_id.clone()],
+                        fail_rule_catalog,
+                        ..Default::default()
+                    }),
+                    rollout.clone(),
+                );
+                service.context_policy.memory_recall_limit = limit;
+                service.context_policy.memory_recall_char_budget = chars;
+                let loaded = service
+                    .load(PromptContextSourceRequest {
+                        owner_id: zen_agent_domain::UserId::local_single_user(),
+                        knowledge_deadline: OffsetDateTime::now_utc() + time::Duration::seconds(1),
+                        knowledge_cancellation: tokio_util::sync::CancellationToken::new(),
+                        workspace_id: "workspace-1".to_owned(),
+                        session_id: session.0.to_string(),
+                        active_goal_id: None,
+                        prompt_text: "routelimit".into(),
+                    })
+                    .await?;
+                assert_eq!(
+                    loaded.tool_rule_memories.len(),
+                    usize::from(!fail_rule_catalog)
+                );
+                assert!(loaded.memories.as_slice() == std::slice::from_ref(&fact));
+                assert_eq!(loaded.memory_recall_citations.len(), 1);
+                assert_eq!(
+                    loaded.memory_recall_citations[0].memory_id,
+                    fact.memory_id.0.to_string()
+                );
+                assert_eq!(loaded.memory_recall_selected_count, Some(1));
+                let evidence = loaded.recall_evidence.expect("selection");
+                assert_eq!(evidence.post_gate_count, 2);
+                assert_eq!(evidence.selected_count, 1);
+            }
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn tool_rule_only_hit_has_no_ordinary_match_or_top_k_rejection() -> Result<()> {
+        let mut store = v0201_lexical_fixture();
+        let rule = store.recall_results[0].record.clone();
+        store.memories.push(rule.clone());
+        let service = prompt_context_service_with_rollout_and_deposition(
+            Arc::new(store),
+            Arc::new(FakeMemoryDepositionStore {
+                accepted_tool_rule_ids: vec![rule.memory_id],
+                ..Default::default()
+            }),
+            RecallRolloutPolicy::release_default(),
+        );
+        let snapshot = super::PromptRuleSnapshot::new();
+        let execution = service
+            .recall_with_rule_partition(v0201_query(), Some(&snapshot))
+            .await?;
+        assert_eq!(
+            execution.status,
+            super::MemoryRecallExecutionStatus::NoLexicalMatch
+        );
+        assert_eq!(execution.evidence().post_gate_count, 1);
+        assert_eq!(execution.evidence().selected_count, 0);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn tool_rule_partition_checks_shadow_only_ids_without_rereading_text() {
+        let mut store = v0201_lexical_fixture();
+        let ordinary = store.recall_results[0].record.clone();
+        let mut rules = Vec::new();
+        for _ in 0..17 {
+            let mut rule = ordinary.clone();
+            rule.memory_id = MemoryId(Uuid::new_v4());
+            rules.push(rule.memory_id.clone());
+            store.memories.push(rule);
+        }
+        let mut shadow = vec![store.memories[16].clone(), ordinary.clone()];
+        let store = Arc::new(store);
+        let service = prompt_context_service_with_rollout_and_deposition(
+            store.clone(),
+            Arc::new(FakeMemoryDepositionStore {
+                accepted_tool_rule_ids: rules,
+                ..Default::default()
+            }),
+            RecallRolloutPolicy::release_default(),
+        );
+        let snapshot = super::PromptRuleSnapshot::new();
+        let query = v0201_query();
+        let mut primary = vec![ordinary];
+        service
+            .partition_tool_rules(Some(&snapshot), &query, &mut primary, |record| record)
+            .await
+            .expect("available tool rule partition");
+        service
+            .partition_tool_rules(Some(&snapshot), &query, &mut shadow, |record| record)
+            .await
+            .expect("available tool rule partition");
+        assert_eq!(primary.len(), 1);
+        assert!(shadow == primary);
+        assert_eq!(store.get_memories_by_ids_calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn tool_rule_shadow_catalog_failure_is_unavailable_instead_of_equal() {
+        let mut service = prompt_context_service_with_rollout(
+            Arc::new(v0201_lexical_fixture()),
+            RecallRolloutPolicy::release_default(),
+        );
+        let snapshot = super::PromptRuleSnapshot::new();
+        let query = v0201_query();
+        let mut primary = Vec::<MemoryRecord>::new();
+        service
+            .partition_tool_rules(Some(&snapshot), &query, &mut primary, |record| record)
+            .await
+            .expect("available tool rule partition");
+        service.deps.memory_deposition = Arc::new(FakeMemoryDepositionStore {
+            fail_rule_catalog: true,
+            ..Default::default()
+        });
+        assert!(service
+            .recall_normalized_memories_for_prompt(query, Some(&snapshot))
+            .await
+            .is_err());
+        assert!(primary.is_empty());
+    }
+
+    #[tokio::test]
+    async fn tool_rule_text_failure_keeps_confirmed_ordinary_workspace_memory() {
+        let mut store = v0201_lexical_fixture();
+        store.get_memory_error = true;
+        let fact = store.recall_results[0].record.clone();
+        let mut rule = fact.clone();
+        rule.memory_id = MemoryId(Uuid::new_v4());
+        let service = prompt_context_service_with_rollout_and_deposition(
+            Arc::new(store),
+            Arc::new(FakeMemoryDepositionStore {
+                accepted_tool_rule_ids: vec![rule.memory_id.clone()],
+                ..Default::default()
+            }),
+            RecallRolloutPolicy::release_default(),
+        );
+        let snapshot = super::PromptRuleSnapshot::new();
+        let mut hits = vec![rule, fact.clone()];
+        service
+            .partition_tool_rules(Some(&snapshot), &v0201_query(), &mut hits, |record| record)
+            .await
+            .expect("available tool rule partition");
+        assert!(hits == [fact]);
+    }
+
+    #[tokio::test]
+    async fn local_only_tool_rule_stores_refuse_team_fallback() {
+        let owner = zen_agent_domain::UserId(Uuid::new_v4());
+        let id = MemoryId(Uuid::new_v4());
+        let store = FakeMemoryStore::default();
+        let catalog = FakeMemoryDepositionStore {
+            accepted_tool_rule_ids: vec![id.clone()],
+            ..Default::default()
+        };
+        assert!(catalog
+            .list_tool_rule_ids_for_prompt(&owner, "workspace-1", 1, std::slice::from_ref(&id))
+            .await
+            .is_err());
+        assert!(store
+            .get_memories_by_ids_for_owner(&owner, &[id])
+            .await
+            .is_err());
+        assert_eq!(store.get_memories_by_ids_calls.load(Ordering::SeqCst), 0);
     }
 
     #[tokio::test]

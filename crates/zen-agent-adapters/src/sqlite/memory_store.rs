@@ -2170,6 +2170,62 @@ impl MemoryDepositionStorePort for SqliteRuntimeStateStore {
         Ok(ids)
     }
 
+    async fn list_tool_rule_ids_for_prompt(
+        &self,
+        owner: &zen_agent_domain::UserId,
+        workspace_id: &str,
+        limit: usize,
+        recalled: &[MemoryId],
+    ) -> Result<Vec<MemoryId>> {
+        // Apply scope and deduplicate before taking the projection page.
+        // Include rule matches beyond that page as IDs only, so ordinary
+        // memory recall cannot bypass either the count or the text limit.
+        let recalled = recalled
+            .iter()
+            .map(|id| id.0.to_string())
+            .collect::<Vec<_>>();
+        let ids = sqlx::query_scalar::<_, String>(
+            r#"
+            WITH scoped AS (
+                SELECT m.memory_id, d.updated_at AS ts,
+                       CASE WHEN substr(d.updated_at, -1) = 'Z' THEN 'Z'
+                            ELSE substr(d.updated_at, -6) END AS zone
+                FROM memory_deposition_candidates d
+                JOIN memories m ON m.memory_id = d.accepted_memory_id
+                WHERE d.workspace_id = ?1 AND m.workspace_id = ?1
+                  AND d.scope = 'WORKSPACE' AND m.scope = 'WORKSPACE'
+                  AND d.kind = 'tool_rule' AND d.state = 'accepted'
+                  AND m.owner_id = ?2 AND m.session_id IS NULL AND m.external_scope IS NULL
+            ), eligible AS (
+                -- RFC 3339 has a variable-length fraction. Convert only the
+                -- whole second to UTC; SQLite dates would round nanoseconds.
+                SELECT memory_id, MAX(
+                    datetime(substr(ts, 1, 19) || zone) ||
+                    substr((CASE WHEN substr(ts, 20, 1) = '.'
+                                 THEN substr(ts, 21, length(ts) - length(zone) - 20)
+                                 ELSE '' END) || '000000000', 1, 9)
+                ) AS newest
+                FROM scoped
+                GROUP BY memory_id
+            )
+            SELECT memory_id FROM eligible
+            WHERE memory_id IN (
+                SELECT memory_id FROM eligible ORDER BY newest DESC, memory_id LIMIT ?3
+            ) OR memory_id IN (SELECT value FROM json_each(?4))
+            ORDER BY newest DESC, memory_id
+            "#,
+        )
+        .bind(workspace_id)
+        .bind(owner.0.to_string())
+        .bind(i64::try_from(limit)?)
+        .bind(serde_json::to_string(&recalled)?)
+        .fetch_all(&self.pool)
+        .await?;
+        ids.into_iter()
+            .map(|id| Ok(MemoryId(Uuid::parse_str(&id)?)))
+            .collect()
+    }
+
     async fn persist_memory_deposition_run(
         &self,
         run: MemoryDepositionRunSummary,

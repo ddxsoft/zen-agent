@@ -1281,19 +1281,22 @@ async fn accepted_workspace_tool_rules_use_dedicated_prompt_cap() -> Result<()> 
             .memory()
             .remember_workspace_memory(
                 started.workspace_id.clone(),
-                format!("tool rule {index:02}"),
+                if index == 0 {
+                    "lowestpriorityrule".to_owned()
+                } else {
+                    format!("tool rule {index:02}")
+                },
                 format!(
                     "tool rule {index:02}: prefer native tool routing with bounded diagnostics {}",
                     "x".repeat(80)
                 ),
             )
             .await?;
+        let mut candidate = accepted_tool_rule_candidate(&started.workspace_id, &memory.memory_id);
+        candidate.updated_at += time::Duration::seconds(index);
         service
             .memory()
-            .propose_memory_deposition_candidate_for_test(accepted_tool_rule_candidate(
-                &started.workspace_id,
-                &memory.memory_id,
-            ))
+            .propose_memory_deposition_candidate_for_test(candidate)
             .await?;
     }
 
@@ -1313,7 +1316,10 @@ async fn accepted_workspace_tool_rules_use_dedicated_prompt_cap() -> Result<()> 
         .await?;
 
     let snapshot = service
-        .build_prompt_context_snapshot_for_test(started.session_id, "plain unmatched prompt")
+        .build_prompt_context_snapshot_for_test(
+            started.session_id.clone(),
+            "plain unmatched prompt",
+        )
         .await?;
     let system = &snapshot.messages[0].content;
 
@@ -1324,6 +1330,14 @@ async fn accepted_workspace_tool_rules_use_dedicated_prompt_cap() -> Result<()> 
     assert_eq!(snapshot.tool_rule_projection_note, "used_tool_rules");
     assert!(system.contains("WORKSPACE TOOL RULES"));
     assert!(!system.contains("user-scoped tool rule must not be projected"));
+
+    let recalled = service
+        .build_prompt_context_snapshot_for_test(started.session_id, "lowestpriorityrule")
+        .await?;
+    assert_eq!(recalled.tool_rule_projection_count, 16);
+    assert!(!recalled.messages[0].content.contains("lowestpriorityrule"));
+    assert_eq!(recalled.memory_recall_selected_count, Some(0));
+    assert!(recalled.memory_recall_citations.is_empty());
     Ok(())
 }
 
@@ -1373,9 +1387,65 @@ async fn tool_rule_projection_excludes_ids_from_selective_memory_section() -> Re
 
     assert_eq!(snapshot.tool_rule_projection_count, 1);
     assert_eq!(system.matches(rule_text).count(), 1);
+    assert_eq!(snapshot.memory_recall_selected_count, Some(1));
+    assert_eq!(snapshot.memory_recall_citations.len(), 1);
+    assert_ne!(
+        snapshot.memory_recall_citations[0].memory_id,
+        rule.memory_id
+    );
+    assert!(!snapshot
+        .memory_recall_summary
+        .as_deref()
+        .unwrap_or_default()
+        .contains(&rule.memory_id));
     let tool_rules = system.find("WORKSPACE TOOL RULES").expect("tool rules");
     let memory = system.find("Known memory blocks:").expect("memory");
     assert!(tool_rules < memory);
+    Ok(())
+}
+
+#[tokio::test]
+async fn capped_tool_rule_cannot_reenter_through_memory_or_citations() -> Result<()> {
+    let mut budget = ContextBudgetPolicy::legacy_default();
+    budget.tool_rule_prompt_char_cap = 96;
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_context_budget_policy(budget)
+        .with_memory_deposition_policy(MemoryDepositionPolicy {
+            enabled: true,
+            ..Default::default()
+        })
+        .build_memory_aware()
+        .await?;
+    let started = service.session().start_session().await?;
+    for index in 0..2 {
+        let rule = service
+            .memory()
+            .remember_workspace_memory(
+                started.workspace_id.clone(),
+                format!("rule {index}"),
+                format!("dedicatedrule {index} {} cap_tail_{index}", "x".repeat(150)),
+            )
+            .await?;
+        service
+            .memory()
+            .propose_memory_deposition_candidate_for_test(accepted_tool_rule_candidate(
+                &started.workspace_id,
+                &rule.memory_id,
+            ))
+            .await?;
+    }
+    let snapshot = service
+        .build_prompt_context_snapshot_for_test(started.session_id, "dedicatedrule")
+        .await?;
+    assert!(snapshot.tool_rule_projection_truncated);
+    assert_eq!(snapshot.tool_rule_projection_count, 2);
+    assert!(snapshot.messages[0]
+        .content
+        .contains("WORKSPACE TOOL RULES"));
+    assert!(!snapshot.messages[0].content.contains("cap_tail_"));
+    assert_eq!(snapshot.memory_recall_selected_count, Some(0));
+    assert!(snapshot.memory_recall_citations.is_empty());
+    assert!(snapshot.memory_recall_summary.is_none());
     Ok(())
 }
 

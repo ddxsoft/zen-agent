@@ -306,6 +306,16 @@ impl MemoryStorePort for FaultInjectingMemoryStore {
         self.inner.get_memory(memory_id).await
     }
 
+    async fn get_memories_by_ids_for_owner(
+        &self,
+        owner: &zen_agent_domain::UserId,
+        memory_ids: &[MemoryId],
+    ) -> Result<Vec<MemoryRecord>> {
+        self.inner
+            .get_memories_by_ids_for_owner(owner, memory_ids)
+            .await
+    }
+
     async fn load_fts_recall_channel(
         &self,
         _request: RecallChannelRequest,
@@ -577,6 +587,18 @@ impl MemoryDepositionStorePort for FaultInjectingMemoryStore {
     ) -> Result<Vec<MemoryId>> {
         self.inner
             .list_accepted_workspace_tool_rule_memory_ids(workspace_id, limit)
+            .await
+    }
+
+    async fn list_tool_rule_ids_for_prompt(
+        &self,
+        owner: &zen_agent_domain::UserId,
+        workspace_id: &str,
+        limit: usize,
+        recalled: &[MemoryId],
+    ) -> Result<Vec<MemoryId>> {
+        self.inner
+            .list_tool_rule_ids_for_prompt(owner, workspace_id, limit, recalled)
             .await
     }
 
