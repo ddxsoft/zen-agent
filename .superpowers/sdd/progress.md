@@ -85,3 +85,4 @@ M1 Task 3 complete (e98dc946..29a04864). Mandatory retrieval, source selection a
 M1 follow-ups 16bfcb6a..95871470 and 4c7a3ea2 isolate local readiness, memory and tool rules. M2 Task 4 complete (232fcf8b..3a3647df). Protected rules, active tool pairs and genuine exhaustion verified. Review clean. Reuse passing results for unchanged paths.
 M2 Task 5 complete (76973d82, 5378526e, bc454485, 018800c6). Read-only diagnostics, frozen previews, actorless access and redacted copies reviewed. Verified projection and conversation fixes with focused regressions. M2 approved.
 M3 Task 6 complete (44e7ab63, fc113385, 915de434, 13050094, 32f3ac30). Measured reduction, retry safeguards and auxiliary accounting approved. Focused verification only.
+M3 Task 7 complete (2086c734, 3101797d, 89b900c0). Whole attachments, quota and routing admission, and recovery reviewed. Corrected the Windows default stack fixture. M3 approved.
