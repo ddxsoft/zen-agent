@@ -617,6 +617,34 @@ async fn v024_t31_actorless_team_readiness_requires_trusted_context() -> Result<
     let evidence: serde_json::Value = serde_json::from_str(&semantic.evidence_json)?;
     assert_eq!(evidence["reason_code"], "team.retrieval.denied");
     assert!(!semantic.evidence_json.contains("OWNER:"));
+    assert_ne!(snapshot.workspace_id, session.workspace_id);
+    assert!(snapshot
+        .checks
+        .iter()
+        .any(|check| check.reason_code == "readiness.foundation.session_not_found"));
+
+    // The same Personal runtime can still estimate its own session. The
+    // fixture seeds one user memory for each of the three owners.
+    let local = app.session().start_session().await?;
+    let snapshot = app
+        .get_readiness(zen_agent_app::ReadinessRequest {
+            session_id: Some(local.session_id),
+            prompt_text: Some("target".into()),
+            ..Default::default()
+        })
+        .await?;
+    assert!(snapshot
+        .checks
+        .iter()
+        .any(|check| check.reason_code == "readiness.foundation.session_loaded"));
+    let prompt = snapshot
+        .checks
+        .iter()
+        .find(|check| check.check_id == "prompt.context")
+        .expect("prompt context");
+    let evidence: serde_json::Value = serde_json::from_str(&prompt.evidence_json)?;
+    assert_eq!(evidence["memory_count"], 1);
+    assert!(!prompt.evidence_json.contains("target user fact"));
     Ok(())
 }
 

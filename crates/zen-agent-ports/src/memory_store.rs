@@ -97,6 +97,22 @@ pub trait MemoryStorePort: Send + Sync {
         &self,
         query: MemoryRecallQuery,
     ) -> Result<MemoryRecallOutcome>;
+    /// Read-only inventory for estimates. Legacy stores can answer for the
+    /// local user only. Never substitute their inventory for another owner.
+    async fn list_context_memories_for_owner(
+        &self,
+        owner: &UserId,
+        workspace_id: &str,
+        session_id: Option<&SessionId>,
+        external_scope: Option<&str>,
+    ) -> Result<Vec<MemoryRecord>> {
+        anyhow::ensure!(
+            owner == &UserId::local_single_user(),
+            "team.retrieval.unavailable"
+        );
+        self.list_memories_for_context_scoped(workspace_id, session_id, external_scope)
+            .await
+    }
     async fn list_memories_for_context(
         &self,
         workspace_id: &str,

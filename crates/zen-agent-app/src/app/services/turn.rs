@@ -262,7 +262,12 @@ impl TurnService {
             Some(session) => self
                 .deps
                 .memories
-                .list_memories_for_context(&input.workspace_id, Some(&session.session_id))
+                .list_context_memories_for_owner(
+                    &session.owner_id,
+                    &session.workspace_id,
+                    Some(&session.session_id),
+                    None,
+                )
                 .await
                 .unwrap_or_default(),
             None => Vec::new(),

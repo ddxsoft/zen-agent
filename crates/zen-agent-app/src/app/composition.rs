@@ -562,6 +562,7 @@ impl RuntimeSideEffects for RuntimeSideEffectBridge {
 #[derive(Clone)]
 struct RuntimeReadinessSessionReader {
     session: Arc<SessionService>,
+    team_enforced: bool,
 }
 #[async_trait]
 impl ReadinessSessionReader for RuntimeReadinessSessionReader {
@@ -572,7 +573,13 @@ impl ReadinessSessionReader for RuntimeReadinessSessionReader {
         let session = match session_id {
             Some(raw_session_id) => {
                 let session_id = SessionId(Uuid::parse_str(raw_session_id)?);
-                self.session.get_record(&session_id).await?
+                // ReadinessRequest has no verified actor. Resolve private sessions
+                // like missing ones, before looking up any workspace or evidence.
+                if self.team_enforced {
+                    None
+                } else {
+                    self.session.local_readiness_record(&session_id).await?
+                }
             }
             None => None,
         };

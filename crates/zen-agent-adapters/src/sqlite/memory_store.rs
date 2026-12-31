@@ -581,11 +581,27 @@ impl MemoryStorePort for SqliteRuntimeStateStore {
         session_id: Option<&SessionId>,
         external_scope: Option<&str>,
     ) -> Result<Vec<MemoryRecord>> {
+        self.list_context_memories_for_owner(
+            &zen_agent_domain::UserId::local_single_user(),
+            workspace_id,
+            session_id,
+            external_scope,
+        )
+        .await
+    }
+
+    async fn list_context_memories_for_owner(
+        &self,
+        owner: &zen_agent_domain::UserId,
+        workspace_id: &str,
+        session_id: Option<&SessionId>,
+        external_scope: Option<&str>,
+    ) -> Result<Vec<MemoryRecord>> {
         let rows = sqlx::query(
             r#"
             SELECT memory_id, workspace_id, scope, session_id, source_task_id, title, content, created_at, updated_at, authority_level, external_scope
             FROM memories
-            WHERE owner_id='00000000-0000-0000-0000-000000000000' AND (
+            WHERE owner_id = ?5 AND (
                 scope = 'USER'
                 OR (scope = 'WORKSPACE' AND workspace_id = ?1)
                 OR (scope = 'SESSION' AND workspace_id = ?1 AND session_id = ?2))
@@ -606,6 +622,7 @@ impl MemoryStorePort for SqliteRuntimeStateStore {
         .bind(session_id.map(|id| id.0.to_string()))
         .bind(external_scope.is_none())
         .bind(external_scope)
+        .bind(owner.0.to_string())
         .fetch_all(&self.pool)
         .await?;
 

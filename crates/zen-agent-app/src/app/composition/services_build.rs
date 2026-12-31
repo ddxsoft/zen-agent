@@ -339,6 +339,7 @@ impl RuntimeServices {
         });
         let readiness_session_reader = Arc::new(RuntimeReadinessSessionReader {
             session: session.clone(),
+            team_enforced: options.team_enforced,
         });
         let readiness = Arc::new(ReadinessService::new(ReadinessServiceDeps {
             session_reader: readiness_session_reader,

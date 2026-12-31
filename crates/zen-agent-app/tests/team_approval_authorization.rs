@@ -606,6 +606,120 @@ async fn approval_frontier_rejects_damaged_projection() -> Result<()> {
 }
 
 #[tokio::test]
+async fn readiness_does_not_infer_a_team_actor_from_a_session_id() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let path = temp.path().join("runtime.db");
+    migrate_approval_authority_v0200(&path).await?;
+    let store = Arc::new(
+        SqliteRuntimeStateStore::connect_v0200_fenced(
+            &path,
+            ApprovalTtlPolicy::new(600, 28800, 86400)?,
+        )
+        .await?,
+    );
+    let user = |name: &str| TeamUser {
+        user_id: UserId(uuid::Uuid::new_v4()),
+        display_name: name.into(),
+        org_role: OrgRole::Member,
+        enabled: true,
+    };
+    let a = user("A");
+    let b = user("B");
+    store.create_user(&a).await?;
+    store.create_user(&b).await?;
+    let actor = ActorContext::from_verified(&a, ExecutionOrigin::LocalInteractive);
+    let workspace = Arc::new(WorkspaceService::new(
+        store.clone(),
+        temp.path().join("users"),
+    )?);
+    let session = workspace.create_session(&actor, None, None).await?;
+    let capture = ApprovalCapture::default();
+    let app = RuntimeBuilder::sqlite_defaults()
+        .with_team_enforced(true)
+        .with_team_model_max_output_tokens(32)
+        .with_team_risk_policy_path(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../packaging/policies/team-risk-policy.toml"),
+        )
+        .with_database_url(format!("sqlite://{}", path.display()))
+        .with_sqlite_runtime_state_store((*store).clone())
+        .with_workspace_root(temp.path().join("users"))
+        .with_session_workspace(workspace)
+        .build_with_chat_model(capture.clone())
+        .await?;
+    let estimate = || async {
+        let snapshot = app
+            .get_readiness(zen_agent_app::ReadinessRequest {
+                session_id: Some(session.session_id.0.to_string()),
+                prompt_text: Some("orchidledger".into()),
+                ..Default::default()
+            })
+            .await?;
+        let check = snapshot
+            .checks
+            .iter()
+            .find(|c| c.check_id == "prompt.context")
+            .expect("prompt context");
+        assert!(!check.evidence_json.contains("READINESS_PRIVATE_"));
+        let value: serde_json::Value = serde_json::from_str(&check.evidence_json)?;
+        Ok::<_, anyhow::Error>((
+            value["memory_count"].as_u64().expect("memory count"),
+            value["input_units"].as_u64().expect("input units"),
+            snapshot.workspace_id,
+            snapshot
+                .checks
+                .iter()
+                .any(|c| c.reason_code == "readiness.foundation.session_not_found"),
+        ))
+    };
+    let memory = |name: &str| {
+        MemoryRecord::new_user(
+            "orchidledger".into(),
+            format!("orchidledger READINESS_PRIVATE_{name}"),
+            OffsetDateTime::now_utc(),
+        )
+    };
+    let initial = estimate().await?;
+    assert_eq!(initial.0, 0);
+    store
+        .create_memory_for_owner(&b.user_id, memory("B"))
+        .await?;
+    let other = estimate().await?;
+    store.create_memory(memory("LOCAL")).await?;
+    let personal = estimate().await?;
+    store
+        .create_memory_for_owner(&a.user_id, memory("A"))
+        .await?;
+    let owner = estimate().await?;
+    assert!(capture.0.lock().unwrap().is_empty());
+    assert_eq!(initial, other, "another Team user changed the estimate");
+    assert_eq!(
+        initial, personal,
+        "Personal memory changed the Team estimate"
+    );
+    assert_eq!(initial, owner, "a session id granted access to tenant data");
+    assert_ne!(initial.2, session.workspace_id);
+    assert!(initial.3, "do not disclose whether the Team session exists");
+    // A trusted reader can still resolve A and Personal independently.
+    let allowed = store
+        .list_context_memories_for_owner(
+            &a.user_id,
+            &session.workspace_id,
+            Some(&session.session_id),
+            None,
+        )
+        .await?;
+    assert_eq!(allowed.len(), 1);
+    assert!(allowed[0].content.ends_with("READINESS_PRIVATE_A"));
+    let local = store
+        .list_memories_for_context(&session.workspace_id, None)
+        .await?;
+    assert_eq!(local.len(), 1);
+    assert!(local[0].content.ends_with("READINESS_PRIVATE_LOCAL"));
+    Ok(())
+}
+
+#[tokio::test]
 async fn resume_uses_session_owner() -> Result<()> {
     let capture = resume_ordinary_approval(Revocation::None, Some(100_000)).await?;
     verify_ordinary_replay(&capture)

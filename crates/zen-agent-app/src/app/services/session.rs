@@ -311,6 +311,26 @@ impl SessionService {
         self.deps.sessions.get_session(session_id).await
     }
 
+    pub(crate) async fn local_readiness_record(
+        &self,
+        session_id: &SessionId,
+    ) -> Result<Option<SessionRecord>> {
+        if !self.local_memory_profile_enabled()
+            || self
+                .deps
+                .sessions
+                .is_internal_subagent_session(session_id)
+                .await?
+        {
+            return Ok(None);
+        }
+        Ok(self.get_record(session_id).await?.filter(|session| {
+            session.session_id == *session_id
+                && session.owner_id == zen_agent_domain::UserId::local_single_user()
+                && session.project_id.is_none()
+        }))
+    }
+
     async fn public_session_record(&self, session_id: &SessionId) -> Result<SessionRecord> {
         anyhow::ensure!(
             !self.deps.sessions.is_internal_subagent_session(session_id).await?,
