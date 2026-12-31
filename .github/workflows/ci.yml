@@ -77,20 +77,9 @@ jobs:
       - name: Fetch locked dependencies
         shell: bash
         env:
-          TAIYI_LLM_READ_TOKEN: ${{ secrets.TAIYI_LLM_READ_TOKEN }}
           CARGO_NET_GIT_FETCH_WITH_CLI: 'true'
           GIT_TERMINAL_PROMPT: '0'
-        run: |
-          if [[ -z "$TAIYI_LLM_READ_TOKEN" ]]; then
-            echo '::error::Set TAIYI_LLM_READ_TOKEN to a read-only token for ddxsoft/taiyi-llm and run from a trusted branch with access to the secret.'
-            exit 1
-          fi
-          auth="$(printf 'x-access-token:%s' "$TAIYI_LLM_READ_TOKEN" | base64 -w 0)"
-          echo "::add-mask::$auth"
-          GIT_CONFIG_COUNT=1 \
-            GIT_CONFIG_KEY_0='http.https://github.com/ddxsoft/taiyi-llm.git.extraHeader' \
-            GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" \
-            cargo fetch --locked
+        run: cargo fetch --locked
 
       - name: Check workspace libraries and binaries
         run: cargo check --locked --workspace --lib --bins --message-format=json-render-diagnostics > "$RUNNER_TEMP/cargo-check.jsonl"
@@ -228,7 +217,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-14, windows-2022]
+        os: [ubuntu-24.04, macos-15, windows-2022]
     steps:
       - name: Check out source
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -258,30 +247,28 @@ jobs:
       - name: Fetch locked dependencies
         shell: bash
         env:
-          TAIYI_LLM_READ_TOKEN: ${{ secrets.TAIYI_LLM_READ_TOKEN }}
           CARGO_NET_GIT_FETCH_WITH_CLI: 'true'
           GIT_TERMINAL_PROMPT: '0'
-        run: |
-          if [[ -z "$TAIYI_LLM_READ_TOKEN" ]]; then
-            echo '::error::Set TAIYI_LLM_READ_TOKEN to a read-only token for ddxsoft/taiyi-llm.'
-            exit 1
-          fi
-          auth="$(printf 'x-access-token:%s' "$TAIYI_LLM_READ_TOKEN" | base64 | tr -d '\r\n')"
-          echo "::add-mask::$auth"
-          GIT_CONFIG_COUNT=1 \
-            GIT_CONFIG_KEY_0='http.https://github.com/ddxsoft/taiyi-llm.git.extraHeader' \
-            GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" \
-            cargo fetch --locked
+        run: cargo fetch --locked
 
       - name: Check zen-personal distribution binaries
         shell: bash
         run: cargo check --locked -p zen-personal -p zen-agent-cli -p zen-agent-acp
+
+      - name: Verify the workspace output broker's platform boundary
+        shell: bash
+        run: cargo test --locked -p zen-agent-adapters --lib filesystem_broker::tests
+
+      - name: Check Taiyi streaming order and response limits
+        shell: bash
+        run: cargo test --locked -p zen-agent-llm-bridge --test stream_response_budget
 
       - name: Run personal edition contract and Docker-free native sandbox smoke
         shell: bash
         run: >-
           cargo test --locked -p zen-personal --no-fail-fast
           && cargo test --locked -p zen-agent-adapters --test native_local_sandbox_p_m1_1_smoke --no-fail-fast
+          && cargo test --locked -p zen-agent-cli --lib daemon
           && cargo test --locked -p zen-agent-cli --test personal_daemon_auto_launch_p_m1_2_smoke --no-fail-fast
 
       - name: Run personal packaging and release bundle tests
