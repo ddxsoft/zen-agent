@@ -62,6 +62,24 @@ async fn interaction_resume_keeps_policy_and_pairs() -> Result<()> {
 }
 
 #[tokio::test]
+async fn interaction_resume_requires_original_dispatch_binding() -> Result<()> {
+    replay::exercise_changed(
+        replay::Resume::Interaction,
+        replay::Change::AnswerRouteChanged,
+    )
+    .await
+}
+
+#[tokio::test]
+async fn restart_after_closed_interaction_rejects_incomplete_batch() -> Result<()> {
+    replay::exercise_changed(
+        replay::Resume::Interaction,
+        replay::Change::RestartAfterAnswer,
+    )
+    .await
+}
+
+#[tokio::test]
 async fn restart_resume_keeps_policy_and_pairs() -> Result<()> {
     replay::exercise(replay::Resume::Restart).await
 }

@@ -8,19 +8,16 @@ use zen_agent_domain::{
 use zen_agent_ports::{InteractionClaim, InteractionRecoveryStage, ModelRouteScope};
 
 use crate::{
-    app::{
-        core_types::PromptExecutionMode,
-        services::{
-            model_tool_call::ModelToolCallRuntimePort,
-            model_turn_loop::{ModelTurnLoopInput, ModelTurnLoopService},
+    app::services::{
+        approved_tool_continuation::{
+            ApprovedToolContinuationRuntimePort, ApprovedToolContinuationService,
+            ApprovedToolModelLoopReplayInput, TurnJournal,
         },
+        model_tool_call::ModelToolCallRuntimePort,
     },
     session::{
         api::TrustedIngressContext,
         cancellation::{TurnExecutionContext, TurnKey, TurnTerminalOutcome},
-        context_planning::{
-            candidate::disabled_seed_for_messages, estimator::CharFallbackContextUnitEstimator,
-        },
     },
 };
 
@@ -313,7 +310,7 @@ impl RuntimeArchitecture {
             }
         };
         match result {
-            Ok(result) if result.task_lifecycle_state == "WAITING_INTERACTION" => {
+            Ok(result) if result.lifecycle_state == TaskLifecycleState::WaitingInteraction => {
                 self.turn_cancellations.abandon(&turn);
                 Ok(())
             }
@@ -373,55 +370,57 @@ impl RuntimeArchitecture {
         turn: &TurnExecutionContext,
         session: SessionRecord,
         mut task: TaskRecord,
-    ) -> Result<crate::session::api::SubmitPromptResult> {
+    ) -> Result<TaskRecord> {
         let store = &self.repos.core.interactions;
         let saved = &claim.checkpoint;
         let binding = &claim.interaction.binding;
-        let batch = saved.batch(claim.interaction.kind, &binding.tool_call_id)?;
-        let mut messages = saved.messages.clone();
         let value = store
             .record_interaction_result(claim, OffsetDateTime::now_utc())
             .await?;
-        messages.extend(batch.complete(ModelMessage::tool(
-            &binding.tool_call_id,
-            Some(claim.interaction.kind.tool_name().to_owned()),
-            value.to_string(),
-        ))?);
-        let context_planning_seed =
-            disabled_seed_for_messages(&messages, &CharFallbackContextUnitEstimator);
+        let exchanges = TurnJournal::resume_interaction(
+            &*self.repos.core.runtime_events,
+            self.chat_model(),
+            &session,
+            &task,
+            turn,
+            ModelMessage::tool(
+                &binding.tool_call_id,
+                Some(claim.interaction.kind.tool_name().to_owned()),
+                value.to_string(),
+            ),
+            self.options()
+                .max_model_tool_turns
+                .unwrap_or(crate::app::services::model_loop_control::MAX_MODEL_TOOL_TURNS),
+        )
+        .await?;
         turn.checkpoint()?;
-        store
-            .mark_interaction_model_started(claim, OffsetDateTime::now_utc())
-            .await?;
-        task.lifecycle_state = TaskLifecycleState::Executing;
         let summary = self
             .repos
             .core
             .runtime_events
             .summarize_session_events(&session.session_id)
             .await?;
-        ModelTurnLoopService::execute_model_turn_loop(
+        let mut next_sequence_no = saved
+            .next_event_sequence
+            .max(summary.last_sequence_no.unwrap_or(0) + 1);
+        task.lifecycle_state = TaskLifecycleState::Executing;
+        let replay = ApprovedToolContinuationService::prepare_model_loop_replay(
             self,
-            ModelTurnLoopInput {
+            ApprovedToolModelLoopReplayInput {
                 turn_context: turn.clone(),
+                turn: exchanges,
                 session,
                 executing_task: task,
-                messages,
-                next_sequence_no: saved
-                    .next_event_sequence
-                    .max(summary.last_sequence_no.unwrap_or(0) + 1),
-                prompt_mode: match saved.prompt_mode {
-                    zen_agent_domain::InteractionPromptMode::Normal => PromptExecutionMode::Normal,
-                },
-                initial_completion: None,
                 approval_source: saved.approval_source,
-                max_model_tool_turns: saved.remaining_model_steps,
-                unknown_or_invisible_reject_count: saved.unknown_or_invisible_reject_count,
-                context_planning_seed,
-                context_evidence_base: None,
             },
-            &mut Vec::new(),
+            &mut next_sequence_no,
         )
-        .await
+        .await?;
+        turn.checkpoint()?;
+        store
+            .mark_interaction_model_started(claim, OffsetDateTime::now_utc())
+            .await?;
+        self.continue_approved_tool_model_loop(replay, next_sequence_no, &mut Vec::new())
+            .await
     }
 }

@@ -43,6 +43,15 @@ pub(crate) struct ApprovedTurn {
     approved: ModelToolCall,
 }
 
+/// Only verified, complete tool exchanges cross into a freshly assembled prompt.
+pub(crate) struct ResumedExchanges {
+    pub prompt_sequence: i64,
+    pub route: ApprovedModelRoute,
+    pub remaining_model_steps: usize,
+    pub unknown_or_invisible_reject_count: u32,
+    pub messages: Vec<ModelMessage>,
+}
+
 fn validate_claim(
     turn: &TurnExecutionContext,
     session: &SessionRecord,
@@ -149,7 +158,15 @@ impl TurnJournal {
         resolution: &ApprovalResponseResolution,
         tool: &ModelToolCall,
     ) -> Result<Self> {
-        let task = &resolution.task;
+        Self::read(store, session, &resolution.task, Some((resolution, tool))).await
+    }
+
+    async fn read(
+        store: &dyn RuntimeEventStorePort,
+        session: &SessionRecord,
+        task: &TaskRecord,
+        approval: Option<(&ApprovalResponseResolution, &ModelToolCall)>,
+    ) -> Result<Self> {
         let task_id = task.task_id.0.to_string();
         let id = &session.session_id;
         let latest = store
@@ -229,6 +246,9 @@ impl TurnJournal {
                     completed_call = true;
                 }
                 RuntimeEventKind::ToolCallRequested => {
+                    let Some((resolution, tool)) = approval else {
+                        continue;
+                    };
                     let call: ToolCallRequestedPayload = decode(event)?;
                     ensure!(
                         completed_call
@@ -253,6 +273,9 @@ impl TurnJournal {
                     }
                 }
                 RuntimeEventKind::ApprovalRequired => {
+                    let Some((resolution, _)) = approval else {
+                        continue;
+                    };
                     let approval: ApprovalRequiredPayload = decode(event)?;
                     if approval.approval_request_id == resolution.approval_request_id {
                         ensure!(
@@ -275,7 +298,7 @@ impl TurnJournal {
                 _ => {}
             }
         }
-        ensure!(required && completed_call, BAD_BATCH);
+        ensure!(required == approval.is_some() && completed_call, BAD_BATCH);
         Ok(Self {
             prompt_sequence: latest.prompt_sequence_no,
             batches,
@@ -455,12 +478,7 @@ impl TurnJournal {
             turn.interaction_claim().is_none() || saved.is_some(),
             BAD_BATCH
         );
-        let mut remaining = max_steps.saturating_sub(self.batches.len());
-        let mut rejected = 0;
-        if let Some(saved) = &self.checkpoint {
-            remaining = remaining.min(saved.remaining_model_steps);
-            rejected = saved.unknown_or_invisible_reject_count;
-        }
+        let (mut remaining, mut rejected) = self.step_limits(max_steps);
         let mut messages = Vec::new();
         if let Some(saved) = saved {
             ensure!(saved.tool_call_id == approved.tool_call_id, BAD_BATCH);
@@ -480,7 +498,80 @@ impl TurnJournal {
     }
 
     pub fn verify(&self, plan: &mut ApprovedTurn) -> Result<()> {
-        let mut messages = plan.messages.iter().peekable();
+        plan.unknown_or_invisible_reject_count = self.verify_messages(
+            &plan.messages,
+            Some(&plan.approved),
+            plan.unknown_or_invisible_reject_count,
+        )?;
+        Ok(())
+    }
+
+    fn step_limits(&self, max_steps: usize) -> (usize, u32) {
+        let remaining = max_steps.saturating_sub(self.batches.len());
+        match &self.checkpoint {
+            Some(saved) => (
+                remaining.min(saved.remaining_model_steps),
+                saved.unknown_or_invisible_reject_count,
+            ),
+            None => (remaining, 0),
+        }
+    }
+
+    pub async fn resume_interaction(
+        store: &dyn RuntimeEventStorePort,
+        model: &dyn ChatModelPort,
+        session: &SessionRecord,
+        task: &TaskRecord,
+        turn: &TurnExecutionContext,
+        result: ModelMessage,
+        max_steps: usize,
+    ) -> Result<ResumedExchanges> {
+        validate_claim(turn, session, task)?;
+        let claim = turn.interaction_claim().ok_or_else(|| anyhow!(BAD_BATCH))?;
+        let saved = &claim.checkpoint;
+        let journal = Self::read(store, session, task, None).await?;
+        journal.validate_prompt(store, task).await?;
+        journal.route_scope(turn, session)?;
+        let route = resolve_route(model, turn, &journal.started, journal.checkpoint.as_ref())?;
+        let (remaining, rejected) = journal.step_limits(max_steps);
+        let remaining_model_steps = remaining.min(saved.remaining_model_steps);
+        ensure!(
+            remaining_model_steps > 0,
+            "interaction.model_steps_exhausted"
+        );
+        let prompt = saved
+            .messages
+            .iter()
+            .rposition(|message| message.role == ModelMessageRole::User)
+            .ok_or_else(|| anyhow!(BAD_BATCH))?;
+        ensure!(saved.messages[prompt].content == task.input_text, BAD_BATCH);
+        let mut messages = saved.messages[prompt + 1..].to_vec();
+        let batch = saved.batch(
+            claim.interaction.kind,
+            &claim.interaction.binding.tool_call_id,
+        )?;
+        messages.extend(batch.complete(result)?);
+        let unknown_or_invisible_reject_count = journal.verify_messages(
+            &messages,
+            None,
+            rejected.max(saved.unknown_or_invisible_reject_count),
+        )?;
+        Ok(ResumedExchanges {
+            prompt_sequence: journal.prompt_sequence,
+            route,
+            remaining_model_steps,
+            unknown_or_invisible_reject_count,
+            messages,
+        })
+    }
+
+    fn verify_messages(
+        &self,
+        exchanges: &[ModelMessage],
+        pending: Option<&ModelToolCall>,
+        prior_rejects: u32,
+    ) -> Result<u32> {
+        let mut messages = exchanges.iter().peekable();
         let mut seen = std::collections::HashSet::new();
         let mut rejects = 0;
         for (index, batch) in self.batches.iter().enumerate() {
@@ -499,12 +590,14 @@ impl TurnJournal {
                             && seen.insert(&call.tool_call_id)),
                 BAD_BATCH
             );
-            let completed = if index + 1 == self.batches.len() {
+            let completed = if let Some(call_to_approve) =
+                pending.filter(|_| index + 1 == self.batches.len())
+            {
                 calls
                     .iter()
                     .position(|call| {
-                        call.tool_call_id == plan.approved.tool_call_id
-                            && call.tool_name == plan.approved.tool_name
+                        call.tool_call_id == call_to_approve.tool_call_id
+                            && call.tool_name == call_to_approve.tool_name
                     })
                     .ok_or_else(|| anyhow!(BAD_BATCH))?
             } else {
@@ -537,13 +630,9 @@ impl TurnJournal {
             ensure!(expected.is_empty(), BAD_BATCH);
         }
         ensure!(messages.next().is_none(), BAD_BATCH);
-        plan.unknown_or_invisible_reject_count =
-            plan.unknown_or_invisible_reject_count.max(rejects);
-        ensure!(
-            plan.unknown_or_invisible_reject_count <= UNKNOWN_OR_INVISIBLE_TOOL_RETRY_BUDGET,
-            BAD_BATCH
-        );
-        Ok(())
+        let total = prior_rejects.max(rejects);
+        ensure!(total <= UNKNOWN_OR_INVISIBLE_TOOL_RETRY_BUDGET, BAD_BATCH);
+        Ok(total)
     }
 }
 
@@ -567,14 +656,14 @@ impl ApprovedTurn {
         self.messages.is_empty()
     }
 
-    pub fn complete(&mut self, result: ModelMessage) -> Result<Vec<ModelMessage>> {
+    pub fn complete(self, result: ModelMessage) -> Result<ResumedExchanges> {
         ensure!(
             result.role == ModelMessageRole::Tool
                 && result.tool_call_id.as_ref() == Some(&self.approved.tool_call_id)
                 && result.tool_name.as_ref() == Some(&self.approved.tool_name),
             BAD_BATCH
         );
-        let mut messages = std::mem::take(&mut self.messages);
+        let mut messages = self.messages;
         let batch = messages
             .iter()
             .rposition(|m| m.role == ModelMessageRole::Assistant)
@@ -594,6 +683,12 @@ impl ApprovedTurn {
             .collect::<Vec<_>>();
         ensure!(results.is_empty(), BAD_BATCH);
         messages.extend(ordered);
-        Ok(messages)
+        Ok(ResumedExchanges {
+            prompt_sequence: self.prompt_sequence,
+            route: self.route,
+            remaining_model_steps: self.remaining_model_steps,
+            unknown_or_invisible_reject_count: self.unknown_or_invisible_reject_count,
+            messages,
+        })
     }
 }

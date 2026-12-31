@@ -31,8 +31,7 @@ use crate::{
 
 pub(crate) struct ApprovedToolModelLoopReplayInput {
     pub turn_context: TurnExecutionContext,
-    pub turn: ApprovedTurn,
-    pub approved_result: ModelMessage,
+    pub turn: replay::ResumedExchanges,
     pub session: SessionRecord,
     pub executing_task: TaskRecord,
     pub approval_source: zen_agent_domain::ApprovalSource,
@@ -115,6 +114,13 @@ pub(crate) trait ApprovedToolContinuationRuntimePort: Sync {
         turn: &TurnExecutionContext,
         prompt_sequence: i64,
     ) -> Result<PromptContextSnapshot>;
+
+    async fn authorize_replayed_tool_results(
+        &self,
+        session: &SessionRecord,
+        turn: &TurnExecutionContext,
+        messages: &mut [ModelMessage],
+    ) -> Result<()>;
 
     async fn emit_approved_tool_context_signal(
         &self,
@@ -352,8 +358,7 @@ impl ApprovedToolContinuationService {
                     runtime,
                     ApprovedToolModelLoopReplayInput {
                         turn_context,
-                        turn,
-                        approved_result: outcome.tool_result_message,
+                        turn: turn.complete(outcome.tool_result_message)?,
                         session,
                         executing_task: outcome.task,
                         approval_source: resolution.approval_source,
@@ -402,13 +407,11 @@ impl ApprovedToolContinuationService {
     {
         let ApprovedToolModelLoopReplayInput {
             turn_context,
-            mut turn,
-            approved_result,
+            turn,
             session,
             executing_task,
             approval_source,
         } = input;
-        let active = turn.complete(approved_result)?;
         let snapshot = runtime
             .load_approved_tool_prompt_context(
                 &session,
@@ -425,7 +428,11 @@ impl ApprovedToolContinuationService {
                     && m.content == executing_task.input_text),
             "approval.prompt_mismatch"
         );
-        messages.extend(active);
+        messages.extend(turn.messages);
+        runtime
+            .authorize_replayed_tool_results(&session, &turn_context, &mut messages)
+            .await?;
+        turn_context.checkpoint()?;
         let context_planning_seed = refresh_seed_for_messages(
             &snapshot.context_planning_seed,
             &messages,

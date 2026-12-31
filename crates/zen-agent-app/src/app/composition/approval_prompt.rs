@@ -47,6 +47,8 @@ impl RuntimeArchitecture {
     ) -> anyhow::Result<PromptContextSnapshot> {
         turn_context.checkpoint()?;
         let rebuild = async {
+            self.revalidate_replay_history(session, turn_context, &prompt_context)
+                .await?;
             let channel = self.approved_channel(session, task).await?;
             let skill_blocks = self.approved_skill_blocks(session, task).await?;
             let mut sources = self
@@ -197,7 +199,12 @@ impl RuntimeArchitecture {
                     continue;
                 }
             }
-            checked.push(chunk);
+            if self
+                .replay_evidence_allowed(session, &chunk.provenance)
+                .await?
+            {
+                checked.push(chunk);
+            }
         }
         sources.memory_evidence = checked;
         Ok(())

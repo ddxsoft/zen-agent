@@ -448,6 +448,16 @@ impl ApprovedToolContinuationRuntimePort for RuntimeArchitecture {
             .await
     }
 
+    async fn authorize_replayed_tool_results(
+        &self,
+        session: &SessionRecord,
+        turn: &TurnExecutionContext,
+        messages: &mut [zen_agent_domain::ModelMessage],
+    ) -> anyhow::Result<()> {
+        self.revalidate_replay_tool_results(session, turn, messages)
+            .await
+    }
+
     async fn emit_approved_tool_context_signal(
         &self,
         session: &SessionRecord,

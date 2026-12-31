@@ -44,6 +44,8 @@ pub enum Change {
     CurrentSkillInvalid,
     BackendUnavailable,
     SourceRebound,
+    AnswerRouteChanged,
+    RestartAfterAnswer,
     RestrictedTools { revoked: bool },
     CallMismatch,
 }
@@ -763,6 +765,28 @@ pub async fn exercise_changed(mode: Resume, change: Change) -> Result<()> {
             },
         )
         .await?;
+        if change == Change::AnswerRouteChanged {
+            let changed = sqlx::query(
+                "UPDATE runtime_events
+                 SET payload_json=json_set(payload_json,'$.approval_resume.route_fingerprint','replacement')
+                 WHERE session_id=? AND event_kind='ModelCallCompleted'
+                   AND json_extract(payload_json,'$.outcome')='TOOL_CALLS'",
+            )
+            .bind(session.session_id.0.to_string())
+            .execute(&pool)
+            .await?;
+            assert_eq!(changed.rows_affected(), 1);
+            let error = app
+                .resume_one_turn_interaction()
+                .await
+                .expect_err("the saved endpoint no longer matches");
+            assert!(error
+                .chain()
+                .any(|cause| cause.to_string() == "approval.model_route_unavailable"));
+            assert_eq!(model.requests.lock().unwrap().len(), 1);
+            assert!(container.calls.lock().unwrap().is_empty());
+            return Ok(());
+        }
         assert!(app.resume_one_turn_interaction().await?);
         if change == Change::None {
             assert!(
@@ -790,7 +814,7 @@ pub async fn exercise_changed(mode: Resume, change: Change) -> Result<()> {
         reply.approval_request_id.expect("pending approval")
     };
     assert_eq!(*container.calls.lock().unwrap(), ["native.fs.write"]);
-    if mode == Resume::Restart {
+    if mode == Resume::Restart || change == Change::RestartAfterAnswer {
         drop(app);
         app = open().await?;
     }
@@ -820,7 +844,11 @@ pub async fn exercise_changed(mode: Resume, change: Change) -> Result<()> {
                 .bind(session.session_id.0.to_string()).execute(&pool).await?;
             assert_eq!(changed.rows_affected(), 1);
         }
-        Change::None | Change::EarlierSkillInvalid | Change::RestrictedTools { .. } => {}
+        Change::None
+        | Change::AnswerRouteChanged
+        | Change::RestartAfterAnswer
+        | Change::EarlierSkillInvalid
+        | Change::RestrictedTools { .. } => {}
     }
     let approved = app
         .task()
@@ -835,6 +863,19 @@ pub async fn exercise_changed(mode: Resume, change: Change) -> Result<()> {
             ingress()?,
         )
         .await;
+    if change == Change::RestartAfterAnswer {
+        // The answered interaction's checkpoint was erased on close. A digest
+        // cannot prove the missing exchange. Never resend the earlier write.
+        let error = approved
+            .err()
+            .expect("a missing interaction result must stop the batch");
+        assert!(error
+            .chain()
+            .any(|cause| cause.to_string() == "approval.batch_mismatch"));
+        assert_eq!(model.requests.lock().unwrap().len(), 2);
+        assert_eq!(*container.calls.lock().unwrap(), ["native.fs.write"]);
+        return Ok(());
+    }
     if mode.has_history() && revoked {
         assert_eq!(
             model.requests.lock().unwrap().len(),
