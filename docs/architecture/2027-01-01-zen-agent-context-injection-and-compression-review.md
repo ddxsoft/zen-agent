@@ -220,6 +220,8 @@ flowchart TD
 
 Windows 首次运行应用层用例时，临时文件访问被拒或 SQLite 无法打开数据库。改用仓库 `target` 下独立临时目录后，`latest_projection_reuse_replays_tail_tool_failure_after_reopen` 又触发默认线程栈溢出。将测试进程的 `RUST_MIN_STACK` 设为 32 MiB 后，七组应用测试全部通过。默认线程栈下的溢出原因仍需单独定位。
 
+**后续复验**　`35ad7182` 将工具分派的异步调用固定在堆上。去除临时测量代码并清空测试进程的 `RUST_MIN_STACK` 后，原用例及所在的 43 项压缩恢复测试均通过。原表保留审评时口径，详情见[整改验收记录](../operations/v0.34.1-context-acceptance.md)。
+
 在仓库根目录的新 PowerShell 会话中执行以下命令。需要本机已有锁定依赖缓存。
 
 ```powershell
