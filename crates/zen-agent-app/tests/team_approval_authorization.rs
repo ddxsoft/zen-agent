@@ -1,12 +1,410 @@
 use anyhow::Result;
-use std::{collections::BTreeSet, path::Path, sync::Arc};
+use async_trait::async_trait;
+use std::{
+    collections::BTreeSet,
+    path::Path,
+    sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc, Mutex,
+    },
+};
 use time::{Duration, OffsetDateTime};
 use zen_agent_adapters::{
     migrate_approval_authority_v0200, SqliteApprovalAuthorityStore, SqliteRuntimeStateStore,
 };
-use zen_agent_app::{team_execution::TeamExecutionService, workspace::WorkspaceService};
+use zen_agent_app::{
+    team_execution::TeamExecutionService, workspace::WorkspaceService, RespondApprovalOptions,
+    RuntimeBuilder, SubmitPromptInput, TrustedIngressContext,
+};
 use zen_agent_domain::*;
 use zen_agent_ports::*;
+
+#[derive(Clone, Default)]
+struct ApprovalCapture(Arc<Mutex<Vec<ChatCompletionRequest>>>);
+
+#[async_trait]
+impl ChatModelPort for ApprovalCapture {
+    // Leave room for all of the runtime's tool schemas on ordinary approval replay.
+    fn max_context_units(&self) -> Option<u32> {
+        Some(100_000)
+    }
+
+    fn supports_bounded_attempts(&self) -> bool {
+        true
+    }
+
+    async fn complete(&self, _: ChatCompletionRequest) -> Result<ChatCompletionResult> {
+        anyhow::bail!("team model must use a bounded attempt")
+    }
+
+    async fn complete_bounded_attempt(
+        &self,
+        request: ChatCompletionRequest,
+        _: &ModelAttemptContext,
+        _: u32,
+    ) -> Result<ChatCompletionWithUsage> {
+        let mut requests = self.0.lock().unwrap();
+        requests.push(request);
+        let outcome = match requests.len() {
+            1 => ChatCompletionOutcome::ToolCalls {
+                tool_calls: vec![ModelToolCall {
+                    tool_call_id: "approved-call".into(),
+                    tool_name: "native.shell.run".into(),
+                    arguments_json: r#"{"command":"echo ok"}"#.into(),
+                }],
+            },
+            _ => ChatCompletionOutcome::FinalAssistantMessage {
+                assistant_message: ModelMessage::assistant("done"),
+            },
+        };
+        Ok(ChatCompletionWithUsage {
+            completion: ChatCompletionResult { outcome },
+            usage: Some(NormalizedProviderUsage {
+                input_tokens: Some(10),
+                output_tokens: Some(2),
+                total_tokens: Some(12),
+            }),
+        })
+    }
+}
+
+struct ApprovalContainer {
+    revoke_on_exec: Option<Arc<SqliteRuntimeStateStore>>,
+    calls: AtomicUsize,
+}
+
+#[async_trait]
+impl SessionContainerPort for ApprovalContainer {
+    async fn measure_workspace(&self, _: &SessionContainerSpec) -> Result<u64> {
+        Ok(0)
+    }
+
+    fn execution_identity(&self) -> Option<String> {
+        Some("approval-container".into())
+    }
+
+    async fn ensure_running(&self, _: &SessionContainerSpec) -> Result<()> {
+        Ok(())
+    }
+
+    async fn stop(&self, _: &SessionContainerSpec) -> Result<()> {
+        Ok(())
+    }
+
+    async fn reconcile(&self, _: &SessionContainerSpec) -> Result<SessionContainerObservation> {
+        Ok(SessionContainerObservation::Stopped)
+    }
+
+    async fn exec(
+        &self,
+        spec: &SessionContainerSpec,
+        command: SessionCommand,
+    ) -> Result<SessionCommandOutput> {
+        let request: ToolExecutionRequest = serde_json::from_slice(&command.stdin)?;
+        assert_eq!(request.tool_name, "native.shell.run");
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        if let Some(store) = &self.revoke_on_exec {
+            store
+                .set_user_enabled(&spec.identity.owner_id, false)
+                .await?;
+        }
+        Ok(SessionCommandOutput {
+            exit_code: 0,
+            stderr: vec![],
+            stdout: serde_json::to_vec(&ToolExecutionResult::succeeded(
+                r#"{"exit_code":0,"stdout":"ok","stderr":"","timed_out":false}"#,
+            ))?,
+        })
+    }
+}
+
+async fn seed_approval_memories(
+    store: &SqliteRuntimeStateStore,
+    session: &SessionRecord,
+    sibling: &SessionRecord,
+    other_owner: UserId,
+) -> Result<()> {
+    let memory = |marker: &str| {
+        MemoryRecord::new_user(
+            "orchidledger".into(),
+            format!("orchidledger {marker}"),
+            OffsetDateTime::now_utc(),
+        )
+    };
+    store.create_memory(memory("LOCAL_ONLY")).await?;
+    store
+        .create_memory_for_owner(&session.owner_id, memory("OWNER_A"))
+        .await?;
+    store
+        .create_memory_for_owner(&other_owner, memory("OWNER_B"))
+        .await?;
+    let now = OffsetDateTime::now_utc();
+    // Each accepted ID targets this workspace. One stale ID references a sibling session.
+    let workspace_rule = |marker: &str| {
+        MemoryRecord::new_workspace(
+            session.workspace_id.clone(),
+            "routing".into(),
+            marker.into(),
+            now,
+        )
+    };
+    let sibling_rule = MemoryRecord::new_session(
+        sibling.workspace_id.clone(),
+        sibling.session_id.clone(),
+        None,
+        "routing".into(),
+        "RULE_SIBLING".into(),
+        now,
+    );
+    for (owner, record) in [
+        (session.owner_id, workspace_rule("RULE_A")),
+        (other_owner, workspace_rule("RULE_B")),
+        (session.owner_id, sibling_rule),
+    ] {
+        let rule = store.create_memory_for_owner(&owner, record).await?;
+        let mut candidate = MemoryDepositionCandidate::new(
+            session.workspace_id.clone(),
+            MemoryScope::Workspace,
+            MemoryDepositionKind::ToolRule,
+            MemoryDepositionSource::ToolOutcome,
+            format!("tool:native.fs.search:{}", rule.memory_id.0),
+            rule.content,
+            "repeated use".into(),
+            "high".into(),
+            now,
+        )?;
+        candidate.state = MemoryDepositionState::Accepted;
+        candidate.accepted_memory_id = Some(rule.memory_id);
+        let saved = store.persist_memory_deposition_candidate(candidate).await?;
+        assert_eq!(saved.state, MemoryDepositionState::Accepted);
+    }
+    for (owner_id, marker) in [(session.owner_id, "PROFILE_A"), (other_owner, "PROFILE_B")] {
+        store
+            .upsert_profile_fact(ProfileFact {
+                profile_fact_id: ProfileFactId(uuid::Uuid::new_v4()),
+                owner_id,
+                profile_key: "response_style".into(),
+                workspace_id: None,
+                kind: ProfileFactKind::Preference,
+                scope: ProfileFactScope::User,
+                state: ProfileFactState::Active,
+                value: marker.into(),
+                explanation: "fixture".into(),
+                confidence: 90,
+                stable_evidence_count: 1,
+                source_experience_ids: vec![ExperienceRecordId(uuid::Uuid::new_v4())],
+                disabled_reason: None,
+                reset_at: None,
+                created_at: now,
+                updated_at: now,
+            })
+            .await?;
+    }
+    let mut external = memory("OTHER_SOURCE");
+    external.external_scope = Some("project:other".into());
+    store
+        .create_memory_for_owner(&session.owner_id, external)
+        .await?;
+    Ok(())
+}
+
+async fn seed_approval_evidence(
+    store: &SqliteRuntimeStateStore,
+    session: &SessionRecord,
+    sibling: &SessionRecord,
+    task_id: TaskId,
+) -> Result<()> {
+    let now = OffsetDateTime::now_utc();
+    let evidence = |source: &SessionRecord, task_id: Option<TaskId>, marker: &str| {
+        let kind = MemoryEvidenceSourceKind::RuntimeEvent;
+        MemoryEvidenceChunk::new(
+            MemoryEvidenceChunkId::from_content_address(marker, kind.as_str(), marker, 0, "test"),
+            source.workspace_id.clone(),
+            marker,
+            0,
+            90,
+            MemoryEvidenceLifecycleState::Admitted,
+            MemoryEvidenceReviewState::Accepted,
+            MemoryEvidenceProvenance {
+                source_kind: kind,
+                source_identity: marker.into(),
+                source_session_id: Some(source.session_id.clone()),
+                source_task_id: task_id,
+                source_goal_id: None,
+                source_tool_call_id: None,
+                source_channel_id: None,
+                source_runtime_event_id: None,
+                captured_at: now,
+                normalization_version: "test".into(),
+            },
+            now,
+        )
+    };
+    store
+        .ingest_memory_evidence(MemoryEvidenceIngestBatch {
+            workspace_id: session.workspace_id.clone(),
+            chunks: vec![
+                evidence(session, Some(task_id), "EVIDENCE_CURRENT")?,
+                evidence(session, None, "EVIDENCE_SESSION")?,
+                evidence(sibling, None, "EVIDENCE_SIBLING")?,
+                evidence(
+                    session,
+                    Some(TaskId(uuid::Uuid::new_v4())),
+                    "EVIDENCE_STALE",
+                )?,
+            ],
+            source_links: vec![],
+            created_at: now,
+        })
+        .await?;
+    Ok(())
+}
+
+async fn resume_ordinary_approval(revoke_on_exec: bool) -> Result<ApprovalCapture> {
+    let temp = tempfile::tempdir()?;
+    let path = temp.path().join("runtime.db");
+    let store = Arc::new(
+        SqliteRuntimeStateStore::connect_v0200_fenced(
+            &path,
+            ApprovalTtlPolicy::new(600, 28800, 86400)?,
+        )
+        .await?,
+    );
+    let user = |name: &str| TeamUser {
+        user_id: UserId(uuid::Uuid::new_v4()),
+        display_name: name.into(),
+        org_role: OrgRole::Member,
+        enabled: true,
+    };
+    let a = user("A");
+    let b = user("B");
+    store.create_user(&a).await?;
+    store.create_user(&b).await?;
+    let actor = ActorContext::from_verified(&a, ExecutionOrigin::LocalInteractive);
+    let ingress = || -> Result<_> {
+        TrustedIngressContext::local_loopback_control_plane(
+            "127.0.0.1:10001".parse()?,
+            Some("127.0.0.1:10002".parse()?),
+        )?
+        .with_actor(actor.clone())
+    };
+    let container = Arc::new(ApprovalContainer {
+        revoke_on_exec: revoke_on_exec.then(|| store.clone()),
+        calls: AtomicUsize::new(0),
+    });
+    let workspace = Arc::new(
+        WorkspaceService::new(store.clone(), temp.path().join("users"))?
+            .with_session_containers(container.clone()),
+    );
+    let session = workspace.create_session(&actor, None, None).await?;
+    let sibling = workspace.create_session(&actor, None, None).await?;
+    let capture = ApprovalCapture::default();
+    let app = RuntimeBuilder::sqlite_defaults()
+        .with_team_enforced(true)
+        .with_team_model_max_output_tokens(32)
+        .with_team_risk_policy_path(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../packaging/policies/team-risk-policy.toml"),
+        )
+        .with_database_url(format!("sqlite://{}", path.display()))
+        .with_sqlite_runtime_state_store((*store).clone())
+        .with_workspace_root(temp.path().join("users"))
+        .with_session_workspace(workspace)
+        .build_with_chat_model(capture.clone())
+        .await?;
+    let waiting = app
+        .session()
+        .submit_prompt_from_ingress(
+            SubmitPromptInput {
+                session_id: session.session_id.0.to_string(),
+                turn_id: None,
+                skill_names: vec![],
+                prompt_text: "orchidledger".into(),
+            },
+            ingress()?,
+        )
+        .await?;
+    assert_eq!(waiting.task_lifecycle_state, "WAITING_APPROVAL");
+    assert_eq!(capture.0.lock().unwrap().len(), 1);
+
+    // Seed after the first call so replaying a saved prompt cannot satisfy the assertion.
+    seed_approval_memories(&store, &session, &sibling, b.user_id).await?;
+    seed_approval_evidence(
+        &store,
+        &session,
+        &sibling,
+        TaskId(uuid::Uuid::parse_str(&waiting.task_id)?),
+    )
+    .await?;
+
+    let signal_count = || async {
+        store
+            .list_session_events_by_kinds(&session.session_id, &["ContextSignalEmitted"])
+            .await
+            .map(|events| events.len())
+    };
+    let previous_signals = signal_count().await?;
+    let approved = app
+        .task()
+        .respond_approval_from_ingress(
+            waiting.approval_request_id.expect("pending tool approval"),
+            "approve".into(),
+            "fixture".into(),
+            RespondApprovalOptions {
+                requested_scope: Some(ApprovalScope::Once),
+                ..Default::default()
+            },
+            ingress()?,
+        )
+        .await;
+    assert_eq!(container.calls.load(Ordering::SeqCst), 1);
+    if revoke_on_exec {
+        assert!(approved.is_err());
+        assert_eq!(
+            signal_count().await?,
+            previous_signals,
+            "revocation must stop replay before context assembly"
+        );
+    } else {
+        assert_eq!(approved?.task_lifecycle_state, "COMPLETED");
+    }
+    Ok(capture)
+}
+
+#[tokio::test]
+async fn resume_uses_session_owner() -> Result<()> {
+    let capture = resume_ordinary_approval(false).await?;
+    let requests = capture.0.lock().unwrap();
+    assert_eq!(requests.len(), 2);
+    let messages = &requests[1].messages;
+    assert!(messages
+        .iter()
+        .any(|message| message.role == ModelMessageRole::Tool
+            && message.tool_call_id.as_deref() == Some("approved-call")));
+    let body = messages
+        .iter()
+        .map(|message| message.content.as_str())
+        .collect::<String>();
+    assert!(body.contains("OWNER_A"));
+    assert!(!body.contains("OWNER_B") && !body.contains("LOCAL_ONLY"));
+    assert!(!body.contains("OTHER_SOURCE"));
+    assert!(body.contains("PROFILE_A") && !body.contains("PROFILE_B"));
+    assert!(body.contains("WORKSPACE TOOL RULES"));
+    assert!(body.contains("RULE_A") && !body.contains("RULE_B"));
+    assert!(!body.contains("RULE_SIBLING"));
+    assert!(body.contains("EVIDENCE_CURRENT") && !body.contains("EVIDENCE_SIBLING"));
+    assert!(body.contains("EVIDENCE_SESSION"));
+    assert!(!body.contains("EVIDENCE_STALE"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn resume_stops_when_owner_revoked_during_approved_tool() -> Result<()> {
+    let capture = resume_ordinary_approval(true).await?;
+    assert_eq!(capture.0.lock().unwrap().len(), 1);
+    Ok(())
+}
+
 #[tokio::test]
 async fn team_execution_requires_current_owner_through_once_and_resume() -> Result<()> {
     let temp = tempfile::tempdir()?;

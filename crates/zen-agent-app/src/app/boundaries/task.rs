@@ -3,22 +3,21 @@ use async_trait::async_trait;
 use uuid::Uuid;
 use zen_agent_core::ContextCompressionPolicy;
 use zen_agent_domain::{
-    ContextBudgetPolicy, MemoryRecord, MemoryRuntimeState, ProfileFact, RuntimeEventRecord,
-    SessionId, SessionRecord, TaskEventRecord, TaskId, TaskRecord,
+    ActorContext, ContextBudgetPolicy, RuntimeEventRecord, SessionId, SessionRecord,
+    TaskEventRecord, TaskId, TaskRecord,
 };
 
 use crate::{
     app::{
         core_types::{
             ApprovalResponseResolution, ApprovalResponseResolutionInput,
-            ApprovedToolContinuationInput, RegisteredToolCallAppOutcome,
+            ApprovedToolContinuationInput, PromptContextSourceData, RegisteredToolCallAppOutcome,
             RegisteredToolExecutionOutcome, RegisteredToolExecutionResult,
         },
         services::{
             approved_tool_continuation::{
                 ApprovedToolContinuationRuntimePort, ApprovedToolContinuationService,
-                ApprovedToolContinuationTaskOutcome, ApprovedToolMemoryContext,
-                ApprovedToolModelLoopReplay, ApprovedToolProfileContext,
+                ApprovedToolContinuationTaskOutcome, ApprovedToolModelLoopReplay,
             },
             model_assistant_completion::{
                 FinalAssistantCompletionInput, ModelAssistantCompletionService,
@@ -167,13 +166,34 @@ impl ApprovedToolContinuationRuntimePort for RuntimeArchitecture {
     async fn load_approved_tool_session(
         &self,
         session_id: &SessionId,
+        task: &TaskRecord,
+        actor: Option<&ActorContext>,
     ) -> anyhow::Result<SessionRecord> {
-        self.repos
-            .core
-            .sessions
-            .get_session(session_id)
-            .await?
-            .ok_or_else(|| anyhow!("session not found"))
+        anyhow::ensure!(
+            &task.session_id == session_id && (!self.options.team_enforced || actor.is_some()),
+            "team.execution.denied"
+        );
+        let sessions = &self.repos.core.sessions;
+        sessions.authorize_execution(task, actor).await?;
+        let session = match actor {
+            Some(actor) => {
+                sessions
+                    .get_session_for_owner(&actor.user_id(), session_id)
+                    .await?
+            }
+            None => sessions.get_session(session_id).await?,
+        }
+        .ok_or_else(|| anyhow!("team.execution.denied"))?;
+        anyhow::ensure!(
+            session.session_id == task.session_id
+                && session.workspace_id == task.workspace_id
+                && match actor {
+                    Some(actor) => session.owner_id == actor.user_id(),
+                    None => session.owner_id == zen_agent_domain::UserId::local_single_user(),
+                },
+            "team.execution.scope_mismatch"
+        );
+        Ok(session)
     }
 
     async fn execute_approved_tool_call(
@@ -323,67 +343,49 @@ impl ApprovedToolContinuationRuntimePort for RuntimeArchitecture {
         .await
     }
 
-    async fn load_approved_tool_memory_context(
+    async fn load_approved_tool_sources(
         &self,
         session: &SessionRecord,
-    ) -> ApprovedToolMemoryContext {
-        match self
-            .repos
-            .memory_and_context
-            .memories
-            .list_memories_for_context(&session.workspace_id, Some(&session.session_id))
-            .await
-        {
-            Ok(memories) if memories.is_empty() => ApprovedToolMemoryContext {
-                memories,
-                recall_state: MemoryRuntimeState::Skipped.as_note_str().to_owned(),
-                recall_error: None,
-                recall_note: "no_memory_blocks".to_owned(),
-            },
-            Ok(memories) => ApprovedToolMemoryContext {
-                memories,
-                recall_state: MemoryRuntimeState::Ok.as_note_str().to_owned(),
-                recall_error: None,
-                recall_note: "used".to_owned(),
-            },
-            Err(error) => ApprovedToolMemoryContext {
-                memories: Vec::<MemoryRecord>::new(),
-                recall_state: MemoryRuntimeState::Degraded.as_note_str().to_owned(),
-                recall_error: Some(super::super::classify_memory_error_category(
-                    &error.to_string(),
-                )),
-                recall_note: "fallback_without_memory".to_owned(),
-            },
+        task: &TaskRecord,
+    ) -> anyhow::Result<PromptContextSourceData> {
+        let mut sources = self
+            .services
+            .prompt_context
+            .load_for_approval(session, &task.input_text)
+            .await?;
+        // Evidence has no owner column. Validate any additional task reference
+        // against the authorized session before rendering its content.
+        let mut checked = Vec::with_capacity(sources.memory_evidence.len());
+        for chunk in sources.memory_evidence {
+            if chunk.workspace_id != session.workspace_id
+                || chunk.provenance.source_session_id.as_ref() != Some(&session.session_id)
+            {
+                continue;
+            }
+            if let Some(id) = chunk
+                .provenance
+                .source_task_id
+                .as_ref()
+                .filter(|id| **id != task.task_id)
+            {
+                let source = if session.owner_id == zen_agent_domain::UserId::local_single_user() {
+                    self.task_store().get_task(id).await?
+                } else {
+                    self.task_store()
+                        .get_task_for_owner(&session.owner_id, id)
+                        .await?
+                };
+                if !source.is_some_and(|source| {
+                    source.session_id == session.session_id
+                        && source.workspace_id == session.workspace_id
+                }) {
+                    continue;
+                }
+            }
+            checked.push(chunk);
         }
-    }
-
-    async fn load_approved_tool_profile_context(
-        &self,
-        session: &SessionRecord,
-    ) -> ApprovedToolProfileContext {
-        match self
-            .repos
-            .learning_and_skills
-            .profiles
-            .list_active_profile_facts_for_context(&session.owner_id, &session.workspace_id, 16)
-            .await
-        {
-            Ok(profile_facts) if profile_facts.is_empty() => ApprovedToolProfileContext {
-                profile_facts,
-                context_state: "skipped".to_owned(),
-                context_note: "no_profile_facts".to_owned(),
-            },
-            Ok(profile_facts) => ApprovedToolProfileContext {
-                profile_facts,
-                context_state: "ok".to_owned(),
-                context_note: "used".to_owned(),
-            },
-            Err(_) => ApprovedToolProfileContext {
-                profile_facts: Vec::<ProfileFact>::new(),
-                context_state: "degraded".to_owned(),
-                context_note: "fallback_without_profile".to_owned(),
-            },
-        }
+        sources.memory_evidence = checked;
+        Ok(sources)
     }
 
     async fn build_approved_tool_replay_events(

@@ -49,6 +49,12 @@ use crate::{resolve_recall_runtime_decision, RecallProductionPath};
 
 const MAX_TOOL_RULE_PROJECTION_CANDIDATES: usize = 16;
 
+fn recall_authorization_denied(error: &anyhow::Error) -> bool {
+    error
+        .chain()
+        .any(|cause| cause.to_string().contains(".denied"))
+}
+
 #[derive(Clone)]
 pub(crate) struct PromptContextServiceDeps {
     pub memories: Arc<dyn MemoryStorePort>,
@@ -147,13 +153,7 @@ impl PromptContextService {
             .await
         {
             Ok(outcome) => outcome,
-            Err(error)
-                if error
-                    .chain()
-                    .any(|cause| cause.to_string().contains(".denied")) =>
-            {
-                return Err(error)
-            }
+            Err(error) if recall_authorization_denied(&error) => return Err(error),
             Err(_) => {
                 let status = MemoryRecallExecutionStatus::AuthoritativeStoreFailed;
                 return Ok(MemoryRecallExecution {
@@ -225,17 +225,30 @@ impl PromptContextService {
             .as_ref()
             .and_then(|v| v.as_ref().ok())
             .map(|v| v.len() as u32);
-        let candidate_records = if gate.allowed && matches!(vector_candidates, Some(Ok(_))) {
-            match tokio::time::timeout(
-                OPTIONAL_RECALL_TIMEOUT,
+        let candidate_records = if let (true, Some(Ok(candidates))) =
+            (gate.allowed, &vector_candidates)
+        {
+            match tokio::time::timeout(OPTIONAL_RECALL_TIMEOUT, async {
+                if query.owner_id == zen_agent_domain::UserId::local_single_user() {
+                    return self
+                        .deps
+                        .memories
+                        .list_memories_for_context_scoped(
+                            &query.workspace_id,
+                            query.session_id.as_ref(),
+                            query.external_scope.as_deref(),
+                        )
+                        .await;
+                }
+                let identities = candidates
+                    .iter()
+                    .map(|candidate| zen_agent_domain::MemoryIdentity(candidate.memory_id.clone()))
+                    .collect::<Vec<_>>();
                 self.deps
                     .memories
-                    .list_memories_for_context_scoped(
-                        &query.workspace_id,
-                        query.session_id.as_ref(),
-                        query.external_scope.as_deref(),
-                    ),
-            )
+                    .resolve_recall_records(&query, &identities)
+                    .await
+            })
             .await
             {
                 Ok(Ok(records)) => records,
@@ -792,6 +805,38 @@ fn legacy_recall_status(outcome: &MemoryRecallOutcome) -> MemoryRecallExecutionS
 #[async_trait]
 impl PromptContextSources for PromptContextService {
     async fn load(&self, input: PromptContextSourceRequest) -> Result<PromptContextSourceData> {
+        self.load_sources(input, true).await
+    }
+}
+
+impl PromptContextService {
+    pub(crate) async fn load_for_approval(
+        &self,
+        session: &zen_agent_domain::SessionRecord,
+        prompt_text: &str,
+    ) -> Result<PromptContextSourceData> {
+        // Only the original task and its authorized session are bound to this approval.
+        // Do not search again or widen evidence to a newly active goal.
+        self.load_sources(
+            PromptContextSourceRequest {
+                owner_id: session.owner_id,
+                workspace_id: session.workspace_id.clone(),
+                session_id: session.session_id.0.to_string(),
+                active_goal_id: None,
+                prompt_text: prompt_text.to_owned(),
+                knowledge_deadline: OffsetDateTime::now_utc(),
+                knowledge_cancellation: Default::default(),
+            },
+            false,
+        )
+        .await
+    }
+
+    async fn load_sources(
+        &self,
+        input: PromptContextSourceRequest,
+        include_submit_sources: bool,
+    ) -> Result<PromptContextSourceData> {
         let session_id = SessionId(Uuid::parse_str(&input.session_id)?);
         let recall_query = MemoryRecallQuery {
             owner_id: input.owner_id,
@@ -811,7 +856,11 @@ impl PromptContextSources for PromptContextService {
             )),
             now: OffsetDateTime::now_utc(),
         };
-        let knowledge = self.deps.knowledge.clone();
+        let knowledge = self
+            .deps
+            .knowledge
+            .clone()
+            .filter(|_| include_submit_sources);
         let knowledge_session_id = session_id.clone();
         let knowledge_prompt_text = input.prompt_text.clone();
         let (memory_recall_result, knowledge_result) =
@@ -855,6 +904,9 @@ impl PromptContextSources for PromptContextService {
                         None
                     };
                 source
+            }
+            Err(error) if !include_submit_sources && recall_authorization_denied(&error) => {
+                return Err(error);
             }
             Err(error) => MemoryRecallSourceData {
                 memories: Vec::new(),
@@ -921,7 +973,7 @@ impl PromptContextSources for PromptContextService {
             Ok(facts) => (facts, None),
             Err(_) => (Vec::new(), Some("store_error".to_owned())),
         };
-        let (skill_blocks, skill_context_degraded_reason) =
+        let (skill_blocks, skill_context_degraded_reason) = if include_submit_sources {
             match self.deps.skill_registry.list_active_skill_versions().await {
                 Ok(versions) => (
                     versions
@@ -938,7 +990,10 @@ impl PromptContextSources for PromptContextService {
                     None,
                 ),
                 Err(_) => (Vec::new(), Some("store_error".to_owned())),
-            };
+            }
+        } else {
+            (Vec::new(), None)
+        };
 
         Ok(PromptContextSourceData {
             recall_evidence,
@@ -1431,7 +1486,9 @@ impl PromptContextService {
         let mut memories = Vec::new();
         for id in unique_ids {
             if let Some(memory) = by_id.remove(&id) {
-                if memory.workspace_id.as_deref() == Some(workspace_id)
+                if memory.scope == MemoryScope::Workspace
+                    && memory.session_id.is_none()
+                    && memory.workspace_id.as_deref() == Some(workspace_id)
                     && zen_agent_domain::external_scope_matches(
                         memory.external_scope.as_deref(),
                         None,
@@ -2183,6 +2240,49 @@ mod tests {
         }
         Ok(())
     }
+    #[tokio::test]
+    async fn team_vector_candidates_do_not_resolve_local_records() -> Result<()> {
+        let mut store = v0201_lexical_fixture();
+        store.quality_ready = true;
+        let local = MemoryRecord::new_workspace(
+            "workspace-1".into(),
+            "local".into(),
+            "unrelated".into(),
+            OffsetDateTime::UNIX_EPOCH,
+        );
+        store.memories.push(local.clone());
+        let store = Arc::new(store);
+        let mut service = prompt_context_service_with_rollout_and_deposition(
+            store.clone(),
+            Arc::new(FakeMemoryDepositionStore {
+                quality_ready: true,
+                ..Default::default()
+            }),
+            RecallRolloutPolicy::default(),
+        );
+        service.context_policy.hybrid_recall_enabled = true;
+        service.context_policy.require_vector_triage_evidence = false;
+        let vector = Arc::new(CountingReadyVector {
+            record: local,
+            calls: AtomicUsize::new(0),
+        });
+        service.deps.vector_index = Some(vector.clone());
+        let mut query = v0201_query();
+        query.owner_id = zen_agent_domain::UserId(Uuid::new_v4());
+        let execution = service.recall_memories_for_prompt(query).await?;
+        assert_eq!(vector.calls.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            store.list_memories_for_context_calls.load(Ordering::SeqCst),
+            0
+        );
+        assert_eq!(execution.outcome.results.len(), 1);
+        assert_eq!(
+            execution.outcome.results[0].record.memory_id,
+            store.recall_results[0].record.memory_id
+        );
+        Ok(())
+    }
+
     struct CountingReadyVector {
         record: MemoryRecord,
         calls: AtomicUsize,

@@ -121,7 +121,6 @@ use zen_agent_ports::{
 
 #[path = "composition_helpers.rs"]
 mod composition_helpers;
-pub(crate) use composition_helpers::classify_memory_error_category;
 use composition_helpers::{
     build_recovery_note, build_reduction_metric_sample, compression_layer_from_str,
     digest_context_reduction_policy, is_terminal_task_state, latest_provider_usage_record,

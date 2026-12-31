@@ -690,6 +690,8 @@ pub fn assemble_replay_messages_with_trace(
 pub(crate) fn assemble_replay_messages_with_trace_and_pressure(
     workspace_id: &str,
     working_directory: &Path,
+    tool_rule_memories: &[MemoryRecord],
+    working_memories: &[MemoryRecord],
     memories: &[MemoryRecord],
     memory_evidence_chunks: &[MemoryEvidenceChunk],
     profile_facts: &[ProfileFact],
@@ -714,8 +716,8 @@ pub(crate) fn assemble_replay_messages_with_trace_and_pressure(
     let (messages, trace, _, _) = assemble_replay_messages_with_trace_and_sections(
         workspace_id,
         working_directory,
-        &[],
-        &[],
+        tool_rule_memories,
+        working_memories,
         memories,
         "",
         memory_evidence_chunks,

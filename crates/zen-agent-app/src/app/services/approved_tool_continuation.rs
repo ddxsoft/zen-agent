@@ -1,14 +1,14 @@
 use anyhow::{anyhow, Result};
 use async_trait::async_trait;
 use zen_agent_domain::{
-    ContextBudgetPolicy, MemoryFailureCategory, MemoryRecord, ModelMessage, ProfileFact,
-    RuntimeEventRecord, SessionId, SessionRecord, TaskEventRecord, TaskLifecycleState, TaskRecord,
+    ActorContext, ContextBudgetPolicy, ModelMessage, RuntimeEventRecord, SessionId, SessionRecord,
+    TaskEventRecord, TaskLifecycleState, TaskRecord,
 };
 
 use crate::{
     app::core_types::{
         ApprovalResponseResolution, ApprovedToolContinuationInput,
-        ApprovedToolContinuationPreparation, RegisteredToolCallAppOutcome,
+        ApprovedToolContinuationPreparation, PromptContextSourceData, RegisteredToolCallAppOutcome,
         RegisteredToolExecutionOutcome,
     },
     session::cancellation::TurnPhase,
@@ -38,19 +38,6 @@ pub(crate) struct ApprovedToolModelLoopReplay {
     pub unknown_or_invisible_reject_count: u32,
 }
 
-pub(crate) struct ApprovedToolMemoryContext {
-    pub memories: Vec<MemoryRecord>,
-    pub recall_state: String,
-    pub recall_error: Option<MemoryFailureCategory>,
-    pub recall_note: String,
-}
-
-pub(crate) struct ApprovedToolProfileContext {
-    pub profile_facts: Vec<ProfileFact>,
-    pub context_state: String,
-    pub context_note: String,
-}
-
 #[async_trait]
 pub(crate) trait ApprovedToolContinuationRuntimePort: Sync {
     async fn prepare_approved_tool_continuation(
@@ -58,7 +45,12 @@ pub(crate) trait ApprovedToolContinuationRuntimePort: Sync {
         resolution: ApprovalResponseResolution,
     ) -> Result<ApprovedToolContinuationPreparation>;
 
-    async fn load_approved_tool_session(&self, session_id: &SessionId) -> Result<SessionRecord>;
+    async fn load_approved_tool_session(
+        &self,
+        session_id: &SessionId,
+        task: &TaskRecord,
+        actor: Option<&ActorContext>,
+    ) -> Result<SessionRecord>;
 
     async fn execute_approved_tool_call(
         &self,
@@ -101,15 +93,11 @@ pub(crate) trait ApprovedToolContinuationRuntimePort: Sync {
         session: &SessionRecord,
     ) -> Result<SessionPromptContext>;
 
-    async fn load_approved_tool_memory_context(
+    async fn load_approved_tool_sources(
         &self,
         session: &SessionRecord,
-    ) -> ApprovedToolMemoryContext;
-
-    async fn load_approved_tool_profile_context(
-        &self,
-        session: &SessionRecord,
-    ) -> ApprovedToolProfileContext;
+        task: &TaskRecord,
+    ) -> Result<PromptContextSourceData>;
 
     async fn build_approved_tool_replay_events(
         &self,
@@ -178,7 +166,9 @@ impl ApprovedToolContinuationService {
                 .await?;
             let next_sequence_no = preparation.next_sequence_no;
             let session_id = resolution.session_id.clone();
-            let session = runtime.load_approved_tool_session(&session_id).await?;
+            let session = runtime
+                .load_approved_tool_session(&session_id, &preparation.task, turn_context.actor())
+                .await?;
             turn_context.checkpoint()?;
             let tool_name = action
                 .as_ref()
@@ -324,7 +314,10 @@ impl ApprovedToolContinuationService {
         let task = if completion_mode == "model_turn_loop" {
             turn_context.checkpoint()?;
             let mut next_sequence_no = outcome.next_sequence_no;
-            let session = runtime.load_approved_tool_session(&session_id).await?;
+            // The approved tool may have run across a change in Team membership.
+            let session = runtime
+                .load_approved_tool_session(&session_id, &outcome.task, turn_context.actor())
+                .await?;
             let replay = if let Some(mut saved) = turn_context.take_interaction_approval_replay() {
                 let batch_index = saved
                     .messages
@@ -408,24 +401,35 @@ impl ApprovedToolContinuationService {
             approval_source,
         } = input;
         let prompt_context = runtime.load_approved_tool_prompt_context(&session).await?;
-        let memory_context = runtime.load_approved_tool_memory_context(&session).await;
-        let profile_context = runtime.load_approved_tool_profile_context(&session).await;
+        let sources = runtime
+            .load_approved_tool_sources(&session, &executing_task)
+            .await?;
         let (replay_events, tool_history) = runtime
             .build_approved_tool_replay_events(&prompt_context)
             .await?;
         let context_budget_policy = runtime.approved_tool_context_budget_policy();
         let pressure_input = runtime.approved_tool_pressure_input(&session, &replay_events);
+        let (profile_state, profile_note) = if sources.profile_context_degraded_reason.is_some() {
+            ("degraded", "fallback_without_profile")
+        } else if sources.profile_facts.is_empty() {
+            ("skipped", "no_profile_facts")
+        } else {
+            ("ok", "used")
+        };
         let recovery_note = ApprovedToolContinuationOrchestrator::build_recovery_note(
             &prompt_context,
-            &memory_context,
-            &profile_context,
+            &sources,
+            profile_state,
+            profile_note,
         );
         let (messages, mut trace) = assemble_replay_messages_with_trace_and_pressure(
             &session.workspace_id,
             &session.working_directory,
-            &memory_context.memories,
-            &[],
-            &profile_context.profile_facts,
+            &sources.tool_rule_memories,
+            &sources.working_memories,
+            &sources.memories,
+            &sources.memory_evidence,
+            &sources.profile_facts,
             &[],
             &[],
             None,
@@ -444,12 +448,22 @@ impl ApprovedToolContinuationService {
             prompt_context.compression_reason.as_deref(),
             &context_budget_policy,
             pressure_input,
-            memory_context.memories.len(),
+            sources.memories.len(),
             0,
             replay_events.len(),
             recovery_note,
         )?;
-        trace.profile_context_state = profile_context.context_state.to_ascii_uppercase();
+        trace.profile_context_state = profile_state.to_ascii_uppercase();
+        trace.recall_evidence = sources.recall_evidence;
+        trace.working_memory_state = sources.working_memory_state;
+        trace.working_memory_selected_count = sources.working_memory_selected_count;
+        trace.working_memory_rendered_chars = sources.working_memory_rendered_chars;
+        trace.working_memory_note = sources.working_memory_note;
+        trace.tool_rule_projection_state = sources.tool_rule_projection_state;
+        trace.tool_rule_projection_count = sources.tool_rule_projection_count;
+        trace.tool_rule_projection_rendered_chars = sources.tool_rule_projection_rendered_chars;
+        trace.tool_rule_projection_truncated = sources.tool_rule_projection_truncated;
+        trace.tool_rule_projection_note = sources.tool_rule_projection_note;
         let context_evidence_source =
             crate::session::context_evidence::source_from_prompt_trace(&trace);
         let context_evidence_base =
@@ -475,17 +489,18 @@ pub(crate) struct ApprovedToolContinuationOrchestrator;
 impl ApprovedToolContinuationOrchestrator {
     pub(crate) fn build_recovery_note(
         prompt_context: &SessionPromptContext,
-        memory_context: &ApprovedToolMemoryContext,
-        profile_context: &ApprovedToolProfileContext,
+        sources: &PromptContextSourceData,
+        profile_state: &str,
+        profile_note: &str,
     ) -> String {
         let mut note = match prompt_context.through_sequence_no {
             Some(through_sequence_no) => format!(
                 "projection={} through={} memory_recall={}",
-                prompt_context.projection_source, through_sequence_no, memory_context.recall_state
+                prompt_context.projection_source, through_sequence_no, sources.memory_recall_state
             ),
             None => format!(
                 "projection={} memory_recall={}",
-                prompt_context.projection_source, memory_context.recall_state
+                prompt_context.projection_source, sources.memory_recall_state
             ),
         };
         if let Some(layer) = prompt_context.checkpoint_layer.as_deref() {
@@ -499,19 +514,19 @@ impl ApprovedToolContinuationOrchestrator {
             }
         }
         note.push_str(" memory_recall_count=");
-        note.push_str(&memory_context.memories.len().to_string());
+        note.push_str(&sources.memories.len().to_string());
         note.push_str(" memory_recall_note=");
-        note.push_str(&memory_context.recall_note);
-        if let Some(error_category) = memory_context.recall_error {
+        note.push_str(&sources.memory_recall_note);
+        if let Some(error_category) = sources.memory_recall_error {
             note.push_str(" memory_recall_error=");
             note.push_str(error_category.as_str());
         }
         note.push_str(" profile_context=");
-        note.push_str(&profile_context.context_state);
+        note.push_str(profile_state);
         note.push_str(" profile_facts=");
-        note.push_str(&profile_context.profile_facts.len().to_string());
+        note.push_str(&sources.profile_facts.len().to_string());
         note.push_str(" profile_context_note=");
-        note.push_str(&profile_context.context_note);
+        note.push_str(profile_note);
         note
     }
 }
@@ -526,6 +541,8 @@ mod tests {
         let (messages, _) = assemble_replay_messages_with_trace_and_pressure(
             "default",
             working_directory,
+            &[],
+            &[],
             &[],
             &[],
             &[],
