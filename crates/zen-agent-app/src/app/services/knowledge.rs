@@ -564,7 +564,11 @@ impl KnowledgeService {
         }
         let response = match tokio::time::timeout(
             remaining(deadline),
-            runtime.coordinator.search_prompt(query, &selected),
+            runtime.coordinator.search_prompt(
+                query,
+                &selected,
+                overrides.and_then(|o| o.score_threshold),
+            ),
         )
         .await
         {

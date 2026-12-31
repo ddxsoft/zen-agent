@@ -1,6 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use time::OffsetDateTime;
 use zen_agent_domain::{
     KnowledgeBackendDescriptor, KnowledgeBackendId, KnowledgeCandidateIdentity, KnowledgeDedupKey,
     KnowledgeHit, KnowledgeReasonCode, RecallDecisionReason, RecallFusionReasonCount,
@@ -43,12 +42,36 @@ pub(crate) struct KnowledgeCandidate {
     pub hit: KnowledgeHit,
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum SelectionMode {
+    Manual,
+    Prompt { score_threshold: Option<f64> },
+}
+
+impl SelectionMode {
+    // Do not reserve the shared budget for evidence the prompt's existing
+    // score filter will discard. Unscored hits remain eligible.
+    fn reserves_slot(self, candidate: &KnowledgeCandidate) -> bool {
+        let Self::Prompt { score_threshold } = self else {
+            return false;
+        };
+        candidate.descriptor.policy.required
+            && match (score_threshold, candidate.hit.relevance.score_millis) {
+                (Some(threshold), Some(score)) if threshold.is_finite() => {
+                    f64::from(score) / 1000.0 >= threshold
+                }
+                _ => true,
+            }
+    }
+}
+
 pub(crate) struct KnowledgeSelectionOutcome {
     pub hits: Vec<KnowledgeHit>,
     pub candidate_count: usize,
     pub deduplicated_count: usize,
     pub selected_counts: BTreeMap<KnowledgeBackendId, usize>,
     pub blocked: Vec<(KnowledgeBackendId, KnowledgeReasonCode)>,
+    pub unmet_required: BTreeMap<KnowledgeBackendId, KnowledgeReasonCode>,
     pub truncated: bool,
 }
 
@@ -59,7 +82,7 @@ pub struct KnowledgeIdentitySelection {
 }
 
 pub fn normalize_knowledge_hits(hits: Vec<KnowledgeHit>) -> KnowledgeIdentitySelection {
-    let (hits, reason_counts) = normalize_knowledge_items(hits, |hit| hit);
+    let (hits, reason_counts) = normalize_knowledge_items(hits, |hit| hit, |_| false);
     KnowledgeIdentitySelection {
         hits,
         reason_counts,
@@ -69,17 +92,27 @@ pub fn normalize_knowledge_hits(hits: Vec<KnowledgeHit>) -> KnowledgeIdentitySel
 pub(crate) fn select_knowledge_candidates(
     candidates: Vec<KnowledgeCandidate>,
     policy: &dyn KnowledgeHitPolicy,
-    _ranking_at: OffsetDateTime,
+    mode: SelectionMode,
     top_k: usize,
     token_budget: usize,
 ) -> KnowledgeSelectionOutcome {
     let candidate_count = candidates.len();
     let mut blocked = Vec::new();
+    let mut unmet_required = BTreeMap::new();
+    let required = |candidate: &KnowledgeCandidate| mode.reserves_slot(candidate);
     let allowed = candidates
         .into_iter()
         .filter_map(
             |candidate| match policy.evaluate(&candidate.descriptor, &candidate.hit) {
-                KnowledgeHitPolicyDecision::Allow { trust_tier } => Some((candidate, trust_tier)),
+                KnowledgeHitPolicyDecision::Allow { .. } => {
+                    if required(&candidate) {
+                        unmet_required.insert(
+                            candidate.descriptor.backend_id.clone(),
+                            KnowledgeReasonCode::SearchDegraded,
+                        );
+                    }
+                    Some(candidate)
+                }
                 KnowledgeHitPolicyDecision::Block { reason_code } => {
                     blocked.push((candidate.descriptor.backend_id, reason_code));
                     None
@@ -88,22 +121,42 @@ pub(crate) fn select_knowledge_candidates(
         )
         .collect::<Vec<_>>();
     let allowed_count = allowed.len();
-    let (unique, _) = normalize_knowledge_items(allowed, |candidate| &candidate.0.hit);
+    let (mut unique, _) = normalize_knowledge_items(allowed, |candidate| &candidate.hit, required);
+
+    // Give each required source one turn before spending the shared budget
+    // on further hits from the same source. Preserve rank within both groups.
+    if unmet_required.len() > 1 {
+        let mut seen = BTreeSet::new();
+        let (mut first, rest): (Vec<_>, Vec<_>) = unique.into_iter().partition(|candidate| {
+            required(candidate) && seen.insert(candidate.descriptor.backend_id.clone())
+        });
+        first.extend(rest);
+        unique = first;
+    }
 
     let deduplicated_count = allowed_count.saturating_sub(unique.len());
     let unique_count = unique.len();
     let mut used_tokens = 0usize;
     let mut hits = Vec::new();
     let mut selected_counts = BTreeMap::new();
-    for (candidate, _) in unique {
-        if hits.len() >= top_k {
+    for candidate in unique {
+        if hits.len() >= top_k && unmet_required.is_empty() {
             break;
         }
+        // A lower-scoring hit from the same backend cannot stand in for
+        // eligible evidence lost to the budget or an identity conflict.
+        if unmet_required.contains_key(&candidate.descriptor.backend_id) && !required(&candidate) {
+            continue;
+        }
         let tokens = estimated_tokens(&candidate.hit);
-        if used_tokens.saturating_add(tokens) > token_budget {
+        if hits.len() >= top_k || used_tokens.saturating_add(tokens) > token_budget {
+            if let Some(reason) = unmet_required.get_mut(&candidate.descriptor.backend_id) {
+                *reason = KnowledgeReasonCode::BackendResponseLimitExceeded;
+            }
             continue;
         }
         used_tokens += tokens;
+        unmet_required.remove(&candidate.descriptor.backend_id);
         *selected_counts
             .entry(candidate.descriptor.backend_id)
             .or_default() += 1;
@@ -116,6 +169,7 @@ pub(crate) fn select_knowledge_candidates(
         deduplicated_count,
         selected_counts,
         blocked,
+        unmet_required,
         truncated,
     }
 }
@@ -123,6 +177,7 @@ pub(crate) fn select_knowledge_candidates(
 fn normalize_knowledge_items<T>(
     mut items: Vec<T>,
     hit_of: impl Fn(&T) -> &KnowledgeHit,
+    required: impl Fn(&T) -> bool,
 ) -> (Vec<T>, Vec<RecallFusionReasonCount>) {
     let mut counts = [0_u32; RecallDecisionReason::ALL.len()];
     items.retain(|item| {
@@ -134,7 +189,13 @@ fn normalize_knowledge_items<T>(
         }
         valid
     });
-    items.sort_by(|left, right| knowledge_hit_order(hit_of(left), hit_of(right)));
+    // Choose a required representative for an alias without changing which
+    // identities conflict or which references share a deduplication key.
+    items.sort_by(|left, right| {
+        required(right)
+            .cmp(&required(left))
+            .then_with(|| knowledge_hit_order(hit_of(left), hit_of(right)))
+    });
 
     let mut digests_by_identity = BTreeMap::<KnowledgeCandidateIdentity, BTreeSet<_>>::new();
     for item in &items {

@@ -15,7 +15,7 @@ use super::{
     diagnostics::{
         KnowledgeAggregateDiagnostics, KnowledgeBackendDiagnostic, KnowledgeLatencyBucket,
     },
-    ranking::{select_knowledge_candidates, KnowledgeCandidate, KnowledgeHitPolicy},
+    ranking::{select_knowledge_candidates, KnowledgeCandidate, KnowledgeHitPolicy, SelectionMode},
 };
 
 #[derive(Debug, Clone)]
@@ -151,8 +151,14 @@ impl KnowledgeCoordinator {
         for backend in resolved {
             jobs.spawn(backend.descriptor.clone(), run_backend(backend));
         }
-        self.finish_search(&request.query, configured.len(), jobs, started)
-            .await
+        self.finish_search(
+            &request.query,
+            configured.len(),
+            jobs,
+            started,
+            SelectionMode::Manual,
+        )
+        .await
     }
 
     /// Prompt selection already ran against the pinned runtime. Recheck access
@@ -161,6 +167,7 @@ impl KnowledgeCoordinator {
         &self,
         query: KnowledgeQuery,
         selected: &[KnowledgeBackendDescriptor],
+        score_threshold: Option<f64>,
     ) -> Result<KnowledgeCoordinatorResult, KnowledgeCoordinatorError> {
         let started = Instant::now();
         let enabled = self
@@ -234,7 +241,13 @@ impl KnowledgeCoordinator {
             });
         }
         let result = self
-            .finish_search(&query, enabled.len(), jobs, started)
+            .finish_search(
+                &query,
+                enabled.len(),
+                jobs,
+                started,
+                SelectionMode::Prompt { score_threshold },
+            )
             .await?;
         // A zero match is an explicit backend response. Missing or wholly
         // denied evidence cannot satisfy a required source.
@@ -261,6 +274,7 @@ impl KnowledgeCoordinator {
         configured_count: usize,
         mut jobs: BackendJobs,
         started: Instant,
+        mode: SelectionMode,
     ) -> Result<KnowledgeCoordinatorResult, KnowledgeCoordinatorError> {
         let remaining = (query.deadline - time::OffsetDateTime::now_utc())
             .try_into()
@@ -307,6 +321,7 @@ impl KnowledgeCoordinator {
             self.hit_policy.as_ref(),
             query,
             started.elapsed(),
+            mode,
         );
         if let Some(mut error) = required_failure {
             error.diagnostics = Some(result.diagnostics);
@@ -478,10 +493,8 @@ fn fold_outcomes(
     policy: &dyn KnowledgeHitPolicy,
     query: &KnowledgeQuery,
     elapsed: Duration,
+    mode: SelectionMode,
 ) -> KnowledgeCoordinatorResult {
-    let had_failure = outcomes
-        .iter()
-        .any(|outcome| is_backend_failure(outcome.state));
     let mut backend_diagnostics = outcomes
         .iter()
         .map(|outcome| KnowledgeBackendDiagnostic {
@@ -505,20 +518,22 @@ fn fold_outcomes(
             })
         })
         .collect();
-    let selection = select_knowledge_candidates(
-        candidates,
-        policy,
-        query.deadline,
-        query.top_k,
-        query.token_budget,
-    );
+    let selection =
+        select_knowledge_candidates(candidates, policy, mode, query.top_k, query.token_budget);
     for diagnostic in &mut backend_diagnostics {
         diagnostic.selected_count = selection
             .selected_counts
             .get(&diagnostic.backend_id)
             .copied()
             .unwrap_or(0);
-        if diagnostic.candidate_count > 0 && diagnostic.selected_count == 0 {
+        if let Some(reason) = selection
+            .unmet_required
+            .get(&diagnostic.backend_id)
+            .filter(|_| diagnostic.state == KnowledgeSearchState::Ready)
+        {
+            diagnostic.state = KnowledgeSearchState::Degraded;
+            diagnostic.reason_code = *reason;
+        } else if diagnostic.candidate_count > 0 && diagnostic.selected_count == 0 {
             let mut denied = selection
                 .blocked
                 .iter()
@@ -545,6 +560,7 @@ fn fold_outcomes(
         })
         .count();
     let timeout_backend_count = count_state(&backend_diagnostics, KnowledgeSearchState::Timeout);
+    let had_failure = degraded_backend_count > 0 || timeout_backend_count > 0;
     let (state, reason_code) = if had_failure || !selection.blocked.is_empty() {
         (
             KnowledgeSearchState::Degraded,

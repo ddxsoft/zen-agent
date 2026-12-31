@@ -237,6 +237,204 @@ async fn required_quote_exceeding_projection_cap_blocks_before_dispatch() -> Res
     Ok(())
 }
 
+async fn selection(
+    registrations: Vec<KnowledgeBackendRegistration>,
+    top_k: Option<usize>,
+    score_threshold: Option<f64>,
+    expected: &[&str],
+) -> Result<()> {
+    let mut deps = query::deps(registrations)?;
+    if top_k.is_some() || score_threshold.is_some() {
+        deps = deps.with_prompt_retrieval_overrides(
+            zen_agent_app::KnowledgePromptRetrievalOverrides {
+                top_k,
+                timeout_ms: None,
+                score_threshold,
+                include_citations: None,
+            },
+        );
+    }
+    let app = RuntimeTestBuilder::sqlite()
+        .with_knowledge_deps(deps)
+        .build_memory_aware_with_max_context_units(Some(LARGE_WINDOW))
+        .await?;
+    let payload = query::submit(&app, "setup", expected.is_empty()).await?;
+    assert!(payload.truncated);
+    assert_eq!(payload.selected_hit_count as usize, expected.len());
+    assert_eq!(payload.zero_match_backend_count, 0);
+    if expected.is_empty() {
+        assert_eq!(payload.state, "degraded");
+        assert_eq!(payload.degraded_backend_count, 1);
+        assert!(payload.backend_diagnostics.iter().any(|d| {
+            d.backend_id.as_str() == "z-required"
+                && d.state == KnowledgeSearchState::Degraded
+                && d.reason_code == KnowledgeReasonCode::BackendResponseLimitExceeded
+        }));
+    } else {
+        let requests = app.captured_requests_for_test();
+        for excerpt in expected {
+            let quoted = format!("  > {excerpt}\n");
+            assert!(
+                requests[0].messages.iter().any(|message| {
+                    message.role == ModelMessageRole::System && message.content.contains(&quoted)
+                }),
+                "expected excerpt lost before dispatch"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn selection_blocks_if_required_source_exceeds_retrieval_budget() -> Result<()> {
+    selection(
+        vec![registration("z-required", true, Some(&"r".repeat(5000)))],
+        None,
+        None,
+        &[],
+    )
+    .await
+}
+
+async fn competing_sources(len: usize, top_k: Option<usize>) -> Result<()> {
+    let required = "r".repeat(len);
+    selection(
+        vec![
+            registration("a-optional", false, Some(&"o".repeat(len))),
+            registration("z-required", true, Some(&required)),
+        ],
+        top_k,
+        None,
+        &[&required],
+    )
+    .await
+}
+
+#[tokio::test]
+async fn selection_reserves_tokens_for_required_before_equal_optional() -> Result<()> {
+    competing_sources(2200, None).await
+}
+
+#[tokio::test]
+async fn selection_reserves_top_k_for_required_before_equal_optional() -> Result<()> {
+    competing_sources(40, Some(1)).await
+}
+
+fn scored_required(id: &str, entries: &[(&str, u16)]) -> Result<KnowledgeBackendRegistration> {
+    let mut backend = registration(id, true, None);
+    let mut result = result_with_excerpt("unused");
+    result.hits.clear();
+    for (index, &(excerpt, score)) in entries.iter().enumerate() {
+        let mut hit = result_with_excerpt(excerpt).hits.remove(0);
+        hit.citation.reference.backend_id = backend.descriptor.backend_id.clone();
+        hit.citation.reference.uri = None;
+        hit.citation.reference.document_id = KnowledgeDocumentId::new(format!("doc-{index}"))?;
+        hit.relevance = KnowledgeRelevance::new(index as u32 + 1, Some(score))?;
+        result.hits.push(hit);
+    }
+    result.diagnostics.returned_count = entries.len();
+    result.diagnostics.candidate_count = entries.len();
+    backend.retriever = Arc::new(FixedRetriever {
+        calls: Arc::default(),
+        result,
+    });
+    Ok(backend)
+}
+
+#[tokio::test]
+async fn selection_does_not_reserve_a_slot_for_a_below_threshold_hit() -> Result<()> {
+    selection(
+        vec![
+            scored_required("z-required", &[("below threshold", 100)])?,
+            registration("a-optional", false, Some("above threshold")),
+        ],
+        Some(1),
+        Some(0.5),
+        &["above threshold"],
+    )
+    .await
+}
+
+#[tokio::test]
+async fn selection_keeps_required_at_the_threshold_ahead_of_a_higher_score() -> Result<()> {
+    selection(
+        vec![
+            scored_required("z-required", &[("at threshold", 100)])?,
+            registration("a-optional", false, Some("above threshold")),
+        ],
+        Some(1),
+        Some(0.1),
+        &["at threshold"],
+    )
+    .await
+}
+
+#[tokio::test]
+async fn selection_filtered_hit_cannot_replace_an_oversized_eligible_hit() -> Result<()> {
+    selection(
+        vec![scored_required(
+            "z-required",
+            &[(&"r".repeat(5000), 900), ("below threshold", 100)],
+        )?],
+        None,
+        Some(0.5),
+        &[],
+    )
+    .await
+}
+
+#[tokio::test]
+async fn selection_blocks_if_top_k_cannot_cover_each_required_source() -> Result<()> {
+    selection(
+        vec![
+            registration("a-required", true, Some("first")),
+            registration("z-required", true, Some("other")),
+        ],
+        Some(1),
+        None,
+        &[],
+    )
+    .await
+}
+
+#[tokio::test]
+async fn selection_reserves_one_hit_per_required_source_before_second_hits() -> Result<()> {
+    let first = "f".repeat(1500);
+    let other = "z".repeat(1500);
+    let a = scored_required("a-required", &[(&first, 950), (&"x".repeat(1500), 950)])?;
+    selection(
+        vec![a, registration("z-required", true, Some(&other))],
+        None,
+        None,
+        &[&first, &other],
+    )
+    .await
+}
+
+#[tokio::test]
+async fn selection_keeps_required_representative_for_a_shared_uri() -> Result<()> {
+    let backend = |id: &str, required, excerpt: &str| {
+        let mut entry = registration(id, required, None);
+        let mut result = result_with_excerpt(excerpt);
+        result.hits[0].citation.reference.backend_id = entry.descriptor.backend_id.clone();
+        entry.retriever = Arc::new(FixedRetriever {
+            calls: Arc::default(),
+            result,
+        });
+        entry
+    };
+    selection(
+        vec![
+            backend("a-optional", false, "optional alias"),
+            backend("z-required", true, "required alias"),
+        ],
+        None,
+        None,
+        &["required alias"],
+    )
+    .await
+}
+
 fn section_policy(bytes: Option<usize>, units: Option<u32>) -> ContextBudgetPolicy {
     let mut policy = ContextBudgetPolicy::legacy_default();
     policy.section_budgets = vec![ContextSectionBudget {

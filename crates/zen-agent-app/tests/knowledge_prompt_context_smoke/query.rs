@@ -74,7 +74,7 @@ fn ready(limit: usize, seen: &Arc<Queries>) -> KnowledgeBackendRegistration {
     )
 }
 
-fn deps(backends: Vec<KnowledgeBackendRegistration>) -> Result<RuntimeKnowledgeDeps> {
+pub(super) fn deps(backends: Vec<KnowledgeBackendRegistration>) -> Result<RuntimeKnowledgeDeps> {
     deps_with_policy(backends, Arc::new(AllowTrusted))
 }
 
@@ -98,7 +98,7 @@ async fn app(backends: Vec<KnowledgeBackendRegistration>) -> Result<MemoryAwareZ
         .await
 }
 
-async fn submit(
+pub(super) async fn submit(
     app: &MemoryAwareZenAgentApp,
     prompt: &str,
     blocked: bool,

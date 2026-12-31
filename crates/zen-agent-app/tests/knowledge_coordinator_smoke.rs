@@ -604,6 +604,33 @@ async fn coordinator_deadline_aborts_and_drains_pending_work() {
 }
 
 #[tokio::test]
+async fn manual_top_k_keeps_identity_tie_breaker_for_automatic_required_sources() {
+    let backend = |id: &str, required| {
+        let mut config = descriptor(id, true, required);
+        config.policy.prompt_retrieval = KnowledgePromptRetrievalPolicy::Automatic;
+        (
+            config,
+            result(KnowledgeSearchState::Ready, vec![hit(id, id)]),
+        )
+    };
+    let result = coordinator(vec![
+        backend("a-optional", false),
+        backend("z-required", true),
+    ])
+    .search(KnowledgeCoordinatorRequest {
+        query: query(&["a-optional", "z-required"], &[], 1),
+    })
+    .await
+    .unwrap();
+    assert_eq!(result.hits.len(), 1);
+    assert_eq!(
+        result.hits[0].citation.reference.backend_id,
+        backend_id("a-optional")
+    );
+    assert_eq!(result.diagnostics.state, KnowledgeSearchState::Ready);
+}
+
+#[tokio::test]
 async fn ranking_is_deterministic_and_uses_normalized_cross_backend_score() {
     let ranking_at = OffsetDateTime::now_utc() + Duration::seconds(30);
     let candidates = vec![
