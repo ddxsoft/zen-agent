@@ -395,6 +395,19 @@ fn trim_candidate(
     ) {
         return Ok(None);
     }
+    // Old callers can still request line trimming for Skill. Only the
+    // single or numbered index sections have independent line items.
+    if candidate.source == ContextSourceKind::Skill {
+        let id = candidate.id.as_str();
+        let numbered_index = id
+            .strip_prefix("section:skill_index:")
+            .is_some_and(|suffix| {
+                suffix.len() >= 4 && suffix.bytes().all(|byte| byte.is_ascii_digit())
+            });
+        if id != "section:skill_index" && !numbered_index {
+            return Ok(None);
+        }
+    }
     let fixed_metadata_units = if is_structured_message_source(candidate.source) {
         candidate
             .estimated_units
@@ -444,4 +457,54 @@ fn is_structured_message_source(source: ContextSourceKind) -> bool {
             | ContextSourceKind::CurrentUser
             | ContextSourceKind::ActiveToolChain
     )
+}
+
+#[test]
+fn legacy_skill_trim_strategy_preserves_whole_instructions_but_trims_index() {
+    use super::candidate::{
+        context_candidates_from_sections_for_test, ContextCandidateSectionTestInput,
+    };
+    use zen_agent_domain::{ContextBudgetEnvelope, ContextBudgetPolicy};
+
+    let section = |kind: &str, content: &str| ContextCandidateSectionTestInput {
+        kind: kind.into(),
+        content: content.into(),
+        source_item_id: None,
+        source_sequence_start: None,
+        source_sequence_end: None,
+    };
+    let mut candidates = context_candidates_from_sections_for_test(
+        vec![
+            section("skill", "- build\n- never publish"),
+            section("skill_index", "- check\n- deploy"),
+        ],
+        ContextBudgetPolicy::default(),
+    );
+    // A legacy caller supplies a line-based strategy even for the body.
+    candidates[0].trim_strategy = ContextTrimStrategy::TailOrItemTrim;
+    let plan = plan_context(GlobalBudgetPlanInput {
+        candidates,
+        envelope: ContextBudgetEnvelope {
+            provider_window_units: 10,
+            effective_window_units: 10,
+            requested_output_units: 8,
+            output_reserve_units: 8,
+            provider_input_capacity_units: 2,
+            tool_schema_reserve_units: 0,
+            protocol_overhead_units: 0,
+            safety_margin_units: 0,
+            hard_input_limit_units: 2,
+            candidate_capacity_units: 2,
+            soft_trigger_units: 1,
+            estimator_revision: CharFallbackContextUnitEstimator.revision(),
+            degraded_reason: None,
+        },
+    })
+    .unwrap();
+    assert_eq!(plan.selected.len(), 1);
+    assert_eq!(
+        plan.selected[0].candidate_id.as_str(),
+        "section:skill_index"
+    );
+    assert_eq!(plan.selected[0].rendered_content, "- check\n");
 }
