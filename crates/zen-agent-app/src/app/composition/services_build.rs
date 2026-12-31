@@ -359,6 +359,7 @@ impl RuntimeServices {
             session_tool_budget_limit: session_tool_budget_limit.clone(),
         }));
         let diagnostics = Arc::new(DiagnosticsService::new(DiagnosticsServiceDeps {
+            team_enforced: options.team_enforced || options.team_feishu.is_some(),
             session_reader: session.clone(),
             task_reader: task.clone(),
             tool_reader: tool.clone(),

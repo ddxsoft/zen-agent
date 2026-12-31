@@ -716,6 +716,57 @@ async fn readiness_does_not_infer_a_team_actor_from_a_session_id() -> Result<()>
         .await?;
     assert_eq!(local.len(), 1);
     assert!(local[0].content.ends_with("READINESS_PRIVATE_LOCAL"));
+
+    // Diagnostics have no verified Team actor either, even if a Personal
+    // process opens the same database.
+    let personal = RuntimeBuilder::sqlite_defaults()
+        .with_database_url(format!("sqlite://{}", path.display()))
+        .with_sqlite_runtime_state_store((*store).clone())
+        .with_workspace_root(temp.path().join("personal"))
+        .build()
+        .await?;
+    let id = session.session_id.0.to_string();
+    for result in [
+        app.session().inspect_session(id.clone(), 0, 10).await,
+        personal.session().inspect_session(id, 0, 10).await,
+    ] {
+        assert_eq!(
+            result.err().map(|e| e.to_string()).as_deref(),
+            Some("session not found")
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn session_diagnostics_omit_prompt_but_leave_replay_intact() -> Result<()> {
+    const PRIVATE: &str = "PROMPT_DIAGNOSTICS_PRIVATE_BODY";
+    let app = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_memory_aware()
+        .await?;
+    let id = app.session().start_session().await?.session_id;
+    app.session()
+        .submit_prompt(id.clone(), PRIVATE.to_owned())
+        .await?;
+    let diagnostics = app.session().inspect_session(id.clone(), 0, 100).await?;
+    let prompt = diagnostics
+        .runtime_events
+        .iter()
+        .find(|e| e.event_kind == "UserPromptSubmitted")
+        .expect("prompt metadata");
+    let task = diagnostics.latest_task.as_ref().expect("task metadata");
+    assert_eq!(
+        (
+            prompt.payload_json.contains(PRIVATE),
+            task.input_text.contains(PRIVATE),
+            format!("{diagnostics:?}").contains(PRIVATE),
+        ),
+        (false, false, false)
+    );
+    let replay = app.session().list_runtime_events_after(id, 0).await?;
+    assert!(replay
+        .iter()
+        .any(|e| e.event_kind == "UserPromptSubmitted" && e.payload_json.contains(PRIVATE)));
     Ok(())
 }
 

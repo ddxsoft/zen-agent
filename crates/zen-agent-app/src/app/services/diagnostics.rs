@@ -35,6 +35,7 @@ use zen_agent_domain::{
 
 #[derive(Clone)]
 pub(crate) struct DiagnosticsServiceDeps {
+    pub team_enforced: bool,
     pub session_reader: Arc<dyn SessionDiagnosticsReader>,
     pub task_reader: Arc<dyn TaskDiagnosticsReader>,
     pub tool_reader: Arc<dyn ToolDiagnosticsReader>,
@@ -106,11 +107,6 @@ impl DiagnosticsService {
                 session.latest_background_job_id.as_deref(),
             )
             .await?;
-        let SessionTaskDiagnosticsInput {
-            latest_task,
-            latest_approval,
-            latest_background_job,
-        } = task_diagnostics.clone();
         let budget_usage = self.read_session_budget_usage(session_id).await?;
         let runtime_event_diagnostics =
             self.inspect_session_runtime_event_diagnostics(&all_runtime_events);
@@ -180,6 +176,18 @@ impl DiagnosticsService {
             active_skill_diagnostics.active_skill_version_count,
         );
         let latest_stuck_reason = self.inspect_session_stuck_reason(&task_diagnostics);
+        let SessionTaskDiagnosticsInput {
+            mut latest_task,
+            latest_approval,
+            mut latest_background_job,
+        } = task_diagnostics;
+        if let Some(task) = &mut latest_task {
+            task.input_text = "[redacted]".to_owned();
+        }
+        if let Some(job) = &mut latest_background_job {
+            job.payload_json = "{}".to_owned();
+            job.output_json = None;
+        }
         let learning_diagnostics = self
             .inspect_session_learning_diagnostics(&session_id_value, &session.workspace_id, 100)
             .await?;
@@ -982,6 +990,8 @@ impl DiagnosticsService {
         after_sequence_no: i64,
         limit: usize,
     ) -> anyhow::Result<SessionDiagnosticsBaseInput> {
+        // This endpoint carries no authenticated Team actor.
+        anyhow::ensure!(!self.deps.team_enforced, "session not found");
         self.deps
             .session_reader
             .read_session_diagnostics_base(session_id, after_sequence_no, limit)

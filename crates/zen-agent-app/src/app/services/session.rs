@@ -633,42 +633,14 @@ impl SessionService {
     }
 }
 
-// Diagnostics expose event metadata, not recalled excerpts or assistant echoes.
-// Derive the page and its recall scope from one snapshot, including prior pages.
+// Diagnostics expose event metadata. Apply the same policy to every page,
+// including echoes in answers, interrupted turns and tool outputs.
 fn diagnostic_event_page(
     events: &[RuntimeEventRecord],
     after: i64,
     limit: usize,
 ) -> Result<Vec<RuntimeEventDeltaSnapshot>> {
-    #[derive(serde::Deserialize)]
-    struct ToolIdentity {
-        tool_name: String,
-    }
-    let mut recalled = std::collections::HashSet::new();
-    for event in events {
-        if event.event_kind != RuntimeEventKind::ToolCallCompleted {
-            continue;
-        }
-        let Ok(identity) = serde_json::from_str::<ToolIdentity>(&event.payload_json) else {
-            continue;
-        };
-        if identity.tool_name != "memory.recall_on_demand" {
-            continue;
-        }
-        let tool: zen_agent_domain::ToolCallCompletedPayload =
-            serde_json::from_str(&event.payload_json)?;
-        let output = serde_json::from_str::<serde_json::Value>(&tool.output_json).ok();
-        // A denied or empty recall cannot have supplied an excerpt to the model.
-        if matches!(tool.outcome.as_str(), "DENIED" | "FAILED")
-            || output.as_ref().is_some_and(|o| {
-                matches!(o["state"].as_str(), Some("skipped" | "degraded"))
-                    && o["entries"].as_array().is_none_or(Vec::is_empty)
-            })
-        {
-            continue;
-        }
-        recalled.insert(tool.task_id);
-    }
+    use RuntimeEventKind::*;
     let mut page = Vec::new();
     for event in events
         .iter()
@@ -677,41 +649,27 @@ fn diagnostic_event_page(
     {
         let mut payload_json = event.payload_json.clone();
         crate::session::snapshot::strip_private_replay_data(&event.event_kind, &mut payload_json)?;
-        if !recalled.is_empty()
-            && matches!(
-                event.event_kind,
-                RuntimeEventKind::ToolCallCompleted
-                    | RuntimeEventKind::AssistantDelta
-                    | RuntimeEventKind::AssistantThinkingDelta
-                    | RuntimeEventKind::AssistantTurnInterrupted
-                    | RuntimeEventKind::AssistantTurnCompleted
-            )
-        {
-            let mut payload: serde_json::Value = serde_json::from_str(&payload_json)?;
-            if payload["task_id"]
-                .as_str()
-                .is_some_and(|id| recalled.contains(id))
-            {
-                match event.event_kind {
-                    RuntimeEventKind::ToolCallCompleted
-                        if payload["tool_name"] == "memory.recall_on_demand" =>
-                    {
-                        payload["output_json"] = json!("{}");
-                        payload["output_projection_json"] = serde_json::Value::Null;
-                    }
-                    RuntimeEventKind::AssistantDelta | RuntimeEventKind::AssistantThinkingDelta => {
-                        payload["delta_text"] = json!("[redacted]");
-                    }
-                    RuntimeEventKind::AssistantTurnCompleted => {
-                        payload["assistant_text"] = json!("[redacted]");
-                    }
-                    RuntimeEventKind::AssistantTurnInterrupted => {
-                        payload["partial_text"] = json!("[redacted]");
-                    }
-                    _ => {}
-                }
-                payload_json = serde_json::to_string(&payload)?;
+        let field = match event.event_kind {
+            UserPromptSubmitted => Some("prompt_text"),
+            AssistantDelta | AssistantThinkingDelta => Some("delta_text"),
+            AssistantTurnCompleted => Some("assistant_text"),
+            AssistantTurnInterrupted => Some("partial_text"),
+            ToolCallCompleted | BackgroundJobCompleted => Some("output_json"),
+            _ => None,
+        };
+        if let Some(field) = field {
+            let mut payload: serde_json::Map<String, serde_json::Value> =
+                serde_json::from_str(&payload_json)?;
+            let value = if field == "output_json" {
+                "{}"
+            } else {
+                "[redacted]"
+            };
+            payload.insert(field.to_owned(), json!(value));
+            if event.event_kind == ToolCallCompleted {
+                payload.remove("output_projection_json");
             }
+            payload_json = serde_json::to_string(&payload)?;
         }
         page.push(RuntimeEventDeltaSnapshot {
             sequence_no: event.sequence_no,
@@ -734,12 +692,15 @@ impl SessionDiagnosticsReader for SessionService {
         limit: usize,
     ) -> Result<SessionDiagnosticsBaseInput> {
         let session_id_value = SessionId(Uuid::parse_str(session_id)?);
+        let session_record = self
+            .local_readiness_record(&session_id_value)
+            .await?
+            .ok_or_else(|| anyhow!("session not found"))?;
         let session = self
             .queries
             .get_session(session_id.to_owned())
             .await?
             .ok_or_else(|| anyhow!("session not found"))?;
-        let session_record = self.public_session_record(&session_id_value).await?;
         let all_runtime_events = self
             .deps
             .runtime_events
@@ -1107,7 +1068,9 @@ mod tests {
         let page = super::diagnostic_event_page(&events, 1, 3)?;
         assert_eq!(page.len(), 3);
         assert!(!page[0].payload_json.contains("private"));
-        assert!(page[2].payload_json.contains("no results"));
+        assert!(!page[1].payload_json.contains("no_match"));
+        assert!(!page[2].payload_json.contains("no results"));
+        assert!(page[2].payload_json.contains("[redacted]"));
         Ok(())
     }
 
