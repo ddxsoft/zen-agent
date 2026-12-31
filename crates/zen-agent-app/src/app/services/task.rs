@@ -202,6 +202,27 @@ impl TaskService {
         )
     }
 
+    async fn cancellation_target(
+        &self,
+        owner: Option<&zen_agent_domain::UserId>,
+        task_id: &TaskId,
+    ) -> Result<TaskRecord> {
+        let task = match owner {
+            Some(owner) => self.deps.tasks.get_task_for_owner(owner, task_id).await?,
+            None => self.deps.tasks.get_task(task_id).await?,
+        }
+        .ok_or_else(|| anyhow!("team.resource.not_found"))?;
+        anyhow::ensure!(
+            !self
+                .deps
+                .sessions
+                .is_internal_subagent_session(&task.session_id)
+                .await?,
+            "team.resource.not_found"
+        );
+        Ok(task)
+    }
+
     pub(crate) async fn cancel_task_scoped(
         &self,
         turns: &crate::session::cancellation::TurnCancellationRegistry,
@@ -214,22 +235,7 @@ impl TaskService {
         };
 
         let task_id = TaskId(Uuid::parse_str(&task_id)?);
-        let load_task = || async {
-            match owner.as_ref() {
-                Some(owner) => self.deps.tasks.get_task_for_owner(owner, &task_id).await?,
-                None => self.deps.tasks.get_task(&task_id).await?,
-            }
-            .ok_or_else(|| anyhow!("team.resource.not_found"))
-        };
-        let task = load_task().await?;
-        anyhow::ensure!(
-            !self
-                .deps
-                .sessions
-                .is_internal_subagent_session(&task.session_id)
-                .await?,
-            "team.resource.not_found"
-        );
+        let task = self.cancellation_target(owner.as_ref(), &task_id).await?;
         match task.lifecycle_state {
             TaskLifecycleState::Queued | TaskLifecycleState::Planned => {}
             TaskLifecycleState::WaitingApproval => {}
@@ -276,22 +282,30 @@ impl TaskService {
             else {
                 bail!("turn.terminal_lost")
             };
-            let finalization = async {
-                tokio::time::timeout(TURN_CANCELLATION_DEADLINE, context.wait_quiescent())
-                    .await
-                    .map_err(|_| anyhow!("turn.cancellation.quiescence_deadline_exceeded"))?;
-                let current = load_task().await?;
-                anyhow::ensure!(
-                    current.session_id == task.session_id && current.turn_id == task.turn_id,
-                    "approval.request.conflict"
-                );
-                let (canceled, sequence) = self
-                    .finish_task_cancellation(owner.as_ref(), current, note)
-                    .await?;
-                turns.complete_cancel(&context, &request_id, sequence)?;
-                Ok::<_, anyhow::Error>(canceled)
-            };
-            finalization.await.inspect_err(|_| context.quarantine())?
+            // The terminal winner must settle even if the caller disconnects
+            // while the approval phase is draining.
+            let service = self.clone();
+            let turns = turns.clone();
+            tokio::spawn(async move {
+                let finalization = async {
+                    tokio::time::timeout(TURN_CANCELLATION_DEADLINE, context.wait_quiescent())
+                        .await
+                        .map_err(|_| anyhow!("turn.cancellation.quiescence_deadline_exceeded"))?;
+                    let current = service.cancellation_target(owner.as_ref(), &task_id).await?;
+                    anyhow::ensure!(
+                        current.session_id == task.session_id && current.turn_id == task.turn_id,
+                        "approval.request.conflict"
+                    );
+                    let (canceled, sequence) = service
+                        .finish_task_cancellation(owner.as_ref(), current, note)
+                        .await?;
+                    turns.complete_cancel(&context, &request_id, sequence)?;
+                    Ok::<_, anyhow::Error>(canceled)
+                };
+                finalization.await.inspect_err(|_| context.quarantine())
+            })
+            .await
+            .map_err(|_| anyhow!("task.cancellation_failed"))??
         } else {
             self.finish_task_cancellation(owner.as_ref(), task, note)
                 .await?

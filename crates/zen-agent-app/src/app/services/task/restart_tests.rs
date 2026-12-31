@@ -366,6 +366,123 @@ struct DelayedApprovalRunner {
     finished: Arc<tokio::sync::Notify>,
 }
 
+#[tokio::test]
+async fn restart_policy_task_cancellation_requires_the_active_team_owner() -> Result<()> {
+    use zen_agent_domain::{
+        ActorContext, ApprovalTtlPolicy, ExecutionOrigin, OrgRole, TeamUser, UserId,
+    };
+    use zen_agent_ports::TeamIdentityStorePort;
+
+    let dir = tempfile::tempdir()?;
+    let store = Arc::new(
+        SqliteRuntimeStateStore::connect_v0200_fenced(
+            &dir.path().join("runtime.db"),
+            ApprovalTtlPolicy::new(600, 28_800, 86_400)?,
+        )
+        .await?,
+    );
+    let owner = TeamUser {
+        user_id: UserId(Uuid::new_v4()),
+        display_name: "owner".into(),
+        org_role: OrgRole::Member,
+        enabled: true,
+    };
+    store.create_user(&owner).await?;
+    let actor = ActorContext::from_verified(&owner, ExecutionOrigin::RemoteHttp);
+    let workspace = Arc::new(crate::workspace::WorkspaceService::new(
+        store.clone(),
+        dir.path().join("workspace"),
+    )?);
+    let session = workspace.create_session(&actor, None, None).await?;
+    let app = restart_builder(&dir)
+        .with_team_enforced(true)
+        .with_team_risk_policy_path(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../packaging/policies/team-risk-policy.toml"),
+        )
+        .with_sqlite_runtime_state_store((*store).clone())
+        .with_session_workspace(workspace)
+        .build()
+        .await?;
+    let task = store
+        .create_task(TaskRecord {
+            task_id: TaskId(Uuid::new_v4()),
+            session_id: session.session_id.clone(),
+            turn_id: Uuid::new_v4().to_string(),
+            workspace_id: session.workspace_id.clone(),
+            input_text: "pending".into(),
+            lifecycle_state: TaskLifecycleState::WaitingApproval,
+            created_at: OffsetDateTime::now_utc(),
+            updated_at: OffsetDateTime::now_utc(),
+        })
+        .await?;
+    let id = task.task_id.0.to_string();
+    let turns = &app.architecture().turn_cancellations;
+    let context = turns.register(
+        crate::session::cancellation::TurnKey {
+            session_id: session.session_id.0.to_string(),
+            turn_id: task.turn_id,
+        },
+        id.clone(),
+    )?;
+    assert!(app
+        .task()
+        .cancel_task_for_owner(UserId(Uuid::new_v4()), id.clone(), "reject".into())
+        .await
+        .is_err());
+    assert!(!context.has_terminal_winner());
+    let canceled = app
+        .task()
+        .cancel_task_for_owner(owner.user_id, id, "owner".into())
+        .await?;
+    assert_eq!(canceled.lifecycle_state, "CANCELED");
+    assert!(context.confirmed_cancelled());
+    assert!(turns.active_session_ids().is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn restart_policy_disconnect_after_task_cancel_wins_still_settles_the_turn() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let (app, request) = pending_write(&dir).await?;
+    let service = app.architecture().task_service();
+    let gate = service.before_policy_decision.get_or_init(Default::default);
+    let task_api = app.task();
+    let mut answer = Box::pin(task_api.respond_approval(
+        request.request_id.to_string(),
+        "approve".into(),
+        "confirm".into(),
+    ));
+    tokio::select! {
+        _ = gate.reached.notified() => (),
+        _ = &mut answer => bail!("approval returned before decision"),
+    }
+    let turns = &app.architecture().turn_cancellations;
+    let context = turns
+        .context(&request.session_id.0.to_string(), &request.turn_id)?
+        .unwrap();
+    let mut cancel = Box::pin(task_api.cancel_task(request.task_id.0.to_string(), "cancel".into()));
+    tokio::select! {
+        _ = context.cancelled() => (),
+        _ = &mut cancel => bail!("cancellation skipped approval quiescence"),
+    }
+    drop(cancel);
+    gate.resume.notify_one();
+    assert!(answer.await.is_err());
+    tokio::time::timeout(std::time::Duration::from_secs(5), context.wait_terminal()).await?;
+    assert!(context.confirmed_cancelled());
+    assert!(turns.active_session_ids().is_empty());
+    let task = service
+        .deps
+        .tasks
+        .get_task(&request.task_id)
+        .await?
+        .unwrap();
+    assert_eq!(task.lifecycle_state, TaskLifecycleState::Canceled);
+    assert!(!dir.path().join("workspace/note.txt").exists());
+    Ok(())
+}
+
 #[async_trait::async_trait]
 impl crate::task::service::ApprovedToolContinuationRunner for DelayedApprovalRunner {
     async fn continue_approved_tool_response(
