@@ -2,6 +2,11 @@
 use super::*;
 use crate::session::workflow::llm_compaction_integration::LlmCompactionSummarizer;
 
+pub(super) enum PromptAssemblyMode {
+    Submit { allow_auxiliary_model_calls: bool },
+    Resume,
+}
+
 impl RuntimeArchitecture {
     pub(super) async fn record_submit_skill_context(
         &self,
@@ -168,7 +173,9 @@ impl RuntimeArchitecture {
             channel_evidence,
             pressure_input,
             prompt_context_source_result,
-            allow_auxiliary_model_calls,
+            PromptAssemblyMode::Submit {
+                allow_auxiliary_model_calls,
+            },
         )
         .await
     }
@@ -182,7 +189,7 @@ impl RuntimeArchitecture {
         channel_evidence: Option<ChannelPromptEvidenceSnapshot>,
         pressure_input: PromptPressureInput,
         prompt_context_source_result: anyhow::Result<PromptContextSourceData>,
-        allow_auxiliary_model_calls: bool,
+        mode: PromptAssemblyMode,
     ) -> anyhow::Result<crate::session::context_service::PromptContextSnapshot> {
         let (prompt_context_sources, profile_context_state, profile_context_note) =
             match prompt_context_source_result {
@@ -379,6 +386,12 @@ impl RuntimeArchitecture {
         snapshot.context_planning_seed.policy_source = policy_source;
         snapshot.prompt_trace.context_policy_source = policy_source.canonical_name().to_owned();
         let transcript_model_label = resolved_policy.transcript_summarizer_model.clone();
+        let allow_auxiliary_model_calls = matches!(
+            mode,
+            PromptAssemblyMode::Submit {
+                allow_auxiliary_model_calls: true
+            }
+        );
         let transcript_summarizer = allow_auxiliary_model_calls.then(|| {
             Arc::new(OwnedChatModelLlmCompactionSummarizer::for_owner(
                 self.adapters.chat_model.clone(),
@@ -394,26 +407,31 @@ impl RuntimeArchitecture {
             guard_state,
             replay_baseline_ranges,
             snapshot.replay_events.clone(),
-            Some(self.repos.memory_and_context.context_projections.clone()),
+            matches!(mode, PromptAssemblyMode::Submit { .. })
+                .then(|| self.repos.memory_and_context.context_projections.clone()),
             transcript_summarizer,
             self.options.llm_compaction_breaker_policy.clone(),
             Some("chat_model".to_owned()),
             transcript_model_label,
         )
         .await?;
-        if let Some(guard_state) = applied_reduction.guard_state_update {
-            self.context_guard_store()
-                .upsert_context_guard_state(guard_state)
-                .await?;
-        }
-        if let Some(checkpoint) = applied_reduction.checkpoint_update {
-            self.context_projection_store()
-                .insert_compaction_checkpoint(checkpoint)
-                .await?;
-        }
         snapshot.messages = applied_reduction.messages;
-        self.apply_submit_frontier_rollout(&mut snapshot, allow_auxiliary_model_calls)
-            .await?;
+        // A resumed turn reuses the frozen history. Only a new submission can
+        // advance the durable frontier or store another reduction checkpoint.
+        if let PromptAssemblyMode::Submit { .. } = mode {
+            if let Some(guard_state) = applied_reduction.guard_state_update {
+                self.context_guard_store()
+                    .upsert_context_guard_state(guard_state)
+                    .await?;
+            }
+            if let Some(checkpoint) = applied_reduction.checkpoint_update {
+                self.context_projection_store()
+                    .insert_compaction_checkpoint(checkpoint)
+                    .await?;
+            }
+            self.apply_submit_frontier_rollout(&mut snapshot, allow_auxiliary_model_calls)
+                .await?;
+        }
         snapshot.context_planning_seed =
             crate::session::context_planning::candidate::refresh_seed_for_messages(
                 &snapshot.context_planning_seed,

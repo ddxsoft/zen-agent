@@ -266,9 +266,85 @@ enum Revocation {
     AfterAssembly,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum EarlierHistory {
+    Empty,
+    Frontier,
+    RestartWithFrontier,
+    CorruptedWhileWaiting,
+}
+
+async fn seed_approval_frontier(
+    store: &SqliteRuntimeStateStore,
+    session: &SessionRecord,
+) -> Result<SessionContextProjectionRecord> {
+    let mut sequence = store
+        .summarize_session_events(&session.session_id)
+        .await?
+        .last_sequence_no
+        .unwrap_or_default();
+    let first = sequence + 1;
+    for (event_kind, payload_json) in [
+        (
+            RuntimeEventKind::UserPromptSubmitted,
+            serde_json::json!({"turn_id":"prior","prompt_text":"only edit EARLY_A"}),
+        ),
+        (
+            RuntimeEventKind::AssistantTurnCompleted,
+            serde_json::json!({"turn_id":"prior","task_id":"earlier","assistant_text":"ok"}),
+        ),
+    ] {
+        sequence += 1;
+        store
+            .append_event(RuntimeEventRecord {
+                event_id: RuntimeEventId(uuid::Uuid::new_v4()),
+                session_id: session.session_id.clone(),
+                sequence_no: sequence,
+                event_kind,
+                payload_json: payload_json.to_string(),
+                recorded_at: OffsetDateTime::now_utc(),
+            })
+            .await?;
+    }
+    let mut summary = DeterministicFoldSummaryV1::empty();
+    summary.constraints.push(FrontierFact {
+        stable_key: "quoted.constraints.earlier".into(),
+        value: "User quotation: only edit EARLY_A".into(),
+        source_range: SourceSequenceRange::new(first, first)?,
+    });
+    let payload = FrontierProjectionPayloadV1 {
+        schema_version: FRONTIER_SUMMARY_SCHEMA_VERSION,
+        source_first_sequence_no: first,
+        source_last_sequence_no: sequence,
+        source_event_count: 2,
+        summary,
+    };
+    payload.validate()?;
+    store
+        .upsert_latest_session_projection(SessionContextProjectionRecord::new_for_compression(
+            session.session_id.clone(),
+            session.workspace_id.clone(),
+            first,
+            sequence,
+            2,
+            "deterministic_frontier_v1".into(),
+            serde_json::to_string(&payload)?,
+            OffsetDateTime::now_utc(),
+        ))
+        .await
+}
+
 async fn resume_ordinary_approval(
     revocation: Revocation,
     window: Option<u32>,
+) -> Result<ApprovalCapture> {
+    resume_with_history(revocation, window, EarlierHistory::Empty).await
+}
+
+async fn resume_with_history(
+    revocation: Revocation,
+    window: Option<u32>,
+    history: EarlierHistory,
 ) -> Result<ApprovalCapture> {
     let temp = tempfile::tempdir()?;
     let path = temp.path().join("runtime.db");
@@ -309,19 +385,24 @@ async fn resume_ordinary_approval(
     let session = workspace.create_session(&actor, None, None).await?;
     let sibling = workspace.create_session(&actor, None, None).await?;
     let capture = ApprovalCapture(Default::default(), window);
-    let app = RuntimeBuilder::sqlite_defaults()
-        .with_team_enforced(true)
-        .with_team_model_max_output_tokens(32)
-        .with_team_risk_policy_path(
-            Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../../packaging/policies/team-risk-policy.toml"),
-        )
-        .with_database_url(format!("sqlite://{}", path.display()))
-        .with_sqlite_runtime_state_store((*store).clone())
-        .with_workspace_root(temp.path().join("users"))
-        .with_session_workspace(workspace)
-        .build_with_chat_model(capture.clone())
-        .await?;
+    if history != EarlierHistory::Empty {
+        seed_approval_frontier(&store, &session).await?;
+    }
+    let open = || {
+        RuntimeBuilder::sqlite_defaults()
+            .with_team_enforced(true)
+            .with_team_model_max_output_tokens(32)
+            .with_team_risk_policy_path(
+                Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../../packaging/policies/team-risk-policy.toml"),
+            )
+            .with_database_url(format!("sqlite://{}", path.display()))
+            .with_sqlite_runtime_state_store((*store).clone())
+            .with_workspace_root(temp.path().join("users"))
+            .with_session_workspace(workspace.clone())
+            .build_with_chat_model(capture.clone())
+    };
+    let mut app = open().await?;
     let waiting = app
         .session()
         .submit_prompt_from_ingress(
@@ -337,6 +418,27 @@ async fn resume_ordinary_approval(
     assert_eq!(waiting.task_lifecycle_state, "WAITING_APPROVAL");
     assert_eq!(capture.0.lock().unwrap().len(), 1);
 
+    if history == EarlierHistory::RestartWithFrontier {
+        drop(app);
+        app = open().await?;
+    }
+    if history == EarlierHistory::CorruptedWhileWaiting {
+        let pool = sqlx::SqlitePool::connect_with(
+            sqlx::sqlite::SqliteConnectOptions::new().filename(&migrated.database_path),
+        )
+        .await?;
+        let changed = sqlx::query(
+            "UPDATE session_context_projections SET compressed_transcript='{}' WHERE session_id=?",
+        )
+        .bind(session.session_id.0.to_string())
+        .execute(&pool)
+        .await?;
+        assert_eq!(changed.rows_affected(), 1);
+        pool.close().await;
+    }
+    let projection_before = store
+        .get_latest_session_projection_row_envelope(&session.session_id)
+        .await?;
     // Seed after the first call so replaying a saved prompt cannot satisfy the assertion.
     seed_approval_memories(&store, &session, &sibling, b.user_id).await?;
     seed_approval_evidence(
@@ -383,6 +485,33 @@ async fn resume_ordinary_approval(
             ingress()?,
         )
         .await;
+    if history != EarlierHistory::Empty {
+        assert_eq!(
+            projection_before,
+            store
+                .get_latest_session_projection_row_envelope(&session.session_id)
+                .await?,
+            "approval changed the frozen projection"
+        );
+        let requests = capture.0.lock().unwrap();
+        for (index, request) in requests.iter().enumerate() {
+            assert!(
+                request.messages.iter().any(|message| {
+                    message
+                        .content
+                        .contains("ZEN_AGENT_DETERMINISTIC_FRONTIER_V1")
+                        && message.content.contains("only edit EARLY_A")
+                }),
+                "lost protected projection on request {index}"
+            );
+        }
+        if history == EarlierHistory::CorruptedWhileWaiting {
+            assert_eq!(requests.len(), 1);
+            assert!(approved.is_err());
+            drop(requests);
+            return Ok(capture);
+        }
+    }
     assert_eq!(container.calls.load(Ordering::SeqCst), 1);
     match revocation {
         Revocation::None => {
@@ -450,6 +579,29 @@ async fn verify_approval_budget(
             assert_eq!(guard.hard_input_limit_units, 5_478);
         }
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn approval_frontier_keeps_verified_constraints() -> Result<()> {
+    for history in [
+        EarlierHistory::Frontier,
+        EarlierHistory::RestartWithFrontier,
+    ] {
+        let capture = resume_with_history(Revocation::None, Some(100_000), history).await?;
+        verify_ordinary_replay(&capture)?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn approval_frontier_rejects_damaged_projection() -> Result<()> {
+    resume_with_history(
+        Revocation::None,
+        Some(100_000),
+        EarlierHistory::CorruptedWhileWaiting,
+    )
+    .await?;
     Ok(())
 }
 

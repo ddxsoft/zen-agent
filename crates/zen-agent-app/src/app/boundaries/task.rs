@@ -31,7 +31,7 @@ use crate::{
         cancellation::{TurnExecutionContext, TurnTerminalOutcome},
         context_service::PromptContextSnapshot,
         workflow::{
-            replay::load_legacy_session_prompt_context_read_only,
+            replay::load_read_only_prompt_context_for_frontier_policy,
             submit_prompt::PromptAssemblyTrace,
         },
     },
@@ -428,45 +428,22 @@ impl ApprovedToolContinuationRuntimePort for RuntimeArchitecture {
     ) -> anyhow::Result<PromptContextSnapshot> {
         // Rebuild only pre-turn history. Never checkpoint a partial live turn
         // or include its summary in addition to the verified exchange.
-        let mut prior = load_legacy_session_prompt_context_read_only(
+        let policy = crate::app::frontier_rollout::resolve_frontier_runtime_policy(
+            &self.options,
+            self.frontier_runtime_policy_store(),
+            &session.workspace_id,
+        )
+        .await?;
+        let prior = load_read_only_prompt_context_for_frontier_policy(
+            policy,
             &session.session_id,
             &session.workspace_id,
             &*self.repos.core.runtime_events,
             &*self.repos.memory_and_context.context_projections,
             &ContextCompressionPolicy::for_p4_m2(),
+            Some(prompt_sequence.saturating_sub(1)),
         )
         .await?;
-        if prior
-            .through_sequence_no
-            .is_some_and(|seq| seq >= prompt_sequence)
-        {
-            prior.replay_events = self
-                .repos
-                .core
-                .runtime_events
-                .list_session_events(&session.session_id)
-                .await?;
-            prior.compressed_block = None;
-            prior.through_sequence_no = None;
-            prior.used_persisted_projection = false;
-            prior.projection_source = "none".to_owned();
-            prior.source_first_sequence_no = None;
-            prior.source_last_sequence_no = None;
-            prior.source_event_count = 0;
-            prior.compression_reason = None;
-        }
-        prior
-            .replay_events
-            .retain(|event| event.sequence_no < prompt_sequence);
-        prior.latest_sequence_no = prompt_sequence.saturating_sub(1);
-        if prior
-            .checkpoint_source_range
-            .is_some_and(|(_, last)| last >= prompt_sequence)
-        {
-            prior.checkpoint_block = None;
-            prior.checkpoint_layer = None;
-            prior.checkpoint_source_range = None;
-        }
         self.build_approved_tool_prompt_snapshot(session, task, prior, turn)
             .await
     }

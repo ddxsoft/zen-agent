@@ -76,7 +76,7 @@ impl RuntimeArchitecture {
                 channel,
                 pressure,
                 Ok(sources),
-                false,
+                super::prompt_execution_helpers::PromptAssemblyMode::Resume,
             )
             .await
         };
