@@ -1259,12 +1259,20 @@ async fn retry_keeps_active_tool_batch_without_replaying_tools() -> Result<()> {
 
 #[tokio::test]
 async fn retry_uses_only_authorized_bounded_summaries_and_honors_cancellation() -> Result<()> {
-    for case in ["allowed", "input_budget", "breaker", "timeout", "cancel"] {
+    for case in [
+        "allowed",
+        "input_budget",
+        "breaker",
+        "timeout",
+        "cancel",
+        "denied",
+    ] {
         let db_url = temp_sqlite_database_url("reactive-retry");
         let entered = Arc::new(tokio::sync::Notify::new());
         let model = PromptTooLongThenSuccessChatModel {
             fail_at: 1,
             block_summary: matches!(case, "timeout" | "cancel").then(|| entered.clone()),
+            deny_summary: case == "denied",
             ..Default::default()
         };
         let policy = LlmCompactionPolicy {
@@ -1288,15 +1296,21 @@ async fn retry_uses_only_authorized_bounded_summaries_and_honors_cancellation() 
             .await?;
         let store = SqliteRuntimeStateStore::connect(&db_url).await?;
         let session = SessionId(Uuid::parse_str(&id)?);
-        if case == "breaker" {
-            let now = OffsetDateTime::now_utc();
+        let previous_breaker = if matches!(case, "breaker" | "denied" | "cancel") {
+            let mut now = OffsetDateTime::now_utc();
+            if case != "breaker" {
+                now -= time::Duration::hours(1);
+            }
             let mut breaker = LlmCompactionBreakerRecord::new(session.clone(), true, now);
             breaker.state = LlmCompactionBreakerState::Open;
             breaker.reason = Some(LlmCompactionBreakerReason::ProviderUnavailable);
             breaker.opened_at = Some(now);
             breaker.consecutive_failures = 3;
             store.upsert_llm_compaction_breaker(breaker).await?;
-        }
+            store.get_llm_compaction_breaker(&session).await?
+        } else {
+            None
+        };
         let api = service.session();
         let submit = api.submit_prompt(id.clone(), "current input".to_owned());
         if case == "cancel" {
@@ -1312,6 +1326,14 @@ async fn retry_uses_only_authorized_bounded_summaries_and_honors_cancellation() 
             let (result, cancelled) = tokio::join!(submit, cancel);
             assert!(cancelled?.is_some() && result.is_err());
             assert_eq!(model.requests().len(), 2);
+            assert!(store
+                .get_latest_llm_compaction_attempt(&session)
+                .await?
+                .is_none());
+            assert_eq!(
+                store.get_llm_compaction_breaker(&session).await?,
+                previous_breaker
+            );
             assert!(api
                 .inspect_session(id, 0, 64)
                 .await?
@@ -1330,6 +1352,12 @@ async fn retry_uses_only_authorized_bounded_summaries_and_honors_cancellation() 
             "{case}"
         );
         assert_eq!(attempt.is_some(), sent, "{case}");
+        if case == "denied" {
+            assert_eq!(
+                store.get_llm_compaction_breaker(&session).await?,
+                previous_breaker
+            );
+        }
         assert_eq!(
             requests[2]
                 .messages
@@ -2008,6 +2036,7 @@ struct PromptTooLongThenSuccessChatModel {
     request_tools_first: bool,
     summary_calls: Arc<AtomicUsize>,
     block_summary: Option<Arc<tokio::sync::Notify>>,
+    deny_summary: bool,
 }
 
 impl PromptTooLongThenSuccessChatModel {
@@ -2068,6 +2097,18 @@ impl ChatModelPort for PromptTooLongThenSuccessChatModel {
 
     fn supports_bounded_attempts(&self) -> bool {
         true
+    }
+
+    async fn complete_authorized_bounded_attempt(
+        &self,
+        request: ChatCompletionRequest,
+        attempt: &zen_agent_ports::ModelAttemptContext,
+        cap: u32,
+        authorize: zen_agent_ports::ModelDispatchAuthorization<'_>,
+    ) -> Result<zen_agent_ports::ChatCompletionWithUsage> {
+        anyhow::ensure!(!self.deny_summary, "team.tokens.invalid_output_cap");
+        authorize.await?;
+        self.complete_bounded_attempt(request, attempt, cap).await
     }
 
     async fn complete_bounded_attempt(

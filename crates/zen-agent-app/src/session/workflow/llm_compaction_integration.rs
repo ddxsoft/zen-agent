@@ -1,6 +1,9 @@
 use anyhow::Result;
 use async_trait::async_trait;
-use std::sync::Arc;
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc,
+};
 use time::OffsetDateTime;
 use zen_agent_domain::{
     CompactionCheckpointId, CompressionLayer, LlmCompactionAttemptId, LlmCompactionAttemptRecord,
@@ -216,6 +219,17 @@ fn summary_request(
     Ok((chat, units))
 }
 
+// A refused dispatch or a cancelled turn gives no evidence about provider
+// health. Carry this through the summarizer port without inspecting user text.
+#[derive(Debug)]
+struct NoProviderOutcome;
+
+impl std::fmt::Display for NoProviderOutcome {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("compaction.no_provider_outcome")
+    }
+}
+
 #[async_trait]
 impl LlmCompactionSummarizer for ChatModelLlmCompactionSummarizer<'_> {
     fn context_window_units(&self) -> Option<u32> {
@@ -225,6 +239,32 @@ impl LlmCompactionSummarizer for ChatModelLlmCompactionSummarizer<'_> {
     async fn summarize(
         &self,
         request: CompactionSummarizerRequest,
+    ) -> Result<CompactionSummarizerResult> {
+        let authorized = AtomicBool::new(false);
+        self.summarize_once(request, &authorized)
+            .await
+            .map_err(|error| {
+                // The service may still reject a changed target after authorization.
+                if !authorized.load(Ordering::Relaxed)
+                    || self
+                        .retry
+                        .as_ref()
+                        .is_some_and(|scope| scope.turn.is_cancelled())
+                    || error.to_string() == "subagent.model_route_unavailable"
+                {
+                    error.context(NoProviderOutcome)
+                } else {
+                    error
+                }
+            })
+    }
+}
+
+impl ChatModelLlmCompactionSummarizer<'_> {
+    async fn summarize_once(
+        &self,
+        request: CompactionSummarizerRequest,
+        authorized: &AtomicBool,
     ) -> Result<CompactionSummarizerResult> {
         request.validate()?;
         let route = self.chat_model.primary_route();
@@ -248,7 +288,9 @@ impl LlmCompactionSummarizer for ChatModelLlmCompactionSummarizer<'_> {
                     && route == scope.original.route
                     && attempt.approved_route_fingerprint
                         == scope.original.approved_route_fingerprint
-                    && self.chat_model.supports_bounded_attempts(),
+                    && self.chat_model.supports_bounded_attempts()
+                    && self.chat_model.cancellation_safety()
+                        == zen_agent_ports::ExecutionCancellationSafety::Cooperative,
                 "compaction.route_unavailable"
             );
             attempt.token_task_id = Some(scope.task_id.clone());
@@ -266,7 +308,11 @@ impl LlmCompactionSummarizer for ChatModelLlmCompactionSummarizer<'_> {
                 chat,
                 &attempt,
                 request.max_output_units,
-                authorize,
+                Box::pin(async move {
+                    authorize.await?;
+                    authorized.store(true, Ordering::Relaxed);
+                    Ok(())
+                }),
             );
             tokio::select! {
                 biased;
@@ -275,7 +321,15 @@ impl LlmCompactionSummarizer for ChatModelLlmCompactionSummarizer<'_> {
             }
         } else if self.chat_model.supports_bounded_attempts() {
             self.chat_model
-                .complete_bounded_attempt(chat, &attempt, request.max_output_units)
+                .complete_authorized_bounded_attempt(
+                    chat,
+                    &attempt,
+                    request.max_output_units,
+                    Box::pin(async move {
+                        authorized.store(true, Ordering::Relaxed);
+                        Ok(())
+                    }),
+                )
                 .await?
         } else {
             // Older custom models only implement the original completion port.
@@ -283,6 +337,7 @@ impl LlmCompactionSummarizer for ChatModelLlmCompactionSummarizer<'_> {
                 request.layer != CompressionLayer::ReactiveRetryCompaction,
                 "compaction.bounded_provider_required"
             );
+            authorized.store(true, Ordering::Relaxed);
             self.chat_model
                 .complete_attempt_with_usage(chat, &attempt)
                 .await?
@@ -425,9 +480,13 @@ where
         input.session_id.clone(),
         input.now,
     )?;
-    store
-        .upsert_llm_compaction_breaker(plan.breaker.clone())
-        .await?;
+    // Only an actual half-open probe needs to reserve the breaker before I/O.
+    // A closed breaker can wait until there is a provider outcome.
+    if plan.disposition == LlmCompactionAttemptDisposition::ProbeHalfOpen {
+        store
+            .upsert_llm_compaction_breaker(plan.breaker.clone())
+            .await?;
+    }
 
     if matches!(
         plan.disposition,
@@ -444,6 +503,21 @@ where
 
     let mut result = match summarizer.summarize(input.summarizer_request.clone()).await {
         Ok(result) => result,
+        Err(error) if error.is::<NoProviderOutcome>() => {
+            if plan.disposition == LlmCompactionAttemptDisposition::ProbeHalfOpen {
+                if let Some(previous) = current {
+                    if store
+                        .get_llm_compaction_breaker(&input.session_id)
+                        .await?
+                        .as_ref()
+                        == Some(&plan.breaker)
+                    {
+                        store.upsert_llm_compaction_breaker(previous).await?;
+                    }
+                }
+            }
+            return Ok(deterministic_output(input.deterministic_summary_text));
+        }
         Err(_) => fallback_result(
             &input.summarizer_request,
             estimated_input,
