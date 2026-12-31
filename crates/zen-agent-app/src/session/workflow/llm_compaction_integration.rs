@@ -216,7 +216,13 @@ where
     input.breaker_policy.validate()?;
     input.summarizer_request.validate()?;
 
-    if !input.policy.enabled {
+    // Previously persisted checkpoint metadata can predate today's checks.
+    // Screen the exact joined source before recording any provider attempt.
+    if !input.policy.enabled
+        || crate::session::workflow::frontier::contains_secret_like(
+            &input.summarizer_request.source_summaries.join("\n"),
+        )
+    {
         return Ok(deterministic_output(input.deterministic_summary_text));
     }
 

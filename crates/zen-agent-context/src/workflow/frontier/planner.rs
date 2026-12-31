@@ -69,6 +69,28 @@ pub fn plan_frontier(input: FrontierPlanInput<'_>) -> Result<FrontierPlanDecisio
 pub fn plan_frontier_with_rebuild_context(
     input: FrontierPlanInput<'_>,
 ) -> Result<FrontierPlanWithRebuildContext> {
+    plan_with_replay(input, None)
+}
+
+/// Production projects only the prefix chosen by the same planner that will
+/// validate the draft. Keep those exact seeds for the optional renderer.
+#[doc(hidden)]
+pub fn plan_frontier_from_replay(
+    input: FrontierPlanInput<'_>,
+    events: &[zen_agent_domain::RuntimeEventRecord],
+) -> Result<(FrontierPlanWithRebuildContext, Vec<FrontierFactSeed>)> {
+    let mut seeds = Vec::new();
+    let planned = plan_with_replay(input, Some((events, &mut seeds)))?;
+    Ok((planned, seeds))
+}
+
+fn plan_with_replay(
+    input: FrontierPlanInput<'_>,
+    replay: Option<(
+        &[zen_agent_domain::RuntimeEventRecord],
+        &mut Vec<FrontierFactSeed>,
+    )>,
+) -> Result<FrontierPlanWithRebuildContext> {
     if input.base.validate().is_err() {
         return Ok(without_rebuild(FrontierPlanDecision::Terminal {
             reason: FrontierTerminalReason::InvalidBaseIdentity,
@@ -124,8 +146,14 @@ pub fn plan_frontier_with_rebuild_context(
         }
     };
 
-    let facts = input
-        .fact_seeds
+    let seeds = if let Some((events, seeds)) = replay {
+        *seeds = super::project_semantic_fact_seeds(events, selected.selected_range)?;
+        validate_fact_alignment(input.frames, seeds)?;
+        seeds.as_slice()
+    } else {
+        input.fact_seeds
+    };
+    let facts = seeds
         .iter()
         .filter(|fact| {
             fact.source_range.start >= selected.selected_range.start
@@ -319,13 +347,16 @@ fn validate_input_alignment(input: &FrontierPlanInput<'_>) -> Result<()> {
             return Err(anyhow!("frontier frame message span out of bounds"));
         }
     }
-    for fact in input.fact_seeds {
+    validate_fact_alignment(input.frames, input.fact_seeds)
+}
+
+fn validate_fact_alignment(frames: &[ReplayFrame], seeds: &[FrontierFactSeed]) -> Result<()> {
+    for fact in seeds {
         fact.validate()?;
-        if !fact_range_is_contiguously_durable(input.frames, fact.source_range) {
+        if !fact_range_is_contiguously_durable(frames, fact.source_range) {
             return Err(anyhow!("frontier fact coverage is not durable"));
         }
     }
-    let _ = input.context_policy;
     Ok(())
 }
 
@@ -500,6 +531,68 @@ mod tests {
             context_policy: &context_policy,
             frontier_policy: FrontierPlanningPolicy::v0191_default(),
         })
+    }
+
+    #[test]
+    fn low_pressure_returns_before_projecting_unsafe_replay_facts() -> Result<()> {
+        let session_id = SessionId(Uuid::from_u128(1));
+        let events = [zen_agent_domain::RuntimeEventRecord {
+            event_id: zen_agent_domain::RuntimeEventId(Uuid::from_u128(2)),
+            session_id: session_id.clone(),
+            sequence_no: 1,
+            event_kind: zen_agent_domain::RuntimeEventKind::UserPromptSubmitted,
+            payload_json: serde_json::json!({"prompt_text": "never log password=synthetic"})
+                .to_string(),
+            recorded_at: time::OffsetDateTime::UNIX_EPOCH,
+        }];
+        let before_request = ChatCompletionRequest {
+            messages: vec![
+                ModelMessage::user("never log password=synthetic"),
+                ModelMessage::user("next"),
+            ],
+            tools: Vec::new(),
+        };
+        let mut frames = [frame(1, 1, 0, 1, ReplayProtection::Foldable)?];
+        let envelope = envelope();
+        let context_policy = ContextBudgetPolicy::legacy_default();
+        let plan = |frames: &[ReplayFrame]| {
+            super::plan_frontier_from_replay(
+                FrontierPlanInput {
+                    base: FrontierBaseIdentity::Absent {
+                        session_id: session_id.clone(),
+                        workspace_id: "workspace".to_owned(),
+                        bootstrap_start_sequence_no: 1,
+                    },
+                    projection: FrontierProjectionInput::Absent,
+                    frames,
+                    messages: &before_request.messages,
+                    fact_seeds: &[],
+                    before_request: &before_request,
+                    envelope: &envelope,
+                    context_policy: &context_policy,
+                    frontier_policy: FrontierPlanningPolicy::v0191_default(),
+                },
+                &events,
+            )
+        };
+        let (planned, seeds) = plan(&frames)?;
+        assert!(matches!(
+            planned.decision,
+            FrontierPlanDecision::Skipped {
+                reason: zen_agent_domain::FrontierSkipReason::NotTriggered,
+                ..
+            }
+        ));
+        assert!(seeds.is_empty());
+        frames[0].estimated_units = 301;
+        let error = plan(&frames)
+            .err()
+            .expect("pressure must trigger projection");
+        assert_eq!(
+            error.downcast_ref::<super::super::SemanticFactProjectionError>(),
+            Some(&super::super::SemanticFactProjectionError::UnsafeConstraint)
+        );
+        Ok(())
     }
 
     #[test]

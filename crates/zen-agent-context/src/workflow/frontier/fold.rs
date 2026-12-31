@@ -385,25 +385,64 @@ fn normalize_text(value: &str) -> String {
         .join(" ")
 }
 
-pub(super) fn contains_secret_like(value: &str) -> bool {
+#[doc(hidden)]
+pub fn contains_secret_like(value: &str) -> bool {
     let lower = value.to_ascii_lowercase();
+    if lower.contains("begin private key")
+        || lower.match_indices("sk-").any(|(offset, _)| {
+            // A key can follow quotes, punctuation or CJK text, but the
+            // final letters in an identifier like task-runner are not a key.
+            !lower[..offset].ends_with(|c: char| c.is_ascii_alphanumeric())
+        })
+    {
+        return true;
+    }
     [
-        "authorization:",
-        "bearer ",
+        "authorization",
+        "bearer",
         "api_key",
         "api-key",
-        "secret=",
-        "token=",
-        "password",
+        "apikey",
         "client_secret",
+        "clientsecret",
+        "secret",
+        "token",
+        "password",
         "private_key",
-        "begin private key",
-        "cookie:",
-        "set-cookie:",
-        "sk-",
+        "private-key",
+        "privatekey",
+        "private key", // Also catches algorithm-specific PEM headers ending in KEY-----.
+        "cookie",
     ]
     .iter()
-    .any(|marker| lower.contains(marker))
+    .any(|marker| {
+        lower.match_indices(marker).any(|(offset, _)| {
+            let suffix = &lower[offset + marker.len()..];
+            if *marker == "token" && token_is_ordinary_word(&lower[..offset], suffix) {
+                return false;
+            }
+            // Accept a field mention only when the remaining text cannot
+            // supply a value. In particular, do not skip past a separator
+            // or treat a newline as the end of a potential assignment.
+            let suffix = suffix
+                .trim_matches(|c: char| c.is_whitespace() || "\"'`\\”’)]}.。,，;；!！".contains(c));
+            !matches!(suffix, "" | "field" | "字段" | "in logs" | "field in logs")
+        })
+    })
+}
+
+fn token_is_ordinary_word(before: &str, suffix: &str) -> bool {
+    let rest =
+        suffix.trim_start_matches(|c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '.'));
+    let ending = suffix[..suffix.len() - rest.len()].trim_end_matches('.');
+    let count = ending == "s" && before.trim_end().ends_with(|c: char| c.is_ascii_digit());
+    let tokenizer = ending == "izer" || ending.starts_with("izer.");
+    // Quoted field names followed by a separator are always suspect, even
+    // when the name could otherwise denote a count or a source file.
+    (count || tokenizer)
+        && !rest
+            .trim_start_matches(|c: char| c.is_whitespace() || "\"'`\\”’".contains(c))
+            .starts_with(['=', ':', '：'])
 }
 
 fn is_payload_shaped(value: &str) -> bool {

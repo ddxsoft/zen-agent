@@ -405,6 +405,13 @@ pub(crate) async fn reduce_with_guard_linked_pipeline(
             ReductionSkipReason::DisabledByPolicy,
             event_range.clone(),
         )
+    } else if crate::session::workflow::frontier::transcript_has_constraint(&state.messages) {
+        skipped_execution(
+            ReductionStageId::DeterministicAutocompact,
+            state.messages.clone(),
+            ReductionSkipReason::NoEligibleInput,
+            event_range.clone(),
+        )
     } else if event_range.as_ref().is_some_and(|range| {
         is_range_covered_by_replay_baseline(
             &state.covered_source_ranges,

@@ -613,7 +613,29 @@ where
 
     let prior_events = load_events().await?;
     let transcript_items = project_transcript(&prior_events)?;
-    let decision = compress_transcript_for_context(&transcript_items, policy);
+    // Legacy and Shadow construct a verbatim transcript prefix before any
+    // Frontier decision. Check the original items before choosing a durable
+    // cursor. A truncated user constraint cannot stand in for the original.
+    let head_len = transcript_items.len().saturating_sub(policy.tail_items);
+    let decision = if transcript_items
+        .iter()
+        .any(|item| super::frontier::contains_secret_like(&item.text))
+        || transcript_items[..head_len].iter().any(|item| {
+            item.role == TranscriptItemRole::User
+                && item.text.chars().count() > policy.max_chars_per_item
+                && super::frontier::is_constraint_quote(&item.text)
+        }) {
+        zen_agent_core::ContextCompressionDecision {
+            compressed_block: None,
+            through_sequence_no: None,
+            source_first_sequence_no: None,
+            source_event_count: 0,
+            compression_reason: None,
+            tail_items: transcript_items,
+        }
+    } else {
+        compress_transcript_for_context(&transcript_items, policy)
+    };
     let latest_sequence_no = prior_events
         .iter()
         .map(|event| event.sequence_no)

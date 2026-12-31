@@ -25,9 +25,12 @@ use crate::session::{
     workflow::{
         bounded_frontier::{
             run_mode_aware_frontier, select_frontier_messages, FrontierCandidateRegistry,
-            FrontierOwnedPlanInput, ValidatedFrontierCandidate,
+            ValidatedFrontierCandidate,
         },
-        frontier::{materialize_frontier_candidate, plan_frontier_with_rebuild_context},
+        frontier::{
+            materialize_frontier_candidate, plan_frontier_from_replay, FrontierPlanInput,
+            SemanticFactProjectionError,
+        },
         frontier_commit::{FrontierCommitAttempt, FrontierConflictRecomputeStep},
         replay::SessionPromptContext,
         replay_projection::{ReplayProjectionDecodeStatus, ReplayProjectionPayload},
@@ -235,35 +238,41 @@ pub(crate) async fn apply_frontier_rollout_to_messages(
         protection: ReplayProtection::Foldable,
         message_span: Some(MessageIndexSpan::new(1, protected_start)?),
     }];
-    let facts = crate::session::workflow::frontier::project_semantic_fact_seeds(
-        &session_context.replay_events,
-        durable_range,
-    )
-    .map_err(|error| anyhow!(error))?;
     let before_request = ChatCompletionRequest {
         messages: messages.clone(),
         tools: Vec::new(),
     };
-    let plan = FrontierOwnedPlanInput {
+    let plan = FrontierPlanInput {
         base,
         projection,
-        frames,
-        messages: messages.clone(),
-        fact_seeds: facts,
-        before_request,
-        envelope,
-        context_policy: context_policy.clone(),
+        frames: &frames,
+        messages,
+        fact_seeds: &[],
+        before_request: &before_request,
+        envelope: &envelope,
+        context_policy,
         frontier_policy: FrontierPlanningPolicy::v0191_default(),
+    };
+    let (planned, facts) = match plan_frontier_from_replay(plan, &session_context.replay_events) {
+        Ok(planned) => planned,
+        Err(error)
+            if error.downcast_ref::<SemanticFactProjectionError>()
+                == Some(&SemanticFactProjectionError::UnsafeConstraint) =>
+        {
+            // Reject only this candidate. The unmodified replay remains
+            // required at the provider boundary, with no renderer or CAS.
+            return Ok(());
+        }
+        Err(error) => return Err(error),
+    };
+    let zen_agent_domain::FrontierPlanDecision::Candidate(deterministic) = planned.decision else {
+        tracing::debug!(decision = ?planned.decision, "frontier planning did not produce a candidate");
+        return Ok(());
     };
     let identity = FrontierMaterializationIdentity {
         projection_id: SessionContextProjectionId(Uuid::new_v4()),
         checkpoint_id: CompactionCheckpointId(Uuid::new_v4()),
         observed_at: OffsetDateTime::now_utc(),
-    };
-    let planned = plan_frontier_with_rebuild_context(plan.borrowed())?;
-    let zen_agent_domain::FrontierPlanDecision::Candidate(deterministic) = planned.decision else {
-        tracing::debug!(decision = ?planned.decision, "frontier planning did not produce a candidate");
-        return Ok(());
     };
     let mut draft = deterministic.clone();
     if resolved.effective_mode == FrontierRuntimeMode::Bounded {
@@ -281,7 +290,7 @@ pub(crate) async fn apply_frontier_rollout_to_messages(
             invocation_id,
             rebuild,
             deterministic,
-            &plan.fact_seeds,
+            &facts,
             &mut registry,
             semantic.token_owner,
         )

@@ -127,7 +127,15 @@ fn frontier_tail_candidates(
             })
         });
     let mut candidates = candidates_from_messages(messages, estimator);
-    if has_frontier {
+    // A sensitive constraint leaves the original replay in place, without the
+    // projection marker. It needs the same all-or-nothing protection.
+    if has_frontier
+        || candidates.iter().any(|candidate| {
+            candidate.source == ContextSourceKind::Replay
+                && candidate.required
+                && crate::workflow::frontier::contains_secret_like(&candidate.content)
+        })
+    {
         for candidate in &mut candidates {
             if candidate.source == ContextSourceKind::Replay {
                 candidate.required = true;
@@ -330,12 +338,20 @@ pub(crate) fn candidates_from_messages(
                     ContextTrimStrategy::RejectIfOversized,
                 )
             } else {
+                // A fold may also fail for size or coverage. Keep every explicit
+                // instruction intact while allowing unrelated history to trim.
+                let constraint = message.role == ModelMessageRole::User
+                    && crate::workflow::frontier::is_constraint_quote(&message.content);
                 (
                     ContextSourceKind::Replay,
                     "message:replay:",
                     ContextSectionPriority::Low,
-                    false,
-                    ContextTrimStrategy::OldestFrameFirst,
+                    constraint,
+                    if constraint {
+                        ContextTrimStrategy::RejectIfOversized
+                    } else {
+                        ContextTrimStrategy::OldestFrameFirst
+                    },
                 )
             };
             let source_item_id = format!("message-index:{index:06}");
@@ -664,6 +680,60 @@ mod v024_t12_frontier_tail_tests {
             ),
             "the final planner must reject instead of separating retained user/assistant turns"
         );
+    }
+
+    #[test]
+    fn rejected_constraint_keeps_the_whole_replay_after_provider_refresh() {
+        let messages = vec![
+            ModelMessage::user("only use token = PRIVATE_SENTINEL"),
+            ModelMessage::assistant("prior response ".repeat(32)),
+            ModelMessage::user("another question"),
+            ModelMessage::assistant("answer"),
+            ModelMessage::user("follow-up"),
+        ];
+        let seed = seed_from_prompt_sections_and_messages(
+            &[],
+            &messages,
+            &ContextBudgetPolicy::default(),
+            &CharFallbackContextUnitEstimator,
+        );
+        assert_atomic(refresh_seed_for_messages(
+            &seed,
+            &messages,
+            &CharFallbackContextUnitEstimator,
+        ));
+    }
+
+    #[test]
+    fn ordinary_constraint_is_required_but_unrelated_replay_can_be_removed() {
+        let messages = vec![
+            ModelMessage::user("background ".repeat(256)),
+            ModelMessage::assistant("unrelated answer"),
+            ModelMessage::user("only change src/alpha.rs"),
+            ModelMessage::assistant("acknowledged"),
+            ModelMessage::user("follow-up"),
+        ];
+        let seed = seed_from_prompt_sections_and_messages(
+            &[],
+            &messages,
+            &ContextBudgetPolicy::default(),
+            &CharFallbackContextUnitEstimator,
+        );
+        let refreshed =
+            refresh_seed_for_messages(&seed, &messages, &CharFallbackContextUnitEstimator);
+        for seed in [seed, refreshed] {
+            assert!(!seed.candidates[0].required && !seed.candidates[1].required);
+            assert!(seed.candidates[2].required);
+            assert_eq!(
+                seed.candidates[2].trim_strategy,
+                ContextTrimStrategy::RejectIfOversized
+            );
+            let units = seed.candidates[2..].iter().map(|c| c.estimated_units).sum();
+            let planned = plan(&seed, units).unwrap();
+            let request = render_context_plan(&planned, &seed.tail_messages, &[]).unwrap();
+            assert!(request.messages.contains(&messages[2]));
+            assert!(!request.messages.contains(&messages[0]));
+        }
     }
 
     #[test]

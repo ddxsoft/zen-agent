@@ -22,11 +22,45 @@ struct CaptureModel {
     requests: Arc<Mutex<Vec<Value>>>,
     raw_requests: Arc<Mutex<Vec<ChatCompletionRequest>>>,
     seed_sent: Arc<AtomicBool>,
+    auxiliary: Arc<Mutex<Vec<ChatCompletionRequest>>>,
+    reply_padding: usize,
+}
+
+#[async_trait]
+impl zen_agent_ports::SemanticRendererPort for CaptureModel {
+    fn route(&self) -> zen_agent_ports::ModelRouteDescriptor {
+        semantic_support::route()
+    }
+
+    async fn render(
+        &self,
+        request: ChatCompletionRequest,
+        _route: &zen_agent_domain::SemanticRouteIdentity,
+        _attempt: &zen_agent_ports::ModelAttemptContext,
+    ) -> Result<zen_agent_ports::SemanticRenderPortResult> {
+        self.auxiliary.lock().unwrap().push(request);
+        Ok(zen_agent_ports::SemanticRenderPortResult {
+            outcome: zen_agent_ports::SemanticRenderPortOutcome::InvalidSchema,
+            usage: None,
+            latency_micros: 1,
+        })
+    }
 }
 
 #[async_trait]
 impl ChatModelPort for CaptureModel {
     async fn complete(&self, request: ChatCompletionRequest) -> Result<ChatCompletionResult> {
+        if request.messages.first().is_some_and(|m| {
+            m.content
+                .starts_with("Summarize only the provided bounded context.")
+        }) {
+            self.auxiliary.lock().unwrap().push(request);
+            return Ok(ChatCompletionResult {
+                outcome: ChatCompletionOutcome::FinalAssistantMessage {
+                    assistant_message: ModelMessage::assistant("synthetic summary"),
+                },
+            });
+        }
         self.raw_requests.lock().unwrap().push(request.clone());
         let seed = request
             .messages
@@ -46,7 +80,10 @@ impl ChatModelPort for CaptureModel {
             }
         } else {
             ChatCompletionOutcome::FinalAssistantMessage {
-                assistant_message: ModelMessage::assistant("synthetic ack"),
+                assistant_message: ModelMessage::assistant(format!(
+                    "synthetic ack{}",
+                    "x".repeat(self.reply_padding)
+                )),
             }
         };
         Ok(ChatCompletionResult { outcome })
@@ -151,6 +188,441 @@ fn assert_retention(model: &CaptureModel, before: usize, state: &str, history: &
         history.contains(RULE) && history.contains(FACT),
         "original history survives all modes"
     );
+}
+
+impl CaptureModel {
+    fn with_padding(reply_padding: usize) -> Self {
+        Self {
+            reply_padding,
+            ..Default::default()
+        }
+    }
+
+    fn last_request_contains(&self, marker: &str) -> bool {
+        let requests = self.raw_requests.lock().unwrap();
+        requests
+            .last()
+            .unwrap()
+            .messages
+            .iter()
+            .any(|m| m.content.contains(marker))
+    }
+
+    fn auxiliary_contains(&self, marker: &str) -> bool {
+        let requests = self.auxiliary.lock().unwrap();
+        requests
+            .iter()
+            .flat_map(|r| &r.messages)
+            .any(|m| m.content.contains(marker))
+    }
+}
+
+async fn submit_completed(
+    app: &zen_agent_app::ZenAgentApp,
+    sid: &SessionId,
+    text: &str,
+) -> Result<()> {
+    let turn = app
+        .session()
+        .submit_prompt(sid.0.to_string(), text.into())
+        .await?;
+    assert_eq!(turn.task_lifecycle_state, "COMPLETED");
+    Ok(())
+}
+
+async fn constraint_store() -> Result<(tempfile::TempDir, SqliteRuntimeStateStore)> {
+    let dir = tempfile::tempdir()?;
+    let store = SqliteRuntimeStateStore::connect_v0200_fenced(
+        &dir.path().join("state.db"),
+        ApprovalTtlPolicy::new(600, 28_800, 86_400)?,
+    )
+    .await?;
+    Ok((dir, store))
+}
+
+fn transcript_policy() -> zen_agent_domain::ContextReductionPolicy {
+    zen_agent_domain::ContextReductionPolicy {
+        new_reduction_stages_enabled: true,
+        compaction_trigger_percent: 1,
+        transcript_llm_autocompact_enabled: true,
+        transcript_summarizer_threshold_tokens: 1,
+        transcript_summarizer_max_payload_tokens: 2_048,
+        ..Default::default()
+    }
+}
+
+fn legacy_summary_policy() -> zen_agent_domain::LlmCompactionPolicy {
+    zen_agent_domain::LlmCompactionPolicy {
+        enabled: true,
+        mode: zen_agent_domain::LlmCompactionMode::LlmAssisted,
+        min_pressure_state: "OK".into(),
+        ..Default::default()
+    }
+}
+
+async fn constraint_scene(
+    dir: &std::path::Path,
+    store: SqliteRuntimeStateStore,
+    model: CaptureModel,
+    max: u32,
+    reduction: zen_agent_domain::ContextReductionPolicy,
+) -> Result<zen_agent_app::ZenAgentApp> {
+    let mut config = semantic_support::config(false);
+    config.workspace_allowlist = vec!["default".into()];
+    RuntimeBuilder::sqlite_defaults()
+        .with_database_url(
+            format!("sqlite://{}", dir.join("state.db").display()).replace('\\', "/"),
+        )
+        .with_sqlite_runtime_state_store(store)
+        .with_workspace_root(dir.join("workspace"))
+        .with_context_budget_policy(ContextBudgetPolicy {
+            max_context_units: Some(max),
+            ..Default::default()
+        })
+        .with_context_reduction_policy(reduction)
+        .with_frontier_release_default(zen_agent_domain::FrontierRuntimeMode::Bounded)
+        .with_semantic_fold_runtime_config(config)
+        .with_semantic_renderer(Arc::new(model.clone()))
+        .build_with_chat_model(model)
+        .await
+}
+
+#[test]
+fn ordinary_constraint_survives_followup() -> Result<()> {
+    in_runtime(|| async {
+        for padding in [0, 12_000] {
+            for (constraint, unsafe_input) in [
+                ("不要在日志中输出 password", false),
+                ("only change task-runner.rs", false),
+                ("never log password = PRIVATE_SENTINEL", true),
+            ] {
+                let (dir, store) = constraint_store().await?;
+                let model = CaptureModel::with_padding(padding);
+                let app = constraint_scene(
+                    dir.path(),
+                    store.clone(),
+                    model.clone(),
+                    9_000,
+                    Default::default(),
+                )
+                .await?;
+                let session = app.session().start_session().await?;
+                let sid = SessionId(uuid::Uuid::parse_str(&session.session_id)?);
+                submit_completed(&app, &sid, constraint).await?;
+                let before = store.get_latest_session_projection(&sid).await?;
+                let followup = if padding > 0 && unsafe_input {
+                    "SEED_TOOL_P314"
+                } else {
+                    RECENT
+                };
+                let second_state = app
+                    .session()
+                    .submit_prompt(session.session_id.clone(), followup.into())
+                    .await
+                    .map(|result| result.task_lifecycle_state)
+                    .unwrap_or_else(|_| "ERROR".to_owned());
+                assert_eq!(
+                    second_state, "COMPLETED",
+                    "sensitive {unsafe_input}, padding {padding}"
+                );
+                let after = store.get_latest_session_projection(&sid).await?;
+                if padding > 0 && !unsafe_input {
+                    let projection = after.expect("safe pressure case must commit");
+                    assert!(projection.compressed_transcript.contains(constraint));
+                } else {
+                    assert_eq!(
+                        after.as_ref().map(|p| p.through_sequence_no),
+                        before.as_ref().map(|p| p.through_sequence_no)
+                    );
+                    assert!(store
+                        .get_latest_compaction_checkpoint(&sid)
+                        .await?
+                        .is_none());
+                    assert!(store.get_frontier_store_breaker(&sid).await?.is_none());
+                }
+                assert!(model.auxiliary.lock().unwrap().is_empty());
+                let requests = model.raw_requests.lock().unwrap();
+                let request = requests.last().unwrap();
+                assert!(request
+                    .messages
+                    .iter()
+                    .any(|m| m.content.contains(constraint)));
+                assert!(request
+                    .messages
+                    .iter()
+                    .any(|m| m.content.contains(followup)));
+                if unsafe_input && padding > 0 {
+                    assert_eq!(requests.len(), 3);
+                    assert!(request.messages.iter().any(|m| m.content.contains(FACT)));
+                    assert!(request.messages.iter().any(|m| m.content.len() > padding));
+                }
+            }
+        }
+        Ok(())
+    })
+}
+
+#[test]
+fn rejected_constraint_exhausts_a_tiny_budget_without_advancing_replay() -> Result<()> {
+    in_runtime(|| async {
+        let oversized = format!("only change src/alpha.rs {} end-marker", "x".repeat(14_000));
+        let sensitive = "only use token = PRIVATE_SENTINEL";
+        for (existing, rule, initial_limit) in [
+            (false, sensitive, 9_000),
+            (true, sensitive, 9_000),
+            (false, oversized.as_str(), 16_000),
+        ] {
+            let (dir, store) = constraint_store().await?;
+            let model = CaptureModel::with_padding(12_000);
+            let app = constraint_scene(
+                dir.path(),
+                store.clone(),
+                model.clone(),
+                initial_limit,
+                Default::default(),
+            )
+            .await?;
+            let session = app.session().start_session().await?;
+            let sid = SessionId(uuid::Uuid::parse_str(&session.session_id)?);
+            if existing {
+                submit_completed(&app, &sid, "only change task-runner.rs").await?;
+            }
+            submit_completed(&app, &sid, rule).await?;
+            let before = store.get_latest_session_projection(&sid).await?;
+            let checkpoint = store.get_latest_compaction_checkpoint(&sid).await?;
+            assert_eq!(before.is_some(), existing);
+            assert_eq!(checkpoint.is_some(), existing);
+            drop(app);
+            let app = constraint_scene(
+                dir.path(),
+                store.clone(),
+                model.clone(),
+                2_600,
+                Default::default(),
+            )
+            .await?;
+            let result = app
+                .session()
+                .submit_prompt(session.session_id.clone(), RECENT.into())
+                .await;
+            assert!(!result.is_ok_and(|turn| turn.task_lifecycle_state == "COMPLETED"));
+            let events = app
+                .session()
+                .list_runtime_events_after(session.session_id, 0)
+                .await?;
+            let rejected = events
+                .iter()
+                .rev()
+                .find(|e| e.event_kind == "ContextFinalGuardEvaluated")
+                .expect("a blocked final guard must be recorded");
+            let guard: zen_agent_domain::ContextFinalGuardEvaluatedPayload =
+                serde_json::from_str(&rejected.payload_json)?;
+            assert_eq!(guard.state, "context_exhausted");
+            assert!(!guard.provider_call_allowed);
+            assert!(events
+                .iter()
+                .filter(|e| e.event_kind != "UserPromptSubmitted")
+                .all(|e| !e.payload_json.contains("PRIVATE_SENTINEL")));
+            assert_eq!(
+                model.raw_requests.lock().unwrap().len(),
+                1 + usize::from(existing)
+            );
+            assert!(model.auxiliary.lock().unwrap().is_empty());
+            assert!(store.get_latest_session_projection(&sid).await? == before);
+            assert!(store.get_latest_compaction_checkpoint(&sid).await? == checkpoint);
+        }
+        Ok(())
+    })
+}
+
+#[test]
+fn transcript_summarizer_cannot_bypass_a_rejected_constraint() -> Result<()> {
+    in_runtime(|| async {
+        const CONTROL: &str = "current_task_goal: maintain the synthetic fixture";
+        const SENSITIVE: &str = "current_task_goal: never log token = PRIVATE_SENTINEL";
+        for (input, deterministic) in [
+            (CONTROL, false),
+            ("only change task-runner.rs", false),
+            (SENSITIVE, false),
+            ("不要在日志中输出 password", true),
+        ] {
+            let (dir, store) = constraint_store().await?;
+            let model = CaptureModel::with_padding(12_000);
+            let mut reduction = transcript_policy();
+            reduction.deterministic_autocompact_enabled = deterministic;
+            let app = constraint_scene(dir.path(), store.clone(), model.clone(), 9_000, reduction)
+                .await?;
+            let session = app.session().start_session().await?;
+            let sid = SessionId(uuid::Uuid::parse_str(&session.session_id)?);
+            submit_completed(&app, &sid, input).await?;
+            let guard_before = app.get_context_guard_state_for_test(sid.clone()).await?;
+            submit_completed(&app, &sid, RECENT).await?;
+            if input == SENSITIVE {
+                assert!(store.get_latest_session_projection(&sid).await?.is_none());
+                assert!(store
+                    .get_latest_compaction_checkpoint(&sid)
+                    .await?
+                    .is_none());
+                assert!(model.last_request_contains(input));
+                assert!(!model.auxiliary_contains("PRIVATE_SENTINEL"));
+                let guard_after = app.get_context_guard_state_for_test(sid.clone()).await?;
+                assert_eq!(
+                    guard_after.map(|g| g.consecutive_compaction_failures),
+                    guard_before.map(|g| g.consecutive_compaction_failures)
+                );
+            } else if input != CONTROL {
+                assert!(
+                    model.last_request_contains(input),
+                    "prior rule was discarded"
+                );
+                assert!(store
+                    .get_latest_session_projection(&sid)
+                    .await?
+                    .is_some_and(|p| p.compressed_transcript.contains(input)));
+            } else {
+                assert!(model.auxiliary_contains("maintain the synthetic fixture"));
+            }
+        }
+        Ok(())
+    })
+}
+
+#[test]
+fn transcript_summarizer_preserves_the_active_tool_chain_with_a_sensitive_rule() -> Result<()> {
+    in_runtime(|| async {
+        let (dir, store) = constraint_store().await?;
+        let model = CaptureModel::default();
+        let reduction = transcript_policy();
+        let app =
+            constraint_scene(dir.path(), store.clone(), model.clone(), 9_000, reduction).await?;
+        let session = app.session().start_session().await?;
+        let sid = SessionId(uuid::Uuid::parse_str(&session.session_id)?);
+        let text = "SEED_TOOL_P314 never log token: PRIVATE_SENTINEL";
+        submit_completed(&app, &sid, text).await?;
+        assert!(store.get_latest_session_projection(&sid).await?.is_none());
+        assert!(model.auxiliary.lock().unwrap().is_empty());
+        let requests = model.raw_requests.lock().unwrap();
+        assert_eq!(requests.len(), 2);
+        let messages = &requests.last().unwrap().messages;
+        assert!(messages.iter().any(|m| m.content == text));
+        assert!(messages.iter().any(|m| !m.tool_calls.is_empty()));
+        assert!(messages
+            .iter()
+            .any(|m| m.role == ModelMessageRole::Tool && m.content.contains(FACT)));
+        Ok(())
+    })
+}
+
+#[test]
+fn legacy_and_shadow_keep_unsafe_constraints_out_of_checkpoints_and_summaries() -> Result<()> {
+    in_runtime(|| async {
+        for mode in [Mode::Legacy, Mode::Shadow] {
+            let (dir, store) = constraint_store().await?;
+            let model = CaptureModel::default();
+            let app = build_scene(dir.path(), store.clone(), model.clone(), mode, None)
+                .await?
+                .with_llm_compaction_policy_for_test(legacy_summary_policy());
+            let session = app.session().start_session().await?;
+            let sid = SessionId(uuid::Uuid::parse_str(&session.session_id)?);
+            let rule = "current_task_goal: never log password : PRIVATE_SENTINEL";
+            for input in [rule, "follow-up one", "follow-up two", RECENT] {
+                submit_completed(&app, &sid, input).await?;
+            }
+            assert!(!model.auxiliary_contains("PRIVATE_SENTINEL"));
+            assert!(model
+                .raw_requests
+                .lock()
+                .unwrap()
+                .last()
+                .unwrap()
+                .messages
+                .iter()
+                .any(|m| m.role == ModelMessageRole::User && m.content == rule));
+            assert!(store.get_latest_session_projection(&sid).await?.is_none());
+            assert!(store
+                .get_latest_compaction_checkpoint(&sid)
+                .await?
+                .is_none());
+        }
+        Ok(())
+    })
+}
+
+#[test]
+fn legacy_and_shadow_do_not_truncate_an_oversized_user_rule() -> Result<()> {
+    in_runtime(|| async {
+        let rule = format!("only change src/alpha.rs {} end-marker", "x".repeat(4_000));
+        for mode in [Mode::Legacy, Mode::Shadow] {
+            let (dir, store) = constraint_store().await?;
+            let model = CaptureModel::default();
+            let app = build_scene(dir.path(), store.clone(), model.clone(), mode, None).await?;
+            let session = app.session().start_session().await?;
+            let sid = SessionId(uuid::Uuid::parse_str(&session.session_id)?);
+            for input in [rule.as_str(), "follow-up one", "follow-up two", RECENT] {
+                submit_completed(&app, &sid, input).await?;
+            }
+            assert_eq!(model.raw_requests.lock().unwrap().len(), 4);
+            assert!(
+                model.last_request_contains(&rule),
+                "{mode:?} lost the full rule"
+            );
+            assert!(store.get_latest_session_projection(&sid).await?.is_none());
+        }
+        Ok(())
+    })
+}
+
+#[test]
+fn persisted_legacy_checkpoint_is_screened_before_the_auxiliary_request() -> Result<()> {
+    in_runtime(|| async {
+        use zen_agent_domain::{
+            CompactionCheckpointRecord, CompressionLayer, SessionContextProjectionRecord,
+        };
+        let (dir, store) = constraint_store().await?;
+        let model = CaptureModel::default();
+        let app = build_scene(dir.path(), store.clone(), model.clone(), Mode::Legacy, None)
+            .await?
+            .with_llm_compaction_policy_for_test(legacy_summary_policy());
+        let session = app.session().start_session().await?;
+        let sid = SessionId(uuid::Uuid::parse_str(&session.session_id)?);
+        let projection = store
+            .upsert_latest_session_projection(SessionContextProjectionRecord::new_for_compression(
+                sid.clone(),
+                session.workspace_id,
+                1,
+                1,
+                1,
+                "threshold_exceeded".into(),
+                "COMPRESSED CONTEXT\nEarlier transcript context:".into(),
+                time::OffsetDateTime::now_utc(),
+            ))
+            .await?;
+        store
+            .insert_compaction_checkpoint(CompactionCheckpointRecord::new(
+                sid.clone(),
+                CompressionLayer::SessionMemoryCheckpoint,
+                "task_fact_checkpoint",
+                1,
+                1,
+                256,
+                64,
+                64,
+                16,
+                "client_secretKey=PRIVATE_SENTINEL",
+                "drop_noise",
+                Some(projection.projection_id.0.to_string()),
+                None,
+            )?)
+            .await?;
+        submit_completed(&app, &sid, RECENT).await?;
+        assert!(model.auxiliary.lock().unwrap().is_empty());
+        assert!(store
+            .get_latest_llm_compaction_attempt(&sid)
+            .await?
+            .is_none());
+        assert!(store.get_llm_compaction_breaker(&sid).await?.is_none());
+        Ok(())
+    })
 }
 
 #[test]
@@ -315,6 +787,65 @@ fn v024_t12_mode_pressure_restart_matrix() -> Result<()> {
 
 #[path = "support/v0192_m5_semantic.rs"]
 mod semantic_support;
+
+#[test]
+fn semantic_input_and_output_reject_the_same_credentials() -> Result<()> {
+    use zen_agent_domain::{SemanticFoldFallbackReason, SemanticFoldPolicy, SemanticRenderOutput};
+    let (deterministic, rebuild, mut facts) = semantic_support::fixture()?;
+    let extract = |facts: &[zen_agent_domain::FrontierFactSeed]| {
+        zen_agent_app::extract_semantic_render_input_for_test(
+            rebuild.selected_range,
+            facts,
+            &SemanticFoldPolicy::v0192_canary(),
+        )
+    };
+    let input = extract(&facts).unwrap();
+    for (index, text) in [
+        "sk-PRIVATE_SENTINEL",
+        "token : PRIVATE_SENTINEL",
+        "secret\nPRIVATE_SENTINEL",
+        r#"{"password" : "PRIVATE_SENTINEL"}"#,
+        "api-key\tPRIVATE_SENTINEL",
+    ]
+    .iter()
+    .enumerate()
+    {
+        facts[0].value = (*text).into();
+        assert!(
+            matches!(
+                extract(&facts),
+                Err(SemanticFoldFallbackReason::ClassificationDenied)
+            ),
+            "unsafe input {index}"
+        );
+        let result = zen_agent_app::assemble_semantic_candidate_for_test(
+            &rebuild,
+            deterministic.clone(),
+            &input,
+            SemanticRenderOutput {
+                schema_revision: 1,
+                summary: format!("{text} [fact:shareable.goal.primary]"),
+            },
+        )?;
+        assert!(
+            matches!(
+                result,
+                zen_agent_app::SemanticCandidateAssemblyForTest::Fallback {
+                    reason: SemanticFoldFallbackReason::SecretLikeOutput,
+                    ..
+                }
+            ),
+            "unsafe output {index}"
+        );
+    }
+    facts[0].value = "safe".into();
+    facts[0].stable_key = "shareable.goal.sk-PRIVATE_SENTINEL".into();
+    assert!(matches!(
+        extract(&facts),
+        Err(SemanticFoldFallbackReason::ClassificationDenied)
+    ));
+    Ok(())
+}
 
 #[test]
 fn v024_t12_semantic_success_keeps_grounded_fact_body() -> Result<()> {
@@ -483,7 +1014,6 @@ fn v024_t11_constraints_and_tool_fact_survive_fold() -> Result<()> {
                     );
                     let request = requests.last().unwrap();
                     let text = request.to_string();
-                    println!("actual_final_request={request}");
                     for required in [RULE, "workspace/a", "禁止网络", FACT, RECENT] {
                         assert!(
                             text.contains(required),

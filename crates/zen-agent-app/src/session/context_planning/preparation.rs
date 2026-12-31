@@ -400,7 +400,22 @@ pub(crate) async fn prepare_provider_attempt(
                     legacy_estimate.total_input_units,
                     &all_candidate_ids,
                     estimator,
-                )?;
+                )
+                .map_err(|error| match error {
+                    ProviderAttemptPreparationError::Planning(
+                        ContextPlanningError::CriticalInputExceedsBudget { .. },
+                    ) if seed.candidates.iter().any(|candidate| {
+                        candidate.source == ContextSourceKind::Replay && candidate.required
+                    }) =>
+                    {
+                        ProviderAttemptPreparationError::FinalGuard {
+                            state: FinalGuardState::ContextExhausted.canonical_name(),
+                            reason: zen_agent_domain::FinalGuardReason::FinalHardLimitExceeded
+                                .canonical_name(),
+                        }
+                    }
+                    error => error,
+                })?;
                 if input.pipeline_enabled {
                     let reduced = reduction
                         .reduce_planned_attempt(&planned.plan, planned.request, &envelope)
@@ -682,6 +697,39 @@ mod t5_context_orchestration_tests {
                 .as_ref()
                 .map(|r| r.rendered_input_units)
         );
+    }
+
+    #[test]
+    fn shadow_keeps_the_planner_diagnostic_for_a_protected_rule_over_budget() {
+        let messages = vec![
+            ModelMessage::user(format!("only change src/alpha.rs {}", "x".repeat(14_000))),
+            ModelMessage::user("follow-up"),
+        ];
+        let seed = make_seed(&messages, ContextPlanningRuntimeMode::Shadow, false);
+        let request = super::build_legacy_model_request(&messages, &[]);
+        let estimator = CharFallbackContextUnitEstimator;
+        let envelope = super::resolve_provider_request_envelope(
+            &seed,
+            &test_route(2_600),
+            &request,
+            &estimator,
+        )
+        .unwrap();
+        let result = super::plan_render_and_trace(
+            &seed,
+            seed.candidates.clone(),
+            &envelope,
+            &request,
+            0,
+            &[],
+            &estimator,
+        );
+        assert!(matches!(
+            result,
+            Err(super::ProviderAttemptPreparationError::Planning(
+                zen_agent_domain::ContextPlanningError::CriticalInputExceedsBudget { .. }
+            ))
+        ));
     }
 
     #[test]

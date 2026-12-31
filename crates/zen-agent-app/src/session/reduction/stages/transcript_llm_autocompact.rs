@@ -56,6 +56,16 @@ where
         fallback_reason: None,
         validation_failure: None,
     };
+    // A generic fallback would also erase a safe constraint before Frontier
+    // can retain its quotation. Ineligibility is not a compaction failure.
+    if crate::session::workflow::frontier::transcript_has_constraint(&messages) {
+        return Ok(TranscriptLlmAutocompactStageResult {
+            messages,
+            apply_metadata: ReductionApplyMetadata::no_apply(before),
+            checkpoint_update: None,
+            output: deterministic_output,
+        });
+    }
     let Some(source) = TranscriptLlmSource::from_events_or_messages(
         session_id.clone(),
         runtime_events,

@@ -99,7 +99,7 @@ impl CompactionSummarizerResult {
         if self.output_units > max_output_units {
             return Err(LlmCompactionValidationFailure::OutputOversize);
         }
-        if contains_secret_like_value(&self.summary_text) {
+        if super::frontier::contains_secret_like(&self.summary_text) {
             return Err(LlmCompactionValidationFailure::UnsafeSecretLikeOutput);
         }
         if self.requested_tool_call {
@@ -320,12 +320,18 @@ pub fn build_session_memory_checkpoint_decision(
             RuntimeEventKind::UserPromptSubmitted => {
                 let payload: UserPromptSubmittedPayload =
                     serde_json::from_str(&event.payload_json)?;
+                if super::frontier::contains_secret_like(&payload.prompt_text) {
+                    return Ok(None);
+                }
                 collect_task_facts(&payload.prompt_text, &mut facts);
                 turn_events.push((event.sequence_no, payload.prompt_text));
             }
             RuntimeEventKind::AssistantTurnCompleted => {
                 let payload: AssistantTurnCompletedPayload =
                     serde_json::from_str(&event.payload_json)?;
+                if super::frontier::contains_secret_like(&payload.assistant_text) {
+                    return Ok(None);
+                }
                 collect_task_facts(&payload.assistant_text, &mut facts);
                 turn_events.push((event.sequence_no, payload.assistant_text));
             }
@@ -623,14 +629,6 @@ fn sanitize_bounded_line(value: &str) -> String {
         .map(|ch| if ch.is_control() { ' ' } else { ch })
         .take(256)
         .collect::<String>()
-}
-
-fn contains_secret_like_value(value: &str) -> bool {
-    let normalized = value.to_ascii_lowercase();
-    normalized.contains("sk-")
-        || normalized.contains("api_key=")
-        || normalized.contains("token=")
-        || normalized.contains("secret=")
 }
 
 fn collect_task_facts(text: &str, facts: &mut Vec<String>) {
@@ -1000,6 +998,23 @@ mod tests {
         assert!(decision.input_units > decision.output_units);
         assert!(decision.retained_fact_count >= 1);
         assert!(decision.dropped_noise_count >= 1);
+        Ok(())
+    }
+
+    #[test]
+    fn legacy_compaction_rejects_credential_assignments_before_and_after_rendering() -> Result<()> {
+        let mut events = task_fact_events_for_test()?;
+        events[1].payload_json = serde_json::to_string(&UserPromptSubmittedPayload {
+            turn_id: String::new(),
+            prompt_text: "current_task_goal: never log token : PRIVATE_SENTINEL".into(),
+        })?;
+        assert!(build_session_memory_checkpoint_decision(&events)?.is_none());
+        let request = summarizer_request_for_test();
+        let result = stub_llm_compaction_summary(&request, "password : PRIVATE_SENTINEL")?;
+        assert_eq!(
+            result.validation_failure,
+            Some(LlmCompactionValidationFailure::UnsafeSecretLikeOutput)
+        );
         Ok(())
     }
 

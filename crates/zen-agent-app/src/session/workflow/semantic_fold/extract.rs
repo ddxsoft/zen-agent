@@ -1,3 +1,4 @@
+use crate::session::workflow::frontier::contains_secret_like;
 use std::collections::BTreeMap;
 use zen_agent_domain::{
     FrontierFactSection, FrontierFactSeed, FrontierFactSourceKind, SanitizedFactSeed,
@@ -12,23 +13,11 @@ pub fn classify_semantic_seed(seed: &FrontierFactSeed) -> SemanticFactClassifica
         _ => {}
     }
     let lower = seed.value.to_ascii_lowercase();
-    if [
-        "authorization:",
-        "bearer ",
-        "api_key",
-        "api-key",
-        "x-api-key:",
-        "cookie:",
-        "set-cookie:",
-        "begin private key",
-        "tool_call_id",
-        "runtime_events",
-        "provider_response",
-        "password",
-        "client_secret",
-    ]
-    .iter()
-    .any(|marker| lower.contains(marker))
+    if contains_secret_like(&seed.value)
+        || contains_secret_like(&seed.stable_key)
+        || ["tool_call_id", "runtime_events", "provider_response"]
+            .iter()
+            .any(|marker| lower.contains(marker))
     {
         return SemanticFactClassification::Secret;
     }

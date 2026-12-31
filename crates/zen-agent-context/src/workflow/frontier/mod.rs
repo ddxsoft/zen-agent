@@ -5,15 +5,22 @@ mod selection;
 mod semantic_facts;
 mod validation;
 
+#[doc(hidden)]
+pub use fold::contains_secret_like;
 pub use fold::{fold_frontier_summary, FrontierFoldInput};
 pub use materialize::{materialize_frontier_candidate, MaterializedFrontierCandidate};
+#[doc(hidden)]
+pub use planner::plan_frontier_from_replay;
 pub use planner::{deterministic_draft_digest, replace_selected_prefix};
 pub use planner::{
     plan_frontier, plan_frontier_with_rebuild_context, FrontierPlanInput,
     FrontierSemanticRebuildContext,
 };
 pub use selection::{select_frontier_prefix, FrontierSelectionDecision, FrontierSelectionInput};
+pub(crate) use semantic_facts::is_constraint_quote;
 pub use semantic_facts::project_semantic_fact_seeds;
+#[doc(hidden)]
+pub use semantic_facts::{transcript_has_constraint, SemanticFactProjectionError};
 #[doc(hidden)]
 pub use validation::{
     validate_frontier_candidate, FrontierCandidateValidationDecision,

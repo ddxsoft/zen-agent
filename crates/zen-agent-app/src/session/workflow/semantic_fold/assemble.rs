@@ -8,9 +8,10 @@ use zen_agent_domain::{
 use crate::session::{
     context_planning::estimator::{CharFallbackContextUnitEstimator, ContextUnitEstimator},
     workflow::frontier::{
-        deterministic_draft_digest, fold_frontier_summary, replace_selected_prefix,
-        request_rendered_bytes, validate_frontier_candidate, FrontierCandidateValidationDecision,
-        FrontierCandidateValidationInput, FrontierFoldInput, FrontierSemanticRebuildContext,
+        contains_secret_like, deterministic_draft_digest, fold_frontier_summary,
+        replace_selected_prefix, request_rendered_bytes, validate_frontier_candidate,
+        FrontierCandidateValidationDecision, FrontierCandidateValidationInput, FrontierFoldInput,
+        FrontierSemanticRebuildContext,
     },
 };
 
@@ -367,24 +368,6 @@ fn retains_all_markers(input: &SemanticRenderInput, summary: &str) -> bool {
 
 fn contains_marker(summary: &str, stable_key: &str) -> bool {
     summary.contains(&format!("[fact:{stable_key}]"))
-}
-
-fn contains_secret_like(value: &str) -> bool {
-    let lower = value.to_ascii_lowercase();
-    [
-        "authorization:",
-        "bearer ",
-        "api_key",
-        "api-key",
-        "secret=",
-        "token=",
-        "password=",
-        "client_secret",
-        "private_key",
-        "sk-",
-    ]
-    .iter()
-    .any(|marker| lower.contains(marker))
 }
 
 fn is_payload_shaped(value: &str) -> bool {

@@ -408,8 +408,20 @@ fn project_event(
     }
 }
 
-fn is_constraint_quote(text: &str) -> bool {
-    let lower = text.to_ascii_lowercase();
+/// Earlier compaction stages can replace every message except the leading
+/// system prompt and the final message. During a tool loop this includes
+/// the current user's instructions.
+#[doc(hidden)]
+pub fn transcript_has_constraint(messages: &[zen_agent_domain::ModelMessage]) -> bool {
+    messages
+        .iter()
+        .take(messages.len().saturating_sub(1))
+        .filter(|message| message.role == zen_agent_domain::ModelMessageRole::User)
+        .any(|message| is_constraint_quote(&message.content))
+}
+
+pub(crate) fn is_constraint_quote(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase().replace(char::is_whitespace, " ");
     [
         "只改", "只能", "禁止", "不得", "必须", "不要", "仅限", "must ", "never ", "only ",
         "do not ",
@@ -744,6 +756,99 @@ mod private_tests {
                     );
                     assert_eq!(fact.source_range, SourceSequenceRange::new(4, 4)?);
                 }
+            }
+            Ok(())
+        }
+
+        #[test]
+        fn field_mentions_and_filenames_remain_untrusted_constraint_quotes() -> Result<()> {
+            for (index, text) in [
+                "不要在日志中输出 password",
+                "必须隐藏 “password” 字段。",
+                "never log `api_key`.",
+                "only change src/task-runner.rs",
+                "only change (task-runner.rs), task-service.rs.",
+                "never include the password field in logs.",
+                "must use fewer than 100 tokens.",
+                "only edit tokenizer.rs",
+                "must use at most 100 tokens per request",
+                "only change tokenizer.rs and keep tests",
+                "never log the privateKey field.",
+            ]
+            .iter()
+            .enumerate()
+            {
+                let events = [event(
+                    1,
+                    RuntimeEventKind::UserPromptSubmitted,
+                    json!({"prompt_text":text}),
+                )];
+                let projected =
+                    project_semantic_fact_seeds(&events, SourceSequenceRange::new(1, 1)?);
+                assert!(projected.is_ok(), "safe case {index}");
+                let facts = projected?;
+                assert_eq!(facts.len(), 1);
+                assert_eq!(facts[0].section, FrontierFactSection::Constraints);
+                assert!(facts[0].stable_key.starts_with("quoted."));
+                assert!(facts[0].value.contains(text));
+            }
+            Ok(())
+        }
+
+        #[test]
+        fn possible_assignments_refuse_the_entire_constraint_without_echoing() -> Result<()> {
+            for (index, text) in [
+                "never log password = PRIVATE_SENTINEL",
+                "must hide password\nPRIVATE_SENTINEL",
+                "never log password PRIVATE_SENTINEL",
+                "不要记录 password：PRIVATE_SENTINEL",
+                r#"only use {"password":"PRIVATE_SENTINEL"}"#,
+                r#"never log {"api_key" : "PRIVATE_SENTINEL"}"#,
+                r#"never print "token" : "PRIVATE_SENTINEL""#,
+                "only use secret \t= PRIVATE_SENTINEL",
+                "never log client_secret is PRIVATE_SENTINEL",
+                "only use private_key\n:\nPRIVATE_SENTINEL",
+                "only use auth (sk-PRIVATE_SENTINEL).",
+                "不要输出sk-PRIVATE_SENTINEL",
+                "never log Authorization : PRIVATE_SENTINEL",
+                "never log Bearer\tPRIVATE_SENTINEL",
+                "only read API_KEY='PRIVATE_SENTINEL'",
+                "never log my_password=PRIVATE_SENTINEL",
+                "never use client_secretKey=PRIVATE_SENTINEL",
+                "only use clientSecretValue: PRIVATE_SENTINEL",
+                r#"never log {"secretKey":"PRIVATE_SENTINEL"}"#,
+                "only use tokenValue = PRIVATE_SENTINEL",
+                "only use tokenId\n:\nPRIVATE_SENTINEL",
+                "only use tokenValue PRIVATE_SENTINEL",
+                "only use tokens = PRIVATE_SENTINEL",
+                r#"never log {"tokens" : ["PRIVATE_SENTINEL"]}"#,
+                "must\nhide password=PRIVATE_SENTINEL",
+                "do not\tlog token: PRIVATE_SENTINEL",
+                "only use password='abc'; never log password",
+                "only use password: \"a\"",
+                "never use cookie : PRIVATE_SENTINEL",
+                "never log privateKey=PRIVATE_SENTINEL",
+                r#"never log {"privateKey": "PRIVATE_SENTINEL"}"#,
+                "never log -----BEGIN RSA PRIVATE KEY-----",
+                "never log -----BEGIN OPENSSH PRIVATE KEY-----",
+                "never log -----BEGIN ENCRYPTED PRIVATE KEY-----",
+                "never log -----BEGIN EC PRIVATE KEY-----",
+            ]
+            .iter()
+            .enumerate()
+            {
+                let events = [event(
+                    1,
+                    RuntimeEventKind::UserPromptSubmitted,
+                    json!({"prompt_text":text}),
+                )];
+                assert!(
+                    matches!(
+                        project_semantic_fact_seeds(&events, SourceSequenceRange::new(1, 1)?),
+                        Err(super::super::SemanticFactProjectionError::UnsafeConstraint)
+                    ),
+                    "unsafe case {index}"
+                );
             }
             Ok(())
         }
