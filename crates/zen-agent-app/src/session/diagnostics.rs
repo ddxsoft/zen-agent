@@ -170,22 +170,30 @@ pub(crate) fn latest_reactive_retry_attempt_payload(
         })
 }
 
+// A measured retry can have valid evidence without owning a persisted range.
+// A checkpoint from earlier versions is also evidence, not permission to resend.
+pub(crate) fn has_reactive_retry_evidence(
+    checkpoint: Option<&LatestCompactionCheckpointDiagnosticsSnapshot>,
+    retry: Option<&ReactiveRetryAttemptRecordedPayload>,
+) -> bool {
+    retry.is_some() || checkpoint.is_some_and(|value| value.checkpoint_id.is_some())
+}
+
 pub(crate) fn build_prompt_context_compression_readiness_evidence(
     checkpoint: Option<&LatestCompactionCheckpointDiagnosticsSnapshot>,
     latest_retry: Option<&ReactiveRetryAttemptRecordedPayload>,
     fallback_checkpoint_layer: Option<String>,
 ) -> PromptContextCompressionReadinessEvidence {
-    let latest_checkpoint_id = checkpoint.and_then(|diagnostics| diagnostics.checkpoint_id.clone());
     PromptContextCompressionReadinessEvidence {
         compression_layer: checkpoint
             .and_then(|diagnostics| diagnostics.layer.clone())
             .or(fallback_checkpoint_layer),
-        latest_checkpoint_id: latest_checkpoint_id.clone(),
+        latest_checkpoint_id: checkpoint.and_then(|diagnostics| diagnostics.checkpoint_id.clone()),
         checkpoint_gap: checkpoint.and_then(|diagnostics| diagnostics.checkpoint_gap),
         microcompact_available: checkpoint
             .map(|diagnostics| diagnostics.microcompact_available)
             .unwrap_or(false),
-        reactive_retry_available: latest_checkpoint_id.is_some(),
+        reactive_retry_available: has_reactive_retry_evidence(checkpoint, latest_retry),
         latest_retry_state: latest_retry.map(|payload| payload.result_state.clone()),
     }
 }

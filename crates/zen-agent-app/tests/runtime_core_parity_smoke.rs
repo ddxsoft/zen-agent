@@ -1,15 +1,11 @@
-use std::{
-    path::PathBuf,
-    sync::{
-        atomic::{AtomicUsize, Ordering},
-        Arc, Mutex,
-    },
-};
+#[path = "support/retry_history.rs"]
+mod retry_history;
+
+use std::sync::{Arc, Mutex};
 
 use anyhow::Result;
 use async_trait::async_trait;
 use time::OffsetDateTime;
-use uuid::Uuid;
 use zen_agent_domain::{
     ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult, ModelMessage,
     NormalizedProviderError,
@@ -310,24 +306,28 @@ async fn core_interrupt_resume_preserves_pending_approval() -> Result<()> {
 #[tokio::test]
 async fn core_prompt_too_long_reactive_retry_preserves_success_path() -> Result<()> {
     let model = PromptTooLongThenSuccessChatModel::default();
-    let database_url = temp_sqlite_database_url("m2-reactive-retry");
-    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .with_database_url(&database_url)
-        .build_app_with_chat_model(model.clone())
-        .await?;
-    let started = service.session().start_session().await?;
-
+    let (service, session_id) = retry_history::start(model.clone()).await?;
     let reply = service
         .session()
-        .submit_prompt(started.session_id.clone(), "hello retry".to_owned())
+        .submit_prompt(session_id.clone(), "hello retry".to_owned())
         .await?;
     let events = service
         .session()
-        .list_runtime_events_after(started.session_id.clone(), 0)
+        .list_runtime_events_after(session_id, 0)
         .await?;
 
     assert_eq!(reply.assistant_text, "retry succeeded");
-    assert!(model.request_count() >= 2);
+    let requests = model.requests.lock().expect("test model requests");
+    assert_eq!(requests.len(), 2);
+    let has_history = |request: &ChatCompletionRequest| {
+        request
+            .messages
+            .iter()
+            .any(|message| message.content.contains("Rain in the afternoon."))
+    };
+    assert!(has_history(&requests[0]));
+    assert!(!has_history(&requests[1]));
+    assert_eq!(requests[1].messages.last().unwrap().content, "hello retry");
     assert!(events
         .iter()
         .any(|event| event.event_kind == "ReactiveRetryAttemptRecorded"));
@@ -339,28 +339,15 @@ async fn core_prompt_too_long_reactive_retry_preserves_success_path() -> Result<
 
 #[derive(Debug, Clone, Default)]
 struct PromptTooLongThenSuccessChatModel {
-    calls: Arc<AtomicUsize>,
     requests: Arc<Mutex<Vec<ChatCompletionRequest>>>,
-}
-
-impl PromptTooLongThenSuccessChatModel {
-    fn request_count(&self) -> usize {
-        self.requests
-            .lock()
-            .expect("test model requests mutex poisoned")
-            .len()
-    }
 }
 
 #[async_trait]
 impl ChatModelPort for PromptTooLongThenSuccessChatModel {
     async fn complete(&self, request: ChatCompletionRequest) -> Result<ChatCompletionResult> {
-        self.requests
-            .lock()
-            .expect("test model requests mutex poisoned")
-            .push(request);
-        let call_index = self.calls.fetch_add(1, Ordering::SeqCst);
-        if call_index == 0 {
+        let mut requests = self.requests.lock().expect("test model requests");
+        requests.push(request);
+        if requests.len() == 1 {
             return Err(NormalizedProviderError::prompt_too_long(
                 "maximum context length exceeded",
             )
@@ -380,13 +367,8 @@ impl ChatModelPort for PromptTooLongThenSuccessChatModel {
     fn model_label(&self) -> String {
         "stub-retry-model".to_owned()
     }
-}
 
-fn temp_sqlite_database_url(name: &str) -> String {
-    let path = std::env::temp_dir().join(format!("zen-agent-{name}-{}.sqlite", Uuid::new_v4()));
-    sqlite_url_from_path(path)
-}
-
-fn sqlite_url_from_path(path: PathBuf) -> String {
-    format!("sqlite://{}?mode=rwc", path.to_string_lossy())
+    fn max_context_units(&self) -> Option<u32> {
+        Some(8_000)
+    }
 }

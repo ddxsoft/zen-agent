@@ -36,9 +36,9 @@ use crate::readiness::{
 };
 use crate::session::diagnostics::{
     build_latest_compaction_checkpoint_diagnostics, build_llm_compaction_diagnostics,
-    build_prompt_context_compression_readiness_evidence, latest_reactive_retry_attempt_payload,
-    LatestCompactionCheckpointDiagnosticsSnapshot, LlmCompactionDiagnosticsSnapshot,
-    PromptContextCompressionReadinessEvidence,
+    build_prompt_context_compression_readiness_evidence, has_reactive_retry_evidence,
+    latest_reactive_retry_attempt_payload, LatestCompactionCheckpointDiagnosticsSnapshot,
+    LlmCompactionDiagnosticsSnapshot, PromptContextCompressionReadinessEvidence,
 };
 use crate::session::workflow::{
     replay::load_read_only_prompt_context_for_frontier_policy,
@@ -560,6 +560,10 @@ impl PromptContextDiagnosticsReader for TurnService {
         )
         .await?;
         let latest_retry_attempt = latest_reactive_retry_attempt_payload(events);
+        let reactive_retry_available = has_reactive_retry_evidence(
+            Some(&latest_checkpoint_diagnostics),
+            latest_retry_attempt.as_ref(),
+        );
         let llm_compaction_diagnostics = build_llm_compaction_diagnostics(
             self.deps.context_projections.as_ref(),
             session_id,
@@ -578,7 +582,7 @@ impl PromptContextDiagnosticsReader for TurnService {
                 .source_sequence_end,
             latest_checkpoint_gap: latest_checkpoint_diagnostics.checkpoint_gap,
             microcompact_available: latest_checkpoint_diagnostics.microcompact_available,
-            reactive_retry_available: latest_retry_attempt.is_some(),
+            reactive_retry_available,
             latest_retry_attempt_id: latest_retry_attempt
                 .as_ref()
                 .map(|payload| payload.retry_attempt_id.clone()),

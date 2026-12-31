@@ -1,3 +1,6 @@
+#[path = "support/retry_history.rs"]
+mod retry_history;
+
 use anyhow::Result;
 use async_trait::async_trait;
 use std::sync::{
@@ -6083,18 +6086,15 @@ impl ChatModelPort for HighProviderUsageStreamingModel {
 
 #[tokio::test]
 async fn planner_pipeline_guard_diagnostics_do_not_expose_request_content() -> Result<()> {
-    let db_url = temp_db_url("m3-pipeline-guard-redaction");
-    let model = PromptTooLongThenSuccessModel::new(1);
-    let service = build_test_app_with_database_url_and_chat_model(&db_url, model).await?;
-    let started = service.session().start_session().await?;
+    let (service, session_id) = retry_history::start(PromptTooLongThenSuccessModel::new(1)).await?;
     let sentinel = "M3_PIPELINE_GUARD_SECRET_SENTINEL";
     service
         .session()
-        .submit_prompt(started.session_id.clone(), sentinel.to_owned())
+        .submit_prompt(session_id.clone(), sentinel.to_owned())
         .await?;
     let diagnostics = service
         .session()
-        .inspect_session(started.session_id, 0, 128)
+        .inspect_session(session_id, 0, 128)
         .await?;
 
     let guards = diagnostics
@@ -6163,61 +6163,96 @@ async fn blocked_final_guard_is_visible_in_session_diagnostics() -> Result<()> {
 #[tokio::test]
 async fn prompt_too_long_triggers_single_reactive_retry_without_tool_or_approval_side_effects(
 ) -> Result<()> {
-    let db_url = temp_db_url("m3-reactive-retry");
-    let model = PromptTooLongThenSuccessModel::new(7);
-    let service = build_test_app_with_database_url_and_chat_model(&db_url, model.clone()).await?;
-    let started = service.session().start_session().await?;
-
-    for turn in 0..6 {
-        service
-            .session()
-            .submit_prompt(
-                started.session_id.clone(),
-                format!("turn-{turn} repeated context"),
-            )
-            .await?;
-    }
-
+    let model = PromptTooLongThenSuccessModel::new(1);
+    let (service, session_id) = retry_history::start(model.clone()).await?;
     let result = service
         .session()
-        .submit_prompt(started.session_id.clone(), "continue".to_owned())
+        .submit_prompt(session_id.clone(), "continue".to_owned())
         .await?;
     let diagnostics = service
         .session()
-        .inspect_session(started.session_id, 0, 128)
+        .inspect_session(session_id, 0, 128)
         .await?;
 
     assert_eq!(result.task_lifecycle_state, "COMPLETED");
-    assert_eq!(model.call_count(), 8);
+    assert_eq!(model.call_count(), 2);
     assert!(diagnostics.runtime_events.iter().any(|event| {
         event.event_kind == "ProviderErrorClassified"
             && event.payload_json.contains("prompt_too_long")
     }));
-    assert!(diagnostics.runtime_events.iter().any(|event| {
-        event.event_kind == "ReactiveRetryAttemptRecorded"
-            && event.payload_json.contains("\"attempt_no\":1")
-            && event
-                .payload_json
-                .contains("\"result_state\":\"succeeded\"")
-    }));
+    let retries = diagnostics
+        .runtime_events
+        .iter()
+        .filter(|event| event.event_kind == "ReactiveRetryAttemptRecorded")
+        .map(|event| {
+            serde_json::from_str::<zen_agent_domain::ReactiveRetryAttemptRecordedPayload>(
+                &event.payload_json,
+            )
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    assert_eq!(retries.len(), 2);
+    assert_eq!(retries[0].result_state, "prepared");
+    assert_eq!(retries[1].result_state, "succeeded");
+    assert_eq!(retries[0].retry_attempt_id, retries[1].retry_attempt_id);
+    for retry in &retries {
+        assert_eq!(retry.attempt_no, 1);
+        assert!(retry.before_checkpoint_id.is_none());
+        assert!(retry.after_checkpoint_id.is_none());
+        assert!(retry.input_units_after > 0);
+        assert!(u64::from(retry.input_units_after) * 5 <= u64::from(retry.input_units_before) * 4);
+    }
     assert_eq!(diagnostics.latest_retry_state.as_deref(), Some("succeeded"));
-    assert!(diagnostics.latest_retry_attempt_id.is_some());
-    assert!(diagnostics.latest_checkpoint_id.is_some());
+    assert_eq!(
+        diagnostics.latest_retry_attempt_id.as_ref(),
+        Some(&retries[1].retry_attempt_id)
+    );
+    assert_eq!(
+        diagnostics.latest_retry_input_units_before,
+        Some(retries[1].input_units_before)
+    );
+    assert_eq!(
+        diagnostics.latest_retry_input_units_after,
+        Some(retries[1].input_units_after)
+    );
+    // Normal replay owns the completed turn. The transient retry must neither
+    // replace that checkpoint nor extend it over the current prompt.
+    let checkpoint = diagnostics.latest_checkpoint_id.as_deref().expect("history");
     assert_eq!(
         diagnostics.latest_checkpoint_layer.as_deref(),
-        Some("reactive_retry_compaction")
+        Some("session_memory_checkpoint")
     );
-    assert!(diagnostics.latest_checkpoint_gap.unwrap_or_default() >= 0);
-    assert!(
-        diagnostics.latest_retry_input_units_before.unwrap()
-            >= diagnostics.latest_retry_input_units_after.unwrap()
-    );
+    assert_eq!(diagnostics.latest_checkpoint_source_sequence_start, Some(2));
+    assert_eq!(diagnostics.latest_checkpoint_source_sequence_end, Some(3));
+    assert!(diagnostics.latest_checkpoint_gap.is_some_and(|gap| gap >= 0));
+    assert!(!diagnostics.runtime_events.iter().any(|event| matches!(
+        event.event_kind.as_str(),
+        "ToolCallRequested" | "ToolCallStarted" | "ToolCallCompleted" | "ApprovalRequired"
+    )));
     assert!(!diagnostics
         .latest_compression_summary
         .as_deref()
         .unwrap_or("")
         .contains("raw transcript"));
     assert!(diagnostics.latest_approval.is_none());
+
+    let readiness = service
+        .get_readiness(zen_agent_app::ReadinessRequest {
+            session_id: Some(diagnostics.session.session_id),
+            prompt_text: Some("next".to_owned()),
+            ..Default::default()
+        })
+        .await?;
+    let prompt = readiness
+        .checks
+        .iter()
+        .find(|check| check.check_id == "prompt.context")
+        .expect("prompt context evidence");
+    let evidence: serde_json::Value = serde_json::from_str(&prompt.evidence_json)?;
+    assert_eq!(evidence["latest_retry_state"], "succeeded");
+    assert_eq!(evidence["reactive_retry_available"], true);
+    assert_eq!(evidence["latest_checkpoint_id"], checkpoint);
+    assert_eq!(diagnostics.reactive_retry_available, Some(true));
+    assert_eq!(model.call_count(), 2);
     Ok(())
 }
 

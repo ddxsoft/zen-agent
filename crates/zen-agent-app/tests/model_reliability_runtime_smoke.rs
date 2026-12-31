@@ -1,3 +1,6 @@
+#[path = "support/retry_history.rs"]
+mod retry_history;
+
 use anyhow::Result;
 use async_trait::async_trait;
 use std::sync::{Arc, Mutex};
@@ -305,22 +308,16 @@ async fn retry_and_reactive_attempts_receive_distinct_guard_evidence() -> Result
     let model = ReactiveGuardModel {
         calls: calls.clone(),
     };
-    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_app_with_chat_model(model)
-        .await?;
-    let started = service.session().start_session().await?;
+    let (service, session_id) = retry_history::start(model).await?;
     let reply = service
         .session()
-        .submit_prompt(
-            started.session_id.clone(),
-            "reactive guard prompt".to_owned(),
-        )
+        .submit_prompt(session_id.clone(), "reactive guard prompt".to_owned())
         .await?;
     assert_eq!(reply.assistant_text, "reactive retry guarded");
     assert_eq!(*calls.lock().expect("calls lock"), 2);
     let events = service
         .session()
-        .list_runtime_events_after(started.session_id, 0)
+        .list_runtime_events_after(session_id, 0)
         .await?;
     let guards = events
         .iter()
