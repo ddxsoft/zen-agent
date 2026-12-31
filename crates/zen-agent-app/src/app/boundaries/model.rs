@@ -1704,6 +1704,7 @@ impl PromptSubmitExecutor for RuntimeArchitecture {
             _ = input.turn_context.cancelled() => return Err(anyhow!("turn.cancelled")),
             result = prompt_context_future => result?,
         };
+        input.turn_context.checkpoint()?;
         let skill_section_selected = prompt_context_snapshot.skill_section_was_selected();
         let skill_index_entry_count = prompt_context_snapshot.skill_index.len() as u32;
         let skill_index_rendered_bytes = prompt_context_snapshot
@@ -1719,7 +1720,8 @@ impl PromptSubmitExecutor for RuntimeArchitecture {
             ..
         } = prompt_context_snapshot;
         let mut messages = messages;
-        if let Some(manager) = self.program_async_manager() {
+        let can_dispatch = knowledge.required_blocker.is_none();
+        if let Some(manager) = self.program_async_manager().filter(|_| can_dispatch) {
             let notices = manager.drain_pending_wakeups(
                 &input.session.workspace_id,
                 &input.session.session_id.0.to_string(),
@@ -1738,7 +1740,7 @@ impl PromptSubmitExecutor for RuntimeArchitecture {
                 messages.insert(insert_at, zen_agent_domain::ModelMessage::system(block));
             }
         }
-        {
+        if can_dispatch {
             let manager = self.shell_async_manager();
             let notices = manager.drain_pending_wakeups(
                 &input.session.workspace_id,

@@ -18,7 +18,7 @@ use zen_agent_ports::{
 use crate::app::{
     contracts::PromptContextSources,
     core_types::{PromptContextSourceData, PromptContextSourceRequest},
-    services::knowledge::{KnowledgePromptOutcome, KnowledgeService},
+    services::knowledge::KnowledgeService,
     services::memory::{
         build_hybrid_recall_gate_decision, fetch_workspace_memory_quality_snapshot,
         HybridRecallGateInput, HybridRecallTriageEvidenceInput,
@@ -850,6 +850,10 @@ impl PromptContextService {
         input: PromptContextSourceRequest,
         mode: PromptSourceMode,
     ) -> Result<PromptContextSourceData> {
+        anyhow::ensure!(
+            !input.knowledge_cancellation.is_cancelled(),
+            "turn.cancelled"
+        );
         let session_id = SessionId(Uuid::parse_str(&input.session_id)?);
         let recall_query = MemoryRecallQuery {
             owner_id: input.owner_id,
@@ -869,25 +873,20 @@ impl PromptContextService {
             )),
             now: OffsetDateTime::now_utc(),
         };
-        let knowledge = self.deps.knowledge.clone();
-        let knowledge_session_id = session_id.clone();
-        let knowledge_prompt_text = input.prompt_text.clone();
         let (memory_recall_result, knowledge_result) =
-            tokio::join!(self.recall_memories_for_prompt(recall_query), async move {
-                match knowledge {
-                    Some(service) => {
-                        service
-                            .search_prompt_automatic(
-                                knowledge_session_id,
-                                knowledge_prompt_text,
-                                input.knowledge_deadline,
-                                input.knowledge_cancellation.clone(),
-                            )
-                            .await
-                    }
+            tokio::join!(self.recall_memories_for_prompt(recall_query), async {
+                match &self.deps.knowledge {
+                    Some(service) => service.search_prompt_automatic(&session_id, &input).await,
                     None => Ok(Default::default()),
                 }
             });
+        anyhow::ensure!(
+            !input.knowledge_cancellation.is_cancelled(),
+            "turn.cancelled"
+        );
+        // All recoverable failures carry their own diagnostics and blocker.
+        // A cancellation or scope mismatch must escape the context fallback.
+        let knowledge = knowledge_result?;
         let mut recall_evidence = None;
         let mut memory_recall = match memory_recall_result {
             Ok(execution) => {
@@ -1053,11 +1052,7 @@ impl PromptContextService {
                 .memory_recall_vector_candidate_count,
             memory_recall_hybrid_selected_count: memory_recall.memory_recall_hybrid_selected_count,
             memory_recall_index_state: memory_recall.memory_recall_index_state,
-            knowledge: knowledge_result.unwrap_or_else(|error| KnowledgePromptOutcome {
-                attempted: true,
-                failure_reason_code: Some(error.reason_code),
-                ..KnowledgePromptOutcome::default()
-            }),
+            knowledge,
         })
     }
 }
@@ -2927,6 +2922,26 @@ mod tests {
             Some(&("workspace-1".to_string(), 16))
         );
         Ok(())
+    }
+
+    #[tokio::test]
+    async fn cancelled_knowledge_request_never_falls_back_to_empty_sources() {
+        let service =
+            prompt_context_service(Arc::new(FakeMemoryStore::default()), None, None, None);
+        let cancellation = tokio_util::sync::CancellationToken::new();
+        cancellation.cancel();
+        let result = service
+            .load(PromptContextSourceRequest {
+                owner_id: zen_agent_domain::UserId::local_single_user(),
+                knowledge_deadline: time::OffsetDateTime::now_utc() + time::Duration::seconds(1),
+                knowledge_cancellation: cancellation,
+                workspace_id: "workspace-1".into(),
+                session_id: Uuid::new_v4().to_string(),
+                active_goal_id: None,
+                prompt_text: "setup".into(),
+            })
+            .await;
+        assert!(result.is_err_and(|error| error.to_string() == "turn.cancelled"));
     }
 
     #[tokio::test]

@@ -1,3 +1,5 @@
+#[path = "knowledge_prompt_context_smoke/query.rs"]
+mod query;
 #[path = "knowledge_prompt_context_smoke/required.rs"]
 mod required;
 
@@ -220,6 +222,11 @@ fn required_failing_knowledge_deps() -> RuntimeKnowledgeDeps {
         vec![KnowledgeBackendId::new("workspace-docs").unwrap()],
     )
     .unwrap()
+}
+
+#[tokio::test]
+async fn required_query_boundaries() -> Result<()> {
+    query::check_boundaries().await
 }
 
 #[tokio::test]

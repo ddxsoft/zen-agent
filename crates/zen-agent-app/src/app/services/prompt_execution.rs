@@ -252,7 +252,8 @@ impl PromptExecutionEngine {
             }
             let prompt_context = executor
                 .load_submit_prompt_context(PreparedSubmitPromptContextInput {
-                    allow_llm_compaction: !remote && !parallel_research,
+                    // Model submissions compact once, after required knowledge is checked.
+                    allow_llm_compaction: !matches!(branch, PreparedTaskSubmitBranch::Model),
                     session: session.clone(),
                 })
                 .await?;
@@ -401,9 +402,10 @@ impl PromptExecutionEngine {
             "team.execution.session_mismatch"
         );
         let ingress = prepared_session.ingress;
+        let branch = self.resolve_prepared_submit_branch(&prompt_text, prompt_mode);
         let prompt_context = executor
             .load_submit_prompt_context(PreparedSubmitPromptContextInput {
-                allow_llm_compaction: true,
+                allow_llm_compaction: !matches!(branch, PreparedTaskSubmitBranch::Model),
                 session: session.clone(),
             })
             .await?;
@@ -417,7 +419,6 @@ impl PromptExecutionEngine {
                 None,
             )
             .await?;
-        let branch = self.resolve_prepared_submit_branch(&prompt_text, prompt_mode);
         let turn_context = if matches!(branch, PreparedTaskSubmitBranch::Background { .. }) {
             None
         } else {
@@ -644,6 +645,7 @@ impl PromptExecutionEngine {
         inline: PreparedInlinePromptSubmit,
     ) -> Result<crate::session::api::SubmitPromptResult> {
         let prepared = executor.prepare_model_prompt(inline).await?;
+        prepared.inline.turn_context.checkpoint()?;
         let mut next_sequence_no = prepared.inline.next_sequence_no;
         next_sequence_no = executor
             .record_submit_skill_context(PreparedSubmitSkillContextInput {

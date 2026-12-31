@@ -6,18 +6,23 @@ mod tool;
 
 use time::OffsetDateTime;
 use zen_agent_domain::{
-    KnowledgeBackendAccessPolicy, KnowledgeBackendCapabilities, KnowledgeBackendId,
-    KnowledgeBackendPolicy, KnowledgeBackendSourceScope, KnowledgeHit, KnowledgeMetadata,
-    KnowledgePromptRetrievalPolicy, KnowledgeQuery, KnowledgeQueryText, KnowledgeReasonCode,
-    KnowledgeRequestOrigin, KnowledgeRequestScope, KnowledgeRetrievalCompletedPayload,
-    KnowledgeSourceId, KnowledgeStaticValidationError, PromptGuardSourceKind,
-    PromptGuardVerdictOutcome, SessionId, WorkspaceId,
+    KnowledgeBackendAccessPolicy, KnowledgeBackendCapabilities, KnowledgeBackendDescriptor,
+    KnowledgeBackendId, KnowledgeBackendPolicy, KnowledgeBackendSourceScope, KnowledgeHit,
+    KnowledgeMetadata, KnowledgePromptRetrievalPolicy, KnowledgeQuery, KnowledgeQueryText,
+    KnowledgeReasonCode, KnowledgeRequestOrigin, KnowledgeRequestScope,
+    KnowledgeRetrievalCompletedPayload, KnowledgeSourceId, KnowledgeStaticValidationError,
+    PromptGuardSourceKind, PromptGuardVerdictOutcome, SessionId, WorkspaceId,
+    MAX_KNOWLEDGE_QUERY_BYTES,
 };
 use zen_agent_ports::{KnowledgeCheckEvidence, PromptGuardPort, PromptGuardRequest};
 
 use crate::{
     app::contracts::SessionRuntimeReader,
-    app::runtime_builder::{KnowledgeOperatorSourceInput, ReloadableKnowledgeRuntime},
+    app::core_types::PromptContextSourceRequest,
+    app::runtime_builder::{
+        KnowledgeOperatorSourceInput, KnowledgePromptRetrievalOverrides,
+        ReloadableKnowledgeRuntime, RuntimeKnowledgeDeps,
+    },
     knowledge::{
         project_guarded_knowledge_hits_with_options, KnowledgeAggregateDiagnostics,
         KnowledgeContextProjection, KnowledgeCoordinatorErrorKind, KnowledgeCoordinatorRequest,
@@ -58,24 +63,55 @@ fn search_deadline(
             }),
     )
 }
-fn prompt_timeout() -> KnowledgeServiceError {
-    service_error_with_reason(
-        KnowledgeServiceErrorKind::CheckUnavailable,
-        None,
-        KnowledgeReasonCode::BackendTimeout,
-    )
+fn remaining(deadline: OffsetDateTime) -> std::time::Duration {
+    (deadline - OffsetDateTime::now_utc())
+        .try_into()
+        .unwrap_or_default()
 }
-fn prompt_active(
-    cancellation: &tokio_util::sync::CancellationToken,
-    deadline: OffsetDateTime,
-) -> Result<(), KnowledgeServiceError> {
-    if cancellation.is_cancelled() {
-        Err(service_error(KnowledgeServiceErrorKind::Cancelled))
-    } else if OffsetDateTime::now_utc() >= deadline {
-        Err(prompt_timeout())
-    } else {
-        Ok(())
+
+// Collapse separators before budgeting. A pending space is emitted only if the
+// following scalar also fits, so a truncated prefix never ends with a space.
+fn prompt_query(prompt: &str, max_bytes: usize) -> (String, bool) {
+    let limit = max_bytes.min(MAX_KNOWLEDGE_QUERY_BYTES);
+    let mut text = String::with_capacity(prompt.len().min(limit));
+    let mut space = false;
+    for ch in prompt.chars() {
+        if ch.is_control() || ch.is_whitespace() {
+            space = !text.is_empty();
+            continue;
+        }
+        if text.len() + usize::from(space) + ch.len_utf8() > limit {
+            return (text, true);
+        }
+        if space {
+            text.push(' ');
+            space = false;
+        }
+        text.push(ch);
     }
+    (text, false)
+}
+
+fn configured_required_source(
+    runtime: &RuntimeKnowledgeDeps,
+    workspace_id: &str,
+    scope: Option<&KnowledgeRequestScope>,
+) -> Option<KnowledgeBackendId> {
+    let operator = runtime.operator.as_ref()?;
+    if operator.workspace_id.0 != workspace_id
+        || scope.is_some_and(|scope| scope.authorization_root() != operator.authorization_root)
+    {
+        return None;
+    }
+    operator.catalog.sources.iter().find_map(|source| {
+        let id = source.backend_id.as_ref()?;
+        (source.final_source
+            && source.enabled == Some(true)
+            && source.required == Some(true)
+            && source.prompt_retrieval == Some(KnowledgePromptRetrievalPolicy::Automatic)
+            && runtime.allowed_backend_ids.contains(id))
+        .then(|| id.clone())
+    })
 }
 
 #[derive(Clone)]
@@ -125,18 +161,6 @@ impl fmt::Display for KnowledgeServiceError {
 }
 
 impl std::error::Error for KnowledgeServiceError {}
-
-pub(crate) struct KnowledgeSearchRequest {
-    pub session_id: SessionId,
-    pub query_text: String,
-    pub backend_ids: Vec<KnowledgeBackendId>,
-    pub source_ids: Vec<KnowledgeSourceId>,
-    pub metadata_filter: KnowledgeMetadata,
-    pub top_k: usize,
-    pub token_budget: usize,
-    pub deadline: OffsetDateTime,
-    pub origin: KnowledgeRequestOrigin,
-}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KnowledgeSearchResponse {
@@ -214,6 +238,7 @@ pub(crate) struct KnowledgeRequiredBlocker {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(crate) struct KnowledgePromptOutcome {
     pub attempted: bool,
+    query_truncated: bool,
     pub selected_backend_ids: Vec<KnowledgeBackendId>,
     pub projection: KnowledgeContextProjection,
     pub diagnostics: Option<KnowledgeAggregateDiagnostics>,
@@ -222,6 +247,19 @@ pub(crate) struct KnowledgePromptOutcome {
 }
 
 impl KnowledgePromptOutcome {
+    fn degraded(
+        mut self,
+        required: Option<KnowledgeBackendId>,
+        reason: KnowledgeReasonCode,
+    ) -> Self {
+        self.required_blocker = required.map(|id| KnowledgeRequiredBlocker {
+            backend_id: Some(id),
+            reason_code: reason,
+        });
+        self.failure_reason_code = Some(reason);
+        self
+    }
+
     pub(crate) fn to_runtime_payload(&self) -> Option<KnowledgeRetrievalCompletedPayload> {
         if !self.attempted {
             return None;
@@ -282,7 +320,9 @@ impl KnowledgePromptOutcome {
                 aggregate.map_or(0, |item| item.zero_match_backend_count),
             ),
             degraded_backend_count: bounded_u32(
-                aggregate.map_or(1, |item| item.degraded_backend_count),
+                aggregate.map_or(self.selected_backend_ids.len(), |item| {
+                    item.degraded_backend_count
+                }),
             ),
             blocked_backend_count: bounded_u32(self.projection.guard_blocked_count),
             timeout_backend_count: bounded_u32(
@@ -295,7 +335,9 @@ impl KnowledgePromptOutcome {
                 .map(|item| latency_bucket_name(item.latency_bucket).to_owned())
                 .unwrap_or_else(|| "under_one_second".to_owned()),
             token_budget: PROMPT_KNOWLEDGE_TOKEN_BUDGET as u32,
-            truncated: self.projection.truncated || aggregate.is_some_and(|item| item.truncated),
+            truncated: self.query_truncated
+                || self.projection.truncated
+                || aggregate.is_some_and(|item| item.truncated),
         })
     }
 }
@@ -307,28 +349,6 @@ impl KnowledgeService {
 
     pub(crate) fn service_name(&self) -> &'static str {
         "knowledge"
-    }
-
-    pub(crate) async fn search(
-        &self,
-        request: KnowledgeSearchRequest,
-    ) -> Result<KnowledgeSearchResponse, KnowledgeServiceError> {
-        let scope = self
-            .resolve_scope(&request.session_id, request.origin)
-            .await?;
-        self.search_in_scope(
-            scope,
-            KnowledgeOperatorSearchRequest {
-                query_text: request.query_text,
-                backend_ids: request.backend_ids,
-                source_ids: request.source_ids,
-                metadata_filter: request.metadata_filter,
-                top_k: request.top_k,
-                token_budget: request.token_budget,
-                deadline: request.deadline,
-            },
-        )
-        .await
     }
 
     async fn search_in_scope(
@@ -379,299 +399,304 @@ impl KnowledgeService {
 
     pub(crate) async fn search_prompt_automatic(
         &self,
-        session_id: SessionId,
-        prompt_text: String,
-        deadline: OffsetDateTime,
-        cancellation: tokio_util::sync::CancellationToken,
+        session_id: &SessionId,
+        input: &PromptContextSourceRequest,
     ) -> Result<KnowledgePromptOutcome, KnowledgeServiceError> {
-        let started = OffsetDateTime::now_utc();
-        let upstream_deadline = deadline;
+        tokio::select! {
+            biased;
+            _ = input.knowledge_cancellation.cancelled() => Err(service_error(KnowledgeServiceErrorKind::Cancelled)),
+            result = self.search_prompt_sources(session_id, input) => result,
+        }
+    }
+
+    async fn search_prompt_sources(
+        &self,
+        session_id: &SessionId,
+        input: &PromptContextSourceRequest,
+    ) -> Result<KnowledgePromptOutcome, KnowledgeServiceError> {
+        let mut outcome = KnowledgePromptOutcome::default();
+        if input.prompt_text.trim().is_empty() {
+            return Ok(outcome);
+        }
+        // The allowlist, registry, coordinator and overrides must refer to the same
+        // generation even when the workbench reloads while awaiting the session.
         let runtime = self.deps.runtime.snapshot();
-        let overrides = runtime.prompt_retrieval_overrides.clone();
-        let enabled = qwen_budget_enabled();
+        let started = OffsetDateTime::now_utc();
+        let overrides = runtime.prompt_retrieval_overrides.as_ref();
         let override_timeout_ms = overrides
-            .as_ref()
             .and_then(|o| o.timeout_ms)
             .map(|ms| ms.clamp(100, 60_000));
+        let default_ms = override_timeout_ms
+            .unwrap_or(PROMPT_KNOWLEDGE_TIMEOUT_MILLIS)
+            .min(PROMPT_KNOWLEDGE_TIMEOUT_MILLIS);
+        let initial_deadline = input
+            .knowledge_deadline
+            .min(started + time::Duration::milliseconds(default_ms));
+        let unavailable = |scope, reason| {
+            KnowledgePromptOutcome::default().degraded(
+                configured_required_source(&runtime, &input.workspace_id, scope),
+                reason,
+            )
+        };
+        if remaining(initial_deadline).is_zero() {
+            return Ok(unavailable(None, KnowledgeReasonCode::BackendTimeout));
+        }
+        let scope = match tokio::time::timeout(
+            remaining(initial_deadline),
+            self.resolve_scope_in(session_id, KnowledgeRequestOrigin::Prompt, &runtime),
+        )
+        .await
+        {
+            Ok(Ok(scope)) => scope,
+            Ok(Err(error)) => return Ok(unavailable(None, error.reason_code)),
+            Err(_) => return Ok(unavailable(None, KnowledgeReasonCode::BackendTimeout)),
+        };
+        let owner_id = scope
+            .retrieval_owner()
+            .map_or_else(zen_agent_domain::UserId::local_single_user, |owner| {
+                owner.user_id
+            });
+        if scope.workspace_id().0 != input.workspace_id
+            || scope.session_id() != Some(session_id)
+            || owner_id != input.owner_id
+        {
+            return Err(service_error(KnowledgeServiceErrorKind::InvalidArgument));
+        }
+        let descriptors = match tokio::time::timeout(
+            remaining(initial_deadline),
+            runtime.registry.list_descriptors(&scope),
+        )
+        .await
+        {
+            Ok(Ok(descriptors)) => descriptors,
+            Ok(Err(_)) => {
+                return Ok(unavailable(
+                    Some(&scope),
+                    KnowledgeReasonCode::BackendFailed,
+                ))
+            }
+            Err(_) => {
+                return Ok(unavailable(
+                    Some(&scope),
+                    KnowledgeReasonCode::BackendTimeout,
+                ))
+            }
+        };
+        let mut selected = descriptors
+            .into_iter()
+            .filter(|d| {
+                d.policy.enabled
+                    && d.policy.prompt_retrieval == KnowledgePromptRetrievalPolicy::Automatic
+                    && scope.allowed_backend_ids().contains(&d.backend_id)
+            })
+            .collect::<Vec<_>>();
+        selected.sort_by(|left, right| left.backend_id.cmp(&right.backend_id));
+        if selected.is_empty() {
+            return Ok(outcome);
+        }
+        let required = selected
+            .iter()
+            .find(|d| d.policy.required)
+            .map(|d| d.backend_id.clone());
+        outcome.attempted = true;
+        outcome.selected_backend_ids = selected.iter().map(|d| d.backend_id.clone()).collect();
+        let zenkb_only = selected
+            .iter()
+            .all(|d| d.adapter_kind.as_str() == "zenkb_http");
+        let deadline = match override_timeout_ms.filter(|_| zenkb_only) {
+            Some(ms) => input
+                .knowledge_deadline
+                .min(started + time::Duration::milliseconds(ms)),
+            None => search_deadline(
+                input.knowledge_deadline,
+                started,
+                default_ms,
+                zenkb_only,
+                qwen_budget_enabled(),
+            ),
+        };
+        let limit = selected
+            .iter()
+            .map(|d| d.capabilities.max_query_bytes)
+            .min()
+            .unwrap_or_default();
+        let (text, truncated) = prompt_query(&input.prompt_text, limit);
+        outcome.query_truncated = truncated;
         let top_k = overrides
-            .as_ref()
             .and_then(|o| o.top_k)
             .map(|k| k.clamp(1, 20))
             .unwrap_or(PROMPT_KNOWLEDGE_TOP_K);
+        let query = KnowledgeQueryText::new(text).and_then(|text| {
+            KnowledgeQuery::new(
+                scope.clone(),
+                text,
+                outcome.selected_backend_ids.clone(),
+                Vec::new(),
+                KnowledgeMetadata::empty(),
+                top_k,
+                PROMPT_KNOWLEDGE_TOKEN_BUDGET,
+                deadline,
+            )
+        });
+        let Ok(query) = query else {
+            return Ok(outcome.degraded(required, KnowledgeReasonCode::SearchDegraded));
+        };
+        if remaining(deadline).is_zero() {
+            return Ok(outcome.degraded(required, KnowledgeReasonCode::BackendTimeout));
+        }
+        let response = match tokio::time::timeout(
+            remaining(deadline),
+            runtime.coordinator.search_prompt(query, &selected),
+        )
+        .await
+        {
+            Ok(Ok(response)) => response,
+            Ok(Err(error)) => {
+                outcome.diagnostics = error.diagnostics;
+                let blocker = if error.kind == KnowledgeCoordinatorErrorKind::RequiredBackendFailed
+                {
+                    error.backend_id.or(required)
+                } else {
+                    required
+                };
+                return Ok(outcome.degraded(blocker, error.reason_code));
+            }
+            Err(_) => return Ok(outcome.degraded(required, KnowledgeReasonCode::BackendTimeout)),
+        };
+        outcome.diagnostics = Some(response.diagnostics);
+        Ok(self
+            .project_prompt_hits(
+                outcome,
+                &scope,
+                &selected,
+                response.hits,
+                deadline,
+                overrides,
+            )
+            .await)
+    }
+
+    async fn project_prompt_hits(
+        &self,
+        mut outcome: KnowledgePromptOutcome,
+        scope: &KnowledgeRequestScope,
+        selected: &[KnowledgeBackendDescriptor],
+        mut hits: Vec<KnowledgeHit>,
+        deadline: OffsetDateTime,
+        overrides: Option<&KnowledgePromptRetrievalOverrides>,
+    ) -> KnowledgePromptOutcome {
         let score_threshold = overrides
-            .as_ref()
             .and_then(|o| o.score_threshold)
             .filter(|t| t.is_finite());
-        let include_citations = overrides
-            .as_ref()
-            .and_then(|o| o.include_citations)
-            .unwrap_or(true);
-        let initial_deadline = search_deadline(
-            deadline,
-            started,
-            PROMPT_KNOWLEDGE_TIMEOUT_MILLIS,
-            false,
-            enabled,
-        );
-        let deadline = if let Some(ms) = override_timeout_ms {
-            upstream_deadline.min(started + time::Duration::milliseconds(ms))
-        } else {
-            search_deadline(
-                deadline,
-                started,
-                PROMPT_KNOWLEDGE_TIMEOUT_MILLIS,
-                true,
-                enabled,
-            )
+        let include_citations = overrides.and_then(|o| o.include_citations).unwrap_or(true);
+        let is_required = |hit: &KnowledgeHit| {
+            selected
+                .iter()
+                .any(|d| d.policy.required && d.backend_id == hit.citation.reference.backend_id)
         };
-        let remaining: std::time::Duration = (deadline - OffsetDateTime::now_utc())
-            .try_into()
-            .unwrap_or_default();
-        let mut audit_selected = Vec::new();
-        let mut required_id = None;
-        let mut last_diagnostics = None;
-        let ensure_active = || prompt_active(&cancellation, initial_deadline);
-        let outcome = {
-            let work = async {
-                ensure_active()?;
-                if prompt_text.trim().is_empty() {
-                    return Ok(KnowledgePromptOutcome::default());
+        // Spend the shared guard deadline on required evidence first, preserving
+        // rank within each group. A slow optional guard cannot erase it.
+        hits.sort_by_key(|hit| !is_required(hit));
+        let mut guarded_hits = Vec::new();
+        let mut blocked_backend_ids = BTreeSet::new();
+        let mut timed_out = BTreeSet::new();
+        for hit in hits {
+            if let (Some(threshold), Some(score)) = (score_threshold, hit.relevance.score_millis) {
+                if f64::from(score) / 1000.0 < threshold {
+                    continue;
                 }
-                let (scope, descriptors) = tokio::time::timeout(
-                    (initial_deadline - OffsetDateTime::now_utc())
-                        .try_into()
-                        .unwrap_or_default(),
-                    async {
-                        let scope = self
-                            .resolve_scope(&session_id, KnowledgeRequestOrigin::Prompt)
-                            .await?;
-                        let descriptors = runtime
-                            .registry
-                            .list_descriptors(&scope)
-                            .await
-                            .map_err(|_| {
-                                service_error(KnowledgeServiceErrorKind::RegistryUnavailable)
-                            })?;
-                        Ok::<_, KnowledgeServiceError>((scope, descriptors))
-                    },
-                )
-                .await
-                .map_err(|_| prompt_timeout())??;
-                let mut selected = descriptors
-                    .into_iter()
-                    .filter(|descriptor| {
-                        descriptor.policy.enabled
-                            && descriptor.policy.prompt_retrieval
-                                == KnowledgePromptRetrievalPolicy::Automatic
-                    })
-                    .collect::<Vec<_>>();
-                selected.sort_by(|left, right| left.backend_id.cmp(&right.backend_id));
-                if selected.is_empty() {
-                    return Ok(KnowledgePromptOutcome::default());
-                }
-                let zenkb_only = selected
-                    .iter()
-                    .all(|d| d.adapter_kind.as_str() == "zenkb_http");
-                let deadline = if let Some(ms) = override_timeout_ms.filter(|_| zenkb_only) {
-                    upstream_deadline.min(started + time::Duration::milliseconds(ms))
-                } else {
-                    search_deadline(
-                        upstream_deadline,
-                        started,
-                        PROMPT_KNOWLEDGE_TIMEOUT_MILLIS,
-                        zenkb_only,
-                        enabled,
-                    )
-                };
-                // Keep the original whole-request limit for non-ZenKB/mixed selections.
-                let bounded_work = async {
-                    let ensure_active = || prompt_active(&cancellation, deadline);
-                    let selected_ids = selected
-                        .iter()
-                        .map(|descriptor| descriptor.backend_id.clone())
-                        .collect::<Vec<_>>();
-                    audit_selected = selected_ids.clone();
-                    required_id = selected
-                        .iter()
-                        .find(|d| d.policy.required)
-                        .map(|d| d.backend_id.clone());
-                    ensure_active()?;
-                    let response = match self
-                        .search(KnowledgeSearchRequest {
-                            session_id: session_id.clone(),
-                            query_text: prompt_text,
-                            backend_ids: selected_ids.clone(),
-                            source_ids: Vec::new(),
-                            metadata_filter: KnowledgeMetadata::empty(),
-                            top_k,
-                            token_budget: PROMPT_KNOWLEDGE_TOKEN_BUDGET,
-                            deadline,
-                            origin: KnowledgeRequestOrigin::Prompt,
-                        })
-                        .await
-                    {
-                        Ok(response) => response,
-                        Err(error)
-                            if error.kind
-                                == KnowledgeServiceErrorKind::RequiredBackendUnavailable =>
-                        {
-                            return Ok(KnowledgePromptOutcome {
-                                attempted: true,
-                                selected_backend_ids: selected_ids,
-                                diagnostics: error.diagnostics,
-                                required_blocker: Some(KnowledgeRequiredBlocker {
-                                    backend_id: error.backend_id,
-                                    reason_code: error.reason_code,
-                                }),
-                                ..KnowledgePromptOutcome::default()
-                            });
-                        }
-                        Err(error) => {
-                            return Ok(KnowledgePromptOutcome {
-                                attempted: true,
-                                selected_backend_ids: selected_ids,
-                                diagnostics: error.diagnostics,
-                                failure_reason_code: Some(error.reason_code),
-                                ..KnowledgePromptOutcome::default()
-                            });
-                        }
-                    };
-
-                    last_diagnostics = Some(response.diagnostics.clone());
-                    ensure_active()?;
-                    let mut guarded_hits = Vec::new();
-                    let mut blocked_backend_ids = BTreeSet::new();
-                    for hit in response.hits {
-                        if let Some(threshold) = score_threshold {
-                            if let Some(score_millis) = hit.relevance.score_millis {
-                                if f64::from(score_millis) / 1000.0 < threshold {
-                                    continue;
-                                }
-                            }
-                        }
-                        let source_text =
-                            format!("{}\n{}", hit.citation.title.as_str(), hit.excerpt.as_str());
-                        let verdict = self
-                            .deps
-                            .prompt_guard
-                            .evaluate_prompt(PromptGuardRequest {
-                                workspace_id: scope.workspace_id().0.clone(),
-                                session_id: Some(session_id.0.to_string()),
-                                task_id: None,
-                                source_kind: PromptGuardSourceKind::ToolResultReentry,
-                                source_text,
-                            })
-                            .await;
-                        ensure_active()?;
-                        if verdict.as_ref().is_ok_and(|verdict| {
-                            verdict.outcome == PromptGuardVerdictOutcome::Allow
-                        }) {
-                            guarded_hits.push(hit);
-                        } else {
-                            blocked_backend_ids.insert(hit.citation.reference.backend_id);
-                        }
-                    }
-                    for descriptor in &selected {
-                        if descriptor.policy.required
-                            && blocked_backend_ids.contains(&descriptor.backend_id)
-                            && !guarded_hits.iter().any(|hit| {
-                                hit.citation.reference.backend_id == descriptor.backend_id
-                            })
-                        {
-                            return Ok(KnowledgePromptOutcome {
-                                attempted: true,
-                                selected_backend_ids: selected_ids,
-                                diagnostics: Some(response.diagnostics),
-                                projection: KnowledgeContextProjection {
-                                    guard_blocked_count: blocked_backend_ids.len(),
-                                    ..KnowledgeContextProjection::default()
-                                },
-                                required_blocker: Some(KnowledgeRequiredBlocker {
-                                    backend_id: Some(descriptor.backend_id.clone()),
-                                    reason_code: KnowledgeReasonCode::BackendTrustBlocked,
-                                }),
-                                ..KnowledgePromptOutcome::default()
-                            });
-                        }
-                    }
-                    let projection = project_guarded_knowledge_hits_with_options(
-                        &guarded_hits,
-                        PROMPT_KNOWLEDGE_RENDERED_BYTES,
-                        include_citations,
-                        |hit| {
-                            selected.iter().any(|descriptor| {
-                                descriptor.policy.required
-                                    && descriptor.backend_id == hit.citation.reference.backend_id
-                            })
-                        },
-                        |hit| {
-                            let reference = &hit.citation.reference;
-                            let backend = selected
-                                .iter()
-                                .find(|backend| backend.backend_id == reference.backend_id)?;
-                            replay::source_receipt(&scope, backend, &reference.source_id).ok()
-                        },
-                    );
-                    let (mut projection, required_blocker) = match projection {
-                        Ok(projection) => (projection, None),
-                        Err(backend_id) => (
-                            KnowledgeContextProjection {
-                                truncated: true,
-                                ..KnowledgeContextProjection::default()
-                            },
-                            Some(KnowledgeRequiredBlocker {
-                                backend_id: Some(backend_id),
-                                reason_code: KnowledgeReasonCode::BackendResponseLimitExceeded,
-                            }),
-                        ),
-                    };
-                    projection.guard_blocked_count = blocked_backend_ids.len();
-                    ensure_active()?;
-                    Ok(KnowledgePromptOutcome {
-                        attempted: true,
-                        selected_backend_ids: selected_ids,
-                        projection,
-                        diagnostics: Some(response.diagnostics),
-                        required_blocker,
-                        failure_reason_code: (!blocked_backend_ids.is_empty())
-                            .then_some(KnowledgeReasonCode::BackendTrustBlocked),
-                    })
-                };
-                tokio::time::timeout(
-                    (deadline - OffsetDateTime::now_utc())
-                        .try_into()
-                        .unwrap_or_default(),
-                    bounded_work,
-                )
-                .await
-                .unwrap_or_else(|_| Err(prompt_timeout()))
-            };
-            tokio::select! {biased;
-                _=cancellation.cancelled()=>Err(service_error(KnowledgeServiceErrorKind::Cancelled)),
-                result=tokio::time::timeout(remaining, work)=>result.unwrap_or_else(|_|Err(service_error_with_reason(KnowledgeServiceErrorKind::CheckUnavailable,None,KnowledgeReasonCode::BackendTimeout))),
             }
-        };
-        match outcome {
-            Ok(outcome) => Ok(outcome),
-            Err(error) if error.kind == KnowledgeServiceErrorKind::Cancelled => Err(error),
-            Err(error) => Ok(KnowledgePromptOutcome {
-                attempted: true,
-                selected_backend_ids: audit_selected,
-                diagnostics: last_diagnostics.or(error.diagnostics),
-                required_blocker: required_id.map(|id| KnowledgeRequiredBlocker {
-                    backend_id: Some(id),
-                    reason_code: error.reason_code,
+            let budget = remaining(deadline);
+            if budget.is_zero() {
+                timed_out.insert(hit.citation.reference.backend_id.clone());
+                blocked_backend_ids.insert(hit.citation.reference.backend_id);
+                continue;
+            }
+            let source_text = format!("{}\n{}", hit.citation.title.as_str(), hit.excerpt.as_str());
+            let verdict = tokio::time::timeout(
+                budget,
+                self.deps.prompt_guard.evaluate_prompt(PromptGuardRequest {
+                    workspace_id: scope.workspace_id().0.clone(),
+                    session_id: scope.session_id().map(|id| id.0.to_string()),
+                    task_id: None,
+                    source_kind: PromptGuardSourceKind::ToolResultReentry,
+                    source_text,
                 }),
-                failure_reason_code: Some(error.reason_code),
-                ..KnowledgePromptOutcome::default()
-            }),
+            )
+            .await;
+            if verdict.is_err() || remaining(deadline).is_zero() {
+                timed_out.insert(hit.citation.reference.backend_id.clone());
+            } else if matches!(verdict, Ok(Ok(ref v)) if v.outcome == PromptGuardVerdictOutcome::Allow)
+            {
+                guarded_hits.push(hit);
+                continue;
+            }
+            blocked_backend_ids.insert(hit.citation.reference.backend_id);
         }
+        for descriptor in selected {
+            let id = &descriptor.backend_id;
+            if descriptor.policy.required
+                && blocked_backend_ids.contains(id)
+                && (timed_out.contains(id)
+                    || !guarded_hits
+                        .iter()
+                        .any(|hit| &hit.citation.reference.backend_id == id))
+            {
+                outcome.projection.guard_blocked_count = blocked_backend_ids.len();
+                let reason = if timed_out.contains(id) {
+                    KnowledgeReasonCode::BackendTimeout
+                } else {
+                    KnowledgeReasonCode::BackendTrustBlocked
+                };
+                return outcome.degraded(Some(id.clone()), reason);
+            }
+        }
+        let projection = project_guarded_knowledge_hits_with_options(
+            &guarded_hits,
+            PROMPT_KNOWLEDGE_RENDERED_BYTES,
+            include_citations,
+            is_required,
+            |hit| {
+                let reference = &hit.citation.reference;
+                let backend = selected
+                    .iter()
+                    .find(|backend| backend.backend_id == reference.backend_id)?;
+                replay::source_receipt(scope, backend, &reference.source_id).ok()
+            },
+        );
+        match projection {
+            Ok(projection) => outcome.projection = projection,
+            Err(backend_id) => {
+                outcome.projection.truncated = true;
+                outcome.required_blocker = Some(KnowledgeRequiredBlocker {
+                    backend_id: Some(backend_id),
+                    reason_code: KnowledgeReasonCode::BackendResponseLimitExceeded,
+                });
+            }
+        }
+        outcome.projection.guard_blocked_count = blocked_backend_ids.len();
+        outcome.failure_reason_code = if !timed_out.is_empty() {
+            Some(KnowledgeReasonCode::BackendTimeout)
+        } else {
+            (!blocked_backend_ids.is_empty()).then_some(KnowledgeReasonCode::BackendTrustBlocked)
+        };
+        outcome
     }
 
     async fn resolve_scope(
         &self,
         session_id: &SessionId,
         origin: KnowledgeRequestOrigin,
+    ) -> Result<KnowledgeRequestScope, KnowledgeServiceError> {
+        let runtime = self.deps.runtime.snapshot();
+        self.resolve_scope_in(session_id, origin, &runtime).await
+    }
+
+    async fn resolve_scope_in(
+        &self,
+        session_id: &SessionId,
+        origin: KnowledgeRequestOrigin,
+        runtime: &RuntimeKnowledgeDeps,
     ) -> Result<KnowledgeRequestScope, KnowledgeServiceError> {
         let session = self
             .deps
@@ -686,7 +711,6 @@ impl KnowledgeService {
                     KnowledgeReasonCode::BackendNotFound,
                 )
             })?;
-        let runtime = self.deps.runtime.snapshot();
         if session.owner_id != zen_agent_domain::UserId::local_single_user() {
             let owner = crate::knowledge::tracking::owner_from_parts(
                 session.owner_id,
@@ -784,7 +808,8 @@ mod tests {
     };
 
     use super::{
-        KnowledgeSearchRequest, KnowledgeService, KnowledgeServiceDeps, KnowledgeServiceErrorKind,
+        KnowledgeOperatorSearchRequest, KnowledgeService, KnowledgeServiceDeps,
+        KnowledgeServiceErrorKind,
     };
 
     #[test]
@@ -830,6 +855,9 @@ mod tests {
     #[derive(Default)]
     struct RecordingRegistry {
         scopes: Mutex<Vec<KnowledgeRequestScope>>,
+        descriptors: Vec<zen_agent_domain::KnowledgeBackendDescriptor>,
+        fail_list: bool,
+        reload_after_list: Mutex<Option<Arc<ReloadableKnowledgeRuntime>>>,
     }
 
     #[async_trait]
@@ -839,7 +867,11 @@ mod tests {
             scope: &KnowledgeRequestScope,
         ) -> anyhow::Result<Vec<zen_agent_domain::KnowledgeBackendDescriptor>> {
             self.scopes.lock().expect("scope lock").push(scope.clone());
-            Ok(Vec::new())
+            anyhow::ensure!(!self.fail_list, "fixture list unavailable");
+            if let Some(runtime) = self.reload_after_list.lock().unwrap().take() {
+                runtime.replace(crate::RuntimeKnowledgeDeps::empty());
+            }
+            Ok(self.descriptors.clone())
         }
 
         async fn inspect_descriptor(
@@ -858,7 +890,7 @@ mod tests {
             scope: &KnowledgeRequestScope,
         ) -> anyhow::Result<Vec<zen_agent_domain::KnowledgeBackendDescriptor>> {
             self.scopes.lock().expect("scope lock").push(scope.clone());
-            Ok(Vec::new())
+            Ok(self.descriptors.clone())
         }
 
         async fn resolve_retriever(
@@ -913,9 +945,8 @@ mod tests {
         }
     }
 
-    fn request(session_id: SessionId) -> KnowledgeSearchRequest {
-        KnowledgeSearchRequest {
-            session_id,
+    fn request() -> KnowledgeOperatorSearchRequest {
+        KnowledgeOperatorSearchRequest {
             query_text: "trusted query".to_owned(),
             backend_ids: Vec::new(),
             source_ids: Vec::new(),
@@ -923,7 +954,6 @@ mod tests {
             top_k: 4,
             token_budget: 256,
             deadline: OffsetDateTime::now_utc() + Duration::seconds(5),
-            origin: KnowledgeRequestOrigin::Operator,
         }
     }
 
@@ -949,6 +979,187 @@ mod tests {
         })
     }
 
+    fn automatic_descriptor() -> zen_agent_domain::KnowledgeBackendDescriptor {
+        use zen_agent_domain::*;
+        KnowledgeBackendDescriptor::new(
+            KnowledgeBackendId::new("active").unwrap(),
+            KnowledgeTitle::new("Active").unwrap(),
+            KnowledgeAdapterKind::new("test").unwrap(),
+            KnowledgeBackendPolicy {
+                enabled: true,
+                required: true,
+                prompt_retrieval: KnowledgePromptRetrievalPolicy::Automatic,
+            },
+            KnowledgeBackendLocation::Endpoint(KnowledgeUri::new("https://example.test").unwrap()),
+            KnowledgeBackendSourceScope::Workspace,
+            vec![],
+            None,
+            KnowledgeBackendAccessPolicy {
+                allow_network: false,
+                allow_local_process: false,
+            },
+            KnowledgeBackendCapabilities::new(
+                true, false, false, false, true, true, true, 512, 4, 4, 4096,
+            )
+            .unwrap(),
+        )
+        .unwrap()
+    }
+
+    async fn automatic_search(
+        service: &KnowledgeService,
+        session: &SessionRecord,
+    ) -> super::KnowledgePromptOutcome {
+        service
+            .search_prompt_automatic(
+                &session.session_id,
+                &crate::app::core_types::PromptContextSourceRequest {
+                    owner_id: session.owner_id,
+                    session_id: session.session_id.0.to_string(),
+                    workspace_id: session.workspace_id.clone(),
+                    active_goal_id: None,
+                    prompt_text: "setup".to_owned(),
+                    knowledge_deadline: OffsetDateTime::now_utc() + Duration::seconds(1),
+                    knowledge_cancellation: Default::default(),
+                },
+            )
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn automatic_selection_and_retrieval_use_the_same_snapshot() {
+        let session = session_record(std::env::temp_dir());
+        let backend = automatic_descriptor();
+        let registry = Arc::new(RecordingRegistry {
+            descriptors: vec![backend.clone()],
+            ..Default::default()
+        });
+        let service = service(
+            Some(session.clone()),
+            registry.clone(),
+            BTreeSet::from([backend.backend_id.clone()]),
+        );
+        *registry.reload_after_list.lock().unwrap() = Some(service.deps.runtime.clone());
+
+        let result = automatic_search(&service, &session).await;
+        let blocker = result
+            .required_blocker
+            .expect("selected required source without a retriever");
+        assert_eq!(blocker.backend_id, Some(backend.backend_id));
+        assert_eq!(blocker.reason_code, KnowledgeReasonCode::BackendNotFound);
+        assert!(!automatic_search(&service, &session).await.attempted);
+    }
+
+    #[tokio::test]
+    async fn automatic_registry_failure_uses_only_current_workspace_grants() -> anyhow::Result<()> {
+        use zen_agent_domain::{
+            KnowledgeBackendSourceScope, KnowledgePromptRetrievalPolicy, WorkspaceId,
+        };
+        let session = session_record(std::env::temp_dir());
+        let backend = automatic_descriptor();
+        let registry = Arc::new(RecordingRegistry {
+            fail_list: true,
+            ..Default::default()
+        });
+        let service = service(
+            Some(session.clone()),
+            registry,
+            BTreeSet::from([backend.backend_id.clone()]),
+        );
+        let source = crate::KnowledgeOperatorSourceInput {
+            backend_id: Some(backend.backend_id.clone()),
+            source_scope: KnowledgeBackendSourceScope::Workspace,
+            source_label: "synthetic".to_owned(),
+            state: "valid".to_owned(),
+            final_source: true,
+            shadowed_sources: Vec::new(),
+            enabled: Some(true),
+            required: Some(true),
+            prompt_retrieval: Some(KnowledgePromptRetrievalPolicy::Automatic),
+            reason_code: KnowledgeReasonCode::BackendCheckReady,
+        };
+        let store = Arc::new(
+            zen_agent_adapters::SqliteRuntimeStateStore::connect("sqlite::memory:").await?,
+        );
+        for case in [
+            "selected",
+            "shadowed",
+            "disabled",
+            "manual",
+            "optional",
+            "ungranted",
+            "foreign",
+        ] {
+            let mut source = source.clone();
+            let mut workspace_id = WorkspaceId(session.workspace_id.clone());
+            match case {
+                "shadowed" => source.final_source = false,
+                "disabled" => source.enabled = Some(false),
+                "manual" => {
+                    source.prompt_retrieval = Some(KnowledgePromptRetrievalPolicy::Disabled)
+                }
+                "optional" => source.required = Some(false),
+                "ungranted" => source.backend_id = Some(KnowledgeBackendId::new("other")?),
+                "foreign" => workspace_id = WorkspaceId("foreign".into()),
+                _ => {}
+            }
+            let deps = service.deps.runtime.snapshot().with_operator_deps(
+                crate::RuntimeKnowledgeOperatorDeps {
+                    checker: Arc::new(zen_agent_adapters::StaticKnowledgeBackendChecker::empty()),
+                    check_store: store.clone(),
+                    catalog: Arc::new(crate::KnowledgeOperatorCatalogInput {
+                        sources: vec![source],
+                        validation_errors: Vec::new(),
+                    }),
+                    workspace_id,
+                    authorization_root: session.authorization_root.clone(),
+                },
+            )?;
+            service.deps.runtime.replace(deps);
+            let result = automatic_search(&service, &session).await;
+            assert_eq!(
+                result.required_blocker.is_some(),
+                case == "selected",
+                "{case}"
+            );
+            assert!(result.failure_reason_code.is_some());
+            assert!(result.selected_backend_ids.is_empty());
+            assert!(!result.attempted);
+            assert!(result.to_runtime_payload().is_none());
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn automatic_normalization_does_not_relax_manual_search() {
+        let session = session_record(std::env::temp_dir());
+        let registry = Arc::new(RecordingRegistry::default());
+        let service = service(Some(session.clone()), registry.clone(), BTreeSet::new());
+        for text in [
+            "line\nbreak".into(),
+            "a\tb".into(),
+            "a\0b".into(),
+            "x".repeat(4097),
+        ] {
+            let scope = service
+                .resolve_scope(&session.session_id, KnowledgeRequestOrigin::Operator)
+                .await
+                .unwrap();
+            let mut query = request();
+            query.query_text = text;
+            assert_eq!(
+                service
+                    .search_in_scope(scope, query)
+                    .await
+                    .unwrap_err()
+                    .kind,
+                KnowledgeServiceErrorKind::InvalidArgument
+            );
+        }
+        assert!(registry.scopes.lock().unwrap().is_empty());
+    }
+
     #[tokio::test]
     async fn knowledge_search_resolves_workspace_and_root_from_session() {
         let root = std::env::temp_dir().join(format!("knowledge-scope-{}", Uuid::new_v4()));
@@ -956,8 +1167,12 @@ mod tests {
         let registry = Arc::new(RecordingRegistry::default());
         let service = service(Some(record.clone()), registry.clone(), BTreeSet::new());
 
+        let scope = service
+            .resolve_scope(&record.session_id, KnowledgeRequestOrigin::Operator)
+            .await
+            .unwrap();
         service
-            .search(request(record.session_id.clone()))
+            .search_in_scope(scope, request())
             .await
             .expect("knowledge search");
 
@@ -975,7 +1190,7 @@ mod tests {
         let service = service(None, registry, BTreeSet::new());
 
         let error = service
-            .search(request(SessionId(Uuid::new_v4())))
+            .resolve_scope(&SessionId(Uuid::new_v4()), KnowledgeRequestOrigin::Operator)
             .await
             .expect_err("missing session must fail");
 
@@ -988,11 +1203,15 @@ mod tests {
         let record = session_record(root);
         let registry = Arc::new(RecordingRegistry::default());
         let service = service(Some(record.clone()), registry, BTreeSet::new());
-        let mut input = request(record.session_id);
+        let scope = service
+            .resolve_scope(&record.session_id, KnowledgeRequestOrigin::Operator)
+            .await
+            .unwrap();
+        let mut input = request();
         input.backend_ids = vec![KnowledgeBackendId::new("not-allowed").expect("backend id")];
 
         let error = service
-            .search(input)
+            .search_in_scope(scope, input)
             .await
             .expect_err("allowlist expansion must fail");
 

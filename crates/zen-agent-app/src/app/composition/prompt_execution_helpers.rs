@@ -145,10 +145,6 @@ impl RuntimeArchitecture {
         knowledge_cancellation: tokio_util::sync::CancellationToken,
         allow_auxiliary_model_calls: bool,
     ) -> anyhow::Result<crate::session::context_service::PromptContextSnapshot> {
-        if allow_auxiliary_model_calls {
-            self.apply_optional_llm_compaction_to_prompt_context(session, &mut prompt_context)
-                .await?;
-        }
         let active_goal_id = self
             .stewardship_service()
             .active_goal_for_session(&session.session_id)
@@ -158,13 +154,22 @@ impl RuntimeArchitecture {
             .load_prompt_context(PromptContextSourceRequest {
                 owner_id: session.owner_id,
                 knowledge_deadline,
-                knowledge_cancellation,
+                knowledge_cancellation: knowledge_cancellation.clone(),
                 workspace_id: session.workspace_id.clone(),
                 session_id: session.session_id.0.to_string(),
                 active_goal_id,
                 prompt_text: prompt_text.to_owned(),
             })
             .await;
+        anyhow::ensure!(!knowledge_cancellation.is_cancelled(), "turn.cancelled");
+        let allow_auxiliary_model_calls = allow_auxiliary_model_calls
+            && prompt_context_source_result
+                .as_ref()
+                .is_ok_and(|sources| sources.knowledge.required_blocker.is_none());
+        if allow_auxiliary_model_calls {
+            self.apply_optional_llm_compaction_to_prompt_context(session, &mut prompt_context)
+                .await?;
+        }
         self.assemble_prompt_context_snapshot(
             session,
             prompt_context,
@@ -211,6 +216,11 @@ impl RuntimeArchitecture {
                 ),
                 Ok(prompt_context_sources) => {
                     (prompt_context_sources, "ok".to_owned(), "used".to_owned())
+                }
+                Err(error)
+                    if error.is::<crate::app::services::knowledge::KnowledgeServiceError>() =>
+                {
+                    return Err(error);
                 }
                 Err(_) => (
                     Default::default(),
@@ -365,6 +375,9 @@ impl RuntimeArchitecture {
                 pressure_input,
             },
         )?;
+        if snapshot.knowledge.required_blocker.is_some() {
+            return Ok(snapshot);
+        }
         let guard_state = self
             .context_guard_store()
             .get_context_guard_state(&session.session_id)

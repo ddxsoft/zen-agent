@@ -1,4 +1,4 @@
-use std::{collections::BTreeSet, fmt, sync::Arc, time::Duration};
+use std::{collections::HashMap, fmt, sync::Arc, time::Duration};
 
 use serde::Serialize;
 use tokio::time::Instant;
@@ -147,79 +147,152 @@ impl KnowledgeCoordinator {
         }
 
         let resolved = self.resolve_backends(&request.query, selected).await?;
-        let mut pending = resolved
-            .iter()
-            .map(|backend| backend.descriptor.backend_id.clone())
-            .collect::<BTreeSet<_>>();
-        let mut tasks = tokio::task::JoinSet::new();
+        let mut jobs = BackendJobs::default();
         for backend in resolved {
-            tasks.spawn(run_backend(backend));
+            jobs.spawn(backend.descriptor.clone(), run_backend(backend));
         }
+        self.finish_search(&request.query, configured.len(), jobs, started)
+            .await
+    }
 
-        let remaining = (request.query.deadline - time::OffsetDateTime::now_utc())
+    /// Prompt selection already ran against the pinned runtime. Recheck access
+    /// without replacing any descriptor or expanding the selected backend set.
+    pub(crate) async fn search_prompt(
+        &self,
+        query: KnowledgeQuery,
+        selected: &[KnowledgeBackendDescriptor],
+    ) -> Result<KnowledgeCoordinatorResult, KnowledgeCoordinatorError> {
+        let started = Instant::now();
+        let enabled = self
+            .registry
+            .resolve_workspace_descriptors(&query.scope)
+            .await
+            .map_err(|_| registry_error())?;
+        let has_required = selected.iter().any(|d| d.policy.required);
+        let mut jobs = BackendJobs::default();
+        for descriptor in selected {
+            let active = enabled.contains(descriptor);
+            let sub_query = backend_query(&query, descriptor, selected.len());
+            let registry = self.registry.clone();
+            let descriptor = descriptor.clone();
+            jobs.spawn(descriptor.clone(), async move {
+                let failed = |reason| failed_outcome(descriptor.clone(), reason, started.elapsed());
+                if !active {
+                    return failed(KnowledgeReasonCode::BackendNotFound);
+                }
+                let mut sub_query = match sub_query {
+                    Ok(query) => query,
+                    Err(error) => return failed(error.reason_code),
+                };
+                if has_required && !descriptor.policy.required {
+                    // Leave the final tenth (at most 50 ms) for guarding and
+                    // projecting required hits within the same upstream budget.
+                    let remaining = (sub_query.deadline - time::OffsetDateTime::now_utc())
+                        .max(time::Duration::ZERO);
+                    sub_query.deadline -= (remaining / 10i32).min(time::Duration::milliseconds(50));
+                }
+                let remaining = (sub_query.deadline - time::OffsetDateTime::now_utc())
+                    .try_into()
+                    .unwrap_or(Duration::ZERO);
+                if remaining.is_zero() {
+                    return failed(KnowledgeReasonCode::BackendTimeout);
+                }
+                let run = async {
+                    let retriever = match registry
+                        .resolve_retriever(&sub_query.scope, &descriptor.backend_id)
+                        .await
+                    {
+                        Ok(KnowledgeRetrieverLookup::Found(retriever)) => retriever,
+                        Ok(KnowledgeRetrieverLookup::NotFound { reason_code, .. }) => {
+                            return failed(reason_code)
+                        }
+                        Err(_) => return failed(KnowledgeReasonCode::BackendFailed),
+                    };
+                    run_backend(ResolvedBackend {
+                        descriptor: descriptor.clone(),
+                        retriever,
+                        query: sub_query,
+                    })
+                    .await
+                };
+                tokio::time::timeout(remaining, run)
+                    .await
+                    .unwrap_or_else(|_| failed(KnowledgeReasonCode::BackendTimeout))
+            });
+        }
+        let result = self
+            .finish_search(&query, enabled.len(), jobs, started)
+            .await?;
+        // A zero match is an explicit backend response. Missing or wholly
+        // denied evidence cannot satisfy a required source.
+        for descriptor in selected.iter().filter(|d| d.policy.required) {
+            let diagnostic = result
+                .diagnostics
+                .backend_diagnostics
+                .iter()
+                .find(|d| d.backend_id == descriptor.backend_id);
+            if !diagnostic.is_some_and(|d| !is_backend_failure(d.state)) {
+                let reason =
+                    diagnostic.map_or(KnowledgeReasonCode::BackendFailed, |d| d.reason_code);
+                let mut error = required_error(descriptor, reason);
+                error.diagnostics = Some(result.diagnostics);
+                return Err(error);
+            }
+        }
+        Ok(result)
+    }
+
+    async fn finish_search(
+        &self,
+        query: &KnowledgeQuery,
+        configured_count: usize,
+        mut jobs: BackendJobs,
+        started: Instant,
+    ) -> Result<KnowledgeCoordinatorResult, KnowledgeCoordinatorError> {
+        let remaining = (query.deadline - time::OffsetDateTime::now_utc())
             .try_into()
             .unwrap_or(Duration::ZERO);
-        let deadline = tokio::time::Instant::now() + remaining;
+        let deadline = Instant::now() + remaining;
         let mut outcomes = Vec::new();
-        let mut required_failure = None;
-        while !tasks.is_empty() {
+        while !jobs.tasks.is_empty() {
             tokio::select! {
-                _ = tokio::time::sleep_until(deadline), if !pending.is_empty() => {
-                    for backend_id in &pending {
-                        if let Some(descriptor) = configured
-                            .iter()
-                            .find(|descriptor| &descriptor.backend_id == backend_id)
-                        {
-                            if descriptor.policy.required && required_failure.is_none() {
-                                required_failure = Some(required_error(
-                                    descriptor,
-                                    KnowledgeReasonCode::BackendTimeout,
-                                ));
-                            }
-                            outcomes.push(BackendOutcome {
-                                backend_request_id: None,
-                                descriptor: descriptor.clone(),
-                                state: KnowledgeSearchState::Timeout,
-                                reason_code: KnowledgeReasonCode::BackendTimeout,
-                                hits: Vec::new(),
-                                candidate_count: 0,
-                                elapsed: remaining,
-                            });
+                biased;
+                joined = jobs.tasks.join_next_with_id() => {
+                    let Some(joined) = joined else { break };
+                    let outcome = match joined {
+                        Ok((id, outcome)) => {
+                            jobs.pending.remove(&id);
+                            outcome
                         }
-                    }
-                    tasks.abort_all();
-                    while tasks.join_next().await.is_some() {}
-                    pending.clear();
-                }
-                joined = tasks.join_next() => {
-                    let Some(joined) = joined else {
-                        break;
+                        Err(error) => {
+                            let descriptor = jobs.pending.remove(&error.id()).ok_or_else(registry_error)?;
+                            failed_outcome(descriptor, KnowledgeReasonCode::BackendFailed, started.elapsed())
+                        }
                     };
-                    if let Ok(outcome) = joined {
-                        pending.remove(&outcome.descriptor.backend_id);
-                        if outcome.descriptor.policy.required
-                            && is_backend_failure(outcome.state)
-                            && required_failure.is_none()
-                        {
-                            required_failure =
-                                Some(required_error(&outcome.descriptor, outcome.reason_code));
-                            tasks.abort_all();
-                            while tasks.join_next().await.is_some() {}
-                            pending.clear();
-                        }
-                        outcomes.push(outcome);
+                    let stop = outcome.descriptor.policy.required && is_backend_failure(outcome.state);
+                    outcomes.push(outcome);
+                    if stop {
+                        break;
                     }
                 }
-            }
-            if required_failure.is_some() {
-                break;
+                _ = tokio::time::sleep_until(deadline) => {
+                    for descriptor in jobs.pending.into_values() {
+                        outcomes.push(failed_outcome(descriptor, KnowledgeReasonCode::BackendTimeout, remaining));
+                    }
+                    break;
+                }
             }
         }
+        jobs.tasks.shutdown().await;
+        let required_failure = outcomes
+            .iter()
+            .find(|outcome| outcome.descriptor.policy.required && is_backend_failure(outcome.state))
+            .map(|outcome| required_error(&outcome.descriptor, outcome.reason_code));
         let result = fold_outcomes(
-            configured.len(),
+            configured_count,
             outcomes,
             self.hit_policy.as_ref(),
-            &request.query,
+            query,
             started.elapsed(),
         );
         if let Some(mut error) = required_failure {
@@ -273,8 +346,6 @@ impl KnowledgeCoordinator {
         selected: Vec<KnowledgeBackendDescriptor>,
     ) -> Result<Vec<ResolvedBackend>, KnowledgeCoordinatorError> {
         let backend_count = selected.len();
-        let allocated_top_k = query.top_k.div_ceil(backend_count).max(1);
-        let allocated_tokens = query.token_budget.div_ceil(backend_count).max(1);
         let mut resolved = Vec::with_capacity(backend_count);
         for descriptor in selected {
             let retriever = match self
@@ -291,25 +362,7 @@ impl KnowledgeCoordinator {
                     continue;
                 }
             };
-            let top_k = allocated_top_k
-                .min(descriptor.capabilities.max_top_k)
-                .min(descriptor.capabilities.max_result_count);
-            let sub_query = KnowledgeQuery::new(
-                query.scope.clone(),
-                query.text.clone(),
-                vec![descriptor.backend_id.clone()],
-                query.source_ids.clone(),
-                query.metadata_filter.clone(),
-                top_k,
-                allocated_tokens,
-                query.deadline,
-            )
-            .map_err(|_| KnowledgeCoordinatorError {
-                diagnostics: None,
-                kind: KnowledgeCoordinatorErrorKind::SelectionRejected,
-                backend_id: Some(descriptor.backend_id.clone()),
-                reason_code: KnowledgeReasonCode::BackendInvalidConfig,
-            })?;
+            let sub_query = backend_query(query, &descriptor, backend_count)?;
             resolved.push(ResolvedBackend {
                 descriptor,
                 retriever,
@@ -318,6 +371,52 @@ impl KnowledgeCoordinator {
         }
         Ok(resolved)
     }
+}
+
+#[derive(Default)]
+struct BackendJobs {
+    tasks: tokio::task::JoinSet<BackendOutcome>,
+    pending: HashMap<tokio::task::Id, KnowledgeBackendDescriptor>,
+}
+
+impl BackendJobs {
+    fn spawn(
+        &mut self,
+        descriptor: KnowledgeBackendDescriptor,
+        work: impl std::future::Future<Output = BackendOutcome> + Send + 'static,
+    ) {
+        let id = self.tasks.spawn(work).id();
+        self.pending.insert(id, descriptor);
+    }
+}
+
+fn backend_query(
+    query: &KnowledgeQuery,
+    descriptor: &KnowledgeBackendDescriptor,
+    backend_count: usize,
+) -> Result<KnowledgeQuery, KnowledgeCoordinatorError> {
+    let top_k = query
+        .top_k
+        .div_ceil(backend_count)
+        .max(1)
+        .min(descriptor.capabilities.max_top_k)
+        .min(descriptor.capabilities.max_result_count);
+    KnowledgeQuery::new(
+        query.scope.clone(),
+        query.text.clone(),
+        vec![descriptor.backend_id.clone()],
+        query.source_ids.clone(),
+        query.metadata_filter.clone(),
+        top_k,
+        query.token_budget.div_ceil(backend_count).max(1),
+        query.deadline,
+    )
+    .map_err(|_| KnowledgeCoordinatorError {
+        diagnostics: None,
+        kind: KnowledgeCoordinatorErrorKind::SelectionRejected,
+        backend_id: Some(descriptor.backend_id.clone()),
+        reason_code: KnowledgeReasonCode::BackendInvalidConfig,
+    })
 }
 
 async fn run_backend(backend: ResolvedBackend) -> BackendOutcome {
@@ -406,6 +505,18 @@ fn fold_outcomes(
             .get(&diagnostic.backend_id)
             .copied()
             .unwrap_or(0);
+        if diagnostic.candidate_count > 0 && diagnostic.selected_count == 0 {
+            let mut denied = selection
+                .blocked
+                .iter()
+                .filter(|(id, _)| id == &diagnostic.backend_id);
+            if let Some((_, reason)) = denied.next() {
+                if denied.count() + 1 == diagnostic.candidate_count {
+                    diagnostic.state = KnowledgeSearchState::Blocked;
+                    diagnostic.reason_code = *reason;
+                }
+            }
+        }
     }
     backend_diagnostics.sort_by(|left, right| left.backend_id.cmp(&right.backend_id));
     let ready_backend_count = count_state(&backend_diagnostics, KnowledgeSearchState::Ready);
