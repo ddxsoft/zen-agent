@@ -78,7 +78,7 @@ pub(super) fn deps(backends: Vec<KnowledgeBackendRegistration>) -> Result<Runtim
     deps_with_policy(backends, Arc::new(AllowTrusted))
 }
 
-fn deps_with_policy(
+pub(super) fn deps_with_policy(
     backends: Vec<KnowledgeBackendRegistration>,
     policy: Arc<dyn KnowledgeHitPolicy>,
 ) -> Result<RuntimeKnowledgeDeps> {

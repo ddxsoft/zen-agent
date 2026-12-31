@@ -526,12 +526,12 @@ fn fold_outcomes(
             .get(&diagnostic.backend_id)
             .copied()
             .unwrap_or(0);
-        if let Some(reason) = selection
+        if let Some((state, reason)) = selection
             .unmet_required
             .get(&diagnostic.backend_id)
             .filter(|_| diagnostic.state == KnowledgeSearchState::Ready)
         {
-            diagnostic.state = KnowledgeSearchState::Degraded;
+            diagnostic.state = *state;
             diagnostic.reason_code = *reason;
         } else if diagnostic.candidate_count > 0 && diagnostic.selected_count == 0 {
             let mut denied = selection

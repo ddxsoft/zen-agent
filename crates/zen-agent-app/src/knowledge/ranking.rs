@@ -2,7 +2,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use zen_agent_domain::{
     KnowledgeBackendDescriptor, KnowledgeBackendId, KnowledgeCandidateIdentity, KnowledgeDedupKey,
-    KnowledgeHit, KnowledgeReasonCode, RecallDecisionReason, RecallFusionReasonCount,
+    KnowledgeHit, KnowledgeReasonCode, KnowledgeSearchState, RecallDecisionReason,
+    RecallFusionReasonCount,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -71,7 +72,7 @@ pub(crate) struct KnowledgeSelectionOutcome {
     pub deduplicated_count: usize,
     pub selected_counts: BTreeMap<KnowledgeBackendId, usize>,
     pub blocked: Vec<(KnowledgeBackendId, KnowledgeReasonCode)>,
-    pub unmet_required: BTreeMap<KnowledgeBackendId, KnowledgeReasonCode>,
+    pub unmet_required: BTreeMap<KnowledgeBackendId, (KnowledgeSearchState, KnowledgeReasonCode)>,
     pub truncated: bool,
 }
 
@@ -108,12 +109,22 @@ pub(crate) fn select_knowledge_candidates(
                     if required(&candidate) {
                         unmet_required.insert(
                             candidate.descriptor.backend_id.clone(),
-                            KnowledgeReasonCode::SearchDegraded,
+                            (
+                                KnowledgeSearchState::Degraded,
+                                KnowledgeReasonCode::SearchDegraded,
+                            ),
                         );
                     }
                     Some(candidate)
                 }
                 KnowledgeHitPolicyDecision::Block { reason_code } => {
+                    // Only a policy-allowed hit that clears the same threshold
+                    // can supersede a denial, regardless of response order.
+                    if required(&candidate) {
+                        unmet_required
+                            .entry(candidate.descriptor.backend_id.clone())
+                            .or_insert((KnowledgeSearchState::Blocked, reason_code));
+                    }
                     blocked.push((candidate.descriptor.backend_id, reason_code));
                     None
                 }
@@ -144,13 +155,13 @@ pub(crate) fn select_knowledge_candidates(
             break;
         }
         // A lower-scoring hit from the same backend cannot stand in for
-        // eligible evidence lost to the budget or an identity conflict.
+        // eligible evidence denied by policy, identity checks or the budget.
         if unmet_required.contains_key(&candidate.descriptor.backend_id) && !required(&candidate) {
             continue;
         }
         let tokens = estimated_tokens(&candidate.hit);
         if hits.len() >= top_k || used_tokens.saturating_add(tokens) > token_budget {
-            if let Some(reason) = unmet_required.get_mut(&candidate.descriptor.backend_id) {
+            if let Some((_, reason)) = unmet_required.get_mut(&candidate.descriptor.backend_id) {
                 *reason = KnowledgeReasonCode::BackendResponseLimitExceeded;
             }
             continue;

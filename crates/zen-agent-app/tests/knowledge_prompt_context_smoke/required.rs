@@ -342,6 +342,77 @@ fn scored_required(id: &str, entries: &[(&str, u16)]) -> Result<KnowledgeBackend
 }
 
 #[tokio::test]
+async fn selection_denied_eligible_hit_cannot_be_replaced_by_an_allowed_low_score() -> Result<()> {
+    let payload = policy_selection(&[("deny", 900), ("ignored", 100)], true).await?;
+    let backend = &payload.backend_diagnostics[0];
+    assert_eq!(backend.state, KnowledgeSearchState::Blocked);
+    assert_eq!(
+        backend.reason_code,
+        KnowledgeReasonCode::BackendTrustBlocked
+    );
+    assert_eq!(payload.candidate_count, 2);
+    assert_eq!(payload.selected_hit_count, 0);
+    assert_eq!(payload.zero_match_backend_count, 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn selection_denied_hit_allows_other_eligible_hits_and_low_only_uses_threshold() -> Result<()>
+{
+    let low_only = policy_selection(&[("ignored", 100)], false).await?;
+    assert_eq!(low_only.selected_hit_count, 0);
+    assert_eq!(low_only.ready_backend_count, 1);
+    for entries in [
+        [("deny", 900), ("keep", 600)],
+        [("keep", 600), ("deny", 900)],
+    ] {
+        let payload = policy_selection(&entries, false).await?;
+        assert_eq!(payload.selected_hit_count, 1);
+        assert_eq!(payload.ready_backend_count, 1);
+    }
+    Ok(())
+}
+
+async fn policy_selection(
+    entries: &[(&str, u16)],
+    blocked: bool,
+) -> Result<zen_agent_app::KnowledgeRetrievalCompletedPayload> {
+    struct DenyHighScore;
+    impl KnowledgeHitPolicy for DenyHighScore {
+        fn evaluate(
+            &self,
+            _: &KnowledgeBackendDescriptor,
+            hit: &KnowledgeHit,
+        ) -> KnowledgeHitPolicyDecision {
+            if hit.relevance.score_millis == Some(900) {
+                KnowledgeHitPolicyDecision::Block {
+                    reason_code: KnowledgeReasonCode::BackendTrustBlocked,
+                }
+            } else {
+                KnowledgeHitPolicyDecision::Allow {
+                    trust_tier: KnowledgeTrustTier::Trusted,
+                }
+            }
+        }
+    }
+    let deps = query::deps_with_policy(
+        vec![scored_required("z-required", entries)?],
+        Arc::new(DenyHighScore),
+    )?
+    .with_prompt_retrieval_overrides(zen_agent_app::KnowledgePromptRetrievalOverrides {
+        top_k: None,
+        timeout_ms: None,
+        score_threshold: Some(0.5),
+        include_citations: None,
+    });
+    let app = RuntimeTestBuilder::sqlite()
+        .with_knowledge_deps(deps)
+        .build_memory_aware_with_max_context_units(Some(LARGE_WINDOW))
+        .await?;
+    query::submit(&app, "setup", blocked).await
+}
+
+#[tokio::test]
 async fn selection_does_not_reserve_a_slot_for_a_below_threshold_hit() -> Result<()> {
     selection(
         vec![
