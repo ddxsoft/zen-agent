@@ -1,5 +1,6 @@
 #[allow(unused_imports)]
 use super::*;
+use zen_agent_ports::ExecutionCancellationSafety;
 
 pub(crate) fn sqlite_database_path(database_url: &str) -> Result<PathBuf> {
     let path = database_url
@@ -24,6 +25,7 @@ pub struct SwitchableChatModel {
     pub(super) inner: Arc<RwLock<ConfiguredChatModel>>,
     pub(super) status: Arc<RwLock<ResolvedProviderStatus>>,
     pub(super) reliability: ResolvedModelReliabilityConfig,
+    fallbacks_cooperative: bool,
     pub(super) scoped_routes: Arc<
         RwLock<std::collections::BTreeMap<String, (ConfiguredChatModel, ResolvedProviderStatus)>>,
     >,
@@ -35,10 +37,18 @@ impl SwitchableChatModel {
         status: ResolvedProviderStatus,
         reliability: ResolvedModelReliabilityConfig,
     ) -> Self {
+        // An approved continuation can resume any configured fallback, even with
+        // automatic failover off. Check the fixed fallback set once at startup.
+        let fallbacks_cooperative = reliability.fallback_routes.iter().all(|status| {
+            build_chat_model_from_provider_status(status).is_ok_and(|model| {
+                model.cancellation_safety() == ExecutionCancellationSafety::Cooperative
+            })
+        });
         Self {
             inner: Arc::new(RwLock::new(inner)),
             status: Arc::new(RwLock::new(status)),
             reliability,
+            fallbacks_cooperative,
             scoped_routes: Arc::new(RwLock::new(std::collections::BTreeMap::new())),
         }
     }
@@ -231,6 +241,15 @@ impl SwitchableChatModel {
 
 #[tonic::async_trait]
 impl ChatModelPort for ConfiguredChatModel {
+    fn cancellation_safety(&self) -> ExecutionCancellationSafety {
+        match self {
+            Self::Stub(m) => m.cancellation_safety(),
+            Self::OpenAiCompatible(m) => m.cancellation_safety(),
+            Self::AnthropicCompatible(m) => m.cancellation_safety(),
+            Self::Taiyi(m) => m.cancellation_safety(),
+        }
+    }
+
     fn supports_bounded_attempts(&self) -> bool {
         match self {
             Self::Stub(m) => m.supports_bounded_attempts(),
@@ -321,6 +340,16 @@ impl ConfiguredChatModel {
 
 #[tonic::async_trait]
 impl ChatModelPort for SwitchableChatModel {
+    fn cancellation_safety(&self) -> ExecutionCancellationSafety {
+        // This query has no attempt index, so it must also be safe for fallback dispatch.
+        if !self.fallbacks_cooperative {
+            return ExecutionCancellationSafety::Unbounded;
+        }
+        self.dispatch_entry()
+            .map(|(model, _)| model.cancellation_safety())
+            .unwrap_or(ExecutionCancellationSafety::Unbounded)
+    }
+
     fn supports_bounded_attempts(&self) -> bool {
         true
     }
@@ -1295,5 +1324,73 @@ pub(super) fn map_model_descriptor(model: ResolvedModelEntry) -> ModelDescriptor
         streaming_unsupported_reason: model.streaming_unsupported_reason,
         tool_calls_state: model.tool_calls_state,
         tool_calls_unsupported_reason: model.tool_calls_unsupported_reason,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use zen_agent_ports::ExecutionCancellationSafety::{Cooperative, Unbounded};
+
+    #[tokio::test]
+    async fn cancellation_safety_requires_the_bound_model_and_all_fallbacks() -> Result<()> {
+        let config = ResolvedChatModelConfig::stub_default();
+        let mut status = config.provider_status();
+        status.provider = "openai-compatible".into();
+        status.api_format = "openai_compatible".into();
+        status.base_url = Some("http://localhost".into());
+        let taiyi = build_taiyi_chat_model_from_provider_status_with_secret(
+            &status,
+            Some(zeroize::Zeroizing::new("test".to_owned())),
+        )?;
+        let mut reliability = config.reliability().clone();
+        reliability.policy.fallback_enabled = true;
+        reliability.fallback_routes.push(config.provider_status());
+        let openai = ConfiguredChatModel::OpenAiCompatible(OpenAiCompatibleChatModel::new(
+            "http://localhost".into(),
+            status.active_model.clone(),
+            "test".into(),
+            StdDuration::from_secs(1),
+        )?);
+        let model = SwitchableChatModel::new(openai, status.clone(), reliability.clone());
+        assert_eq!(model.cancellation_safety(), Cooperative);
+
+        let scope = zen_agent_ports::ModelRouteScope {
+            profile_id: Some("selected".into()),
+            ..Default::default()
+        };
+        zen_agent_ports::with_model_route_scope(scope, async {
+            model.set_scoped_model("profile:selected", taiyi, status.clone())?;
+            assert_eq!(model.cancellation_safety(), Unbounded);
+            assert!(model.supports_bounded_attempts());
+            status.provider = "anthropic".into();
+            status.api_format = "anthropic_compatible".into();
+            status.api_version = Some("2023-06-01".into());
+            let anthropic = AnthropicCompatibleChatModel::new(
+                "http://localhost".into(),
+                status.active_model.clone(),
+                "test".into(),
+                "2023-06-01".into(),
+                StdDuration::from_secs(1),
+            )?;
+            model.set_scoped_model(
+                "profile:selected",
+                ConfiguredChatModel::AnthropicCompatible(anthropic),
+                status,
+            )?;
+            assert_eq!(model.cancellation_safety(), Cooperative);
+            model.clear_scoped_model("profile:selected")?;
+            assert_eq!(model.cancellation_safety(), Unbounded);
+            Ok::<_, anyhow::Error>(())
+        })
+        .await?;
+        reliability.fallback_routes[0].api_format = "unavailable".into();
+        let unavailable = SwitchableChatModel::new(
+            ConfiguredChatModel::Stub(StubChatModel),
+            config.provider_status(),
+            reliability,
+        );
+        assert_eq!(unavailable.cancellation_safety(), Unbounded);
+        Ok(())
     }
 }
