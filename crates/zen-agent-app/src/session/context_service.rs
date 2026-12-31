@@ -172,7 +172,7 @@ pub(crate) fn build_prompt_context_snapshot(
             &input.tool_rule_memories,
             &input.working_memories,
             &input.memories,
-            &input.knowledge.projection.rendered,
+            &input.knowledge.projection,
             &input.memory_evidence_chunks,
             &input.profile_facts,
             &input.skill_blocks,

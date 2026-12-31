@@ -17,6 +17,7 @@ pub use super::prompt_sections::{CompressionPromptContext, RecoveryPromptInputs}
 
 use crate::{
     channel::snapshot::ChannelPromptEvidenceSnapshot,
+    knowledge::KnowledgeContextProjection,
     session::context_planning::{
         candidate::{
             refresh_seed_for_messages, seed_from_prompt_sections_and_messages, ContextPlanningSeed,
@@ -257,7 +258,7 @@ pub fn assemble_turn_messages_with_trace(
         &[],
         &[],
         memories,
-        "",
+        &KnowledgeContextProjection::default(),
         memory_evidence_chunks,
         profile_facts,
         skill_blocks,
@@ -286,7 +287,7 @@ pub(crate) fn assemble_turn_messages_with_trace_and_sections(
     tool_rule_memories: &[MemoryRecord],
     working_memories: &[MemoryRecord],
     memories: &[MemoryRecord],
-    knowledge_context: &str,
+    knowledge_context: &KnowledgeContextProjection,
     memory_evidence_chunks: &[MemoryEvidenceChunk],
     profile_facts: &[ProfileFact],
     skill_blocks: &[SkillContextBlock],
@@ -671,7 +672,7 @@ pub fn assemble_replay_messages_with_trace(
         &[],
         &[],
         memories,
-        "",
+        &KnowledgeContextProjection::default(),
         memory_evidence_chunks,
         profile_facts,
         skill_blocks,
@@ -729,7 +730,7 @@ pub(crate) fn assemble_replay_messages_with_trace_and_pressure(
         tool_rule_memories,
         working_memories,
         memories,
-        "",
+        &KnowledgeContextProjection::default(),
         memory_evidence_chunks,
         profile_facts,
         skill_blocks,
@@ -760,7 +761,7 @@ fn assemble_replay_messages_with_trace_and_sections(
     tool_rule_memories: &[MemoryRecord],
     working_memories: &[MemoryRecord],
     memories: &[MemoryRecord],
-    knowledge_context: &str,
+    knowledge_context: &KnowledgeContextProjection,
     memory_evidence_chunks: &[MemoryEvidenceChunk],
     profile_facts: &[ProfileFact],
     skill_blocks: &[SkillContextBlock],

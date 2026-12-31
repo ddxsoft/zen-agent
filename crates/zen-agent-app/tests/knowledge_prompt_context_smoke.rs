@@ -1,3 +1,6 @@
+#[path = "knowledge_prompt_context_smoke/required.rs"]
+mod required;
+
 use std::sync::{
     atomic::{AtomicUsize, Ordering},
     Arc,

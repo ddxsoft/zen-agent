@@ -52,6 +52,27 @@ pub fn normalize_prompt_sections(mut sections: Vec<PromptSection>) -> Vec<Prompt
 }
 
 impl PromptSection {
+    // Assigned by the trusted retrieval policy, independent of source text.
+    const REQUIRED_KNOWLEDGE_ORIGIN: &'static str = "knowledge:required";
+
+    pub fn required_knowledge(content: String) -> Self {
+        Self {
+            kind: PromptSectionKind::Knowledge,
+            evidence_class: PromptSectionEvidenceClass::SourceRecord,
+            content,
+            origin: ContextOrigin {
+                source_item_id: Some(Self::REQUIRED_KNOWLEDGE_ORIGIN.to_owned()),
+                source_sequence_start: None,
+                source_sequence_end: None,
+            },
+        }
+    }
+
+    pub fn is_required_knowledge(&self) -> bool {
+        self.kind == PromptSectionKind::Knowledge
+            && self.origin.source_item_id.as_deref() == Some(Self::REQUIRED_KNOWLEDGE_ORIGIN)
+    }
+
     pub fn has_frontier_payload(&self) -> bool {
         self.kind == PromptSectionKind::Compression
             && self

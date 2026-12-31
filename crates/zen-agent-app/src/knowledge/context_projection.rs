@@ -1,8 +1,9 @@
-use zen_agent_domain::{KnowledgeCitation, KnowledgeHit};
+use zen_agent_domain::{KnowledgeBackendId, KnowledgeCitation, KnowledgeHit};
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(crate) struct KnowledgeContextProjection {
     pub rendered: String,
+    pub required_bytes: usize,
     pub selected_hit_count: usize,
     pub citation_count: usize,
     pub rendered_bytes: usize,
@@ -15,22 +16,25 @@ pub(crate) fn project_guarded_knowledge_hits(
     hits: &[KnowledgeHit],
     maximum_rendered_bytes: usize,
 ) -> KnowledgeContextProjection {
-    project_guarded_knowledge_hits_with_options(hits, maximum_rendered_bytes, true)
+    project_guarded_knowledge_hits_with_options(hits, maximum_rendered_bytes, true, |_| false)
+        .expect("optional hits may be dropped to fit")
 }
 
 pub(crate) fn project_guarded_knowledge_hits_with_options(
     hits: &[KnowledgeHit],
     maximum_rendered_bytes: usize,
     include_citations: bool,
-) -> KnowledgeContextProjection {
-    if hits.is_empty() || maximum_rendered_bytes == 0 {
-        return KnowledgeContextProjection::default();
-    }
-
+    is_required: impl Fn(&KnowledgeHit) -> bool,
+) -> Result<KnowledgeContextProjection, KnowledgeBackendId> {
+    // Keep ranking within each group. An earlier optional hit must not consume
+    // space needed for a required quote or its citation.
+    let (required, optional): (Vec<_>, Vec<_>) = hits.iter().partition(|hit| is_required(hit));
+    let required_count = required.len();
+    let mut required_bytes = 0;
     let mut rendered = String::from("\n\n[Retrieved Knowledge]\n");
     let mut selected_hit_count = 0;
     let mut truncated = false;
-    for hit in hits {
+    for hit in required.into_iter().chain(optional) {
         let prefix = format!("- {}\n", hit.citation.title.as_str());
         let suffix = if include_citations {
             let citation = render_citation(&hit.citation);
@@ -38,39 +42,39 @@ pub(crate) fn project_guarded_knowledge_hits_with_options(
         } else {
             String::new()
         };
-        let quote_prefix_bytes = "  > \n".len();
-        let required = prefix
-            .len()
-            .saturating_add(suffix.len())
-            .saturating_add(quote_prefix_bytes);
         let remaining = maximum_rendered_bytes.saturating_sub(rendered.len());
-        if remaining < required {
-            truncated = true;
-            break;
-        }
         let excerpt_budget = remaining.saturating_sub(prefix.len() + suffix.len());
-        let quoted = quote_excerpt(hit.excerpt.as_str(), excerpt_budget);
+        let full_quote = quote_excerpt(hit.excerpt.as_str(), usize::MAX);
+        let quoted = if full_quote.len() > excerpt_budget || full_quote.is_empty() {
+            if selected_hit_count < required_count {
+                return Err(hit.citation.reference.backend_id.clone());
+            }
+            truncated = true;
+            quote_excerpt(hit.excerpt.as_str(), excerpt_budget)
+        } else {
+            full_quote
+        };
         if quoted.is_empty() {
-            truncated = true;
             break;
-        }
-        if quoted.len() < quote_excerpt(hit.excerpt.as_str(), usize::MAX).len() {
-            truncated = true;
         }
         rendered.push_str(&prefix);
         rendered.push_str(&quoted);
         rendered.push_str(&suffix);
         selected_hit_count += 1;
+        if selected_hit_count <= required_count {
+            required_bytes = rendered.len();
+        }
     }
     if selected_hit_count == 0 {
-        return KnowledgeContextProjection {
+        return Ok(KnowledgeContextProjection {
             truncated,
             ..KnowledgeContextProjection::default()
-        };
+        });
     }
-    KnowledgeContextProjection {
+    Ok(KnowledgeContextProjection {
         rendered_bytes: rendered.len(),
         rendered,
+        required_bytes,
         selected_hit_count,
         citation_count: if include_citations {
             selected_hit_count
@@ -79,7 +83,7 @@ pub(crate) fn project_guarded_knowledge_hits_with_options(
         },
         guard_blocked_count: 0,
         truncated,
-    }
+    })
 }
 
 fn render_citation(citation: &KnowledgeCitation) -> String {

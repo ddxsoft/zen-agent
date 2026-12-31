@@ -593,11 +593,30 @@ impl KnowledgeService {
                             });
                         }
                     }
-                    let mut projection = project_guarded_knowledge_hits_with_options(
+                    let projection = project_guarded_knowledge_hits_with_options(
                         &guarded_hits,
                         PROMPT_KNOWLEDGE_RENDERED_BYTES,
                         include_citations,
+                        |hit| {
+                            selected.iter().any(|descriptor| {
+                                descriptor.policy.required
+                                    && descriptor.backend_id == hit.citation.reference.backend_id
+                            })
+                        },
                     );
+                    let (mut projection, required_blocker) = match projection {
+                        Ok(projection) => (projection, None),
+                        Err(backend_id) => (
+                            KnowledgeContextProjection {
+                                truncated: true,
+                                ..KnowledgeContextProjection::default()
+                            },
+                            Some(KnowledgeRequiredBlocker {
+                                backend_id: Some(backend_id),
+                                reason_code: KnowledgeReasonCode::BackendResponseLimitExceeded,
+                            }),
+                        ),
+                    };
                     projection.guard_blocked_count = blocked_backend_ids.len();
                     ensure_active()?;
                     Ok(KnowledgePromptOutcome {
@@ -605,7 +624,7 @@ impl KnowledgeService {
                         selected_backend_ids: selected_ids,
                         projection,
                         diagnostics: Some(response.diagnostics),
-                        required_blocker: None,
+                        required_blocker,
                         failure_reason_code: (!blocked_backend_ids.is_empty())
                             .then_some(KnowledgeReasonCode::BackendTrustBlocked),
                     })

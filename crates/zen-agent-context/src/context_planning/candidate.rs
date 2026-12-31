@@ -245,11 +245,9 @@ pub(crate) fn candidates_from_prompt_sections(
                 .or_else(|| section.kind.m1_budget_rendered_bytes(policy));
             let max_units = explicit_budget.and_then(|budget| budget.max_context_units);
             let (source, mut required, mut trim_strategy) = section_contract(section.kind);
-            // A persisted Frontier replaces original replay events. Keeping its
-            // header while trimming the JSON body silently discards those facts.
-            // Treat the validated payload as one required item; the same planner
-            // and final guard still reject it when the budget cannot contain it.
-            if section.has_frontier_payload() {
+            // Neither a Frontier replacing replay events nor a required source
+            // quote is valid if the planner keeps only a prefix.
+            if section.has_frontier_payload() || section.is_required_knowledge() {
                 required = true;
                 trim_strategy = ContextTrimStrategy::RejectIfOversized;
             }

@@ -5,8 +5,8 @@ use async_trait::async_trait;
 use zen_agent_domain::{
     ChatCompletionRequest, ContextBudgetEnvelope, ContextPlanningError,
     ContextPlanningPolicyNormalizationReason, ContextPlanningRuntimeMode, ContextPolicySource,
-    EffectiveToolNamePolicy, FinalGuardState, GlobalBudgetPlanInput, ModelMessage,
-    PromptAssemblyPlan, ToolNameProjectionSnapshot, ToolSpec,
+    ContextSourceKind, EffectiveToolNamePolicy, FinalGuardState, GlobalBudgetPlanInput,
+    ModelMessage, ModelMessageRole, PromptAssemblyPlan, ToolNameProjectionSnapshot, ToolSpec,
 };
 use zen_agent_ports::ModelRouteDescriptor;
 
@@ -81,6 +81,8 @@ pub(crate) struct PreparedProviderAttempt {
 #[derive(Debug)]
 pub(crate) enum ProviderAttemptPreparationError {
     Projection,
+    RequiredKnowledgeOverBudget,
+    RequiredKnowledgeMissing,
     Envelope,
     Planning(ContextPlanningError),
     Render,
@@ -95,6 +97,8 @@ impl ProviderAttemptPreparationError {
     pub(crate) fn kind(&self) -> &'static str {
         match self {
             Self::Projection => "projection_failed",
+            Self::RequiredKnowledgeOverBudget => "knowledge.required_context_exceeds_budget",
+            Self::RequiredKnowledgeMissing => "knowledge.required_context_missing",
             Self::Envelope => "envelope_invalid",
             Self::Planning(ContextPlanningError::CriticalInputExceedsBudget { .. }) => {
                 "critical_input_exceeds_budget"
@@ -283,6 +287,23 @@ pub(crate) async fn prepare_provider_attempt(
     input: ProviderAttemptPreparationInput<'_>,
     reduction: &dyn ProviderAttemptReductionPort,
 ) -> Result<PreparedProviderAttempt> {
+    // Legacy and shadow modes also send the pre-planner messages. Enforce
+    // section caps against the original protected block in every mode.
+    let required_knowledge =
+        input.seed.candidates.iter().filter(|candidate| {
+            candidate.source == ContextSourceKind::Knowledge && candidate.required
+        });
+    for block in required_knowledge.clone() {
+        if block
+            .max_units
+            .is_some_and(|cap| block.estimated_units > cap)
+            || block
+                .max_rendered_bytes
+                .is_some_and(|cap| block.rendered_bytes > cap)
+        {
+            return Err(ProviderAttemptPreparationError::RequiredKnowledgeOverBudget.into());
+        }
+    }
     let raw_estimator = CharFallbackContextUnitEstimator;
     let effective_ratio_millis = match input.calibration {
         AttemptCalibration::Cold { .. } => None,
@@ -398,6 +419,13 @@ pub(crate) async fn prepare_provider_attempt(
         };
 
     check_tool_exchanges(&mut request.messages)?;
+    for block in required_knowledge {
+        if !request.messages.iter().any(|message| {
+            message.role == ModelMessageRole::System && message.content.contains(&block.content)
+        }) {
+            return Err(ProviderAttemptPreparationError::RequiredKnowledgeMissing.into());
+        }
+    }
     let raw_estimate = raw_estimator.estimate_request(&request, envelope.protocol_overhead_units);
     let estimate = estimator.estimate_request(&request, envelope.protocol_overhead_units);
     let calibration_effective_estimate = calibrated_estimator

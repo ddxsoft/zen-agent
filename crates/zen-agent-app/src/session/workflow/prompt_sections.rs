@@ -5,6 +5,7 @@ use zen_agent_domain::{
 
 use crate::{
     channel::snapshot::ChannelPromptEvidenceSnapshot,
+    knowledge::KnowledgeContextProjection,
     memory::workflow::retrieval::{
         render_memory_authority_label, render_memory_context, render_memory_evidence_summary,
         MEMORY_PROMPT_CONFLICT_GUARDRAIL,
@@ -50,7 +51,7 @@ pub(crate) struct PromptSourceSectionBuildInput<'a> {
     pub tool_rule_memories: &'a [MemoryRecord],
     pub working_memories: &'a [MemoryRecord],
     pub memories: &'a [MemoryRecord],
-    pub knowledge_context: &'a str,
+    pub knowledge_context: &'a KnowledgeContextProjection,
     pub memory_evidence_chunks: &'a [MemoryEvidenceChunk],
     pub profile_facts: &'a [ProfileFact],
     pub skill_blocks: &'a [SkillContextBlock],
@@ -215,7 +216,7 @@ pub(crate) fn build_prompt_source_sections(
     ];
     let working_memory = render_working_memory_context(input.working_memories);
     let committed_memory = render_memory_context(input.memories);
-    if input.knowledge_context.is_empty() {
+    if input.knowledge_context.rendered.is_empty() {
         sections.push(source_record_section(
             PromptSectionKind::Memory,
             working_memory,
@@ -230,11 +231,15 @@ pub(crate) fn build_prompt_source_sections(
             format!("\n\n[Relevant Memory]{working_memory}{committed_memory}"),
         ));
     }
+    let (required, optional) = input
+        .knowledge_context
+        .rendered
+        .split_at(input.knowledge_context.required_bytes);
+    if !required.is_empty() {
+        sections.push(PromptSection::required_knowledge(required.to_owned()));
+    }
     sections.extend([
-        source_record_section(
-            PromptSectionKind::Knowledge,
-            input.knowledge_context.to_owned(),
-        ),
+        source_record_section(PromptSectionKind::Knowledge, optional.to_owned()),
         source_record_section(
             PromptSectionKind::Profile,
             render_profile_context(input.profile_facts),
@@ -755,7 +760,7 @@ mod tests {
             tool_rule_memories: &[],
             working_memories: &[],
             memories: &[],
-            knowledge_context: "",
+            knowledge_context: &KnowledgeContextProjection::default(),
             memory_evidence_chunks: &[],
             profile_facts: &[],
             skill_blocks: &[],
@@ -797,7 +802,7 @@ mod tests {
             tool_rule_memories: &[rule],
             working_memories: &[working],
             memories: &[],
-            knowledge_context: "",
+            knowledge_context: &KnowledgeContextProjection::default(),
             memory_evidence_chunks: &[],
             profile_facts: &[],
             skill_blocks: &[],
@@ -826,7 +831,7 @@ mod tests {
             tool_rule_memories: &[],
             working_memories: &[],
             memories: &[],
-            knowledge_context: "",
+            knowledge_context: &KnowledgeContextProjection::default(),
             memory_evidence_chunks: &[],
             profile_facts: &[],
             skill_blocks: &[],

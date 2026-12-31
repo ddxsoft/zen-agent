@@ -7,6 +7,9 @@ use zen_agent_domain::{
 };
 
 use super::prompt_sections::{PromptSection, PromptSectionKind, PromptSectionSnapshot};
+use crate::session::context_planning::estimator::{
+    CharFallbackContextUnitEstimator, ContextUnitEstimator,
+};
 
 #[cfg(test)]
 mod v024_t12_frontier_pressure_tests {
@@ -259,6 +262,15 @@ fn apply_section_budgets(
     policy: &ContextBudgetPolicy,
     dropped_sections: &mut Vec<ContextDropReason>,
 ) {
+    let required_knowledge = sections
+        .iter()
+        .find(|section| section.is_required_knowledge())
+        .map(|section| {
+            (
+                section.content.len(),
+                CharFallbackContextUnitEstimator.estimate_text(&section.content),
+            )
+        });
     for (index, section) in sections.iter_mut().enumerate() {
         let snapshot = &mut snapshots[index];
         let section_budget = section_budgets.get(section.kind.as_str()).copied();
@@ -268,10 +280,33 @@ fn apply_section_budgets(
         snapshot.budget_rendered_bytes = max_rendered_bytes;
         snapshot.budget_source = budget_source_for_section(section.kind, section_budget).to_owned();
 
-        // The global planner must see this entire replacement for raw replay.
-        // It applies the explicit cap as rejection for this required item.
-        if section.has_frontier_payload() {
+        // Pass protected content intact to the planner for admission or rejection.
+        if section.has_frontier_payload() || section.is_required_knowledge() {
             snapshot.rendered_bytes = section.content.len();
+            continue;
+        }
+
+        // Required and optional hits share a single knowledge section budget.
+        if section.kind == PromptSectionKind::Knowledge
+            && required_knowledge.is_some_and(|(bytes, units)| {
+                max_rendered_bytes.is_some_and(|limit| bytes + section.content.len() > limit)
+                    || section_budget
+                        .and_then(|budget| budget.max_context_units)
+                        .is_some_and(|limit| {
+                            units + CharFallbackContextUnitEstimator.estimate_text(&section.content)
+                                > limit
+                        })
+            })
+        {
+            section.content.clear();
+            snapshot.rendered_bytes = 0;
+            snapshot.state =
+                context_section_plan_state_as_str(ContextSectionPlanState::Dropped).to_owned();
+            snapshot.reason_code = Some("section_cap_exceeded".to_owned());
+            dropped_sections.push(ContextDropReason {
+                section_kind: snapshot.kind.clone(),
+                reason_code: "section_cap_exceeded".to_owned(),
+            });
             continue;
         }
 
@@ -358,6 +393,7 @@ fn trim_by_priority(
             continue;
         }
         if sections[index].has_frontier_payload()
+            || sections[index].is_required_knowledge()
             || matches!(
                 sections[index].kind.m1_priority(),
                 ContextSectionPriority::Critical
