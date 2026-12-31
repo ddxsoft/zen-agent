@@ -26,6 +26,14 @@ pub enum Resume {
     Ordinary,
     Interaction,
     Restart,
+    History,
+    CompressedHistory,
+}
+
+impl Resume {
+    fn has_history(self) -> bool {
+        matches!(self, Self::History | Self::CompressedHistory)
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -36,12 +44,14 @@ pub enum Change {
     CurrentSkillInvalid,
     BackendUnavailable,
     SourceRebound,
+    RestrictedTools { revoked: bool },
     CallMismatch,
 }
 
 #[derive(Clone)]
 struct Model {
     mode: Resume,
+    restricted_tools: bool,
     requests: Arc<Mutex<Vec<ChatCompletionRequest>>>,
 }
 
@@ -59,6 +69,49 @@ fn question() -> ModelToolCall {
         "ask_user_question",
         r#"{"question":"Choose a format"}"#,
     )
+}
+
+fn retrieval() -> Vec<ModelToolCall> {
+    vec![
+        call(
+            "search",
+            "knowledge.search",
+            r#"{"query":"fixture-search"}"#,
+        ),
+        call(
+            "recall",
+            "memory.recall_on_demand",
+            r#"{"query_text":"heronthesis","scopes":["WORKSPACE"],"limit":1,"min_score":1,"char_budget":4096}"#,
+        ),
+    ]
+}
+
+fn result_for<'a>(request: &'a ChatCompletionRequest, id: &str) -> &'a str {
+    &request
+        .messages
+        .iter()
+        .find(|message| message.tool_call_id.as_deref() == Some(id))
+        .expect("missing tool result")
+        .content
+}
+
+fn fetch(request: &ChatCompletionRequest) -> Result<ModelToolCall> {
+    let output: serde_json::Value = serde_json::from_str(result_for(request, "search"))?;
+    let id = output["hits"][0]["reference_id"]
+        .as_str()
+        .expect("expected authorized knowledge hit");
+    let recall = result_for(request, "recall");
+    let output: serde_json::Value = serde_json::from_str(recall)?;
+    assert_eq!(
+        output["reason"], "matched",
+        "expected authorized memory hit"
+    );
+    assert!(recall.contains("MEMORY_EXCERPT"));
+    Ok(call(
+        "fetch",
+        "knowledge.fetch",
+        &serde_json::json!({"reference_id": id}).to_string(),
+    ))
 }
 
 fn batch() -> Vec<ModelToolCall> {
@@ -100,11 +153,26 @@ impl ChatModelPort for Model {
         let mut requests = self.requests.lock().unwrap();
         requests.push(request);
         let interaction = self.mode == Resume::Interaction;
-        let outcome = if interaction && requests.len() == 1 {
+        let step = requests
+            .len()
+            .saturating_sub(2 * usize::from(self.restricted_tools));
+        let outcome = if step == 0 && requests.len() == 1 {
+            ChatCompletionOutcome::ToolCalls {
+                tool_calls: retrieval(),
+            }
+        } else if step == 0 {
+            ChatCompletionOutcome::ToolCalls {
+                tool_calls: vec![fetch(&requests[1])?],
+            }
+        } else if self.mode.has_history() && step == 1 {
+            ChatCompletionOutcome::FinalAssistantMessage {
+                assistant_message: ModelMessage::assistant("Previously read FETCH_EXCERPT"),
+            }
+        } else if interaction && step == 1 {
             ChatCompletionOutcome::ToolCalls {
                 tool_calls: vec![question()],
             }
-        } else if requests.len() == 1 + usize::from(interaction) {
+        } else if step == 1 + usize::from(interaction || self.mode.has_history()) {
             ChatCompletionOutcome::ToolCalls {
                 tool_calls: batch(),
             }
@@ -183,11 +251,22 @@ impl SessionContainerPort for Container {
 #[derive(Default)]
 struct Knowledge {
     queries: AtomicUsize,
+    fetches: AtomicUsize,
     unavailable: AtomicBool,
     refreshed: AtomicBool,
 }
 
 impl KnowledgeHitPolicy for Knowledge {
+    fn authorize_reference(
+        &self,
+        _: &KnowledgeBackendDescriptor,
+        _: &KnowledgeReference,
+    ) -> KnowledgeHitPolicyDecision {
+        KnowledgeHitPolicyDecision::Allow {
+            trust_tier: KnowledgeTrustTier::Trusted,
+        }
+    }
+
     fn evaluate(
         &self,
         _: &KnowledgeBackendDescriptor,
@@ -219,6 +298,7 @@ impl KnowledgeRetrieverPort for Knowledge {
             "fixture retrieval failed"
         );
         let excerpt = match query.source_ids[0].as_str() {
+            "guide" if query.text.as_str() == "fixture-search" => "SEARCH_EXCERPT",
             "guide" if self.refreshed.load(Ordering::SeqCst) => "KNOWLEDGE_REFRESHED",
             "guide" => "KNOWLEDGE_FIRST",
             "current" => "KNOWLEDGE_CURRENT",
@@ -253,23 +333,33 @@ impl KnowledgeRetrieverPort for Knowledge {
             },
         )
     }
-    async fn fetch(&self, _: KnowledgeReference) -> Result<Option<KnowledgeDocument>> {
-        Ok(None)
+    async fn fetch(&self, reference: KnowledgeReference) -> Result<Option<KnowledgeDocument>> {
+        self.fetches.fetch_add(1, Ordering::SeqCst);
+        Ok(Some(KnowledgeDocument {
+            citation: KnowledgeCitation {
+                reference,
+                title: KnowledgeTitle::new("Project guide")?,
+            },
+            content: KnowledgeDocumentContent::new("FETCH_EXCERPT")?,
+            content_type: None,
+            freshness: KnowledgeFreshness { updated_at: None },
+            metadata: KnowledgeMetadata::empty(),
+        }))
     }
 }
 
-async fn knowledge_deps(knowledge: Arc<Knowledge>) -> Result<RuntimeKnowledgeDeps> {
+async fn knowledge_deps(knowledge: Arc<Knowledge>, root: &Path) -> Result<RuntimeKnowledgeDeps> {
     let id = KnowledgeBackendId::new("docs")?;
     let descriptor = KnowledgeBackendDescriptor::new(
         id.clone(),
         KnowledgeTitle::new("Documents")?,
-        KnowledgeAdapterKind::new("test")?,
+        KnowledgeAdapterKind::new("filesystem")?,
         KnowledgeBackendPolicy {
             enabled: true,
             required: true,
             prompt_retrieval: KnowledgePromptRetrievalPolicy::Automatic,
         },
-        KnowledgeBackendLocation::Endpoint(KnowledgeUri::new("https://docs.example")?),
+        KnowledgeBackendLocation::FilesystemRoot(root.to_path_buf()),
         KnowledgeBackendSourceScope::Workspace,
         Vec::new(),
         None,
@@ -344,12 +434,21 @@ fn check_policy(request: &ChatCompletionRequest, knowledge: &str) {
     );
 }
 
-fn check_pairs(request: &ChatCompletionRequest, interaction: bool) {
-    let expected = if interaction {
+fn check_pairs(
+    request: &ChatCompletionRequest,
+    interaction: bool,
+    fetched: Option<ModelToolCall>,
+    revoked: bool,
+) {
+    let mut expected = if interaction {
         vec![vec![question()], batch()]
     } else {
         vec![batch()]
     };
+    if let Some(fetch) = fetched {
+        expected.insert(0, vec![fetch]);
+        expected.insert(0, retrieval());
+    }
     let mut messages = request
         .messages
         .iter()
@@ -373,6 +472,10 @@ fn check_pairs(request: &ChatCompletionRequest, interaction: bool) {
                 Some(call.tool_call_id.as_str())
             );
             let marker = match call.tool_call_id.as_str() {
+                "search" | "recall" | "fetch" if revoked => "replay.source_denied",
+                "search" => "SEARCH_EXCERPT",
+                "recall" => "MEMORY_EXCERPT",
+                "fetch" => "FETCH_EXCERPT",
                 "question" => "Markdown",
                 "write" => "WROTE_ONCE",
                 "approved" => "APPROVED_ONCE",
@@ -394,6 +497,21 @@ fn check_pairs(request: &ChatCompletionRequest, interaction: bool) {
 
 pub async fn exercise(mode: Resume) -> Result<()> {
     exercise_changed(mode, Change::None).await
+}
+
+pub async fn check_retrieved_access(mode: Resume) -> Result<()> {
+    for revoked in [false, true] {
+        exercise_changed(mode, Change::RestrictedTools { revoked }).await?;
+    }
+    Ok(())
+}
+
+fn assert_no_excerpts(request: &ChatCompletionRequest) {
+    for marker in ["SEARCH_EXCERPT", "MEMORY_EXCERPT", "FETCH_EXCERPT"] {
+        if let Some(message) = request.messages.iter().find(|m| m.content.contains(marker)) {
+            panic!("replayed revoked {marker} via {:?}", message.role);
+        }
+    }
 }
 
 pub async fn exercise_changed(mode: Resume, change: Change) -> Result<()> {
@@ -447,17 +565,47 @@ pub async fn exercise_changed(mode: Resume, change: Change) -> Result<()> {
         .create_session(&actor, Some(&workspace.workspace_id), None)
         .await?;
     seed_policy(&store, &session).await?;
+    let restricted_tools = matches!(change, Change::RestrictedTools { .. });
+    let revoked = change == Change::RestrictedTools { revoked: true };
+    let memory = if restricted_tools {
+        Some(
+            store
+                .create_memory_for_owner(
+                    &session.owner_id,
+                    MemoryRecord::new_workspace(
+                        session.workspace_id.clone(),
+                        "heronthesis".into(),
+                        "heronthesis MEMORY_EXCERPT".into(),
+                        OffsetDateTime::now_utc(),
+                    ),
+                )
+                .await?,
+        )
+    } else {
+        None
+    };
     let skills = temp.path().join("skills");
     let skill = skills.join("policy");
     std::fs::create_dir_all(&skill)?;
     std::fs::write(skill.join("SKILL.md"), "---\nname: skill.policy\ndescription: Review instructions.\nversion: 1.0.0\ncategory: test\n---\nSKILL_A\n")?;
     let model = Model {
         mode,
+        restricted_tools,
         requests: Arc::default(),
     };
     let knowledge = Arc::new(Knowledge::default());
     let open = || async {
-        RuntimeBuilder::sqlite_defaults()
+        let mut builder = RuntimeBuilder::sqlite_defaults();
+        if restricted_tools {
+            // Team model recall needs the session service's identity store.
+            builder = builder.with_team_feishu(serde_json::from_value(serde_json::json!({
+                "app_id":"cli_fixture", "tenant_key":"fixture",
+                "app_secret_ref":"env:FIXTURE_APP_SECRET",
+                "verification_token_ref":"env:FIXTURE_VERIFICATION",
+                "callback_public_url":"https://example.test/webhook/feishu"
+            }))?);
+        }
+        builder
             .with_team_enforced(true)
             .with_team_model_max_output_tokens(32)
             .with_team_risk_policy_path(
@@ -468,7 +616,9 @@ pub async fn exercise_changed(mode: Resume, change: Change) -> Result<()> {
             .with_sqlite_runtime_state_store((*store).clone())
             .with_workspace_root(users.clone())
             .with_session_workspace(workspace_service.clone())
-            .with_knowledge_deps(knowledge_deps(knowledge.clone()).await?)
+            .with_knowledge_deps(
+                knowledge_deps(knowledge.clone(), &session.authorization_root).await?,
+            )
             .build_with_chat_model_and_extension_catalog(
                 model.clone(),
                 FilesystemSkillCatalog::new(temp.path().join("profile"), skills.clone()),
@@ -481,6 +631,38 @@ pub async fn exercise_changed(mode: Resume, change: Change) -> Result<()> {
             .with_actor(actor.clone())
     };
     let mut app = open().await?;
+    if mode.has_history() {
+        let prior = app
+            .session()
+            .submit_prompt_from_ingress(
+                SubmitPromptInput {
+                    session_id: session.session_id.0.to_string(),
+                    turn_id: None,
+                    skill_names: vec![],
+                    prompt_text: "Prior lookup".into(),
+                },
+                ingress()?,
+            )
+            .await?;
+        assert_eq!(prior.task_lifecycle_state, "COMPLETED");
+        if mode == Resume::CompressedHistory {
+            let summary = store.summarize_session_events(&session.session_id).await?;
+            store
+                .upsert_latest_session_projection(
+                    SessionContextProjectionRecord::new_for_compression(
+                        session.session_id.clone(),
+                        session.workspace_id.clone(),
+                        1,
+                        summary.last_sequence_no.unwrap(),
+                        summary.event_count,
+                        "threshold_exceeded".into(),
+                        "Previously read FETCH_EXCERPT".into(),
+                        OffsetDateTime::now_utc(),
+                    ),
+                )
+                .await?;
+        }
+    }
     if change == Change::EarlierSkillInvalid {
         let sequence_no = store
             .summarize_session_events(&session.session_id)
@@ -520,7 +702,31 @@ pub async fn exercise_changed(mode: Resume, change: Change) -> Result<()> {
             "WAITING_APPROVAL"
         }
     );
-    check_policy(&model.requests.lock().unwrap()[0], "KNOWLEDGE_FIRST");
+    {
+        let requests = model.requests.lock().unwrap();
+        let current = &requests[if mode.has_history() { 3 } else { 0 }];
+        check_policy(current, "KNOWLEDGE_FIRST");
+        if mode.has_history() {
+            assert!(current
+                .messages
+                .iter()
+                .any(|m| m.content.contains("FETCH_EXCERPT")));
+        }
+    }
+    if restricted_tools {
+        assert_eq!(knowledge.fetches.load(Ordering::SeqCst), 1);
+        assert!(result_for(&model.requests.lock().unwrap()[1], "search").contains("SEARCH_EXCERPT"));
+    }
+    if revoked {
+        let changed = sqlx::query("UPDATE team_knowledge_sources SET source_id='current' WHERE project_id=? AND backend_id='docs' AND source_id='guide'")
+            .bind(project.project_id.0.to_string()).execute(&pool).await?;
+        assert_eq!(changed.rows_affected(), 1);
+        let removed = sqlx::query("DELETE FROM memories WHERE memory_id=?")
+            .bind(memory.unwrap().memory_id.0.to_string())
+            .execute(&pool)
+            .await?;
+        assert_eq!(removed.rows_affected(), 1);
+    }
     let persisted = store
         .list_session_events_by_kinds(&session.session_id, &["ModelCallCompleted"])
         .await?;
@@ -543,6 +749,10 @@ pub async fn exercise_changed(mode: Resume, change: Change) -> Result<()> {
             .expect("question");
         drop(app);
         app = open().await?;
+        let before_answer = knowledge.queries.load(Ordering::SeqCst);
+        if change == Change::None {
+            knowledge.refreshed.store(true, Ordering::SeqCst);
+        }
         app.resolve_turn_interaction(
             &session.session_id,
             a.user_id,
@@ -554,6 +764,22 @@ pub async fn exercise_changed(mode: Resume, change: Change) -> Result<()> {
         )
         .await?;
         assert!(app.resume_one_turn_interaction().await?);
+        if change == Change::None {
+            assert!(
+                knowledge.queries.load(Ordering::SeqCst) > before_answer,
+                "answer replay did not refresh knowledge"
+            );
+            let requests = model.requests.lock().unwrap();
+            let resumed = requests.last().expect("resumed model request");
+            check_policy(resumed, "KNOWLEDGE_REFRESHED");
+            assert!(!resumed
+                .messages
+                .iter()
+                .any(|m| m.content.contains("KNOWLEDGE_FIRST")));
+        }
+        if revoked {
+            assert_no_excerpts(model.requests.lock().unwrap().last().unwrap());
+        }
         let approvals = app
             .task()
             .list_session_approvals(session.session_id.0.to_string(), true)
@@ -594,7 +820,7 @@ pub async fn exercise_changed(mode: Resume, change: Change) -> Result<()> {
                 .bind(session.session_id.0.to_string()).execute(&pool).await?;
             assert_eq!(changed.rows_affected(), 1);
         }
-        Change::None | Change::EarlierSkillInvalid => {}
+        Change::None | Change::EarlierSkillInvalid | Change::RestrictedTools { .. } => {}
     }
     let approved = app
         .task()
@@ -609,6 +835,25 @@ pub async fn exercise_changed(mode: Resume, change: Change) -> Result<()> {
             ingress()?,
         )
         .await;
+    if mode.has_history() && revoked {
+        assert_eq!(
+            model.requests.lock().unwrap().len(),
+            4,
+            "replayed revoked history"
+        );
+        let error = approved
+            .err()
+            .expect("unverified history must not be replayed");
+        assert!(error
+            .chain()
+            .any(|e| e.to_string().contains("replay.source_denied")));
+        assert_eq!(knowledge.fetches.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            *container.calls.lock().unwrap(),
+            ["native.fs.write", "native.shell.run"]
+        );
+        return Ok(());
+    }
     if matches!(
         change,
         Change::SkillReplaced
@@ -660,21 +905,40 @@ pub async fn exercise_changed(mode: Resume, change: Change) -> Result<()> {
                 .await?
                 .len(),
             1 + usize::from(
-                kind == "SkillContextAttached" && change == Change::EarlierSkillInvalid
+                (kind == "SkillContextAttached" && change == Change::EarlierSkillInvalid)
+                    || (kind == "UserPromptSubmitted" && mode.has_history())
             ),
             "{kind}"
         );
     }
     let requests = model.requests.lock().unwrap();
-    assert_eq!(requests.len(), 2 + usize::from(interaction));
+    assert_eq!(
+        requests.len(),
+        2 + usize::from(interaction || mode.has_history()) + 2 * usize::from(restricted_tools)
+    );
     let latest = requests.last().unwrap();
-    check_pairs(latest, interaction);
+    if revoked {
+        assert_no_excerpts(latest);
+    }
+    if mode.has_history() {
+        assert!(latest
+            .messages
+            .iter()
+            .any(|m| m.content.contains("FETCH_EXCERPT")));
+    }
+    let fetched = if restricted_tools && mode != Resume::CompressedHistory {
+        assert_eq!(knowledge.fetches.load(Ordering::SeqCst), 1);
+        Some(fetch(&requests[1])?)
+    } else {
+        None
+    };
+    check_pairs(latest, interaction, fetched, revoked);
     assert!(knowledge.queries.load(Ordering::SeqCst) > prior_searches);
     assert!(!latest
         .messages
         .iter()
         .any(|m| m.content.contains("KNOWLEDGE_FIRST")));
-    if change == Change::SourceRebound {
+    if change == Change::SourceRebound || revoked {
         check_policy(latest, "KNOWLEDGE_CURRENT");
         assert!(!latest
             .messages

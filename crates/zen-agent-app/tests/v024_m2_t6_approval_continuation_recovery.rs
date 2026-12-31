@@ -32,6 +32,31 @@ async fn resume_keeps_policy_and_pairs() -> Result<()> {
 }
 
 #[tokio::test]
+async fn resume_rechecks_restricted_tool_results() -> Result<()> {
+    replay::check_retrieved_access(replay::Resume::Ordinary).await
+}
+
+#[tokio::test]
+async fn restart_rechecks_restricted_tool_results() -> Result<()> {
+    replay::check_retrieved_access(replay::Resume::Restart).await
+}
+
+#[tokio::test]
+async fn interaction_rechecks_restricted_tool_results() -> Result<()> {
+    replay::check_retrieved_access(replay::Resume::Interaction).await
+}
+
+#[tokio::test]
+async fn resume_rechecks_restricted_tool_history() -> Result<()> {
+    replay::check_retrieved_access(replay::Resume::History).await
+}
+
+#[tokio::test]
+async fn resume_rechecks_restricted_tool_history_in_projection() -> Result<()> {
+    replay::check_retrieved_access(replay::Resume::CompressedHistory).await
+}
+
+#[tokio::test]
 async fn interaction_resume_keeps_policy_and_pairs() -> Result<()> {
     replay::exercise(replay::Resume::Interaction).await
 }
