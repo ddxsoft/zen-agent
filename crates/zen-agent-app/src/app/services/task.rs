@@ -291,7 +291,9 @@ impl TaskService {
                     tokio::time::timeout(TURN_CANCELLATION_DEADLINE, context.wait_quiescent())
                         .await
                         .map_err(|_| anyhow!("turn.cancellation.quiescence_deadline_exceeded"))?;
-                    let current = service.cancellation_target(owner.as_ref(), &task_id).await?;
+                    let current = service
+                        .cancellation_target(owner.as_ref(), &task_id)
+                        .await?;
                     anyhow::ensure!(
                         current.session_id == task.session_id && current.turn_id == task.turn_id,
                         "approval.request.conflict"
