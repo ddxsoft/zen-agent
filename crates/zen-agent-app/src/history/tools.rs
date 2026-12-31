@@ -24,6 +24,15 @@ struct HistoryRuntime {
     stop: CancellationToken,
     references: HistoryReferenceStore,
 }
+fn cursor_query_mismatch() -> serde_json::Value {
+    serde_json::json!({
+        "state":"unavailable",
+        "reason_code":"history.cursor_query_mismatch",
+        "content_kind":"history_evidence",
+        "retryable":true,
+        "message":"The search cursor is bound to its original query, filters and limit. Retry with all those arguments unchanged, or start a new search without a cursor. This result contains no historical evidence and does not mean there are no matches."
+    })
+}
 impl RuntimeHistoryDeps {
     pub fn new(
         store: Arc<dyn HistoryStorePort>,
@@ -51,6 +60,66 @@ impl RuntimeHistoryDeps {
     }
     pub fn revoke_session(&self, session: &SessionId) {
         self.0.references.revoke_session(session);
+    }
+    /// Validate server-issued anchors against the current lease. A saved
+    /// reference is never itself a grant and must not be resolved or reissued.
+    pub(crate) async fn authorize_replay(
+        &self,
+        sessions: Arc<dyn SessionStorePort>,
+        turn: &TurnExecutionContext,
+        name: &str,
+        output: &serde_json::Value,
+    ) -> Result<()> {
+        let denied = || anyhow::anyhow!("history.access_denied");
+        if output["reason_code"] == "history.cursor_query_mismatch"
+            && *output == cursor_query_mismatch()
+        {
+            return Ok(());
+        }
+        let (visible, blocked, limit) = match name {
+            "native.history.search" => ("hits", "blocked_sources", 20),
+            "native.history.read" => ("messages", "unavailable_sources", 21),
+            _ => return Err(denied()),
+        };
+        ensure!(
+            output["content_kind"] == "history_evidence",
+            "history.access_denied"
+        );
+        let rows = output[visible].as_array().ok_or_else(denied)?;
+        let rejected = output[blocked].as_array().ok_or_else(denied)?;
+        ensure!(
+            rows.len() + rejected.len() <= limit,
+            "history.access_denied"
+        );
+        let mut anchors = Vec::with_capacity(rows.len() + rejected.len());
+        for row in rows.iter().chain(rejected) {
+            let anchor = &row["anchor"];
+            anchors.push(HistoryAnchor {
+                session_id: serde_json::from_value(anchor["session_id"].clone())?,
+                event_id: serde_json::from_value(anchor["event_id"].clone())?,
+                sequence_no: anchor["sequence_no"].as_i64().ok_or_else(denied)?,
+                source_digest: anchor["source_digest"]
+                    .as_str()
+                    .ok_or_else(denied)?
+                    .to_owned(),
+            });
+        }
+        tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            ensure!(self.is_ready(), "history.index_building");
+            let grant = turn.history_grant().ok_or_else(denied)?;
+            grant.ensure_context(turn)?;
+            let access = HistoryAccessService::new(sessions);
+            let scope = access.resolve(grant).await?;
+            for page in anchors.chunks(20) {
+                self.0.store.verify_anchors(&scope, page).await?;
+            }
+            ensure!(
+                self.is_ready() && scope == access.resolve(grant).await?,
+                "history.authorization_changed"
+            );
+            grant.ensure_active()
+        })
+        .await?
     }
     /// One supervisor owns this future; shutdown must cancel it and await its end.
     pub async fn run(&self, cancel: CancellationToken) -> Result<()> {
@@ -222,13 +291,7 @@ impl RuntimeHistoryDeps {
             // is a correctable model request, not a broken execution. Keep the
             // binding intact and return no evidence from the rejected page.
             Err(error) if error.to_string() == "history.cursor_query_mismatch" => {
-                ToolExecutionResult::succeeded(serde_json::json!({
-                    "state":"unavailable",
-                    "reason_code":"history.cursor_query_mismatch",
-                    "content_kind":"history_evidence",
-                    "retryable":true,
-                    "message":"The search cursor is bound to its original query, filters and limit. Retry with all those arguments unchanged, or start a new search without a cursor. This result contains no historical evidence and does not mean there are no matches."
-                }).to_string())
+                ToolExecutionResult::succeeded(cursor_query_mismatch().to_string())
             }
             Err(error) => {
                 let code = error.to_string();

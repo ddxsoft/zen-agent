@@ -1,6 +1,10 @@
 //! Authorization at resume is independent of the grant that produced a tool
 //! result. Never run the tool a second time to establish that grant.
 use super::{RuntimeArchitecture, SessionPromptContext};
+use crate::app::services::tool::{
+    degraded_memory_recall_projection, degraded_skill_discovery_result,
+    SkillReadReferenceToolArguments,
+};
 use crate::session::cancellation::TurnExecutionContext;
 use anyhow::{anyhow, ensure, Result};
 use serde_json::Value;
@@ -13,7 +17,7 @@ use zen_agent_domain::{
 const DENIED: &str = "replay.source_denied";
 const DENIED_RESULT: &str = r#"{"status":"denied","reason_code":"replay.source_denied"}"#;
 
-fn restricted(name: &str) -> bool {
+pub(super) fn restricted(name: &str) -> bool {
     matches!(
         name,
         "knowledge.search"
@@ -23,6 +27,57 @@ fn restricted(name: &str) -> bool {
             | "native.history.search"
             | "skill.read_reference"
     )
+}
+
+/// Only server-generated placeholders are evidence-free. Check the entire
+/// projection so that a stale body cannot hide behind a failure code.
+fn empty_replay_result(name: &str, output: &Value) -> Result<bool> {
+    if output["status"] == "skipped" {
+        ensure!(
+            output.as_object().is_some_and(|object| object.len() == 2)
+                && matches!(
+                    output["reason_code"].as_str(),
+                    Some("approval.batch_skipped" | "interaction.batch_skipped")
+                ),
+            DENIED
+        );
+        return Ok(true);
+    }
+    if output["state"] != "degraded" {
+        return Ok(false);
+    }
+    let canonical = match name {
+        "memory.recall_on_demand" => {
+            let reason = output["reason"].as_str().ok_or_else(|| anyhow!(DENIED))?;
+            ensure!(
+                matches!(
+                    reason,
+                    "validation_failed" | "team.retrieval.denied" | "service_unavailable"
+                ),
+                DENIED
+            );
+            serde_json::to_value(degraded_memory_recall_projection(reason))?
+        }
+        "skill.read_reference" => {
+            let reason = output["reason_code"]
+                .as_str()
+                .ok_or_else(|| anyhow!(DENIED))?;
+            ensure!(
+                matches!(
+                    reason,
+                    "skill.reference_invalid_request"
+                        | "skill.reference_not_allowed"
+                        | "skill.reference_unavailable"
+                        | "skill.reference_blocked"
+                ),
+                DENIED
+            );
+            serde_json::from_str(&degraded_skill_discovery_result(name, reason).output_json)?
+        }
+        _ => return Ok(false),
+    };
+    ensure!(*output == canonical, DENIED);
+    Ok(true)
 }
 
 impl RuntimeArchitecture {
@@ -100,7 +155,7 @@ impl RuntimeArchitecture {
         Ok(())
     }
 
-    async fn authorize_replay_result(
+    pub(super) async fn authorize_replay_result(
         &self,
         session: &SessionRecord,
         turn: &TurnExecutionContext,
@@ -109,6 +164,9 @@ impl RuntimeArchitecture {
         result: &str,
     ) -> Result<()> {
         let output: Value = serde_json::from_str(result)?;
+        if empty_replay_result(name, &output)? {
+            return Ok(());
+        }
         let team = self.options.team_knowledge_store.as_deref();
         match name {
             "knowledge.search" => {
@@ -126,21 +184,41 @@ impl RuntimeArchitecture {
                     .await
             }
             "memory.recall_on_demand" => {
-                if output["state"] == "degraded"
-                    && matches!(
-                        output["reason"].as_str(),
-                        Some("validation_failed" | "team.retrieval.denied")
-                    )
-                    && output.get("entries").is_none()
-                    && output["citations"].as_array().is_some_and(Vec::is_empty)
-                {
-                    return Ok(());
-                }
                 self.memory_service()
                     .authorize_replayed_memory(session, turn.actor(), arguments, &output)
                     .await
             }
-            // Turn-local handles and skill attachments cannot be inferred from a saved excerpt.
+            "skill.read_reference" => {
+                ensure!(self.options.skill_discovery_tools_enabled, DENIED);
+                let args: SkillReadReferenceToolArguments = serde_json::from_str(arguments)?;
+                let current = self
+                    .services
+                    .extensions
+                    .read_skill_reference_for_session(crate::ReadSkillReferenceRequest {
+                        session_id: session.session_id.0.to_string(),
+                        skill_name: args.skill_name,
+                        relative_path: args.relative_path,
+                        task_id: None,
+                        tool_call_id: None,
+                    })
+                    .await?;
+                // The read-only service checks the current attachment binding.
+                // Bind the replay to the same path, digest and exact bytes too.
+                ensure!(serde_json::to_value(current.result)? == output, DENIED);
+                Ok(())
+            }
+            "native.history.search" | "native.history.read" => {
+                ensure!(
+                    turn.session_id() == session.session_id.0.to_string(),
+                    DENIED
+                );
+                self.options
+                    .history_deps
+                    .as_ref()
+                    .ok_or_else(|| anyhow!(DENIED))?
+                    .authorize_replay(self.repos.core.sessions.clone(), turn, name, &output)
+                    .await
+            }
             _ => Err(anyhow!(DENIED)),
         }
     }
@@ -235,6 +313,40 @@ impl RuntimeArchitecture {
             )
             .await
             .map_err(|_| anyhow!(DENIED))?;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn canonical_memory_failure_can_enter_replay_history() -> Result<()> {
+        let empty = serde_json::to_value(degraded_memory_recall_projection("service_unavailable"))?;
+        assert!(empty_replay_result("memory.recall_on_demand", &empty)?);
+        Ok(())
+    }
+
+    #[test]
+    fn empty_receipts_must_not_carry_extra_data() -> Result<()> {
+        for reason in [
+            "service_unavailable",
+            "validation_failed",
+            "team.retrieval.denied",
+        ] {
+            let empty = serde_json::to_value(degraded_memory_recall_projection(reason))?;
+            for field in ["summary", "content", "entries"] {
+                let mut forged = empty.clone();
+                forged[field] = serde_json::json!("EXCERPT");
+                assert!(empty_replay_result("memory.recall_on_demand", &forged).is_err());
+            }
+        }
+        for reason in ["approval.batch_skipped", "interaction.batch_skipped"] {
+            let forged =
+                serde_json::json!({"status":"skipped","reason_code":reason,"content":"EXCERPT"});
+            assert!(empty_replay_result("knowledge.search", &forged).is_err());
         }
         Ok(())
     }

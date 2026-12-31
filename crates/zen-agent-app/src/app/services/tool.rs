@@ -41,6 +41,10 @@ use self::admission_gate::{enrich_mcp_mutation_audit_context, McpMutationExecuti
 use self::admission_helpers::McpMutationGrantResolution;
 pub(crate) use self::catalog_resolver::merge_registry_tools_with_snapshot;
 use self::catalog_resolver::SharedRegisteredToolRegistry;
+pub(crate) use self::container_dispatcher::special_tools::{
+    degraded_memory_recall_projection, degraded_skill_discovery_result,
+    SkillReadReferenceToolArguments,
+};
 
 #[derive(Clone)]
 pub(crate) struct ToolServiceDeps {
