@@ -268,6 +268,12 @@ impl ApprovedToolContinuationRuntimePort for RuntimeArchitecture {
                 &crate::session::context_planning::estimator::CharFallbackContextUnitEstimator,
             );
         let context_evidence_base = replay.context_evidence_base;
+        // Team access can change while replay reads sources and assembles the prompt.
+        self.repos
+            .core
+            .sessions
+            .authorize_execution(&replay.executing_task, turn_context.actor())
+            .await?;
         let continued = ModelTurnLoopService::execute_model_turn_loop(
             self,
             ModelTurnLoopInput {

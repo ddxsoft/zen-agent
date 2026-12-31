@@ -218,8 +218,10 @@ impl PromptContextService {
         if vector_candidates.is_some() {
             active_channels.push(zen_agent_domain::RecallChannel::Vector);
         }
-        if matches!(vector_candidates, Some(Err(_))) {
-            vector_gate = MemoryVectorGateStatus::ProviderUnavailable;
+        match vector_candidates {
+            Some(Err(error)) if recall_authorization_denied(&error) => return Err(error),
+            Some(Err(_)) => vector_gate = MemoryVectorGateStatus::ProviderUnavailable,
+            _ => {}
         }
         let vector_candidate_count = vector_candidates
             .as_ref()
@@ -252,6 +254,7 @@ impl PromptContextService {
             .await
             {
                 Ok(Ok(records)) => records,
+                Ok(Err(error)) if recall_authorization_denied(&error) => return Err(error),
                 _ => {
                     gate.allowed = false;
                     gate.degraded_reason = Some(
@@ -1997,7 +2000,7 @@ mod tests {
         ] {
             let mut store = v0201_lexical_fixture();
             store.raw_error = fault == 0;
-            store.authoritative_error = fault == 1;
+            store.authoritative_error = (fault == 1).then_some("authoritative unavailable");
             store.authoritative_missing = fault == 2;
             let service = prompt_context_service_with_rollout(
                 Arc::new(store),
@@ -2241,6 +2244,53 @@ mod tests {
         Ok(())
     }
     #[tokio::test]
+    async fn team_vector_recall_propagates_denials_and_degrades_on_outages() -> Result<()> {
+        for failure in [
+            Some("authoritative unavailable"),
+            Some("team.retrieval.denied"),
+            None,
+        ] {
+            let mut store = v0201_lexical_fixture();
+            store.quality_ready = true;
+            store.authoritative_error = failure;
+            let record = store.recall_results[0].record.clone();
+            let mut service = prompt_context_service_with_rollout_and_deposition(
+                Arc::new(store),
+                Arc::new(FakeMemoryDepositionStore {
+                    quality_ready: true,
+                    ..Default::default()
+                }),
+                RecallRolloutPolicy::default(),
+            );
+            service.context_policy.hybrid_recall_enabled = true;
+            service.context_policy.require_vector_triage_evidence = false;
+            service.deps.vector_index = Some(match failure {
+                Some(_) => Arc::new(CountingReadyVector {
+                    record,
+                    calls: AtomicUsize::new(0),
+                }),
+                None => Arc::new(FetchFaultVector(4)),
+            });
+            let mut query = v0201_query();
+            query.owner_id = zen_agent_domain::UserId(Uuid::new_v4());
+            let result = service.recall_memories_for_prompt(query).await;
+            if failure == Some("authoritative unavailable") {
+                let execution = result?;
+                assert_eq!(
+                    execution.vector_gate,
+                    MemoryVectorGateStatus::ProviderUnavailable
+                );
+                assert_eq!(execution.outcome.results.len(), 1);
+            } else {
+                assert!(
+                    matches!(result, Err(error) if error.root_cause().to_string() == "team.retrieval.denied")
+                );
+            }
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn team_vector_candidates_do_not_resolve_local_records() -> Result<()> {
         let mut store = v0201_lexical_fixture();
         store.quality_ready = true;
@@ -2370,6 +2420,9 @@ mod tests {
         ) -> Result<Vec<zen_agent_domain::MemoryVectorCandidate>> {
             if self.0 == 2 {
                 tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+            }
+            if self.0 == 4 {
+                anyhow::bail!("team.retrieval.denied");
             }
             if self.0 != 3 {
                 anyhow::bail!("vector fetch unavailable");
@@ -3210,7 +3263,7 @@ mod tests {
         fts_not_ready: bool,
         raw_delay: bool,
         raw_invalid: bool,
-        authoritative_error: bool,
+        authoritative_error: Option<&'static str>,
         authoritative_missing: bool,
         last_request: Mutex<Option<(String, Option<SessionId>)>>,
         last_recall_query: Mutex<Option<MemoryRecallQuery>>,
@@ -3349,8 +3402,8 @@ mod tests {
             _query: &MemoryRecallQuery,
             identities: &[MemoryIdentity],
         ) -> Result<Vec<MemoryRecord>> {
-            if self.authoritative_error {
-                anyhow::bail!("authoritative unavailable");
+            if let Some(message) = self.authoritative_error {
+                return Err(anyhow::anyhow!(message).context("candidate resolution failed"));
             }
             if self.authoritative_missing {
                 return Ok(Vec::new());

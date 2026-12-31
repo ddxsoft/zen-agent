@@ -535,6 +535,79 @@ impl ApprovedToolContinuationOrchestrator {
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    async fn approval_replay_rechecks_persisted_team_owner() -> Result<()> {
+        use std::{path::Path, sync::Arc};
+        use zen_agent_adapters::SqliteRuntimeStateStore;
+        use zen_agent_domain::{ApprovalTtlPolicy, ExecutionOrigin, OrgRole, TeamUser, UserId};
+        use zen_agent_ports::TeamIdentityStorePort;
+
+        use crate::{
+            team_execution::TeamExecutionService, workspace::WorkspaceService, RuntimeBuilder,
+        };
+
+        let temp = tempfile::tempdir()?;
+        let path = temp.path().join("state.db");
+        let ttl = ApprovalTtlPolicy::new(600, 28800, 86400)?;
+        let store =
+            Arc::new(SqliteRuntimeStateStore::connect_v0200_fenced(&path, ttl.clone()).await?);
+        let user = TeamUser {
+            user_id: UserId(uuid::Uuid::new_v4()),
+            display_name: "owner".into(),
+            org_role: OrgRole::Member,
+            enabled: true,
+        };
+        store.create_user(&user).await?;
+        let actor = ActorContext::from_verified(&user, ExecutionOrigin::LocalInteractive);
+        let workspace = Arc::new(WorkspaceService::new(
+            store.clone(),
+            temp.path().join("users"),
+        )?);
+        let session = workspace.create_session(&actor, None, None).await?;
+        let app = RuntimeBuilder::sqlite_defaults()
+            .with_team_enforced(true)
+            .with_team_risk_policy_path(
+                Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../../packaging/policies/team-risk-policy.toml"),
+            )
+            .with_database_url(format!("sqlite://{}", path.display()))
+            .with_sqlite_runtime_state_store((*store).clone())
+            .with_workspace_root(temp.path().join("users"))
+            .with_session_workspace(workspace)
+            .build()
+            .await?;
+        let authority = Arc::new(store.v0200_approval_authority_store(ttl).await?);
+        let task = TeamExecutionService::new(store.clone(), authority)
+            .create_task(&actor, &session.session_id, "fixture".into())
+            .await?;
+        let runtime = app.architecture();
+        let id = &session.session_id;
+        let loaded = runtime
+            .load_approved_tool_session(id, &task, Some(&actor))
+            .await?;
+        assert_eq!(&loaded.session_id, id);
+        assert_eq!(loaded.owner_id, user.user_id);
+        let denied = |result: Result<SessionRecord>| {
+            assert!(matches!(result, Err(error) if error.to_string() == "team.execution.denied"));
+        };
+        denied(runtime.load_approved_tool_session(id, &task, None).await);
+        // Session ownership alone would allow a stale turn for this still-enabled owner.
+        let mut stale = task.clone();
+        stale.turn_id = uuid::Uuid::new_v4().to_string();
+        denied(
+            runtime
+                .load_approved_tool_session(id, &stale, Some(&actor))
+                .await,
+        );
+        store.set_user_enabled(&user.user_id, false).await?;
+        denied(
+            runtime
+                .load_approved_tool_session(id, &task, Some(&actor))
+                .await,
+        );
+        Ok(())
+    }
+
     #[test]
     fn approved_tool_continuation_prompt_uses_working_directory() -> Result<()> {
         let working_directory = std::path::Path::new("workspace/project-a");

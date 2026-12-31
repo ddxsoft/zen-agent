@@ -210,8 +210,7 @@ pub(crate) struct RuntimeOptions {
     pub mcp_config_store: Option<Arc<dyn McpConfigStorePort>>,
     pub mcp_tool_grant_store: Option<Arc<dyn McpToolGrantStorePort>>,
     pub mcp_operator_config_catalog: McpOperatorConfigCatalogInput,
-    pub mcp_operator_config_catalog_shared:
-        Arc<std::sync::RwLock<McpOperatorConfigCatalogInput>>,
+    pub mcp_operator_config_catalog_shared: Arc<std::sync::RwLock<McpOperatorConfigCatalogInput>>,
     pub mcp_tool_metadata: Option<zen_agent_adapters::ReloadableMcpToolMetadata>,
     pub mcp_authorization_store: Option<Arc<dyn McpAuthorizationStorePort>>,
     pub mcp_oauth_token_store: Option<Arc<dyn McpOAuthTokenStorePort>>,

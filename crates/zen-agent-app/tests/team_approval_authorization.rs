@@ -260,9 +260,17 @@ async fn seed_approval_evidence(
     Ok(())
 }
 
-async fn resume_ordinary_approval(revoke_on_exec: bool) -> Result<ApprovalCapture> {
+#[derive(Clone, Copy)]
+enum Revocation {
+    None,
+    DuringTool,
+    AfterAssembly,
+}
+
+async fn resume_ordinary_approval(revocation: Revocation) -> Result<ApprovalCapture> {
     let temp = tempfile::tempdir()?;
     let path = temp.path().join("runtime.db");
+    let migrated = migrate_approval_authority_v0200(&path).await?;
     let store = Arc::new(
         SqliteRuntimeStateStore::connect_v0200_fenced(
             &path,
@@ -289,7 +297,7 @@ async fn resume_ordinary_approval(revoke_on_exec: bool) -> Result<ApprovalCaptur
         .with_actor(actor.clone())
     };
     let container = Arc::new(ApprovalContainer {
-        revoke_on_exec: revoke_on_exec.then(|| store.clone()),
+        revoke_on_exec: matches!(revocation, Revocation::DuringTool).then(|| store.clone()),
         calls: AtomicUsize::new(0),
     });
     let workspace = Arc::new(
@@ -344,6 +352,22 @@ async fn resume_ordinary_approval(revoke_on_exec: bool) -> Result<ApprovalCaptur
             .map(|events| events.len())
     };
     let previous_signals = signal_count().await?;
+    if matches!(revocation, Revocation::AfterAssembly) {
+        // The first request is already waiting. Stop this session as replay emits its signal.
+        let pool = sqlx::SqlitePool::connect_with(
+            sqlx::sqlite::SqliteConnectOptions::new().filename(&migrated.database_path),
+        )
+        .await?;
+        sqlx::query(&format!(
+            "CREATE TRIGGER stop_on_replay AFTER INSERT ON runtime_events
+             WHEN NEW.session_id = '{}' AND NEW.event_kind = 'ContextSignalEmitted'
+             BEGIN UPDATE sessions SET governance_stop_required = 1 WHERE session_id = NEW.session_id; END",
+            session.session_id.0
+        ))
+        .execute(&pool)
+        .await?;
+        pool.close().await;
+    }
     let approved = app
         .task()
         .respond_approval_from_ingress(
@@ -358,22 +382,34 @@ async fn resume_ordinary_approval(revoke_on_exec: bool) -> Result<ApprovalCaptur
         )
         .await;
     assert_eq!(container.calls.load(Ordering::SeqCst), 1);
-    if revoke_on_exec {
-        assert!(approved.is_err());
-        assert_eq!(
-            signal_count().await?,
-            previous_signals,
-            "revocation must stop replay before context assembly"
-        );
-    } else {
-        assert_eq!(approved?.task_lifecycle_state, "COMPLETED");
+    match revocation {
+        Revocation::None => assert_eq!(approved?.task_lifecycle_state, "COMPLETED"),
+        Revocation::DuringTool => {
+            assert!(approved.is_err());
+            assert_eq!(
+                signal_count().await?,
+                previous_signals,
+                "revocation must stop replay before context assembly"
+            );
+        }
+        Revocation::AfterAssembly => {
+            assert_eq!(signal_count().await?, previous_signals + 1);
+            assert_eq!(
+                capture.0.lock().unwrap().len(),
+                1,
+                "replay reached the provider after revocation"
+            );
+            assert!(
+                matches!(approved, Err(error) if error.chain().any(|cause| cause.to_string() == "team.execution.denied"))
+            );
+        }
     }
     Ok(capture)
 }
 
 #[tokio::test]
 async fn resume_uses_session_owner() -> Result<()> {
-    let capture = resume_ordinary_approval(false).await?;
+    let capture = resume_ordinary_approval(Revocation::None).await?;
     let requests = capture.0.lock().unwrap();
     assert_eq!(requests.len(), 2);
     let messages = &requests[1].messages;
@@ -400,8 +436,14 @@ async fn resume_uses_session_owner() -> Result<()> {
 
 #[tokio::test]
 async fn resume_stops_when_owner_revoked_during_approved_tool() -> Result<()> {
-    let capture = resume_ordinary_approval(true).await?;
+    let capture = resume_ordinary_approval(Revocation::DuringTool).await?;
     assert_eq!(capture.0.lock().unwrap().len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn resume_stops_when_governance_revoked_after_assembly() -> Result<()> {
+    resume_ordinary_approval(Revocation::AfterAssembly).await?;
     Ok(())
 }
 
