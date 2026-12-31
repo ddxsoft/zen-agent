@@ -84,6 +84,25 @@ impl PromptSection {
                 })
                 .is_some_and(|payload| payload.validate().is_ok())
     }
+
+    /// A Legacy projection can be the only remaining copy of an earlier
+    /// instruction in a request, including after reopening a session.
+    #[doc(hidden)]
+    pub fn must_preserve_content(&self) -> bool {
+        self.is_required_knowledge()
+            || self.has_frontier_payload()
+            || (self.kind == PromptSectionKind::Compression
+                && self
+                    .content
+                    .trim_start()
+                    .strip_prefix("COMPRESSED CONTEXT\nEarlier transcript context:")
+                    .is_some_and(|body| {
+                        body.split("\n- assistant: ")
+                            .flat_map(|part| part.split("\n- tool: "))
+                            .filter_map(|part| part.split_once("\n- user: "))
+                            .any(|(_, text)| crate::workflow::frontier::is_constraint_quote(text))
+                    }))
+    }
 }
 
 impl PromptSectionKind {

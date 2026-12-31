@@ -243,6 +243,21 @@ pub(crate) fn build_reduction_apply_plan(
     })
 }
 
+/// A tool continuation starts with the current user. Without a matching
+/// prompt the boundary is unknown, so no transcript prefix can be replaced.
+pub(super) fn active_tool_turn_start(messages: &[ModelMessage]) -> Option<usize> {
+    let last = messages.last()?;
+    if last.role != zen_agent_domain::ModelMessageRole::Tool && last.tool_calls.is_empty() {
+        return None;
+    }
+    Some(
+        messages
+            .iter()
+            .rposition(|message| message.role == zen_agent_domain::ModelMessageRole::User)
+            .unwrap_or(0),
+    )
+}
+
 pub(crate) async fn reduce_with_guard_linked_pipeline(
     input: ReductionInput,
 ) -> Result<ReductionResult> {
@@ -405,7 +420,9 @@ pub(crate) async fn reduce_with_guard_linked_pipeline(
             ReductionSkipReason::DisabledByPolicy,
             event_range.clone(),
         )
-    } else if crate::session::workflow::frontier::transcript_has_constraint(&state.messages) {
+    } else if active_tool_turn_start(&state.messages).is_some()
+        || crate::session::workflow::frontier::transcript_has_constraint(&state.messages)
+    {
         skipped_execution(
             ReductionStageId::DeterministicAutocompact,
             state.messages.clone(),

@@ -421,7 +421,11 @@ pub fn transcript_has_constraint(messages: &[zen_agent_domain::ModelMessage]) ->
 }
 
 pub(crate) fn is_constraint_quote(text: &str) -> bool {
-    let lower = text.to_ascii_lowercase().replace(char::is_whitespace, " ");
+    let lower = text
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_ascii_lowercase();
     [
         "只改", "只能", "禁止", "不得", "必须", "不要", "仅限", "must ", "never ", "only ",
         "do not ",
@@ -774,6 +778,9 @@ mod private_tests {
                 "must use at most 100 tokens per request",
                 "only change tokenizer.rs and keep tests",
                 "never log the privateKey field.",
+                r#"never log "password"."#,
+                "never log 'password' in logs.",
+                "never log password or api_key",
             ]
             .iter()
             .enumerate()
@@ -790,8 +797,45 @@ mod private_tests {
                 assert_eq!(facts.len(), 1);
                 assert_eq!(facts[0].section, FrontierFactSection::Constraints);
                 assert!(facts[0].stable_key.starts_with("quoted."));
-                assert!(facts[0].value.contains(text));
+                let quoted = facts[0].value.strip_prefix("User quotation: ").unwrap();
+                assert!(
+                    serde_json::from_str::<String>(quoted)? == *text,
+                    "safe case {index}"
+                );
             }
+            Ok(())
+        }
+
+        #[test]
+        fn strong_markers_and_whitespace_instructions_are_not_safe_mentions() -> Result<()> {
+            let mut missed = Vec::new();
+            for (index, text) in [
+                "never log Bearer FIELD",
+                r#"never log password "!!!!""#,
+                "never log password 'field'",
+                "never log password !!!!",
+                "never log token `;`",
+                "do\r\nnot log password=PRIVATE_SENTINEL",
+                "do  not log password=PRIVATE_SENTINEL",
+                "never log password or api_key=PRIVATE_SENTINEL",
+                "never log password or PRIVATE_SENTINEL",
+            ]
+            .iter()
+            .enumerate()
+            {
+                let events = [event(
+                    1,
+                    RuntimeEventKind::UserPromptSubmitted,
+                    json!({"prompt_text":text}),
+                )];
+                if !matches!(
+                    project_semantic_fact_seeds(&events, SourceSequenceRange::new(1, 1)?),
+                    Err(super::super::SemanticFactProjectionError::UnsafeConstraint)
+                ) {
+                    missed.push(index);
+                }
+            }
+            assert!(missed.is_empty(), "unsafe cases {missed:?}");
             Ok(())
         }
 

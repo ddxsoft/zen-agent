@@ -405,7 +405,11 @@ pub(crate) async fn prepare_provider_attempt(
                     ProviderAttemptPreparationError::Planning(
                         ContextPlanningError::CriticalInputExceedsBudget { .. },
                     ) if seed.candidates.iter().any(|candidate| {
-                        candidate.source == ContextSourceKind::Replay && candidate.required
+                        candidate.required
+                            && matches!(
+                                candidate.source,
+                                ContextSourceKind::Replay | ContextSourceKind::ActiveToolChain
+                            )
                     }) =>
                     {
                         ProviderAttemptPreparationError::FinalGuard {

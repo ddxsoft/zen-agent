@@ -281,7 +281,7 @@ fn apply_section_budgets(
         snapshot.budget_source = budget_source_for_section(section.kind, section_budget).to_owned();
 
         // Pass protected content intact to the planner for admission or rejection.
-        if section.has_frontier_payload() || section.is_required_knowledge() {
+        if section.must_preserve_content() {
             snapshot.rendered_bytes = section.content.len();
             continue;
         }
@@ -392,8 +392,7 @@ fn trim_by_priority(
         if sections[index].kind.m1_priority() != priority {
             continue;
         }
-        if sections[index].has_frontier_payload()
-            || sections[index].is_required_knowledge()
+        if sections[index].must_preserve_content()
             || matches!(
                 sections[index].kind.m1_priority(),
                 ContextSectionPriority::Critical

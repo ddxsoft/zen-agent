@@ -921,8 +921,7 @@ async fn tool_loop_recheck_records_single_llm_attempt_per_tool_call_across_reche
     Ok(())
 }
 
-#[tokio::test]
-async fn tool_loop_recheck_transcript_llm_same_turn_utilization_drops_via_pipeline() -> Result<()> {
+fn transcript_tool_loop_policy() -> ContextReductionPolicy {
     let mut reduction = zen_agent_domain::ContextReductionPolicy::default();
     reduction.new_reduction_stages_enabled = true;
     reduction.deterministic_autocompact_enabled = false;
@@ -932,31 +931,71 @@ async fn tool_loop_recheck_transcript_llm_same_turn_utilization_drops_via_pipeli
     reduction.transcript_summarizer_threshold_tokens = 1;
     reduction.transcript_summarizer_max_payload_tokens = 128;
     reduction.transcript_summarizer_model = Some("cheap-test-model".to_owned());
+    reduction
+}
 
-    let chat_model = LongToolLoopCanaryModel::new(1, 9_000);
+#[tokio::test]
+async fn tool_loop_recheck_rejects_an_oversized_live_exchange_without_summarizing() -> Result<()> {
+    let mut chat_model = LongToolLoopCanaryModel::new(1, 9_000);
+    chat_model.max_context_units = Some(24_000);
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .with_context_reduction_policy(reduction)
+        .with_context_reduction_policy(transcript_tool_loop_policy())
         .with_frontier_release_default(FrontierRuntimeMode::Legacy)
         .build_app_with_chat_model(chat_model.clone())
         .await?;
     let started = service.session().start_session().await?;
+    let result = service
+        .session()
+        .submit_prompt(started.session_id.clone(), "tool canary".into())
+        .await;
+    assert!(!result.is_ok_and(|turn| turn.task_lifecycle_state == "COMPLETED"));
+    assert_eq!(chat_model.captured_requests().len(), 1);
+    let events = service
+        .session()
+        .list_runtime_events_after(started.session_id, 0)
+        .await?;
+    assert_eq!(
+        events
+            .iter()
+            .filter(|e| e.event_kind == "ToolCallCompleted")
+            .count(),
+        1
+    );
+    let guard = events
+        .iter()
+        .rev()
+        .find(|e| e.event_kind == "ContextFinalGuardEvaluated")
+        .unwrap();
+    let payload: zen_agent_domain::ContextFinalGuardEvaluatedPayload =
+        serde_json::from_str(&guard.payload_json)?;
+    assert_eq!(payload.state, "context_exhausted");
+    assert!(!payload.provider_call_allowed);
+    Ok(())
+}
 
-    for turn in 0..2 {
-        service
-            .session()
-            .submit_prompt(
-                started.session_id.clone(),
-                format!("prior transcript turn {turn} with bounded context"),
-            )
-            .await?;
-    }
+#[tokio::test]
+async fn tool_loop_recheck_transcript_llm_same_turn_utilization_drops_via_pipeline() -> Result<()> {
+    let mut chat_model = LongToolLoopCanaryModel::new(1, 9_000);
+    chat_model.warmup_turns = 1;
+    chat_model.max_context_units = Some(40_000);
+    // Shadow leaves the historical prefix eligible for tool-time reduction.
+    // Legacy has already checkpointed that prefix during prompt assembly.
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_context_reduction_policy(transcript_tool_loop_policy())
+        .with_frontier_release_default(FrontierRuntimeMode::Shadow)
+        .build_app_with_chat_model(chat_model.clone())
+        .await?;
+    let started = service.session().start_session().await?;
+    let history = "prior transcript turn with bounded context ".repeat(40);
+    service
+        .session()
+        .submit_prompt(started.session_id.clone(), history.clone())
+        .await?;
 
+    let current = "run deterministic long tool loop canary";
     let reply = service
         .session()
-        .submit_prompt(
-            started.session_id.clone(),
-            "run deterministic long tool loop canary".to_owned(),
-        )
+        .submit_prompt(started.session_id.clone(), current.to_owned())
         .await?;
     assert_eq!(reply.task_lifecycle_state, "COMPLETED");
 
@@ -964,11 +1003,6 @@ async fn tool_loop_recheck_transcript_llm_same_turn_utilization_drops_via_pipeli
         .session()
         .list_runtime_events_after(started.session_id.clone(), 0)
         .await?;
-    let context_signals = events
-        .iter()
-        .filter(|event| event.event_kind == "ContextSignalEmitted")
-        .map(|event| event.payload_json.clone())
-        .collect::<Vec<_>>();
     let signal = events
         .iter()
         .find(|event| {
@@ -983,12 +1017,7 @@ async fn tool_loop_recheck_transcript_llm_same_turn_utilization_drops_via_pipeli
                     .payload_json
                     .contains(r#""reduction_apply_mode":"in_place_mutate""#)
         })
-        .unwrap_or_else(|| {
-            panic!(
-                "tool-loop transcript llm context signal; saw context signals: {:?}",
-                context_signals
-            )
-        });
+        .expect("tool-loop transcript llm context signal");
     let signal_payload: serde_json::Value = serde_json::from_str(&signal.payload_json)?;
     let before = signal_payload["effective_units_before"]
         .as_u64()
@@ -1022,6 +1051,21 @@ async fn tool_loop_recheck_transcript_llm_same_turn_utilization_drops_via_pipeli
         })
         .count();
     assert_eq!(summarizer_request_count, 1);
+    let requests = chat_model.captured_requests();
+    let messages = &requests.last().unwrap().messages;
+    assert!(!messages
+        .iter()
+        .any(|message| message.content.contains(&history)));
+    let live = messages
+        .iter()
+        .position(|message| message.role == ModelMessageRole::User && message.content == current)
+        .unwrap();
+    assert_eq!(messages.len() - live, 3);
+    let call = &messages[live + 1].tool_calls[0];
+    let result = &messages[live + 2];
+    assert_eq!(result.role, ModelMessageRole::Tool);
+    assert_eq!(result.tool_call_id.as_ref(), Some(&call.tool_call_id));
+    assert!(result.content.contains("repeated_tool_noise"));
     Ok(())
 }
 
@@ -1919,6 +1963,7 @@ fn run_git(workspace: &std::path::Path, args: &[&str]) -> Result<()> {
 #[derive(Clone)]
 struct LongToolLoopCanaryModel {
     max_tool_calls: usize,
+    warmup_turns: usize,
     output_repeat: usize,
     max_context_units: Option<u32>,
     call_count: Arc<Mutex<usize>>,
@@ -2197,6 +2242,7 @@ impl LongToolLoopCanaryModel {
     fn new(max_tool_calls: usize, output_repeat: usize) -> Self {
         Self {
             max_tool_calls,
+            warmup_turns: 0,
             output_repeat,
             max_context_units: Some(32_000),
             call_count: Arc::new(Mutex::new(0)),
@@ -2247,7 +2293,7 @@ impl ChatModelPort for LongToolLoopCanaryModel {
             *call_count
         };
 
-        if next_call <= self.max_tool_calls {
+        if next_call > self.warmup_turns && next_call <= self.warmup_turns + self.max_tool_calls {
             let payload = serde_json::from_str::<serde_json::Value>(
                 &Self::raw_tool_output_for_repeat(self.output_repeat),
             )?["echoed_text"]

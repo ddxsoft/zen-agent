@@ -253,9 +253,9 @@ pub(crate) fn candidates_from_prompt_sections(
                 .or_else(|| section.kind.m1_budget_rendered_bytes(policy));
             let max_units = explicit_budget.and_then(|budget| budget.max_context_units);
             let (source, mut required, mut trim_strategy) = section_contract(section.kind);
-            // Neither a Frontier replacing replay events nor a required source
-            // quote is valid if the planner keeps only a prefix.
-            if section.has_frontier_payload() || section.is_required_knowledge() {
+            // Required sources and projections replacing user instructions
+            // are invalid if the planner keeps only a prefix.
+            if section.must_preserve_content() {
                 required = true;
                 trim_strategy = ContextTrimStrategy::RejectIfOversized;
             }
@@ -733,6 +733,38 @@ mod v024_t12_frontier_tail_tests {
             let request = render_context_plan(&planned, &seed.tail_messages, &[]).unwrap();
             assert!(request.messages.contains(&messages[2]));
             assert!(!request.messages.contains(&messages[0]));
+        }
+    }
+
+    #[test]
+    fn legacy_user_constraint_survives_planning_but_plain_history_remains_optional() {
+        let (mut sections, _) = fixture();
+        for (line, protected) in [
+            ("- user: only change task-runner.rs", true),
+            ("- user: multiline instruction\nnever modify tests", true),
+            ("- user: ordinary history", false),
+            ("- assistant: only change task-runner.rs", false),
+        ] {
+            sections[0].content =
+                format!("COMPRESSED CONTEXT\nEarlier transcript context:\n{line}\n");
+            let seed = seed_from_prompt_sections_and_messages(
+                &sections,
+                &[],
+                &ContextBudgetPolicy::default(),
+                &CharFallbackContextUnitEstimator,
+            );
+            let candidate = &seed.candidates[0];
+            assert_eq!(candidate.required, protected);
+            if protected {
+                assert_eq!(
+                    candidate.trim_strategy,
+                    ContextTrimStrategy::RejectIfOversized
+                );
+                assert!(matches!(
+                    plan(&seed, candidate.estimated_units - 1),
+                    Err(ContextPlanningError::CriticalInputExceedsBudget { .. })
+                ));
+            }
         }
     }
 

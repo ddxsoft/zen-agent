@@ -397,7 +397,7 @@ pub fn contains_secret_like(value: &str) -> bool {
     {
         return true;
     }
-    [
+    let fields = [
         "authorization",
         "bearer",
         "api_key",
@@ -413,20 +413,52 @@ pub fn contains_secret_like(value: &str) -> bool {
         "privatekey",
         "private key", // Also catches algorithm-specific PEM headers ending in KEY-----.
         "cookie",
-    ]
-    .iter()
-    .any(|marker| {
+    ];
+    fields.iter().any(|marker| {
         lower.match_indices(marker).any(|(offset, _)| {
+            let before = &lower[..offset];
             let suffix = &lower[offset + marker.len()..];
-            if *marker == "token" && token_is_ordinary_word(&lower[..offset], suffix) {
+            if *marker == "bearer" && suffix.starts_with(char::is_whitespace) {
+                return true;
+            }
+            if *marker == "token" && token_is_ordinary_word(before, suffix) {
                 return false;
             }
-            // Accept a field mention only when the remaining text cannot
-            // supply a value. In particular, do not skip past a separator
-            // or treat a newline as the end of a potential assignment.
+            // Consume a matching field delimiter only. Trimming punctuation
+            // from both ends can turn a quoted credential into an empty suffix.
+            let suffix = [
+                ("\\\"", "\\\""),
+                ("\"", "\""),
+                ("'", "'"),
+                ("`", "`"),
+                ("“", "”"),
+                ("‘", "’"),
+            ]
+            .iter()
+            .find_map(|(open, close)| {
+                before
+                    .ends_with(open)
+                    .then(|| suffix.strip_prefix(close))
+                    .flatten()
+            })
+            .unwrap_or(suffix)
+            .trim_end();
+            // Quoted facts add one outer JSON quote after the sentence.
+            let suffix = suffix.strip_suffix('"').unwrap_or(suffix);
             let suffix = suffix
-                .trim_matches(|c: char| c.is_whitespace() || "\"'`\\”’)]}.。,，;；!！".contains(c));
-            !matches!(suffix, "" | "field" | "字段" | "in logs" | "field in logs")
+                .strip_suffix(['.', '。', ',', '，', ';', '；', '!', '！', ')', ']', '}'])
+                .unwrap_or(suffix);
+            if suffix.is_empty() || suffix == "字段" {
+                return false;
+            }
+            if !suffix.starts_with(char::is_whitespace) {
+                return true;
+            }
+            let description = suffix.trim_start();
+            !matches!(description, "field" | "字段" | "in logs" | "field in logs")
+                && !description
+                    .strip_prefix("or ")
+                    .is_some_and(|other| fields.contains(&other))
         })
     })
 }

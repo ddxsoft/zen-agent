@@ -56,9 +56,24 @@ where
         fallback_reason: None,
         validation_failure: None,
     };
-    // A generic fallback would also erase a safe constraint before Frontier
-    // can retain its quotation. Ineligibility is not a compaction failure.
-    if crate::session::workflow::frontier::transcript_has_constraint(&messages) {
+    // Summarize only the historical prefix. Neither the input to the
+    // summarizer nor its checkpoint may cover the current tool exchange.
+    let active_start = pipeline::active_tool_turn_start(&messages);
+    let apply_end = active_start.unwrap_or_else(|| messages.len().saturating_sub(1));
+    let runtime_events = if active_start.is_some() {
+        let end = runtime_events
+            .iter()
+            .rposition(|event| {
+                event.event_kind == zen_agent_domain::RuntimeEventKind::UserPromptSubmitted
+            })
+            .unwrap_or(0);
+        &runtime_events[..end]
+    } else {
+        runtime_events
+    };
+    if (active_start.is_some() && (apply_end <= 1 || runtime_events.is_empty()))
+        || crate::session::workflow::frontier::transcript_has_constraint(&messages)
+    {
         return Ok(TranscriptLlmAutocompactStageResult {
             messages,
             apply_metadata: ReductionApplyMetadata::no_apply(before),
@@ -144,14 +159,6 @@ where
         return Ok(no_apply(messages, before, "apply_target_missing", output));
     }
     let apply_start = 1;
-    let apply_end = if applied_messages
-        .last()
-        .is_some_and(|message| message.role == zen_agent_domain::ModelMessageRole::Tool)
-    {
-        applied_messages.len()
-    } else {
-        applied_messages.len() - 1
-    };
     applied_messages.splice(
         apply_start..apply_end,
         [ModelMessage::system(output.summary_text.clone())],

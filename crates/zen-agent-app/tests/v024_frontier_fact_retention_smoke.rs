@@ -133,6 +133,26 @@ async fn build_scene(
     mode: Mode,
     max: Option<u32>,
 ) -> Result<zen_agent_app::ZenAgentApp> {
+    build_scene_with_budget(
+        dir,
+        store,
+        model,
+        mode,
+        ContextBudgetPolicy {
+            max_context_units: max,
+            ..Default::default()
+        },
+    )
+    .await
+}
+
+async fn build_scene_with_budget(
+    dir: &std::path::Path,
+    store: SqliteRuntimeStateStore,
+    model: CaptureModel,
+    mode: Mode,
+    budget: ContextBudgetPolicy,
+) -> Result<zen_agent_app::ZenAgentApp> {
     use zen_agent_domain::{ContextReductionPolicy, FrontierRuntimeMode};
     let mut reduction = ContextReductionPolicy::default();
     if matches!(mode, Mode::Legacy | Mode::Shadow) {
@@ -146,10 +166,7 @@ async fn build_scene(
         )
         .with_sqlite_runtime_state_store(store)
         .with_workspace_root(dir.join("workspace"))
-        .with_context_budget_policy(ContextBudgetPolicy {
-            max_context_units: max,
-            ..Default::default()
-        })
+        .with_context_budget_policy(budget)
         .with_context_reduction_policy(reduction);
     if !matches!(mode, Mode::Default) {
         builder = builder.with_frontier_release_default(match mode {
@@ -488,27 +505,34 @@ fn transcript_summarizer_cannot_bypass_a_rejected_constraint() -> Result<()> {
 }
 
 #[test]
-fn transcript_summarizer_preserves_the_active_tool_chain_with_a_sensitive_rule() -> Result<()> {
+fn transcript_summarizer_preserves_the_active_tool_chain() -> Result<()> {
     in_runtime(|| async {
-        let (dir, store) = constraint_store().await?;
-        let model = CaptureModel::default();
-        let reduction = transcript_policy();
-        let app =
-            constraint_scene(dir.path(), store.clone(), model.clone(), 9_000, reduction).await?;
-        let session = app.session().start_session().await?;
-        let sid = SessionId(uuid::Uuid::parse_str(&session.session_id)?);
-        let text = "SEED_TOOL_P314 never log token: PRIVATE_SENTINEL";
-        submit_completed(&app, &sid, text).await?;
-        assert!(store.get_latest_session_projection(&sid).await?.is_none());
-        assert!(model.auxiliary.lock().unwrap().is_empty());
-        let requests = model.raw_requests.lock().unwrap();
-        assert_eq!(requests.len(), 2);
-        let messages = &requests.last().unwrap().messages;
-        assert!(messages.iter().any(|m| m.content == text));
-        assert!(messages.iter().any(|m| !m.tool_calls.is_empty()));
-        assert!(messages
-            .iter()
-            .any(|m| m.role == ModelMessageRole::Tool && m.content.contains(FACT)));
+        let ordinary = format!("SEED_TOOL_P314 {}", "x".repeat(500));
+        for (text, deterministic) in [
+            ("SEED_TOOL_P314 never log token: PRIVATE_SENTINEL", false),
+            (ordinary.as_str(), false),
+            (ordinary.as_str(), true),
+        ] {
+            let (dir, store) = constraint_store().await?;
+            let model = CaptureModel::default();
+            let mut reduction = transcript_policy();
+            reduction.deterministic_autocompact_enabled = deterministic;
+            let app = constraint_scene(dir.path(), store.clone(), model.clone(), 9_000, reduction)
+                .await?;
+            let session = app.session().start_session().await?;
+            let sid = SessionId(uuid::Uuid::parse_str(&session.session_id)?);
+            submit_completed(&app, &sid, text).await?;
+            assert!(store.get_latest_session_projection(&sid).await?.is_none());
+            let requests = model.raw_requests.lock().unwrap();
+            assert_eq!(requests.len(), 2);
+            let messages = &requests.last().unwrap().messages;
+            assert!(messages.iter().any(|m| m.content == text));
+            assert!(messages.iter().any(|m| !m.tool_calls.is_empty()));
+            assert!(messages
+                .iter()
+                .any(|m| m.role == ModelMessageRole::Tool && m.content.contains(FACT)));
+            assert!(model.auxiliary.lock().unwrap().is_empty());
+        }
         Ok(())
     })
 }
@@ -573,54 +597,113 @@ fn legacy_and_shadow_do_not_truncate_an_oversized_user_rule() -> Result<()> {
 }
 
 #[test]
+fn legacy_and_shadow_preserve_short_rules_across_compression_caps() -> Result<()> {
+    use zen_agent_domain::{ContextSectionBudget, ContextSectionPriority};
+    in_runtime(|| async {
+        for mode in [Mode::Legacy, Mode::Shadow] {
+            for rule in ["only change task-runner.rs", "ordinary background"] {
+                let (dir, store) = constraint_store().await?;
+                let model = CaptureModel::default();
+                let mut budget = ContextBudgetPolicy::default();
+                budget.section_budgets = vec![ContextSectionBudget {
+                    kind: "compression".into(),
+                    priority: ContextSectionPriority::High,
+                    max_rendered_bytes: Some(32),
+                    max_context_units: None,
+                }];
+                let app =
+                    build_scene_with_budget(dir.path(), store.clone(), model.clone(), mode, budget)
+                        .await?;
+                let session = app.session().start_session().await?;
+                let sid = SessionId(uuid::Uuid::parse_str(&session.session_id)?);
+                for input in [rule, "follow-up one", "follow-up two", RECENT] {
+                    submit_completed(&app, &sid, input).await?;
+                }
+                assert_eq!(model.raw_requests.lock().unwrap().len(), 4);
+                assert!(model.last_request_contains(RECENT));
+                if rule.starts_with("only") {
+                    assert!(
+                        model.last_request_contains(rule),
+                        "{mode:?} truncated the rule"
+                    );
+                    let projection = store.get_latest_session_projection(&sid).await?;
+                    if matches!(mode, Mode::Legacy) {
+                        assert!(projection
+                            .as_ref()
+                            .is_some_and(|p| p.compressed_transcript.contains(rule)));
+                    }
+                    submit_completed(&app, &sid, "repeat the task").await?;
+                    assert!(model.last_request_contains(rule));
+                    assert!(store.get_latest_session_projection(&sid).await? == projection);
+                } else {
+                    assert!(!model.last_request_contains(rule));
+                    if matches!(mode, Mode::Legacy) {
+                        assert!(store.get_latest_session_projection(&sid).await?.is_some());
+                    }
+                }
+            }
+        }
+        Ok(())
+    })
+}
+
+#[test]
 fn persisted_legacy_checkpoint_is_screened_before_the_auxiliary_request() -> Result<()> {
     in_runtime(|| async {
         use zen_agent_domain::{
             CompactionCheckpointRecord, CompressionLayer, SessionContextProjectionRecord,
         };
-        let (dir, store) = constraint_store().await?;
-        let model = CaptureModel::default();
-        let app = build_scene(dir.path(), store.clone(), model.clone(), Mode::Legacy, None)
-            .await?
-            .with_llm_compaction_policy_for_test(legacy_summary_policy());
-        let session = app.session().start_session().await?;
-        let sid = SessionId(uuid::Uuid::parse_str(&session.session_id)?);
-        let projection = store
-            .upsert_latest_session_projection(SessionContextProjectionRecord::new_for_compression(
-                sid.clone(),
-                session.workspace_id,
-                1,
-                1,
-                1,
-                "threshold_exceeded".into(),
-                "COMPRESSED CONTEXT\nEarlier transcript context:".into(),
-                time::OffsetDateTime::now_utc(),
-            ))
-            .await?;
-        store
-            .insert_compaction_checkpoint(CompactionCheckpointRecord::new(
-                sid.clone(),
-                CompressionLayer::SessionMemoryCheckpoint,
-                "task_fact_checkpoint",
-                1,
-                1,
-                256,
-                64,
-                64,
-                16,
-                "client_secretKey=PRIVATE_SENTINEL",
-                "drop_noise",
-                Some(projection.projection_id.0.to_string()),
-                None,
-            )?)
-            .await?;
-        submit_completed(&app, &sid, RECENT).await?;
-        assert!(model.auxiliary.lock().unwrap().is_empty());
-        assert!(store
-            .get_latest_llm_compaction_attempt(&sid)
-            .await?
-            .is_none());
-        assert!(store.get_llm_compaction_breaker(&sid).await?.is_none());
+        for (retained, dropped) in [
+            ("client_secretKey=PRIVATE_SENTINEL", "drop_noise"),
+            ("retain", "never log Bearer FIELD"),
+            ("retain", r#"never log password "!!!!""#),
+        ] {
+            let (dir, store) = constraint_store().await?;
+            let model = CaptureModel::default();
+            let app = build_scene(dir.path(), store.clone(), model.clone(), Mode::Legacy, None)
+                .await?
+                .with_llm_compaction_policy_for_test(legacy_summary_policy());
+            let session = app.session().start_session().await?;
+            let sid = SessionId(uuid::Uuid::parse_str(&session.session_id)?);
+            let projection = store
+                .upsert_latest_session_projection(
+                    SessionContextProjectionRecord::new_for_compression(
+                        sid.clone(),
+                        session.workspace_id,
+                        1,
+                        1,
+                        1,
+                        "threshold_exceeded".into(),
+                        "COMPRESSED CONTEXT\nEarlier transcript context:".into(),
+                        time::OffsetDateTime::now_utc(),
+                    ),
+                )
+                .await?;
+            store
+                .insert_compaction_checkpoint(CompactionCheckpointRecord::new(
+                    sid.clone(),
+                    CompressionLayer::SessionMemoryCheckpoint,
+                    "task_fact_checkpoint",
+                    1,
+                    1,
+                    256,
+                    64,
+                    64,
+                    16,
+                    retained,
+                    dropped,
+                    Some(projection.projection_id.0.to_string()),
+                    None,
+                )?)
+                .await?;
+            submit_completed(&app, &sid, RECENT).await?;
+            assert!(model.auxiliary.lock().unwrap().is_empty());
+            assert!(store
+                .get_latest_llm_compaction_attempt(&sid)
+                .await?
+                .is_none());
+            assert!(store.get_llm_compaction_breaker(&sid).await?.is_none());
+        }
         Ok(())
     })
 }
