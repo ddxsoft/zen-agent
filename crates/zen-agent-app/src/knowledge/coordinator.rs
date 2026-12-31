@@ -191,29 +191,42 @@ impl KnowledgeCoordinator {
                         .max(time::Duration::ZERO);
                     sub_query.deadline -= (remaining / 10i32).min(time::Duration::milliseconds(50));
                 }
-                let remaining = (sub_query.deadline - time::OffsetDateTime::now_utc())
+                let deadline = sub_query.deadline;
+                let remaining = (deadline - time::OffsetDateTime::now_utc())
                     .try_into()
                     .unwrap_or(Duration::ZERO);
                 if remaining.is_zero() {
                     return failed(KnowledgeReasonCode::BackendTimeout);
                 }
                 let run = async {
-                    let retriever = match registry
+                    // A non-yielding future can finish in the same poll that
+                    // expires its timeout. Check this source before dispatch
+                    // and at completion, independent of other backends.
+                    let lookup = registry
                         .resolve_retriever(&sub_query.scope, &descriptor.backend_id)
-                        .await
-                    {
+                        .await;
+                    if time::OffsetDateTime::now_utc() >= deadline {
+                        return failed(KnowledgeReasonCode::BackendTimeout);
+                    }
+                    let retriever = match lookup {
                         Ok(KnowledgeRetrieverLookup::Found(retriever)) => retriever,
                         Ok(KnowledgeRetrieverLookup::NotFound { reason_code, .. }) => {
                             return failed(reason_code)
                         }
                         Err(_) => return failed(KnowledgeReasonCode::BackendFailed),
                     };
-                    run_backend(ResolvedBackend {
+                    let outcome = run_backend(ResolvedBackend {
                         descriptor: descriptor.clone(),
                         retriever,
                         query: sub_query,
                     })
-                    .await
+                    .await;
+                    if time::OffsetDateTime::now_utc() >= deadline {
+                        let mut timeout = failed(KnowledgeReasonCode::BackendTimeout);
+                        timeout.backend_request_id = outcome.backend_request_id;
+                        return timeout;
+                    }
+                    outcome
                 };
                 tokio::time::timeout(remaining, run)
                     .await

@@ -4,6 +4,9 @@ use tokio::sync::Notify;
 use zen_agent_app::{KnowledgeRetrievalCompletedPayload, MemoryAwareZenAgentApp};
 use zen_agent_domain::ModelMessageRole;
 
+#[path = "deadline.rs"]
+mod deadline;
+
 #[derive(Default)]
 struct Queries {
     inputs: Mutex<Vec<String>>,
