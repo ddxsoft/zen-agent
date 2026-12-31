@@ -144,18 +144,7 @@ impl MemoryRecallToolRuntime for MemoryService {
             .authorize_memory_session(&context.session().session_id, context.actor())
             .await?;
         anyhow::ensure!(&session == context.session(), "team.retrieval.denied");
-        let input = MemoryOnDemandRecallInput {
-            workspace_id: session.workspace_id.clone(),
-            session_id: Some(session.session_id.0.to_string()),
-            query_text: args.query_text,
-            scopes: args.scopes,
-            limit: args.limit,
-            min_score: args.min_score,
-            char_budget: args.char_budget,
-            external_scope: args.external_scope,
-        };
-        let mut query = build_on_demand_recall_query(&input, OffsetDateTime::now_utc())?;
-        query.owner_id = session.owner_id;
+        let query = model_recall_query(&session, args)?;
         let outcome = self.recall_finalized_query(query, true).await?;
         let current = self
             .deps
@@ -244,7 +233,93 @@ impl MemoryRecallToolRuntime for MemoryService {
     }
 }
 
+fn model_recall_query(
+    session: &zen_agent_domain::SessionRecord,
+    args: crate::memory::workflow::on_demand_recall::ModelMemoryRecallArgs,
+) -> Result<zen_agent_domain::MemoryRecallQuery> {
+    let input = MemoryOnDemandRecallInput {
+        workspace_id: session.workspace_id.clone(),
+        session_id: Some(session.session_id.0.to_string()),
+        query_text: args.query_text,
+        scopes: args.scopes,
+        limit: args.limit,
+        min_score: args.min_score,
+        char_budget: args.char_budget,
+        external_scope: args.external_scope,
+    };
+    let mut query = build_on_demand_recall_query(&input, OffsetDateTime::now_utc())?;
+    query.owner_id = session.owner_id;
+    Ok(query)
+}
+
 impl MemoryService {
+    /// Resolve the exact recalled IDs in their original scope. A new search
+    /// could select different records and cannot authorize the old excerpts.
+    pub(crate) async fn authorize_replayed_memory(
+        &self,
+        session: &zen_agent_domain::SessionRecord,
+        actor: Option<&zen_agent_domain::ActorContext>,
+        arguments: &str,
+        output: &serde_json::Value,
+    ) -> Result<()> {
+        use anyhow::{anyhow, ensure};
+        use zen_agent_domain::{MemoryId, MemoryIdentity};
+        const DENIED: &str = "replay.source_denied";
+        let query = model_recall_query(session, serde_json::from_str(arguments)?)?;
+        let entries = output["entries"]
+            .as_array()
+            .ok_or_else(|| anyhow!(DENIED))?;
+        let citations = output["citations"]
+            .as_array()
+            .ok_or_else(|| anyhow!(DENIED))?;
+        ensure!(
+            entries.len() == citations.len()
+                && entries.len() <= query.limit
+                && output["selected_count"].as_u64() == Some(entries.len() as u64),
+            DENIED
+        );
+        let identities = entries
+            .iter()
+            .map(|entry| {
+                let id = entry["memory_id"].as_str().ok_or_else(|| anyhow!(DENIED))?;
+                Ok(MemoryIdentity(MemoryId(uuid::Uuid::parse_str(id)?)))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let current = self
+            .deps
+            .sessions
+            .authorize_memory_session(&session.session_id, actor)
+            .await?;
+        ensure!(&current == session, DENIED);
+        let records = self
+            .deps
+            .memories
+            .resolve_recall_records(&query, &identities)
+            .await?;
+        ensure!(records.len() == identities.len(), DENIED);
+        for ((entry, citation), identity) in entries.iter().zip(citations).zip(identities) {
+            let record = records
+                .iter()
+                .find(|r| r.memory_id == identity.0)
+                .ok_or_else(|| anyhow!(DENIED))?;
+            let excerpt = entry["excerpt"].as_str().ok_or_else(|| anyhow!(DENIED))?;
+            let text = zen_agent_domain::redact_credential_text(&record.content);
+            let source = format!("memory:{}", record.memory_id.0);
+            ensure!(
+                entry["scope"] == record.scope.as_str()
+                    && entry["source"] == source
+                    && citation["memory_id"] == entry["memory_id"]
+                    && citation["scope"] == entry["scope"]
+                    && citation["source"] == source
+                    && !excerpt.is_empty()
+                    && text.starts_with(excerpt)
+                    && entry["truncated"].as_bool() == Some(excerpt.len() < text.len()),
+                DENIED
+            );
+        }
+        Ok(())
+    }
+
     async fn recall_finalized_query(
         &self,
         query: zen_agent_domain::MemoryRecallQuery,

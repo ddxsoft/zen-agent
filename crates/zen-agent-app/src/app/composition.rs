@@ -620,6 +620,7 @@ mod approval_prompt;
 mod channel_stewardship_scheduler;
 mod extensions_memory_task_tool;
 mod prompt_execution_helpers;
+mod replay_access;
 mod replay_compaction_helpers;
 mod services_build;
 

@@ -82,6 +82,17 @@ struct BackendOutcome {
 }
 
 impl KnowledgeCoordinator {
+    pub(crate) fn authorizes_tool_hit(
+        &self,
+        descriptor: &KnowledgeBackendDescriptor,
+        hit: &KnowledgeHit,
+    ) -> bool {
+        matches!(
+            self.hit_policy.evaluate(descriptor, hit),
+            super::KnowledgeHitPolicyDecision::Allow { .. }
+        )
+    }
+
     pub(crate) fn authorizes_tool_reference(
         &self,
         descriptor: &KnowledgeBackendDescriptor,

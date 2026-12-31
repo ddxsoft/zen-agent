@@ -11,6 +11,83 @@ use super::{
 };
 
 impl KnowledgeService {
+    /// Recheck the saved citations without searching, fetching, or issuing references.
+    pub(crate) async fn authorize_replayed_knowledge(
+        &self,
+        session: &zen_agent_domain::SessionRecord,
+        team: Option<&dyn zen_agent_ports::TeamKnowledgeStorePort>,
+        hits: &[zen_agent_domain::KnowledgeHit],
+        fetched: Option<&zen_agent_domain::KnowledgeReference>,
+    ) -> anyhow::Result<()> {
+        use anyhow::ensure;
+        const DENIED: &str = "replay.source_denied";
+        let runtime = self.deps.runtime.snapshot();
+        let scope = self
+            .resolve_scope(&session.session_id, KnowledgeRequestOrigin::Prompt)
+            .await?;
+        ensure!(
+            scope.workspace_id().0 == session.workspace_id
+                && scope.authorization_root() == session.authorization_root
+                && scope.session_id() == Some(&session.session_id)
+                && scope
+                    .retrieval_owner()
+                    .map(|owner| (owner.user_id, owner.project_id))
+                    == (session.owner_id != zen_agent_domain::UserId::local_single_user())
+                        .then_some((session.owner_id, session.project_id)),
+            DENIED
+        );
+        let mut backends = std::collections::BTreeMap::new();
+        for (reference, hit) in hits
+            .iter()
+            .map(|hit| (&hit.citation.reference, Some(hit)))
+            .chain(fetched.map(|reference| (reference, None)))
+        {
+            let id = &reference.backend_id;
+            if !backends.contains_key(id) {
+                let descriptor = self.tool_descriptor(&runtime, &scope, id).await?;
+                ensure!(
+                    descriptor.policy.enabled && tool_backend_supported(&descriptor),
+                    DENIED
+                );
+                if let KnowledgeBackendLocation::FilesystemRoot(path) = &descriptor.location {
+                    ensure!(
+                        std::fs::canonicalize(path)?
+                            .starts_with(std::fs::canonicalize(scope.authorization_root())?),
+                        DENIED
+                    );
+                }
+                let sources = match scope.retrieval_owner() {
+                    Some(owner) => Some(
+                        team.ok_or_else(|| anyhow::anyhow!(DENIED))?
+                            .list_project_knowledge_sources(
+                                &owner.project_id.ok_or_else(|| anyhow::anyhow!(DENIED))?,
+                                &owner.user_id,
+                                id,
+                            )
+                            .await?,
+                    ),
+                    None => None,
+                };
+                backends.insert(id, (descriptor, sources));
+            }
+            let (descriptor, sources) = &backends[id];
+            ensure!(
+                sources
+                    .as_ref()
+                    .is_none_or(|allowed| allowed.contains(&reference.source_id)),
+                DENIED
+            );
+            let allowed = match hit {
+                Some(hit) => runtime.coordinator.authorizes_tool_hit(descriptor, hit),
+                None => runtime
+                    .coordinator
+                    .authorizes_tool_reference(descriptor, reference),
+            };
+            ensure!(allowed, DENIED);
+        }
+        Ok(())
+    }
+
     pub(crate) async fn search_for_tool(
         &self,
         context: &zen_agent_ports::ToolExecutionContext,
