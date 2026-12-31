@@ -1118,14 +1118,26 @@ async fn team_history_grants_preserve_ingress_owner_and_revocation() -> Result<(
     while f.store.project_page(100).await?.has_more {}
     let ca = turn(&f.registry, &sessions[0]);
     let cb = turn(&f.registry, &sessions[1]);
+    let ingress_a = local().with_actor(actors[0].clone())?;
+    let ingress_b = local().with_actor(actors[1].clone())?;
     assert!(HistoryTurnGrant::bind(&sessions[0], &local(), &ca)
         .await
         .is_err());
+    // A verified actor argument cannot substitute for the ingress identity.
     assert!(
-        HistoryTurnGrant::bind_team(&sessions[0], &actors[1], f.store.as_ref(), &local(), &ca)
+        HistoryTurnGrant::bind_team(&sessions[0], &actors[0], f.store.as_ref(), &local(), &ca)
             .await
-            .is_err()
+            .is_err_and(|error| error.to_string() == "history.trusted_local_ingress_required")
     );
+    assert!(HistoryTurnGrant::bind_team(
+        &sessions[0],
+        &actors[1],
+        f.store.as_ref(),
+        &ingress_b,
+        &ca
+    )
+    .await
+    .is_err());
     assert!(HistoryTurnGrant::bind_team(
         &sessions[0],
         &actors[0],
@@ -1135,10 +1147,12 @@ async fn team_history_grants_preserve_ingress_owner_and_revocation() -> Result<(
     )
     .await
     .is_err());
-    let ga = HistoryTurnGrant::bind_team(&sessions[0], &actors[0], f.store.as_ref(), &local(), &ca)
-        .await?;
-    let gb = HistoryTurnGrant::bind_team(&sessions[1], &actors[1], f.store.as_ref(), &local(), &cb)
-        .await?;
+    let ga =
+        HistoryTurnGrant::bind_team(&sessions[0], &actors[0], f.store.as_ref(), &ingress_a, &ca)
+            .await?;
+    let gb =
+        HistoryTurnGrant::bind_team(&sessions[1], &actors[1], f.store.as_ref(), &ingress_b, &cb)
+            .await?;
     let query = serde_json::from_value(serde_json::json!({"query":"锚点","limit":1}))?;
     let hits = service.search(&ga, &query).await?;
     assert_eq!(hits.hits.len(), 1);
