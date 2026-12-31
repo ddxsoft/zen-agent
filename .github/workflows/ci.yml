@@ -259,6 +259,15 @@ jobs:
         shell: bash
         run: cargo test --locked -p zen-agent-adapters --lib filesystem_broker::tests
 
+      - name: Verify SQLite migration shutdown and recovery
+        shell: bash
+        env:
+          # Use the runner's physical scratch directory. Migration rejects symlink ancestors.
+          TMPDIR: ${{ runner.temp }}
+        run: |
+          cargo test --locked -p zen-agent-adapters --lib sqlite::approval_migration::tests
+          cargo test --locked -p zen-agent-adapters --test v0200_m3_approval_migration
+
       - name: Check Taiyi streaming order and response limits
         shell: bash
         run: cargo test --locked -p zen-agent-llm-bridge --test stream_response_budget
