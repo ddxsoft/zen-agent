@@ -288,6 +288,7 @@ impl SessionContainerPort for Container {
 #[derive(Default)]
 struct Knowledge {
     queries: AtomicUsize,
+    normalized_multiline_queries: AtomicUsize,
     fetches: AtomicUsize,
     unavailable: AtomicBool,
     refreshed: AtomicBool,
@@ -330,6 +331,10 @@ impl KnowledgeRetrieverPort for Knowledge {
     async fn search(&self, query: KnowledgeQuery) -> Result<KnowledgeSearchResult> {
         assert_eq!(query.source_ids.len(), 1);
         self.queries.fetch_add(1, Ordering::SeqCst);
+        if query.text.as_str() == "orchidledger 安装 中文" {
+            self.normalized_multiline_queries
+                .fetch_add(1, Ordering::SeqCst);
+        }
         anyhow::ensure!(
             !self.unavailable.load(Ordering::SeqCst),
             "fixture retrieval failed"
@@ -633,7 +638,23 @@ async fn revoked_legacy_history_cannot_prove_auto_sources() -> Result<()> {
     exercise_changed(Resume::CompressedHistory, Change::MissingHistoryProof).await
 }
 
+const MULTILINE: &str = "orchidledger\r\n\t安装\t   中文";
+
+#[tokio::test]
+async fn multiline_required_retrieval_survives_approval_and_answer() -> Result<()> {
+    for mode in [Resume::Ordinary, Resume::Interaction, Resume::Restart] {
+        for change in [Change::None, Change::BackendUnavailable] {
+            exercise_with_prompt(mode, change, MULTILINE).await?;
+        }
+    }
+    Ok(())
+}
+
 pub async fn exercise_changed(mode: Resume, change: Change) -> Result<()> {
+    exercise_with_prompt(mode, change, "orchidledger").await
+}
+
+async fn exercise_with_prompt(mode: Resume, change: Change, prompt: &str) -> Result<()> {
     let temp = tempfile::tempdir()?;
     let db = temp.path().join("runtime.db");
     let migrated = migrate_approval_authority_v0200(&db).await?;
@@ -848,12 +869,21 @@ pub async fn exercise_changed(mode: Resume, change: Change) -> Result<()> {
                 session_id: session.session_id.0.to_string(),
                 turn_id: None,
                 skill_names: vec!["skill.policy".into()],
-                prompt_text: "orchidledger".into(),
+                prompt_text: prompt.into(),
             },
             ingress()?,
         )
         .await?;
     let interaction = mode == Resume::Interaction;
+    if prompt == MULTILINE {
+        assert_eq!(
+            knowledge
+                .normalized_multiline_queries
+                .load(Ordering::SeqCst),
+            1,
+            "first dispatch omitted the normalized query"
+        );
+    }
     assert_eq!(
         reply.task_lifecycle_state,
         if interaction {
@@ -1059,6 +1089,33 @@ pub async fn exercise_changed(mode: Resume, change: Change) -> Result<()> {
             ingress()?,
         )
         .await;
+    if prompt == MULTILINE {
+        let passes = 2 + usize::from(interaction);
+        assert_eq!(
+            knowledge
+                .normalized_multiline_queries
+                .load(Ordering::SeqCst),
+            passes
+        );
+        assert_eq!(knowledge.queries.load(Ordering::SeqCst), passes);
+        let requests = model.requests.lock().unwrap();
+        assert_eq!(
+            requests.len(),
+            passes - usize::from(change == Change::BackendUnavailable)
+        );
+        for request in requests.iter() {
+            assert_eq!(
+                request
+                    .messages
+                    .iter()
+                    .filter(|message| message.role == ModelMessageRole::User
+                        && message.content.as_bytes() == MULTILINE.as_bytes())
+                    .count(),
+                1,
+                "the query copy replaced or duplicated user input"
+            );
+        }
+    }
     if change == Change::RestartAfterAnswer {
         // The answered interaction's checkpoint was erased on close. A digest
         // cannot prove the missing exchange. Never resend the earlier write.
