@@ -415,6 +415,23 @@ pub struct RuntimeEventDeltaSnapshot {
     pub recorded_at: String,
 }
 
+/// Approval replay reads the original event inside the runtime. Neither event
+/// streams nor diagnostics need its route binding or remaining step limit.
+pub(crate) fn strip_approval_resume(
+    kind: &zen_agent_domain::RuntimeEventKind,
+    payload: &mut String,
+) -> anyhow::Result<()> {
+    if *kind == zen_agent_domain::RuntimeEventKind::ModelCallCompleted {
+        let mut value: serde_json::Value = serde_json::from_str(payload)?;
+        if let Some(object) = value.as_object_mut() {
+            if object.remove("approval_resume").is_some() {
+                *payload = serde_json::to_string(&value)?;
+            }
+        }
+    }
+    Ok(())
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BudgetUsageAppSnapshot {
     pub session_id: String,

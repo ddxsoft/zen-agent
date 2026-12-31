@@ -596,7 +596,11 @@ impl SessionService {
             .list_session_events_after_bounded(&session_id, after_sequence_no, limit.clamp(1, 512))
             .await?
             .into_iter()
-            .map(|event| {
+            .map(|mut event| {
+                crate::session::snapshot::strip_approval_resume(
+                    &event.event_kind,
+                    &mut event.payload_json,
+                )?;
                 Ok(RuntimeEventDeltaSnapshot {
                     sequence_no: event.sequence_no,
                     event_kind: event.event_kind.as_str().to_owned(),
@@ -653,6 +657,7 @@ fn diagnostic_event_page(
         .take(limit.clamp(1, 512))
     {
         let mut payload_json = event.payload_json.clone();
+        crate::session::snapshot::strip_approval_resume(&event.event_kind, &mut payload_json)?;
         if !recalled.is_empty()
             && matches!(
                 event.event_kind,
@@ -1000,6 +1005,32 @@ mod tests {
         app::test_support::{FullHistorySpyMode, ProjectionReadSpyRuntimeEventStore},
         session::session_skill_state::SessionSkillStateService,
     };
+
+    #[test]
+    fn diagnostic_events_omit_private_resume_checkpoint() -> Result<()> {
+        let event = RuntimeEventRecord {
+            event_id: RuntimeEventId(Uuid::new_v4()),
+            session_id: SessionId(Uuid::new_v4()),
+            sequence_no: 17,
+            event_kind: RuntimeEventKind::ModelCallCompleted,
+            payload_json: serde_json::json!({
+                "task_id": "fixture",
+                "outcome": "TOOL_CALLS",
+                "output_text_len": 0,
+                "future_field": 23,
+                "approval_resume": {"profile_id": "private-profile"}
+            })
+            .to_string(),
+            recorded_at: OffsetDateTime::UNIX_EPOCH,
+        };
+        let page = super::diagnostic_event_page(std::slice::from_ref(&event), 16, 1)?;
+        let payload: serde_json::Value = serde_json::from_str(&page[0].payload_json)?;
+        assert_eq!(payload["future_field"], 23);
+        assert_eq!(payload["outcome"], "TOOL_CALLS");
+        assert!(payload.get("approval_resume").is_none());
+        assert!(event.payload_json.contains("private-profile"));
+        Ok(())
+    }
 
     #[test]
     fn recall_privacy_interruption_and_empty_results_across_pages() -> Result<()> {

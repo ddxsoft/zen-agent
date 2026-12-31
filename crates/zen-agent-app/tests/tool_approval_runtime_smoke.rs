@@ -1083,6 +1083,13 @@ async fn model_requested_tool_approval_can_resume_to_final_answer() -> Result<()
         .await?;
 
     assert_eq!(approved.task_lifecycle_state, "COMPLETED");
+    let batch = events
+        .iter()
+        .find(|event| {
+            event.event_kind == "ModelCallCompleted" && event.payload_json.contains("TOOL_CALLS")
+        })
+        .expect("public tool batch");
+    assert!(!batch.payload_json.contains("approval_resume"));
     assert!(events.iter().any(|event| {
         event.event_kind == "ToolCallCompleted" && event.payload_json.contains("\"SUCCEEDED\"")
     }));

@@ -98,9 +98,17 @@ where
             self.get_session(actor, id).await?.is_some(),
             "team.resource.not_found"
         );
-        self.store
+        let mut events = self
+            .store
             .list_session_events_for_owner(&actor.user_id(), id, after, limit)
-            .await
+            .await?;
+        for event in &mut events {
+            crate::session::snapshot::strip_approval_resume(
+                &event.event_kind,
+                &mut event.payload_json,
+            )?;
+        }
+        Ok(events)
     }
     pub async fn get_task(&self, actor: &ActorContext, id: &TaskId) -> Result<Option<TaskRecord>> {
         self.check_actor(actor).await?;

@@ -521,6 +521,21 @@ pub async fn exercise_changed(mode: Resume, change: Change) -> Result<()> {
         }
     );
     check_policy(&model.requests.lock().unwrap()[0], "KNOWLEDGE_FIRST");
+    let persisted = store
+        .list_session_events_by_kinds(&session.session_id, &["ModelCallCompleted"])
+        .await?;
+    let private = persisted
+        .iter()
+        .find(|record| record.payload_json.contains("approval_resume"))
+        .expect("tool dispatch carries recovery metadata");
+    let public = zen_agent_app::team_resources::TeamResourceService::new(store.clone())
+        .events(&actor, &session.session_id, private.sequence_no - 1, 1)
+        .await?;
+    assert_eq!(public.len(), 1);
+    assert_eq!(public[0].sequence_no, private.sequence_no);
+    let public_batch: serde_json::Value = serde_json::from_str(&public[0].payload_json)?;
+    assert_eq!(public_batch["outcome"], "TOOL_CALLS");
+    assert!(public_batch.get("approval_resume").is_none());
     let approval_id = if interaction {
         let pending = app
             .pending_turn_interaction(&session.session_id, a.user_id)
