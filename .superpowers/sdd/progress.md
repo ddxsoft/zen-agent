@@ -80,3 +80,4 @@ Final review fixes: acc98950 (unsupported inventory, headings, empty chapter, di
 ## v0.34.1 context correctness
 
 M1 Task 1: complete (commits 9dadc3c..ac8b302, review clean). 319 targeted tests passed. Follow-up covered stale turns, post-assembly revocation and vector denials. T02 retains the planning and replay work.
+M1 Task 2 complete (680eb17f..ef0d6284). Approval, answer, restart, source permissions, copy checks and read budgets reviewed. 698 unit tests passed with 2 ignored before last identifier fix, then 39 targeted unit and 46 integration checks passed. No version or packaging change.
