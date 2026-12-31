@@ -332,6 +332,21 @@ impl KnowledgeService {
         root: &std::path::Path,
         context: Option<&zen_agent_ports::ToolExecutionContext>,
     ) -> bool {
+        // Tool discovery is advisory. A stalled authorization or capability
+        // lookup must not stall a prompt after automatic retrieval degraded.
+        tokio::time::timeout(
+            std::time::Duration::from_millis(super::PROMPT_KNOWLEDGE_TIMEOUT_MILLIS as u64),
+            self.probe_tool_available(root, context),
+        )
+        .await
+        .unwrap_or(false)
+    }
+
+    async fn probe_tool_available(
+        &self,
+        root: &std::path::Path,
+        context: Option<&zen_agent_ports::ToolExecutionContext>,
+    ) -> bool {
         let runtime = self.deps.runtime.snapshot();
         let scope = match context {
             Some(c) => self.tool_scope(c).await.ok(),

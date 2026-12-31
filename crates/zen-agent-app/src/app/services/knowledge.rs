@@ -464,7 +464,9 @@ impl KnowledgeService {
         }
         let descriptors = match tokio::time::timeout(
             remaining(initial_deadline),
-            runtime.registry.list_descriptors(&scope),
+            runtime
+                .registry
+                .prompt_descriptors(&scope, initial_deadline, None),
         )
         .await
         {

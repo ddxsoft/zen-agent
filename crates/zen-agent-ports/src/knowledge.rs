@@ -55,6 +55,21 @@ pub enum KnowledgeRetrieverLookup {
 
 #[async_trait]
 pub trait KnowledgeBackendRegistryPort: Send + Sync {
+    /// Discover automatic sources, or revalidate an existing selection. Registries
+    /// that need to resolve access asynchronously can use the shared deadline to
+    /// report unavailable bindings before the caller's overall timeout.
+    async fn prompt_descriptors(
+        &self,
+        scope: &KnowledgeRequestScope,
+        _deadline: time::OffsetDateTime,
+        selected: Option<&[KnowledgeBackendDescriptor]>,
+    ) -> Result<Vec<KnowledgeBackendDescriptor>> {
+        match selected {
+            None => self.list_descriptors(scope).await,
+            Some(_) => self.resolve_workspace_descriptors(scope).await,
+        }
+    }
+
     async fn list_descriptors(
         &self,
         scope: &KnowledgeRequestScope,

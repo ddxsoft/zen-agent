@@ -44,6 +44,7 @@ pub enum Change {
     CurrentSkillInvalid,
     BackendUnavailable,
     BindingReadError { required: bool },
+    BindingTimeout { required: bool },
     UnboundProject,
     AnswerRetrievalUnavailable,
     AnswerCancelled,
@@ -404,10 +405,64 @@ impl KnowledgeRetrieverPort for Knowledge {
     }
 }
 
+// Only the binding lookup stalls. The actual session and project admission
+// continue to use the isolated SQLite store.
+struct PendingBindings(Arc<SqliteRuntimeStateStore>, Arc<AtomicUsize>);
+
+#[async_trait]
+impl TeamKnowledgeSourceBindingPort for PendingBindings {
+    async fn list_project_knowledge_sources(
+        &self,
+        _: &ProjectId,
+        _: &UserId,
+        _: &KnowledgeBackendId,
+    ) -> Result<Vec<KnowledgeSourceId>> {
+        self.1.fetch_add(1, Ordering::SeqCst);
+        std::future::pending().await
+    }
+}
+
+#[async_trait]
+impl SessionStorePort for PendingBindings {
+    async fn get_session_for_owner(
+        &self,
+        owner: &UserId,
+        id: &SessionId,
+    ) -> Result<Option<SessionRecord>> {
+        self.0.get_session_for_owner(owner, id).await
+    }
+    async fn create_session(&self, _: SessionRecord) -> Result<SessionRecord> {
+        unreachable!()
+    }
+    async fn update_session(&self, _: SessionRecord) -> Result<SessionRecord> {
+        unreachable!()
+    }
+    async fn get_session(&self, _: &SessionId) -> Result<Option<SessionRecord>> {
+        unreachable!()
+    }
+    async fn list_sessions(&self, _: SessionListQuery) -> Result<Vec<SessionRecord>> {
+        unreachable!()
+    }
+    async fn session_authority_restriction(
+        &self,
+        _: &SessionId,
+    ) -> Result<SessionAuthorityRestriction> {
+        unreachable!()
+    }
+    async fn restrict_session_ingress(
+        &self,
+        _: &SessionId,
+        _: Option<ExecutionOrigin>,
+    ) -> Result<SessionAuthorityRestriction> {
+        unreachable!()
+    }
+}
+
 async fn knowledge_deps(
     knowledge: Arc<Knowledge>,
     root: &Path,
     required: bool,
+    pending: Option<PendingBindings>,
 ) -> Result<RuntimeKnowledgeDeps> {
     let id = KnowledgeBackendId::new("docs")?;
     let descriptor = KnowledgeBackendDescriptor::new(
@@ -436,6 +491,13 @@ async fn knowledge_deps(
         }],
         Vec::new(),
     ));
+    let registry: Arc<dyn KnowledgeBackendRegistryPort> = match pending {
+        None => registry,
+        Some(pending) => Arc::new(zen_agent_adapters::TeamKnowledgeRegistry::new(
+            registry,
+            Arc::new(pending),
+        )),
+    };
     let coordinator = Arc::new(KnowledgeCoordinator::new(registry.clone(), knowledge));
     RuntimeKnowledgeDeps::new(registry, coordinator, vec![id])
 }
@@ -671,6 +733,23 @@ async fn project_binding_read_error_cannot_look_unbound() -> Result<()> {
 }
 
 #[tokio::test]
+async fn team_binding_timeout_stops_only_required_prompt() -> Result<()> {
+    for required in [false, true] {
+        tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            exercise_with_prompt(
+                Resume::Ordinary,
+                Change::BindingTimeout { required },
+                MULTILINE,
+            ),
+        )
+        .await
+        .expect("a stalled binding cannot hang tool discovery or prompt selection")?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn answer_retrieval_failure_or_cancel_stops_before_dispatch() -> Result<()> {
     for change in [Change::AnswerCancelled, Change::AnswerRetrievalUnavailable] {
         exercise_with_prompt(Resume::Interaction, change, MULTILINE).await?;
@@ -784,6 +863,7 @@ async fn exercise_with_prompt(mode: Resume, change: Change, prompt: &str) -> Res
         requests: Arc::default(),
     };
     let knowledge = Arc::new(Knowledge::default());
+    let pending_checks = Arc::new(AtomicUsize::new(0));
     let open = || async {
         let mut builder = RuntimeBuilder::sqlite_defaults();
         if restricted_tools {
@@ -810,7 +890,13 @@ async fn exercise_with_prompt(mode: Resume, change: Change, prompt: &str) -> Res
                 knowledge_deps(
                     knowledge.clone(),
                     &session.authorization_root,
-                    !matches!(change, Change::BindingReadError { required: false }),
+                    !matches!(
+                        change,
+                        Change::BindingReadError { required: false }
+                            | Change::BindingTimeout { required: false }
+                    ),
+                    matches!(change, Change::BindingTimeout { .. })
+                        .then(|| PendingBindings(store.clone(), pending_checks.clone())),
                 )
                 .await?,
             )
@@ -928,11 +1014,17 @@ async fn exercise_with_prompt(mode: Resume, change: Change, prompt: &str) -> Res
         )
         .await?;
     let interaction = mode == Resume::Interaction;
+    if matches!(change, Change::BindingTimeout { .. }) {
+        assert!(pending_checks.load(Ordering::SeqCst) > 0);
+    }
     if matches!(
         change,
-        Change::BindingReadError { .. } | Change::UnboundProject
+        Change::BindingReadError { .. } | Change::UnboundProject | Change::BindingTimeout { .. }
     ) {
-        let required_error = change == (Change::BindingReadError { required: true });
+        let required_error = matches!(
+            change,
+            Change::BindingReadError { required: true } | Change::BindingTimeout { required: true }
+        );
         assert_eq!(knowledge.queries.load(Ordering::SeqCst), 0);
         assert_eq!(
             model.requests.lock().unwrap().len(),
@@ -1186,6 +1278,7 @@ async fn exercise_with_prompt(mode: Resume, change: Change, prompt: &str) -> Res
         }
         Change::None
         | Change::BindingReadError { .. }
+        | Change::BindingTimeout { .. }
         | Change::UnboundProject
         | Change::AnswerRetrievalUnavailable
         | Change::AnswerCancelled

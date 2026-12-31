@@ -172,7 +172,7 @@ impl KnowledgeCoordinator {
         let started = Instant::now();
         let enabled = self
             .registry
-            .resolve_workspace_descriptors(&query.scope)
+            .prompt_descriptors(&query.scope, query.deadline, Some(selected))
             .await
             .map_err(|_| registry_error())?;
         let has_required = selected.iter().any(|d| d.policy.required);
