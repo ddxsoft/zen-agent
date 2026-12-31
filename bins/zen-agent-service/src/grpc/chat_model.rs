@@ -1,6 +1,6 @@
 #[allow(unused_imports)]
 use super::*;
-use zen_agent_ports::ExecutionCancellationSafety;
+use zen_agent_ports::{ExecutionCancellationSafety, ModelDispatch};
 
 pub(crate) fn sqlite_database_path(database_url: &str) -> Result<PathBuf> {
     let path = database_url
@@ -190,6 +190,25 @@ impl SwitchableChatModel {
         Ok((model.clone(), status.clone()))
     }
 
+    async fn admit_dispatch(
+        &self,
+        attempt: &ModelAttemptContext,
+        dispatch: &mut ModelDispatch<'_>,
+    ) -> Result<ConfiguredChatModel> {
+        dispatch.authorize().await?;
+        let model = self.model_for_attempt(attempt)?;
+        if let Some(cap) = dispatch.max_output_tokens {
+            anyhow::ensure!(cap > 0, "team.tokens.invalid_output_cap");
+            anyhow::ensure!(
+                model.supports_bounded_attempts(),
+                "team.tokens.bounded_provider_required"
+            );
+        }
+        // Only this clone may be used after recording attachment evidence.
+        dispatch.confirm().await?;
+        Ok(model)
+    }
+
     fn model_for_attempt(&self, attempt: &ModelAttemptContext) -> Result<ConfiguredChatModel> {
         // Authorizations may await quota or storage. Compare the actual target
         // after those awaits and send through this exact clone.
@@ -359,27 +378,26 @@ impl ChatModelPort for SwitchableChatModel {
         attempt: &ModelAttemptContext,
         cap: u32,
     ) -> Result<ChatCompletionWithUsage> {
-        let model = self.model_for_attempt(attempt)?;
-        tokio::time::timeout(
-            attempt.request_timeout,
-            model.complete_bounded_attempt(request, attempt, cap),
-        )
-        .await
-        .map_err(|_| NormalizedProviderError::timeout("bounded model request timeout"))?
+        let dispatch = ModelDispatch {
+            max_output_tokens: Some(cap),
+            ..Default::default()
+        };
+        self.complete_attempt_with_dispatch(request, attempt, dispatch)
+            .await
     }
+
     async fn stream_bounded_attempt(
         &self,
         request: ChatCompletionRequest,
         attempt: &ModelAttemptContext,
         cap: u32,
     ) -> Result<ChatModelStream> {
-        let model = self.model_for_attempt(attempt)?;
-        tokio::time::timeout(
-            attempt.request_timeout,
-            model.stream_bounded_attempt(request, attempt, cap),
-        )
-        .await
-        .map_err(|_| NormalizedProviderError::timeout("bounded model stream timeout"))?
+        let dispatch = ModelDispatch {
+            max_output_tokens: Some(cap),
+            ..Default::default()
+        };
+        self.stream_attempt_with_dispatch(request, attempt, dispatch)
+            .await
     }
 
     async fn complete(
@@ -415,36 +433,69 @@ impl ChatModelPort for SwitchableChatModel {
 
     async fn complete_attempt_with_usage(
         &self,
-        request: zen_agent_domain::ChatCompletionRequest,
+        request: ChatCompletionRequest,
         attempt: &ModelAttemptContext,
-    ) -> anyhow::Result<ChatCompletionWithUsage> {
-        let model = self.model_for_attempt(attempt)?;
-        tokio::time::timeout(
-            attempt.request_timeout,
-            model.complete_attempt_with_usage(request, attempt),
-        )
-        .await
-        .map_err(|_| {
-            NormalizedProviderError::timeout(format!(
-                "model request exceeded {} ms",
-                attempt.request_timeout.as_millis()
-            ))
-        })?
+    ) -> Result<ChatCompletionWithUsage> {
+        self.complete_attempt_with_dispatch(request, attempt, ModelDispatch::default())
+            .await
+    }
+
+    async fn complete_attempt_with_dispatch(
+        &self,
+        request: ChatCompletionRequest,
+        attempt: &ModelAttemptContext,
+        mut dispatch: ModelDispatch<'_>,
+    ) -> Result<ChatCompletionWithUsage> {
+        let model = self.admit_dispatch(attempt, &mut dispatch).await?;
+        let send = match dispatch.max_output_tokens {
+            Some(cap) => model.complete_bounded_attempt(request, attempt, cap),
+            None => model.complete_attempt_with_usage(request, attempt),
+        };
+        tokio::time::timeout(attempt.request_timeout, send)
+            .await
+            .map_err(|_| {
+                if dispatch.max_output_tokens.is_some() {
+                    NormalizedProviderError::timeout("bounded model request timeout")
+                } else {
+                    NormalizedProviderError::timeout(format!(
+                        "model request exceeded {} ms",
+                        attempt.request_timeout.as_millis()
+                    ))
+                }
+            })?
     }
 
     async fn stream_attempt(
         &self,
-        request: zen_agent_domain::ChatCompletionRequest,
+        request: ChatCompletionRequest,
         attempt: &ModelAttemptContext,
-    ) -> anyhow::Result<ChatModelStream> {
-        let model = self.model_for_attempt(attempt)?;
-        tokio::time::timeout(attempt.request_timeout, model.stream(request))
+    ) -> Result<ChatModelStream> {
+        self.stream_attempt_with_dispatch(request, attempt, ModelDispatch::default())
+            .await
+    }
+
+    async fn stream_attempt_with_dispatch(
+        &self,
+        request: ChatCompletionRequest,
+        attempt: &ModelAttemptContext,
+        mut dispatch: ModelDispatch<'_>,
+    ) -> Result<ChatModelStream> {
+        let model = self.admit_dispatch(attempt, &mut dispatch).await?;
+        let send = match dispatch.max_output_tokens {
+            Some(cap) => model.stream_bounded_attempt(request, attempt, cap),
+            None => model.stream(request),
+        };
+        tokio::time::timeout(attempt.request_timeout, send)
             .await
             .map_err(|_| {
-                NormalizedProviderError::timeout(format!(
-                    "model stream establishment exceeded {} ms",
-                    attempt.request_timeout.as_millis()
-                ))
+                if dispatch.max_output_tokens.is_some() {
+                    NormalizedProviderError::timeout("bounded model stream timeout")
+                } else {
+                    NormalizedProviderError::timeout(format!(
+                        "model stream establishment exceeded {} ms",
+                        attempt.request_timeout.as_millis()
+                    ))
+                }
             })?
     }
 

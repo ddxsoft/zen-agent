@@ -9,7 +9,7 @@ use zen_agent_domain::{
 };
 use zen_agent_ports::{
     BudgetLedgerPort, ChatCompletionWithUsage, ChatModelPort, ChatModelStream, ModelAttemptContext,
-    ModelDispatchAuthorization, NormalizedProviderUsage,
+    ModelDispatch, ModelDispatchAuthorization, NormalizedProviderUsage,
 };
 
 pub const DEFAULT_TEAM_MAX_OUTPUT_TOKENS: u32 = 4096;
@@ -155,60 +155,67 @@ impl TeamBudgetChatModel {
         &self,
         request: &ChatCompletionRequest,
         attempt: &ModelAttemptContext,
-        max_output_tokens: u32,
-        authorize: Option<ModelDispatchAuthorization<'_>>,
-    ) -> Result<()> {
-        self.reserve(request, attempt, max_output_tokens).await?;
-        // Do not publish skill evidence before both the reservation and any
-        // delegated research authorization have succeeded. The provider has
-        // not been contacted if the dispatch hook fails or is cancelled.
+        dispatch: &mut ModelDispatch<'_>,
+    ) -> Result<UnsentModelReservation> {
+        let cap = dispatch.max_output_tokens.unwrap_or(self.max_output_tokens);
+        ensure!(
+            (1..=self.max_output_tokens).contains(&cap),
+            "team.tokens.invalid_output_cap"
+        );
+        dispatch.max_output_tokens = Some(cap);
+        self.reserve(request, attempt, cap).await?;
         let mut unsent = UnsentModelReservation {
             ledger: self.ledger.clone(),
             attempt_id: Some(attempt.identity.attempt_id.clone()),
         };
         settle(self.ledger.as_ref(), &attempt.identity.attempt_id, None).await?;
-        if let Some(authorize) = authorize {
-            if let Err(error) = authorize.await {
-                self.ledger
-                    .release_user_tokens(&attempt.identity.attempt_id, "provider_error_unbilled")
-                    .await?;
-                unsent.attempt_id = None;
-                return Err(error);
-            }
+        if let Err(error) = dispatch.authorize().await {
+            unsent.release().await?;
+            return Err(error);
         }
-        // Cancellation after this point leaves the reservation for settlement.
-        unsent.attempt_id = None;
-        Ok(())
-    }
-
-    async fn complete_metered(
-        &self,
-        request: ChatCompletionRequest,
-        attempt: &ModelAttemptContext,
-        max_output_tokens: u32,
-        authorize: Option<ModelDispatchAuthorization<'_>>,
-    ) -> Result<ChatCompletionWithUsage> {
-        self.admit(&request, attempt, max_output_tokens, authorize)
-            .await?;
-        let result = match self.model.complete_bounded_attempt(request, attempt, max_output_tokens).await {
-            Ok(result) => result,
-            Err(error) => {
-                if error.to_string() == "subagent.model_route_unavailable" || is_unbilled_provider_error(&error) {
-                    let _ = self.ledger.release_user_tokens(
-                        &attempt.identity.attempt_id, "provider_error_unbilled",
-                    ).await;
-                }
-                return Err(error);
-            }
-        };
-        settle(self.ledger.as_ref(), &attempt.identity.attempt_id, result.usage.as_ref()).await?;
-        Ok(result)
+        Ok(unsent)
     }
 }
 
 struct UnsentModelReservation {
     ledger: Arc<dyn BudgetLedgerPort>,
     attempt_id: Option<String>,
+}
+
+impl UnsentModelReservation {
+    // Keep the guard armed while the underlying adapter can still refuse
+    // the route. Once admitted, an interrupted send has unknown usage.
+    fn track<'a>(&'a mut self, mut dispatch: ModelDispatch<'a>) -> ModelDispatch<'a> {
+        let record = dispatch.on_dispatch.take();
+        dispatch.on_dispatch = Some(Box::pin(async move {
+            if let Some(record) = record {
+                record.await?;
+            }
+            self.attempt_id = None;
+            Ok(())
+        }));
+        dispatch
+    }
+
+    async fn release(&mut self) -> Result<()> {
+        if let Some(id) = &self.attempt_id {
+            self.ledger
+                .release_user_tokens(id, "provider_error_unbilled")
+                .await?;
+            self.attempt_id = None;
+        }
+        Ok(())
+    }
+
+    async fn on_failure(&mut self, id: &str, error: &anyhow::Error) -> Result<()> {
+        if self.attempt_id.is_none()
+            && (error.to_string() == "subagent.model_route_unavailable"
+                || is_unbilled_provider_error(error))
+        {
+            self.attempt_id = Some(id.to_owned());
+        }
+        self.release().await
+    }
 }
 
 impl Drop for UnsentModelReservation {
@@ -262,8 +269,12 @@ impl ChatModelPort for TeamBudgetChatModel {
         attempt: &ModelAttemptContext,
         max_output_tokens: u32,
     ) -> Result<ChatCompletionWithUsage> {
-        ensure!((1..=self.max_output_tokens).contains(&max_output_tokens), "team.tokens.invalid_output_cap");
-        self.complete_metered(request, attempt, max_output_tokens, None).await
+        let dispatch = ModelDispatch {
+            max_output_tokens: Some(max_output_tokens),
+            ..Default::default()
+        };
+        self.complete_attempt_with_dispatch(request, attempt, dispatch)
+            .await
     }
 
     async fn complete_authorized_bounded_attempt(
@@ -273,8 +284,13 @@ impl ChatModelPort for TeamBudgetChatModel {
         max_output_tokens: u32,
         authorize: ModelDispatchAuthorization<'_>,
     ) -> Result<ChatCompletionWithUsage> {
-        ensure!((1..=self.max_output_tokens).contains(&max_output_tokens), "team.tokens.invalid_output_cap");
-        self.complete_metered(request, attempt, max_output_tokens, Some(authorize)).await
+        let dispatch = ModelDispatch {
+            max_output_tokens: Some(max_output_tokens),
+            authorize: Some(authorize),
+            ..Default::default()
+        };
+        self.complete_attempt_with_dispatch(request, attempt, dispatch)
+            .await
     }
 
     async fn complete(&self, _request: ChatCompletionRequest) -> Result<ChatCompletionResult> {
@@ -298,16 +314,32 @@ impl ChatModelPort for TeamBudgetChatModel {
         request: ChatCompletionRequest,
         attempt: &ModelAttemptContext,
     ) -> Result<ChatCompletionWithUsage> {
-        self.complete_metered(request, attempt, self.max_output_tokens, None).await
+        self.complete_attempt_with_dispatch(request, attempt, ModelDispatch::default())
+            .await
     }
-    async fn complete_authorized_attempt_with_usage(
+
+    async fn complete_attempt_with_dispatch(
         &self,
         request: ChatCompletionRequest,
         attempt: &ModelAttemptContext,
-        authorize: ModelDispatchAuthorization<'_>,
+        mut dispatch: ModelDispatch<'_>,
     ) -> Result<ChatCompletionWithUsage> {
-        self.complete_metered(request, attempt, self.max_output_tokens, Some(authorize))
-            .await
+        let mut guard = self.admit(&request, attempt, &mut dispatch).await?;
+        let id = &attempt.identity.attempt_id;
+        let result = self
+            .model
+            .complete_attempt_with_dispatch(request, attempt, guard.track(dispatch))
+            .await;
+        match result {
+            Ok(result) => {
+                settle(self.ledger.as_ref(), id, result.usage.as_ref()).await?;
+                Ok(result)
+            }
+            Err(error) => {
+                guard.on_failure(id, &error).await?;
+                Err(error)
+            }
+        }
     }
 
     async fn stream_attempt(
@@ -315,36 +347,27 @@ impl ChatModelPort for TeamBudgetChatModel {
         request: ChatCompletionRequest,
         attempt: &ModelAttemptContext,
     ) -> Result<ChatModelStream> {
-        self.stream_authorized_attempt(request, attempt, Box::pin(async { Ok(()) }))
+        self.stream_attempt_with_dispatch(request, attempt, ModelDispatch::default())
             .await
     }
 
-    async fn stream_authorized_attempt(
+    async fn stream_attempt_with_dispatch(
         &self,
         request: ChatCompletionRequest,
         attempt: &ModelAttemptContext,
-        authorize: ModelDispatchAuthorization<'_>,
+        mut dispatch: ModelDispatch<'_>,
     ) -> Result<ChatModelStream> {
-        self.admit(&request, attempt, self.max_output_tokens, Some(authorize))
-            .await?;
+        let mut guard = self.admit(&request, attempt, &mut dispatch).await?;
         let stream = match self
             .model
-            .stream_bounded_attempt(request, attempt, self.max_output_tokens)
+            .stream_attempt_with_dispatch(request, attempt, guard.track(dispatch))
             .await
         {
             Ok(stream) => stream,
             Err(error) => {
-                if error.to_string() == "subagent.model_route_unavailable"
-                    || is_unbilled_provider_error(&error)
-                {
-                    let _ = self
-                        .ledger
-                        .release_user_tokens(
-                            &attempt.identity.attempt_id,
-                            "provider_error_unbilled",
-                        )
-                        .await;
-                }
+                guard
+                    .on_failure(&attempt.identity.attempt_id, &error)
+                    .await?;
                 return Err(error);
             }
         };

@@ -162,6 +162,31 @@ pub struct ChatModelCapabilityMetadata {
 pub type ModelDispatchAuthorization<'a> =
     std::pin::Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>>;
 
+/// Local policy can still refuse an attempt while `authorize` is running.
+/// Only publish evidence after the final adapter has accepted the route.
+#[derive(Default)]
+pub struct ModelDispatch<'a> {
+    pub max_output_tokens: Option<u32>,
+    pub authorize: Option<ModelDispatchAuthorization<'a>>,
+    pub on_dispatch: Option<ModelDispatchAuthorization<'a>>,
+}
+
+impl ModelDispatch<'_> {
+    pub async fn authorize(&mut self) -> Result<()> {
+        if let Some(check) = self.authorize.take() {
+            check.await?;
+        }
+        Ok(())
+    }
+
+    pub async fn confirm(&mut self) -> Result<()> {
+        if let Some(record) = self.on_dispatch.take() {
+            record.await?;
+        }
+        Ok(())
+    }
+}
+
 #[async_trait]
 pub trait ChatModelPort: Send + Sync {
     async fn complete(&self, request: ChatCompletionRequest) -> Result<ChatCompletionResult>;
@@ -245,27 +270,44 @@ pub trait ChatModelPort: Send + Sync {
         })
     }
 
-    /// Await the dispatch hook after any local quota checks and before sending.
-    /// Wrappers which can refuse an unsent attempt must forward this boundary.
-    async fn complete_authorized_attempt_with_usage(
+    /// Wrappers with additional admission checks must forward the dispatch hook to
+    /// the selected adapter. The default is for models with no further routing.
+    async fn complete_attempt_with_dispatch(
         &self,
         request: ChatCompletionRequest,
         attempt: &ModelAttemptContext,
-        authorize: ModelDispatchAuthorization<'_>,
+        mut dispatch: ModelDispatch<'_>,
     ) -> Result<ChatCompletionWithUsage> {
-        authorize.await?;
+        if let Some(cap) = dispatch.max_output_tokens {
+            return self
+                .complete_authorized_bounded_attempt(
+                    request,
+                    attempt,
+                    cap,
+                    Box::pin(async move {
+                        dispatch.authorize().await?;
+                        dispatch.confirm().await
+                    }),
+                )
+                .await;
+        }
+        dispatch.authorize().await?;
+        dispatch.confirm().await?;
         self.complete_attempt_with_usage(request, attempt).await
     }
 
-    /// Streaming counterpart of `complete_authorized_attempt_with_usage`.
-    async fn stream_authorized_attempt(
+    async fn stream_attempt_with_dispatch(
         &self,
         request: ChatCompletionRequest,
         attempt: &ModelAttemptContext,
-        authorize: ModelDispatchAuthorization<'_>,
+        mut dispatch: ModelDispatch<'_>,
     ) -> Result<ChatModelStream> {
-        authorize.await?;
-        self.stream_attempt(request, attempt).await
+        dispatch.authorize().await?;
+        dispatch.confirm().await?;
+        match dispatch.max_output_tokens {
+            Some(cap) => self.stream_bounded_attempt(request, attempt, cap).await,
+            None => self.stream_attempt(request, attempt).await,
+        }
     }
 
     async fn stream_attempt(

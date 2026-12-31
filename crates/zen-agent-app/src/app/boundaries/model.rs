@@ -138,45 +138,30 @@ impl ModelChatRequestRuntimePort for RuntimeArchitecture {
         &self,
         request: ChatCompletionRequest,
         attempt: &ModelAttemptContext,
-        authorize: Option<zen_agent_ports::ModelDispatchAuthorization<'_>>,
+        dispatch: zen_agent_ports::ModelDispatch<'_>,
     ) -> anyhow::Result<ChatCompletionWithUsage> {
         let model = &self.adapters.chat_model;
-        match authorize {
-            Some(hook) => {
-                model
-                    .complete_authorized_attempt_with_usage(request, attempt, hook)
-                    .await
-            }
-            None => model.complete_attempt_with_usage(request, attempt).await,
+        if dispatch.max_output_tokens.is_some() {
+            anyhow::ensure!(
+                model.supports_bounded_attempts() && model.primary_route() == attempt.route,
+                "subagent.model_route_unavailable"
+            );
         }
-    }
-
-    async fn complete_bounded_model_request(&self, request:ChatCompletionRequest, attempt:&ModelAttemptContext, max_output:u32,
-        authorize: Option<zen_agent_ports::ModelDispatchAuthorization<'_>>)
-        -> anyhow::Result<ChatCompletionWithUsage> {
-        anyhow::ensure!(self.adapters.chat_model.supports_bounded_attempts() &&
-            self.adapters.chat_model.primary_route()==attempt.route, "subagent.model_route_unavailable");
-        match authorize {
-            Some(authorize) => self.adapters.chat_model.complete_authorized_bounded_attempt(request,attempt,max_output,authorize).await,
-            None => self.adapters.chat_model.complete_bounded_attempt(request,attempt,max_output).await,
-        }
+        model
+            .complete_attempt_with_dispatch(request, attempt, dispatch)
+            .await
     }
 
     async fn stream_model_request(
         &self,
         request: ChatCompletionRequest,
         attempt: &ModelAttemptContext,
-        authorize: Option<zen_agent_ports::ModelDispatchAuthorization<'_>>,
+        dispatch: zen_agent_ports::ModelDispatch<'_>,
     ) -> anyhow::Result<ChatModelStream> {
-        let model = &self.adapters.chat_model;
-        match authorize {
-            Some(hook) => {
-                model
-                    .stream_authorized_attempt(request, attempt, hook)
-                    .await
-            }
-            None => model.stream_attempt(request, attempt).await,
-        }
+        self.adapters
+            .chat_model
+            .stream_attempt_with_dispatch(request, attempt, dispatch)
+            .await
     }
 
     async fn record_stream_assistant_delta(

@@ -409,6 +409,28 @@ pub struct ControlPlaneGrpc {
 struct RetrievalFixtureChatModel(Arc<dyn ChatModelPort>);
 #[tonic::async_trait]
 impl ChatModelPort for RetrievalFixtureChatModel {
+    async fn complete_attempt_with_dispatch(
+        &self,
+        request: ChatCompletionRequest,
+        attempt: &ModelAttemptContext,
+        dispatch: zen_agent_ports::ModelDispatch<'_>,
+    ) -> Result<ChatCompletionWithUsage> {
+        self.0
+            .complete_attempt_with_dispatch(request, attempt, dispatch)
+            .await
+    }
+
+    async fn stream_attempt_with_dispatch(
+        &self,
+        request: ChatCompletionRequest,
+        attempt: &ModelAttemptContext,
+        dispatch: zen_agent_ports::ModelDispatch<'_>,
+    ) -> Result<ChatModelStream> {
+        self.0
+            .stream_attempt_with_dispatch(request, attempt, dispatch)
+            .await
+    }
+
     fn supports_bounded_attempts(&self) -> bool {
         self.0.supports_bounded_attempts()
     }

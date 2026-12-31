@@ -70,6 +70,59 @@ async fn final_dispatch_rejects_same_name_endpoint_switched_during_authorization
 }
 
 #[tokio::test]
+async fn missing_profile_blocks_fallback_before_dispatch_evidence() -> anyhow::Result<()> {
+    let config = ResolvedChatModelConfig::stub_default();
+    let stub = ConfiguredChatModel::Stub(StubChatModel);
+    let mut reliability = config.reliability().clone();
+    reliability.fallback_routes.push(config.provider_status());
+    let model = SwitchableChatModel::new(stub.clone(), config.provider_status(), reliability);
+    let scope = zen_agent_ports::ModelRouteScope {
+        profile_id: Some("selected".into()),
+        ..Default::default()
+    };
+    zen_agent_ports::with_model_route_scope(scope, async {
+        model.set_scoped_model("profile:selected", stub, config.provider_status())?;
+        let route = model.fallback_routes().remove(0);
+        let mut attempt = ModelAttemptContext::for_route("turn", "call", 1, 1, Some(0), &route);
+        attempt.approved_route_fingerprint = model.delegated_route_fingerprint(Some(0))?;
+        model.clear_scoped_model("profile:selected")?;
+        let request = ChatCompletionRequest {
+            messages: vec![ModelMessage::user("synthetic")],
+            tools: vec![],
+        };
+        let mut dispatched = 0;
+        for streaming in [false, true] {
+            let record: zen_agent_ports::ModelDispatchAuthorization<'_> = Box::pin(async {
+                dispatched += 1;
+                Ok(())
+            });
+            let dispatch = zen_agent_ports::ModelDispatch {
+                on_dispatch: Some(record),
+                ..Default::default()
+            };
+            let refused = if streaming {
+                model
+                    .stream_attempt_with_dispatch(request.clone(), &attempt, dispatch)
+                    .await
+                    .err()
+            } else {
+                model
+                    .complete_attempt_with_dispatch(request.clone(), &attempt, dispatch)
+                    .await
+                    .err()
+            };
+            assert_eq!(
+                refused.unwrap().to_string(),
+                "subagent.model_route_unavailable"
+            );
+        }
+        assert_eq!(dispatched, 0);
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
 async fn switchable_configured_model_preserves_attempt_usage() -> anyhow::Result<()> {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let address = listener.local_addr()?;

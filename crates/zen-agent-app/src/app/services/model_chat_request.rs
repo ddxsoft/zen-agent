@@ -9,7 +9,7 @@ use zen_agent_domain::{
 };
 use zen_agent_ports::{
     ChatCompletionWithUsage, ChatModelCapabilityMetadata, ChatModelStream, ModelAttemptContext,
-    ModelDispatchAuthorization, NormalizedProviderUsage,
+    ModelDispatch, ModelDispatchAuthorization, NormalizedProviderUsage,
 };
 
 use crate::{
@@ -86,21 +86,14 @@ pub(crate) trait ModelChatRequestRuntimePort: Sync {
         &self,
         request: ChatCompletionRequest,
         attempt: &ModelAttemptContext,
-        authorize: Option<ModelDispatchAuthorization<'_>>,
+        dispatch: ModelDispatch<'_>,
     ) -> Result<ChatCompletionWithUsage>;
-
-    async fn complete_bounded_model_request(
-        &self, _request: ChatCompletionRequest, _attempt: &ModelAttemptContext, _max_output: u32,
-        _authorize: Option<ModelDispatchAuthorization<'_>>,
-    ) -> Result<ChatCompletionWithUsage> {
-        anyhow::bail!("subagent.model_route_unavailable")
-    }
 
     async fn stream_model_request(
         &self,
         request: ChatCompletionRequest,
         attempt: &ModelAttemptContext,
-        authorize: Option<ModelDispatchAuthorization<'_>>,
+        dispatch: ModelDispatch<'_>,
     ) -> Result<ChatModelStream>;
 
     async fn record_stream_assistant_delta(
@@ -165,26 +158,15 @@ pub(crate) trait ModelChatRequestEventRecorderPort: Sync {
 
 pub(crate) struct ModelChatRequestService;
 
-// Construct this only for a dispatch with work to commit. The mutable event
-// cursor returns to the stream processor after admission, before the first delta.
-fn dispatch_authorization<'a>(
+// The cursor is available to stream processing again before the first delta.
+fn dispatch_evidence<'a>(
     runtime: &'a impl ModelChatRequestRuntimePort,
     attempt: &'a ModelAttemptContext,
     next_sequence_no: &'a mut i64,
-    prior: Option<ModelDispatchAuthorization<'a>>,
     pending: Option<PendingSkillDecision<'a>>,
 ) -> Option<ModelDispatchAuthorization<'a>> {
-    let Some(decision) = pending else {
-        return prior;
-    };
-    Some(Box::pin(async move {
-        if let Some(authorize) = prior {
-            authorize.await?;
-        }
-        runtime
-            .record_dispatched_skills(decision, attempt, next_sequence_no)
-            .await
-    }))
+    let decision = pending?;
+    Some(runtime.record_dispatched_skills(decision, attempt, next_sequence_no))
 }
 
 fn validated_completed_tool_call(
@@ -234,32 +216,19 @@ impl ModelChatRequestService {
             || !input.attempt.route.supports_streaming
             || !runtime.model_supports_streaming()
         {
-            let completed = {
-                let authorize = dispatch_authorization(
+            let dispatch = ModelDispatch {
+                max_output_tokens: input.bounded_output_tokens,
+                authorize: input.authorize_bounded_dispatch,
+                on_dispatch: dispatch_evidence(
                     runtime,
                     &input.attempt,
                     next_sequence_no,
-                    input.authorize_bounded_dispatch,
                     input.pending_skills,
-                );
-                match input.bounded_output_tokens {
-                    Some(cap) => {
-                        runtime
-                            .complete_bounded_model_request(
-                                input.request,
-                                &input.attempt,
-                                cap,
-                                authorize,
-                            )
-                            .await?
-                    }
-                    None => {
-                        runtime
-                            .complete_model_request(input.request, &input.attempt, authorize)
-                            .await?
-                    }
-                }
+                ),
             };
+            let completed = runtime
+                .complete_model_request(input.request, &input.attempt, dispatch)
+                .await?;
             if let Some(usage) = completed.usage {
                 runtime
                     .record_stream_provider_usage(
@@ -290,18 +259,14 @@ impl ModelChatRequestService {
             authorize_bounded_dispatch,
             pending_skills,
         } = input;
-        let mut stream = {
-            let authorize = dispatch_authorization(
-                runtime,
-                &attempt,
-                next_sequence_no,
-                authorize_bounded_dispatch,
-                pending_skills,
-            );
-            runtime
-                .stream_model_request(request, &attempt, authorize)
-                .await?
+        let dispatch = ModelDispatch {
+            max_output_tokens: None,
+            authorize: authorize_bounded_dispatch,
+            on_dispatch: dispatch_evidence(runtime, &attempt, next_sequence_no, pending_skills),
         };
+        let mut stream = runtime
+            .stream_model_request(request, &attempt, dispatch)
+            .await?;
         let mut channel_stream_supervisor = if buffer_assistant_output {
             None
         } else {

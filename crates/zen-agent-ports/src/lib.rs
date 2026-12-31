@@ -161,7 +161,9 @@ pub use chat_model::{
     ChatModelStream, ExecutionCancellationSafety, ModelAttemptContext, ModelRouteDescriptor,
     ModelRouteScope,
 };
-pub use chat_model::{ChatCompletionWithUsage, ModelDispatchAuthorization, NormalizedProviderUsage};
+pub use chat_model::{
+    ChatCompletionWithUsage, ModelDispatch, ModelDispatchAuthorization, NormalizedProviderUsage,
+};
 pub use coder_tools::{
     ApplyApprovedMutationRequest, CoderMutationPort, ParsePatchRequest, PatchParserPort,
     PreviewEditRequest, PreviewPatchRequest, ReadonlyGitPort, ReadonlyGitRequest,
