@@ -1,6 +1,7 @@
 //! Authorization at resume is independent of the grant that produced a tool
 //! result. Never run the tool a second time to establish that grant.
 use super::RuntimeArchitecture;
+use crate::app::services::knowledge::PROMPT_KNOWLEDGE_TIMEOUT_MILLIS;
 use crate::app::services::tool::{
     degraded_memory_recall_projection, degraded_skill_discovery_result,
     SkillReadReferenceToolArguments,
@@ -16,6 +17,25 @@ use zen_agent_domain::{
 
 const DENIED: &str = "replay.source_denied";
 const DENIED_RESULT: &str = r#"{"status":"denied","reason_code":"replay.source_denied"}"#;
+
+// A stalled registry or project grant must not keep a consumed approval open.
+// Timeouts are not grants, even when a late result wins the same executor poll.
+async fn check_knowledge_access<T>(
+    turn: &TurnExecutionContext,
+    check: impl std::future::Future<Output = Result<T>>,
+) -> Result<T> {
+    use tokio::time::{Duration, Instant};
+    let deadline = Instant::now() + Duration::from_millis(PROMPT_KNOWLEDGE_TIMEOUT_MILLIS as u64);
+    let result = tokio::select! {
+        biased;
+        _ = turn.cancelled() => return Err(anyhow!("turn.cancelled")),
+        _ = tokio::time::sleep_until(deadline) => Err(anyhow!(DENIED)),
+        result = check => result,
+    };
+    turn.checkpoint()?;
+    ensure!(Instant::now() < deadline, DENIED);
+    result.map_err(|_| anyhow!(DENIED))
+}
 
 fn restricted(name: &str) -> bool {
     matches!(
@@ -333,7 +353,7 @@ impl RuntimeArchitecture {
                 message.tool_name.as_deref().is_none_or(|n| n == name),
                 DENIED
             );
-            if self
+            let access = self
                 .authorize_replay_result(
                     session,
                     turn,
@@ -341,9 +361,10 @@ impl RuntimeArchitecture {
                     &call.arguments_json,
                     &message.content,
                 )
-                .await
-                .is_err()
-            {
+                .await;
+            // Revoked live results can be redacted. Cancellation stops the turn.
+            turn.checkpoint()?;
+            if access.is_err() {
                 denied.push(index);
             }
         }
@@ -378,16 +399,26 @@ impl RuntimeArchitecture {
             "knowledge.search" => {
                 let hits: Vec<KnowledgeHit> = serde_json::from_value(output["hits"].clone())?;
                 ensure!(hits.len() <= 20, DENIED);
-                self.knowledge_service()
-                    .authorize_replayed_knowledge(session, team, &hits, None)
-                    .await
+                check_knowledge_access(
+                    turn,
+                    self.knowledge_service()
+                        .authorize_replayed_knowledge(session, team, &hits, None),
+                )
+                .await
             }
             "knowledge.fetch" => {
                 let citation: KnowledgeCitation =
                     serde_json::from_value(output["citation"].clone())?;
-                self.knowledge_service()
-                    .authorize_replayed_knowledge(session, team, &[], Some(&citation.reference))
-                    .await
+                check_knowledge_access(
+                    turn,
+                    self.knowledge_service().authorize_replayed_knowledge(
+                        session,
+                        team,
+                        &[],
+                        Some(&citation.reference),
+                    ),
+                )
+                .await
             }
             "memory.recall_on_demand" => {
                 self.memory_service()
@@ -507,13 +538,14 @@ impl RuntimeArchitecture {
                 let grants = match &allowed {
                     Some(grants) => grants,
                     None => allowed.insert(
-                        self.knowledge_service()
-                            .authorized_prompt_sources(
+                        check_knowledge_access(
+                            turn,
+                            self.knowledge_service().authorized_prompt_sources(
                                 session,
                                 self.options.team_knowledge_store.as_deref(),
-                            )
-                            .await
-                            .map_err(|_| anyhow!(DENIED))?,
+                            ),
+                        )
+                        .await?,
                     ),
                 };
                 ensure!(receipts.iter().all(|id| grants.contains(id)), DENIED);
@@ -560,18 +592,20 @@ impl RuntimeArchitecture {
                     && record.lifecycle_state == ToolCallLifecycleState::Succeeded,
                 DENIED
             );
-            self.authorize_replay_result(
-                session,
-                turn,
-                &record.tool_name,
-                &record.input_json,
-                record
-                    .output_json
-                    .as_deref()
-                    .ok_or_else(|| anyhow!(DENIED))?,
-            )
-            .await
-            .map_err(|_| anyhow!(DENIED))?;
+            let access = self
+                .authorize_replay_result(
+                    session,
+                    turn,
+                    &record.tool_name,
+                    &record.input_json,
+                    record
+                        .output_json
+                        .as_deref()
+                        .ok_or_else(|| anyhow!(DENIED))?,
+                )
+                .await;
+            turn.checkpoint()?;
+            access.map_err(|_| anyhow!(DENIED))?;
         }
         Ok(())
     }
@@ -580,6 +614,38 @@ impl RuntimeArchitecture {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn replay_cancellation_wins_over_late_or_pending_knowledge_approval() -> Result<()> {
+        use crate::session::cancellation::{TurnCancellationRegistry, TurnKey};
+        for pending in [true, false] {
+            let registry = TurnCancellationRegistry::new(1);
+            let turn = registry.register(
+                TurnKey {
+                    session_id: "session".into(),
+                    turn_id: "turn".into(),
+                },
+                "task".into(),
+            )?;
+            let error = check_knowledge_access(&turn, async {
+                turn.cancellation_token().cancel();
+                if pending {
+                    std::future::pending::<()>().await;
+                }
+                Ok(())
+            })
+            .await
+            .unwrap_err();
+            assert_eq!(error.to_string(), "turn.cancelled");
+            let error = check_knowledge_access::<()>(&turn, async {
+                panic!("cancelled turn must not poll the registry")
+            })
+            .await
+            .unwrap_err();
+            assert_eq!(error.to_string(), "turn.cancelled");
+        }
+        Ok(())
+    }
 
     #[test]
     fn canonical_memory_failure_can_enter_replay_history() -> Result<()> {

@@ -45,6 +45,7 @@ pub enum Change {
     BackendUnavailable,
     BindingReadError { required: bool },
     BindingTimeout { required: bool },
+    HistoryBindingTimeout,
     UnboundProject,
     AnswerRetrievalUnavailable,
     AnswerCancelled,
@@ -407,16 +408,26 @@ impl KnowledgeRetrieverPort for Knowledge {
 
 // Only the binding lookup stalls. The actual session and project admission
 // continue to use the isolated SQLite store.
-struct PendingBindings(Arc<SqliteRuntimeStateStore>, Arc<AtomicUsize>);
+struct PendingBindings(
+    Arc<SqliteRuntimeStateStore>,
+    Arc<AtomicUsize>,
+    Arc<AtomicBool>,
+);
 
 #[async_trait]
 impl TeamKnowledgeSourceBindingPort for PendingBindings {
     async fn list_project_knowledge_sources(
         &self,
-        _: &ProjectId,
-        _: &UserId,
-        _: &KnowledgeBackendId,
+        project: &ProjectId,
+        user: &UserId,
+        backend: &KnowledgeBackendId,
     ) -> Result<Vec<KnowledgeSourceId>> {
+        if !self.2.load(Ordering::SeqCst) {
+            return self
+                .0
+                .list_project_knowledge_sources(project, user, backend)
+                .await;
+        }
         self.1.fetch_add(1, Ordering::SeqCst);
         std::future::pending().await
     }
@@ -750,6 +761,16 @@ async fn team_binding_timeout_stops_only_required_prompt() -> Result<()> {
 }
 
 #[tokio::test]
+async fn history_binding_timeout_does_not_dispatch_approval() -> Result<()> {
+    tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        exercise_changed(Resume::History, Change::HistoryBindingTimeout),
+    )
+    .await
+    .expect("a stalled binding must not hang replay after approval")
+}
+
+#[tokio::test]
 async fn answer_retrieval_failure_or_cancel_stops_before_dispatch() -> Result<()> {
     for change in [Change::AnswerCancelled, Change::AnswerRetrievalUnavailable] {
         exercise_with_prompt(Resume::Interaction, change, MULTILINE).await?;
@@ -864,6 +885,10 @@ async fn exercise_with_prompt(mode: Resume, change: Change, prompt: &str) -> Res
     };
     let knowledge = Arc::new(Knowledge::default());
     let pending_checks = Arc::new(AtomicUsize::new(0));
+    let stall = Arc::new(AtomicBool::new(matches!(
+        change,
+        Change::BindingTimeout { .. }
+    )));
     let open = || async {
         let mut builder = RuntimeBuilder::sqlite_defaults();
         if restricted_tools {
@@ -895,8 +920,11 @@ async fn exercise_with_prompt(mode: Resume, change: Change, prompt: &str) -> Res
                         Change::BindingReadError { required: false }
                             | Change::BindingTimeout { required: false }
                     ),
-                    matches!(change, Change::BindingTimeout { .. })
-                        .then(|| PendingBindings(store.clone(), pending_checks.clone())),
+                    matches!(
+                        change,
+                        Change::BindingTimeout { .. } | Change::HistoryBindingTimeout
+                    )
+                    .then(|| PendingBindings(store.clone(), pending_checks.clone(), stall.clone())),
                 )
                 .await?,
             )
@@ -1257,6 +1285,7 @@ async fn exercise_with_prompt(mode: Resume, change: Change, prompt: &str) -> Res
             std::fs::write(path, saved.replace("SKILL_A", "UNAPPROVED_REPLACEMENT"))?;
         }
         Change::BackendUnavailable => knowledge.unavailable.store(true, Ordering::SeqCst),
+        Change::HistoryBindingTimeout => stall.store(true, Ordering::SeqCst),
         Change::SourceRebound
         | Change::CopyAuto
         | Change::CopyCitation
@@ -1369,7 +1398,11 @@ async fn exercise_with_prompt(mode: Resume, change: Change, prompt: &str) -> Res
         assert_eq!(*container.calls.lock().unwrap(), ["native.fs.write"]);
         return Ok(());
     }
-    if mode.has_history() && revoked {
+    if change == Change::HistoryBindingTimeout {
+        assert!(pending_checks.load(Ordering::SeqCst) > 0);
+        assert_eq!(knowledge.queries.load(Ordering::SeqCst), prior_searches);
+    }
+    if mode.has_history() && (revoked || change == Change::HistoryBindingTimeout) {
         assert_eq!(
             model.requests.lock().unwrap().len(),
             2 + 2 * usize::from(restricted_tools),

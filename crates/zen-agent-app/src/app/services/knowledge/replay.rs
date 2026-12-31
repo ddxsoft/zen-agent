@@ -46,7 +46,7 @@ impl KnowledgeService {
         team: Option<&dyn TeamKnowledgeStorePort>,
     ) -> Result<BTreeSet<String>> {
         let runtime = self.deps.runtime.snapshot();
-        let scope = self.replay_scope(session).await?;
+        let scope = self.replay_scope(session, &runtime).await?;
         let mut current = BTreeSet::new();
         for backend in runtime.registry.list_descriptors(&scope).await? {
             if !scope.allowed_backend_ids().contains(&backend.backend_id)
@@ -91,10 +91,11 @@ impl KnowledgeService {
     pub(super) async fn replay_scope(
         &self,
         session: &SessionRecord,
+        runtime: &super::RuntimeKnowledgeDeps,
     ) -> Result<KnowledgeRequestScope> {
         const DENIED: &str = "replay.source_denied";
         let scope = self
-            .resolve_scope(&session.session_id, KnowledgeRequestOrigin::Prompt)
+            .resolve_scope_in(&session.session_id, KnowledgeRequestOrigin::Prompt, runtime)
             .await?;
         ensure!(
             scope.workspace_id().0 == session.workspace_id

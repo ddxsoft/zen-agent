@@ -22,7 +22,7 @@ impl KnowledgeService {
         use anyhow::ensure;
         const DENIED: &str = "replay.source_denied";
         let runtime = self.deps.runtime.snapshot();
-        let scope = self.replay_scope(session).await?;
+        let scope = self.replay_scope(session, &runtime).await?;
         let mut backends = std::collections::BTreeMap::new();
         for (reference, hit) in hits
             .iter()
