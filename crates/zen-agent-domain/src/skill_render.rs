@@ -38,12 +38,14 @@ impl From<&SkillPackageDescriptor> for SkillIndexEntry {
     }
 }
 
+pub const LOADED_SKILL_BLOCKS_HEADER: &str = "\n\nLoaded skill blocks:\n";
+
 pub fn render_skill_context(blocks: &[SkillContextBlock]) -> String {
     if blocks.is_empty() {
         return String::new();
     }
 
-    let mut rendered = String::from("\n\nLoaded skill blocks:\n");
+    let mut rendered = String::from(LOADED_SKILL_BLOCKS_HEADER);
     for block in blocks {
         rendered.push_str(&format!("- {}: {}\n", block.title, block.content));
     }

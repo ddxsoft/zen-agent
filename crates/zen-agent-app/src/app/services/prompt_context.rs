@@ -24,6 +24,7 @@ use crate::app::{
         HybridRecallGateInput, HybridRecallTriageEvidenceInput,
     },
 };
+use crate::extensions::skill_attachment_evaluator::validate_lifecycle_skill_version_blocks;
 use crate::memory::diagnostics::{
     build_memory_recall_citations, memory_records_rendered_chars,
     render_memory_recall_score_breakdown, render_memory_recall_summary,
@@ -1047,20 +1048,38 @@ impl PromptContextService {
         };
         let (skill_blocks, skill_context_degraded_reason) = if mode == PromptSourceMode::Submit {
             match self.deps.skill_registry.list_active_skill_versions().await {
-                Ok(versions) => (
-                    versions
-                        .into_iter()
-                        .filter(|version| {
-                            crate::extensions::skill_attachment_evaluator::validate_lifecycle_skill_version_blocks(
-                                version,
-                            )
-                            .is_ok()
-                        })
-                        .flat_map(|version| version.context_blocks)
-                        .take(self.context_policy.skill_block_limit)
-                        .collect(),
-                    None,
-                ),
+                Ok(versions) => {
+                    let required = self
+                        .context_policy
+                        .section_budgets
+                        .iter()
+                        .rev()
+                        .find(|budget| budget.kind == "skill")
+                        .is_some_and(|budget| {
+                            budget.priority == zen_agent_domain::ContextSectionPriority::Critical
+                        });
+                    let mut remaining = self.context_policy.skill_block_limit;
+                    let mut selected = Vec::new();
+                    for version in versions {
+                        if remaining == 0 && !required {
+                            break;
+                        }
+                        let slots = version.context_blocks.len();
+                        if (!required && slots > remaining)
+                            || validate_lifecycle_skill_version_blocks(&version).is_err()
+                        {
+                            continue;
+                        }
+                        selected.push(version.context_blocks);
+                        // Preserve the first required overflow for the shared
+                        // section guard. A partial preview would mask the error.
+                        let Some(left) = remaining.checked_sub(slots) else {
+                            break;
+                        };
+                        remaining = left;
+                    }
+                    (selected, None)
+                }
                 Err(_) => (Vec::new(), Some("store_error".to_owned())),
             }
         } else {
@@ -3102,7 +3121,7 @@ mod tests {
         )
         .await?;
 
-        assert_eq!(loaded.skill_blocks, vec![expected_block]);
+        assert_eq!(loaded.skill_blocks, vec![vec![expected_block]]);
         assert_eq!(*skills.list_active_calls.lock().expect("lock poisoned"), 1);
         Ok(())
     }
@@ -3123,14 +3142,21 @@ mod tests {
         let skills = Arc::new(FakeSkillRegistryStore::new(vec![
             skill_version(vec![injected_block]),
             skill_version(vec![oversized_block]),
+            skill_version(vec![
+                SkillContextBlock::new("build", "Run local checks."),
+                SkillContextBlock::new("publish", "Do not publish."),
+            ]),
             skill_version(vec![safe_block.clone()]),
         ]));
-        let service = prompt_context_service(
+        let mut service = prompt_context_service(
             Arc::new(FakeMemoryStore::default()),
             None,
             None,
             Some(skills),
         );
+        // The first admissible version needs two slots. Retain the next
+        // complete version instead of a single fragment of the first one.
+        service.context_policy.skill_block_limit = 1;
 
         let loaded = <PromptContextService as PromptContextSources>::load(
             &service,
@@ -3147,7 +3173,7 @@ mod tests {
         )
         .await?;
 
-        assert_eq!(loaded.skill_blocks, vec![safe_block]);
+        assert_eq!(loaded.skill_blocks, vec![vec![safe_block]]);
         Ok(())
     }
 

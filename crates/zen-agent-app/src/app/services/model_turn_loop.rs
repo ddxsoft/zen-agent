@@ -717,6 +717,7 @@ impl ModelTurnLoopService {
         ModelCompletionReliabilityService::execute(
             runtime,
             ModelCompletionRetryInput {
+                skill_resolution: None,
                 turn_context: turn_context.clone(),
                 session: session.clone(),
                 executing_task: executing_task.clone(),

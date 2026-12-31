@@ -261,7 +261,7 @@ pub fn assemble_turn_messages_with_trace(
         &KnowledgeContextProjection::default(),
         memory_evidence_chunks,
         profile_facts,
-        skill_blocks,
+        &[skill_blocks.to_vec()],
         skill_index,
         channel_evidence,
         compression_context,
@@ -290,7 +290,7 @@ pub(crate) fn assemble_turn_messages_with_trace_and_sections(
     knowledge_context: &KnowledgeContextProjection,
     memory_evidence_chunks: &[MemoryEvidenceChunk],
     profile_facts: &[ProfileFact],
-    skill_blocks: &[SkillContextBlock],
+    skill_blocks: &[Vec<SkillContextBlock>],
     skill_index: &[SkillIndexEntry],
     channel_evidence: Option<&ChannelPromptEvidenceSnapshot>,
     compression_context: CompressionPromptContext<'_>,
@@ -335,7 +335,7 @@ pub(crate) fn assemble_turn_messages_with_trace_and_sections(
             context_budget_policy,
             pressure_input,
             memories.len(),
-            skill_blocks.len(),
+            skill_blocks.iter().map(Vec::len).sum(),
             replay_events.len(),
             recovery_note,
         )?;
@@ -675,7 +675,7 @@ pub fn assemble_replay_messages_with_trace(
         &KnowledgeContextProjection::default(),
         memory_evidence_chunks,
         profile_facts,
-        skill_blocks,
+        &[skill_blocks.to_vec()],
         skill_index,
         channel_evidence,
         compression_context,
@@ -733,7 +733,7 @@ pub(crate) fn assemble_replay_messages_with_trace_and_pressure(
         &KnowledgeContextProjection::default(),
         memory_evidence_chunks,
         profile_facts,
-        skill_blocks,
+        &[skill_blocks.to_vec()],
         skill_index,
         channel_evidence,
         compression_context,
@@ -764,7 +764,7 @@ fn assemble_replay_messages_with_trace_and_sections(
     knowledge_context: &KnowledgeContextProjection,
     memory_evidence_chunks: &[MemoryEvidenceChunk],
     profile_facts: &[ProfileFact],
-    skill_blocks: &[SkillContextBlock],
+    skill_blocks: &[Vec<SkillContextBlock>],
     skill_index: &[SkillIndexEntry],
     channel_evidence: Option<&ChannelPromptEvidenceSnapshot>,
     compression_context: CompressionPromptContext<'_>,
@@ -838,6 +838,12 @@ fn assemble_replay_messages_with_trace_and_sections(
         effective_max_context_units,
         pressure_used_context_units,
         &pressure_state,
+    );
+    anyhow::ensure!(
+        !composed.dropped_sections.iter().any(|drop| {
+            drop.reason_code == "skill.required_context_exceeds_budget"
+        }),
+        crate::session::context_planning::preparation::ProviderAttemptPreparationError::RequiredSkillOverBudget
     );
     let system = composed.system_message.clone();
 

@@ -118,6 +118,29 @@ fn final_estimates(
 }
 
 impl PreparedProviderAttempt {
+    pub(crate) fn selected_skill_slots(&self, seed: &ContextPlanningSeed) -> Vec<usize> {
+        use zen_agent_context::prompt_sections::skill_attachment_ordinal;
+        // Shadow only measures the alternate plan. The actual request uses
+        // every intact skill that survived normal section pressure.
+        let mut slots = match self.request_source {
+            ContextPlanningRuntimeMode::Planned => self
+                .shadow_trace
+                .plan
+                .iter()
+                .flat_map(|plan| &plan.selected)
+                .filter_map(|item| skill_attachment_ordinal(item.candidate_id.as_str()))
+                .collect::<Vec<_>>(),
+            ContextPlanningRuntimeMode::Legacy | ContextPlanningRuntimeMode::Shadow => seed
+                .candidates
+                .iter()
+                .filter_map(|candidate| skill_attachment_ordinal(candidate.id.as_str()))
+                .collect(),
+        };
+        slots.sort_unstable();
+        slots.dedup();
+        slots
+    }
+
     /// Remeasure in place. The request already contains provider-visible tool
     /// names and selected sections, so rebuilding from the seed would be lossy.
     pub(crate) fn remeasure(&mut self, calibration: AttemptCalibration) {
@@ -146,6 +169,7 @@ impl PreparedProviderAttempt {
 #[derive(Debug)]
 pub(crate) enum ProviderAttemptPreparationError {
     Projection,
+    RequiredSkillOverBudget,
     RequiredKnowledgeOverBudget,
     RequiredKnowledgeMissing,
     Envelope,
@@ -198,6 +222,7 @@ impl ProviderAttemptPreparationError {
     pub(crate) fn kind(&self) -> &'static str {
         match self {
             Self::Projection => "projection_failed",
+            Self::RequiredSkillOverBudget => "skill.required_context_exceeds_budget",
             Self::RequiredKnowledgeOverBudget => "knowledge.required_context_exceeds_budget",
             Self::RequiredKnowledgeMissing => "knowledge.required_context_missing",
             Self::Envelope => "envelope_invalid",
@@ -495,6 +520,16 @@ pub(crate) async fn prepare_provider_attempt(
                     estimator,
                 )
                 .map_err(|error| {
+                    if matches!(
+                        error,
+                        ProviderAttemptPreparationError::Planning(
+                            ContextPlanningError::CriticalInputExceedsBudget { .. }
+                        )
+                    ) && seed.candidates.iter().any(|candidate| {
+                        candidate.required && candidate.source == ContextSourceKind::Skill
+                    }) {
+                        return ProviderAttemptPreparationError::RequiredSkillOverBudget;
+                    }
                     if error.is_protected_budget_failure(&seed) {
                         ProviderAttemptPreparationError::FinalGuard {
                             state: FinalGuardState::ContextExhausted.canonical_name(),

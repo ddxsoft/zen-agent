@@ -14,9 +14,9 @@ impl RuntimeArchitecture {
         planned_task: &TaskRecord,
         skill_resolution: &SkillAttachmentResolution,
         next_sequence_no: &mut i64,
-        skill_section_selected: Option<bool>,
+        selected_slots: Option<&[usize]>,
     ) -> anyhow::Result<()> {
-        for skipped in submit_skips(skill_resolution, skill_section_selected) {
+        for skipped in submit_skips(skill_resolution, selected_slots.is_some()) {
             self.repos
                 .core
                 .runtime_events
@@ -35,14 +35,23 @@ impl RuntimeArchitecture {
                 })
                 .await?;
             *next_sequence_no += 1;
+            self.services
+                .extensions
+                .record_turn_skill_feedback(
+                    session,
+                    &planned_task.task_id,
+                    &skipped.skill_name,
+                    skipped.skill_version_id.as_deref(),
+                    Some(&skipped.reason_code),
+                )
+                .await;
         }
 
-        for attachment in skill_resolution
-            .attached
-            .iter()
-            .filter(|_| skill_section_selected.is_some())
-        {
-            let selected = skill_section_selected.unwrap_or(false);
+        let Some(selected_slots) = selected_slots else {
+            return Ok(());
+        };
+        for (slot, attachment) in skill_resolution.attached.iter().enumerate() {
+            let selected = selected_slots.binary_search(&slot).is_ok();
             self.repos
                 .core
                 .runtime_events
@@ -73,6 +82,17 @@ impl RuntimeArchitecture {
                     recorded_at: time::OffsetDateTime::now_utc(),
                 })
                 .await?;
+            *next_sequence_no += 1;
+            self.services
+                .extensions
+                .record_turn_skill_feedback(
+                    session,
+                    &planned_task.task_id,
+                    &attachment.skill_name,
+                    attachment.skill_version_id.as_deref(),
+                    (!selected).then_some("context_budget"),
+                )
+                .await;
             if selected && attachment.source == "lifecycle" {
                 if let (Some(goal), Some(skill_version_id)) = (
                     self.stewardship_service()
@@ -96,7 +116,6 @@ impl RuntimeArchitecture {
                         .await?;
                 }
             }
-            *next_sequence_no += 1;
         }
 
         Ok(())
@@ -117,7 +136,7 @@ impl RuntimeArchitecture {
         let skill_blocks = skill_resolution
             .attached
             .iter()
-            .flat_map(|attachment| attachment.blocks.clone())
+            .map(|attachment| attachment.blocks.clone())
             .collect();
         self.build_prompt_context_snapshot_from_parts(
             session,
@@ -138,7 +157,7 @@ impl RuntimeArchitecture {
         session: &SessionRecord,
         mut prompt_context: SessionPromptContext,
         prompt_text: &str,
-        skill_blocks: Option<Vec<SkillContextBlock>>,
+        skill_blocks: Option<Vec<Vec<SkillContextBlock>>>,
         channel_evidence: Option<ChannelPromptEvidenceSnapshot>,
         pressure_input: PromptPressureInput,
         knowledge_deadline: time::OffsetDateTime,
@@ -190,7 +209,7 @@ impl RuntimeArchitecture {
         session: &SessionRecord,
         prompt_context: SessionPromptContext,
         prompt_text: &str,
-        skill_blocks: Option<Vec<SkillContextBlock>>,
+        skill_blocks: Option<Vec<Vec<SkillContextBlock>>>,
         channel_evidence: Option<ChannelPromptEvidenceSnapshot>,
         pressure_input: PromptPressureInput,
         prompt_context_source_result: anyhow::Result<PromptContextSourceData>,
@@ -276,6 +295,26 @@ impl RuntimeArchitecture {
             prompt_context_sources.memory_recall_hybrid_selected_count;
         let memory_recall_index_state = prompt_context_sources.memory_recall_index_state;
         let profile_facts = prompt_context_sources.profile_facts;
+        // Approval reconstruction supplies precisely the previously dispatched
+        // attachments. Revalidate their shared cap and keep every one together.
+        let mut context_budget_policy = self.options.context_budget_policy.clone();
+        if skill_blocks.is_some() && matches!(mode, PromptAssemblyMode::ReadOnly) {
+            let budgets = &mut context_budget_policy.section_budgets;
+            if let Some(skill) = budgets
+                .iter_mut()
+                .rev()
+                .find(|budget| budget.kind == "skill")
+            {
+                skill.priority = zen_agent_domain::ContextSectionPriority::Critical;
+            } else {
+                budgets.push(zen_agent_domain::ContextSectionBudget {
+                    kind: "skill".into(),
+                    priority: zen_agent_domain::ContextSectionPriority::Critical,
+                    max_rendered_bytes: None,
+                    max_context_units: None,
+                });
+            }
+        }
         let skill_blocks = skill_blocks.unwrap_or(prompt_context_sources.skill_blocks);
         let visible_tools = self.services.tool.list_visible_tools_for_model().await?;
         let skill_index = self
@@ -364,7 +403,7 @@ impl RuntimeArchitecture {
                 profile_facts,
                 profile_context_state,
                 profile_context_note,
-                context_budget_policy: self.options.context_budget_policy.clone(),
+                context_budget_policy,
                 skill_blocks,
                 skill_index,
                 channel_evidence,
@@ -921,13 +960,13 @@ impl RuntimeArchitecture {
 
 fn submit_skips(
     skill_resolution: &SkillAttachmentResolution,
-    skill_section_selected: Option<bool>,
+    final_dispatch: bool,
 ) -> impl Iterator<Item = &crate::session::workflow::skill_attachment::SkippedSkillAttachment> {
     // Admission owns skips. The later model pass only records the budget decision for attachments.
     skill_resolution
         .skipped
         .iter()
-        .filter(move |_| skill_section_selected.is_none())
+        .filter(move |_| !final_dispatch)
 }
 
 #[test]
@@ -939,8 +978,6 @@ fn stage_regression_inactive_skip_recorded_once_per_submit() {
             "session_confirmed",
         ),
     );
-    assert_eq!(submit_skips(&resolution, None).count(), 1);
-    for selected in [true, false] {
-        assert_eq!(submit_skips(&resolution, Some(selected)).count(), 0);
-    }
+    assert_eq!(submit_skips(&resolution, false).count(), 1);
+    assert_eq!(submit_skips(&resolution, true).count(), 0);
 }

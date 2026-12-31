@@ -252,9 +252,6 @@ pub(crate) struct PreparedSubmitSkillContextInput {
     pub planned_task: TaskRecord,
     pub skill_resolution: SkillAttachmentResolution,
     pub next_sequence_no: i64,
-    /// None records evaluator/pin skips only. Some records final model-turn
-    /// attachment evidence based on whether prompt planning selected the skill section.
-    pub skill_section_selected: Option<bool>,
 }
 
 #[derive(Debug, Clone)]
@@ -327,7 +324,6 @@ pub(crate) struct PreparedModelPromptContext {
     pub messages: Vec<ModelMessage>,
     pub prompt_trace: PromptAssemblyTrace,
     pub knowledge: crate::app::services::knowledge::KnowledgePromptOutcome,
-    pub skill_section_selected: bool,
     pub skill_index_entry_count: u32,
     pub skill_index_rendered_bytes: u32,
     pub context_planning_seed: ContextPlanningSeed,
@@ -336,6 +332,7 @@ pub(crate) struct PreparedModelPromptContext {
 
 #[derive(Debug, Clone)]
 pub(crate) struct PreparedModelPromptSubmit {
+    pub skill_resolution: SkillAttachmentResolution,
     pub turn_context: crate::session::cancellation::TurnExecutionContext,
     pub session: SessionRecord,
     pub executing_task: TaskRecord,
@@ -356,6 +353,7 @@ pub(crate) struct PreparedModelCallStart {
 
 #[derive(Debug, Clone)]
 pub(crate) struct PreparedModelCompletionAttempt {
+    pub skill_resolution: SkillAttachmentResolution,
     pub turn_context: crate::session::cancellation::TurnExecutionContext,
     pub session: SessionRecord,
     pub executing_task: TaskRecord,
@@ -369,6 +367,7 @@ pub(crate) struct PreparedModelCompletionAttempt {
 
 #[derive(Debug, Clone)]
 pub(crate) struct PreparedModelCompletionAttemptResult {
+    pub selected_skill_slots: Vec<usize>,
     pub completion: ChatCompletionResult,
     pub request_tools: Vec<zen_agent_domain::ToolSpec>,
     pub tool_name_projection: zen_agent_domain::ToolNameProjectionSnapshot,
@@ -586,7 +585,7 @@ pub(crate) struct PromptContextSourceData {
     pub memory_evidence_degraded_reason: Option<String>,
     pub profile_facts: Vec<ProfileFact>,
     pub profile_context_degraded_reason: Option<String>,
-    pub skill_blocks: Vec<SkillContextBlock>,
+    pub skill_blocks: Vec<Vec<SkillContextBlock>>,
     pub skill_context_degraded_reason: Option<String>,
     pub memory_recall_state: String,
     pub memory_recall_error: Option<MemoryFailureCategory>,

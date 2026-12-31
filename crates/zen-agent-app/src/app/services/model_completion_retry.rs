@@ -37,6 +37,7 @@ use crate::session::{
     workflow::{
         compression::{reactive_retry_removals, CompactionSummarizerRequest},
         prompt_execution::PromptExecutionWorkflow,
+        skill_attachment::SkillAttachmentResolution,
     },
 };
 use crate::{CalibrationRuntimeDecision, ResolvedAttemptCalibration};
@@ -68,6 +69,8 @@ impl RetryMeasurement {
 }
 
 pub(crate) struct ModelCompletionRetryInput {
+    /// Present only on submission, consumed on the first actual dispatch.
+    pub skill_resolution: Option<SkillAttachmentResolution>,
     pub turn_context: TurnExecutionContext,
     pub session: SessionRecord,
     pub executing_task: TaskRecord,
@@ -80,6 +83,7 @@ pub(crate) struct ModelCompletionRetryInput {
 
 #[derive(Debug, Clone)]
 pub(crate) struct AcceptedModelAttempt {
+    pub selected_skill_slots: Vec<usize>,
     pub identity: ModelAttemptIdentity,
     pub completion: ChatCompletionResult,
     pub request_tools: Vec<ToolSpec>,
@@ -180,6 +184,7 @@ pub(crate) trait ModelCompletionRetryRuntimePort: Sync {
         session: &SessionRecord,
         executing_task: &TaskRecord,
         next_sequence_no: &mut i64,
+        skill_decision: Option<(&SkillAttachmentResolution, &[usize], &mut bool)>,
         metadata: &ChatModelCapabilityMetadata,
         request: ChatCompletionRequest,
         tool_name_projection: &ToolNameProjectionSnapshot,
@@ -190,6 +195,14 @@ pub(crate) trait ModelCompletionRetryRuntimePort: Sync {
         &self,
         turn_context: &TurnExecutionContext,
         delay: std::time::Duration,
+    ) -> Result<()>;
+
+    async fn record_budget_blocked_skills(
+        &self,
+        session: &SessionRecord,
+        task: &TaskRecord,
+        resolution: &SkillAttachmentResolution,
+        next_sequence_no: &mut i64,
     ) -> Result<()>;
 
     async fn append_completion_retry_runtime_event(
@@ -330,6 +343,7 @@ impl ModelCompletionReliabilityService {
         }
         let mut pending_compaction: Option<RetryMeasurement> = None;
         let mut reduced_attempt: Option<ReducedAttempt> = None;
+        let mut selected_skill_slots = Vec::new();
 
         loop {
             input.turn_context.checkpoint()?;
@@ -377,6 +391,22 @@ impl ModelCompletionReliabilityService {
                         .map(ProviderAttemptPreparationError::kind)
                         .unwrap_or("preparation_failed");
                     let blocked_guard = match preparation_error {
+                        Some(ProviderAttemptPreparationError::RequiredSkillOverBudget) => {
+                            if let Some(resolution) = &input.skill_resolution {
+                                runtime
+                                    .record_budget_blocked_skills(
+                                        &input.session,
+                                        &input.executing_task,
+                                        resolution,
+                                        next_sequence_no,
+                                    )
+                                    .await?;
+                            }
+                            Some((
+                                FinalGuardState::ContextExhausted.canonical_name(),
+                                FinalGuardReason::FinalHardLimitExceeded.canonical_name(),
+                            ))
+                        }
                         Some(ProviderAttemptPreparationError::FinalGuard { state, reason }) => {
                             Some((*state, *reason))
                         }
@@ -490,6 +520,10 @@ impl ModelCompletionReliabilityService {
                 .await?;
                 return Err(anyhow!(reason));
             }
+            let mut dispatched = false;
+            if input.skill_resolution.is_some() {
+                selected_skill_slots = prepared.selected_skill_slots(&input.context_planning_seed);
+            }
             let result =
                 await_model_completion(&input.turn_context, runtime.model_cancellation_safety(), async {
                     debug_assert_eq!(guard_state, FinalGuardState::Safe);
@@ -517,6 +551,9 @@ impl ModelCompletionReliabilityService {
                             &input.session,
                             &input.executing_task,
                             next_sequence_no,
+                            input.skill_resolution.as_ref().map(|value| {
+                                (value, selected_skill_slots.as_slice(), &mut dispatched)
+                            }),
                             &input.metadata,
                             // M4 provider invariant: only a Safe prepared request crosses the boundary.
                             prepared.request.clone(),
@@ -528,10 +565,19 @@ impl ModelCompletionReliabilityService {
             )
             .await;
 
+            // A rejected route can still fall back. Only an authorized send
+            // fixes this turn's selection, including a provider error reply.
+            if dispatched {
+                input.skill_resolution = None;
+                input
+                    .context_planning_seed
+                    .pin_skill_attachments(&selected_skill_slots);
+            }
             match result {
                 Ok(completion) => {
                     input.turn_context.checkpoint()?;
                     let accepted = AcceptedModelAttempt {
+                        selected_skill_slots: selected_skill_slots.clone(),
                         identity: attempt.identity.clone(),
                         completion: decode_provider_tool_result(
                             completion,
@@ -606,6 +652,7 @@ impl ModelCompletionReliabilityService {
                                 .map(|failure| failure.completed_tool_calls.clone())
                                 .unwrap_or_default();
                             let accepted = AcceptedModelAttempt {
+                                selected_skill_slots: selected_skill_slots.clone(),
                                 identity: attempt.identity.clone(),
                                 completion: ChatCompletionResult {
                                     outcome: ChatCompletionOutcome::ToolCalls {

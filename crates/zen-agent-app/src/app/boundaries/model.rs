@@ -36,7 +36,7 @@ use crate::{
             model_call_start::ModelCallStartRuntimePort,
             model_chat_request::{
                 ModelChatRequestEventRecorderPort, ModelChatRequestInput,
-                ModelChatRequestRuntimePort, ModelChatRequestService,
+                ModelChatRequestRuntimePort, ModelChatRequestService, PendingSkillDecision,
             },
             model_completion_retry::{
                 ModelCompletionReliabilityService, ModelCompletionRetryInput,
@@ -98,15 +98,57 @@ impl ModelChatRequestRuntimePort for RuntimeArchitecture {
         self.adapters.chat_model.supports_streaming()
     }
 
+    async fn record_dispatched_skills(
+        &self,
+        decision: PendingSkillDecision<'_>,
+        attempt: &ModelAttemptContext,
+        next_sequence_no: &mut i64,
+    ) -> anyhow::Result<()> {
+        let PendingSkillDecision {
+            session,
+            task,
+            resolution,
+            slots,
+            recorded,
+        } = decision;
+        let turn = self
+            .turn_cancellations
+            .context(&session.session_id.0.to_string(), &task.turn_id)?;
+        if let Some(turn) = turn.as_ref() {
+            turn.checkpoint()?;
+        }
+        let model = &self.adapters.chat_model;
+        let route = match attempt.fallback_route_index {
+            Some(index) => model.fallback_routes().get(index).cloned(),
+            None => Some(model.primary_route()),
+        };
+        anyhow::ensure!(
+            route.as_ref() == Some(&attempt.route)
+                && model.delegated_route_fingerprint(attempt.fallback_route_index)?
+                    == attempt.approved_route_fingerprint,
+            "subagent.model_route_unavailable"
+        );
+        self.record_submit_skill_context(session, task, resolution, next_sequence_no, Some(slots))
+            .await?;
+        *recorded = true;
+        Ok(())
+    }
+
     async fn complete_model_request(
         &self,
         request: ChatCompletionRequest,
         attempt: &ModelAttemptContext,
+        authorize: Option<zen_agent_ports::ModelDispatchAuthorization<'_>>,
     ) -> anyhow::Result<ChatCompletionWithUsage> {
-        self.adapters
-            .chat_model
-            .complete_attempt_with_usage(request, attempt)
-            .await
+        let model = &self.adapters.chat_model;
+        match authorize {
+            Some(hook) => {
+                model
+                    .complete_authorized_attempt_with_usage(request, attempt, hook)
+                    .await
+            }
+            None => model.complete_attempt_with_usage(request, attempt).await,
+        }
     }
 
     async fn complete_bounded_model_request(&self, request:ChatCompletionRequest, attempt:&ModelAttemptContext, max_output:u32,
@@ -124,11 +166,17 @@ impl ModelChatRequestRuntimePort for RuntimeArchitecture {
         &self,
         request: ChatCompletionRequest,
         attempt: &ModelAttemptContext,
+        authorize: Option<zen_agent_ports::ModelDispatchAuthorization<'_>>,
     ) -> anyhow::Result<ChatModelStream> {
-        self.adapters
-            .chat_model
-            .stream_attempt(request, attempt)
-            .await
+        let model = &self.adapters.chat_model;
+        match authorize {
+            Some(hook) => {
+                model
+                    .stream_authorized_attempt(request, attempt, hook)
+                    .await
+            }
+            None => model.stream_attempt(request, attempt).await,
+        }
     }
 
     async fn record_stream_assistant_delta(
@@ -390,6 +438,7 @@ impl ModelCompletionRetryRuntimePort for RuntimeArchitecture {
         session: &SessionRecord,
         executing_task: &TaskRecord,
         next_sequence_no: &mut i64,
+        skill_decision: Option<(&SkillAttachmentResolution, &[usize], &mut bool)>,
         metadata: &ChatModelCapabilityMetadata,
         request: ChatCompletionRequest,
         tool_name_projection: &ToolNameProjectionSnapshot,
@@ -474,6 +523,15 @@ impl ModelCompletionRetryRuntimePort for RuntimeArchitecture {
             });
         owned_attempt.token_owner = Some(session.owner_id);
         owned_attempt.token_task_id = Some(executing_task.task_id.clone());
+        let pending_skills = skill_decision
+            .filter(|(resolution, _, _)| !resolution.attached.is_empty())
+            .map(|(resolution, slots, recorded)| PendingSkillDecision {
+                session,
+                task: executing_task,
+                resolution,
+                slots,
+                recorded,
+            });
         let result = ModelChatRequestService::execute_chat_model_request(
             self,
             ModelChatRequestInput {
@@ -487,6 +545,7 @@ impl ModelCompletionRetryRuntimePort for RuntimeArchitecture {
                 buffer_assistant_output,
                 bounded_output_tokens,
                 authorize_bounded_dispatch,
+                pending_skills,
             },
             next_sequence_no,
         )
@@ -506,6 +565,17 @@ impl ModelCompletionRetryRuntimePort for RuntimeArchitecture {
             }
         }
         result
+    }
+
+    async fn record_budget_blocked_skills(
+        &self,
+        session: &SessionRecord,
+        task: &TaskRecord,
+        resolution: &SkillAttachmentResolution,
+        next_sequence_no: &mut i64,
+    ) -> anyhow::Result<()> {
+        self.record_submit_skill_context(session, task, resolution, next_sequence_no, Some(&[]))
+            .await
     }
 
     async fn sleep_model_retry(
@@ -1614,14 +1684,13 @@ impl PromptSubmitExecutor for RuntimeArchitecture {
             planned_task,
             skill_resolution,
             mut next_sequence_no,
-            skill_section_selected,
         } = input;
         self.record_submit_skill_context(
             &session,
             &planned_task,
             &skill_resolution,
             &mut next_sequence_no,
-            skill_section_selected,
+            None,
         )
         .await?;
         Ok(next_sequence_no)
@@ -1741,10 +1810,36 @@ impl PromptSubmitExecutor for RuntimeArchitecture {
         let prompt_context_snapshot = tokio::select! {
             biased;
             _ = input.turn_context.cancelled() => return Err(anyhow!("turn.cancelled")),
-            result = prompt_context_future => result?,
+            result = prompt_context_future => result,
         };
         input.turn_context.checkpoint()?;
-        let skill_section_selected = prompt_context_snapshot.skill_section_was_selected();
+        use crate::session::context_planning::preparation::ProviderAttemptPreparationError;
+        if let Some(ProviderAttemptPreparationError::RequiredSkillOverBudget) =
+            prompt_context_snapshot
+                .as_ref()
+                .err()
+                .and_then(|error| error.downcast_ref())
+        {
+            let mut next = input.next_sequence_no;
+            self.record_budget_blocked_skills(
+                &input.session,
+                &input.executing_task,
+                &input.skill_resolution,
+                &mut next,
+            )
+            .await?;
+            self.transition_task_and_record_runtime_event(
+                &input.session.session_id,
+                input.executing_task,
+                TaskLifecycleState::Failed,
+                ProviderAttemptPreparationError::RequiredSkillOverBudget.kind(),
+                &mut Vec::new(),
+                &mut next,
+            )
+            .await?;
+            return Err(ProviderAttemptPreparationError::RequiredSkillOverBudget.into());
+        }
+        let prompt_context_snapshot = prompt_context_snapshot?;
         let skill_index_entry_count = prompt_context_snapshot.skill_index.len() as u32;
         let skill_index_rendered_bytes = prompt_context_snapshot
             .prompt_sections
@@ -1809,7 +1904,6 @@ impl PromptSubmitExecutor for RuntimeArchitecture {
             messages,
             prompt_trace,
             knowledge,
-            skill_section_selected,
             skill_index_entry_count,
             skill_index_rendered_bytes,
             context_planning_seed,
@@ -2076,6 +2170,7 @@ impl PromptSubmitExecutor for RuntimeArchitecture {
         let completed = ModelCompletionReliabilityService::execute(
             self,
             ModelCompletionRetryInput {
+                skill_resolution: Some(input.skill_resolution),
                 turn_context: input.turn_context,
                 session: input.session,
                 executing_task: input.executing_task,
@@ -2090,6 +2185,7 @@ impl PromptSubmitExecutor for RuntimeArchitecture {
         )
         .await?;
         Ok(PreparedModelCompletionAttemptResult {
+            selected_skill_slots: completed.selected_skill_slots,
             completion: completed.completion,
             request_tools: completed.request_tools,
             tool_name_projection: completed.tool_name_projection,

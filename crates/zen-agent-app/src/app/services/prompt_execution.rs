@@ -299,7 +299,6 @@ impl PromptExecutionEngine {
                     planned_task: planned_task.clone(),
                     skill_resolution: skill_resolution.clone(),
                     next_sequence_no,
-                    skill_section_selected: None,
                 })
                 .await?;
             if parallel_research {
@@ -324,10 +323,10 @@ impl PromptExecutionEngine {
                 return Ok(AdmitSubmitOutcome::Background(result));
             }
             let last_event_type = Some(
-                if skill_resolution.attached.is_empty() {
+                if next_sequence_no > guard.next_sequence_no {
                     "SkillContextSkipped"
                 } else {
-                    "SkillContextAttached"
+                    "PromptGuardVerdictRecorded"
                 }
                 .to_owned(),
             );
@@ -509,7 +508,6 @@ impl PromptExecutionEngine {
                 planned_task: planned_task.clone(),
                 skill_resolution: skill_resolution.clone(),
                 next_sequence_no,
-                skill_section_selected: None,
             })
             .await
         {
@@ -647,15 +645,6 @@ impl PromptExecutionEngine {
         let prepared = executor.prepare_model_prompt(inline).await?;
         prepared.inline.turn_context.checkpoint()?;
         let mut next_sequence_no = prepared.inline.next_sequence_no;
-        next_sequence_no = executor
-            .record_submit_skill_context(PreparedSubmitSkillContextInput {
-                session: prepared.inline.session.clone(),
-                planned_task: prepared.inline.executing_task.clone(),
-                skill_resolution: prepared.inline.skill_resolution.clone(),
-                next_sequence_no,
-                skill_section_selected: Some(prepared.skill_section_selected),
-            })
-            .await?;
         executor
             .emit_knowledge_retrieval_signal(&prepared, &mut next_sequence_no)
             .await?;
@@ -681,6 +670,7 @@ impl PromptExecutionEngine {
         self.execute_model_turn_loop(
             executor,
             PreparedModelPromptSubmit {
+                skill_resolution: inline.skill_resolution,
                 turn_context: inline.turn_context,
                 session: inline.session,
                 executing_task: inline.executing_task,
@@ -701,6 +691,7 @@ impl PromptExecutionEngine {
         input: PreparedModelPromptSubmit,
     ) -> Result<crate::session::api::SubmitPromptResult> {
         let PreparedModelPromptSubmit {
+            skill_resolution,
             turn_context,
             session,
             executing_task,
@@ -708,7 +699,7 @@ impl PromptExecutionEngine {
             mut next_sequence_no,
             prompt_mode,
             approval_source,
-            context_planning_seed,
+            mut context_planning_seed,
             context_evidence_base,
         } = input;
         let mut task_events = Vec::new();
@@ -726,6 +717,7 @@ impl PromptExecutionEngine {
         .await?;
         let attempt = executor
             .execute_model_completion_with_reactive_retry(PreparedModelCompletionAttempt {
+                skill_resolution,
                 turn_context: turn_context.clone(),
                 session: session.clone(),
                 executing_task: executing_task.clone(),
@@ -737,6 +729,7 @@ impl PromptExecutionEngine {
                 context_evidence_base: context_evidence_base.clone(),
             })
             .await?;
+        context_planning_seed.pin_skill_attachments(&attempt.selected_skill_slots);
         executor
             .continue_model_completion_after_attempt(PreparedModelCompletionContinuation {
                 turn_context,

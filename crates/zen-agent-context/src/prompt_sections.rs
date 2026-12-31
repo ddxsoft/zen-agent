@@ -73,6 +73,34 @@ impl PromptSection {
             && self.origin.source_item_id.as_deref() == Some(Self::REQUIRED_KNOWLEDGE_ORIGIN)
     }
 
+    /// A slot indexes the ordered attachments of a single turn. Only this
+    /// ordinal and the block count enter planning, never the skill's private ID.
+    #[doc(hidden)]
+    pub fn from_skill_attachment(
+        slot: usize,
+        blocks: &[zen_agent_domain::SkillContextBlock],
+    ) -> Self {
+        Self {
+            kind: PromptSectionKind::Skill,
+            evidence_class: PromptSectionEvidenceClass::SourceRecord,
+            content: zen_agent_domain::skill_render::render_skill_context(blocks),
+            origin: ContextOrigin {
+                source_item_id: Some(format!("{}:{}", skill_attachment_id(slot), blocks.len())),
+                source_sequence_start: None,
+                source_sequence_end: None,
+            },
+        }
+    }
+
+    #[doc(hidden)]
+    pub fn skill_attachment(&self) -> Option<(usize, usize)> {
+        if self.kind != PromptSectionKind::Skill {
+            return None;
+        }
+        let (id, count) = self.origin.source_item_id.as_deref()?.rsplit_once(':')?;
+        Some((skill_attachment_ordinal(id)?, count.parse().ok()?))
+    }
+
     pub fn has_frontier_payload(&self) -> bool {
         self.kind == PromptSectionKind::Compression
             && self
@@ -183,32 +211,22 @@ impl PromptSectionEvidenceClass {
     }
 }
 
-pub const LOADED_SKILL_BLOCKS_HEADER: &str = "\n\nLoaded skill blocks:\n";
+pub use zen_agent_domain::skill_render::LOADED_SKILL_BLOCKS_HEADER;
 
-/// Split rendered skill section text into `(header, Vec<whole_skill_block>)` so trimming
-/// always drops whole trailing skills instead of slicing mid-instruction on raw newlines.
+pub(crate) fn skill_attachment_id(ordinal: usize) -> String {
+    format!("section:skill:attachment:{ordinal:08}")
+}
+
+#[doc(hidden)]
+pub fn skill_attachment_ordinal(id: &str) -> Option<usize> {
+    id.strip_prefix("section:skill:attachment:")?.parse().ok()
+}
+
+/// Text alone has no trusted attachment boundaries. Treat the entire body
+/// as a single unit, including any lists or headings inside a skill.
 pub fn split_skill_section_blocks(content: &str) -> Option<(&str, Vec<&str>)> {
     let body = content.strip_prefix(LOADED_SKILL_BLOCKS_HEADER)?;
-    if body.is_empty() {
-        return None;
-    }
-    let mut starts = Vec::new();
-    let mut offset = 0;
-    for line in body.split_inclusive('\n') {
-        if line.starts_with("- ") {
-            starts.push(offset);
-        }
-        offset += line.len();
-    }
-    if starts.is_empty() {
-        return None;
-    }
-    let mut blocks = Vec::with_capacity(starts.len());
-    for (idx, start) in starts.iter().copied().enumerate() {
-        let end = starts.get(idx + 1).copied().unwrap_or(body.len());
-        blocks.push(&body[start..end]);
-    }
-    Some((LOADED_SKILL_BLOCKS_HEADER, blocks))
+    (!body.is_empty()).then(|| (LOADED_SKILL_BLOCKS_HEADER, vec![body]))
 }
 
 /// Truncate a rendered skill section on whole skill-block boundaries within `limit` bytes.
@@ -216,25 +234,7 @@ pub fn truncate_skill_section_to_bytes(content: &str, limit: usize) -> String {
     if content.len() <= limit {
         return content.to_owned();
     }
-    let Some((header, blocks)) = split_skill_section_blocks(content) else {
-        return bounded_prompt_block(content.to_owned(), limit);
-    };
-    let mut out = String::new();
-    for block in blocks {
-        let next_len = if out.is_empty() {
-            header.len() + block.len()
-        } else {
-            out.len() + block.len()
-        };
-        if next_len > limit {
-            break;
-        }
-        if out.is_empty() {
-            out.push_str(header);
-        }
-        out.push_str(block);
-    }
-    out
+    String::new()
 }
 
 fn bounded_prompt_block(block: String, max_bytes: usize) -> String {
@@ -288,12 +288,11 @@ mod skill_budget_tests {
 
         let rendered =
             "\n\nLoaded skill blocks:\n- SkillOne: line1\nline2\n- SkillTwo: second body\n";
-        let trimmed = truncate_skill_section_to_bytes(rendered, 52);
         assert_eq!(
-            trimmed,
-            "\n\nLoaded skill blocks:\n- SkillOne: line1\nline2\n"
+            truncate_skill_section_to_bytes(rendered, rendered.len()),
+            rendered
         );
-        assert!(!trimmed.contains("SkillTwo"));
-        assert_eq!(truncate_skill_section_to_bytes(rendered, 10), "");
+        assert_eq!(truncate_skill_section_to_bytes(rendered, 52), "");
+        assert_eq!(split_skill_section_blocks(rendered).unwrap().1.len(), 1);
     }
 }

@@ -26,6 +26,32 @@ pub struct ContextPlanningSeed {
     pub tail_messages: Vec<ModelMessage>,
 }
 
+impl ContextPlanningSeed {
+    /// Pin the first dispatch for route fallback and subsequent tool steps.
+    /// Slots are sorted in attachment order and refer to this turn only.
+    #[doc(hidden)]
+    pub fn pin_skill_attachments(&mut self, slots: &[usize]) {
+        use crate::prompt_sections::{skill_attachment_ordinal, LOADED_SKILL_BLOCKS_HEADER};
+        self.candidates.retain_mut(|candidate| {
+            let Some(slot) = skill_attachment_ordinal(candidate.id.as_str()) else {
+                return true;
+            };
+            let Ok(position) = slots.binary_search(&slot) else {
+                return false;
+            };
+            if position == 0 && !candidate.content.starts_with(LOADED_SKILL_BLOCKS_HEADER) {
+                candidate.content.insert_str(0, LOADED_SKILL_BLOCKS_HEADER);
+                candidate.rendered_bytes = candidate.content.len();
+                candidate.estimated_units = super::estimator::CharFallbackContextUnitEstimator
+                    .estimate_text(&candidate.content);
+            }
+            candidate.required = true;
+            candidate.min_units = candidate.estimated_units;
+            true
+        });
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ContextPlanningEnvelopeInput {
     pub policy_max_context_units: Option<u32>,
@@ -74,6 +100,45 @@ pub fn refresh_seed_for_messages(
             .filter(|candidate| candidate.id.as_str().starts_with("section:"))
             .cloned()
             .collect::<Vec<_>>()
+    } else if messages.first().is_some_and(|message| {
+        message.role == ModelMessageRole::System && Some(message) == seed.tail_messages.first()
+    }) && seed
+        .candidates
+        .iter()
+        .any(|c| c.id.as_str() == "section:workspace")
+    {
+        // Frontiers, summaries and wakeups can add independent system
+        // messages. Keep the original section identities and replace only
+        // the additions, even after an earlier attempt omitted all skills.
+        let mut preserved = seed
+            .candidates
+            .iter()
+            .filter(|candidate| {
+                candidate.id.as_str().starts_with("section:")
+                    && candidate.id.as_str() != "section:system-additions"
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        let additions = concatenated_system_content(&messages[1..]);
+        if !additions.is_empty() {
+            preserved.push(candidate_from_rendered_content(
+                "section:system-additions".to_owned(),
+                ContextSourceKind::System,
+                additions,
+                ContextSectionPriority::Critical,
+                true,
+                None,
+                None,
+                ContextOrigin {
+                    source_item_id: Some("message-system-additions".to_owned()),
+                    source_sequence_start: None,
+                    source_sequence_end: None,
+                },
+                ContextTrimStrategy::RejectIfOversized,
+                estimator,
+            ));
+        }
+        preserved
     } else if current_system.is_empty() {
         Vec::new()
     } else {
@@ -233,7 +298,9 @@ pub(crate) fn candidates_from_prompt_sections(
         .map(|section| {
             let kind_name = section.kind.as_str();
             let ordinal = ordinals.entry(kind_name).or_default();
-            let id = if counts[kind_name] == 1 {
+            let id = if let Some((slot, _)) = section.skill_attachment() {
+                crate::prompt_sections::skill_attachment_id(slot)
+            } else if counts[kind_name] == 1 {
                 format!("section:{kind_name}")
             } else {
                 let id = format!("section:{kind_name}:{:04}", *ordinal);
@@ -255,7 +322,10 @@ pub(crate) fn candidates_from_prompt_sections(
             let (source, mut required, mut trim_strategy) = section_contract(section.kind);
             // Required sources and projections replacing user instructions
             // are invalid if the planner keeps only a prefix.
-            if section.must_preserve_content() {
+            if section.must_preserve_content()
+                || (section.kind == PromptSectionKind::Skill
+                    && priority == ContextSectionPriority::Critical)
+            {
                 required = true;
                 trim_strategy = ContextTrimStrategy::RejectIfOversized;
             }
@@ -469,7 +539,12 @@ fn section_contract(kind: PromptSectionKind) -> (ContextSourceKind, bool, Contex
             false,
             ContextTrimStrategy::TailOrItemTrim,
         ),
-        PromptSectionKind::Skill | PromptSectionKind::SkillIndex => (
+        PromptSectionKind::Skill => (
+            ContextSourceKind::Skill,
+            false,
+            ContextTrimStrategy::RejectIfOversized,
+        ),
+        PromptSectionKind::SkillIndex => (
             ContextSourceKind::Skill,
             false,
             ContextTrimStrategy::TailOrItemTrim,
@@ -905,7 +980,7 @@ mod adapter_tests {
                 "skill",
                 ContextSourceKind::Skill,
                 false,
-                ContextTrimStrategy::TailOrItemTrim,
+                ContextTrimStrategy::RejectIfOversized,
             ),
             (
                 "skill_index",

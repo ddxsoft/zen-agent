@@ -14,7 +14,7 @@ use crate::{
         ContextPressureController, ContextPressureControllerInput, ContextPressureDecisionKind,
     },
     session::workflow::skill_context::{
-        render_available_skill_index, render_skill_context, SkillIndexEntry,
+        render_available_skill_index, SkillIndexEntry,
     },
 };
 
@@ -54,7 +54,7 @@ pub(crate) struct PromptSourceSectionBuildInput<'a> {
     pub knowledge_context: &'a KnowledgeContextProjection,
     pub memory_evidence_chunks: &'a [MemoryEvidenceChunk],
     pub profile_facts: &'a [ProfileFact],
-    pub skill_blocks: &'a [SkillContextBlock],
+    pub skill_blocks: &'a [Vec<SkillContextBlock>],
     pub skill_index: &'a [SkillIndexEntry],
     pub channel_evidence: Option<&'a ChannelPromptEvidenceSnapshot>,
 }
@@ -244,10 +244,11 @@ pub(crate) fn build_prompt_source_sections(
             PromptSectionKind::Profile,
             render_profile_context(input.profile_facts),
         ),
-        source_record_section(
-            PromptSectionKind::Skill,
-            render_skill_context(input.skill_blocks),
-        ),
+    ]);
+    for (slot, blocks) in input.skill_blocks.iter().enumerate() {
+        sections.push(PromptSection::from_skill_attachment(slot, blocks));
+    }
+    sections.extend([
         source_record_section(
             PromptSectionKind::SkillIndex,
             render_available_skill_index(input.skill_index),

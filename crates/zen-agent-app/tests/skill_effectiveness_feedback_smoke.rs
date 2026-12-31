@@ -661,20 +661,40 @@ async fn live_runtime_records_repeated_recommendations_selection_and_turn_attach
         operator_source: zen_agent_app::SessionSkillOperatorSource::Api,
     })
     .await?;
+    let feedback = || async {
+        app.learning()
+            .get_skill_effectiveness_feedback(zen_agent_app::GetSkillEffectivenessFeedbackRequest {
+                workspace_id: "default".to_owned(),
+                stable_skill_name: "skill.safe-execution".to_owned(),
+                lifecycle_version_id: None,
+                generated_at: time::OffsetDateTime::now_utc(),
+            })
+            .await
+            .expect("live feedback snapshot")
+    };
+    let probe = app
+        .session()
+        .admit_submit_prompt_for_test(zen_agent_app::SubmitPromptInput {
+            session_id: session.session_id.clone(),
+            turn_id: Some(uuid::Uuid::new_v4().to_string()),
+            prompt_text: "check the admission step".to_owned(),
+            skill_names: Vec::new(),
+        })
+        .await?;
+    let events = app
+        .session()
+        .list_runtime_events_after(session.session_id.clone(), 0)
+        .await?;
+    assert_eq!(
+        probe.ack.last_event_type.as_deref(),
+        events.last().map(|event| event.event_kind.as_str())
+    );
+    assert_eq!(feedback().await.attached_count, 0);
+
     app.session()
         .submit_prompt(session.session_id, "check policy".to_owned())
         .await?;
-
-    let feedback = app
-        .learning()
-        .get_skill_effectiveness_feedback(zen_agent_app::GetSkillEffectivenessFeedbackRequest {
-            workspace_id: "default".to_owned(),
-            stable_skill_name: "skill.safe-execution".to_owned(),
-            lifecycle_version_id: None,
-            generated_at: time::OffsetDateTime::now_utc(),
-        })
-        .await
-        .expect("live feedback snapshot");
+    let feedback = feedback().await;
     assert!(
         feedback.recommended_count >= 2,
         "repeated recommendations during cache TTL must not collide: {feedback:?}"
@@ -684,7 +704,7 @@ async fn live_runtime_records_repeated_recommendations_selection_and_turn_attach
         "direct session attach must record selection: {feedback:?}"
     );
     assert!(
-        feedback.attached_count >= 1,
+        feedback.attached_count == 1,
         "live turn execution must record attachment decision: {feedback:?}"
     );
     Ok(())

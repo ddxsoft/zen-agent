@@ -271,6 +271,9 @@ fn apply_section_budgets(
                 CharFallbackContextUnitEstimator.estimate_text(&section.content),
             )
         });
+    let mut skill_blocks = 0_usize;
+    let mut skill_bytes = 0;
+    let mut skill_chars = 0;
     for (index, section) in sections.iter_mut().enumerate() {
         let snapshot = &mut snapshots[index];
         let section_budget = section_budgets.get(section.kind.as_str()).copied();
@@ -279,6 +282,48 @@ fn apply_section_budgets(
             .or_else(|| section.kind.m1_budget_rendered_bytes(policy));
         snapshot.budget_rendered_bytes = max_rendered_bytes;
         snapshot.budget_source = budget_source_for_section(section.kind, section_budget).to_owned();
+
+        // Each source is an entire attachment, including reference entries.
+        // Charge the header only to the first survivor, after redaction.
+        if section.kind == PromptSectionKind::Skill {
+            let group = section.skill_attachment();
+            let header = zen_agent_context::prompt_sections::LOADED_SKILL_BLOCKS_HEADER;
+            let invalid = group.is_some() && !section.content.starts_with(header);
+            if group.is_some() && !invalid && skill_bytes > 0 {
+                section.content.drain(..header.len());
+            }
+            let blocks = skill_blocks.saturating_add(group.map_or(1, |(_, count)| count));
+            let bytes = skill_bytes + section.content.len();
+            let chars = skill_chars + section.content.chars().count();
+            if invalid
+                || blocks > policy.skill_block_limit
+                || max_rendered_bytes.is_some_and(|limit| bytes > limit)
+                || section_budget
+                    .and_then(|budget| budget.max_context_units)
+                    .is_some_and(|limit| chars.div_ceil(4) > limit as usize)
+            {
+                let reason = if section_budget
+                    .is_some_and(|budget| budget.priority == ContextSectionPriority::Critical)
+                {
+                    "skill.required_context_exceeds_budget"
+                } else {
+                    "section_cap_exceeded"
+                };
+                section.content.clear();
+                snapshot.state = "dropped".to_owned();
+                snapshot.reason_code = Some(reason.to_owned());
+                dropped_sections.push(ContextDropReason {
+                    section_kind: snapshot.kind.clone(),
+                    reason_code: reason.to_owned(),
+                });
+            } else {
+                skill_blocks = blocks;
+                skill_bytes = bytes;
+                skill_chars = chars;
+            }
+            snapshot.rendered_bytes = section.content.len();
+            continue;
+        }
 
         // Pass protected content intact to the planner for admission or rejection.
         if section.must_preserve_content() {
@@ -312,14 +357,7 @@ fn apply_section_budgets(
 
         if let Some(limit) = max_rendered_bytes {
             if section.content.len() > limit {
-                section.content = if section.kind == PromptSectionKind::Skill {
-                    zen_agent_context::prompt_sections::truncate_skill_section_to_bytes(
-                        &section.content,
-                        limit,
-                    )
-                } else {
-                    truncate_to_bytes(&section.content, limit)
-                };
+                section.content = truncate_to_bytes(&section.content, limit);
                 snapshot.rendered_bytes = section.content.len();
                 snapshot.state =
                     context_section_plan_state_as_str(ContextSectionPlanState::Truncated)
@@ -389,7 +427,7 @@ fn trim_by_priority(
         if *total_used_units <= max_context_units {
             return;
         }
-        if sections[index].kind.m1_priority() != priority {
+        if snapshots[index].priority != priority.name() {
             continue;
         }
         if sections[index].must_preserve_content()
@@ -445,7 +483,10 @@ fn snapshot_from_section(
         kind: section.kind.as_str().to_owned(),
         evidence_class: section.evidence_class.as_str().to_owned(),
         rendered_bytes: section.content.len(),
-        priority: section.kind.m1_priority().name().to_owned(),
+        priority: section_budget
+            .map_or_else(|| section.kind.m1_priority(), |budget| budget.priority)
+            .name()
+            .to_owned(),
         budget_source: budget_source_for_section(section.kind, section_budget).to_owned(),
         budget_rendered_bytes: section_budget
             .and_then(|budget| budget.max_rendered_bytes)

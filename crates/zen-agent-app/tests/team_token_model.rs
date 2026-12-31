@@ -340,7 +340,7 @@ async fn exhausted_quota_prevents_provider_send_in_real_runtime() -> Result<()> 
     let submit = |text: &str| zen_agent_app::SubmitPromptInput {
         session_id: session.session_id.0.to_string(),
         turn_id: None,
-        skill_names: vec![],
+        skill_names: vec!["skill.safe-execution".to_owned()],
         prompt_text: text.into(),
     };
     let first = app
@@ -384,6 +384,17 @@ async fn exhausted_quota_prevents_provider_send_in_real_runtime() -> Result<()> 
     .fetch_one(&pool)
     .await?;
     assert!(denied > 0);
+    // The second submission never reached the provider. It must not inflate
+    // either the evidence used by approval reconstruction or usage metrics.
+    let attached: Vec<String> = sqlx::query_scalar(
+        "SELECT json_extract(payload_json, '$.task_id') FROM runtime_events
+         WHERE session_id = ? AND event_kind = 'SkillContextAttached'
+            AND json_extract(payload_json, '$.skill_name') = 'skill.safe-execution'",
+    )
+    .bind(session.session_id.0.to_string())
+    .fetch_all(&pool)
+    .await?;
+    assert_eq!(attached, vec![first.task_id]);
     Ok(())
 }
 

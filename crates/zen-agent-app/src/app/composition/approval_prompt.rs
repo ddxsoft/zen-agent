@@ -100,7 +100,7 @@ impl RuntimeArchitecture {
         &self,
         session: &SessionRecord,
         task: &TaskRecord,
-    ) -> anyhow::Result<Vec<SkillContextBlock>> {
+    ) -> anyhow::Result<Vec<Vec<SkillContextBlock>>> {
         let store = &self.repos.core.runtime_events;
         let turn = store
             .get_latest_submitted_skill_turn(&session.session_id)
@@ -146,24 +146,25 @@ impl RuntimeArchitecture {
             .filter(|binding| binding.source.as_deref() == Some("legacy_explicit"))
             .map(|binding| binding.skill_name.clone())
             .collect::<Vec<_>>();
-        let resolved = self
+        let mut resolved = self
             .services
             .extensions
             .resolve_effective_turn_skill_attachments(session, &explicit)
             .await?;
-        let mut blocks = Vec::new();
+        // Keep the original attachment order and full version boundaries.
+        let mut blocks = Vec::with_capacity(recorded.len());
         for binding in recorded {
-            let attachment = resolved
+            let index = resolved
                 .attached
                 .iter()
-                .find(|candidate| {
+                .position(|candidate| {
                     PromptExecutionWorkflow::skill_context_attached_payload(
                         task_id.to_owned(),
                         candidate,
                     ) == binding
                 })
                 .ok_or_else(|| anyhow::anyhow!("approval.skill_binding_changed"))?;
-            blocks.extend_from_slice(&attachment.blocks);
+            blocks.push(resolved.attached.swap_remove(index).blocks);
         }
         Ok(blocks)
     }

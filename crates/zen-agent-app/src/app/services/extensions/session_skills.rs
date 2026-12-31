@@ -235,51 +235,62 @@ impl ExtensionService {
             .skipped
             .sort_by(|left, right| left.skill_name.cmp(&right.skill_name));
 
-        let decision_prefix = uuid::Uuid::new_v4();
+        Ok(resolution)
+    }
+
+    /// Record only the decision already persisted for this turn. Resolution
+    /// is also used by previews and approval reconstruction.
+    pub(crate) async fn record_turn_skill_feedback(
+        &self,
+        session: &SessionRecord,
+        task_id: &zen_agent_domain::TaskId,
+        name: &str,
+        version: Option<&str>,
+        skipped_reason: Option<&str>,
+    ) {
+        // The feedback store appends the stable skill name to this key.
+        let decision_id =
+            uuid::Uuid::new_v5(&task_id.0, version.unwrap_or_default().as_bytes()).to_string();
         let occurred_at = OffsetDateTime::now_utc();
-        let session_id_str = session.session_id.0.to_string();
-        for attachment in &resolution.attached {
-            let _ = self
-                .deps
-                .skill_effectiveness
-                .record_attachment_decision(crate::AttachmentDecisionFact::Attached {
-                    workspace_id: session.workspace_id.clone(),
-                    decision_id: format!("{decision_prefix}:{}", attachment.skill_name),
-                    stable_skill_name: attachment.skill_name.clone(),
-                    lifecycle_version_id: attachment.skill_version_id.clone(),
-                    session_id: session_id_str.clone(),
-                    task_id: None,
-                    occurred_at,
-                })
-                .await;
-        }
-        for skipped in &resolution.skipped {
-            let reason_code = match skipped.reason_code.as_str() {
+        let fact = if let Some(reason) = skipped_reason {
+            let reason_code = match reason {
                 "disabled" => zen_agent_domain::SkillReasonCode::PackageDisabled,
                 "blocked_scan" => zen_agent_domain::SkillReasonCode::ScanBlocked,
-                "budget_blocked" => zen_agent_domain::SkillReasonCode::BudgetBlocked,
+                "context_budget" | "budget_blocked" => {
+                    zen_agent_domain::SkillReasonCode::BudgetBlocked
+                }
                 "setup_needed" => zen_agent_domain::SkillReasonCode::SetupRequired,
                 "missing_required_tool" | "missing_required_toolset" => {
                     zen_agent_domain::SkillReasonCode::RequiredToolMissing
                 }
                 _ => zen_agent_domain::SkillReasonCode::RequiredRuntimeMissing,
             };
-            let _ = self
-                .deps
-                .skill_effectiveness
-                .record_attachment_decision(crate::AttachmentDecisionFact::Skipped {
-                    workspace_id: session.workspace_id.clone(),
-                    decision_id: format!("{decision_prefix}:{}", skipped.skill_name),
-                    stable_skill_name: skipped.skill_name.clone(),
-                    lifecycle_version_id: skipped.skill_version_id.clone(),
-                    session_id: session_id_str.clone(),
-                    task_id: None,
-                    reason_code,
-                    occurred_at,
-                })
-                .await;
-        }
-        Ok(resolution)
+            crate::AttachmentDecisionFact::Skipped {
+                workspace_id: session.workspace_id.clone(),
+                decision_id,
+                stable_skill_name: name.to_owned(),
+                lifecycle_version_id: version.map(str::to_owned),
+                session_id: session.session_id.0.to_string(),
+                task_id: Some(task_id.0.to_string()),
+                occurred_at,
+                reason_code,
+            }
+        } else {
+            crate::AttachmentDecisionFact::Attached {
+                workspace_id: session.workspace_id.clone(),
+                decision_id,
+                stable_skill_name: name.to_owned(),
+                lifecycle_version_id: version.map(str::to_owned),
+                session_id: session.session_id.0.to_string(),
+                task_id: Some(task_id.0.to_string()),
+                occurred_at,
+            }
+        };
+        let _ = self
+            .deps
+            .skill_effectiveness
+            .record_attachment_decision(fact)
+            .await;
     }
 
     pub(crate) async fn resolve_skill_attachment_proposal(

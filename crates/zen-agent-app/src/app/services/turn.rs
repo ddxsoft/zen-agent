@@ -304,7 +304,7 @@ impl TurnService {
             .skill_resolution
             .attached
             .iter()
-            .flat_map(|attachment| attachment.blocks.clone())
+            .map(|attachment| attachment.blocks.clone())
             .collect::<Vec<_>>();
         let visible_tools = self.deps.tool.list_visible_tools_for_model().await?;
         let skill_index = match session {

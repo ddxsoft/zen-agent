@@ -124,7 +124,31 @@ pub fn plan_context_with_estimator(
             candidate.id.clone(),
         )
     });
+    let mut has_skill_header = false;
     for mut candidate in optional {
+        let is_attachment = candidate.source == ContextSourceKind::Skill
+            && crate::prompt_sections::skill_attachment_ordinal(candidate.id.as_str()).is_some();
+        // The first section-level survivor carries the shared header. If it
+        // cannot fit here, move that cost to the next whole attachment.
+        if is_attachment && !has_skill_header {
+            let header = crate::prompt_sections::LOADED_SKILL_BLOCKS_HEADER;
+            if !candidate.content.starts_with(header) {
+                let overhead = candidate
+                    .estimated_units
+                    .checked_sub(estimator.estimate_text(&candidate.content))
+                    .ok_or(ContextPlanningError::ArithmeticOverflow)?;
+                candidate.content.insert_str(0, header);
+                candidate.rendered_bytes = candidate.content.len();
+                candidate.estimated_units = overhead
+                    .checked_add(estimator.estimate_text(&candidate.content))
+                    .ok_or(ContextPlanningError::ArithmeticOverflow)?;
+                let Some(admitted) = apply_explicit_caps(candidate, estimator, &mut decisions)?
+                else {
+                    continue;
+                };
+                candidate = admitted;
+            }
+        }
         if candidate.min_units > 0 && remaining_units < candidate.min_units {
             decisions.push(optional_drop_decision(
                 candidate,
@@ -133,6 +157,7 @@ pub fn plan_context_with_estimator(
             continue;
         }
         if candidate.estimated_units <= remaining_units {
+            has_skill_header |= is_attachment;
             remaining_units = remaining_units
                 .checked_sub(candidate.estimated_units)
                 .ok_or(ContextPlanningError::ArithmeticOverflow)?;
@@ -390,24 +415,6 @@ fn trim_candidate(
 }
 
 fn smaller_complete_representations(content: &str, strategy: ContextTrimStrategy) -> Vec<String> {
-    if let Some((header, blocks)) = crate::prompt_sections::split_skill_section_blocks(content) {
-        if blocks.len() < 2 {
-            return Vec::new();
-        }
-        return match strategy {
-            ContextTrimStrategy::StructuredTrim
-            | ContextTrimStrategy::TailOrItemTrim
-            | ContextTrimStrategy::LowestValueFirst => (1..blocks.len())
-                .rev()
-                .map(|end| format!("{header}{}", blocks[..end].concat()))
-                .collect(),
-            ContextTrimStrategy::OldestFrameFirst => (1..blocks.len())
-                .map(|start| format!("{header}{}", blocks[start..].concat()))
-                .collect(),
-            ContextTrimStrategy::RejectIfOversized
-            | ContextTrimStrategy::DropUnusedToolsThenReject => Vec::new(),
-        };
-    }
     let items = content.split_inclusive('\n').collect::<Vec<_>>();
     if items.len() < 2 {
         return Vec::new();

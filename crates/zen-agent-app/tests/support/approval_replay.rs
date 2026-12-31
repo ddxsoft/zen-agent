@@ -616,7 +616,10 @@ fn check_policy(request: &ChatCompletionRequest, knowledge: &str) {
         contains("WORKSPACE TOOL RULES") && contains("RULE_A"),
         "missing accepted rule"
     );
-    assert!(contains("SKILL_A"), "missing explicit skill");
+    assert!(
+        contains("SKILL_A\n- build\n- never publish"),
+        "missing or incomplete approved skill"
+    );
     assert!(contains(knowledge), "missing required knowledge");
     assert_eq!(
         request
@@ -851,8 +854,11 @@ async fn answer_retrieval_failure_or_cancel_stops_before_dispatch() -> Result<()
     Ok(())
 }
 
-pub async fn exercise_changed(mode: Resume, change: Change) -> Result<()> {
-    exercise_with_prompt(mode, change, "orchidledger").await
+pub fn exercise_changed(
+    mode: Resume,
+    change: Change,
+) -> impl std::future::Future<Output = Result<()>> {
+    Box::pin(exercise_with_prompt(mode, change, "orchidledger"))
 }
 
 async fn exercise_with_prompt(mode: Resume, change: Change, prompt: &str) -> Result<()> {
@@ -943,7 +949,10 @@ async fn exercise_with_prompt(mode: Resume, change: Change, prompt: &str) -> Res
     let skills = temp.path().join("skills");
     let skill = skills.join("policy");
     std::fs::create_dir_all(&skill)?;
-    std::fs::write(skill.join("SKILL.md"), "---\nname: skill.policy\ndescription: Review instructions.\nversion: 1.0.0\ncategory: test\n---\nSKILL_A\n")?;
+    std::fs::write(
+        skill.join("SKILL.md"),
+        "---\nname: skill.policy\ndescription: Review instructions.\nversion: 1.0.0\ncategory: test\n---\nSKILL_A\n- build\n- never publish\n",
+    )?;
     let model = Model {
         mode,
         restricted_tools,
@@ -963,7 +972,7 @@ async fn exercise_with_prompt(mode: Resume, change: Change, prompt: &str) -> Res
         change,
         Change::BindingTimeout { .. }
     )));
-    let open = || async {
+    let build_runtime = || async {
         let mut builder = RuntimeBuilder::sqlite_defaults();
         if restricted_tools {
             // Team model recall needs the session service's identity store.
@@ -1009,6 +1018,9 @@ async fn exercise_with_prompt(mode: Resume, change: Change, prompt: &str) -> Res
             )
             .await
     };
+    // Keep both startup futures out of the replay frame. On Windows the
+    // fixture otherwise reserves their stack space during tool admission.
+    let open = || Box::pin(build_runtime());
     let ingress = || -> Result<_> {
         TrustedIngressContext::remote_http()
             .with_interaction_capabilities(vec![InteractionKind::Question])

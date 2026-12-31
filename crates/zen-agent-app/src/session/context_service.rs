@@ -60,7 +60,7 @@ pub struct PromptContextSnapshot {
     pub profile_context_state: String,
     pub profile_context_note: String,
     pub(crate) memory_evidence_chunks: Vec<MemoryEvidenceChunk>,
-    pub(crate) skill_blocks: Vec<SkillContextBlock>,
+    pub(crate) skill_blocks: Vec<Vec<SkillContextBlock>>,
     pub(crate) skill_index: Vec<SkillIndexEntry>,
     pub(crate) replay_events: Vec<RuntimeEventRecord>,
     pub(crate) channel_evidence: Option<ChannelPromptEvidenceSnapshot>,
@@ -75,16 +75,6 @@ pub struct PromptContextSnapshot {
 }
 
 impl PromptContextSnapshot {
-    pub(crate) fn skill_section_was_selected(&self) -> bool {
-        self.prompt_sections
-            .iter()
-            .find(|section| section.kind == "skill")
-            .is_none_or(|section| {
-                section.state == "selected"
-                    || (section.state == "truncated" && section.rendered_bytes > 0)
-            })
-    }
-
     #[doc(hidden)]
     pub fn context_planning_candidates_for_test(&self) -> &[zen_agent_domain::ContextCandidate] {
         &self.context_planning_seed.candidates
@@ -147,7 +137,7 @@ pub(crate) struct PromptContextBuildInput<'a> {
     pub profile_context_note: String,
     pub context_budget_policy: ContextBudgetPolicy,
     pub memory_evidence_chunks: Vec<MemoryEvidenceChunk>,
-    pub skill_blocks: Vec<SkillContextBlock>,
+    pub skill_blocks: Vec<Vec<SkillContextBlock>>,
     pub skill_index: Vec<SkillIndexEntry>,
     pub channel_evidence: Option<ChannelPromptEvidenceSnapshot>,
     pub replay_events: Vec<RuntimeEventRecord>,

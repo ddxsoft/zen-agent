@@ -4,8 +4,8 @@ use tokio_stream::StreamExt;
 use zen_agent_domain::{
     ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult, ChatModelStreamEvent,
     ModelMessage, ModelOutputEvidence, ModelToolCall, NormalizedProviderError,
-    ProviderUsageEstimateEvidence, RuntimeEventKind, SessionId, ToolNameProjectionSnapshot,
-    ToolNameResolutionDisposition,
+    ProviderUsageEstimateEvidence, RuntimeEventKind, SessionId, SessionRecord, TaskRecord,
+    ToolNameProjectionSnapshot, ToolNameResolutionDisposition,
 };
 use zen_agent_ports::{
     ChatCompletionWithUsage, ChatModelCapabilityMetadata, ChatModelStream, ModelAttemptContext,
@@ -16,9 +16,19 @@ use crate::{
     channel::workflow::stream::{ChannelStreamSupervisorOutcome, ChannelStreamSupervisorSession},
     session::{
         context_planning::estimator::{CharFallbackContextUnitEstimator, ContextUnitEstimator},
-        workflow::prompt_execution::PromptExecutionWorkflow,
+        workflow::{
+            prompt_execution::PromptExecutionWorkflow, skill_attachment::SkillAttachmentResolution,
+        },
     },
 };
+
+pub(crate) struct PendingSkillDecision<'a> {
+    pub session: &'a SessionRecord,
+    pub task: &'a TaskRecord,
+    pub resolution: &'a SkillAttachmentResolution,
+    pub slots: &'a [usize],
+    pub recorded: &'a mut bool,
+}
 
 pub(crate) struct ModelChatRequestInput<'a> {
     pub session_id: SessionId,
@@ -31,6 +41,7 @@ pub(crate) struct ModelChatRequestInput<'a> {
     pub buffer_assistant_output: bool,
     pub bounded_output_tokens: Option<u32>,
     pub authorize_bounded_dispatch: Option<ModelDispatchAuthorization<'a>>,
+    pub pending_skills: Option<PendingSkillDecision<'a>>,
 }
 
 #[derive(Debug)]
@@ -64,10 +75,18 @@ impl std::error::Error for ModelChatAttemptFailure {
 pub(crate) trait ModelChatRequestRuntimePort: Sync {
     fn model_supports_streaming(&self) -> bool;
 
+    async fn record_dispatched_skills(
+        &self,
+        decision: PendingSkillDecision<'_>,
+        attempt: &ModelAttemptContext,
+        next_sequence_no: &mut i64,
+    ) -> Result<()>;
+
     async fn complete_model_request(
         &self,
         request: ChatCompletionRequest,
         attempt: &ModelAttemptContext,
+        authorize: Option<ModelDispatchAuthorization<'_>>,
     ) -> Result<ChatCompletionWithUsage>;
 
     async fn complete_bounded_model_request(
@@ -81,6 +100,7 @@ pub(crate) trait ModelChatRequestRuntimePort: Sync {
         &self,
         request: ChatCompletionRequest,
         attempt: &ModelAttemptContext,
+        authorize: Option<ModelDispatchAuthorization<'_>>,
     ) -> Result<ChatModelStream>;
 
     async fn record_stream_assistant_delta(
@@ -145,6 +165,28 @@ pub(crate) trait ModelChatRequestEventRecorderPort: Sync {
 
 pub(crate) struct ModelChatRequestService;
 
+// Construct this only for a dispatch with work to commit. The mutable event
+// cursor returns to the stream processor after admission, before the first delta.
+fn dispatch_authorization<'a>(
+    runtime: &'a impl ModelChatRequestRuntimePort,
+    attempt: &'a ModelAttemptContext,
+    next_sequence_no: &'a mut i64,
+    prior: Option<ModelDispatchAuthorization<'a>>,
+    pending: Option<PendingSkillDecision<'a>>,
+) -> Option<ModelDispatchAuthorization<'a>> {
+    let Some(decision) = pending else {
+        return prior;
+    };
+    Some(Box::pin(async move {
+        if let Some(authorize) = prior {
+            authorize.await?;
+        }
+        runtime
+            .record_dispatched_skills(decision, attempt, next_sequence_no)
+            .await
+    }))
+}
+
 fn validated_completed_tool_call(
     projection: &ToolNameProjectionSnapshot,
     mut tool_call: ModelToolCall,
@@ -188,10 +230,35 @@ impl ModelChatRequestService {
             invocation_id: input.attempt.identity.attempt_id.clone(),
             estimated_input_units: request_estimate.total_input_units,
         };
-        if input.bounded_output_tokens.is_some() || !input.attempt.route.supports_streaming || !runtime.model_supports_streaming() {
-            let completed = match input.bounded_output_tokens {
-                Some(cap)=>runtime.complete_bounded_model_request(input.request,&input.attempt,cap,input.authorize_bounded_dispatch).await?,
-                None=>runtime.complete_model_request(input.request,&input.attempt).await?,
+        if input.bounded_output_tokens.is_some()
+            || !input.attempt.route.supports_streaming
+            || !runtime.model_supports_streaming()
+        {
+            let completed = {
+                let authorize = dispatch_authorization(
+                    runtime,
+                    &input.attempt,
+                    next_sequence_no,
+                    input.authorize_bounded_dispatch,
+                    input.pending_skills,
+                );
+                match input.bounded_output_tokens {
+                    Some(cap) => {
+                        runtime
+                            .complete_bounded_model_request(
+                                input.request,
+                                &input.attempt,
+                                cap,
+                                authorize,
+                            )
+                            .await?
+                    }
+                    None => {
+                        runtime
+                            .complete_model_request(input.request, &input.attempt, authorize)
+                            .await?
+                    }
+                }
             };
             if let Some(usage) = completed.usage {
                 runtime
@@ -220,13 +287,27 @@ impl ModelChatRequestService {
             tool_name_projection,
             buffer_assistant_output,
             bounded_output_tokens: _,
-            authorize_bounded_dispatch: _,
+            authorize_bounded_dispatch,
+            pending_skills,
         } = input;
-        let mut stream = runtime.stream_model_request(request, &attempt).await?;
+        let mut stream = {
+            let authorize = dispatch_authorization(
+                runtime,
+                &attempt,
+                next_sequence_no,
+                authorize_bounded_dispatch,
+                pending_skills,
+            );
+            runtime
+                .stream_model_request(request, &attempt, authorize)
+                .await?
+        };
         let mut channel_stream_supervisor = if buffer_assistant_output {
             None
         } else {
-            runtime.begin_channel_stream_supervisor(&session_id, &task_id).await?
+            runtime
+                .begin_channel_stream_supervisor(&session_id, &task_id)
+                .await?
         };
         let mut assistant_text = String::new();
         let mut text_delta_index = 0_u32;

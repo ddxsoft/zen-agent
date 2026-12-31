@@ -245,6 +245,29 @@ pub trait ChatModelPort: Send + Sync {
         })
     }
 
+    /// Await the dispatch hook after any local quota checks and before sending.
+    /// Wrappers which can refuse an unsent attempt must forward this boundary.
+    async fn complete_authorized_attempt_with_usage(
+        &self,
+        request: ChatCompletionRequest,
+        attempt: &ModelAttemptContext,
+        authorize: ModelDispatchAuthorization<'_>,
+    ) -> Result<ChatCompletionWithUsage> {
+        authorize.await?;
+        self.complete_attempt_with_usage(request, attempt).await
+    }
+
+    /// Streaming counterpart of `complete_authorized_attempt_with_usage`.
+    async fn stream_authorized_attempt(
+        &self,
+        request: ChatCompletionRequest,
+        attempt: &ModelAttemptContext,
+        authorize: ModelDispatchAuthorization<'_>,
+    ) -> Result<ChatModelStream> {
+        authorize.await?;
+        self.stream_attempt(request, attempt).await
+    }
+
     async fn stream_attempt(
         &self,
         request: ChatCompletionRequest,
