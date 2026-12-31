@@ -4578,10 +4578,11 @@ dependencies = [
 
 [[package]]
 name = "taiyi-llm-adapters"
-version = "0.4.6"
-source = "git+https://github.com/ddxsoft/taiyi-llm.git?tag=v0.4.6#0e74a4419611adb66bd9da23890f5b1db394bef3"
+version = "0.4.8"
+source = "git+https://github.com/ddxsoft/taiyi-llm.git?tag=v0.4.8#e2dc2fe9a1cc940daf63c18f47c189347b5a6ab0"
 dependencies = [
  "async-trait",
+ "base64 0.22.1",
  "bytes",
  "futures-core",
  "futures-util",
@@ -4590,12 +4591,13 @@ dependencies = [
  "serde",
  "serde_json",
  "taiyi-llm-core",
+ "tokio",
 ]
 
 [[package]]
 name = "taiyi-llm-catalog"
-version = "0.4.6"
-source = "git+https://github.com/ddxsoft/taiyi-llm.git?tag=v0.4.6#0e74a4419611adb66bd9da23890f5b1db394bef3"
+version = "0.4.8"
+source = "git+https://github.com/ddxsoft/taiyi-llm.git?tag=v0.4.8#e2dc2fe9a1cc940daf63c18f47c189347b5a6ab0"
 dependencies = [
  "serde",
  "serde_json",
@@ -4606,8 +4608,8 @@ dependencies = [
 
 [[package]]
 name = "taiyi-llm-config"
-version = "0.4.6"
-source = "git+https://github.com/ddxsoft/taiyi-llm.git?tag=v0.4.6#0e74a4419611adb66bd9da23890f5b1db394bef3"
+version = "0.4.8"
+source = "git+https://github.com/ddxsoft/taiyi-llm.git?tag=v0.4.8#e2dc2fe9a1cc940daf63c18f47c189347b5a6ab0"
 dependencies = [
  "serde",
  "serde_json",
@@ -4618,8 +4620,8 @@ dependencies = [
 
 [[package]]
 name = "taiyi-llm-core"
-version = "0.4.6"
-source = "git+https://github.com/ddxsoft/taiyi-llm.git?tag=v0.4.6#0e74a4419611adb66bd9da23890f5b1db394bef3"
+version = "0.4.8"
+source = "git+https://github.com/ddxsoft/taiyi-llm.git?tag=v0.4.8#e2dc2fe9a1cc940daf63c18f47c189347b5a6ab0"
 dependencies = [
  "async-trait",
  "bytes",
@@ -4632,12 +4634,13 @@ dependencies = [
 
 [[package]]
 name = "taiyi-llm-reliable"
-version = "0.4.6"
-source = "git+https://github.com/ddxsoft/taiyi-llm.git?tag=v0.4.6#0e74a4419611adb66bd9da23890f5b1db394bef3"
+version = "0.4.8"
+source = "git+https://github.com/ddxsoft/taiyi-llm.git?tag=v0.4.8#e2dc2fe9a1cc940daf63c18f47c189347b5a6ab0"
 dependencies = [
  "async-trait",
  "futures-util",
  "serde",
+ "serde_json",
  "taiyi-llm-core",
  "thiserror 1.0.69",
  "tokio",

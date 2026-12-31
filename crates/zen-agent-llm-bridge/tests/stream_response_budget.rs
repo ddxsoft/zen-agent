@@ -160,6 +160,48 @@ async fn upstream_one_mib_limit_reproduces_partial_answer_then_generic_schema_er
 }
 
 #[tokio::test]
+async fn openai_stream_preserves_reasoning_and_trailing_usage_before_end() -> Result<()> {
+    use zen_agent_llm_bridge::stream::{project_stream_event, ZenAgentStreamProjection as Event};
+
+    let body = concat!(
+        "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"fixture\"}}]}\n\n",
+        "data: {\"choices\":[{\"delta\":{\"content\":\"answer\"}}]}\n\n",
+        "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
+        "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":9,\"completion_tokens\":4,\"total_tokens\":13}}\n\n",
+        "data: [DONE]\n\n",
+    );
+    let driver = factory_driver(server(body.to_owned()).await?).await?;
+    let mut stream = driver.stream(request());
+    let mut events = Vec::new();
+    while let Some(event) = stream.next().await {
+        if let Some(projected) = project_stream_event(event?) {
+            events.push(projected);
+        }
+    }
+    assert_eq!(
+        events,
+        [
+            Event::MessageStarted,
+            Event::ThinkingDelta {
+                delta: "fixture".into()
+            },
+            Event::AssistantTextDelta {
+                delta: "answer".into()
+            },
+            Event::Usage {
+                input_tokens: Some(9),
+                output_tokens: Some(4),
+                total_tokens: Some(13),
+            },
+            Event::MessageEnded {
+                finish_reason: Some("stop".into())
+            },
+        ]
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn configured_openai_stream_completes_beyond_one_mib_of_framing() -> Result<()> {
     let driver = factory_driver(server(response(2 * 1024 * 1024)).await?).await?;
     let mut stream = driver.stream(request());
