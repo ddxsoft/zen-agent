@@ -16,43 +16,92 @@ impl TeamKnowledgeRegistry {
     ) -> Self {
         Self { inner, store }
     }
-    async fn sources(
+    async fn visible_descriptors(
         &self,
         scope: &KnowledgeRequestScope,
-        id: &KnowledgeBackendId,
-    ) -> Result<Vec<KnowledgeSourceId>> {
-        sources(self.store.as_ref(), scope, id).await
+        descriptors: Vec<KnowledgeBackendDescriptor>,
+    ) -> Result<Vec<KnowledgeBackendDescriptor>> {
+        let mut visible = Vec::new();
+        let mut unavailable = false;
+        for descriptor in descriptors {
+            match lookup_binding(self.store.as_ref(), scope, &descriptor.backend_id).await {
+                Ok(Binding::Authorized(_)) => visible.push(descriptor),
+                Ok(Binding::Denied(_)) => {}
+                Err(_)
+                    if descriptor.policy.enabled
+                        && descriptor.policy.required
+                        && descriptor.policy.prompt_retrieval
+                            == KnowledgePromptRetrievalPolicy::Automatic =>
+                {
+                    // The project binding could not be verified. Never return the
+                    // descriptor, its identifier or the underlying storage error.
+                    return Err(KnowledgeBackendFailure::new(
+                        KnowledgeBackendFailureKind::BindingUnavailable,
+                    )
+                    .into());
+                }
+                Err(_) => unavailable = true,
+            }
+        }
+        if unavailable && visible.is_empty() {
+            return Err(KnowledgeBackendFailure::new(
+                KnowledgeBackendFailureKind::BackendUnavailable,
+            )
+            .into());
+        }
+        Ok(visible)
     }
 }
+
+enum Binding {
+    Authorized(Vec<KnowledgeSourceId>),
+    Denied(&'static str),
+}
+
+async fn lookup_binding(
+    store: &dyn TeamKnowledgeStorePort,
+    scope: &KnowledgeRequestScope,
+    id: &KnowledgeBackendId,
+) -> Result<Binding> {
+    let Some(owner) = scope.retrieval_owner() else {
+        return Ok(Binding::Denied("knowledge.team_scope_required"));
+    };
+    if owner.user_id == UserId::local_single_user() || !scope.allowed_backend_ids().contains(id) {
+        return Ok(Binding::Denied("knowledge.access_denied"));
+    }
+    let Some(session) = store
+        .get_session_for_owner(&owner.user_id, &owner.session_id)
+        .await?
+    else {
+        return Ok(Binding::Denied("knowledge.access_denied"));
+    };
+    let Some(project_id) = owner.project_id else {
+        return Ok(Binding::Denied("knowledge.access_denied"));
+    };
+    if session.project_id != Some(project_id)
+        || session.workspace_id != owner.workspace_id
+        || session.authorization_root != scope.authorization_root()
+    {
+        return Ok(Binding::Denied("knowledge.access_denied"));
+    }
+    let ids = store
+        .list_project_knowledge_sources(&project_id, &owner.user_id, id)
+        .await?;
+    if ids.is_empty() {
+        return Ok(Binding::Denied("knowledge.binding_unavailable"));
+    }
+    Ok(Binding::Authorized(ids))
+}
+
 async fn sources(
     store: &dyn TeamKnowledgeStorePort,
     scope: &KnowledgeRequestScope,
     id: &KnowledgeBackendId,
 ) -> Result<Vec<KnowledgeSourceId>> {
-    let owner = scope
-        .retrieval_owner()
-        .ok_or_else(|| anyhow::anyhow!("knowledge.team_scope_required"))?;
-    ensure!(
-        owner.user_id != UserId::local_single_user() && scope.allowed_backend_ids().contains(id),
-        "knowledge.access_denied"
-    );
-    let session = store
-        .get_session_for_owner(&owner.user_id, &owner.session_id)
-        .await?
-        .ok_or_else(|| anyhow::anyhow!("knowledge.access_denied"))?;
-    ensure!(
-        session.project_id.is_some()
-            && session.project_id == owner.project_id
-            && session.workspace_id == owner.workspace_id
-            && session.authorization_root == scope.authorization_root(),
-        "knowledge.access_denied"
-    );
-    let project_id = owner.project_id.unwrap();
-    let ids = store
-        .list_project_knowledge_sources(&project_id, &owner.user_id, id)
-        .await?;
-    ensure!(!ids.is_empty(), "knowledge.binding_unavailable");
-    Ok(ids)
+    match lookup_binding(store, scope, id).await? {
+        Binding::Authorized(ids) => Ok(ids),
+        Binding::Denied(reason) => anyhow::bail!(reason),
+    }
 }
 
 #[async_trait]
@@ -78,20 +127,22 @@ impl KnowledgeBackendRegistryPort for TeamKnowledgeRegistry {
         &self,
         scope: &KnowledgeRequestScope,
     ) -> Result<Vec<KnowledgeBackendDescriptor>> {
-        let mut result = Vec::new();
-        for d in self.inner.list_descriptors(scope).await? {
-            if self.sources(scope, &d.backend_id).await.is_ok() {
-                result.push(d);
-            }
-        }
-        Ok(result)
+        self.visible_descriptors(scope, self.inner.list_descriptors(scope).await?)
+            .await
     }
     async fn inspect_descriptor(
         &self,
         scope: &KnowledgeRequestScope,
         id: &KnowledgeBackendId,
     ) -> Result<KnowledgeDescriptorLookup> {
-        if self.sources(scope, id).await.is_err() {
+        if matches!(
+            lookup_binding(self.store.as_ref(), scope, id)
+                .await
+                .map_err(|_| {
+                    KnowledgeBackendFailure::new(KnowledgeBackendFailureKind::BackendUnavailable)
+                })?,
+            Binding::Denied(_)
+        ) {
             return Ok(KnowledgeDescriptorLookup::NotFound {
                 backend_id: id.clone(),
                 reason_code: KnowledgeReasonCode::BackendNotFound,
@@ -103,20 +154,18 @@ impl KnowledgeBackendRegistryPort for TeamKnowledgeRegistry {
         &self,
         scope: &KnowledgeRequestScope,
     ) -> Result<Vec<KnowledgeBackendDescriptor>> {
-        let mut result = Vec::new();
-        for d in self.inner.resolve_workspace_descriptors(scope).await? {
-            if self.sources(scope, &d.backend_id).await.is_ok() {
-                result.push(d);
-            }
-        }
-        Ok(result)
+        self.visible_descriptors(
+            scope,
+            self.inner.resolve_workspace_descriptors(scope).await?,
+        )
+        .await
     }
     async fn resolve_retriever(
         &self,
         scope: &KnowledgeRequestScope,
         id: &KnowledgeBackendId,
     ) -> Result<KnowledgeRetrieverLookup> {
-        self.sources(scope, id).await?;
+        sources(self.store.as_ref(), scope, id).await?;
         match self.inner.resolve_retriever(scope, id).await? {
             KnowledgeRetrieverLookup::Found(inner) => {
                 ensure!(

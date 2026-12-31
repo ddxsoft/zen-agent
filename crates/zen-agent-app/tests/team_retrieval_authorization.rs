@@ -258,11 +258,14 @@ async fn retrieval_never_crosses_owner_or_target_project() -> Result<()> {
     .bind("source-a")
     .execute(&raw)
     .await?;
+    let mut bound = descriptor()?;
+    bound.policy.required = true;
+    bound.policy.prompt_retrieval = KnowledgePromptRetrievalPolicy::Automatic;
     let registry = TeamKnowledgeRegistry::new(
         Arc::new(StaticKnowledgeBackendRegistry::new(
             vec![
                 KnowledgeBackendRegistration {
-                    descriptor: descriptor()?,
+                    descriptor: bound,
                     retriever: native,
                 },
                 KnowledgeBackendRegistration {
@@ -392,10 +395,66 @@ async fn retrieval_never_crosses_owner_or_target_project() -> Result<()> {
         .search(&history_scopes[0], &wrong_cursor)
         .await
         .is_err());
+    // Denied, unbound and unreadable bindings are distinct. Only the affected
+    // project must fail closed, without exposing an id or a storage error.
+    let invalidate =
+        "UPDATE team_knowledge_sources SET source_id=? WHERE project_id=? AND backend_id='native'";
+    let project = projects[0].project_id.0.to_string();
+    let changed = sqlx::query(invalidate)
+        .bind("invalid source")
+        .bind(&project)
+        .execute(&raw)
+        .await?;
+    assert_eq!(changed.rows_affected(), 1);
+    for error in [
+        registry.list_descriptors(&scopes[0]).await.unwrap_err(),
+        registry
+            .resolve_workspace_descriptors(&scopes[0])
+            .await
+            .unwrap_err(),
+    ] {
+        let failure = error
+            .downcast_ref::<KnowledgeBackendFailure>()
+            .expect("sanitized binding failure");
+        assert_eq!(
+            failure.kind,
+            KnowledgeBackendFailureKind::BindingUnavailable
+        );
+        assert!(!error.to_string().contains("invalid source"));
+    }
+    assert!(registry
+        .inspect_descriptor(&scopes[0], &backend)
+        .await
+        .is_err());
+    assert_eq!(registry.list_descriptors(&scopes[1]).await?.len(), 1);
+    assert_eq!(
+        registry
+            .resolve_workspace_descriptors(&scopes[1])
+            .await?
+            .len(),
+        1
+    );
+    let restored = sqlx::query(invalidate)
+        .bind("source-a")
+        .bind(&project)
+        .execute(&raw)
+        .await?;
+    assert_eq!(restored.rows_affected(), 1);
+    assert_eq!(registry.list_descriptors(&scopes[0]).await?.len(), 1);
+
     // An existing scope and resolved retriever must not cache project membership.
     store
         .remove_project_member(&projects[0].project_id, &a.user_id())
         .await?;
+    assert!(registry.list_descriptors(&scopes[0]).await?.is_empty());
+    assert!(registry
+        .resolve_workspace_descriptors(&scopes[0])
+        .await?
+        .is_empty());
+    assert!(matches!(
+        registry.inspect_descriptor(&scopes[0], &backend).await?,
+        KnowledgeDescriptorLookup::NotFound { .. }
+    ));
     assert!(retrievers[0]
         .search(knowledge_query(scopes[0].clone(), Vec::new())?)
         .await

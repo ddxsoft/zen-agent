@@ -43,6 +43,10 @@ pub enum Change {
     EarlierSkillInvalid,
     CurrentSkillInvalid,
     BackendUnavailable,
+    BindingReadError { required: bool },
+    UnboundProject,
+    AnswerRetrievalUnavailable,
+    AnswerCancelled,
     SourceRebound,
     AnswerRouteChanged,
     RestartAfterAnswer,
@@ -400,7 +404,11 @@ impl KnowledgeRetrieverPort for Knowledge {
     }
 }
 
-async fn knowledge_deps(knowledge: Arc<Knowledge>, root: &Path) -> Result<RuntimeKnowledgeDeps> {
+async fn knowledge_deps(
+    knowledge: Arc<Knowledge>,
+    root: &Path,
+    required: bool,
+) -> Result<RuntimeKnowledgeDeps> {
     let id = KnowledgeBackendId::new("docs")?;
     let descriptor = KnowledgeBackendDescriptor::new(
         id.clone(),
@@ -408,7 +416,7 @@ async fn knowledge_deps(knowledge: Arc<Knowledge>, root: &Path) -> Result<Runtim
         KnowledgeAdapterKind::new("filesystem")?,
         KnowledgeBackendPolicy {
             enabled: true,
-            required: true,
+            required,
             prompt_retrieval: KnowledgePromptRetrievalPolicy::Automatic,
         },
         KnowledgeBackendLocation::FilesystemRoot(root.to_path_buf()),
@@ -650,6 +658,26 @@ async fn multiline_required_retrieval_survives_approval_and_answer() -> Result<(
     Ok(())
 }
 
+#[tokio::test]
+async fn project_binding_read_error_cannot_look_unbound() -> Result<()> {
+    for change in [
+        Change::UnboundProject,
+        Change::BindingReadError { required: false },
+        Change::BindingReadError { required: true },
+    ] {
+        exercise_with_prompt(Resume::Ordinary, change, MULTILINE).await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn answer_retrieval_failure_or_cancel_stops_before_dispatch() -> Result<()> {
+    for change in [Change::AnswerCancelled, Change::AnswerRetrievalUnavailable] {
+        exercise_with_prompt(Resume::Interaction, change, MULTILINE).await?;
+    }
+    Ok(())
+}
+
 pub async fn exercise_changed(mode: Resume, change: Change) -> Result<()> {
     exercise_with_prompt(mode, change, "orchidledger").await
 }
@@ -779,7 +807,12 @@ async fn exercise_with_prompt(mode: Resume, change: Change, prompt: &str) -> Res
             .with_workspace_root(users.clone())
             .with_session_workspace(workspace_service.clone())
             .with_knowledge_deps(
-                knowledge_deps(knowledge.clone(), &session.authorization_root).await?,
+                knowledge_deps(
+                    knowledge.clone(),
+                    &session.authorization_root,
+                    !matches!(change, Change::BindingReadError { required: false }),
+                )
+                .await?,
             )
             .build_with_chat_model_and_extension_catalog(
                 model.clone(),
@@ -862,6 +895,26 @@ async fn exercise_with_prompt(mode: Resume, change: Change, prompt: &str) -> Res
             })
             .await?;
     }
+    if matches!(
+        change,
+        Change::BindingReadError { .. } | Change::UnboundProject
+    ) {
+        // Keep the actor, session and workspace authorized. Only the project
+        // binding is absent or present but impossible to decode.
+        let sql = if change == Change::UnboundProject {
+            "UPDATE team_knowledge_sources SET backend_id='other' WHERE project_id=?"
+        } else {
+            "UPDATE team_knowledge_sources SET source_id='invalid source' WHERE project_id=?"
+        };
+        assert_eq!(
+            sqlx::query(sql)
+                .bind(project.project_id.0.to_string())
+                .execute(&pool)
+                .await?
+                .rows_affected(),
+            1
+        );
+    }
     let reply = app
         .session()
         .submit_prompt_from_ingress(
@@ -875,6 +928,34 @@ async fn exercise_with_prompt(mode: Resume, change: Change, prompt: &str) -> Res
         )
         .await?;
     let interaction = mode == Resume::Interaction;
+    if matches!(
+        change,
+        Change::BindingReadError { .. } | Change::UnboundProject
+    ) {
+        let required_error = change == (Change::BindingReadError { required: true });
+        assert_eq!(knowledge.queries.load(Ordering::SeqCst), 0);
+        assert_eq!(
+            model.requests.lock().unwrap().len(),
+            usize::from(!required_error)
+        );
+        assert_eq!(
+            container.calls.lock().unwrap().len(),
+            usize::from(!required_error)
+        );
+        assert_eq!(
+            reply.task_lifecycle_state,
+            if required_error {
+                "FAILED"
+            } else {
+                "WAITING_APPROVAL"
+            }
+        );
+        let events = store
+            .list_session_events_by_kinds(&session.session_id, &["KnowledgeRetrievalCompleted"])
+            .await?;
+        assert!(events.is_empty(), "no retrieval was performed");
+        return Ok(());
+    }
     if prompt == MULTILINE {
         assert_eq!(
             knowledge
@@ -976,6 +1057,44 @@ async fn exercise_with_prompt(mode: Resume, change: Change, prompt: &str) -> Res
             },
         )
         .await?;
+        if matches!(
+            change,
+            Change::AnswerCancelled | Change::AnswerRetrievalUnavailable
+        ) {
+            if change == Change::AnswerCancelled {
+                store
+                    .cancel_interaction_turn(
+                        &session.session_id,
+                        a.user_id,
+                        &pending.binding.turn_id,
+                        "answer-cancel",
+                        "cancel synthetic turn",
+                        OffsetDateTime::now_utc(),
+                    )
+                    .await?
+                    .expect("cancel answered turn");
+                assert!(!app.resume_one_turn_interaction().await?);
+                assert_eq!(knowledge.queries.load(Ordering::SeqCst), before_answer);
+            } else {
+                knowledge.unavailable.store(true, Ordering::SeqCst);
+                let error = app
+                    .resume_one_turn_interaction()
+                    .await
+                    .expect_err("missing required answer evidence");
+                assert!(error.chain().any(|cause| cause
+                    .to_string()
+                    .contains("knowledge.required_backend_unavailable")));
+                assert_eq!(knowledge.queries.load(Ordering::SeqCst), before_answer + 1);
+            }
+            assert_eq!(model.requests.lock().unwrap().len(), 1);
+            assert!(container.calls.lock().unwrap().is_empty());
+            assert!(app
+                .task()
+                .list_session_approvals(session.session_id.0.to_string(), true)
+                .await?
+                .is_empty());
+            return Ok(());
+        }
         if change == Change::AnswerRouteChanged {
             let changed = sqlx::query(
                 "UPDATE runtime_events
@@ -1066,6 +1185,10 @@ async fn exercise_with_prompt(mode: Resume, change: Change, prompt: &str) -> Res
             assert_eq!(changed.rows_affected(), 1);
         }
         Change::None
+        | Change::BindingReadError { .. }
+        | Change::UnboundProject
+        | Change::AnswerRetrievalUnavailable
+        | Change::AnswerCancelled
         | Change::AnswerRouteChanged
         | Change::RestartAfterAnswer
         | Change::EarlierSkillInvalid

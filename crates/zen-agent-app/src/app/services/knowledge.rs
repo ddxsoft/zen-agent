@@ -469,6 +469,24 @@ impl KnowledgeService {
         .await
         {
             Ok(Ok(descriptors)) => descriptors,
+            Ok(Err(error))
+                if scope.retrieval_owner().is_some()
+                    && error
+                        .downcast_ref::<zen_agent_domain::KnowledgeBackendFailure>()
+                        .is_some_and(|failure| {
+                            failure.kind
+                                == zen_agent_domain::KnowledgeBackendFailureKind::BindingUnavailable
+                        }) =>
+            {
+                // A required automatic backend exists, but the Team registry
+                // could not verify its binding. No authorized id or attempt yet.
+                outcome.required_blocker = Some(KnowledgeRequiredBlocker {
+                    backend_id: None,
+                    reason_code: KnowledgeReasonCode::BackendFailed,
+                });
+                outcome.failure_reason_code = Some(KnowledgeReasonCode::BackendFailed);
+                return Ok(outcome);
+            }
             Ok(Err(_)) => {
                 return Ok(unavailable(
                     Some(&scope),
