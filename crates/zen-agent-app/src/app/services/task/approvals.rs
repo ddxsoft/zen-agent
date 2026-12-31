@@ -381,7 +381,13 @@ impl TaskService {
         pending_only: bool,
     ) -> Result<Vec<ApprovalRequestSnapshot>> {
         let session_uuid = zen_agent_domain::SessionId(Uuid::parse_str(&session_id)?);
-        if self.deps.sessions.get_session(&session_uuid).await?.is_none() {
+        if self
+            .deps
+            .sessions
+            .get_session(&session_uuid)
+            .await?
+            .is_none()
+        {
             bail!("session not found");
         }
         const MAX_LISTED_SESSION_APPROVALS: usize = 200;
@@ -410,11 +416,7 @@ impl TaskService {
                 approval_ids.push(id);
             }
         };
-        for task in self
-            .queries
-            .list_session_tasks(session_id.clone())
-            .await?
-        {
+        for task in self.queries.list_session_tasks(session_id.clone()).await? {
             if let Some(id) = task.latest_approval_request_id {
                 push_id(id);
             }
@@ -463,17 +465,10 @@ impl TaskService {
             snapshots.push(snapshot);
         }
         let timestamp = |value: &str| {
-            time::OffsetDateTime::parse(
-                value,
-                &time::format_description::well_known::Rfc3339,
-            )
-            .ok()
+            time::OffsetDateTime::parse(value, &time::format_description::well_known::Rfc3339).ok()
         };
         snapshots.sort_by(|left, right| {
-            match (
-                timestamp(&left.updated_at),
-                timestamp(&right.updated_at),
-            ) {
+            match (timestamp(&left.updated_at), timestamp(&right.updated_at)) {
                 (Some(left_time), Some(right_time)) => right_time
                     .cmp(&left_time)
                     .then_with(|| right.approval_request_id.cmp(&left.approval_request_id)),
@@ -486,7 +481,9 @@ impl TaskService {
         Ok(snapshots)
     }
 
-    fn approval_authority(&self) -> Option<std::sync::Arc<dyn zen_agent_ports::ApprovalAuthorityStorePort>> {
+    fn approval_authority(
+        &self,
+    ) -> Option<std::sync::Arc<dyn zen_agent_ports::ApprovalAuthorityStorePort>> {
         self.deps
             .scoped_approvals
             .as_ref()

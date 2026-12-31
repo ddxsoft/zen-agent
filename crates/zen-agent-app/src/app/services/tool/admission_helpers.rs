@@ -10,8 +10,8 @@ use zen_agent_domain::{
 
 use crate::{
     app::core_types::{
-        RegisteredToolCallAppOutcome, RegisteredToolExecutionOutcome,
-        TaskTransitionRecommendation, ToolCallExecutionOutcome,
+        RegisteredToolCallAppOutcome, RegisteredToolExecutionOutcome, TaskTransitionRecommendation,
+        ToolCallExecutionOutcome,
     },
     autonomy::workflow::audit::{
         extract_mcp_mutation_scope_summary, mcp_mutation_risk_class, McpMutationAuditInput,
@@ -128,7 +128,11 @@ impl ToolService {
         let resolution = self
             .resolve_mcp_mutation_grant_resolution(normalized_tool_name, input_json)
             .await?;
-        Ok((resolution.verified, resolution.reason, resolution.risk_class))
+        Ok((
+            resolution.verified,
+            resolution.reason,
+            resolution.risk_class,
+        ))
     }
 
     pub(crate) async fn resolve_mcp_mutation_grant_resolution(
@@ -149,10 +153,7 @@ impl ToolService {
                 None,
             ));
         };
-        let Some(config) = registry
-            .mcp_operator_config_for_runtime(&server_id)
-            .await?
-        else {
+        let Some(config) = registry.mcp_operator_config_for_runtime(&server_id).await? else {
             return Ok(McpMutationGrantResolution::denied(
                 "mcp.mutation.config_denied",
                 None,
@@ -411,10 +412,8 @@ impl ToolService {
             &expires_at,
             approval_mode,
         );
-        let mcp_approval_binding_digest = compute_mcp_approval_binding_digest(
-            &mcp_grant_binding_digest,
-            &preview.input_digest,
-        );
+        let mcp_approval_binding_digest =
+            compute_mcp_approval_binding_digest(&mcp_grant_binding_digest, &preview.input_digest);
         Ok(McpMutationGrantResolution {
             verified: true,
             allows_session: approval_mode == "once_or_session",
@@ -587,10 +586,9 @@ pub(crate) fn build_mcp_mutation_audit_input(
     Ok(McpMutationAuditInput {
         approval_request_id: Some(audit.approval_request_id.clone()),
         approval_binding_digest: audit.approval_binding_digest.clone(),
-        risk_class: audit
-            .risk_class
-            .clone()
-            .unwrap_or_else(|| mcp_mutation_risk_class(tool_spec.permission_level.clone()).to_owned()),
+        risk_class: audit.risk_class.clone().unwrap_or_else(|| {
+            mcp_mutation_risk_class(tool_spec.permission_level.clone()).to_owned()
+        }),
         scope_summary: extract_mcp_mutation_scope_summary(&audit.preview_summary_json),
         result_category: String::new(),
         rollback_hint: audit.rollback_hint.clone(),
@@ -669,15 +667,11 @@ pub(crate) fn build_mcp_mutation_approval_metadata_with_resolution(
     let risk_class = grant_resolution
         .and_then(|resolution| resolution.risk_class)
         .map(|risk| risk.as_str().to_owned());
-    let grant_expires_at =
-        grant_resolution.and_then(|resolution| resolution.expires_at.clone());
+    let grant_expires_at = grant_resolution.and_then(|resolution| resolution.expires_at.clone());
     let mut expires_at = OffsetDateTime::now_utc() + time::Duration::minutes(15);
-    if let Some(grant_expires_at) = grant_expires_at
-        .as_deref()
-        .and_then(|value| {
-            OffsetDateTime::parse(value, &time::format_description::well_known::Rfc3339).ok()
-        })
-    {
+    if let Some(grant_expires_at) = grant_expires_at.as_deref().and_then(|value| {
+        OffsetDateTime::parse(value, &time::format_description::well_known::Rfc3339).ok()
+    }) {
         if grant_expires_at < expires_at {
             expires_at = grant_expires_at;
         }
@@ -786,7 +780,9 @@ pub(crate) fn find_successful_shell_duplicate<'a>(
                     output.get("exit_code").and_then(serde_json::Value::as_i64) == Some(0)
                         && output.get("timed_out").and_then(serde_json::Value::as_bool)
                             == Some(false)
-                        && output.get("interrupted").and_then(serde_json::Value::as_bool)
+                        && output
+                            .get("interrupted")
+                            .and_then(serde_json::Value::as_bool)
                             != Some(true)
                         && output
                             .get("stdout_truncated")
@@ -801,7 +797,10 @@ pub(crate) fn find_successful_shell_duplicate<'a>(
 }
 
 fn normalized_shell_cwd(input: &serde_json::Value) -> Option<String> {
-    match input.get("cwd_relative").and_then(serde_json::Value::as_str) {
+    match input
+        .get("cwd_relative")
+        .and_then(serde_json::Value::as_str)
+    {
         None => Some(".".to_owned()),
         Some(raw) => zen_agent_domain::normalize_cwd_relative(Some(raw)).ok(),
     }
@@ -908,7 +907,10 @@ mod tests {
             Some(&resolution),
         )?;
         assert_eq!(metadata_a.mcp_grant_binding_digest, grant_digest);
-        assert_eq!(metadata_a.mcp_grant_binding_digest, metadata_b.mcp_grant_binding_digest);
+        assert_eq!(
+            metadata_a.mcp_grant_binding_digest,
+            metadata_b.mcp_grant_binding_digest
+        );
         assert_ne!(
             metadata_a.mcp_approval_binding_digest,
             metadata_b.mcp_approval_binding_digest
@@ -921,9 +923,11 @@ mod tests {
         assert!(!metadata_b.input_json.contains("mcp_preview"));
         assert_eq!(metadata_a.input_json, input_a);
         let parsed_a: serde_json::Value = serde_json::from_str(&metadata_a.input_json)?;
-        assert_eq!(parsed_a, serde_json::from_str::<serde_json::Value>(input_a)?);
-        let secret_input =
-            r#"{"path":"docs/out/secret.md","content":"keep","token":"ACCESS_TOKEN_SENTINEL","client_secret":"SECRET_SENTINEL"}"#;
+        assert_eq!(
+            parsed_a,
+            serde_json::from_str::<serde_json::Value>(input_a)?
+        );
+        let secret_input = r#"{"path":"docs/out/secret.md","content":"keep","token":"ACCESS_TOKEN_SENTINEL","client_secret":"SECRET_SENTINEL"}"#;
         let secret_metadata = build_mcp_mutation_approval_metadata_with_resolution(
             "default",
             "mcp.doc_writer.write_doc",
@@ -939,9 +943,7 @@ mod tests {
                 input_digest: String::new(),
                 rollback_hint: None,
                 mutation_scope: resolution.mutation_scope.clone(),
-                risk_class: resolution
-                    .risk_class
-                    .map(|risk| risk.as_str().to_owned()),
+                risk_class: resolution.risk_class.map(|risk| risk.as_str().to_owned()),
                 network_scope: resolution.network_scope.clone(),
                 config_digest: resolution.config_digest.clone(),
                 policy_revision: resolution.policy_revision.clone(),

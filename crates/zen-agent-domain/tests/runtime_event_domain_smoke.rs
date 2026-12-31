@@ -263,7 +263,10 @@ fn approval_required_payload_display_context_fields_roundtrip_and_are_optional(
     assert_eq!(decoded.timeout_secs, Some(300));
     assert_eq!(decoded.classification.as_deref(), Some("read"));
     assert_eq!(decoded.execpolicy_family.as_deref(), Some("git_read"));
-    assert_eq!(decoded.execpolicy_digest.as_deref(), Some("sha256:execpolicy"));
+    assert_eq!(
+        decoded.execpolicy_digest.as_deref(),
+        Some("sha256:execpolicy")
+    );
 
     let mut omitted = payload;
     omitted.cwd_relative = None;

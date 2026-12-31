@@ -187,7 +187,8 @@ impl ApprovedToolContinuationService {
                     scoped.as_ref().map(|continuation| {
                         match continuation.plan().process().operation {
                             zen_agent_domain::ProcessOperationKind::FixedProgram => {
-                                crate::app::fixed_program_admission::FIXED_PROGRAM_TOOL_NAME.to_owned()
+                                crate::app::fixed_program_admission::FIXED_PROGRAM_TOOL_NAME
+                                    .to_owned()
                             }
                             zen_agent_domain::ProcessOperationKind::ShellReadOnly => {
                                 "native.shell.run".to_owned()
@@ -258,7 +259,9 @@ impl ApprovedToolContinuationService {
                 .and_then(|action| action.mcp_grant_expires_at.clone());
             let outcome = match runtime
                 .execute_approved_tool_call(ApprovedToolContinuationInput {
-                    policy_decision: action.as_ref().and_then(|action| action.policy_decision.clone()),
+                    policy_decision: action
+                        .as_ref()
+                        .and_then(|action| action.policy_decision.clone()),
                     web_approval_binding: action
                         .as_ref()
                         .and_then(|a| a.web_approval_binding.clone()),
@@ -323,13 +326,18 @@ impl ApprovedToolContinuationService {
             let mut next_sequence_no = outcome.next_sequence_no;
             let session = runtime.load_approved_tool_session(&session_id).await?;
             let replay = if let Some(mut saved) = turn_context.take_interaction_approval_replay() {
-                let batch_index = saved.messages.iter().rposition(|message| !message.tool_calls.is_empty())
+                let batch_index = saved
+                    .messages
+                    .iter()
+                    .rposition(|message| !message.tool_calls.is_empty())
                     .ok_or_else(|| anyhow!("interaction.missing_batch"))?;
                 let prior_results = saved.messages.split_off(batch_index + 1);
                 let batch = saved.messages[batch_index].tool_calls.clone();
                 let result = outcome.tool_result_message.content;
                 saved.messages.extend(batch.into_iter().map(|call| {
-                    if let Some(prior) = prior_results.iter().find(|item| item.tool_call_id.as_deref() == Some(call.tool_call_id.as_str())) {
+                    if let Some(prior) = prior_results.iter().find(|item| {
+                        item.tool_call_id.as_deref() == Some(call.tool_call_id.as_str())
+                    }) {
                         return prior.clone();
                     }
                     let content = if call.tool_call_id == saved.tool_call_id {
@@ -350,14 +358,14 @@ impl ApprovedToolContinuationService {
                 }
             } else {
                 ApprovedToolContinuationService::prepare_model_loop_replay(
-                runtime,
-                ApprovedToolModelLoopReplayInput {
-                    session,
-                    executing_task: outcome.task,
-                    approval_source: resolution.approval_source,
-                },
-                &mut next_sequence_no,
-            )
+                    runtime,
+                    ApprovedToolModelLoopReplayInput {
+                        session,
+                        executing_task: outcome.task,
+                        approval_source: resolution.approval_source,
+                    },
+                    &mut next_sequence_no,
+                )
                 .await?
             };
             let task = runtime

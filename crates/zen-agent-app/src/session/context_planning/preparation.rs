@@ -308,85 +308,84 @@ pub(crate) async fn prepare_provider_attempt(
         resolve_provider_request_envelope(&seed, input.route, &legacy_request, &raw_estimator)
             .map_err(|_| ProviderAttemptPreparationError::Envelope)?;
 
-    let (mut request, shadow_trace, remaining_reducible_stage_count, degraded_stage_count) = match input
-        .mode
-    {
-        ContextPlanningRuntimeMode::Legacy => (
-            legacy_request,
-            ContextPlanningShadowTrace::disabled(legacy_estimate.total_input_units),
-            0,
-            0,
-        ),
-        ContextPlanningRuntimeMode::Shadow => {
-            let all_candidate_ids = seed
-                .candidates
-                .iter()
-                .map(|candidate| candidate.id.clone())
-                .collect::<Vec<_>>();
-            let shadow_trace = match plan_render_and_trace(
-                &seed,
-                seed.candidates.clone(),
-                &envelope,
-                &legacy_request,
-                legacy_estimate.total_input_units,
-                &all_candidate_ids,
-                &raw_estimator,
-            ) {
-                Ok(output) => output.shadow_trace,
-                Err(ProviderAttemptPreparationError::Planning(error)) => {
-                    ContextPlanningShadowTrace::planner_rejected(
-                        legacy_estimate.total_input_units,
-                        &error,
+    let (mut request, shadow_trace, remaining_reducible_stage_count, degraded_stage_count) =
+        match input.mode {
+            ContextPlanningRuntimeMode::Legacy => (
+                legacy_request,
+                ContextPlanningShadowTrace::disabled(legacy_estimate.total_input_units),
+                0,
+                0,
+            ),
+            ContextPlanningRuntimeMode::Shadow => {
+                let all_candidate_ids = seed
+                    .candidates
+                    .iter()
+                    .map(|candidate| candidate.id.clone())
+                    .collect::<Vec<_>>();
+                let shadow_trace = match plan_render_and_trace(
+                    &seed,
+                    seed.candidates.clone(),
+                    &envelope,
+                    &legacy_request,
+                    legacy_estimate.total_input_units,
+                    &all_candidate_ids,
+                    &raw_estimator,
+                ) {
+                    Ok(output) => output.shadow_trace,
+                    Err(ProviderAttemptPreparationError::Planning(error)) => {
+                        ContextPlanningShadowTrace::planner_rejected(
+                            legacy_estimate.total_input_units,
+                            &error,
+                        )
+                    }
+                    Err(_) => {
+                        ContextPlanningShadowTrace::render_failed(legacy_estimate.total_input_units)
+                    }
+                };
+                (legacy_request, shadow_trace, 0, 0)
+            }
+            ContextPlanningRuntimeMode::Planned => {
+                let all_candidate_ids = seed
+                    .candidates
+                    .iter()
+                    .map(|candidate| candidate.id.clone())
+                    .collect::<Vec<_>>();
+                let mut planning_candidates = seed.candidates.clone();
+                if production_calibration {
+                    let ratio = effective_ratio_millis.expect("production calibration ratio");
+                    for candidate in &mut planning_candidates {
+                        candidate.estimated_units = calibrate_optional_candidate_units(
+                            candidate.estimated_units,
+                            candidate.required,
+                            ratio,
+                        );
+                    }
+                }
+                let planned = plan_render_and_trace(
+                    &seed,
+                    planning_candidates,
+                    &envelope,
+                    &legacy_request,
+                    legacy_estimate.total_input_units,
+                    &all_candidate_ids,
+                    estimator,
+                )?;
+                if input.pipeline_enabled {
+                    let reduced = reduction
+                        .reduce_planned_attempt(&planned.plan, planned.request, &envelope)
+                        .await
+                        .map_err(|_| ProviderAttemptPreparationError::Reduction)?;
+                    (
+                        reduced.request,
+                        planned.shadow_trace,
+                        reduced.remaining_reducible_stage_count,
+                        reduced.degraded_stage_count,
                     )
-                }
-                Err(_) => {
-                    ContextPlanningShadowTrace::render_failed(legacy_estimate.total_input_units)
-                }
-            };
-            (legacy_request, shadow_trace, 0, 0)
-        }
-        ContextPlanningRuntimeMode::Planned => {
-            let all_candidate_ids = seed
-                .candidates
-                .iter()
-                .map(|candidate| candidate.id.clone())
-                .collect::<Vec<_>>();
-            let mut planning_candidates = seed.candidates.clone();
-            if production_calibration {
-                let ratio = effective_ratio_millis.expect("production calibration ratio");
-                for candidate in &mut planning_candidates {
-                    candidate.estimated_units = calibrate_optional_candidate_units(
-                        candidate.estimated_units,
-                        candidate.required,
-                        ratio,
-                    );
+                } else {
+                    (planned.request, planned.shadow_trace, 0, 0)
                 }
             }
-            let planned = plan_render_and_trace(
-                &seed,
-                planning_candidates,
-                &envelope,
-                &legacy_request,
-                legacy_estimate.total_input_units,
-                &all_candidate_ids,
-                estimator,
-            )?;
-            if input.pipeline_enabled {
-                let reduced = reduction
-                    .reduce_planned_attempt(&planned.plan, planned.request, &envelope)
-                    .await
-                    .map_err(|_| ProviderAttemptPreparationError::Reduction)?;
-                (
-                    reduced.request,
-                    planned.shadow_trace,
-                    reduced.remaining_reducible_stage_count,
-                    reduced.degraded_stage_count,
-                )
-            } else {
-                (planned.request, planned.shadow_trace, 0, 0)
-            }
-        }
-    };
+        };
 
     check_tool_exchanges(&mut request.messages)?;
     let raw_estimate = raw_estimator.estimate_request(&request, envelope.protocol_overhead_units);
@@ -634,8 +633,16 @@ mod t5_context_orchestration_tests {
             planned.shadow_trace.plan.as_ref().map(|p| p.selected.len())
         );
         assert_eq!(
-            shadow.shadow_trace.remeasurement.as_ref().map(|r| r.rendered_input_units),
-            planned.shadow_trace.remeasurement.as_ref().map(|r| r.rendered_input_units)
+            shadow
+                .shadow_trace
+                .remeasurement
+                .as_ref()
+                .map(|r| r.rendered_input_units),
+            planned
+                .shadow_trace
+                .remeasurement
+                .as_ref()
+                .map(|r| r.rendered_input_units)
         );
     }
 

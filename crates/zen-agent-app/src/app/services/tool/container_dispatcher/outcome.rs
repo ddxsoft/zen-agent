@@ -4,27 +4,24 @@ use anyhow::{anyhow, Result};
 use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_domain::{
-    suggested_exact_tool_names,
-    ModelMessage, ModelToolCall, RuntimeEventKind, ToolCallCompletedPayload, ToolCallId, ToolCallLifecycleState, ToolCallRecord,
-    ToolCallRequestedPayload, ToolRuntimeContractKind,
-    ToolRuntimeOutcome, VISIBLE_TOOL_NAME_LIST_CAP,
+    suggested_exact_tool_names, ModelMessage, ModelToolCall, RuntimeEventKind,
+    ToolCallCompletedPayload, ToolCallId, ToolCallLifecycleState, ToolCallRecord,
+    ToolCallRequestedPayload, ToolRuntimeContractKind, ToolRuntimeOutcome,
+    VISIBLE_TOOL_NAME_LIST_CAP,
 };
-use zen_agent_ports::{
-    ExecutionCancellationSafety,
-    ToolExecutionContext, ToolExecutionResult,
-};
+use zen_agent_ports::{ExecutionCancellationSafety, ToolExecutionContext, ToolExecutionResult};
 
 use crate::{
     app::core_types::{
-        ExecuteToolCallInput, RegisteredToolCallAppOutcome,
-        RegisteredToolExecutionOutcome, RegisteredToolExecutionResult, TaskTransitionRecommendation, ToolCallExecutionOutcome,
+        ExecuteToolCallInput, RegisteredToolCallAppOutcome, RegisteredToolExecutionOutcome,
+        RegisteredToolExecutionResult, TaskTransitionRecommendation, ToolCallExecutionOutcome,
         ToolCallFailureOutcome, ToolTaskTransitionIntent,
     },
     session::cancellation::{TurnExecutionContext, TurnPhase},
     task::workflow::tool_calls::{
-                tool_event_output_projection, tool_failed_output_json,
-                tool_failed_output_json_with_evidence, tool_runtime_contract_output_json,
-            },
+        tool_event_output_projection, tool_failed_output_json,
+        tool_failed_output_json_with_evidence, tool_runtime_contract_output_json,
+    },
 };
 
 use super::super::ToolService;

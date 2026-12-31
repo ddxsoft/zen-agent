@@ -39,8 +39,8 @@ pub(super) mod process;
 pub(super) mod program_async;
 pub(super) mod repository_tools;
 pub(super) mod session_mcp;
-pub(super) mod shell_async;
 pub(super) mod session_tools;
+pub(super) mod shell_async;
 pub(super) mod special_tools;
 pub(super) mod workspace_tools;
 
@@ -75,42 +75,83 @@ impl ToolService {
         sequence: &mut i64,
     ) -> Result<ModelMessage> {
         use zen_agent_domain::{PolicyDecisionOutcome, ToolPolicyRequest};
-        anyhow::ensure!(turn.delegated_research().is_some() && spec.name == call.tool_name
-            && crate::retrieval::research_run::allowed_tool(&spec.name), "subagent.not_found_or_forbidden");
-        let policy = self.deps.policy.evaluate_tool_request(ToolPolicyRequest::for_tool(
-            session.workspace_id.clone(), session.session_id.0.to_string(), task.task_id.0.to_string(),
-            spec.name.clone(), 1,
-        ).with_registered_tool(spec)).await?;
-        anyhow::ensure!(match policy.outcome {
-            PolicyDecisionOutcome::Allow => true,
-            PolicyDecisionOutcome::RequireApproval => self.deps.policy.web_research_policy_revision(&policy).is_some(),
-            PolicyDecisionOutcome::Deny => false,
-        }, "subagent.tool_denied");
+        anyhow::ensure!(
+            turn.delegated_research().is_some()
+                && spec.name == call.tool_name
+                && crate::retrieval::research_run::allowed_tool(&spec.name),
+            "subagent.not_found_or_forbidden"
+        );
+        let policy = self
+            .deps
+            .policy
+            .evaluate_tool_request(
+                ToolPolicyRequest::for_tool(
+                    session.workspace_id.clone(),
+                    session.session_id.0.to_string(),
+                    task.task_id.0.to_string(),
+                    spec.name.clone(),
+                    1,
+                )
+                .with_registered_tool(spec),
+            )
+            .await?;
+        anyhow::ensure!(
+            match policy.outcome {
+                PolicyDecisionOutcome::Allow => true,
+                PolicyDecisionOutcome::RequireApproval => self
+                    .deps
+                    .policy
+                    .web_research_policy_revision(&policy)
+                    .is_some(),
+                PolicyDecisionOutcome::Deny => false,
+            },
+            "subagent.tool_denied"
+        );
         use crate::app::tool_hooks::{PreToolUseHookInput, PreToolUseOutcome};
-        let input_json = match self.deps.tool_hooks.run_pre_tool_use(PreToolUseHookInput {
-            session_id: session.session_id.0.to_string(),
-            task_id: task.task_id.0.to_string(),
-            tool_name: spec.name.clone(),
-            input_json: call.arguments_json.clone(),
-            permission_level: spec.permission_level.clone(),
-            plan_mode: self.session_plan_mode(&session.session_id).await?,
-        }).await? {
+        let input_json = match self
+            .deps
+            .tool_hooks
+            .run_pre_tool_use(PreToolUseHookInput {
+                session_id: session.session_id.0.to_string(),
+                task_id: task.task_id.0.to_string(),
+                tool_name: spec.name.clone(),
+                input_json: call.arguments_json.clone(),
+                permission_level: spec.permission_level.clone(),
+                plan_mode: self.session_plan_mode(&session.session_id).await?,
+            })
+            .await?
+        {
             PreToolUseOutcome::Proceed { input_json, .. } => input_json,
             PreToolUseOutcome::Blocked { reason_code, .. } => return Err(anyhow!(reason_code)),
         };
-        let result = self.execute_allowed_tool_request(
-            Some(turn.clone()), session.clone(), task.clone(), ParsedToolPrompt {
-                requested_tool_name: call.tool_name.clone(), input_json,
-                provider_tool_call_id: Some(call.tool_call_id.clone()),
-            }, policy, *sequence, None, None, None, None, None,
-        ).await?;
+        let result = self
+            .execute_allowed_tool_request(
+                Some(turn.clone()),
+                session.clone(),
+                task.clone(),
+                ParsedToolPrompt {
+                    requested_tool_name: call.tool_name.clone(),
+                    input_json,
+                    provider_tool_call_id: Some(call.tool_call_id.clone()),
+                },
+                policy,
+                *sequence,
+                None,
+                None,
+                None,
+                None,
+                None,
+            )
+            .await?;
         match result {
             RegisteredToolExecutionResult::Executed(outcome) => {
                 *sequence = outcome.next_sequence_no;
                 Ok(outcome.tool_result_message)
             }
             RegisteredToolExecutionResult::Failed(outcome) => Err(anyhow!(outcome.message)),
-            RegisteredToolExecutionResult::WaitingApproval(_) => Err(anyhow!("subagent.child_approval_denied")),
+            RegisteredToolExecutionResult::WaitingApproval(_) => {
+                Err(anyhow!("subagent.child_approval_denied"))
+            }
         }
     }
 
@@ -125,49 +166,92 @@ impl ToolService {
         next_sequence_no: &mut i64,
     ) -> Result<ToolExecutionResult> {
         use zen_agent_domain::{PolicyDecisionOutcome, ToolPolicyRequest};
-        anyhow::ensure!(task.task_id == lease.child_id && task.session_id == lease.session_id,
-            "subagent.not_found_or_forbidden");
-        let spec = self.delegated_readonly_tools(&lease.scope).await?.into_iter()
+        anyhow::ensure!(
+            task.task_id == lease.child_id && task.session_id == lease.session_id,
+            "subagent.not_found_or_forbidden"
+        );
+        let spec = self
+            .delegated_readonly_tools(&lease.scope)
+            .await?
+            .into_iter()
             .find(|spec| spec.name == call.tool_name)
             .ok_or_else(|| anyhow!("subagent.not_found_or_forbidden"))?;
-        self.authorize_execution_context(session, task, Some(turn)).await?;
+        self.authorize_execution_context(session, task, Some(turn))
+            .await?;
         let request = ToolPolicyRequest::for_tool(
-            session.workspace_id.clone(), session.session_id.0.to_string(), task.task_id.0.to_string(),
-            call.tool_name.clone(), 1,
-        ).with_registered_tool(&spec);
+            session.workspace_id.clone(),
+            session.session_id.0.to_string(),
+            task.task_id.0.to_string(),
+            call.tool_name.clone(),
+            1,
+        )
+        .with_registered_tool(&spec);
         let decision = self.deps.policy.evaluate_tool_request(request).await?;
         if decision.outcome == PolicyDecisionOutcome::RequireApproval {
-            self.deps.journal.append(&session.session_id, next_sequence_no, RuntimeEventKind::PolicyDecisionRecorded,
-                serde_json::json!({
-                    "task_id": task.task_id.0, "tool_name": spec.name, "outcome": "DENY",
-                    "reason": "subagent.child_approval_denied"
-                }).to_string()).await?;
+            self.deps
+                .journal
+                .append(
+                    &session.session_id,
+                    next_sequence_no,
+                    RuntimeEventKind::PolicyDecisionRecorded,
+                    serde_json::json!({
+                        "task_id": task.task_id.0, "tool_name": spec.name, "outcome": "DENY",
+                        "reason": "subagent.child_approval_denied"
+                    })
+                    .to_string(),
+                )
+                .await?;
             anyhow::bail!("subagent.child_approval_denied");
         }
-        anyhow::ensure!(decision.outcome == PolicyDecisionOutcome::Allow, "subagent.tool_denied");
-        let profile = self.deps.sandbox_profiles.get_sandbox_profile(&decision.sandbox_profile_name).await?;
+        anyhow::ensure!(
+            decision.outcome == PolicyDecisionOutcome::Allow,
+            "subagent.tool_denied"
+        );
+        let profile = self
+            .deps
+            .sandbox_profiles
+            .get_sandbox_profile(&decision.sandbox_profile_name)
+            .await?;
         if self.session_workspace.is_none() {
             validate_session_tool_binding(&session.authorization_root, &session.working_directory)?;
         }
         turn.checkpoint()?;
-        anyhow::ensure!(store.child_can_dispatch(lease, OffsetDateTime::now_utc()).await?, "subagent.stale_lease");
+        anyhow::ensure!(
+            store
+                .child_can_dispatch(lease, OffsetDateTime::now_utc())
+                .await?,
+            "subagent.stale_lease"
+        );
         if self.session_workspace.is_some() {
-            return self.execute_session_tool(session, task, &spec, &call.arguments_json, &profile, None, Some(turn)).await;
+            return self
+                .execute_session_tool(
+                    session,
+                    task,
+                    &spec,
+                    &call.arguments_json,
+                    &profile,
+                    None,
+                    Some(turn),
+                )
+                .await;
         }
-        self.deps.executor.execute_tool(ToolExecutionRequest {
-            tool_name: spec.name,
-            input_json: call.arguments_json.clone(),
-            backend: Some(spec.backend),
-            max_result_bytes: None,
-            context: ToolExecutionContext {
-                workspace_id: session.workspace_id.clone(),
-                session_id: session.session_id.0.to_string(),
-                task_id: task.task_id.0.to_string(),
-                authorization_root: session.authorization_root.clone(),
-                working_directory: session.working_directory.clone(),
-                sandbox_profile: profile,
-            },
-        }).await
+        self.deps
+            .executor
+            .execute_tool(ToolExecutionRequest {
+                tool_name: spec.name,
+                input_json: call.arguments_json.clone(),
+                backend: Some(spec.backend),
+                max_result_bytes: None,
+                context: ToolExecutionContext {
+                    workspace_id: session.workspace_id.clone(),
+                    session_id: session.session_id.0.to_string(),
+                    task_id: task.task_id.0.to_string(),
+                    authorization_root: session.authorization_root.clone(),
+                    working_directory: session.working_directory.clone(),
+                    sandbox_profile: profile,
+                },
+            })
+            .await
     }
 
     /// Speculatively executes a pure read-only native tool call so batches of
@@ -184,7 +268,10 @@ impl ToolService {
             return None;
         }
         if !matches!(
-            self.deps.retrieval.research_run(session, task, Some(turn_context)).await,
+            self.deps
+                .retrieval
+                .research_run(session, task, Some(turn_context))
+                .await,
             Ok(None)
         ) {
             return None;
@@ -270,11 +357,10 @@ impl ToolService {
             .get_budget_usage(BudgetUsageQuery::session(&session.session_id.0.to_string()))
             .await
         {
-            if !self
-                .deps
-                .session_tool_budget_limit
-                .allows(usage.consumed_tool_units, policy_decision.estimated_tool_units)
-            {
+            if !self.deps.session_tool_budget_limit.allows(
+                usage.consumed_tool_units,
+                policy_decision.estimated_tool_units,
+            ) {
                 return None;
             }
         }
@@ -473,7 +559,11 @@ impl ToolService {
         }
         if self.session_plan_mode(&session.session_id).await? {
             let permission = self
-                .resolve_registered_tool(&session, &tool_prompt.requested_tool_name, turn_context.as_ref())
+                .resolve_registered_tool(
+                    &session,
+                    &tool_prompt.requested_tool_name,
+                    turn_context.as_ref(),
+                )
                 .await?
                 .map(|spec| {
                     if spec.risk_class == Some(zen_agent_domain::ToolRiskClass::ExecuteProcess)
@@ -486,7 +576,10 @@ impl ToolService {
                 })
                 .unwrap_or(zen_agent_domain::ToolPermissionLevel::Write);
             anyhow::ensure!(
-                crate::app::tool_hooks::is_plan_mode_allowed_tool(&tool_prompt.requested_tool_name, &permission),
+                crate::app::tool_hooks::is_plan_mode_allowed_tool(
+                    &tool_prompt.requested_tool_name,
+                    &permission
+                ),
                 "plan_mode.mutation_blocked"
             );
         }
@@ -568,10 +661,20 @@ impl ToolService {
             )
             .await?;
 
-        let tool_call_id = if turn_context.as_ref().and_then(TurnExecutionContext::delegated_research).is_some() {
-            let provider_id = tool_prompt.provider_tool_call_id.as_deref()
-                .filter(|id| !id.is_empty()).ok_or_else(|| anyhow!("subagent.tool_call_id_required"))?;
-            zen_agent_domain::ToolCallId(Uuid::new_v5(&executing_task.task_id.0, provider_id.as_bytes()))
+        let tool_call_id = if turn_context
+            .as_ref()
+            .and_then(TurnExecutionContext::delegated_research)
+            .is_some()
+        {
+            let provider_id = tool_prompt
+                .provider_tool_call_id
+                .as_deref()
+                .filter(|id| !id.is_empty())
+                .ok_or_else(|| anyhow!("subagent.tool_call_id_required"))?;
+            zen_agent_domain::ToolCallId(Uuid::new_v5(
+                &executing_task.task_id.0,
+                provider_id.as_bytes(),
+            ))
         } else {
             web_research.as_ref().map_or_else(
                 || registered_tool_call_id(tool_prompt.provider_tool_call_id.as_deref()),
@@ -582,7 +685,10 @@ impl ToolService {
         // Every lifecycle update reuses this record, including cancellation and failure.
         // Keep the mutation payload separate for grant verification and execution only.
         let (stored_input, mutation_input) = if is_mcp_mutation_tool(&tool_spec) {
-            (mcp_stored_input(&tool_prompt.input_json), Some(tool_prompt.input_json))
+            (
+                mcp_stored_input(&tool_prompt.input_json),
+                Some(tool_prompt.input_json),
+            )
         } else {
             (tool_prompt.input_json, None)
         };
@@ -696,7 +802,8 @@ impl ToolService {
                     &session.session_id,
                     &tool_call.input_json,
                     self.deps.plan_mode.default_enabled(),
-                ).await,
+                )
+                .await,
                 Vec::new(),
             )
         } else if tool_call.tool_name == "memory.recall_on_demand" {
@@ -879,10 +986,7 @@ impl ToolService {
                 let input_json = mutation_input.as_deref().unwrap_or(&tool_call.input_json);
                 if mutation_input.is_some() {
                     let resolution = self
-                        .resolve_mcp_mutation_grant_resolution(
-                            &tool_call.tool_name,
-                            input_json,
-                        )
+                        .resolve_mcp_mutation_grant_resolution(&tool_call.tool_name, input_json)
                         .await?;
                     anyhow::ensure!(
                         resolution.verified,
@@ -892,8 +996,7 @@ impl ToolService {
                             .as_deref()
                             .unwrap_or("mcp.tool.grant_stale")
                     );
-                    let arguments: serde_json::Value =
-                        serde_json::from_str(input_json)?;
+                    let arguments: serde_json::Value = serde_json::from_str(input_json)?;
                     anyhow::ensure!(arguments.is_object(), "mcp.tool.input_invalid");
                     anyhow::ensure!(
                         arguments.get("mcp_preview").is_none(),
@@ -937,7 +1040,10 @@ impl ToolService {
         } else {
             let request = ToolExecutionRequest {
                 tool_name: tool_call.tool_name.clone(),
-                input_json: mutation_input.as_ref().unwrap_or(&tool_call.input_json).clone(),
+                input_json: mutation_input
+                    .as_ref()
+                    .unwrap_or(&tool_call.input_json)
+                    .clone(),
                 context: ToolExecutionContext {
                     workspace_id: session.workspace_id.clone(),
                     session_id: session.session_id.0.to_string(),
@@ -950,13 +1056,22 @@ impl ToolService {
                 max_result_bytes: tool_spec.max_result_bytes,
             };
             if let Some(research) = &web_research {
-                use crate::retrieval::research_dispatch::{WebResearchApprovalFallback, WebResearchCallOutcome};
+                use crate::retrieval::research_dispatch::{
+                    WebResearchApprovalFallback, WebResearchCallOutcome,
+                };
                 let policy = self.deps.policy.clone();
                 let decision = policy_decision.clone();
                 let revision = std::sync::Arc::new(move || {
-                    policy.web_research_policy_revision(&decision).map(str::to_owned)
+                    policy
+                        .web_research_policy_revision(&decision)
+                        .map(str::to_owned)
                 });
-                match self.deps.retrieval.execute_research_call(&request, research, revision).await {
+                match self
+                    .deps
+                    .retrieval
+                    .execute_research_call(&request, research, revision)
+                    .await
+                {
                     WebResearchCallOutcome::Completed(result) => (Ok(result), Vec::new()),
                     WebResearchCallOutcome::NeedsApproval(reason) => {
                         if let Some(turn) = &turn_context {
@@ -967,7 +1082,10 @@ impl ToolService {
                         tool_call.output_json = Some(serde_json::json!({
                             "state": "waiting_approval", "reason_code": reason.reason_code(), "dispatched": false,
                         }).to_string());
-                        self.deps.tool_calls.update_tool_call(tool_call.clone()).await?;
+                        self.deps
+                            .tool_calls
+                            .update_tool_call(tool_call.clone())
+                            .await?;
                         self.deps.journal.append(
                             &session.session_id,
                             &mut next_sequence_no,

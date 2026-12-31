@@ -879,7 +879,10 @@ fn submit_skips(
 fn stage_regression_inactive_skip_recorded_once_per_submit() {
     let mut resolution = SkillAttachmentResolution::default();
     resolution.skipped.push(
-        crate::session::workflow::skill_context::stage_inactive_skipped("review", "session_confirmed"),
+        crate::session::workflow::skill_context::stage_inactive_skipped(
+            "review",
+            "session_confirmed",
+        ),
     );
     assert_eq!(submit_skips(&resolution, None).count(), 1);
     for selected in [true, false] {

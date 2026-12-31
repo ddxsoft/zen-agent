@@ -314,19 +314,32 @@ impl ModelToolCallOutcomeService {
         })?;
         messages.push(ModelMessage::assistant_tool_calls(tool_calls.clone()));
         if let Some(batch) = interaction_batch {
-            return match runtime.handle_interaction_batch(
-                &turn_context, &session, &executing_task, &batch, messages,
-                *next_sequence_no, approval_source, remaining_model_steps,
-                *unknown_or_invisible_reject_count,
-            ).await? {
+            return match runtime
+                .handle_interaction_batch(
+                    &turn_context,
+                    &session,
+                    &executing_task,
+                    &batch,
+                    messages,
+                    *next_sequence_no,
+                    approval_source,
+                    remaining_model_steps,
+                    *unknown_or_invisible_reject_count,
+                )
+                .await?
+            {
                 Ok(result) => Ok(LegacyModelToolCallsOutcome::Complete(result)),
                 Err(message) => {
                     messages.extend(batch.complete(message)?);
-                    Ok(LegacyModelToolCallsOutcome::Continue { task: executing_task })
+                    Ok(LegacyModelToolCallsOutcome::Continue {
+                        task: executing_task,
+                    })
                 }
             };
         }
-        let mut batches = partition_tool_call_batches(tool_calls).into_iter().peekable();
+        let mut batches = partition_tool_call_batches(tool_calls)
+            .into_iter()
+            .peekable();
         while let Some(batch) = batches.next() {
             let (batch_calls, prefetched) = match batch {
                 // Only adjacent spawns can share a review window. A read, write,
@@ -338,9 +351,16 @@ impl ModelToolCallOutcomeService {
                     }) {
                         calls.push(call);
                     }
-                    messages.extend(runtime.execute_spawn_batch(
-                        &session, &executing_task, calls, visible_tool_names.as_deref().unwrap_or_default(),
-                    ).await?);
+                    messages.extend(
+                        runtime
+                            .execute_spawn_batch(
+                                &session,
+                                &executing_task,
+                                calls,
+                                visible_tool_names.as_deref().unwrap_or_default(),
+                            )
+                            .await?,
+                    );
                     continue;
                 }
                 ToolCallBatch::ParallelReadOnly(calls) => {
@@ -411,7 +431,10 @@ impl ModelToolCallOutcomeService {
                             }
                         }
                         ModelToolCallOutcomeOrchestrator::apply_executed_model_tool_call_outcome(
-                            &mut executing_task, messages, next_sequence_no, outcome,
+                            &mut executing_task,
+                            messages,
+                            next_sequence_no,
+                            outcome,
                         );
                     }
                     RegisteredToolCallAppOutcome::WaitingApproval(approval) => {
@@ -421,7 +444,8 @@ impl ModelToolCallOutcomeService {
                                     messages: messages.clone(),
                                     tool_call_id: provider_call_id,
                                     remaining_model_steps,
-                                    unknown_or_invisible_reject_count: *unknown_or_invisible_reject_count,
+                                    unknown_or_invisible_reject_count:
+                                        *unknown_or_invisible_reject_count,
                                 },
                             );
                         }

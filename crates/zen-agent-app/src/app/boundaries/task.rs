@@ -42,10 +42,20 @@ use super::RuntimeArchitecture;
 
 #[async_trait]
 impl TaskAppRuntimePort for RuntimeArchitecture {
-    async fn cancel_local_graph_subagent(&self, parent: &TaskId, child: &TaskId) -> anyhow::Result<()> {
-        let store = self.options().subagent_runs.as_ref()
+    async fn cancel_local_graph_subagent(
+        &self,
+        parent: &TaskId,
+        child: &TaskId,
+    ) -> anyhow::Result<()> {
+        let store = self
+            .options()
+            .subagent_runs
+            .as_ref()
             .ok_or_else(|| anyhow!("subagent.not_found_or_forbidden"))?;
-        let task = self.task_store().get_task(parent).await?
+        let task = self
+            .task_store()
+            .get_task(parent)
+            .await?
             .ok_or_else(|| anyhow!("subagent.not_found_or_forbidden"))?;
         let scope = zen_agent_ports::DelegationParent {
             task_id: task.task_id,
@@ -54,7 +64,9 @@ impl TaskAppRuntimePort for RuntimeArchitecture {
                 .map_err(|_| anyhow!("subagent.not_found_or_forbidden"))?,
             owner_id: zen_agent_domain::UserId::local_single_user().0,
         };
-        store.cancel_subagent(&scope, child, time::OffsetDateTime::now_utc()).await?;
+        store
+            .cancel_subagent(&scope, child, time::OffsetDateTime::now_utc())
+            .await?;
         Ok(())
     }
 
@@ -247,9 +259,9 @@ impl ApprovedToolContinuationRuntimePort for RuntimeArchitecture {
                 prompt_mode: crate::app::core_types::PromptExecutionMode::Normal,
                 initial_completion: None,
                 approval_source: replay.approval_source,
-                max_model_tool_turns: replay.remaining_model_steps.or(self
-                    .options()
-                    .max_model_tool_turns)
+                max_model_tool_turns: replay
+                    .remaining_model_steps
+                    .or(self.options().max_model_tool_turns)
                     .unwrap_or(crate::app::services::model_loop_control::MAX_MODEL_TOOL_TURNS),
                 context_planning_seed,
                 context_evidence_base,
@@ -420,16 +432,24 @@ impl ApprovedToolContinuationRunner for RuntimeArchitecture {
         &self,
         resolution: ApprovalResponseResolution,
     ) -> anyhow::Result<ApprovalResponseResult> {
-        if let Some(claim) = resolution.turn_context.as_ref().and_then(|turn| turn.interaction_claim()) {
+        if let Some(claim) = resolution
+            .turn_context
+            .as_ref()
+            .and_then(|turn| turn.interaction_claim())
+        {
             let scope = zen_agent_ports::ModelRouteScope {
                 session_id: Some(resolution.session_id.0.to_string()),
-                project_id: claim.checkpoint.project_id.map(|project| project.0.to_string()),
+                project_id: claim
+                    .checkpoint
+                    .project_id
+                    .map(|project| project.0.to_string()),
                 profile_id: claim.checkpoint.route.profile_id.clone(),
             };
             return zen_agent_ports::with_model_route_scope(
                 scope,
                 ApprovedToolContinuationService::continue_after_approved_tool(self, resolution),
-            ).await;
+            )
+            .await;
         }
         ApprovedToolContinuationService::continue_after_approved_tool(self, resolution).await
     }

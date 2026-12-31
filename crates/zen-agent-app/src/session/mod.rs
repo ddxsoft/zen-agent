@@ -11,14 +11,15 @@ pub mod snapshot;
 
 pub mod workflow {
     pub use zen_agent_context::workflow::{
-        bounded_frontier, compression, frontier, frontier_commit, replay,
-        replay_loader_contract, replay_projection, replay_window_loader,
+        bounded_frontier, compression, frontier, frontier_commit, replay, replay_loader_contract,
+        replay_projection, replay_window_loader,
     };
 
-    #[cfg(test)]
-    mod frontier_adapter_tests;
     pub(crate) mod calibration;
     pub mod context_pressure;
+    pub(crate) mod execution_todo;
+    #[cfg(test)]
+    mod frontier_adapter_tests;
     pub mod llm_compaction_breaker;
     pub mod llm_compaction_integration;
     pub mod prompt_execution;
@@ -30,7 +31,6 @@ pub mod workflow {
     pub mod skill_context;
     pub mod submit_prompt;
     pub(crate) mod tool_history;
-    pub mod turn_loop;
     pub(crate) mod turn_interaction;
-    pub(crate) mod execution_todo;
+    pub mod turn_loop;
 }

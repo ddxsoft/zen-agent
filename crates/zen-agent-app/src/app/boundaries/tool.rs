@@ -30,11 +30,26 @@ impl ModelToolCallRuntimePort for RuntimeArchitecture {
         approval_source: zen_agent_domain::ApprovalSource,
         remaining_model_steps: usize,
         unknown_or_invisible_reject_count: u32,
-    ) -> anyhow::Result<std::result::Result<crate::session::api::SubmitPromptResult, zen_agent_domain::ModelMessage>> {
+    ) -> anyhow::Result<
+        std::result::Result<
+            crate::session::api::SubmitPromptResult,
+            zen_agent_domain::ModelMessage,
+        >,
+    > {
         crate::session::workflow::turn_interaction::park(
-            self, self.repos.core.interactions.as_ref(), turn, session, task, batch.interactive_call(),
-            messages, next_sequence_no, approval_source, remaining_model_steps, unknown_or_invisible_reject_count,
-        ).await
+            self,
+            self.repos.core.interactions.as_ref(),
+            turn,
+            session,
+            task,
+            batch.interactive_call(),
+            messages,
+            next_sequence_no,
+            approval_source,
+            remaining_model_steps,
+            unknown_or_invisible_reject_count,
+        )
+        .await
     }
 
     async fn fail_model_tool_calls_task(
@@ -96,11 +111,16 @@ impl ModelToolCallRuntimePort for RuntimeArchitecture {
         calls: Vec<ModelToolCall>,
         visible_names: &[String],
     ) -> anyhow::Result<Vec<zen_agent_domain::ModelMessage>> {
-        let turn = self.turn_cancellations
+        let turn = self
+            .turn_cancellations
             .context(&session.session_id.0.to_string(), &task.turn_id)?
             .ok_or_else(|| anyhow::anyhow!("turn.context_not_found"))?;
-        anyhow::ensure!(turn.research_resume().is_none(), "subagent.not_found_or_forbidden");
-        self.execute_subagent_spawns(session, task, &turn, calls, visible_names).await
+        anyhow::ensure!(
+            turn.research_resume().is_none(),
+            "subagent.not_found_or_forbidden"
+        );
+        self.execute_subagent_spawns(session, task, &turn, calls, visible_names)
+            .await
     }
 
     async fn execute_model_requested_tool_call(
@@ -124,11 +144,20 @@ impl ModelToolCallRuntimePort for RuntimeArchitecture {
                 "subagent.not_found_or_forbidden"
             );
         }
-        if tool_call.tool_name.starts_with(zen_agent_domain::SUBAGENT_PARENT_TOOL_PREFIX) {
-            return self.execute_subagent_model_tool(
-                &session, executing_task, &turn_context, tool_call, next_sequence_no,
-                visible_tool_names.as_deref().unwrap_or_default(),
-            ).await;
+        if tool_call
+            .tool_name
+            .starts_with(zen_agent_domain::SUBAGENT_PARENT_TOOL_PREFIX)
+        {
+            return self
+                .execute_subagent_model_tool(
+                    &session,
+                    executing_task,
+                    &turn_context,
+                    tool_call,
+                    next_sequence_no,
+                    visible_tool_names.as_deref().unwrap_or_default(),
+                )
+                .await;
         }
         let fallback_task = executing_task.clone();
         let mut outcome = match self

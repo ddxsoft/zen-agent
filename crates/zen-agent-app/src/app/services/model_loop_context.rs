@@ -250,7 +250,8 @@ impl ModelLoopContextService {
             tool_output_projections,
             request_tools,
             Some(runtime.transcript_llm_projection_store()),
-            allow_auxiliary_model_calls.then(|| runtime.transcript_llm_summarizer(session.owner_id)),
+            allow_auxiliary_model_calls
+                .then(|| runtime.transcript_llm_summarizer(session.owner_id)),
             runtime.transcript_llm_breaker_policy(),
             runtime.transcript_llm_provider_label(),
             runtime.transcript_llm_model_label(&reduction_policy),
