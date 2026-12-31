@@ -336,6 +336,11 @@ pub struct LlmCompactionAttemptRecord {
 }
 
 impl LlmCompactionAttemptRecord {
+    /// Optional telemetry labels must be checked before they enter a record.
+    pub fn accepts_label(value: &str) -> bool {
+        validate_attempt_label("label", Some(value)).is_ok()
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         session_id: SessionId,

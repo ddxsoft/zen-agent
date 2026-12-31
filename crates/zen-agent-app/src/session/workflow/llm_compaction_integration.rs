@@ -23,6 +23,11 @@ use crate::session::workflow::llm_compaction_breaker::{
 
 #[async_trait]
 pub trait LlmCompactionSummarizer: Send + Sync {
+    /// Preflight the request before taking a half-open probe or recording an attempt.
+    fn context_window_units(&self) -> Option<u32> {
+        None
+    }
+
     async fn summarize(
         &self,
         request: CompactionSummarizerRequest,
@@ -102,6 +107,10 @@ impl OwnedChatModelLlmCompactionSummarizer {
 
 #[async_trait]
 impl LlmCompactionSummarizer for OwnedChatModelLlmCompactionSummarizer {
+    fn context_window_units(&self) -> Option<u32> {
+        self.chat_model.primary_route().max_context_units
+    }
+
     async fn summarize(
         &self,
         request: CompactionSummarizerRequest,
@@ -119,12 +128,12 @@ impl LlmCompactionSummarizer for OwnedChatModelLlmCompactionSummarizer {
 // the entire auxiliary request, including the wrapper and protocol reserve.
 fn summary_request(
     request: &CompactionSummarizerRequest,
+    window: Option<u32>,
 ) -> Result<(zen_agent_domain::ChatCompletionRequest, u32)> {
     let source = request.source_summaries.join("\n");
     let estimator = CharFallbackContextUnitEstimator;
     anyhow::ensure!(
-        estimator.estimate_text(&source) <= request.max_input_units
-            && !crate::session::workflow::frontier::contains_secret_like(&source),
+        estimator.estimate_text(&source) <= request.max_input_units,
         "compaction.source_rejected"
     );
     let prompt = format!(
@@ -137,6 +146,11 @@ fn summary_request(
         request.max_output_units,
         request.model_label.as_deref().unwrap_or("unspecified"),
         source
+    );
+    // Retention rules, dropped-item rules and the model label are also dynamic.
+    anyhow::ensure!(
+        !crate::session::workflow::frontier::contains_secret_like(&prompt),
+        "compaction.source_rejected"
     );
     let chat = zen_agent_domain::ChatCompletionRequest {
         messages: vec![
@@ -155,25 +169,28 @@ fn summary_request(
         ) || units <= request.max_input_units,
         "compaction.input_budget"
     );
+    anyhow::ensure!(
+        window.is_none_or(
+            |max| u64::from(units) + u64::from(request.max_output_units) <= u64::from(max)
+        ),
+        "compaction.route_budget"
+    );
     Ok((chat, units))
 }
 
 #[async_trait]
 impl LlmCompactionSummarizer for ChatModelLlmCompactionSummarizer<'_> {
+    fn context_window_units(&self) -> Option<u32> {
+        self.chat_model.primary_route().max_context_units
+    }
+
     async fn summarize(
         &self,
         request: CompactionSummarizerRequest,
     ) -> Result<CompactionSummarizerResult> {
         request.validate()?;
-        let (chat, estimated_input) = summary_request(&request)?;
         let route = self.chat_model.primary_route();
-        anyhow::ensure!(
-            route.max_context_units.is_none_or(|window| {
-                u64::from(estimated_input) + u64::from(request.max_output_units)
-                    <= u64::from(window)
-            }),
-            "compaction.route_budget"
-        );
+        let (chat, estimated_input) = summary_request(&request, route.max_context_units)?;
         let id = uuid::Uuid::new_v4().to_string();
         let mut attempt = zen_agent_ports::ModelAttemptContext::for_route(
             &id,
@@ -241,16 +258,39 @@ impl LlmCompactionSummarizer for ChatModelLlmCompactionSummarizer<'_> {
             result.validate(limit)
         };
         if let Err(failure) = validation {
-            result = fallback_result(
-                &request,
-                input_units,
-                failure.as_str(),
-                Some(failure),
+            reject_output(
+                &mut result,
+                failure,
                 deterministic_compaction_summary(&request)?.summary_text,
             );
         }
         Ok(result)
     }
+}
+
+// Rejecting generated text does not erase the provider usage or route binding.
+fn reject_output(
+    result: &mut CompactionSummarizerResult,
+    failure: LlmCompactionValidationFailure,
+    replacement: String,
+) {
+    result.mode = LlmCompactionMode::Fallback;
+    result.attempt_state = LlmCompactionAttemptState::FellBack;
+    result.summary_text = replacement;
+    result.requested_tool_call = false;
+    let failure = result.validation_failure.get_or_insert(failure);
+    result.fallback_reason = Some(failure.as_str().to_owned());
+    // The existing evidence format only represents non-expanding output.
+    if result.output_units > result.input_units {
+        result.output_units = 0;
+    }
+}
+
+fn safe_attempt_label(label: Option<String>) -> Option<String> {
+    label.filter(|text| {
+        LlmCompactionAttemptRecord::accepts_label(text)
+            && !crate::session::workflow::frontier::contains_secret_like(text)
+    })
 }
 
 pub struct ApplyLlmCompactionInput<'a> {
@@ -296,7 +336,9 @@ where
     {
         return Ok(deterministic_output(input.deterministic_summary_text));
     }
-    let Ok((_, estimated_input)) = summary_request(&input.summarizer_request) else {
+    let Ok((_, estimated_input)) =
+        summary_request(&input.summarizer_request, summarizer.context_window_units())
+    else {
         return Ok(deterministic_output(input.deterministic_summary_text));
     };
 
@@ -325,26 +367,21 @@ where
         });
     }
 
-    let result = match summarizer.summarize(input.summarizer_request.clone()).await {
+    let mut result = match summarizer.summarize(input.summarizer_request.clone()).await {
         Ok(result) => result,
         Err(_) => fallback_result(
             &input.summarizer_request,
             estimated_input,
-            "provider_unavailable",
-            None,
             input.deterministic_summary_text.clone(),
         ),
     };
-    let result = match result.validate(input.summarizer_request.max_output_units) {
-        Ok(()) => result,
-        Err(failure) => fallback_result(
-            &input.summarizer_request,
-            estimated_input,
-            failure.as_str(),
-            Some(failure),
-            input.deterministic_summary_text.clone(),
-        ),
-    };
+    let limit = input
+        .summarizer_request
+        .max_output_units
+        .min(result.input_units);
+    if let Err(failure) = result.validate(limit) {
+        reject_output(&mut result, failure, input.deterministic_summary_text);
+    }
 
     let breaker_reason = if result.fallback_reason.as_deref() == Some("provider_unavailable") {
         Some(LlmCompactionBreakerReason::ProviderUnavailable)
@@ -355,8 +392,8 @@ where
         input.session_id,
         input.decision_layer,
         result.mode,
-        result.provider_label.clone().or(input.provider_label),
-        result.model_label.clone().or(input.model_label),
+        safe_attempt_label(result.provider_label.or(input.provider_label)),
+        safe_attempt_label(result.model_label.or(input.model_label)),
         result.input_units,
         result.output_units,
         result.attempt_state,
@@ -393,8 +430,6 @@ fn deterministic_output(summary_text: String) -> ApplyLlmCompactionOutput {
 fn fallback_result(
     request: &CompactionSummarizerRequest,
     input_units: u32,
-    fallback_reason: &str,
-    validation_failure: Option<LlmCompactionValidationFailure>,
     deterministic_summary_text: String,
 ) -> CompactionSummarizerResult {
     CompactionSummarizerResult {
@@ -402,94 +437,14 @@ fn fallback_result(
         attempt_state: LlmCompactionAttemptState::FellBack,
         summary_text: deterministic_summary_text,
         input_units,
-        // No model-generated text survived validation.
+        // Provider failure without usable output or usage.
         output_units: 0,
         provider_label: request.provider_label.clone(),
         model_label: request.model_label.clone(),
-        fallback_reason: Some(fallback_reason.to_owned()),
-        validation_failure,
+        fallback_reason: Some("provider_unavailable".to_owned()),
+        validation_failure: None,
         retained_fact_count: request.source_summaries.len(),
         dropped_noise_count: 0,
         requested_tool_call: false,
-    }
-}
-
-#[cfg(test)]
-mod provider_accounting {
-    use super::*;
-    use std::sync::atomic::{AtomicU32, Ordering};
-    use zen_agent_domain::{
-        ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult, ModelMessage, UserId,
-    };
-    use zen_agent_ports::{ChatCompletionWithUsage, ModelAttemptContext, NormalizedProviderUsage};
-
-    #[derive(Default)]
-    struct Model {
-        cap: AtomicU32,
-    }
-
-    #[async_trait]
-    impl ChatModelPort for Model {
-        fn supports_bounded_attempts(&self) -> bool {
-            true
-        }
-
-        async fn complete(&self, _: ChatCompletionRequest) -> Result<ChatCompletionResult> {
-            anyhow::bail!("missing output limit")
-        }
-
-        async fn complete_bounded_attempt(
-            &self,
-            request: ChatCompletionRequest,
-            attempt: &ModelAttemptContext,
-            max_output_tokens: u32,
-        ) -> Result<ChatCompletionWithUsage> {
-            assert_eq!(attempt.token_owner, Some(UserId::local_single_user()));
-            assert!(request.tools.is_empty());
-            assert_eq!(self.cap.swap(max_output_tokens, Ordering::SeqCst), 0);
-            Ok(ChatCompletionWithUsage {
-                completion: ChatCompletionResult {
-                    outcome: ChatCompletionOutcome::FinalAssistantMessage {
-                        assistant_message: ModelMessage::assistant("retained"),
-                    },
-                },
-                usage: Some(NormalizedProviderUsage {
-                    input_tokens: Some(243),
-                    output_tokens: Some(3),
-                    total_tokens: Some(246),
-                }),
-            })
-        }
-    }
-
-    #[tokio::test]
-    async fn auxiliary_summary_honors_limits_and_uses_provider_accounting() -> Result<()> {
-        let model = Arc::new(Model::default());
-        let summarizer = OwnedChatModelLlmCompactionSummarizer::for_owner(
-            model.clone(),
-            UserId::local_single_user(),
-        );
-        let mut request = CompactionSummarizerRequest {
-            layer: CompressionLayer::ReactiveRetryCompaction,
-            source_sequence_start: 1,
-            source_sequence_end: 2,
-            source_summaries: vec!["earlier event".into()],
-            retention_policy: "keep task".into(),
-            dropped_policy: "omit noise".into(),
-            max_input_units: 64,
-            max_output_units: 32,
-            provider_label: None,
-            model_label: None,
-        };
-
-        assert!(summarizer.summarize(request.clone()).await.is_err());
-        assert_eq!(model.cap.load(Ordering::SeqCst), 0);
-        request.max_input_units = 1024;
-        let result = summarizer.summarize(request).await?;
-        assert_eq!(model.cap.load(Ordering::SeqCst), 32);
-        assert_eq!((result.input_units, result.output_units), (243, 3));
-        assert_eq!(result.provider_label.as_deref(), Some("configured"));
-        assert_eq!(result.summary_text, "retained");
-        Ok(())
     }
 }

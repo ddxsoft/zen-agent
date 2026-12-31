@@ -2725,3 +2725,182 @@ fn reduction_recheck_compares_percent_to_percent() {
     assert!(source.contains("utilization_percent(state.current_estimated_input_units, max_units)"));
     assert!(source.contains("< input.policy.compaction_trigger_percent"));
 }
+
+mod provider_accounting {
+    use super::*;
+    use std::sync::atomic::{AtomicU32, Ordering};
+    use zen_agent_app::{
+        ApplyLlmCompactionInput, CompactionSummarizerRequest, LlmCompactionSummarizer,
+        OwnedChatModelLlmCompactionSummarizer,
+    };
+    use zen_agent_domain::{LlmCompactionValidationFailure, UserId};
+    use zen_agent_ports::{ChatCompletionWithUsage, ModelAttemptContext, NormalizedProviderUsage};
+
+    #[derive(Default)]
+    struct Model {
+        cap: AtomicU32,
+        window: Option<u32>,
+        model: Option<&'static str>,
+        answer: Option<&'static str>,
+    }
+
+    #[async_trait]
+    impl ChatModelPort for Model {
+        fn max_context_units(&self) -> Option<u32> {
+            self.window
+        }
+
+        fn model_label(&self) -> String {
+            self.model.unwrap_or("configured").into()
+        }
+
+        fn supports_bounded_attempts(&self) -> bool {
+            true
+        }
+
+        async fn complete(&self, _: ChatCompletionRequest) -> Result<ChatCompletionResult> {
+            anyhow::bail!("missing output limit")
+        }
+
+        async fn complete_bounded_attempt(
+            &self,
+            request: ChatCompletionRequest,
+            attempt: &ModelAttemptContext,
+            max_output_tokens: u32,
+        ) -> Result<ChatCompletionWithUsage> {
+            assert_eq!(attempt.token_owner, Some(UserId::local_single_user()));
+            assert!(request.tools.is_empty());
+            assert_eq!(self.cap.swap(max_output_tokens, Ordering::SeqCst), 0);
+            Ok(ChatCompletionWithUsage {
+                completion: ChatCompletionResult {
+                    outcome: ChatCompletionOutcome::FinalAssistantMessage {
+                        assistant_message: ModelMessage::assistant(
+                            self.answer.unwrap_or("retained"),
+                        ),
+                    },
+                },
+                usage: Some(NormalizedProviderUsage {
+                    input_tokens: Some(243),
+                    output_tokens: Some(3),
+                    total_tokens: Some(246),
+                }),
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn auxiliary_summary_honors_limits_and_uses_provider_accounting() -> Result<()> {
+        let model = Arc::new(Model::default());
+        let summarizer = OwnedChatModelLlmCompactionSummarizer::for_owner(
+            model.clone(),
+            UserId::local_single_user(),
+        );
+        let mut request = CompactionSummarizerRequest {
+            layer: CompressionLayer::ReactiveRetryCompaction,
+            source_sequence_start: 1,
+            source_sequence_end: 2,
+            source_summaries: vec!["earlier event".into()],
+            retention_policy: "keep task".into(),
+            dropped_policy: "omit noise".into(),
+            max_input_units: 64,
+            max_output_units: 32,
+            provider_label: None,
+            model_label: None,
+        };
+
+        assert!(summarizer.summarize(request.clone()).await.is_err());
+        assert_eq!(model.cap.load(Ordering::SeqCst), 0);
+        request.max_input_units = 1024;
+        let result = summarizer.summarize(request).await?;
+        assert_eq!(model.cap.load(Ordering::SeqCst), 32);
+        assert_eq!((result.input_units, result.output_units), (243, 3));
+        assert_eq!(result.provider_label.as_deref(), Some("configured"));
+        assert_eq!(result.summary_text, "retained");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn auxiliary_preflight_and_rejection_account_for_sent_requests_only() -> Result<()> {
+        let store = SqliteRuntimeStateStore::connect("sqlite::memory:").await?;
+        let policy = LlmCompactionPolicy {
+            enabled: true,
+            mode: LlmCompactionMode::LlmAssisted,
+            ..Default::default()
+        };
+        let mut evidence = Vec::new();
+        for (window, retention, model, answer) in [
+            (Some(128), "keep", "small", "unused"),
+            (None, "password=fixture", "private", "unused"),
+            (None, "keep", "bound", "api_key=fixture"),
+            (None, "keep", "task-runner", "retained"),
+        ] {
+            let id = SessionId(Uuid::new_v4());
+            create_session_for_compaction_test(&store, id.clone()).await?;
+            let provider = Arc::new(Model {
+                window,
+                model: Some(model),
+                answer: Some(answer),
+                ..Default::default()
+            });
+            let summarizer = OwnedChatModelLlmCompactionSummarizer::for_owner(
+                provider.clone(),
+                UserId::local_single_user(),
+            );
+            let mut request = summarizer_request_for_test();
+            request.retention_policy = retention.into();
+            request.model_label = None;
+            request.max_output_units = 32;
+            let output = zen_agent_app::apply_llm_compaction_summary_for_test(
+                &store,
+                &summarizer,
+                ApplyLlmCompactionInput {
+                    session_id: id.clone(),
+                    decision_layer: request.layer,
+                    checkpoint_id: None,
+                    deterministic_summary_text: "local".into(),
+                    summarizer_request: request,
+                    policy: &policy,
+                    breaker_policy: &LlmCompactionBreakerPolicy::default(),
+                    provider_label: None,
+                    model_label: None,
+                    now: OffsetDateTime::now_utc(),
+                },
+            )
+            .await;
+            let attempt = store.get_latest_llm_compaction_attempt(&id).await?;
+            evidence.push((
+                output.is_ok(),
+                provider.cap.load(Ordering::SeqCst),
+                store.get_llm_compaction_breaker(&id).await?.is_some(),
+                attempt.map(|a| {
+                    (
+                        a.input_units,
+                        a.output_units,
+                        a.model_label,
+                        a.validation_failure,
+                    )
+                }),
+            ));
+        }
+        assert_eq!(
+            evidence,
+            [
+                (true, 0, false, None),
+                (true, 0, false, None),
+                (
+                    true,
+                    32,
+                    true,
+                    Some((
+                        243,
+                        3,
+                        Some("bound".into()),
+                        Some(LlmCompactionValidationFailure::UnsafeSecretLikeOutput)
+                    ))
+                ),
+                (true, 32, true, Some((243, 3, None, None))),
+            ]
+        );
+        Ok(())
+    }
+}
