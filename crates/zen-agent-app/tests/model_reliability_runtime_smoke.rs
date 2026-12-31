@@ -481,6 +481,7 @@ struct FallbackScriptModel {
     fallback_tool_capabilities: Vec<bool>,
     fallback_succeeds: bool,
     fallback_max_context_units: Option<u32>,
+    compact_first: bool,
 }
 
 impl FallbackScriptModel {
@@ -490,6 +491,7 @@ impl FallbackScriptModel {
             fallback_tool_capabilities: vec![fallback_supports_tools],
             fallback_succeeds: true,
             fallback_max_context_units: None,
+            compact_first: false,
         }
     }
 
@@ -516,6 +518,9 @@ impl ChatModelPort for FallbackScriptModel {
             .lock()
             .expect("attempts lock")
             .push(attempt.clone());
+        if self.compact_first && attempt.identity.attempt_no == 1 {
+            return Err(NormalizedProviderError::prompt_too_long("primary overflow").into());
+        }
         if attempt.fallback_route_index.is_some() && self.fallback_succeeds {
             return Ok(ChatCompletionResult {
                 outcome: ChatCompletionOutcome::FinalAssistantMessage {
@@ -531,13 +536,17 @@ impl ChatModelPort for FallbackScriptModel {
     }
 
     fn capability_metadata(&self) -> ChatModelCapabilityMetadata {
-        RetryScriptModel::default().capability_metadata()
+        let mut metadata = RetryScriptModel::default().capability_metadata();
+        if self.compact_first {
+            metadata.max_context_units = Some(8_000);
+        }
+        metadata
     }
 
     fn reliability_policy(&self) -> ModelReliabilityPolicy {
         ModelReliabilityPolicy {
             transient_recovery_enabled: true,
-            max_attempts_per_provider: 3,
+            max_attempts_per_provider: if self.compact_first { 2 } else { 3 },
             max_total_attempts: 5,
             base_delay_ms: 0,
             max_delay_ms: 0,
@@ -1056,6 +1065,38 @@ async fn retry_sequence_is_identical_after_a_successful_tool_result() -> Result<
     assert!(observed[1..]
         .windows(2)
         .all(|pair| pair[0].identity.model_call_id == pair[1].identity.model_call_id));
+    Ok(())
+}
+
+#[tokio::test]
+async fn invalid_fallback_after_compacted_retry_records_guard_and_fails_task() -> Result<()> {
+    let mut model = FallbackScriptModel::new(true);
+    model.compact_first = true;
+    model.fallback_max_context_units = Some(1_024);
+    let attempts = model.attempts.clone();
+    let (service, id) = retry_history::start(model).await?;
+    service
+        .session()
+        .submit_prompt(id.clone(), "continue".to_owned())
+        .await
+        .expect_err("fallback has no input capacity");
+    assert_eq!(attempts.lock().expect("attempts lock").len(), 2);
+    let events = service.session().list_runtime_events_after(id, 0).await?;
+    assert!(events.iter().any(|event| {
+        event.event_kind == "ReactiveRetryAttemptRecorded"
+            && event.payload_json.contains(r#""result_state":"failed""#)
+    }));
+    assert!(events.iter().any(|event| {
+        event.event_kind == "ContextFinalGuardEvaluated"
+            && event.payload_json.contains("fallback-model-0")
+            && event.payload_json.contains("envelope_invalid")
+            && event.payload_json.contains(r#""provider_call_allowed":false"#)
+    }));
+    assert!(events.iter().any(|event| {
+        event.event_kind == "TaskStateChanged"
+            && event.payload_json.contains(r#""to_state":"FAILED""#)
+            && event.payload_json.contains("envelope_invalid")
+    }));
     Ok(())
 }
 

@@ -86,10 +86,55 @@ pub(crate) struct AcceptedModelAttempt {
     pub tool_name_projection: ToolNameProjectionSnapshot,
 }
 
-struct ReducedAttempt {
-    prepared: PreparedProviderAttempt,
-    calibration: ResolvedAttemptCalibration,
-    fingerprint: Option<String>,
+enum ReducedAttempt {
+    SameRoute {
+        prepared: PreparedProviderAttempt,
+        calibration: ResolvedAttemptCalibration,
+        fingerprint: Option<String>,
+    },
+    Fallback(PreparedProviderAttempt),
+}
+
+impl ReducedAttempt {
+    async fn prepare<R: ModelCompletionRetryRuntimePort + ?Sized>(
+        self,
+        runtime: &R,
+        input: &ModelCompletionRetryInput,
+        attempt: &mut ModelAttemptContext,
+    ) -> Result<(PreparedProviderAttempt, ResolvedAttemptCalibration)> {
+        match self {
+            Self::SameRoute {
+                prepared,
+                calibration,
+                fingerprint,
+            } => {
+                attempt.approved_route_fingerprint = fingerprint;
+                Ok((prepared, calibration))
+            }
+            Self::Fallback(mut prepared) => {
+                // Resolve the new route against the reduced request only. All
+                // failures go through the new attempt's preparation handler.
+                prepared.envelope = resolve_provider_request_envelope(
+                    &input.context_planning_seed,
+                    &attempt.route,
+                    &prepared.request,
+                    &CharFallbackContextUnitEstimator,
+                )
+                .map_err(|_| ProviderAttemptPreparationError::Envelope)?;
+                let calibration = runtime
+                    .resolve_attempt_calibration(
+                        &input.session.workspace_id,
+                        &attempt.route,
+                        prepared.estimate.estimator_revision,
+                    )
+                    .await;
+                attempt.approved_route_fingerprint =
+                    runtime.delegated_route_fingerprint(attempt.fallback_route_index)?;
+                prepared.remeasure(calibration.attempt);
+                Ok((prepared, calibration))
+            }
+        }
+    }
 }
 
 fn accepts_result(active: &ModelAttemptIdentity, returned: &ModelAttemptIdentity) -> bool {
@@ -290,8 +335,7 @@ impl ModelCompletionReliabilityService {
             input.turn_context.checkpoint()?;
             let mut attempt = state.next_attempt(&input, &route);
             let preparation = if let Some(reduced) = reduced_attempt.take() {
-                attempt.approved_route_fingerprint = reduced.fingerprint;
-                Ok((reduced.prepared, reduced.calibration))
+                reduced.prepare(runtime, &input, &mut attempt).await
             } else {
                 let calibration = runtime
                     .resolve_attempt_calibration(
@@ -601,7 +645,7 @@ impl ModelCompletionReliabilityService {
                                 if measurement.payload.result_state == "prepared" {
                                     state.prompt_compaction_used = true;
                                     pending_compaction = Some(measurement);
-                                    reduced_attempt = Some(ReducedAttempt {
+                                    reduced_attempt = Some(ReducedAttempt::SameRoute {
                                         prepared,
                                         calibration,
                                         fingerprint: attempt.approved_route_fingerprint,
@@ -628,7 +672,7 @@ impl ModelCompletionReliabilityService {
                         RecoveryDisposition::RetrySameProvider
                         | RecoveryDisposition::RebuildThenRetry => {
                             if state.prompt_compaction_used {
-                                reduced_attempt = Some(ReducedAttempt {
+                                reduced_attempt = Some(ReducedAttempt::SameRoute {
                                     prepared,
                                     calibration,
                                     fingerprint: attempt.approved_route_fingerprint.clone(),
@@ -706,29 +750,7 @@ impl ModelCompletionReliabilityService {
                                 return Err(error);
                             };
                             if state.prompt_compaction_used {
-                                // A transient failure can still select a fallback. Its
-                                // limits change, but discarded history must stay out.
-                                let calibration = runtime
-                                    .resolve_attempt_calibration(
-                                        &input.session.workspace_id,
-                                        selected_route,
-                                        prepared.estimate.estimator_revision,
-                                    )
-                                    .await;
-                                prepared.envelope = resolve_provider_request_envelope(
-                                    &input.context_planning_seed,
-                                    selected_route,
-                                    &prepared.request,
-                                    &CharFallbackContextUnitEstimator,
-                                )
-                                .map_err(|_| ProviderAttemptPreparationError::Envelope)?;
-                                prepared.remeasure(calibration.attempt);
-                                reduced_attempt = Some(ReducedAttempt {
-                                    prepared,
-                                    calibration,
-                                    fingerprint: runtime
-                                        .delegated_route_fingerprint(Some(selected_index))?,
-                                });
+                                reduced_attempt = Some(ReducedAttempt::Fallback(prepared));
                             }
                             Self::record_model_fallback_selected(
                                 runtime,
