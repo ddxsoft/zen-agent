@@ -32,6 +32,10 @@ async fn write_fixture(path: &Path) -> Result<()> {
         sqlx::query(statement).execute(&pool).await?;
     }
     pool.close().await;
+    // Follow personal service startup before testing the approval migration itself.
+    let prepared =
+        super::super::SqliteRuntimeStateStore::prepare_session_ownership(path, true).await?;
+    assert_eq!(prepared, 1);
     Ok(())
 }
 
@@ -202,5 +206,87 @@ async fn resume_promotes_only_a_valid_temporary_marker() -> Result<()> {
     std::fs::write(&temporary, serde_json::to_vec(&marker)?)?;
     assert!(migrate_approval_authority_v0200(&configured).await.is_err());
     assert!(temporary.is_file());
+    Ok(())
+}
+
+#[tokio::test]
+async fn staged_database_closes_even_when_the_last_commit_is_still_returning() -> Result<()> {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+    use tokio::sync::Notify;
+
+    let temp = TempDir::new()?;
+    let database = temp.path().join(super::DATABASE_FILE);
+    let options = SqliteConnectOptions::from_str(&sqlite_url(&database))?
+        .create_if_missing(true)
+        .journal_mode(sqlx::sqlite::SqliteJournalMode::Wal);
+    let armed = Arc::new(AtomicBool::new(false));
+    let entered = Arc::new(Notify::new());
+    let resume = Arc::new(Notify::new());
+    let pool = SqlitePoolOptions::new()
+        .max_connections(1)
+        .after_release({
+            let armed = armed.clone();
+            let entered = entered.clone();
+            let resume = resume.clone();
+            move |_, _| {
+                let pause = armed.swap(false, Ordering::SeqCst);
+                let entered = entered.clone();
+                let resume = resume.clone();
+                Box::pin(async move {
+                    if pause {
+                        entered.notify_one();
+                        resume.notified().await;
+                    }
+                    Ok(true)
+                })
+            }
+        })
+        .connect_with(options)
+        .await?;
+    let mut tx = pool.begin().await?;
+    sqlx::query("CREATE TABLE committed(value INTEGER); INSERT INTO committed VALUES(42)")
+        .execute(&mut *tx)
+        .await?;
+    armed.store(true, Ordering::SeqCst);
+    tx.commit().await?;
+    tokio::time::timeout(std::time::Duration::from_secs(5), entered.notified()).await?;
+    assert!(std::fs::metadata(sibling(&database, "-wal"))?.len() > 0);
+
+    // Poll shutdown first, with the sole connection midway through SQLx's return path.
+    let (closed, ()) = tokio::join!(
+        biased;
+        super::close_migration_pool(&pool),
+        async { resume.notify_one() },
+    );
+    closed?;
+    super::ensure_no_live_sidecars(&database)?;
+    assert_eq!(pool.size(), 0);
+    let reader = SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect_with(
+            SqliteConnectOptions::from_str(&sqlite_url(&database))?
+                .read_only(true)
+                .immutable(true),
+        )
+        .await?;
+    let value: i64 = sqlx::query_scalar("SELECT value FROM committed")
+        .fetch_one(&reader)
+        .await?;
+    reader.close().await;
+    assert_eq!(value, 42);
+    Ok(())
+}
+
+#[test]
+fn migration_never_discards_nonempty_sqlite_sidecars() -> Result<()> {
+    for suffix in ["-wal", "-shm"] {
+        let temp = TempDir::new()?;
+        let database = temp.path().join(super::DATABASE_FILE);
+        let sidecar = sibling(&database, suffix);
+        std::fs::write(&sidecar, b"uncheckpointed")?;
+        assert!(super::ensure_no_live_sidecars(&database).is_err());
+        assert_eq!(std::fs::read(&sidecar)?, b"uncheckpointed");
+    }
     Ok(())
 }

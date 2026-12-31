@@ -329,8 +329,7 @@ async fn migrate_staged_database(path: &Path) -> Result<()> {
         .bind(&now).bind(&now).execute(&mut *transaction).await?;
     initialize_authority_epoch(&mut transaction, &now).await?;
     transaction.commit().await?;
-    pool.close().await;
-    Ok(())
+    close_migration_pool(&pool).await
 }
 
 async fn initialize_authority_epoch(
@@ -357,7 +356,7 @@ async fn install_fresh(layout: &Layout) -> Result<()> {
         let mut transaction = pool.begin().await?;
         initialize_authority_epoch(&mut transaction, &now).await?;
         transaction.commit().await?;
-        pool.close().await;
+        close_migration_pool(&pool).await?;
         ensure_no_live_sidecars(&database)?;
         write_epoch(&layout.fresh_stage_dir.join(EPOCH_FILE))?;
         fs::rename(&layout.fresh_stage_dir, &layout.source)
@@ -452,7 +451,7 @@ pub async fn create_v0192_deauthorized_rollback_copy(
         sqlx::query("UPDATE approval_requests SET approval_state='DENIED', resolution_note='v0200_legacy_inactive', resolved_at=COALESCE(resolved_at, ?), updated_at=?, mcp_mutation=0, mcp_approval_binding_digest=NULL, mcp_approval_expires_at=NULL, mcp_approval_consumed_at=NULL WHERE approval_state IN ('PENDING','APPROVED') OR mcp_mutation != 0 OR mcp_approval_binding_digest IS NOT NULL OR mcp_approval_expires_at IS NOT NULL")
             .bind(&now).bind(&now).execute(&mut *transaction).await?;
         transaction.commit().await?;
-        pool.close().await;
+        close_migration_pool(&pool).await?;
         integrity_check(destination, true).await?;
         ensure_no_live_sidecars(destination)
     }.await;
@@ -659,6 +658,15 @@ fn outcome(
     }
 }
 
+// These migration pools own exactly one connection. SQLx may still be returning it
+// asynchronously after commit. Reacquire it and wait for the SQLite worker to exit
+// before checking WAL files, copying the database or publishing a new fence.
+async fn close_migration_pool(pool: &SqlitePool) -> Result<()> {
+    pool.acquire().await?.close().await?;
+    pool.close().await;
+    Ok(())
+}
+
 async fn writable_pool(path: &Path) -> Result<SqlitePool> {
     let options = SqliteConnectOptions::from_str(&sqlite_url(path))?
         .create_if_missing(true)
@@ -698,8 +706,7 @@ async fn checkpoint_closed_database(path: &Path) -> Result<()> {
     sqlx::query("PRAGMA wal_checkpoint(TRUNCATE)")
         .execute(&pool)
         .await?;
-    pool.close().await;
-    Ok(())
+    close_migration_pool(&pool).await
 }
 
 async fn integrity_check(path: &Path, read_only: bool) -> Result<()> {
@@ -718,7 +725,7 @@ async fn integrity_check_with_options(path: &Path, read_only: bool, immutable: b
     let result: String = sqlx::query_scalar("PRAGMA integrity_check")
         .fetch_one(&pool)
         .await?;
-    pool.close().await;
+    close_migration_pool(&pool).await?;
     if result != "ok" {
         bail!("SQLite integrity_check failed: {result}");
     }
