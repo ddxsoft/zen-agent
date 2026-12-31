@@ -15,8 +15,13 @@ use zen_agent_ports::WorkspaceOutputApplyPort;
 
 use crate::sandbox::docker::{DockerOutputCandidate, DockerServiceRootPolicy, DockerSnapshotStore};
 
-#[cfg(unix)]
+#[cfg(test)]
+mod tests;
+// openat2, renameat2 and statx mount identities belong to the Linux broker.
+#[cfg(target_os = "linux")]
 mod unix;
+#[cfg(any(test, not(any(target_os = "linux", windows))))]
+mod unsupported;
 #[cfg(windows)]
 mod windows;
 
@@ -490,7 +495,9 @@ fn changed() -> SandboxRuntimeError {
     error(SandboxErrorCode::ResourceIdentityChanged)
 }
 
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 use unix as platform;
+#[cfg(not(any(target_os = "linux", windows)))]
+use unsupported as platform;
 #[cfg(windows)]
 use windows as platform;
