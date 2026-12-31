@@ -12,7 +12,10 @@ use zen_agent_ports::{TaskDelegationPlanStorePort, TaskGraphStorePort, TaskStore
 use crate::{
     app::{
         core_types::{ApprovalResponseResolution, ApprovalResponseResolutionInput},
-        services::{task::TaskService, tool::ToolService},
+        services::{
+            task::{PreparedApproval, TaskService},
+            tool::ToolService,
+        },
     },
     session::api::TrustedIngressContext,
     task::{
@@ -66,10 +69,10 @@ pub(crate) trait TaskTerminalObserver: Send + Sync + OwnedTerminalObserver {
     ) -> Result<()>;
 }
 
-// Once a policy decision is durable, the turn owns its completion. Dropping
-// the response waiter detaches the join handle. Explicit turn cancellation
-// still reaches the same execution context at every checkpoint.
-async fn finish_accepted_approval(
+// Transfer the authorized policy response before the first durable decision.
+// Dropping its waiter detaches this job, including the event append and
+// consumption. Explicit turn cancellation still reaches the same context.
+async fn run_policy_approval(
     completion: impl std::future::Future<Output = Result<ApprovalResponseResult>> + Send + 'static,
 ) -> Result<ApprovalResponseResult> {
     let route = zen_agent_ports::current_model_route_scope();
@@ -115,6 +118,8 @@ async fn complete_without_tool(
 
 #[async_trait]
 pub(crate) trait TaskAppRuntimePort: Sync {
+    fn approval_turns(&self) -> &crate::session::cancellation::TurnCancellationRegistry;
+
     async fn cancel_local_graph_subagent(&self, parent: &TaskId, child: &TaskId) -> Result<()>;
 
     #[allow(clippy::too_many_arguments)]
@@ -163,7 +168,7 @@ pub(crate) trait TaskAppRuntimePort: Sync {
     async fn resolve_approval_response(
         &self,
         input: ApprovalResponseResolutionInput,
-    ) -> Result<ApprovalResponseResolution>;
+    ) -> Result<PreparedApproval>;
 }
 
 #[async_trait]
@@ -497,10 +502,14 @@ where
         task_id: String,
         note: String,
     ) -> Result<TaskRuntimeSnapshot> {
-        self.task.cancel_task_for_owner(owner, task_id, note).await
+        self.task
+            .cancel_task_scoped(self.runtime.approval_turns(), Some(owner), task_id, note)
+            .await
     }
     pub async fn cancel_task(&self, task_id: String, note: String) -> Result<TaskRuntimeSnapshot> {
-        self.task.cancel_task(task_id, note).await
+        self.task
+            .cancel_task_scoped(self.runtime.approval_turns(), None, task_id, note)
+            .await
     }
 
     pub async fn respond_approval(
@@ -543,7 +552,7 @@ where
         options: RespondApprovalOptions,
         ingress: crate::TrustedIngressContext,
     ) -> Result<ApprovalResponseResult> {
-        let resolution = self
+        let prepared = self
             .runtime
             .resolve_approval_response(ApprovalResponseResolutionInput {
                 expected_updated_at: options.expected_updated_at,
@@ -560,6 +569,31 @@ where
             })
             .await?;
 
+        if prepared.is_policy_tool() {
+            let task = self.task.clone();
+            let runner = self.approved_tool_continuation_runner.owned_runner();
+            let observer = self.terminal_observer.owned_observer();
+            return run_policy_approval(async move {
+                Self::complete_approval(&task, runner.as_ref(), observer.as_ref(), prepared).await
+            })
+            .await;
+        }
+        Self::complete_approval(
+            self.task,
+            self.approved_tool_continuation_runner,
+            self.terminal_observer,
+            prepared,
+        )
+        .await
+    }
+
+    async fn complete_approval(
+        task: &TaskService,
+        runner: &dyn ApprovedToolContinuationRunner,
+        observer: &dyn TaskTerminalObserver,
+        prepared: PreparedApproval,
+    ) -> Result<ApprovalResponseResult> {
+        let resolution = task.commit_approval_response(prepared).await?;
         let decision_reply = resolution.decision_only.then(|| ApprovalResponseResult {
             approval_request_id: resolution.approval_request_id.clone(),
             approval_state: resolution.approval_state.clone(),
@@ -579,17 +613,7 @@ where
                 || resolution.scoped_process_continuation.is_some()
                 || resolution.scoped_output_request_id.is_some())
         {
-            let result = if resolution.policy_tool_action.is_some() {
-                let runner = self.approved_tool_continuation_runner.owned_runner();
-                finish_accepted_approval(async move {
-                    runner.continue_approved_tool_response(resolution).await
-                })
-                .await
-            } else {
-                self.approved_tool_continuation_runner
-                    .continue_approved_tool_response(resolution)
-                    .await
-            };
+            let result = runner.continue_approved_tool_response(resolution).await;
             if let Some(reply) = decision_reply {
                 if let Err(error) = result {
                     tracing::warn!(approval_request_id=%reply.approval_request_id, %error,
@@ -600,21 +624,7 @@ where
             return result;
         }
 
-        if resolution.policy_tool_action.is_some() {
-            let task = self.task.clone();
-            let observer = self.terminal_observer.owned_observer();
-            return finish_accepted_approval(async move {
-                complete_without_tool(&task, observer.as_ref(), resolution, decision_reply).await
-            })
-            .await;
-        }
-        complete_without_tool(
-            self.task,
-            self.terminal_observer,
-            resolution,
-            decision_reply,
-        )
-        .await
+        complete_without_tool(task, observer, resolution, decision_reply).await
     }
 
     pub async fn expire_pending_approvals(
@@ -807,7 +817,7 @@ where
             anyhow::ensure!(ingress.is_some_and(TrustedIngressContext::allows_history), "subagent.not_found_or_forbidden");
             self.runtime.cancel_local_graph_subagent(parent, child).await?;
         } else {
-            self.task.cancel_task(child.0.to_string(), note).await?;
+            self.cancel_task(child.0.to_string(), note).await?;
         }
         Ok(())
     }

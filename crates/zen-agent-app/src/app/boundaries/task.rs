@@ -47,6 +47,10 @@ use super::RuntimeArchitecture;
 
 #[async_trait]
 impl TaskAppRuntimePort for RuntimeArchitecture {
+    fn approval_turns(&self) -> &crate::session::cancellation::TurnCancellationRegistry {
+        self.turn_cancellations.as_ref()
+    }
+
     async fn cancel_local_graph_subagent(
         &self,
         parent: &TaskId,
@@ -153,7 +157,7 @@ impl TaskAppRuntimePort for RuntimeArchitecture {
     async fn resolve_approval_response(
         &self,
         input: ApprovalResponseResolutionInput,
-    ) -> anyhow::Result<ApprovalResponseResolution> {
+    ) -> anyhow::Result<crate::app::services::task::PreparedApproval> {
         RuntimeArchitecture::resolve_approval_response(self, input).await
     }
 }

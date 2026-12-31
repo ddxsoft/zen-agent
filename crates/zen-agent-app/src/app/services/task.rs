@@ -78,7 +78,10 @@ use crate::{
 };
 
 mod approvals;
+pub(crate) use approvals::PreparedApproval;
 mod background_jobs;
+#[cfg(test)]
+mod restart_tests;
 
 #[derive(Clone)]
 pub(crate) struct TaskServiceDeps {
@@ -118,6 +121,10 @@ pub(crate) struct TaskService {
     deps: TaskServiceDeps,
     queries: TaskQueries,
     archivist_running: Arc<Mutex<HashSet<String>>>,
+    #[cfg(test)]
+    before_policy_decision: Arc<std::sync::OnceLock<restart_tests::ApprovalBarrier>>,
+    #[cfg(test)]
+    before_policy_event: Arc<std::sync::OnceLock<restart_tests::ApprovalBarrier>>,
 }
 
 impl TaskService {
@@ -140,6 +147,10 @@ impl TaskService {
             deps,
             queries,
             archivist_running: Arc::new(Mutex::new(HashSet::new())),
+            #[cfg(test)]
+            before_policy_decision: Arc::default(),
+            #[cfg(test)]
+            before_policy_event: Arc::default(),
         }
     }
 
@@ -191,40 +202,34 @@ impl TaskService {
         )
     }
 
-    pub(crate) async fn cancel_task(
+    pub(crate) async fn cancel_task_scoped(
         &self,
-        task_id: String,
-        note: String,
-    ) -> Result<TaskRuntimeSnapshot> {
-        self.cancel_task_scoped(None, task_id, note).await
-    }
-    pub(crate) async fn cancel_task_for_owner(
-        &self,
-        owner: zen_agent_domain::UserId,
-        task_id: String,
-        note: String,
-    ) -> Result<TaskRuntimeSnapshot> {
-        self.cancel_task_scoped(Some(owner), task_id, note).await
-    }
-    async fn cancel_task_scoped(
-        &self,
+        turns: &crate::session::cancellation::TurnCancellationRegistry,
         owner: Option<zen_agent_domain::UserId>,
         task_id: String,
         note: String,
     ) -> Result<TaskRuntimeSnapshot> {
+        use crate::session::cancellation::{
+            CancelRegistration, TurnKey, TURN_CANCELLATION_DEADLINE,
+        };
+
         let task_id = TaskId(Uuid::parse_str(&task_id)?);
-        let task = match owner.as_ref() {
-            Some(owner) => self.deps.tasks.get_task_for_owner(owner, &task_id).await?,
-            None => self.deps.tasks.get_task(&task_id).await?,
-        }
-        .ok_or_else(|| anyhow!("team.resource.not_found"))?;
+        let load_task = || async {
+            match owner.as_ref() {
+                Some(owner) => self.deps.tasks.get_task_for_owner(owner, &task_id).await?,
+                None => self.deps.tasks.get_task(&task_id).await?,
+            }
+            .ok_or_else(|| anyhow!("team.resource.not_found"))
+        };
+        let task = load_task().await?;
         anyhow::ensure!(
-            !self.deps.sessions.is_internal_subagent_session(&task.session_id).await?,
+            !self
+                .deps
+                .sessions
+                .is_internal_subagent_session(&task.session_id)
+                .await?,
             "team.resource.not_found"
         );
-        let session_id = task.session_id.clone();
-        let mut next_sequence_no = self.deps.journal.list(&session_id).await?.len() as i64 + 1;
-
         match task.lifecycle_state {
             TaskLifecycleState::Queued | TaskLifecycleState::Planned => {}
             TaskLifecycleState::WaitingApproval => {}
@@ -239,6 +244,75 @@ impl TaskService {
             }
         }
 
+        let key = TurnKey {
+            session_id: task.session_id.0.to_string(),
+            turn_id: task.turn_id.clone(),
+        };
+        let active = turns.context(&key.session_id, &key.turn_id)?;
+        let canceled = if task.lifecycle_state == TaskLifecycleState::WaitingApproval
+            || (task.lifecycle_state == TaskLifecycleState::Planned && active.is_some())
+        {
+            // An approval may have consumed its request but not yet started
+            // its tool. Compete for the same turn before updating the task.
+            let _reservation = if let Some(turn) = active {
+                anyhow::ensure!(
+                    turn.task_id() == task_id.0.to_string(),
+                    "approval.request.conflict"
+                );
+                None
+            } else {
+                turns.claim_approval_turn(key.clone(), Some(task_id.0.to_string()))?
+            };
+            let CancelRegistration::Accepted {
+                context,
+                request_id,
+                ..
+            } = turns.request_cancel(crate::CancelTurnInput {
+                session_id: key.session_id,
+                turn_id: key.turn_id,
+                reason: note.clone(),
+                request_id: Uuid::new_v4().to_string(),
+            })?
+            else {
+                bail!("turn.terminal_lost")
+            };
+            let finalization = async {
+                tokio::time::timeout(TURN_CANCELLATION_DEADLINE, context.wait_quiescent())
+                    .await
+                    .map_err(|_| anyhow!("turn.cancellation.quiescence_deadline_exceeded"))?;
+                let current = load_task().await?;
+                anyhow::ensure!(
+                    current.session_id == task.session_id && current.turn_id == task.turn_id,
+                    "approval.request.conflict"
+                );
+                let (canceled, sequence) = self
+                    .finish_task_cancellation(owner.as_ref(), current, note)
+                    .await?;
+                turns.complete_cancel(&context, &request_id, sequence)?;
+                Ok::<_, anyhow::Error>(canceled)
+            };
+            finalization.await.inspect_err(|_| context.quarantine())?
+        } else {
+            self.finish_task_cancellation(owner.as_ref(), task, note)
+                .await?
+                .0
+        };
+        self.queries.build_runtime_snapshot(canceled).await
+    }
+
+    async fn finish_task_cancellation(
+        &self,
+        owner: Option<&zen_agent_domain::UserId>,
+        task: TaskRecord,
+        note: String,
+    ) -> Result<(TaskRecord, u64)> {
+        let session_id = task.session_id.clone();
+        let mut next_sequence_no = self
+            .deps
+            .journal
+            .archivist_latest_sequence(&session_id)
+            .await?
+            + 1;
         if task.lifecycle_state == TaskLifecycleState::Planned {
             for mut job in self
                 .deps
@@ -288,7 +362,7 @@ impl TaskService {
 
         let canceled = self
             .transition_record_and_runtime_event_scoped(
-                owner.as_ref(),
+                owner,
                 &session_id,
                 task,
                 TaskLifecycleState::Canceled,
@@ -296,7 +370,7 @@ impl TaskService {
                 &mut next_sequence_no,
             )
             .await?;
-        self.queries.build_runtime_snapshot(canceled).await
+        Ok((canceled, next_sequence_no.saturating_sub(1) as u64))
     }
 
     pub(crate) async fn converge_turn_for_cancellation(
@@ -998,6 +1072,7 @@ mod pending_output_process_tests {
                 Some(context),
             )
             .await?;
+        let resolution = service.commit_approval_response(resolution).await?;
         let continuation = resolution
             .scoped_process_continuation
             .expect("registered process continuation");
@@ -1135,6 +1210,7 @@ mod pending_output_process_tests {
                     None,
                 )
                 .await?;
+            let resolution = service.commit_approval_response(resolution).await?;
             assert!(resolution.scoped_process_continuation.is_none());
             assert!(resolution.policy_tool_action.is_none());
             let completed = service
@@ -1429,854 +1505,6 @@ mod pending_output_process_tests {
                 .len(),
             events.len(),
         );
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn m0_review_distinct_model_calls_have_independent_requests() -> Result<()> {
-        let dir = tempfile::tempdir()?;
-        let url = format!("sqlite://{}", dir.path().join("runtime.db").display());
-        let app = crate::RuntimeBuilder::sqlite_defaults()
-            .with_database_url(url.clone())
-            .with_workspace_root(dir.path().join("workspace"))
-            .build()
-            .await?;
-        let started = app.session().start_session().await?;
-        let pending = app
-            .session()
-            .submit_prompt(started.session_id.clone(), "approval:test".into())
-            .await?;
-        let store = SqliteRuntimeStateStore::connect_v0200_fenced(
-            &dir.path().join("runtime.db"),
-            zen_agent_domain::ApprovalTtlPolicy::new(600, 28_800, 86_400)?,
-        )
-        .await?;
-        let mut input = PolicyToolApprovalRequest {
-            session: store
-                .get_session(&zen_agent_domain::SessionId(Uuid::parse_str(
-                    &started.session_id,
-                )?))
-                .await?
-                .unwrap(),
-            task: store
-                .get_task(&TaskId(Uuid::parse_str(&pending.task_id)?))
-                .await?
-                .unwrap(),
-            ingress: crate::TrustedIngressContext::local_loopback_control_plane(
-                "127.0.0.1:50051".parse()?,
-                Some("127.0.0.1:50052".parse()?),
-            )?,
-            tool_name: "native.fs.write".into(),
-            input_json: r#"{"path":"note.txt","content":"same"}"#.into(),
-            provider_tool_call_id: Some("call-1".into()),
-            policy_decision: zen_agent_domain::PolicyDecision {
-                tool_name: "native.fs.write".into(),
-                outcome: zen_agent_domain::PolicyDecisionOutcome::RequireApproval,
-                reason: "review".into(),
-                sandbox_profile_name: "WORKSPACE_WRITE".into(),
-                estimated_tool_units: 1,
-                risk_reason: None,
-                approval_pattern_key: None,
-                risk_class: None,
-                approval_mode: None,
-                policy_revision: None,
-            },
-            sequence_start: 1,
-            completion_mode: "model_turn_loop".into(),
-            approval_source: zen_agent_domain::ApprovalSource::ExistingClient,
-            web_approval_binding: None,
-            mcp_approval_binding_digest: None,
-            mcp_grant_binding_digest: None,
-            mcp_mutation_scope: None,
-            mcp_network_scope: None,
-            mcp_risk_class: None,
-            mcp_grant_expires_at: None,
-            mcp_grant_allows_session: false,
-            sealed_binding: None,
-            mcp_preview_summary_json: None,
-            mcp_input_digest: None,
-            mcp_approval_expires_at: None,
-        };
-        let policy = app
-            .architecture()
-            .task_service()
-            .deps
-            .policy_tool_approvals
-            .as_ref()
-            .unwrap();
-        let first = policy.admit(input.clone()).await?.record;
-        assert!(first
-            .reason_codes
-            .contains(zen_agent_domain::POLICY_TOOL_WORKSPACE_SESSION_REASON_CODE));
-        // Workspace grants use their own fixed policy revision. Exercise the
-        // ordinary policy revision fence with an explicit Once-only request.
-        let mut once_only = input.clone();
-        once_only.ingress = once_only.ingress.with_local_workbench_provenance();
-        once_only.provider_tool_call_id = Some("call-once".into());
-        let once = policy.admit(once_only).await?.record;
-        assert!(once
-            .reason_codes
-            .contains(zen_agent_domain::POLICY_TOOL_ONCE_REASON_CODE));
-        let changed = policy
-            .as_ref()
-            .clone()
-            .with_policy_revision(&format!("sha256:{}", "f".repeat(64)));
-        let error = changed
-            .decide_for_actor(
-                None,
-                &once,
-                ApprovalDecision::Approve,
-                zen_agent_domain::ApprovalScope::Once,
-                "operator".into(),
-                String::new(),
-                OffsetDateTime::now_utc(),
-            )
-            .await
-            .unwrap_err();
-        assert!(error.to_string().contains("policy_changed"));
-        let error = changed
-            .consume(&once.request_id, once.updated_at, OffsetDateTime::now_utc())
-            .await
-            .err()
-            .expect("old policy cannot consume");
-        assert!(error.to_string().contains("policy_changed"));
-        let retried = policy.admit(input.clone()).await?.record;
-        assert_eq!(first.request_id, retried.request_id);
-        input.provider_tool_call_id = Some("call-2".into());
-        let second = policy.admit(input).await?.record;
-        assert_ne!(first.tool_call_id, second.tool_call_id);
-        assert_ne!(first.request_id, second.request_id);
-        Ok(())
-    }
-
-    fn restart_builder(dir: &tempfile::TempDir) -> crate::RuntimeBuilder {
-        crate::RuntimeBuilder::sqlite_defaults()
-            .with_database_url(format!(
-                "sqlite://{}",
-                dir.path().join("runtime.db").display()
-            ))
-            .with_workspace_root(dir.path().join("workspace"))
-    }
-
-    async fn pending_write(
-        dir: &tempfile::TempDir,
-    ) -> Result<(crate::ZenAgentApp, ScopedApprovalRequestRecord)> {
-        let app = restart_builder(dir).build().await?;
-        let session = app.session().start_session().await?;
-        let pending = app
-            .session()
-            .submit_prompt(
-                session.session_id,
-                r#"tool:native.fs.write {"path":"note.txt","content":"approved"}"#.into(),
-            )
-            .await?;
-        let id = ScopedApprovalRequestId::parse(&pending.approval_request_id.unwrap())?;
-        let policy = app
-            .architecture()
-            .task_service()
-            .deps
-            .policy_tool_approvals
-            .as_ref()
-            .unwrap();
-        let request = policy.get_request(&id).await?.unwrap();
-        assert_eq!(request.turn_id, pending.turn_id);
-        assert_eq!(request.task_id.0.to_string(), pending.task_id);
-        Ok((app, request))
-    }
-
-    #[tokio::test]
-    async fn m0_review_pending_policy_can_resume_after_restart() -> Result<()> {
-        let dir = tempfile::tempdir()?;
-        let (app, request) = pending_write(&dir).await?;
-        let id = request.request_id.to_string();
-        drop(app);
-        let restarted = restart_builder(&dir).build().await?;
-        let service = restarted.architecture().task_service();
-        assert!(request
-            .reason_codes
-            .contains(zen_agent_domain::POLICY_TOOL_WORKSPACE_SESSION_REASON_CODE));
-        let (_, _, recoverable) = service.approval_turn_binding(&id).await?;
-        assert_eq!(recoverable.as_ref(), Some(&request.task_id));
-        let result = restarted
-            .task()
-            .respond_approval(id.clone(), "approve".into(), "once".into())
-            .await?;
-        assert_eq!(result.task_lifecycle_state, "COMPLETED");
-        assert_eq!(result.turn_id, request.turn_id);
-        assert!(restarted
-            .architecture()
-            .turn_cancellations
-            .context(&result.session_id, &result.turn_id)?
-            .is_none());
-        assert!(restarted
-            .task()
-            .respond_approval(id, "approve".into(), "retry".into())
-            .await
-            .is_err());
-        assert_eq!(
-            service
-                .deps
-                .tool_calls
-                .list_task_tool_calls(&request.task_id)
-                .await?
-                .len(),
-            1
-        );
-        assert_eq!(
-            std::fs::read_to_string(dir.path().join("workspace/note.txt"))?,
-            "approved"
-        );
-        Ok(())
-    }
-
-    #[derive(Clone)]
-    struct DelayedApprovalRunner {
-        runtime: crate::app::composition::RuntimeArchitecture,
-        started: Arc<tokio::sync::Notify>,
-        resume: Arc<tokio::sync::Notify>,
-        finished: Arc<tokio::sync::Notify>,
-    }
-
-    #[async_trait::async_trait]
-    impl crate::task::service::ApprovedToolContinuationRunner for DelayedApprovalRunner {
-        async fn continue_approved_tool_response(
-            &self,
-            resolution: ApprovalResponseResolution,
-        ) -> Result<crate::ApprovalResponseResult> {
-            self.started.notify_one();
-            self.resume.notified().await;
-            let session = resolution.task.session_id.0.to_string();
-            assert_eq!(
-                zen_agent_ports::current_model_route_scope()
-                    .unwrap()
-                    .session_id,
-                Some(session.clone())
-            );
-            assert_eq!(
-                zen_agent_ports::current_mcp_session_scope()
-                    .unwrap()
-                    .session_id,
-                session
-            );
-            let result = self
-                .runtime
-                .continue_approved_tool_response(resolution)
-                .await;
-            self.finished.notify_one();
-            result
-        }
-    }
-
-    #[tokio::test]
-    async fn restart_policy_dropped_waiter_preserves_work_and_explicit_turn_cancel() -> Result<()> {
-        for cancel in [false, true] {
-            let dir = tempfile::tempdir()?;
-            let (app, request) = pending_write(&dir).await?;
-            drop(app);
-            let restarted = restart_builder(&dir).build().await?;
-            let runtime = restarted.architecture();
-            let runner = DelayedApprovalRunner {
-                runtime: runtime.clone(),
-                started: Arc::default(),
-                resume: Arc::default(),
-                finished: Arc::default(),
-            };
-            let service = crate::task::service::TaskAppService::new(
-                runtime,
-                runtime.task_service(),
-                runtime.tool_service(),
-                runtime.task_graph_store(),
-                &runner,
-                runtime,
-            );
-            let session_id = request.session_id.0.to_string();
-            let id = request.request_id.to_string();
-            let response = service.respond_approval(id.clone(), "approve".into(), "confirm".into());
-            let mut waiter = Box::pin(zen_agent_ports::with_model_route_scope(
-                zen_agent_ports::ModelRouteScope {
-                    session_id: Some(session_id.clone()),
-                    ..Default::default()
-                },
-                zen_agent_ports::with_mcp_session_scope(
-                    zen_agent_ports::McpSessionScope::new("local", session_id.clone()),
-                    response,
-                ),
-            ));
-            tokio::select! {
-                _ = runner.started.notified() => (),
-                _ = &mut waiter => bail!("approval returned before entering continuation"),
-            }
-            drop(waiter);
-            assert!(service
-                .respond_approval(id, "approve".into(), "retry".into())
-                .await
-                .is_err());
-            if cancel {
-                let outcome = restarted
-                    .session()
-                    .cancel_turn(crate::CancelTurnInput {
-                        session_id,
-                        turn_id: request.turn_id.clone(),
-                        reason: "cancel".into(),
-                        request_id: "cancel-after-disconnect".into(),
-                    })
-                    .await?;
-                assert_eq!(outcome.outcome, crate::CancelTurnOutcome::Accepted);
-            }
-            runner.resume.notify_one();
-            tokio::time::timeout(
-                std::time::Duration::from_secs(5),
-                runner.finished.notified(),
-            )
-            .await?;
-            assert!(runtime.turn_cancellations.active_session_ids().is_empty());
-            let deps = &runtime.task_service().deps;
-            let task = deps.tasks.get_task(&request.task_id).await?.unwrap();
-            assert_eq!(
-                task.lifecycle_state,
-                if cancel {
-                    TaskLifecycleState::Canceled
-                } else {
-                    TaskLifecycleState::Completed
-                }
-            );
-            assert_eq!(
-                deps.tool_calls
-                    .list_task_tool_calls(&request.task_id)
-                    .await?
-                    .len(),
-                usize::from(!cancel)
-            );
-            assert_eq!(dir.path().join("workspace/note.txt").exists(), !cancel);
-        }
-        Ok(())
-    }
-
-    #[derive(Clone, Default)]
-    struct TwoApprovalModel(Arc<std::sync::atomic::AtomicUsize>);
-
-    #[async_trait::async_trait]
-    impl zen_agent_ports::ChatModelPort for TwoApprovalModel {
-        fn model_label(&self) -> String {
-            "two-approvals".into()
-        }
-
-        async fn complete(
-            &self,
-            request: zen_agent_domain::ChatCompletionRequest,
-        ) -> Result<zen_agent_domain::ChatCompletionResult> {
-            let round = self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            if round >= 2 {
-                return zen_agent_adapters::StubChatModel.complete(request).await;
-            }
-            Ok(zen_agent_domain::ChatCompletionResult {
-                outcome: zen_agent_domain::ChatCompletionOutcome::ToolCalls {
-                    tool_calls: vec![zen_agent_domain::ModelToolCall {
-                        tool_call_id: format!("approval-round-{round}"),
-                        tool_name: "legacy.echo".into(),
-                        arguments_json: r#"{"text":"hello"}"#.into(),
-                    }],
-                },
-            })
-        }
-    }
-
-    #[tokio::test]
-    async fn restart_policy_keeps_a_later_approval_only_after_previous_execution_settles(
-    ) -> Result<()> {
-        for unfinished in [false, true] {
-            let dir = tempfile::tempdir()?;
-            let model = TwoApprovalModel::default();
-            let build = || {
-                restart_builder(&dir)
-                    .with_max_model_tool_turns(4)
-                    .build_with_chat_model(model.clone())
-            };
-            let app = build().await?;
-            let session = app.session().start_session().await?;
-            let pending = app
-                .session()
-                .submit_prompt(
-                    session.session_id.clone(),
-                    "please request approval to echo hello".into(),
-                )
-                .await?;
-            let first = pending.approval_request_id.unwrap();
-            let response = app
-                .task()
-                .respond_approval(first.clone(), "approve".into(), "first".into())
-                .await?;
-            assert_eq!(response.task_lifecycle_state, "WAITING_APPROVAL");
-            let active = app
-                .task()
-                .list_session_approvals(session.session_id, true)
-                .await?;
-            assert_eq!(active.len(), 1);
-            let second = active[0].approval_request_id.clone();
-            assert_ne!(first, second);
-            let task = TaskId(Uuid::parse_str(&pending.task_id)?);
-            let calls = &app.architecture().task_service().deps.tool_calls;
-            let mut executed = calls.list_task_tool_calls(&task).await?;
-            assert_eq!(executed.len(), 1);
-            let mut call = executed.pop().unwrap();
-            assert_eq!(call.lifecycle_state, ToolCallLifecycleState::Succeeded);
-            if unfinished {
-                call.lifecycle_state = ToolCallLifecycleState::Running;
-                call.output_json = None;
-                calls.update_tool_call(call).await?;
-            }
-            drop(app);
-            let restarted = build().await?;
-            let deps = &restarted.architecture().task_service().deps;
-            let state = deps.tasks.get_task(&task).await?.unwrap().lifecycle_state;
-            if unfinished {
-                assert_eq!(state, TaskLifecycleState::Failed);
-                assert!(restarted
-                    .task()
-                    .respond_approval(second, "approve".into(), "second".into())
-                    .await
-                    .is_err());
-                assert_eq!(deps.tool_calls.list_task_tool_calls(&task).await?.len(), 1);
-            } else {
-                assert_eq!(state, TaskLifecycleState::WaitingApproval);
-                let completed = restarted
-                    .task()
-                    .respond_approval(second, "approve".into(), "second".into())
-                    .await?;
-                assert_eq!(completed.task_lifecycle_state, "COMPLETED");
-                assert_eq!(deps.tool_calls.list_task_tool_calls(&task).await?.len(), 2);
-            }
-        }
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn restart_policy_denial_finishes_once_and_releases_turn() -> Result<()> {
-        let dir = tempfile::tempdir()?;
-        let (app, request) = pending_write(&dir).await?;
-        drop(app);
-        let restarted = restart_builder(&dir).build().await?;
-        let id = request.request_id.to_string();
-        let denied = restarted
-            .task()
-            .respond_approval(id.clone(), "deny".into(), "decline".into())
-            .await?;
-        assert_eq!(denied.task_lifecycle_state, "CANCELED");
-        assert!(restarted
-            .architecture()
-            .turn_cancellations
-            .active_session_ids()
-            .is_empty());
-        assert!(restarted
-            .task()
-            .respond_approval(id, "approve".into(), "retry".into())
-            .await
-            .is_err());
-        assert!(!dir.path().join("workspace/note.txt").exists());
-        Ok(())
-    }
-
-    async fn decide_once(
-        service: &TaskService,
-        request: &ScopedApprovalRequestRecord,
-    ) -> Result<()> {
-        let policy = service.deps.policy_tool_approvals.as_ref().unwrap();
-        let decision = policy
-            .decide(
-                request,
-                ApprovalDecision::Approve,
-                ApprovalScope::Once,
-                "local".into(),
-                "confirm".into(),
-                OffsetDateTime::now_utc(),
-            )
-            .await?;
-        assert!(matches!(decision, DecideScopedApprovalOutcome::Resolved(_)));
-        Ok(())
-    }
-
-    async fn assert_restart_blocked(
-        dir: &tempfile::TempDir,
-        request: &ScopedApprovalRequestRecord,
-        state: ApprovalRequestLifecycle,
-    ) -> Result<()> {
-        let app = restart_builder(dir).build().await?;
-        let service = app.architecture().task_service();
-        let policy = service.deps.policy_tool_approvals.as_ref().unwrap();
-        let id = request.request_id.to_string();
-        let options = crate::RespondApprovalOptions {
-            requested_scope: Some(ApprovalScope::Once),
-            ..Default::default()
-        };
-        assert!(app
-            .task()
-            .respond_approval_with_options(id, "approve".into(), "confirm".into(), options)
-            .await
-            .is_err());
-        let persisted = policy.get_request(&request.request_id).await?.unwrap();
-        assert_eq!(persisted.state, state);
-        assert!(app
-            .architecture()
-            .turn_cancellations
-            .active_session_ids()
-            .is_empty());
-        assert!(!dir.path().join("workspace/note.txt").exists());
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn restart_policy_preserves_already_approved_once_scope() -> Result<()> {
-        let dir = tempfile::tempdir()?;
-        let (app, request) = pending_write(&dir).await?;
-        decide_once(app.architecture().task_service(), &request).await?;
-        drop(app);
-        let restarted = restart_builder(&dir).build().await?;
-        let result = restarted
-            .task()
-            .respond_approval(
-                request.request_id.to_string(),
-                "approve".into(),
-                "retry".into(),
-            )
-            .await?;
-        assert_eq!(result.effective_scope, ApprovalScope::Once);
-        assert_eq!(result.task_lifecycle_state, "COMPLETED");
-        assert_eq!(
-            restarted
-                .architecture()
-                .task_service()
-                .deps
-                .journal
-                .list(&request.session_id)
-                .await?
-                .iter()
-                .filter(|event| event.event_kind == RuntimeEventKind::ApprovalResolved)
-                .count(),
-            1
-        );
-        Ok(())
-    }
-
-    async fn append_resolution(
-        service: &TaskService,
-        request: &ScopedApprovalRequestRecord,
-    ) -> Result<()> {
-        let task = service
-            .deps
-            .tasks
-            .get_task(&request.task_id)
-            .await?
-            .unwrap();
-        let mut sequence = service.deps.journal.list(&request.session_id).await?.len() as i64 + 1;
-        service
-            .append_scoped_approval_resolved_event(request, &task, &mut sequence, "recorded".into())
-            .await
-    }
-
-    #[tokio::test]
-    async fn restart_policy_rejects_denied_journal_with_stale_pending_authority() -> Result<()> {
-        let dir = tempfile::tempdir()?;
-        let (app, request) = pending_write(&dir).await?;
-        let mut denied = request.clone();
-        denied.state = ApprovalRequestLifecycle::Denied;
-        append_resolution(app.architecture().task_service(), &denied).await?;
-        drop(app);
-        assert_restart_blocked(&dir, &request, ApprovalRequestLifecycle::Pending).await
-    }
-
-    #[tokio::test]
-    async fn restart_policy_requires_at_most_one_matching_approved_resolution() -> Result<()> {
-        for count in [1, 2] {
-            let dir = tempfile::tempdir()?;
-            let (app, request) = pending_write(&dir).await?;
-            let service = app.architecture().task_service();
-            decide_once(service, &request).await?;
-            let approved = service
-                .deps
-                .policy_tool_approvals
-                .as_ref()
-                .unwrap()
-                .get_request(&request.request_id)
-                .await?
-                .unwrap();
-            for _ in 0..count {
-                append_resolution(service, &approved).await?;
-            }
-            drop(app);
-            if count == 2 {
-                assert_restart_blocked(&dir, &request, ApprovalRequestLifecycle::Approved).await?;
-                continue;
-            }
-            let restarted = restart_builder(&dir).build().await?;
-            let result = restarted
-                .task()
-                .respond_approval(
-                    request.request_id.to_string(),
-                    "approve".into(),
-                    "retry".into(),
-                )
-                .await?;
-            assert_eq!(result.task_lifecycle_state, "COMPLETED");
-            let events = restarted
-                .architecture()
-                .task_service()
-                .deps
-                .journal
-                .list(&request.session_id)
-                .await?;
-            assert_eq!(
-                events
-                    .iter()
-                    .filter(|event| event.event_kind == RuntimeEventKind::ApprovalResolved)
-                    .count(),
-                1
-            );
-        }
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn restart_policy_rejects_approved_request_for_cancelled_task_before_consume(
-    ) -> Result<()> {
-        let dir = tempfile::tempdir()?;
-        let (app, request) = pending_write(&dir).await?;
-        let service = app.architecture().task_service();
-        decide_once(service, &request).await?;
-        // Model a crash after the terminal task write, before authority cleanup.
-        let mut task = service
-            .deps
-            .tasks
-            .get_task(&request.task_id)
-            .await?
-            .unwrap();
-        task.lifecycle_state = TaskLifecycleState::Canceled;
-        service.deps.tasks.update_task(task).await?;
-        drop(app);
-
-        assert_restart_blocked(&dir, &request, ApprovalRequestLifecycle::Approved).await
-    }
-
-    #[tokio::test]
-    async fn restart_policy_rejects_rebound_continuation_owner() -> Result<()> {
-        let dir = tempfile::tempdir()?;
-        let (app, request) = pending_write(&dir).await?;
-        let service = app.architecture().task_service();
-        let policy = service.deps.policy_tool_approvals.as_ref().unwrap();
-        let mut binding = policy.get_binding(&request.request_id).await?.unwrap();
-        binding.continuation.as_mut().unwrap().owner_id = zen_agent_domain::UserId(Uuid::new_v4());
-        let authority = SqliteApprovalAuthorityStore::connect_v0200_fenced(
-            &dir.path().join("runtime.db"),
-            policy.ttl_policy().clone(),
-        )
-        .await?;
-        authority
-            .overwrite_policy_tool_binding_for_test(
-                &request.request_id,
-                &serde_json::to_string(&binding)?,
-            )
-            .await?;
-        drop(authority);
-        drop(app);
-        assert_restart_blocked(&dir, &request, ApprovalRequestLifecycle::Pending).await
-    }
-
-    #[tokio::test]
-    async fn restart_policy_rejects_existing_execution_before_decision() -> Result<()> {
-        let dir = tempfile::tempdir()?;
-        let (app, request) = pending_write(&dir).await?;
-        let service = app.architecture().task_service();
-        let now = OffsetDateTime::now_utc();
-        service
-            .deps
-            .tool_calls
-            .create_tool_call(ToolCallRecord {
-                tool_call_id: ToolCallId(Uuid::parse_str(&request.tool_call_id)?),
-                task_id: request.task_id.clone(),
-                session_id: request.session_id.clone(),
-                tool_name: request.tool_name.clone(),
-                input_json: "{}".into(),
-                lifecycle_state: ToolCallLifecycleState::Succeeded,
-                output_json: Some("{}".into()),
-                created_at: now,
-                updated_at: now,
-            })
-            .await?;
-        drop(app);
-        assert_restart_blocked(&dir, &request, ApprovalRequestLifecycle::Pending).await
-    }
-
-    #[tokio::test]
-    async fn restart_policy_cannot_reopen_a_recent_terminal_turn() -> Result<()> {
-        let dir = tempfile::tempdir()?;
-        let (app, request) = pending_write(&dir).await?;
-        let turns = &app.architecture().turn_cancellations;
-        let turn = turns
-            .context(&request.session_id.0.to_string(), &request.turn_id)?
-            .unwrap();
-        assert!(turn.try_claim_terminal(crate::session::cancellation::TurnTerminalOutcome::Failed));
-        turn.persist_terminal(9)?;
-        assert!(app
-            .task()
-            .respond_approval(
-                request.request_id.to_string(),
-                "approve".into(),
-                "confirm".into()
-            )
-            .await
-            .is_err());
-        assert!(turns.active_session_ids().is_empty());
-        assert!(!dir.path().join("workspace/note.txt").exists());
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn restart_policy_rejects_terminal_journal_even_if_task_still_waiting() -> Result<()> {
-        let dir = tempfile::tempdir()?;
-        let (app, request) = pending_write(&dir).await?;
-        let journal = &app.architecture().task_service().deps.journal;
-        let mut sequence = journal.list(&request.session_id).await?.len() as i64 + 1;
-        journal
-            .append(
-                &request.session_id,
-                &mut sequence,
-                RuntimeEventKind::AssistantTurnCompleted,
-                serde_json::to_string(&AssistantTurnCompletedPayload {
-                    task_id: request.task_id.0.to_string(),
-                    turn_id: request.turn_id.clone(),
-                    assistant_text: "done".into(),
-                })?,
-            )
-            .await?;
-        drop(app);
-        assert_restart_blocked(&dir, &request, ApprovalRequestLifecycle::Pending).await
-    }
-
-    #[tokio::test]
-    async fn restart_policy_failed_response_does_not_strand_or_steal_a_turn() -> Result<()> {
-        let dir = tempfile::tempdir()?;
-        let (app, request) = pending_write(&dir).await?;
-        let id = request.request_id.to_string();
-        drop(app);
-        let restarted = restart_builder(&dir).build().await?;
-        let task = restarted.task();
-        let turns = &restarted.architecture().turn_cancellations;
-        assert!(task
-            .respond_approval_with_options(
-                id.clone(),
-                "approve".into(),
-                "confirm".into(),
-                crate::RespondApprovalOptions {
-                    session_id: Some(Uuid::new_v4().to_string()),
-                    ..Default::default()
-                },
-            )
-            .await
-            .is_err());
-        assert!(turns.active_session_ids().is_empty());
-        let (first, second) = tokio::join!(
-            task.respond_approval(id.clone(), "approve".into(), "confirm".into()),
-            task.respond_approval(id, "approve".into(), "confirm".into()),
-        );
-        assert_ne!(
-            first.is_ok(),
-            second.is_ok(),
-            "exactly one response must win"
-        );
-        assert_eq!(first.or(second)?.task_lifecycle_state, "COMPLETED");
-        let service = restarted.architecture().task_service();
-        assert_eq!(
-            service
-                .deps
-                .tool_calls
-                .list_task_tool_calls(&request.task_id)
-                .await?
-                .len(),
-            1
-        );
-        assert!(turns.active_session_ids().is_empty());
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn m0_review_recovery_drains_batches_and_finishes_interrupted_task() -> Result<()> {
-        let dir = tempfile::tempdir()?;
-        let url = format!("sqlite://{}", dir.path().join("runtime.db").display());
-        let app = crate::RuntimeBuilder::sqlite_defaults()
-            .with_database_url(url.clone())
-            .with_workspace_root(dir.path().join("workspace"))
-            .build()
-            .await?;
-        let service = app.architecture().task_service();
-        let policy = service.deps.policy_tool_approvals.as_ref().unwrap();
-        let store = SqliteRuntimeStateStore::connect_v0200_fenced(
-            &dir.path().join("runtime.db"),
-            zen_agent_domain::ApprovalTtlPolicy::new(600, 28_800, 86_400)?,
-        )
-        .await?;
-        let mut tasks = Vec::new();
-        for index in 0..3 {
-            let session = app.session().start_session().await?;
-            let pending = app
-                .session()
-                .submit_prompt(
-                    session.session_id,
-                    r#"tool:native.fs.write {"path":"note.txt","content":"blocked"}"#.into(),
-                )
-                .await?;
-            let id = zen_agent_domain::ScopedApprovalRequestId::parse(
-                &pending.approval_request_id.unwrap(),
-            )?;
-            let record = policy.get_request(&id).await?.unwrap();
-            let now = OffsetDateTime::now_utc();
-            let resolved = match policy
-                .decide(
-                    &record,
-                    ApprovalDecision::Approve,
-                    zen_agent_domain::ApprovalScope::Once,
-                    "local".into(),
-                    "once".into(),
-                    now,
-                )
-                .await?
-            {
-                DecideScopedApprovalOutcome::Resolved(r) => r,
-                _ => bail!("decision failed"),
-            };
-            policy.consume(&id, resolved.updated_at, now).await?;
-            if index != 2 {
-                store
-                    .create_tool_call(zen_agent_domain::ToolCallRecord {
-                        tool_call_id: zen_agent_domain::ToolCallId(Uuid::parse_str(
-                            &record.tool_call_id,
-                        )?),
-                        task_id: record.task_id.clone(),
-                        session_id: record.session_id.clone(),
-                        tool_name: record.tool_name,
-                        input_json: "{}".into(),
-                        lifecycle_state: if index == 0 {
-                            ToolCallLifecycleState::Denied
-                        } else {
-                            ToolCallLifecycleState::Running
-                        },
-                        output_json: Some(
-                            r#"{"reason_code":"policy_tool_execution_ambiguous"}"#.into(),
-                        ),
-                        created_at: now,
-                        updated_at: now,
-                    })
-                    .await?;
-            }
-            tasks.push(record.task_id);
-        }
-        assert_eq!(service.reconcile_policy_tool_claims(1).await?, 3);
-        for task in tasks {
-            assert_eq!(
-                store.get_task(&task).await?.unwrap().lifecycle_state,
-                TaskLifecycleState::Failed
-            );
-        }
-        assert_eq!(service.reconcile_policy_tool_claims(1).await?, 0);
-        assert!(!dir.path().join("workspace/note.txt").exists());
         Ok(())
     }
 }

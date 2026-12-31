@@ -446,7 +446,7 @@ impl RuntimeArchitecture {
     pub(crate) async fn resolve_approval_response(
         &self,
         input: crate::app::core_types::ApprovalResponseResolutionInput,
-    ) -> anyhow::Result<crate::app::core_types::ApprovalResponseResolution> {
+    ) -> anyhow::Result<crate::app::services::task::PreparedApproval> {
         let (session_id, turn_id, recoverable_task) = self
             .services
             .task
@@ -471,15 +471,13 @@ impl RuntimeArchitecture {
                 "interaction.lease_lost"
             );
         }
-        let result = self
+        let mut prepared = self
             .services
             .task
             .resolve_approval_response(input, turn_context)
             .await?;
-        if let Some(claim) = claim {
-            claim.retain_turn();
-        }
-        Ok(result)
+        prepared.claim = claim;
+        Ok(prepared)
     }
 
     #[allow(dead_code)]

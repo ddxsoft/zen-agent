@@ -1,5 +1,31 @@
 use super::*;
 
+// Carries both the registry reservation and the active approval phase across
+// the handoff. Dropping an uncommitted plan rolls back a provisional turn.
+pub(crate) struct PreparedApproval {
+    pub(crate) claim: Option<crate::session::cancellation::ApprovalTurnGuard>,
+    phase: Option<crate::session::cancellation::TurnPhaseGuard>,
+    scoped: Arc<ScopedApprovalHandoff>,
+    record: ScopedApprovalRequestRecord,
+    task: TaskRecord,
+    input: ApprovalResponseResolutionInput,
+    turn_context: Option<crate::session::cancellation::TurnExecutionContext>,
+    policy_binding: Option<zen_agent_domain::PolicyToolReplayInput>,
+    execution_actor: Option<zen_agent_domain::ActorContext>,
+    restriction: zen_agent_domain::SessionAuthorityRestriction,
+    decision: ApprovalDecision,
+    selected_scope: zen_agent_domain::ApprovalScope,
+    decision_only: bool,
+    next_sequence_no: i64,
+    decision_recorded: bool,
+}
+
+impl PreparedApproval {
+    pub(crate) fn is_policy_tool(&self) -> bool {
+        self.policy_binding.is_some()
+    }
+}
+
 fn validate_approval_expiry_limit(limit: usize) -> Result<()> {
     if !(1..=100).contains(&limit) {
         return Err(anyhow!("approval.expiry.limit.invalid"));
@@ -738,7 +764,7 @@ impl TaskService {
         &self,
         input: ApprovalResponseResolutionInput,
         turn_context: Option<crate::session::cancellation::TurnExecutionContext>,
-    ) -> Result<ApprovalResponseResolution> {
+    ) -> Result<PreparedApproval> {
         if let Some(policy) = &self.deps.policy_tool_approvals {
             let request_id =
                 zen_agent_domain::ScopedApprovalRequestId::parse(&input.approval_request_id)?;
@@ -747,7 +773,7 @@ impl TaskService {
                     let scoped =
                         ScopedApprovalHandoff::new(policy.authority(), policy.ttl_policy().clone());
                     return self
-                        .resolve_scoped_approval_response(&scoped, record, input, turn_context)
+                        .prepare_scoped_approval(Arc::new(scoped), record, input, turn_context)
                         .await;
                 }
             }
@@ -758,7 +784,7 @@ impl TaskService {
                 .await?
             {
                 return self
-                    .resolve_scoped_approval_response(scoped, record, input, turn_context)
+                    .prepare_scoped_approval(scoped.clone(), record, input, turn_context)
                     .await;
             }
             // Once the v0.20 authority is installed, legacy approvals are
@@ -768,13 +794,13 @@ impl TaskService {
         bail!("approval.legacy_authority_read_only_v0200")
     }
 
-    async fn resolve_scoped_approval_response(
+    async fn prepare_scoped_approval(
         &self,
-        scoped: &ScopedApprovalHandoff,
+        scoped: Arc<ScopedApprovalHandoff>,
         record: ScopedApprovalRequestRecord,
         input: ApprovalResponseResolutionInput,
         turn_context: Option<crate::session::cancellation::TurnExecutionContext>,
-    ) -> Result<ApprovalResponseResolution> {
+    ) -> Result<PreparedApproval> {
         let trusted_actor = input.ingress.actor().cloned();
         anyhow::ensure!(
             input
@@ -789,7 +815,6 @@ impl TaskService {
         };
         let routed = record.approver_route == zen_agent_domain::ApproverRoute::ProjectMaintainer;
         let is_document = record.tool_name == "document.export";
-        let is_prompt = record.tool_name == "approval.prompt";
         let policy_binding = match self.deps.policy_tool_approvals.as_ref() {
             Some(handoff) => handoff.get_binding(&record.request_id).await?,
             None => None,
@@ -911,7 +936,7 @@ impl TaskService {
         {
             bail!("turn.terminal_lost");
         }
-        let _approval_phase = if !is_document
+        let phase = if !is_document
             && (record.state == zen_agent_domain::ApprovalRequestLifecycle::Pending
                 || waiting_policy)
         {
@@ -928,7 +953,7 @@ impl TaskService {
             .sessions
             .session_authority_restriction(&record.session_id)
             .await?;
-        let (mut next_sequence_no, decision_recorded) = if let Some(binding) = &policy_binding {
+        let (next_sequence_no, decision_recorded) = if let Some(binding) = &policy_binding {
             anyhow::ensure!(waiting_policy, "approval.request.conflict");
             let journal =
                 pending_policy_approval_tail(self.deps.runtime_events.as_ref(), &record, binding)
@@ -953,8 +978,6 @@ impl TaskService {
                 false,
             )
         };
-        let approval_source = input.ingress.approval_source();
-        let now = OffsetDateTime::now_utc();
         anyhow::ensure!(
             record.tool_name != crate::sandbox_execution::BROKERED_OUTPUT_TOOL_NAME
                 || decision != ApprovalDecision::Approve,
@@ -986,7 +1009,65 @@ impl TaskService {
         {
             anyhow::bail!("approval.policy_tool.once_required");
         }
+        Ok(PreparedApproval {
+            claim: None,
+            phase,
+            scoped,
+            record,
+            task,
+            input,
+            turn_context,
+            policy_binding,
+            execution_actor,
+            restriction,
+            decision,
+            selected_scope,
+            decision_only,
+            next_sequence_no,
+            decision_recorded,
+        })
+    }
+
+    pub(crate) async fn commit_approval_response(
+        &self,
+        prepared: PreparedApproval,
+    ) -> Result<ApprovalResponseResolution> {
+        let PreparedApproval {
+            claim,
+            phase: _phase,
+            scoped,
+            record,
+            task,
+            input,
+            turn_context,
+            policy_binding,
+            execution_actor,
+            restriction,
+            decision,
+            selected_scope,
+            decision_only,
+            mut next_sequence_no,
+            decision_recorded,
+        } = prepared;
+        let is_policy_tool = policy_binding.is_some();
+        let is_prompt = record.tool_name == "approval.prompt";
+        let is_document = record.tool_name == "document.export";
+        let workspace_session_permitted = !input.ingress.is_local_workbench();
+        let trusted_actor = input.ingress.actor().cloned();
+        let approval_source = input.ingress.approval_source();
+        let now = OffsetDateTime::now_utc();
         let decide_outcome = if is_policy_tool {
+            #[cfg(test)]
+            if let Some(barrier) = self.before_policy_decision.get() {
+                barrier.pause().await;
+            }
+            // A cancellation that won during preflight must precede this
+            // decision, including the creation of any reusable grant.
+            let context = turn_context
+                .as_ref()
+                .ok_or_else(|| anyhow!("turn.terminal_lost"))?;
+            context.checkpoint()?;
+            anyhow::ensure!(!context.has_terminal_winner(), "turn.terminal_lost");
             self.deps
                 .policy_tool_approvals
                 .as_ref()
@@ -1078,7 +1159,11 @@ impl TaskService {
             | DecideScopedApprovalOutcome::Conflict => bail!("approval.request.conflict"),
         };
         let session_id = resolved.session_id.clone();
-        if newly_resolved || (waiting_policy && !decision_recorded) {
+        if newly_resolved || (is_policy_tool && !decision_recorded) {
+            #[cfg(test)]
+            if let Some(barrier) = self.before_policy_event.get() {
+                barrier.pause().await;
+            }
             self.append_scoped_approval_resolved_event(
                 &resolved,
                 &task,
@@ -1233,6 +1318,9 @@ impl TaskService {
         } else {
             projection.requested_action.clone()
         };
+        if let Some(claim) = claim {
+            claim.retain_turn();
+        }
         Ok(ApprovalResponseResolution {
             decision_only,
             document_export: is_document,
@@ -1816,10 +1904,26 @@ impl TaskService {
             ));
         }
 
+        let context = resolution
+            .turn_context
+            .as_ref()
+            .ok_or_else(|| anyhow!("turn.terminal_lost"))?;
+        let _phase = context.enter_phase(crate::session::cancellation::TurnPhase::Approval)?;
+        let current = self
+            .deps
+            .tasks
+            .get_task(&resolution.task.task_id)
+            .await?
+            .filter(|task| {
+                task.session_id == resolution.session_id
+                    && task.turn_id == resolution.task.turn_id
+                    && task.lifecycle_state == TaskLifecycleState::WaitingApproval
+            })
+            .ok_or_else(|| anyhow!("approval.request.conflict"))?;
         self.deps
             .sessions
             .authorize_execution(
-                &resolution.task,
+                &current,
                 resolution
                     .turn_context
                     .as_ref()
@@ -1827,16 +1931,19 @@ impl TaskService {
             )
             .await?;
 
+        context.checkpoint()?;
+        anyhow::ensure!(!context.has_terminal_winner(), "turn.terminal_lost");
         let mut next_sequence_no = resolution.next_sequence_no;
         let planned = self
             .transition_record_and_runtime_event(
                 &resolution.session_id,
-                resolution.task,
+                current,
                 TaskLifecycleState::Planned,
                 "approval granted",
                 &mut next_sequence_no,
             )
             .await?;
+        context.checkpoint()?;
         let executing = self
             .transition_record_and_runtime_event(
                 &resolution.session_id,
