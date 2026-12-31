@@ -83,7 +83,17 @@ pub(crate) fn project_guarded_knowledge_hits_with_options(
                 .map(str::to_owned),
         );
         if include_citations {
+            let reference = &hit.citation.reference;
             fragments.push(render_citation(&hit.citation));
+            // A fallback URI exposes these fields independently. An explicit
+            // external URI does not make hidden record identifiers visible.
+            if reference.uri.is_none() {
+                fragments.push(reference.source_id.as_str().to_owned());
+                fragments.push(reference.document_id.as_str().to_owned());
+                if let Some(chunk) = &reference.chunk_id {
+                    fragments.push(chunk.as_str().to_owned());
+                }
+            }
         }
         replay_sources.push(PromptSourceBinding {
             receipt: source_receipt(hit)
@@ -170,6 +180,34 @@ mod tests {
     };
 
     use super::project_guarded_knowledge_hits;
+
+    #[test]
+    fn replay_binds_only_rendered_identifiers() {
+        for (uri, show) in [
+            (None, true),
+            (None, false),
+            (Some("https://kb.example/intro"), true),
+        ] {
+            let mut item = hit("body", uri);
+            item.citation.reference.chunk_id =
+                Some(zen_agent_domain::KnowledgeChunkId::new("section_1").unwrap());
+            let projection = super::project_guarded_knowledge_hits_with_options(
+                &[item],
+                4096,
+                show,
+                |_| false,
+                |_| Some("receipt".to_owned()),
+            )
+            .unwrap();
+            let fragments = &projection.replay_sources[0].fragments;
+            for id in ["guide", "setup", "section_1"] {
+                assert_eq!(
+                    fragments.iter().any(|part| part == id),
+                    show && uri.is_none()
+                );
+            }
+        }
+    }
 
     fn hit(excerpt: &str, uri: Option<&str>) -> KnowledgeHit {
         KnowledgeHit {

@@ -49,6 +49,7 @@ pub enum Change {
     RestrictedTools { revoked: bool },
     CopyRevokedArgument,
     CopyAuto,
+    CopyCitation,
     CopyMetadata,
     RefreshHistory,
     AutoHistory { revoked: bool },
@@ -346,7 +347,13 @@ impl KnowledgeRetrieverPort for Knowledge {
                     reference: KnowledgeReference {
                         backend_id: KnowledgeBackendId::new("docs")?,
                         source_id: query.source_ids[0].clone(),
-                        document_id: KnowledgeDocumentId::new("setup")?,
+                        document_id: KnowledgeDocumentId::new(
+                            if query.source_ids[0].as_str() == "guide" {
+                                "PRIVATE_DOC_7"
+                            } else {
+                                "setup"
+                            },
+                        )?,
                         chunk_id: None,
                         uri: None,
                         content_digest: None,
@@ -379,7 +386,11 @@ impl KnowledgeRetrieverPort for Knowledge {
             content: KnowledgeDocumentContent::new("FETCH_EXCERPT")?,
             content_type: None,
             freshness: KnowledgeFreshness { updated_at: None },
-            metadata: KnowledgeMetadata::try_from_iter([("case", "PRIVATE_CASE_7")])?,
+            // Short metadata must never match the "content" key of an unrelated write.
+            metadata: KnowledgeMetadata::try_from_iter([
+                ("case", "PRIVATE_CASE_7"),
+                ("lang", "en"),
+            ])?,
         }))
     }
 }
@@ -577,6 +588,11 @@ async fn revoked_copy_in_tool_arguments_blocks_approval() -> Result<()> {
 }
 
 #[tokio::test]
+async fn refreshed_citation_id_blocks_the_side_effect() -> Result<()> {
+    exercise_changed(Resume::Restart, Change::CopyCitation).await
+}
+
+#[tokio::test]
 async fn refreshed_auto_copy_blocks_the_side_effect() -> Result<()> {
     for mode in [Resume::Ordinary, Resume::Restart, Resume::Interaction] {
         exercise_changed(mode, Change::CopyAuto).await?;
@@ -711,6 +727,7 @@ pub async fn exercise_changed(mode: Resume, change: Change) -> Result<()> {
         copy_argument: match change {
             Change::CopyRevokedArgument => Some("SEARCH_EXCERPT"),
             Change::CopyAuto => Some("KNOWLEDGE_FIRST"),
+            Change::CopyCitation => Some("PRIVATE_DOC_7"),
             Change::CopyMetadata => Some("PRIVATE_CASE_7"),
             _ => None,
         },
@@ -853,6 +870,12 @@ pub async fn exercise_changed(mode: Resume, change: Change) -> Result<()> {
             0
         }];
         check_policy(current, "KNOWLEDGE_FIRST");
+        if change == Change::CopyCitation {
+            assert!(current
+                .messages
+                .iter()
+                .any(|m| m.content.contains("knowledge://docs/guide/PRIVATE_DOC_7")));
+        }
         if mode.has_history() {
             assert!(current
                 .messages
@@ -993,7 +1016,10 @@ pub async fn exercise_changed(mode: Resume, change: Change) -> Result<()> {
             std::fs::write(path, saved.replace("SKILL_A", "UNAPPROVED_REPLACEMENT"))?;
         }
         Change::BackendUnavailable => knowledge.unavailable.store(true, Ordering::SeqCst),
-        Change::SourceRebound | Change::CopyAuto | Change::RefreshHistory => {
+        Change::SourceRebound
+        | Change::CopyAuto
+        | Change::CopyCitation
+        | Change::RefreshHistory => {
             let changed = sqlx::query("UPDATE team_knowledge_sources SET source_id='current' WHERE project_id=? AND backend_id='docs' AND source_id='guide'")
                 .bind(project.project_id.0.to_string()).execute(&pool).await?;
             assert_eq!(changed.rows_affected(), 1);
@@ -1048,7 +1074,10 @@ pub async fn exercise_changed(mode: Resume, change: Change) -> Result<()> {
     }
     if matches!(
         change,
-        Change::CopyRevokedArgument | Change::CopyMetadata | Change::CopyAuto
+        Change::CopyRevokedArgument
+            | Change::CopyMetadata
+            | Change::CopyAuto
+            | Change::CopyCitation
     ) {
         let requests = model.requests.lock().unwrap();
         let prior = 1 + usize::from(interaction) + 2 * usize::from(restricted_tools);

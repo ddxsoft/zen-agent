@@ -80,6 +80,20 @@ fn empty_replay_result(name: &str, output: &Value) -> Result<bool> {
     Ok(true)
 }
 
+fn contains_fragment(text: &str, fragment: &str) -> bool {
+    // Short language codes and identifiers are common parts of unrelated
+    // words. They are meaningful as a standalone argument or token.
+    if fragment.is_empty() {
+        return false;
+    }
+    if fragment.len() <= 3 && fragment.bytes().all(|b| b.is_ascii_alphanumeric()) {
+        return text
+            .split(|ch: char| !ch.is_ascii_alphanumeric())
+            .any(|word| word == fragment);
+    }
+    text.contains(fragment)
+}
+
 fn copies(value: &Value, matches: &impl Fn(&str) -> bool) -> bool {
     match value {
         Value::String(s) => matches(s),
@@ -88,6 +102,15 @@ fn copies(value: &Value, matches: &impl Fn(&str) -> bool) -> bool {
             .iter()
             .any(|(key, item)| matches(key) || copies(item, matches)),
         _ => false,
+    }
+}
+
+/// Inspect decoded data, not the JSON syntax or fixed tool/parameter names.
+/// Nested object keys can still be data, for example environment names.
+fn copies_arguments(args: &Value, matches: &impl Fn(&str) -> bool) -> bool {
+    match args {
+        Value::Object(fields) => fields.values().any(|value| copies(value, matches)),
+        _ => copies(args, matches),
     }
 }
 
@@ -139,19 +162,18 @@ fn ensure_no_replay_copy<'a>(
     let value: Value = serde_json::from_str(body).map_err(|_| anyhow!(DENIED))?;
     let mut denied = Vec::new();
     excerpts(&value, &mut denied);
-    let contains_excerpt = |s: &str| denied.iter().any(|&text| s.contains(text));
+    let contains_excerpt = |s: &str| denied.iter().any(|&text| contains_fragment(s, text));
     for message in later {
-        ensure!(!contains_excerpt(&message.content), DENIED);
-        if let Ok(payload) = serde_json::from_str(&message.content) {
-            ensure!(!copies(&payload, &contains_excerpt), DENIED);
-        }
+        let copied = match serde_json::from_str(&message.content) {
+            Ok(payload) => copies_arguments(&payload, &contains_excerpt),
+            Err(_) => contains_excerpt(&message.content),
+        };
+        ensure!(!copied, DENIED);
         for call in &message.tool_calls {
             let args = serde_json::from_str(&call.arguments_json).map_err(|_| anyhow!(DENIED))?;
             ensure!(
                 !contains_excerpt(&call.tool_call_id)
-                    && !contains_excerpt(&call.tool_name)
-                    && !contains_excerpt(&call.arguments_json)
-                    && !copies(&args, &contains_excerpt),
+                    && !copies_arguments(&args, &contains_excerpt),
                 DENIED
             );
         }
@@ -224,12 +246,16 @@ impl RuntimeArchitecture {
         for call in calls {
             let parsed = serde_json::from_str::<Value>(&call.arguments_json);
             for binding in bindings.iter() {
-                let matches =
-                    |value: &str| binding.fragments.iter().any(|text| value.contains(text));
+                let matches = |value: &str| {
+                    binding
+                        .fragments
+                        .iter()
+                        .any(|text| contains_fragment(value, text))
+                };
                 if matches(&call.tool_call_id)
-                    || matches(&call.tool_name)
-                    || matches(&call.arguments_json)
-                    || parsed.as_ref().map_or(true, |args| copies(args, &matches))
+                    || parsed
+                        .as_ref()
+                        .map_or(true, |args| copies_arguments(args, &matches))
                 {
                     dependencies.insert(binding.receipt.clone());
                 }
@@ -559,6 +585,25 @@ mod tests {
     fn canonical_memory_failure_can_enter_replay_history() -> Result<()> {
         let empty = serde_json::to_value(degraded_memory_recall_projection("service_unavailable"))?;
         assert!(empty_replay_result("memory.recall_on_demand", &empty)?);
+        Ok(())
+    }
+
+    #[test]
+    fn copied_values_ignore_parameter_names_and_match_decoded_data() -> Result<()> {
+        let matches =
+            |text: &str| contains_fragment(text, "en") || contains_fragment(text, "content");
+        assert!(!copies_arguments(
+            &serde_json::json!({"content":"sentence"}),
+            &matches
+        ));
+        assert!(copies_arguments(
+            &serde_json::json!({"command":"echo en"}),
+            &matches
+        ));
+        assert!(copies_arguments(
+            &serde_json::from_str(r#"{"command":"echo cont\u0065nt"}"#)?,
+            &matches
+        ));
         Ok(())
     }
 
