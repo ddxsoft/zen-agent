@@ -270,7 +270,8 @@ impl ModelCompletionReliabilityService {
         let approved_route = super::approved_tool_continuation::APPROVED_MODEL_ROUTE
             .try_with(Clone::clone)
             .ok();
-        if let Some(saved) = approved_route.as_ref().or_else(|| {
+        let approved_identity = approved_route.as_ref().map(|route| &route.identity);
+        if let Some(saved) = approved_identity.or_else(|| {
             input
                 .turn_context
                 .interaction_claim()
@@ -476,8 +477,19 @@ impl ModelCompletionReliabilityService {
             let result =
                 await_model_completion(&input.turn_context, runtime.model_cancellation_safety(), async {
                     debug_assert_eq!(guard_state, FinalGuardState::Safe);
-                    // Bind each attempt before dispatch, including fallback retries.
-                    if request_tools.iter().any(|tool| tool.name == "native.agent.spawn") {
+                    // Any advertised tool can require approval. Capture the target of
+                    // the attempt itself, including retries on a fallback provider.
+                    if let Some(bound) = &approved_route {
+                        anyhow::ensure!(
+                            attempt.fallback_route_index == bound.fallback_index
+                                && runtime.delegated_route_fingerprint(bound.fallback_index)?
+                                    == bound.fingerprint,
+                            "approval.model_route_unavailable"
+                        );
+                        // Carry the original binding through quota and authorization
+                        // awaits to the provider's final endpoint comparison.
+                        attempt.approved_route_fingerprint = bound.fingerprint.clone();
+                    } else if !request_tools.is_empty() {
                         attempt.approved_route_fingerprint =
                             runtime.delegated_route_fingerprint(attempt.fallback_route_index)?;
                     }

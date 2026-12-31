@@ -147,6 +147,8 @@ pub(crate) struct ApprovalResumeCheckpoint {
     pub unknown_or_invisible_reject_count: u32,
     pub route_id: String,
     pub profile_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub route_fingerprint: Option<String>,
 }
 
 pub(crate) struct ModelToolCallsOutcomeInput<'a> {

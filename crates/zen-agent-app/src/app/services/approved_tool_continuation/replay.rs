@@ -21,15 +21,22 @@ use crate::{
 const BAD_BATCH: &str = "approval.batch_mismatch";
 const BAD_ROUTE: &str = "approval.model_route_unavailable";
 
+#[derive(Clone)]
+pub(crate) struct ApprovedModelRoute {
+    pub identity: InteractionModelRoute,
+    pub fallback_index: Option<usize>,
+    pub fingerprint: Option<String>,
+}
+
 // Restrict only the continuation being dispatched, including subsequent tool
 // rounds. Other sessions can resolve their own model routes concurrently.
 tokio::task_local! {
-    pub(crate) static APPROVED_MODEL_ROUTE: InteractionModelRoute;
+    pub(crate) static APPROVED_MODEL_ROUTE: ApprovedModelRoute;
 }
 
 pub(crate) struct ApprovedTurn {
     pub prompt_sequence: i64,
-    pub route: InteractionModelRoute,
+    pub route: ApprovedModelRoute,
     pub remaining_model_steps: usize,
     pub unknown_or_invisible_reject_count: u32,
     messages: Vec<ModelMessage>,
@@ -72,8 +79,8 @@ fn resolve_route(
     turn: &TurnExecutionContext,
     started: &ModelCallStartedPayload,
     checkpoint: Option<&ApprovalResumeCheckpoint>,
-) -> Result<InteractionModelRoute> {
-    let live = turn.interaction_model_route();
+) -> Result<ApprovedModelRoute> {
+    let live = turn.interaction_model_binding();
     let saved = turn
         .interaction_claim()
         .map(|claim| &claim.checkpoint.route);
@@ -88,7 +95,7 @@ fn resolve_route(
                 && route.provider == started.provider
                 && route.model == started.model
                 && checkpoint.is_none_or(|bound| bound.route_id == route.route_id)
-                && live.as_ref().is_none_or(|bound| {
+                && live.as_ref().is_none_or(|(bound, _)| {
                     bound.route_id == route.route_id
                         && bound.provider == route.provider
                         && bound.model == route.model
@@ -97,13 +104,32 @@ fn resolve_route(
                     bound.matches(&route.route_id, &route.provider, &route.model)
                 })
         });
-    let (_, route) = eligible.next().ok_or_else(|| anyhow!(BAD_ROUTE))?;
+    let (index, route) = eligible.next().ok_or_else(|| anyhow!(BAD_ROUTE))?;
     ensure!(eligible.next().is_none(), BAD_ROUTE);
-    Ok(InteractionModelRoute {
-        route_id: route.route_id,
-        provider: route.provider,
-        model: route.model,
-        profile_id: zen_agent_ports::current_model_route_scope().and_then(|scope| scope.profile_id),
+    let fallback_index = index.checked_sub(1);
+    let fingerprint = checkpoint.and_then(|saved| saved.route_fingerprint.as_ref());
+    // A legacy label-only checkpoint cannot establish which endpoint was used
+    // by a switchable provider. Fixed models with no fingerprint remain valid.
+    let current = model
+        .delegated_route_fingerprint(fallback_index)
+        .map_err(|_| anyhow!(BAD_ROUTE))?;
+    ensure!(
+        current.as_ref() == fingerprint
+            && live
+                .as_ref()
+                .is_none_or(|(_, actual)| actual.as_ref() == fingerprint),
+        BAD_ROUTE
+    );
+    Ok(ApprovedModelRoute {
+        identity: InteractionModelRoute {
+            route_id: route.route_id,
+            provider: route.provider,
+            model: route.model,
+            profile_id: zen_agent_ports::current_model_route_scope()
+                .and_then(|scope| scope.profile_id),
+        },
+        fallback_index,
+        fingerprint: fingerprint.cloned(),
     })
 }
 
@@ -534,7 +560,7 @@ fn route_scope(
 
 impl ApprovedTurn {
     pub fn route_scope(&self, session: &SessionRecord) -> zen_agent_ports::ModelRouteScope {
-        route_scope(session, self.route.profile_id.clone())
+        route_scope(session, self.route.identity.profile_id.clone())
     }
 
     pub fn needs_restore(&self) -> bool {

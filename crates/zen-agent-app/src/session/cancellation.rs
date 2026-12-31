@@ -362,6 +362,12 @@ impl TurnExecutionContext {
         self.entry.interaction_model_route.lock().unwrap().as_ref().map(|(route, _)| route.clone())
     }
 
+    pub(crate) fn interaction_model_binding(
+        &self,
+    ) -> Option<(zen_agent_ports::ModelRouteDescriptor, Option<String>)> {
+        self.entry.interaction_model_route.lock().unwrap().clone()
+    }
+
     pub(crate) fn check_spawn_route(
         &self,
         route: &zen_agent_ports::ModelRouteDescriptor,

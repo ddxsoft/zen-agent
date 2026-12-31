@@ -122,9 +122,9 @@ impl ModelToolCallRuntimePort for RuntimeArchitecture {
         next_sequence_no: &mut i64,
     ) -> anyhow::Result<()> {
         let session = &input.session;
-        let route = input
+        let (route, route_fingerprint) = input
             .turn_context
-            .interaction_model_route()
+            .interaction_model_binding()
             .ok_or_else(|| anyhow::anyhow!("approval.model_route_unavailable"))?;
         let profile_id =
             zen_agent_ports::current_model_route_scope().and_then(|scope| scope.profile_id);
@@ -158,6 +158,7 @@ impl ModelToolCallRuntimePort for RuntimeArchitecture {
                     unknown_or_invisible_reject_count: *input.unknown_or_invisible_reject_count,
                     route_id: route.route_id,
                     profile_id,
+                    route_fingerprint,
                 }),
             })?,
         )

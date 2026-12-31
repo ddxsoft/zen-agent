@@ -1,3 +1,5 @@
+#[cfg(test)]
+mod endpoint_tests;
 mod replay;
 
 pub(crate) use replay::{ApprovedTurn, TurnJournal, APPROVED_MODEL_ROUTE};
@@ -43,7 +45,7 @@ pub(crate) struct ApprovedToolModelLoopReplay {
     pub approval_source: zen_agent_domain::ApprovalSource,
     pub context_evidence_base: Option<zen_agent_domain::ContextControlEvidenceV2>,
     pub context_planning_seed: ContextPlanningSeed,
-    pub route: zen_agent_domain::InteractionModelRoute,
+    pub route: replay::ApprovedModelRoute,
     pub remaining_model_steps: usize,
     pub unknown_or_invisible_reject_count: u32,
 }
