@@ -313,22 +313,16 @@ async fn visible_tool_resolution_does_not_remove_profile_context() -> Result<()>
 
     let system = zen_agent_app::combined_system_message_content(&captured);
     assert!(system.contains("SELF-IMPROVEMENT POLICY"));
-    assert_eq!(
-        service
-            .captured_requests_for_test()
-            .last()
-            .expect("model request")
-            .tools
-            .len(),
-        15
-    );
-    assert!(service
-        .captured_requests_for_test()
-        .last()
-        .expect("model request")
-        .tools
-        .iter()
-        .any(|tool| tool.name == "native.fs.grep"));
+    let visible = service.list_visible_tools_for_model().await?;
+    let requests = service.captured_requests_for_test();
+    let sent = &requests.last().expect("model request").tools;
+    // Planning can reorder schemas. Compare the complete catalog for this short prompt.
+    let mut expected_names: Vec<_> = visible.iter().map(|tool| tool.name.as_str()).collect();
+    let mut sent_names: Vec<_> = sent.iter().map(|tool| tool.name.as_str()).collect();
+    expected_names.sort_unstable();
+    sent_names.sort_unstable();
+    assert_eq!(sent_names, expected_names);
+    assert!(sent_names.contains(&"native.fs.grep"));
     Ok(())
 }
 

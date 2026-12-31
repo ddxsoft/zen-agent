@@ -975,6 +975,82 @@ async fn denied_model_requested_tool_does_not_continue_as_executed_result() -> R
 }
 
 #[tokio::test]
+async fn personal_approval_recalls_local_memory_without_team_records() -> Result<()> {
+    use std::sync::Mutex;
+    use zen_agent_domain::{
+        ChatCompletionRequest, ChatCompletionResult, MemoryRecord, OrgRole, TeamUser, UserId,
+    };
+    use zen_agent_ports::{ChatModelPort, MemoryStorePort, TeamIdentityStorePort};
+
+    #[derive(Clone, Default)]
+    struct PersonalModel {
+        local_hits: Arc<Mutex<Vec<bool>>>,
+    }
+
+    #[async_trait::async_trait]
+    impl ChatModelPort for PersonalModel {
+        async fn complete(&self, request: ChatCompletionRequest) -> Result<ChatCompletionResult> {
+            assert!(!request
+                .messages
+                .iter()
+                .any(|message| message.content.contains("TEAM_ECHO")));
+            let system = zen_agent_app::combined_system_message_content(&request.messages);
+            self.local_hits
+                .lock()
+                .unwrap()
+                .push(system.contains("LOCAL_ECHO"));
+            zen_agent_adapters::StubChatModel.complete(request).await
+        }
+    }
+
+    let temp = tempfile::tempdir()?;
+    let db = format!("sqlite://{}?mode=rwc", temp.path().join("app.db").display());
+    let store = SqliteRuntimeStateStore::connect(&db).await?;
+    let model = PersonalModel::default();
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_database_url(&db)
+        .build_app_with_chat_model(model.clone())
+        .await?;
+    let started = service.session().start_session().await?;
+    let waiting = service
+        .session()
+        .submit_prompt(
+            started.session_id,
+            "orchidledger please request approval to echo hello".into(),
+        )
+        .await?;
+    let member = TeamUser {
+        user_id: UserId(uuid::Uuid::new_v4()),
+        display_name: "Member".into(),
+        org_role: OrgRole::Member,
+        enabled: true,
+    };
+    store.create_user(&member).await?;
+    let memory = |marker: &str| {
+        MemoryRecord::new_user(
+            "orchidledger".into(),
+            marker.into(),
+            OffsetDateTime::now_utc(),
+        )
+    };
+    store.create_memory(memory("LOCAL_ECHO")).await?;
+    store
+        .create_memory_for_owner(&member.user_id, memory("TEAM_ECHO"))
+        .await?;
+    let approved = service
+        .task()
+        .respond_approval(
+            waiting.approval_request_id.expect("approval id"),
+            "approve".into(),
+            "ok".into(),
+        )
+        .await?;
+    assert_eq!(approved.task_lifecycle_state, "COMPLETED");
+    assert_eq!(*model.local_hits.lock().unwrap(), [false, true]);
+    Ok(())
+}
+
+#[tokio::test]
 async fn model_requested_tool_approval_can_resume_to_final_answer() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
         .build_app()
