@@ -49,6 +49,7 @@ use frontmatter::SkillPackageFrontmatter;
 pub struct FilesystemSkillCatalog {
     profile_skills_dir: PathBuf,
     workspace_skills_dir: PathBuf,
+    extra_dirs: Arc<std::sync::RwLock<Vec<PathBuf>>>,
     static_catalog: StaticExtensionCatalog,
     runtime_resolver: Option<Arc<dyn RuntimeResolverPort>>,
     runtime_config: Option<zen_agent_domain::ManagedRuntimeConfig>,
@@ -61,6 +62,7 @@ impl std::fmt::Debug for FilesystemSkillCatalog {
             .debug_struct("FilesystemSkillCatalog")
             .field("profile_skills_dir", &self.profile_skills_dir)
             .field("workspace_skills_dir", &self.workspace_skills_dir)
+            .field("extra_dirs_len", &self.extra_dirs().len())
             .field("static_catalog", &self.static_catalog)
             .field("runtime_resolver", &self.runtime_resolver.is_some())
             .field("runtime_config", &self.runtime_config)
@@ -73,11 +75,28 @@ impl FilesystemSkillCatalog {
         Self {
             profile_skills_dir,
             workspace_skills_dir,
+            extra_dirs: Arc::new(std::sync::RwLock::new(Vec::new())),
             static_catalog: StaticExtensionCatalog::for_p5_m1(),
             runtime_resolver: None,
             runtime_config: None,
             snapshot_cache: Arc::new(std::sync::RwLock::new(None)),
         }
+    }
+
+    pub fn set_extra_dirs(&self, dirs: Vec<PathBuf>) {
+        if let Ok(mut guard) = self.extra_dirs.write() {
+            *guard = dirs;
+        }
+        if let Ok(mut guard) = self.snapshot_cache.write() {
+            *guard = None;
+        }
+    }
+
+    pub fn extra_dirs(&self) -> Vec<PathBuf> {
+        self.extra_dirs
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
     }
 
     pub fn with_static_catalog(mut self, static_catalog: StaticExtensionCatalog) -> Self {
@@ -131,9 +150,15 @@ impl ExtensionCatalogPort for FilesystemSkillCatalog {
             .collect::<Vec<_>>()
             .join("|");
         tokio::task::spawn_blocking(move || {
+            let extra_dirs = catalog.extra_dirs();
+            let mut extra_meta = Vec::with_capacity(extra_dirs.len());
+            for dir in &extra_dirs {
+                extra_meta.push((dir.clone(), metadata_fingerprint_skill_root(dir)?));
+            }
             let meta_key = (
                 metadata_fingerprint_skill_root(&catalog.workspace_skills_dir)?,
                 metadata_fingerprint_skill_root(&catalog.profile_skills_dir)?,
+                extra_meta,
             );
             if let Ok(guard) = catalog.snapshot_cache.read() {
                 if let Some(cached) = guard.as_ref() {
@@ -151,6 +176,15 @@ impl ExtensionCatalogPort for FilesystemSkillCatalog {
                 "profile",
                 budget,
             )?);
+            for (index, dir) in extra_dirs.iter().enumerate() {
+                let label = format!("extra:{index}");
+                candidates.extend(Self::packages_from_dir(
+                    dir,
+                    SkillPackageSourceKind::Profile,
+                    &label,
+                    budget,
+                )?);
+            }
             candidates.extend(Self::packages_from_dir(
                 &catalog.workspace_skills_dir,
                 SkillPackageSourceKind::Workspace,
@@ -217,7 +251,7 @@ impl ExtensionCatalogPort for FilesystemSkillCatalog {
                 fingerprint_skill_root(&catalog.workspace_skills_dir, fp_budget)?;
             let profile_fingerprint =
                 fingerprint_skill_root(&catalog.profile_skills_dir, fp_budget)?;
-            let source_revisions = vec![
+            let mut source_revisions = vec![
                 SkillPackageCatalogSourceRevision {
                     source_kind: SkillPackageSourceKind::Workspace,
                     root_label: "workspace".to_owned(),
@@ -234,6 +268,13 @@ impl ExtensionCatalogPort for FilesystemSkillCatalog {
                     source_fingerprint: static_fingerprint,
                 },
             ];
+            for (index, dir) in extra_dirs.iter().enumerate() {
+                source_revisions.push(SkillPackageCatalogSourceRevision {
+                    source_kind: SkillPackageSourceKind::Profile,
+                    root_label: format!("extra:{index}"),
+                    source_fingerprint: fingerprint_skill_root(dir, fp_budget)?,
+                });
+            }
             let mut source_identities = Vec::new();
             for (kind, root) in [
                 (SkillPackageSourceKind::Static, None),
@@ -379,14 +420,21 @@ impl ExtensionCatalogPort for FilesystemSkillCatalog {
     ) -> Result<Vec<SkillPackageCatalogSourceRevision>> {
         let workspace_dir = self.workspace_skills_dir.clone();
         let profile_dir = self.profile_skills_dir.clone();
-        let (workspace_fingerprint, profile_fingerprint) = tokio::task::spawn_blocking(move || {
-            let budget = &mut SkillScanBudget::default();
-            Ok::<_, anyhow::Error>((
-                fingerprint_skill_root(&workspace_dir, budget)?,
-                fingerprint_skill_root(&profile_dir, budget)?,
-            ))
-        })
-        .await??;
+        let extra_dirs = self.extra_dirs();
+        let (workspace_fingerprint, profile_fingerprint, extra_fingerprints) =
+            tokio::task::spawn_blocking(move || {
+                let budget = &mut SkillScanBudget::default();
+                let mut extras = Vec::with_capacity(extra_dirs.len());
+                for (index, dir) in extra_dirs.iter().enumerate() {
+                    extras.push((format!("extra:{index}"), fingerprint_skill_root(dir, budget)?));
+                }
+                Ok::<_, anyhow::Error>((
+                    fingerprint_skill_root(&workspace_dir, budget)?,
+                    fingerprint_skill_root(&profile_dir, budget)?,
+                    extras,
+                ))
+            })
+            .await??;
         let static_fingerprint = self
             .static_catalog
             .skill_package_catalog_source_revisions()
@@ -396,7 +444,7 @@ impl ExtensionCatalogPort for FilesystemSkillCatalog {
             .collect::<Vec<_>>()
             .join("|");
 
-        Ok(vec![
+        let mut revisions = vec![
             SkillPackageCatalogSourceRevision {
                 source_kind: SkillPackageSourceKind::Workspace,
                 root_label: "workspace".to_owned(),
@@ -412,7 +460,15 @@ impl ExtensionCatalogPort for FilesystemSkillCatalog {
                 root_label: "static".to_owned(),
                 source_fingerprint: static_fingerprint,
             },
-        ])
+        ];
+        for (root_label, source_fingerprint) in extra_fingerprints {
+            revisions.push(SkillPackageCatalogSourceRevision {
+                source_kind: SkillPackageSourceKind::Profile,
+                root_label,
+                source_fingerprint,
+            });
+        }
+        Ok(revisions)
     }
 
     async fn get_skill_package(&self, skill_name: &str) -> Result<Option<SkillPackageDescriptor>> {
@@ -584,5 +640,48 @@ impl ExtensionCatalogPort for FilesystemSkillCatalog {
         })
         .await
         .map_err(|_| anyhow!("skill package export worker failed"))?
+    }
+}
+
+#[cfg(test)]
+mod extra_dirs_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn set_extra_dirs_hot_reloads_discovered_skills_and_clears_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let profile_dir = dir.path().join("profile-skills");
+        let workspace_dir = dir.path().join("workspace-skills");
+        let extra_dir = dir.path().join("extra-skills");
+        let pkg_dir = extra_dir.join("hot-extra");
+        std::fs::create_dir_all(&profile_dir).unwrap();
+        std::fs::create_dir_all(&workspace_dir).unwrap();
+        std::fs::create_dir_all(&pkg_dir).unwrap();
+        std::fs::write(
+            pkg_dir.join("SKILL.md"),
+            "---\nname: hot-extra\ndescription: Extra dir skill\n---\n\n# Hot Extra\n",
+        )
+        .unwrap();
+
+        let catalog = FilesystemSkillCatalog::new(profile_dir, workspace_dir);
+        assert!(catalog.get_skill_package("hot-extra").await.unwrap().is_none());
+
+        catalog.set_extra_dirs(vec![extra_dir.clone()]);
+        assert_eq!(catalog.extra_dirs(), vec![extra_dir]);
+        let found = catalog
+            .get_skill_package("hot-extra")
+            .await
+            .unwrap()
+            .expect("extra skill should be discovered after set_extra_dirs");
+        assert_eq!(found.metadata.name, "hot-extra");
+        assert!(catalog
+            .view_skill_package_file("hot-extra", "SKILL.md", 4096)
+            .await
+            .unwrap()
+            .is_some());
+
+        catalog.set_extra_dirs(Vec::new());
+        assert!(catalog.extra_dirs().is_empty());
+        assert!(catalog.get_skill_package("hot-extra").await.unwrap().is_none());
     }
 }

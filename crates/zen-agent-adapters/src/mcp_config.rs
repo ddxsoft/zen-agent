@@ -5,7 +5,7 @@ use std::{
 };
 
 use anyhow::{anyhow, Result};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use zen_agent_domain::{McpServerId, McpTransport};
 
 const DEFAULT_MUTATION_GRANT_TTL_SECS: u64 = 86_400;
@@ -203,8 +203,20 @@ pub fn load_mcp_server_configs_from_dir(path: &Path) -> Result<McpConfigLoadRepo
     Ok(report)
 }
 
+pub fn load_mcp_server_config_file(path: &Path) -> Result<McpServerConfig> {
+    let meta = fs::symlink_metadata(path)?;
+    if crate::is_symlink_or_reparse_metadata(&meta) || !meta.is_file() {
+        return Err(anyhow!("mcp config path must be a regular non-symlink file"));
+    }
+    parse_and_validate_mcp_server_toml(&fs::read_to_string(path)?)
+}
+
 fn load_one(path: &Path) -> Result<McpServerConfig> {
-    let raw: RawMcpServerConfig = toml::from_str(&fs::read_to_string(path)?)?;
+    parse_and_validate_mcp_server_toml(&fs::read_to_string(path)?)
+}
+
+pub fn parse_and_validate_mcp_server_toml(toml_str: &str) -> Result<McpServerConfig> {
+    let raw: RawMcpServerConfig = toml::from_str(toml_str)?;
     McpServerId::new(raw.server_id.clone())?;
     let transport = McpTransport::parse(&raw.transport)?;
     let read_only = raw
@@ -811,4 +823,286 @@ fn looks_secret_like(value: &str) -> bool {
         || lower.contains("api_key=")
         || lower.starts_with("bearer ")
         || lower.contains("-----begin")
+}
+
+#[derive(Debug, Serialize)]
+struct SerializableMcpServerConfig<'a> {
+    server_id: &'a str,
+    display_name: &'a str,
+    enabled: bool,
+    transport: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    command: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    runtime_kind: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    script_entrypoint: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    endpoint_url: Option<&'a str>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    args: &'a Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    working_dir: Option<&'a str>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    env_keys: &'a Vec<String>,
+    timeout_secs: u64,
+    connect_timeout_secs: u64,
+    request_timeout_secs: u64,
+    tool_execution_timeout_secs: u64,
+    max_response_bytes: u64,
+    allow_localhost: bool,
+    allow_insecure_http: bool,
+    startup_policy: &'a str,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    allowed_tool_name_prefixes: &'a Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    allowed_tool_names: &'a Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    allowed_mutation_tools: &'a Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    mutation_risk_class: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    mutation_scope: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    mutation_grant_ttl_secs: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    mutation_max_input_bytes: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    mutation_max_output_bytes: Option<u64>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    allowed_resource_uri_prefixes: &'a Vec<String>,
+    read_only: bool,
+    operator_attest_read_only: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    credentials: Vec<SerializableMcpCredentialDefinition<'a>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    header_bindings: Vec<SerializableMcpHeaderBinding<'a>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    oauth: Option<SerializableMcpOAuthRegistrationConfig<'a>>,
+}
+
+#[derive(Debug, Serialize)]
+struct SerializableMcpCredentialDefinition<'a> {
+    credential_ref: &'a str,
+    env_key: &'a str,
+}
+
+#[derive(Debug, Serialize)]
+struct SerializableMcpHeaderBinding<'a> {
+    name: &'a str,
+    credential_ref: &'a str,
+    value_format: &'a str,
+}
+
+#[derive(Debug, Serialize)]
+struct SerializableMcpOAuthRegistrationConfig<'a> {
+    issuer: &'a str,
+    client_id: &'a str,
+    scopes: &'a Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    audience: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    resource: Option<&'a str>,
+    grant_policy: &'a str,
+}
+
+/// Renders an `McpServerConfig` into canonical TOML and round-trip validates it
+/// through [`parse_and_validate_mcp_server_toml`] before returning.
+pub fn render_and_validate_mcp_server_toml(config: &McpServerConfig) -> Result<String> {
+    let oauth_ref = format!("mcp.oauth.{}", config.server_id);
+    let header_bindings = config
+        .header_bindings
+        .iter()
+        .filter(|binding| {
+            !(config.oauth_registration.is_some()
+                && binding.name.eq_ignore_ascii_case("authorization")
+                && binding.credential_ref == oauth_ref)
+        })
+        .map(|binding| SerializableMcpHeaderBinding {
+            name: &binding.name,
+            credential_ref: &binding.credential_ref,
+            value_format: &binding.value_format,
+        })
+        .collect();
+    let credentials = config
+        .credential_definitions
+        .iter()
+        .map(|def| SerializableMcpCredentialDefinition {
+            credential_ref: &def.credential_ref,
+            env_key: &def.env_key,
+        })
+        .collect();
+    let oauth = config
+        .oauth_registration
+        .as_ref()
+        .map(|o| SerializableMcpOAuthRegistrationConfig {
+            issuer: &o.issuer,
+            client_id: &o.client_id,
+            scopes: &o.scopes,
+            audience: o.audience.as_deref(),
+            resource: o.resource.as_deref(),
+            grant_policy: &o.grant_policy,
+        });
+    let empty_vec = Vec::new();
+    let serializable = SerializableMcpServerConfig {
+        server_id: &config.server_id,
+        display_name: &config.display_name,
+        enabled: config.enabled,
+        transport: &config.transport,
+        command: config.command.as_deref(),
+        runtime_kind: config.runtime_kind.as_deref(),
+        script_entrypoint: config.script_entrypoint.as_deref(),
+        endpoint_url: config.endpoint_url.as_deref(),
+        args: &config.args,
+        working_dir: config.working_dir.as_deref(),
+        env_keys: &config.env_keys,
+        timeout_secs: config.timeout_secs,
+        connect_timeout_secs: config.connect_timeout_secs,
+        request_timeout_secs: config.request_timeout_secs,
+        tool_execution_timeout_secs: config.tool_execution_timeout_secs,
+        max_response_bytes: config.max_response_bytes,
+        allow_localhost: config.allow_localhost,
+        allow_insecure_http: config.allow_insecure_http,
+        startup_policy: &config.startup_policy,
+        allowed_tool_name_prefixes: &config.allowed_tool_name_prefixes,
+        allowed_tool_names: &config.allowed_tool_names,
+        allowed_mutation_tools: if config.read_only {
+            &empty_vec
+        } else {
+            &config.allowed_mutation_tools
+        },
+        mutation_risk_class: if config.read_only {
+            None
+        } else {
+            config.mutation_risk_class.as_deref()
+        },
+        mutation_scope: if config.read_only {
+            None
+        } else {
+            config.mutation_scope.as_deref()
+        },
+        mutation_grant_ttl_secs: if config.read_only {
+            None
+        } else {
+            Some(config.mutation_grant_ttl_secs)
+        },
+        mutation_max_input_bytes: if config.read_only {
+            None
+        } else {
+            Some(config.mutation_max_input_bytes)
+        },
+        mutation_max_output_bytes: if config.read_only {
+            None
+        } else {
+            Some(config.mutation_max_output_bytes)
+        },
+        allowed_resource_uri_prefixes: &config.allowed_resource_uri_prefixes,
+        read_only: config.read_only,
+        operator_attest_read_only: config.operator_attest_read_only,
+        credentials,
+        header_bindings,
+        oauth,
+    };
+    let rendered = toml::to_string_pretty(&serializable)?;
+    // Round-trip validate through the authoritative TOML loader before returning.
+    let _ = parse_and_validate_mcp_server_toml(&rendered)?;
+    Ok(rendered)
+}
+
+#[cfg(test)]
+mod workbench_render_tests {
+    use super::*;
+
+    fn base_config(server_id: &str, transport: &str) -> McpServerConfig {
+        McpServerConfig {
+            server_id: server_id.to_owned(),
+            display_name: "Test Server".to_owned(),
+            enabled: true,
+            transport: transport.to_owned(),
+            command: None,
+            runtime_kind: None,
+            script_entrypoint: None,
+            endpoint_url: None,
+            args: Vec::new(),
+            working_dir: None,
+            env_keys: Vec::new(),
+            header_bindings: Vec::new(),
+            credential_definitions: Vec::new(),
+            timeout_secs: 15,
+            connect_timeout_secs: 5,
+            request_timeout_secs: 15,
+            tool_execution_timeout_secs: 30,
+            max_response_bytes: 1_048_576,
+            allow_localhost: false,
+            allow_insecure_http: false,
+            startup_policy: "manual".to_owned(),
+            allowed_tool_name_prefixes: Vec::new(),
+            allowed_tool_names: Vec::new(),
+            allowed_mutation_tools: Vec::new(),
+            mutation_risk_class: None,
+            mutation_scope: None,
+            mutation_grant_ttl_secs: DEFAULT_MUTATION_GRANT_TTL_SECS,
+            mutation_max_input_bytes: DEFAULT_MUTATION_MAX_INPUT_BYTES,
+            mutation_max_output_bytes: DEFAULT_MUTATION_MAX_OUTPUT_BYTES,
+            allowed_resource_uri_prefixes: Vec::new(),
+            read_only: true,
+            operator_attest_read_only: false,
+            oauth_registration: None,
+        }
+    }
+
+    #[test]
+    fn render_and_validate_round_trips_stdio_read_only_and_governed_write() {
+        let mut ro = base_config("fs-ro", "stdio");
+        ro.command = Some("npx".to_owned());
+        ro.args = vec!["-y".to_owned(), "server-fs".to_owned()];
+        ro.env_keys = vec!["NODE_ENV".to_owned()];
+        let ro_toml = render_and_validate_mcp_server_toml(&ro).unwrap();
+        let ro_parsed = parse_and_validate_mcp_server_toml(&ro_toml).unwrap();
+        assert_eq!(ro_parsed.server_id, "fs-ro");
+        assert!(ro_parsed.read_only);
+        assert_eq!(ro_parsed.env_keys, vec!["NODE_ENV"]);
+
+        let mut rw = base_config("fs-rw", "stdio");
+        rw.command = Some("node".to_owned());
+        rw.read_only = false;
+        rw.allowed_tool_names = vec!["write_file".to_owned()];
+        rw.allowed_mutation_tools = vec!["write_file".to_owned()];
+        rw.mutation_risk_class = Some("write_workspace".to_owned());
+        rw.mutation_scope = Some("src".to_owned());
+        let rw_toml = render_and_validate_mcp_server_toml(&rw).unwrap();
+        let rw_parsed = parse_and_validate_mcp_server_toml(&rw_toml).unwrap();
+        assert!(!rw_parsed.read_only);
+        assert_eq!(rw_parsed.mutation_risk_class.as_deref(), Some("write_workspace"));
+        assert_eq!(rw_parsed.mutation_scope.as_deref(), Some("src"));
+
+        // Missing mutation_scope must be rejected.
+        let mut bad_rw = rw;
+        bad_rw.mutation_scope = None;
+        assert!(render_and_validate_mcp_server_toml(&bad_rw).is_err());
+    }
+
+    #[test]
+    fn render_and_validate_round_trips_http_and_rejects_secret_like_env() {
+        let mut http = base_config("docs-http", "http");
+        http.endpoint_url = Some("https://mcp.example.com/v1".to_owned());
+        http.credential_definitions = vec![McpCredentialDefinition {
+            credential_ref: "mcp.workbench.docs-http.authorization".to_owned(),
+            env_key: "DOCS_MCP_TOKEN".to_owned(),
+        }];
+        http.header_bindings = vec![McpHeaderBinding {
+            name: "Authorization".to_owned(),
+            credential_ref: "mcp.workbench.docs-http.authorization".to_owned(),
+            value_format: "bearer".to_owned(),
+        }];
+        let toml_text = render_and_validate_mcp_server_toml(&http).unwrap();
+        let parsed = parse_and_validate_mcp_server_toml(&toml_text).unwrap();
+        assert_eq!(parsed.transport, "http");
+        assert_eq!(parsed.header_bindings.len(), 1);
+        assert_eq!(parsed.credential_definitions[0].env_key, "DOCS_MCP_TOKEN");
+
+        let mut bad = http;
+        bad.env_keys = vec!["sk-live-secret".to_owned()];
+        assert!(render_and_validate_mcp_server_toml(&bad).is_err());
+    }
 }

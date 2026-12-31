@@ -350,6 +350,7 @@ pub use diagnostics_ecosystem_mappers::map_context_control_evidence_v2;
 use diagnostics_ecosystem_mappers::*;
 #[allow(unused_imports)]
 use ecosystem_event_mappers::*;
+pub(crate) use ecosystem_event_mappers::credential_pool_from_config;
 #[allow(unused_imports)]
 use mappers::*;
 #[allow(unused_imports)]
@@ -375,6 +376,26 @@ pub struct ControlPlaneGrpc {
     provider_switch_lock: Arc<tokio::sync::RwLock<()>>,
     web_result_cache: Option<Arc<zen_agent_adapters::SqliteWebResultCache>>,
     provider_credential_env_keys: Arc<BTreeMap<String, String>>,
+    secret_backend: Arc<dyn crate::secret_backend::DynProtectedSecretBackend>,
+    knowledge_runtime: Arc<zen_agent_app::ReloadableKnowledgeRuntime>,
+    #[cfg_attr(not(feature = "edition-personal"), allow(dead_code))]
+    web_retrieval_runtime: Arc<zen_agent_app::ReloadableWebRetrievalRuntime>,
+    #[cfg_attr(not(feature = "edition-personal"), allow(dead_code))]
+    static_web_profile: Option<zen_agent_core::WebRetrievalProfileConfig>,
+    #[cfg_attr(not(feature = "edition-personal"), allow(dead_code))]
+    skill_catalog: FilesystemSkillCatalog,
+    #[cfg_attr(not(feature = "edition-personal"), allow(dead_code))]
+    service_config: ResolvedServiceConfig,
+    #[cfg_attr(not(feature = "edition-personal"), allow(dead_code))]
+    mcp_operator_catalog: Arc<std::sync::RwLock<McpOperatorConfigCatalogInput>>,
+    #[cfg_attr(not(feature = "edition-personal"), allow(dead_code))]
+    mcp_client_router: Arc<McpClientRouter>,
+    #[cfg_attr(not(feature = "edition-personal"), allow(dead_code))]
+    mcp_tool_metadata: zen_agent_adapters::ReloadableMcpToolMetadata,
+    #[cfg_attr(not(feature = "edition-personal"), allow(dead_code))]
+    mcp_oauth_token_store: Arc<dyn zen_agent_ports::McpOAuthTokenStorePort>,
+    base_credential_pool: Arc<dyn zen_agent_ports::CredentialPoolPort>,
+    profile_dir: PathBuf,
     zenkb_authorizations: zen_agent_adapters::ZenKbProfileAuthorizations,
     channel_delivery_ticker_enabled: bool,
     channel_delivery_worker_holder_id: String,
@@ -481,16 +502,28 @@ fn provider_check_reason(family: &str, outcome: &str) -> String {
     format!("provider.{family}.check.{outcome}")
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Clone, Default)]
 struct ProviderCheckRunnerImpl {
     credential_env_keys: Arc<BTreeMap<String, String>>,
+    #[cfg_attr(not(feature = "edition-personal"), allow(dead_code))]
+    secret_backend: Option<Arc<dyn crate::secret_backend::DynProtectedSecretBackend>>,
 }
 
 impl ProviderCheckRunnerImpl {
     fn new(credential_env_keys: BTreeMap<String, String>) -> Self {
         Self {
             credential_env_keys: Arc::new(credential_env_keys),
+            secret_backend: None,
         }
+    }
+
+    #[cfg(feature = "edition-personal")]
+    fn with_optional_secret_backend(
+        mut self,
+        secret_backend: Option<Arc<dyn crate::secret_backend::DynProtectedSecretBackend>>,
+    ) -> Self {
+        self.secret_backend = secret_backend;
+        self
     }
 
     fn credential_env_key(&self, credential_ref: &str) -> String {
@@ -528,18 +561,48 @@ impl ProviderCheckRunner for ProviderCheckRunnerImpl {
                     .to_owned(),
             });
         }
-        let credential_ref = input
-            .credential_ref
-            .as_deref()
-            .ok_or_else(|| anyhow::anyhow!("provider check requires credential_ref"))?;
-        let api_key = match self.resolve_api_key(credential_ref) {
-            Ok(api_key) => api_key,
-            Err(message) => {
-                return Ok(ProviderCheckRunOutput {
-                    status: "failed".to_owned(),
-                    reason_code: provider_check_reason(family, "auth_rejected"),
-                    message,
-                })
+        let protected_secret = {
+            #[cfg(feature = "edition-personal")]
+            {
+                if let Some(backend) = self.secret_backend.as_ref() {
+                    let account =
+                        crate::workbench_zenkb::provider_secret_account(&input.profile_name);
+                    backend
+                        .get_secret(&account)
+                        .await
+                        .ok()
+                        .flatten()
+                        .map(|s| s.trim().to_owned())
+                        .filter(|s| !s.is_empty())
+                } else {
+                    None
+                }
+            }
+            #[cfg(not(feature = "edition-personal"))]
+            {
+                None::<String>
+            }
+        };
+        let api_key = match protected_secret {
+            Some(secret) => secret,
+            None => {
+                let Some(credential_ref) = input.credential_ref.as_deref() else {
+                    return Ok(ProviderCheckRunOutput {
+                        status: "failed".to_owned(),
+                        reason_code: provider_check_reason(family, "auth_rejected"),
+                        message: "missing provider api key".to_owned(),
+                    });
+                };
+                match self.resolve_api_key(credential_ref) {
+                    Ok(api_key) => api_key,
+                    Err(message) => {
+                        return Ok(ProviderCheckRunOutput {
+                            status: "failed".to_owned(),
+                            reason_code: provider_check_reason(family, "auth_rejected"),
+                            message,
+                        })
+                    }
+                }
             }
         };
         let request = ChatCompletionRequest {
@@ -614,6 +677,8 @@ impl ControlPlaneGrpc {
             self.provider_profiles.clone(),
             self.team_ingress.team_enforced(),
         )
+        .with_secret_backend(self.secret_backend.clone())
+        .with_credential_env_keys(self.provider_credential_env_keys.clone())
     }
 
     /// Compose the authenticated ingress and its shared Workspace runtime.
@@ -875,6 +940,8 @@ impl ControlPlaneGrpc {
             initial_status.clone(),
             config.chat_model.reliability().clone(),
         );
+        let shared_secret_backend: Arc<dyn crate::secret_backend::DynProtectedSecretBackend> =
+            Arc::new(crate::secret_backend::build_for_profile_dir(&config.profile_dir)?);
         let cred_env_map = provider_credential_env_keys(config);
         let _ = provider_state.set_scoped_model(
             "profile:default",
@@ -897,8 +964,9 @@ impl ControlPlaneGrpc {
                 );
             }
         }
-        if let Ok(saved_profiles) = provider_profiles.list_provider_profiles().await {
-            for profile in saved_profiles {
+        if let Ok(saved_profiles) = provider_profiles.list_provider_profiles_with_meta().await {
+            for meta in saved_profiles {
+                let profile = meta.profile;
                 let mut status = resolved_status_from_provider_profile(&profile);
                 if let Some(ref cred_ref) = profile.credential_ref {
                     if let Some(env_key) = cred_env_map.get(cred_ref.as_str()) {
@@ -906,7 +974,30 @@ impl ControlPlaneGrpc {
                     }
                 }
                 apply_service_reliability_timeouts(&mut status, config.chat_model.reliability());
-                if let Ok(model) = build_chat_model_from_provider_status(&status) {
+                let stored_secret = if meta.secret_hint.is_some() {
+                    #[cfg(feature = "edition-personal")]
+                    {
+                        let account = crate::workbench_zenkb::provider_secret_account(
+                            profile.profile_name.as_str(),
+                        );
+                        shared_secret_backend
+                            .get_secret(&account)
+                            .await
+                            .ok()
+                            .flatten()
+                            .map(|s| zeroize::Zeroizing::new(s.trim().to_owned()))
+                            .filter(|s| !s.is_empty())
+                    }
+                    #[cfg(not(feature = "edition-personal"))]
+                    {
+                        None::<zeroize::Zeroizing<String>>
+                    }
+                } else {
+                    None
+                };
+                if let Ok(model) =
+                    build_chat_model_from_provider_status_with_secret(&status, stored_secret)
+                {
                     let _ = provider_state.set_scoped_model(
                         format!("profile:{}", profile.profile_id.0),
                         model.clone(),
@@ -996,6 +1087,37 @@ impl ControlPlaneGrpc {
                 })
                 .collect(),
         };
+        let mcp_operator_catalog =
+            Arc::new(std::sync::RwLock::new(mcp_operator_config_catalog.clone()));
+        let mcp_tool_metadata = zen_agent_adapters::ReloadableMcpToolMetadata::new(
+            zen_agent_adapters::McpToolMetadataMaps {
+                transports_by_server_id: mcp_operator_config_catalog
+                    .configs
+                    .iter()
+                    .map(|config| (config.server_id.clone(), config.transport.clone()))
+                    .collect::<BTreeMap<_, _>>(),
+                max_result_bytes_by_server_id: mcp_operator_config_catalog
+                    .configs
+                    .iter()
+                    .map(|config| {
+                        (
+                            config.server_id.clone(),
+                            usize::try_from(config.max_response_bytes).unwrap_or(64 * 1024),
+                        )
+                    })
+                    .collect::<BTreeMap<_, _>>(),
+                tool_execution_timeout_secs_by_server_id: mcp_operator_config_catalog
+                    .configs
+                    .iter()
+                    .map(|config| {
+                        (
+                            config.server_id.clone(),
+                            config.tool_execution_timeout_secs,
+                        )
+                    })
+                    .collect::<BTreeMap<_, _>>(),
+            },
+        );
         let mcp_authorization_store = Arc::new(provider_profiles.clone());
         let mcp_oauth_device_store = Arc::new(provider_profiles.clone());
         let mcp_oauth_pkce_store = Arc::new(provider_profiles.clone());
@@ -1050,6 +1172,26 @@ impl ControlPlaneGrpc {
             credential_pool.clone(),
             Arc::new(provider_profiles.clone()),
         )?;
+        let knowledge_runtime =
+            Arc::new(zen_agent_app::ReloadableKnowledgeRuntime::new(knowledge_deps));
+        #[cfg(feature = "edition-personal")]
+        if !team_ingress.team_enforced() {
+            if let Err(error) = crate::workbench_zenkb::restore_workbench_zenkb_on_startup(
+                &config.profile_dir,
+                &config.workspace_root,
+                &provider_profiles,
+                shared_secret_backend.clone(),
+                credential_pool.clone(),
+                knowledge_runtime.clone(),
+            )
+            .await
+            {
+                tracing::warn!(
+                    reason = %error,
+                    "failed to restore workbench ZenKB configuration on startup"
+                );
+            }
+        }
         let mcp_outbound_policy = if matches!(
             config.auth.as_ref().map(|a| a.mode),
             Some(zen_agent_core::AuthMode::TeamEnforced)
@@ -1133,7 +1275,7 @@ impl ControlPlaneGrpc {
             .with_database_url(&config.database_url)
             .with_sqlite_runtime_state_store(provider_profiles.clone())
             .with_workspace_root(config.workspace_root.clone())
-            .with_knowledge_deps(knowledge_deps)
+            .with_reloadable_knowledge_runtime(knowledge_runtime.clone())
             .with_memory_deposition_policy(config.memory_deposition_policy.clone())
             .with_llm_compaction_policy(config.llm_compaction_policy.clone())
             .with_llm_compaction_breaker_policy(config.llm_compaction_breaker_policy.clone())
@@ -1154,13 +1296,14 @@ impl ControlPlaneGrpc {
                 batch_limit: config.session_skill_cleanup_batch_limit,
             })
             .with_credential_pool(credential_pool.clone())
-            .with_mcp_client(mcp_client)
+            .with_mcp_client(mcp_client.clone())
             .with_mcp_operator_store(Arc::new(provider_profiles.clone()))
-            .with_mcp_operator_config_catalog(mcp_operator_config_catalog)
+            .with_shared_mcp_operator_config_catalog(mcp_operator_catalog.clone())
+            .with_reloadable_mcp_tool_metadata(mcp_tool_metadata.clone())
             .with_mcp_authorization_store(mcp_authorization_store)
             .with_mcp_oauth_device_authorization_store(mcp_oauth_device_store)
             .with_mcp_oauth_pkce_authorization_store(mcp_oauth_pkce_store)
-            .with_mcp_oauth_token_store(mcp_oauth_token_store)
+            .with_mcp_oauth_token_store(mcp_oauth_token_store.clone())
             .with_program_secret_resolver(program_secret_resolver)
             .with_mcp_oauth_authorization_workflow(mcp_oauth_workflow)
             .with_mcp_oauth_pkce_callback_listener_factory(Arc::new(
@@ -1202,11 +1345,31 @@ impl ControlPlaneGrpc {
                     approval: approval.clone(),
                 });
         }
+        let has_retrieval_fixture = retrieval_fixture.is_some();
         let web_retrieval = retrieval_fixture.as_ref().and_then(|(deps, _)| deps.clone()).or(web_retrieval);
         let web_result_cache = web_retrieval.as_ref().and_then(zen_agent_app::RuntimeWebRetrievalDeps::web_result_cache);
-        if let Some(deps) = web_retrieval {
-            app_builder = app_builder.with_web_retrieval_deps(deps);
+        let web_retrieval_runtime =
+            Arc::new(zen_agent_app::ReloadableWebRetrievalRuntime::new(web_retrieval));
+        app_builder = app_builder.with_reloadable_web_retrieval_runtime(web_retrieval_runtime.clone());
+        #[cfg(feature = "edition-personal")]
+        if !team_ingress.team_enforced() && !has_retrieval_fixture {
+            if let Err(error) = crate::workbench_web_search::restore_workbench_web_search_on_startup(
+                &provider_profiles,
+                shared_secret_backend.clone(),
+                credential_pool.clone(),
+                web_retrieval_runtime.clone(),
+                config.web_retrieval.clone(),
+            )
+            .await
+            {
+                tracing::warn!(
+                    reason = %error,
+                    "failed to restore workbench web search configuration on startup"
+                );
+            }
         }
+        #[cfg(not(feature = "edition-personal"))]
+        let _ = has_retrieval_fixture;
         #[cfg(feature = "test-support")]
         if let Some(registration) = constrained_descriptor {
             app_builder = app_builder.with_constrained_process_descriptor_for_test(registration);
@@ -1233,6 +1396,7 @@ impl ControlPlaneGrpc {
             config.profile_dir.join("skills"),
             config.workspace_root.join("skills"),
         );
+        let skill_catalog = catalog.clone();
         let app =
             match retrieval_fixture {
                 Some((_, model)) => {
@@ -1250,6 +1414,23 @@ impl ControlPlaneGrpc {
                     .await?
                 }
             };
+        #[cfg(feature = "edition-personal")]
+        if !team_ingress.team_enforced() {
+            if let Err(error) = crate::workbench_skills::restore_workbench_skills_on_startup(
+                &config.profile_dir,
+                &config.workspace_root,
+                &provider_profiles,
+                skill_catalog.clone(),
+                Some(app.clone()),
+            )
+            .await
+            {
+                tracing::warn!(
+                    reason = %error,
+                    "failed to restore workbench skills configuration on startup"
+                );
+            }
+        }
 
         if let Some(sandbox) = &config.sandbox {
             provider_profiles.set_max_global_sessions(sandbox.max_global_sessions);
@@ -1279,6 +1460,18 @@ impl ControlPlaneGrpc {
                 .as_ref()
                 .map(|auth| auth.channel_bridge_secret_ref.clone()),
             provider_credential_env_keys: Arc::new(provider_credential_env_keys(config)),
+            secret_backend: shared_secret_backend,
+            knowledge_runtime,
+            web_retrieval_runtime,
+            static_web_profile: config.web_retrieval.clone(),
+            skill_catalog,
+            service_config: config.clone(),
+            mcp_operator_catalog,
+            mcp_client_router: mcp_client,
+            mcp_tool_metadata,
+            mcp_oauth_token_store,
+            base_credential_pool: credential_pool.clone(),
+            profile_dir: config.profile_dir.clone(),
             team_channel_callback_configured: config.feishu.is_some(),
             control_plane_listener: config.bind_address,
             subagents: config.subagents.clone(),
@@ -1760,6 +1953,50 @@ where
             .with_provider_control(Arc::new(
                 crate::workbench::ServiceWorkbenchProviderControl::new(
                     grpc.shared_provider_control(),
+                ),
+            ))
+            .with_zenkb_control(Arc::new(
+                crate::workbench_zenkb::ServiceWorkbenchZenKbControl::new(
+                    grpc.team_ingress.team_enforced(),
+                    grpc.profile_dir.clone(),
+                    grpc.workspace_root.clone(),
+                    grpc.provider_profiles.clone(),
+                    grpc.secret_backend.clone(),
+                    grpc.base_credential_pool.clone(),
+                    grpc.knowledge_runtime.clone(),
+                ),
+            ))
+            .with_web_search_control(Arc::new(
+                crate::workbench_web_search::ServiceWorkbenchWebSearchControl::new(
+                    grpc.team_ingress.team_enforced(),
+                    grpc.provider_profiles.clone(),
+                    grpc.secret_backend.clone(),
+                    grpc.base_credential_pool.clone(),
+                    grpc.web_retrieval_runtime.clone(),
+                    grpc.static_web_profile.clone(),
+                ),
+            ))
+            .with_skills_control(Arc::new(
+                crate::workbench_skills::ServiceWorkbenchSkillsControl::new(
+                    grpc.team_ingress.team_enforced(),
+                    grpc.profile_dir.clone(),
+                    grpc.workspace_root.clone(),
+                    grpc.provider_profiles.clone(),
+                    grpc.skill_catalog.clone(),
+                    Some(grpc.app.clone()),
+                ),
+            ))
+            .with_mcp_config_control(Arc::new(
+                crate::workbench_mcp::ServiceWorkbenchMcpConfigControl::new(
+                    grpc.team_ingress.team_enforced(),
+                    grpc.workspace_root.clone(),
+                    grpc.service_config.clone(),
+                    grpc.provider_profiles.clone(),
+                    Some(grpc.app.clone()),
+                    grpc.mcp_operator_catalog.clone(),
+                    grpc.mcp_client_router.clone(),
+                    grpc.mcp_tool_metadata.clone(),
+                    grpc.mcp_oauth_token_store.clone(),
                 ),
             ));
             let service = zen_agent_http::workbench::router(wb_state.clone())

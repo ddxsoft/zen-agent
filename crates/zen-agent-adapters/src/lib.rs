@@ -94,8 +94,8 @@ mod web;
 pub use web::test_support as web_test_support;
 #[cfg(feature = "core-runtime")]
 pub use web::{
-    normalize_web_url, research_evidence_id, research_page_reference, TavilyWebRetrieval,
-    ValidatedWebConfig,
+    normalize_web_url, normalize_workbench_web_search_endpoint, research_evidence_id,
+    research_page_reference, TavilyWebRetrieval, ValidatedWebConfig,
 };
 #[cfg(feature = "web-test-fixture")]
 pub use web::{BraveSearchFixture, BraveSearchLanguage};
@@ -148,15 +148,16 @@ pub use filesystem_broker::FilesystemWorkspaceOutputBroker;
 pub use knowledge::{
     filesystem_knowledge_capabilities, filesystem_knowledge_registration,
     load_knowledge_backend_configs, load_knowledge_backend_configs_with_dependencies,
-    load_knowledge_credential_definitions, parse_zenkb_configs, validate_zenkb_contract_version,
-    validate_zenkb_endpoint, EmptyKnowledgeBackendRegistry, FilesystemKnowledgeBackendChecker,
-    FilesystemKnowledgeRetriever, KnowledgeBackendCheckRegistration, KnowledgeBackendRegistration,
-    KnowledgeConfigLoadReport, KnowledgeConfigSourceEvidence, ParsedZenKbConfigs,
-    StaticKnowledgeBackendChecker, StaticKnowledgeBackendRegistry, TeamKnowledgeRegistry,
-    ValidatedZenKbConfig, ZenKbCapabilities, ZenKbCapabilityState, ZenKbCitation, ZenKbCollection,
-    ZenKbCollectionPage, ZenKbCollectionState, ZenKbErrorCode, ZenKbErrorDetail,
-    ZenKbErrorEnvelope, ZenKbKnowledgeBackendChecker, ZenKbKnowledgeRetriever, ZenKbLocator,
-    ZenKbNeighbor, ZenKbProfileAuthorizations, ZenKbRankingMethod, ZenKbResolveResponse,
+    load_knowledge_credential_definitions, normalize_workbench_zenkb_endpoint, parse_zenkb_configs,
+    validate_zenkb_contract_version, validate_zenkb_endpoint, EmptyKnowledgeBackendRegistry,
+    FilesystemKnowledgeBackendChecker, FilesystemKnowledgeRetriever,
+    KnowledgeBackendCheckRegistration, KnowledgeBackendRegistration, KnowledgeConfigLoadReport,
+    KnowledgeConfigSourceEvidence, ParsedZenKbConfigs, StaticKnowledgeBackendChecker,
+    StaticKnowledgeBackendRegistry, TeamKnowledgeRegistry, ValidatedZenKbConfig,
+    ZenKbCapabilities, ZenKbCapabilityState, ZenKbCitation, ZenKbCollection, ZenKbCollectionPage,
+    ZenKbCollectionState, ZenKbErrorCode, ZenKbErrorDetail, ZenKbErrorEnvelope,
+    ZenKbKnowledgeBackendChecker, ZenKbKnowledgeRetriever, ZenKbLocator, ZenKbNeighbor,
+    ZenKbProbeTransport, ZenKbProfileAuthorizations, ZenKbRankingMethod, ZenKbResolveResponse,
     ZenKbSearchFilters, ZenKbSearchHit, ZenKbSearchRequest, ZenKbSearchResponse, ZenKbSearchStatus,
     ZenKbTransport, ZenKbWarning,
 };
@@ -174,8 +175,9 @@ pub use mcp_catalog::{
 pub use mcp_client_router::{McpClientRouter, McpRoute};
 #[cfg(feature = "core-runtime")]
 pub use mcp_config::{
-    load_mcp_server_configs_from_dir, McpConfigError, McpConfigLoadReport, McpCredentialDefinition,
-    McpHeaderBinding, McpServerConfig,
+    load_mcp_server_config_file, load_mcp_server_configs_from_dir,
+    parse_and_validate_mcp_server_toml, render_and_validate_mcp_server_toml, McpConfigError,
+    McpConfigLoadReport, McpCredentialDefinition, McpHeaderBinding, McpServerConfig,
 };
 #[cfg(feature = "core-runtime")]
 pub use mcp_http::{McpHttpClient, McpHttpServerConfig};
@@ -287,10 +289,12 @@ pub use sandbox::docker::{
 pub use sqlite::{
     create_v0192_deauthorized_rollback_copy, migrate_approval_authority_v0200,
     read_active_provider_profile_readonly, read_provider_profiles_readonly,
-    ApprovalMigrationKind, ApprovalMigrationOutcome, FtsReadinessCounters, RevocationNotice,
+    ApprovalMigrationKind, ApprovalMigrationOutcome, FtsReadinessCounters,
+    ProviderProfileMutationError, ProviderProfileRecordMeta, RevocationNotice,
     RuntimeEventNotice, SessionSummaryMeta, SqliteApprovalAuthorityStore, SqliteFrontierFaultPoint,
-    SqliteRuntimeStateStore, SqliteWebResultCache, TeamOpenGateIssue, TeamOpenGateReport,
-    WebCacheScope, WebCacheStats, WebCacheValue,
+    SqliteRuntimeStateStore, SqliteWebResultCache, StoredWorkbenchSkillsConfig,
+    StoredWorkbenchWebSearchConfig, StoredWorkbenchZenKbConfig, StoredZenKbRetrievalConfig, TeamOpenGateIssue, TeamOpenGateReport, WebCacheScope,
+    WebCacheStats, WebCacheValue,
 };
 #[cfg(feature = "core-runtime")]
 pub use tools::{
@@ -310,12 +314,13 @@ pub use tools::{
     BuiltinToolOutputCompactor, CompositeToolRegistry, LegacyCompatToolRegistry,
     MAX_POLL_BATCH_HANDLES,
     LegacyToolCompatibilityExecutor, LocalPluginExecutableToolExecutor,
-    LocalSkillExecutableToolExecutor, McpMutationPreview, McpToolExecutor,
+    LocalSkillExecutableToolExecutor, McpMutationPreview, McpToolExecutor, McpToolMetadataMaps,
     NativeAndLegacyToolExecutor, NativeFsEditApplyContext, NativeFsEditInput,
     NativeFsPatchApplyContext, NativeFsPatchInput, NativeGitDiffInput, NativeGitLogInput,
     NativeGitShowInput, NativeGitStatusInput, NativeToolExecutor, ParsedNativeFsPatch,
     PathSafetyClassification, ReadonlyGitPrivateDirectory, ReadonlyGitQueryRecord,
-    ShellCommandClassification, StaticNativeToolRegistry, StaticToolRegistry, StubToolExecutor,
+    ReloadableMcpToolMetadata, ShellCommandClassification, StaticNativeToolRegistry,
+    StaticToolRegistry, StubToolExecutor,
     ToolRegistrySource, READONLY_GIT_EXECUTION_VIEW_BYTES,
 };
 

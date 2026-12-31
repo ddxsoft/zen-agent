@@ -82,6 +82,10 @@ impl FilesystemSkillCatalog {
         match root_label {
             "workspace" => format!("skills/{entry_name}"),
             "profile" => format!(".zen-agent/skills/{entry_name}"),
+            other if other.starts_with("extra:") => {
+                let index = other.trim_start_matches("extra:");
+                format!("extra/{index}/{entry_name}")
+            }
             _ => entry_name.to_owned(),
         }
     }

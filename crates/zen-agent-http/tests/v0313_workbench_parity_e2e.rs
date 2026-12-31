@@ -12,8 +12,10 @@ use zen_agent_app::{RuntimeTestBuilder, ZenAgentApp};
 use zen_agent_http::workbench::providers::{
     redact_provider_base_url, WorkbenchProviderControlError, WorkbenchProviderControlPort,
     WorkbenchProviderModel, WorkbenchProviderModelSwitch, WorkbenchProviderModels,
-    WorkbenchProviderProfileSwitch, WorkbenchProviderProfileSummary, WorkbenchProviderProfiles,
-    WorkbenchProviderStatus,
+    WorkbenchProviderProfileDeleteOutcome, WorkbenchProviderProfileSummary,
+    WorkbenchProviderProfileSwitch, WorkbenchProviderProfileTestOutcome,
+    WorkbenchProviderProfileUpsertOutcome, WorkbenchProviderProfileUpsertRequest,
+    WorkbenchProviderProfiles, WorkbenchProviderStatus,
 };
 use zen_agent_http::workbench::{router, WorkbenchConfig, WorkbenchState};
 
@@ -66,6 +68,14 @@ impl MockProviderControl {
                         base_url_redacted: Some("https://api.example/v1".to_owned()),
                         model_count: 2,
                         latest_check_status: Some("passed".to_owned()),
+                        revision: 1,
+                        api_format: "openai_compatible".to_owned(),
+                        default_model: "model-a".to_owned(),
+                        api_key_env: None,
+                        has_secret: false,
+                        secret_hint: None,
+                        api_version: None,
+                        models: Vec::new(),
                     },
                     WorkbenchProviderProfileSummary {
                         profile_name: "backup".to_owned(),
@@ -74,6 +84,14 @@ impl MockProviderControl {
                         base_url_redacted: None,
                         model_count: 1,
                         latest_check_status: None,
+                        revision: 1,
+                        api_format: "stub".to_owned(),
+                        default_model: "backup-model".to_owned(),
+                        api_key_env: None,
+                        has_secret: false,
+                        secret_hint: None,
+                        api_version: None,
+                        models: Vec::new(),
                     },
                 ],
             }),
@@ -157,6 +175,29 @@ impl WorkbenchProviderControlPort for MockProviderControl {
             previous_profile_name,
             status,
         })
+    }
+
+    async fn upsert_provider_profile(
+        &self,
+        _profile_name: &str,
+        _request: WorkbenchProviderProfileUpsertRequest,
+    ) -> Result<WorkbenchProviderProfileUpsertOutcome, WorkbenchProviderControlError> {
+        Err(WorkbenchProviderControlError::Unavailable)
+    }
+
+    async fn delete_provider_profile(
+        &self,
+        _profile_name: &str,
+        _expected_revision: u64,
+    ) -> Result<WorkbenchProviderProfileDeleteOutcome, WorkbenchProviderControlError> {
+        Err(WorkbenchProviderControlError::Unavailable)
+    }
+
+    async fn test_provider_profile(
+        &self,
+        _profile_name: &str,
+    ) -> Result<WorkbenchProviderProfileTestOutcome, WorkbenchProviderControlError> {
+        Err(WorkbenchProviderControlError::Unavailable)
     }
 }
 

@@ -10,9 +10,18 @@ pub(crate) struct KnowledgeContextProjection {
     pub truncated: bool,
 }
 
+#[cfg(test)]
 pub(crate) fn project_guarded_knowledge_hits(
     hits: &[KnowledgeHit],
     maximum_rendered_bytes: usize,
+) -> KnowledgeContextProjection {
+    project_guarded_knowledge_hits_with_options(hits, maximum_rendered_bytes, true)
+}
+
+pub(crate) fn project_guarded_knowledge_hits_with_options(
+    hits: &[KnowledgeHit],
+    maximum_rendered_bytes: usize,
+    include_citations: bool,
 ) -> KnowledgeContextProjection {
     if hits.is_empty() || maximum_rendered_bytes == 0 {
         return KnowledgeContextProjection::default();
@@ -22,9 +31,13 @@ pub(crate) fn project_guarded_knowledge_hits(
     let mut selected_hit_count = 0;
     let mut truncated = false;
     for hit in hits {
-        let citation = render_citation(&hit.citation);
         let prefix = format!("- {}\n", hit.citation.title.as_str());
-        let suffix = format!("  [source: {citation}]\n");
+        let suffix = if include_citations {
+            let citation = render_citation(&hit.citation);
+            format!("  [source: {citation}]\n")
+        } else {
+            String::new()
+        };
         let quote_prefix_bytes = "  > \n".len();
         let required = prefix
             .len()
@@ -59,7 +72,11 @@ pub(crate) fn project_guarded_knowledge_hits(
         rendered_bytes: rendered.len(),
         rendered,
         selected_hit_count,
-        citation_count: selected_hit_count,
+        citation_count: if include_citations {
+            selected_hit_count
+        } else {
+            0
+        },
         guard_blocked_count: 0,
         truncated,
     }

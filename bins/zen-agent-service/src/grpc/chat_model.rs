@@ -572,8 +572,15 @@ pub(super) fn build_chat_model(config: &ResolvedChatModelConfig) -> Result<Confi
 pub(super) fn build_chat_model_from_provider_status(
     status: &ResolvedProviderStatus,
 ) -> Result<ConfiguredChatModel> {
+    build_chat_model_from_provider_status_with_secret(status, None)
+}
+
+pub(super) fn build_chat_model_from_provider_status_with_secret(
+    status: &ResolvedProviderStatus,
+    resolved_secret: Option<zeroize::Zeroizing<String>>,
+) -> Result<ConfiguredChatModel> {
     if should_use_taiyi_provider_impl()? && status.api_format.as_str() != "stub" {
-        return build_taiyi_chat_model_from_provider_status(status);
+        return build_taiyi_chat_model_from_provider_status_with_secret(status, resolved_secret);
     }
 
     match status.api_format.as_str() {
@@ -583,15 +590,20 @@ pub(super) fn build_chat_model_from_provider_status(
                 .base_url
                 .clone()
                 .ok_or_else(|| anyhow::anyhow!("provider status missing base_url"))?;
-            let api_key_env = status
-                .api_key_env
-                .clone()
-                .ok_or_else(|| anyhow::anyhow!("provider status missing api_key_env"))?;
-            let api_key = std::env::var(&api_key_env)
-                .ok()
-                .map(|value| value.trim().to_owned())
-                .filter(|value| !value.is_empty())
-                .ok_or_else(|| anyhow::anyhow!("missing api key env value for {api_key_env}"))?;
+            let api_key = match resolved_secret {
+                Some(secret) => secret.as_str().to_owned(),
+                None => {
+                    let api_key_env = status
+                        .api_key_env
+                        .clone()
+                        .ok_or_else(|| anyhow::anyhow!("provider status missing api_key_env"))?;
+                    std::env::var(&api_key_env)
+                        .ok()
+                        .map(|value| value.trim().to_owned())
+                        .filter(|value| !value.is_empty())
+                        .ok_or_else(|| anyhow::anyhow!("missing api key env value for {api_key_env}"))?
+                }
+            };
             Ok(ConfiguredChatModel::OpenAiCompatible(
                 OpenAiCompatibleChatModel::new(
                     base_url,
@@ -606,15 +618,20 @@ pub(super) fn build_chat_model_from_provider_status(
                 .base_url
                 .clone()
                 .ok_or_else(|| anyhow::anyhow!("provider status missing base_url"))?;
-            let api_key_env = status
-                .api_key_env
-                .clone()
-                .ok_or_else(|| anyhow::anyhow!("provider status missing api_key_env"))?;
-            let api_key = std::env::var(&api_key_env)
-                .ok()
-                .map(|value| value.trim().to_owned())
-                .filter(|value| !value.is_empty())
-                .ok_or_else(|| NormalizedProviderError::auth_missing(&api_key_env))?;
+            let api_key = match resolved_secret {
+                Some(secret) => secret.as_str().to_owned(),
+                None => {
+                    let api_key_env = status
+                        .api_key_env
+                        .clone()
+                        .ok_or_else(|| anyhow::anyhow!("provider status missing api_key_env"))?;
+                    std::env::var(&api_key_env)
+                        .ok()
+                        .map(|value| value.trim().to_owned())
+                        .filter(|value| !value.is_empty())
+                        .ok_or_else(|| NormalizedProviderError::auth_missing(&api_key_env))?
+                }
+            };
             let api_version = status
                 .api_version
                 .clone()
@@ -652,22 +669,45 @@ pub(super) fn should_use_taiyi_provider_impl() -> Result<bool> {
 pub(super) fn build_taiyi_chat_model_from_provider_status(
     status: &ResolvedProviderStatus,
 ) -> Result<ConfiguredChatModel> {
+    build_taiyi_chat_model_from_provider_status_with_secret(status, None)
+}
+
+pub(super) fn build_taiyi_chat_model_from_provider_status_with_secret(
+    status: &ResolvedProviderStatus,
+    resolved_secret: Option<zeroize::Zeroizing<String>>,
+) -> Result<ConfiguredChatModel> {
     let api_format = parse_provider_api_format(&status.api_format)?;
-    let credential_env_names = status.api_key_env.clone().into_iter().collect::<Vec<_>>();
-    for api_key_env in &credential_env_names {
-        let _ = std::env::var(api_key_env)
-            .ok()
-            .map(|value| value.trim().to_owned())
-            .filter(|value| !value.is_empty())
-            .ok_or_else(|| NormalizedProviderError::auth_missing(api_key_env))?;
-    }
+    let (credential_env_key, override_store) = if let Some(secret) = resolved_secret {
+        let key = status
+            .api_key_env
+            .clone()
+            .unwrap_or_else(|| "ZEN_AGENT_WORKBENCH_SECRET".to_owned());
+        let mut overrides = std::collections::BTreeMap::new();
+        overrides.insert(key.clone(), secret);
+        (
+            Some(key),
+            Some(Arc::new(zen_agent_llm_bridge::factory::OverrideCredentialStore::new(overrides))
+                as Arc<dyn zen_agent_llm_bridge::factory::CredentialStore>),
+        )
+    } else {
+        let credential_env_names = status.api_key_env.clone().into_iter().collect::<Vec<_>>();
+        for api_key_env in &credential_env_names {
+            let _ = std::env::var(api_key_env)
+                .ok()
+                .map(|value| value.trim().to_owned())
+                .filter(|value| !value.is_empty())
+                .ok_or_else(|| NormalizedProviderError::auth_missing(api_key_env))?;
+        }
+        (status.api_key_env.clone(), None)
+    };
+    let credential_env_names = credential_env_key.clone().into_iter().collect::<Vec<_>>();
     let projection = provider_status_to_runtime_config(&ZenAgentProviderStatusInput {
         profile_id: status.provider.clone(),
         provider_id: status.provider.clone(),
         api_format,
         base_url: status.base_url.clone(),
         api_version: status.api_version.clone(),
-        credential_ref: status.api_key_env.clone(),
+        credential_ref: credential_env_key,
         credential_env_names,
         active_model: status.active_model.clone(),
         supports_tools: status.tool_calls,
@@ -694,11 +734,12 @@ pub(super) fn build_taiyi_chat_model_from_provider_status(
         .map(SingleRequestLimits::new)
         .transpose()?;
     Ok(ConfiguredChatModel::Taiyi(
-        TaiyiChatModel::from_runtime_projection_with_limits(
+        TaiyiChatModel::from_runtime_projection_with_limits_and_credentials(
             projection,
             metadata,
             status.timeout_secs.saturating_mul(1_000).max(1),
             limits,
+            override_store,
         )?,
     ))
 }

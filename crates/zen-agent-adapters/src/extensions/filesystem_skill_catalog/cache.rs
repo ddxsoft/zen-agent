@@ -187,7 +187,7 @@ pub(super) fn collect_metadata_entries(
 
 #[derive(Clone)]
 pub(super) struct CachedEvaluationSnapshot {
-    pub(super) metadata_key: (String, String),
+    pub(super) metadata_key: (String, String, Vec<(PathBuf, String)>),
     pub(super) snapshot: zen_agent_ports::SkillPackageEvaluationSnapshot,
 }
 

@@ -471,6 +471,84 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
     .execute(pool)
     .await?;
     ensure_column(pool, "provider_profiles", "api_version", "TEXT").await?;
+    ensure_column(
+        pool,
+        "provider_profiles",
+        "revision",
+        "INTEGER NOT NULL DEFAULT 1",
+    )
+    .await?;
+    ensure_column(pool, "provider_profiles", "secret_hint", "TEXT").await?;
+
+    sqlx::query(
+        r#"
+        CREATE TABLE IF NOT EXISTS workbench_zenkb_config (
+            id INTEGER PRIMARY KEY CHECK (id = 1),
+            revision INTEGER NOT NULL DEFAULT 1,
+            enabled INTEGER NOT NULL DEFAULT 0,
+            base_url TEXT NOT NULL DEFAULT '',
+            auth_mode TEXT NOT NULL DEFAULT 'bearer_env',
+            api_key_env TEXT,
+            secret_hint TEXT,
+            default_kb_ids_json TEXT NOT NULL DEFAULT '[]',
+            retrieval_json TEXT NOT NULL DEFAULT '{}',
+            expected_instance_id TEXT,
+            allowed_addresses_json TEXT NOT NULL DEFAULT '[]',
+            trust_policy_ref TEXT,
+            updated_at TEXT NOT NULL
+        );
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE TABLE IF NOT EXISTS workbench_web_search_config (
+            id INTEGER PRIMARY KEY CHECK (id = 1),
+            revision INTEGER NOT NULL DEFAULT 1,
+            enabled INTEGER NOT NULL DEFAULT 0,
+            provider TEXT NOT NULL DEFAULT 'tavily',
+            endpoint TEXT NOT NULL DEFAULT 'https://api.tavily.com',
+            api_key_env TEXT,
+            secret_hint TEXT,
+            max_results INTEGER NOT NULL DEFAULT 5,
+            safe_search TEXT NOT NULL DEFAULT 'moderate',
+            allowed_domains_json TEXT NOT NULL DEFAULT '[]',
+            blocked_domains_json TEXT NOT NULL DEFAULT '[]',
+            updated_at TEXT NOT NULL
+        );
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE TABLE IF NOT EXISTS workbench_skills_config (
+            id INTEGER PRIMARY KEY CHECK (id = 1),
+            revision INTEGER NOT NULL DEFAULT 1,
+            extra_dirs_json TEXT NOT NULL DEFAULT '[]',
+            auto_refresh_catalog INTEGER NOT NULL DEFAULT 1,
+            default_workspace_skills_json TEXT NOT NULL DEFAULT '[]',
+            updated_at TEXT NOT NULL
+        );
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE TABLE IF NOT EXISTS workbench_mcp_config_revisions (
+            server_id TEXT PRIMARY KEY,
+            revision INTEGER NOT NULL DEFAULT 0,
+            updated_at TEXT NOT NULL
+        );
+        "#,
+    )
+    .execute(pool)
+    .await?;
 
     sqlx::query(
         r#"

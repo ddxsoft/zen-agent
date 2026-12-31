@@ -6337,6 +6337,7 @@ dependencies = [
  "zen-agent-adapters",
  "zen-agent-domain",
  "zen-agent-ports",
+ "zeroize",
 ]
 
 [[package]]

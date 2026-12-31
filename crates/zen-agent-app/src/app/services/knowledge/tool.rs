@@ -20,14 +20,14 @@ impl KnowledgeService {
         input.validate()?;
         let started = OffsetDateTime::now_utc();
         let initial_deadline = deadline.min(started + time::Duration::seconds(5));
+        let runtime = self.deps.runtime.snapshot();
         // Scope/selection must finish within the original budget, even with opt-in.
         let (scope, selected, zenkb_only) =
             tokio::time::timeout(tool_remaining(initial_deadline)?, async {
                 let scope = self.tool_scope(context).await?;
                 let mut selected = Vec::new();
                 if input.backend_ids.is_empty() {
-                    let descriptors = self
-                        .deps
+                    let descriptors = runtime
                         .registry
                         .list_descriptors(&scope)
                         .await
@@ -45,7 +45,7 @@ impl KnowledgeService {
                     for raw in &input.backend_ids {
                         let id = KnowledgeBackendId::new(raw.clone())
                             .map_err(|_| zen_agent_domain::invalid_argument())?;
-                        let descriptor = self.tool_descriptor(&scope, &id).await?;
+                        let descriptor = self.tool_descriptor(&runtime, &scope, &id).await?;
                         if !tool_backend_supported(&descriptor) {
                             return Err(tool_error("knowledge.backend_unsupported"));
                         }
@@ -54,7 +54,7 @@ impl KnowledgeService {
                 }
                 let mut zenkb_only = !selected.is_empty();
                 for id in &selected {
-                    let descriptor = self.tool_descriptor(&scope, id).await?;
+                    let descriptor = self.tool_descriptor(&runtime, &scope, id).await?;
                     zenkb_only &= descriptor.adapter_kind.as_str() == "zenkb_http";
                     if descriptor.adapter_kind.as_str() == "zenkb_http"
                         && !context
@@ -144,10 +144,11 @@ impl KnowledgeService {
         ),
         zen_agent_domain::RetrievalError,
     > {
+        let runtime = self.deps.runtime.snapshot();
         let deadline = deadline.min(OffsetDateTime::now_utc() + time::Duration::seconds(5));
         tokio::time::timeout(tool_remaining(deadline)?, async {
             let scope = self.tool_scope(context).await?;
-            let d = self.tool_descriptor(&scope, &reference.backend_id).await?;
+            let d = self.tool_descriptor(&runtime, &scope, &reference.backend_id).await?;
             if !tool_backend_supported(&d) {
                 return Err(tool_error("knowledge.backend_unsupported"));
             }
@@ -159,15 +160,13 @@ impl KnowledgeService {
                 return Err(tool_error("knowledge.scope_denied"));
             }
             if !d.policy.enabled
-                || !self
-                    .deps
+                || !runtime
                     .coordinator
                     .authorizes_tool_reference(&d, &reference)
             {
                 return Err(tool_error("knowledge.scope_denied"));
             }
-            let retriever = match self
-                .deps
+            let retriever = match runtime
                 .registry
                 .resolve_retriever(&scope, &reference.backend_id)
                 .await
@@ -245,6 +244,7 @@ impl KnowledgeService {
 
     async fn tool_descriptor(
         &self,
+        runtime: &crate::RuntimeKnowledgeDeps,
         scope: &KnowledgeRequestScope,
         id: &KnowledgeBackendId,
     ) -> Result<zen_agent_domain::KnowledgeBackendDescriptor, zen_agent_domain::RetrievalError>
@@ -252,8 +252,7 @@ impl KnowledgeService {
         if !scope.allowed_backend_ids().contains(id) {
             return Err(tool_error("knowledge.scope_denied"));
         }
-        match self
-            .deps
+        match runtime
             .registry
             .inspect_descriptor(scope, id)
             .await
@@ -269,6 +268,7 @@ impl KnowledgeService {
         root: &std::path::Path,
         context: Option<&zen_agent_ports::ToolExecutionContext>,
     ) -> bool {
+        let runtime = self.deps.runtime.snapshot();
         let scope = match context {
             Some(c) => self.tool_scope(c).await.ok(),
             None => KnowledgeRequestScope::from_trusted_context(
@@ -276,14 +276,14 @@ impl KnowledgeService {
                 root.to_path_buf(),
                 None,
                 KnowledgeRequestOrigin::Prompt,
-                self.deps.allowed_backend_ids.iter().cloned(),
+                runtime.allowed_backend_ids.iter().cloned(),
             )
             .ok(),
         };
         let Some(scope) = scope else {
             return false;
         };
-        let Ok(descriptors) = self.deps.registry.list_descriptors(&scope).await else {
+        let Ok(descriptors) = runtime.registry.list_descriptors(&scope).await else {
             return false;
         };
         for d in descriptors {
@@ -303,8 +303,7 @@ impl KnowledgeService {
                         .ok()
                         .zip(std::fs::canonicalize(scope.authorization_root()).ok())
                         .is_some_and(|(path, root)| path.starts_with(root)),
-                    KnowledgeBackendLocation::Endpoint(_) => match self
-                        .deps
+                    KnowledgeBackendLocation::Endpoint(_) => match runtime
                         .registry
                         .resolve_retriever(&scope, &d.backend_id)
                         .await
@@ -316,7 +315,7 @@ impl KnowledgeService {
                     },
                 }
                 && matches!(
-                    self.deps
+                    runtime
                         .registry
                         .resolve_retriever(&scope, &d.backend_id)
                         .await,

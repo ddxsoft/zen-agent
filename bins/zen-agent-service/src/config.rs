@@ -177,8 +177,8 @@ fn resolve_mobile_http(
     }))
 }
 
-struct ConfiguredKnowledgeHitPolicy {
-    authorizations: zen_agent_adapters::ZenKbProfileAuthorizations,
+pub(crate) struct ConfiguredKnowledgeHitPolicy {
+    pub(crate) authorizations: zen_agent_adapters::ZenKbProfileAuthorizations,
 }
 impl ConfiguredKnowledgeHitPolicy {
     fn decision(

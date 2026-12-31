@@ -57,7 +57,12 @@ mod provider_check_store;
 mod provider_profile_store;
 pub use provider_profile_store::{
     read_active_provider_profile_readonly, read_provider_profiles_readonly,
+    ProviderProfileMutationError, ProviderProfileRecordMeta,
 };
+mod workbench_zenkb_store;
+pub use workbench_zenkb_store::{StoredWorkbenchZenKbConfig, StoredZenKbRetrievalConfig};
+mod workbench_settings_store;
+pub use workbench_settings_store::{StoredWorkbenchSkillsConfig, StoredWorkbenchWebSearchConfig};
 mod reduction_metrics_store;
 mod remote_registry_evidence_store;
 mod remote_registry_review_store;

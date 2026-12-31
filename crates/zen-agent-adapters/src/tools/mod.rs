@@ -27,7 +27,10 @@ pub use coder_patch::{
 pub use legacy_tool_compatibility_executor::LegacyToolCompatibilityExecutor;
 pub use local_plugin_executable_tool_executor::LocalPluginExecutableToolExecutor;
 pub use local_skill_executable_tool_executor::LocalSkillExecutableToolExecutor;
-pub use mcp_tool_executor::{build_mcp_mutation_preview, McpMutationPreview, McpToolExecutor};
+pub use mcp_tool_executor::{
+    build_mcp_mutation_preview, McpMutationPreview, McpToolExecutor, McpToolMetadataMaps,
+    ReloadableMcpToolMetadata,
+};
 pub use native_and_legacy_tool_executor::NativeAndLegacyToolExecutor;
 pub use native_input_schema::{
     fixed_program_cancel_input_schema, fixed_program_input_schema,

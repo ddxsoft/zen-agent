@@ -12,7 +12,7 @@ use zen_agent_domain::RetrievalError;
 use zen_agent_ports::{ResearchRunCall, ToolExecutionContext};
 
 pub(crate) struct RetrievalRuntime {
-    pub(super) web: Option<crate::RuntimeWebRetrievalDeps>,
+    pub(super) web: Arc<crate::ReloadableWebRetrievalRuntime>,
     history: Option<crate::RuntimeHistoryDeps>,
     sessions: Option<Arc<dyn zen_agent_ports::SessionStorePort>>,
     pub(super) credits: super::budget::WebCreditBudget,
@@ -402,7 +402,7 @@ impl RetrievalRuntime {
         prompt_guard: Arc<dyn zen_agent_ports::PromptGuardPort>,
     ) -> Self {
         Self {
-            web: None,
+            web: Arc::new(crate::ReloadableWebRetrievalRuntime::new(None)),
             history: None,
             sessions: None,
             credits: super::budget::WebCreditBudget::new(20, 200),
@@ -427,6 +427,23 @@ impl RetrievalRuntime {
         self.sessions = Some(sessions);
         self
     }
+    pub(crate) fn with_web_runtime(
+        mut self,
+        web: Option<Arc<crate::ReloadableWebRetrievalRuntime>>,
+    ) -> Self {
+        let runtime =
+            web.unwrap_or_else(|| Arc::new(crate::ReloadableWebRetrievalRuntime::new(None)));
+        if let Some(deps) = runtime.snapshot() {
+            self.credits = self.credits.with_limits(
+                deps.config.profile().session_credit_limit,
+                deps.config.profile().runtime_credit_limit,
+            );
+        }
+        self.web = runtime;
+        self
+    }
+
+    #[cfg(test)]
     pub(crate) fn with_web_deps(mut self, web: Option<crate::RuntimeWebRetrievalDeps>) -> Self {
         if let Some(deps) = &web {
             self.credits = self.credits.with_limits(
@@ -434,7 +451,7 @@ impl RetrievalRuntime {
                 deps.config.profile().runtime_credit_limit,
             );
         }
-        self.web = web;
+        self.web = Arc::new(crate::ReloadableWebRetrievalRuntime::new(web));
         self
     }
     pub(crate) fn with_state(mut self, state: RetrievalState) -> Self {
@@ -631,6 +648,7 @@ impl RetrievalToolRuntime for RetrievalRuntime {
         zen_agent_domain::apply_web_depth_policy(
             tool,
             self.web
+                .snapshot()
                 .as_ref()
                 .is_some_and(|d| d.config.profile().allow_advanced),
         );
@@ -722,7 +740,8 @@ impl RetrievalToolRuntime for RetrievalRuntime {
         let input =
             super::contract::parse_retrieval_input("native.web.search", r#"{"query":"readiness"}"#)
                 .unwrap();
-        let web = match &self.web {
+        let web_snapshot = self.web.snapshot();
+        let web = match web_snapshot.as_ref() {
             Some(deps) => super::search_routing::admit(deps, &probe, &input).await.is_ok(),
             None => false,
         };
@@ -753,9 +772,9 @@ impl RetrievalToolRuntime for RetrievalRuntime {
             .map_err(|_| RetrievalError::new("web.scope_denied"))?;
         let deps = self
             .web
-            .as_ref()
+            .snapshot()
             .ok_or_else(|| RetrievalError::new("web.setup_needed"))?;
-        let admitted = super::search_routing::admit(deps, context, &input).await?;
+        let admitted = super::search_routing::admit(&deps, context, &input).await?;
         Ok(admitted.binding(OffsetDateTime::now_utc()))
     }
     async fn prepare_research_call(
@@ -834,9 +853,10 @@ impl RetrievalToolRuntime for RetrievalRuntime {
             return Err(RetrievalError::new("research.state_unavailable").into());
         }
         let cancel = turn.map(|t| t.cancellation_token()).unwrap_or_default();
+        let web_snapshot = self.web.snapshot();
         let deadline = now
             + time::Duration::seconds(
-                self.web
+                web_snapshot
                     .as_ref()
                     .map_or(30, |d| d.config.profile().request_timeout_secs) as i64,
             );
@@ -894,11 +914,33 @@ impl RetrievalToolRuntime for RetrievalRuntime {
                 }
                 RetrievalToolInput::KnowledgeFeedback(_)
                 | RetrievalToolInput::KnowledgeUsage(_) => unreachable!("feedback routed above"),
-                input => {
-                    let deps = self
-                        .web
+                mut input => {
+                    let deps = web_snapshot
                         .as_ref()
                         .ok_or_else(|| RetrievalError::new("web.setup_needed"))?;
+                    if let (RetrievalToolInput::WebSearch(ref mut search), Some(overrides)) =
+                        (&mut input, deps.search_policy_overrides.as_ref())
+                    {
+                        let max_allowed = overrides.max_results.clamp(1, 20);
+                        search.max_results = search.max_results.min(max_allowed);
+                        if !overrides.allowed_domains.is_empty() {
+                            if search.include_domains.is_empty() {
+                                search.include_domains = overrides.allowed_domains.clone();
+                            } else {
+                                search.include_domains.retain(|domain| {
+                                    overrides
+                                        .allowed_domains
+                                        .iter()
+                                        .any(|allowed| domain == allowed)
+                                });
+                            }
+                        }
+                        for blocked in &overrides.blocked_domains {
+                            if !search.exclude_domains.contains(blocked) {
+                                search.exclude_domains.push(blocked.clone());
+                            }
+                        }
+                    }
                     let admitted = if delegated.is_some() {
                         super::admission::WebAdmission::new(Some(deps.config.profile().clone()), deps.credentials.clone())
                             .check_delegated(&request.context, &input).await

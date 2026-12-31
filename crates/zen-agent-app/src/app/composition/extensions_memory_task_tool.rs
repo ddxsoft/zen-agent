@@ -246,10 +246,13 @@ impl RuntimeArchitecture {
     {
         let Some(config) = self
             .options
-            .mcp_operator_config_catalog
+            .mcp_operator_config_catalog_shared
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
             .configs
             .iter()
             .find(|config| config.server_id == server_id)
+            .cloned()
         else {
             return Ok(None);
         };

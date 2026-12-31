@@ -92,12 +92,88 @@ impl CalibrationStorePort for UnavailableCalibrationStore {
     }
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct KnowledgePromptRetrievalOverrides {
+    pub top_k: Option<usize>,
+    pub timeout_ms: Option<i64>,
+    pub score_threshold: Option<f64>,
+    pub include_citations: Option<bool>,
+}
+
 #[derive(Clone)]
 pub struct RuntimeKnowledgeDeps {
     pub(crate) registry: Arc<dyn KnowledgeBackendRegistryPort>,
     pub(crate) coordinator: Arc<KnowledgeCoordinator>,
     pub(crate) allowed_backend_ids: Arc<BTreeSet<KnowledgeBackendId>>,
     pub(crate) operator: Option<RuntimeKnowledgeOperatorDeps>,
+    pub(crate) prompt_retrieval_overrides: Option<KnowledgePromptRetrievalOverrides>,
+}
+
+/// Thread-safe handle allowing personal-edition workbench configuration updates
+/// to hot-reload the active knowledge registry, coordinator, allowlist, operator
+/// catalog, and prompt retrieval overrides without restarting the service.
+#[derive(Clone)]
+pub struct ReloadableKnowledgeRuntime {
+    inner: Arc<std::sync::RwLock<RuntimeKnowledgeDeps>>,
+}
+
+impl ReloadableKnowledgeRuntime {
+    pub fn new(initial: RuntimeKnowledgeDeps) -> Self {
+        Self {
+            inner: Arc::new(std::sync::RwLock::new(initial)),
+        }
+    }
+
+    pub fn snapshot(&self) -> RuntimeKnowledgeDeps {
+        self.inner
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+    }
+
+    pub fn replace(&self, next: RuntimeKnowledgeDeps) {
+        *self
+            .inner
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = next;
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WebSearchPolicyOverrides {
+    pub max_results: usize,
+    pub safe_search: String,
+    pub allowed_domains: Vec<String>,
+    pub blocked_domains: Vec<String>,
+}
+
+/// Thread-safe handle allowing personal-edition workbench configuration updates
+/// to hot-reload web search/fetch runtime dependencies without restarting.
+#[derive(Clone)]
+pub struct ReloadableWebRetrievalRuntime {
+    inner: Arc<std::sync::RwLock<Option<RuntimeWebRetrievalDeps>>>,
+}
+
+impl ReloadableWebRetrievalRuntime {
+    pub fn new(initial: Option<RuntimeWebRetrievalDeps>) -> Self {
+        Self {
+            inner: Arc::new(std::sync::RwLock::new(initial)),
+        }
+    }
+
+    pub fn snapshot(&self) -> Option<RuntimeWebRetrievalDeps> {
+        self.inner
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+    }
+
+    pub fn replace(&self, next: Option<RuntimeWebRetrievalDeps>) {
+        *self
+            .inner
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = next;
+    }
 }
 
 #[derive(Clone)]
@@ -108,6 +184,7 @@ pub struct RuntimeWebRetrievalDeps {
     pub(crate) research_snapshot_stable: bool,
     pub(crate) result_cache: Option<Arc<zen_agent_adapters::SqliteWebResultCache>>,
     pub(crate) result_cache_unavailable: bool,
+    pub(crate) search_policy_overrides: Option<WebSearchPolicyOverrides>,
     #[cfg(feature = "web-test-fixture")]
     pub(crate) brave_search_fixture: Option<Arc<zen_agent_adapters::BraveSearchFixture>>,
 }
@@ -124,9 +201,15 @@ impl RuntimeWebRetrievalDeps {
             research_snapshot_stable: false,
             result_cache: None,
             result_cache_unavailable: false,
+            search_policy_overrides: None,
             #[cfg(feature = "web-test-fixture")]
             brave_search_fixture: None,
         }
+    }
+
+    pub fn with_search_policy_overrides(mut self, overrides: WebSearchPolicyOverrides) -> Self {
+        self.search_policy_overrides = Some(overrides);
+        self
     }
 
     pub async fn with_web_result_cache_database(mut self, path: &std::path::Path) -> Self {
@@ -285,7 +368,16 @@ impl RuntimeKnowledgeDeps {
             coordinator,
             allowed_backend_ids: Arc::new(allowed_backend_ids),
             operator: None,
+            prompt_retrieval_overrides: None,
         })
+    }
+
+    pub fn with_prompt_retrieval_overrides(
+        mut self,
+        overrides: KnowledgePromptRetrievalOverrides,
+    ) -> Self {
+        self.prompt_retrieval_overrides = Some(overrides);
+        self
     }
 
     pub fn with_operator_deps(
@@ -327,6 +419,7 @@ impl RuntimeKnowledgeDeps {
             coordinator,
             allowed_backend_ids: Arc::new(BTreeSet::new()),
             operator: None,
+            prompt_retrieval_overrides: None,
         }
     }
 }
@@ -355,6 +448,9 @@ pub struct RuntimeDependencyConfig {
     mcp_config_store: Option<Arc<dyn McpConfigStorePort>>,
     mcp_tool_grant_store: Option<Arc<dyn McpToolGrantStorePort>>,
     mcp_operator_config_catalog: Option<McpOperatorConfigCatalogInput>,
+    mcp_operator_config_catalog_shared:
+        Option<Arc<std::sync::RwLock<McpOperatorConfigCatalogInput>>>,
+    mcp_tool_metadata: Option<zen_agent_adapters::ReloadableMcpToolMetadata>,
     mcp_authorization_store: Option<Arc<dyn McpAuthorizationStorePort>>,
     mcp_oauth_token_store: Option<Arc<dyn McpOAuthTokenStorePort>>,
     mcp_oauth_device_authorization_store: Option<Arc<dyn McpOAuthDeviceAuthorizationStorePort>>,
@@ -393,8 +489,8 @@ pub struct RuntimeDependencyConfig {
     skill_proposal_creation_enabled: Option<bool>,
     session_skill_prompt_inheritance_enabled: Option<bool>,
     session_skill_maintenance_policy: Option<crate::SessionSkillMaintenancePolicy>,
-    knowledge: Option<RuntimeKnowledgeDeps>,
-    web_retrieval: Option<RuntimeWebRetrievalDeps>,
+    knowledge: Option<Arc<ReloadableKnowledgeRuntime>>,
+    web_retrieval: Option<Arc<ReloadableWebRetrievalRuntime>>,
     history_deps: Option<crate::RuntimeHistoryDeps>,
     knowledge_use_tracker: Option<Arc<crate::KnowledgeUseTracker>>,
     knowledge_feedback: Option<crate::RuntimeKnowledgeFeedbackDeps>,
@@ -841,7 +937,15 @@ impl RuntimeBuilder {
     }
 
     pub fn with_knowledge_deps(mut self, deps: RuntimeKnowledgeDeps) -> Self {
-        self.config.knowledge = Some(deps);
+        self.config.knowledge = Some(Arc::new(ReloadableKnowledgeRuntime::new(deps)));
+        self
+    }
+
+    pub fn with_reloadable_knowledge_runtime(
+        mut self,
+        runtime: Arc<ReloadableKnowledgeRuntime>,
+    ) -> Self {
+        self.config.knowledge = Some(runtime);
         self
     }
 
@@ -864,7 +968,15 @@ impl RuntimeBuilder {
     }
 
     pub fn with_web_retrieval_deps(mut self, deps: RuntimeWebRetrievalDeps) -> Self {
-        self.config.web_retrieval = Some(deps);
+        self.config.web_retrieval = Some(Arc::new(ReloadableWebRetrievalRuntime::new(Some(deps))));
+        self
+    }
+
+    pub fn with_reloadable_web_retrieval_runtime(
+        mut self,
+        runtime: Arc<ReloadableWebRetrievalRuntime>,
+    ) -> Self {
+        self.config.web_retrieval = Some(runtime);
         self
     }
 
@@ -951,7 +1063,31 @@ impl RuntimeBuilder {
         mut self,
         catalog: McpOperatorConfigCatalogInput,
     ) -> Self {
-        self.config.mcp_operator_config_catalog = Some(catalog);
+        self.config.mcp_operator_config_catalog = Some(catalog.clone());
+        self.config.mcp_operator_config_catalog_shared =
+            Some(Arc::new(std::sync::RwLock::new(catalog)));
+        self
+    }
+
+    pub fn with_shared_mcp_operator_config_catalog(
+        mut self,
+        catalog: Arc<std::sync::RwLock<McpOperatorConfigCatalogInput>>,
+    ) -> Self {
+        self.config.mcp_operator_config_catalog = Some(
+            catalog
+                .read()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .clone(),
+        );
+        self.config.mcp_operator_config_catalog_shared = Some(catalog);
+        self
+    }
+
+    pub fn with_reloadable_mcp_tool_metadata(
+        mut self,
+        metadata: zen_agent_adapters::ReloadableMcpToolMetadata,
+    ) -> Self {
+        self.config.mcp_tool_metadata = Some(metadata);
         self
     }
 
@@ -1588,7 +1724,19 @@ impl RuntimeBuilder {
             mcp_operator_config_catalog: self
                 .config
                 .mcp_operator_config_catalog
+                .clone()
                 .unwrap_or_default(),
+            mcp_operator_config_catalog_shared: self
+                .config
+                .mcp_operator_config_catalog_shared
+                .unwrap_or_else(|| {
+                    Arc::new(std::sync::RwLock::new(
+                        self.config
+                            .mcp_operator_config_catalog
+                            .unwrap_or_default(),
+                    ))
+                }),
+            mcp_tool_metadata: self.config.mcp_tool_metadata,
             mcp_authorization_store: self.config.mcp_authorization_store,
             mcp_oauth_token_store: self.config.mcp_oauth_token_store,
             mcp_oauth_device_authorization_store: self.config.mcp_oauth_device_authorization_store,
@@ -2075,37 +2223,44 @@ where
     };
     let tool_executor = match runtime_options.mcp_client.clone() {
         Some(mcp_client) => {
-            NativeAndLegacyToolExecutor::for_p4_m3_with_mcp_client_and_transport_result_bound_and_timeout_maps(
-                mcp_client,
-                runtime_options
-                    .mcp_operator_config_catalog
-                    .configs
-                    .iter()
-                    .map(|config| (config.server_id.clone(), config.transport.clone()))
-                    .collect::<BTreeMap<_, _>>(),
-                runtime_options
-                    .mcp_operator_config_catalog
-                    .configs
-                    .iter()
-                    .map(|config| {
-                        (
-                            config.server_id.clone(),
-                            usize::try_from(config.max_response_bytes).unwrap_or(64 * 1024),
-                        )
-                    })
-                    .collect::<BTreeMap<_, _>>(),
-                runtime_options
-                    .mcp_operator_config_catalog
-                    .configs
-                    .iter()
-                    .map(|config| {
-                        (
-                            config.server_id.clone(),
-                            config.tool_execution_timeout_secs,
-                        )
-                    })
-                    .collect::<BTreeMap<_, _>>(),
-            )
+            if let Some(metadata) = runtime_options.mcp_tool_metadata.clone() {
+                NativeAndLegacyToolExecutor::for_p4_m3_with_mcp_client_and_reloadable_metadata(
+                    mcp_client,
+                    metadata,
+                )
+            } else {
+                NativeAndLegacyToolExecutor::for_p4_m3_with_mcp_client_and_transport_result_bound_and_timeout_maps(
+                    mcp_client,
+                    runtime_options
+                        .mcp_operator_config_catalog
+                        .configs
+                        .iter()
+                        .map(|config| (config.server_id.clone(), config.transport.clone()))
+                        .collect::<BTreeMap<_, _>>(),
+                    runtime_options
+                        .mcp_operator_config_catalog
+                        .configs
+                        .iter()
+                        .map(|config| {
+                            (
+                                config.server_id.clone(),
+                                usize::try_from(config.max_response_bytes).unwrap_or(64 * 1024),
+                            )
+                        })
+                        .collect::<BTreeMap<_, _>>(),
+                    runtime_options
+                        .mcp_operator_config_catalog
+                        .configs
+                        .iter()
+                        .map(|config| {
+                            (
+                                config.server_id.clone(),
+                                config.tool_execution_timeout_secs,
+                            )
+                        })
+                        .collect::<BTreeMap<_, _>>(),
+                )
+            }
         }
         None => NativeAndLegacyToolExecutor::for_p4_m3(),
     };
@@ -2453,13 +2608,20 @@ where
             }
         });
     }
-    runtime_options.retrieval_state = Some(if runtime_options.web_retrieval.is_some() {
-        let retrieval_state = retrieval_state.with_research_store(Arc::new(store.clone()));
-        retrieval_state.recover_web_research_budget(&store).await?;
-        retrieval_state
-    } else {
-        retrieval_state
-    });
+    runtime_options.retrieval_state = Some(
+        if runtime_options
+            .web_retrieval
+            .as_ref()
+            .and_then(|r| r.snapshot())
+            .is_some()
+        {
+            let retrieval_state = retrieval_state.with_research_store(Arc::new(store.clone()));
+            retrieval_state.recover_web_research_budget(&store).await?;
+            retrieval_state
+        } else {
+            retrieval_state
+        },
+    );
     let adapters = RuntimeAdapters {
         tool_registry: Arc::new(tool_registry),
         tool_executor: Arc::new(tool_executor),
@@ -3743,6 +3905,62 @@ mod execpolicy_diagnostics_tests {
             assert!(!policy.enabled);
             assert!(diagnostics.is_empty());
         }
+    }
+}
+
+#[cfg(test)]
+mod reloadable_web_retrieval_tests {
+    use super::*;
+    use async_trait::async_trait;
+    use zen_agent_adapters::{LocalCredentialPool, ValidatedWebConfig};
+    use zen_agent_core::WebRetrievalProfileConfig;
+    use zen_agent_domain::{WebExtractRequest, WebExtractResult, WebSearchRequest, WebSearchResult};
+    use zen_agent_ports::WebRetrievalPort;
+
+    struct DummyWebPort;
+
+    #[async_trait]
+    impl WebRetrievalPort for DummyWebPort {
+        async fn search(&self, _request: WebSearchRequest) -> anyhow::Result<WebSearchResult> {
+            anyhow::bail!("unused")
+        }
+
+        async fn extract(&self, _request: WebExtractRequest) -> anyhow::Result<WebExtractResult> {
+            anyhow::bail!("unused")
+        }
+    }
+
+    #[test]
+    fn reloadable_web_retrieval_runtime_swaps_none_some_none() {
+        let runtime = ReloadableWebRetrievalRuntime::new(None);
+        assert!(runtime.snapshot().is_none());
+
+        let profile = WebRetrievalProfileConfig {
+            enabled: true,
+            credential_ref: "provider.web_search.test".to_owned(),
+            ..WebRetrievalProfileConfig::default()
+        };
+        let config = ValidatedWebConfig::try_from(&profile).unwrap();
+        let creds: Arc<dyn CredentialPoolPort> = Arc::new(LocalCredentialPool::empty());
+        let deps = RuntimeWebRetrievalDeps::new(config, Arc::new(DummyWebPort), creds)
+            .with_search_policy_overrides(WebSearchPolicyOverrides {
+                max_results: 7,
+                safe_search: "strict".to_owned(),
+                allowed_domains: vec!["docs.rs".to_owned()],
+                blocked_domains: vec!["spam.example".to_owned()],
+            });
+
+        runtime.replace(Some(deps));
+        let active = runtime.snapshot().expect("runtime should be attached");
+        assert_eq!(active.config.profile().credential_ref, "provider.web_search.test");
+        let overrides = active
+            .search_policy_overrides
+            .expect("policy overrides should be retained");
+        assert_eq!(overrides.max_results, 7);
+        assert_eq!(overrides.safe_search, "strict");
+
+        runtime.replace(None);
+        assert!(runtime.snapshot().is_none());
     }
 }
 

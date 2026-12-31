@@ -34,6 +34,12 @@ pub struct ValidatedZenKbConfig {
     pub allow_network: bool,
     pub allow_local_process: bool,
     pub allow_degraded: bool,
+    /// Only true for the personal-edition workbench managed backend.
+    /// Static TOML configs always keep this `false` (`EnvReferenceOnly`).
+    pub allow_protected_secret: bool,
+    /// Only true for the personal-edition workbench managed backend when
+    /// `auth_mode` is explicitly `"none"`.
+    pub allow_unauthenticated_workbench: bool,
     pub max_query_bytes: usize,
     pub max_top_k: usize,
     pub max_result_count: usize,
@@ -99,6 +105,72 @@ fn count_limit() -> usize {
 }
 fn bytes_limit() -> usize {
     262144
+}
+
+/// Normalize a workbench-provided ZenKB endpoint to `http(s)://<host>[:port]/api/v1`.
+///
+/// Accepts either the base origin (e.g. `http://127.0.0.1:8080` or `http://127.0.0.1:8080/`)
+/// or an explicit `/api/v1` suffix. Rejects userinfo, query strings, fragments, backslashes,
+/// port 0, non-http(s) schemes, and non-loopback plain HTTP.
+pub fn normalize_workbench_zenkb_endpoint(raw: &str) -> Result<Url> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed != raw
+        || trimmed.contains(['\\', '?', '#'])
+    {
+        bail!("knowledge.endpoint_rejected");
+    }
+    let authority_and_path = trimmed
+        .strip_prefix("http://")
+        .or_else(|| trimmed.strip_prefix("https://"))
+        .ok_or_else(|| anyhow!("knowledge.endpoint_rejected"))?;
+    let (authority, path) = match authority_and_path.split_once('/') {
+        Some((authority, path)) => (authority, path),
+        None => (authority_and_path, ""),
+    };
+    if authority.is_empty()
+        || authority.contains(['@', '%'])
+        || !matches!(path, "" | "api/v1" | "api/v1/")
+    {
+        bail!("knowledge.endpoint_rejected");
+    }
+    let mut url = Url::parse(trimmed).map_err(|_| anyhow!("knowledge.endpoint_rejected"))?;
+    if !url.username().is_empty()
+        || url.password().is_some()
+        || url.port_or_known_default() == Some(0)
+    {
+        bail!("knowledge.endpoint_rejected");
+    }
+    match url
+        .host()
+        .ok_or_else(|| anyhow!("knowledge.endpoint_rejected"))?
+    {
+        Host::Ipv4(ip) => {
+            let ip = IpAddr::V4(ip);
+            if ip.is_unspecified() || ip.is_multicast() {
+                bail!("knowledge.endpoint_rejected");
+            }
+            if url.scheme() == "http" && !ip.is_loopback() {
+                bail!("knowledge.endpoint_rejected");
+            }
+        }
+        Host::Ipv6(ip) => {
+            let ip = IpAddr::V6(ip);
+            if ip.is_unspecified() || ip.is_multicast() {
+                bail!("knowledge.endpoint_rejected");
+            }
+            if url.scheme() == "http" && !ip.is_loopback() {
+                bail!("knowledge.endpoint_rejected");
+            }
+        }
+        Host::Domain(host) => {
+            if url.scheme() == "http" && host != "localhost" {
+                bail!("knowledge.endpoint_rejected");
+            }
+        }
+    }
+    url.set_path("/api/v1");
+    Ok(url)
 }
 
 /// Validate before URL parsing so normalization cannot hide path traversal or userinfo.
@@ -206,6 +278,8 @@ fn validate(raw: RawConfig, scope: KnowledgeBackendSourceScope) -> Result<Valida
         allow_network: true,
         allow_local_process: false,
         allow_degraded: raw.allow_degraded,
+        allow_protected_secret: false,
+        allow_unauthenticated_workbench: false,
         max_query_bytes: raw.max_query_bytes,
         max_top_k: raw.max_top_k,
         max_result_count: raw.max_result_count,
@@ -501,4 +575,53 @@ pub fn load_knowledge_credential_definitions(
             )
         })
         .collect())
+}
+
+#[cfg(test)]
+mod workbench_endpoint_tests {
+    use super::normalize_workbench_zenkb_endpoint;
+
+    #[test]
+    fn normalize_workbench_zenkb_endpoint_accepts_valid_and_rejects_unsafe() {
+        assert_eq!(
+            normalize_workbench_zenkb_endpoint("http://127.0.0.1:8080")
+                .unwrap()
+                .as_str(),
+            "http://127.0.0.1:8080/api/v1"
+        );
+        assert_eq!(
+            normalize_workbench_zenkb_endpoint("http://localhost:8080/api/v1/")
+                .unwrap()
+                .as_str(),
+            "http://localhost:8080/api/v1"
+        );
+        assert_eq!(
+            normalize_workbench_zenkb_endpoint("http://[::1]:9000/")
+                .unwrap()
+                .as_str(),
+            "http://[::1]:9000/api/v1"
+        );
+        assert_eq!(
+            normalize_workbench_zenkb_endpoint("https://kb.example.com")
+                .unwrap()
+                .as_str(),
+            "https://kb.example.com/api/v1"
+        );
+        for rejected in [
+            "",
+            " http://127.0.0.1:8080",
+            "http://example.com:8080",
+            "https://user:pass@kb.example.com",
+            "https://kb.example.com?token=secret",
+            "https://kb.example.com#frag",
+            "https://kb.example.com/other/path",
+            "ftp://kb.example.com",
+            "http://0.0.0.0:8080",
+        ] {
+            assert!(
+                normalize_workbench_zenkb_endpoint(rejected).is_err(),
+                "expected rejection for {rejected:?}"
+            );
+        }
+    }
 }

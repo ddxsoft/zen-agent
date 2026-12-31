@@ -21,13 +21,13 @@ const WORKBENCH_SCHEMA_VERSION: &str = "zen.workbench/v1";
 #[serde(deny_unknown_fields)]
 pub(crate) struct EmptyCheckBody {}
 
-struct InFlightMcpServerOpGuard {
+pub(super) struct InFlightMcpServerOpGuard {
     state: WorkbenchState,
     server_id: String,
 }
 
 impl InFlightMcpServerOpGuard {
-    fn acquire(
+    pub(super) fn acquire(
         state: &WorkbenchState,
         server_id: &str,
         conflict_message: &'static str,

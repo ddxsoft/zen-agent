@@ -587,7 +587,7 @@ pub(super) fn map_local_ecosystem_snapshot(
     }
 }
 
-pub(super) fn credential_pool_from_config(
+pub(crate) fn credential_pool_from_config(
     config: &ResolvedServiceConfig,
     mcp_configs: &[McpServerConfig],
 ) -> Result<LocalCredentialPool> {

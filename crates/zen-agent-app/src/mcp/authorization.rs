@@ -103,7 +103,7 @@ impl<'a> McpAuthorizationAppService<'a> {
         &self,
         server_id: &str,
     ) -> Result<McpAuthorizationStartOperatorResult> {
-        let config = self.config(server_id)?;
+        let config = &self.config(server_id)?;
         self.ensure_authorization_gates(config).await?;
         let summary = config
             .oauth_registration
@@ -208,7 +208,7 @@ impl<'a> McpAuthorizationAppService<'a> {
         &self,
         server_id: &str,
     ) -> Result<McpAuthorizationStatusSnapshot> {
-        let config = self.config(server_id)?;
+        let config = &self.config(server_id)?;
         let workspace_id = build_bootstrap_workspace();
         let server = McpServerId::new(config.server_id.clone())?;
         let store = self.device_store()?;
@@ -373,7 +373,7 @@ impl<'a> McpAuthorizationAppService<'a> {
         &self,
         server_id: &str,
     ) -> Result<McpPkceAuthorizationStartOperatorResult> {
-        let config = self.config(server_id)?;
+        let config = &self.config(server_id)?;
         self.ensure_authorization_gates(config).await?;
         let summary = config
             .oauth_registration
@@ -553,7 +553,7 @@ impl<'a> McpAuthorizationAppService<'a> {
             .current_pkce_authorization_job(&workspace_id, &job.server_id)
             .await?
             .ok_or_else(|| anyhow!("mcp.authorization.required"))?;
-        let config = self.config(job.server_id.as_str())?;
+        let config = &self.config(job.server_id.as_str())?;
         self.ensure_authorization_gates(config).await?;
         if job.binding.config_digest != config_digest_without_prefix(config) {
             return Err(anyhow!("mcp.authorization.binding_mismatch"));
@@ -686,7 +686,7 @@ impl<'a> McpAuthorizationAppService<'a> {
             .device_authorization_job_by_id(&job_id)
             .await?
             .ok_or_else(|| anyhow!("mcp.authorization.required"))?;
-        let config = self.config(current.server_id.as_str())?;
+        let config = &self.config(current.server_id.as_str())?;
         self.ensure_authorization_gates(config).await?;
         if !matches!(
             current.state,
@@ -711,7 +711,7 @@ impl<'a> McpAuthorizationAppService<'a> {
         &self,
         server_id: &str,
     ) -> Result<McpAuthorizationRevokeOperatorResult> {
-        let config = self.config(server_id)?;
+        let config = &self.config(server_id)?;
         self.ensure_authorization_gates(config).await?;
         let workspace_id = build_bootstrap_workspace();
         let server = McpServerId::new(config.server_id.clone())?;
@@ -823,7 +823,7 @@ impl<'a> McpAuthorizationAppService<'a> {
         server_id: &str,
         force: bool,
     ) -> Result<McpAuthorizationRefreshOperatorResult> {
-        let config = self.config(server_id)?;
+        let config = &self.config(server_id)?;
         self.ensure_authorization_gates(config).await?;
         let workspace_id = build_bootstrap_workspace();
         let server = McpServerId::new(config.server_id.clone())?;
@@ -1085,13 +1085,16 @@ impl<'a> McpAuthorizationAppService<'a> {
         Ok(())
     }
 
-    fn config(&self, server_id: &str) -> Result<&McpOperatorConfigInput> {
+    fn config(&self, server_id: &str) -> Result<McpOperatorConfigInput> {
         self.runtime
             .options()
-            .mcp_operator_config_catalog
+            .mcp_operator_config_catalog_shared
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
             .configs
             .iter()
             .find(|config| config.server_id == server_id)
+            .cloned()
             .ok_or_else(|| anyhow!("unknown MCP server: {server_id}"))
     }
 

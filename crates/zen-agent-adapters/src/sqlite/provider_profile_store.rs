@@ -15,6 +15,316 @@ use zen_agent_ports::{
 use super::session_store::{format_timestamp, parse_timestamp};
 use super::SqliteRuntimeStateStore;
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProviderProfileRecordMeta {
+    pub profile: ProviderProfile,
+    pub revision: u64,
+    pub secret_hint: Option<String>,
+    pub is_active: bool,
+}
+
+#[derive(Debug)]
+pub enum ProviderProfileMutationError {
+    NotFound,
+    RevisionConflict { current_revision: u64 },
+    ActiveProfileProtected,
+    InvalidInput(String),
+    Storage(anyhow::Error),
+}
+
+impl std::fmt::Display for ProviderProfileMutationError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NotFound => formatter.write_str("provider profile not found"),
+            Self::RevisionConflict { current_revision } => {
+                write!(
+                    formatter,
+                    "revision conflict (current revision: {current_revision})"
+                )
+            }
+            Self::ActiveProfileProtected => {
+                formatter.write_str("cannot delete the currently active provider profile")
+            }
+            Self::InvalidInput(message) => formatter.write_str(message),
+            Self::Storage(error) => write!(formatter, "{error}"),
+        }
+    }
+}
+
+impl std::error::Error for ProviderProfileMutationError {}
+
+impl From<anyhow::Error> for ProviderProfileMutationError {
+    fn from(error: anyhow::Error) -> Self {
+        Self::Storage(error)
+    }
+}
+
+impl From<sqlx::Error> for ProviderProfileMutationError {
+    fn from(error: sqlx::Error) -> Self {
+        Self::Storage(error.into())
+    }
+}
+
+impl SqliteRuntimeStateStore {
+    pub async fn list_provider_profiles_with_meta(
+        &self,
+    ) -> Result<Vec<ProviderProfileRecordMeta>> {
+        let rows = sqlx::query(
+            r#"
+            SELECT profile_id, profile_name, provider, api_format, auth_source, credential_ref,
+                   base_url, base_url_host_summary, api_version, default_model, active_model,
+                   allowed_models_json, tool_calls_state, tool_calls_unsupported_reason,
+                   streaming_state, streaming_unsupported_reason, max_context_units,
+                   auto_compact_threshold, readiness_state, trust_policy_ref, is_active,
+                   revision, secret_hint, created_at, updated_at
+            FROM provider_profiles
+            ORDER BY is_active DESC, profile_name ASC
+            "#,
+        )
+        .fetch_all(&self.pool)
+        .await?;
+
+        rows.into_iter()
+            .map(map_provider_profile_meta_row)
+            .collect()
+    }
+
+    pub async fn get_provider_profile_with_meta(
+        &self,
+        name: &ProviderProfileName,
+    ) -> Result<Option<ProviderProfileRecordMeta>> {
+        let row = sqlx::query(
+            r#"
+            SELECT profile_id, profile_name, provider, api_format, auth_source, credential_ref,
+                   base_url, base_url_host_summary, api_version, default_model, active_model,
+                   allowed_models_json, tool_calls_state, tool_calls_unsupported_reason,
+                   streaming_state, streaming_unsupported_reason, max_context_units,
+                   auto_compact_threshold, readiness_state, trust_policy_ref, is_active,
+                   revision, secret_hint, created_at, updated_at
+            FROM provider_profiles
+            WHERE profile_name = ?1
+            "#,
+        )
+        .bind(name.as_str())
+        .fetch_optional(&self.pool)
+        .await?;
+
+        row.map(map_provider_profile_meta_row).transpose()
+    }
+
+    /// Create or update a provider profile with transactional optimistic concurrency.
+    ///
+    /// - When the profile exists, `expected_revision` must match the stored revision;
+    ///   `revision` is incremented by 1 and `created_at` / `is_active` are preserved.
+    /// - When the profile does not exist, `expected_revision` must be `None` or `Some(0)`;
+    ///   `revision` starts at 1 and `is_active` becomes true only if no active profile exists.
+    /// - `secret_hint_update`: `None` preserves existing hint, `Some(None)` clears it,
+    ///   `Some(Some(h))` replaces it.
+    pub async fn upsert_provider_profile_checked(
+        &self,
+        profile: ProviderProfile,
+        expected_revision: Option<u64>,
+        secret_hint_update: Option<Option<String>>,
+    ) -> std::result::Result<ProviderProfileRecordMeta, ProviderProfileMutationError> {
+        profile
+            .validate()
+            .map_err(|error| ProviderProfileMutationError::InvalidInput(error.to_string()))?;
+
+        let mut tx = self.pool.begin().await?;
+        let existing = sqlx::query(
+            r#"
+            SELECT profile_id, is_active, created_at, revision, secret_hint
+            FROM provider_profiles
+            WHERE profile_name = ?1
+            "#,
+        )
+        .bind(profile.profile_name.as_str())
+        .fetch_optional(&mut *tx)
+        .await?;
+
+        let (profile_id, is_active, created_at, next_revision, secret_hint) =
+            if let Some(row) = existing {
+                let current_revision = i64_to_u64(row.get::<i64, _>("revision"), "revision")?;
+                if expected_revision != Some(current_revision) {
+                    return Err(ProviderProfileMutationError::RevisionConflict {
+                        current_revision,
+                    });
+                }
+                let preserved_id = row.get::<String, _>("profile_id");
+                let is_active = row.get::<i64, _>("is_active") == 1;
+                let created_at = row.get::<String, _>("created_at");
+                let existing_hint = row.get::<Option<String>, _>("secret_hint");
+                let secret_hint = match secret_hint_update {
+                    Some(next) => next,
+                    None => existing_hint,
+                };
+                (
+                    preserved_id,
+                    is_active,
+                    created_at,
+                    current_revision.saturating_add(1),
+                    secret_hint,
+                )
+            } else {
+                if expected_revision.is_some_and(|rev| rev != 0) {
+                    return Err(ProviderProfileMutationError::RevisionConflict {
+                        current_revision: 0,
+                    });
+                }
+                let active_count: i64 =
+                    sqlx::query_scalar("SELECT COUNT(*) FROM provider_profiles WHERE is_active = 1")
+                        .fetch_one(&mut *tx)
+                        .await?;
+                let secret_hint = secret_hint_update.flatten();
+                (
+                    profile.profile_id.0.to_string(),
+                    active_count == 0,
+                    format_timestamp(profile.created_at)?,
+                    1_u64,
+                    secret_hint,
+                )
+            };
+
+        let now = OffsetDateTime::now_utc();
+        let updated_at = format_timestamp(now)?;
+        sqlx::query(
+            r#"
+            INSERT INTO provider_profiles (
+                profile_id,
+                profile_name,
+                provider,
+                api_format,
+                auth_source,
+                credential_ref,
+                base_url,
+                base_url_host_summary,
+                api_version,
+                default_model,
+                active_model,
+                allowed_models_json,
+                tool_calls_state,
+                tool_calls_unsupported_reason,
+                streaming_state,
+                streaming_unsupported_reason,
+                max_context_units,
+                auto_compact_threshold,
+                readiness_state,
+                trust_policy_ref,
+                is_active,
+                revision,
+                secret_hint,
+                created_at,
+                updated_at
+            )
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25)
+            ON CONFLICT(profile_name) DO UPDATE SET
+                profile_id = excluded.profile_id,
+                provider = excluded.provider,
+                api_format = excluded.api_format,
+                auth_source = excluded.auth_source,
+                credential_ref = excluded.credential_ref,
+                base_url = excluded.base_url,
+                base_url_host_summary = excluded.base_url_host_summary,
+                api_version = excluded.api_version,
+                default_model = excluded.default_model,
+                active_model = excluded.active_model,
+                allowed_models_json = excluded.allowed_models_json,
+                tool_calls_state = excluded.tool_calls_state,
+                tool_calls_unsupported_reason = excluded.tool_calls_unsupported_reason,
+                streaming_state = excluded.streaming_state,
+                streaming_unsupported_reason = excluded.streaming_unsupported_reason,
+                max_context_units = excluded.max_context_units,
+                auto_compact_threshold = excluded.auto_compact_threshold,
+                readiness_state = excluded.readiness_state,
+                trust_policy_ref = excluded.trust_policy_ref,
+                is_active = excluded.is_active,
+                revision = excluded.revision,
+                secret_hint = excluded.secret_hint,
+                updated_at = excluded.updated_at
+            "#,
+        )
+        .bind(profile_id)
+        .bind(profile.profile_name.as_str())
+        .bind(profile.provider.clone())
+        .bind(profile.api_format.as_str())
+        .bind(profile.auth_source.as_str())
+        .bind(
+            profile
+                .credential_ref
+                .as_ref()
+                .map(|credential_ref| credential_ref.as_str().to_owned()),
+        )
+        .bind(profile.base_url.clone())
+        .bind(profile.base_url_host_summary.clone())
+        .bind(profile.api_version.clone())
+        .bind(profile.default_model.clone())
+        .bind(profile.active_model.clone())
+        .bind(serde_json::to_string(&profile.allowed_models).map_err(anyhow::Error::from)?)
+        .bind(profile.tool_calls_state.clone())
+        .bind(profile.tool_calls_unsupported_reason.clone())
+        .bind(profile.streaming_state.clone())
+        .bind(profile.streaming_unsupported_reason.clone())
+        .bind(i64::from(profile.max_context_units))
+        .bind(i64::from(profile.auto_compact_threshold))
+        .bind(profile.readiness_state.as_str())
+        .bind(profile.trust_policy_ref.clone())
+        .bind(if is_active { 1_i64 } else { 0_i64 })
+        .bind(i64::try_from(next_revision).map_err(|_| anyhow!("revision overflow"))?)
+        .bind(secret_hint)
+        .bind(created_at)
+        .bind(updated_at)
+        .execute(&mut *tx)
+        .await?;
+
+        tx.commit().await?;
+
+        self.get_provider_profile_with_meta(&profile.profile_name)
+            .await?
+            .ok_or_else(|| {
+                ProviderProfileMutationError::Storage(anyhow!(
+                    "provider profile missing after checked upsert"
+                ))
+            })
+    }
+
+    pub async fn delete_provider_profile_checked(
+        &self,
+        name: &ProviderProfileName,
+        expected_revision: u64,
+    ) -> std::result::Result<(), ProviderProfileMutationError> {
+        let mut tx = self.pool.begin().await?;
+        let existing = sqlx::query(
+            r#"
+            SELECT is_active, revision
+            FROM provider_profiles
+            WHERE profile_name = ?1
+            "#,
+        )
+        .bind(name.as_str())
+        .fetch_optional(&mut *tx)
+        .await?;
+
+        let Some(row) = existing else {
+            return Err(ProviderProfileMutationError::NotFound);
+        };
+        let is_active = row.get::<i64, _>("is_active") == 1;
+        let current_revision = i64_to_u64(row.get::<i64, _>("revision"), "revision")?;
+        if is_active {
+            return Err(ProviderProfileMutationError::ActiveProfileProtected);
+        }
+        if current_revision != expected_revision {
+            return Err(ProviderProfileMutationError::RevisionConflict { current_revision });
+        }
+
+        sqlx::query("DELETE FROM provider_profiles WHERE profile_name = ?1")
+            .bind(name.as_str())
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+}
+
 async fn open_readonly_provider_profile_pool(
     database_url: &str,
 ) -> Result<Option<sqlx::SqlitePool>> {
@@ -178,6 +488,7 @@ impl ProviderProfileStorePort for SqliteRuntimeStateStore {
                 readiness_state = excluded.readiness_state,
                 trust_policy_ref = excluded.trust_policy_ref,
                 is_active = excluded.is_active,
+                revision = provider_profiles.revision + 1,
                 updated_at = excluded.updated_at
             "#,
         )
@@ -337,7 +648,7 @@ impl ProviderProfileStorePort for SqliteRuntimeStateStore {
         sqlx::query(
             r#"
             UPDATE provider_profiles
-            SET active_model = ?2, updated_at = ?3
+            SET active_model = ?2, revision = revision + 1, updated_at = ?3
             WHERE profile_name = ?1
             "#,
         )
@@ -413,6 +724,23 @@ fn parse_readiness_state(value: &str) -> Result<ProviderProfileReadinessState> {
     }
 }
 
+fn map_provider_profile_meta_row(row: sqlx::sqlite::SqliteRow) -> Result<ProviderProfileRecordMeta> {
+    let is_active = row.get::<i64, _>("is_active") == 1;
+    let revision = i64_to_u64(row.get::<i64, _>("revision"), "revision")?;
+    let secret_hint = row.get::<Option<String>, _>("secret_hint");
+    let profile = map_provider_profile_row(row)?;
+    Ok(ProviderProfileRecordMeta {
+        profile,
+        revision,
+        secret_hint,
+        is_active,
+    })
+}
+
 fn i64_to_u32(value: i64, field: &str) -> Result<u32> {
     u32::try_from(value).map_err(|_| anyhow!("{field} out of range: {value}"))
+}
+
+fn i64_to_u64(value: i64, field: &str) -> Result<u64> {
+    u64::try_from(value).map_err(|_| anyhow!("{field} out of range: {value}"))
 }

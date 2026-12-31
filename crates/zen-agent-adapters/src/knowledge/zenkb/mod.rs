@@ -4,7 +4,7 @@ pub use contracts::validate_contract_version as validate_zenkb_contract_version;
 pub use contracts::*;
 
 pub use config::{
-    load_knowledge_credential_definitions, parse_zenkb_configs,
+    load_knowledge_credential_definitions, normalize_workbench_zenkb_endpoint, parse_zenkb_configs,
     validate_endpoint as validate_zenkb_endpoint, ParsedZenKbConfigs, ValidatedZenKbConfig,
     ZenKbProfileAuthorizations,
 };
@@ -12,7 +12,7 @@ pub use config::{
 mod checker;
 mod transport;
 pub use checker::ZenKbKnowledgeBackendChecker;
-pub use transport::ZenKbTransport;
+pub use transport::{ZenKbProbeTransport, ZenKbTransport};
 
 use anyhow::Result;
 use std::{
@@ -288,6 +288,8 @@ mod tests {
             allow_network: true,
             allow_local_process: false,
             allow_degraded: false,
+            allow_protected_secret: false,
+            allow_unauthenticated_workbench: false,
             max_query_bytes: 512,
             max_top_k: 5,
             max_result_count: 5,

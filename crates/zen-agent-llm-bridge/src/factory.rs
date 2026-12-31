@@ -8,10 +8,12 @@ use taiyi_llm_adapters::{
 };
 use taiyi_llm_config::{LlmProviderConfig, LlmProviderKind};
 use taiyi_llm_core::{LlmDriver, LlmError};
+pub use taiyi_llm_reliable::CredentialStore;
 use taiyi_llm_reliable::{
-    CredentialPool, CredentialStore, EnvCredentialStore, LlmDriverFactory, LlmRoute,
+    CredentialPool, CredentialRef, EnvCredentialStore, LlmDriverFactory, LlmRoute,
     ProviderCredential,
 };
+use zeroize::Zeroizing;
 
 pub const DEFAULT_TIMEOUT_MS: u64 = 30_000;
 const DEFAULT_RESPONSE_EXCERPT_CHARS: usize = 2_048;
@@ -19,14 +21,70 @@ const DEFAULT_RESPONSE_EXCERPT_CHARS: usize = 2_048;
 // budget too. Keep long, valid streams bounded without the SDK's 1 MiB cutoff.
 const OPENAI_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
 
-#[derive(Debug, Clone)]
+/// Resolves credentials from zeroizing in-memory overrides before falling back
+/// to process environment variables.
+pub struct OverrideCredentialStore {
+    overrides: BTreeMap<String, Zeroizing<String>>,
+    fallback: EnvCredentialStore,
+}
+
+impl std::fmt::Debug for OverrideCredentialStore {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("OverrideCredentialStore")
+            .field("override_names", &self.overrides.keys().collect::<Vec<_>>())
+            .finish_non_exhaustive()
+    }
+}
+
+impl OverrideCredentialStore {
+    pub fn new(overrides: BTreeMap<String, Zeroizing<String>>) -> Self {
+        Self {
+            overrides,
+            fallback: EnvCredentialStore::from_process_env(),
+        }
+    }
+
+    pub fn with_fallback(mut self, fallback: EnvCredentialStore) -> Self {
+        self.fallback = fallback;
+        self
+    }
+}
+
+impl CredentialStore for OverrideCredentialStore {
+    fn resolve(&self, credential_ref: &CredentialRef) -> Result<ProviderCredential, LlmError> {
+        match credential_ref {
+            CredentialRef::Env { name } => {
+                if let Some(secret) = self.overrides.get(name) {
+                    return Ok(ProviderCredential::BearerToken {
+                        token: secret.as_str().to_owned(),
+                    });
+                }
+                self.fallback.resolve(credential_ref)
+            }
+            other => self.fallback.resolve(other),
+        }
+    }
+}
+
+#[derive(Clone)]
 pub struct ZenAgentTaiyiDriverFactory {
     providers: BTreeMap<String, LlmProviderConfig>,
-    credential_store: EnvCredentialStore,
+    credential_store: Arc<dyn CredentialStore>,
     timeout_ms: u64,
     response_excerpt_chars: usize,
     static_text_fixtures: BTreeMap<String, String>,
     anthropic_versions: BTreeMap<String, String>,
+}
+
+impl std::fmt::Debug for ZenAgentTaiyiDriverFactory {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ZenAgentTaiyiDriverFactory")
+            .field("providers", &self.providers.keys().collect::<Vec<_>>())
+            .field("credential_store", &"[REDACTED]")
+            .field("timeout_ms", &self.timeout_ms)
+            .field("response_excerpt_chars", &self.response_excerpt_chars)
+            .finish_non_exhaustive()
+    }
 }
 
 impl ZenAgentTaiyiDriverFactory {
@@ -36,7 +94,7 @@ impl ZenAgentTaiyiDriverFactory {
                 .into_iter()
                 .map(|provider| (provider.id.clone(), provider))
                 .collect(),
-            credential_store: EnvCredentialStore::from_process_env(),
+            credential_store: Arc::new(EnvCredentialStore::from_process_env()),
             timeout_ms: DEFAULT_TIMEOUT_MS,
             response_excerpt_chars: DEFAULT_RESPONSE_EXCERPT_CHARS,
             static_text_fixtures: BTreeMap::new(),
@@ -45,6 +103,14 @@ impl ZenAgentTaiyiDriverFactory {
     }
 
     pub fn with_credential_store(mut self, credential_store: EnvCredentialStore) -> Self {
+        self.credential_store = Arc::new(credential_store);
+        self
+    }
+
+    pub fn with_shared_credential_store(
+        mut self,
+        credential_store: Arc<dyn CredentialStore>,
+    ) -> Self {
         self.credential_store = credential_store;
         self
     }
@@ -148,7 +214,7 @@ impl ZenAgentTaiyiDriverFactory {
                 .to_credential_pool()
                 .map_err(|error| LlmError::unsupported(error.to_string()))?,
         };
-        credential_from_pool(pool, &self.credential_store).map(|credential| match credential {
+        credential_from_pool(pool, self.credential_store.as_ref()).map(|credential| match credential {
             ProviderCredential::BearerToken { token } => Some(token),
             ProviderCredential::ApiKeyHeader { value, .. } => Some(value),
             ProviderCredential::None => None,
@@ -165,4 +231,53 @@ fn credential_from_pool(
         .next_ref()
         .ok_or_else(|| LlmError::unsupported("credential pool is empty"))?;
     store.resolve(&credential_ref)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn override_credential_store_prefers_override_falls_back_and_redacts_debug() {
+        let secret = "sk-override-super-secret-value";
+        let mut overrides = BTreeMap::new();
+        overrides.insert(
+            "TEST_OVERRIDE_KEY".to_owned(),
+            Zeroizing::new(secret.to_owned()),
+        );
+        let mut fallback_map = BTreeMap::new();
+        fallback_map.insert("TEST_FALLBACK_KEY".to_owned(), "env-fallback".to_owned());
+        let store = OverrideCredentialStore::new(overrides)
+            .with_fallback(EnvCredentialStore::from_map(fallback_map));
+
+        let debug = format!("{store:?}");
+        assert!(!debug.contains(secret), "debug must redact secret: {debug}");
+        assert!(debug.contains("TEST_OVERRIDE_KEY"));
+
+        match store
+            .resolve(&CredentialRef::Env {
+                name: "TEST_OVERRIDE_KEY".to_owned(),
+            })
+            .expect("override resolves")
+        {
+            ProviderCredential::BearerToken { token } => assert_eq!(token, secret),
+            other => panic!("unexpected credential: {other:?}"),
+        }
+
+        match store
+            .resolve(&CredentialRef::Env {
+                name: "TEST_FALLBACK_KEY".to_owned(),
+            })
+            .expect("fallback resolves")
+        {
+            ProviderCredential::BearerToken { token } => assert_eq!(token, "env-fallback"),
+            other => panic!("unexpected credential: {other:?}"),
+        }
+
+        assert!(store
+            .resolve(&CredentialRef::Env {
+                name: "TEST_MISSING_KEY".to_owned(),
+            })
+            .is_err());
+    }
 }

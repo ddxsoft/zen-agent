@@ -86,6 +86,21 @@ impl NativeAndLegacyToolExecutor {
         }
     }
 
+    pub fn for_p4_m3_with_mcp_client_and_reloadable_metadata(
+        mcp_client: Arc<dyn McpClientPort>,
+        metadata: super::ReloadableMcpToolMetadata,
+    ) -> Self {
+        Self {
+            native: NativeToolExecutor::for_p4_m3(),
+            legacy: LegacyToolCompatibilityExecutor::for_p4_m3(),
+            mcp: Some(McpToolExecutor::new_with_reloadable_metadata(
+                mcp_client, metadata,
+            )),
+            local_plugin: None,
+            local_skill: None,
+        }
+    }
+
     pub fn for_p4_m3_with_local_skill_executor(
         local_skill: LocalSkillExecutableToolExecutor,
     ) -> Self {

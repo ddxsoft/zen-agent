@@ -4,6 +4,14 @@ pub mod config;
 pub mod document_delivery;
 #[cfg(feature = "edition-personal")]
 pub mod workbench;
+#[cfg(feature = "edition-personal")]
+pub mod workbench_mcp;
+#[cfg(feature = "edition-personal")]
+pub mod workbench_skills;
+#[cfg(feature = "edition-personal")]
+pub mod workbench_web_search;
+#[cfg(feature = "edition-personal")]
+pub mod workbench_zenkb;
 pub mod feishu_callback_bridge;
 pub mod grpc;
 pub mod history_evidence;

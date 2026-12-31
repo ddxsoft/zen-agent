@@ -14,6 +14,30 @@ use std::path::Path;
 use zen_agent_adapters::EncryptedFileSecretBackend;
 use zen_agent_adapters::{EncryptedFileSecretConfig, DEFAULT_SYSTEM_SECRETS_PATH};
 
+/// Object-safe wrapper over [`zen_agent_adapters::ProtectedSecretBackend`] for runtime
+/// injection in service controls and unit tests.
+#[async_trait::async_trait]
+pub trait DynProtectedSecretBackend: Send + Sync + 'static {
+    async fn set_secret(&self, account: &str, secret: &str) -> Result<()>;
+    async fn get_secret(&self, account: &str) -> Result<Option<String>>;
+    async fn delete_secret(&self, account: &str) -> Result<()>;
+}
+
+#[async_trait::async_trait]
+impl<T: zen_agent_adapters::ProtectedSecretBackend> DynProtectedSecretBackend for T {
+    async fn set_secret(&self, account: &str, secret: &str) -> Result<()> {
+        zen_agent_adapters::ProtectedSecretBackend::set_secret(self, account, secret).await
+    }
+
+    async fn get_secret(&self, account: &str) -> Result<Option<String>> {
+        zen_agent_adapters::ProtectedSecretBackend::get_secret(self, account).await
+    }
+
+    async fn delete_secret(&self, account: &str) -> Result<()> {
+        zen_agent_adapters::ProtectedSecretBackend::delete_secret(self, account).await
+    }
+}
+
 #[cfg(any(
     not(feature = "edition-personal"),
     all(target_os = "linux", feature = "edition-team")

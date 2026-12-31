@@ -22,34 +22,61 @@ pub struct McpMutationPreview {
     pub rollback_hint: Option<String>,
 }
 
+#[derive(Debug, Default, Clone)]
+pub struct McpToolMetadataMaps {
+    pub transports_by_server_id: BTreeMap<String, String>,
+    pub max_result_bytes_by_server_id: BTreeMap<String, usize>,
+    pub tool_execution_timeout_secs_by_server_id: BTreeMap<String, u64>,
+}
+
+#[derive(Debug, Default, Clone)]
+pub struct ReloadableMcpToolMetadata {
+    inner: Arc<std::sync::RwLock<McpToolMetadataMaps>>,
+}
+
+impl ReloadableMcpToolMetadata {
+    pub fn new(initial: McpToolMetadataMaps) -> Self {
+        Self {
+            inner: Arc::new(std::sync::RwLock::new(initial)),
+        }
+    }
+
+    pub fn snapshot(&self) -> McpToolMetadataMaps {
+        self.inner
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+    }
+
+    pub fn replace(&self, next: McpToolMetadataMaps) {
+        *self
+            .inner
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = next;
+    }
+}
+
 #[derive(Clone)]
 pub struct McpToolExecutor {
     mcp_client: Arc<dyn McpClientPort>,
-    transports_by_server_id: Arc<BTreeMap<String, String>>,
-    max_result_bytes_by_server_id: Arc<BTreeMap<String, usize>>,
-    tool_execution_timeout_secs_by_server_id: Arc<BTreeMap<String, u64>>,
+    metadata: ReloadableMcpToolMetadata,
 }
 
 impl McpToolExecutor {
     pub fn new(mcp_client: Arc<dyn McpClientPort>) -> Self {
-        Self {
-            mcp_client,
-            transports_by_server_id: Arc::new(BTreeMap::new()),
-            max_result_bytes_by_server_id: Arc::new(BTreeMap::new()),
-            tool_execution_timeout_secs_by_server_id: Arc::new(BTreeMap::new()),
-        }
+        Self::new_with_reloadable_metadata(mcp_client, ReloadableMcpToolMetadata::default())
     }
 
     pub fn new_with_transport_map(
         mcp_client: Arc<dyn McpClientPort>,
         transports_by_server_id: BTreeMap<String, String>,
     ) -> Self {
-        Self {
+        Self::new_with_transport_result_bound_and_timeout_maps(
             mcp_client,
-            transports_by_server_id: Arc::new(transports_by_server_id),
-            max_result_bytes_by_server_id: Arc::new(BTreeMap::new()),
-            tool_execution_timeout_secs_by_server_id: Arc::new(BTreeMap::new()),
-        }
+            transports_by_server_id,
+            BTreeMap::new(),
+            BTreeMap::new(),
+        )
     }
 
     pub fn new_with_transport_and_result_bound_maps(
@@ -71,18 +98,30 @@ impl McpToolExecutor {
         max_result_bytes_by_server_id: BTreeMap<String, usize>,
         tool_execution_timeout_secs_by_server_id: BTreeMap<String, u64>,
     ) -> Self {
+        Self::new_with_reloadable_metadata(
+            mcp_client,
+            ReloadableMcpToolMetadata::new(McpToolMetadataMaps {
+                transports_by_server_id,
+                max_result_bytes_by_server_id,
+                tool_execution_timeout_secs_by_server_id,
+            }),
+        )
+    }
+
+    pub fn new_with_reloadable_metadata(
+        mcp_client: Arc<dyn McpClientPort>,
+        metadata: ReloadableMcpToolMetadata,
+    ) -> Self {
         Self {
             mcp_client,
-            transports_by_server_id: Arc::new(transports_by_server_id),
-            max_result_bytes_by_server_id: Arc::new(max_result_bytes_by_server_id),
-            tool_execution_timeout_secs_by_server_id: Arc::new(
-                tool_execution_timeout_secs_by_server_id,
-            ),
+            metadata,
         }
     }
 
     fn tool_execution_timeout_for(&self, server_id: &str) -> std::time::Duration {
         let secs = self
+            .metadata
+            .snapshot()
             .tool_execution_timeout_secs_by_server_id
             .get(server_id)
             .copied()
@@ -319,7 +358,8 @@ impl ToolExecutorPort for McpToolExecutor {
         }
         let normalized_tool_name = request.tool_name.clone();
         let (server_id, raw_tool_name) = parse_normalized_mcp_tool_name(&normalized_tool_name)?;
-        let transport = self
+        let metadata = self.metadata.snapshot();
+        let transport = metadata
             .transports_by_server_id
             .get(&server_id)
             .cloned()
@@ -354,7 +394,7 @@ impl ToolExecutorPort for McpToolExecutor {
         } else {
             (None, request.input_json)
         };
-        let server_cap = self
+        let server_cap = metadata
             .max_result_bytes_by_server_id
             .get(&server_id)
             .copied()

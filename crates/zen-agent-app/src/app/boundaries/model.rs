@@ -1210,7 +1210,10 @@ impl PromptSubmitExecutor for RuntimeArchitecture {
     }
     fn ensure_research_workflow_available(&self) -> anyhow::Result<()> {
         anyhow::ensure!(
-            self.options.web_retrieval.as_ref()
+            self.options
+                .web_retrieval
+                .as_ref()
+                .and_then(|web| web.snapshot())
                 .is_some_and(|web| web.config.profile().research_workflow_enabled),
             "research.workflow_disabled"
         );

@@ -1,14 +1,23 @@
-use axum::{extract::State, Json};
+use axum::{
+    extract::{
+        rejection::{PathRejection, QueryRejection},
+        Path, Query, State,
+    },
+    Json,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use super::{
-    error::{WorkbenchApiError, WorkbenchJson},
+    error::{WorkbenchApiError, WorkbenchJson, WorkbenchOptionalJson},
     WorkbenchState,
 };
 
 const WORKBENCH_SCHEMA_VERSION: &str = "zen.workbench/v1";
 const MAX_PROVIDER_FIELD_BYTES: usize = 256;
+const MAX_PROVIDER_URL_BYTES: usize = 2048;
+const MAX_PROVIDER_SECRET_BYTES: usize = 4096;
+const MAX_PROVIDER_MODELS: usize = 128;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorkbenchProviderStatus {
@@ -44,6 +53,22 @@ pub struct WorkbenchProviderProfileSummary {
     pub base_url_redacted: Option<String>,
     pub model_count: usize,
     pub latest_check_status: Option<String>,
+    #[serde(default)]
+    pub revision: u64,
+    #[serde(default)]
+    pub api_format: String,
+    #[serde(default)]
+    pub default_model: String,
+    #[serde(default)]
+    pub api_key_env: Option<String>,
+    #[serde(default)]
+    pub has_secret: bool,
+    #[serde(default)]
+    pub secret_hint: Option<String>,
+    #[serde(default)]
+    pub api_version: Option<String>,
+    #[serde(default)]
+    pub models: Vec<WorkbenchProviderModel>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -64,10 +89,50 @@ pub struct WorkbenchProviderProfileSwitch {
     pub status: WorkbenchProviderStatus,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkbenchProviderProfileUpsertRequest {
+    pub expected_revision: Option<u64>,
+    pub provider: String,
+    pub api_format: Option<String>,
+    pub base_url: Option<String>,
+    pub api_version: Option<String>,
+    pub api_key_env: Option<String>,
+    pub api_key: Option<String>,
+    pub clear_secret: bool,
+    pub default_model: String,
+    pub active_model: Option<String>,
+    pub models: Vec<WorkbenchProviderModel>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkbenchProviderProfileUpsertOutcome {
+    pub profile: WorkbenchProviderProfileSummary,
+    pub status: WorkbenchProviderStatus,
+    pub hot_reloaded: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkbenchProviderProfileDeleteOutcome {
+    pub deleted_profile_name: String,
+    pub active_profile_name: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkbenchProviderProfileTestOutcome {
+    pub ok: bool,
+    pub status: String,
+    pub reason_code: String,
+    pub message: String,
+    pub checked_at: String,
+    pub latency_ms: u64,
+    pub latest_check_status: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WorkbenchProviderControlError {
     InvalidInput,
     NotFound,
+    Conflict(String),
     Forbidden,
     Unavailable,
 }
@@ -77,6 +142,7 @@ impl WorkbenchProviderControlError {
         match self {
             Self::InvalidInput => WorkbenchApiError::invalid_input(),
             Self::NotFound => WorkbenchApiError::not_found(),
+            Self::Conflict(message) => WorkbenchApiError::conflict(message),
             Self::Forbidden => WorkbenchApiError::forbidden("provider control is not available"),
             Self::Unavailable => WorkbenchApiError::unavailable(),
         }
@@ -104,6 +170,23 @@ pub trait WorkbenchProviderControlPort: Send + Sync {
         &self,
         profile_name: &str,
     ) -> Result<WorkbenchProviderProfileSwitch, WorkbenchProviderControlError>;
+
+    async fn upsert_provider_profile(
+        &self,
+        profile_name: &str,
+        request: WorkbenchProviderProfileUpsertRequest,
+    ) -> Result<WorkbenchProviderProfileUpsertOutcome, WorkbenchProviderControlError>;
+
+    async fn delete_provider_profile(
+        &self,
+        profile_name: &str,
+        expected_revision: u64,
+    ) -> Result<WorkbenchProviderProfileDeleteOutcome, WorkbenchProviderControlError>;
+
+    async fn test_provider_profile(
+        &self,
+        profile_name: &str,
+    ) -> Result<WorkbenchProviderProfileTestOutcome, WorkbenchProviderControlError>;
 }
 
 pub fn redact_provider_base_url(raw: Option<&str>) -> Option<String> {
@@ -235,6 +318,230 @@ pub(crate) async fn switch_provider_profile(
     })))
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct UpsertProfileBody {
+    #[serde(default)]
+    expected_revision: Option<u64>,
+    provider: String,
+    #[serde(default)]
+    api_format: Option<String>,
+    #[serde(default)]
+    base_url: Option<String>,
+    #[serde(default)]
+    api_version: Option<String>,
+    #[serde(default)]
+    api_key_env: Option<String>,
+    #[serde(default)]
+    api_key: Option<String>,
+    #[serde(default)]
+    clear_secret: bool,
+    default_model: String,
+    #[serde(default)]
+    active_model: Option<String>,
+    #[serde(default)]
+    models: Vec<WorkbenchProviderModel>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct EmptyTestBody {}
+
+fn validate_optional_env_name(raw: Option<&str>) -> Result<Option<String>, WorkbenchApiError> {
+    let Some(raw) = raw else {
+        return Ok(None);
+    };
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    if trimmed != raw
+        || trimmed.len() > 128
+        || !trimmed
+            .bytes()
+            .next()
+            .is_some_and(|b| b.is_ascii_alphabetic() || b == b'_')
+        || !trimmed
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+    {
+        return Err(WorkbenchApiError::invalid_input());
+    }
+    Ok(Some(trimmed.to_owned()))
+}
+
+fn validate_optional_url(raw: Option<&str>) -> Result<Option<String>, WorkbenchApiError> {
+    let Some(raw) = raw else {
+        return Ok(None);
+    };
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    if trimmed != raw
+        || trimmed.len() > MAX_PROVIDER_URL_BYTES
+        || trimmed.contains(['\\', '?', '#'])
+    {
+        return Err(WorkbenchApiError::invalid_input());
+    }
+    let parsed = url::Url::parse(trimmed).map_err(|_| WorkbenchApiError::invalid_input())?;
+    if !matches!(parsed.scheme(), "http" | "https")
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || parsed.port_or_known_default() == Some(0)
+    {
+        return Err(WorkbenchApiError::invalid_input());
+    }
+    if parsed.scheme() == "http" {
+        let is_loopback = match parsed.host() {
+            Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+            Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+            Some(url::Host::Domain(host)) => host == "localhost",
+            None => false,
+        };
+        if !is_loopback {
+            return Err(WorkbenchApiError::invalid_input());
+        }
+    }
+    Ok(Some(trimmed.to_owned()))
+}
+
+fn parse_profile_name_path(
+    path: Result<Path<String>, PathRejection>,
+) -> Result<zen_agent_domain::ProviderProfileName, WorkbenchApiError> {
+    let Path(raw) = path.map_err(|_| WorkbenchApiError::invalid_input())?;
+    validate_provider_field(&raw)?;
+    zen_agent_domain::ProviderProfileName::new(raw)
+        .map_err(|_| WorkbenchApiError::invalid_input())
+}
+
+pub(crate) async fn upsert_provider_profile(
+    State(state): State<WorkbenchState>,
+    path: Result<Path<String>, PathRejection>,
+    WorkbenchJson(body): WorkbenchJson<UpsertProfileBody>,
+) -> Result<Json<Value>, WorkbenchApiError> {
+    let port = require_port(&state)?;
+    let profile_name = parse_profile_name_path(path)?;
+    validate_provider_field(&body.provider)?;
+    validate_provider_field(&body.default_model)?;
+    if let Some(ref api_format) = body.api_format {
+        validate_provider_field(api_format)?;
+    }
+    if let Some(ref api_version) = body.api_version {
+        if !api_version.is_empty() {
+            validate_provider_field(api_version)?;
+        }
+    }
+    if let Some(ref active_model) = body.active_model {
+        validate_provider_field(active_model)?;
+    }
+    let base_url = validate_optional_url(body.base_url.as_deref())?;
+    let api_key_env = validate_optional_env_name(body.api_key_env.as_deref())?;
+    let api_key = match body.api_key {
+        Some(raw) => {
+            if raw.trim().is_empty()
+                || raw.len() > MAX_PROVIDER_SECRET_BYTES
+                || raw.chars().any(char::is_control)
+            {
+                return Err(WorkbenchApiError::invalid_input());
+            }
+            if body.clear_secret {
+                return Err(WorkbenchApiError::invalid_input());
+            }
+            Some(raw.trim().to_owned())
+        }
+        None => None,
+    };
+    if body.models.is_empty() || body.models.len() > MAX_PROVIDER_MODELS {
+        return Err(WorkbenchApiError::invalid_input());
+    }
+    for model in &body.models {
+        validate_provider_field(&model.model)?;
+        validate_provider_field(&model.display_name)?;
+    }
+    if !body.models.iter().any(|m| m.model == body.default_model) {
+        return Err(WorkbenchApiError::invalid_input());
+    }
+    if let Some(ref active) = body.active_model {
+        if !body.models.iter().any(|m| m.model == *active) {
+            return Err(WorkbenchApiError::invalid_input());
+        }
+    }
+    let outcome = port
+        .upsert_provider_profile(
+            profile_name.as_str(),
+            WorkbenchProviderProfileUpsertRequest {
+                expected_revision: body.expected_revision,
+                provider: body.provider,
+                api_format: body.api_format,
+                base_url,
+                api_version: body.api_version,
+                api_key_env,
+                api_key,
+                clear_secret: body.clear_secret,
+                default_model: body.default_model,
+                active_model: body.active_model,
+                models: body.models,
+            },
+        )
+        .await
+        .map_err(WorkbenchProviderControlError::into_api_error)?;
+    Ok(Json(json!({
+        "schema_version": WORKBENCH_SCHEMA_VERSION,
+        "profile": outcome.profile,
+        "status": outcome.status,
+        "hot_reloaded": outcome.hot_reloaded,
+    })))
+}
+
+pub(crate) async fn delete_provider_profile(
+    State(state): State<WorkbenchState>,
+    path: Result<Path<String>, PathRejection>,
+    query: Result<Query<Vec<(String, String)>>, QueryRejection>,
+) -> Result<Json<Value>, WorkbenchApiError> {
+    let port = require_port(&state)?;
+    let profile_name = parse_profile_name_path(path)?;
+    let Query(params) = query.map_err(|_| WorkbenchApiError::invalid_input())?;
+    let mut expected_revision: Option<u64> = None;
+    for (key, value) in params {
+        if key != "expected_revision" || expected_revision.is_some() {
+            return Err(WorkbenchApiError::invalid_input());
+        }
+        expected_revision = Some(
+            value
+                .parse::<u64>()
+                .map_err(|_| WorkbenchApiError::invalid_input())?,
+        );
+    }
+    let expected_revision = expected_revision.ok_or_else(WorkbenchApiError::invalid_input)?;
+    let outcome = port
+        .delete_provider_profile(profile_name.as_str(), expected_revision)
+        .await
+        .map_err(WorkbenchProviderControlError::into_api_error)?;
+    Ok(Json(json!({
+        "schema_version": WORKBENCH_SCHEMA_VERSION,
+        "deleted_profile_name": outcome.deleted_profile_name,
+        "active_profile_name": outcome.active_profile_name,
+    })))
+}
+
+pub(crate) async fn test_provider_profile(
+    State(state): State<WorkbenchState>,
+    path: Result<Path<String>, PathRejection>,
+    WorkbenchOptionalJson(_body): WorkbenchOptionalJson<EmptyTestBody>,
+) -> Result<Json<Value>, WorkbenchApiError> {
+    let port = require_port(&state)?;
+    let profile_name = parse_profile_name_path(path)?;
+    let outcome = port
+        .test_provider_profile(profile_name.as_str())
+        .await
+        .map_err(WorkbenchProviderControlError::into_api_error)?;
+    Ok(Json(json!({
+        "schema_version": WORKBENCH_SCHEMA_VERSION,
+        "result": outcome,
+    })))
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::{Arc, Mutex};
@@ -246,8 +553,10 @@ mod tests {
     use super::{
         redact_provider_base_url, WorkbenchProviderControlError, WorkbenchProviderControlPort,
         WorkbenchProviderModel, WorkbenchProviderModelSwitch, WorkbenchProviderModels,
-        WorkbenchProviderProfileSummary, WorkbenchProviderProfileSwitch, WorkbenchProviderProfiles,
-        WorkbenchProviderStatus,
+        WorkbenchProviderProfileDeleteOutcome, WorkbenchProviderProfileSummary,
+        WorkbenchProviderProfileSwitch, WorkbenchProviderProfileTestOutcome,
+        WorkbenchProviderProfileUpsertOutcome, WorkbenchProviderProfileUpsertRequest,
+        WorkbenchProviderProfiles, WorkbenchProviderStatus,
     };
     use crate::workbench::router;
 
@@ -294,6 +603,29 @@ mod tests {
                         base_url_redacted: Some("https://api.example/v1".to_owned()),
                         model_count: 2,
                         latest_check_status: Some("passed".to_owned()),
+                        revision: 1,
+                        api_format: "openai_compatible".to_owned(),
+                        default_model: "gpt-4o-mini".to_owned(),
+                        api_key_env: Some("OPENAI_API_KEY".to_owned()),
+                        has_secret: false,
+                        secret_hint: None,
+                        api_version: None,
+                        models: vec![
+                            WorkbenchProviderModel {
+                                model: "gpt-4o-mini".to_owned(),
+                                display_name: "GPT-4o mini".to_owned(),
+                                max_context_units: Some(128000),
+                                supports_tools: true,
+                                supports_streaming: true,
+                            },
+                            WorkbenchProviderModel {
+                                model: "gpt-4o".to_owned(),
+                                display_name: "GPT-4o".to_owned(),
+                                max_context_units: Some(128000),
+                                supports_tools: true,
+                                supports_streaming: false,
+                            },
+                        ],
                     },
                     WorkbenchProviderProfileSummary {
                         profile_name: "backup".to_owned(),
@@ -302,6 +634,20 @@ mod tests {
                         base_url_redacted: None,
                         model_count: 1,
                         latest_check_status: None,
+                        revision: 1,
+                        api_format: "openai_compatible".to_owned(),
+                        default_model: "taiyi-pro".to_owned(),
+                        api_key_env: None,
+                        has_secret: false,
+                        secret_hint: None,
+                        api_version: None,
+                        models: vec![WorkbenchProviderModel {
+                            model: "taiyi-pro".to_owned(),
+                            display_name: "Taiyi Pro".to_owned(),
+                            max_context_units: Some(128000),
+                            supports_tools: true,
+                            supports_streaming: true,
+                        }],
                     },
                 ],
             };
@@ -390,6 +736,131 @@ mod tests {
                 status,
             })
         }
+
+        async fn upsert_provider_profile(
+            &self,
+            profile_name: &str,
+            request: WorkbenchProviderProfileUpsertRequest,
+        ) -> Result<WorkbenchProviderProfileUpsertOutcome, WorkbenchProviderControlError> {
+            let mut guard = self.state.lock().unwrap();
+            let existing = guard
+                .profiles
+                .iter()
+                .position(|p| p.profile_name == profile_name);
+            let (next_rev, existing_has_secret, existing_hint) = match existing {
+                Some(idx) => {
+                    let p = &guard.profiles[idx];
+                    if request.expected_revision != Some(p.revision) {
+                        return Err(WorkbenchProviderControlError::Conflict(
+                            "revision conflict".to_owned(),
+                        ));
+                    }
+                    (p.revision + 1, p.has_secret, p.secret_hint.clone())
+                }
+                None => {
+                    if request.expected_revision.is_some_and(|r| r != 0) {
+                        return Err(WorkbenchProviderControlError::Conflict(
+                            "revision conflict".to_owned(),
+                        ));
+                    }
+                    (1, false, None)
+                }
+            };
+            let (has_secret, secret_hint) = if request.clear_secret {
+                (false, None)
+            } else if let Some(ref secret) = request.api_key {
+                let tail = &secret[secret.len().saturating_sub(4)..];
+                (true, Some(format!("***{tail}")))
+            } else {
+                (existing_has_secret, existing_hint)
+            };
+            let active_model = request
+                .active_model
+                .unwrap_or_else(|| request.default_model.clone());
+            let summary = WorkbenchProviderProfileSummary {
+                profile_name: profile_name.to_owned(),
+                provider: request.provider,
+                active_model,
+                base_url_redacted: redact_provider_base_url(request.base_url.as_deref()),
+                model_count: request.models.len(),
+                latest_check_status: None,
+                revision: next_rev,
+                api_format: request
+                    .api_format
+                    .unwrap_or_else(|| "openai_compatible".to_owned()),
+                default_model: request.default_model,
+                api_key_env: request.api_key_env,
+                has_secret,
+                secret_hint,
+                api_version: request.api_version,
+                models: request.models,
+            };
+            match existing {
+                Some(idx) => guard.profiles[idx] = summary.clone(),
+                None => guard.profiles.push(summary.clone()),
+            }
+            let hot_reloaded = guard.active_profile_name.as_deref() == Some(profile_name);
+            let status = self.status(&guard);
+            Ok(WorkbenchProviderProfileUpsertOutcome {
+                profile: summary,
+                status,
+                hot_reloaded,
+            })
+        }
+
+        async fn delete_provider_profile(
+            &self,
+            profile_name: &str,
+            expected_revision: u64,
+        ) -> Result<WorkbenchProviderProfileDeleteOutcome, WorkbenchProviderControlError> {
+            let mut guard = self.state.lock().unwrap();
+            let Some(idx) = guard
+                .profiles
+                .iter()
+                .position(|p| p.profile_name == profile_name)
+            else {
+                return Err(WorkbenchProviderControlError::NotFound);
+            };
+            if guard.active_profile_name.as_deref() == Some(profile_name) {
+                return Err(WorkbenchProviderControlError::Conflict(
+                    "cannot delete active profile".to_owned(),
+                ));
+            }
+            if guard.profiles[idx].revision != expected_revision {
+                return Err(WorkbenchProviderControlError::Conflict(
+                    "revision conflict".to_owned(),
+                ));
+            }
+            guard.profiles.remove(idx);
+            Ok(WorkbenchProviderProfileDeleteOutcome {
+                deleted_profile_name: profile_name.to_owned(),
+                active_profile_name: guard.active_profile_name.clone(),
+            })
+        }
+
+        async fn test_provider_profile(
+            &self,
+            profile_name: &str,
+        ) -> Result<WorkbenchProviderProfileTestOutcome, WorkbenchProviderControlError> {
+            let mut guard = self.state.lock().unwrap();
+            let Some(profile) = guard
+                .profiles
+                .iter_mut()
+                .find(|p| p.profile_name == profile_name)
+            else {
+                return Err(WorkbenchProviderControlError::NotFound);
+            };
+            profile.latest_check_status = Some("ready".to_owned());
+            Ok(WorkbenchProviderProfileTestOutcome {
+                ok: true,
+                status: "ready".to_owned(),
+                reason_code: "provider.openai_compatible.check.ready".to_owned(),
+                message: "Provider check succeeded".to_owned(),
+                checked_at: "2026-12-31T12:00:00Z".to_owned(),
+                latency_ms: 12,
+                latest_check_status: "ready".to_owned(),
+            })
+        }
     }
 
     async fn router_with_mock(port: Arc<dyn WorkbenchProviderControlPort>) -> axum::Router {
@@ -438,6 +909,11 @@ mod tests {
         .await;
         assert_eq!(status, StatusCode::OK, "{capabilities}");
         assert_eq!(capabilities["features"]["provider_control"], false);
+        assert_eq!(capabilities["features"]["provider_config_write"], false);
+        assert_eq!(capabilities["features"]["zenkb_config"], false);
+        assert_eq!(capabilities["features"]["web_search_config"], false);
+        assert_eq!(capabilities["features"]["skills_config_write"], false);
+        assert_eq!(capabilities["features"]["mcp_config_write"], false);
 
         for (method, path, body) in [
             (Method::GET, "/api/workbench/v1/provider/status", None),
@@ -633,5 +1109,101 @@ mod tests {
             .await
             .expect("response");
         assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn provider_profile_upsert_delete_test_enforce_revision_and_redact_secret() {
+        let router = router_with_mock(MockProviderControl::new()).await;
+
+        let (status, _, capabilities) = call(
+            &router,
+            Method::GET,
+            "/api/workbench/v1/capabilities",
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{capabilities}");
+        assert_eq!(capabilities["features"]["provider_config_write"], true);
+
+        let raw_secret = "sk-super-secret-value-89ab";
+        let (status, _, body) = call(
+            &router,
+            Method::PUT,
+            "/api/workbench/v1/provider/profiles/custom",
+            Some(&json!({
+                "expected_revision": 0,
+                "provider": "openai_compatible",
+                "base_url": "https://api.openai.com/v1",
+                "api_key_env": "OPENAI_API_KEY",
+                "api_key": raw_secret,
+                "default_model": "gpt-4.1",
+                "models": [{
+                    "model": "gpt-4.1",
+                    "display_name": "GPT-4.1",
+                    "max_context_units": 128000,
+                    "supports_tools": true,
+                    "supports_streaming": true
+                }]
+            })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["profile"]["revision"], 1);
+        assert_eq!(body["profile"]["has_secret"], true);
+        assert!(!body.to_string().contains(raw_secret));
+
+        // Stale revision rejected with 409.
+        let (status, _, conflict) = call(
+            &router,
+            Method::PUT,
+            "/api/workbench/v1/provider/profiles/custom",
+            Some(&json!({
+                "expected_revision": 0,
+                "provider": "openai_compatible",
+                "default_model": "gpt-4.1",
+                "models": [{
+                    "model": "gpt-4.1",
+                    "display_name": "GPT-4.1",
+                    "max_context_units": 128000,
+                    "supports_tools": true,
+                    "supports_streaming": true
+                }]
+            })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CONFLICT, "{conflict}");
+
+        // Test endpoint updates check status.
+        let (status, _, test_body) = call(
+            &router,
+            Method::POST,
+            "/api/workbench/v1/provider/profiles/custom/test",
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{test_body}");
+        assert_eq!(test_body["result"]["ok"], true);
+        assert_eq!(test_body["result"]["latest_check_status"], "ready");
+
+        // Deleting active profile returns 409.
+        let (status, _, body) = call(
+            &router,
+            Method::DELETE,
+            "/api/workbench/v1/provider/profiles/default?expected_revision=1",
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::CONFLICT, "{body}");
+
+        // Deleting non-active profile succeeds with matching revision.
+        let (status, _, body) = call(
+            &router,
+            Method::DELETE,
+            "/api/workbench/v1/provider/profiles/custom?expected_revision=1",
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["deleted_profile_name"], "custom");
     }
 }

@@ -73,9 +73,10 @@ impl RetrievalRuntime {
             .ok_or_else(|| RetrievalError::new("web.origin_not_interactive"))?;
         let deps = self
             .web
-            .as_ref()
+            .snapshot()
             .filter(|deps| deps.research_snapshot_stable)
             .ok_or_else(|| RetrievalError::new("web.config_changed"))?;
+        let deps = &deps;
         let store = self
             .research_store
             .as_ref()
@@ -211,9 +212,10 @@ impl RetrievalRuntime {
     ) -> Result<serde_json::Value, RetrievalError> {
         let deps = self
             .web
-            .as_ref()
+            .snapshot()
             .filter(|deps| deps.research_snapshot_stable)
             .ok_or_else(|| RetrievalError::new("web.config_changed"))?;
+        let deps = &deps;
         let store = self
             .research_store
             .clone()

@@ -8,7 +8,9 @@ pub use feedback::RuntimeKnowledgeFeedbackDeps;
 pub use feedback::{KnowledgeTrackingDiagnostics, KnowledgeUseTracker};
 mod ranking;
 
-pub(crate) use context_projection::{project_guarded_knowledge_hits, KnowledgeContextProjection};
+pub(crate) use context_projection::{
+    project_guarded_knowledge_hits_with_options, KnowledgeContextProjection,
+};
 pub use coordinator::{
     KnowledgeCoordinator, KnowledgeCoordinatorError, KnowledgeCoordinatorErrorKind,
     KnowledgeCoordinatorRequest, KnowledgeCoordinatorResult,

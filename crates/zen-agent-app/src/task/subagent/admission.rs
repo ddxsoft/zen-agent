@@ -13,7 +13,12 @@ impl RuntimeArchitecture {
         let config=&self.options().subagents;
         anyhow::ensure!(config.enabled && config.research_enabled && config.max_running==2 && config.max_children>=2
             && self.options().subagent_runs.is_some(),"subagent.disabled");
-        let web=self.options().web_retrieval.as_ref().ok_or_else(||anyhow::anyhow!("web.setup_needed"))?;
+        let web = self
+            .options()
+            .web_retrieval
+            .as_ref()
+            .and_then(|runtime| runtime.snapshot())
+            .ok_or_else(|| anyhow::anyhow!("web.setup_needed"))?;
         anyhow::ensure!(web.config.profile().enabled && web.config.profile().research_workflow_enabled
             && web.config.profile().provider=="tavily" && web.config.profile().search_routing.is_none()
             && web.research_snapshot_stable,"web.provider_qualification_required");
@@ -38,7 +43,12 @@ impl RuntimeArchitecture {
         fingerprint: Option<&str>,
     ) -> Result<zen_agent_domain::DelegatedResearchScope> {
         self.ensure_parallel_research_qualified()?;
-        let web=self.options().web_retrieval.as_ref().expect("qualified web");
+        let web = self
+            .options()
+            .web_retrieval
+            .as_ref()
+            .and_then(|runtime| runtime.snapshot())
+            .expect("qualified web");
         let digest=crate::retrieval::admission::WebAdmission::new(Some(web.config.profile().clone()),web.credentials.clone())
             .fixed_tavily_configuration_digest().await?;
         self.chat_model().validate_resume_route().await

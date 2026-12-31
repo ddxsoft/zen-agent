@@ -26,16 +26,20 @@ pub mod error;
 pub mod events;
 pub mod files;
 pub mod mcp;
+pub mod mcp_config;
 pub mod memories;
 pub mod ops;
 pub mod providers;
 pub mod sessions;
 pub mod skills;
+pub mod skills_config;
 pub mod static_assets;
+pub mod web_search;
+pub mod zenkb;
 #[cfg(test)]
 pub(crate) mod test_support;
 
-/// Authoritative single source of truth for all 45 paths / 47 operations
+/// Authoritative single source of truth for all 54 paths / 62 operations
 /// exposed under `/api/workbench/v1/*`. Verified 1:1 against
 /// `docs/contracts/workbench-v1.openapi.json` by `workbench_openapi_parity_test`.
 pub const WORKBENCH_V1_OPERATIONS: &[(&str, &str)] = &[
@@ -63,6 +67,9 @@ pub const WORKBENCH_V1_OPERATIONS: &[(&str, &str)] = &[
     ("PUT", "/api/workbench/v1/sessions/:id/skills/stage"),
     ("DELETE", "/api/workbench/v1/sessions/:id/skills/:skill_name"),
     ("GET", "/api/workbench/v1/mcp/servers"),
+    ("GET", "/api/workbench/v1/mcp/servers/:server_id/config"),
+    ("PUT", "/api/workbench/v1/mcp/servers/:server_id/config"),
+    ("DELETE", "/api/workbench/v1/mcp/servers/:server_id/config"),
     ("POST", "/api/workbench/v1/mcp/servers/:server_id/check"),
     ("DELETE", "/api/workbench/v1/mcp/servers/:server_id/grants"),
     ("DELETE", "/api/workbench/v1/mcp/servers/:server_id/grants/:tool_name"),
@@ -78,7 +85,19 @@ pub const WORKBENCH_V1_OPERATIONS: &[(&str, &str)] = &[
     ("GET", "/api/workbench/v1/provider/models"),
     ("PUT", "/api/workbench/v1/provider/model"),
     ("GET", "/api/workbench/v1/provider/profiles"),
+    ("PUT", "/api/workbench/v1/provider/profiles/:profile_name"),
+    ("DELETE", "/api/workbench/v1/provider/profiles/:profile_name"),
+    ("POST", "/api/workbench/v1/provider/profiles/:profile_name/test"),
     ("PUT", "/api/workbench/v1/provider/profile"),
+    ("GET", "/api/workbench/v1/config/zenkb"),
+    ("PUT", "/api/workbench/v1/config/zenkb"),
+    ("POST", "/api/workbench/v1/config/zenkb/test"),
+    ("GET", "/api/workbench/v1/config/zenkb/collections"),
+    ("GET", "/api/workbench/v1/config/web-search"),
+    ("PUT", "/api/workbench/v1/config/web-search"),
+    ("POST", "/api/workbench/v1/config/web-search/test"),
+    ("GET", "/api/workbench/v1/config/skills"),
+    ("PUT", "/api/workbench/v1/config/skills"),
     ("GET", "/api/workbench/v1/sessions/:id/files"),
     ("GET", "/api/workbench/v1/sessions/:id/files/content"),
     ("GET", "/api/workbench/v1/sessions/:id/files/search"),
@@ -130,6 +149,10 @@ pub struct WorkbenchState {
     pub(crate) session_titles: Arc<Mutex<HashMap<String, String>>>,
     pub(crate) event_notifier: Option<WorkbenchEventNotifier>,
     pub(crate) provider_control: Option<Arc<dyn providers::WorkbenchProviderControlPort>>,
+    pub(crate) zenkb_control: Option<Arc<dyn zenkb::WorkbenchZenKbControlPort>>,
+    pub(crate) web_search_control: Option<Arc<dyn web_search::WorkbenchWebSearchControlPort>>,
+    pub(crate) skills_control: Option<Arc<dyn skills_config::WorkbenchSkillsControlPort>>,
+    pub(crate) mcp_config_control: Option<Arc<dyn mcp_config::WorkbenchMcpConfigControlPort>>,
 }
 
 impl WorkbenchState {
@@ -158,6 +181,10 @@ impl WorkbenchState {
             session_titles: Arc::new(Mutex::new(HashMap::new())),
             event_notifier: None,
             provider_control: None,
+            zenkb_control: None,
+            web_search_control: None,
+            skills_control: None,
+            mcp_config_control: None,
         }
     }
 
@@ -171,6 +198,38 @@ impl WorkbenchState {
         port: Arc<dyn providers::WorkbenchProviderControlPort>,
     ) -> Self {
         self.provider_control = Some(port);
+        self
+    }
+
+    pub fn with_zenkb_control(
+        mut self,
+        port: Arc<dyn zenkb::WorkbenchZenKbControlPort>,
+    ) -> Self {
+        self.zenkb_control = Some(port);
+        self
+    }
+
+    pub fn with_web_search_control(
+        mut self,
+        port: Arc<dyn web_search::WorkbenchWebSearchControlPort>,
+    ) -> Self {
+        self.web_search_control = Some(port);
+        self
+    }
+
+    pub fn with_skills_control(
+        mut self,
+        port: Arc<dyn skills_config::WorkbenchSkillsControlPort>,
+    ) -> Self {
+        self.skills_control = Some(port);
+        self
+    }
+
+    pub fn with_mcp_config_control(
+        mut self,
+        port: Arc<dyn mcp_config::WorkbenchMcpConfigControlPort>,
+    ) -> Self {
+        self.mcp_config_control = Some(port);
         self
     }
 
@@ -355,6 +414,12 @@ pub fn router(state: WorkbenchState) -> Router {
             get(mcp::list_servers),
         )
         .route(
+            "/api/workbench/v1/mcp/servers/:server_id/config",
+            get(mcp_config::get_config)
+                .put(mcp_config::upsert_config)
+                .delete(mcp_config::delete_config),
+        )
+        .route(
             "/api/workbench/v1/mcp/servers/:server_id/check",
             post(mcp::check_server),
         )
@@ -409,8 +474,40 @@ pub fn router(state: WorkbenchState) -> Router {
             get(providers::provider_profiles),
         )
         .route(
+            "/api/workbench/v1/provider/profiles/:profile_name",
+            put(providers::upsert_provider_profile).delete(providers::delete_provider_profile),
+        )
+        .route(
+            "/api/workbench/v1/provider/profiles/:profile_name/test",
+            post(providers::test_provider_profile),
+        )
+        .route(
             "/api/workbench/v1/provider/profile",
             put(providers::switch_provider_profile),
+        )
+        .route(
+            "/api/workbench/v1/config/zenkb",
+            get(zenkb::get_config).put(zenkb::update_config),
+        )
+        .route(
+            "/api/workbench/v1/config/zenkb/test",
+            post(zenkb::test_config),
+        )
+        .route(
+            "/api/workbench/v1/config/zenkb/collections",
+            get(zenkb::list_collections),
+        )
+        .route(
+            "/api/workbench/v1/config/web-search",
+            get(web_search::get_config).put(web_search::update_config),
+        )
+        .route(
+            "/api/workbench/v1/config/web-search/test",
+            post(web_search::test_config),
+        )
+        .route(
+            "/api/workbench/v1/config/skills",
+            get(skills_config::get_config).put(skills_config::update_config),
         )
         .route(
             "/api/workbench/v1/sessions/:id/files",

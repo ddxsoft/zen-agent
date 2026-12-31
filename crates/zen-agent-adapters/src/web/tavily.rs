@@ -20,6 +20,17 @@ impl TavilyWebRetrieval {
             transport: Transport::new(config, credentials, "https://api.tavily.com")?,
         })
     }
+
+    pub fn new_with_endpoint(
+        config: ValidatedWebConfig,
+        credentials: Arc<dyn CredentialPoolPort>,
+        endpoint: &str,
+    ) -> Result<Self> {
+        let normalized = super::normalize_workbench_web_search_endpoint(endpoint)?;
+        Ok(Self {
+            transport: Transport::new(config, credentials, &normalized)?,
+        })
+    }
     #[cfg(feature = "web-test-fixture")]
     pub fn new_for_fixture(
         config: ValidatedWebConfig,

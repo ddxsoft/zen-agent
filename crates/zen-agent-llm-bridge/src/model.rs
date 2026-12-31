@@ -5,7 +5,7 @@ use taiyi_llm_catalog::{CapabilityRequirement, CapabilityValidation, ModelCatalo
 use taiyi_llm_config::LlmProfileRouteConfig;
 use taiyi_llm_core::LlmDriver;
 use taiyi_llm_reliable::{
-    FallbackRevertPolicy, LlmFallbackPolicy, LlmRoute, ReliableLlmDriverBuilder,
+    CredentialStore, FallbackRevertPolicy, LlmFallbackPolicy, LlmRoute, ReliableLlmDriverBuilder,
 };
 use zen_agent_domain::{ChatCompletionRequest, ChatCompletionResult, ChatModelStreamEvent};
 use zen_agent_ports::{
@@ -94,6 +94,18 @@ impl TaiyiChatModel {
         timeout_ms: u64,
         limits: Option<SingleRequestLimits>,
     ) -> anyhow::Result<Self> {
+        Self::from_runtime_projection_with_limits_and_credentials(
+            projection, metadata, timeout_ms, limits, None,
+        )
+    }
+
+    pub fn from_runtime_projection_with_limits_and_credentials(
+        projection: ZenAgentRuntimeProjection,
+        metadata: TaiyiChatModelMetadata,
+        timeout_ms: u64,
+        limits: Option<SingleRequestLimits>,
+        credential_store: Option<Arc<dyn CredentialStore>>,
+    ) -> anyhow::Result<Self> {
         let profile = projection
             .config
             .profiles
@@ -127,9 +139,12 @@ impl TaiyiChatModel {
             policy.max_attempts_per_route = 1;
         }
         let timeout_ms = timeout_ms.max(1);
-        let factory = ZenAgentTaiyiDriverFactory::new(projection.config.providers)
+        let mut factory = ZenAgentTaiyiDriverFactory::new(projection.config.providers)
             .with_anthropic_versions(projection.provider_api_versions)
             .with_timeout_ms(timeout_ms);
+        if let Some(store) = credential_store {
+            factory = factory.with_shared_credential_store(store);
+        }
         // Team attempts use one route and one SDK attempt. Outer runtime retry
         // and fallback remain responsible for generating a fresh budget attempt.
         let bounded = ReliableLlmDriverBuilder::new(factory.clone())

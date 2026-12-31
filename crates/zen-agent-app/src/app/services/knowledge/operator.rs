@@ -18,12 +18,12 @@ impl KnowledgeService {
     pub(crate) async fn list_for_operator(
         &self,
     ) -> Result<KnowledgeListSnapshot, KnowledgeServiceError> {
-        let Some(operator) = &self.deps.operator else {
+        let runtime = self.deps.runtime.snapshot();
+        let Some(operator) = runtime.operator.as_ref() else {
             return Ok(KnowledgeListSnapshot::default());
         };
-        let scope = self.operator_scope(operator)?;
-        let mut descriptors = self
-            .deps
+        let scope = self.operator_scope(&runtime, operator)?;
+        let mut descriptors = runtime
             .registry
             .list_descriptors(&scope)
             .await
@@ -69,9 +69,10 @@ impl KnowledgeService {
         raw_backend_id: String,
     ) -> Result<KnowledgeBackendOperatorSnapshot, KnowledgeServiceError> {
         let backend_id = parse_backend_id(raw_backend_id)?;
-        let operator = self.operator_or_not_found(Some(backend_id.clone()))?;
-        let scope = self.operator_scope(operator)?;
-        let descriptor = self.visible_descriptor(&scope, &backend_id).await?;
+        let runtime = self.deps.runtime.snapshot();
+        let operator = operator_or_not_found(&runtime, Some(backend_id.clone()))?;
+        let scope = self.operator_scope(&runtime, operator)?;
+        let descriptor = self.visible_descriptor(&runtime, &scope, &backend_id).await?;
         let latest_check = operator
             .check_store
             .latest(&backend_id)
@@ -90,9 +91,10 @@ impl KnowledgeService {
         raw_backend_id: String,
     ) -> Result<KnowledgeCheckSnapshot, KnowledgeServiceError> {
         let backend_id = parse_backend_id(raw_backend_id)?;
-        let operator = self.operator_or_not_found(Some(backend_id.clone()))?;
-        let scope = self.operator_scope(operator)?;
-        self.visible_descriptor(&scope, &backend_id).await?;
+        let runtime = self.deps.runtime.snapshot();
+        let operator = operator_or_not_found(&runtime, Some(backend_id.clone()))?;
+        let scope = self.operator_scope(&runtime, operator)?;
+        self.visible_descriptor(&runtime, &scope, &backend_id).await?;
         let probe = operator
             .checker
             .check_backend(&scope, &backend_id)
@@ -128,14 +130,15 @@ impl KnowledgeService {
         &self,
         mut request: KnowledgeOperatorSearchRequest,
     ) -> Result<KnowledgeSearchResponse, KnowledgeServiceError> {
-        let operator = self.deps.operator.as_ref().ok_or_else(|| {
+        let runtime = self.deps.runtime.snapshot();
+        let operator = runtime.operator.as_ref().ok_or_else(|| {
             service_error_with_reason(
                 KnowledgeServiceErrorKind::RegistryUnavailable,
                 None,
                 KnowledgeReasonCode::BackendNoneConfigured,
             )
         })?;
-        let scope = self.operator_scope(operator)?;
+        let scope = self.operator_scope(&runtime, operator)?;
         let explicitly_filtered = !request.backend_ids.is_empty();
         request
             .backend_ids
@@ -314,6 +317,7 @@ impl KnowledgeService {
 
     fn operator_scope(
         &self,
+        runtime: &crate::RuntimeKnowledgeDeps,
         operator: &RuntimeKnowledgeOperatorDeps,
     ) -> Result<KnowledgeRequestScope, KnowledgeServiceError> {
         KnowledgeRequestScope::from_trusted_context(
@@ -321,31 +325,18 @@ impl KnowledgeService {
             operator.authorization_root.clone(),
             None,
             KnowledgeRequestOrigin::Operator,
-            self.deps.allowed_backend_ids.iter().cloned(),
+            runtime.allowed_backend_ids.iter().cloned(),
         )
         .map_err(|_| service_error(KnowledgeServiceErrorKind::InvalidArgument))
     }
 
-    fn operator_or_not_found(
-        &self,
-        backend_id: Option<KnowledgeBackendId>,
-    ) -> Result<&RuntimeKnowledgeOperatorDeps, KnowledgeServiceError> {
-        self.deps.operator.as_ref().ok_or_else(|| {
-            service_error_with_reason(
-                KnowledgeServiceErrorKind::NotFound,
-                backend_id,
-                KnowledgeReasonCode::BackendNotFound,
-            )
-        })
-    }
-
     async fn visible_descriptor(
         &self,
+        runtime: &crate::RuntimeKnowledgeDeps,
         scope: &KnowledgeRequestScope,
         backend_id: &KnowledgeBackendId,
     ) -> Result<zen_agent_domain::KnowledgeBackendDescriptor, KnowledgeServiceError> {
-        match self
-            .deps
+        match runtime
             .registry
             .inspect_descriptor(scope, backend_id)
             .await
@@ -359,6 +350,19 @@ impl KnowledgeService {
             )),
         }
     }
+}
+
+fn operator_or_not_found<'a>(
+    runtime: &'a crate::RuntimeKnowledgeDeps,
+    backend_id: Option<KnowledgeBackendId>,
+) -> Result<&'a RuntimeKnowledgeOperatorDeps, KnowledgeServiceError> {
+    runtime.operator.as_ref().ok_or_else(|| {
+        service_error_with_reason(
+            KnowledgeServiceErrorKind::NotFound,
+            backend_id,
+            KnowledgeReasonCode::BackendNotFound,
+        )
+    })
 }
 
 fn parse_backend_id(raw: String) -> Result<KnowledgeBackendId, KnowledgeServiceError> {

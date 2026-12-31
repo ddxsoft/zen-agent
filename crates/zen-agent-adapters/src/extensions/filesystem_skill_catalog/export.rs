@@ -28,11 +28,27 @@ impl FilesystemSkillCatalog {
                 (self.workspace_skills_dir.clone(), entry)
             }
             SkillPackageSourceKind::Profile => {
-                let entry = relative_package_path
-                    .strip_prefix(".zen-agent/skills/")
-                    .or_else(|| relative_package_path.strip_prefix("skills/"))
-                    .ok_or_else(|| anyhow!("invalid profile skill package path"))?;
-                (self.profile_skills_dir.clone(), entry)
+                if let Some(index_str) = package.source.root_label.strip_prefix("extra:") {
+                    let index: usize = index_str
+                        .parse()
+                        .map_err(|_| anyhow!("invalid extra skill root index"))?;
+                    let extra_dir = self
+                        .extra_dirs()
+                        .get(index)
+                        .cloned()
+                        .ok_or_else(|| anyhow!("invalid extra skill root index"))?;
+                    let prefix = format!("extra/{index}/");
+                    let entry = relative_package_path
+                        .strip_prefix(&prefix)
+                        .ok_or_else(|| anyhow!("invalid extra skill package path"))?;
+                    (extra_dir, entry)
+                } else {
+                    let entry = relative_package_path
+                        .strip_prefix(".zen-agent/skills/")
+                        .or_else(|| relative_package_path.strip_prefix("skills/"))
+                        .ok_or_else(|| anyhow!("invalid profile skill package path"))?;
+                    (self.profile_skills_dir.clone(), entry)
+                }
             }
             SkillPackageSourceKind::Static => return Ok(None),
         };

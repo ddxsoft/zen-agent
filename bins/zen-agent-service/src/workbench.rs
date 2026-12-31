@@ -11,8 +11,10 @@ use std::path::{Path, PathBuf};
 use zen_agent_http::workbench::providers::{
     redact_provider_base_url, WorkbenchProviderControlError, WorkbenchProviderControlPort,
     WorkbenchProviderModel, WorkbenchProviderModelSwitch, WorkbenchProviderModels,
-    WorkbenchProviderProfileSwitch, WorkbenchProviderProfileSummary, WorkbenchProviderProfiles,
-    WorkbenchProviderStatus,
+    WorkbenchProviderProfileDeleteOutcome, WorkbenchProviderProfileSummary,
+    WorkbenchProviderProfileSwitch, WorkbenchProviderProfileTestOutcome,
+    WorkbenchProviderProfileUpsertOutcome, WorkbenchProviderProfileUpsertRequest,
+    WorkbenchProviderProfiles, WorkbenchProviderStatus,
 };
 use zeroize::Zeroizing;
 
@@ -541,7 +543,41 @@ impl ServiceWorkbenchProviderControl {
                 WorkbenchProviderControlError::InvalidInput
             }
             ProviderControlError::NotFound(_) => WorkbenchProviderControlError::NotFound,
+            ProviderControlError::Conflict(message) => {
+                WorkbenchProviderControlError::Conflict(message)
+            }
             ProviderControlError::Internal(_) => WorkbenchProviderControlError::Unavailable,
+        }
+    }
+
+    fn model_dto(entry: zen_agent_domain::ProviderModelDescriptor) -> WorkbenchProviderModel {
+        WorkbenchProviderModel {
+            model: entry.model,
+            display_name: entry.display_name,
+            max_context_units: entry.max_context_units,
+            supports_tools: entry.supports_tools,
+            supports_streaming: entry.supports_streaming,
+        }
+    }
+
+    fn profile_summary_dto(
+        profile: crate::grpc::SharedProviderProfileView,
+    ) -> WorkbenchProviderProfileSummary {
+        WorkbenchProviderProfileSummary {
+            profile_name: profile.profile_name,
+            provider: profile.provider,
+            active_model: profile.active_model,
+            base_url_redacted: redact_provider_base_url(profile.base_url.as_deref()),
+            model_count: profile.model_count,
+            latest_check_status: profile.latest_check_status,
+            revision: profile.revision,
+            api_format: profile.api_format,
+            default_model: profile.default_model,
+            api_key_env: profile.api_key_env,
+            has_secret: profile.secret_hint.is_some(),
+            secret_hint: profile.secret_hint,
+            api_version: profile.api_version,
+            models: profile.models.into_iter().map(Self::model_dto).collect(),
         }
     }
 
@@ -621,14 +657,7 @@ impl WorkbenchProviderControlPort for ServiceWorkbenchProviderControl {
             profiles: view
                 .profiles
                 .into_iter()
-                .map(|profile| WorkbenchProviderProfileSummary {
-                    profile_name: profile.profile_name,
-                    provider: profile.provider,
-                    active_model: profile.active_model,
-                    base_url_redacted: redact_provider_base_url(profile.base_url.as_deref()),
-                    model_count: profile.model_count,
-                    latest_check_status: profile.latest_check_status,
-                })
+                .map(Self::profile_summary_dto)
                 .collect(),
         })
     }
@@ -646,6 +675,89 @@ impl WorkbenchProviderControlPort for ServiceWorkbenchProviderControl {
         Ok(WorkbenchProviderProfileSwitch {
             previous_profile_name: outcome.previous_profile_name,
             status: Self::status_dto(outcome.status),
+        })
+    }
+
+    async fn upsert_provider_profile(
+        &self,
+        profile_name: &str,
+        request: WorkbenchProviderProfileUpsertRequest,
+    ) -> Result<WorkbenchProviderProfileUpsertOutcome, WorkbenchProviderControlError> {
+        self.ensure_personal()?;
+        let outcome = self
+            .control
+            .upsert_provider_profile_workbench(
+                profile_name,
+                crate::grpc::SharedProviderProfileUpsertInput {
+                    expected_revision: request.expected_revision,
+                    provider: request.provider,
+                    api_format: request.api_format,
+                    base_url: request.base_url,
+                    api_version: request.api_version,
+                    api_key_env: request.api_key_env,
+                    api_key: request.api_key,
+                    clear_secret: request.clear_secret,
+                    default_model: request.default_model,
+                    active_model: request.active_model,
+                    models: request
+                        .models
+                        .into_iter()
+                        .map(|m| {
+                            zen_agent_domain::ProviderModelDescriptor::new(
+                                m.model,
+                                m.display_name,
+                                m.max_context_units,
+                                m.supports_tools,
+                                m.supports_streaming,
+                            )
+                        })
+                        .collect(),
+                },
+            )
+            .await
+            .map_err(Self::map_error)?;
+        Ok(WorkbenchProviderProfileUpsertOutcome {
+            profile: Self::profile_summary_dto(outcome.profile),
+            status: Self::status_dto(outcome.status),
+            hot_reloaded: outcome.hot_reloaded,
+        })
+    }
+
+    async fn delete_provider_profile(
+        &self,
+        profile_name: &str,
+        expected_revision: u64,
+    ) -> Result<WorkbenchProviderProfileDeleteOutcome, WorkbenchProviderControlError> {
+        self.ensure_personal()?;
+        let outcome = self
+            .control
+            .delete_provider_profile_workbench(profile_name, expected_revision)
+            .await
+            .map_err(Self::map_error)?;
+        Ok(WorkbenchProviderProfileDeleteOutcome {
+            deleted_profile_name: outcome.deleted_profile_name,
+            active_profile_name: outcome.active_profile_name,
+        })
+    }
+
+    async fn test_provider_profile(
+        &self,
+        profile_name: &str,
+    ) -> Result<WorkbenchProviderProfileTestOutcome, WorkbenchProviderControlError> {
+        self.ensure_personal()?;
+        let outcome = self
+            .control
+            .test_provider_profile_workbench(profile_name)
+            .await
+            .map_err(Self::map_error)?;
+        Ok(WorkbenchProviderProfileTestOutcome {
+            ok: outcome.ok,
+            status: outcome.status,
+            reason_code: outcome.reason_code,
+            message: outcome.message,
+            checked_at: outcome.checked_at,
+            latency_ms: outcome.latency_ms,
+            latest_check_status: outcome.latest_check_status,
         })
     }
 }
@@ -982,8 +1094,10 @@ mod provider_control_tests {
             profiles.profiles[0].base_url_redacted.as_deref(),
             Some("https://api.example/v1")
         );
+        assert!(!profiles.profiles[0].has_secret);
+        assert!(profiles.profiles[0].secret_hint.is_none());
         let serialized = serde_json::to_string(&profiles).expect("serialize");
-        for forbidden in ["user", "secret", "sk-123", "api_key"] {
+        for forbidden in ["user:secret", "user", "sk-123", "?api_key=", "\"api_key\":"] {
             assert!(!serialized.contains(forbidden), "{forbidden}: {serialized}");
         }
     }
@@ -1084,5 +1198,192 @@ mod provider_control_tests {
                 .active_model,
             "stub"
         );
+    }
+
+    #[tokio::test]
+    async fn provider_profile_batch1_crud_test_hot_reload_and_secret_redaction() {
+        use zen_agent_adapters::ProtectedSecretBackend;
+        use zen_agent_http::workbench::providers::{
+            WorkbenchProviderModel, WorkbenchProviderProfileUpsertRequest,
+        };
+
+        let (_dir, control, store) = shared_control_with_profiles(
+            vec![stub_profile("default", "stub", &["stub"])],
+            false,
+        )
+        .await;
+        let secrets = Arc::new(zen_agent_adapters::InMemoryProtectedSecretBackend::default());
+        let control = control.with_secret_backend(secrets.clone());
+        let adapter = ServiceWorkbenchProviderControl::new(control.clone());
+
+        let raw_secret = "sk-batch1-very-secret-key-9876";
+        let created = adapter
+            .upsert_provider_profile(
+                "custom-openai",
+                WorkbenchProviderProfileUpsertRequest {
+                    expected_revision: Some(0),
+                    provider: "openai_compatible".to_owned(),
+                    api_format: Some("openai_compatible".to_owned()),
+                    base_url: Some("https://api.openai.com/v1".to_owned()),
+                    api_version: None,
+                    api_key_env: None,
+                    api_key: Some(raw_secret.to_owned()),
+                    clear_secret: false,
+                    default_model: "gpt-4.1".to_owned(),
+                    active_model: Some("gpt-4.1".to_owned()),
+                    models: vec![WorkbenchProviderModel {
+                        model: "gpt-4.1".to_owned(),
+                        display_name: "GPT-4.1".to_owned(),
+                        max_context_units: Some(128_000),
+                        supports_tools: true,
+                        supports_streaming: true,
+                    }],
+                },
+            )
+            .await
+            .expect("create profile");
+        assert_eq!(created.profile.revision, 1);
+        assert!(created.profile.has_secret);
+        assert_eq!(created.profile.secret_hint.as_deref(), Some("sk-...9876"));
+        assert!(!created.hot_reloaded, "non-active profile should not hot-reload active model");
+        let created_json = serde_json::to_string(&created).expect("serialize");
+        assert!(!created_json.contains(raw_secret));
+        let account = crate::workbench_zenkb::provider_secret_account("custom-openai");
+        assert_eq!(
+            secrets.get_secret(&account).await.unwrap().as_deref(),
+            Some(raw_secret)
+        );
+
+        // Stale revision returns Conflict.
+        let conflict = adapter
+            .upsert_provider_profile(
+                "custom-openai",
+                WorkbenchProviderProfileUpsertRequest {
+                    expected_revision: Some(0),
+                    provider: "openai_compatible".to_owned(),
+                    api_format: Some("openai_compatible".to_owned()),
+                    base_url: Some("https://api.openai.com/v1".to_owned()),
+                    api_version: None,
+                    api_key_env: None,
+                    api_key: None,
+                    clear_secret: false,
+                    default_model: "gpt-4.1".to_owned(),
+                    active_model: Some("gpt-4.1".to_owned()),
+                    models: vec![WorkbenchProviderModel {
+                        model: "gpt-4.1".to_owned(),
+                        display_name: "GPT-4.1".to_owned(),
+                        max_context_units: Some(128_000),
+                        supports_tools: true,
+                        supports_streaming: true,
+                    }],
+                },
+            )
+            .await
+            .expect_err("stale revision must conflict");
+        assert!(matches!(conflict, WorkbenchProviderControlError::Conflict(_)));
+
+        // Update active stub profile hot-reloads and clears secret.
+        let updated_default = adapter
+            .upsert_provider_profile(
+                "default",
+                WorkbenchProviderProfileUpsertRequest {
+                    expected_revision: Some(1),
+                    provider: "stub".to_owned(),
+                    api_format: Some("stub".to_owned()),
+                    base_url: None,
+                    api_version: None,
+                    api_key_env: None,
+                    api_key: Some("sk-temp-stub-secret".to_owned()),
+                    clear_secret: false,
+                    default_model: "stub-v2".to_owned(),
+                    active_model: Some("stub-v2".to_owned()),
+                    models: vec![WorkbenchProviderModel {
+                        model: "stub-v2".to_owned(),
+                        display_name: "Stub V2".to_owned(),
+                        max_context_units: Some(8000),
+                        supports_tools: true,
+                        supports_streaming: true,
+                    }],
+                },
+            )
+            .await
+            .expect("update active profile");
+        assert_eq!(updated_default.profile.revision, 2);
+        assert!(updated_default.hot_reloaded);
+        assert_eq!(updated_default.status.active_model, "stub-v2");
+        assert!(updated_default.profile.has_secret);
+
+        let cleared_default = adapter
+            .upsert_provider_profile(
+                "default",
+                WorkbenchProviderProfileUpsertRequest {
+                    expected_revision: Some(2),
+                    provider: "stub".to_owned(),
+                    api_format: Some("stub".to_owned()),
+                    base_url: None,
+                    api_version: None,
+                    api_key_env: None,
+                    api_key: None,
+                    clear_secret: true,
+                    default_model: "stub-v2".to_owned(),
+                    active_model: Some("stub-v2".to_owned()),
+                    models: vec![WorkbenchProviderModel {
+                        model: "stub-v2".to_owned(),
+                        display_name: "Stub V2".to_owned(),
+                        max_context_units: Some(8000),
+                        supports_tools: true,
+                        supports_streaming: true,
+                    }],
+                },
+            )
+            .await
+            .expect("clear secret");
+        assert_eq!(cleared_default.profile.revision, 3);
+        assert!(!cleared_default.profile.has_secret);
+        assert!(cleared_default.profile.secret_hint.is_none());
+
+        // Test endpoint updates check status.
+        let checked = adapter
+            .test_provider_profile("default")
+            .await
+            .expect("test stub profile");
+        assert!(checked.ok);
+        assert_eq!(checked.latest_check_status, "ready");
+        let list = adapter.list_provider_profiles().await.expect("list");
+        let def = list
+            .profiles
+            .iter()
+            .find(|p| p.profile_name == "default")
+            .expect("default profile");
+        assert_eq!(def.latest_check_status.as_deref(), Some("ready"));
+
+        // Deleting active profile returns Conflict.
+        let active_del = adapter
+            .delete_provider_profile("default", 3)
+            .await
+            .expect_err("cannot delete active");
+        assert!(matches!(active_del, WorkbenchProviderControlError::Conflict(_)));
+
+        // Deleting non-active profile with wrong revision returns Conflict.
+        let bad_del = adapter
+            .delete_provider_profile("custom-openai", 99)
+            .await
+            .expect_err("wrong rev must conflict");
+        assert!(matches!(bad_del, WorkbenchProviderControlError::Conflict(_)));
+
+        // Deleting non-active profile removes DB row and secret.
+        let deleted = adapter
+            .delete_provider_profile("custom-openai", 1)
+            .await
+            .expect("delete custom-openai");
+        assert_eq!(deleted.deleted_profile_name, "custom-openai");
+        assert!(secrets.get_secret(&account).await.unwrap().is_none());
+        assert!(store
+            .get_provider_profile_with_meta(
+                &zen_agent_domain::ProviderProfileName::new("custom-openai").unwrap()
+            )
+            .await
+            .unwrap()
+            .is_none());
     }
 }

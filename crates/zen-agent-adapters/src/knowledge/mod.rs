@@ -29,11 +29,13 @@ pub use zenkb::{
 };
 
 pub use zenkb::{
-    load_knowledge_credential_definitions, parse_zenkb_configs, validate_zenkb_endpoint,
-    ParsedZenKbConfigs, ValidatedZenKbConfig, ZenKbProfileAuthorizations,
+    load_knowledge_credential_definitions, normalize_workbench_zenkb_endpoint, parse_zenkb_configs,
+    validate_zenkb_endpoint, ParsedZenKbConfigs, ValidatedZenKbConfig, ZenKbProfileAuthorizations,
 };
 
-pub use zenkb::{ZenKbKnowledgeBackendChecker, ZenKbKnowledgeRetriever, ZenKbTransport};
+pub use zenkb::{
+    ZenKbKnowledgeBackendChecker, ZenKbKnowledgeRetriever, ZenKbProbeTransport, ZenKbTransport,
+};
 
 mod team;
 pub use team::TeamKnowledgeRegistry;

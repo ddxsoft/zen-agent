@@ -1,5 +1,62 @@
+use anyhow::{anyhow, bail, Result};
 use zen_agent_core::WebRetrievalProfileConfig;
 use zen_agent_domain::RetrievalError;
+
+/// Normalize a workbench-configured web search endpoint (e.g. `https://api.tavily.com`
+/// or a local loopback test mock `http://127.0.0.1:8080`). Rejects userinfo, query strings,
+/// fragments, backslashes, port 0, non-http(s) schemes, and non-loopback plain HTTP.
+pub fn normalize_workbench_web_search_endpoint(raw: &str) -> Result<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed != raw
+        || trimmed.len() > 2048
+        || trimmed.chars().any(|ch| ch.is_control() || ch.is_whitespace())
+        || trimmed.contains(['\\', '?', '#'])
+    {
+        bail!("web.endpoint_rejected");
+    }
+    let authority_and_path = trimmed
+        .strip_prefix("http://")
+        .or_else(|| trimmed.strip_prefix("https://"))
+        .ok_or_else(|| anyhow!("web.endpoint_rejected"))?;
+    let authority = authority_and_path.split('/').next().unwrap_or_default();
+    if authority.is_empty() || authority.contains(['@', '%']) {
+        bail!("web.endpoint_rejected");
+    }
+    let url = url::Url::parse(trimmed).map_err(|_| anyhow!("web.endpoint_rejected"))?;
+    if !url.username().is_empty()
+        || url.password().is_some()
+        || url.port_or_known_default() == Some(0)
+    {
+        bail!("web.endpoint_rejected");
+    }
+    match url.host().ok_or_else(|| anyhow!("web.endpoint_rejected"))? {
+        url::Host::Ipv4(ip) => {
+            let ip = std::net::IpAddr::V4(ip);
+            if ip.is_unspecified() || ip.is_multicast() {
+                bail!("web.endpoint_rejected");
+            }
+            if url.scheme() == "http" && !ip.is_loopback() {
+                bail!("web.endpoint_rejected");
+            }
+        }
+        url::Host::Ipv6(ip) => {
+            let ip = std::net::IpAddr::V6(ip);
+            if ip.is_unspecified() || ip.is_multicast() {
+                bail!("web.endpoint_rejected");
+            }
+            if url.scheme() == "http" && !ip.is_loopback() {
+                bail!("web.endpoint_rejected");
+            }
+        }
+        url::Host::Domain(host) => {
+            if url.scheme() == "http" && host != "localhost" {
+                bail!("web.endpoint_rejected");
+            }
+        }
+    }
+    Ok(url.as_str().trim_end_matches('/').to_owned())
+}
 
 #[derive(Debug, Clone)]
 pub struct ValidatedWebConfig {
@@ -177,6 +234,40 @@ mod tests {
             "https://example.com/path?q=中文",
         ] {
             assert!(normalize_web_url(url).is_ok());
+        }
+    }
+
+    #[test]
+    fn normalize_workbench_web_search_endpoint_validates_schemes_and_hosts() {
+        assert_eq!(
+            normalize_workbench_web_search_endpoint("https://api.tavily.com/").unwrap(),
+            "https://api.tavily.com"
+        );
+        assert_eq!(
+            normalize_workbench_web_search_endpoint("http://127.0.0.1:8080/").unwrap(),
+            "http://127.0.0.1:8080"
+        );
+        assert_eq!(
+            normalize_workbench_web_search_endpoint("http://localhost:9000/v1/").unwrap(),
+            "http://localhost:9000/v1"
+        );
+        assert_eq!(
+            normalize_workbench_web_search_endpoint("http://[::1]:7070").unwrap(),
+            "http://[::1]:7070"
+        );
+        for bad in [
+            "",
+            "http://example.com",
+            "https://user:pass@api.tavily.com",
+            "https://api.tavily.com?api_key=123",
+            "https://api.tavily.com#frag",
+            "ftp://api.tavily.com",
+            "http://0.0.0.0:8080",
+        ] {
+            assert!(
+                normalize_workbench_web_search_endpoint(bad).is_err(),
+                "expected rejection for {bad}"
+            );
         }
     }
 }

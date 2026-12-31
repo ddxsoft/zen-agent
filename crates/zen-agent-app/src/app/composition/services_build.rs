@@ -47,11 +47,12 @@ impl RuntimeServices {
             )
             .with_session_workspace(options.session_workspace.clone()),
         );
-        let mut knowledge_deps = options
+        let knowledge_runtime = options
             .knowledge
             .clone()
-            .unwrap_or_else(crate::RuntimeKnowledgeDeps::empty);
+            .unwrap_or_else(|| Arc::new(crate::ReloadableKnowledgeRuntime::new(crate::RuntimeKnowledgeDeps::empty())));
         if options.team_enforced || options.team_feishu.is_some() {
+            let mut knowledge_deps = knowledge_runtime.snapshot();
             knowledge_deps.registry = match options.team_knowledge_store.clone() {
                 Some(store) => Arc::new(zen_agent_adapters::TeamKnowledgeRegistry::new(
                     knowledge_deps.registry.clone(),
@@ -64,14 +65,12 @@ impl RuntimeServices {
                     .coordinator
                     .with_registry(knowledge_deps.registry.clone()),
             );
+            knowledge_runtime.replace(knowledge_deps);
         }
         let knowledge = Arc::new(KnowledgeService::new(KnowledgeServiceDeps {
             sessions: session.clone(),
-            registry: knowledge_deps.registry,
-            coordinator: knowledge_deps.coordinator,
+            runtime: knowledge_runtime,
             prompt_guard: adapters.prompt_guard.clone(),
-            allowed_backend_ids: knowledge_deps.allowed_backend_ids,
-            operator: knowledge_deps.operator,
         }));
         let mut prompt_context = PromptContextService::new_with_policies(
             PromptContextServiceDeps {
@@ -205,9 +204,7 @@ impl RuntimeServices {
             mcp_registry_store: options.mcp_registry_store.clone(),
             mcp_config_store: options.mcp_config_store.clone(),
             mcp_tool_grants: options.mcp_tool_grant_store.clone(),
-            mcp_operator_config_catalog: Arc::new(std::sync::RwLock::new(
-                options.mcp_operator_config_catalog.clone(),
-            )),
+            mcp_operator_config_catalog: options.mcp_operator_config_catalog_shared.clone(),
             mcp_authorization_store: options.mcp_authorization_store.clone(),
             mcp_oauth_device_authorization_store: options
                 .mcp_oauth_device_authorization_store
@@ -257,7 +254,7 @@ impl RuntimeServices {
                         adapters.prompt_guard.clone(),
                     )
                     .with_state(options.retrieval_state.clone().unwrap_or_default())
-                    .with_web_deps(options.web_retrieval.clone())
+                    .with_web_runtime(options.web_retrieval.clone())
                     .with_knowledge_use_tracker(options.knowledge_use_tracker.clone())
                     .with_knowledge_feedback(options.knowledge_feedback.clone())
                     .with_history(options.history_deps.clone(), repos.core.sessions.clone()),

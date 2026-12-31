@@ -326,9 +326,11 @@ pub use app::recall_rollout::{
 };
 pub use app::runtime::ZenAgentApp;
 pub use app::runtime_builder::{
-    KnowledgeOperatorCatalogInput, KnowledgeOperatorSourceInput, RuntimeBuilder,
+    KnowledgeOperatorCatalogInput, KnowledgeOperatorSourceInput, KnowledgePromptRetrievalOverrides,
+    ReloadableKnowledgeRuntime, ReloadableWebRetrievalRuntime, RuntimeBuilder,
     RuntimeDependencyConfig, RuntimeKnowledgeDeps, RuntimeKnowledgeOperatorDeps,
     RuntimeSessionSkillDeps, RuntimeWebRetrievalDeps, SandboxRuntimeBootstrapConfig,
+    WebSearchPolicyOverrides,
 };
 pub use app::services::knowledge::{
     KnowledgeBackendDescriptorSnapshot, KnowledgeBackendOperatorSnapshot, KnowledgeCheckSnapshot,
