@@ -1299,6 +1299,101 @@ mod tests {
         ]
     }
 
+    #[test]
+    fn paired_microcompact_uses_provider_id_and_never_replaces_an_unrelated_result() -> Result<()> {
+        let session = SessionId(Uuid::new_v4());
+        let mut events = repeated_tool_noise_events(&session)?;
+        events.insert(0, runtime_event(
+            &session, 1, RuntimeEventKind::ToolCallRequested,
+            serde_json::json!({
+                "task_id": "task-2", "tool_call_id": "tool-2", "provider_tool_call_id": "call_B",
+                "tool_name": "native.echo"
+            }).to_string(),
+        ));
+        let stage = stages::microcompact::run_microcompact_stage(None, &events, &[])?
+            .expect("repeated noise is eligible");
+        assert_eq!(stage.tool_call_id.as_deref(), Some("call_B"));
+        let messages = vec![
+            ModelMessage::user("earlier turn"),
+            ModelMessage::assistant_tool_calls(vec![zen_agent_domain::ModelToolCall {
+                tool_call_id: "call_A".into(),
+                tool_name: "native.echo".into(),
+                arguments_json: "{}".into(),
+            }]),
+            ModelMessage::tool("call_A", None, "must stay intact".repeat(500)),
+            ModelMessage::user("follow up"),
+        ];
+        let plan = pipeline::build_reduction_apply_plan(&messages, 2, 7, Some("call_B"), &[])
+            .expect("plan");
+        assert!(plan.apply_target.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn deterministic_compaction_keeps_active_tools_and_summarizes_whole_history_pairs() {
+        let mut messages = vec![
+            ModelMessage::system("system"),
+            ModelMessage::user("first question"),
+            ModelMessage::assistant_tool_calls(vec![zen_agent_domain::ModelToolCall {
+                tool_call_id: "paired".into(),
+                tool_name: "native.echo".into(),
+                arguments_json: "{}".into(),
+            }]),
+            ModelMessage::tool("paired", None, "the answer".repeat(100)),
+        ];
+        let active =
+            pipeline::build_reduction_apply_plan(&messages, 2, 7, None, &[]).expect("plan");
+        assert!(
+            active.apply_target.is_none(),
+            "never remove the live tool result"
+        );
+        messages.push(ModelMessage::user("next question"));
+        let historical =
+            pipeline::build_reduction_apply_plan(&messages, 2, 7, None, &[]).expect("plan");
+        let applied = pipeline::apply_deterministic_autocompact_to_messages(
+            &messages,
+            &historical,
+            "earlier summary",
+        )
+        .expect("summary");
+        assert_eq!(
+            applied,
+            vec![
+                messages[0].clone(),
+                messages[1].clone(),
+                ModelMessage::system("earlier summary"),
+                messages[4].clone(),
+            ]
+        );
+    }
+
+    #[test]
+    fn projection_bindings_follow_requests_not_sort_order_and_skip_ambiguous_ids() -> Result<()> {
+        let session = SessionId(Uuid::new_v4());
+        let mut events = repeated_tool_noise_events(&session)?;
+        let request =
+            |number: i64, wire: &str| {
+                runtime_event(
+            &session, 1, RuntimeEventKind::ToolCallRequested,
+            serde_json::json!({
+                "task_id": format!("task-{number}"), "tool_call_id": format!("tool-{number}"),
+                "provider_tool_call_id": wire, "tool_name": "native.echo"
+            }).to_string(),
+        )
+            };
+        events.insert(0, request(2, "call_Z"));
+        events.insert(0, request(3, "call_A"));
+        let bindings = crate::session::workflow::tool_history::tool_result_bindings(&events);
+        assert_eq!(bindings["tool-2"], "call_Z");
+        assert_eq!(bindings["tool-3"], "call_A");
+        events.insert(0, request(4, "call_Z"));
+        let bindings = crate::session::workflow::tool_history::tool_result_bindings(&events);
+        assert!(!bindings.contains_key("tool-2"));
+        assert!(!bindings.contains_key("tool-4"));
+        assert_eq!(bindings["tool-3"], "call_A");
+        Ok(())
+    }
+
     fn repeated_tool_noise_events(session_id: &SessionId) -> Result<Vec<RuntimeEventRecord>> {
         let mut events = Vec::new();
         for sequence_no in 2..=7 {

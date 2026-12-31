@@ -29,6 +29,7 @@ pub mod workflow {
     pub mod skill_attachment;
     pub mod skill_context;
     pub mod submit_prompt;
+    pub(crate) mod tool_history;
     pub mod turn_loop;
     pub(crate) mod turn_interaction;
     pub(crate) mod execution_todo;

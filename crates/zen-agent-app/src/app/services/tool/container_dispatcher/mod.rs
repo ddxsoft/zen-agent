@@ -620,6 +620,7 @@ impl ToolService {
                 &mut next_sequence_no,
                 RuntimeEventKind::ToolCallRequested,
                 serde_json::to_string(&ToolCallRequestedPayload {
+                    provider_tool_call_id: tool_prompt.provider_tool_call_id.clone(),
                     tool_call_id: tool_call.tool_call_id.0.to_string(),
                     task_id: waiting_task.task_id.0.to_string(),
                     turn_id: waiting_task.turn_id.clone(),

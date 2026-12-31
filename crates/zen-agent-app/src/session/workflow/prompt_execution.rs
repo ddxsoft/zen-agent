@@ -261,6 +261,7 @@ impl PromptExecutionWorkflow {
             task_id,
             outcome: outcome.into(),
             output_text_len,
+            tool_input_digests: Vec::new(),
         }
     }
 

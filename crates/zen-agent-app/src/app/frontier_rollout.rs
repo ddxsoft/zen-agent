@@ -133,7 +133,7 @@ impl RuntimeArchitecture {
             &mut snapshot.prompt_trace,
             &snapshot.session_prompt_context,
             &snapshot.workspace_id,
-            1,
+            None,
             &self.options().context_budget_policy,
             self.context_projection_store(),
             &SemanticFoldRuntimeDependencies {
@@ -158,7 +158,7 @@ pub(crate) async fn apply_frontier_rollout_to_messages(
     trace: &mut PromptAssemblyTrace,
     session_context: &SessionPromptContext,
     workspace_id: &str,
-    protected_suffix_len: usize,
+    active_turn_id: Option<&str>,
     context_policy: &zen_agent_domain::ContextBudgetPolicy,
     store: &dyn ContextProjectionStorePort,
     semantic: &SemanticFoldRuntimeDependencies,
@@ -178,13 +178,35 @@ pub(crate) async fn apply_frontier_rollout_to_messages(
             "frontier rollout requires a resolved budget envelope"
         ));
     };
-    if messages.len() <= protected_suffix_len.saturating_add(1) || protected_suffix_len == 0 {
+    // During a tool loop the active prompt and *all* of its exchanges are
+    // still needed. The durable checkpoint must honor the same boundary.
+    let protected_start = messages
+        .iter()
+        .rposition(|message| message.role == zen_agent_domain::ModelMessageRole::User)
+        .unwrap_or(0);
+    if protected_start <= 1 {
         return Ok(());
     }
-    let target = match prepared.snapshot.target() {
+    let mut target = match prepared.snapshot.target() {
         zen_agent_domain::ReplayLoadTarget::Empty => return Ok(()),
         zen_agent_domain::ReplayLoadTarget::Through(target) => target,
     };
+    if let Some(turn_id) = active_turn_id {
+        let Some(prompt) = session_context.replay_events.iter().rev().find(|event| {
+            event.event_kind == zen_agent_domain::RuntimeEventKind::UserPromptSubmitted
+        }) else {
+            return Ok(());
+        };
+        let Ok(submitted) = serde_json::from_str::<zen_agent_domain::UserPromptSubmittedPayload>(
+            &prompt.payload_json,
+        ) else {
+            return Ok(());
+        };
+        if turn_id.is_empty() || submitted.turn_id != turn_id {
+            return Ok(());
+        }
+        target = target.min(prompt.sequence_no.saturating_sub(1));
+    }
     let (base, projection, expected_start, expected) = projection_inputs(
         &prepared.projection,
         prepared.session_id.clone(),
@@ -194,11 +216,7 @@ pub(crate) async fn apply_frontier_rollout_to_messages(
         return Ok(());
     }
 
-    let protected_start = messages.len() - protected_suffix_len;
     let historical = &messages[1..protected_start];
-    if historical.is_empty() {
-        return Ok(());
-    }
     let estimator = CharFallbackContextUnitEstimator;
     let estimated_units = estimator
         .estimate_request(

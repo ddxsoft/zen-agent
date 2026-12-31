@@ -190,6 +190,7 @@ pub(crate) trait ModelToolCallRuntimePort: Sync {
         &self,
         session: &SessionRecord,
         executing_task: &TaskRecord,
+        tool_calls: &[ModelToolCall],
         next_sequence_no: &mut i64,
     ) -> Result<()>;
 
@@ -477,7 +478,12 @@ impl ModelToolCallOutcomeService {
             }
         }
         runtime
-            .record_model_tool_calls_completed(session, executing_task, next_sequence_no)
+            .record_model_tool_calls_completed(
+                session,
+                executing_task,
+                tool_calls,
+                next_sequence_no,
+            )
             .await?;
         Ok(())
     }
@@ -496,6 +502,17 @@ impl ModelToolCallOutcomeOrchestrator {
         if tool_calls.is_empty() {
             return ModelToolCallsFailFastDecision::FailTask {
                 reason: "model returned empty tool call list",
+            };
+        }
+        // Reject the entire batch before either the serial or parallel dispatcher
+        // can execute an operation whose result cannot be paired unambiguously.
+        let mut seen = std::collections::HashSet::with_capacity(tool_calls.len());
+        if tool_calls.iter().any(|call| {
+            !crate::session::workflow::tool_history::valid_tool_call_id(&call.tool_call_id)
+                || !seen.insert(call.tool_call_id.as_str())
+        }) {
+            return ModelToolCallsFailFastDecision::FailTask {
+                reason: "model returned invalid or duplicate tool call ids",
             };
         }
         ModelToolCallsFailFastDecision::Ready

@@ -225,6 +225,50 @@ fn plan_render_and_trace(
     })
 }
 
+/// The planner can trim individual historical messages. At the final boundary
+/// keep whole exchanges only. Never hide a missing result in the active turn:
+/// asking again without it could repeat an operation that already ran.
+fn check_tool_exchanges(messages: &mut Vec<ModelMessage>) -> Result<()> {
+    use zen_agent_domain::ModelMessageRole::{Assistant, Tool, User};
+
+    let active = messages.iter().rposition(|m| m.role == User).unwrap_or(0);
+    let mut index = 0;
+    let mut keep = vec![true; messages.len()];
+    while index < messages.len() {
+        let message = &messages[index];
+        if message.role != Tool && message.tool_calls.is_empty() {
+            index += 1;
+            continue;
+        }
+        let start = index;
+        index += 1;
+        let mut pending: std::collections::HashSet<_> = message
+            .tool_calls
+            .iter()
+            .map(|call| call.tool_call_id.as_str())
+            .collect();
+        let mut valid = message.role == Assistant
+            && pending.len() == message.tool_calls.len()
+            && pending
+                .iter()
+                .all(|id| crate::session::workflow::tool_history::valid_tool_call_id(id));
+        while index < messages.len() && messages[index].role == Tool && !pending.is_empty() {
+            let id = messages[index].tool_call_id.as_deref().unwrap_or_default();
+            valid &= pending.remove(id);
+            index += 1;
+        }
+        if !valid || !pending.is_empty() {
+            if start >= active {
+                return Err(ProviderAttemptPreparationError::Projection.into());
+            }
+            keep[start..index].fill(false);
+        }
+    }
+    let mut keep = keep.into_iter();
+    messages.retain(|_| keep.next().unwrap_or(false));
+    Ok(())
+}
+
 pub(crate) async fn prepare_provider_attempt(
     input: ProviderAttemptPreparationInput<'_>,
     reduction: &dyn ProviderAttemptReductionPort,
@@ -264,7 +308,7 @@ pub(crate) async fn prepare_provider_attempt(
         resolve_provider_request_envelope(&seed, input.route, &legacy_request, &raw_estimator)
             .map_err(|_| ProviderAttemptPreparationError::Envelope)?;
 
-    let (request, shadow_trace, remaining_reducible_stage_count, degraded_stage_count) = match input
+    let (mut request, shadow_trace, remaining_reducible_stage_count, degraded_stage_count) = match input
         .mode
     {
         ContextPlanningRuntimeMode::Legacy => (
@@ -344,6 +388,7 @@ pub(crate) async fn prepare_provider_attempt(
         }
     };
 
+    check_tool_exchanges(&mut request.messages)?;
     let raw_estimate = raw_estimator.estimate_request(&request, envelope.protocol_overhead_units);
     let estimate = estimator.estimate_request(&request, envelope.protocol_overhead_units);
     let calibration_effective_estimate = calibrated_estimator
@@ -432,6 +477,90 @@ mod t5_context_orchestration_tests {
 
     fn test_tool() -> ToolSpec {
         ToolSpec::native("native.echo", "echo", ToolInputSchema::object(Vec::new()))
+    }
+
+    #[tokio::test]
+    async fn incomplete_tool_history_is_removed_before_sending_a_provider_request() {
+        let call = |id: &str| zen_agent_domain::ModelToolCall {
+            tool_call_id: id.into(),
+            tool_name: "native.echo".into(),
+            arguments_json: "{}".into(),
+        };
+        let messages = vec![
+            ModelMessage::user("previous prompt"),
+            ModelMessage::tool("orphan", None, "orphaned result"),
+            ModelMessage::assistant_tool_calls(vec![call("a"), call("b")]),
+            ModelMessage::tool("a", None, "partial batch"),
+            ModelMessage::assistant_tool_calls(vec![call("c")]),
+            ModelMessage::tool("wrong", None, "mismatch"),
+            ModelMessage::assistant_tool_calls(vec![call("kept")]),
+            ModelMessage::tool("kept", None, "result"),
+            ModelMessage::assistant("previous answer"),
+            ModelMessage::user("current prompt"),
+        ];
+        let mode = ContextPlanningRuntimeMode::Legacy;
+        let attempt = prepare_provider_attempt(
+            ProviderAttemptPreparationInput {
+                seed: &make_seed(&messages, mode, false),
+                legacy_messages: &messages,
+                canonical_tools: &[test_tool()],
+                route: &test_route(8_000),
+                tool_name_policy: EffectiveToolNamePolicy::ProviderSafeV1,
+                mode,
+                pipeline_enabled: false,
+                calibration: AttemptCalibration::Cold {
+                    reason: CalibrationRuntimeDecisionReason::MissingState,
+                },
+            },
+            &AppliedSubmitPromptReduction,
+        )
+        .await
+        .expect("safe provider history");
+        let visible: Vec<_> = attempt
+            .request
+            .messages
+            .iter()
+            .filter(|m| m.role != zen_agent_domain::ModelMessageRole::System)
+            .collect();
+        assert_eq!(visible.len(), 5);
+        assert_eq!(visible[0].content, "previous prompt");
+        assert_eq!(visible[1].tool_calls[0].tool_call_id, "kept");
+        assert_eq!(visible[2].tool_call_id.as_deref(), Some("kept"));
+        assert_eq!(visible[3].content, "previous answer");
+        assert_eq!(visible[4].content, "current prompt");
+    }
+
+    #[tokio::test]
+    async fn incomplete_active_tool_call_fails_closed_instead_of_repeating_the_call() {
+        let messages = vec![
+            ModelMessage::user("execute once"),
+            ModelMessage::assistant_tool_calls(vec![zen_agent_domain::ModelToolCall {
+                tool_call_id: "pending".into(),
+                tool_name: "native.echo".into(),
+                arguments_json: "{}".into(),
+            }]),
+        ];
+        let mode = ContextPlanningRuntimeMode::Legacy;
+        let attempt = prepare_provider_attempt(
+            ProviderAttemptPreparationInput {
+                seed: &make_seed(&messages, mode, false),
+                legacy_messages: &messages,
+                canonical_tools: &[test_tool()],
+                route: &test_route(8_000),
+                tool_name_policy: EffectiveToolNamePolicy::ProviderSafeV1,
+                mode,
+                pipeline_enabled: false,
+                calibration: AttemptCalibration::Cold {
+                    reason: CalibrationRuntimeDecisionReason::MissingState,
+                },
+            },
+            &AppliedSubmitPromptReduction,
+        )
+        .await;
+        assert!(
+            attempt.is_err(),
+            "a missing live result must stop the request"
+        );
     }
 
     #[tokio::test]

@@ -377,7 +377,10 @@ impl ApprovedToolContinuationRuntimePort for RuntimeArchitecture {
     async fn build_approved_tool_replay_events(
         &self,
         prompt_context: &SessionPromptContext,
-    ) -> anyhow::Result<Vec<RuntimeEventRecord>> {
+    ) -> anyhow::Result<(
+        Vec<RuntimeEventRecord>,
+        crate::session::workflow::tool_history::ToolHistory,
+    )> {
         self.build_replay_events_with_compacted_tool_outputs(&prompt_context.replay_events)
             .await
     }

@@ -61,17 +61,29 @@ impl ModelToolCallRuntimePort for RuntimeArchitecture {
         &self,
         session: &SessionRecord,
         executing_task: &TaskRecord,
+        tool_calls: &[ModelToolCall],
         next_sequence_no: &mut i64,
     ) -> anyhow::Result<()> {
+        let mut payload = PromptExecutionWorkflow::model_call_completed_payload(
+            executing_task.task_id.0.to_string(),
+            "TOOL_CALLS",
+            0,
+        );
+        payload.tool_input_digests = tool_calls
+            .iter()
+            .map(|call| {
+                crate::session::workflow::tool_history::tool_input_digest(
+                    &call.tool_call_id,
+                    &call.tool_name,
+                    &call.arguments_json,
+                )
+            })
+            .collect();
         self.append_runtime_event(
             &session.session_id,
             next_sequence_no,
             RuntimeEventKind::ModelCallCompleted,
-            serde_json::to_string(&PromptExecutionWorkflow::model_call_completed_payload(
-                executing_task.task_id.0.to_string(),
-                "TOOL_CALLS",
-                0,
-            ))?,
+            serde_json::to_string(&payload)?,
         )
         .await?;
         Ok(())

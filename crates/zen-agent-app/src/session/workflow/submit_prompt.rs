@@ -1,5 +1,7 @@
 use std::path::Path;
 
+use super::tool_history::ToolHistory;
+
 use anyhow::Result;
 use zen_agent_domain::MemoryRecallCitationPayload;
 use zen_agent_domain::{
@@ -263,6 +265,7 @@ pub fn assemble_turn_messages_with_trace(
         channel_evidence,
         compression_context,
         replay_events,
+        ToolHistory::default(),
         new_prompt,
         used_compressed_projection,
         projection_through_sequence_no,
@@ -291,6 +294,7 @@ pub(crate) fn assemble_turn_messages_with_trace_and_sections(
     channel_evidence: Option<&ChannelPromptEvidenceSnapshot>,
     compression_context: CompressionPromptContext<'_>,
     replay_events: &[RuntimeEventRecord],
+    tool_history: ToolHistory,
     new_prompt: &str,
     used_compressed_projection: bool,
     projection_through_sequence_no: Option<i64>,
@@ -321,6 +325,7 @@ pub(crate) fn assemble_turn_messages_with_trace_and_sections(
             channel_evidence,
             compression_context,
             replay_events,
+            tool_history,
             used_compressed_projection,
             projection_through_sequence_no,
             source_first_sequence_no,
@@ -665,6 +670,7 @@ pub fn assemble_replay_messages_with_trace(
         channel_evidence,
         compression_context,
         replay_events,
+        ToolHistory::default(),
         used_compressed_projection,
         projection_through_sequence_no,
         source_first_sequence_no,
@@ -692,6 +698,7 @@ pub(crate) fn assemble_replay_messages_with_trace_and_pressure(
     channel_evidence: Option<&ChannelPromptEvidenceSnapshot>,
     compression_context: CompressionPromptContext<'_>,
     replay_events: &[RuntimeEventRecord],
+    tool_history: ToolHistory,
     used_compressed_projection: bool,
     projection_through_sequence_no: Option<i64>,
     source_first_sequence_no: Option<i64>,
@@ -718,6 +725,7 @@ pub(crate) fn assemble_replay_messages_with_trace_and_pressure(
         channel_evidence,
         compression_context,
         replay_events,
+        tool_history,
         used_compressed_projection,
         projection_through_sequence_no,
         source_first_sequence_no,
@@ -748,6 +756,7 @@ fn assemble_replay_messages_with_trace_and_sections(
     channel_evidence: Option<&ChannelPromptEvidenceSnapshot>,
     compression_context: CompressionPromptContext<'_>,
     replay_events: &[RuntimeEventRecord],
+    tool_history: ToolHistory,
     used_compressed_projection: bool,
     projection_through_sequence_no: Option<i64>,
     source_first_sequence_no: Option<i64>,
@@ -820,6 +829,7 @@ fn assemble_replay_messages_with_trace_and_sections(
     let system = composed.system_message.clone();
 
     let mut messages = vec![ModelMessage::system(system)];
+    let mut tool_history = tool_history;
 
     for event in replay_events {
         match event.event_kind {
@@ -845,12 +855,7 @@ fn assemble_replay_messages_with_trace_and_sections(
             | RuntimeEventKind::SkillPromptIndexMeasured
             | RuntimeEventKind::SessionSkillStateRestored => {}
             RuntimeEventKind::ToolCallCompleted | RuntimeEventKind::ToolCallFailed => {
-                let payload: ToolCallCompletedPayload = serde_json::from_str(&event.payload_json)?;
-                messages.push(ModelMessage::tool(
-                    payload.tool_call_id,
-                    None,
-                    payload.output_json,
-                ));
+                tool_history.append_batch(event.sequence_no, &mut messages);
             }
             RuntimeEventKind::PolicyDecisionRecorded
             | RuntimeEventKind::SandboxProfileSelected

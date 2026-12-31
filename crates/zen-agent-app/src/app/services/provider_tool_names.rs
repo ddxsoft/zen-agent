@@ -37,14 +37,10 @@ pub(crate) fn prepare_provider_tool_request(
 
     for message in &mut request.messages {
         for call in &mut message.tool_calls {
-            if let Some(wire_name) = projection.wire_for_canonical(&call.tool_name) {
-                call.tool_name = wire_name.to_owned();
-            }
+            call.tool_name = projection.wire_for_history(&call.tool_name);
         }
         if let Some(tool_name) = message.tool_name.as_mut() {
-            if let Some(wire_name) = projection.wire_for_canonical(tool_name) {
-                *tool_name = wire_name.to_owned();
-            }
+            *tool_name = projection.wire_for_history(tool_name);
         }
     }
 
@@ -67,4 +63,39 @@ pub(crate) fn decode_provider_tool_result(
         }
     }
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use zen_agent_domain::{ModelMessage, ModelToolCall};
+
+    #[test]
+    fn hidden_history_tool_keeps_a_safe_wire_name_without_becoming_callable() -> Result<()> {
+        let policy = EffectiveToolNamePolicy::ProviderSafeV1;
+        let name = "native.fs.list";
+        let old = ToolNameProjectionSnapshot::build(policy, &[name.into()])?;
+        let request = ChatCompletionRequest {
+            tools: vec![],
+            messages: vec![
+                ModelMessage::assistant_tool_calls(vec![ModelToolCall {
+                    tool_call_id: "call1".into(),
+                    tool_name: name.into(),
+                    arguments_json: "{}".into(),
+                }]),
+                ModelMessage::tool("call1", Some(name.into()), "result"),
+                ModelMessage::user("next turn"),
+            ],
+        };
+        let prepared = prepare_provider_tool_request(request, policy)?;
+        assert!(prepared.request.tools.is_empty());
+        assert!(prepared.projection.wire_for_canonical(name).is_none());
+        let wire = old.wire_for_canonical(name).unwrap();
+        assert_eq!(prepared.request.messages[0].tool_calls[0].tool_name, wire);
+        assert_eq!(
+            prepared.request.messages[1].tool_name.as_deref(),
+            Some(wire)
+        );
+        Ok(())
+    }
 }

@@ -204,16 +204,28 @@ pub(crate) fn build_reduction_apply_plan(
         return None;
     }
 
+    let paired = messages
+        .iter()
+        .any(|message| !message.tool_calls.is_empty());
     let target = tool_call_id
         .and_then(|id| {
-            messages
+            let mut matching = messages
                 .iter()
-                .any(|message| message.tool_call_id.as_deref() == Some(id))
+                .filter(|message| message.tool_call_id.as_deref() == Some(id));
+            matching.next()?;
+            matching
+                .next()
+                .is_none()
                 .then(|| zen_agent_domain::ReductionApplyTarget::ToolCallId(id.to_owned()))
         })
-        .or_else(|| fallback_tool_message_range(messages));
+        .or_else(|| {
+            if tool_call_id.is_some() && paired {
+                return None;
+            }
+            fallback_tool_message_range(messages)
+        });
     let target = target.or_else(|| {
-        tool_call_id.is_none().then(|| {
+        (tool_call_id.is_none() && !paired).then(|| {
             (messages.len() > 2).then(|| {
                 zen_agent_domain::ReductionApplyTarget::MessageIndexRange {
                     start: 1,
@@ -598,6 +610,19 @@ fn fallback_tool_message_range(
         .position(|message| message.role != zen_agent_domain::ModelMessageRole::Tool)
         .map(|offset| start + offset)
         .unwrap_or(messages.len());
+    // When summarizing a history range include its declaration as well. A
+    // live exchange must remain intact for the next call to the model.
+    let start = if start > 0 && !messages[start - 1].tool_calls.is_empty() {
+        let latest_user = messages
+            .iter()
+            .rposition(|message| message.role == zen_agent_domain::ModelMessageRole::User)?;
+        if end > latest_user {
+            return None;
+        }
+        start - 1
+    } else {
+        start
+    };
     (end > start)
         .then_some(zen_agent_domain::ReductionApplyTarget::MessageIndexRange { start, end })
 }

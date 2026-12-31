@@ -82,7 +82,10 @@ pub(crate) fn adapt_microcompact_stage(
             return stage_execution_from_error(ReductionStageId::Microcompact, messages, error)
         }
     };
-    let Some(result) = result else {
+    let Some(result) = result.filter(|result| {
+        result.tool_call_id.is_some()
+            || messages.iter().all(|message| message.tool_calls.is_empty())
+    }) else {
         let units = crate::session::reduction::final_pressure_recheck(&messages);
         return Ok(StageExecution {
             stage_id: ReductionStageId::Microcompact,
@@ -165,7 +168,10 @@ fn first_tool_call_id_in_source_range(
             continue;
         }
         let payload: ToolCallCompletedPayload = serde_json::from_str(&event.payload_json)?;
-        return Ok(Some(payload.tool_call_id));
+        return Ok(
+            crate::session::workflow::tool_history::tool_result_bindings(events)
+                .remove(&payload.tool_call_id),
+        );
     }
     Ok(None)
 }

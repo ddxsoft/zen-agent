@@ -506,7 +506,10 @@ impl RuntimeArchitecture {
     pub(crate) async fn build_replay_events_with_compacted_tool_outputs(
         &self,
         replay_events: &[RuntimeEventRecord],
-    ) -> anyhow::Result<Vec<RuntimeEventRecord>> {
+    ) -> anyhow::Result<(
+        Vec<RuntimeEventRecord>,
+        crate::session::workflow::tool_history::ToolHistory,
+    )> {
         let mut effective_events = Vec::with_capacity(replay_events.len());
         for event in replay_events {
             if event.event_kind != RuntimeEventKind::ToolCallCompleted {
@@ -537,7 +540,12 @@ impl RuntimeArchitecture {
             });
         }
 
-        Ok(effective_events)
+        let tools = crate::session::workflow::tool_history::ToolHistory::load(
+            &effective_events,
+            self.repos.core.tool_calls.as_ref(),
+        )
+        .await?;
+        Ok((effective_events, tools))
     }
 
     pub(super) async fn apply_optional_llm_compaction_to_prompt_context(

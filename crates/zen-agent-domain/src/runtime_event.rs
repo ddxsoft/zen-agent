@@ -394,6 +394,9 @@ pub struct ModelCallCompletedPayload {
     pub task_id: String,
     pub outcome: String,
     pub output_text_len: usize,
+    /// Fingerprints of model-issued inputs, before any local tool hooks or redaction.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tool_input_digests: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -960,6 +963,9 @@ pub struct SandboxProfileSelectedPayload {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ToolCallRequestedPayload {
     pub tool_call_id: String,
+    /// Provider IDs are opaque and need not be UUIDs like the local record ID.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider_tool_call_id: Option<String>,
     pub task_id: String,
     #[serde(default)]
     pub turn_id: String,

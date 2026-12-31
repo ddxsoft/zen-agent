@@ -277,7 +277,7 @@ impl RuntimeArchitecture {
         recovery_note.push_str(&tool_rule_projection_count.to_string());
         recovery_note.push_str(" tool_rule_projection_note=");
         recovery_note.push_str(&tool_rule_projection_note);
-        let replay_events = self
+        let (replay_events, tool_history) = self
             .build_replay_events_with_compacted_tool_outputs(&prompt_context.replay_events)
             .await?;
         let memory_evidence_chunks = prompt_context_sources.memory_evidence;
@@ -328,6 +328,7 @@ impl RuntimeArchitecture {
                 skill_index,
                 channel_evidence,
                 replay_events,
+                tool_history,
                 prompt_text,
                 recovery_note,
                 pressure_input,

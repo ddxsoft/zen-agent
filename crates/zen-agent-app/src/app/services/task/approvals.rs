@@ -1881,6 +1881,7 @@ impl ApprovalCommands for TaskService {
                 &mut next_sequence_no,
                 RuntimeEventKind::ToolCallRequested,
                 serde_json::to_string(&ToolCallRequestedPayload {
+                    provider_tool_call_id: None,
                     tool_call_id: input.tool_call_id,
                     task_id: input.task.task_id.0.to_string(),
                     turn_id: input.task.turn_id.clone(),
@@ -1927,6 +1928,7 @@ impl ApprovalCommands for TaskService {
                 &mut next_sequence_no,
                 RuntimeEventKind::ToolCallRequested,
                 serde_json::to_string(&ToolCallRequestedPayload {
+                    provider_tool_call_id: input.provider_tool_call_id.clone(),
                     tool_call_id: admission.record.tool_call_id.clone(),
                     task_id: input.task.task_id.0.to_string(),
                     turn_id: input.task.turn_id.clone(),

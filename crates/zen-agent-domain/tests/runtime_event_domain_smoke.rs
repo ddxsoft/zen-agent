@@ -381,6 +381,7 @@ fn assert_runtime_event_domain_smoke() {
         task_id: "task-1".to_owned(),
         outcome: "SUCCEEDED".to_owned(),
         output_text_len: 5,
+        tool_input_digests: Vec::new(),
     };
     let task_changed = TaskStateChangedPayload {
         task_id: "task-1".to_owned(),
@@ -444,6 +445,7 @@ fn assert_runtime_event_domain_smoke() {
         context_evidence_projection_degraded_reason: None,
     };
     let tool_requested = ToolCallRequestedPayload {
+        provider_tool_call_id: None,
         tool_call_id: "call-1".to_owned(),
         task_id: "task-1".to_owned(),
         turn_id: String::new(),
@@ -955,6 +957,7 @@ fn historical_interactive_events_default_missing_turn_correlation() -> anyhow::R
 #[test]
 fn current_tool_events_roundtrip_turn_and_output_projection() -> anyhow::Result<()> {
     let requested = ToolCallRequestedPayload {
+        provider_tool_call_id: None,
         tool_call_id: "call-1".to_owned(),
         task_id: "task-1".to_owned(),
         turn_id: "turn-1".to_owned(),

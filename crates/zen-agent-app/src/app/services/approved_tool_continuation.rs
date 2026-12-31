@@ -114,7 +114,10 @@ pub(crate) trait ApprovedToolContinuationRuntimePort: Sync {
     async fn build_approved_tool_replay_events(
         &self,
         prompt_context: &SessionPromptContext,
-    ) -> Result<Vec<RuntimeEventRecord>>;
+    ) -> Result<(
+        Vec<RuntimeEventRecord>,
+        crate::session::workflow::tool_history::ToolHistory,
+    )>;
 
     fn approved_tool_context_budget_policy(&self) -> ContextBudgetPolicy;
 
@@ -399,7 +402,7 @@ impl ApprovedToolContinuationService {
         let prompt_context = runtime.load_approved_tool_prompt_context(&session).await?;
         let memory_context = runtime.load_approved_tool_memory_context(&session).await;
         let profile_context = runtime.load_approved_tool_profile_context(&session).await;
-        let replay_events = runtime
+        let (replay_events, tool_history) = runtime
             .build_approved_tool_replay_events(&prompt_context)
             .await?;
         let context_budget_policy = runtime.approved_tool_context_budget_policy();
@@ -425,6 +428,7 @@ impl ApprovedToolContinuationService {
                 checkpoint_source_range: prompt_context.checkpoint_source_range,
             },
             &replay_events,
+            tool_history,
             prompt_context.compressed_block.is_some(),
             prompt_context.through_sequence_no,
             prompt_context.source_first_sequence_no,
@@ -522,6 +526,7 @@ mod tests {
             None,
             CompressionPromptContext::compressed_only(None),
             &[],
+            Default::default(),
             false,
             None,
             None,

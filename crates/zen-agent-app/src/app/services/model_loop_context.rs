@@ -4,7 +4,7 @@ use std::sync::Arc;
 use zen_agent_domain::{
     ContextGuardState, ContextReductionPolicy, LlmCompactionBreakerPolicy, ModelMessage,
     RuntimeEventKind, RuntimeEventRecord, SessionId, SessionRecord, TaskRecord,
-    ToolCallCompletedPayload, ToolOutputContextProjectionRecord, ToolSpec,
+    ToolOutputContextProjectionRecord, ToolSpec,
 };
 use zen_agent_ports::ContextProjectionStorePort;
 
@@ -208,42 +208,27 @@ impl ModelLoopContextService {
         let replay_baseline_ranges = runtime
             .latest_compaction_replay_baseline_ranges(&session.session_id)
             .await?;
-        let message_tool_call_ids = messages
+        let mut message_counts = std::collections::HashMap::new();
+        for id in messages
             .iter()
-            .filter_map(|message| message.tool_call_id.as_deref().map(str::to_owned))
-            .collect::<Vec<_>>();
-        let mut event_tool_call_ids = events
-            .iter()
-            .filter_map(|event| {
-                (event.event_kind == RuntimeEventKind::ToolCallCompleted)
-                    .then(|| {
-                        serde_json::from_str::<ToolCallCompletedPayload>(&event.payload_json).ok()
-                    })?
-                    .map(|payload| payload.tool_call_id)
-            })
-            .collect::<Vec<_>>();
-        event_tool_call_ids.sort();
-        event_tool_call_ids.dedup();
-        let mut tool_output_projections = Vec::new();
-        for tool_call_id in &message_tool_call_ids {
-            if let Some(projection) = runtime.get_tool_output_projection(tool_call_id).await? {
-                tool_output_projections.push(projection);
-            }
-        }
-        for (message_tool_call_id, event_tool_call_id) in
-            message_tool_call_ids.iter().zip(event_tool_call_ids.iter())
+            .filter_map(|message| message.tool_call_id.as_deref())
         {
-            if tool_output_projections
-                .iter()
-                .any(|projection| projection.tool_call_id == *message_tool_call_id)
-            {
+            *message_counts.entry(id).or_insert(0) += 1;
+        }
+        let mut tool_output_projections = Vec::new();
+        for (local_id, provider_id) in
+            crate::session::workflow::tool_history::tool_result_bindings(&events)
+        {
+            if message_counts.get(provider_id.as_str()) != Some(&1) {
                 continue;
             }
-            if let Some(mut projection) = runtime
-                .get_tool_output_projection(event_tool_call_id)
-                .await?
-            {
-                projection.tool_call_id = message_tool_call_id.clone();
+            if let Some(mut projection) = runtime.get_tool_output_projection(&local_id).await? {
+                if projection.session_id != session.session_id
+                    || projection.tool_call_id != local_id
+                {
+                    continue;
+                }
+                projection.tool_call_id = provider_id;
                 tool_output_projections.push(projection);
             }
         }
@@ -271,7 +256,6 @@ impl ModelLoopContextService {
             runtime.transcript_llm_model_label(&reduction_policy),
         )
         .await?;
-        let protected_suffix_len = active_tool_chain_suffix_len(&applied_reduction.messages);
         let mut semantic = runtime.semantic_fold_runtime_dependencies();
         semantic.token_owner = Some(session.owner_id);
         semantic.config.enabled &= allow_auxiliary_model_calls;
@@ -280,7 +264,7 @@ impl ModelLoopContextService {
             &mut trace,
             &frontier_context,
             &session.workspace_id,
-            protected_suffix_len,
+            Some(&executing_task.turn_id),
             &runtime.frontier_context_budget_policy(),
             runtime.frontier_projection_store().as_ref(),
             &semantic,
@@ -333,15 +317,6 @@ impl ModelLoopContextService {
             .append_model_loop_reduction_metric_sample(session, executing_task, trace)
             .await
     }
-}
-
-fn active_tool_chain_suffix_len(messages: &[ModelMessage]) -> usize {
-    messages
-        .iter()
-        .rposition(|message| !message.tool_calls.is_empty())
-        .map(|start| messages.len() - start)
-        .unwrap_or(1)
-        .min(messages.len())
 }
 
 pub(crate) struct ModelLoopContextOrchestrator;

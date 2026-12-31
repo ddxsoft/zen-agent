@@ -166,6 +166,19 @@ impl ToolNameProjectionSnapshot {
             .map(|mapping| mapping.wire_name.as_str())
     }
 
+    /// Encode prior tools without granting them a place in the current tool catalog.
+    pub fn wire_for_history(&self, name: &str) -> String {
+        if let Some(wire) = self.wire_for_canonical(name) {
+            return wire.to_owned();
+        }
+        if self.policy == EffectiveToolNamePolicy::ProviderSafeV1
+            && !is_valid_provider_safe_wire_name(name)
+        {
+            return encode_provider_safe_v1(name);
+        }
+        name.to_owned()
+    }
+
     pub fn resolve_returned_name(&self, returned_name: &str) -> ToolNameResolution {
         if let Some(mapping) = self
             .mappings
