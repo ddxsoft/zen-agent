@@ -1627,72 +1627,199 @@ async fn partial_file_read_output_remains_successful_but_visible() -> Result<()>
     Ok(())
 }
 
-#[tokio::test]
-async fn tool_output_compaction_stores_original_and_compacted_projection_separately() -> Result<()>
-{
-    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .build_app()
-        .await?;
-    let started = service.session().start_session().await?;
-
-    let waiting = service
-        .session()
-        .submit_prompt(
-            started.session_id.clone(),
-            "please request approval to run verbose shell output".to_owned(),
-        )
-        .await?;
-    let approval_id = waiting
-        .approval_request_id
-        .clone()
-        .expect("approval id should exist");
-
-    let err = service
-        .task()
-        .respond_approval(approval_id, "approve".to_owned(), "ok".to_owned())
+// Expose a ready capability for admission and duplicate checks, without
+// installing an executor. Even an approved request cannot start a process.
+async fn shell_admission_fixture() -> Result<zen_agent_app::RuntimeBuilder> {
+    let backend = zen_agent_adapters::current_host_native_backend();
+    let attestation = zen_agent_domain::SandboxAttestation::new(
+        backend,
+        "native-local-v1/test".to_owned(),
+        zen_agent_adapters::native_local_supported_controls(backend),
+        None,
+        zen_agent_domain::BackendGeneration::new(1)?,
+        Vec::new(),
+    )?;
+    zen_agent_app::RuntimeBuilder::sqlite_defaults()
+        .with_sandbox_runtime_health_for_test(zen_agent_domain::BackendHealth::Ready(attestation))
         .await
-        .expect_err("host shell must not execute");
-    assert!(err
-        .to_string()
-        .contains("approval.execution_admission_denied"));
+}
+
+fn shell_ingress() -> Result<zen_agent_app::TrustedIngressContext> {
+    zen_agent_app::TrustedIngressContext::local_loopback_control_plane(
+        "127.0.0.1:50051".parse()?,
+        Some("127.0.0.1:50052".parse()?),
+    )
+}
+
+async fn submit_shell_prompt(
+    app: &zen_agent_app::ZenAgentApp,
+    session_id: &str,
+    prompt: &str,
+) -> Result<zen_agent_app::SubmitPromptResult> {
+    app.session()
+        .submit_prompt_from_ingress(
+            zen_agent_app::SubmitPromptInput {
+                session_id: session_id.to_owned(),
+                turn_id: None,
+                prompt_text: prompt.to_owned(),
+                skill_names: Vec::new(),
+            },
+            shell_ingress()?,
+        )
+        .await
+}
+
+fn tool_reduction(enable_summary: bool) -> ContextReductionPolicy {
+    ContextReductionPolicy {
+        new_reduction_stages_enabled: true,
+        tool_llm_summarizer_enabled: enable_summary,
+        tool_summarizer_threshold_tokens: 1,
+        tool_summarizer_max_payload_tokens: 256,
+        tool_summarizer_model: Some("cheap-test-model".to_owned()),
+        tool_result_budget_bytes: 2048,
+        ..Default::default()
+    }
+}
+
+const VERBOSE_SHELL: &str = "please request approval to run verbose shell output";
+
+#[tokio::test]
+async fn unconfigured_model_shell_never_starts_or_requests_approval() -> Result<()> {
+    for reduction in [ContextReductionPolicy::default(), tool_reduction(true)] {
+        let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+            .with_context_reduction_policy(reduction)
+            .build_app()
+            .await?;
+        let session = service.session().start_session().await?;
+        let reply = service
+            .session()
+            .submit_prompt(session.session_id.clone(), VERBOSE_SHELL.to_owned())
+            .await?;
+        assert!(reply.approval_request_id.is_none());
+        let events = service
+            .session()
+            .list_runtime_events_after(session.session_id, 0)
+            .await?;
+        assert!(!events.iter().any(|event| matches!(
+            event.event_kind.as_str(),
+            "ApprovalRequired" | "ToolCallStarted"
+        )));
+        assert!(!service
+            .task()
+            .list_task_tool_calls(reply.task_id)
+            .await?
+            .iter()
+            .any(|call| call.lifecycle_state == "SUCCEEDED"));
+    }
     Ok(())
 }
 
 #[tokio::test]
-async fn optional_llm_tool_summarizer_runs_in_tool_loop_projection() -> Result<()> {
-    let mut reduction = zen_agent_domain::ContextReductionPolicy::default();
-    reduction.new_reduction_stages_enabled = true;
-    reduction.tool_llm_summarizer_enabled = true;
-    reduction.tool_summarizer_threshold_tokens = 1;
-    reduction.tool_summarizer_max_payload_tokens = 256;
-    reduction.tool_summarizer_model = Some("cheap-test-model".to_owned());
+async fn health_only_shell_cannot_execute_after_approval_with_or_without_summary() -> Result<()> {
+    for reduction in [ContextReductionPolicy::default(), tool_reduction(true)] {
+        let service = shell_admission_fixture()
+            .await?
+            .with_context_reduction_policy(reduction)
+            .build()
+            .await?;
+        let session = service.session().start_session().await?;
+        let waiting = submit_shell_prompt(&service, &session.session_id, VERBOSE_SHELL).await?;
+        assert_eq!(waiting.task_lifecycle_state, "WAITING_APPROVAL");
+        let err = service
+            .task()
+            .respond_approval_from_ingress(
+                waiting.approval_request_id.expect("approval id"),
+                "approve".into(),
+                "once".into(),
+                Default::default(),
+                shell_ingress()?,
+            )
+            .await
+            .expect_err("the health-only runtime must not execute a shell");
+        assert_eq!(err.to_string(), "execution.runtime_failed");
+        let calls = service.task().list_task_tool_calls(waiting.task_id).await?;
+        assert!(!calls.iter().any(|call| call.lifecycle_state == "SUCCEEDED"));
+    }
+    Ok(())
+}
 
+async fn verify_tool_projection(enable_summary: bool, under_pressure: bool) -> Result<()> {
+    let model = LongToolLoopCanaryModel::new(1, 900);
+    let mut reduction = tool_reduction(enable_summary);
+    if under_pressure {
+        reduction.compaction_trigger_percent = 1;
+    }
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
         .with_context_reduction_policy(reduction)
-        .build_app()
+        .build_app_with_chat_model(model.clone())
         .await?;
-    let started = service.session().start_session().await?;
-
-    let waiting = service
+    let session = service.session().start_session().await?;
+    let reply = service
         .session()
-        .submit_prompt(
-            started.session_id.clone(),
-            "please request approval to run verbose shell output".to_owned(),
-        )
+        .submit_prompt(session.session_id, "run verbose echo".to_owned())
         .await?;
-    let err = service
+    assert_eq!(reply.task_lifecycle_state, "COMPLETED");
+    let calls = service.task().list_task_tool_calls(reply.task_id).await?;
+    assert_eq!(calls.len(), 1);
+    let raw = calls[0].output_json.as_deref().expect("original output");
+    let persisted: serde_json::Value = serde_json::from_str(raw)?;
+    let expected: serde_json::Value =
+        serde_json::from_str(&LongToolLoopCanaryModel::raw_tool_output_for_repeat(900))?;
+    assert!(persisted["echoed_text"] == expected["echoed_text"]);
+    let projection = service
         .task()
-        .respond_approval(
-            waiting.approval_request_id.expect("approval id"),
-            "approve".to_owned(),
-            "ok".to_owned(),
-        )
-        .await
-        .expect_err("host shell must not execute");
-    assert!(err
-        .to_string()
-        .contains("approval.execution_admission_denied"));
+        .get_tool_output_projection(calls[0].tool_call_id.clone())
+        .await?
+        .expect("compacted projection");
+    let compacted = &projection.compacted_output_json;
+    assert!(!compacted.is_empty() && compacted.len() < raw.len());
+    assert_eq!(
+        compacted.contains("LLM COMPACTION CHECKPOINT"),
+        enable_summary
+    );
+    let requests = model.captured_requests();
+    let summaries = requests
+        .iter()
+        .filter(|request| {
+            request.tools.is_empty()
+                && request
+                    .messages
+                    .iter()
+                    .any(|m| m.content.contains("COMPACTION SUMMARIZER REQUEST"))
+        })
+        .count();
+    assert_eq!(summaries, usize::from(enable_summary));
+    let followup = requests.last().expect("final tool turn");
+    let expected_content = if under_pressure {
+        compacted.as_str()
+    } else {
+        raw
+    };
+    let mut results = followup
+        .messages
+        .iter()
+        .filter(|message| message.role == ModelMessageRole::Tool);
+    let delivered = results.next().expect("one echo result");
+    assert!(results.next().is_none());
+    assert_eq!(
+        delivered.tool_call_id.as_deref(),
+        Some("long-tool-loop-canary-1")
+    );
+    assert!(delivered.content == expected_content);
     Ok(())
+}
+
+#[tokio::test]
+async fn tool_output_compaction_stores_original_and_compacted_projection_separately() -> Result<()>
+{
+    verify_tool_projection(false, false).await?;
+    verify_tool_projection(false, true).await
+}
+
+#[tokio::test]
+async fn optional_llm_tool_summarizer_runs_in_tool_loop_projection() -> Result<()> {
+    verify_tool_projection(true, false).await?;
+    verify_tool_projection(true, true).await
 }
 
 #[tokio::test]
@@ -1909,18 +2036,16 @@ async fn repeated_successful_shell_call_is_skipped_before_approval() -> Result<(
         calls: Arc::new(Mutex::new(0)),
         repeat_reason: false,
     };
-    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+    let workspace = tempfile::tempdir()?;
+    let service = shell_admission_fixture()
+        .await?
+        .with_workspace_root(workspace.path().to_owned())
         .with_database_url(database_url)
-        .build_app_with_chat_model(model.clone())
+        .build_with_chat_model(model.clone())
         .await?;
     let session = service.session().start_session().await?;
-    let reply = service
-        .session()
-        .submit_prompt(
-            session.session_id.clone(),
-            "运行调试guess_number.py".to_owned(),
-        )
-        .await?;
+    let reply =
+        submit_shell_prompt(&service, &session.session_id, "运行调试guess_number.py").await?;
     let tool_calls = service.task().list_task_tool_calls(reply.task_id).await?;
     let events = service
         .session()
@@ -1958,16 +2083,16 @@ async fn explicit_shell_rerun_reason_still_requires_fresh_approval() -> Result<(
         calls: Arc::new(Mutex::new(0)),
         repeat_reason: true,
     };
-    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+    let workspace = tempfile::tempdir()?;
+    let service = shell_admission_fixture()
+        .await?
+        .with_workspace_root(workspace.path().to_owned())
         .with_database_url(database_url)
-        .build_app_with_chat_model(model.clone())
+        .build_with_chat_model(model.clone())
         .await?;
     let session = service.session().start_session().await?;
 
-    let reply = service
-        .session()
-        .submit_prompt(session.session_id.clone(), "请重新运行调试".to_owned())
-        .await?;
+    let reply = submit_shell_prompt(&service, &session.session_id, "请重新运行调试").await?;
     let events = service
         .session()
         .list_runtime_events_after(session.session_id, 0)
