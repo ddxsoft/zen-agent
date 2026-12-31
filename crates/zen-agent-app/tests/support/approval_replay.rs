@@ -46,6 +46,7 @@ pub enum Change {
     BindingReadError { required: bool },
     BindingTimeout { required: bool },
     HistoryBindingTimeout,
+    ToolInspectionTimeout,
     UnboundProject,
     AnswerRetrievalUnavailable,
     AnswerCancelled,
@@ -298,6 +299,7 @@ struct Knowledge {
     fetches: AtomicUsize,
     unavailable: AtomicBool,
     refreshed: AtomicBool,
+    stalled_inspections: AtomicUsize,
 }
 
 impl KnowledgeHitPolicy for Knowledge {
@@ -469,11 +471,66 @@ impl SessionStorePort for PendingBindings {
     }
 }
 
+// Only tool grant inspection stalls on resume. Automatic prompt retrieval
+// must remain available, so it can neither hide nor cause this failure.
+struct StalledInspection {
+    registry: Arc<StaticKnowledgeBackendRegistry>,
+    knowledge: Arc<Knowledge>,
+}
+
+#[async_trait]
+impl KnowledgeBackendRegistryPort for StalledInspection {
+    async fn list_descriptors(
+        &self,
+        scope: &KnowledgeRequestScope,
+    ) -> Result<Vec<KnowledgeBackendDescriptor>> {
+        self.registry.list_descriptors(scope).await
+    }
+
+    async fn inspect_descriptor(
+        &self,
+        scope: &KnowledgeRequestScope,
+        id: &KnowledgeBackendId,
+    ) -> Result<KnowledgeDescriptorLookup> {
+        if self.knowledge.refreshed.load(Ordering::SeqCst) {
+            self.knowledge
+                .stalled_inspections
+                .fetch_add(1, Ordering::SeqCst);
+            std::future::pending().await
+        } else {
+            self.registry.inspect_descriptor(scope, id).await
+        }
+    }
+
+    async fn resolve_workspace_descriptors(
+        &self,
+        scope: &KnowledgeRequestScope,
+    ) -> Result<Vec<KnowledgeBackendDescriptor>> {
+        self.registry.resolve_workspace_descriptors(scope).await
+    }
+
+    async fn resolve_retriever(
+        &self,
+        scope: &KnowledgeRequestScope,
+        id: &KnowledgeBackendId,
+    ) -> Result<KnowledgeRetrieverLookup> {
+        self.registry.resolve_retriever(scope, id).await
+    }
+
+    async fn static_validation_errors(
+        &self,
+        scope: &KnowledgeRequestScope,
+    ) -> Result<Vec<KnowledgeStaticValidationError>> {
+        self.registry.static_validation_errors(scope).await
+    }
+}
+
 async fn knowledge_deps(
     knowledge: Arc<Knowledge>,
     root: &Path,
     required: bool,
     pending: Option<PendingBindings>,
+    stall_inspection: bool,
 ) -> Result<RuntimeKnowledgeDeps> {
     let id = KnowledgeBackendId::new("docs")?;
     let descriptor = KnowledgeBackendDescriptor::new(
@@ -503,6 +560,10 @@ async fn knowledge_deps(
         Vec::new(),
     ));
     let registry: Arc<dyn KnowledgeBackendRegistryPort> = match pending {
+        None if stall_inspection => Arc::new(StalledInspection {
+            registry,
+            knowledge: knowledge.clone(),
+        }),
         None => registry,
         Some(pending) => Arc::new(zen_agent_adapters::TeamKnowledgeRegistry::new(
             registry,
@@ -572,6 +633,7 @@ fn check_pairs(
     interaction: bool,
     fetched: Option<ModelToolCall>,
     revoked: bool,
+    stalled: bool,
 ) {
     let mut expected = if interaction {
         vec![question(), batch()]
@@ -605,6 +667,7 @@ fn check_pairs(
                 Some(call.tool_call_id.as_str())
             );
             let marker = match call.tool_call_id.as_str() {
+                "search" | "fetch" if stalled => "replay.source_denied",
                 "search" | "recall" | "fetch" if revoked => "replay.source_denied",
                 "search" => "SEARCH_EXCERPT",
                 "recall" => "MEMORY_EXCERPT",
@@ -761,6 +824,16 @@ async fn team_binding_timeout_stops_only_required_prompt() -> Result<()> {
 }
 
 #[tokio::test]
+async fn stalled_tool_grants_preserve_only_authorized_results() -> Result<()> {
+    tokio::time::timeout(
+        std::time::Duration::from_secs(12),
+        exercise_changed(Resume::Ordinary, Change::ToolInspectionTimeout),
+    )
+    .await
+    .expect("revalidating tool grants must not hang replay")
+}
+
+#[tokio::test]
 async fn history_binding_timeout_does_not_dispatch_approval() -> Result<()> {
     tokio::time::timeout(
         std::time::Duration::from_secs(10),
@@ -836,6 +909,7 @@ async fn exercise_with_prompt(mode: Resume, change: Change, prompt: &str) -> Res
     let restricted_tools = matches!(
         change,
         Change::RestrictedTools { .. }
+            | Change::ToolInspectionTimeout
             | Change::CopyRevokedArgument
             | Change::MemoryOnlyRevoked
             | Change::CopyMetadata
@@ -925,6 +999,7 @@ async fn exercise_with_prompt(mode: Resume, change: Change, prompt: &str) -> Res
                         Change::BindingTimeout { .. } | Change::HistoryBindingTimeout
                     )
                     .then(|| PendingBindings(store.clone(), pending_checks.clone(), stall.clone())),
+                    change == Change::ToolInspectionTimeout,
                 )
                 .await?,
             )
@@ -1319,6 +1394,7 @@ async fn exercise_with_prompt(mode: Resume, change: Change, prompt: &str) -> Res
         | Change::AutoHistory { .. }
         | Change::MemoryOnlyRevoked
         | Change::MissingHistoryProof
+        | Change::ToolInspectionTimeout
         | Change::RestrictedTools { .. } => {}
     }
     let approved = app
@@ -1551,7 +1627,15 @@ async fn exercise_with_prompt(mode: Resume, change: Change, prompt: &str) -> Res
     } else {
         None
     };
-    check_pairs(latest, interaction, fetched, revoked);
+    let stalled = change == Change::ToolInspectionTimeout;
+    if stalled {
+        assert!(knowledge.stalled_inspections.load(Ordering::SeqCst) >= 2);
+        let wire = serde_json::to_string(&(&latest.messages, &latest.tools))?;
+        for excerpt in ["SEARCH_EXCERPT", "FETCH_EXCERPT"] {
+            assert!(!wire.contains(excerpt), "replayed unverified knowledge");
+        }
+    }
+    check_pairs(latest, interaction, fetched, revoked, stalled);
     assert!(knowledge.queries.load(Ordering::SeqCst) > prior_searches);
     if !mode.has_history() || restricted_tools {
         assert!(!latest
