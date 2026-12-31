@@ -3,8 +3,8 @@ use uuid::Uuid;
 use zen_agent_domain::{
     AssistantTurnCompletedPayload, CompactionCheckpointRecord, CompressionLayer,
     LlmCompactionAttemptState, LlmCompactionMode, LlmCompactionValidationFailure, ModelMessage,
-    ReactiveRetryAttemptRecordedPayload, RuntimeEventKind, RuntimeEventRecord, SessionId,
-    ToolCallCompletedPayload, UserPromptSubmittedPayload,
+    ModelMessageRole, ReactiveRetryAttemptRecordedPayload, RuntimeEventKind, RuntimeEventRecord,
+    SessionId, ToolCallCompletedPayload, UserPromptSubmittedPayload,
 };
 
 const MAX_SUMMARY_BYTES: usize = 2 * 1024;
@@ -58,7 +58,11 @@ pub struct CompactionSummarizerResult {
 
 impl CompactionSummarizerRequest {
     pub fn validate(&self) -> Result<()> {
-        if self.source_sequence_start < 1 {
+        // A provider-visible retry can summarize an in-memory selection that
+        // has no verifiable journal range. It cannot create a checkpoint.
+        let unsequenced_retry = self.layer == CompressionLayer::ReactiveRetryCompaction
+            && (self.source_sequence_start, self.source_sequence_end) == (0, 0);
+        if self.source_sequence_start < 1 && !unsequenced_retry {
             anyhow::bail!("compaction summarizer source_sequence_start must be >= 1");
         }
         if self.source_sequence_end < self.source_sequence_start {
@@ -141,7 +145,11 @@ impl PreparedReactiveRetryCompaction {
         if previous == replacement {
             return;
         }
-        if let Some(system_message) = self.retry_messages.first_mut() {
+        if let Some(system_message) = self
+            .retry_messages
+            .first_mut()
+            .filter(|message| message.role == ModelMessageRole::System)
+        {
             system_message.content = system_message.content.replace(previous, replacement);
         }
     }
@@ -391,8 +399,10 @@ pub fn build_reactive_retry_compaction_decision(
     input_units_before: u32,
     input_units_after: u32,
 ) -> Result<ReactiveRetryCompactionDecision> {
-    let input_units_before = input_units_before.max(1);
-    let input_units_after = input_units_after.min(input_units_before).max(1);
+    anyhow::ensure!(
+        input_units_after > 0 && input_units_after < input_units_before,
+        "context.retry_no_reduction"
+    );
     let before_checkpoint_id = latest_checkpoint
         .as_ref()
         .map(|checkpoint| checkpoint.evidence.checkpoint_id.0.to_string());
@@ -428,7 +438,8 @@ pub fn checkpoint_record_from_reactive_retry_decision(
     decision: &ReactiveRetryCompactionDecision,
     source_range: Option<(i64, i64)>,
 ) -> Result<CompactionCheckpointRecord> {
-    let (source_sequence_start, source_sequence_end) = source_range.unwrap_or((1, 1));
+    let (source_sequence_start, source_sequence_end) =
+        source_range.ok_or_else(|| anyhow::anyhow!("context.retry_coverage_unknown"))?;
     let input_units = decision.input_units_before.max(1) as usize;
     let output_units = decision
         .input_units_after
@@ -453,53 +464,73 @@ pub fn checkpoint_record_from_reactive_retry_decision(
     )
 }
 
+/// Compatibility entry point. A message slice and an earlier checkpoint cannot
+/// prove which journal events were removed, or measure the provider's request.
+/// Use `reactive_retry_removals` with the frozen provider request instead.
 pub fn prepare_reactive_retry_compaction(
-    session_id: SessionId,
-    task_id: &str,
-    trigger_error: &str,
-    latest_checkpoint: Option<&CompactionCheckpointRecord>,
-    messages: &[ModelMessage],
+    _session_id: SessionId,
+    _task_id: &str,
+    _trigger_error: &str,
+    _latest_checkpoint: Option<&CompactionCheckpointRecord>,
+    _messages: &[ModelMessage],
 ) -> Result<PreparedReactiveRetryCompaction> {
-    let input_units_before = estimate_model_message_units(messages);
-    let input_units_after = input_units_before
-        .saturating_mul(60)
-        .checked_div(100)
-        .unwrap_or(1)
-        .max(1);
-    let decision = build_reactive_retry_compaction_decision(
-        task_id,
-        trigger_error,
-        latest_checkpoint,
-        input_units_before,
-        input_units_after,
-    )?;
-    let source_range = latest_checkpoint.as_ref().map(|checkpoint| {
-        (
-            checkpoint.evidence.source_sequence_start,
-            checkpoint.evidence.source_sequence_end,
-        )
-    });
-    let checkpoint =
-        checkpoint_record_from_reactive_retry_decision(session_id, &decision, source_range)?;
-    let after_checkpoint_id = checkpoint.evidence.checkpoint_id.0.to_string();
-    let mut retry_messages = messages.to_vec();
-    if let Some(system_message) = retry_messages.first_mut() {
-        system_message.content.push_str("\n\n");
-        system_message.content.push_str(&decision.summary_text);
-    } else {
-        retry_messages.push(ModelMessage::system(decision.summary_text.clone()));
-    }
+    anyhow::bail!("context.retry_coverage_unknown")
+}
 
-    Ok(PreparedReactiveRetryCompaction {
-        checkpoint,
-        prepared_payload: reactive_retry_attempt_payload(
-            task_id,
-            &decision,
-            Some(after_checkpoint_id),
-            "prepared",
-        ),
-        retry_messages,
-    })
+/// Ranges refer to the already projected request. Apply them cumulatively,
+/// stopping once the full request fits. Never split an assistant tool batch.
+pub fn reactive_retry_removals(messages: &[ModelMessage]) -> Vec<std::ops::Range<usize>> {
+    use crate::context_planning::{
+        candidate::frontier_tail_candidates, estimator::CharFallbackContextUnitEstimator,
+    };
+
+    let users: Vec<_> = messages
+        .iter()
+        .enumerate()
+        .filter_map(|(index, message)| (message.role == ModelMessageRole::User).then_some(index))
+        .collect();
+    if users.len() < 2 {
+        return Vec::new();
+    }
+    let candidates = frontier_tail_candidates(messages, &CharFallbackContextUnitEstimator);
+    let mut tail = candidates.iter();
+    let protected: Vec<_> = messages
+        .iter()
+        .map(|message| {
+            message.role == ModelMessageRole::System
+                || tail.next().is_none_or(|candidate| candidate.required)
+        })
+        .collect();
+    let mut duplicates = Vec::new();
+    let mut batches = Vec::new();
+    let mut turns = Vec::new();
+    // The last user and the entire active turn are outside these ranges.
+    for pair in users.windows(2) {
+        let turn = pair[0]..pair[1];
+        if protected[turn.clone()].contains(&true) {
+            continue;
+        }
+        if users.windows(2).any(|later| {
+            later[0] > turn.start && messages[later[0]..later[1]] == messages[turn.clone()]
+        }) {
+            duplicates.push(turn);
+            continue;
+        }
+        for index in turn.clone() {
+            if !messages[index].tool_calls.is_empty() {
+                let end = (index + 1..turn.end)
+                    .find(|&i| messages[i].role != ModelMessageRole::Tool)
+                    .unwrap_or(turn.end);
+                if end > index + 1 {
+                    batches.push(index..end);
+                }
+            }
+        }
+        turns.push(turn);
+    }
+    duplicates.extend(batches);
+    duplicates.extend(turns);
+    duplicates
 }
 
 pub fn checkpoint_record_from_decision(
@@ -522,33 +553,6 @@ pub fn checkpoint_record_from_decision(
         source_projection_id,
         None,
     )
-}
-
-fn reactive_retry_attempt_payload(
-    task_id: &str,
-    decision: &ReactiveRetryCompactionDecision,
-    after_checkpoint_id: Option<String>,
-    result_state: &str,
-) -> ReactiveRetryAttemptRecordedPayload {
-    ReactiveRetryAttemptRecordedPayload {
-        task_id: task_id.to_owned(),
-        retry_attempt_id: decision.retry_attempt_id.clone(),
-        trigger_error: decision.trigger_error.clone(),
-        before_checkpoint_id: decision.before_checkpoint_id.clone(),
-        after_checkpoint_id,
-        attempt_no: decision.attempt_no,
-        result_state: result_state.to_owned(),
-        input_units_before: decision.input_units_before,
-        input_units_after: decision.input_units_after,
-    }
-}
-
-fn estimate_model_message_units(messages: &[ModelMessage]) -> u32 {
-    messages
-        .iter()
-        .map(|message| message.content.chars().count().div_ceil(4) as u32)
-        .sum::<u32>()
-        .max(1)
 }
 
 fn estimate_text_units(text: &str) -> u32 {

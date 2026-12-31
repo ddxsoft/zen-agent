@@ -78,6 +78,71 @@ pub(crate) struct PreparedProviderAttempt {
     pub guard_decision: FinalGuardDecision,
 }
 
+fn calibration_estimator(
+    calibration: AttemptCalibration,
+) -> Option<CalibratedContextUnitEstimator<CharFallbackContextUnitEstimator>> {
+    let ratio = match calibration {
+        AttemptCalibration::Cold { .. } => return None,
+        AttemptCalibration::Shadow {
+            effective_ratio_millis,
+        }
+        | AttemptCalibration::Production {
+            effective_ratio_millis,
+        } => effective_ratio_millis,
+    };
+    Some(CalibratedContextUnitEstimator::new(
+        CharFallbackContextUnitEstimator,
+        ratio,
+    ))
+}
+
+fn final_estimates(
+    request: &ChatCompletionRequest,
+    envelope: &ContextBudgetEnvelope,
+    calibration: AttemptCalibration,
+) -> (
+    ContextUnitEstimate,
+    ContextUnitEstimate,
+    ContextUnitEstimate,
+) {
+    let overhead = envelope.protocol_overhead_units;
+    let raw = CharFallbackContextUnitEstimator.estimate_request(request, overhead);
+    let effective = calibration_estimator(calibration)
+        .map(|estimator| estimator.estimate_request(request, overhead))
+        .unwrap_or(raw);
+    let estimate = match calibration {
+        AttemptCalibration::Production { .. } => effective,
+        _ => raw,
+    };
+    (estimate, raw, effective)
+}
+
+impl PreparedProviderAttempt {
+    /// Remeasure in place. The request already contains provider-visible tool
+    /// names and selected sections, so rebuilding from the seed would be lossy.
+    pub(crate) fn remeasure(&mut self, calibration: AttemptCalibration) {
+        (
+            self.estimate,
+            self.raw_estimate,
+            self.calibration_effective_estimate,
+        ) = final_estimates(&self.request, &self.envelope, calibration);
+        self.guard_decision = evaluate_final_hard_limit(FinalGuardInput {
+            estimate: &self.estimate,
+            envelope: &self.envelope,
+            remaining_reducible_stage_count: self.guard_decision.remaining_reducible_stage_count,
+            degraded_stage_count: self.guard_decision.degraded_stage_count,
+        });
+        if let Some(measurement) = &mut self.shadow_trace.remeasurement {
+            let total = self.estimate.total_input_units;
+            measurement.estimate = self.estimate;
+            measurement.rendered_input_units = total;
+            measurement.drift_units = i64::from(total) - i64::from(measurement.planned_input_units);
+            measurement.exceeds_soft_trigger = total > self.envelope.soft_trigger_units;
+            measurement.exceeds_hard_input_limit = total > self.envelope.hard_input_limit_units;
+        }
+    }
+}
+
 #[derive(Debug)]
 pub(crate) enum ProviderAttemptPreparationError {
     Projection,
@@ -341,17 +406,7 @@ pub(crate) async fn prepare_provider_attempt(
         }
     }
     let raw_estimator = CharFallbackContextUnitEstimator;
-    let effective_ratio_millis = match input.calibration {
-        AttemptCalibration::Cold { .. } => None,
-        AttemptCalibration::Shadow {
-            effective_ratio_millis,
-        }
-        | AttemptCalibration::Production {
-            effective_ratio_millis,
-        } => Some(effective_ratio_millis),
-    };
-    let calibrated_estimator = effective_ratio_millis
-        .map(|ratio| CalibratedContextUnitEstimator::new(raw_estimator, ratio));
+    let calibrated_estimator = calibration_estimator(input.calibration);
     let production_calibration = matches!(input.calibration, AttemptCalibration::Production { .. });
     let estimator: &dyn ContextUnitEstimator = if production_calibration {
         calibrated_estimator
@@ -418,8 +473,10 @@ pub(crate) async fn prepare_provider_attempt(
                     .map(|candidate| candidate.id.clone())
                     .collect::<Vec<_>>();
                 let mut planning_candidates = seed.candidates.clone();
-                if production_calibration {
-                    let ratio = effective_ratio_millis.expect("production calibration ratio");
+                if let AttemptCalibration::Production {
+                    effective_ratio_millis: ratio,
+                } = input.calibration
+                {
                     for candidate in &mut planning_candidates {
                         candidate.estimated_units = calibrate_optional_candidate_units(
                             candidate.estimated_units,
@@ -473,12 +530,8 @@ pub(crate) async fn prepare_provider_attempt(
             return Err(ProviderAttemptPreparationError::RequiredKnowledgeMissing.into());
         }
     }
-    let raw_estimate = raw_estimator.estimate_request(&request, envelope.protocol_overhead_units);
-    let estimate = estimator.estimate_request(&request, envelope.protocol_overhead_units);
-    let calibration_effective_estimate = calibrated_estimator
-        .as_ref()
-        .map(|estimator| estimator.estimate_request(&request, envelope.protocol_overhead_units))
-        .unwrap_or(estimate);
+    let (estimate, raw_estimate, calibration_effective_estimate) =
+        final_estimates(&request, &envelope, input.calibration);
     let guard_decision = evaluate_final_hard_limit(FinalGuardInput {
         estimate: &estimate,
         envelope: &envelope,

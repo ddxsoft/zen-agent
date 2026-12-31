@@ -107,7 +107,7 @@ pub fn refresh_seed_for_messages(
     }
 }
 
-fn frontier_tail_candidates(
+pub(crate) fn frontier_tail_candidates(
     messages: &[ModelMessage],
     estimator: &dyn ContextUnitEstimator,
 ) -> Vec<ContextCandidate> {

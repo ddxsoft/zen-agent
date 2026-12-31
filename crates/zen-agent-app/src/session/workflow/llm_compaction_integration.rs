@@ -7,8 +7,7 @@ use zen_agent_domain::{
     LlmCompactionAttemptState, LlmCompactionBreakerPolicy, LlmCompactionBreakerReason,
     LlmCompactionMode, LlmCompactionPolicy, LlmCompactionValidationFailure, SessionId,
 };
-use zen_agent_ports::ChatModelPort;
-use zen_agent_ports::ContextProjectionStorePort;
+use zen_agent_ports::{ChatModelPort, ContextProjectionStorePort, ModelAttemptContext};
 
 use crate::session::context_planning::estimator::{
     CharFallbackContextUnitEstimator, ContextUnitEstimator,
@@ -73,6 +72,7 @@ impl LlmCompactionSummarizer for StubLlmCompactionSummarizer {
 pub struct ChatModelLlmCompactionSummarizer<'a> {
     chat_model: &'a dyn ChatModelPort,
     token_owner: Option<zen_agent_domain::UserId>,
+    retry: Option<RetryScope<'a>>,
 }
 
 impl<'a> ChatModelLlmCompactionSummarizer<'a> {
@@ -80,8 +80,17 @@ impl<'a> ChatModelLlmCompactionSummarizer<'a> {
         Self {
             chat_model,
             token_owner: None,
+            retry: None,
         }
     }
+}
+
+struct RetryScope<'a> {
+    original: &'a ModelAttemptContext,
+    task_id: &'a zen_agent_domain::TaskId,
+    turn: &'a crate::session::cancellation::TurnExecutionContext,
+    timeout: std::time::Duration,
+    authorize: std::sync::Mutex<Option<zen_agent_ports::ModelDispatchAuthorization<'a>>>,
 }
 
 #[derive(Clone)]
@@ -103,6 +112,27 @@ impl OwnedChatModelLlmCompactionSummarizer {
             token_owner: Some(owner),
         }
     }
+
+    pub(crate) fn bind_retry<'a>(
+        &'a self,
+        original: &'a ModelAttemptContext,
+        task_id: &'a zen_agent_domain::TaskId,
+        turn: &'a crate::session::cancellation::TurnExecutionContext,
+        timeout_ms: u64,
+        authorize: zen_agent_ports::ModelDispatchAuthorization<'a>,
+    ) -> ChatModelLlmCompactionSummarizer<'a> {
+        ChatModelLlmCompactionSummarizer {
+            chat_model: self.chat_model.as_ref(),
+            token_owner: self.token_owner,
+            retry: Some(RetryScope {
+                original,
+                task_id,
+                turn,
+                timeout: std::time::Duration::from_millis(timeout_ms).min(original.request_timeout),
+                authorize: std::sync::Mutex::new(Some(authorize)),
+            }),
+        }
+    }
 }
 
 #[async_trait]
@@ -118,6 +148,7 @@ impl LlmCompactionSummarizer for OwnedChatModelLlmCompactionSummarizer {
         ChatModelLlmCompactionSummarizer {
             chat_model: self.chat_model.as_ref(),
             token_owner: self.token_owner,
+            retry: None,
         }
         .summarize(request)
         .await
@@ -136,11 +167,18 @@ fn summary_request(
         estimator.estimate_text(&source) <= request.max_input_units,
         "compaction.source_rejected"
     );
+    let source_range = if request.source_sequence_start == 0 {
+        "unavailable".to_owned()
+    } else {
+        format!(
+            "{}..{}",
+            request.source_sequence_start, request.source_sequence_end
+        )
+    };
     let prompt = format!(
-        "COMPACTION SUMMARIZER REQUEST\nlayer={}\nsource_range={}..{}\nretention_policy={}\ndropped_policy={}\nmax_output_units={}\nmodel_label={}\nsource_summaries:\n{}",
+        "COMPACTION SUMMARIZER REQUEST\nlayer={}\nsource_range={}\nretention_policy={}\ndropped_policy={}\nmax_output_units={}\nmodel_label={}\nsource_summaries:\n{}",
         request.layer.as_str(),
-        request.source_sequence_start,
-        request.source_sequence_end,
+        source_range,
         request.retention_policy,
         request.dropped_policy,
         request.max_output_units,
@@ -202,12 +240,49 @@ impl LlmCompactionSummarizer for ChatModelLlmCompactionSummarizer<'_> {
         );
         attempt.token_owner = self.token_owner;
         attempt.approved_route_fingerprint = self.chat_model.delegated_route_fingerprint(None)?;
-        let response = if self.chat_model.supports_bounded_attempts() {
+        let response = if let Some(scope) = &self.retry {
+            // Recheck after breaker admission. A route switch must not redirect
+            // the removed history, even when both routes use the same model.
+            anyhow::ensure!(
+                scope.original.fallback_route_index.is_none()
+                    && route == scope.original.route
+                    && attempt.approved_route_fingerprint
+                        == scope.original.approved_route_fingerprint
+                    && self.chat_model.supports_bounded_attempts(),
+                "compaction.route_unavailable"
+            );
+            attempt.token_task_id = Some(scope.task_id.clone());
+            attempt.request_timeout = scope.timeout;
+            let _phase = scope
+                .turn
+                .enter_phase(crate::session::cancellation::TurnPhase::Model)?;
+            let authorize = scope
+                .authorize
+                .lock()
+                .ok()
+                .and_then(|mut guard| guard.take())
+                .ok_or_else(|| anyhow::anyhow!("compaction.authorization_unavailable"))?;
+            let dispatch = self.chat_model.complete_authorized_bounded_attempt(
+                chat,
+                &attempt,
+                request.max_output_units,
+                authorize,
+            );
+            tokio::select! {
+                biased;
+                _ = scope.turn.cancelled() => anyhow::bail!("turn.cancelled"),
+                response = tokio::time::timeout(scope.timeout, dispatch) => response??,
+            }
+        } else if self.chat_model.supports_bounded_attempts() {
             self.chat_model
                 .complete_bounded_attempt(chat, &attempt, request.max_output_units)
                 .await?
         } else {
             // Older custom models only implement the original completion port.
+            anyhow::ensure!(
+                request.layer != CompressionLayer::ReactiveRetryCompaction,
+                "compaction.bounded_provider_required"
+            );
             self.chat_model
                 .complete_attempt_with_usage(chat, &attempt)
                 .await?

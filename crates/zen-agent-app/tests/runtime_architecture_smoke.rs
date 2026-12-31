@@ -3825,12 +3825,12 @@ fn legacy_model_turn_loop_delegates_completion_request_and_provider_recovery() {
         "execute_model_completion_request",
         "record_attempt_provider_error_classified",
         "prepare_reactive_retry_compaction",
-        "apply_reactive_retry_compaction",
+        "reactive_retry_removals",
+        "prepared.remeasure",
+        "authorize_reactive_retry",
         "run_reactive_retry_llm_compaction_summary",
-        "reactive_retry_llm_compaction_config",
-        "reactive_retry_deterministic_summary",
+        "reactive_retry_llm_compaction_policy",
         "reactive_retry_compaction_summarizer_request",
-        "reactive_retry_stub_summarizer_output",
         "record_reactive_retry_attempt",
         "record_attempt_model_call_started",
         "record_model_retry_scheduled",
@@ -3856,11 +3856,9 @@ fn legacy_model_turn_loop_delegates_completion_request_and_provider_recovery() {
     for required in [
         "fn normalize_provider_error",
         "prompt_too_long",
-        "fn reactive_retry_deterministic_summary",
         "fn reactive_retry_compaction_summarizer_request",
-        "fn reactive_retry_stub_summarizer_output",
         "CompressionLayer::ReactiveRetryCompaction",
-        "retain_checkpoint_context_for_single_retry",
+        "contains_secret_like",
     ] {
         assert!(
             orchestrator_body.contains(required),
@@ -3891,12 +3889,11 @@ fn legacy_model_turn_loop_delegates_completion_request_and_provider_recovery() {
         "append_completion_retry_runtime_event",
         "transition_task_failed",
         "reload_task_events",
-        "get_latest_compaction_checkpoint",
+        "authorize_reactive_retry",
         "run_reactive_retry_llm_compaction_summary",
-        "reactive_retry_llm_compaction_config",
+        "reactive_retry_llm_compaction_policy",
+        "OwnedChatModelLlmCompactionSummarizer::for_owner",
         "apply_llm_compaction_summary",
-        "insert_compaction_checkpoint",
-        "HookLifecycleEvent::CompactionCheckpoint",
         "TaskLifecycleState::Failed",
         "transition_task_record",
     ] {
@@ -3904,6 +3901,14 @@ fn legacy_model_turn_loop_delegates_completion_request_and_provider_recovery() {
             port_impl_body.contains(required),
             "runtime completion retry port adapter must own runtime wiring detail: {required}"
         );
+    }
+    for forbidden in [
+        "StubLlmCompactionSummarizer",
+        "reactive_retry_stub_summarizer_output",
+        "get_latest_compaction_checkpoint",
+        "insert_compaction_checkpoint",
+    ] {
+        assert!(!retry_service.contains(forbidden) && !port_impl_body.contains(forbidden));
     }
     for forbidden in [
         "PromptExecutionWorkflow::provider_error_classified_payload",

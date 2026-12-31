@@ -5,9 +5,9 @@ use uuid::Uuid;
 use zen_agent_core::ContextCompressionPolicy;
 use zen_agent_domain::{
     AssistantTurnFailedPayload, ChannelPromptEvidenceRecordedPayload, ChatCompletionRequest,
-    ChatCompletionResult, CompactionCheckpointRecord, CompressionLayer, HookLifecycleEvent,
-    ReductionInvocation, ReductionOutcome, RuntimeEventKind, RuntimeEventRecord, SessionId,
-    SessionLifecycleState, SessionRecord, TaskEventRecord, TaskId, TaskLifecycleState, TaskRecord,
+    ChatCompletionResult, CompressionLayer, HookLifecycleEvent, ReductionInvocation,
+    ReductionOutcome, RuntimeEventKind, RuntimeEventRecord, SessionId, SessionLifecycleState,
+    SessionRecord, TaskEventRecord, TaskId, TaskLifecycleState, TaskRecord,
     ToolNameProjectionSnapshot, CHANNEL_DELIVERY_PURPOSE_TASK_COMPLETION_REPLY,
 };
 use zen_agent_ports::{
@@ -55,10 +55,9 @@ use crate::{
         api::SubmitPromptResult,
         reduction::guard::{apply_context_exhausted_trace, evaluate_context_guard},
         workflow::{
-            compression::PreparedReactiveRetryCompaction,
             llm_compaction_integration::{
                 apply_llm_compaction_summary, ApplyLlmCompactionInput, LlmCompactionSummarizer,
-                OwnedChatModelLlmCompactionSummarizer, StubLlmCompactionSummarizer,
+                OwnedChatModelLlmCompactionSummarizer,
             },
             skill_attachment::SkillAttachmentResolution,
             submit_prompt::{PromptAssemblyTrace, PromptPressureInput},
@@ -258,8 +257,11 @@ impl ModelCompletionRetryRuntimePort for RuntimeArchitecture {
         task: &TaskRecord,
         turn: &crate::session::cancellation::TurnExecutionContext,
         tools: &mut Vec<zen_agent_domain::ToolSpec>,
-    ) -> anyhow::Result<()> {
-        use crate::retrieval::research_run::{allowed_tool, run_key_for_turn, ResearchRun};
+    ) -> anyhow::Result<Option<&'static str>> {
+        use crate::retrieval::research_run::{
+            allowed_tool, run_key_for_turn, ResearchRun, PARALLEL_PARENT_PROMPT,
+            PARALLEL_RESUME_PROMPT,
+        };
 
         let store = self
             .options
@@ -300,9 +302,17 @@ impl ModelCompletionRetryRuntimePort for RuntimeArchitecture {
                     }
                 }
             }
+            if run.usage.root_task_id.is_some() {
+                return Ok(Some(if run.key.resume_lease.is_some() {
+                    PARALLEL_RESUME_PROMPT
+                } else {
+                    PARALLEL_PARENT_PROMPT
+                }));
+            }
         }
-        Ok(())
+        Ok(None)
     }
+
     fn model_cancellation_safety(&self) -> zen_agent_ports::ExecutionCancellationSafety {
         self.adapters.chat_model.cancellation_safety()
     }
@@ -381,7 +391,7 @@ impl ModelCompletionRetryRuntimePort for RuntimeArchitecture {
         executing_task: &TaskRecord,
         next_sequence_no: &mut i64,
         metadata: &ChatModelCapabilityMetadata,
-        mut request: ChatCompletionRequest,
+        request: ChatCompletionRequest,
         tool_name_projection: &ToolNameProjectionSnapshot,
         attempt: &ModelAttemptContext,
     ) -> anyhow::Result<ChatCompletionResult> {
@@ -402,7 +412,13 @@ impl ModelCompletionRetryRuntimePort for RuntimeArchitecture {
         if let Some(run)=research.as_ref().filter(|run|run.usage.root_task_id.is_some()) {
             self.ensure_parallel_research_qualified()?;
             let prompt = if run.key.resume_lease.is_some() { PARALLEL_RESUME_PROMPT } else { PARALLEL_PARENT_PROMPT };
-            request.messages.insert(0,zen_agent_domain::ModelMessage::system(prompt));
+            // The retry service has already measured this exact prompt.
+            anyhow::ensure!(
+                request.messages.first().is_some_and(|message| message.role
+                    == zen_agent_domain::ModelMessageRole::System
+                    && message.content == prompt),
+                "research.state_unavailable"
+            );
             anyhow::ensure!(self.adapters.chat_model.supports_bounded_attempts() &&
                 self.adapters.chat_model.primary_route()==attempt.route,"subagent.model_route_unavailable");
             let bytes=serde_json::to_vec(&(&request.messages,&request.tools))?.len();
@@ -545,72 +561,95 @@ impl ModelCompletionRetryRuntimePort for RuntimeArchitecture {
         turn_context.quarantine();
     }
 
-    async fn latest_reactive_retry_checkpoint(
+    async fn authorize_reactive_retry(
         &self,
-        session: &SessionRecord,
-    ) -> Option<CompactionCheckpointRecord> {
-        self.repos
-            .memory_and_context
-            .context_projections
-            .get_latest_compaction_checkpoint(&session.session_id)
-            .await
-            .ok()
-            .flatten()
+        input: &ModelCompletionRetryInput,
+        attempt: &ModelAttemptContext,
+    ) -> anyhow::Result<()> {
+        let turn = &input.turn_context;
+        turn.checkpoint()?;
+        self.tool_service()
+            .authorize_execution_context(&input.session, &input.executing_task, Some(turn))
+            .await?;
+        turn.checkpoint()?;
+        let route = match attempt.fallback_route_index {
+            Some(index) => self.model_fallback_routes().get(index).cloned(),
+            None => Some(self.model_primary_route()),
+        };
+        anyhow::ensure!(
+            route.as_ref() == Some(&attempt.route)
+                && self.delegated_route_fingerprint(attempt.fallback_route_index)?
+                    == attempt.approved_route_fingerprint,
+            "context.retry_route_unavailable"
+        );
+        Ok(())
     }
 
-    fn reactive_retry_llm_compaction_config(
-        &self,
-    ) -> crate::app::services::model_completion_retry::ReactiveRetryLlmCompactionConfig {
-        crate::app::services::model_completion_retry::ReactiveRetryLlmCompactionConfig {
-            enabled: self.options.llm_compaction_policy.enabled,
-            max_input_units: self.options.llm_compaction_policy.max_input_units,
-            max_output_units: self.options.llm_compaction_policy.max_output_units,
-            provider_label: Some(self.adapters.chat_model.provider_label()),
-            model_label: Some(self.adapters.chat_model.model_label()),
-        }
+    fn reactive_retry_llm_compaction_policy(&self) -> &zen_agent_domain::LlmCompactionPolicy {
+        &self.options.llm_compaction_policy
     }
 
     async fn run_reactive_retry_llm_compaction_summary(
         &self,
-        session: &SessionRecord,
-        checkpoint_id: Option<zen_agent_domain::CompactionCheckpointId>,
-        deterministic_summary: String,
-        summarizer_request: crate::session::workflow::compression::CompactionSummarizerRequest,
-        stub_summarizer_output: String,
-    ) -> anyhow::Result<String> {
-        let summarizer = StubLlmCompactionSummarizer::new(stub_summarizer_output);
+        input: &ModelCompletionRetryInput,
+        attempt: &ModelAttemptContext,
+        request: crate::session::workflow::compression::CompactionSummarizerRequest,
+    ) -> anyhow::Result<Option<String>> {
+        let model = &self.adapters.chat_model;
+        let policy = &self.options.llm_compaction_policy;
+        let breaker_policy = &self.options.llm_compaction_breaker_policy;
+        if attempt.fallback_route_index.is_some()
+            || attempt.route.max_context_units.is_none()
+            || attempt.request_timeout.is_zero()
+            || !model.supports_bounded_attempts()
+            || model.cancellation_safety()
+                != zen_agent_ports::ExecutionCancellationSafety::Cooperative
+            || breaker_policy.max_attempt_cost_micros.is_some()
+            || !self
+                .allows_auxiliary_model_calls(&input.session, &input.executing_task)
+                .await?
+        {
+            // No price quote is available for enforcing a monetary cap.
+            return Ok(None);
+        }
+        let session = &input.session;
+        let owned =
+            OwnedChatModelLlmCompactionSummarizer::for_owner(model.clone(), session.owner_id);
+        let summarizer = owned.bind_retry(
+            attempt,
+            &input.executing_task.task_id,
+            &input.turn_context,
+            policy.timeout_ms,
+            Box::pin(async {
+                anyhow::ensure!(
+                    self.allows_auxiliary_model_calls(session, &input.executing_task)
+                        .await?,
+                    "context.auxiliary_unavailable"
+                );
+                self.authorize_reactive_retry(input, attempt).await
+            }),
+        );
         let output = apply_llm_compaction_summary(
             &*self.repos.memory_and_context.context_projections,
             &summarizer,
             ApplyLlmCompactionInput {
                 session_id: session.session_id.clone(),
                 decision_layer: CompressionLayer::ReactiveRetryCompaction,
-                checkpoint_id,
-                deterministic_summary_text: deterministic_summary,
-                summarizer_request,
-                policy: &self.options.llm_compaction_policy,
-                breaker_policy: &self.options.llm_compaction_breaker_policy,
-                provider_label: Some(self.adapters.chat_model.provider_label()),
-                model_label: Some(self.adapters.chat_model.model_label()),
+                checkpoint_id: None,
+                deterministic_summary_text: "optional replay omitted".to_owned(),
+                summarizer_request: request,
+                policy,
+                breaker_policy,
+                provider_label: Some(attempt.route.provider.clone()),
+                model_label: Some(attempt.route.model.clone()),
                 now: time::OffsetDateTime::now_utc(),
             },
         )
         .await?;
-        Ok(output.summary_text)
-    }
-
-    async fn store_reactive_retry_checkpoint(
-        &self,
-        prepared_retry: &PreparedReactiveRetryCompaction,
-    ) {
-        let _ = self
-            .repos
-            .memory_and_context
-            .context_projections
-            .insert_compaction_checkpoint(prepared_retry.checkpoint.clone())
-            .await;
-        self.observe_hook_lifecycle_best_effort(HookLifecycleEvent::CompactionCheckpoint)
-            .await;
+        Ok(
+            (output.mode == zen_agent_domain::LlmCompactionMode::LlmAssisted)
+                .then_some(output.summary_text),
+        )
     }
 }
 

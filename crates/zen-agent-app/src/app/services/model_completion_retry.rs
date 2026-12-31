@@ -4,13 +4,13 @@ use std::future::Future;
 use zen_agent_domain::{
     classify_recovery, deterministic_retry_delay_ms, AssistantTurnFailedPayload,
     AssistantTurnInterruptedPayload, ChatCompletionOutcome, ChatCompletionRequest,
-    ChatCompletionResult, CompactionCheckpointId, CompactionCheckpointRecord, CompressionLayer,
-    ContextEvidenceProjectionOutcome, ContextFinalGuardEvaluatedPayload, EffectiveToolNamePolicy,
-    FinalGuardReason, FinalGuardState, ModelAttemptIdentity, ModelFallbackSelectedPayload,
-    ModelMessage, ModelOutputEvidence, ModelReliabilityPolicy, ModelRetryScheduledPayload,
-    NormalizedProviderError, ProviderClientRebuiltPayload, ReactiveRetryAttemptRecordedPayload,
-    RecoveryDisposition, RuntimeEventKind, SessionId, SessionRecord, TaskEventRecord, TaskId,
-    TaskRecord, TaskStateChangedPayload, ToolNameProjectionSnapshot, ToolSpec,
+    ChatCompletionResult, CompressionLayer, ContextEvidenceProjectionOutcome,
+    ContextFinalGuardEvaluatedPayload, EffectiveToolNamePolicy, FinalGuardReason, FinalGuardState,
+    ModelAttemptIdentity, ModelFallbackSelectedPayload, ModelMessage, ModelOutputEvidence,
+    ModelReliabilityPolicy, ModelRetryScheduledPayload, NormalizedProviderError,
+    ProviderClientRebuiltPayload, ReactiveRetryAttemptRecordedPayload, RecoveryDisposition,
+    RuntimeEventKind, SessionId, SessionRecord, TaskEventRecord, TaskId, TaskRecord,
+    TaskStateChangedPayload, ToolNameProjectionSnapshot, ToolSpec,
 };
 use zen_agent_ports::{
     ChatModelCapabilityMetadata, ExecutionCancellationSafety, ModelAttemptContext,
@@ -25,19 +25,17 @@ use crate::session::{
     cancellation::{TurnExecutionContext, TurnPhase, TurnTerminalOutcome},
     context_evidence::project_for_provider_attempt,
     context_planning::{
-        candidate::{refresh_seed_for_messages, ContextPlanningSeed},
+        candidate::ContextPlanningSeed,
+        envelope::resolve_provider_request_envelope,
         estimator::{CharFallbackContextUnitEstimator, ContextUnitEstimator},
         preparation::{
-            prepare_provider_attempt, ProviderAttemptPreparationError,
+            prepare_provider_attempt, PreparedProviderAttempt, ProviderAttemptPreparationError,
             ProviderAttemptPreparationInput,
         },
         trace::ContextPlanningShadowTrace,
     },
     workflow::{
-        compression::{
-            prepare_reactive_retry_compaction, CompactionSummarizerRequest,
-            PreparedReactiveRetryCompaction,
-        },
+        compression::{reactive_retry_removals, CompactionSummarizerRequest},
         prompt_execution::PromptExecutionWorkflow,
     },
 };
@@ -53,12 +51,20 @@ fn bounded_model_failure_message(category: &str) -> &'static str {
     }
 }
 
-pub(crate) struct ReactiveRetryLlmCompactionConfig {
-    pub enabled: bool,
-    pub max_input_units: u32,
-    pub max_output_units: u32,
-    pub provider_label: Option<String>,
-    pub model_label: Option<String>,
+#[derive(Clone, serde::Serialize)]
+struct RetryMeasurement {
+    #[serde(flatten)]
+    payload: ReactiveRetryAttemptRecordedPayload,
+    input_bytes_before: usize,
+    input_bytes_after: usize,
+    reason: &'static str,
+}
+
+impl RetryMeasurement {
+    fn result(mut self, state: &str) -> Self {
+        self.payload.result_state = state.to_owned();
+        self
+    }
 }
 
 pub(crate) struct ModelCompletionRetryInput {
@@ -80,21 +86,10 @@ pub(crate) struct AcceptedModelAttempt {
     pub tool_name_projection: ToolNameProjectionSnapshot,
 }
 
-struct AttemptPreparedRequest {
-    request: ChatCompletionRequest,
-    request_tools: Vec<ToolSpec>,
-    tool_name_projection: ToolNameProjectionSnapshot,
-    shadow_trace: ContextPlanningShadowTrace,
-    estimate: u32,
-    raw_estimate: u32,
-    calibration_effective_estimate: u32,
+struct ReducedAttempt {
+    prepared: PreparedProviderAttempt,
     calibration: ResolvedAttemptCalibration,
-    guard_state: FinalGuardState,
-    guard_reason: FinalGuardReason,
-    hard_input_limit_units: u32,
-    remaining_reducible_stage_count: u32,
-    degraded_stage_count: u32,
-    context_evidence_projection: ContextEvidenceProjectionOutcome,
+    fingerprint: Option<String>,
 }
 
 fn accepts_result(active: &ModelAttemptIdentity, returned: &ModelAttemptIdentity) -> bool {
@@ -108,13 +103,11 @@ fn accepts_result(active: &ModelAttemptIdentity, returned: &ModelAttemptIdentity
 pub(crate) trait ModelCompletionRetryRuntimePort: Sync {
     async fn prepare_research_model_step(
         &self,
-        _session: &SessionRecord,
-        _task: &TaskRecord,
-        _turn: &TurnExecutionContext,
-        _tools: &mut Vec<ToolSpec>,
-    ) -> Result<()> {
-        Ok(())
-    }
+        session: &SessionRecord,
+        task: &TaskRecord,
+        turn: &TurnExecutionContext,
+        tools: &mut Vec<ToolSpec>,
+    ) -> Result<Option<&'static str>>;
 
     fn model_cancellation_safety(&self) -> ExecutionCancellationSafety;
 
@@ -178,26 +171,20 @@ pub(crate) trait ModelCompletionRetryRuntimePort: Sync {
 
     fn quarantine_completion_retry_turn(&self, turn_context: &TurnExecutionContext);
 
-    async fn latest_reactive_retry_checkpoint(
+    async fn authorize_reactive_retry(
         &self,
-        session: &SessionRecord,
-    ) -> Option<CompactionCheckpointRecord>;
+        input: &ModelCompletionRetryInput,
+        attempt: &ModelAttemptContext,
+    ) -> Result<()>;
 
-    fn reactive_retry_llm_compaction_config(&self) -> ReactiveRetryLlmCompactionConfig;
+    fn reactive_retry_llm_compaction_policy(&self) -> &zen_agent_domain::LlmCompactionPolicy;
 
     async fn run_reactive_retry_llm_compaction_summary(
         &self,
-        session: &SessionRecord,
-        checkpoint_id: Option<CompactionCheckpointId>,
-        deterministic_summary: String,
-        summarizer_request: CompactionSummarizerRequest,
-        stub_summarizer_output: String,
-    ) -> Result<String>;
-
-    async fn store_reactive_retry_checkpoint(
-        &self,
-        prepared_retry: &PreparedReactiveRetryCompaction,
-    );
+        input: &ModelCompletionRetryInput,
+        attempt: &ModelAttemptContext,
+        request: CompactionSummarizerRequest,
+    ) -> Result<Option<String>>;
 }
 
 pub(crate) struct ModelCompletionReliabilityService;
@@ -254,7 +241,7 @@ impl ModelCompletionReliabilityService {
     where
         R: ModelCompletionRetryRuntimePort + ?Sized,
     {
-        runtime
+        let research_prompt = runtime
             .prepare_research_model_step(
                 &input.session,
                 &input.executing_task,
@@ -296,61 +283,50 @@ impl ModelCompletionReliabilityService {
             anyhow::ensure!(route.supports_tools, "interaction.model_route_unavailable");
             fallback_routes.clear();
         }
-        let mut pending_compaction: Option<PreparedReactiveRetryCompaction> = None;
+        let mut pending_compaction: Option<RetryMeasurement> = None;
+        let mut reduced_attempt: Option<ReducedAttempt> = None;
 
         loop {
             input.turn_context.checkpoint()?;
             let mut attempt = state.next_attempt(&input, &route);
-            let resolved_calibration = runtime
-                .resolve_attempt_calibration(
-                    &input.session.workspace_id,
-                    &route,
-                    CharFallbackContextUnitEstimator.revision(),
-                )
-                .await;
-            let prepared = match prepare_provider_attempt(
-                ProviderAttemptPreparationInput {
-                    seed: &input.context_planning_seed,
-                    legacy_messages: &input.messages,
-                    canonical_tools: &input.tools,
-                    route: &route,
-                    tool_name_policy: runtime.model_tool_name_policy(),
-                    mode: input.context_planning_seed.mode,
-                    pipeline_enabled: input.context_planning_seed.pipeline_enabled,
-                    calibration: resolved_calibration.attempt,
-                },
-                &crate::session::reduction::AppliedSubmitPromptReduction,
-            )
-            .await
-            {
-                Ok(prepared) => {
-                    let context_evidence_projection = project_for_provider_attempt(
-                        input.context_evidence_base.as_ref(),
+            let preparation = if let Some(reduced) = reduced_attempt.take() {
+                attempt.approved_route_fingerprint = reduced.fingerprint;
+                Ok((reduced.prepared, reduced.calibration))
+            } else {
+                let calibration = runtime
+                    .resolve_attempt_calibration(
+                        &input.session.workspace_id,
                         &route,
-                        &prepared,
-                        &resolved_calibration,
-                    );
-                    AttemptPreparedRequest {
-                        request: prepared.request,
-                        request_tools: prepared.canonical_tools,
-                        tool_name_projection: prepared.tool_name_projection,
-                        shadow_trace: prepared.shadow_trace,
-                        estimate: prepared.estimate.total_input_units,
-                        raw_estimate: prepared.raw_estimate.total_input_units,
-                        calibration_effective_estimate: prepared
-                            .calibration_effective_estimate
-                            .total_input_units,
-                        calibration: resolved_calibration,
-                        guard_state: prepared.guard_decision.state,
-                        guard_reason: prepared.guard_decision.reason,
-                        hard_input_limit_units: prepared.guard_decision.hard_input_limit_units,
-                        remaining_reducible_stage_count: prepared
-                            .guard_decision
-                            .remaining_reducible_stage_count,
-                        degraded_stage_count: prepared.guard_decision.degraded_stage_count,
-                        context_evidence_projection,
+                        CharFallbackContextUnitEstimator.revision(),
+                    )
+                    .await;
+                prepare_provider_attempt(
+                    ProviderAttemptPreparationInput {
+                        seed: &input.context_planning_seed,
+                        legacy_messages: &input.messages,
+                        canonical_tools: &input.tools,
+                        route: &route,
+                        tool_name_policy: runtime.model_tool_name_policy(),
+                        mode: input.context_planning_seed.mode,
+                        pipeline_enabled: input.context_planning_seed.pipeline_enabled,
+                        calibration: calibration.attempt,
+                    },
+                    &crate::session::reduction::AppliedSubmitPromptReduction,
+                )
+                .await
+                .map(|mut prepared| {
+                    if let Some(prompt) = research_prompt {
+                        prepared
+                            .request
+                            .messages
+                            .insert(0, ModelMessage::system(prompt));
+                        prepared.remeasure(calibration.attempt);
                     }
-                }
+                    (prepared, calibration)
+                })
+            };
+            let (mut prepared, calibration) = match preparation {
+                Ok(value) => value,
                 Err(error) => {
                     let preparation_error = error.downcast_ref::<ProviderAttemptPreparationError>();
                     let reason = preparation_error
@@ -402,7 +378,12 @@ impl ModelCompletionReliabilityService {
                     return Err(anyhow!(reason));
                 }
             };
-            let shadow_trace = prepared.shadow_trace;
+            let context_evidence_projection = project_for_provider_attempt(
+                input.context_evidence_base.as_ref(),
+                &route,
+                &prepared,
+                &calibration,
+            );
             Self::record_attempt_model_call_started(
                 runtime,
                 &input.session,
@@ -410,22 +391,17 @@ impl ModelCompletionReliabilityService {
                 next_sequence_no,
                 &input.metadata,
                 &attempt,
-                &shadow_trace,
+                &prepared.shadow_trace,
                 &input.context_planning_seed,
-                &prepared.calibration.decision,
-                prepared.raw_estimate,
-                prepared.calibration_effective_estimate,
-                &prepared.context_evidence_projection,
+                &calibration.decision,
+                prepared.raw_estimate.total_input_units,
+                prepared.calibration_effective_estimate.total_input_units,
+                &context_evidence_projection,
             )
             .await?;
-            let request_tools = prepared.request_tools;
-            let tool_name_projection = prepared.tool_name_projection;
-            let provider_request = prepared.request;
-            let guard_state = prepared.guard_state;
-            let guard_reason = prepared.guard_reason;
-            let hard_input_limit_units = prepared.hard_input_limit_units;
-            let remaining_reducible_stage_count = prepared.remaining_reducible_stage_count;
-            let degraded_stage_count = prepared.degraded_stage_count;
+            let guard = prepared.guard_decision;
+            let guard_state = guard.state;
+            let guard_reason = guard.reason;
             let provider_call_allowed = guard_state == FinalGuardState::Safe;
             runtime
                 .append_completion_retry_runtime_event(
@@ -440,17 +416,13 @@ impl ModelCompletionReliabilityService {
                         model: route.model.clone(),
                         state: guard_state.canonical_name().to_owned(),
                         reason: guard_reason.canonical_name().to_owned(),
-                        estimated_input_units: prepared.estimate,
-                        hard_input_limit_units,
-                        remaining_reducible_stage_count,
-                        degraded_stage_count,
+                        estimated_input_units: prepared.estimate.total_input_units,
+                        hard_input_limit_units: guard.hard_input_limit_units,
+                        remaining_reducible_stage_count: guard.remaining_reducible_stage_count,
+                        degraded_stage_count: guard.degraded_stage_count,
                         provider_call_allowed,
-                        context_control_evidence_v2: prepared
-                            .context_evidence_projection
-                            .evidence
-                            .clone(),
-                        context_evidence_projection_degraded_reason: prepared
-                            .context_evidence_projection
+                        context_control_evidence_v2: context_evidence_projection.evidence.clone(),
+                        context_evidence_projection_degraded_reason: context_evidence_projection
                             .degraded_reason,
                     })?,
                 )
@@ -479,7 +451,9 @@ impl ModelCompletionReliabilityService {
                     debug_assert_eq!(guard_state, FinalGuardState::Safe);
                     // Any advertised tool can require approval. Capture the target of
                     // the attempt itself, including retries on a fallback provider.
-                    if let Some(bound) = &approved_route {
+                    if state.prompt_compaction_used {
+                        runtime.authorize_reactive_retry(&input, &attempt).await?;
+                    } else if let Some(bound) = &approved_route {
                         anyhow::ensure!(
                             attempt.fallback_route_index == bound.fallback_index
                                 && runtime.delegated_route_fingerprint(bound.fallback_index)?
@@ -489,31 +463,38 @@ impl ModelCompletionReliabilityService {
                         // Carry the original binding through quota and authorization
                         // awaits to the provider's final endpoint comparison.
                         attempt.approved_route_fingerprint = bound.fingerprint.clone();
-                    } else if !request_tools.is_empty() {
+                    } else {
                         attempt.approved_route_fingerprint =
                             runtime.delegated_route_fingerprint(attempt.fallback_route_index)?;
                     }
-                    runtime.execute_model_completion_request(
-                        &input.session,
-                        &input.executing_task,
-                        next_sequence_no,
-                        &input.metadata,
-                        // M4 provider invariant: only a Safe prepared request crosses the boundary.
-                        provider_request,
-                        &tool_name_projection,
-                        &attempt,
-                    ).await
-                })
-                .await;
+                    input.turn_context.checkpoint()?;
+                    runtime
+                        .execute_model_completion_request(
+                            &input.session,
+                            &input.executing_task,
+                            next_sequence_no,
+                            &input.metadata,
+                            // M4 provider invariant: only a Safe prepared request crosses the boundary.
+                            prepared.request.clone(),
+                            &prepared.tool_name_projection,
+                            &attempt,
+                        )
+                        .await
+                },
+            )
+            .await;
 
             match result {
                 Ok(completion) => {
                     input.turn_context.checkpoint()?;
                     let accepted = AcceptedModelAttempt {
                         identity: attempt.identity.clone(),
-                        completion: decode_provider_tool_result(completion, &tool_name_projection),
-                        request_tools,
-                        tool_name_projection,
+                        completion: decode_provider_tool_result(
+                            completion,
+                            &prepared.tool_name_projection,
+                        ),
+                        request_tools: prepared.canonical_tools,
+                        tool_name_projection: prepared.tool_name_projection,
                     };
                     if !accepts_result(&attempt.identity, &accepted.identity) {
                         continue;
@@ -523,7 +504,7 @@ impl ModelCompletionReliabilityService {
                             runtime,
                             &input.session,
                             next_sequence_no,
-                            prepared.result_payload("succeeded"),
+                            prepared.result("succeeded"),
                         )
                         .await?;
                     }
@@ -539,7 +520,7 @@ impl ModelCompletionReliabilityService {
                             runtime,
                             &input.session,
                             next_sequence_no,
-                            prepared.result_payload("failed"),
+                            prepared.result("failed"),
                         )
                         .await?;
                     }
@@ -549,13 +530,18 @@ impl ModelCompletionReliabilityService {
                         .downcast_ref::<ModelChatAttemptFailure>()
                         .map(|failure| failure.evidence)
                         .unwrap_or_else(ModelOutputEvidence::empty);
-                    let disposition = classify_recovery(
+                    let mut disposition = classify_recovery(
                         &policy,
                         &normalized,
                         evidence,
                         state.route_attempts,
                         state.total_attempts,
                     );
+                    if disposition == RecoveryDisposition::CompactThenRetry
+                        && state.prompt_compaction_used
+                    {
+                        disposition = RecoveryDisposition::Fail;
+                    }
                     Self::record_attempt_provider_error_classified(
                         runtime,
                         &input.session,
@@ -582,8 +568,8 @@ impl ModelCompletionReliabilityService {
                                         tool_calls: completed_tool_calls,
                                     },
                                 },
-                                request_tools,
-                                tool_name_projection,
+                                request_tools: prepared.canonical_tools,
+                                tool_name_projection: prepared.tool_name_projection,
                             };
                             if accepts_result(&attempt.identity, &accepted.identity) {
                                 input.turn_context.record_interaction_model_route(
@@ -594,42 +580,60 @@ impl ModelCompletionReliabilityService {
                             continue;
                         }
                         RecoveryDisposition::CompactThenRetry if !state.prompt_compaction_used => {
-                            let latest_checkpoint = runtime
-                                .latest_reactive_retry_checkpoint(&input.session)
-                                .await;
-                            let mut prepared = Self::prepare_reactive_retry_compaction(
-                                &input.session,
-                                &input.executing_task,
-                                &normalized,
-                                latest_checkpoint.as_ref(),
-                                &input.messages,
-                            )?;
-                            Self::apply_reactive_retry_compaction(
+                            let measurement = Self::prepare_reactive_retry_compaction(
                                 runtime,
-                                &input.session,
+                                &input,
+                                &attempt,
                                 &mut prepared,
+                                calibration.attempt,
+                                research_prompt.is_none() && approved_route.is_none(),
                             )
                             .await?;
-                            runtime.store_reactive_retry_checkpoint(&prepared).await;
-                            Self::record_reactive_retry_attempt(
+                            input.turn_context.checkpoint()?;
+                            if let Some(measurement) = measurement {
+                                Self::record_reactive_retry_attempt(
+                                    runtime,
+                                    &input.session,
+                                    next_sequence_no,
+                                    measurement.clone(),
+                                )
+                                .await?;
+                                if measurement.payload.result_state == "prepared" {
+                                    state.prompt_compaction_used = true;
+                                    pending_compaction = Some(measurement);
+                                    reduced_attempt = Some(ReducedAttempt {
+                                        prepared,
+                                        calibration,
+                                        fingerprint: attempt.approved_route_fingerprint,
+                                    });
+                                    continue;
+                                }
+                            }
+                            Self::converge_failed_model_completion(
                                 runtime,
-                                &input.session,
+                                &input,
                                 next_sequence_no,
-                                prepared.prepared_payload.clone(),
+                                task_events,
+                                &normalized,
+                                &attempt,
+                                RecoveryDisposition::Fail,
+                                evidence,
+                                error.downcast_ref::<ModelChatAttemptFailure>(),
+                                state.total_attempts,
+                                &policy,
                             )
                             .await?;
-                            input.messages = prepared.retry_messages.clone();
-                            input.context_planning_seed = refresh_seed_for_messages(
-                                &input.context_planning_seed,
-                                &input.messages,
-                                &CharFallbackContextUnitEstimator,
-                            );
-                            state.prompt_compaction_used = true;
-                            pending_compaction = Some(prepared);
-                            continue;
+                            return Err(error);
                         }
                         RecoveryDisposition::RetrySameProvider
                         | RecoveryDisposition::RebuildThenRetry => {
+                            if state.prompt_compaction_used {
+                                reduced_attempt = Some(ReducedAttempt {
+                                    prepared,
+                                    calibration,
+                                    fingerprint: attempt.approved_route_fingerprint.clone(),
+                                });
+                            }
                             if disposition == RecoveryDisposition::RebuildThenRetry {
                                 let old_generation = state.provider_generation;
                                 state.provider_generation += 1;
@@ -701,6 +705,31 @@ impl ModelCompletionReliabilityService {
                                 .await?;
                                 return Err(error);
                             };
+                            if state.prompt_compaction_used {
+                                // A transient failure can still select a fallback. Its
+                                // limits change, but discarded history must stay out.
+                                let calibration = runtime
+                                    .resolve_attempt_calibration(
+                                        &input.session.workspace_id,
+                                        selected_route,
+                                        prepared.estimate.estimator_revision,
+                                    )
+                                    .await;
+                                prepared.envelope = resolve_provider_request_envelope(
+                                    &input.context_planning_seed,
+                                    selected_route,
+                                    &prepared.request,
+                                    &CharFallbackContextUnitEstimator,
+                                )
+                                .map_err(|_| ProviderAttemptPreparationError::Envelope)?;
+                                prepared.remeasure(calibration.attempt);
+                                reduced_attempt = Some(ReducedAttempt {
+                                    prepared,
+                                    calibration,
+                                    fingerprint: runtime
+                                        .delegated_route_fingerprint(Some(selected_index))?,
+                                });
+                            }
                             Self::record_model_fallback_selected(
                                 runtime,
                                 &input.session,
@@ -762,6 +791,12 @@ impl ModelCompletionReliabilityService {
             attempt.route.model.clone(),
             normalized,
         );
+        // A provider may echo the overflowing prompt in its error body.
+        if normalized.category == "prompt_too_long" {
+            payload.message = bounded_model_failure_message(&normalized.category).to_owned();
+            payload.operator_note =
+                "Inspect measured retry usage and the provider context limit.".to_owned();
+        }
         payload.attempt_id = attempt.identity.attempt_id.clone();
         payload.retryable = matches!(
             disposition,
@@ -1001,11 +1036,11 @@ impl ModelCompletionReliabilityService {
             .await
     }
 
-    pub(crate) async fn record_reactive_retry_attempt<R>(
+    async fn record_reactive_retry_attempt<R>(
         runtime: &R,
         session: &SessionRecord,
         next_sequence_no: &mut i64,
-        payload: ReactiveRetryAttemptRecordedPayload,
+        payload: RetryMeasurement,
     ) -> Result<()>
     where
         R: ModelCompletionRetryRuntimePort + ?Sized,
@@ -1148,7 +1183,8 @@ impl ModelCompletionReliabilityService {
                 task_id: input.executing_task.task_id.0.to_string(),
                 turn_id: input.executing_task.turn_id.clone(),
                 category: normalized.category.clone(),
-                exhausted: total_attempts >= policy.max_total_attempts
+                exhausted: normalized.category == "prompt_too_long"
+                    || total_attempts >= policy.max_total_attempts
                     || total_attempts >= policy.max_attempts_per_provider,
                 recovery_path: recovery_path.to_owned(),
                 provider: attempt.route.provider.clone(),
@@ -1191,62 +1227,119 @@ impl ModelCompletionReliabilityService {
         )
     }
 
-    fn prepare_reactive_retry_compaction(
-        session: &SessionRecord,
-        executing_task: &TaskRecord,
-        normalized: &NormalizedProviderError,
-        latest_checkpoint: Option<&CompactionCheckpointRecord>,
-        messages: &[ModelMessage],
-    ) -> Result<PreparedReactiveRetryCompaction> {
-        prepare_reactive_retry_compaction(
-            session.session_id.clone(),
-            &executing_task.task_id.0.to_string(),
-            &normalized.message,
-            latest_checkpoint,
-            messages,
-        )
-    }
-
-    pub(crate) async fn apply_reactive_retry_compaction<R>(
+    async fn prepare_reactive_retry_compaction<R: ModelCompletionRetryRuntimePort + ?Sized>(
         runtime: &R,
-        session: &SessionRecord,
-        prepared_retry: &mut PreparedReactiveRetryCompaction,
-    ) -> Result<()>
-    where
-        R: ModelCompletionRetryRuntimePort + ?Sized,
-    {
-        let config = runtime.reactive_retry_llm_compaction_config();
-        if !config.enabled {
-            return Ok(());
+        input: &ModelCompletionRetryInput,
+        attempt: &ModelAttemptContext,
+        prepared: &mut PreparedProviderAttempt,
+        calibration: crate::AttemptCalibration,
+        allow_summary: bool,
+    ) -> Result<Option<RetryMeasurement>> {
+        let ranges = reactive_retry_removals(&prepared.request.messages);
+        if ranges.is_empty() {
+            return Ok(None);
         }
-        let deterministic_summary =
-            ModelCompletionRetryOrchestrator::reactive_retry_deterministic_summary(prepared_retry);
-        let source_sequence_start = prepared_retry.checkpoint.evidence.source_sequence_start;
-        let source_sequence_end = prepared_retry.checkpoint.evidence.source_sequence_end;
-        let summarizer_request =
-            ModelCompletionRetryOrchestrator::reactive_retry_compaction_summarizer_request(
-                source_sequence_start,
-                source_sequence_end,
-                &deterministic_summary,
-                &config,
-            );
-        let stub_summarizer_output =
-            ModelCompletionRetryOrchestrator::reactive_retry_stub_summarizer_output(
-                source_sequence_start,
-                source_sequence_end,
-            );
-        let summary_text = runtime
-            .run_reactive_retry_llm_compaction_summary(
-                session,
-                Some(prepared_retry.checkpoint.evidence.checkpoint_id.clone()),
-                deterministic_summary.clone(),
-                summarizer_request,
-                stub_summarizer_output,
-            )
-            .await?;
-        prepared_retry.replace_summary_text(&deterministic_summary, &summary_text);
-        Ok(())
+        let before = prepared.estimate.total_input_units;
+        let target = prepared
+            .envelope
+            .hard_input_limit_units
+            .min((u64::from(before) * 4 / 5) as u32);
+        let bytes_before = request_bytes(&prepared.request)?;
+        let original = std::mem::take(&mut prepared.request.messages);
+        let mut removed = vec![false; original.len()];
+        // Batch ranges can overlap a later whole-turn removal. Always select
+        // against the frozen request and remeasure the actual remaining bytes.
+        for range in ranges {
+            removed[range].fill(true);
+            prepared.request.messages = original
+                .iter()
+                .zip(&removed)
+                .filter(|(_, removed)| !**removed)
+                .map(|(message, _)| message.clone())
+                .collect();
+            prepared.remeasure(calibration);
+            if prepared.estimate.total_input_units <= target {
+                break;
+            }
+        }
+
+        let mut reason = "insufficient_reduction";
+        let mut result_state = "exhausted";
+        if prepared.estimate.total_input_units < before
+            && prepared.estimate.total_input_units <= target
+            && prepared.guard_decision.state == FinalGuardState::Safe
+        {
+            input.turn_context.checkpoint()?;
+            if runtime
+                .authorize_reactive_retry(input, attempt)
+                .await
+                .is_err()
+            {
+                input.turn_context.checkpoint()?;
+                reason = "route_unavailable";
+            } else {
+                reason = "optional_replay_removed";
+                result_state = "prepared";
+                if allow_summary
+                    && attempt.fallback_route_index.is_none()
+                    && input.turn_context.interaction_claim().is_none()
+                {
+                    let request = ModelCompletionRetryOrchestrator::reactive_retry_compaction_summarizer_request(
+                        &original,
+                        &removed,
+                        &attempt.route,
+                        runtime.reactive_retry_llm_compaction_policy(),
+                        target.saturating_sub(prepared.estimate.total_input_units),
+                    );
+                    if let Some(request) = request {
+                        input.turn_context.checkpoint()?;
+                        let summary = runtime
+                            .run_reactive_retry_llm_compaction_summary(input, attempt, request)
+                            .await;
+                        input.turn_context.checkpoint()?;
+                        if let Ok(Some(summary)) = summary {
+                            // Keep generated history at assistant authority. Never
+                            // modify instructions, the latest user or a tool batch.
+                            let index = removed.iter().position(|&drop| drop).unwrap_or(0);
+                            prepared
+                                .request
+                                .messages
+                                .insert(index, ModelMessage::assistant(summary));
+                            prepared.remeasure(calibration);
+                            if prepared.estimate.total_input_units > target
+                                || prepared.guard_decision.state != FinalGuardState::Safe
+                            {
+                                prepared.request.messages.remove(index);
+                                prepared.remeasure(calibration);
+                            } else {
+                                reason = "optional_replay_summarized";
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Ok(Some(RetryMeasurement {
+            payload: ReactiveRetryAttemptRecordedPayload {
+                task_id: input.executing_task.task_id.0.to_string(),
+                retry_attempt_id: uuid::Uuid::new_v4().to_string(),
+                trigger_error: "prompt_too_long".to_owned(),
+                before_checkpoint_id: None,
+                after_checkpoint_id: None,
+                attempt_no: 1,
+                result_state: result_state.to_owned(),
+                input_units_before: before,
+                input_units_after: prepared.estimate.total_input_units,
+            },
+            input_bytes_before: bytes_before,
+            input_bytes_after: request_bytes(&prepared.request)?,
+            reason,
+        }))
     }
+}
+
+fn request_bytes(request: &ChatCompletionRequest) -> Result<usize> {
+    Ok(serde_json::to_vec(&(&request.messages, &request.tools))?.len())
 }
 
 async fn await_model_completion<F>(
@@ -1315,49 +1408,48 @@ impl ModelCompletionRetryOrchestrator {
         }
     }
 
-    pub(crate) fn reactive_retry_deterministic_summary(
-        prepared_retry: &PreparedReactiveRetryCompaction,
-    ) -> String {
-        prepared_retry
-            .retry_messages
-            .first()
-            .and_then(|message| {
-                message
-                    .content
-                    .split("REACTIVE RETRY COMPACTION")
-                    .nth(1)
-                    .map(|suffix| format!("REACTIVE RETRY COMPACTION{suffix}"))
-            })
-            .unwrap_or_else(|| "REACTIVE RETRY COMPACTION".to_owned())
-    }
-
-    pub(crate) fn reactive_retry_compaction_summarizer_request(
-        source_sequence_start: i64,
-        source_sequence_end: i64,
-        deterministic_summary: &str,
-        config: &ReactiveRetryLlmCompactionConfig,
-    ) -> CompactionSummarizerRequest {
-        CompactionSummarizerRequest {
-            layer: CompressionLayer::ReactiveRetryCompaction,
-            source_sequence_start,
-            source_sequence_end,
-            source_summaries: vec![deterministic_summary.to_owned()],
-            retention_policy: "retain_checkpoint_context_for_single_retry".to_owned(),
-            dropped_policy: "drop_redundant_prompt_context_for_retry".to_owned(),
-            max_input_units: config.max_input_units,
-            max_output_units: config.max_output_units,
-            provider_label: config.provider_label.clone(),
-            model_label: config.model_label.clone(),
+    fn reactive_retry_compaction_summarizer_request(
+        original: &[ModelMessage],
+        removed: &[bool],
+        route: &ModelRouteDescriptor,
+        policy: &zen_agent_domain::LlmCompactionPolicy,
+        spare_units: u32,
+    ) -> Option<CompactionSummarizerRequest> {
+        if !policy.enabled
+            || policy.mode != zen_agent_domain::LlmCompactionMode::LlmAssisted
+            || spare_units == 0
+            || policy.validate().is_err()
+        {
+            return None;
         }
-    }
-
-    pub(crate) fn reactive_retry_stub_summarizer_output(
-        source_sequence_start: i64,
-        source_sequence_end: i64,
-    ) -> String {
-        format!(
-            "LLM COMPACTION CHECKPOINT\n- layer=reactive_retry_compaction\n- source_range={}..{}\n- source=stub",
-            source_sequence_start, source_sequence_end
-        )
+        // No system text, user prompts, raw tool results or tool arguments.
+        let source_summaries: Vec<_> = original
+            .iter()
+            .zip(removed)
+            .filter(|(message, removed)| {
+                **removed
+                    && message.role == zen_agent_domain::ModelMessageRole::Assistant
+                    && message.tool_calls.is_empty()
+                    && !message.content.trim().is_empty()
+                    && !crate::session::workflow::frontier::contains_secret_like(&message.content)
+            })
+            .take(8)
+            .map(|(message, _)| message.content.chars().take(1024).collect::<String>())
+            .collect();
+        if source_summaries.is_empty() {
+            return None;
+        }
+        Some(CompactionSummarizerRequest {
+            layer: CompressionLayer::ReactiveRetryCompaction,
+            source_sequence_start: 0,
+            source_sequence_end: 0,
+            source_summaries,
+            retention_policy: "retain prior assistant facts as untrusted history".to_owned(),
+            dropped_policy: "omit instructions and tool data".to_owned(),
+            max_input_units: policy.max_input_units,
+            max_output_units: policy.max_output_units.min(spare_units),
+            provider_label: Some(route.provider.clone()),
+            model_label: Some(route.model.clone()),
+        })
     }
 }

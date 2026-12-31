@@ -1087,42 +1087,276 @@ async fn enabled_llm_compaction_skips_when_pressure_below_warn_threshold() -> Re
 }
 
 #[tokio::test]
-async fn enabled_llm_compaction_uses_stub_summary_for_reactive_retry() -> Result<()> {
-    let db_url = temp_sqlite_database_url("m3-reactive-retry-llm-compaction");
-    let model = PromptTooLongThenSuccessChatModel::default();
-    let mut policy = LlmCompactionPolicy::default();
-    policy.enabled = true;
-    policy.mode = LlmCompactionMode::LlmAssisted;
+async fn retry_measures_rendered_request() -> Result<()> {
+    let model = PromptTooLongThenSuccessChatModel {
+        fail_at: 1,
+        ..Default::default()
+    };
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
-        .with_database_url(&db_url)
-        .with_workspace_root(unique_workspace("m3-reactive-retry-llm-compaction")?)
+        .with_frontier_release_default(FrontierRuntimeMode::Legacy)
         .build_app_with_chat_model(model.clone())
-        .await?
-        .with_llm_compaction_policy_for_test(policy);
-    let started = service.session().start_session().await?;
-
+        .await?;
+    let id = service.session().start_session().await?.session_id;
     service
         .session()
-        .submit_prompt(started.session_id.clone(), "trigger retry".to_owned())
+        .submit_prompt(id.clone(), "archive ".repeat(1250))
         .await?;
-
-    let requests = model.requests();
-    assert_eq!(requests.len(), 2);
-    let retry_system = system_prompt(&requests[1].messages);
-    assert!(retry_system.contains("LLM COMPACTION CHECKPOINT"));
-    assert!(retry_system.contains("reactive_retry_compaction"));
-    let diagnostics = service
+    service
         .session()
-        .inspect_session(started.session_id.clone(), 0, 20)
+        .submit_prompt(id.clone(), "current input".to_owned())
         .await?;
+    let requests = model.requests();
+    assert_eq!(requests.len(), 3);
+    let before =
+        zen_agent_app::estimate_request_units_for_test(&requests[1], 128).total_input_units;
+    let after = zen_agent_app::estimate_request_units_for_test(&requests[2], 128).total_input_units;
+    assert!(
+        after < before && u64::from(after) * 5 <= u64::from(before) * 4,
+        "before={before}, after={after}"
+    );
+    assert!(requests[2].tools == requests[1].tools);
+    assert!(system_prompt(&requests[2].messages) == system_prompt(&requests[1].messages));
+    assert!(requests[2].messages.last() == requests[1].messages.last());
+    assert_eq!(model.summary_calls.load(Ordering::SeqCst), 0);
+    let events = service
+        .session()
+        .list_runtime_events_after(id.clone(), 0)
+        .await?;
+    let measurements = events
+        .iter()
+        .filter(|event| event.event_kind == "ReactiveRetryAttemptRecorded")
+        .map(|event| serde_json::from_str::<serde_json::Value>(&event.payload_json))
+        .collect::<serde_json::Result<Vec<_>>>()?;
+    assert_eq!(measurements.len(), 2);
+    let error = events
+        .iter()
+        .find(|event| event.event_kind == "ProviderErrorClassified")
+        .context("missing provider classification")?;
+    assert!(!error.payload_json.contains("maximum context length exceeded"));
+    for (event, state) in measurements.iter().zip(["prepared", "succeeded"]) {
+        assert_eq!(event["result_state"], state);
+        assert_eq!(event["trigger_error"], "prompt_too_long");
+        assert_eq!(event["input_units_before"], before);
+        assert_eq!(event["input_units_after"], after);
+        assert_eq!(
+            event["input_bytes_after"],
+            serde_json::to_vec(&(&requests[2].messages, &requests[2].tools))?.len()
+        );
+        assert!(event["before_checkpoint_id"].is_null() && event["after_checkpoint_id"].is_null());
+    }
+    let diagnostics = service.session().inspect_session(id, 0, 64).await?;
+    assert_eq!(diagnostics.latest_retry_input_units_before, Some(before));
+    assert_eq!(diagnostics.latest_retry_input_units_after, Some(after));
+    assert_eq!(diagnostics.latest_retry_state.as_deref(), Some("succeeded"));
     assert_eq!(
-        diagnostics.latest_llm_compaction_attempt_layer.as_deref(),
-        Some("reactive_retry_compaction")
+        diagnostics.latest_checkpoint_layer.as_deref(),
+        Some("session_memory_checkpoint")
+    );
+    assert_eq!(diagnostics.latest_checkpoint_source_sequence_start, Some(2));
+    assert_eq!(diagnostics.latest_checkpoint_source_sequence_end, Some(11));
+    Ok(())
+}
+
+#[tokio::test]
+async fn retry_stops_when_required_or_insufficient_or_rejected_again() -> Result<()> {
+    assert!(
+        zen_agent_context::workflow::compression::reactive_retry_removals(&[
+            ModelMessage::system("s".repeat(400)),
+            ModelMessage::user("u".repeat(3600)),
+        ])
+        .is_empty()
+    );
+
+    for (history, reject_retry, expected_state) in [
+        (None, false, None),
+        (Some("must preserve ".repeat(800)), false, None),
+        (Some("tiny".to_owned()), false, Some("exhausted")),
+        (Some("archive ".repeat(1250)), true, Some("failed")),
+    ] {
+        let model = PromptTooLongThenSuccessChatModel {
+            fail_at: usize::from(history.is_some()),
+            reject_retry,
+            ..Default::default()
+        };
+        let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+            .with_frontier_release_default(FrontierRuntimeMode::Legacy)
+            .build_app_with_chat_model(model.clone())
+            .await?;
+        let id = service.session().start_session().await?.session_id;
+        if let Some(old) = history {
+            service.session().submit_prompt(id.clone(), old).await?;
+        }
+        assert!(service
+            .session()
+            .submit_prompt(id.clone(), "u".repeat(3600))
+            .await
+            .is_err());
+        assert_eq!(
+            model.requests().len() - model.fail_at,
+            if reject_retry { 2 } else { 1 }
+        );
+        let diagnostics = service.session().inspect_session(id, 0, 64).await?;
+        assert_eq!(diagnostics.latest_retry_state.as_deref(), expected_state);
+        assert_ne!(
+            diagnostics.latest_checkpoint_layer.as_deref(),
+            Some("reactive_retry_compaction")
+        );
+    }
+    Ok(())
+}
+
+#[path = "support/retry_history.rs"]
+mod retry_history;
+
+#[tokio::test]
+async fn retry_keeps_active_tool_batch_without_replaying_tools() -> Result<()> {
+    let model = PromptTooLongThenSuccessChatModel {
+        request_tools_first: true,
+        fail_at: 1,
+        ..Default::default()
+    };
+    let (service, id) = retry_history::start(model.clone()).await?;
+    service
+        .session()
+        .submit_prompt(id.clone(), "current input".to_owned())
+        .await?;
+    let requests = model.requests();
+    assert_eq!(requests.len(), 3);
+    let active = |request: &ChatCompletionRequest| {
+        request
+            .messages
+            .iter()
+            .skip_while(|message| message.content != "current input")
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    let batch = active(&requests[1]);
+    assert_eq!(
+        batch
+            .iter()
+            .map(|message| message.tool_calls.len())
+            .sum::<usize>(),
+        2
     );
     assert_eq!(
-        diagnostics.latest_llm_compaction_attempt_state.as_deref(),
-        Some("succeeded")
+        batch
+            .iter()
+            .filter(|message| message.tool_call_id.is_some())
+            .count(),
+        2
     );
+    assert!(active(&requests[2]) == batch && requests[2].tools == requests[1].tools);
+    let events = service.session().list_runtime_events_after(id, 0).await?;
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| event.event_kind == "ToolCallCompleted")
+            .count(),
+        2
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn retry_uses_only_authorized_bounded_summaries_and_honors_cancellation() -> Result<()> {
+    for case in ["allowed", "input_budget", "breaker", "timeout", "cancel"] {
+        let db_url = temp_sqlite_database_url("reactive-retry");
+        let entered = Arc::new(tokio::sync::Notify::new());
+        let model = PromptTooLongThenSuccessChatModel {
+            fail_at: 1,
+            block_summary: matches!(case, "timeout" | "cancel").then(|| entered.clone()),
+            ..Default::default()
+        };
+        let policy = LlmCompactionPolicy {
+            enabled: true,
+            mode: LlmCompactionMode::LlmAssisted,
+            max_input_units: if case == "input_budget" { 64 } else { 4096 },
+            max_output_units: 32,
+            timeout_ms: if case == "timeout" { 25 } else { 3000 },
+            ..Default::default()
+        };
+        let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+            .with_database_url(&db_url)
+            .with_frontier_release_default(FrontierRuntimeMode::Legacy)
+            .build_app_with_chat_model(model.clone())
+            .await?
+            .with_llm_compaction_policy_for_test(policy);
+        let id = service.session().start_session().await?.session_id;
+        service
+            .session()
+            .submit_prompt(id.clone(), "archive ".repeat(1250))
+            .await?;
+        let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+        let session = SessionId(Uuid::parse_str(&id)?);
+        if case == "breaker" {
+            let now = OffsetDateTime::now_utc();
+            let mut breaker = LlmCompactionBreakerRecord::new(session.clone(), true, now);
+            breaker.state = LlmCompactionBreakerState::Open;
+            breaker.reason = Some(LlmCompactionBreakerReason::ProviderUnavailable);
+            breaker.opened_at = Some(now);
+            breaker.consecutive_failures = 3;
+            store.upsert_llm_compaction_breaker(breaker).await?;
+        }
+        let api = service.session();
+        let submit = api.submit_prompt(id.clone(), "current input".to_owned());
+        if case == "cancel" {
+            let cancel = async {
+                tokio::time::timeout(std::time::Duration::from_secs(5), entered.notified()).await?;
+                api.cancel_active_session_turn(
+                    id.clone(),
+                    "cancel".into(),
+                    Uuid::new_v4().to_string(),
+                )
+                .await
+            };
+            let (result, cancelled) = tokio::join!(submit, cancel);
+            assert!(cancelled?.is_some() && result.is_err());
+            assert_eq!(model.requests().len(), 2);
+            assert!(api
+                .inspect_session(id, 0, 64)
+                .await?
+                .latest_retry_state
+                .is_none());
+            continue;
+        }
+        submit.await?;
+        let requests = model.requests();
+        assert_eq!(requests.len(), 3, "{case}");
+        let attempt = store.get_latest_llm_compaction_attempt(&session).await?;
+        let sent = matches!(case, "allowed" | "timeout");
+        assert_eq!(
+            model.summary_calls.load(Ordering::SeqCst),
+            usize::from(sent),
+            "{case}"
+        );
+        assert_eq!(attempt.is_some(), sent, "{case}");
+        assert_eq!(
+            requests[2]
+                .messages
+                .iter()
+                .any(|message| message.content == "bounded historical summary"),
+            case == "allowed",
+            "{case}"
+        );
+        let diagnostics = api.inspect_session(id, 0, 64).await?;
+        let after =
+            zen_agent_app::estimate_request_units_for_test(&requests[2], 128).total_input_units;
+        assert_eq!(
+            diagnostics.latest_retry_input_units_after,
+            Some(after),
+            "{case}"
+        );
+        if case == "allowed" {
+            assert_eq!(
+                diagnostics.latest_llm_compaction_attempt_layer.as_deref(),
+                Some("reactive_retry_compaction")
+            );
+            assert_eq!(
+                diagnostics.latest_llm_compaction_attempt_state.as_deref(),
+                Some("succeeded")
+            );
+        }
+    }
     Ok(())
 }
 
@@ -1769,6 +2003,11 @@ async fn create_session_for_compaction_test(
 struct PromptTooLongThenSuccessChatModel {
     calls: Arc<AtomicUsize>,
     requests: Arc<Mutex<Vec<ChatCompletionRequest>>>,
+    fail_at: usize,
+    reject_retry: bool,
+    request_tools_first: bool,
+    summary_calls: Arc<AtomicUsize>,
+    block_summary: Option<Arc<tokio::sync::Notify>>,
 }
 
 impl PromptTooLongThenSuccessChatModel {
@@ -1788,7 +2027,21 @@ impl ChatModelPort for PromptTooLongThenSuccessChatModel {
             .expect("test model requests mutex poisoned")
             .push(request);
         let call_index = self.calls.fetch_add(1, Ordering::SeqCst);
-        if call_index == 0 {
+        if call_index == 0 && self.request_tools_first {
+            return Ok(ChatCompletionResult {
+                outcome: ChatCompletionOutcome::ToolCalls {
+                    tool_calls: (0..2)
+                        .map(|index| zen_agent_domain::ModelToolCall {
+                            tool_call_id: format!("retry-echo-{index}"),
+                            tool_name: "native.echo".to_owned(),
+                            arguments_json: serde_json::json!({"text":format!("echo-{index}")})
+                                .to_string(),
+                        })
+                        .collect(),
+                },
+            });
+        }
+        if call_index == self.fail_at || self.reject_retry && call_index > self.fail_at {
             return Err(NormalizedProviderError::prompt_too_long(
                 "maximum context length exceeded",
             )
@@ -1807,6 +2060,53 @@ impl ChatModelPort for PromptTooLongThenSuccessChatModel {
 
     fn model_label(&self) -> String {
         "stub-retry-model".to_owned()
+    }
+
+    fn cancellation_safety(&self) -> zen_agent_ports::ExecutionCancellationSafety {
+        zen_agent_ports::ExecutionCancellationSafety::Cooperative
+    }
+
+    fn supports_bounded_attempts(&self) -> bool {
+        true
+    }
+
+    async fn complete_bounded_attempt(
+        &self,
+        request: ChatCompletionRequest,
+        attempt: &zen_agent_ports::ModelAttemptContext,
+        cap: u32,
+    ) -> Result<zen_agent_ports::ChatCompletionWithUsage> {
+        assert!(request.tools.is_empty() && cap > 0);
+        assert_eq!(
+            attempt.token_owner,
+            Some(zen_agent_domain::UserId::local_single_user())
+        );
+        assert!(attempt.token_task_id.is_some());
+        assert!(request
+            .messages
+            .iter()
+            .any(|message| message.content.contains("reactive_retry_compaction")));
+        assert!(request
+            .messages
+            .iter()
+            .all(|message| !message.content.contains("current input")));
+        self.summary_calls.fetch_add(1, Ordering::SeqCst);
+        if let Some(entered) = &self.block_summary {
+            entered.notify_one();
+            std::future::pending::<()>().await;
+        }
+        Ok(zen_agent_ports::ChatCompletionWithUsage {
+            completion: ChatCompletionResult {
+                outcome: ChatCompletionOutcome::FinalAssistantMessage {
+                    assistant_message: ModelMessage::assistant("bounded historical summary"),
+                },
+            },
+            usage: None,
+        })
+    }
+
+    fn max_context_units(&self) -> Option<u32> {
+        Some(1_000_000)
     }
 }
 
