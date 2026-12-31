@@ -1073,23 +1073,24 @@ impl ToolService {
                     {
                         return Err(anyhow!("approval.opaque_shell_reuse_forbidden"));
                     }
-                    let outcome = Box::pin(self.execute_allowed_tool_request(
-                        turn_context,
-                        session,
-                        executing_task,
-                        tool_prompt,
-                        zen_agent_domain::PolicyDecision {
-                            outcome: PolicyDecisionOutcome::Allow,
-                            ..policy_decision
-                        },
-                        next_sequence_no,
-                        None,
-                        Some(continuation),
-                        None,
-                        None,
-                        None,
-                    ))
-                    .await?;
+                    let outcome = self
+                        .execute_allowed_tool_request(
+                            turn_context,
+                            session,
+                            executing_task,
+                            tool_prompt,
+                            zen_agent_domain::PolicyDecision {
+                                outcome: PolicyDecisionOutcome::Allow,
+                                ..policy_decision
+                            },
+                            next_sequence_no,
+                            None,
+                            Some(continuation),
+                            None,
+                            None,
+                            None,
+                        )
+                        .await?;
                     Ok(self.tool_execution_result_to_call_outcome(outcome))
                 }
                 crate::app::scoped_approval_handoff::ScopedApprovalAdmission::Waiting(snapshot) => {

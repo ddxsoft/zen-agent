@@ -445,7 +445,7 @@ impl ToolService {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(crate) async fn execute_allowed_tool_request(
+    async fn dispatch_allowed_tool(
         &self,
         turn_context: Option<TurnExecutionContext>,
         session: zen_agent_domain::SessionRecord,

@@ -27,6 +27,38 @@ use crate::{
 use super::super::ToolService;
 
 impl ToolService {
+    // The dispatcher future includes every backend branch. Construct and pin
+    // it here so each admission branch retains only a pointer across await.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn execute_allowed_tool_request(
+        &self,
+        turn_context: Option<TurnExecutionContext>,
+        session: zen_agent_domain::SessionRecord,
+        executing_task: zen_agent_domain::TaskRecord,
+        tool_prompt: ParsedToolPrompt,
+        policy_decision: zen_agent_domain::PolicyDecision,
+        sequence_start: i64,
+        mcp_mutation_audit: Option<super::McpMutationExecutionAuditContext>,
+        scoped_process_continuation: Option<super::PreparedSandboxContinuation>,
+        web_approval_binding: Option<crate::retrieval::admission::WebApprovalBinding>,
+        sealed_binding: Option<zen_agent_domain::SealedToolBinding>,
+        web_research: Option<crate::retrieval::research_dispatch::PreparedWebResearchCall>,
+    ) -> impl Future<Output = Result<RegisteredToolExecutionResult>> + Send + '_ {
+        Box::pin(self.dispatch_allowed_tool(
+            turn_context,
+            session,
+            executing_task,
+            tool_prompt,
+            policy_decision,
+            sequence_start,
+            mcp_mutation_audit,
+            scoped_process_continuation,
+            web_approval_binding,
+            sealed_binding,
+            web_research,
+        ))
+    }
+
     pub(crate) async fn execute_model_requested_tool_call(
         &self,
         input: ExecuteToolCallInput,
