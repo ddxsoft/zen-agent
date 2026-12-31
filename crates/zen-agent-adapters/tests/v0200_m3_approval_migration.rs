@@ -23,7 +23,7 @@ fn sibling(path: &Path, suffix: &str) -> PathBuf {
     PathBuf::from(format!("{}{}", path.display(), suffix))
 }
 
-async fn write_fixture(path: &Path) -> Result<()> {
+async fn write_unowned_fixture(path: &Path) -> Result<()> {
     let options = SqliteConnectOptions::from_str(&sqlite_url(path))?.create_if_missing(true);
     let pool = SqlitePoolOptions::new()
         .max_connections(1)
@@ -33,6 +33,33 @@ async fn write_fixture(path: &Path) -> Result<()> {
         sqlx::query(statement).execute(&pool).await?;
     }
     pool.close().await;
+    Ok(())
+}
+
+async fn write_fixture(path: &Path) -> Result<()> {
+    write_unowned_fixture(path).await?;
+    // Personal startup prepares legacy session ownership before fencing approvals.
+    let prepared = SqliteRuntimeStateStore::prepare_session_ownership(path, true).await?;
+    assert_eq!(prepared, 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn team_preflight_rejects_an_unowned_legacy_session_without_modifying_it() -> Result<()> {
+    let temp = TempDir::new()?;
+    let path = temp.path().join("unowned.sqlite3");
+    write_unowned_fixture(&path).await?;
+    let original = file_hash(&path)?;
+    let report = SqliteRuntimeStateStore::inspect_team_open_gate(&path).await?;
+    let denial = report.require_ready().unwrap_err();
+    assert!(denial.to_string().contains("team.migration_required"));
+    assert_eq!(file_hash(&path)?, original);
+
+    let error = SqliteRuntimeStateStore::prepare_session_ownership(&path, false)
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("team.migration_required"));
+    assert_eq!(file_hash(&path)?, original);
     Ok(())
 }
 

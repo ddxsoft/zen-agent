@@ -15,7 +15,7 @@ use zen_agent_domain::{
     GrantCoverageRequest, GrantScope, GrantScopeInput, McpApprovalBindingDigest,
     McpApprovalConsumeOutcome, MountAccess, MountRule, NetworkMode, RememberedApprovalDecision,
     ResourceBinding, ResourceIdentity, ResourceLimits, RiskClass, ScopedApprovalRequestId,
-    ScopedApprovalRequestRecord, SecurityDigest, SessionId, TaskId,
+    ScopedApprovalRequestRecord, SecurityDigest, SessionId, TaskId, UserId,
 };
 use zen_agent_ports::{
     AdvanceExecutionCommand, AdvanceExecutionOutcome, ApprovalAuthorityStorePort, ApprovalDecision,
@@ -882,8 +882,9 @@ async fn legacy_authority_paths_fail_closed_when_v0200_epoch_is_active() -> Resu
     let pool = raw_pool(&url).await?;
     let session_id = SessionId(uuid::Uuid::new_v4());
     let task_id = TaskId(uuid::Uuid::new_v4());
-    sqlx::query("INSERT INTO sessions(session_id, workspace_id, lifecycle_state, created_at, updated_at) VALUES (?, 'workspace-1', 'IDLE', ?, ?)")
+    sqlx::query("INSERT INTO sessions(session_id, owner_id, workspace_id, lifecycle_state, created_at, updated_at) VALUES (?, ?, 'workspace-1', 'IDLE', ?, ?)")
         .bind(session_id.0.to_string())
+        .bind(UserId::local_single_user().0.to_string())
         .bind("1970-01-01T00:00:00Z")
         .bind("1970-01-01T00:00:00Z")
         .execute(&pool)
@@ -1051,8 +1052,9 @@ async fn legacy_metadata_footprints_never_reactivate_legacy_authority() -> Resul
         let pool = raw_pool(&url).await?;
         let session_id = SessionId(uuid::Uuid::new_v4());
         let task_id = TaskId(uuid::Uuid::new_v4());
-        sqlx::query("INSERT INTO sessions(session_id, workspace_id, lifecycle_state, created_at, updated_at) VALUES (?, 'workspace-1', 'IDLE', '1970-01-01T00:00:00Z', '1970-01-01T00:00:00Z')")
+        sqlx::query("INSERT INTO sessions(session_id, owner_id, workspace_id, lifecycle_state, created_at, updated_at) VALUES (?, ?, 'workspace-1', 'IDLE', '1970-01-01T00:00:00Z', '1970-01-01T00:00:00Z')")
             .bind(session_id.0.to_string())
+            .bind(UserId::local_single_user().0.to_string())
             .execute(&pool)
             .await?;
         sqlx::query("INSERT INTO tasks(task_id, session_id, workspace_id, input_text, lifecycle_state, created_at, updated_at) VALUES (?, ?, 'workspace-1', 'test', 'WAITING_APPROVAL', '1970-01-01T00:00:00Z', '1970-01-01T00:00:00Z')")
@@ -1863,7 +1865,9 @@ async fn schema_is_separate_fenced_and_uses_exact_tables_and_pragmas() -> Result
             "execution_intents_v1",
             "legacy_remembered_approval_audit_v1",
             "pending_output_bindings_v1",
+            "program_runs_v1",
             "scoped_approval_requests_v1",
+            "scoped_process_continuations_v1",
         ]
     );
     for (table, expected) in [
@@ -1873,7 +1877,7 @@ async fn schema_is_separate_fenced_and_uses_exact_tables_and_pragmas() -> Result
         ),
         (
             "scoped_approval_requests_v1",
-            "request_id requested_execution_id task_id session_id turn_id tool_call_id origin operator_routing_identity tool_name tool_descriptor_digest risk_classes_json reason_codes_json redacted_summary_json backend_kind execution_plan_digest candidate_grant_scope_digest candidate_grant_scope_json requested_scope legal_scopes_json effective_scope policy_revision lifecycle_state expires_at decision_actor decision_note created_at updated_at approver_route target_project_id owner_id project_id",
+            "request_id requested_execution_id task_id session_id turn_id tool_call_id origin operator_routing_identity tool_name tool_descriptor_digest risk_classes_json reason_codes_json redacted_summary_json backend_kind execution_plan_digest candidate_grant_scope_digest candidate_grant_scope_json requested_scope legal_scopes_json effective_scope policy_revision lifecycle_state expires_at decision_actor decision_note created_at updated_at trust_binding_json approver_route target_project_id owner_id project_id",
         ),
         (
             "approval_grants_v1",
@@ -1906,6 +1910,14 @@ async fn schema_is_separate_fenced_and_uses_exact_tables_and_pragmas() -> Result
         (
             "pending_output_bindings_v1",
             "request_id workspace_id workspace_root session_id task_id process_tool_call_id provider_tool_call_id completion_mode source_execution_id candidate_digest opaque_locator service_root_authority_digest backend_generation max_entries max_total_bytes evidence_digest expires_at",
+        ),
+        (
+            "program_runs_v1",
+            "run_id workspace_id session_id task_id program_id registry_digest subcommand classification argv_json argv_digest intent_id recovery_of state outcome exit_code elapsed_ms link_json handle_id artifact_refs_json started_at finished_at",
+        ),
+        (
+            "scoped_process_continuations_v1",
+            "request_id session_id turn_id continuation_json created_at",
         ),
     ] {
         let rows = sqlx::query(&format!("PRAGMA table_info({table})"))
@@ -1955,7 +1967,10 @@ async fn schema_is_separate_fenced_and_uses_exact_tables_and_pragmas() -> Result
         .bind(request_id).fetch_one(&pool).await?;
     assert_eq!(row.get::<String, _>("approver_route"), "self");
     for column in ["target_project_id", "owner_id", "project_id"] {
-        assert!(row.get::<Option<String>, _>(column).is_none(), "unbound {column} must not be guessed");
+        assert!(
+            row.get::<Option<String>, _>(column).is_none(),
+            "unbound {column} must not be guessed"
+        );
     }
     for update in [
         "UPDATE scoped_approval_requests_v1 SET approver_route='project_maintainer' WHERE request_id=?",
