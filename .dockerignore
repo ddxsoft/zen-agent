@@ -13,6 +13,11 @@ examples/*
 !examples/document-delivery/
 examples/document-delivery/*
 !examples/document-delivery/report.schema.json
+!examples/skills/
+examples/skills/*
+!examples/skills/web-research/
+examples/skills/web-research/*
+!examples/skills/web-research/SKILL.md
 !packaging/
 packaging/*
 !packaging/service/
