@@ -1,14 +1,20 @@
+#[cfg(unix)]
 use std::net::TcpListener;
 use std::path::PathBuf;
+#[cfg(unix)]
 use std::sync::Mutex;
 
 use zen_agent_cli::daemon::{
-    daemon_status, daemon_stop, ensure_local_personal_daemon, is_local_loopback_endpoint,
-    DaemonEnsureOutcome,
+    ensure_local_personal_daemon, is_local_loopback_endpoint, pid_file_path, DaemonEnsureOutcome,
 };
 
+#[cfg(unix)]
+use zen_agent_cli::daemon::{daemon_status, daemon_stop};
+
+#[cfg(unix)]
 static ENV_LOCK: Mutex<()> = Mutex::new(());
 
+#[cfg(unix)]
 fn free_loopback_port() -> u16 {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind ephemeral port");
     listener.local_addr().unwrap().port()
@@ -100,7 +106,29 @@ if len(sys.argv) >= 2 and sys.argv[1] == "serve":
     let started_pid = match outcome {
         DaemonEnsureOutcome::Started(rec) => {
             assert_eq!(rec.endpoint, endpoint);
+            assert_eq!(rec.profile_dir, profile_dir.canonicalize().unwrap());
             assert!(rec.log_path.is_file());
+            #[cfg(target_os = "macos")]
+            {
+                use zen_agent_cli::daemon::process_matches_record;
+
+                let ticks = rec.process_start_ticks.expect("record macOS process start");
+                assert!(process_matches_record(&rec));
+                let mut stale = rec.clone();
+                stale.process_start_ticks = None;
+                assert!(!process_matches_record(&stale));
+                stale.process_start_ticks = Some(ticks + 1);
+                assert!(!process_matches_record(&stale));
+                stale.process_start_ticks = Some(ticks);
+                stale.binary_name = Some("unrelated".to_owned());
+                assert!(!process_matches_record(&stale));
+                stale = rec.clone();
+                stale.profile_dir.push("unrelated");
+                assert!(!process_matches_record(&stale));
+                stale = rec.clone();
+                stale.endpoint = "http://127.0.0.1:1".to_owned();
+                assert!(!process_matches_record(&stale));
+            }
             rec.pid
         }
         other => panic!("expected Started, got {other:?}"),
@@ -116,6 +144,15 @@ if len(sys.argv) >= 2 and sys.argv[1] == "serve":
     assert!(status.running);
     assert!(status.endpoint_reachable);
     assert_eq!(status.pid, Some(started_pid));
+
+    // A copy of the profile must not own or stop the original process.
+    let copy = temp.path().join("copy");
+    std::fs::create_dir(&copy).unwrap();
+    std::fs::copy(pid_file_path(&profile_dir), pid_file_path(&copy)).unwrap();
+    assert_eq!(daemon_status(&endpoint, Some(&copy)).pid, None);
+    let message = daemon_stop(Some(&copy)).unwrap();
+    assert!(message.contains("no managed"), "{message}");
+    assert!(daemon_status(&endpoint, Some(&profile_dir)).running);
 
     // Graceful stop terminates process and cleans up PID file
     let stop_msg = daemon_stop(Some(&profile_dir)).unwrap();
@@ -171,10 +208,59 @@ fn chat_repl_parses_model_and_profile_quick_switch_commands() {
     );
 }
 
+#[test]
+fn pid_records_are_bound_to_the_original_profile_directory() {
+    use zen_agent_cli::daemon::{read_pid_record, PersonalDaemonPidRecord};
+
+    let temp = tempfile::tempdir().unwrap();
+    let original = temp.path().join("original");
+    let copy = temp.path().join("copy");
+    std::fs::create_dir(&original).unwrap();
+    std::fs::create_dir(&copy).unwrap();
+    let mut record = PersonalDaemonPidRecord {
+        pid: std::process::id(),
+        endpoint: "http://127.0.0.1:50051".to_owned(),
+        profile_dir: original.canonicalize().unwrap(),
+        log_path: original.join("zen-personal.log"),
+        started_at: "2026-11-28T00:00:00Z".to_owned(),
+        process_start_ticks: Some(123),
+        binary_name: Some("zen-personal".to_owned()),
+    };
+    let write = |dir: &std::path::Path, rec: &PersonalDaemonPidRecord| {
+        std::fs::write(pid_file_path(dir), serde_json::to_vec(rec).unwrap()).unwrap()
+    };
+    write(&original, &record);
+    assert_eq!(
+        read_pid_record(&copy.join("../original")),
+        Some(record.clone())
+    );
+    write(&copy, &record);
+    assert!(read_pid_record(&copy).is_none());
+    record.profile_dir = PathBuf::from(".");
+    write(&copy, &record);
+    assert!(read_pid_record(&copy).is_none());
+}
+
+#[test]
+fn daemon_identity_never_accepts_the_calling_process() {
+    use zen_agent_cli::daemon::{process_matches_record, PersonalDaemonPidRecord};
+
+    let record = PersonalDaemonPidRecord {
+        pid: std::process::id(),
+        endpoint: "http://127.0.0.1:50051".to_owned(),
+        profile_dir: PathBuf::from(".zen-agent"),
+        log_path: PathBuf::from(".zen-agent/zen-personal.log"),
+        started_at: "2026-11-28T00:00:00Z".to_owned(),
+        process_start_ticks: Some(u64::MAX),
+        binary_name: Some("zen-personal".to_owned()),
+    };
+    assert!(!process_matches_record(&record));
+}
+
 #[cfg(unix)]
 #[test]
 fn daemon_stop_refuses_pid_1_and_reused_unrelated_pid_without_signaling() {
-    use zen_agent_cli::daemon::{pid_file_path, PersonalDaemonPidRecord};
+    use zen_agent_cli::daemon::PersonalDaemonPidRecord;
 
     let temp = tempfile::tempdir().unwrap();
     let profile_dir = temp.path().join(".zen-agent");

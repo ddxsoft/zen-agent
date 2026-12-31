@@ -11,9 +11,15 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use anyhow::{anyhow, bail, Context, Result};
+#[cfg(unix)]
+use anyhow::anyhow;
+use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
+
+#[cfg(any(test, target_os = "macos"))]
+#[path = "daemon_macos.rs"]
+mod macos;
 
 const PID_FILE_NAME: &str = "zen-personal.pid";
 const LOCK_FILE_NAME: &str = "zen-personal.lock";
@@ -63,7 +69,10 @@ pub fn parse_loopback_socket_addr(endpoint: &str) -> Option<SocketAddr> {
     if trimmed.is_empty() || trimmed.contains(['@', '?', '#']) {
         return None;
     }
-    let rest = if trimmed.len() >= 7 && trimmed[..7].eq_ignore_ascii_case("http://") {
+    let rest = if trimmed
+        .get(..7)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("http://"))
+    {
         &trimmed[7..]
     } else if trimmed.contains("://") {
         return None;
@@ -149,7 +158,12 @@ pub fn log_file_path(profile_dir: &Path) -> PathBuf {
 
 pub fn read_pid_record(profile_dir: &Path) -> Option<PersonalDaemonPidRecord> {
     let raw = fs::read_to_string(pid_file_path(profile_dir)).ok()?;
-    serde_json::from_str(&raw).ok()
+    let record: PersonalDaemonPidRecord = serde_json::from_str(&raw).ok()?;
+    // A copied profile must never authorize stopping the original daemon.
+    // Resolve only the caller's path. Never follow a path supplied by a PID file.
+    let canonical = fs::canonicalize(profile_dir).ok()?;
+    let absolute = std::path::absolute(profile_dir).ok()?;
+    (record.profile_dir == canonical || record.profile_dir == absolute).then_some(record)
 }
 
 #[cfg(unix)]
@@ -181,7 +195,10 @@ fn read_process_start_ticks(pid: u32) -> Option<u64> {
     after_comm.split_whitespace().nth(19)?.parse::<u64>().ok()
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "macos")]
+use macos::read_process_start_ticks;
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 fn read_process_start_ticks(_pid: u32) -> Option<u64> {
     None
 }
@@ -213,23 +230,28 @@ fn process_cmdline_matches(pid: u32, expected_binary: Option<&str>) -> bool {
     has_serve && has_binary
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 fn process_cmdline_matches(_pid: u32, _expected_binary: Option<&str>) -> bool {
     true
 }
 
 pub fn process_matches_record(record: &PersonalDaemonPidRecord) -> bool {
-    if record.pid <= 1 || !process_is_alive(record.pid) {
+    if record.pid <= 1 || record.pid == std::process::id() || !process_is_alive(record.pid) {
         return false;
     }
-    if let Some(expected_ticks) = record.process_start_ticks {
-        if let Some(actual_ticks) = read_process_start_ticks(record.pid) {
-            if actual_ticks != expected_ticks {
+    #[cfg(target_os = "macos")]
+    {
+        macos::matches(record)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        if let Some(expected_ticks) = record.process_start_ticks {
+            if read_process_start_ticks(record.pid) != Some(expected_ticks) {
                 return false;
             }
         }
+        process_cmdline_matches(record.pid, record.binary_name.as_deref())
     }
-    process_cmdline_matches(record.pid, record.binary_name.as_deref())
 }
 
 pub fn process_is_alive(pid: u32) -> bool {
@@ -395,6 +417,8 @@ pub fn ensure_local_personal_daemon(
         }
     }
 
+    // Use the same absolute path in argv and in the PID record, including for aliases.
+    let resolved_profile_dir = fs::canonicalize(&resolved_profile_dir)?;
     let log_path = log_file_path(&resolved_profile_dir);
     let log_file = OpenOptions::new()
         .create(true)
@@ -461,6 +485,12 @@ pub fn ensure_local_personal_daemon(
                 process_start_ticks: read_process_start_ticks(pid),
                 binary_name,
             };
+            #[cfg(target_os = "macos")]
+            if !process_matches_record(&record) {
+                let _ = child.kill();
+                let _ = child.wait();
+                bail!("could not verify the new local zen-personal daemon's identity");
+            }
             let tmp = resolved_profile_dir.join(format!("{PID_FILE_NAME}.tmp"));
             fs::write(&tmp, serde_json::to_vec_pretty(&record)?)?;
             fs::rename(&tmp, pid_file_path(&resolved_profile_dir))?;
