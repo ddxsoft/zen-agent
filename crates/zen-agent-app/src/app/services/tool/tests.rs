@@ -333,7 +333,9 @@ fn tool_domain_eliminates_runtime_architecture_pass_throughs_and_direct_wires_ru
     }
 
     let runtime = std::fs::read_to_string(manifest_dir.join("src/app/runtime.rs"))
-        .expect("read app/runtime.rs");
+        .expect("read app/runtime.rs")
+        .split_whitespace()
+        .collect::<String>();
     for expected in [
         ".tool_service().list_registered_tools(",
         ".tool_service().list_visible_tools_for_model()",

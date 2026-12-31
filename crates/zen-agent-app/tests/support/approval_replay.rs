@@ -1,0 +1,672 @@
+use anyhow::Result;
+use async_trait::async_trait;
+use std::{
+    path::Path,
+    sync::{
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+        Arc, Mutex,
+    },
+};
+use time::OffsetDateTime;
+use uuid::Uuid;
+use zen_agent_adapters::{
+    migrate_approval_authority_v0200, FilesystemSkillCatalog, KnowledgeBackendRegistration,
+    SqliteRuntimeStateStore, StaticKnowledgeBackendRegistry,
+};
+use zen_agent_app::{
+    workspace::WorkspaceService, KnowledgeCoordinator, KnowledgeHitPolicy,
+    KnowledgeHitPolicyDecision, KnowledgeTrustTier, RespondApprovalOptions, RuntimeBuilder,
+    RuntimeKnowledgeDeps, SubmitPromptInput, TrustedIngressContext,
+};
+use zen_agent_domain::*;
+use zen_agent_ports::*;
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Resume {
+    Ordinary,
+    Interaction,
+    Restart,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Change {
+    None,
+    SkillReplaced,
+    EarlierSkillInvalid,
+    CurrentSkillInvalid,
+    BackendUnavailable,
+    SourceRebound,
+    CallMismatch,
+}
+
+#[derive(Clone)]
+struct Model {
+    mode: Resume,
+    requests: Arc<Mutex<Vec<ChatCompletionRequest>>>,
+}
+
+fn call(id: &str, name: &str, args: &str) -> ModelToolCall {
+    ModelToolCall {
+        tool_call_id: id.into(),
+        tool_name: name.into(),
+        arguments_json: args.into(),
+    }
+}
+
+fn question() -> ModelToolCall {
+    call(
+        "question",
+        "ask_user_question",
+        r#"{"question":"Choose a format"}"#,
+    )
+}
+
+fn batch() -> Vec<ModelToolCall> {
+    vec![
+        call(
+            "write",
+            "native.fs.write",
+            r#"{"path":"fixture.txt","content":"synthetic"}"#,
+        ),
+        call("approved", "native.shell.run", r#"{"command":"echo ok"}"#),
+        call(
+            "later",
+            "native.fs.write",
+            r#"{"path":"later.txt","content":"skipped"}"#,
+        ),
+    ]
+}
+
+#[async_trait]
+impl ChatModelPort for Model {
+    fn max_context_units(&self) -> Option<u32> {
+        Some(100_000)
+    }
+
+    fn supports_bounded_attempts(&self) -> bool {
+        true
+    }
+
+    async fn complete(&self, _: ChatCompletionRequest) -> Result<ChatCompletionResult> {
+        anyhow::bail!("Team expected a bounded attempt")
+    }
+
+    async fn complete_bounded_attempt(
+        &self,
+        request: ChatCompletionRequest,
+        _: &ModelAttemptContext,
+        _: u32,
+    ) -> Result<ChatCompletionWithUsage> {
+        let mut requests = self.requests.lock().unwrap();
+        requests.push(request);
+        let interaction = self.mode == Resume::Interaction;
+        let outcome = if interaction && requests.len() == 1 {
+            ChatCompletionOutcome::ToolCalls {
+                tool_calls: vec![question()],
+            }
+        } else if requests.len() == 1 + usize::from(interaction) {
+            ChatCompletionOutcome::ToolCalls {
+                tool_calls: batch(),
+            }
+        } else {
+            ChatCompletionOutcome::FinalAssistantMessage {
+                assistant_message: ModelMessage::assistant("done"),
+            }
+        };
+        Ok(ChatCompletionWithUsage {
+            completion: ChatCompletionResult { outcome },
+            usage: Some(NormalizedProviderUsage {
+                input_tokens: Some(10),
+                output_tokens: Some(2),
+                total_tokens: Some(12),
+            }),
+        })
+    }
+}
+
+#[derive(Default)]
+struct Container {
+    short_output: bool,
+    calls: Mutex<Vec<String>>,
+}
+
+#[async_trait]
+impl SessionContainerPort for Container {
+    async fn measure_workspace(&self, _: &SessionContainerSpec) -> Result<u64> {
+        Ok(0)
+    }
+    fn execution_identity(&self) -> Option<String> {
+        Some("replay-fixture".into())
+    }
+    async fn ensure_running(&self, _: &SessionContainerSpec) -> Result<()> {
+        Ok(())
+    }
+    async fn stop(&self, _: &SessionContainerSpec) -> Result<()> {
+        Ok(())
+    }
+    async fn reconcile(&self, _: &SessionContainerSpec) -> Result<SessionContainerObservation> {
+        Ok(SessionContainerObservation::Stopped)
+    }
+
+    async fn exec(
+        &self,
+        _: &SessionContainerSpec,
+        command: SessionCommand,
+    ) -> Result<SessionCommandOutput> {
+        let request: ToolExecutionRequest = serde_json::from_slice(&command.stdin)?;
+        self.calls.lock().unwrap().push(request.tool_name.clone());
+        let output = match request.tool_name.as_str() {
+            "native.fs.write" => {
+                r#"{"path":"fixture.txt","bytes_written":9,"status":"WROTE_ONCE"}"#.to_owned()
+            }
+            "native.shell.run" => serde_json::json!({
+                "exit_code": 0,
+                "stdout": if self.short_output {
+                    "APPROVED_ONCE\n".to_owned()
+                } else {
+                    format!("APPROVED_ONCE\n{}", "ordinary output line\n".repeat(80))
+                },
+                "stderr": "",
+                "timed_out": false,
+            })
+            .to_string(),
+            _ => anyhow::bail!("unexpected container operation"),
+        };
+        Ok(SessionCommandOutput {
+            exit_code: 0,
+            stderr: vec![],
+            stdout: serde_json::to_vec(&ToolExecutionResult::succeeded(output))?,
+        })
+    }
+}
+
+#[derive(Default)]
+struct Knowledge {
+    queries: AtomicUsize,
+    unavailable: AtomicBool,
+    refreshed: AtomicBool,
+}
+
+impl KnowledgeHitPolicy for Knowledge {
+    fn evaluate(
+        &self,
+        _: &KnowledgeBackendDescriptor,
+        _: &KnowledgeHit,
+    ) -> KnowledgeHitPolicyDecision {
+        KnowledgeHitPolicyDecision::Allow {
+            trust_tier: KnowledgeTrustTier::Trusted,
+        }
+    }
+}
+
+#[async_trait]
+impl KnowledgeRetrieverPort for Knowledge {
+    fn supports_source_scope(&self) -> bool {
+        true
+    }
+
+    async fn capabilities(&self) -> Result<KnowledgeBackendCapabilities> {
+        KnowledgeBackendCapabilities::new(
+            true, false, false, true, true, true, true, 4096, 10, 10, 65536,
+        )
+    }
+
+    async fn search(&self, query: KnowledgeQuery) -> Result<KnowledgeSearchResult> {
+        assert_eq!(query.source_ids.len(), 1);
+        self.queries.fetch_add(1, Ordering::SeqCst);
+        anyhow::ensure!(
+            !self.unavailable.load(Ordering::SeqCst),
+            "fixture retrieval failed"
+        );
+        let excerpt = match query.source_ids[0].as_str() {
+            "guide" if self.refreshed.load(Ordering::SeqCst) => "KNOWLEDGE_REFRESHED",
+            "guide" => "KNOWLEDGE_FIRST",
+            "current" => "KNOWLEDGE_CURRENT",
+            _ => anyhow::bail!("unexpected project source"),
+        };
+        KnowledgeSearchResult::new(
+            vec![KnowledgeHit {
+                citation: KnowledgeCitation {
+                    reference: KnowledgeReference {
+                        backend_id: KnowledgeBackendId::new("docs")?,
+                        source_id: query.source_ids[0].clone(),
+                        document_id: KnowledgeDocumentId::new("setup")?,
+                        chunk_id: None,
+                        uri: None,
+                        content_digest: None,
+                    },
+                    title: KnowledgeTitle::new("Project guide")?,
+                },
+                excerpt: KnowledgeExcerpt::new(excerpt)?,
+                relevance: KnowledgeRelevance::new(1, Some(900))?,
+                freshness: KnowledgeFreshness { updated_at: None },
+                metadata: KnowledgeMetadata::empty(),
+            }],
+            KnowledgeSearchDiagnostics {
+                backend_request_id: None,
+                state: KnowledgeSearchState::Ready,
+                reason_code: KnowledgeReasonCode::SearchReady,
+                message: None,
+                candidate_count: 1,
+                returned_count: 1,
+                truncated: false,
+            },
+        )
+    }
+    async fn fetch(&self, _: KnowledgeReference) -> Result<Option<KnowledgeDocument>> {
+        Ok(None)
+    }
+}
+
+async fn knowledge_deps(knowledge: Arc<Knowledge>) -> Result<RuntimeKnowledgeDeps> {
+    let id = KnowledgeBackendId::new("docs")?;
+    let descriptor = KnowledgeBackendDescriptor::new(
+        id.clone(),
+        KnowledgeTitle::new("Documents")?,
+        KnowledgeAdapterKind::new("test")?,
+        KnowledgeBackendPolicy {
+            enabled: true,
+            required: true,
+            prompt_retrieval: KnowledgePromptRetrievalPolicy::Automatic,
+        },
+        KnowledgeBackendLocation::Endpoint(KnowledgeUri::new("https://docs.example")?),
+        KnowledgeBackendSourceScope::Workspace,
+        Vec::new(),
+        None,
+        KnowledgeBackendAccessPolicy {
+            allow_network: false,
+            allow_local_process: false,
+        },
+        knowledge.capabilities().await?,
+    )?;
+    let registry = Arc::new(StaticKnowledgeBackendRegistry::new(
+        vec![KnowledgeBackendRegistration {
+            descriptor,
+            retriever: knowledge.clone(),
+        }],
+        Vec::new(),
+    ));
+    let coordinator = Arc::new(KnowledgeCoordinator::new(registry.clone(), knowledge));
+    RuntimeKnowledgeDeps::new(registry, coordinator, vec![id])
+}
+
+async fn seed_policy(store: &SqliteRuntimeStateStore, session: &SessionRecord) -> Result<()> {
+    let now = OffsetDateTime::now_utc();
+    let rule = store
+        .create_memory_for_owner(
+            &session.owner_id,
+            MemoryRecord::new_workspace(
+                session.workspace_id.clone(),
+                "routing".into(),
+                "RULE_A".into(),
+                now,
+            ),
+        )
+        .await?;
+    let mut candidate = MemoryDepositionCandidate::new(
+        session.workspace_id.clone(),
+        MemoryScope::Workspace,
+        MemoryDepositionKind::ToolRule,
+        MemoryDepositionSource::ToolOutcome,
+        format!("tool:native.fs.write:{}", rule.memory_id.0),
+        rule.content,
+        "repeated use".into(),
+        "high".into(),
+        now,
+    )?;
+    candidate.state = MemoryDepositionState::Accepted;
+    candidate.accepted_memory_id = Some(rule.memory_id);
+    assert_eq!(
+        store
+            .persist_memory_deposition_candidate(candidate)
+            .await?
+            .state,
+        MemoryDepositionState::Accepted
+    );
+    Ok(())
+}
+
+fn check_policy(request: &ChatCompletionRequest, knowledge: &str) {
+    let contains = |marker: &str| request.messages.iter().any(|m| m.content.contains(marker));
+    assert!(
+        contains("WORKSPACE TOOL RULES") && contains("RULE_A"),
+        "missing accepted rule"
+    );
+    assert!(contains("SKILL_A"), "missing explicit skill");
+    assert!(contains(knowledge), "missing required knowledge");
+    assert_eq!(
+        request
+            .messages
+            .iter()
+            .filter(|m| m.role == ModelMessageRole::User && m.content.contains("orchidledger"))
+            .count(),
+        1
+    );
+}
+
+fn check_pairs(request: &ChatCompletionRequest, interaction: bool) {
+    let expected = if interaction {
+        vec![vec![question()], batch()]
+    } else {
+        vec![batch()]
+    };
+    let mut messages = request
+        .messages
+        .iter()
+        .filter(|m| !m.tool_calls.is_empty() || m.role == ModelMessageRole::Tool);
+    for batch in expected {
+        let assistant = messages.next().expect("missing provider batch");
+        assert_eq!(assistant.role, ModelMessageRole::Assistant);
+        assert_eq!(assistant.tool_calls.len(), batch.len());
+        for (call, expected) in assistant.tool_calls.iter().zip(&batch) {
+            assert_eq!(call.tool_call_id, expected.tool_call_id);
+            assert_eq!(call.tool_name, expected.tool_name);
+            assert!(
+                serde_json::from_str::<serde_json::Value>(&call.arguments_json).unwrap()
+                    == serde_json::from_str::<serde_json::Value>(&expected.arguments_json).unwrap(),
+                "tool arguments changed"
+            );
+            let result = messages.next().expect("missing result");
+            assert_eq!(result.role, ModelMessageRole::Tool);
+            assert_eq!(
+                result.tool_call_id.as_deref(),
+                Some(call.tool_call_id.as_str())
+            );
+            let marker = match call.tool_call_id.as_str() {
+                "question" => "Markdown",
+                "write" => "WROTE_ONCE",
+                "approved" => "APPROVED_ONCE",
+                "later" => "approval.batch_skipped",
+                _ => unreachable!(),
+            };
+            assert!(
+                result.content.contains(marker),
+                "wrong result for {}",
+                call.tool_call_id
+            );
+        }
+    }
+    assert!(
+        messages.next().is_none(),
+        "duplicate or unmatched provider message"
+    );
+}
+
+pub async fn exercise(mode: Resume) -> Result<()> {
+    exercise_changed(mode, Change::None).await
+}
+
+pub async fn exercise_changed(mode: Resume, change: Change) -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let db = temp.path().join("runtime.db");
+    let migrated = migrate_approval_authority_v0200(&db).await?;
+    let store = Arc::new(SqliteRuntimeStateStore::connect_v0200_fenced(&db, super::ttl()).await?);
+    let a = TeamUser {
+        user_id: UserId(Uuid::new_v4()),
+        display_name: "A".into(),
+        org_role: OrgRole::Member,
+        enabled: true,
+    };
+    store.create_user(&a).await?;
+    let actor = ActorContext::from_verified(&a, ExecutionOrigin::RemoteHttp);
+    let project = TeamProject {
+        project_id: ProjectId(Uuid::new_v4()),
+        name: "project".into(),
+        enabled: true,
+    };
+    store.create_project(&project).await?;
+    store
+        .set_project_member(&project.project_id, &a.user_id, ProjectRole::Developer)
+        .await?;
+    let workspace = Workspace {
+        workspace_id: WorkspaceId(Uuid::new_v4().to_string()),
+        owner_id: a.user_id,
+        project_id: Some(project.project_id),
+        name: "workspace".into(),
+        container_image: "default".into(),
+        is_default: false,
+        archived: false,
+    };
+    store.create_workspace(&workspace).await?;
+    let pool = sqlx::SqlitePool::connect_with(
+        sqlx::sqlite::SqliteConnectOptions::new().filename(&migrated.database_path),
+    )
+    .await?;
+    sqlx::query("INSERT INTO team_knowledge_sources(project_id,backend_id,source_id) VALUES(?,'docs','guide')")
+        .bind(project.project_id.0.to_string()).execute(&pool).await?;
+    let container = Arc::new(Container {
+        short_output: mode == Resume::Interaction,
+        ..Container::default()
+    });
+    let users = temp.path().join("users");
+    let workspace_service = Arc::new(
+        WorkspaceService::new(store.clone(), users.clone())?
+            .with_session_containers(container.clone()),
+    );
+    let session = workspace_service
+        .create_session(&actor, Some(&workspace.workspace_id), None)
+        .await?;
+    seed_policy(&store, &session).await?;
+    let skills = temp.path().join("skills");
+    let skill = skills.join("policy");
+    std::fs::create_dir_all(&skill)?;
+    std::fs::write(skill.join("SKILL.md"), "---\nname: skill.policy\ndescription: Review instructions.\nversion: 1.0.0\ncategory: test\n---\nSKILL_A\n")?;
+    let model = Model {
+        mode,
+        requests: Arc::default(),
+    };
+    let knowledge = Arc::new(Knowledge::default());
+    let open = || async {
+        RuntimeBuilder::sqlite_defaults()
+            .with_team_enforced(true)
+            .with_team_model_max_output_tokens(32)
+            .with_team_risk_policy_path(
+                Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../../packaging/policies/team-risk-policy.toml"),
+            )
+            .with_database_url(format!("sqlite://{}", db.display()))
+            .with_sqlite_runtime_state_store((*store).clone())
+            .with_workspace_root(users.clone())
+            .with_session_workspace(workspace_service.clone())
+            .with_knowledge_deps(knowledge_deps(knowledge.clone()).await?)
+            .build_with_chat_model_and_extension_catalog(
+                model.clone(),
+                FilesystemSkillCatalog::new(temp.path().join("profile"), skills.clone()),
+            )
+            .await
+    };
+    let ingress = || -> Result<_> {
+        TrustedIngressContext::remote_http()
+            .with_interaction_capabilities(vec![InteractionKind::Question])
+            .with_actor(actor.clone())
+    };
+    let mut app = open().await?;
+    if change == Change::EarlierSkillInvalid {
+        let sequence_no = store
+            .summarize_session_events(&session.session_id)
+            .await?
+            .last_sequence_no
+            .unwrap_or(0)
+            + 1;
+        store
+            .append_event(RuntimeEventRecord {
+                event_id: RuntimeEventId(Uuid::new_v4()),
+                session_id: session.session_id.clone(),
+                sequence_no,
+                event_kind: RuntimeEventKind::SkillContextAttached,
+                payload_json: serde_json::json!({"task_id": Uuid::new_v4()}).to_string(),
+                recorded_at: OffsetDateTime::now_utc(),
+            })
+            .await?;
+    }
+    let reply = app
+        .session()
+        .submit_prompt_from_ingress(
+            SubmitPromptInput {
+                session_id: session.session_id.0.to_string(),
+                turn_id: None,
+                skill_names: vec!["skill.policy".into()],
+                prompt_text: "orchidledger".into(),
+            },
+            ingress()?,
+        )
+        .await?;
+    let interaction = mode == Resume::Interaction;
+    assert_eq!(
+        reply.task_lifecycle_state,
+        if interaction {
+            "WAITING_INTERACTION"
+        } else {
+            "WAITING_APPROVAL"
+        }
+    );
+    check_policy(&model.requests.lock().unwrap()[0], "KNOWLEDGE_FIRST");
+    let approval_id = if interaction {
+        let pending = app
+            .pending_turn_interaction(&session.session_id, a.user_id)
+            .await?
+            .expect("question");
+        drop(app);
+        app = open().await?;
+        app.resolve_turn_interaction(
+            &session.session_id,
+            a.user_id,
+            &pending.interaction_id,
+            pending.revision,
+            InteractionDecision::AnswerText {
+                text: "Markdown".into(),
+            },
+        )
+        .await?;
+        assert!(app.resume_one_turn_interaction().await?);
+        let approvals = app
+            .task()
+            .list_session_approvals(session.session_id.0.to_string(), true)
+            .await?;
+        assert_eq!(approvals.len(), 1);
+        approvals[0].approval_request_id.clone()
+    } else {
+        reply.approval_request_id.expect("pending approval")
+    };
+    assert_eq!(*container.calls.lock().unwrap(), ["native.fs.write"]);
+    if mode == Resume::Restart {
+        drop(app);
+        app = open().await?;
+    }
+    let prior_searches = knowledge.queries.load(Ordering::SeqCst);
+    assert!(prior_searches > 0);
+    knowledge.refreshed.store(true, Ordering::SeqCst);
+    match change {
+        Change::SkillReplaced => {
+            let path = skill.join("SKILL.md");
+            let saved = std::fs::read_to_string(&path)?;
+            std::fs::write(path, saved.replace("SKILL_A", "UNAPPROVED_REPLACEMENT"))?;
+        }
+        Change::BackendUnavailable => knowledge.unavailable.store(true, Ordering::SeqCst),
+        Change::SourceRebound => {
+            let changed = sqlx::query("UPDATE team_knowledge_sources SET source_id='current' WHERE project_id=? AND backend_id='docs' AND source_id='guide'")
+                .bind(project.project_id.0.to_string()).execute(&pool).await?;
+            assert_eq!(changed.rows_affected(), 1);
+        }
+        Change::CallMismatch => {
+            let changed = sqlx::query("UPDATE runtime_events SET payload_json=json_set(payload_json,'$.provider_tool_call_id','mismatched')
+                WHERE session_id=? AND event_kind='ToolCallRequested' AND json_extract(payload_json, '$.provider_tool_call_id')='approved'")
+                .bind(session.session_id.0.to_string()).execute(&pool).await?;
+            assert_eq!(changed.rows_affected(), 1);
+        }
+        Change::CurrentSkillInvalid => {
+            let changed = sqlx::query("UPDATE runtime_events SET payload_json='{}' WHERE session_id=? AND event_kind='SkillContextAttached'")
+                .bind(session.session_id.0.to_string()).execute(&pool).await?;
+            assert_eq!(changed.rows_affected(), 1);
+        }
+        Change::None | Change::EarlierSkillInvalid => {}
+    }
+    let approved = app
+        .task()
+        .respond_approval_from_ingress(
+            approval_id,
+            "approve".into(),
+            "fixture".into(),
+            RespondApprovalOptions {
+                requested_scope: Some(ApprovalScope::Once),
+                ..Default::default()
+            },
+            ingress()?,
+        )
+        .await;
+    if matches!(
+        change,
+        Change::SkillReplaced
+            | Change::CurrentSkillInvalid
+            | Change::BackendUnavailable
+            | Change::CallMismatch
+    ) {
+        assert_eq!(
+            model.requests.lock().unwrap().len(),
+            1 + usize::from(interaction),
+            "replay dispatched stale policy"
+        );
+        let error = approved
+            .err()
+            .expect("missing policy must stop continuation");
+        let calls = container.calls.lock().unwrap();
+        if change == Change::CallMismatch {
+            assert_eq!(*calls, ["native.fs.write"], "mismatched approval executed");
+        } else {
+            let expected = if change == Change::SkillReplaced {
+                "approval.skill_binding_changed"
+            } else if change == Change::CurrentSkillInvalid {
+                "approval.skill_binding_invalid"
+            } else {
+                assert!(knowledge.queries.load(Ordering::SeqCst) > prior_searches);
+                "knowledge.required_backend_unavailable"
+            };
+            assert!(
+                error
+                    .chain()
+                    .any(|cause| cause.to_string().contains(expected)),
+                "expected {expected}"
+            );
+            assert!(
+                *calls == ["native.fs.write"] || *calls == ["native.fs.write", "native.shell.run"]
+            );
+        }
+        return Ok(());
+    }
+    assert_eq!(approved?.task_lifecycle_state, "COMPLETED");
+    assert_eq!(
+        *container.calls.lock().unwrap(),
+        ["native.fs.write", "native.shell.run"]
+    );
+    for kind in ["UserPromptSubmitted", "SkillContextAttached"] {
+        assert_eq!(
+            store
+                .list_session_events_by_kinds(&session.session_id, &[kind])
+                .await?
+                .len(),
+            1 + usize::from(
+                kind == "SkillContextAttached" && change == Change::EarlierSkillInvalid
+            ),
+            "{kind}"
+        );
+    }
+    let requests = model.requests.lock().unwrap();
+    assert_eq!(requests.len(), 2 + usize::from(interaction));
+    let latest = requests.last().unwrap();
+    check_pairs(latest, interaction);
+    assert!(knowledge.queries.load(Ordering::SeqCst) > prior_searches);
+    assert!(!latest
+        .messages
+        .iter()
+        .any(|m| m.content.contains("KNOWLEDGE_FIRST")));
+    if change == Change::SourceRebound {
+        check_policy(latest, "KNOWLEDGE_CURRENT");
+        assert!(!latest
+            .messages
+            .iter()
+            .any(|m| m.content.contains("KNOWLEDGE_REFRESHED")));
+    } else {
+        check_policy(latest, "KNOWLEDGE_REFRESHED");
+    }
+    Ok(())
+}

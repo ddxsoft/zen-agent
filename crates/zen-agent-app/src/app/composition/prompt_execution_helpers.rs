@@ -160,6 +160,30 @@ impl RuntimeArchitecture {
                 prompt_text: prompt_text.to_owned(),
             })
             .await;
+        self.assemble_prompt_context_snapshot(
+            session,
+            prompt_context,
+            prompt_text,
+            skill_blocks,
+            channel_evidence,
+            pressure_input,
+            prompt_context_source_result,
+            allow_auxiliary_model_calls,
+        )
+        .await
+    }
+
+    pub(super) async fn assemble_prompt_context_snapshot(
+        &self,
+        session: &SessionRecord,
+        prompt_context: SessionPromptContext,
+        prompt_text: &str,
+        skill_blocks: Option<Vec<SkillContextBlock>>,
+        channel_evidence: Option<ChannelPromptEvidenceSnapshot>,
+        pressure_input: PromptPressureInput,
+        prompt_context_source_result: anyhow::Result<PromptContextSourceData>,
+        allow_auxiliary_model_calls: bool,
+    ) -> anyhow::Result<crate::session::context_service::PromptContextSnapshot> {
         let (prompt_context_sources, profile_context_state, profile_context_note) =
             match prompt_context_source_result {
                 Ok(prompt_context_sources)

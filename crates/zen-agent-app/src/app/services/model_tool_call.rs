@@ -131,6 +131,24 @@ pub(crate) enum LegacyModelToolCallsOutcome {
     Complete(SubmitPromptResult),
 }
 
+// Keep the public completion event readable by existing consumers. These
+// private fields let a restarted turn enforce its original dispatch limits.
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(crate) struct ToolBatchCompletion {
+    #[serde(flatten)]
+    pub completion: zen_agent_domain::ModelCallCompletedPayload,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approval_resume: Option<ApprovalResumeCheckpoint>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(crate) struct ApprovalResumeCheckpoint {
+    pub remaining_model_steps: usize,
+    pub unknown_or_invisible_reject_count: u32,
+    pub route_id: String,
+    pub profile_id: Option<String>,
+}
+
 pub(crate) struct ModelToolCallsOutcomeInput<'a> {
     pub turn_context: crate::session::cancellation::TurnExecutionContext,
     pub session: SessionRecord,
@@ -165,6 +183,12 @@ pub(crate) struct ModelToolCallOutcomeOrchestrator;
 
 #[async_trait]
 pub(crate) trait ModelToolCallRuntimePort: Sync {
+    async fn record_approval_batch_skips(
+        &self,
+        task: &TaskRecord,
+        skipped: &[ModelToolCall],
+    ) -> Result<()>;
+
     async fn handle_interaction_batch(
         &self,
         turn: &crate::session::cancellation::TurnExecutionContext,
@@ -188,9 +212,7 @@ pub(crate) trait ModelToolCallRuntimePort: Sync {
 
     async fn record_model_tool_calls_completed(
         &self,
-        session: &SessionRecord,
-        executing_task: &TaskRecord,
-        tool_calls: &[ModelToolCall],
+        input: &ModelToolCallsOutcomeInput<'_>,
         next_sequence_no: &mut i64,
     ) -> Result<()>;
 
@@ -239,11 +261,13 @@ impl ModelToolCallOutcomeService {
     where
         R: ModelToolCallRuntimePort + ?Sized,
     {
+        Self::fail_fast_model_tool_calls_outcome(runtime, &input, task_events, next_sequence_no)
+            .await?;
         let ModelToolCallsOutcomeInput {
             turn_context,
             session,
             executing_task,
-            prompt_mode,
+            prompt_mode: _,
             tool_calls,
             approval_source,
             visible_tool_names,
@@ -251,18 +275,6 @@ impl ModelToolCallOutcomeService {
             unknown_or_invisible_reject_count,
             remaining_model_steps,
         } = input;
-        Self::fail_fast_model_tool_calls_outcome(
-            runtime,
-            &session,
-            &turn_context,
-            &executing_task,
-            task_events,
-            next_sequence_no,
-            prompt_mode,
-            &tool_calls,
-        )
-        .await?;
-
         Self::execute_model_tool_calls_until_blocked(
             runtime,
             ModelToolCallsExecutionInput {
@@ -438,17 +450,37 @@ impl ModelToolCallOutcomeService {
                         );
                     }
                     RegisteredToolCallAppOutcome::WaitingApproval(approval) => {
-                        if turn_context.interaction_claim().is_some() {
-                            turn_context.save_interaction_approval_replay(
-                                crate::session::cancellation::InteractionApprovalReplay {
-                                    messages: messages.clone(),
-                                    tool_call_id: provider_call_id,
-                                    remaining_model_steps,
-                                    unknown_or_invisible_reject_count:
-                                        *unknown_or_invisible_reject_count,
-                                },
-                            );
-                        }
+                        // Keep only the live exchanges. Sources, historical messages and
+                        // permissions must be resolved again by the continuation.
+                        let active = messages
+                            .iter()
+                            .rposition(|message| {
+                                message.role == zen_agent_domain::ModelMessageRole::User
+                            })
+                            .ok_or_else(|| anyhow!("approval.batch_mismatch"))?;
+                        let live = &messages[active + 1..];
+                        let calls = &live
+                            .iter()
+                            .rev()
+                            .find(|m| !m.tool_calls.is_empty())
+                            .ok_or_else(|| anyhow!("approval.batch_mismatch"))?
+                            .tool_calls;
+                        let pending = calls
+                            .iter()
+                            .position(|call| call.tool_call_id == provider_call_id)
+                            .ok_or_else(|| anyhow!("approval.batch_mismatch"))?;
+                        runtime
+                            .record_approval_batch_skips(&executing_task, &calls[pending + 1..])
+                            .await?;
+                        turn_context.save_interaction_approval_replay(
+                            crate::session::cancellation::InteractionApprovalReplay {
+                                messages: live.to_vec(),
+                                tool_call_id: provider_call_id,
+                                remaining_model_steps,
+                                unknown_or_invisible_reject_count:
+                                    *unknown_or_invisible_reject_count,
+                            },
+                        );
                         let turn_id = executing_task.turn_id.clone();
                         return Ok(ModelToolCallOutcomeOrchestrator::complete_waiting_approval(
                             &session,
@@ -467,23 +499,20 @@ impl ModelToolCallOutcomeService {
 
     async fn fail_fast_model_tool_calls_outcome<R>(
         runtime: &R,
-        session: &SessionRecord,
-        turn_context: &crate::session::cancellation::TurnExecutionContext,
-        executing_task: &TaskRecord,
+        input: &ModelToolCallsOutcomeInput<'_>,
         task_events: &mut Vec<TaskEventRecord>,
         next_sequence_no: &mut i64,
-        prompt_mode: PromptExecutionMode,
-        tool_calls: &[ModelToolCall],
     ) -> Result<()>
     where
         R: ModelToolCallRuntimePort + ?Sized,
     {
         match ModelToolCallOutcomeOrchestrator::evaluate_tool_calls_fail_fast(
-            prompt_mode,
-            tool_calls,
+            input.prompt_mode,
+            &input.tool_calls,
         ) {
             ModelToolCallsFailFastDecision::Ready => {}
             ModelToolCallsFailFastDecision::FailTask { reason } => {
+                let turn_context = &input.turn_context;
                 if !turn_context
                     .try_claim_terminal(crate::session::cancellation::TurnTerminalOutcome::Failed)
                 {
@@ -492,7 +521,7 @@ impl ModelToolCallOutcomeService {
                 runtime
                     .fail_model_tool_calls_task(
                         turn_context,
-                        executing_task.clone(),
+                        input.executing_task.clone(),
                         reason,
                         task_events,
                     )
@@ -502,14 +531,8 @@ impl ModelToolCallOutcomeService {
             }
         }
         runtime
-            .record_model_tool_calls_completed(
-                session,
-                executing_task,
-                tool_calls,
-                next_sequence_no,
-            )
-            .await?;
-        Ok(())
+            .record_model_tool_calls_completed(input, next_sequence_no)
+            .await
     }
 }
 

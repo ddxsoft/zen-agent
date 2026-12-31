@@ -8,6 +8,9 @@ use zen_agent_domain::{
     ToolRuntimeOutcome, ToolSource, ToolSpec,
 };
 
+use crate::app::opaque_shell_admission::{
+    command_classifies_read_only_locally, shell_command_and_repeat_intent,
+};
 use crate::{
     app::core_types::{
         RegisteredToolCallAppOutcome, RegisteredToolExecutionOutcome, TaskTransitionRecommendation,
@@ -24,6 +27,56 @@ use super::container_dispatcher::outcome::registered_tool_call_id;
 use super::ToolService;
 
 impl ToolService {
+    pub(super) fn maybe_skip_duplicate_shell_request<'a>(
+        &'a self,
+        session: zen_agent_domain::SessionRecord,
+        executing_task: zen_agent_domain::TaskRecord,
+        tool_prompt: ParsedToolPrompt,
+        sequence_start: i64,
+    ) -> std::pin::Pin<
+        Box<dyn std::future::Future<Output = Result<Option<ToolCallExecutionOutcome>>> + Send + 'a>,
+    > {
+        Box::pin(async move {
+            let read_only_repeat = match self.deps.execpolicy.as_deref() {
+                Some(policy) if !self.deps.team_enforced && self.session_workspace.is_none() => {
+                    self.fixed_program_backend_is_native_local().await
+                        && self.fixed_program_origin_allowed(&session.session_id).await
+                        && command_classifies_read_only_locally(
+                            &tool_prompt.input_json,
+                            policy,
+                            &session.authorization_root,
+                        )
+                }
+                _ => false,
+            };
+            if read_only_repeat {
+                return Ok(None);
+            }
+            if let Ok((_, false)) = shell_command_and_repeat_intent(&tool_prompt.input_json) {
+                let previous_calls = self
+                    .deps
+                    .tool_calls
+                    .list_task_tool_calls(&executing_task.task_id)
+                    .await?;
+                if let Some(previous) =
+                    find_successful_shell_duplicate(&previous_calls, &tool_prompt.input_json)
+                {
+                    return self
+                        .skip_duplicate_shell_request(
+                            session,
+                            executing_task,
+                            tool_prompt,
+                            sequence_start,
+                            previous,
+                        )
+                        .await
+                        .map(Some);
+                }
+            }
+            Ok(None)
+        })
+    }
+
     pub(crate) async fn skip_duplicate_shell_request(
         &self,
         session: zen_agent_domain::SessionRecord,
@@ -102,6 +155,7 @@ impl ToolService {
         Ok(ToolCallExecutionOutcome::Completed(
             RegisteredToolCallAppOutcome::Executed(RegisteredToolExecutionOutcome {
                 task: executing_task.clone(),
+                local_tool_call_id: Some(stored.tool_call_id.clone()),
                 tool_result_message: ModelMessage::tool(
                     provider_tool_call_id.unwrap_or_else(|| stored.tool_call_id.0.to_string()),
                     Some(stored.tool_name),

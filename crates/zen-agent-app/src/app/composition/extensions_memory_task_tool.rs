@@ -447,46 +447,39 @@ impl RuntimeArchitecture {
         &self,
         input: crate::app::core_types::ApprovalResponseResolutionInput,
     ) -> anyhow::Result<crate::app::core_types::ApprovalResponseResolution> {
-        let (session_id, turn_id, recoverable_output_task) = self
+        let (session_id, turn_id, recoverable_task) = self
             .services
             .task
             .approval_turn_binding(&input.approval_request_id)
             .await?;
-        let mut turn_context = self
-            .turn_cancellations
-            .context(&session_id.0.to_string(), &turn_id)?;
-        if let Some(context) = turn_context.as_ref().filter(|turn| turn.active_interaction_claim().is_some()) {
+        let claim = self.turn_cancellations.claim_approval_turn(
+            crate::session::cancellation::TurnKey {
+                session_id: session_id.0.to_string(),
+                turn_id,
+            },
+            recoverable_task.map(|id| id.0.to_string()),
+        )?;
+        let turn_context = claim.as_ref().map(|claim| claim.context.clone());
+        if let Some(context) = turn_context
+            .as_ref()
+            .filter(|turn| turn.active_interaction_claim().is_some())
+        {
             context.wait_quiescent().await;
             context.checkpoint()?;
-            anyhow::ensure!(context.active_interaction_claim().is_none(), "interaction.lease_lost");
-        }
-        let mut recovered = false;
-        if turn_context.is_none() {
-            if let Some(task_id) = recoverable_output_task {
-                turn_context = Some(self.turn_cancellations.register(
-                    crate::session::cancellation::TurnKey {
-                        session_id: session_id.0.to_string(),
-                        turn_id: turn_id.clone(),
-                    },
-                    task_id.0.to_string(),
-                )?);
-                recovered = true;
-            }
+            anyhow::ensure!(
+                context.active_interaction_claim().is_none(),
+                "interaction.lease_lost"
+            );
         }
         let result = self
             .services
             .task
             .resolve_approval_response(input, turn_context)
-            .await;
-        if recovered && result.is_err() {
-            if let Some(context) = self
-                .turn_cancellations
-                .context(&session_id.0.to_string(), &turn_id)?
-            {
-                self.turn_cancellations.abandon(&context);
-            }
+            .await?;
+        if let Some(claim) = claim {
+            claim.retain_turn();
         }
-        result
+        Ok(result)
     }
 
     #[allow(dead_code)]

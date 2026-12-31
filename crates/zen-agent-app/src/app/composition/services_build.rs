@@ -90,6 +90,7 @@ impl RuntimeServices {
         let prompt_context = Arc::new(prompt_context);
         let task = Arc::new(TaskService::new(TaskServiceDeps {
             memory_evidence: repos.memory_and_context.memory_evidence.clone(),
+            runtime_events: repos.core.runtime_events.clone(),
             tasks: repos.core.tasks.clone(),
             task_events: repos.core.task_events.clone(),
             approvals: repos.core.approvals.clone(),

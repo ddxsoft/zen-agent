@@ -10,7 +10,10 @@ use crate::{
         core_types::{
             ExecuteToolCallInput, RegisteredToolCallAppOutcome, ToolCallExecutionOutcome,
         },
-        services::model_tool_call::ModelToolCallRuntimePort,
+        services::model_tool_call::{
+            ApprovalResumeCheckpoint, ModelToolCallRuntimePort, ModelToolCallsOutcomeInput,
+            ToolBatchCompletion,
+        },
     },
     session::workflow::prompt_execution::PromptExecutionWorkflow,
 };
@@ -19,6 +22,47 @@ use super::RuntimeArchitecture;
 
 #[async_trait]
 impl ModelToolCallRuntimePort for RuntimeArchitecture {
+    async fn record_approval_batch_skips(
+        &self,
+        task: &TaskRecord,
+        skipped: &[ModelToolCall],
+    ) -> anyhow::Result<()> {
+        use zen_agent_domain::{ToolCallId, ToolCallLifecycleState, ToolCallRecord};
+        // Skipped calls have no execution event. Keep their identifiers and
+        // original inputs in the task's private records for restart recovery.
+        // A terminal record cannot be picked up as work or charged as a call.
+        for call in skipped {
+            // MCP mutation inputs are never replayable from the tool store.
+            if call.tool_name.starts_with("mcp.") || call.tool_name.starts_with("mcp__") {
+                continue;
+            }
+            let now = time::OffsetDateTime::now_utc();
+            self.repos
+                .core
+                .tool_calls
+                .create_tool_call(ToolCallRecord {
+                    tool_call_id: ToolCallId(Uuid::new_v4()),
+                    task_id: task.task_id.clone(),
+                    session_id: task.session_id.clone(),
+                    tool_name: call.tool_name.clone(),
+                    input_json: call.arguments_json.clone(),
+                    lifecycle_state: ToolCallLifecycleState::Denied,
+                    output_json: Some(
+                        serde_json::json!({
+                            "status": "skipped",
+                            "reason_code": "approval.batch_skipped",
+                            "provider_tool_call_id": call.tool_call_id,
+                        })
+                        .to_string(),
+                    ),
+                    created_at: now,
+                    updated_at: now,
+                })
+                .await?;
+        }
+        Ok(())
+    }
+
     async fn handle_interaction_batch(
         &self,
         turn: &crate::session::cancellation::TurnExecutionContext,
@@ -74,17 +118,26 @@ impl ModelToolCallRuntimePort for RuntimeArchitecture {
 
     async fn record_model_tool_calls_completed(
         &self,
-        session: &SessionRecord,
-        executing_task: &TaskRecord,
-        tool_calls: &[ModelToolCall],
+        input: &ModelToolCallsOutcomeInput<'_>,
         next_sequence_no: &mut i64,
     ) -> anyhow::Result<()> {
+        let session = &input.session;
+        let route = input
+            .turn_context
+            .interaction_model_route()
+            .ok_or_else(|| anyhow::anyhow!("approval.model_route_unavailable"))?;
+        let profile_id =
+            zen_agent_ports::current_model_route_scope().and_then(|scope| scope.profile_id);
+        if profile_id.is_some() {
+            self.chat_model().validate_resume_route().await?;
+        }
         let mut payload = PromptExecutionWorkflow::model_call_completed_payload(
-            executing_task.task_id.0.to_string(),
+            input.executing_task.task_id.0.to_string(),
             "TOOL_CALLS",
             0,
         );
-        payload.tool_input_digests = tool_calls
+        payload.tool_input_digests = input
+            .tool_calls
             .iter()
             .map(|call| {
                 crate::session::workflow::tool_history::tool_input_digest(
@@ -98,7 +151,15 @@ impl ModelToolCallRuntimePort for RuntimeArchitecture {
             &session.session_id,
             next_sequence_no,
             RuntimeEventKind::ModelCallCompleted,
-            serde_json::to_string(&payload)?,
+            serde_json::to_string(&ToolBatchCompletion {
+                completion: payload,
+                approval_resume: Some(ApprovalResumeCheckpoint {
+                    remaining_model_steps: input.remaining_model_steps,
+                    unknown_or_invisible_reject_count: *input.unknown_or_invisible_reject_count,
+                    route_id: route.route_id,
+                    profile_id,
+                }),
+            })?,
         )
         .await?;
         Ok(())

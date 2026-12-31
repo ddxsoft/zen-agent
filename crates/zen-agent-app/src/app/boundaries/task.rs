@@ -3,31 +3,37 @@ use async_trait::async_trait;
 use uuid::Uuid;
 use zen_agent_core::ContextCompressionPolicy;
 use zen_agent_domain::{
-    ActorContext, ContextBudgetPolicy, RuntimeEventRecord, SessionId, SessionRecord,
-    TaskEventRecord, TaskId, TaskRecord,
+    ActorContext, ModelToolCall, SessionId, SessionRecord, TaskEventRecord, TaskId,
+    TaskLifecycleState, TaskRecord,
 };
 
 use crate::{
     app::{
         core_types::{
             ApprovalResponseResolution, ApprovalResponseResolutionInput,
-            ApprovedToolContinuationInput, PromptContextSourceData, RegisteredToolCallAppOutcome,
+            ApprovedToolContinuationInput, RegisteredToolCallAppOutcome,
             RegisteredToolExecutionOutcome, RegisteredToolExecutionResult,
         },
         services::{
             approved_tool_continuation::{
                 ApprovedToolContinuationRuntimePort, ApprovedToolContinuationService,
-                ApprovedToolContinuationTaskOutcome, ApprovedToolModelLoopReplay,
+                ApprovedToolContinuationTaskOutcome, ApprovedToolModelLoopReplay, ApprovedTurn,
+                TurnJournal, APPROVED_MODEL_ROUTE,
             },
             model_assistant_completion::{
                 FinalAssistantCompletionInput, ModelAssistantCompletionService,
             },
+            model_tool_call::ModelToolCallRuntimePort,
             model_turn_loop::{ModelTurnLoopInput, ModelTurnLoopService},
         },
     },
-    session::workflow::{
-        replay::{load_or_rebuild_session_prompt_context, SessionPromptContext},
-        submit_prompt::{PromptAssemblyTrace, PromptPressureInput},
+    session::{
+        cancellation::{TurnExecutionContext, TurnTerminalOutcome},
+        context_service::PromptContextSnapshot,
+        workflow::{
+            replay::load_legacy_session_prompt_context_read_only,
+            submit_prompt::PromptAssemblyTrace,
+        },
     },
     task::{
         api::ApprovalResponseResult,
@@ -262,40 +268,39 @@ impl ApprovedToolContinuationRuntimePort for RuntimeArchitecture {
                 &replay.executing_task.turn_id,
             )?
             .ok_or_else(|| anyhow!("turn.context_not_found"))?;
-        let context_planning_seed =
-            crate::session::context_planning::candidate::disabled_seed_for_messages(
-                &replay.messages,
-                &crate::session::context_planning::estimator::CharFallbackContextUnitEstimator,
-            );
+        let context_planning_seed = replay.context_planning_seed;
         let context_evidence_base = replay.context_evidence_base;
+        self.chat_model().validate_resume_route().await?;
+        turn_context.checkpoint()?;
         // Team access can change while replay reads sources and assembles the prompt.
         self.repos
             .core
             .sessions
             .authorize_execution(&replay.executing_task, turn_context.actor())
             .await?;
-        let continued = ModelTurnLoopService::execute_model_turn_loop(
-            self,
-            ModelTurnLoopInput {
-                turn_context,
-                session: replay.session,
-                executing_task: replay.executing_task,
-                messages: replay.messages,
-                next_sequence_no,
-                prompt_mode: crate::app::core_types::PromptExecutionMode::Normal,
-                initial_completion: None,
-                approval_source: replay.approval_source,
-                max_model_tool_turns: replay
-                    .remaining_model_steps
-                    .or(self.options().max_model_tool_turns)
-                    .unwrap_or(crate::app::services::model_loop_control::MAX_MODEL_TOOL_TURNS),
-                context_planning_seed,
-                context_evidence_base,
-                unknown_or_invisible_reject_count: replay.unknown_or_invisible_reject_count,
-            },
-            task_events,
-        )
-        .await?;
+        let continued = APPROVED_MODEL_ROUTE
+            .scope(
+                replay.route,
+                ModelTurnLoopService::execute_model_turn_loop(
+                    self,
+                    ModelTurnLoopInput {
+                        turn_context,
+                        session: replay.session,
+                        executing_task: replay.executing_task,
+                        messages: replay.messages,
+                        next_sequence_no,
+                        prompt_mode: crate::app::core_types::PromptExecutionMode::Normal,
+                        initial_completion: None,
+                        approval_source: replay.approval_source,
+                        max_model_tool_turns: replay.remaining_model_steps,
+                        context_planning_seed,
+                        context_evidence_base,
+                        unknown_or_invisible_reject_count: replay.unknown_or_invisible_reject_count,
+                    },
+                    task_events,
+                ),
+            )
+            .await?;
         let continued_task_id = TaskId(
             Uuid::parse_str(&continued.task_id)
                 .map_err(|error| anyhow!("invalid continued task id: {error}"))?,
@@ -335,86 +340,131 @@ impl ApprovedToolContinuationRuntimePort for RuntimeArchitecture {
         })
     }
 
+    async fn preflight_approved_turn(
+        &self,
+        session: &SessionRecord,
+        resolution: &ApprovalResponseResolution,
+        turn: &TurnExecutionContext,
+        approved: ModelToolCall,
+    ) -> anyhow::Result<ApprovedTurn> {
+        let task = &resolution.task;
+        let record = self
+            .options()
+            .scoped_approval_handoff
+            .as_ref()
+            .ok_or_else(|| anyhow!("approval.scoped_authority_unavailable"))?
+            .get_scoped_request(&resolution.approval_request_id)
+            .await?
+            .ok_or_else(|| anyhow!("approval.request.conflict"))?;
+        anyhow::ensure!(
+            record.session_id == session.session_id
+                && record.task_id == task.task_id
+                && record.turn_id == task.turn_id
+                && record.tool_call_id == resolution.tool_call_id
+                && matches!(
+                    record.state,
+                    zen_agent_domain::ApprovalRequestLifecycle::Consumed
+                        | zen_agent_domain::ApprovalRequestLifecycle::Approved
+                ),
+            "approval.correlation.mismatch"
+        );
+        let store = &*self.repos.core.runtime_events;
+        let journal = TurnJournal::load(store, session, resolution, &approved).await?;
+        let scope = journal.route_scope(turn, session)?;
+        let mut plan = zen_agent_ports::with_model_route_scope(scope, async {
+            let plan = journal.preflight(
+                self.chat_model(),
+                turn,
+                task,
+                session,
+                self.options()
+                    .max_model_tool_turns
+                    .unwrap_or(crate::app::services::model_loop_control::MAX_MODEL_TOOL_TURNS),
+                approved,
+            )?;
+            self.chat_model().validate_resume_route().await?;
+            Ok::<_, anyhow::Error>(plan)
+        })
+        .await?;
+        turn.checkpoint()?;
+        if record.origin == zen_agent_domain::ExecutionOrigin::Channel {
+            self.require_approved_channel(session, task).await?;
+        }
+        journal.validate_prompt(store, task).await?;
+        if plan.needs_restore() {
+            let active = store
+                .list_session_events_after(&session.session_id, plan.prompt_sequence)
+                .await?;
+            let (_, history) = self
+                .build_replay_events_with_compacted_tool_outputs(&active)
+                .await?;
+            let records = self
+                .repos
+                .core
+                .tool_calls
+                .list_task_tool_calls(&task.task_id)
+                .await?;
+            journal.restore(&active, history, records, &mut plan, task)?;
+        }
+        journal.verify(&mut plan)?;
+        self.repos
+            .core
+            .sessions
+            .authorize_execution(task, turn.actor())
+            .await?;
+        Ok(plan)
+    }
+
     async fn load_approved_tool_prompt_context(
         &self,
         session: &SessionRecord,
-    ) -> anyhow::Result<SessionPromptContext> {
-        load_or_rebuild_session_prompt_context(
+        task: &TaskRecord,
+        turn: &TurnExecutionContext,
+        prompt_sequence: i64,
+    ) -> anyhow::Result<PromptContextSnapshot> {
+        // Rebuild only pre-turn history. Never checkpoint a partial live turn
+        // or include its summary in addition to the verified exchange.
+        let mut prior = load_legacy_session_prompt_context_read_only(
             &session.session_id,
             &session.workspace_id,
             &*self.repos.core.runtime_events,
             &*self.repos.memory_and_context.context_projections,
             &ContextCompressionPolicy::for_p4_m2(),
         )
-        .await
-    }
-
-    async fn load_approved_tool_sources(
-        &self,
-        session: &SessionRecord,
-        task: &TaskRecord,
-    ) -> anyhow::Result<PromptContextSourceData> {
-        let mut sources = self
-            .services
-            .prompt_context
-            .load_for_approval(session, &task.input_text)
-            .await?;
-        // Evidence has no owner column. Validate any additional task reference
-        // against the authorized session before rendering its content.
-        let mut checked = Vec::with_capacity(sources.memory_evidence.len());
-        for chunk in sources.memory_evidence {
-            if chunk.workspace_id != session.workspace_id
-                || chunk.provenance.source_session_id.as_ref() != Some(&session.session_id)
-            {
-                continue;
-            }
-            if let Some(id) = chunk
-                .provenance
-                .source_task_id
-                .as_ref()
-                .filter(|id| **id != task.task_id)
-            {
-                let source = if session.owner_id == zen_agent_domain::UserId::local_single_user() {
-                    self.task_store().get_task(id).await?
-                } else {
-                    self.task_store()
-                        .get_task_for_owner(&session.owner_id, id)
-                        .await?
-                };
-                if !source.is_some_and(|source| {
-                    source.session_id == session.session_id
-                        && source.workspace_id == session.workspace_id
-                }) {
-                    continue;
-                }
-            }
-            checked.push(chunk);
+        .await?;
+        if prior
+            .through_sequence_no
+            .is_some_and(|seq| seq >= prompt_sequence)
+        {
+            prior.replay_events = self
+                .repos
+                .core
+                .runtime_events
+                .list_session_events(&session.session_id)
+                .await?;
+            prior.compressed_block = None;
+            prior.through_sequence_no = None;
+            prior.used_persisted_projection = false;
+            prior.projection_source = "none".to_owned();
+            prior.source_first_sequence_no = None;
+            prior.source_last_sequence_no = None;
+            prior.source_event_count = 0;
+            prior.compression_reason = None;
         }
-        sources.memory_evidence = checked;
-        Ok(sources)
-    }
-
-    async fn build_approved_tool_replay_events(
-        &self,
-        prompt_context: &SessionPromptContext,
-    ) -> anyhow::Result<(
-        Vec<RuntimeEventRecord>,
-        crate::session::workflow::tool_history::ToolHistory,
-    )> {
-        self.build_replay_events_with_compacted_tool_outputs(&prompt_context.replay_events)
+        prior
+            .replay_events
+            .retain(|event| event.sequence_no < prompt_sequence);
+        prior.latest_sequence_no = prompt_sequence.saturating_sub(1);
+        if prior
+            .checkpoint_source_range
+            .is_some_and(|(_, last)| last >= prompt_sequence)
+        {
+            prior.checkpoint_block = None;
+            prior.checkpoint_layer = None;
+            prior.checkpoint_source_range = None;
+        }
+        self.build_approved_tool_prompt_snapshot(session, task, prior, turn)
             .await
-    }
-
-    fn approved_tool_context_budget_policy(&self) -> ContextBudgetPolicy {
-        self.options.context_budget_policy.clone()
-    }
-
-    fn approved_tool_pressure_input(
-        &self,
-        session: &SessionRecord,
-        replay_events: &[RuntimeEventRecord],
-    ) -> PromptPressureInput {
-        RuntimeArchitecture::prompt_pressure_input(self, session, replay_events, None)
     }
 
     async fn emit_approved_tool_context_signal(
@@ -440,26 +490,60 @@ impl ApprovedToolContinuationRunner for RuntimeArchitecture {
         &self,
         resolution: ApprovalResponseResolution,
     ) -> anyhow::Result<ApprovalResponseResult> {
-        if let Some(claim) = resolution
+        let turn = resolution
             .turn_context
-            .as_ref()
-            .and_then(|turn| turn.interaction_claim())
-        {
+            .clone()
+            .ok_or_else(|| anyhow!("turn.terminal_lost"))?;
+        let task = resolution.task.clone();
+        let continuation =
+            ApprovedToolContinuationService::continue_after_approved_tool(self, resolution);
+        let result = if let Some(claim) = turn.interaction_claim() {
             let scope = zen_agent_ports::ModelRouteScope {
-                session_id: Some(resolution.session_id.0.to_string()),
+                session_id: Some(task.session_id.0.to_string()),
                 project_id: claim
                     .checkpoint
                     .project_id
                     .map(|project| project.0.to_string()),
                 profile_id: claim.checkpoint.route.profile_id.clone(),
             };
-            return zen_agent_ports::with_model_route_scope(
-                scope,
-                ApprovedToolContinuationService::continue_after_approved_tool(self, resolution),
-            )
-            .await;
+            zen_agent_ports::with_model_route_scope(scope, continuation).await
+        } else {
+            continuation.await
+        };
+        // Consumption is final. A failed preflight or source refresh must not
+        // leave an active turn which can no longer be approved or retried.
+        if result.is_err()
+            && !turn.has_terminal_winner()
+            && !turn.is_cancelled()
+            && turn.session_id() == task.session_id.0.to_string()
+            && turn.task_id() == task.task_id.0.to_string()
+            && turn.turn_id() == task.turn_id
+        {
+            if let Some(current) =
+                self.task_store()
+                    .get_task(&task.task_id)
+                    .await?
+                    .filter(|current| {
+                        current.session_id == task.session_id
+                            && current.turn_id == task.turn_id
+                            && current
+                                .lifecycle_state
+                                .can_transition_to(TaskLifecycleState::Failed)
+                    })
+            {
+                if turn.try_claim_terminal(TurnTerminalOutcome::Failed) {
+                    self.fail_model_tool_calls_task(
+                        &turn,
+                        current,
+                        "approval.resume_failed",
+                        &mut Vec::new(),
+                    )
+                    .await
+                    .inspect_err(|_| turn.quarantine())?;
+                }
+            }
         }
-        ApprovedToolContinuationService::continue_after_approved_tool(self, resolution).await
+        result
     }
 }
 

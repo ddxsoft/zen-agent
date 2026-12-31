@@ -159,6 +159,77 @@ pub(crate) enum FeishuCallbackIngressWorkflowStep {
 
 #[allow(dead_code)]
 impl ChannelService {
+    pub(crate) async fn authorize_approval_channel(
+        &self,
+        session: &SessionRecord,
+        evidence: &crate::channel::snapshot::ChannelPromptEvidenceSnapshot,
+    ) -> Result<()> {
+        const DENIED: &str = "approval.channel_binding_changed";
+        let channels = &self.deps.channels;
+        let channel = channels
+            .get_channel_by_adapter_id(&evidence.adapter_id)
+            .await?
+            .ok_or_else(|| anyhow!(DENIED))?;
+        anyhow::ensure!(
+            channel.state == ChannelState::Enabled
+                && channel.kind.as_str() == evidence.channel_kind
+                && channel.risk_class.as_str() == evidence.risk_class
+                && evidence.binding_state == "ACTIVE",
+            DENIED
+        );
+        let route = if let Some(profile) = &self.deps.team_feishu {
+            let identity = zen_agent_domain::ExternalIdentity::feishu(
+                &profile.app_id,
+                &profile.tenant_key,
+                &evidence.external_user_id,
+            )?;
+            let actor = self.deps.sessions.resolve_channel_actor(&identity).await?;
+            anyhow::ensure!(
+                actor.user_id() == session.owner_id
+                    && evidence.identity_binding_id.is_none()
+                    && self
+                        .deps
+                        .sessions
+                        .get_channel_session_for_actor(&actor, &session.session_id)
+                        .await?
+                        .is_some(),
+                DENIED
+            );
+            ingress_workflow::actor_thread_route(
+                &evidence.adapter_id,
+                &evidence.external_thread_id,
+                &actor,
+            )?
+        } else {
+            let binding = channels
+                .get_identity_binding(&channel.channel_id, &evidence.external_user_id)
+                .await?
+                .ok_or_else(|| anyhow!(DENIED))?;
+            anyhow::ensure!(
+                session.owner_id == zen_agent_domain::UserId::local_single_user()
+                    && binding.workspace_id == session.workspace_id
+                    && binding.state == ChannelIdentityBindingState::Active
+                    && evidence.identity_binding_id.as_deref()
+                        == Some(binding.identity_binding_id.0.to_string().as_str()),
+                DENIED
+            );
+            evidence.external_thread_id.clone()
+        };
+        let thread = channels
+            .get_thread_binding(&channel.channel_id, &route)
+            .await?
+            .ok_or_else(|| anyhow!(DENIED))?;
+        anyhow::ensure!(
+            thread.state == ChannelThreadBindingState::Active
+                && thread.workspace_id == session.workspace_id
+                && thread.session_id == session.session_id
+                && evidence.thread_binding_id.as_deref()
+                    == Some(thread.thread_binding_id.0.to_string().as_str()),
+            DENIED
+        );
+        Ok(())
+    }
+
     pub(crate) fn new(deps: ChannelServiceDeps) -> Self {
         Self {
             deps,
@@ -1601,6 +1672,74 @@ mod tests {
         app: crate::ZenAgentApp,
         external_thread_id: String,
         thread_binding_id: ChannelThreadBindingId,
+    }
+
+    #[tokio::test]
+    async fn approval_rechecks_channel_identity_thread_and_enabled_state() -> anyhow::Result<()> {
+        let fixture = build_channel_service_unit_fixture().await?;
+        let service = fixture.app.architecture().channel_service();
+        let channels = &service.deps.channels;
+        let channel = channels
+            .get_channel_by_adapter_id("email.default")
+            .await?
+            .unwrap();
+        let user = "pilot@example.com";
+        let identity = channels
+            .get_identity_binding(&channel.channel_id, user)
+            .await?
+            .unwrap();
+        let thread = channels
+            .get_thread_binding(&channel.channel_id, &fixture.external_thread_id)
+            .await?
+            .unwrap();
+        let session = service
+            .deps
+            .sessions
+            .get_channel_session(&thread.session_id)
+            .await?
+            .unwrap();
+        let evidence = crate::channel::snapshot::ChannelPromptEvidenceSnapshot {
+            task_id: Uuid::new_v4().to_string(),
+            channel_trace_id: None,
+            adapter_id: channel.adapter_id,
+            channel_kind: channel.kind.as_str().to_owned(),
+            risk_class: channel.risk_class.as_str().to_owned(),
+            external_message_id: "approval-fixture".into(),
+            external_thread_id: fixture.external_thread_id,
+            external_user_id: user.into(),
+            identity_binding_id: Some(identity.identity_binding_id.0.to_string()),
+            thread_binding_id: Some(thread.thread_binding_id.0.to_string()),
+            binding_state: "ACTIVE".into(),
+            attachment_skipped_reason: None,
+            ingress_diagnostic_id: None,
+            source_ingress_event_id: None,
+            delivery_target: None,
+        };
+        service
+            .authorize_approval_channel(&session, &evidence)
+            .await?;
+        let mut stale = evidence.clone();
+        stale.identity_binding_id = Some(Uuid::new_v4().to_string());
+        assert!(service
+            .authorize_approval_channel(&session, &stale)
+            .await
+            .is_err());
+        let mut stale = evidence.clone();
+        stale.thread_binding_id = Some(Uuid::new_v4().to_string());
+        assert!(service
+            .authorize_approval_channel(&session, &stale)
+            .await
+            .is_err());
+        fixture
+            .app
+            .channel()
+            .disable_channel_by_adapter_id("email.default")
+            .await?;
+        assert!(service
+            .authorize_approval_channel(&session, &evidence)
+            .await
+            .is_err());
+        Ok(())
     }
 
     #[tokio::test]

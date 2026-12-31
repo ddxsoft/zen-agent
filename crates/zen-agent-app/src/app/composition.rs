@@ -616,6 +616,7 @@ impl ReadinessSkillReader for RuntimeReadinessSkillReader {
 }
 
 mod accessors_and_sessions;
+mod approval_prompt;
 mod channel_stewardship_scheduler;
 mod extensions_memory_task_tool;
 mod prompt_execution_helpers;

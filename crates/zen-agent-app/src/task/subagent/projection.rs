@@ -207,6 +207,7 @@ impl RuntimeArchitecture {
         Ok(RegisteredToolCallAppOutcome::Executed(
             RegisteredToolExecutionOutcome {
                 task,
+                local_tool_call_id: None,
                 tool_result_message: output,
                 next_sequence_no: sequence,
                 pending_task_transitions: Vec::new(),

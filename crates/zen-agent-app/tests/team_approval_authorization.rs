@@ -20,13 +20,12 @@ use zen_agent_domain::*;
 use zen_agent_ports::*;
 
 #[derive(Clone, Default)]
-struct ApprovalCapture(Arc<Mutex<Vec<ChatCompletionRequest>>>);
+struct ApprovalCapture(Arc<Mutex<Vec<ChatCompletionRequest>>>, Option<u32>);
 
 #[async_trait]
 impl ChatModelPort for ApprovalCapture {
-    // Leave room for all of the runtime's tool schemas on ordinary approval replay.
     fn max_context_units(&self) -> Option<u32> {
-        Some(100_000)
+        self.1
     }
 
     fn supports_bounded_attempts(&self) -> bool {
@@ -267,7 +266,10 @@ enum Revocation {
     AfterAssembly,
 }
 
-async fn resume_ordinary_approval(revocation: Revocation) -> Result<ApprovalCapture> {
+async fn resume_ordinary_approval(
+    revocation: Revocation,
+    window: Option<u32>,
+) -> Result<ApprovalCapture> {
     let temp = tempfile::tempdir()?;
     let path = temp.path().join("runtime.db");
     let migrated = migrate_approval_authority_v0200(&path).await?;
@@ -306,7 +308,7 @@ async fn resume_ordinary_approval(revocation: Revocation) -> Result<ApprovalCapt
     );
     let session = workspace.create_session(&actor, None, None).await?;
     let sibling = workspace.create_session(&actor, None, None).await?;
-    let capture = ApprovalCapture::default();
+    let capture = ApprovalCapture(Default::default(), window);
     let app = RuntimeBuilder::sqlite_defaults()
         .with_team_enforced(true)
         .with_team_model_max_output_tokens(32)
@@ -383,7 +385,10 @@ async fn resume_ordinary_approval(revocation: Revocation) -> Result<ApprovalCapt
         .await;
     assert_eq!(container.calls.load(Ordering::SeqCst), 1);
     match revocation {
-        Revocation::None => assert_eq!(approved?.task_lifecycle_state, "COMPLETED"),
+        Revocation::None => {
+            assert_eq!(approved?.task_lifecycle_state, "COMPLETED");
+            verify_approval_budget(&store, &session.session_id, &capture).await?;
+        }
         Revocation::DuringTool => {
             assert!(approved.is_err());
             assert_eq!(
@@ -407,16 +412,80 @@ async fn resume_ordinary_approval(revocation: Revocation) -> Result<ApprovalCapt
     Ok(capture)
 }
 
+async fn verify_approval_budget(
+    store: &SqliteRuntimeStateStore,
+    session_id: &SessionId,
+    capture: &ApprovalCapture,
+) -> Result<()> {
+    let attempts = store
+        .list_session_events_by_kinds(session_id, &["ModelCallStarted"])
+        .await?;
+    let guards = store
+        .list_session_events_by_kinds(session_id, &["ContextFinalGuardEvaluated"])
+        .await?;
+    let requests = capture.0.lock().unwrap();
+    assert_eq!(attempts.len(), 2);
+    assert_eq!(guards.len(), 2);
+    assert_eq!(requests.len(), 2);
+    for ((attempt, guard), request) in attempts.iter().zip(&guards).zip(requests.iter()) {
+        let started: ModelCallStartedPayload = serde_json::from_str(&attempt.payload_json)?;
+        let guard: ContextFinalGuardEvaluatedPayload = serde_json::from_str(&guard.payload_json)?;
+        let estimate = zen_agent_app::estimate_request_units_for_test(request, 128);
+        eprintln!(
+            "window={:?} mode={} tools={} messages={} schemas={} total={} limit={}",
+            capture.1,
+            started.context_request_source,
+            request.tools.len(),
+            estimate.message_units,
+            estimate.tool_schema_units,
+            estimate.total_input_units,
+            guard.hard_input_limit_units
+        );
+        assert_eq!(started.context_request_source, "planned");
+        assert_eq!(started.attempt_id, guard.attempt_id);
+        assert!(guard.provider_call_allowed);
+        assert_eq!(guard.estimated_input_units, estimate.total_input_units);
+        assert!(estimate.total_input_units <= guard.hard_input_limit_units);
+        if capture.1.is_none() {
+            assert_eq!(guard.hard_input_limit_units, 5_478);
+        }
+    }
+    Ok(())
+}
+
 #[tokio::test]
 async fn resume_uses_session_owner() -> Result<()> {
-    let capture = resume_ordinary_approval(Revocation::None).await?;
+    let capture = resume_ordinary_approval(Revocation::None, Some(100_000)).await?;
+    verify_ordinary_replay(&capture)
+}
+
+#[tokio::test]
+async fn resume_uses_default_window() -> Result<()> {
+    let capture = resume_ordinary_approval(Revocation::None, None).await?;
+    verify_ordinary_replay(&capture)
+}
+
+fn verify_ordinary_replay(capture: &ApprovalCapture) -> Result<()> {
     let requests = capture.0.lock().unwrap();
     assert_eq!(requests.len(), 2);
     let messages = &requests[1].messages;
-    assert!(messages
+    let calls = messages
         .iter()
-        .any(|message| message.role == ModelMessageRole::Tool
-            && message.tool_call_id.as_deref() == Some("approved-call")));
+        .enumerate()
+        .filter(|(_, message)| message.role == ModelMessageRole::Assistant)
+        .flat_map(|(index, message)| message.tool_calls.iter().map(move |call| (index, call)))
+        .collect::<Vec<_>>();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].1.tool_call_id, "approved-call");
+    assert_eq!(calls[0].1.tool_name, "native.shell.run");
+    let results = messages
+        .iter()
+        .enumerate()
+        .filter(|(_, message)| message.role == ModelMessageRole::Tool)
+        .collect::<Vec<_>>();
+    assert_eq!(results.len(), 1);
+    assert_eq!(results[0].1.tool_call_id.as_deref(), Some("approved-call"));
+    assert!(calls[0].0 < results[0].0);
     let body = messages
         .iter()
         .map(|message| message.content.as_str())
@@ -436,14 +505,14 @@ async fn resume_uses_session_owner() -> Result<()> {
 
 #[tokio::test]
 async fn resume_stops_when_owner_revoked_during_approved_tool() -> Result<()> {
-    let capture = resume_ordinary_approval(Revocation::DuringTool).await?;
+    let capture = resume_ordinary_approval(Revocation::DuringTool, Some(100_000)).await?;
     assert_eq!(capture.0.lock().unwrap().len(), 1);
     Ok(())
 }
 
 #[tokio::test]
 async fn resume_stops_when_governance_revoked_after_assembly() -> Result<()> {
-    resume_ordinary_approval(Revocation::AfterAssembly).await?;
+    resume_ordinary_approval(Revocation::AfterAssembly, Some(100_000)).await?;
     Ok(())
 }
 

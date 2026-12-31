@@ -68,6 +68,9 @@ impl TaskTransitionRecommendation {
 #[derive(Debug, Clone)]
 pub(crate) struct RegisteredToolExecutionOutcome {
     pub task: TaskRecord,
+    // Synthetic results (plan-mode blocks, delegated calls) have no local
+    // execution record. Provider message IDs are a separate namespace.
+    pub local_tool_call_id: Option<zen_agent_domain::ToolCallId>,
     pub tool_result_message: ModelMessage,
     pub next_sequence_no: i64,
     pub pending_task_transitions: Vec<ToolTaskTransitionIntent>,

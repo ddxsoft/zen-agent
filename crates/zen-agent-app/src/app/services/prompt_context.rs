@@ -805,10 +805,16 @@ fn legacy_recall_status(outcome: &MemoryRecallOutcome) -> MemoryRecallExecutionS
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PromptSourceMode {
+    Submit,
+    Approval,
+}
+
 #[async_trait]
 impl PromptContextSources for PromptContextService {
     async fn load(&self, input: PromptContextSourceRequest) -> Result<PromptContextSourceData> {
-        self.load_sources(input, true).await
+        self.load_sources(input, PromptSourceMode::Submit).await
     }
 }
 
@@ -817,9 +823,10 @@ impl PromptContextService {
         &self,
         session: &zen_agent_domain::SessionRecord,
         prompt_text: &str,
+        knowledge_cancellation: tokio_util::sync::CancellationToken,
     ) -> Result<PromptContextSourceData> {
-        // Only the original task and its authorized session are bound to this approval.
-        // Do not search again or widen evidence to a newly active goal.
+        // Resolve knowledge under the current session ACL. A newly active goal
+        // and unrelated lifecycle skills do not belong to the approved task.
         self.load_sources(
             PromptContextSourceRequest {
                 owner_id: session.owner_id,
@@ -827,10 +834,13 @@ impl PromptContextService {
                 session_id: session.session_id.0.to_string(),
                 active_goal_id: None,
                 prompt_text: prompt_text.to_owned(),
-                knowledge_deadline: OffsetDateTime::now_utc(),
-                knowledge_cancellation: Default::default(),
+                knowledge_deadline: OffsetDateTime::now_utc()
+                    + time::Duration::milliseconds(
+                        crate::app::services::knowledge::prompt_knowledge_timeout_millis(),
+                    ),
+                knowledge_cancellation,
             },
-            false,
+            PromptSourceMode::Approval,
         )
         .await
     }
@@ -838,7 +848,7 @@ impl PromptContextService {
     async fn load_sources(
         &self,
         input: PromptContextSourceRequest,
-        include_submit_sources: bool,
+        mode: PromptSourceMode,
     ) -> Result<PromptContextSourceData> {
         let session_id = SessionId(Uuid::parse_str(&input.session_id)?);
         let recall_query = MemoryRecallQuery {
@@ -859,11 +869,7 @@ impl PromptContextService {
             )),
             now: OffsetDateTime::now_utc(),
         };
-        let knowledge = self
-            .deps
-            .knowledge
-            .clone()
-            .filter(|_| include_submit_sources);
+        let knowledge = self.deps.knowledge.clone();
         let knowledge_session_id = session_id.clone();
         let knowledge_prompt_text = input.prompt_text.clone();
         let (memory_recall_result, knowledge_result) =
@@ -908,7 +914,9 @@ impl PromptContextService {
                     };
                 source
             }
-            Err(error) if !include_submit_sources && recall_authorization_denied(&error) => {
+            Err(error)
+                if mode == PromptSourceMode::Approval && recall_authorization_denied(&error) =>
+            {
                 return Err(error);
             }
             Err(error) => MemoryRecallSourceData {
@@ -939,6 +947,11 @@ impl PromptContextService {
         let tool_rule_projection = self
             .load_tool_rule_projection(&input.owner_id, &input.workspace_id)
             .await;
+        if mode == PromptSourceMode::Approval
+            && tool_rule_projection.state == MemoryRuntimeState::Degraded.as_note_str()
+        {
+            anyhow::bail!("approval.tool_rules_unavailable");
+        }
         let working_memory = self
             .load_working_memory_partition(&input.owner_id, &input.workspace_id, &session_id)
             .await;
@@ -976,7 +989,7 @@ impl PromptContextService {
             Ok(facts) => (facts, None),
             Err(_) => (Vec::new(), Some("store_error".to_owned())),
         };
-        let (skill_blocks, skill_context_degraded_reason) = if include_submit_sources {
+        let (skill_blocks, skill_context_degraded_reason) = if mode == PromptSourceMode::Submit {
             match self.deps.skill_registry.list_active_skill_versions().await {
                 Ok(versions) => (
                     versions
@@ -3999,6 +4012,48 @@ mod tests {
             zen_agent_domain::MemoryRuntimeState::Degraded.as_note_str()
         );
         assert_eq!(degraded.note, "tool_rule_memory_lookup_failed");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn approval_does_not_drop_tool_rules_on_lookup_failure() -> Result<()> {
+        let memory = MemoryRecord::new_workspace(
+            "workspace-1".to_owned(),
+            "rule".to_owned(),
+            "Use the approved tool".to_owned(),
+            OffsetDateTime::UNIX_EPOCH,
+        );
+        let id = memory.memory_id.clone();
+        let service = prompt_context_service_with_rollout_and_deposition(
+            Arc::new(FakeMemoryStore {
+                memories: vec![memory],
+                get_memory_error: true,
+                ..Default::default()
+            }),
+            Arc::new(FakeMemoryDepositionStore {
+                accepted_tool_rule_ids: vec![id],
+                ..Default::default()
+            }),
+            RecallRolloutPolicy::default(),
+        );
+        let result = service
+            .load_sources(
+                PromptContextSourceRequest {
+                    owner_id: zen_agent_domain::UserId::local_single_user(),
+                    knowledge_deadline: OffsetDateTime::now_utc() + time::Duration::seconds(1),
+                    knowledge_cancellation: Default::default(),
+                    workspace_id: "workspace-1".to_owned(),
+                    session_id: Uuid::new_v4().to_string(),
+                    active_goal_id: None,
+                    prompt_text: "resume".to_owned(),
+                },
+                super::PromptSourceMode::Approval,
+            )
+            .await;
+        assert_eq!(
+            result.err().map(|err| err.to_string()).as_deref(),
+            Some("approval.tool_rules_unavailable")
+        );
         Ok(())
     }
 

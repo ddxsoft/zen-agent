@@ -75,6 +75,7 @@ struct ActiveTurnEntry {
     token: CancellationToken,
     terminal_winner: AtomicU8,
     terminal_persisted: AtomicBool,
+    resolving_approval: AtomicBool,
     active_phases: AtomicUsize,
     phase_notify: Notify,
     terminal_notify: Notify,
@@ -134,6 +135,20 @@ struct RegistryState {
     recent_terminal: VecDeque<RecentTerminalEntry>,
 }
 
+impl RegistryState {
+    fn remove_if_current(&mut self, context: &TurnExecutionContext) {
+        let key = &context.entry.key;
+        if self
+            .active_by_turn
+            .get(key)
+            .is_some_and(|entry| Arc::ptr_eq(entry, &context.entry))
+        {
+            self.active_by_turn.remove(key);
+            self.active_by_session.remove(&key.session_id);
+        }
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct TurnCancellationRegistry {
     state: Arc<Mutex<RegistryState>>,
@@ -152,6 +167,32 @@ pub(crate) struct TurnExecutionContext {
     entry: Arc<ActiveTurnEntry>,
     registry: TurnCancellationRegistry,
 }
+
+/// One response owns resolution until the authority accepts the decision.
+/// On error or future cancellation, release only this provisional registration.
+pub(crate) struct ApprovalTurnGuard {
+    pub(crate) context: TurnExecutionContext,
+    provisional: bool,
+}
+
+impl ApprovalTurnGuard {
+    pub(crate) fn retain_turn(mut self) {
+        self.provisional = false;
+    }
+}
+
+impl Drop for ApprovalTurnGuard {
+    fn drop(&mut self) {
+        if self.provisional {
+            self.context.registry.abandon(&self.context);
+        }
+        self.context
+            .entry
+            .resolving_approval
+            .store(false, Ordering::Release);
+    }
+}
+
 impl std::fmt::Debug for TurnExecutionContext {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("TurnExecutionContext")
@@ -572,6 +613,55 @@ impl TurnCancellationRegistry {
     }
     pub(crate) fn register(&self, key: TurnKey, task_id: String) -> Result<TurnExecutionContext> {
         let mut state = self.state.lock().unwrap();
+        self.register_locked(&mut state, key, task_id)
+    }
+
+    pub(crate) fn claim_approval_turn(
+        &self,
+        key: TurnKey,
+        recoverable_task: Option<String>,
+    ) -> Result<Option<ApprovalTurnGuard>> {
+        let mut state = self.state.lock().unwrap();
+        let (context, provisional) = if let Some(entry) = state.active_by_turn.get(&key) {
+            anyhow::ensure!(
+                recoverable_task
+                    .as_ref()
+                    .is_none_or(|task| task == &entry.task_id),
+                "approval.request.conflict"
+            );
+            let context = TurnExecutionContext {
+                entry: entry.clone(),
+                registry: self.clone(),
+            };
+            (context, false)
+        } else if let Some(task_id) = recoverable_task {
+            anyhow::ensure!(
+                !state.recent_terminal.iter().any(|recent| recent.key == key),
+                "turn.terminal_lost"
+            );
+            (self.register_locked(&mut state, key, task_id)?, true)
+        } else {
+            return Ok(None);
+        };
+        anyhow::ensure!(
+            !context
+                .entry
+                .resolving_approval
+                .swap(true, Ordering::AcqRel),
+            "approval.request.conflict"
+        );
+        Ok(Some(ApprovalTurnGuard {
+            context,
+            provisional,
+        }))
+    }
+
+    fn register_locked(
+        &self,
+        state: &mut RegistryState,
+        key: TurnKey,
+        task_id: String,
+    ) -> Result<TurnExecutionContext> {
         if state.active_by_session.contains_key(&key.session_id) {
             return Err(anyhow!("prompt.turn_busy"));
         }
@@ -581,6 +671,7 @@ impl TurnCancellationRegistry {
             token: CancellationToken::new(),
             terminal_winner: AtomicU8::new(0),
             terminal_persisted: AtomicBool::new(false),
+            resolving_approval: AtomicBool::new(false),
             active_phases: AtomicUsize::new(0),
             phase_notify: Notify::new(),
             terminal_notify: Notify::new(),
@@ -605,7 +696,6 @@ impl TurnCancellationRegistry {
             .active_by_session
             .insert(key.session_id.clone(), key.clone());
         state.active_by_turn.insert(key, entry.clone());
-        drop(state);
         Ok(TurnExecutionContext {
             entry,
             registry: self.clone(),
@@ -685,7 +775,8 @@ impl TurnCancellationRegistry {
         };
         let state = self.state.lock().unwrap();
         if let Some(entry) = state.active_by_turn.get(&key).cloned() {
-            drop(state);
+            // Keep the entry registered until cancellation has won or lost
+            // the terminal race against provisional approval rollback.
             let mut results = entry.request_results.lock().unwrap();
             if let Some(result) = results.get(&input.request_id).cloned() {
                 drop(results);
@@ -737,6 +828,7 @@ impl TurnCancellationRegistry {
             };
             results.insert(input.request_id.clone(), result.clone());
             drop(results);
+            drop(state);
             entry.token.cancel();
             entry.revoke_history();
             let reason: String = input
@@ -800,10 +892,7 @@ impl TurnCancellationRegistry {
             TurnTerminalOutcome::from_code(context.entry.terminal_winner.load(Ordering::Acquire))
                 .ok_or_else(|| anyhow!("turn.terminal_unclaimed"))?;
         let mut state = self.state.lock().unwrap();
-        state.active_by_turn.remove(&context.entry.key);
-        state
-            .active_by_session
-            .remove(&context.entry.key.session_id);
+        state.remove_if_current(context);
         let request_results = context.entry.request_results.lock().unwrap().clone();
         state.recent_terminal.push_back(RecentTerminalEntry {
             key: context.entry.key.clone(),
@@ -822,15 +911,11 @@ impl TurnCancellationRegistry {
         Ok(())
     }
     pub(crate) fn abandon(&self, context: &TurnExecutionContext) {
-        context.entry.revoke_history();
         let mut state = self.state.lock().unwrap();
-        if state
-            .active_by_turn
-            .get(&context.entry.key)
-            .is_some_and(|entry| Arc::ptr_eq(entry, &context.entry))
-        {
-            state.active_by_turn.remove(&context.entry.key);
-            state.active_by_session.remove(&context.entry.key.session_id);
+        if !context.has_terminal_winner() {
+            state.remove_if_current(context);
+            drop(state);
+            context.entry.revoke_history();
         }
     }
 
@@ -955,6 +1040,66 @@ mod tests {
         assert_eq!(first.turn_id(), turn_id(1));
         let error = registry.register(key(2), task_id(2)).unwrap_err();
         assert_eq!(error.to_string(), "prompt.turn_busy");
+    }
+
+    #[test]
+    fn approval_registration_rolls_back_only_its_own_provisional_turn() {
+        let registry = TurnCancellationRegistry::new(2);
+        let claim = || registry.claim_approval_turn(key(1), Some(task_id(1)));
+        let first = claim().unwrap().unwrap();
+        assert!(claim().is_err());
+        drop(first);
+        assert!(registry.active_session_ids().is_empty());
+
+        let stale = claim().unwrap().unwrap();
+        registry.clear_session(&session_id(1));
+        let replacement = registry.register(key(1), task_id(1)).unwrap();
+        drop(stale);
+        let live = claim().unwrap().unwrap();
+        assert!(Arc::ptr_eq(&live.context.entry, &replacement.entry));
+        drop(live);
+        assert!(registry
+            .context(&session_id(1), &turn_id(1))
+            .unwrap()
+            .is_some());
+    }
+
+    #[test]
+    fn failed_approval_cannot_abandon_a_cancellation_winner() {
+        let registry = TurnCancellationRegistry::new(2);
+        let claim = registry
+            .claim_approval_turn(key(1), Some(task_id(1)))
+            .unwrap()
+            .unwrap();
+        let cancellation = registry.request_cancel(cancel_input(1, "cancel")).unwrap();
+        assert_eq!(cancellation.result().outcome, CancelTurnOutcome::Accepted);
+        // Cancellation may win just as the failed response starts rollback.
+        registry.abandon(&claim.context);
+        drop(claim);
+        let current = registry
+            .context(&session_id(1), &turn_id(1))
+            .unwrap()
+            .unwrap();
+        assert!(current.is_cancelled());
+        registry.complete_cancel(&current, "cancel", 11).unwrap();
+        assert!(registry
+            .claim_approval_turn(key(1), Some(task_id(1)))
+            .is_err());
+    }
+
+    #[test]
+    fn delayed_approval_terminal_cannot_release_a_replacement_turn() {
+        let registry = TurnCancellationRegistry::new(2);
+        let stale = registry.register(key(1), task_id(1)).unwrap();
+        assert!(stale.try_claim_terminal(TurnTerminalOutcome::Failed));
+        registry.clear_session(&session_id(1));
+        let replacement = registry.register(key(2), task_id(2)).unwrap();
+        stale.persist_terminal(11).unwrap();
+        assert_eq!(
+            registry.active_session_ids(),
+            vec![replacement.session_id()]
+        );
+        assert!(registry.register(key(3), task_id(3)).is_err());
     }
 
     #[test]

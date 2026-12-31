@@ -23,6 +23,62 @@ use zen_agent_ports::{
     SessionStorePort, TaskStorePort, TeamIdentityStorePort, ToolCallStorePort, WorkspaceStorePort,
 };
 
+#[path = "support/approval_replay.rs"]
+mod replay;
+
+#[tokio::test]
+async fn resume_keeps_policy_and_pairs() -> Result<()> {
+    replay::exercise(replay::Resume::Ordinary).await
+}
+
+#[tokio::test]
+async fn interaction_resume_keeps_policy_and_pairs() -> Result<()> {
+    replay::exercise(replay::Resume::Interaction).await
+}
+
+#[tokio::test]
+async fn restart_resume_keeps_policy_and_pairs() -> Result<()> {
+    replay::exercise(replay::Resume::Restart).await
+}
+
+#[tokio::test]
+async fn resume_stops_when_explicit_skill_changes() -> Result<()> {
+    replay::exercise_changed(replay::Resume::Ordinary, replay::Change::SkillReplaced).await
+}
+
+#[tokio::test]
+async fn resume_scopes_skill_evidence_to_the_approved_turn() -> Result<()> {
+    replay::exercise_changed(
+        replay::Resume::Ordinary,
+        replay::Change::EarlierSkillInvalid,
+    )
+    .await?;
+    replay::exercise_changed(
+        replay::Resume::Ordinary,
+        replay::Change::CurrentSkillInvalid,
+    )
+    .await
+}
+
+#[tokio::test]
+async fn interaction_resume_stops_when_required_backend_is_unavailable() -> Result<()> {
+    replay::exercise_changed(
+        replay::Resume::Interaction,
+        replay::Change::BackendUnavailable,
+    )
+    .await
+}
+
+#[tokio::test]
+async fn interaction_resume_uses_only_current_project_source() -> Result<()> {
+    replay::exercise_changed(replay::Resume::Interaction, replay::Change::SourceRebound).await
+}
+
+#[tokio::test]
+async fn resume_refuses_mismatched_provider_call_before_execution() -> Result<()> {
+    replay::exercise_changed(replay::Resume::Ordinary, replay::Change::CallMismatch).await
+}
+
 fn ttl() -> ApprovalTtlPolicy {
     ApprovalTtlPolicy::new(600, 28_800, 86_400).unwrap()
 }

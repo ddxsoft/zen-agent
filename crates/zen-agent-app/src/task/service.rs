@@ -30,8 +30,28 @@ use crate::{
     },
 };
 
+pub(crate) trait OwnedApprovalRunner {
+    fn owned_runner(&self) -> Box<dyn ApprovedToolContinuationRunner>;
+}
+
+impl<R: ApprovedToolContinuationRunner + Clone + 'static> OwnedApprovalRunner for R {
+    fn owned_runner(&self) -> Box<dyn ApprovedToolContinuationRunner> {
+        Box::new(self.clone())
+    }
+}
+
+pub(crate) trait OwnedTerminalObserver {
+    fn owned_observer(&self) -> Box<dyn TaskTerminalObserver>;
+}
+
+impl<O: TaskTerminalObserver + Clone + 'static> OwnedTerminalObserver for O {
+    fn owned_observer(&self) -> Box<dyn TaskTerminalObserver> {
+        Box::new(self.clone())
+    }
+}
+
 #[async_trait]
-pub(crate) trait ApprovedToolContinuationRunner: Sync {
+pub(crate) trait ApprovedToolContinuationRunner: Send + Sync + OwnedApprovalRunner {
     async fn continue_approved_tool_response(
         &self,
         resolution: ApprovalResponseResolution,
@@ -39,11 +59,58 @@ pub(crate) trait ApprovedToolContinuationRunner: Sync {
 }
 
 #[async_trait]
-pub(crate) trait TaskTerminalObserver: Sync {
+pub(crate) trait TaskTerminalObserver: Send + Sync + OwnedTerminalObserver {
     async fn observe_terminal_approval_task(
         &self,
         task: zen_agent_domain::TaskRecord,
     ) -> Result<()>;
+}
+
+// Once a policy decision is durable, the turn owns its completion. Dropping
+// the response waiter detaches the join handle. Explicit turn cancellation
+// still reaches the same execution context at every checkpoint.
+async fn finish_accepted_approval(
+    completion: impl std::future::Future<Output = Result<ApprovalResponseResult>> + Send + 'static,
+) -> Result<ApprovalResponseResult> {
+    let route = zen_agent_ports::current_model_route_scope();
+    let mcp = zen_agent_ports::current_mcp_session_scope();
+    tokio::spawn(async move {
+        let routed = async move {
+            match route {
+                Some(scope) => zen_agent_ports::with_model_route_scope(scope, completion).await,
+                None => completion.await,
+            }
+        };
+        match mcp {
+            Some(scope) => zen_agent_ports::with_mcp_session_scope(scope, routed).await,
+            None => routed.await,
+        }
+    })
+    .await
+    .map_err(|_| anyhow!("approval.completion_failed"))?
+}
+
+async fn complete_without_tool(
+    service: &TaskService,
+    observer: &dyn TaskTerminalObserver,
+    resolution: ApprovalResponseResolution,
+    decision_reply: Option<ApprovalResponseResult>,
+) -> Result<ApprovalResponseResult> {
+    let task = service
+        .complete_resolved_approval_without_tool_continuation(resolution.clone())
+        .await;
+    if task.is_err() {
+        if let Some(reply) = decision_reply {
+            return Ok(reply);
+        }
+    }
+    let task = task?;
+    if is_terminal_task_state(&task.lifecycle_state) {
+        observer
+            .observe_terminal_approval_task(task.clone())
+            .await?;
+    }
+    Ok(decision_reply.unwrap_or_else(|| approval_response_result(&resolution, &task)))
 }
 
 #[async_trait]
@@ -512,10 +579,17 @@ where
                 || resolution.scoped_process_continuation.is_some()
                 || resolution.scoped_output_request_id.is_some())
         {
-            let result = self
-                .approved_tool_continuation_runner
-                .continue_approved_tool_response(resolution)
-                .await;
+            let result = if resolution.policy_tool_action.is_some() {
+                let runner = self.approved_tool_continuation_runner.owned_runner();
+                finish_accepted_approval(async move {
+                    runner.continue_approved_tool_response(resolution).await
+                })
+                .await
+            } else {
+                self.approved_tool_continuation_runner
+                    .continue_approved_tool_response(resolution)
+                    .await
+            };
             if let Some(reply) = decision_reply {
                 if let Err(error) = result {
                     tracing::warn!(approval_request_id=%reply.approval_request_id, %error,
@@ -526,23 +600,21 @@ where
             return result;
         }
 
-        let task = self
-            .task
-            .complete_resolved_approval_without_tool_continuation(resolution.clone())
+        if resolution.policy_tool_action.is_some() {
+            let task = self.task.clone();
+            let observer = self.terminal_observer.owned_observer();
+            return finish_accepted_approval(async move {
+                complete_without_tool(&task, observer.as_ref(), resolution, decision_reply).await
+            })
             .await;
-        if task.is_err() {
-            if let Some(reply) = decision_reply {
-                return Ok(reply);
-            }
         }
-        let task = task?;
-        if is_terminal_task_state(&task.lifecycle_state) {
-            self.terminal_observer
-                .observe_terminal_approval_task(task.clone())
-                .await?;
-        }
-
-        Ok(decision_reply.unwrap_or_else(|| approval_response_result(&resolution, &task)))
+        complete_without_tool(
+            self.task,
+            self.terminal_observer,
+            resolution,
+            decision_reply,
+        )
+        .await
     }
 
     pub async fn expire_pending_approvals(

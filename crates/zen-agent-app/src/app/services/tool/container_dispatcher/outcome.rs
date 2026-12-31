@@ -20,13 +20,90 @@ use crate::{
     session::cancellation::{TurnExecutionContext, TurnPhase},
     task::workflow::tool_calls::{
         tool_event_output_projection, tool_failed_output_json,
-        tool_failed_output_json_with_evidence, tool_runtime_contract_output_json,
+        tool_failed_output_json_with_evidence, tool_runtime_contract_output_json, ParsedToolPrompt,
     },
 };
 
 use super::super::ToolService;
 
 impl ToolService {
+    pub(crate) async fn execute_model_requested_tool_call(
+        &self,
+        input: ExecuteToolCallInput,
+    ) -> Result<ToolCallExecutionOutcome> {
+        input.turn_context.checkpoint()?;
+        if self.is_mobile_session(&input.session).await? {
+            let registered = self
+                .resolve_registered_tool(
+                    &input.session,
+                    &input.tool_call.tool_name,
+                    Some(&input.turn_context),
+                )
+                .await?;
+            if !registered
+                .as_ref()
+                .map(|t| self.mobile_tool_allowed(t))
+                .transpose()?
+                .unwrap_or(false)
+            {
+                return Err(anyhow::anyhow!("remote.tool.not_allowed"));
+            }
+        }
+        if input.tool_call.tool_name.trim().is_empty() {
+            let transitions = self
+                .persist_invalid_model_tool_call(
+                    input,
+                    "model requested invalid tool call: missing tool name",
+                )
+                .await?;
+            return Ok(ToolCallExecutionOutcome::Failed(self.tool_failure_outcome(
+                "model requested invalid tool call: missing tool name",
+                transitions,
+            )));
+        }
+
+        if let Some(visible_tool_names) = input.visible_tool_names.as_ref() {
+            if !visible_tool_names
+                .iter()
+                .any(|name| name == &input.tool_call.tool_name)
+            {
+                let provider_callable_tool_names = input
+                    .provider_callable_tool_names
+                    .as_deref()
+                    .unwrap_or(visible_tool_names);
+                let outcome = self
+                    .persist_unknown_or_invisible_tool_reject(
+                        input.turn_context.clone(),
+                        input.session.clone(),
+                        input.task.clone(),
+                        input.tool_call.clone(),
+                        input.sequence_start,
+                        visible_tool_names,
+                        provider_callable_tool_names,
+                    )
+                    .await?;
+                return Ok(ToolCallExecutionOutcome::Completed(
+                    RegisteredToolCallAppOutcome::Executed(outcome),
+                ));
+            }
+        }
+
+        self.execute_registered_tool_request(
+            Some(input.turn_context),
+            input.session,
+            input.task,
+            ParsedToolPrompt {
+                requested_tool_name: input.tool_call.tool_name,
+                input_json: input.tool_call.arguments_json,
+                provider_tool_call_id: Some(input.tool_call.tool_call_id),
+            },
+            input.sequence_start,
+            input.completion_mode,
+            input.approval_source,
+        )
+        .await
+    }
+
     pub(crate) async fn persist_invalid_model_tool_call(
         &self,
         input: ExecuteToolCallInput,
@@ -221,6 +298,7 @@ impl ToolService {
         }
         Ok(RegisteredToolExecutionOutcome {
             task: executing_task,
+            local_tool_call_id: Some(failed_tool_call.tool_call_id),
             tool_result_message: ModelMessage::tool(
                 provider_tool_call_id,
                 Some(model_tool_call.tool_name),

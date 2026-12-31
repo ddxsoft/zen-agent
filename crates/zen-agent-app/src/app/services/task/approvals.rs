@@ -7,6 +7,164 @@ fn validate_approval_expiry_limit(limit: usize) -> Result<()> {
     Ok(())
 }
 
+// All three admissions persist a policy binding on the same authority.
+// Process approvals also share this authority and retain their own handoff.
+fn is_policy_tool_request(record: &ScopedApprovalRequestRecord) -> bool {
+    [
+        zen_agent_domain::POLICY_TOOL_ONCE_REASON_CODE,
+        zen_agent_domain::POLICY_TOOL_SESSION_REASON_CODE,
+        zen_agent_domain::POLICY_TOOL_WORKSPACE_SESSION_REASON_CODE,
+    ]
+    .iter()
+    .any(|code| record.reason_codes.contains(*code))
+}
+
+fn policy_turn_can_resume(
+    record: &ScopedApprovalRequestRecord,
+    binding: &zen_agent_domain::PolicyToolReplayInput,
+    task: &TaskRecord,
+    session: &zen_agent_domain::SessionRecord,
+) -> Result<bool> {
+    use zen_agent_domain::{
+        ApprovalRequestLifecycle, ContinuationFencingState, SessionLifecycleState,
+    };
+
+    if !matches!(
+        record.state,
+        ApprovalRequestLifecycle::Pending | ApprovalRequestLifecycle::Approved
+    ) || record.expires_at <= OffsetDateTime::now_utc()
+        || task.lifecycle_state != TaskLifecycleState::WaitingApproval
+        || task.task_id != record.task_id
+        || task.turn_id != record.turn_id
+        || task.session_id != record.session_id
+        || session.session_id != record.session_id
+        || session.lifecycle_state != SessionLifecycleState::Idle
+        || task.workspace_id != session.workspace_id
+        || binding.workspace_id != session.workspace_id
+        || binding.authorization_root != session.authorization_root
+        || binding.working_directory != session.working_directory
+    {
+        return Ok(false);
+    }
+    let sealed = binding
+        .continuation
+        .as_ref()
+        .ok_or_else(|| anyhow!("approval.policy_tool.binding_missing"))?;
+    sealed.validate_against_request(record, &binding.input_json)?;
+    Ok(sealed.owner_id == session.owner_id
+        && sealed.tenant_project_id == session.project_id
+        && sealed.workspace_id == session.workspace_id
+        && sealed.expires_at == record.expires_at
+        && matches!(
+            sealed.fencing_state,
+            ContinuationFencingState::Pending | ContinuationFencingState::Approved
+        ))
+}
+
+// Read only the binding of the last outstanding request. Previous tool
+// results and the prompt are replay inputs, never approval credentials.
+async fn pending_policy_approval_tail(
+    store: &dyn zen_agent_ports::RuntimeEventStorePort,
+    record: &ScopedApprovalRequestRecord,
+    binding: &zen_agent_domain::PolicyToolReplayInput,
+) -> Result<(i64, bool)> {
+    let session = &record.session_id;
+    let latest = store
+        .get_latest_submitted_skill_turn(session)
+        .await?
+        .filter(|latest| latest.turn_id == record.turn_id)
+        .ok_or_else(|| anyhow!("approval.correlation.mismatch"))?;
+    let mut cursor = latest.prompt_sequence_no;
+    let mut ids = Vec::with_capacity(3);
+    while cursor < latest.through_sequence_no {
+        let page = store
+            .list_session_event_replay_metadata_page(
+                session,
+                Some(cursor),
+                latest.through_sequence_no,
+                256,
+            )
+            .await?;
+        anyhow::ensure!(!page.is_empty(), "approval.correlation.mismatch");
+        for event in page {
+            anyhow::ensure!(
+                event.sequence_no > cursor && event.sequence_no <= latest.through_sequence_no,
+                "approval.correlation.mismatch"
+            );
+            cursor = event.sequence_no;
+            match event.event_kind {
+                RuntimeEventKind::AssistantTurnCompleted
+                | RuntimeEventKind::AssistantTurnFailed
+                | RuntimeEventKind::AssistantTurnInterrupted
+                | RuntimeEventKind::TurnCancelled => bail!("turn.terminal_lost"),
+                RuntimeEventKind::UserPromptSubmitted => bail!("approval.correlation.mismatch"),
+                RuntimeEventKind::ToolCallStarted
+                | RuntimeEventKind::ToolCallCompleted
+                | RuntimeEventKind::ToolCallFailed => ids.clear(),
+                RuntimeEventKind::ToolCallRequested => {
+                    ids.clear();
+                    ids.push(event.event_id);
+                }
+                RuntimeEventKind::ApprovalRequired | RuntimeEventKind::ApprovalResolved => {
+                    anyhow::ensure!(ids.len() < 3, "approval.request.conflict");
+                    ids.push(event.event_id);
+                }
+                _ => {}
+            }
+        }
+    }
+    let events = store
+        .materialize_session_events_by_ids(session, &ids)
+        .await?;
+    anyhow::ensure!(
+        (2..=3).contains(&ids.len())
+            && events.len() == ids.len()
+            && events
+                .iter()
+                .zip(&ids)
+                .all(|(event, id)| &event.event_id == id && &event.session_id == session)
+            && events[0].event_kind == RuntimeEventKind::ToolCallRequested
+            && events[1].event_kind == RuntimeEventKind::ApprovalRequired,
+        "approval.correlation.mismatch"
+    );
+    let call: ToolCallRequestedPayload = serde_json::from_str(&events[0].payload_json)
+        .map_err(|_| anyhow!("approval.correlation.mismatch"))?;
+    let required: ApprovalRequiredPayload = serde_json::from_str(&events[1].payload_json)
+        .map_err(|_| anyhow!("approval.correlation.mismatch"))?;
+    anyhow::ensure!(
+        required.approval_request_id == record.request_id.to_string()
+            && required.session_id == record.session_id.0.to_string()
+            && required.task_id == record.task_id.0.to_string()
+            && required.turn_id == record.turn_id
+            && required.tool_call_id == record.tool_call_id
+            && call.task_id == required.task_id
+            && call.turn_id == required.turn_id
+            && call.tool_call_id == required.tool_call_id
+            && call.provider_tool_call_id == binding.provider_tool_call_id
+            && call.tool_name == record.tool_name,
+        "approval.correlation.mismatch"
+    );
+    if let Some(event) = events.get(2) {
+        let resolution: ApprovalResolvedPayload = serde_json::from_str(&event.payload_json)
+            .map_err(|_| anyhow!("approval.correlation.mismatch"))?;
+        anyhow::ensure!(
+            event.event_kind == RuntimeEventKind::ApprovalResolved
+                && record.state == zen_agent_domain::ApprovalRequestLifecycle::Approved
+                && resolution.approval_request_id == required.approval_request_id
+                && resolution.session_id == required.session_id
+                && resolution.task_id == required.task_id
+                && resolution.turn_id == required.turn_id
+                && resolution.tool_call_id == required.tool_call_id
+                && resolution.approval_state == "APPROVED"
+                && resolution.decision == "APPROVED"
+                && resolution.effective_scope.as_deref()
+                    == record.effective_scope.map(|scope| scope.as_str()),
+            "approval.request.conflict"
+        );
+    }
+    Ok((cursor + 1, events.len() == 3))
+}
+
 impl TaskService {
     pub(crate) async fn approval_turn_binding(
         &self,
@@ -15,7 +173,7 @@ impl TaskService {
         if let Some(policy) = &self.deps.policy_tool_approvals {
             let request_id = zen_agent_domain::ScopedApprovalRequestId::parse(approval_request_id)?;
             if let Some(record) = policy.get_request(&request_id).await? {
-                if record.reason_codes.contains("policy_tool_once") {
+                if is_policy_tool_request(&record) {
                     let task = self
                         .deps
                         .tasks
@@ -32,20 +190,7 @@ impl TaskService {
                         .get_session(&record.session_id)
                         .await?
                         .ok_or_else(|| anyhow!("approval.policy_tool.session_missing"))?;
-                    let recoverable = matches!(
-                        record.state,
-                        zen_agent_domain::ApprovalRequestLifecycle::Pending
-                            | zen_agent_domain::ApprovalRequestLifecycle::Approved
-                    ) && record.expires_at > OffsetDateTime::now_utc()
-                        && task.lifecycle_state == TaskLifecycleState::WaitingApproval
-                        && task.session_id == record.session_id
-                        && task.turn_id == record.turn_id
-                        && task.workspace_id == session.workspace_id
-                        && binding.workspace_id == session.workspace_id
-                        && binding.authorization_root
-                            == std::path::PathBuf::from(&session.authorization_root)
-                        && binding.working_directory
-                            == std::path::PathBuf::from(&session.working_directory);
+                    let recoverable = policy_turn_can_resume(&record, &binding, &task, &session)?;
                     return Ok((
                         record.session_id,
                         record.turn_id,
@@ -284,7 +429,7 @@ impl TaskService {
             let request_id =
                 zen_agent_domain::ScopedApprovalRequestId::parse(&approval_request_id)?;
             if let Some(record) = policy.get_request(&request_id).await? {
-                if record.reason_codes.contains("policy_tool_once") {
+                if is_policy_tool_request(&record) {
                     return Ok(Some(scoped_compatibility_projection(&record)));
                 }
             }
@@ -598,7 +743,7 @@ impl TaskService {
             let request_id =
                 zen_agent_domain::ScopedApprovalRequestId::parse(&input.approval_request_id)?;
             if let Some(record) = policy.get_request(&request_id).await? {
-                if record.reason_codes.contains("policy_tool_once") {
+                if is_policy_tool_request(&record) {
                     let scoped =
                         ScopedApprovalHandoff::new(policy.authority(), policy.ttl_policy().clone());
                     return self
@@ -650,6 +795,16 @@ impl TaskService {
             None => None,
         };
         let is_policy_tool = policy_binding.is_some();
+        anyhow::ensure!(
+            is_policy_tool == is_policy_tool_request(&record),
+            "approval.policy_tool.binding_missing"
+        );
+        let waiting_policy = is_policy_tool
+            && matches!(
+                record.state,
+                zen_agent_domain::ApprovalRequestLifecycle::Pending
+                    | zen_agent_domain::ApprovalRequestLifecycle::Approved
+            );
         let task = self
             .deps
             .tasks
@@ -689,6 +844,15 @@ impl TaskService {
                 .get_session(&task.session_id)
                 .await?
                 .ok_or_else(|| anyhow!("session.not_found"))?;
+            if let Some(binding) = policy_binding.as_ref().filter(|_| waiting_policy) {
+                anyhow::ensure!(
+                    policy_turn_can_resume(&record, binding, &task, &session)?
+                        && context.task_id() == task.task_id.0.to_string()
+                        && context.session_id() == task.session_id.0.to_string()
+                        && context.turn_id() == task.turn_id,
+                    "approval.request.conflict"
+                );
+            }
             let mut execution_ingress = if routed {
                 crate::TrustedIngressContext::unclassified_control_plane()
             } else {
@@ -748,7 +912,8 @@ impl TaskService {
             bail!("turn.terminal_lost");
         }
         let _approval_phase = if !is_document
-            && record.state == zen_agent_domain::ApprovalRequestLifecycle::Pending
+            && (record.state == zen_agent_domain::ApprovalRequestLifecycle::Pending
+                || waiting_policy)
         {
             let context = turn_context
                 .as_ref()
@@ -763,6 +928,31 @@ impl TaskService {
             .sessions
             .session_authority_restriction(&record.session_id)
             .await?;
+        let (mut next_sequence_no, decision_recorded) = if let Some(binding) = &policy_binding {
+            anyhow::ensure!(waiting_policy, "approval.request.conflict");
+            let journal =
+                pending_policy_approval_tail(self.deps.runtime_events.as_ref(), &record, binding)
+                    .await?;
+            let call_id = zen_agent_domain::ToolCallId(Uuid::parse_str(&record.tool_call_id)?);
+            anyhow::ensure!(
+                self.deps
+                    .tool_calls
+                    .get_tool_call(&call_id)
+                    .await?
+                    .is_none(),
+                "approval.request.conflict"
+            );
+            journal
+        } else {
+            (
+                self.deps
+                    .journal
+                    .archivist_latest_sequence(&record.session_id)
+                    .await?
+                    + 1,
+                false,
+            )
+        };
         let approval_source = input.ingress.approval_source();
         let now = OffsetDateTime::now_utc();
         anyhow::ensure!(
@@ -781,7 +971,7 @@ impl TaskService {
         let selected_scope = select_approval_scope(
             input.requested_scope.or_else(|| {
                 (default_reusable_scope && !input.remember_for_profile)
-                    .then_some(record.requested_scope)
+                    .then_some(record.effective_scope.unwrap_or(record.requested_scope))
             }),
             input.remember_for_profile,
             &record.legal_scopes,
@@ -826,6 +1016,13 @@ impl TaskService {
         };
         let (resolved, newly_resolved) = match decide_outcome {
             DecideScopedApprovalOutcome::Resolved(record) => (record, true),
+            DecideScopedApprovalOutcome::AlreadyResolved(current)
+                if is_policy_tool
+                    && (record.state != zen_agent_domain::ApprovalRequestLifecycle::Approved
+                        || current.updated_at != record.updated_at) =>
+            {
+                bail!("approval.request.conflict")
+            }
             DecideScopedApprovalOutcome::AlreadyResolved(record)
                 if (decision == ApprovalDecision::Approve
                     && record.state == zen_agent_domain::ApprovalRequestLifecycle::Approved)
@@ -881,13 +1078,15 @@ impl TaskService {
             | DecideScopedApprovalOutcome::Conflict => bail!("approval.request.conflict"),
         };
         let session_id = resolved.session_id.clone();
-        let mut next_sequence_no = self.deps.journal.list(&session_id).await?.len() as i64 + 1;
-        if newly_resolved {
+        if newly_resolved || (waiting_policy && !decision_recorded) {
             self.append_scoped_approval_resolved_event(
                 &resolved,
                 &task,
                 &mut next_sequence_no,
-                input.note.clone(),
+                resolved
+                    .decision_note
+                    .clone()
+                    .unwrap_or_else(|| input.note.clone()),
             )
             .await?;
         }
@@ -904,6 +1103,16 @@ impl TaskService {
             }
         }
         if is_policy_tool && decision == ApprovalDecision::Approve {
+            anyhow::ensure!(
+                resolved.effective_scope == Some(selected_scope),
+                "approval.request.conflict"
+            );
+            let now = OffsetDateTime::now_utc();
+            let context = turn_context
+                .as_ref()
+                .ok_or_else(|| anyhow!("turn.terminal_lost"))?;
+            context.checkpoint()?;
+            anyhow::ensure!(!context.has_terminal_winner(), "turn.terminal_lost");
             if let Some(binding) = &policy_binding {
                 crate::retrieval::admission::verify_policy_web_binding(
                     &resolved.tool_name,

@@ -47,6 +47,18 @@ pub(crate) enum ChannelIngressWorkflowStep {
     SubmitPrompt(ChannelIngressPromptSubmit),
 }
 
+pub(crate) fn actor_thread_route(
+    adapter_id: &str,
+    external_thread_id: &str,
+    actor: &zen_agent_domain::ActorContext,
+) -> anyhow::Result<String> {
+    Ok(serde_json::to_string(&(
+        adapter_id,
+        external_thread_id,
+        actor.user_id().0.to_string(),
+    ))?)
+}
+
 pub async fn submit_channel_ingress(
     channels: &dyn ChannelStorePort,
     pairings: &dyn ChannelPairingStorePort,
@@ -120,11 +132,7 @@ pub async fn submit_channel_ingress(
     .await;
 
     let (identity_binding, thread_binding) = if let Some(actor) = actor {
-        let route = serde_json::to_string(&(
-            &request.adapter_id,
-            &request.external_thread_id,
-            actor.user_id().0.to_string(),
-        ))?;
+        let route = actor_thread_route(&request.adapter_id, &request.external_thread_id, actor)?;
         let thread = match channels
             .get_thread_binding(&channel.channel_id, &route)
             .await?

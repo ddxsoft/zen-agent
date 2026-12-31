@@ -169,14 +169,24 @@ fn provider_seed(
             estimator,
         ));
     }
-    refreshed.candidates.extend(
-        candidates_from_tools(
-            &provider_request.tools,
-            estimator,
-            &active_tool_schema_names(&provider_visible_tail),
-        )
-        .map_err(|_| ProviderAttemptPreparationError::Projection)?,
-    );
+    let mut schemas = candidates_from_tools(
+        &provider_request.tools,
+        estimator,
+        &active_tool_schema_names(&provider_visible_tail),
+    )
+    .map_err(|_| ProviderAttemptPreparationError::Projection)?;
+    // The resumed turn still needs its original instructions and the sources
+    // just checked for this owner. Optional schemas may use the remaining
+    // capacity. Active tools keep their normal required allocation.
+    if crate::app::services::approved_tool_continuation::APPROVED_MODEL_ROUTE
+        .try_with(|_| ())
+        .is_ok()
+    {
+        for schema in schemas.iter_mut().filter(|schema| !schema.required) {
+            schema.priority = zen_agent_domain::ContextSectionPriority::Low;
+        }
+    }
+    refreshed.candidates.extend(schemas);
     Ok(refreshed)
 }
 

@@ -701,15 +701,44 @@ pub(super) async fn list_consumed_policy_tool_requests_without_terminal_call(
     limit: usize,
 ) -> Result<Vec<ScopedApprovalRequestRecord>> {
     validate_recovery_candidate_limit(limit)?;
+    // A model turn can pause for another approval after a settled call. The
+    // provider id binds the approval to the execution's local UUID. A later
+    // pending row alone must never hide an interrupted execution.
     let rows = sqlx::query(
-        "SELECT r.* FROM scoped_approval_requests_v1 r \
-         JOIN policy_tool_bindings b ON b.request_id = r.request_id \
-         JOIN tasks task ON task.task_id = r.task_id \
-         LEFT JOIN tool_calls t ON t.tool_call_id = r.tool_call_id \
-         WHERE r.lifecycle_state='CONSUMED' \
-           AND (t.lifecycle_state IN ('REQUESTED','RUNNING') \
-                OR task.lifecycle_state IN ('WAITING_APPROVAL','EXECUTING','PLANNED')) \
-         ORDER BY r.updated_at, r.request_id LIMIT ?",
+        r#"SELECT r.* FROM scoped_approval_requests_v1 r
+         JOIN policy_tool_bindings b ON b.request_id = r.request_id
+         JOIN tasks task ON task.task_id = r.task_id
+         LEFT JOIN tool_calls t ON t.tool_call_id = r.tool_call_id
+         WHERE r.lifecycle_state='CONSUMED'
+           AND (t.lifecycle_state IN ('REQUESTED','RUNNING')
+                OR task.lifecycle_state IN ('EXECUTING','PLANNED')
+                OR (task.lifecycle_state='WAITING_APPROVAL' AND NOT EXISTS (
+                    SELECT 1 FROM runtime_events execution
+                    JOIN tool_calls settled
+                      ON settled.tool_call_id=json_extract(execution.payload_json, '$.tool_call_id')
+                    JOIN runtime_events required
+                      ON required.session_id=execution.session_id
+                     AND required.sequence_no>execution.sequence_no
+                     AND required.event_kind='ApprovalRequired'
+                    JOIN scoped_approval_requests_v1 later
+                      ON later.request_id=json_extract(required.payload_json, '$.approval_request_id')
+                    JOIN policy_tool_bindings next_binding ON next_binding.request_id=later.request_id
+                    WHERE execution.session_id=r.session_id AND execution.event_kind='ToolCallRequested'
+                      AND json_extract(execution.payload_json, '$.task_id')=r.task_id
+                      AND json_extract(execution.payload_json, '$.turn_id')=r.turn_id
+                      AND json_extract(execution.payload_json, '$.provider_tool_call_id')
+                          =json_extract(b.binding_json, '$.provider_tool_call_id')
+                      AND settled.session_id=r.session_id AND settled.task_id=r.task_id
+                      AND settled.tool_name=r.tool_name AND settled.output_json IS NOT NULL
+                      AND settled.lifecycle_state IN ('SUCCEEDED','FAILED','DENIED')
+                      AND julianday(settled.created_at)>=julianday(r.updated_at)
+                      AND later.lifecycle_state IN ('PENDING','APPROVED')
+                      AND later.session_id=r.session_id AND later.task_id=r.task_id AND later.turn_id=r.turn_id
+                      AND later.tool_call_id<>r.tool_call_id
+                      AND json_extract(required.payload_json, '$.tool_call_id')=later.tool_call_id
+                      AND julianday(later.created_at)>=julianday(settled.updated_at)
+                )))
+         ORDER BY r.updated_at, r.request_id LIMIT ?"#,
     )
     .bind(i64::try_from(limit)?)
     .fetch_all(&store.pool)

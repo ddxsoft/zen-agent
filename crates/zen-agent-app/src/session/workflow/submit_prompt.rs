@@ -344,12 +344,23 @@ pub(crate) fn assemble_turn_messages_with_trace_and_sections(
         &messages,
         &CharFallbackContextUnitEstimator,
     );
-    trace.used_context_units = estimate_context_units(&messages);
+    refresh_turn_message_pressure(&mut trace, &messages, &context_planning_seed);
+    apply_submit_prompt_reduction_shadow(&mut trace);
+    Ok((messages, trace, sections, context_planning_seed))
+}
+
+pub(crate) fn refresh_turn_message_pressure(
+    trace: &mut PromptAssemblyTrace,
+    messages: &[ModelMessage],
+    seed: &ContextPlanningSeed,
+) {
+    trace.used_context_units = estimate_context_units(messages);
     trace.current_estimated_input_units = trace.used_context_units;
-    trace.pressure_state = classify_pressure_state_with_policy(
+    trace.pressure_state = classify_pressure_state(
         trace.used_context_units,
         trace.max_context_units,
-        context_budget_policy,
+        seed.envelope_input.compaction_trigger_percent,
+        seed.envelope_input.hard_limit_percent,
     );
     trace.pressure_controller_decision = strongest_pressure_controller_decision(
         &trace.pressure_controller_decision,
@@ -357,8 +368,6 @@ pub(crate) fn assemble_turn_messages_with_trace_and_sections(
         trace.used_context_units,
         trace.max_context_units,
     );
-    apply_submit_prompt_reduction_shadow(&mut trace);
-    Ok((messages, trace, sections, context_planning_seed))
 }
 
 pub fn apply_prompt_pressure_input(
@@ -686,6 +695,7 @@ pub fn assemble_replay_messages_with_trace(
     Ok((messages, trace))
 }
 
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn assemble_replay_messages_with_trace_and_pressure(
     workspace_id: &str,
@@ -1277,14 +1287,28 @@ fn classify_pressure_state_with_policy(
     max_context_units: u32,
     policy: &ContextBudgetPolicy,
 ) -> String {
+    classify_pressure_state(
+        used_context_units,
+        max_context_units,
+        policy.warn_context_percent,
+        policy.critical_context_percent,
+    )
+}
+
+fn classify_pressure_state(
+    used_context_units: u32,
+    max_context_units: u32,
+    warn: u8,
+    critical: u8,
+) -> String {
     let percent = if max_context_units == 0 {
         0
     } else {
         used_context_units.saturating_mul(100) / max_context_units
     };
-    if percent >= u32::from(policy.critical_context_percent) {
+    if percent >= u32::from(critical) {
         "CRITICAL".to_owned()
-    } else if percent >= u32::from(policy.warn_context_percent) {
+    } else if percent >= u32::from(warn) {
         "WARN".to_owned()
     } else {
         "OK".to_owned()

@@ -267,8 +267,15 @@ impl ModelCompletionReliabilityService {
         let mut fallback_routes = runtime.model_fallback_routes();
         let mut route = primary_route.clone();
         let mut state = ReliabilityAttemptState::primary(&input, *next_sequence_no);
-        if let Some(claim) = input.turn_context.interaction_claim() {
-            let saved = &claim.checkpoint.route;
+        let approved_route = super::approved_tool_continuation::APPROVED_MODEL_ROUTE
+            .try_with(Clone::clone)
+            .ok();
+        if let Some(saved) = approved_route.as_ref().or_else(|| {
+            input
+                .turn_context
+                .interaction_claim()
+                .map(|claim| &claim.checkpoint.route)
+        }) {
             if !saved.matches(
                 &primary_route.route_id,
                 &primary_route.provider,
@@ -284,7 +291,8 @@ impl ModelCompletionReliabilityService {
                 route = fallback.clone();
                 state.fallback_route_index = Some(index);
             }
-            // The continuation is bound to the route that emitted the interaction.
+            // The route that emitted the pending tool must still accept tools.
+            anyhow::ensure!(route.supports_tools, "interaction.model_route_unavailable");
             fallback_routes.clear();
         }
         let mut pending_compaction: Option<PreparedReactiveRetryCompaction> = None;

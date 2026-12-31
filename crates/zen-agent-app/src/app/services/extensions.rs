@@ -2857,6 +2857,8 @@ mod tests {
         let comp = std::fs::read_to_string(
             manifest_dir.join("src/app/composition/extensions_memory_task_tool.rs"),
         )?;
+        let boundary =
+            std::fs::read_to_string(manifest_dir.join("src/app/boundaries/extensions.rs"))?;
         for forbidden in [
             "async fn list_extensions(",
             "async fn discover_mcp_registry(",
@@ -2906,7 +2908,7 @@ mod tests {
             "async fn record_executable_source_rollback_evidence(",
         ] {
             assert!(
-                !comp.contains(forbidden),
+                !comp.contains(forbidden) && !boundary.contains(forbidden),
                 "RuntimeArchitecture must not retain extensions pass-through: {forbidden}"
             );
         }
@@ -2928,12 +2930,24 @@ mod tests {
             );
         }
 
-        let boundary =
-            std::fs::read_to_string(manifest_dir.join("src/app/boundaries/extensions.rs"))?;
+        // Pure reads are wired at construction. The runtime boundary now
+        // contains only operations that coordinate multiple services.
+        let runtime = std::fs::read_to_string(manifest_dir.join("src/app/runtime.rs"))?
+            .split_whitespace()
+            .collect::<String>();
+        let facade = std::fs::read_to_string(manifest_dir.join("src/extensions/service.rs"))?
+            .split_whitespace()
+            .collect::<String>();
         assert!(
-            boundary.contains("self.extensions_service()"),
-            "extensions boundary must wire pure calls directly to extensions_service()"
+            runtime.contains("ExtensionsAppService::new(self.architecture().extensions_service(),"),
+            "extensions facade must receive extensions_service()"
         );
+        for query in ["get_session_skill_state", "list_mcp_servers_for_operator"] {
+            assert!(
+                facade.contains(&format!("self.service.{query}(")),
+                "extensions facade must issue {query} directly on the service"
+            );
+        }
 
         for submodule in [
             "src/app/services/extensions/mcp_registry.rs",

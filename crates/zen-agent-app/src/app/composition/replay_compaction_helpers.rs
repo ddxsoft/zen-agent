@@ -471,26 +471,32 @@ impl RuntimeArchitecture {
         session: &SessionRecord,
         outcome: &mut RegisteredToolExecutionOutcome,
     ) -> anyhow::Result<()> {
+        let Some(id) = outcome.local_tool_call_id.as_ref() else {
+            return Ok(());
+        };
         let tool_call = self
             .repos
             .core
             .tool_calls
-            .list_task_tool_calls(&outcome.task.task_id)
+            .get_tool_call(id)
             .await?
-            .into_iter()
-            .rev()
-            .find(|tool_call| tool_call.output_json.is_some())
+            .filter(|record| {
+                &record.tool_call_id == id
+                    && record.session_id == session.session_id
+                    && record.session_id == outcome.task.session_id
+                    && record.task_id == outcome.task.task_id
+            })
             .ok_or_else(|| anyhow!("executed tool call not found"))?;
         let original_output_json = tool_call
             .output_json
-            .clone()
-            .unwrap_or_else(|| outcome.tool_result_message.content.clone());
+            .as_deref()
+            .ok_or_else(|| anyhow!("executed tool output not found"))?;
         let compacted_output_json = self
             .compact_tool_output_for_replay(
                 session,
                 &outcome.task.task_id,
                 &tool_call,
-                &original_output_json,
+                original_output_json,
             )
             .await?;
         if !self

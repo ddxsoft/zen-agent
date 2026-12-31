@@ -1,28 +1,36 @@
+mod replay;
+
+pub(crate) use replay::{ApprovedTurn, TurnJournal, APPROVED_MODEL_ROUTE};
+
 use anyhow::{anyhow, Result};
 use async_trait::async_trait;
 use zen_agent_domain::{
-    ActorContext, ContextBudgetPolicy, ModelMessage, RuntimeEventRecord, SessionId, SessionRecord,
-    TaskEventRecord, TaskLifecycleState, TaskRecord,
+    ActorContext, ModelMessage, ModelToolCall, SessionId, SessionRecord, TaskEventRecord,
+    TaskLifecycleState, TaskRecord,
 };
 
 use crate::{
     app::core_types::{
         ApprovalResponseResolution, ApprovedToolContinuationInput,
-        ApprovedToolContinuationPreparation, PromptContextSourceData, RegisteredToolCallAppOutcome,
+        ApprovedToolContinuationPreparation, RegisteredToolCallAppOutcome,
         RegisteredToolExecutionOutcome,
     },
-    session::cancellation::TurnPhase,
-    session::workflow::{
-        replay::SessionPromptContext,
-        submit_prompt::{
-            assemble_replay_messages_with_trace_and_pressure, CompressionPromptContext,
-            PromptAssemblyTrace, PromptPressureInput,
+    session::{
+        cancellation::{TurnExecutionContext, TurnPhase},
+        context_planning::{
+            candidate::{refresh_seed_for_messages, ContextPlanningSeed},
+            estimator::CharFallbackContextUnitEstimator,
         },
+        context_service::PromptContextSnapshot,
+        workflow::submit_prompt::{refresh_turn_message_pressure, PromptAssemblyTrace},
     },
     task::api::ApprovalResponseResult,
 };
 
 pub(crate) struct ApprovedToolModelLoopReplayInput {
+    pub turn_context: TurnExecutionContext,
+    pub turn: ApprovedTurn,
+    pub approved_result: ModelMessage,
     pub session: SessionRecord,
     pub executing_task: TaskRecord,
     pub approval_source: zen_agent_domain::ApprovalSource,
@@ -34,7 +42,9 @@ pub(crate) struct ApprovedToolModelLoopReplay {
     pub messages: Vec<ModelMessage>,
     pub approval_source: zen_agent_domain::ApprovalSource,
     pub context_evidence_base: Option<zen_agent_domain::ContextControlEvidenceV2>,
-    pub remaining_model_steps: Option<usize>,
+    pub context_planning_seed: ContextPlanningSeed,
+    pub route: zen_agent_domain::InteractionModelRoute,
+    pub remaining_model_steps: usize,
     pub unknown_or_invisible_reject_count: u32,
 }
 
@@ -88,32 +98,21 @@ pub(crate) trait ApprovedToolContinuationRuntimePort: Sync {
         task_events: &mut Vec<TaskEventRecord>,
     ) -> Result<ApprovedToolContinuationTaskOutcome>;
 
+    async fn preflight_approved_turn(
+        &self,
+        session: &SessionRecord,
+        resolution: &ApprovalResponseResolution,
+        turn: &TurnExecutionContext,
+        approved: ModelToolCall,
+    ) -> Result<ApprovedTurn>;
+
     async fn load_approved_tool_prompt_context(
         &self,
         session: &SessionRecord,
-    ) -> Result<SessionPromptContext>;
-
-    async fn load_approved_tool_sources(
-        &self,
-        session: &SessionRecord,
         task: &TaskRecord,
-    ) -> Result<PromptContextSourceData>;
-
-    async fn build_approved_tool_replay_events(
-        &self,
-        prompt_context: &SessionPromptContext,
-    ) -> Result<(
-        Vec<RuntimeEventRecord>,
-        crate::session::workflow::tool_history::ToolHistory,
-    )>;
-
-    fn approved_tool_context_budget_policy(&self) -> ContextBudgetPolicy;
-
-    fn approved_tool_pressure_input(
-        &self,
-        session: &SessionRecord,
-        replay_events: &[RuntimeEventRecord],
-    ) -> PromptPressureInput;
+        turn: &TurnExecutionContext,
+        prompt_sequence: i64,
+    ) -> Result<PromptContextSnapshot>;
 
     async fn emit_approved_tool_context_signal(
         &self,
@@ -160,7 +159,16 @@ impl ApprovedToolContinuationService {
             return Err(anyhow!("approval response is not approved"));
         }
 
-        let (mut outcome, completion_mode, session) = {
+        anyhow::ensure!(
+            resolution.task.lifecycle_state == TaskLifecycleState::WaitingApproval
+                && resolution.session_id == resolution.task.session_id
+                && turn_context.task_id() == resolution.task.task_id.0.to_string()
+                && turn_context.turn_id() == resolution.task.turn_id
+                && turn_context.session_id() == resolution.session_id.0.to_string()
+                && action.is_some() != scoped.is_some(),
+            "approval.correlation.mismatch"
+        );
+        let (mut outcome, replay_plan, session) = {
             let preparation = runtime
                 .prepare_approved_tool_continuation(resolution.clone())
                 .await?;
@@ -247,6 +255,24 @@ impl ApprovedToolContinuationService {
             let mcp_grant_expires_at = action
                 .as_ref()
                 .and_then(|action| action.mcp_grant_expires_at.clone());
+            let replay_plan = if completion_mode == "model_turn_loop" {
+                let plan = runtime
+                    .preflight_approved_turn(
+                        &session,
+                        &resolution,
+                        &turn_context,
+                        ModelToolCall {
+                            tool_call_id: provider_tool_call_id.clone(),
+                            tool_name: tool_name.clone(),
+                            arguments_json: input_json.clone(),
+                        },
+                    )
+                    .await?;
+                turn_context.checkpoint()?;
+                Some(plan)
+            } else {
+                None
+            };
             let outcome = match runtime
                 .execute_approved_tool_call(ApprovedToolContinuationInput {
                     policy_decision: action
@@ -298,93 +324,70 @@ impl ApprovedToolContinuationService {
                     });
                 }
             };
-            (outcome, completion_mode, session)
+            (outcome, replay_plan, session)
         };
-        let session_id = resolution.session_id.clone();
-        runtime
-            .compact_approved_tool_outcome_for_replay(&session, &mut outcome)
-            .await?;
-        runtime
-            .apply_approved_tool_transition(&session_id, &mut outcome)
-            .await?;
-        let mut task_events = runtime
-            .list_approved_tool_task_events(&outcome.task)
-            .await?;
-
-        let task = if completion_mode == "model_turn_loop" {
-            turn_context.checkpoint()?;
-            let mut next_sequence_no = outcome.next_sequence_no;
-            // The approved tool may have run across a change in Team membership.
-            let session = runtime
-                .load_approved_tool_session(&session_id, &outcome.task, turn_context.actor())
+        let scope = replay_plan.as_ref().map(|turn| turn.route_scope(&session));
+        let finish = async {
+            let session_id = resolution.session_id.clone();
+            runtime
+                .compact_approved_tool_outcome_for_replay(&session, &mut outcome)
                 .await?;
-            let replay = if let Some(mut saved) = turn_context.take_interaction_approval_replay() {
-                let batch_index = saved
-                    .messages
-                    .iter()
-                    .rposition(|message| !message.tool_calls.is_empty())
-                    .ok_or_else(|| anyhow!("interaction.missing_batch"))?;
-                let prior_results = saved.messages.split_off(batch_index + 1);
-                let batch = saved.messages[batch_index].tool_calls.clone();
-                let result = outcome.tool_result_message.content;
-                saved.messages.extend(batch.into_iter().map(|call| {
-                    if let Some(prior) = prior_results.iter().find(|item| {
-                        item.tool_call_id.as_deref() == Some(call.tool_call_id.as_str())
-                    }) {
-                        return prior.clone();
-                    }
-                    let content = if call.tool_call_id == saved.tool_call_id {
-                        result.clone()
-                    } else {
-                        r#"{"status":"skipped","reason_code":"approval.batch_skipped"}"#.to_owned()
-                    };
-                    ModelMessage::tool(&call.tool_call_id, Some(call.tool_name), content)
-                }));
-                ApprovedToolModelLoopReplay {
-                    session,
-                    executing_task: outcome.task,
-                    messages: saved.messages,
-                    approval_source: resolution.approval_source,
-                    context_evidence_base: None,
-                    remaining_model_steps: Some(saved.remaining_model_steps),
-                    unknown_or_invisible_reject_count: saved.unknown_or_invisible_reject_count,
-                }
-            } else {
-                ApprovedToolContinuationService::prepare_model_loop_replay(
+            runtime
+                .apply_approved_tool_transition(&session_id, &mut outcome)
+                .await?;
+            let mut task_events = runtime
+                .list_approved_tool_task_events(&outcome.task)
+                .await?;
+
+            let task = if let Some(turn) = replay_plan {
+                turn_context.checkpoint()?;
+                let mut next_sequence_no = outcome.next_sequence_no;
+                // The approved tool may have run across a change in Team membership.
+                let session = runtime
+                    .load_approved_tool_session(&session_id, &outcome.task, turn_context.actor())
+                    .await?;
+                let replay = ApprovedToolContinuationService::prepare_model_loop_replay(
                     runtime,
                     ApprovedToolModelLoopReplayInput {
+                        turn_context,
+                        turn,
+                        approved_result: outcome.tool_result_message,
                         session,
                         executing_task: outcome.task,
                         approval_source: resolution.approval_source,
                     },
                     &mut next_sequence_no,
                 )
-                .await?
-            };
-            let task = runtime
-                .continue_approved_tool_model_loop(replay, next_sequence_no, &mut task_events)
                 .await?;
-            ApprovedToolContinuationTaskOutcome {
-                task_id: task.task_id.0.to_string(),
-                task_lifecycle_state: task.lifecycle_state.as_str().to_owned(),
-            }
-        } else {
-            runtime
-                .complete_stub_tool_result(session, outcome, &mut task_events)
-                .await?
-        };
+                let task = runtime
+                    .continue_approved_tool_model_loop(replay, next_sequence_no, &mut task_events)
+                    .await?;
+                ApprovedToolContinuationTaskOutcome {
+                    task_id: task.task_id.0.to_string(),
+                    task_lifecycle_state: task.lifecycle_state.as_str().to_owned(),
+                }
+            } else {
+                runtime
+                    .complete_stub_tool_result(session, outcome, &mut task_events)
+                    .await?
+            };
 
-        Ok(ApprovalResponseResult {
-            approval_request_id: resolution.approval_request_id,
-            approval_state: resolution.approval_state,
-            task_id: task.task_id,
-            task_lifecycle_state: task.task_lifecycle_state,
-            session_id: resolution.session_id.0.to_string(),
-            turn_id: resolution.task.turn_id,
-            tool_call_id: resolution.tool_call_id,
-            request_id: resolution.request_id,
-            effective_scope: resolution.effective_scope,
-        })
+            Ok(ApprovalResponseResult {
+                approval_request_id: resolution.approval_request_id,
+                approval_state: resolution.approval_state,
+                task_id: task.task_id,
+                task_lifecycle_state: task.task_lifecycle_state,
+                session_id: resolution.session_id.0.to_string(),
+                turn_id: resolution.task.turn_id,
+                tool_call_id: resolution.tool_call_id,
+                request_id: resolution.request_id,
+                effective_scope: resolution.effective_scope,
+            })
+        };
+        match scope {
+            Some(scope) => zen_agent_ports::with_model_route_scope(scope, finish).await,
+            None => finish.await,
+        }
     }
 
     pub(crate) async fn prepare_model_loop_replay<R>(
@@ -396,74 +399,38 @@ impl ApprovedToolContinuationService {
         R: ApprovedToolContinuationRuntimePort,
     {
         let ApprovedToolModelLoopReplayInput {
+            turn_context,
+            mut turn,
+            approved_result,
             session,
             executing_task,
             approval_source,
         } = input;
-        let prompt_context = runtime.load_approved_tool_prompt_context(&session).await?;
-        let sources = runtime
-            .load_approved_tool_sources(&session, &executing_task)
+        let active = turn.complete(approved_result)?;
+        let snapshot = runtime
+            .load_approved_tool_prompt_context(
+                &session,
+                &executing_task,
+                &turn_context,
+                turn.prompt_sequence,
+            )
             .await?;
-        let (replay_events, tool_history) = runtime
-            .build_approved_tool_replay_events(&prompt_context)
-            .await?;
-        let context_budget_policy = runtime.approved_tool_context_budget_policy();
-        let pressure_input = runtime.approved_tool_pressure_input(&session, &replay_events);
-        let (profile_state, profile_note) = if sources.profile_context_degraded_reason.is_some() {
-            ("degraded", "fallback_without_profile")
-        } else if sources.profile_facts.is_empty() {
-            ("skipped", "no_profile_facts")
-        } else {
-            ("ok", "used")
-        };
-        let recovery_note = ApprovedToolContinuationOrchestrator::build_recovery_note(
-            &prompt_context,
-            &sources,
-            profile_state,
-            profile_note,
+        let mut messages = snapshot.messages;
+        anyhow::ensure!(
+            messages
+                .last()
+                .is_some_and(|m| m.role == zen_agent_domain::ModelMessageRole::User
+                    && m.content == executing_task.input_text),
+            "approval.prompt_mismatch"
         );
-        let (messages, mut trace) = assemble_replay_messages_with_trace_and_pressure(
-            &session.workspace_id,
-            &session.working_directory,
-            &sources.tool_rule_memories,
-            &sources.working_memories,
-            &sources.memories,
-            &sources.memory_evidence,
-            &sources.profile_facts,
-            &[],
-            &[],
-            None,
-            CompressionPromptContext {
-                compressed_context: prompt_context.compressed_block.as_deref(),
-                checkpoint_block: prompt_context.checkpoint_block.as_deref(),
-                checkpoint_layer: prompt_context.checkpoint_layer.as_deref(),
-                checkpoint_source_range: prompt_context.checkpoint_source_range,
-            },
-            &replay_events,
-            tool_history,
-            prompt_context.compressed_block.is_some(),
-            prompt_context.through_sequence_no,
-            prompt_context.source_first_sequence_no,
-            prompt_context.source_last_sequence_no,
-            prompt_context.compression_reason.as_deref(),
-            &context_budget_policy,
-            pressure_input,
-            sources.memories.len(),
-            0,
-            replay_events.len(),
-            recovery_note,
-        )?;
-        trace.profile_context_state = profile_state.to_ascii_uppercase();
-        trace.recall_evidence = sources.recall_evidence;
-        trace.working_memory_state = sources.working_memory_state;
-        trace.working_memory_selected_count = sources.working_memory_selected_count;
-        trace.working_memory_rendered_chars = sources.working_memory_rendered_chars;
-        trace.working_memory_note = sources.working_memory_note;
-        trace.tool_rule_projection_state = sources.tool_rule_projection_state;
-        trace.tool_rule_projection_count = sources.tool_rule_projection_count;
-        trace.tool_rule_projection_rendered_chars = sources.tool_rule_projection_rendered_chars;
-        trace.tool_rule_projection_truncated = sources.tool_rule_projection_truncated;
-        trace.tool_rule_projection_note = sources.tool_rule_projection_note;
+        messages.extend(active);
+        let context_planning_seed = refresh_seed_for_messages(
+            &snapshot.context_planning_seed,
+            &messages,
+            &CharFallbackContextUnitEstimator,
+        );
+        let mut trace = snapshot.prompt_trace;
+        refresh_turn_message_pressure(&mut trace, &messages, &context_planning_seed);
         let context_evidence_source =
             crate::session::context_evidence::source_from_prompt_trace(&trace);
         let context_evidence_base =
@@ -478,62 +445,337 @@ impl ApprovedToolContinuationService {
             messages,
             approval_source,
             context_evidence_base,
-            remaining_model_steps: None,
-            unknown_or_invisible_reject_count: 0,
+            context_planning_seed,
+            route: turn.route,
+            remaining_model_steps: turn.remaining_model_steps,
+            unknown_or_invisible_reject_count: turn.unknown_or_invisible_reject_count,
         })
-    }
-}
-
-pub(crate) struct ApprovedToolContinuationOrchestrator;
-
-impl ApprovedToolContinuationOrchestrator {
-    pub(crate) fn build_recovery_note(
-        prompt_context: &SessionPromptContext,
-        sources: &PromptContextSourceData,
-        profile_state: &str,
-        profile_note: &str,
-    ) -> String {
-        let mut note = match prompt_context.through_sequence_no {
-            Some(through_sequence_no) => format!(
-                "projection={} through={} memory_recall={}",
-                prompt_context.projection_source, through_sequence_no, sources.memory_recall_state
-            ),
-            None => format!(
-                "projection={} memory_recall={}",
-                prompt_context.projection_source, sources.memory_recall_state
-            ),
-        };
-        if let Some(layer) = prompt_context.checkpoint_layer.as_deref() {
-            note.push_str(" checkpoint=");
-            note.push_str(layer);
-            if let Some((first, last)) = prompt_context.checkpoint_source_range {
-                note.push_str(" source_range=");
-                note.push_str(&first.to_string());
-                note.push_str("..");
-                note.push_str(&last.to_string());
-            }
-        }
-        note.push_str(" memory_recall_count=");
-        note.push_str(&sources.memories.len().to_string());
-        note.push_str(" memory_recall_note=");
-        note.push_str(&sources.memory_recall_note);
-        if let Some(error_category) = sources.memory_recall_error {
-            note.push_str(" memory_recall_error=");
-            note.push_str(error_category.as_str());
-        }
-        note.push_str(" profile_context=");
-        note.push_str(profile_state);
-        note.push_str(" profile_facts=");
-        note.push_str(&sources.profile_facts.len().to_string());
-        note.push_str(" profile_context_note=");
-        note.push_str(profile_note);
-        note
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::session::workflow::submit_prompt::{
+        assemble_replay_messages_with_trace_and_pressure, CompressionPromptContext,
+        PromptPressureInput,
+    };
+
+    #[derive(Clone, Default)]
+    struct ApprovalModel {
+        requests: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+        route_changed: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        route_id_changed: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        profile_revoked: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        profiled_requests: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    #[async_trait]
+    impl zen_agent_ports::ChatModelPort for ApprovalModel {
+        fn model_label(&self) -> String {
+            if self.route_changed.load(std::sync::atomic::Ordering::SeqCst) {
+                "other".into()
+            } else {
+                "original".into()
+            }
+        }
+
+        fn max_context_units(&self) -> Option<u32> {
+            Some(100_000)
+        }
+
+        fn primary_route(&self) -> zen_agent_ports::ModelRouteDescriptor {
+            let mut route =
+                zen_agent_ports::ModelRouteDescriptor::from_metadata(self.capability_metadata());
+            if self
+                .route_id_changed
+                .load(std::sync::atomic::Ordering::SeqCst)
+            {
+                route.route_id = "different-route".into();
+            }
+            route
+        }
+
+        async fn validate_resume_route(&self) -> Result<()> {
+            if zen_agent_ports::current_model_route_scope()
+                .is_some_and(|scope| scope.profile_id.is_some())
+            {
+                anyhow::ensure!(
+                    !self
+                        .profile_revoked
+                        .load(std::sync::atomic::Ordering::SeqCst),
+                    "interaction.model_profile_unavailable"
+                );
+            }
+            Ok(())
+        }
+
+        async fn complete(
+            &self,
+            request: zen_agent_domain::ChatCompletionRequest,
+        ) -> Result<zen_agent_domain::ChatCompletionResult> {
+            self.requests
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            if zen_agent_ports::current_model_route_scope().is_some_and(|scope| {
+                scope.session_id.is_some() && scope.profile_id.as_deref() == Some("profile-A")
+            }) {
+                self.profiled_requests
+                    .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            }
+            zen_agent_adapters::StubChatModel.complete(request).await
+        }
+    }
+
+    #[derive(Clone, Copy)]
+    enum ApprovalFault {
+        Route,
+        RouteAndPrompt,
+        Prompt,
+        NoSteps,
+        RaisedLimitOnRestart,
+        ChangedRouteIdOnRestart,
+    }
+
+    async fn assert_blocked_before_tool(fault: ApprovalFault, reason: &str) -> Result<()> {
+        use std::sync::atomic::Ordering;
+        use ApprovalFault::*;
+        let dir = tempfile::tempdir()?;
+        let db = dir.path().join("app.db");
+        let migrated = zen_agent_adapters::migrate_approval_authority_v0200(&db).await?;
+        let model = ApprovalModel::default();
+        let build = |limit| {
+            crate::RuntimeBuilder::sqlite_defaults()
+                .with_database_url(format!("sqlite://{}", db.display()))
+                .with_workspace_root(dir.path().join("workspace"))
+                .with_max_model_tool_turns(limit)
+                .build_with_chat_model(model.clone())
+        };
+        let limit = if matches!(fault, NoSteps | RaisedLimitOnRestart) {
+            1
+        } else {
+            4
+        };
+        let app = build(limit).await?;
+        let session = app.session().start_session().await?;
+        let pending = app
+            .session()
+            .submit_prompt(
+                session.session_id.clone(),
+                "please request approval to echo hello".into(),
+            )
+            .await?;
+        let id = pending.approval_request_id.expect("waiting for approval");
+        model
+            .route_changed
+            .store(matches!(fault, Route | RouteAndPrompt), Ordering::SeqCst);
+        model
+            .route_id_changed
+            .store(matches!(fault, ChangedRouteIdOnRestart), Ordering::SeqCst);
+        let app = if matches!(fault, RaisedLimitOnRestart | ChangedRouteIdOnRestart) {
+            drop(app);
+            build(4).await?
+        } else {
+            app
+        };
+        if matches!(fault, Prompt | RouteAndPrompt) {
+            let pool = sqlx::SqlitePool::connect_with(
+                sqlx::sqlite::SqliteConnectOptions::new().filename(&migrated.database_path),
+            )
+            .await?;
+            let changed = sqlx::query(
+                "UPDATE runtime_events SET payload_json=json_set(payload_json,'$.prompt_text','changed') \
+                 WHERE event_kind='UserPromptSubmitted'",
+            )
+            .execute(&pool)
+            .await?;
+            assert_eq!(changed.rows_affected(), 1);
+            pool.close().await;
+        }
+        let result = app
+            .task()
+            .respond_approval(id, "approve".into(), "once".into())
+            .await;
+        assert!(
+            result.is_err(),
+            "unsafe approval reached model continuation"
+        );
+        assert!(result
+            .unwrap_err()
+            .chain()
+            .any(|cause| cause.to_string() == reason));
+        assert_eq!(model.requests.load(Ordering::SeqCst), 1);
+        let events = app
+            .session()
+            .list_runtime_events_after(session.session_id, 0)
+            .await?;
+        assert!(!events
+            .iter()
+            .any(|event| event.event_kind == "ToolCallStarted"));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn approval_replay_blocks_changed_model_route_before_tool() -> Result<()> {
+        assert_blocked_before_tool(ApprovalFault::Route, "approval.model_route_unavailable").await
+    }
+
+    #[tokio::test]
+    async fn approval_replay_checks_route_before_reading_prompt_body() -> Result<()> {
+        assert_blocked_before_tool(
+            ApprovalFault::RouteAndPrompt,
+            "approval.model_route_unavailable",
+        )
+        .await?;
+        assert_blocked_before_tool(ApprovalFault::Prompt, "approval.batch_mismatch").await
+    }
+
+    #[tokio::test]
+    async fn approval_replay_does_not_reset_exhausted_model_steps() -> Result<()> {
+        assert_blocked_before_tool(ApprovalFault::NoSteps, "approval.model_steps_exhausted").await
+    }
+
+    #[tokio::test]
+    async fn approval_replay_restart_cannot_raise_original_step_limit() -> Result<()> {
+        assert_blocked_before_tool(
+            ApprovalFault::RaisedLimitOnRestart,
+            "approval.model_steps_exhausted",
+        )
+        .await
+    }
+
+    #[tokio::test]
+    async fn approval_replay_restart_requires_original_route_id() -> Result<()> {
+        assert_blocked_before_tool(
+            ApprovalFault::ChangedRouteIdOnRestart,
+            "approval.model_route_unavailable",
+        )
+        .await
+    }
+
+    #[tokio::test]
+    async fn approval_replay_restores_profile_without_default_fallback() -> Result<()> {
+        use std::sync::atomic::Ordering;
+        for (restart, revoked) in [(false, false), (true, false), (true, true)] {
+            let dir = tempfile::tempdir()?;
+            let model = ApprovalModel::default();
+            let build = || {
+                crate::RuntimeBuilder::sqlite_defaults()
+                    .with_database_url(format!("sqlite://{}", dir.path().join("app.db").display()))
+                    .with_workspace_root(dir.path().join("workspace"))
+                    .build_with_chat_model(model.clone())
+            };
+            let app = build().await?;
+            let session = app.session().start_session().await?;
+            let scope = zen_agent_ports::ModelRouteScope {
+                session_id: Some(session.session_id.clone()),
+                project_id: None,
+                profile_id: Some("profile-A".to_owned()),
+            };
+            let pending = zen_agent_ports::with_model_route_scope(
+                scope,
+                app.session().submit_prompt(
+                    session.session_id,
+                    "please request approval to echo hello".into(),
+                ),
+            )
+            .await?;
+            assert_eq!(model.profiled_requests.load(Ordering::SeqCst), 1);
+            let app = if restart {
+                drop(app);
+                build().await?
+            } else {
+                app
+            };
+            model.profile_revoked.store(revoked, Ordering::SeqCst);
+            let result = app
+                .task()
+                .respond_approval(
+                    pending.approval_request_id.expect("pending approval"),
+                    "approve".into(),
+                    "once".into(),
+                )
+                .await;
+            if revoked {
+                assert!(result
+                    .unwrap_err()
+                    .chain()
+                    .any(|cause| cause.to_string() == "interaction.model_profile_unavailable"));
+                assert_eq!(model.requests.load(Ordering::SeqCst), 1);
+            } else {
+                result?;
+                assert_eq!(model.profiled_requests.load(Ordering::SeqCst), 2);
+            }
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn approval_replay_projection_ignores_a_later_skipped_record() -> Result<()> {
+        use uuid::Uuid;
+        use zen_agent_adapters::SqliteRuntimeStateStore;
+        use zen_agent_domain::{
+            ApprovalTtlPolicy, TaskId, ToolCallId, ToolCallLifecycleState, ToolCallRecord,
+        };
+        use zen_agent_ports::ToolCallStorePort;
+
+        let dir = tempfile::tempdir()?;
+        let db = dir.path().join("app.db");
+        let store = SqliteRuntimeStateStore::connect_v0200_fenced(
+            &db,
+            ApprovalTtlPolicy::new(600, 28800, 86400)?,
+        )
+        .await?;
+        let app = crate::RuntimeBuilder::sqlite_defaults()
+            .with_database_url(format!("sqlite://{}", db.display()))
+            .with_workspace_root(dir.path().join("workspace"))
+            .with_sqlite_runtime_state_store(store.clone())
+            .build_with_chat_model(ApprovalModel::default())
+            .await?;
+        let session = app.session().start_session().await?;
+        let waiting = app
+            .session()
+            .submit_prompt(
+                session.session_id.clone(),
+                "please request approval to echo hello".into(),
+            )
+            .await?;
+        // Created-at order can differ from the order in which calls were
+        // approved. A terminal skipped record is never an execution result.
+        let later = time::OffsetDateTime::now_utc() + time::Duration::hours(1);
+        let skipped = ToolCallId(Uuid::new_v4());
+        store.create_tool_call(ToolCallRecord {
+            tool_call_id: skipped.clone(),
+            task_id: TaskId(Uuid::parse_str(&waiting.task_id)?),
+            session_id: SessionId(Uuid::parse_str(&session.session_id)?),
+            tool_name: "legacy.echo".to_owned(),
+            input_json: "{}".to_owned(),
+            lifecycle_state: ToolCallLifecycleState::Denied,
+            output_json: Some(r#"{"status":"skipped","reason_code":"approval.batch_skipped","provider_tool_call_id":"skip"}"#.to_owned()),
+            created_at: later,
+            updated_at: later,
+        }).await?;
+        app.task()
+            .respond_approval(
+                waiting.approval_request_id.expect("pending approval"),
+                "approve".into(),
+                "ok".into(),
+            )
+            .await?;
+        let transcript = app
+            .session()
+            .get_session_transcript(session.session_id)
+            .await?;
+        assert!(transcript
+            .items
+            .iter()
+            .any(|item| item.text == "approved-tool-finished: hello"));
+        assert!(app
+            .architecture()
+            .get_tool_output_projection(&skipped.0.to_string())
+            .await?
+            .is_none());
+        Ok(())
+    }
 
     #[tokio::test]
     async fn approval_replay_rechecks_persisted_team_owner() -> Result<()> {
