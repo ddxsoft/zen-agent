@@ -1,3 +1,6 @@
+#[path = "support/submit_frontier.rs"]
+mod submit_frontier;
+
 use std::sync::{
     atomic::{AtomicUsize, Ordering},
     Arc,
@@ -74,8 +77,7 @@ async fn submit_shadow_preserves_legacy_messages_and_performs_zero_frontier_writ
 
     // Warm the legacy projection, then compare shadow against the stable legacy
     // read path from the exact same persisted frontier.
-    let _ = app
-        .build_prompt_context_snapshot_for_test(started.session_id.clone(), "current-user")
+    app.submit_prompt_and_capture_messages(started.session_id.clone(), "legacy-warmup".into())
         .await?;
     let legacy = app
         .build_prompt_context_snapshot_for_test(started.session_id.clone(), "current-user")
@@ -127,9 +129,7 @@ async fn submit_explicit_workspace_bounded_canary_commits_frontier() -> Result<(
     )
     .await?;
 
-    let snapshot = app
-        .build_prompt_context_snapshot_for_test(started.session_id.clone(), "current-user")
-        .await?;
+    let evidence = submit_frontier::submit(&app, &started.session_id, "current-user").await?;
     let store = SqliteRuntimeStateStore::connect(&db_url).await?;
     let envelope = store
         .get_latest_session_projection_row_envelope(&SessionId(Uuid::parse_str(
@@ -138,20 +138,19 @@ async fn submit_explicit_workspace_bounded_canary_commits_frontier() -> Result<(
         .await?
         .expect("bounded canary projection");
 
-    assert_eq!(snapshot.prompt_trace.frontier_effective_mode, "bounded");
+    assert_eq!(evidence.effective_mode.as_deref(), Some("bounded"));
     assert_eq!(
-        snapshot.prompt_trace.frontier_policy_source,
-        "workspace_override"
+        evidence.policy_source.as_deref(),
+        Some("workspace_override")
     );
-    assert_eq!(snapshot.prompt_trace.frontier_selection, "committed");
-    assert_eq!(snapshot.prompt_trace.frontier_cas_count, 1);
+    assert_eq!(evidence.selection.as_deref(), Some("committed"));
+    assert_eq!(evidence.cas_count, Some(1));
     assert_eq!(
         envelope.payload_encoding,
         SessionProjectionPayloadEncoding::DeterministicFrontierJsonV1
     );
     assert_eq!(
-        snapshot
-            .messages
+        app.captured_messages_for_test()
             .iter()
             .filter(|message| message.content == "current-user")
             .count(),
@@ -170,8 +169,7 @@ async fn bounded_canary_migrates_a_legacy_projection_with_its_exact_source_range
         .await?;
     let started = app.session().start_session().await?;
     seed_long_history(&db_url, &started.session_id, 10).await?;
-    let _ = app
-        .build_prompt_context_snapshot_for_test(started.session_id.clone(), "legacy-warmup")
+    app.submit_prompt_and_capture_messages(started.session_id.clone(), "legacy-warmup".into())
         .await?;
     seed_long_history(&db_url, &started.session_id, 10).await?;
     app.upsert_workspace_frontier_runtime_policy_override(
@@ -183,9 +181,7 @@ async fn bounded_canary_migrates_a_legacy_projection_with_its_exact_source_range
     )
     .await?;
 
-    let snapshot = app
-        .build_prompt_context_snapshot_for_test(started.session_id.clone(), "migration-user")
-        .await?;
+    let evidence = submit_frontier::submit(&app, &started.session_id, "migration-user").await?;
     let store = SqliteRuntimeStateStore::connect(&db_url).await?;
     let envelope = store
         .get_latest_session_projection_row_envelope(&SessionId(Uuid::parse_str(
@@ -193,7 +189,7 @@ async fn bounded_canary_migrates_a_legacy_projection_with_its_exact_source_range
         )?))
         .await?
         .expect("migrated deterministic frontier");
-    assert_eq!(snapshot.prompt_trace.frontier_selection, "committed");
+    assert_eq!(evidence.selection.as_deref(), Some("committed"));
     assert_eq!(
         envelope.payload_encoding,
         SessionProjectionPayloadEncoding::DeterministicFrontierJsonV1
@@ -290,18 +286,12 @@ async fn submit_uses_bounded_release_default_after_promotion() -> Result<()> {
     let started = app.session().start_session().await?;
     seed_long_history(&db_url, &started.session_id, 14).await?;
 
-    let snapshot = app
-        .build_prompt_context_snapshot_for_test(started.session_id, "default-user")
-        .await?;
-
-    assert_eq!(snapshot.prompt_trace.frontier_configured_mode, "bounded");
-    assert_eq!(snapshot.prompt_trace.frontier_effective_mode, "bounded");
-    assert_eq!(
-        snapshot.prompt_trace.frontier_policy_source,
-        "release_default"
-    );
-    assert_eq!(snapshot.prompt_trace.frontier_selection, "committed");
-    assert!(snapshot.prompt_trace.frontier_final_guard_required);
+    let evidence = submit_frontier::submit(&app, &started.session_id, "default-user").await?;
+    assert_eq!(evidence.configured_mode.as_deref(), Some("bounded"));
+    assert_eq!(evidence.effective_mode.as_deref(), Some("bounded"));
+    assert_eq!(evidence.policy_source.as_deref(), Some("release_default"));
+    assert_eq!(evidence.selection.as_deref(), Some("committed"));
+    assert_eq!(evidence.final_guard_required, Some(true));
     Ok(())
 }
 

@@ -230,9 +230,10 @@ impl RuntimeArchitecture {
         prompt_text: &str,
     ) -> anyhow::Result<crate::session::context_service::PromptContextSnapshot> {
         let session_id_value = SessionId(Uuid::parse_str(&session_id)?);
+        anyhow::ensure!(!self.options.team_enforced, "session not found");
         let session = self
             .session_service()
-            .get_record(&session_id_value)
+            .local_readiness_record(&session_id_value)
             .await?
             .ok_or_else(|| anyhow!("session not found"))?;
         let resolved_frontier = crate::app::frontier_rollout::resolve_frontier_runtime_policy(
@@ -242,13 +243,14 @@ impl RuntimeArchitecture {
         )
         .await?;
         let prompt_context =
-            crate::session::workflow::replay::load_submit_prompt_context_for_frontier_policy(
+            crate::session::workflow::replay::load_read_only_prompt_context_for_frontier_policy(
                 resolved_frontier,
                 &session.session_id,
                 &session.workspace_id,
                 &*self.repos.core.runtime_events,
                 &*self.repos.memory_and_context.context_projections,
                 &zen_agent_core::ContextCompressionPolicy::for_p4_m2(),
+                None,
             )
             .await?;
         let pressure_input = self.prompt_pressure_input(
@@ -256,19 +258,20 @@ impl RuntimeArchitecture {
             &prompt_context.replay_events,
             prompt_context.through_sequence_no,
         );
-        self.build_prompt_context_snapshot_from_parts(
+        let sources = self
+            .services
+            .prompt_context
+            .load_for_preview(&session, prompt_text)
+            .await;
+        self.assemble_prompt_context_snapshot(
             &session,
             prompt_context,
             prompt_text,
             None,
             None,
             pressure_input,
-            time::OffsetDateTime::now_utc()
-                + time::Duration::milliseconds(
-                    crate::app::services::knowledge::prompt_knowledge_timeout_millis(),
-                ),
-            tokio_util::sync::CancellationToken::new(),
-            true,
+            sources,
+            super::prompt_execution_helpers::PromptAssemblyMode::ReadOnly,
         )
         .await
     }

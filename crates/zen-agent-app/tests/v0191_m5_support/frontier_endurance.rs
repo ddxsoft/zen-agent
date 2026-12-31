@@ -39,14 +39,19 @@ pub async fn assert_truth_immutable() -> Result<()> {
     let before_digest = truth_digest(&before)?;
 
     enable_bounded(&app, workspace_id).await?;
-    let snapshot = app
-        .build_prompt_context_snapshot_for_test(session_id, "current-user")
+    app.submit_prompt_and_capture_messages(session_id, "current-user".into())
         .await?;
-    assert_eq!(snapshot.prompt_trace.frontier_selection, "committed");
+    assert!(store
+        .get_latest_session_projection_row_envelope(&session)
+        .await?
+        .is_some());
 
-    let after = store.list_session_events(&session).await?;
+    // A submit appends new events. Every event covered by the fold must
+    // retain its exact identity, payload and position.
+    let submitted = store.list_session_events(&session).await?;
+    let after = &submitted[..before.len()];
     assert_eq!(after.len(), before.len());
-    assert_eq!(truth_digest(&after)?, before_digest);
+    assert_eq!(truth_digest(after)?, before_digest);
     assert_eq!(
         after
             .iter()
@@ -66,7 +71,7 @@ pub async fn assert_monotonic_product_frontier() -> Result<()> {
     let session = SessionId(Uuid::parse_str(&session_id)?);
     let store = SqliteRuntimeStateStore::connect(&database_url).await?;
 
-    app.build_prompt_context_snapshot_for_test(session_id.clone(), "first")
+    app.submit_prompt_and_capture_messages(session_id.clone(), "first".into())
         .await?;
     let first = store
         .get_latest_session_projection_row_envelope(&session)
@@ -75,7 +80,7 @@ pub async fn assert_monotonic_product_frontier() -> Result<()> {
         .token
         .through_sequence_no;
     seed_history(&database_url, &session_id, 16).await?;
-    app.build_prompt_context_snapshot_for_test(session_id, "second")
+    app.submit_prompt_and_capture_messages(session_id, "second".into())
         .await?;
     let second = store
         .get_latest_session_projection_row_envelope(&session)
@@ -97,9 +102,9 @@ pub async fn assert_warm_projection_budget() -> Result<()> {
     let store = SqliteRuntimeStateStore::connect(&database_url).await?;
 
     for ordinal in 0..3 {
-        app.build_prompt_context_snapshot_for_test(
+        app.submit_prompt_and_capture_messages(
             session_id.clone(),
-            &format!("warm-current-{ordinal}"),
+            format!("warm-current-{ordinal}"),
         )
         .await?;
         seed_history(&database_url, &session_id, 8).await?;

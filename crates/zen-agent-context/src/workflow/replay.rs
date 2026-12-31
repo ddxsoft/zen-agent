@@ -82,16 +82,22 @@ pub async fn load_submit_prompt_context_for_frontier_policy(
         context.frontier_policy = Some(resolved);
         return Ok(context);
     }
-    load_read_only_prompt_context_for_frontier_policy(
+    load_frozen_prompt_context(
         resolved,
         session_id,
         workspace_id,
         event_store,
         projection_store,
         policy,
-        None,
+        ReplayPurpose::Submit,
     )
     .await
+}
+
+enum ReplayPurpose {
+    Submit,
+    Resume(i64),
+    Inspect,
 }
 
 /// Freeze replay without committing a projection. Approval recovery stops at
@@ -105,46 +111,101 @@ pub async fn load_read_only_prompt_context_for_frontier_policy(
     policy: &ContextCompressionPolicy,
     through: Option<i64>,
 ) -> Result<SessionPromptContext> {
+    load_frozen_prompt_context(
+        resolved,
+        session_id,
+        workspace_id,
+        event_store,
+        projection_store,
+        policy,
+        through.map_or(ReplayPurpose::Inspect, ReplayPurpose::Resume),
+    )
+    .await
+}
+
+async fn load_frozen_prompt_context(
+    resolved: zen_agent_domain::ResolvedFrontierRuntimePolicy,
+    session_id: &SessionId,
+    workspace_id: &str,
+    event_store: &dyn RuntimeEventStorePort,
+    projection_store: &dyn ContextProjectionStorePort,
+    policy: &ContextCompressionPolicy,
+    purpose: ReplayPurpose,
+) -> Result<SessionPromptContext> {
+    let inspect = matches!(purpose, ReplayPurpose::Inspect);
+    let through = match purpose {
+        ReplayPurpose::Resume(limit) => Some(limit),
+        _ => None,
+    };
     if let Some(limit) = through {
         anyhow::ensure!(limit >= 0, "invalid frozen replay boundary");
     }
     if resolved.effective_mode == FrontierRuntimeMode::Legacy {
-        let mut context = load_legacy_session_prompt_context(
-            session_id,
-            workspace_id,
-            event_store,
-            projection_store,
-            policy,
-            false,
-            through,
-        )
-        .await?;
+        let mut context = if inspect {
+            load_legacy_session_prompt_context_read_only(
+                session_id,
+                workspace_id,
+                event_store,
+                projection_store,
+                policy,
+            )
+            .await?
+        } else {
+            load_legacy_session_prompt_context(
+                session_id,
+                workspace_id,
+                event_store,
+                projection_store,
+                policy,
+                false,
+                through,
+            )
+            .await?
+        };
         context.frontier_policy = Some(resolved);
         return Ok(context);
     }
 
     let budget = ReplayLoadBudget::new(16_384, 256, 8 * 1024 * 1024, 2_000_000)?;
-    let mut prepared = prepare_bounded_submit_frontier(
+    let mut prepared = match prepare_bounded_submit_frontier(
         resolved.effective_mode,
         session_id,
         event_store,
         projection_store,
         budget,
     )
-    .await?;
-    if let ReplayProjectionDecodeStatus::Decoded { token, .. } = &prepared.projection {
+    .await
+    {
+        Ok(prepared) => prepared,
+        Err(_) if inspect => return Ok(degraded_replay(Some(resolved), 0, Vec::new())),
+        Err(error) => return Err(error),
+    };
+    if let ReplayProjectionDecodeStatus::Decoded { token, .. }
+    | ReplayProjectionDecodeStatus::Quarantined { token, .. } = &prepared.projection
+    {
         anyhow::ensure!(
             token.workspace_id == workspace_id,
             "frontier projection belongs to another workspace"
         );
     }
+    if inspect
+        && matches!(
+            prepared.projection,
+            ReplayProjectionDecodeStatus::Quarantined { .. }
+        )
+    {
+        return Ok(degraded_replay(
+            Some(resolved),
+            prepared.high_water(),
+            Vec::new(),
+        ));
+    }
     if let Some(limit) = through {
         use zen_agent_domain::{ReplayLoadSnapshot, ReplayLoadTarget};
-        let high_water = match prepared.snapshot.target() {
-            ReplayLoadTarget::Empty => 0,
-            ReplayLoadTarget::Through(end) => end,
-        };
-        anyhow::ensure!(limit <= high_water, "invalid frozen replay boundary");
+        anyhow::ensure!(
+            limit <= prepared.high_water(),
+            "invalid frozen replay boundary"
+        );
         if matches!(
             prepared.projection,
             ReplayProjectionDecodeStatus::Quarantined { .. }
@@ -174,11 +235,11 @@ pub async fn load_read_only_prompt_context_for_frontier_policy(
             projection_store,
             policy,
             false,
-            through,
+            Some(prepared.high_water()),
         )
         .await?;
         context.frontier_policy = Some(resolved);
-        context.frontier_invocation = Some(prepared);
+        context.frontier_invocation = (!inspect).then_some(prepared);
         return Ok(context);
     }
 
@@ -222,13 +283,10 @@ pub async fn load_read_only_prompt_context_for_frontier_policy(
                 anyhow::bail!("bounded frontier projection is quarantined")
             }
         };
-    let latest_sequence_no = match prepared.snapshot.target() {
-        zen_agent_domain::ReplayLoadTarget::Empty => 0,
-        zen_agent_domain::ReplayLoadTarget::Through(value) => value,
-    };
+    let latest_sequence_no = prepared.high_water();
     Ok(SessionPromptContext {
         frontier_policy: Some(resolved),
-        frontier_invocation: Some(prepared),
+        frontier_invocation: (!inspect).then_some(prepared),
         compressed_block,
         checkpoint_block: None,
         checkpoint_layer: None,
@@ -247,6 +305,30 @@ pub async fn load_read_only_prompt_context_for_frontier_policy(
         source_event_count,
         compression_reason: None,
     })
+}
+
+fn degraded_replay(
+    frontier_policy: Option<zen_agent_domain::ResolvedFrontierRuntimePolicy>,
+    latest_sequence_no: i64,
+    replay_events: Vec<RuntimeEventRecord>,
+) -> SessionPromptContext {
+    SessionPromptContext {
+        frontier_policy,
+        frontier_invocation: None,
+        compressed_block: None,
+        checkpoint_block: None,
+        checkpoint_layer: None,
+        checkpoint_source_range: None,
+        replay_events,
+        through_sequence_no: None,
+        latest_sequence_no,
+        used_persisted_projection: false,
+        projection_source: ProjectionLifecycleSource::Degraded.as_str().to_owned(),
+        source_first_sequence_no: None,
+        source_last_sequence_no: None,
+        source_event_count: 0,
+        compression_reason: None,
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -535,6 +617,17 @@ where
                 projection.session_id == *session_id && projection.workspace_id == workspace_id,
                 "context projection ownership mismatch"
             );
+            if !persist_rebuild
+                && through.is_none()
+                && !super::replay_projection::projection_is_readable(&projection)
+            {
+                let latest = event_store.summarize_session_events(session_id).await?;
+                return Ok(degraded_replay(
+                    None,
+                    latest.last_sequence_no.unwrap_or(0),
+                    Vec::new(),
+                ));
+            }
             let mut replay_events = event_store
                 .list_session_events_after(session_id, projection.through_sequence_no)
                 .await?;
@@ -551,11 +644,14 @@ where
                 });
             // Prefer store summary MAX so submission never reuses a sequence that
             // was written outside the compressed/replay window (approval resumes).
-            let latest_sequence_no = event_store
-                .summarize_session_events(session_id)
-                .await?
-                .last_sequence_no
-                .unwrap_or(projection.through_sequence_no);
+            let latest_sequence_no = match through {
+                Some(limit) => limit,
+                None => event_store
+                    .summarize_session_events(session_id)
+                    .await?
+                    .last_sequence_no
+                    .unwrap_or(projection.through_sequence_no),
+            };
 
             return Ok(SessionPromptContext {
                 frontier_policy: None,
@@ -573,7 +669,7 @@ where
                 }),
                 replay_events,
                 through_sequence_no: Some(projection.through_sequence_no),
-                latest_sequence_no: through.unwrap_or(latest_sequence_no),
+                latest_sequence_no,
                 used_persisted_projection: true,
                 projection_source: ProjectionLifecycleSource::Persisted.as_str().to_owned(),
                 source_first_sequence_no: Some(projection.source_first_sequence_no),
@@ -591,23 +687,7 @@ where
                 .max()
                 .unwrap_or(0);
 
-            return Ok(SessionPromptContext {
-                frontier_policy: None,
-                frontier_invocation: None,
-                compressed_block: None,
-                checkpoint_block: None,
-                checkpoint_layer: None,
-                checkpoint_source_range: None,
-                replay_events: prior_events,
-                through_sequence_no: None,
-                latest_sequence_no,
-                used_persisted_projection: false,
-                projection_source: ProjectionLifecycleSource::Degraded.as_str().to_owned(),
-                source_first_sequence_no: None,
-                source_last_sequence_no: None,
-                source_event_count: 0,
-                compression_reason: None,
-            });
+            return Ok(degraded_replay(None, latest_sequence_no, prior_events));
         }
     }
 
@@ -647,9 +727,10 @@ where
         .unwrap_or(0);
 
     let mut source_projection_id = None;
-    if let (Some(through_sequence_no), Some(compressed_transcript)) = (
+    if let (true, Some(through_sequence_no), Some(compressed_transcript)) = (
+        persist_rebuild,
         decision.through_sequence_no,
-        decision.compressed_block.clone(),
+        decision.compressed_block.as_ref(),
     ) {
         let now = OffsetDateTime::now_utc();
         let candidate = SessionContextProjectionRecord::new_for_compression(
@@ -665,15 +746,13 @@ where
                     .as_str()
                     .to_owned()
             }),
-            compressed_transcript,
+            compressed_transcript.clone(),
             now,
         );
-        if persist_rebuild {
-            let projection = projection_store
-                .upsert_latest_session_projection(candidate)
-                .await?;
-            source_projection_id = Some(projection.projection_id.0.to_string());
-        }
+        let projection = projection_store
+            .upsert_latest_session_projection(candidate)
+            .await?;
+        source_projection_id = Some(projection.projection_id.0.to_string());
     }
 
     let checkpoint_decision = match build_microcompact_decision(&prior_events)? {

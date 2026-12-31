@@ -4,7 +4,7 @@ use crate::session::workflow::llm_compaction_integration::LlmCompactionSummarize
 
 pub(super) enum PromptAssemblyMode {
     Submit { allow_auxiliary_model_calls: bool },
-    Resume,
+    ReadOnly,
 }
 
 impl RuntimeArchitecture {
@@ -429,8 +429,8 @@ impl RuntimeArchitecture {
         )
         .await?;
         snapshot.messages = applied_reduction.messages;
-        // A resumed turn reuses the frozen history. Only a new submission can
-        // advance the durable frontier or store another reduction checkpoint.
+        // Previews and resumed turns reuse frozen history. Only submissions
+        // may advance the frontier or store another checkpoint.
         if let PromptAssemblyMode::Submit { .. } = mode {
             if let Some(guard_state) = applied_reduction.guard_state_update {
                 self.context_guard_store()

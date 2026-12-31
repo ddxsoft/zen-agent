@@ -1,4 +1,5 @@
 use anyhow::Result;
+use zen_agent_domain::{FrontierProjectionPayloadV1, SessionContextProjectionRecord};
 use zen_agent_ports::{
     SessionProjectionPayloadEncoding, SessionProjectionRowEnvelope, SessionProjectionRowToken,
 };
@@ -44,28 +45,17 @@ pub fn decode_replay_projection(
             })
         }
         SessionProjectionPayloadEncoding::DeterministicFrontierJsonV1 => {
-            let payload = match serde_json::from_str::<zen_agent_domain::FrontierProjectionPayloadV1>(
+            let payload = match decode_frontier_payload(
                 &envelope.encoded_payload,
+                source_first_sequence_no,
+                token.through_sequence_no,
+                source_event_count,
             ) {
                 Ok(payload) => payload,
-                Err(_) => {
-                    return Ok(ReplayProjectionDecodeStatus::Quarantined {
-                        token,
-                        reason_code: "projection_payload_decode_failed",
-                    });
+                Err(reason_code) => {
+                    return Ok(ReplayProjectionDecodeStatus::Quarantined { token, reason_code });
                 }
             };
-            if payload.validate().is_err()
-                || payload.source_first_sequence_no != envelope.source_first_sequence_no
-                || payload.source_last_sequence_no != envelope.source_last_sequence_no
-                || payload.source_last_sequence_no != token.through_sequence_no
-                || payload.source_event_count != envelope.source_event_count
-            {
-                return Ok(ReplayProjectionDecodeStatus::Quarantined {
-                    token,
-                    reason_code: "projection_payload_validation_failed",
-                });
-            }
             Ok(ReplayProjectionDecodeStatus::Decoded {
                 token,
                 payload: ReplayProjectionPayload::DeterministicFrontierJson(payload),
@@ -74,6 +64,38 @@ pub fn decode_replay_projection(
             })
         }
     }
+}
+
+// Legacy readers can encounter a deterministic row after a workspace rollback.
+// Never treat a malformed JSON projection as a verbatim transcript.
+pub fn projection_is_readable(record: &SessionContextProjectionRecord) -> bool {
+    record.validate().is_ok()
+        && (record.compression_reason != "deterministic_frontier_v1"
+            || decode_frontier_payload(
+                &record.compressed_transcript,
+                record.source_first_sequence_no,
+                record.through_sequence_no,
+                record.source_event_count,
+            )
+            .is_ok())
+}
+
+fn decode_frontier_payload(
+    encoded: &str,
+    first: i64,
+    last: i64,
+    count: usize,
+) -> Result<FrontierProjectionPayloadV1, &'static str> {
+    let payload = serde_json::from_str::<FrontierProjectionPayloadV1>(encoded)
+        .map_err(|_| "projection_payload_decode_failed")?;
+    if payload.validate().is_err()
+        || payload.source_first_sequence_no != first
+        || payload.source_last_sequence_no != last
+        || payload.source_event_count != count
+    {
+        return Err("projection_payload_validation_failed");
+    }
+    Ok(payload)
 }
 
 #[cfg(test)]

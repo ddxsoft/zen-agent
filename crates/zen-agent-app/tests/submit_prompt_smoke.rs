@@ -730,34 +730,43 @@ async fn submit_prompt_transcript_llm_same_turn_utilization_drops_via_pipeline()
             .await?;
     }
 
-    let snapshot = service
-        .build_prompt_context_snapshot_for_test(
-            started.session_id.clone(),
-            "current submit prompt must remain",
-        )
+    let prompt = "current submit prompt must remain";
+    let calls = service.captured_requests_for_test().len();
+    service
+        .build_prompt_context_snapshot_for_test(started.session_id.clone(), prompt)
         .await?;
-
-    assert_eq!(snapshot.prompt_trace.reduction_invocation, "submit_prompt");
+    assert_eq!(service.captured_requests_for_test().len(), calls);
+    let messages = service
+        .submit_prompt_and_capture_messages(started.session_id.clone(), prompt.into())
+        .await?;
+    let events = service
+        .session()
+        .list_runtime_events_after(started.session_id.clone(), 0)
+        .await?;
+    let signal = events
+        .iter()
+        .rev()
+        .find(|event| event.event_kind == "ContextSignalEmitted")
+        .expect("submitted context signal");
+    let trace: zen_agent_domain::ContextSignalEmittedPayload =
+        serde_json::from_str(&signal.payload_json)?;
+    assert_eq!(trace.reduction_invocation, "submit_prompt");
     assert_eq!(
-        snapshot.prompt_trace.reduction_stage,
+        trace.reduction_stage,
         zen_agent_domain::CONTEXT_REDUCTION_STAGE_TRANSCRIPT_LLM_AUTOCOMPACT
     );
     assert_eq!(
-        snapshot.prompt_trace.reduction_apply_mode,
+        trace.reduction_apply_mode,
         zen_agent_domain::ReductionApplyMode::InPlaceMutate.canonical_name()
     );
-    let before = snapshot
-        .prompt_trace
+    let before = trace
         .effective_units_before
         .expect("effective units before");
-    let after = snapshot
-        .prompt_trace
-        .effective_units_after
-        .expect("effective units after");
+    let after = trace.effective_units_after.expect("effective units after");
     assert!(after < before, "after={after} before={before}");
-    assert!(snapshot.messages.iter().any(|message| message
-        .content
-        .contains("current submit prompt must remain")));
+    assert!(messages
+        .iter()
+        .any(|message| message.content.contains(prompt)));
 
     let diagnostics = service
         .session()

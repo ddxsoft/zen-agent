@@ -3422,11 +3422,176 @@ async fn session_diagnostics_include_latest_executable_lifecycle_transition() ->
 }
 
 #[tokio::test]
+async fn readiness_preserves_next_request() -> Result<()> {
+    use sqlx::Connection;
+    use zen_agent_ports::RuntimeEventStorePort;
+
+    // A second, pinned SQLite connection observes even a same-count UPDATE
+    // or a write that was later undone by another committed transaction.
+    async fn revision(observer: &mut sqlx::SqliteConnection) -> Result<i64> {
+        Ok(sqlx::query_scalar("PRAGMA data_version")
+            .fetch_one(observer)
+            .await?)
+    }
+
+    let workspace = unique_workspace("readiness-read-only")?;
+    for mode in [
+        FrontierRuntimeMode::Bounded,
+        FrontierRuntimeMode::Legacy,
+        FrontierRuntimeMode::Shadow,
+    ] {
+        let mut control = None;
+        for reads in [0, 1, 3] {
+            let url = temp_db_url("read-only");
+            let app = zen_agent_app::RuntimeTestBuilder::sqlite()
+                .with_database_url(&url)
+                .with_workspace_root(workspace.clone())
+                .build_memory_aware()
+                .await?;
+            let started = app.session().start_session().await?;
+            let sid = started.session_id;
+            let id = SessionId(Uuid::parse_str(&sid)?);
+            if mode != FrontierRuntimeMode::Bounded {
+                app.upsert_workspace_frontier_runtime_policy_override(
+                    started.workspace_id.clone(),
+                    zen_agent_domain::FrontierRuntimePolicyOverride { mode },
+                    "operator:read-only".into(),
+                )
+                .await?;
+            }
+            for prompt in [
+                format!("{} KEEP_THIS_MARKER", "x".repeat(175)),
+                "two".into(),
+                "three".into(),
+            ] {
+                app.submit_prompt_and_capture_messages(sid.clone(), prompt)
+                    .await?;
+            }
+            let store = SqliteRuntimeStateStore::connect(&url).await?;
+            let mut observer = sqlx::SqliteConnection::connect(&url).await?;
+            let before = revision(&mut observer).await?;
+            let requests = app.captured_requests_for_test().len();
+            let readiness = || {
+                app.get_readiness(zen_agent_app::ReadinessRequest {
+                    session_id: Some(sid.clone()),
+                    prompt_text: Some("four".into()),
+                    ..Default::default()
+                })
+            };
+            for _ in 0..reads {
+                let snapshot = readiness().await?;
+                assert_eq!(
+                    revision(&mut observer).await?,
+                    before,
+                    "{mode:?} readiness wrote to SQLite"
+                );
+                let prompt = snapshot
+                    .checks
+                    .iter()
+                    .find(|c| c.check_id == "prompt.context")
+                    .unwrap();
+                let evidence: serde_json::Value = serde_json::from_str(&prompt.evidence_json)?;
+                assert_eq!(
+                    evidence["used_compressed_projection"],
+                    mode != FrontierRuntimeMode::Bounded
+                );
+                app.session().inspect_session(sid.clone(), 0, 100).await?;
+                let preview = app
+                    .build_prompt_context_snapshot_for_test(sid.clone(), "four")
+                    .await?;
+                assert_eq!(preview.prompt_trace.frontier_effective_mode, mode.as_str());
+                assert_eq!(preview.prompt_trace.frontier_cas_count, 0);
+                assert!(preview.session_prompt_context.frontier_invocation.is_none());
+                assert_eq!(
+                    revision(&mut observer).await?,
+                    before,
+                    "{mode:?} inspection wrote to SQLite"
+                );
+                assert_eq!(app.captured_requests_for_test().len(), requests);
+            }
+            app.submit_prompt_and_capture_messages(sid.clone(), "four".into())
+                .await?;
+            let request = app.captured_requests_for_test().pop().expect("fourth turn");
+            assert!(request.messages.last().is_some_and(|m| m.content == "four"));
+            if mode == FrontierRuntimeMode::Bounded {
+                assert!(request
+                    .messages
+                    .iter()
+                    .any(|m| m.content.contains("KEEP_THIS_MARKER")));
+            }
+            let events = store
+                .list_session_events_by_kinds(&id, &["ContextSignalEmitted"])
+                .await?;
+            let signal: ContextSignalEmittedPayload =
+                serde_json::from_str(&events.last().unwrap().payload_json)?;
+            let observed = (request, signal.budget_envelope, signal.used_context_units);
+            if let Some(expected) = control.as_ref() {
+                assert!(
+                    expected == &observed,
+                    "{mode:?} inspection changed the fourth request or budget"
+                );
+            } else {
+                control = Some(observed);
+            }
+
+            if reads == 1 {
+                store
+                    .upsert_latest_session_projection(
+                        zen_agent_domain::SessionContextProjectionRecord::new_for_compression(
+                            id,
+                            started.workspace_id,
+                            1,
+                            1,
+                            1,
+                            "deterministic_frontier_v1".into(),
+                            "PRIVATE_CORRUPT_PROJECTION".into(),
+                            OffsetDateTime::now_utc(),
+                        ),
+                    )
+                    .await?;
+                let damaged = revision(&mut observer).await?;
+                let snapshot = readiness().await?;
+                let prompt = snapshot
+                    .checks
+                    .iter()
+                    .find(|c| c.check_id == "prompt.context")
+                    .unwrap();
+                assert_eq!(prompt.state, "warning");
+                assert!(prompt.evidence_json.contains("projection=degraded"));
+                assert!(!prompt.evidence_json.contains("PRIVATE_CORRUPT_PROJECTION"));
+                let preview = app
+                    .build_prompt_context_snapshot_for_test(sid.clone(), "four")
+                    .await?;
+                assert_eq!(preview.session_prompt_context.projection_source, "degraded");
+                assert!(!preview
+                    .messages
+                    .iter()
+                    .any(|m| m.content.contains("PRIVATE_CORRUPT_PROJECTION")));
+                assert_eq!(revision(&mut observer).await?, damaged);
+            }
+            if reads == 3 && mode == FrontierRuntimeMode::Bounded {
+                sqlx::query("UPDATE sessions SET session_kind = 'subagent' WHERE session_id = ?")
+                    .bind(&sid)
+                    .execute(&mut observer)
+                    .await?;
+                assert!(app
+                    .build_prompt_context_snapshot_for_test(sid, "four")
+                    .await
+                    .is_err());
+            }
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn readiness_prompt_context_reports_compression_checkpoint_and_retry_evidence() -> Result<()>
 {
     let db_url = temp_db_url("m3-readiness-compression-evidence");
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
         .with_database_url(&db_url)
+        // Warm a checkpoint through an authorized submission, before inspection.
+        .with_frontier_release_default(FrontierRuntimeMode::Legacy)
         .build_memory_aware()
         .await?;
     let started = service.session().start_session().await?;
@@ -3441,6 +3606,11 @@ async fn readiness_prompt_context_reports_compression_checkpoint_and_retry_evide
             .await?;
     }
 
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let checkpoint = store
+        .get_latest_compaction_checkpoint(&SessionId(Uuid::parse_str(&started.session_id)?))
+        .await?
+        .expect("checkpoint from submit");
     let snapshot = service
         .get_readiness(zen_agent_app::ReadinessRequest {
             session_id: Some(started.session_id.clone()),
@@ -3456,8 +3626,14 @@ async fn readiness_prompt_context_reports_compression_checkpoint_and_retry_evide
         .expect("prompt context check");
     let evidence: serde_json::Value = serde_json::from_str(&prompt.evidence_json)?;
 
-    assert!(evidence["compression_layer"].as_str().is_some());
-    assert!(evidence["latest_checkpoint_id"].as_str().is_some());
+    assert_eq!(
+        evidence["compression_layer"],
+        checkpoint.evidence.layer.as_str()
+    );
+    assert_eq!(
+        evidence["latest_checkpoint_id"],
+        checkpoint.evidence.checkpoint_id.0.to_string()
+    );
     assert!(evidence["checkpoint_gap"].as_i64().is_some());
     assert!(evidence["microcompact_available"].as_bool().is_some());
     assert_eq!(evidence["reactive_retry_available"], true);

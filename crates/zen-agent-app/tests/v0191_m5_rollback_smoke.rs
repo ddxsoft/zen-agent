@@ -39,6 +39,9 @@ async fn explicit_canary_kill_switch_and_resume_preserve_durable_frontier_state(
         bounded.prompt_trace.frontier_policy_source,
         "workspace_override"
     );
+    canary
+        .submit_prompt_and_capture_messages(started.session_id.clone(), "canary-user".into())
+        .await?;
     drop(canary);
 
     let store = SqliteRuntimeStateStore::connect(&database_url).await?;

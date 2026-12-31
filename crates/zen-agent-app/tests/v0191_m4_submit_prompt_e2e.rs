@@ -88,6 +88,38 @@ fn current_user_is_protected_and_present_exactly_once() -> Result<()> {
     Ok(())
 }
 
+#[tokio::test]
+async fn shadow_inspection_uses_one_frozen_boundary_without_storage_writes() -> Result<()> {
+    let events = SubmitEventSpy::default();
+    let policy = zen_agent_domain::resolve_frontier_runtime_policy(
+        zen_agent_domain::FrontierRuntimeResolutionInput {
+            release_default: FrontierRuntimeMode::Shadow,
+            workspace_override: None,
+            workspace_override_malformed: false,
+            workspace_override_unsupported: false,
+            kill_switch: false,
+        },
+    )?;
+    let context =
+        zen_agent_context::workflow::replay::load_read_only_prompt_context_for_frontier_policy(
+            policy,
+            &session_id(),
+            "workspace",
+            &events,
+            &EmptyProjectionStore,
+            &zen_agent_core::ContextCompressionPolicy::for_p4_m2(),
+            None,
+        )
+        .await?;
+    assert_eq!(events.summary_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(events.append_calls.load(Ordering::SeqCst), 0);
+    assert_eq!(context.latest_sequence_no, 6);
+    assert_eq!(context.through_sequence_no, Some(2));
+    assert_eq!(context.replay_events.last().unwrap().sequence_no, 6);
+    assert!(context.frontier_invocation.is_none());
+    Ok(())
+}
+
 #[derive(Default)]
 struct SubmitEventSpy {
     summary_calls: AtomicUsize,
@@ -106,7 +138,8 @@ impl RuntimeEventStorePort for SubmitEventSpy {
         _session_id: &SessionId,
     ) -> Result<Vec<RuntimeEventRecord>> {
         self.unbounded_calls.fetch_add(1, Ordering::SeqCst);
-        Ok(Vec::new())
+        // The seventh event arrived after the initial summary.
+        Ok((1..=7).map(runtime_event).collect())
     }
     async fn summarize_session_events(
         &self,
@@ -173,9 +206,9 @@ impl ContextProjectionStorePort for EmptyProjectionStore {
     }
     async fn upsert_latest_session_projection(
         &self,
-        projection: SessionContextProjectionRecord,
+        _: SessionContextProjectionRecord,
     ) -> Result<SessionContextProjectionRecord> {
-        Ok(projection)
+        panic!("unexpected projection write")
     }
     async fn get_latest_session_projection(
         &self,
@@ -185,9 +218,9 @@ impl ContextProjectionStorePort for EmptyProjectionStore {
     }
     async fn insert_tool_output_projection(
         &self,
-        projection: ToolOutputContextProjectionRecord,
+        _: ToolOutputContextProjectionRecord,
     ) -> Result<ToolOutputContextProjectionRecord> {
-        Ok(projection)
+        panic!("unexpected tool projection write")
     }
     async fn get_tool_output_projection(
         &self,
@@ -197,9 +230,51 @@ impl ContextProjectionStorePort for EmptyProjectionStore {
     }
     async fn insert_compaction_checkpoint(
         &self,
-        checkpoint: CompactionCheckpointRecord,
+        _: CompactionCheckpointRecord,
     ) -> Result<CompactionCheckpointRecord> {
-        Ok(checkpoint)
+        panic!("unexpected checkpoint write")
+    }
+    async fn compare_and_advance_session_frontier(
+        &self,
+        _: zen_agent_ports::FrontierCommitCommand,
+    ) -> Result<zen_agent_ports::FrontierCommitOutcome> {
+        panic!("unexpected frontier commit")
+    }
+    async fn compare_and_repair_session_projection(
+        &self,
+        _: zen_agent_ports::ProjectionRepairCommand,
+    ) -> Result<zen_agent_ports::ProjectionRepairOutcome> {
+        panic!("unexpected projection repair")
+    }
+    async fn upsert_frontier_store_breaker(
+        &self,
+        _: zen_agent_domain::FrontierStoreBreakerRecord,
+    ) -> Result<zen_agent_domain::FrontierStoreBreakerRecord> {
+        panic!("unexpected frontier breaker write")
+    }
+    async fn insert_frontier_store_failure(
+        &self,
+        _: zen_agent_domain::FrontierStoreFailureEvidence,
+    ) -> Result<zen_agent_domain::FrontierStoreFailureEvidence> {
+        panic!("unexpected frontier failure write")
+    }
+    async fn upsert_llm_compaction_breaker(
+        &self,
+        _: zen_agent_domain::LlmCompactionBreakerRecord,
+    ) -> Result<zen_agent_domain::LlmCompactionBreakerRecord> {
+        panic!("unexpected compaction breaker write")
+    }
+    async fn insert_llm_compaction_attempt(
+        &self,
+        _: zen_agent_domain::LlmCompactionAttemptRecord,
+    ) -> Result<zen_agent_domain::LlmCompactionAttemptRecord> {
+        panic!("unexpected compaction attempt")
+    }
+    async fn upsert_semantic_fold_breaker(
+        &self,
+        _: zen_agent_domain::SemanticFoldBreakerRecord,
+    ) -> Result<zen_agent_domain::SemanticFoldBreakerRecord> {
+        panic!("unexpected semantic fold breaker write")
     }
     async fn get_latest_compaction_checkpoint(
         &self,
@@ -215,7 +290,7 @@ fn runtime_event(sequence_no: i64) -> RuntimeEventRecord {
         session_id: session_id(),
         sequence_no,
         event_kind: RuntimeEventKind::UserPromptSubmitted,
-        payload_json: "{}".to_owned(),
+        payload_json: format!(r#"{{"turn_id":"turn-{sequence_no}","prompt_text":"test"}}"#),
         recorded_at: OffsetDateTime::from_unix_timestamp(sequence_no).expect("time"),
     }
 }

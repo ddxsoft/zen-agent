@@ -1,3 +1,6 @@
+#[path = "support/submit_frontier.rs"]
+mod submit_frontier;
+
 use std::sync::{
     atomic::{AtomicUsize, Ordering},
     Arc,
@@ -53,29 +56,32 @@ async fn submit_prompt_product_path_uses_one_semantic_call_before_frontier_cas()
     let started = app.session().start_session().await?;
     seed_long_history(&database_url, &started.session_id, 14).await?;
     let snapshot = app
-        .build_prompt_context_snapshot_for_test(started.session_id, "current-user")
+        .build_prompt_context_snapshot_for_test(started.session_id.clone(), "current-user")
         .await?;
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    assert_eq!(snapshot.prompt_trace.semantic_fold_provider_call_count, 0);
+    assert_eq!(snapshot.prompt_trace.frontier_cas_count, 0);
+    let evidence = submit_frontier::submit(&app, &started.session_id, "current-user").await?;
+    let messages = app.captured_messages_for_test();
     assert_eq!(calls.load(Ordering::SeqCst), 1);
-    assert_eq!(snapshot.prompt_trace.semantic_fold_provider_call_count, 1);
+    let semantic = evidence.semantic_fold.expect("semantic evidence");
+    assert_eq!(semantic.attempt_state.as_deref(), Some("succeeded"));
+    assert_eq!(semantic.fallback_reason, None);
+    assert_eq!(evidence.selection.as_deref(), Some("committed"));
+    assert_eq!(evidence.cas_count, Some(1));
     assert_eq!(
-        snapshot.prompt_trace.semantic_fold_attempt_state,
-        "succeeded"
-    );
-    assert_eq!(snapshot.prompt_trace.semantic_fold_fallback_reason, None);
-    assert_eq!(snapshot.prompt_trace.frontier_selection, "committed");
-    assert_eq!(snapshot.prompt_trace.frontier_cas_count, 1);
-    assert_eq!(
-        snapshot.prompt_trace.checkpoint_source_range,
+        evidence
+            .source_sequence_start
+            .zip(evidence.source_sequence_end),
         Some((1, 29)),
         "committed frontier evidence must bind the candidate source range"
     );
-    assert!(snapshot.messages.iter().any(|message| {
+    assert!(messages.iter().any(|message| {
         message.content.contains("semantic_fold_summary.v1")
             && message.content.contains("preserve the accepted decision")
     }));
     assert_eq!(
-        snapshot
-            .messages
+        messages
             .iter()
             .filter(|message| message.content == "current-user")
             .count(),

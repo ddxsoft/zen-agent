@@ -2049,6 +2049,12 @@ pub fn build_prompt_context_readiness_check(
             "prompt/context pressure is elevated",
             Some("Consider shortening the prompt or reducing attached context.".to_owned()),
         ),
+        _ if input.recovery_note.starts_with("projection=degraded ") => (
+            ReadinessState::Warning,
+            "readiness.prompt_context.projection_degraded",
+            "The context projection could not be used for this estimate.",
+            Some("Inspect the session projection before execution.".to_owned()),
+        ),
         _ => (
             ReadinessState::Ready,
             "readiness.prompt_context.ok",

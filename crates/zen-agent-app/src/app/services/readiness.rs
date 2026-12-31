@@ -34,6 +34,7 @@ pub(crate) struct ReadinessServiceDeps {
     pub skill_reader: Arc<dyn ReadinessSkillReader>,
     pub learning_reader: Arc<dyn ReadinessLearningReader>,
     pub prompt_context_reader: Arc<dyn ReadinessPromptContextReader>,
+    pub frontier_policy_store: Arc<dyn zen_agent_ports::WorkspaceFrontierRuntimePolicyStorePort>,
     pub knowledge: Arc<super::knowledge::KnowledgeService>,
     pub session_skill_operations: Arc<dyn SessionSkillOperationsStorePort>,
     pub session_skill_stores_configured: bool,
@@ -179,6 +180,18 @@ impl ReadinessService {
                 .inspect_learning_readiness_checks()
                 .await?,
         );
+        let frontier_policy = if session.is_some() {
+            Some(
+                crate::app::frontier_rollout::resolve_frontier_runtime_policy(
+                    &self.deps.options,
+                    self.deps.frontier_policy_store.as_ref(),
+                    &workspace_id,
+                )
+                .await?,
+            )
+        } else {
+            None
+        };
         let prompt_input = self
             .deps
             .prompt_context_reader
@@ -187,6 +200,7 @@ impl ReadinessService {
                 &workspace_id,
                 request.prompt_text.as_deref(),
                 &skill_resolution_for_prompt,
+                frontier_policy,
             )
             .await?;
         checks.push(

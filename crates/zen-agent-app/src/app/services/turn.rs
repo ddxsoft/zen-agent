@@ -9,12 +9,11 @@ use zen_agent_domain::{
     PromptGuardVerdictRecordedPayload, ProviderCostEstimatedPayload,
     ProviderErrorClassifiedPayload, ProviderUsageRecordedPayload,
     ReactiveRetryAttemptRecordedPayload, RuntimeEventKind, RuntimeEventRecord, SessionId,
-    SessionRecord, StewardshipGoal, ToolCallCompletedPayload,
+    SessionRecord, ToolCallCompletedPayload,
 };
 use zen_agent_ports::{
     ChatModelPort, ContextProjectionStorePort, ExtensionCatalogPort, MemoryEvidenceStorePort,
     MemoryStorePort, ProfileFactStorePort, PromptGuardPort, RuntimeEventStorePort,
-    StewardshipStorePort,
 };
 
 use crate::app::{
@@ -41,9 +40,12 @@ use crate::session::diagnostics::{
     PromptContextCompressionReadinessEvidence,
 };
 use crate::session::workflow::{
-    replay::load_or_rebuild_session_prompt_context,
+    replay::load_read_only_prompt_context_for_frontier_policy,
     skill_attachment::SkillAttachmentResolution,
-    submit_prompt::{assemble_turn_messages_with_trace, CompressionPromptContext},
+    submit_prompt::{
+        assemble_turn_messages_with_trace_and_sections, CompressionPromptContext,
+        PromptPressureInput,
+    },
 };
 use crate::task::workflow::tool_calls::{
     latest_tool_outcome_projection, LatestToolOutcomeProjection,
@@ -63,7 +65,8 @@ pub(crate) struct TurnServiceDeps {
     pub extension_catalog: Arc<dyn ExtensionCatalogPort>,
     pub extensions: Arc<super::extensions::ExtensionService>,
     pub tool: Arc<super::tool::ToolService>,
-    pub stewardship: Arc<dyn StewardshipStorePort>,
+    pub context_budget_policy: zen_agent_domain::ContextBudgetPolicy,
+    pub context_budget_policy_override: Option<zen_agent_domain::ContextBudgetPolicyOverride>,
     pub context_sources: Option<Arc<dyn PromptContextSources>>,
     #[allow(dead_code)]
     pub provider_cost_estimator: Option<ProviderCostEstimator>,
@@ -80,6 +83,7 @@ pub(crate) struct PromptContextReadinessEstimateInput {
     pub workspace_id: String,
     pub prompt_text: Option<String>,
     pub skill_resolution: SkillAttachmentResolution,
+    pub frontier_policy: Option<zen_agent_domain::ResolvedFrontierRuntimePolicy>,
 }
 
 #[derive(Clone)]
@@ -205,15 +209,16 @@ impl TurnService {
             latest_sequence_no,
             recovery_base_note,
         ) = if let Some(session) = session {
-            let prompt_context = load_or_rebuild_session_prompt_context::<
-                dyn RuntimeEventStorePort,
-                dyn ContextProjectionStorePort,
-            >(
+            let prompt_context = load_read_only_prompt_context_for_frontier_policy(
+                input
+                    .frontier_policy
+                    .ok_or_else(|| anyhow::anyhow!("missing readiness policy"))?,
                 &session.session_id,
                 &input.workspace_id,
                 self.deps.runtime_events.as_ref(),
                 self.deps.context_projections.as_ref(),
                 &ContextCompressionPolicy::for_p4_m2(),
+                None,
             )
             .await?;
             let used_compressed_projection = prompt_context.compressed_block.is_some();
@@ -329,9 +334,16 @@ impl TurnService {
         recovery_note.push_str(" profile_context_note=");
         recovery_note.push_str(&profile_context_note);
 
-        let (_, mut trace) = assemble_turn_messages_with_trace(
+        let (_, mut trace, _, _) = assemble_turn_messages_with_trace_and_sections(
             &input.workspace_id,
+            session.map_or_else(
+                || std::path::Path::new(&input.workspace_id),
+                |session| session.working_directory.as_path(),
+            ),
+            &[],
+            &[],
             &memories,
+            &Default::default(),
             &memory_evidence_chunks,
             &profile_facts,
             &skill_blocks,
@@ -344,12 +356,23 @@ impl TurnService {
                 checkpoint_source_range,
             },
             &replay_events,
+            Default::default(),
             prompt_text,
             used_compressed_projection,
             through_sequence_no,
             source_first,
             source_last,
             compression_reason.as_deref(),
+            &self.deps.context_budget_policy,
+            PromptPressureInput {
+                provider_max_context_units: self
+                    .deps
+                    .chat_model
+                    .capability_metadata()
+                    .max_context_units,
+                workspace_override: self.deps.context_budget_policy_override.clone(),
+                ..Default::default()
+            },
             recovery_note,
         )?;
         trace.profile_context_state = profile_context_state.to_ascii_uppercase();
@@ -367,14 +390,22 @@ impl TurnService {
             Some(session) => self
                 .deps
                 .runtime_events
-                .list_session_events(&session.session_id)
+                .list_session_events_by_kinds(
+                    &session.session_id,
+                    &["ReactiveRetryAttemptRecorded"],
+                )
                 .await
                 .ok()
-                .and_then(|events| latest_reactive_retry_attempt_payload(&events)),
+                .and_then(|mut events| {
+                    events.retain(|event| Some(event.sequence_no) <= latest_sequence_no);
+                    latest_reactive_retry_attempt_payload(&events)
+                }),
             None => None,
         };
         let compression_evidence = self.inspect_prompt_context_compression_readiness_evidence(
-            checkpoint_diagnostics.as_ref(),
+            checkpoint_diagnostics
+                .as_ref()
+                .filter(|checkpoint| checkpoint.source_sequence_end <= latest_sequence_no),
             latest_retry_attempt.as_ref(),
             checkpoint_layer,
         );
@@ -453,130 +484,25 @@ impl TurnService {
         Ok(effective_events)
     }
 
-    async fn active_goal_for_session(
-        &self,
-        session_id: &SessionId,
-    ) -> Result<Option<StewardshipGoal>> {
-        let goals = self
-            .deps
-            .stewardship
-            .list_goals(Some("ACTIVE"), 100)
-            .await?;
-        for goal in goals {
-            let follow_ups = self
-                .deps
-                .stewardship
-                .list_follow_ups_for_goal(&goal.goal_id, 100)
-                .await?;
-            if follow_ups
-                .iter()
-                .any(|follow_up| &follow_up.session_id == session_id)
-            {
-                return Ok(Some(goal));
-            }
-        }
-        Ok(None)
-    }
-
     async fn retrieve_memory_evidence_for_prompt(
         &self,
         session: &SessionRecord,
-        limit: usize,
+        limit: u32,
     ) -> Result<Vec<MemoryEvidenceChunk>> {
-        let mut chunks = Vec::new();
-        let active_goal = self.active_goal_for_session(&session.session_id).await?;
-        if let Some(goal) = active_goal {
-            self.append_memory_evidence_query_results(
-                &mut chunks,
-                MemoryEvidenceQuery {
-                    workspace_id: session.workspace_id.clone(),
-                    scope: MemoryEvidenceRetrievalScope::Goal,
-                    goal_id: Some(goal.goal_id.0.to_string()),
-                    session_id: None,
-                    include_lifecycle_states: None,
-                    include_review_states: None,
-                    limit: limit as u32,
-                },
-                limit,
-            )
-            .await?;
-            if chunks.len() < limit {
-                let remaining = limit - chunks.len();
-                self.append_memory_evidence_query_results(
-                    &mut chunks,
-                    MemoryEvidenceQuery {
-                        workspace_id: session.workspace_id.clone(),
-                        scope: MemoryEvidenceRetrievalScope::Session,
-                        goal_id: None,
-                        session_id: Some(session.session_id.clone()),
-                        include_lifecycle_states: None,
-                        include_review_states: None,
-                        limit: remaining as u32,
-                    },
-                    limit,
-                )
-                .await?;
-            }
-            if chunks.len() < limit {
-                let remaining = limit - chunks.len();
-                self.append_memory_evidence_query_results(
-                    &mut chunks,
-                    MemoryEvidenceQuery {
-                        workspace_id: session.workspace_id.clone(),
-                        scope: MemoryEvidenceRetrievalScope::Workspace,
-                        goal_id: None,
-                        session_id: None,
-                        include_lifecycle_states: None,
-                        include_review_states: None,
-                        limit: remaining as u32,
-                    },
-                    limit,
-                )
-                .await?;
-            }
-        } else {
-            self.append_memory_evidence_query_results(
-                &mut chunks,
-                MemoryEvidenceQuery {
-                    workspace_id: session.workspace_id.clone(),
-                    scope: MemoryEvidenceRetrievalScope::Session,
-                    goal_id: None,
-                    session_id: Some(session.session_id.clone()),
-                    include_lifecycle_states: None,
-                    include_review_states: None,
-                    limit: limit as u32,
-                },
-                limit,
-            )
-            .await?;
-        }
-        Ok(chunks)
-    }
-
-    async fn append_memory_evidence_query_results(
-        &self,
-        chunks: &mut Vec<MemoryEvidenceChunk>,
-        query: MemoryEvidenceQuery,
-        limit: usize,
-    ) -> Result<()> {
-        for chunk in self
-            .deps
+        // An operator estimate has no actor authorized to widen evidence
+        // retrieval to the active goal or other sessions in the workspace.
+        self.deps
             .memory_evidence
-            .list_memory_evidence(query)
-            .await?
-        {
-            if chunks
-                .iter()
-                .any(|existing| existing.chunk_id == chunk.chunk_id)
-            {
-                continue;
-            }
-            chunks.push(chunk);
-            if chunks.len() >= limit {
-                break;
-            }
-        }
-        Ok(())
+            .list_memory_evidence(MemoryEvidenceQuery {
+                workspace_id: session.workspace_id.clone(),
+                scope: MemoryEvidenceRetrievalScope::Session,
+                goal_id: None,
+                session_id: Some(session.session_id.clone()),
+                include_lifecycle_states: None,
+                include_review_states: None,
+                limit,
+            })
+            .await
     }
 
     fn inspect_prompt_guard_diagnostics(
@@ -628,6 +554,10 @@ impl PromptContextDiagnosticsReader for TurnService {
 
         Ok(SessionProjectionDiagnosticsInput {
             latest_compression_summary: latest_projection.map(|projection| {
+                if !crate::session::workflow::replay_projection::projection_is_readable(&projection)
+                {
+                    return "projection=degraded".to_owned();
+                }
                 format!(
                     "{} through={}",
                     projection.compression_reason, projection.through_sequence_no
@@ -1032,12 +962,14 @@ impl ReadinessPromptContextReader for TurnService {
         workspace_id: &str,
         prompt_text: Option<&str>,
         skill_resolution: &SkillAttachmentResolution,
+        frontier_policy: Option<zen_agent_domain::ResolvedFrontierRuntimePolicy>,
     ) -> Result<PromptContextReadinessInput> {
         self.estimate_prompt_context_readiness_input(PromptContextReadinessEstimateInput {
             session: session.cloned(),
             workspace_id: workspace_id.to_owned(),
             prompt_text: prompt_text.map(str::to_owned),
             skill_resolution: skill_resolution.clone(),
+            frontier_policy,
         })
         .await
     }
@@ -1385,7 +1317,9 @@ fn build_readiness_recovery_note(
     let mut parts = vec![
         format!(
             "projection={}",
-            if prompt_context.compressed_block.is_some() {
+            if prompt_context.projection_source == "degraded" {
+                "degraded"
+            } else if prompt_context.compressed_block.is_some() {
                 "compressed"
             } else {
                 "replay"

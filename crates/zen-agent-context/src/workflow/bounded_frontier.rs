@@ -430,6 +430,15 @@ pub struct PreparedFrontierInvocation {
     pub projection: ReplayProjectionDecodeStatus,
 }
 
+impl PreparedFrontierInvocation {
+    pub(crate) fn high_water(&self) -> i64 {
+        match self.snapshot.target() {
+            ReplayLoadTarget::Empty => 0,
+            ReplayLoadTarget::Through(end) => end,
+        }
+    }
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub struct PreparedBoundedReplay {
     pub invocation: ReplayInvocationLoadContext,

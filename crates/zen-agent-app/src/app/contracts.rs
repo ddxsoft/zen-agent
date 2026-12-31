@@ -316,6 +316,7 @@ pub(crate) trait ReadinessPromptContextReader: Send + Sync {
         workspace_id: &str,
         prompt_text: Option<&str>,
         skill_resolution: &SkillAttachmentResolution,
+        frontier_policy: Option<zen_agent_domain::ResolvedFrontierRuntimePolicy>,
     ) -> Result<PromptContextReadinessInput>;
 
     fn inspect_prompt_context_readiness_check(

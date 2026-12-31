@@ -841,6 +841,26 @@ impl PromptContextSources for PromptContextService {
 }
 
 impl PromptContextService {
+    pub(crate) async fn load_for_preview(
+        &self,
+        session: &zen_agent_domain::SessionRecord,
+        prompt_text: &str,
+    ) -> Result<PromptContextSourceData> {
+        // Read local facts and rules without invoking knowledge backends
+        // or embedding models. Never widen the session to an active goal.
+        let mut local = self.clone();
+        local.deps.knowledge = None;
+        local.context_policy.hybrid_recall_enabled = false;
+        local
+            .load_session_sources(
+                session,
+                prompt_text,
+                Default::default(),
+                PromptSourceMode::Submit,
+            )
+            .await
+    }
+
     pub(crate) async fn load_for_approval(
         &self,
         session: &zen_agent_domain::SessionRecord,
@@ -849,6 +869,22 @@ impl PromptContextService {
     ) -> Result<PromptContextSourceData> {
         // Resolve knowledge under the current session ACL. A newly active goal
         // and unrelated lifecycle skills do not belong to the approved task.
+        self.load_session_sources(
+            session,
+            prompt_text,
+            knowledge_cancellation,
+            PromptSourceMode::Approval,
+        )
+        .await
+    }
+
+    async fn load_session_sources(
+        &self,
+        session: &zen_agent_domain::SessionRecord,
+        prompt_text: &str,
+        knowledge_cancellation: tokio_util::sync::CancellationToken,
+        mode: PromptSourceMode,
+    ) -> Result<PromptContextSourceData> {
         self.load_sources(
             PromptContextSourceRequest {
                 owner_id: session.owner_id,
@@ -862,7 +898,7 @@ impl PromptContextService {
                     ),
                 knowledge_cancellation,
             },
-            PromptSourceMode::Approval,
+            mode,
         )
         .await
     }
