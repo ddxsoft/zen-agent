@@ -5,6 +5,7 @@ pub(crate) struct KnowledgeContextProjection {
     pub rendered: String,
     pub required_bytes: usize,
     pub selected_hit_count: usize,
+    pub replay_sources: Vec<String>,
     pub citation_count: usize,
     pub rendered_bytes: usize,
     pub guard_blocked_count: usize,
@@ -16,8 +17,14 @@ pub(crate) fn project_guarded_knowledge_hits(
     hits: &[KnowledgeHit],
     maximum_rendered_bytes: usize,
 ) -> KnowledgeContextProjection {
-    project_guarded_knowledge_hits_with_options(hits, maximum_rendered_bytes, true, |_| false)
-        .expect("optional hits may be dropped to fit")
+    project_guarded_knowledge_hits_with_options(
+        hits,
+        maximum_rendered_bytes,
+        true,
+        |_| false,
+        |_| Some(String::new()),
+    )
+    .expect("optional hits may be dropped to fit")
 }
 
 pub(crate) fn project_guarded_knowledge_hits_with_options(
@@ -25,6 +32,7 @@ pub(crate) fn project_guarded_knowledge_hits_with_options(
     maximum_rendered_bytes: usize,
     include_citations: bool,
     is_required: impl Fn(&KnowledgeHit) -> bool,
+    source_receipt: impl Fn(&KnowledgeHit) -> Option<String>,
 ) -> Result<KnowledgeContextProjection, KnowledgeBackendId> {
     // Keep ranking within each group. An earlier optional hit must not consume
     // space needed for a required quote or its citation.
@@ -33,6 +41,7 @@ pub(crate) fn project_guarded_knowledge_hits_with_options(
     let mut required_bytes = 0;
     let mut rendered = String::from("\n\n[Retrieved Knowledge]\n");
     let mut selected_hit_count = 0;
+    let mut replay_sources = Vec::new();
     let mut truncated = false;
     for hit in required.into_iter().chain(optional) {
         let prefix = format!("- {}\n", hit.citation.title.as_str());
@@ -57,6 +66,8 @@ pub(crate) fn project_guarded_knowledge_hits_with_options(
         if quoted.is_empty() {
             break;
         }
+        replay_sources
+            .push(source_receipt(hit).ok_or_else(|| hit.citation.reference.backend_id.clone())?);
         rendered.push_str(&prefix);
         rendered.push_str(&quoted);
         rendered.push_str(&suffix);
@@ -76,6 +87,7 @@ pub(crate) fn project_guarded_knowledge_hits_with_options(
         rendered,
         required_bytes,
         selected_hit_count,
+        replay_sources,
         citation_count: if include_citations {
             selected_hit_count
         } else {

@@ -22,20 +22,7 @@ impl KnowledgeService {
         use anyhow::ensure;
         const DENIED: &str = "replay.source_denied";
         let runtime = self.deps.runtime.snapshot();
-        let scope = self
-            .resolve_scope(&session.session_id, KnowledgeRequestOrigin::Prompt)
-            .await?;
-        ensure!(
-            scope.workspace_id().0 == session.workspace_id
-                && scope.authorization_root() == session.authorization_root
-                && scope.session_id() == Some(&session.session_id)
-                && scope
-                    .retrieval_owner()
-                    .map(|owner| (owner.user_id, owner.project_id))
-                    == (session.owner_id != zen_agent_domain::UserId::local_single_user())
-                        .then_some((session.owner_id, session.project_id)),
-            DENIED
-        );
+        let scope = self.replay_scope(session).await?;
         let mut backends = std::collections::BTreeMap::new();
         for (reference, hit) in hits
             .iter()

@@ -597,7 +597,7 @@ impl SessionService {
             .await?
             .into_iter()
             .map(|mut event| {
-                crate::session::snapshot::strip_approval_resume(
+                crate::session::snapshot::strip_private_replay_data(
                     &event.event_kind,
                     &mut event.payload_json,
                 )?;
@@ -657,7 +657,7 @@ fn diagnostic_event_page(
         .take(limit.clamp(1, 512))
     {
         let mut payload_json = event.payload_json.clone();
-        crate::session::snapshot::strip_approval_resume(&event.event_kind, &mut payload_json)?;
+        crate::session::snapshot::strip_private_replay_data(&event.event_kind, &mut payload_json)?;
         if !recalled.is_empty()
             && matches!(
                 event.event_kind,
@@ -1029,6 +1029,18 @@ mod tests {
         assert_eq!(payload["outcome"], "TOOL_CALLS");
         assert!(payload.get("approval_resume").is_none());
         assert!(event.payload_json.contains("private-profile"));
+
+        let knowledge = RuntimeEventRecord {
+            event_kind: RuntimeEventKind::KnowledgeRetrievalCompleted,
+            payload_json:
+                serde_json::json!({"replay_sources": ["private-source"], "future_field": 23})
+                    .to_string(),
+            ..event
+        };
+        let page = super::diagnostic_event_page(std::slice::from_ref(&knowledge), 16, 1)?;
+        let payload: serde_json::Value = serde_json::from_str(&page[0].payload_json)?;
+        assert_eq!(payload, serde_json::json!({"future_field": 23}));
+        assert!(knowledge.payload_json.contains("private-source"));
         Ok(())
     }
 

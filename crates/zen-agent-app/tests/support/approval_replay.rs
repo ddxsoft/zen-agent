@@ -47,6 +47,10 @@ pub enum Change {
     AnswerRouteChanged,
     RestartAfterAnswer,
     RestrictedTools { revoked: bool },
+    CopyRevokedArgument,
+    AutoHistory { revoked: bool },
+    MissingHistoryProof,
+    MemoryOnlyRevoked,
     CallMismatch,
 }
 
@@ -54,6 +58,7 @@ pub enum Change {
 struct Model {
     mode: Resume,
     restricted_tools: bool,
+    copy_argument: bool,
     requests: Arc<Mutex<Vec<ChatCompletionRequest>>>,
 }
 
@@ -180,7 +185,7 @@ impl ChatModelPort for Model {
             }
         } else if self.mode.has_history() && step == 1 {
             ChatCompletionOutcome::FinalAssistantMessage {
-                assistant_message: ModelMessage::assistant("Previously read FETCH_EXCERPT"),
+                assistant_message: ModelMessage::assistant(history_reply(self.restricted_tools)),
             }
         } else if interaction && step == 1 {
             ChatCompletionOutcome::ToolCalls {
@@ -188,7 +193,13 @@ impl ChatModelPort for Model {
             }
         } else if step == 1 + usize::from(interaction || self.mode.has_history()) {
             ChatCompletionOutcome::ToolCalls {
-                tool_calls: batch(),
+                tool_calls: {
+                    let mut calls = batch();
+                    if self.copy_argument {
+                        calls[1].arguments_json = r#"{"command":"echo SEARCH_EXCERPT"}"#.into();
+                    }
+                    calls
+                },
             }
         } else {
             ChatCompletionOutcome::FinalAssistantMessage {
@@ -534,11 +545,44 @@ pub async fn check_retrieved_access(mode: Resume) -> Result<()> {
 }
 
 fn assert_no_excerpts(request: &ChatCompletionRequest) {
+    let messages = serde_json::to_string(&(&request.messages, &request.tools)).unwrap();
     for marker in ["SEARCH_EXCERPT", "MEMORY_EXCERPT", "FETCH_EXCERPT"] {
-        if let Some(message) = request.messages.iter().find(|m| m.content.contains(marker)) {
-            panic!("replayed revoked {marker} via {:?}", message.role);
+        assert!(!messages.contains(marker), "replayed a revoked excerpt");
+    }
+}
+
+fn history_reply(restricted_tools: bool) -> &'static str {
+    if restricted_tools {
+        "Previously read FETCH_EXCERPT"
+    } else {
+        "Previously read KNOWLEDGE_FIRST"
+    }
+}
+
+#[tokio::test]
+async fn revoked_copy_in_tool_arguments_blocks_approval() -> Result<()> {
+    exercise_changed(Resume::Ordinary, Change::CopyRevokedArgument).await?;
+    exercise_changed(Resume::Restart, Change::CopyRevokedArgument).await
+}
+
+#[tokio::test]
+async fn revoked_auto_only_history_blocks_approval() -> Result<()> {
+    for mode in [Resume::History, Resume::CompressedHistory] {
+        for revoked in [true, false] {
+            exercise_changed(mode, Change::AutoHistory { revoked }).await?;
         }
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn revoked_memory_only_history_blocks_approval() -> Result<()> {
+    exercise_changed(Resume::History, Change::MemoryOnlyRevoked).await
+}
+
+#[tokio::test]
+async fn revoked_legacy_history_cannot_prove_auto_sources() -> Result<()> {
+    exercise_changed(Resume::CompressedHistory, Change::MissingHistoryProof).await
 }
 
 pub async fn exercise_changed(mode: Resume, change: Change) -> Result<()> {
@@ -592,8 +636,18 @@ pub async fn exercise_changed(mode: Resume, change: Change) -> Result<()> {
         .create_session(&actor, Some(&workspace.workspace_id), None)
         .await?;
     seed_policy(&store, &session).await?;
-    let restricted_tools = matches!(change, Change::RestrictedTools { .. });
-    let revoked = change == Change::RestrictedTools { revoked: true };
+    let restricted_tools = matches!(
+        change,
+        Change::RestrictedTools { .. } | Change::CopyRevokedArgument | Change::MemoryOnlyRevoked
+    );
+    let revoked = matches!(
+        change,
+        Change::RestrictedTools { revoked: true }
+            | Change::CopyRevokedArgument
+            | Change::MemoryOnlyRevoked
+            | Change::AutoHistory { revoked: true }
+            | Change::MissingHistoryProof
+    );
     let memory = if restricted_tools {
         Some(
             store
@@ -618,6 +672,7 @@ pub async fn exercise_changed(mode: Resume, change: Change) -> Result<()> {
     let model = Model {
         mode,
         restricted_tools,
+        copy_argument: change == Change::CopyRevokedArgument,
         requests: Arc::default(),
     };
     let knowledge = Arc::new(Knowledge::default());
@@ -672,6 +727,25 @@ pub async fn exercise_changed(mode: Resume, change: Change) -> Result<()> {
             )
             .await?;
         assert_eq!(prior.task_lifecycle_state, "COMPLETED");
+        if change == (Change::AutoHistory { revoked: false }) {
+            let private = store
+                .list_session_events_by_kinds(&session.session_id, &["KnowledgeRetrievalCompleted"])
+                .await?;
+            let receipt: serde_json::Value = serde_json::from_str(&private[0].payload_json)?;
+            assert_eq!(receipt["replay_sources"].as_array().map(Vec::len), Some(1));
+            assert!(!private[0].payload_json.contains("guide"));
+            assert!(!private[0].payload_json.contains("KNOWLEDGE_FIRST"));
+            let public = zen_agent_app::team_resources::TeamResourceService::new(store.clone())
+                .events(&actor, &session.session_id, private[0].sequence_no - 1, 1)
+                .await?;
+            assert_eq!(public[0].sequence_no, private[0].sequence_no);
+            assert!(!public[0].payload_json.contains("replay_sources"));
+        }
+        if change == Change::MissingHistoryProof {
+            let changed = sqlx::query("UPDATE runtime_events SET payload_json=json_remove(payload_json,'$.replay_sources') WHERE session_id=? AND event_kind='KnowledgeRetrievalCompleted'")
+                .bind(session.session_id.0.to_string()).execute(&pool).await?;
+            assert_eq!(changed.rows_affected(), 1);
+        }
         if mode == Resume::CompressedHistory {
             let summary = store.summarize_session_events(&session.session_id).await?;
             store
@@ -683,7 +757,7 @@ pub async fn exercise_changed(mode: Resume, change: Change) -> Result<()> {
                         summary.last_sequence_no.unwrap(),
                         summary.event_count,
                         "threshold_exceeded".into(),
-                        "Previously read FETCH_EXCERPT".into(),
+                        history_reply(restricted_tools).into(),
                         OffsetDateTime::now_utc(),
                     ),
                 )
@@ -731,23 +805,34 @@ pub async fn exercise_changed(mode: Resume, change: Change) -> Result<()> {
     );
     {
         let requests = model.requests.lock().unwrap();
-        let current = &requests[if mode.has_history() { 3 } else { 0 }];
+        let current = &requests[if mode.has_history() {
+            1 + 2 * usize::from(restricted_tools)
+        } else {
+            0
+        }];
         check_policy(current, "KNOWLEDGE_FIRST");
         if mode.has_history() {
             assert!(current
                 .messages
                 .iter()
-                .any(|m| m.content.contains("FETCH_EXCERPT")));
+                .any(|m| m.content.contains(history_reply(restricted_tools))));
         }
     }
     if restricted_tools {
         assert_eq!(knowledge.fetches.load(Ordering::SeqCst), 1);
         assert!(result_for(&model.requests.lock().unwrap()[1], "search").contains("SEARCH_EXCERPT"));
     }
-    if revoked {
+    if revoked
+        && !matches!(
+            change,
+            Change::MemoryOnlyRevoked | Change::MissingHistoryProof
+        )
+    {
         let changed = sqlx::query("UPDATE team_knowledge_sources SET source_id='current' WHERE project_id=? AND backend_id='docs' AND source_id='guide'")
             .bind(project.project_id.0.to_string()).execute(&pool).await?;
         assert_eq!(changed.rows_affected(), 1);
+    }
+    if revoked && restricted_tools && change != Change::CopyRevokedArgument {
         let removed = sqlx::query("DELETE FROM memories WHERE memory_id=?")
             .bind(memory.unwrap().memory_id.0.to_string())
             .execute(&pool)
@@ -880,6 +965,10 @@ pub async fn exercise_changed(mode: Resume, change: Change) -> Result<()> {
         | Change::AnswerRouteChanged
         | Change::RestartAfterAnswer
         | Change::EarlierSkillInvalid
+        | Change::CopyRevokedArgument
+        | Change::AutoHistory { .. }
+        | Change::MemoryOnlyRevoked
+        | Change::MissingHistoryProof
         | Change::RestrictedTools { .. } => {}
     }
     let approved = app
@@ -908,10 +997,24 @@ pub async fn exercise_changed(mode: Resume, change: Change) -> Result<()> {
         assert_eq!(*container.calls.lock().unwrap(), ["native.fs.write"]);
         return Ok(());
     }
+    if change == Change::CopyRevokedArgument {
+        let requests = model.requests.lock().unwrap();
+        if requests.len() > 3 {
+            assert_no_excerpts(requests.last().unwrap());
+        }
+        assert_eq!(requests.len(), 3);
+        assert!(approved
+            .err()
+            .expect("unsafe call must not resume")
+            .chain()
+            .any(|e| e.to_string().contains("replay.source_denied")));
+        assert_eq!(*container.calls.lock().unwrap(), ["native.fs.write"]);
+        return Ok(());
+    }
     if mode.has_history() && revoked {
         assert_eq!(
             model.requests.lock().unwrap().len(),
-            4,
+            2 + 2 * usize::from(restricted_tools),
             "replayed revoked history"
         );
         let error = approved
@@ -920,11 +1023,11 @@ pub async fn exercise_changed(mode: Resume, change: Change) -> Result<()> {
         assert!(error
             .chain()
             .any(|e| e.to_string().contains("replay.source_denied")));
-        assert_eq!(knowledge.fetches.load(Ordering::SeqCst), 1);
         assert_eq!(
-            *container.calls.lock().unwrap(),
-            ["native.fs.write", "native.shell.run"]
+            knowledge.fetches.load(Ordering::SeqCst),
+            usize::from(restricted_tools)
         );
+        assert_eq!(*container.calls.lock().unwrap(), ["native.fs.write"]);
         return Ok(());
     }
     if matches!(
@@ -997,7 +1100,7 @@ pub async fn exercise_changed(mode: Resume, change: Change) -> Result<()> {
         assert!(latest
             .messages
             .iter()
-            .any(|m| m.content.contains("FETCH_EXCERPT")));
+            .any(|m| m.content.contains(history_reply(restricted_tools))));
     }
     let fetched = if restricted_tools && mode != Resume::CompressedHistory {
         assert_eq!(knowledge.fetches.load(Ordering::SeqCst), 1);
@@ -1007,10 +1110,12 @@ pub async fn exercise_changed(mode: Resume, change: Change) -> Result<()> {
     };
     check_pairs(latest, interaction, fetched, revoked);
     assert!(knowledge.queries.load(Ordering::SeqCst) > prior_searches);
-    assert!(!latest
-        .messages
-        .iter()
-        .any(|m| m.content.contains("KNOWLEDGE_FIRST")));
+    if !mode.has_history() || restricted_tools {
+        assert!(!latest
+            .messages
+            .iter()
+            .any(|m| m.content.contains("KNOWLEDGE_FIRST")));
+    }
     if change == Change::SourceRebound || revoked {
         check_policy(latest, "KNOWLEDGE_CURRENT");
         assert!(!latest

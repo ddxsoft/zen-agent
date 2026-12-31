@@ -411,6 +411,11 @@ impl ApprovedToolContinuationRuntimePort for RuntimeArchitecture {
             journal.restore(&active, history, records, &mut plan, task)?;
         }
         journal.verify(&mut plan)?;
+        self.revalidate_replay_history(session, turn, plan.prompt_sequence.saturating_sub(1))
+            .await?;
+        self.denied_replay_results(session, turn, plan.messages())
+            .await?;
+        turn.checkpoint()?;
         self.repos
             .core
             .sessions

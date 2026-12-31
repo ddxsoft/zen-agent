@@ -103,7 +103,7 @@ where
             .list_session_events_for_owner(&actor.user_id(), id, after, limit)
             .await?;
         for event in &mut events {
-            crate::session::snapshot::strip_approval_resume(
+            crate::session::snapshot::strip_private_replay_data(
                 &event.event_kind,
                 &mut event.payload_json,
             )?;

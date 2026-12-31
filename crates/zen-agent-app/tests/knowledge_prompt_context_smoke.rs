@@ -271,6 +271,7 @@ async fn automatic_backend_adds_quoted_cited_knowledge_section() -> Result<()> {
     assert_eq!(payload.selected_backend_ids, vec!["workspace-docs"]);
     assert_eq!(payload.selected_hit_count, 1);
     assert_eq!(payload.citation_count, 1);
+    assert!(!retrieval.payload_json.contains("replay_sources"));
     assert!(!retrieval
         .payload_json
         .contains("retrieved external evidence"));

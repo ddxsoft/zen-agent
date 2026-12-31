@@ -1,6 +1,6 @@
 //! Authorization at resume is independent of the grant that produced a tool
 //! result. Never run the tool a second time to establish that grant.
-use super::{RuntimeArchitecture, SessionPromptContext};
+use super::RuntimeArchitecture;
 use crate::app::services::tool::{
     degraded_memory_recall_projection, degraded_skill_discovery_result,
     SkillReadReferenceToolArguments,
@@ -17,7 +17,7 @@ use zen_agent_domain::{
 const DENIED: &str = "replay.source_denied";
 const DENIED_RESULT: &str = r#"{"status":"denied","reason_code":"replay.source_denied"}"#;
 
-pub(super) fn restricted(name: &str) -> bool {
+fn restricted(name: &str) -> bool {
     matches!(
         name,
         "knowledge.search"
@@ -80,6 +80,87 @@ fn empty_replay_result(name: &str, output: &Value) -> Result<bool> {
     Ok(true)
 }
 
+/// A later tool call is immutable. Never edit arguments that were approved
+/// against a digest. Reject the exchange if it copies a now-denied result.
+fn ensure_no_replay_copy<'a>(
+    body: &str,
+    later: impl Iterator<Item = &'a ModelMessage>,
+) -> Result<()> {
+    fn excerpts<'a>(value: &'a Value, result: &mut Vec<&'a str>) {
+        match value {
+            Value::Object(fields) => {
+                for (key, field) in fields {
+                    if matches!(key.as_str(), "content" | "excerpt" | "title") {
+                        if let Some(text) = field.as_str().map(str::trim).filter(|s| !s.is_empty())
+                        {
+                            result.push(text);
+                        }
+                    }
+                    excerpts(field, result);
+                }
+            }
+            Value::Array(items) => items.iter().for_each(|item| excerpts(item, result)),
+            _ => {}
+        }
+    }
+
+    fn copies(value: &Value, matches: &impl Fn(&str) -> bool) -> bool {
+        match value {
+            Value::String(s) => matches(s),
+            Value::Array(items) => items.iter().any(|item| copies(item, matches)),
+            Value::Object(fields) => fields
+                .iter()
+                .any(|(key, item)| matches(key) || copies(item, matches)),
+            _ => false,
+        }
+    }
+
+    let value: Value = serde_json::from_str(body).map_err(|_| anyhow!(DENIED))?;
+    let mut denied = Vec::new();
+    excerpts(&value, &mut denied);
+    let contains_excerpt = |s: &str| denied.iter().any(|&text| s.contains(text));
+    for message in later {
+        ensure!(!contains_excerpt(&message.content), DENIED);
+        if let Ok(payload) = serde_json::from_str(&message.content) {
+            ensure!(!copies(&payload, &contains_excerpt), DENIED);
+        }
+        for call in &message.tool_calls {
+            let args = serde_json::from_str(&call.arguments_json).map_err(|_| anyhow!(DENIED))?;
+            ensure!(
+                !contains_excerpt(&call.tool_call_id)
+                    && !contains_excerpt(&call.tool_name)
+                    && !contains_excerpt(&call.arguments_json)
+                    && !copies(&args, &contains_excerpt),
+                DENIED
+            );
+        }
+    }
+    Ok(())
+}
+
+#[derive(serde::Deserialize)]
+struct RetrievalReceipt {
+    selected_hit_count: usize,
+    citation_count: usize,
+    #[serde(default)]
+    rendered_bytes: usize,
+    #[serde(default)]
+    replay_sources: Vec<String>,
+}
+
+impl RetrievalReceipt {
+    fn sources(payload: &str) -> Result<Vec<String>> {
+        let receipt: Self = serde_json::from_str(payload).map_err(|_| anyhow!(DENIED))?;
+        ensure!(
+            receipt.replay_sources.len() == receipt.selected_hit_count
+                && (receipt.selected_hit_count > 0
+                    || (receipt.rendered_bytes == 0 && receipt.citation_count == 0)),
+            DENIED
+        );
+        Ok(receipt.replay_sources)
+    }
+}
+
 impl RuntimeArchitecture {
     /// The evidence index stores detached fragments of the same tool results.
     /// Restricted output can only be replayed via its verified, paired message.
@@ -110,8 +191,22 @@ impl RuntimeArchitecture {
         turn: &TurnExecutionContext,
         messages: &mut [ModelMessage],
     ) -> Result<()> {
+        for index in self.denied_replay_results(session, turn, messages).await? {
+            messages[index].content = DENIED_RESULT.to_owned();
+        }
+        Ok(())
+    }
+
+    /// Run before the side effect and again immediately before model replay.
+    pub(crate) async fn denied_replay_results(
+        &self,
+        session: &SessionRecord,
+        turn: &TurnExecutionContext,
+        messages: &[ModelMessage],
+    ) -> Result<Vec<usize>> {
+        let mut denied = Vec::new();
         let mut batch: &[ModelToolCall] = &[];
-        for message in messages {
+        for (index, message) in messages.iter().enumerate() {
             if message.role != ModelMessageRole::Tool {
                 batch = &message.tool_calls;
                 continue;
@@ -147,15 +242,24 @@ impl RuntimeArchitecture {
                 .await
                 .is_err()
             {
-                // Preserve the call, order and exactly one result. Do not expose
-                // the old content, backend errors or the original tool arguments.
-                message.content = DENIED_RESULT.to_owned();
+                denied.push(index);
             }
         }
-        Ok(())
+        // Do not test one denied output against another. Neither will be sent.
+        // The original pairs are kept intact until all validation succeeds.
+        for &index in &denied {
+            let remaining = messages
+                .iter()
+                .enumerate()
+                .skip(index + 1)
+                .filter(|(i, _)| denied.binary_search(i).is_err())
+                .map(|(_, message)| message);
+            ensure_no_replay_copy(&messages[index].content, remaining)?;
+        }
+        Ok(denied)
     }
 
-    pub(super) async fn authorize_replay_result(
+    async fn authorize_replay_result(
         &self,
         session: &SessionRecord,
         turn: &TurnExecutionContext,
@@ -229,12 +333,16 @@ impl RuntimeArchitecture {
         &self,
         session: &SessionRecord,
         turn: &TurnExecutionContext,
-        context: &SessionPromptContext,
+        through: i64,
     ) -> Result<()> {
-        if let Some(through) = context.through_sequence_no {
+        // Bounded replay can omit diagnostic events from its message tail. Read
+        // only provenance records, up to the same immutable pre-turn boundary.
+        let mut allowed = None;
+        if through > 0 {
             let store = &self.repos.core.runtime_events;
             let mut after = None;
             while after.is_none_or(|cursor| cursor < through) {
+                turn.checkpoint()?;
                 let page = store
                     .list_session_event_replay_metadata_page(
                         &session.session_id,
@@ -248,7 +356,13 @@ impl RuntimeArchitecture {
                 after = Some(last);
                 let ids = page
                     .into_iter()
-                    .filter(|item| item.event_kind == RuntimeEventKind::ToolCallCompleted)
+                    .filter(|item| {
+                        matches!(
+                            item.event_kind,
+                            RuntimeEventKind::ToolCallCompleted
+                                | RuntimeEventKind::KnowledgeRetrievalCompleted
+                        )
+                    })
                     .map(|item| item.event_id)
                     .collect::<Vec<_>>();
                 if !ids.is_empty() {
@@ -256,13 +370,35 @@ impl RuntimeArchitecture {
                         .materialize_session_events_by_ids(&session.session_id, &ids)
                         .await?;
                     ensure!(events.len() == ids.len(), DENIED);
+                    for event in events
+                        .iter()
+                        .filter(|e| e.event_kind == RuntimeEventKind::KnowledgeRetrievalCompleted)
+                    {
+                        ensure!(event.session_id == session.session_id, DENIED);
+                        let receipts = RetrievalReceipt::sources(&event.payload_json)?;
+                        if receipts.is_empty() {
+                            continue;
+                        }
+                        let grants = match &allowed {
+                            Some(grants) => grants,
+                            None => allowed.insert(
+                                self.knowledge_service()
+                                    .authorized_prompt_sources(
+                                        session,
+                                        self.options.team_knowledge_store.as_deref(),
+                                    )
+                                    .await
+                                    .map_err(|_| anyhow!(DENIED))?,
+                            ),
+                        };
+                        ensure!(receipts.iter().all(|id| grants.contains(id)), DENIED);
+                    }
                     self.authorize_history_results(session, turn, &events)
                         .await?;
                 }
             }
         }
-        self.authorize_history_results(session, turn, &context.replay_events)
-            .await
+        Ok(())
     }
 
     async fn authorize_history_results(

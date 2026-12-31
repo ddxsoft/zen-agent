@@ -1,6 +1,7 @@
 use std::{collections::BTreeSet, fmt, sync::Arc};
 
 mod operator;
+mod replay;
 mod tool;
 
 use time::OffsetDateTime;
@@ -602,6 +603,13 @@ impl KnowledgeService {
                                 descriptor.policy.required
                                     && descriptor.backend_id == hit.citation.reference.backend_id
                             })
+                        },
+                        |hit| {
+                            let reference = &hit.citation.reference;
+                            let backend = selected
+                                .iter()
+                                .find(|backend| backend.backend_id == reference.backend_id)?;
+                            replay::source_receipt(&scope, backend, &reference.source_id).ok()
                         },
                     );
                     let (mut projection, required_blocker) = match projection {

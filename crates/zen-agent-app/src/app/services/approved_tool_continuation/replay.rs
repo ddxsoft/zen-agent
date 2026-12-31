@@ -652,6 +652,10 @@ impl ApprovedTurn {
         route_scope(session, self.route.identity.profile_id.clone())
     }
 
+    pub fn messages(&self) -> &[ModelMessage] {
+        &self.messages
+    }
+
     pub fn needs_restore(&self) -> bool {
         self.messages.is_empty()
     }

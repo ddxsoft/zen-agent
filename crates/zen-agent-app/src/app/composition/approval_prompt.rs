@@ -47,8 +47,12 @@ impl RuntimeArchitecture {
     ) -> anyhow::Result<PromptContextSnapshot> {
         turn_context.checkpoint()?;
         let rebuild = async {
-            self.revalidate_replay_history(session, turn_context, &prompt_context)
-                .await?;
+            self.revalidate_replay_history(
+                session,
+                turn_context,
+                prompt_context.latest_sequence_no,
+            )
+            .await?;
             let channel = self.approved_channel(session, task).await?;
             let skill_blocks = self.approved_skill_blocks(session, task).await?;
             let mut sources = self
