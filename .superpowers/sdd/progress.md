@@ -76,3 +76,7 @@ Task 8: implementer DONE b3c0b719; review found 3 Important (byte-drift mechanis
 Task 8: complete (b3c0b719..8f15a593, review Approved; verdict PARTIAL). Deferred: validation.md:165 granularity sentence (byte drift also from ZIP compression); portable <skill> wording; stale round-1 report body. All 8 tasks complete; final whole-branch review next.
 Final review: NOT READY. Critical: list lines silently welded; emphasis/inline-code/strikethrough/ref-link silently literal; heading validator no-ops on emphasized titles. Important: output_write path, empty chapter warning missing, note bodies accept mid-line headings/lists, validator counts refs not ids, order/notes consistency. One fixer dispatched.
 Final review fixes: acc98950 (unsupported inventory, headings, empty chapter, distinct ids, output_write, docs), b031fd29 validation, a144208b false-positive narrowing, b2df2107 validation. 63/63 tests; fixture 2 chapters/4 footnotes/1 warning. v0.28.2 PARTIAL; dogfooding and zen skill catalog BLOCKED. Pre-existing unrelated worktree changes untouched.
+
+## v0.34.1 context correctness
+
+M1 Task 1: complete (commits 9dadc3c..ac8b302, review clean). 319 targeted tests passed. Follow-up covered stale turns, post-assembly revocation and vector denials. T02 retains the planning and replay work.
