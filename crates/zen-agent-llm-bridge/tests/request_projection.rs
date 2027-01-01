@@ -124,3 +124,41 @@ fn projects_chat_request_messages_tools_and_metadata() {
     );
     assert_eq!(projected.response_format, None);
 }
+
+#[test]
+fn projects_assistant_tool_calls_with_reasoning_content_as_thinking_block() {
+    let request = ChatCompletionRequest {
+        messages: vec![ModelMessage::assistant_tool_calls_with_reasoning(
+            vec![ModelToolCall {
+                tool_call_id: "call_1".to_owned(),
+                tool_name: "native_web_search".to_owned(),
+                arguments_json: r#"{"query":"tavily"}"#.to_owned(),
+            }],
+            Some("Need to search official docs.".to_owned()),
+        )],
+        tools: vec![],
+    };
+
+    let projected = chat_request_to_llm_request(
+        request,
+        RequestProjectionContext {
+            request_id: None,
+            provider_profile: None,
+        },
+    )
+    .expect("request projection should succeed");
+
+    assert_eq!(
+        projected.messages[0],
+        LlmMessage::Assistant {
+            content: Some(vec![LlmContentBlock::Thinking(
+                "Need to search official docs.".to_owned()
+            )]),
+            tool_calls: vec![taiyi_llm_core::LlmToolCall {
+                id: "call_1".to_owned(),
+                name: "native_web_search".to_owned(),
+                arguments_json: serde_json::json!({"query": "tavily"}),
+            }],
+        }
+    );
+}

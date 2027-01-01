@@ -817,7 +817,7 @@ impl RetrievalToolRuntime for RetrievalRuntime {
         name: &str,
         input: &str,
     ) -> Result<super::admission::WebApprovalBinding, RetrievalError> {
-        let input = super::contract::parse_retrieval_input(name, input)?;
+        let mut input = super::contract::parse_retrieval_input(name, input)?;
         self.knowledge
             .tool_scope(context)
             .await
@@ -826,8 +826,14 @@ impl RetrievalToolRuntime for RetrievalRuntime {
             .web
             .snapshot()
             .ok_or_else(|| RetrievalError::new("web.setup_needed"))?;
+        let policy_digest = super::admission::apply_search_policy(
+            &mut input,
+            deps.search_policy_overrides.as_ref(),
+        )?;
         let admitted = super::search_routing::admit(&deps, context, &input).await?;
-        Ok(admitted.binding(OffsetDateTime::now_utc()))
+        let mut binding = admitted.binding(OffsetDateTime::now_utc());
+        binding.search_policy_digest = policy_digest;
+        Ok(binding)
     }
     async fn prepare_research_call(
         &self,
@@ -974,28 +980,19 @@ impl RetrievalToolRuntime for RetrievalRuntime {
                     let deps = web_snapshot
                         .as_ref()
                         .ok_or_else(|| RetrievalError::new("web.setup_needed"))?;
-                    if let (RetrievalToolInput::WebSearch(ref mut search), Some(overrides)) =
-                        (&mut input, deps.search_policy_overrides.as_ref())
-                    {
-                        let max_allowed = overrides.max_results.clamp(1, 20);
-                        search.max_results = search.max_results.min(max_allowed);
-                        if !overrides.allowed_domains.is_empty() {
-                            if search.include_domains.is_empty() {
-                                search.include_domains = overrides.allowed_domains.clone();
-                            } else {
-                                search.include_domains.retain(|domain| {
-                                    overrides
-                                        .allowed_domains
-                                        .iter()
-                                        .any(|allowed| domain == allowed)
-                                });
-                            }
+                    let policy_digest = super::admission::apply_search_policy(
+                        &mut input,
+                        deps.search_policy_overrides.as_ref(),
+                    )
+                    .map_err(|error| {
+                        if binding.is_some() {
+                            RetrievalError::new("web.approval_changed")
+                        } else {
+                            error
                         }
-                        for blocked in &overrides.blocked_domains {
-                            if !search.exclude_domains.contains(blocked) {
-                                search.exclude_domains.push(blocked.clone());
-                            }
-                        }
+                    })?;
+                    if binding.is_some_and(|b| b.search_policy_digest != policy_digest) {
+                        return Err(RetrievalError::new("web.approval_changed"));
                     }
                     let admitted = if delegated.is_some() {
                         super::admission::WebAdmission::new(

@@ -4578,8 +4578,7 @@ dependencies = [
 
 [[package]]
 name = "taiyi-llm-adapters"
-version = "0.4.8"
-source = "git+https://github.com/ddxsoft/taiyi-llm.git?tag=v0.4.8#e2dc2fe9a1cc940daf63c18f47c189347b5a6ab0"
+version = "0.5.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -4596,20 +4595,19 @@ dependencies = [
 
 [[package]]
 name = "taiyi-llm-catalog"
-version = "0.4.8"
-source = "git+https://github.com/ddxsoft/taiyi-llm.git?tag=v0.4.8#e2dc2fe9a1cc940daf63c18f47c189347b5a6ab0"
+version = "0.5.0"
 dependencies = [
  "serde",
  "serde_json",
  "taiyi-llm-core",
+ "taiyi-llm-observe",
  "taiyi-llm-reliable",
  "thiserror 1.0.69",
 ]
 
 [[package]]
 name = "taiyi-llm-config"
-version = "0.4.8"
-source = "git+https://github.com/ddxsoft/taiyi-llm.git?tag=v0.4.8#e2dc2fe9a1cc940daf63c18f47c189347b5a6ab0"
+version = "0.5.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -4620,8 +4618,7 @@ dependencies = [
 
 [[package]]
 name = "taiyi-llm-core"
-version = "0.4.8"
-source = "git+https://github.com/ddxsoft/taiyi-llm.git?tag=v0.4.8#e2dc2fe9a1cc940daf63c18f47c189347b5a6ab0"
+version = "0.5.0"
 dependencies = [
  "async-trait",
  "bytes",
@@ -4633,15 +4630,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "taiyi-llm-observe"
+version = "0.5.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "taiyi-llm-core",
+ "thiserror 1.0.69",
+ "tokio",
+]
+
+[[package]]
 name = "taiyi-llm-reliable"
-version = "0.4.8"
-source = "git+https://github.com/ddxsoft/taiyi-llm.git?tag=v0.4.8#e2dc2fe9a1cc940daf63c18f47c189347b5a6ab0"
+version = "0.5.0"
 dependencies = [
  "async-trait",
  "futures-util",
  "serde",
  "serde_json",
  "taiyi-llm-core",
+ "taiyi-llm-observe",
  "thiserror 1.0.69",
  "tokio",
 ]

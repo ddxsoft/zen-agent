@@ -67,6 +67,7 @@ pub(crate) enum ModelTurnLoopInitialCompletion {
     },
     Completion {
         completion: ChatCompletionResult,
+        reasoning_content: Option<String>,
         request_tools: Vec<ToolSpec>,
         tool_name_projection: ToolNameProjectionSnapshot,
     },
@@ -558,78 +559,88 @@ impl ModelTurnLoopService {
                 &CharFallbackContextUnitEstimator,
             );
 
-            let (completion, request_tools, tool_name_projection) = if turn_index == 0 {
-                match initial_completion.take() {
-                    Some(ModelTurnLoopInitialCompletion::Completion {
-                        completion,
-                        request_tools,
-                        tool_name_projection,
-                    }) => (completion, request_tools, tool_name_projection),
-                    Some(ModelTurnLoopInitialCompletion::ModelCall { metadata, tools }) => {
-                        let accepted = Self::execute_model_completion_with_reactive_retry(
-                            runtime,
-                            &turn_context,
-                            &session,
-                            &executing_task,
-                            &messages,
-                            task_events,
-                            &mut next_sequence_no,
-                            metadata,
-                            tools,
-                            ActiveTurn::Prompt,
-                            &context_planning_seed,
-                            &context_evidence_base,
-                        )
-                        .await?;
-                        (
-                            accepted.completion,
-                            accepted.request_tools,
-                            accepted.tool_name_projection,
-                        )
+            let (completion, reasoning_content, request_tools, tool_name_projection) =
+                if turn_index == 0 {
+                    match initial_completion.take() {
+                        Some(ModelTurnLoopInitialCompletion::Completion {
+                            completion,
+                            reasoning_content,
+                            request_tools,
+                            tool_name_projection,
+                        }) => (
+                            completion,
+                            reasoning_content,
+                            request_tools,
+                            tool_name_projection,
+                        ),
+                        Some(ModelTurnLoopInitialCompletion::ModelCall { metadata, tools }) => {
+                            let accepted = Self::execute_model_completion_with_reactive_retry(
+                                runtime,
+                                &turn_context,
+                                &session,
+                                &executing_task,
+                                &messages,
+                                task_events,
+                                &mut next_sequence_no,
+                                metadata,
+                                tools,
+                                ActiveTurn::Prompt,
+                                &context_planning_seed,
+                                &context_evidence_base,
+                            )
+                            .await?;
+                            (
+                                accepted.completion,
+                                accepted.reasoning_content,
+                                accepted.request_tools,
+                                accepted.tool_name_projection,
+                            )
+                        }
+                        None => {
+                            let accepted = Self::prepare_and_execute_model_completion(
+                                runtime,
+                                &turn_context,
+                                &session,
+                                &executing_task,
+                                &messages,
+                                task_events,
+                                &mut next_sequence_no,
+                                prompt_mode,
+                                ActiveTurn::Prompt,
+                                &context_planning_seed,
+                                &context_evidence_base,
+                            )
+                            .await?;
+                            (
+                                accepted.completion,
+                                accepted.reasoning_content,
+                                accepted.request_tools,
+                                accepted.tool_name_projection,
+                            )
+                        }
                     }
-                    None => {
-                        let accepted = Self::prepare_and_execute_model_completion(
-                            runtime,
-                            &turn_context,
-                            &session,
-                            &executing_task,
-                            &messages,
-                            task_events,
-                            &mut next_sequence_no,
-                            prompt_mode,
-                            ActiveTurn::Prompt,
-                            &context_planning_seed,
-                            &context_evidence_base,
-                        )
-                        .await?;
-                        (
-                            accepted.completion,
-                            accepted.request_tools,
-                            accepted.tool_name_projection,
-                        )
-                    }
-                }
-            } else {
-                let accepted = Self::prepare_and_execute_model_completion(
-                    runtime,
-                    &turn_context,
-                    &session,
-                    &executing_task,
-                    &messages,
-                    task_events,
-                    &mut next_sequence_no,
-                    prompt_mode,
-                    ActiveTurn::Prompt,
-                    &context_planning_seed,
-                    &context_evidence_base,
-                )
-                .await?;
-                (
-                    accepted.completion,
-                    accepted.request_tools,
-                    accepted.tool_name_projection,
-                )
-            };
+                } else {
+                    let accepted = Self::prepare_and_execute_model_completion(
+                        runtime,
+                        &turn_context,
+                        &session,
+                        &executing_task,
+                        &messages,
+                        task_events,
+                        &mut next_sequence_no,
+                        prompt_mode,
+                        ActiveTurn::Prompt,
+                        &context_planning_seed,
+                        &context_evidence_base,
+                    )
+                    .await?;
+                    (
+                        accepted.completion,
+                        accepted.reasoning_content,
+                        accepted.request_tools,
+                        accepted.tool_name_projection,
+                    )
+                };
             if let Some(pending) = context_evidence_base.pending_frontier.take() {
                 if let Some((selected, frontier)) = pending.resolution.get() {
                     if let Some(dispatch) = selected {
@@ -828,6 +839,7 @@ impl ModelTurnLoopService {
                             executing_task,
                             prompt_mode,
                             tool_calls,
+                            reasoning_content,
                             approval_source,
                             visible_tool_names,
                             provider_callable_tool_names,

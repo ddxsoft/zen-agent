@@ -28,6 +28,7 @@ pub fn capability_requirement_from_provider_status(
         required_input_modalities: Vec::new(),
         required_output_modalities: Vec::new(),
         needs_system_prompt: false,
+        ..Default::default()
     }
 }
 
@@ -84,6 +85,7 @@ pub fn stream_usage_to_llm_usage(
         input_tokens,
         output_tokens,
         total_tokens,
+        ..Default::default()
     }
 }
 

@@ -602,6 +602,38 @@ pub mod repository;
 /// Windows (1 MiB default main stack) never overflow while polling `serve`.
 pub const DEFAULT_SERVICE_STACK_BYTES: usize = 16 * 1024 * 1024;
 
+/// Workbench approvals resume the model loop on spawned Tokio workers.
+/// The outer service thread's stack reservation does not extend to them.
+pub fn workbench_runtime() -> std::io::Result<tokio::runtime::Runtime> {
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .thread_stack_size(DEFAULT_SERVICE_STACK_BYTES)
+        .build()
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn workbench_worker_has_service_stack() {
+    let runtime = workbench_runtime().unwrap();
+    let reserved = runtime.block_on(async {
+        tokio::spawn(async {
+            extern "system" {
+                fn GetCurrentThreadStackLimits(low: *mut usize, high: *mut usize);
+            }
+            let (mut low, mut high) = (0, 0);
+            // SAFETY: both out pointers refer to live, aligned usize values.
+            unsafe { GetCurrentThreadStackLimits(&mut low, &mut high) };
+            high - low
+        })
+        .await
+        .unwrap()
+    });
+    assert!(
+        reserved >= DEFAULT_SERVICE_STACK_BYTES,
+        "worker stack: {reserved}"
+    );
+}
+
 /// Runs a service entrypoint closure on a dedicated thread with
 /// [`DEFAULT_SERVICE_STACK_BYTES`] stack space.
 pub fn run_on_service_thread<F, T>(thread_name: &str, f: F) -> T

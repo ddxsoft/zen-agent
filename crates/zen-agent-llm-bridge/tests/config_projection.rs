@@ -121,6 +121,7 @@ fn catalog_validation_constructor_rejects_unsupported_capabilities() {
                     supports_audio_input: false,
                     supports_file_input: false,
                     supports_system_prompt: true,
+                    ..Default::default()
                 },
                 cost: None,
                 source: None,

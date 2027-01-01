@@ -97,6 +97,8 @@ fn empty_request() -> LlmRequest {
             total_timeout_ms: None,
             cancellation: None,
             tags: BTreeMap::new(),
+            ..Default::default()
         },
+        ..Default::default()
     }
 }

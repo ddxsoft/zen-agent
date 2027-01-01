@@ -1068,6 +1068,19 @@ impl TaskService {
                 .ok_or_else(|| anyhow!("turn.terminal_lost"))?;
             context.checkpoint()?;
             anyhow::ensure!(!context.has_terminal_winner(), "turn.terminal_lost");
+            // Reject stale requests while the user can still deny the pending
+            // card. Recheck again at consumption after the async decision.
+            if decision == ApprovalDecision::Approve {
+                if let Some(binding) = &policy_binding {
+                    crate::retrieval::admission::verify_policy_web_binding(
+                        &record.tool_name,
+                        &binding.input_json,
+                        binding.web_binding_json.as_deref(),
+                        self.deps.web_retrieval.as_deref(),
+                        OffsetDateTime::now_utc(),
+                    )?;
+                }
+            }
             self.deps
                 .policy_tool_approvals
                 .as_ref()
@@ -1203,6 +1216,7 @@ impl TaskService {
                     &resolved.tool_name,
                     &binding.input_json,
                     binding.web_binding_json.as_deref(),
+                    self.deps.web_retrieval.as_deref(),
                     now,
                 )?;
             }

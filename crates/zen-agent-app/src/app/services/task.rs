@@ -85,6 +85,7 @@ mod restart_tests;
 
 #[derive(Clone)]
 pub(crate) struct TaskServiceDeps {
+    pub web_retrieval: Option<Arc<crate::ReloadableWebRetrievalRuntime>>,
     pub memory_evidence: Arc<dyn zen_agent_ports::MemoryEvidenceStorePort>,
     pub runtime_events: Arc<dyn zen_agent_ports::RuntimeEventStorePort>,
     pub tasks: Arc<dyn TaskStorePort>,

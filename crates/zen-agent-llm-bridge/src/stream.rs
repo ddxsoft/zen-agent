@@ -67,18 +67,21 @@ pub fn project_stream_event(event: LlmStreamEvent) -> Option<ZenAgentStreamProje
 
 pub fn project_stream_error(error: LlmError) -> ZenAgentStreamProjection {
     match error {
-        LlmError::Provider {
-            kind,
-            status,
-            body_excerpt,
-            retry_after_ms,
-            ..
-        } => ZenAgentStreamProjection::ProviderError {
-            failure_kind: failure_kind_label(&kind).to_owned(),
-            status,
-            retry_after_ms,
-            diagnostic: body_excerpt,
-        },
+        LlmError::Provider(provider_err) => {
+            let taiyi_llm_core::LlmProviderError {
+                kind,
+                status,
+                body_excerpt,
+                retry_after_ms,
+                ..
+            } = *provider_err;
+            ZenAgentStreamProjection::ProviderError {
+                failure_kind: failure_kind_label(&kind).to_owned(),
+                status,
+                retry_after_ms,
+                diagnostic: body_excerpt,
+            }
+        }
         other => ZenAgentStreamProjection::ProviderError {
             failure_kind: "non_provider".to_owned(),
             status: None,

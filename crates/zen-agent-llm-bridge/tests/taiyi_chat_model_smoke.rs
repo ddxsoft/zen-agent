@@ -153,6 +153,7 @@ async fn stream_path_projects_taiyi_events_to_chat_model_events() {
                 input_tokens: Some(4),
                 output_tokens: Some(2),
                 total_tokens: Some(6),
+                ..Default::default()
             })),
             Ok(LlmStreamEvent::MessageEnd {
                 finish_reason: Some(LlmFinishReason::Stop),
@@ -346,6 +347,7 @@ impl LlmDriver for UsageDriver {
                 input_tokens: Some(11),
                 output_tokens: Some(7),
                 total_tokens: Some(18),
+                ..Default::default()
             }),
             finish_reason: Some(LlmFinishReason::Stop),
             raw_provider_response: None,

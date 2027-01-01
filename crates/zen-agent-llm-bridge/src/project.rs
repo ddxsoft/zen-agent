@@ -61,7 +61,9 @@ pub fn chat_request_to_llm_request(
             total_timeout_ms: None,
             cancellation: None,
             tags,
+            ..Default::default()
         },
+        ..Default::default()
     })
 }
 
@@ -87,7 +89,7 @@ pub fn llm_response_to_chat_result(response: LlmResponse) -> anyhow::Result<Chat
         });
     }
 
-    let content = response_text(response.message.content)?;
+    let (content, reasoning_content) = response_text_and_reasoning(response.message.content)?;
     if content.is_empty() {
         return Err(NormalizedProviderError::schema_mismatch(
             "provider response had no assistant content or tool calls",
@@ -97,16 +99,24 @@ pub fn llm_response_to_chat_result(response: LlmResponse) -> anyhow::Result<Chat
 
     Ok(ChatCompletionResult {
         outcome: ChatCompletionOutcome::FinalAssistantMessage {
-            assistant_message: ModelMessage::assistant(content),
+            assistant_message: ModelMessage::assistant(content)
+                .with_reasoning_content(reasoning_content),
         },
     })
 }
 
 fn project_assistant_message(message: ModelMessage) -> anyhow::Result<LlmMessage> {
-    let content = if message.content.is_empty() {
+    let mut blocks = Vec::new();
+    if let Some(reasoning) = message.reasoning_content.filter(|text| !text.is_empty()) {
+        blocks.push(LlmContentBlock::Thinking(reasoning));
+    }
+    if !message.content.is_empty() {
+        blocks.push(text_block(message.content));
+    }
+    let content = if blocks.is_empty() {
         None
     } else {
-        Some(vec![text_block(message.content)])
+        Some(blocks)
     };
 
     Ok(LlmMessage::Assistant {
@@ -178,12 +188,17 @@ fn json_schema_type(value_type: &str) -> &str {
     }
 }
 
-fn response_text(content: Vec<LlmContentBlock>) -> anyhow::Result<String> {
+fn response_text_and_reasoning(
+    content: Vec<LlmContentBlock>,
+) -> anyhow::Result<(String, Option<String>)> {
     let mut text = String::new();
+    let mut thinking_parts = Vec::new();
     for block in content {
         match block {
             LlmContentBlock::Text(value) => text.push_str(&value),
-            LlmContentBlock::Thinking(_) | LlmContentBlock::Image { .. } => {
+            LlmContentBlock::Thinking(value) if !value.is_empty() => thinking_parts.push(value),
+            LlmContentBlock::Thinking(_) => {}
+            LlmContentBlock::Image { .. } => {
                 return Err(NormalizedProviderError::schema_mismatch(
                     "provider response contained unsupported non-text assistant content",
                 )
@@ -191,5 +206,10 @@ fn response_text(content: Vec<LlmContentBlock>) -> anyhow::Result<String> {
             }
         }
     }
-    Ok(text)
+    let reasoning_content = if thinking_parts.is_empty() {
+        None
+    } else {
+        Some(thinking_parts.join("\n"))
+    };
+    Ok((text, reasoning_content))
 }

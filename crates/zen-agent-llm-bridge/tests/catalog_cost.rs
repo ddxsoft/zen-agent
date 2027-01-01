@@ -29,6 +29,7 @@ fn estimates_single_request_cost_from_usage_when_catalog_has_prices() {
                     supports_audio_input: false,
                     supports_file_input: false,
                     supports_system_prompt: true,
+                    ..Default::default()
                 },
                 cost: Some(ModelCost {
                     input_token_price: Some(TokenPrice {
@@ -43,6 +44,7 @@ fn estimates_single_request_cost_from_usage_when_catalog_has_prices() {
                     }),
                     effective_date: "2026-06-03".to_owned(),
                     source: None,
+                    ..Default::default()
                 }),
                 source: None,
                 metadata: Default::default(),
@@ -55,6 +57,7 @@ fn estimates_single_request_cost_from_usage_when_catalog_has_prices() {
         input_tokens: Some(1_000),
         output_tokens: Some(500),
         total_tokens: Some(1_500),
+        ..Default::default()
     };
 
     let estimate = zen_agent_llm_bridge::catalog::estimate_status_usage_cost(
@@ -94,6 +97,7 @@ fn estimates_stream_usage_cost_through_catalog_helper() {
                     supports_audio_input: false,
                     supports_file_input: false,
                     supports_system_prompt: true,
+                    ..Default::default()
                 },
                 cost: Some(ModelCost {
                     input_token_price: Some(TokenPrice {
@@ -108,6 +112,7 @@ fn estimates_stream_usage_cost_through_catalog_helper() {
                     }),
                     effective_date: "2026-06-03".to_owned(),
                     source: None,
+                    ..Default::default()
                 }),
                 source: None,
                 metadata: Default::default(),

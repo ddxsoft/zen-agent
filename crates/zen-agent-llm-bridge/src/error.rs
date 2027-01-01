@@ -10,14 +10,15 @@ pub fn llm_error_to_normalized(error: LlmError) -> NormalizedProviderError {
                 "llm request deadline exceeded after {timeout_ms}ms"
             )))
         }
-        LlmError::Provider {
-            kind,
-            status,
-            body_excerpt,
-            source,
-            retry_after_ms,
-            ..
-        } => {
+        LlmError::Provider(provider_err) => {
+            let taiyi_llm_core::LlmProviderError {
+                kind,
+                status,
+                body_excerpt,
+                source,
+                retry_after_ms,
+                ..
+            } = *provider_err;
             // The pinned adapter uses this typed local transport error for its
             // cumulative byte budget. Never infer it from an upstream body.
             let response_limit = matches!(&kind, LlmFailureKind::NonRetryable)
@@ -118,9 +119,9 @@ fn provider_error_to_normalized(
         LlmFailureKind::Transient | LlmFailureKind::ProviderOverloaded => status
             .map(|status| NormalizedProviderError::http_status(status, retry_after_ms))
             .unwrap_or_else(|| NormalizedProviderError::http_error("provider transport failure")),
-        LlmFailureKind::InvalidRequest => {
-            NormalizedProviderError::schema_mismatch("provider rejected an invalid request")
-        }
+        LlmFailureKind::InvalidRequest => NormalizedProviderError::schema_mismatch(format!(
+            "provider rejected an invalid request: {diagnostic}"
+        )),
         LlmFailureKind::NonRetryable => {
             NormalizedProviderError::unknown("provider returned an unclassified failure")
         }

@@ -15,6 +15,7 @@ fn route_selection_accepts_host_owned_routes() {
             required_input_modalities: vec![],
             required_output_modalities: vec![],
             needs_system_prompt: false,
+            ..Default::default()
         },
         usage: None,
         order_by_estimated_cost: false,

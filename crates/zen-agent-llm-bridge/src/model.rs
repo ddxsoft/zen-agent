@@ -320,6 +320,7 @@ fn validate_runtime_projection_against_catalog(
         required_input_modalities: Vec::new(),
         required_output_modalities: Vec::new(),
         needs_system_prompt: false,
+        ..Default::default()
     };
 
     match catalog.validate_model_capabilities(&route.provider_id, &route.model, &requirement)? {

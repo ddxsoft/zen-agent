@@ -20,6 +20,7 @@ fn projects_text_delta_usage_and_finish_reason() {
             input_tokens: Some(8),
             output_tokens: Some(2),
             total_tokens: Some(10),
+            ..Default::default()
         })),
         Some(ZenAgentStreamProjection::Usage {
             input_tokens: Some(8),

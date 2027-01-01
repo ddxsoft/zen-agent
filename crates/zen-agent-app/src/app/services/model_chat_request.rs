@@ -49,11 +49,18 @@ pub(crate) struct ModelChatRequestInput<'a> {
     pub pending_dispatch: PendingDispatchEvidence<'a>,
 }
 
+#[derive(Debug, Clone)]
+pub(crate) struct ModelChatCompletion {
+    pub completion: ChatCompletionResult,
+    pub reasoning_content: Option<String>,
+}
+
 #[derive(Debug)]
 pub(crate) struct ModelChatAttemptFailure {
     pub source: anyhow::Error,
     pub evidence: ModelOutputEvidence,
     pub partial_text: String,
+    pub reasoning_content: Option<String>,
     pub completed_tool_calls: Vec<ModelToolCall>,
 }
 
@@ -190,7 +197,7 @@ impl ModelChatRequestService {
         runtime: &R,
         input: ModelChatRequestInput<'_>,
         next_sequence_no: &mut i64,
-    ) -> Result<ChatCompletionResult>
+    ) -> Result<ModelChatCompletion>
     where
         R: ModelChatRequestRuntimePort,
     {
@@ -246,7 +253,16 @@ impl ModelChatRequestService {
                     )
                     .await?;
             }
-            return Ok(completed.completion);
+            let reasoning_content = match &completed.completion.outcome {
+                ChatCompletionOutcome::FinalAssistantMessage { assistant_message } => {
+                    assistant_message.reasoning_content.clone()
+                }
+                ChatCompletionOutcome::ToolCalls { .. } => None,
+            };
+            return Ok(ModelChatCompletion {
+                completion: completed.completion,
+                reasoning_content,
+            });
         }
 
         let ModelChatRequestInput {
@@ -284,6 +300,7 @@ impl ModelChatRequestService {
                 .await?
         };
         let mut assistant_text = String::new();
+        let mut assistant_thinking = String::new();
         let mut text_delta_index = 0_u32;
         let mut thinking_delta_index = 0_u32;
         let mut tool_calls = Vec::<ModelToolCall>::new();
@@ -335,6 +352,7 @@ impl ModelChatRequestService {
                         }
                     }
                     ChatModelStreamEvent::ThinkingDelta { delta } => {
+                        assistant_thinking.push_str(&delta);
                         if buffer_assistant_output {
                             continue;
                         }
@@ -447,6 +465,7 @@ impl ModelChatRequestService {
                 } else {
                     assistant_text
                 },
+                reasoning_content: (!assistant_thinking.is_empty()).then_some(assistant_thinking),
                 completed_tool_calls: tool_calls,
             };
             return Err(failure.into());
@@ -459,10 +478,14 @@ impl ModelChatRequestService {
                 .await?;
         }
 
-        Ok(ModelChatRequestOrchestrator::complete_streamed_response(
-            assistant_text,
-            tool_calls,
-        ))
+        let reasoning_content = (!assistant_thinking.is_empty()).then_some(assistant_thinking);
+        Ok(ModelChatCompletion {
+            completion: ModelChatRequestOrchestrator::complete_streamed_response(
+                assistant_text,
+                tool_calls,
+            ),
+            reasoning_content,
+        })
     }
 
     pub(crate) async fn record_stream_assistant_delta<R>(

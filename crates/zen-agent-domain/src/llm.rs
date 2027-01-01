@@ -14,6 +14,8 @@ pub enum ModelMessageRole {
 pub struct ModelMessage {
     pub role: ModelMessageRole,
     pub content: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning_content: Option<String>,
     pub tool_call_id: Option<String>,
     pub tool_name: Option<String>,
     pub tool_calls: Vec<ModelToolCall>,
@@ -24,6 +26,7 @@ impl ModelMessage {
         Self {
             role: ModelMessageRole::System,
             content: content.into(),
+            reasoning_content: None,
             tool_call_id: None,
             tool_name: None,
             tool_calls: Vec::new(),
@@ -34,6 +37,7 @@ impl ModelMessage {
         Self {
             role: ModelMessageRole::User,
             content: content.into(),
+            reasoning_content: None,
             tool_call_id: None,
             tool_name: None,
             tool_calls: Vec::new(),
@@ -44,6 +48,7 @@ impl ModelMessage {
         Self {
             role: ModelMessageRole::Assistant,
             content: content.into(),
+            reasoning_content: None,
             tool_call_id: None,
             tool_name: None,
             tool_calls: Vec::new(),
@@ -51,13 +56,26 @@ impl ModelMessage {
     }
 
     pub fn assistant_tool_calls(tool_calls: Vec<ModelToolCall>) -> Self {
+        Self::assistant_tool_calls_with_reasoning(tool_calls, None)
+    }
+
+    pub fn assistant_tool_calls_with_reasoning(
+        tool_calls: Vec<ModelToolCall>,
+        reasoning_content: Option<String>,
+    ) -> Self {
         Self {
             role: ModelMessageRole::Assistant,
             content: String::new(),
+            reasoning_content: reasoning_content.filter(|text| !text.is_empty()),
             tool_call_id: None,
             tool_name: None,
             tool_calls,
         }
+    }
+
+    pub fn with_reasoning_content(mut self, reasoning_content: Option<String>) -> Self {
+        self.reasoning_content = reasoning_content.filter(|text| !text.is_empty());
+        self
     }
 
     pub fn tool(
@@ -68,6 +86,7 @@ impl ModelMessage {
         Self {
             role: ModelMessageRole::Tool,
             content: content.into(),
+            reasoning_content: None,
             tool_call_id: Some(tool_call_id.into()),
             tool_name,
             tool_calls: Vec::new(),

@@ -105,6 +105,7 @@ pub(crate) struct AcceptedModelAttempt {
     pub selected_skill_slots: Vec<usize>,
     pub identity: ModelAttemptIdentity,
     pub completion: ChatCompletionResult,
+    pub reasoning_content: Option<String>,
     /// Exact provider-visible schemas, used for pressure on the next step.
     pub request_tools: Vec<ToolSpec>,
     pub tool_name_projection: ToolNameProjectionSnapshot,
@@ -229,7 +230,7 @@ pub(crate) trait ModelCompletionRetryRuntimePort: Sync {
         metadata: &ChatModelCapabilityMetadata,
         prepared: &PreparedProviderAttempt,
         attempt: &ModelAttemptContext,
-    ) -> Result<ChatCompletionResult>;
+    ) -> Result<crate::app::services::model_chat_request::ModelChatCompletion>;
 
     async fn sleep_model_retry(
         &self,
@@ -832,15 +833,16 @@ impl ModelCompletionReliabilityService {
                     .pin_skill_attachments(&selected_skill_slots);
             }
             match result {
-                Ok(completion) => {
+                Ok(chat_completion) => {
                     input.turn_context.checkpoint()?;
                     let accepted = AcceptedModelAttempt {
                         selected_skill_slots: selected_skill_slots.clone(),
                         identity: attempt.identity.clone(),
                         completion: decode_provider_tool_result(
-                            completion,
+                            chat_completion.completion,
                             &prepared.tool_name_projection,
                         ),
+                        reasoning_content: chat_completion.reasoning_content,
                         request_tools: prepared.request.tools,
                         tool_name_projection: prepared.tool_name_projection,
                     };
@@ -925,9 +927,14 @@ impl ModelCompletionReliabilityService {
 
                     match disposition {
                         RecoveryDisposition::AcceptCompleteToolCalls => {
-                            let completed_tool_calls = error
+                            let (completed_tool_calls, reasoning_content) = error
                                 .downcast_ref::<ModelChatAttemptFailure>()
-                                .map(|failure| failure.completed_tool_calls.clone())
+                                .map(|failure| {
+                                    (
+                                        failure.completed_tool_calls.clone(),
+                                        failure.reasoning_content.clone(),
+                                    )
+                                })
                                 .unwrap_or_default();
                             let accepted = AcceptedModelAttempt {
                                 selected_skill_slots: selected_skill_slots.clone(),
@@ -940,6 +947,7 @@ impl ModelCompletionReliabilityService {
                                     },
                                     &prepared.tool_name_projection,
                                 ),
+                                reasoning_content,
                                 request_tools: prepared.request.tools,
                                 tool_name_projection: prepared.tool_name_projection,
                             };
@@ -1703,13 +1711,13 @@ fn request_bytes(request: &ChatCompletionRequest) -> Result<usize> {
     Ok(serde_json::to_vec(&(&request.messages, &request.tools))?.len())
 }
 
-async fn await_model_completion<F>(
+async fn await_model_completion<T, F>(
     context: &TurnExecutionContext,
     safety: ExecutionCancellationSafety,
     future: F,
-) -> Result<ChatCompletionResult>
+) -> Result<T>
 where
-    F: Future<Output = Result<ChatCompletionResult>>,
+    F: Future<Output = Result<T>>,
 {
     context.checkpoint()?;
     let _phase = context.enter_phase(TurnPhase::Model)?;

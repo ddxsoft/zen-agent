@@ -102,7 +102,21 @@ fn parse_session_id(raw: &str) -> Result<Uuid, WorkbenchApiError> {
 
 pub(crate) fn map_app_error(error: impl std::fmt::Display) -> WorkbenchApiError {
     let message = error.to_string();
-    if message.contains("prompt.turn_busy") {
+    if message == "web.approval_changed" {
+        WorkbenchApiError::new(
+            StatusCode::CONFLICT,
+            "web.approval_changed",
+            "The web request no longer matches its approval. Start a new request.",
+            false,
+        )
+    } else if message == "web.approval_expired" {
+        WorkbenchApiError::new(
+            StatusCode::CONFLICT,
+            "web.approval_expired",
+            "Approval for this web request has expired. Start a new request.",
+            false,
+        )
+    } else if message.contains("prompt.turn_busy") {
         WorkbenchApiError::session_busy()
     } else if message.contains("session_turn_mismatch")
         || message.contains("not found")

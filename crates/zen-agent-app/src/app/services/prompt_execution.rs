@@ -755,6 +755,7 @@ impl PromptExecutionEngine {
                 next_sequence_no: attempt.next_sequence_no,
                 prompt_mode,
                 initial_completion: attempt.completion,
+                initial_reasoning_content: attempt.reasoning_content,
                 request_tools: attempt.request_tools,
                 tool_name_projection: attempt.tool_name_projection,
                 approval_source,

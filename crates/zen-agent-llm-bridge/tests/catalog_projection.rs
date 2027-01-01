@@ -80,6 +80,7 @@ fn catalog_with_anthropic_model(supports_tools: bool, supports_streaming: bool) 
                     supports_audio_input: false,
                     supports_file_input: false,
                     supports_system_prompt: true,
+                    ..Default::default()
                 },
                 cost: None,
                 source: None,

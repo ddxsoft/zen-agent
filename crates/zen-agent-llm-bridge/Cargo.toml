@@ -15,11 +15,11 @@ tokio-stream.workspace = true
 zeroize.workspace = true
 zen-agent-domain = { path = "../zen-agent-domain" }
 zen-agent-ports = { path = "../zen-agent-ports" }
-taiyi-llm-core = { git = "https://github.com/ddxsoft/taiyi-llm.git", tag = "v0.4.8" }
-taiyi-llm-config = { git = "https://github.com/ddxsoft/taiyi-llm.git", tag = "v0.4.8" }
-taiyi-llm-reliable = { git = "https://github.com/ddxsoft/taiyi-llm.git", tag = "v0.4.8" }
-taiyi-llm-adapters = { git = "https://github.com/ddxsoft/taiyi-llm.git", tag = "v0.4.8" }
-taiyi-llm-catalog = { git = "https://github.com/ddxsoft/taiyi-llm.git", tag = "v0.4.8" }
+taiyi-llm-core = { path = "../../../taiyi-llm/crates/taiyi-llm-core" }
+taiyi-llm-config = { path = "../../../taiyi-llm/crates/taiyi-llm-config" }
+taiyi-llm-reliable = { path = "../../../taiyi-llm/crates/taiyi-llm-reliable" }
+taiyi-llm-adapters = { path = "../../../taiyi-llm/crates/taiyi-llm-adapters" }
+taiyi-llm-catalog = { path = "../../../taiyi-llm/crates/taiyi-llm-catalog" }
 
 [dev-dependencies]
 zen-agent-adapters = { path = "../zen-agent-adapters" }

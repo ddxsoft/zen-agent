@@ -2480,3 +2480,109 @@ fn accepted_tool_rule_candidate(workspace_id: &str, memory_id: &str) -> MemoryDe
     ));
     candidate
 }
+
+#[derive(Clone)]
+struct ThinkingToolCallReplayModel {
+    requests: std::sync::Arc<std::sync::Mutex<Vec<ChatCompletionRequest>>>,
+}
+
+#[async_trait]
+impl ChatModelPort for ThinkingToolCallReplayModel {
+    async fn complete(&self, _request: ChatCompletionRequest) -> Result<ChatCompletionResult> {
+        Ok(ChatCompletionResult {
+            outcome: ChatCompletionOutcome::FinalAssistantMessage {
+                assistant_message: ModelMessage::assistant("complete fallback should not run"),
+            },
+        })
+    }
+
+    async fn stream(&self, request: ChatCompletionRequest) -> Result<ChatModelStream> {
+        let mut recorded = self.requests.lock().expect("requests lock");
+        let turn = recorded.len();
+        recorded.push(request);
+        drop(recorded);
+
+        if turn == 0 {
+            return Ok(Box::pin(tokio_stream::iter(vec![
+                Ok(ChatModelStreamEvent::MessageStarted),
+                Ok(ChatModelStreamEvent::ThinkingDelta {
+                    delta: "Let me list ".to_owned(),
+                }),
+                Ok(ChatModelStreamEvent::ThinkingDelta {
+                    delta: "the workspace.".to_owned(),
+                }),
+                Ok(ChatModelStreamEvent::ToolCallStarted {
+                    id: "call_think_1".to_owned(),
+                    name: "native_fs_list".to_owned(),
+                }),
+                Ok(ChatModelStreamEvent::ToolCallArgumentsDelta {
+                    id: "call_think_1".to_owned(),
+                    delta: r#"{"path":"."}"#.to_owned(),
+                }),
+                Ok(ChatModelStreamEvent::ToolCallEnded {
+                    id: "call_think_1".to_owned(),
+                }),
+                Ok(ChatModelStreamEvent::MessageEnded {
+                    finish_reason: Some("tool_calls".to_owned()),
+                }),
+            ])));
+        }
+
+        Ok(Box::pin(tokio_stream::iter(vec![
+            Ok(ChatModelStreamEvent::MessageStarted),
+            Ok(ChatModelStreamEvent::AssistantTextDelta {
+                delta: "Listed workspace.".to_owned(),
+            }),
+            Ok(ChatModelStreamEvent::MessageEnded {
+                finish_reason: Some("stop".to_owned()),
+            }),
+        ])))
+    }
+
+    fn supports_streaming(&self) -> bool {
+        true
+    }
+
+    fn capability_metadata(&self) -> ChatModelCapabilityMetadata {
+        ChatModelCapabilityMetadata {
+            provider: "openai-compatible".to_owned(),
+            model: "deepseek-flash".to_owned(),
+            streaming_state: "supported".to_owned(),
+            streaming_unsupported_reason: None,
+            tool_calls_state: "supported".to_owned(),
+            tool_calls_unsupported_reason: None,
+            max_context_units: Some(128_000),
+        }
+    }
+}
+
+#[tokio::test]
+async fn streaming_tool_call_turn_preserves_reasoning_content_for_next_model_turn() -> Result<()> {
+    let requests = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_with_chat_model(ThinkingToolCallReplayModel {
+            requests: requests.clone(),
+        })
+        .await?;
+    let started = service.app.session().start_session().await?;
+
+    let result = service
+        .app
+        .session()
+        .submit_prompt(started.session_id.clone(), "list files".to_owned())
+        .await?;
+
+    assert_eq!(result.assistant_text, "Listed workspace.");
+    let recorded = requests.lock().expect("requests lock");
+    assert_eq!(recorded.len(), 2, "expected two model turns");
+    let assistant_tool_msg = recorded[1]
+        .messages
+        .iter()
+        .find(|msg| !msg.tool_calls.is_empty())
+        .expect("second turn must replay assistant tool call message");
+    assert_eq!(
+        assistant_tool_msg.reasoning_content.as_deref(),
+        Some("Let me list the workspace.")
+    );
+    Ok(())
+}

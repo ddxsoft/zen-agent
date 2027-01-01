@@ -16,6 +16,8 @@ use zen_agent_ports::{
 pub(crate) struct WebApprovalBinding {
     pub config_digest: String,
     pub input_digest: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub search_policy_digest: Option<String>,
     pub expires_at: time::OffsetDateTime,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub search_route: Option<super::search_routing::SearchApprovalRoute>,
@@ -278,6 +280,46 @@ fn digest(value: &impl serde::Serialize) -> Result<String, RetrievalError> {
     let bytes = serde_json::to_vec(value).map_err(|_| zen_agent_domain::invalid_argument())?;
     Ok(format!("{:x}", Sha256::digest(bytes)))
 }
+
+/// Bind the original normalized request and the policy separately from the
+/// effective input. Clamping must never make distinct approvals interchangeable.
+pub(super) fn apply_search_policy(
+    input: &mut RetrievalToolInput,
+    overrides: Option<&crate::WebSearchPolicyOverrides>,
+) -> Result<Option<String>, RetrievalError> {
+    let (RetrievalToolInput::WebSearch(search), Some(policy)) = (input, overrides) else {
+        return Ok(None);
+    };
+    let original = digest(&(
+        "workbench-search-v1",
+        &*search,
+        policy.max_results,
+        &policy.safe_search,
+        &policy.allowed_domains,
+        &policy.blocked_domains,
+    ))?;
+    search.max_results = search.max_results.min(policy.max_results.clamp(1, 20));
+    if !policy.allowed_domains.is_empty() {
+        if search.include_domains.is_empty() {
+            search.include_domains.clone_from(&policy.allowed_domains);
+        } else {
+            search
+                .include_domains
+                .retain(|d| policy.allowed_domains.contains(d));
+            // Empty means unrestricted to the provider, never an empty intersection.
+            if search.include_domains.is_empty() {
+                return Err(RetrievalError::new("web.scope_denied"));
+            }
+        }
+    }
+    for domain in &policy.blocked_domains {
+        if !search.exclude_domains.contains(domain) {
+            search.exclude_domains.push(domain.clone());
+        }
+    }
+    Ok(Some(original))
+}
+
 /// Revalidates the persisted web binding before a scoped policy approval is
 /// consumed. The binding is server-sealed, so an expired or drifted input must
 /// fail before any network dispatch.
@@ -285,6 +327,7 @@ pub(crate) fn verify_policy_web_binding(
     tool_name: &str,
     input_json: &str,
     binding_json: Option<&str>,
+    runtime: Option<&crate::ReloadableWebRetrievalRuntime>,
     now: time::OffsetDateTime,
 ) -> anyhow::Result<()> {
     let Some(raw) = binding_json else {
@@ -307,6 +350,21 @@ pub(crate) fn verify_policy_web_binding(
     if let RetrievalToolInput::WebFetch(WebFetchInput::Initial { extract, .. }) = &mut input {
         *extract = normalized_extract(extract)?;
     }
+    let snapshot = runtime.and_then(|web| web.snapshot());
+    let policy_digest = apply_search_policy(
+        &mut input,
+        snapshot
+            .as_ref()
+            .and_then(|deps| deps.search_policy_overrides.as_ref()),
+    )
+    .map_err(|_| anyhow::anyhow!("web.approval_changed"))?;
+    anyhow::ensure!(
+        policy_digest == binding.search_policy_digest,
+        "web.approval_changed"
+    );
+    if let RetrievalToolInput::WebSearch(search) = &mut input {
+        *search = search.clone().normalized()?;
+    }
     let current = digest(&input).map_err(|error| anyhow::anyhow!(error.to_string()))?;
     if current != binding.input_digest {
         anyhow::bail!("web.approval_changed");
@@ -319,6 +377,7 @@ impl AdmittedWebInput {
         WebApprovalBinding {
             config_digest: self.config_digest.clone(),
             input_digest: self.input_digest.clone(),
+            search_policy_digest: None,
             expires_at: now + time::Duration::minutes(15),
             search_route: self.search_route.clone(),
         }
@@ -403,6 +462,26 @@ mod tests {
         );
         assert_eq!(budget.usage("wrong", "wrong").session_used, 0);
     }
+    #[test]
+    fn search_policy_preserves_original_identity_and_rejects_empty_intersections() {
+        let policy = crate::WebSearchPolicyOverrides {
+            max_results: 5,
+            safe_search: "moderate".into(),
+            allowed_domains: vec!["docs.rs".into()],
+            blocked_domains: vec![],
+        };
+        let apply = |json: &str| {
+            let mut input = parse_retrieval_input("native.web.search", json).unwrap();
+            apply_search_policy(&mut input, Some(&policy)).map(|key| (input, key))
+        };
+        let (a, first) = apply(r#"{"query":"test","max_results":8}"#).unwrap();
+        let (b, second) = apply(r#"{"query":"test","max_results":9}"#).unwrap();
+        assert_eq!(a, b);
+        assert_ne!(first, second);
+        let err = apply(r#"{"query":"test","include_domains":["other.example"]}"#).unwrap_err();
+        assert_eq!(err.reason_code(), "web.scope_denied");
+    }
+
     #[test]
     fn retrieval_budget_admission_cursor_does_not_create_credit_entry() {
         let budget = WebCreditBudget::new(20, 200);

@@ -826,6 +826,27 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn web_approval_errors_require_a_new_request() -> anyhow::Result<()> {
+        use axum::{body::to_bytes, http::StatusCode, response::IntoResponse};
+
+        for (code, explanation) in [
+            ("web.approval_changed", "no longer matches"),
+            ("web.approval_expired", "expired"),
+        ] {
+            let response = super::map_approval_action_error(code).into_response();
+            assert_eq!(response.status(), StatusCode::CONFLICT, "{code}");
+            let bytes = to_bytes(response.into_body(), 4096).await?;
+            let body: serde_json::Value = serde_json::from_slice(&bytes)?;
+            assert_eq!(body["error"], code);
+            assert_eq!(body["retryable"], false);
+            let message = body["message"].as_str().expect("safe explanation");
+            assert!(message.contains(explanation), "{message}");
+            assert!(message.contains("Start a new request"), "{message}");
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn respond_approval_rejects_explicit_scope_with_legacy_remember_as_bad_request(
     ) -> anyhow::Result<()> {
         let (router, app, _state, _dir) = fixture_with_shell_approval().await;

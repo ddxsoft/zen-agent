@@ -160,6 +160,7 @@ pub(crate) struct ModelToolCallsOutcomeInput<'a> {
     pub executing_task: TaskRecord,
     pub prompt_mode: PromptExecutionMode,
     pub tool_calls: Vec<ModelToolCall>,
+    pub reasoning_content: Option<String>,
     pub approval_source: zen_agent_domain::ApprovalSource,
     pub visible_tool_names: Option<Vec<String>>,
     pub provider_callable_tool_names: Option<Vec<String>>,
@@ -172,6 +173,7 @@ pub(crate) struct ModelToolCallsExecutionInput<'a> {
     pub session: SessionRecord,
     pub executing_task: TaskRecord,
     pub tool_calls: Vec<ModelToolCall>,
+    pub reasoning_content: Option<String>,
     pub approval_source: zen_agent_domain::ApprovalSource,
     pub visible_tool_names: Option<Vec<String>>,
     pub provider_callable_tool_names: Option<Vec<String>>,
@@ -274,6 +276,7 @@ impl ModelToolCallOutcomeService {
             executing_task,
             prompt_mode: _,
             tool_calls,
+            reasoning_content,
             approval_source,
             visible_tool_names,
             provider_callable_tool_names,
@@ -287,6 +290,7 @@ impl ModelToolCallOutcomeService {
                 session,
                 executing_task,
                 tool_calls,
+                reasoning_content,
                 approval_source,
                 visible_tool_names,
                 provider_callable_tool_names,
@@ -315,6 +319,7 @@ impl ModelToolCallOutcomeService {
             session,
             mut executing_task,
             tool_calls,
+            reasoning_content,
             approval_source,
             visible_tool_names,
             provider_callable_tool_names,
@@ -329,7 +334,10 @@ impl ModelToolCallOutcomeService {
                     .as_ref()
                     .is_some_and(|tools| tools.contains(&call.tool_name))
         })?;
-        messages.push(ModelMessage::assistant_tool_calls(tool_calls.clone()));
+        messages.push(ModelMessage::assistant_tool_calls_with_reasoning(
+            tool_calls.clone(),
+            reasoning_content,
+        ));
         if let Some(batch) = interaction_batch {
             return match runtime
                 .handle_interaction_batch(

@@ -11,6 +11,7 @@ fn catalog_public_api_is_available_to_bridge() {
         required_input_modalities: vec![],
         required_output_modalities: vec![],
         needs_system_prompt: false,
+        ..Default::default()
     };
 
     assert!(catalog.providers.is_empty());

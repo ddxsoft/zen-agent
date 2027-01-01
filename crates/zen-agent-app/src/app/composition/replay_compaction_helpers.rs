@@ -1,6 +1,18 @@
 #[allow(unused_imports)]
 use super::*;
 
+fn failed_turn_display_message(reason: &str) -> &'static str {
+    match reason {
+        "sandbox.backend_unavailable" | "approval.execution_admission_denied" => {
+            "命令执行环境尚未就绪，本次命令未执行。请配置执行环境，或使用已配置的网页检索工具。"
+        }
+        "web.advanced_disabled" => "高级网页检索尚未启用，本次请求未完成。请使用普通检索。",
+        "web.approval_changed" => "网页检索请求与原审批条件不再匹配。请重新发起请求并审批。",
+        "web.approval_expired" => "网页检索审批已过期。请重新发起请求并审批。",
+        _ => "工具执行失败，本次请求未能完成。请查看工具或服务状态后重试。",
+    }
+}
+
 impl RuntimeArchitecture {
     pub(super) async fn observe_hook_lifecycle_best_effort(&self, event: HookLifecycleEvent) {
         if let Some(observer) = self.options.hook_lifecycle_observer.as_ref() {
@@ -79,13 +91,7 @@ impl RuntimeArchitecture {
         }
         // A task transition alone is not an assistant terminal in transcript
         // replay. Publish a safe explanation before releasing the turn.
-        let display_message = match reason {
-            "sandbox.backend_unavailable" | "approval.execution_admission_denied" => {
-                "命令执行环境尚未就绪，本次命令未执行。请配置执行环境，或使用已配置的网页检索工具。"
-            }
-            "web.advanced_disabled" => "高级网页检索尚未启用，本次请求未完成。请使用普通检索。",
-            _ => "工具执行失败，本次请求未能完成。请查看工具或服务状态后重试。",
-        };
+        let display_message = failed_turn_display_message(reason);
         let event = self
             .append_runtime_event(
                 &failed_task.session_id,
@@ -859,5 +865,32 @@ impl RuntimeArchitecture {
         self.observe_hook_lifecycle_best_effort(HookLifecycleEvent::UserPromptSubmitted)
             .await;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::failed_turn_display_message;
+
+    #[test]
+    fn web_approval_failures_explain_how_to_start_a_new_request() {
+        for (reason, explanation) in [
+            ("web.approval_changed", "不再匹配"),
+            ("web.approval_expired", "已过期"),
+        ] {
+            let message = failed_turn_display_message(reason);
+            assert!(message.contains(explanation), "{message}");
+            assert!(message.contains("重新发起请求"), "{message}");
+            assert!(!message.contains(reason), "{message}");
+        }
+    }
+
+    #[test]
+    fn unknown_tool_failure_details_stay_out_of_the_transcript() {
+        let message = failed_turn_display_message("internal failure with private details");
+        assert_eq!(
+            message,
+            "工具执行失败，本次请求未能完成。请查看工具或服务状态后重试。"
+        );
     }
 }

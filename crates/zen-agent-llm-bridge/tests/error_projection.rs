@@ -86,6 +86,29 @@ fn maps_timeout_and_unsupported_errors() {
 }
 
 #[test]
+fn invalid_request_preserves_bounded_redacted_diagnostic() {
+    let normalized = llm_error_to_normalized(LlmError::provider(
+        LlmFailureKind::InvalidRequest,
+        Some("openai-compatible".to_owned()),
+        Some("deepseek-flash".to_owned()),
+        Some(400),
+        Some(
+            "Missing reasoning_content field in the assistant message at message index 2; Bearer sk-live-secret999"
+                .to_owned(),
+        ),
+        None,
+    ));
+
+    assert_eq!(normalized.category, "schema_mismatch");
+    assert!(
+        normalized.message.contains("Missing reasoning_content"),
+        "expected redacted invalid-request diagnostic, got: {}",
+        normalized.message
+    );
+    assert!(!normalized.message.contains("sk-live-secret999"));
+}
+
+#[test]
 fn bounds_and_redacts_diagnostics() {
     let normalized = llm_error_to_normalized(LlmError::provider(
         LlmFailureKind::NonRetryable,

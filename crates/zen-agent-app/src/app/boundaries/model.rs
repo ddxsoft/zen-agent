@@ -5,7 +5,7 @@ use uuid::Uuid;
 use zen_agent_core::ContextCompressionPolicy;
 use zen_agent_domain::{
     AssistantTurnFailedPayload, ChannelPromptEvidenceRecordedPayload, ChatCompletionRequest,
-    ChatCompletionResult, CompressionLayer, HookLifecycleEvent, ReductionInvocation,
+    CompressionLayer, HookLifecycleEvent, ReductionInvocation,
     ReductionOutcome, RuntimeEventKind, RuntimeEventRecord, SessionId, SessionLifecycleState,
     SessionRecord, TaskEventRecord, TaskId, TaskLifecycleState, TaskRecord,
     CHANNEL_DELIVERY_PURPOSE_TASK_COMPLETION_REPLY,
@@ -521,7 +521,7 @@ impl ModelCompletionRetryRuntimePort for RuntimeArchitecture {
         metadata: &ChatModelCapabilityMetadata,
         prepared: &PreparedProviderAttempt,
         attempt: &ModelAttemptContext,
-    ) -> anyhow::Result<ChatCompletionResult> {
+    ) -> anyhow::Result<crate::app::services::model_chat_request::ModelChatCompletion> {
         use crate::retrieval::{
             research_evidence::collect_visible_evidence,
             research_run::{
@@ -2398,6 +2398,7 @@ impl PromptSubmitExecutor for RuntimeArchitecture {
         Ok(PreparedModelCompletionAttemptResult {
             selected_skill_slots: completed.selected_skill_slots,
             completion: completed.completion,
+            reasoning_content: completed.reasoning_content,
             request_tools: completed.request_tools,
             tool_name_projection: completed.tool_name_projection,
             next_sequence_no,
@@ -2423,6 +2424,7 @@ impl PromptSubmitExecutor for RuntimeArchitecture {
                 prompt_mode: input.prompt_mode,
                 initial_completion: Some(ModelTurnLoopInitialCompletion::Completion {
                     completion: input.initial_completion,
+                    reasoning_content: input.initial_reasoning_content,
                     request_tools: input.request_tools,
                     tool_name_projection: input.tool_name_projection,
                 }),

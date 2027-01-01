@@ -82,6 +82,7 @@ pub struct RuntimeFixture {
     pub app: ZenAgentApp,
     pub http: http::TavilyFixture,
     pub pool: Arc<RuntimePool>,
+    pub web: Arc<zen_agent_app::ReloadableWebRetrievalRuntime>,
     pub store: SqliteRuntimeStateStore,
     pub policy_authority: Arc<zen_agent_adapters::SqliteApprovalAuthorityStore>,
     pub temp: tempfile::TempDir,
@@ -125,11 +126,12 @@ impl RuntimeFixture {
         ))
         .await?;
         let web = configure(RuntimeWebRetrievalDeps::new(config, port, pool.clone())).await;
+        let web = Arc::new(zen_agent_app::ReloadableWebRetrievalRuntime::new(Some(web)));
         let builder = RuntimeBuilder::sqlite_defaults()
             .with_workspace_root(temp.path().to_path_buf())
             .with_sqlite_runtime_state_store(store.clone())
             .with_credential_pool(pool.clone())
-            .with_web_retrieval_deps(web);
+            .with_reloadable_web_retrieval_runtime(web.clone());
         let builder = match guard {
             Some(guard) => builder.with_prompt_guard(guard),
             None => builder,
@@ -141,6 +143,7 @@ impl RuntimeFixture {
             app,
             http,
             pool,
+            web,
             store,
             policy_authority,
             temp,

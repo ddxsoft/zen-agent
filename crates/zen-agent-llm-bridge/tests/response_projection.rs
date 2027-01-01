@@ -42,6 +42,25 @@ fn projects_tool_call_response_preserving_ids_names_and_argument_json() {
 }
 
 #[test]
+fn projects_thinking_plus_text_response_without_failing() {
+    let result = llm_response_to_chat_result(response_with(
+        vec![
+            LlmContentBlock::Thinking("internal plan".to_owned()),
+            LlmContentBlock::Text("Final answer.".to_owned()),
+        ],
+        vec![],
+    ))
+    .expect("thinking + text response should project");
+
+    match result.outcome {
+        ChatCompletionOutcome::FinalAssistantMessage { assistant_message } => {
+            assert_eq!(assistant_message.content, "Final answer.");
+        }
+        other => panic!("unexpected outcome: {other:?}"),
+    }
+}
+
+#[test]
 fn rejects_empty_response_without_tool_calls_as_schema_mismatch() {
     let error = llm_response_to_chat_result(response_with(vec![], vec![]))
         .expect_err("empty response should be rejected");

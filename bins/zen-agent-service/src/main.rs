@@ -202,8 +202,11 @@ fn main() -> Result<()> {
         .unwrap_or_else(|payload| std::panic::resume_unwind(payload))
 }
 
-#[tokio::main]
-async fn service_main() -> Result<()> {
+fn service_main() -> Result<()> {
+    zen_agent_service::workbench_runtime()?.block_on(run_service_command())
+}
+
+async fn run_service_command() -> Result<()> {
     zen_agent_service::logging::init_tracing()?;
     match Cli::parse().command {
         Command::RepositoryCredential {
