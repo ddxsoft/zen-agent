@@ -845,11 +845,12 @@ fn append_context_evidence_v2(
             .unwrap_or("none")
     ));
     if let Some(section) = evidence.budget.as_ref() {
+        let evaluated = section.final_guard_evaluation == "evaluated";
         lines.push(format!(
             "  budget: pressure={} effective_input={} hard_limit={} guard={}{}",
             evidence_label_or(&section.pressure_state, "unknown"),
-            section.effective_estimated_input_units,
-            section.hard_input_limit_units,
+            context_unit_label(section.effective_estimated_input_units, evaluated),
+            context_unit_label(section.hard_input_limit_units, evaluated),
             format_context_guard(
                 &section.final_guard_evaluation,
                 section.final_guard_state.as_deref(),
@@ -881,11 +882,15 @@ fn append_context_evidence_v2(
         ));
     }
     if let Some(section) = evidence.reduction.as_ref() {
+        let evaluated = section.final_guard_evaluation == "evaluated";
         lines.push(format!(
             "  reduction: mode={} units={}/{} stages={} degraded={} guard={}{}",
             evidence_label_or(&section.apply_mode, "unknown"),
-            section.effective_units_before,
-            section.effective_units_after,
+            context_unit_label(
+                section.effective_units_before,
+                evaluated && !section.apply_mode.is_empty()
+            ),
+            context_unit_label(section.effective_units_after, evaluated),
             section.applied_stages.len(),
             section.degraded_reasons.len(),
             format_context_guard(
@@ -1015,6 +1020,16 @@ fn evidence_label_or<'a>(value: &'a str, fallback: &'a str) -> &'a str {
         fallback
     } else {
         value
+    }
+}
+
+// The legacy transport encodes absent numbers as zero. A final guard alone
+// can supply the final estimate without a preceding reduction measurement.
+fn context_unit_label(units: u32, measured: bool) -> String {
+    if units == 0 && !measured {
+        "unknown".to_owned()
+    } else {
+        units.to_string()
     }
 }
 

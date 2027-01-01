@@ -79,6 +79,33 @@ pub(crate) struct ContextEvidenceSource {
     pub calibration: CalibrationEvidenceSource,
 }
 
+/// The reduction pipeline completes before provider preparation. Its stage
+/// counts remain available even when optional diagnostics cannot be built.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct AttemptEvidenceBase {
+    pub control: Option<ContextControlEvidenceV2>,
+    pub reduction: crate::session::reduction::AppliedSubmitPromptReduction,
+}
+
+impl AttemptEvidenceBase {
+    pub(crate) fn from_trace(trace: &mut PromptAssemblyTrace) -> Self {
+        let source = source_from_prompt_trace(trace);
+        let control = build_context_evidence(&source).ok();
+        trace.context_evidence_source = Some(source);
+        Self {
+            control,
+            reduction: trace.applied_reduction,
+        }
+    }
+
+    pub(crate) fn replace_reduction(&mut self, trace: &PromptAssemblyTrace) {
+        self.reduction = trace.applied_reduction;
+        if let Some(control) = &mut self.control {
+            control.reduction = reduction_from_trace(trace);
+        }
+    }
+}
+
 pub(crate) fn build_context_evidence(
     source: &ContextEvidenceSource,
 ) -> Result<ContextControlEvidenceV2> {
@@ -135,11 +162,54 @@ pub(crate) fn build_context_evidence_projection(
     }
 }
 
+fn reduction_from_trace(trace: &PromptAssemblyTrace) -> ReductionEvidence {
+    use zen_agent_domain::{ReductionApplyMode, ReductionInvocationKind, ReductionSkipReason};
+
+    ReductionEvidence {
+        section_schema_revision: CONTEXT_CONTROL_EVIDENCE_SECTION_REVISION,
+        invocation: if trace.reduction_invocation == "tool_loop_recheck" {
+            ReductionInvocationKind::ToolLoopRecheck
+        } else {
+            ReductionInvocationKind::SubmitPrompt
+        },
+        apply_mode: match trace.reduction_apply_mode.as_str() {
+            "in_place_mutate" => ReductionApplyMode::InPlaceMutate,
+            "projection_reload" => ReductionApplyMode::ProjectionReload,
+            _ => ReductionApplyMode::NoApply,
+        },
+        effective_units_before: trace
+            .effective_units_before
+            .unwrap_or(trace.current_estimated_input_units),
+        effective_units_after: trace
+            .effective_units_after
+            .unwrap_or(trace.current_estimated_input_units),
+        applied_stages: trace
+            .reduction_applied_stages
+            .iter()
+            .filter_map(|value| zen_agent_domain::ReductionStageId::parse_canonical(value))
+            .collect(),
+        skipped_reasons: trace
+            .reduction_skipped_stages
+            .iter()
+            .filter_map(|value| ReductionSkipReason::parse_canonical(value))
+            .collect(),
+        degraded_reasons: trace
+            .reduction_degraded_reasons
+            .iter()
+            .filter_map(|value| zen_agent_domain::ReductionDegradedReason::parse_canonical(value))
+            .collect(),
+        stage_remeasure_count: trace.reduction_stage_remeasure_count,
+        final_estimated_input_units: trace
+            .reduction_final_estimated_input_units
+            .unwrap_or(trace.current_estimated_input_units),
+        final_guard: FinalGuardEvaluation::NotEvaluated,
+    }
+}
+
 pub(crate) fn source_from_prompt_trace(trace: &PromptAssemblyTrace) -> ContextEvidenceSource {
     use zen_agent_domain::{
         CalibrationRolloutMode, ContextPolicySource, FrontierMessageSelection, FrontierRuntimeMode,
         FrontierRuntimePolicySource, FrontierRuntimeResolutionReason, FrontierSkipReason,
-        ReductionApplyMode, ReductionInvocationKind, ReductionSkipReason,
     };
 
     let envelope = trace.budget_envelope.as_ref();
@@ -214,47 +284,7 @@ pub(crate) fn source_from_prompt_trace(trace: &PromptAssemblyTrace) -> ContextEv
             requires_reduction: false,
             planning_latency_micros: 0,
         }),
-        reduction: ReductionEvidenceSource(ReductionEvidence {
-            section_schema_revision: CONTEXT_CONTROL_EVIDENCE_SECTION_REVISION,
-            invocation: if trace.reduction_invocation == "tool_loop_recheck" {
-                ReductionInvocationKind::ToolLoopRecheck
-            } else {
-                ReductionInvocationKind::SubmitPrompt
-            },
-            apply_mode: match trace.reduction_apply_mode.as_str() {
-                "in_place_mutate" => ReductionApplyMode::InPlaceMutate,
-                "projection_reload" => ReductionApplyMode::ProjectionReload,
-                _ => ReductionApplyMode::NoApply,
-            },
-            effective_units_before: trace
-                .effective_units_before
-                .unwrap_or(trace.current_estimated_input_units),
-            effective_units_after: trace
-                .effective_units_after
-                .unwrap_or(trace.current_estimated_input_units),
-            applied_stages: trace
-                .reduction_applied_stages
-                .iter()
-                .filter_map(|value| zen_agent_domain::ReductionStageId::parse_canonical(value))
-                .collect(),
-            skipped_reasons: trace
-                .reduction_skipped_stages
-                .iter()
-                .filter_map(|value| ReductionSkipReason::parse_canonical(value))
-                .collect(),
-            degraded_reasons: trace
-                .reduction_degraded_reasons
-                .iter()
-                .filter_map(|value| {
-                    zen_agent_domain::ReductionDegradedReason::parse_canonical(value)
-                })
-                .collect(),
-            stage_remeasure_count: trace.reduction_stage_remeasure_count,
-            final_estimated_input_units: trace
-                .reduction_final_estimated_input_units
-                .unwrap_or(trace.current_estimated_input_units),
-            final_guard: FinalGuardEvaluation::NotEvaluated,
-        }),
+        reduction: ReductionEvidenceSource(reduction_from_trace(trace)),
         frontier: FrontierEvidenceSource(FrontierEvidence {
             section_schema_revision: CONTEXT_CONTROL_EVIDENCE_SECTION_REVISION,
             configured_mode: frontier_mode(&trace.frontier_configured_mode),
@@ -299,6 +329,7 @@ pub(crate) fn for_provider_attempt(
     route: &ModelRouteDescriptor,
     planning: &PreparedProviderAttempt,
     calibration: &ResolvedAttemptCalibration,
+    configured_mode: zen_agent_domain::CalibrationRolloutMode,
 ) -> Result<ContextControlEvidenceV2> {
     let mut evidence = base.clone();
     evidence.budget.estimator_revision = planning.raw_estimate.estimator_revision;
@@ -307,8 +338,9 @@ pub(crate) fn for_provider_attempt(
     evidence.budget.protocol_overhead_units = planning.envelope.protocol_overhead_units;
     evidence.budget.hard_input_limit_units = planning.envelope.hard_input_limit_units;
     evidence.budget.raw_estimated_input_units = planning.raw_estimate.total_input_units;
-    evidence.budget.effective_estimated_input_units =
-        planning.calibration_effective_estimate.total_input_units;
+    // Shadow comparison belongs to the calibration section only. The budget
+    // reports the estimate that actually determined the dispatch decision.
+    evidence.budget.effective_estimated_input_units = planning.estimate.total_input_units;
     evidence.budget.pressure_state = if planning.guard_decision.state == FinalGuardState::Safe {
         EvidencePressureState::Ok
     } else {
@@ -404,6 +436,7 @@ pub(crate) fn for_provider_attempt(
             Some(effective_ratio_millis),
         ),
     };
+    evidence.calibration.configured_mode = configured_mode;
     evidence.calibration.evaluation = CalibrationEvaluation::Evaluated {
         state,
         provider_id: route.provider.clone(),
@@ -423,11 +456,57 @@ pub(crate) fn for_provider_attempt(
     Ok(evidence)
 }
 
+/// Present only what was actually measured. Old flat records used two zeros
+/// for preparation failures, while a valid envelope always has a positive limit.
+pub(crate) fn final_guard_evidence(
+    state: &str,
+    reason: &str,
+    allowed: bool,
+    measurement: Option<(u32, u32)>,
+) -> zen_agent_domain::ContextControlEvidenceWireV2 {
+    use zen_agent_domain::{
+        BudgetEvidenceWire, ContextControlEvidenceWireV2, ReductionEvidenceWire,
+    };
+    let revision = Some(CONTEXT_CONTROL_EVIDENCE_SECTION_REVISION);
+    let measured = measurement.is_some();
+    let evaluation = if measured {
+        "evaluated"
+    } else {
+        "not_evaluated"
+    };
+    let estimate = measurement.map(|(estimate, _)| estimate);
+    ContextControlEvidenceWireV2 {
+        schema_revision: CONTEXT_CONTROL_EVIDENCE_SCHEMA_REVISION,
+        budget: Some(BudgetEvidenceWire {
+            section_schema_revision: revision,
+            hard_input_limit_units: measurement.map(|(_, limit)| limit),
+            effective_estimated_input_units: estimate,
+            final_guard_evaluation: Some(evaluation.to_owned()),
+            final_guard_state: measured.then(|| state.to_owned()),
+            final_guard_reason: measured.then(|| reason.to_owned()),
+            provider_call_allowed: measured.then_some(allowed),
+            ..Default::default()
+        }),
+        reduction: Some(ReductionEvidenceWire {
+            section_schema_revision: revision,
+            effective_units_after: estimate,
+            final_estimated_input_units: estimate,
+            final_guard_evaluation: Some(evaluation.to_owned()),
+            final_guard_state: measured.then(|| state.to_owned()),
+            final_guard_reason: measured.then(|| reason.to_owned()),
+            provider_call_allowed: measured.then_some(allowed),
+            ..Default::default()
+        }),
+        ..Default::default()
+    }
+}
+
 pub(crate) fn project_for_provider_attempt(
     base: Option<&ContextControlEvidenceV2>,
     route: &ModelRouteDescriptor,
     planning: &PreparedProviderAttempt,
     calibration: &ResolvedAttemptCalibration,
+    configured_mode: zen_agent_domain::CalibrationRolloutMode,
 ) -> zen_agent_domain::ContextEvidenceProjectionOutcome {
     let Some(base) = base else {
         return zen_agent_domain::ContextEvidenceProjectionOutcome {
@@ -435,7 +514,7 @@ pub(crate) fn project_for_provider_attempt(
             degraded_reason: None,
         };
     };
-    match for_provider_attempt(base, route, planning, calibration) {
+    match for_provider_attempt(base, route, planning, calibration, configured_mode) {
         Ok(evidence) => zen_agent_domain::project_context_evidence_outcome(&evidence),
         Err(error) => {
             eprintln!("M4 context evidence attempt projection diagnostic: {error:#}");

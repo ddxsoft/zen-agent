@@ -71,8 +71,8 @@ struct LegacyModelCallStarted {
 struct LegacyFinalGuard {
     state: String,
     reason: String,
-    estimated_input_units: u32,
-    hard_input_limit_units: u32,
+    estimated_input_units: Option<u32>,
+    hard_input_limit_units: Option<u32>,
     provider_call_allowed: bool,
 }
 
@@ -187,25 +187,18 @@ pub(crate) fn parse_context_evidence_event(
         }
         RuntimeEventKind::ContextFinalGuardEvaluated => {
             let flat: LegacyFinalGuard = serde_json::from_str(&event.payload_json).ok()?;
-            legacy.budget = Some(BudgetEvidenceWire {
-                section_schema_revision: Some(CONTEXT_CONTROL_EVIDENCE_SECTION_REVISION),
-                hard_input_limit_units: Some(flat.hard_input_limit_units),
-                effective_estimated_input_units: Some(flat.estimated_input_units),
-                final_guard_evaluation: Some("evaluated".to_owned()),
-                final_guard_state: nonempty(flat.state.clone()),
-                final_guard_reason: nonempty(flat.reason.clone()),
-                provider_call_allowed: Some(flat.provider_call_allowed),
-                ..Default::default()
-            });
-            legacy.reduction = Some(ReductionEvidenceWire {
-                section_schema_revision: Some(CONTEXT_CONTROL_EVIDENCE_SECTION_REVISION),
-                final_estimated_input_units: Some(flat.estimated_input_units),
-                final_guard_evaluation: Some("evaluated".to_owned()),
-                final_guard_state: nonempty(flat.state),
-                final_guard_reason: nonempty(flat.reason),
-                provider_call_allowed: Some(flat.provider_call_allowed),
-                ..Default::default()
-            });
+            let measurement = flat
+                .estimated_input_units
+                .zip(flat.hard_input_limit_units)
+                .filter(|&(_, limit)| limit > 0 && flat.reason != "envelope_invalid");
+            let wire = crate::session::context_evidence::final_guard_evidence(
+                &flat.state,
+                &flat.reason,
+                flat.provider_call_allowed,
+                measurement,
+            );
+            legacy.budget = wire.budget;
+            legacy.reduction = wire.reduction;
         }
         _ => return None,
     }
@@ -360,6 +353,19 @@ pub(crate) fn resolve_latest_context_control_evidence(
                 .filter(|item| is_context(item.0))
                 .find(degraded)
         });
+    // A failed preparation can be the latest attempt's only event. An older
+    // successful request must not supply budget numbers for this refusal.
+    let selected = parsed
+        .last()
+        .filter(|(event, item)| {
+            event.event_kind == RuntimeEventKind::ContextFinalGuardEvaluated
+                && !matches!(item.persisted_v2, PersistedWireEvidenceV2::Valid(_))
+                && item.legacy.budget.as_ref().is_some_and(|budget| {
+                    budget.provider_call_allowed == Some(false)
+                        || budget.final_guard_evaluation.as_deref() == Some("not_evaluated")
+                })
+        })
+        .or(selected);
     let persisted = selected
         .map(|(_, item)| item.persisted_v2.clone())
         .unwrap_or(PersistedWireEvidenceV2::Missing);
@@ -703,6 +709,79 @@ mod t5_wire_snapshot_tests {
             payload_json: payload.to_string(),
             recorded_at: OffsetDateTime::UNIX_EPOCH,
         }
+    }
+
+    #[test]
+    fn unavailable_legacy_guard_does_not_become_a_zero_measurement() {
+        let previous = make_event(
+            RuntimeEventKind::ContextFinalGuardEvaluated,
+            json!({
+                "state": "safe",
+                "reason": "within_hard_limit",
+                "estimated_input_units": 200,
+                "hard_input_limit_units": 5401,
+                "provider_call_allowed": true,
+                "context_control_evidence_v2": {
+                    "schema_revision": 2,
+                    "budget": {
+                        "section_schema_revision": 1,
+                        "final_guard_evaluation": "evaluated",
+                        "final_guard_state": "safe",
+                        "final_guard_reason": "within_hard_limit",
+                        "provider_call_allowed": true,
+                        "effective_estimated_input_units": 200
+                    }
+                }
+            }),
+        );
+        let unavailable = make_event(
+            RuntimeEventKind::ContextFinalGuardEvaluated,
+            json!({
+                "state": "context_exhausted",
+                "reason": "envelope_invalid",
+                "estimated_input_units": 0,
+                "hard_input_limit_units": 0,
+                "provider_call_allowed": false
+            }),
+        );
+        let resolved =
+            resolve_latest_context_control_evidence(&[previous.clone(), unavailable]).unwrap();
+        let budget = resolved.evidence.budget.unwrap();
+        assert_eq!(
+            budget.final_guard_evaluation.as_deref(),
+            Some("not_evaluated")
+        );
+        assert_eq!(budget.hard_input_limit_units, None);
+        assert_eq!(budget.effective_estimated_input_units, None);
+        assert_eq!(
+            resolved
+                .evidence
+                .reduction
+                .unwrap()
+                .final_estimated_input_units,
+            None
+        );
+        let measured = make_event(
+            RuntimeEventKind::ContextFinalGuardEvaluated,
+            json!({
+                "state": "context_exhausted",
+                "reason": "final_hard_limit_exceeded",
+                "estimated_input_units": 5402,
+                "hard_input_limit_units": 5401,
+                "provider_call_allowed": false,
+                "context_control_evidence_v2": {"schema_revision": 999}
+            }),
+        );
+        let resolved = resolve_latest_context_control_evidence(&[previous, measured]).unwrap();
+        assert_eq!(
+            resolved.degraded_reason,
+            Some(EvidenceProjectionDegradedReason::ProjectionFailed)
+        );
+        let budget = resolved.evidence.budget.unwrap();
+        assert_eq!(budget.final_guard_evaluation.as_deref(), Some("evaluated"));
+        assert_eq!(budget.hard_input_limit_units, Some(5401));
+        assert_eq!(budget.effective_estimated_input_units, Some(5402));
+        assert_eq!(budget.provider_call_allowed, Some(false));
     }
 
     #[test]

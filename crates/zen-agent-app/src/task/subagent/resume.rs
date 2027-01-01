@@ -256,7 +256,7 @@ impl RuntimeArchitecture {
                 max_model_tool_turns: zen_agent_domain::ResearchBudget::PARENT.model_steps as usize,
                 unknown_or_invisible_reject_count: 0,
                 context_planning_seed,
-                context_evidence_base: None,
+                context_evidence_base: Default::default(),
             },
             &mut Vec::new(),
         )

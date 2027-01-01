@@ -4,7 +4,7 @@ use anyhow::Result;
 use async_trait::async_trait;
 use zen_agent_domain::{
     resolve_context_budget_envelope, ChatCompletionRequest, ContextBudgetEnvelope,
-    ContextBudgetEnvelopeInput, ContextPlanningError,
+    ContextBudgetEnvelopeInput, ContextCandidate, ContextPlanningError,
     ContextPlanningPolicyNormalizationReason, ContextPlanningRuntimeMode, ContextPolicySource,
     ContextSourceKind, EffectiveToolNamePolicy, FinalGuardState, GlobalBudgetPlanInput,
     ModelMessage, ModelMessageRole, PromptAssemblyPlan, ToolNameProjectionSnapshot, ToolSpec,
@@ -63,6 +63,7 @@ impl ActiveTurn {
 
 pub(crate) struct ProviderAttemptPreparationInput<'a> {
     pub active_turn: ActiveTurn,
+    pub research_prompt: Option<&'a str>,
     pub seed: &'a ContextPlanningSeed,
     pub legacy_messages: &'a [ModelMessage],
     pub canonical_tools: &'a [ToolSpec],
@@ -76,6 +77,10 @@ pub(crate) struct ProviderAttemptPreparationInput<'a> {
 
 #[async_trait]
 pub(crate) trait ProviderAttemptReductionPort: Sync {
+    fn stage_counts(&self) -> (u32, u32) {
+        (0, 0)
+    }
+
     async fn reduce_planned_attempt(
         &self,
         plan: &PromptAssemblyPlan,
@@ -346,6 +351,7 @@ pub(crate) enum ProviderAttemptPreparationError {
     FinalGuard {
         state: &'static str,
         reason: &'static str,
+        decision: Option<FinalGuardDecision>,
     },
 }
 
@@ -354,6 +360,7 @@ impl ProviderAttemptPreparationError {
         Self::FinalGuard {
             state: FinalGuardState::ContextExhausted.canonical_name(),
             reason: zen_agent_domain::FinalGuardReason::FinalHardLimitExceeded.canonical_name(),
+            decision: None,
         }
     }
 
@@ -414,7 +421,7 @@ impl ProviderAttemptPreparationError {
 impl fmt::Display for ProviderAttemptPreparationError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::FinalGuard { state, reason } => {
+            Self::FinalGuard { state, reason, .. } => {
                 write!(formatter, "{}:{state}:{reason}", self.kind())
             }
             Self::Planning(ContextPlanningError::CriticalInputExceedsBudget {
@@ -500,6 +507,72 @@ struct PlannedRenderOutput {
     shadow_trace: ContextPlanningShadowTrace,
 }
 
+/// Keep the route envelope immutable. A retry spends only the previous
+/// selection's units, reduced by the measured excess down to its required floor.
+#[derive(Default)]
+struct LocalReplans {
+    passes: u8,
+    previous: Option<(usize, u32)>,
+}
+
+impl LocalReplans {
+    fn tighten(
+        &mut self,
+        candidates: &mut Vec<ContextCandidate>,
+        plan: &PromptAssemblyPlan,
+        guard: FinalGuardDecision,
+        retained_messages: &[bool],
+    ) -> Option<u32> {
+        let used = guard.estimated_input_units;
+        let excess = used.checked_sub(guard.hard_input_limit_units)?;
+        if excess == 0 || self.passes >= 2 {
+            return None;
+        }
+        // The renderer places the system messages first. Walk the tail
+        // backwards so a filtered exchange can never be selected again.
+        let mut retained = retained_messages.iter().rev();
+        let selected = plan
+            .selected
+            .iter()
+            .rev()
+            .filter(|item| {
+                !item.candidate_id.as_str().starts_with("message:")
+                    || retained.next().copied().unwrap_or(false)
+            })
+            .map(|item| (&item.candidate_id, item))
+            .collect::<std::collections::BTreeMap<_, _>>();
+        if self
+            .previous
+            .is_some_and(|(count, units)| selected.len() >= count && used >= units)
+        {
+            return None;
+        }
+        self.previous = Some((selected.len(), used));
+        let mut required = 0u32;
+        let mut optional = 0u32;
+        candidates.retain_mut(|candidate| {
+            let Some(item) = selected.get(&candidate.id) else {
+                return false;
+            };
+            // These units are already calibrated and include structured metadata.
+            candidate.content.clone_from(&item.rendered_content);
+            candidate.rendered_bytes = candidate.content.len();
+            candidate.estimated_units = item.selected_units;
+            if candidate.required {
+                required += item.selected_units;
+            } else {
+                optional += item.selected_units;
+            }
+            true
+        });
+        if optional == 0 {
+            return None;
+        }
+        self.passes += 1;
+        Some(required + optional.saturating_sub(excess))
+    }
+}
+
 fn plan_render_and_trace(
     seed: &ContextPlanningSeed,
     envelope: &ContextBudgetEnvelope,
@@ -507,9 +580,10 @@ fn plan_render_and_trace(
     legacy_input_units: u32,
     all_candidate_ids: &[zen_agent_domain::ContextCandidateId],
     estimator: &dyn ContextUnitEstimator,
+    research_prompt: Option<&str>,
 ) -> std::result::Result<PlannedRenderOutput, ProviderAttemptPreparationError> {
     let planning_started = Instant::now();
-    let plan = plan_context_with_estimator(
+    let mut plan = plan_context_with_estimator(
         GlobalBudgetPlanInput {
             envelope: envelope.clone(),
             candidates: seed.candidates.clone(),
@@ -517,8 +591,32 @@ fn plan_render_and_trace(
         estimator,
     )
     .map_err(ProviderAttemptPreparationError::Planning)?;
-    let request = render_context_plan(&plan, &seed.tail_messages, &legacy_request.tools)
+    // Only this injected section depends on an advertised schema. User text
+    // mentioning the same note is part of a different candidate.
+    if !legacy_request.tools.is_empty()
+        && !plan
+            .selected
+            .iter()
+            .any(|item| item.source == ContextSourceKind::ToolSchema)
+    {
+        if let Some(index) = plan
+            .selected
+            .iter()
+            .position(|item| item.candidate_id.as_str() == "section:tool-use-exact-name-note")
+        {
+            let note = plan.selected.remove(index);
+            plan.decisions
+                .retain(|decision| decision.candidate_id != note.candidate_id);
+            plan.estimated_input_units -= note.selected_units;
+            plan.remaining_units += note.selected_units;
+            plan.requires_reduction = plan.estimated_input_units > envelope.soft_trigger_units;
+        }
+    }
+    let mut request = render_context_plan(&plan, &seed.tail_messages, &legacy_request.tools)
         .map_err(|_| ProviderAttemptPreparationError::Render)?;
+    if let Some(prompt) = research_prompt {
+        request.messages.insert(0, ModelMessage::system(prompt));
+    }
     let remeasurement = remeasure_context_plan(&plan, &request, envelope, estimator);
     let mut shadow_trace = ContextPlanningShadowTrace::planned(
         plan.clone(),
@@ -544,7 +642,10 @@ fn plan_render_and_trace(
 /// The planner can trim individual historical messages. At the final boundary
 /// keep whole exchanges only. Never hide a missing result in the active turn:
 /// asking again without it could repeat an operation that already ran.
-fn check_tool_exchanges(messages: &mut Vec<ModelMessage>, active_turn: ActiveTurn) -> Result<()> {
+fn check_tool_exchanges(
+    messages: &mut Vec<ModelMessage>,
+    active_turn: ActiveTurn,
+) -> Result<Vec<bool>> {
     use zen_agent_domain::ModelMessageRole::{Assistant, Tool};
 
     let active = active_turn.start(messages)?;
@@ -580,9 +681,9 @@ fn check_tool_exchanges(messages: &mut Vec<ModelMessage>, active_turn: ActiveTur
             keep[start..index].fill(false);
         }
     }
-    let mut keep = keep.into_iter();
-    messages.retain(|_| keep.next().unwrap_or(false));
-    Ok(())
+    let mut retained = keep.iter().copied();
+    messages.retain(|_| retained.next().unwrap_or(false));
+    Ok(keep)
 }
 
 pub(crate) async fn prepare_provider_attempt(
@@ -598,14 +699,21 @@ pub(crate) async fn prepare_provider_attempt(
     let unprojected = build_legacy_model_request(input.legacy_messages, input.canonical_tools);
     let mut projected = prepare_provider_tool_request(unprojected, input.tool_name_policy)
         .map_err(|_| ProviderAttemptPreparationError::Projection)?;
-    let legacy_request = projected.request;
-    let legacy_estimate = estimator.estimate_request(&legacy_request, 128);
     let mut seed = provider_seed(
         input.seed,
         input.legacy_messages,
-        &legacy_request,
+        &projected.request,
         estimator,
     )?;
+    // Keep this independent instruction outside optional section trimming.
+    // Each fresh render restores it once at its original leading position.
+    if let Some(prompt) = input.research_prompt {
+        projected
+            .request
+            .messages
+            .insert(0, ModelMessage::system(prompt));
+    }
+    let legacy_estimate = estimator.estimate_request(&projected.request, 128);
     // Pin the whole live exchange, including every tool batch before the
     // synthetic user. Keep message IDs and source kinds stable for rendering.
     let live_repair = if input.active_turn == ActiveTurn::AnswerRepair {
@@ -638,140 +746,156 @@ pub(crate) async fn prepare_provider_attempt(
     );
     let envelope = budget.resolve_provider_request_envelope()?;
 
-    let (mut request, shadow_trace, remaining_reducible_stage_count, degraded_stage_count) =
-        match input.mode {
-            ContextPlanningRuntimeMode::Legacy => (
-                legacy_request,
-                ContextPlanningShadowTrace::disabled(legacy_estimate.total_input_units),
-                0,
-                0,
-            ),
-            ContextPlanningRuntimeMode::Shadow => {
-                let all_candidate_ids = seed
-                    .candidates
-                    .iter()
-                    .map(|candidate| candidate.id.clone())
-                    .collect::<Vec<_>>();
-                let shadow_trace = match plan_render_and_trace(
-                    &seed,
-                    &envelope,
-                    &legacy_request,
-                    legacy_estimate.total_input_units,
-                    &all_candidate_ids,
-                    estimator,
-                ) {
-                    Ok(output) => output.shadow_trace,
-                    Err(ProviderAttemptPreparationError::Planning(error)) => {
-                        ContextPlanningShadowTrace::planner_rejected(
-                            legacy_estimate.total_input_units,
-                            &error,
-                        )
-                    }
-                    Err(_) => {
-                        ContextPlanningShadowTrace::render_failed(legacy_estimate.total_input_units)
-                    }
-                };
-                (legacy_request, shadow_trace, 0, 0)
-            }
-            ContextPlanningRuntimeMode::Planned => {
-                let all_candidate_ids = seed
-                    .candidates
-                    .iter()
-                    .map(|candidate| candidate.id.clone())
-                    .collect::<Vec<_>>();
-                let planned = plan_render_and_trace(
-                    &seed,
-                    &envelope,
-                    &legacy_request,
-                    legacy_estimate.total_input_units,
-                    &all_candidate_ids,
-                    estimator,
-                )
-                .map_err(|error| {
-                    if matches!(
-                        error,
-                        ProviderAttemptPreparationError::Planning(
-                            ContextPlanningError::CriticalInputExceedsBudget { .. }
-                        )
-                    ) && seed.candidates.iter().any(|candidate| {
-                        candidate.required && candidate.source == ContextSourceKind::Skill
-                    }) {
-                        return ProviderAttemptPreparationError::RequiredSkillOverBudget;
-                    }
-                    if error.is_protected_budget_failure(&seed) {
-                        ProviderAttemptPreparationError::protected_budget_exhausted()
-                    } else {
-                        error
-                    }
-                })?;
-                if input.pipeline_enabled {
-                    let reduced = reduction
-                        .reduce_planned_attempt(&planned.plan, planned.request, &envelope)
-                        .await
-                        .map_err(|_| ProviderAttemptPreparationError::Reduction)?;
-                    (
-                        reduced.request,
-                        planned.shadow_trace,
-                        reduced.remaining_reducible_stage_count,
-                        reduced.degraded_stage_count,
+    let all_candidate_ids = if input.mode == ContextPlanningRuntimeMode::Legacy {
+        Vec::new()
+    } else {
+        seed.candidates
+            .iter()
+            .map(|candidate| candidate.id.clone())
+            .collect::<Vec<_>>()
+    };
+    let mut stage_counts = None;
+    let mut shadow_trace = match input.mode {
+        ContextPlanningRuntimeMode::Legacy => {
+            ContextPlanningShadowTrace::disabled(legacy_estimate.total_input_units)
+        }
+        ContextPlanningRuntimeMode::Shadow => {
+            match plan_render_and_trace(
+                &seed,
+                &envelope,
+                &projected.request,
+                legacy_estimate.total_input_units,
+                &all_candidate_ids,
+                estimator,
+                input.research_prompt,
+            ) {
+                Ok(output) => output.shadow_trace,
+                Err(ProviderAttemptPreparationError::Planning(error)) => {
+                    ContextPlanningShadowTrace::planner_rejected(
+                        legacy_estimate.total_input_units,
+                        &error,
                     )
-                } else {
-                    (planned.request, planned.shadow_trace, 0, 0)
+                }
+                Err(_) => {
+                    ContextPlanningShadowTrace::render_failed(legacy_estimate.total_input_units)
                 }
             }
-        };
-
-    check_tool_exchanges(&mut request.messages, input.active_turn)?;
-    if live_repair.is_some_and(|live| !request.messages.ends_with(live)) {
-        return Err(ProviderAttemptPreparationError::Projection.into());
-    }
-    for block in
-        input.seed.candidates.iter().filter(|candidate| {
+        }
+        ContextPlanningRuntimeMode::Planned => {
+            let planned = plan_render_and_trace(
+                &seed,
+                &envelope,
+                &projected.request,
+                legacy_estimate.total_input_units,
+                &all_candidate_ids,
+                estimator,
+                input.research_prompt,
+            )
+            .map_err(|error| {
+                if matches!(
+                    error,
+                    ProviderAttemptPreparationError::Planning(
+                        ContextPlanningError::CriticalInputExceedsBudget { .. }
+                    )
+                ) && seed.candidates.iter().any(|candidate| {
+                    candidate.required && candidate.source == ContextSourceKind::Skill
+                }) {
+                    return ProviderAttemptPreparationError::RequiredSkillOverBudget;
+                }
+                if error.is_protected_budget_failure(&seed) {
+                    ProviderAttemptPreparationError::protected_budget_exhausted()
+                } else {
+                    error
+                }
+            })?;
+            projected.request = if input.pipeline_enabled {
+                let reduced = reduction
+                    .reduce_planned_attempt(&planned.plan, planned.request, &envelope)
+                    .await
+                    .map_err(|_| ProviderAttemptPreparationError::Reduction)?;
+                stage_counts = Some((
+                    reduced.remaining_reducible_stage_count,
+                    reduced.degraded_stage_count,
+                ));
+                reduced.request
+            } else {
+                planned.request
+            };
+            planned.shadow_trace
+        }
+    };
+    let (remaining_reducible_stage_count, degraded_stage_count) =
+        stage_counts.unwrap_or_else(|| reduction.stage_counts());
+    let mut replans = LocalReplans::default();
+    loop {
+        let retained = check_tool_exchanges(&mut projected.request.messages, input.active_turn)?;
+        if live_repair.is_some_and(|live| !projected.request.messages.ends_with(live)) {
+            return Err(ProviderAttemptPreparationError::Projection.into());
+        }
+        for block in input.seed.candidates.iter().filter(|candidate| {
             candidate.source == ContextSourceKind::Knowledge && candidate.required
-        })
-    {
-        if !request.messages.iter().any(|message| {
-            message.role == ModelMessageRole::System && message.content.contains(&block.content)
         }) {
-            return Err(ProviderAttemptPreparationError::RequiredKnowledgeMissing.into());
+            if !projected.request.messages.iter().any(|message| {
+                message.role == ModelMessageRole::System && message.content.contains(&block.content)
+            }) {
+                return Err(ProviderAttemptPreparationError::RequiredKnowledgeMissing.into());
+            }
         }
-    }
-    projected.request = request;
-    let projected = projected
-        .into_rendered_subset()
-        .map_err(|_| ProviderAttemptPreparationError::Projection)?;
-    let raw = raw_estimator.estimate_request(&projected.request, envelope.protocol_overhead_units);
-    let (estimate, raw_estimate, calibration_effective_estimate) =
-        final_estimates(raw, input.calibration);
-    let guard_decision = evaluate_final_hard_limit(FinalGuardInput {
-        estimate: &estimate,
-        envelope: &envelope,
-        remaining_reducible_stage_count,
-        degraded_stage_count,
-    });
-    if guard_decision.state != FinalGuardState::Safe {
-        return Err(ProviderAttemptPreparationError::FinalGuard {
-            state: guard_decision.state.canonical_name(),
-            reason: guard_decision.reason.canonical_name(),
+        projected = projected
+            .into_rendered_subset()
+            .map_err(|_| ProviderAttemptPreparationError::Projection)?;
+        let raw =
+            raw_estimator.estimate_request(&projected.request, envelope.protocol_overhead_units);
+        let (estimate, raw_estimate, calibration_effective_estimate) =
+            final_estimates(raw, input.calibration);
+        let guard_decision = evaluate_final_hard_limit(FinalGuardInput {
+            estimate: &estimate,
+            envelope: &envelope,
+            remaining_reducible_stage_count,
+            degraded_stage_count,
+        });
+        if guard_decision.state == FinalGuardState::Safe {
+            return Ok(PreparedProviderAttempt {
+                budget,
+                request: projected.request,
+                canonical_tools: projected.canonical_tools,
+                tool_name_projection: projected.projection,
+                request_source: input.mode,
+                policy_source: input.seed.policy_source,
+                normalization_reason: input.seed.normalization_reason,
+                shadow_trace,
+                estimate,
+                raw_estimate,
+                calibration_effective_estimate,
+                envelope,
+                guard_decision,
+            });
         }
-        .into());
+        let capacity = shadow_trace
+            .plan
+            .as_ref()
+            .filter(|_| input.mode == ContextPlanningRuntimeMode::Planned)
+            .and_then(|plan| replans.tighten(&mut seed.candidates, plan, guard_decision, &retained))
+            .ok_or(ProviderAttemptPreparationError::FinalGuard {
+                state: guard_decision.state.canonical_name(),
+                reason: guard_decision.reason.canonical_name(),
+                decision: Some(guard_decision),
+            })?;
+        let planned = plan_render_and_trace(
+            &seed,
+            &ContextBudgetEnvelope {
+                candidate_capacity_units: capacity,
+                ..envelope.clone()
+            },
+            &projected.request,
+            legacy_estimate.total_input_units,
+            &all_candidate_ids,
+            estimator,
+            input.research_prompt,
+        )?;
+        projected.request = planned.request;
+        shadow_trace = planned.shadow_trace;
     }
-
-    Ok(PreparedProviderAttempt {
-        budget,
-        request: projected.request,
-        canonical_tools: projected.canonical_tools,
-        tool_name_projection: projected.projection,
-        request_source: input.mode,
-        policy_source: input.seed.policy_source,
-        normalization_reason: input.seed.normalization_reason,
-        shadow_trace,
-        estimate,
-        raw_estimate,
-        calibration_effective_estimate,
-        envelope,
-        guard_decision,
-    })
 }
 
 #[cfg(test)]
@@ -826,6 +950,170 @@ mod t5_context_orchestration_tests {
 
     fn test_tool() -> ToolSpec {
         ToolSpec::native("native.echo", "echo", ToolInputSchema::object(Vec::new()))
+    }
+
+    #[tokio::test]
+    async fn local_replan_keeps_repair_and_research_without_replaying_reduction() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        struct Counted(AtomicUsize);
+        #[async_trait::async_trait]
+        impl super::ProviderAttemptReductionPort for Counted {
+            async fn reduce_planned_attempt(
+                &self,
+                _: &super::PromptAssemblyPlan,
+                request: super::ChatCompletionRequest,
+                _: &super::ContextBudgetEnvelope,
+            ) -> anyhow::Result<super::ProviderAttemptReductionResult> {
+                self.0.fetch_add(1, Ordering::Relaxed);
+                Ok(super::ProviderAttemptReductionResult {
+                    request,
+                    remaining_reducible_stage_count: 2,
+                    degraded_stage_count: 1,
+                })
+            }
+        }
+
+        // The latest optional replay fills the four remaining units. Dropping
+        // it frees space for the older item, which must stay excluded.
+        let messages = [
+            ModelMessage::assistant("old"),
+            ModelMessage::assistant("r".repeat(16)),
+            ModelMessage::user("x".repeat(5_268 * 4)),
+            ModelMessage::user("fix"),
+        ];
+        let mode = ContextPlanningRuntimeMode::Planned;
+        let mut seed = make_seed(&messages, mode, true);
+        // Use the 8,192-unit route without the legacy 8,000-unit workspace cap.
+        seed.envelope_input.policy_max_context_units = None;
+        let route = test_route(8_192);
+        let calibration = AttemptCalibration::Cold {
+            reason: CalibrationRuntimeDecisionReason::MissingState,
+        };
+        let reduction = Counted(AtomicUsize::new(0));
+        let mut attempt = prepare_provider_attempt(
+            ProviderAttemptPreparationInput {
+                active_turn: super::ActiveTurn::AnswerRepair,
+                research_prompt: Some("find"),
+                seed: &seed,
+                legacy_messages: &messages,
+                canonical_tools: &[],
+                route: &route,
+                output_limit: Some(2_048),
+                tool_name_policy: EffectiveToolNamePolicy::ProviderSafeV1,
+                mode,
+                pipeline_enabled: true,
+                calibration,
+            },
+            &reduction,
+        )
+        .await
+        .unwrap();
+        assert_eq!(reduction.0.load(Ordering::Relaxed), 1);
+        assert_eq!(attempt.guard_decision.remaining_reducible_stage_count, 2);
+        assert_eq!(attempt.guard_decision.degraded_stage_count, 1);
+        assert_eq!(attempt.estimate.total_input_units, 5_399);
+        attempt
+            .rebind_route(&seed, &route, Some(2_048), calibration)
+            .unwrap();
+        assert_eq!(attempt.request.messages[0], ModelMessage::system("find"));
+        assert!(attempt.request.messages[1..] == messages[2..]);
+    }
+
+    #[tokio::test]
+    async fn measured_rejection_retains_stage_counts_and_stops_without_progress() {
+        use super::{LocalReplans, ProviderAttemptPreparationError};
+        let reduction = AppliedSubmitPromptReduction {
+            remaining_reducible_stage_count: 1,
+            degraded_stage_count: 2,
+        };
+        let mode = ContextPlanningRuntimeMode::Planned;
+        let messages = [ModelMessage::user("x".repeat(5_273 * 4))];
+        let mut seed = make_seed(&messages, mode, false);
+        seed.envelope_input.policy_max_context_units = None;
+        let route = test_route(8_192);
+        let error = prepare_provider_attempt(
+            ProviderAttemptPreparationInput {
+                active_turn: super::ActiveTurn::Prompt,
+                research_prompt: None,
+                seed: &seed,
+                legacy_messages: &messages,
+                canonical_tools: &[],
+                route: &route,
+                output_limit: Some(2_048),
+                tool_name_policy: EffectiveToolNamePolicy::ProviderSafeV1,
+                mode,
+                pipeline_enabled: false,
+                calibration: AttemptCalibration::Cold {
+                    reason: CalibrationRuntimeDecisionReason::MissingState,
+                },
+            },
+            &reduction,
+        )
+        .await
+        .err()
+        .expect("the empty tool array exceeds the fixed budget");
+        let ProviderAttemptPreparationError::FinalGuard {
+            decision: Some(guard),
+            ..
+        } = error.downcast::<ProviderAttemptPreparationError>().unwrap()
+        else {
+            panic!("expected a measured final guard error");
+        };
+        assert_eq!(
+            (guard.estimated_input_units, guard.hard_input_limit_units),
+            (5_402, 5_401)
+        );
+        assert_eq!(
+            (
+                guard.remaining_reducible_stage_count,
+                guard.degraded_stage_count
+            ),
+            (1, 2)
+        );
+
+        // Feed the same measured result to the bound with a reducible selection.
+        let mut candidates = make_seed(
+            &[ModelMessage::assistant("old"), ModelMessage::user("ask")],
+            mode,
+            false,
+        )
+        .candidates;
+        let envelope = super::super::envelope::resolve_provider_request_envelope(
+            &seed,
+            &route,
+            &super::build_legacy_model_request(&messages, &[]),
+            &CharFallbackContextUnitEstimator,
+        )
+        .unwrap();
+        let plan = super::plan_context_with_estimator(
+            super::GlobalBudgetPlanInput {
+                envelope,
+                candidates: candidates.clone(),
+            },
+            &CharFallbackContextUnitEstimator,
+        )
+        .unwrap();
+        let mut retries = LocalReplans::default();
+        assert_eq!(
+            retries.tighten(&mut candidates, &plan, guard, &[true; 2]),
+            Some(1)
+        );
+        assert_eq!(
+            retries.tighten(&mut candidates, &plan, guard, &[true; 2]),
+            None
+        );
+        assert_eq!(retries.passes, 1);
+        let mut retries = LocalReplans::default();
+        for (excess, expected) in [(3, Some(1)), (2, Some(1)), (1, None)] {
+            let mut improving = guard;
+            improving.estimated_input_units = guard.hard_input_limit_units + excess;
+            assert_eq!(
+                retries.tighten(&mut candidates, &plan, improving, &[true; 2]),
+                expected
+            );
+        }
+        assert_eq!(1 + retries.passes, 3);
     }
 
     #[tokio::test]
@@ -886,6 +1174,7 @@ mod t5_context_orchestration_tests {
                 let mut attempt = prepare_provider_attempt(
                     ProviderAttemptPreparationInput {
                         active_turn: super::ActiveTurn::Prompt,
+                        research_prompt: None,
                         seed: &seed,
                         legacy_messages: &messages,
                         canonical_tools: &tools,
@@ -896,7 +1185,7 @@ mod t5_context_orchestration_tests {
                         pipeline_enabled: false,
                         calibration,
                     },
-                    &AppliedSubmitPromptReduction,
+                    &AppliedSubmitPromptReduction::default(),
                 )
                 .await
                 .unwrap();
@@ -1010,6 +1299,7 @@ mod t5_context_orchestration_tests {
             let mut attempt = prepare_provider_attempt(
                 ProviderAttemptPreparationInput {
                     active_turn: super::ActiveTurn::Prompt,
+                    research_prompt: None,
                     seed: &seed,
                     legacy_messages: &messages,
                     canonical_tools: &[],
@@ -1022,7 +1312,7 @@ mod t5_context_orchestration_tests {
                         reason: CalibrationRuntimeDecisionReason::MissingState,
                     },
                 },
-                &AppliedSubmitPromptReduction,
+                &AppliedSubmitPromptReduction::default(),
             )
             .await
             .unwrap();
@@ -1108,6 +1398,7 @@ mod t5_context_orchestration_tests {
         let attempt = prepare_provider_attempt(
             ProviderAttemptPreparationInput {
                 active_turn: super::ActiveTurn::Prompt,
+                research_prompt: None,
                 seed: &make_seed(&messages, mode, false),
                 legacy_messages: &messages,
                 canonical_tools: &[test_tool()],
@@ -1120,7 +1411,7 @@ mod t5_context_orchestration_tests {
                     reason: CalibrationRuntimeDecisionReason::MissingState,
                 },
             },
-            &AppliedSubmitPromptReduction,
+            &AppliedSubmitPromptReduction::default(),
         )
         .await
         .expect("safe provider history");
@@ -1152,6 +1443,7 @@ mod t5_context_orchestration_tests {
         let attempt = prepare_provider_attempt(
             ProviderAttemptPreparationInput {
                 active_turn: super::ActiveTurn::Prompt,
+                research_prompt: None,
                 seed: &make_seed(&messages, mode, false),
                 legacy_messages: &messages,
                 canonical_tools: &[test_tool()],
@@ -1164,7 +1456,7 @@ mod t5_context_orchestration_tests {
                     reason: CalibrationRuntimeDecisionReason::MissingState,
                 },
             },
-            &AppliedSubmitPromptReduction,
+            &AppliedSubmitPromptReduction::default(),
         )
         .await;
         assert!(
@@ -1189,6 +1481,7 @@ mod t5_context_orchestration_tests {
         let legacy = prepare_provider_attempt(
             ProviderAttemptPreparationInput {
                 active_turn: super::ActiveTurn::Prompt,
+                research_prompt: None,
                 seed: &legacy_seed,
                 legacy_messages: &messages,
                 canonical_tools: &tools,
@@ -1199,7 +1492,7 @@ mod t5_context_orchestration_tests {
                 pipeline_enabled: false,
                 calibration: cold,
             },
-            &AppliedSubmitPromptReduction,
+            &AppliedSubmitPromptReduction::default(),
         )
         .await
         .expect("legacy mode prepares");
@@ -1208,6 +1501,7 @@ mod t5_context_orchestration_tests {
         let shadow = prepare_provider_attempt(
             ProviderAttemptPreparationInput {
                 active_turn: super::ActiveTurn::Prompt,
+                research_prompt: None,
                 seed: &shadow_seed,
                 legacy_messages: &messages,
                 canonical_tools: &tools,
@@ -1218,7 +1512,7 @@ mod t5_context_orchestration_tests {
                 pipeline_enabled: false,
                 calibration: cold,
             },
-            &AppliedSubmitPromptReduction,
+            &AppliedSubmitPromptReduction::default(),
         )
         .await
         .expect("shadow mode prepares");
@@ -1227,6 +1521,7 @@ mod t5_context_orchestration_tests {
         let planned = prepare_provider_attempt(
             ProviderAttemptPreparationInput {
                 active_turn: super::ActiveTurn::Prompt,
+                research_prompt: None,
                 seed: &planned_seed,
                 legacy_messages: &messages,
                 canonical_tools: &tools,
@@ -1237,7 +1532,7 @@ mod t5_context_orchestration_tests {
                 pipeline_enabled: true,
                 calibration: cold,
             },
-            &AppliedSubmitPromptReduction,
+            &AppliedSubmitPromptReduction::default(),
         )
         .await
         .expect("planned mode prepares");
@@ -1279,7 +1574,8 @@ mod t5_context_orchestration_tests {
             &estimator,
         )
         .unwrap();
-        let result = super::plan_render_and_trace(&seed, &envelope, &request, 0, &[], &estimator);
+        let result =
+            super::plan_render_and_trace(&seed, &envelope, &request, 0, &[], &estimator, None);
         assert!(matches!(
             result,
             Err(super::ProviderAttemptPreparationError::Planning(
@@ -1315,6 +1611,7 @@ mod t5_context_orchestration_tests {
             let result = prepare_provider_attempt(
                 ProviderAttemptPreparationInput {
                     active_turn: super::ActiveTurn::Prompt,
+                    research_prompt: None,
                     seed: &seed,
                     legacy_messages: &messages,
                     canonical_tools: &[],
@@ -1327,7 +1624,7 @@ mod t5_context_orchestration_tests {
                         reason: CalibrationRuntimeDecisionReason::MissingState,
                     },
                 },
-                &AppliedSubmitPromptReduction,
+                &AppliedSubmitPromptReduction::default(),
             )
             .await;
             if mode == Shadow {

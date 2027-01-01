@@ -42,7 +42,7 @@ pub(crate) struct ApprovedToolModelLoopReplay {
     pub executing_task: TaskRecord,
     pub messages: Vec<ModelMessage>,
     pub approval_source: zen_agent_domain::ApprovalSource,
-    pub context_evidence_base: Option<zen_agent_domain::ContextControlEvidenceV2>,
+    pub context_evidence_base: crate::session::context_evidence::AttemptEvidenceBase,
     pub context_planning_seed: ContextPlanningSeed,
     pub route: replay::ApprovedModelRoute,
     pub remaining_model_steps: usize,
@@ -442,11 +442,8 @@ impl ApprovedToolContinuationService {
         );
         let mut trace = snapshot.prompt_trace;
         refresh_turn_message_pressure(&mut trace, &messages, &context_planning_seed);
-        let context_evidence_source =
-            crate::session::context_evidence::source_from_prompt_trace(&trace);
         let context_evidence_base =
-            crate::session::context_evidence::build_context_evidence(&context_evidence_source).ok();
-        trace.context_evidence_source = Some(context_evidence_source);
+            crate::session::context_evidence::AttemptEvidenceBase::from_trace(&mut trace);
         runtime
             .emit_approved_tool_context_signal(
                 &session,

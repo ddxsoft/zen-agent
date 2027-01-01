@@ -390,17 +390,21 @@ fn project_event(
             struct SafeGuard<'a> {
                 state: &'a str,
                 reason: &'a str,
-                estimated_input_units: u32,
-                hard_input_limit_units: u32,
+                #[serde(skip_serializing_if = "Option::is_none")]
+                estimated_input_units: Option<u32>,
+                #[serde(skip_serializing_if = "Option::is_none")]
+                hard_input_limit_units: Option<u32>,
             }
+            let evaluated =
+                payload.hard_input_limit_units > 0 && payload.reason != "envelope_invalid";
             encode(
                 FrontierFactSection::Constraints,
                 FrontierFactSourceKind::RuntimeEventProjection,
                 &SafeGuard {
                     state: &payload.state,
                     reason: &payload.reason,
-                    estimated_input_units: payload.estimated_input_units,
-                    hard_input_limit_units: payload.hard_input_limit_units,
+                    estimated_input_units: evaluated.then_some(payload.estimated_input_units),
+                    hard_input_limit_units: evaluated.then_some(payload.hard_input_limit_units),
                 },
             )
         }

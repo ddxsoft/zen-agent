@@ -219,6 +219,7 @@ pub async fn prepare_provider_attempt_for_test(
     let result = crate::session::context_planning::preparation::prepare_provider_attempt(
         crate::session::context_planning::preparation::ProviderAttemptPreparationInput {
             active_turn: crate::session::context_planning::preparation::ActiveTurn::Prompt,
+            research_prompt: None,
             seed: &seed,
             legacy_messages: &input.messages,
             canonical_tools: &input.tools,

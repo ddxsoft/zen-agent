@@ -35,12 +35,23 @@ pub(crate) use orchestrator::{
 
 /// SubmitPrompt has already applied the workflow-owned M3 reduction pipeline before provider
 /// preparation. This adapter preserves that result while satisfying the shared attempt boundary.
-pub(crate) struct AppliedSubmitPromptReduction;
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct AppliedSubmitPromptReduction {
+    pub remaining_reducible_stage_count: u32,
+    pub degraded_stage_count: u32,
+}
 
 #[async_trait::async_trait]
 impl crate::session::context_planning::preparation::ProviderAttemptReductionPort
     for AppliedSubmitPromptReduction
 {
+    fn stage_counts(&self) -> (u32, u32) {
+        (
+            self.remaining_reducible_stage_count,
+            self.degraded_stage_count,
+        )
+    }
+
     async fn reduce_planned_attempt(
         &self,
         _plan: &PromptAssemblyPlan,
@@ -50,8 +61,8 @@ impl crate::session::context_planning::preparation::ProviderAttemptReductionPort
         Ok(
             crate::session::context_planning::preparation::ProviderAttemptReductionResult {
                 request,
-                remaining_reducible_stage_count: 0,
-                degraded_stage_count: 0,
+                remaining_reducible_stage_count: self.remaining_reducible_stage_count,
+                degraded_stage_count: self.degraded_stage_count,
             },
         )
     }
@@ -737,6 +748,11 @@ pub(crate) fn apply_reduction_result_to_trace(
             .reduction_degraded_reasons
             .push("provisional_request_view".to_owned());
     }
+    // Count stages before sanitizing reasons or adding request-view diagnostics.
+    trace.applied_reduction = AppliedSubmitPromptReduction {
+        remaining_reducible_stage_count: result.remaining_reducible_stage_count,
+        degraded_stage_count: u32::try_from(result.degraded_stages.len()).unwrap_or(u32::MAX),
+    };
     trace.reduction_stage_remeasure_count = result.stage_remeasure_count.min(4);
     trace.reduction_final_estimated_input_units = Some(result.final_estimated_input_units);
 }
@@ -1250,6 +1266,7 @@ pub(crate) fn apply_reduction_trace_shadow(
     invocation: ReductionInvocation,
 ) {
     trace.reduction_outcome = ReductionOutcome::NoOp.canonical_name().to_owned();
+    trace.applied_reduction = AppliedSubmitPromptReduction::default();
     trace.reduction_stage = "shadow".to_owned();
     trace.reduction_bytes_freed = 0;
     trace.reduction_invocation = invocation.canonical_name().to_owned();
@@ -1798,9 +1815,15 @@ mod tests {
             stage: None,
             applied_stages: Vec::new(),
             skipped_stages: Vec::new(),
-            degraded_stages: Vec::new(),
+            degraded_stages: vec![pipeline::ReductionStageEvidence {
+                stage_id: zen_agent_domain::ReductionStageId::ToolProjectionReload,
+                reason: "stage_failed_continue".to_owned(),
+                before_input_units: 1,
+                after_input_units: 1,
+                source_range: None,
+            }],
             final_estimated_input_units: 1,
-            remaining_reducible_stage_count: 0,
+            remaining_reducible_stage_count: 2,
             stage_remeasure_count: 0,
             request_view_provisional: true,
         };
@@ -1810,6 +1833,12 @@ mod tests {
         assert_eq!(trace.reduction_stage, "production");
         assert_eq!(trace.reduction_bytes_freed, 0);
         assert_eq!(trace.reduction_invocation, "submit_prompt");
+        // Provisional view is a diagnostic, not another degraded stage.
+        assert_eq!(trace.reduction_degraded_reasons.len(), 2);
+        let evidence =
+            crate::session::context_evidence::AttemptEvidenceBase::from_trace(&mut trace);
+        assert_eq!(evidence.reduction.remaining_reducible_stage_count, 2);
+        assert_eq!(evidence.reduction.degraded_stage_count, 1);
     }
 
     #[test]

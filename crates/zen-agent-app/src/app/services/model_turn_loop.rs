@@ -56,7 +56,7 @@ pub(crate) struct ModelTurnLoopInput {
     pub max_model_tool_turns: usize,
     pub unknown_or_invisible_reject_count: u32,
     pub context_planning_seed: ContextPlanningSeed,
-    pub context_evidence_base: Option<zen_agent_domain::ContextControlEvidenceV2>,
+    pub context_evidence_base: crate::session::context_evidence::AttemptEvidenceBase,
 }
 
 #[allow(dead_code)]
@@ -404,7 +404,7 @@ impl ModelTurnLoopService {
             max_model_tool_turns,
             mut unknown_or_invisible_reject_count,
             mut context_planning_seed,
-            context_evidence_base,
+            mut context_evidence_base,
         } = input;
         let mut reduction_request_tools = Vec::new();
         let max_model_tool_turns = max_model_tool_turns.max(1);
@@ -421,6 +421,7 @@ impl ModelTurnLoopService {
                             messages: messages.clone(),
                             request_tools: std::mem::take(&mut reduction_request_tools),
                         },
+                        &mut context_evidence_base,
                         &mut next_sequence_no,
                     )
                     .await?;
@@ -694,7 +695,7 @@ impl ModelTurnLoopService {
         prompt_mode: PromptExecutionMode,
         active_turn: ActiveTurn,
         context_planning_seed: &ContextPlanningSeed,
-        context_evidence_base: &Option<zen_agent_domain::ContextControlEvidenceV2>,
+        context_evidence_base: &crate::session::context_evidence::AttemptEvidenceBase,
     ) -> Result<AcceptedModelAttempt>
     where
         R: ModelTurnLoopRuntimePort + ?Sized,
@@ -740,7 +741,7 @@ impl ModelTurnLoopService {
         tools: Vec<ToolSpec>,
         active_turn: ActiveTurn,
         context_planning_seed: &ContextPlanningSeed,
-        context_evidence_base: &Option<zen_agent_domain::ContextControlEvidenceV2>,
+        context_evidence_base: &crate::session::context_evidence::AttemptEvidenceBase,
     ) -> Result<AcceptedModelAttempt>
     where
         R: ModelTurnLoopRuntimePort + ?Sized,

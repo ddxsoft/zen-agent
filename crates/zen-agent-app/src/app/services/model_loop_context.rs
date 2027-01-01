@@ -169,6 +169,7 @@ impl ModelLoopContextService {
     pub(crate) async fn emit_repeated_model_loop_context_signal<R>(
         runtime: &R,
         input: ModelLoopContextSignalInput,
+        evidence: &mut crate::session::context_evidence::AttemptEvidenceBase,
         next_sequence_no: &mut i64,
     ) -> Result<crate::session::reduction::AppliedReduction>
     where
@@ -282,6 +283,7 @@ impl ModelLoopContextService {
                 .insert_compaction_checkpoint(checkpoint.clone())
                 .await?;
         }
+        evidence.replace_reduction(&trace);
         Self::record_model_loop_context_signal(
             runtime,
             &session,

@@ -1913,11 +1913,8 @@ impl PromptSubmitExecutor for RuntimeArchitecture {
                 messages.insert(insert_at, zen_agent_domain::ModelMessage::system(block));
             }
         }
-        let context_evidence_source =
-            crate::session::context_evidence::source_from_prompt_trace(&prompt_trace);
         let context_evidence_base =
-            crate::session::context_evidence::build_context_evidence(&context_evidence_source).ok();
-        prompt_trace.context_evidence_source = Some(context_evidence_source);
+            crate::session::context_evidence::AttemptEvidenceBase::from_trace(&mut prompt_trace);
         Ok(PreparedModelPromptContext {
             inline: input,
             messages,

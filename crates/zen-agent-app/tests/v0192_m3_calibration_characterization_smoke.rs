@@ -62,8 +62,12 @@ async fn cold_path_preserves_current_request_and_final_guard_inputs() {
     );
 }
 
-#[tokio::test]
-async fn active_prior_bucket_increases_later_attempt_estimate() -> anyhow::Result<()> {
+async fn guard_with_active_prior(
+    rollout: CalibrationRolloutPolicy,
+) -> anyhow::Result<(
+    ModelCallStartedPayload,
+    zen_agent_domain::ContextFinalGuardEvaluatedPayload,
+)> {
     let database_url = temp_db_url("active-prior");
     let store = zen_agent_adapters::SqliteRuntimeStateStore::connect(&database_url).await?;
     let policy = CalibrationPolicyV1::v0192_m3_selected();
@@ -92,7 +96,7 @@ async fn active_prior_bucket_increases_later_attempt_estimate() -> anyhow::Resul
 
     let app = zen_agent_app::RuntimeTestBuilder::sqlite()
         .with_database_url(database_url)
-        .with_calibration_rollout_policy(CalibrationRolloutPolicy::release_default())
+        .with_calibration_rollout_policy(rollout)
         .build_app()
         .await?;
     let session = app.session().start_session().await?;
@@ -109,7 +113,51 @@ async fn active_prior_bucket_increases_later_attempt_estimate() -> anyhow::Resul
         .iter()
         .find(|event| event.event_kind == "ModelCallStarted")
         .expect("model call started");
-    let payload: ModelCallStartedPayload = serde_json::from_str(&started.payload_json)?;
+    let guard = events
+        .iter()
+        .find(|event| event.event_kind == "ContextFinalGuardEvaluated")
+        .expect("final guard");
+    Ok((
+        serde_json::from_str(&started.payload_json)?,
+        serde_json::from_str(&guard.payload_json)?,
+    ))
+}
+
+#[tokio::test]
+async fn shadow_budget_matches_guard_while_calibration_retains_comparison() -> anyhow::Result<()> {
+    let (started, guard) = guard_with_active_prior(CalibrationRolloutPolicy {
+        configured_mode: CalibrationRolloutMode::Shadow,
+        ..Default::default()
+    })
+    .await?;
+    assert_eq!(guard.attempt_id, started.attempt_id);
+    let wire = guard.context_control_evidence_v2.expect("guard evidence");
+    let applied = Some(guard.estimated_input_units);
+    assert_eq!(started.calibration_raw_estimated_input_units, applied);
+    let calibration = wire.calibration.unwrap();
+    let comparison = calibration.effective_estimated_input_units;
+    assert!(comparison > applied);
+    assert_eq!(
+        comparison,
+        started.calibration_effective_estimated_input_units
+    );
+    assert_eq!(wire.reduction.unwrap().final_estimated_input_units, applied);
+    assert_eq!(
+        wire.budget.unwrap().effective_estimated_input_units,
+        applied
+    );
+    assert_eq!(calibration.configured_mode.as_deref(), Some("shadow"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn active_prior_bucket_increases_later_attempt_estimate() -> anyhow::Result<()> {
+    let (payload, guard) =
+        guard_with_active_prior(CalibrationRolloutPolicy::release_default()).await?;
+    assert_eq!(
+        payload.calibration_effective_estimated_input_units,
+        Some(guard.estimated_input_units)
+    );
     assert_eq!(
         payload.calibration_production_path.as_deref(),
         Some("calibrated")

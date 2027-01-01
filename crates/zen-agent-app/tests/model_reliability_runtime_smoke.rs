@@ -208,6 +208,24 @@ async fn submit_prompt_final_guard_blocks_oversize_when_reduction_disabled() -> 
         .find(|event| event.event_kind == "ContextFinalGuardEvaluated")
         .expect("final guard evidence");
     assert!(guard.payload_json.contains("final_hard_limit_exceeded"));
+    let payload: zen_agent_domain::ContextFinalGuardEvaluatedPayload =
+        serde_json::from_str(&guard.payload_json)?;
+    assert!(!payload.provider_call_allowed);
+    assert!(payload.hard_input_limit_units > 0);
+    assert!(payload.estimated_input_units > payload.hard_input_limit_units);
+    let evidence = payload
+        .context_control_evidence_v2
+        .expect("blocked request");
+    let budget = evidence.budget.expect("measured budget");
+    assert_eq!(budget.final_guard_evaluation.as_deref(), Some("evaluated"));
+    assert_eq!(
+        budget.hard_input_limit_units,
+        Some(payload.hard_input_limit_units)
+    );
+    assert_eq!(
+        evidence.reduction.unwrap().final_estimated_input_units,
+        Some(payload.estimated_input_units)
+    );
     assert!(!guard.payload_json.contains(&sentinel));
     assert!(!events
         .iter()
@@ -242,6 +260,23 @@ async fn envelope_invalid_records_guard_evidence_and_never_calls_provider() -> R
         .find(|event| event.event_kind == "ContextFinalGuardEvaluated")
         .expect("final guard evidence");
     assert!(guard.payload_json.contains("envelope_invalid"));
+    let payload: zen_agent_domain::ContextFinalGuardEvaluatedPayload =
+        serde_json::from_str(&guard.payload_json)?;
+    let evidence = payload
+        .context_control_evidence_v2
+        .expect("invalid envelope");
+    let budget = evidence.budget.unwrap();
+    assert_eq!(
+        budget.final_guard_evaluation.as_deref(),
+        Some("not_evaluated")
+    );
+    assert_eq!(budget.hard_input_limit_units, None);
+    assert_eq!(budget.effective_estimated_input_units, None);
+    assert_eq!(
+        evidence.reduction.unwrap().final_estimated_input_units,
+        None
+    );
+    assert!(!payload.provider_call_allowed);
     assert!(!events
         .iter()
         .any(|event| event.event_kind == "ProviderErrorClassified"));
@@ -289,13 +324,26 @@ async fn planned_second_tool_loop_request_can_be_blocked_after_safe_first_reques
         .iter()
         .filter(|event| event.event_kind == "ContextFinalGuardEvaluated")
         .collect::<Vec<_>>();
-    assert_eq!(guard_events.len(), 1);
-    assert!(guard_events[0]
-        .payload_json
-        .contains(r#""provider_call_allowed":true"#));
+    assert_eq!(guard_events.len(), 2);
+    let first: zen_agent_domain::ContextFinalGuardEvaluatedPayload =
+        serde_json::from_str(&guard_events[0].payload_json)?;
+    let second: zen_agent_domain::ContextFinalGuardEvaluatedPayload =
+        serde_json::from_str(&guard_events[1].payload_json)?;
+    assert!(first.provider_call_allowed);
+    assert!(!second.provider_call_allowed);
+    assert!(!second.attempt_id.is_empty());
+    assert_ne!(first.attempt_id, second.attempt_id);
+    // This is a protected live tool exchange. The tool must not be replayed.
+    assert_eq!(second.reason, "final_hard_limit_exceeded");
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| event.event_kind == "ToolCallCompleted")
+            .count(),
+        1
+    );
     assert!(events.iter().any(|event| {
-        event.event_kind == "TaskStateChanged"
-            && event.payload_json.contains("critical_input_exceeds_budget")
+        event.event_kind == "TaskStateChanged" && event.payload_json.contains("final_guard_blocked")
     }));
     assert!(!events
         .iter()

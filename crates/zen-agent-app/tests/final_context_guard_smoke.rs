@@ -1,5 +1,63 @@
 use zen_agent_domain::ContextBudgetEnvelope;
 
+#[tokio::test]
+async fn final_guard_replans_with_real_measurements() {
+    use zen_agent_app::{prepare_provider_attempt_for_test, ProviderAttemptPreparationTestInput};
+    use zen_agent_domain::{ContextPlanningRuntimeMode, EffectiveToolNamePolicy, ModelMessage};
+    use zen_agent_ports::ModelRouteDescriptor;
+
+    // The otherwise full plan still costs one extra unit for the empty tool array.
+    let input = |messages, mode| ProviderAttemptPreparationTestInput {
+        messages,
+        tools: vec![],
+        route: ModelRouteDescriptor::from_provider_status(
+            "primary",
+            "provider",
+            "model",
+            true,
+            false,
+            Some(7_026),
+            Default::default(),
+            Default::default(),
+        ),
+        tool_name_policy: EffectiveToolNamePolicy::ProviderSafeV1,
+        mode,
+        pipeline_enabled: true,
+        policy_max_context_units: None,
+    };
+    let current = ModelMessage::user("x".repeat(5_272 * 4));
+    let messages = vec![ModelMessage::assistant("old"), current.clone()];
+    let attempt = prepare_provider_attempt_for_test(input(
+        messages.clone(),
+        ContextPlanningRuntimeMode::Planned,
+    ))
+    .await
+    .expect("one optional replay unit can be removed locally");
+    assert!(attempt.request.messages == [current]);
+    assert_eq!(
+        (
+            attempt.estimated_input_units,
+            attempt.hard_input_limit_units
+        ),
+        (5_401, 5_401)
+    );
+    for mode in [
+        ContextPlanningRuntimeMode::Legacy,
+        ContextPlanningRuntimeMode::Shadow,
+    ] {
+        let rejected = prepare_provider_attempt_for_test(input(messages.clone(), mode))
+            .await
+            .expect_err("the actual legacy selection is unchanged");
+        assert_eq!(rejected.kind, "final_guard_blocked");
+    }
+    let required = vec![ModelMessage::user("x".repeat(5_273 * 4))];
+    let rejected =
+        prepare_provider_attempt_for_test(input(required, ContextPlanningRuntimeMode::Planned))
+            .await
+            .expect_err("no optional candidates remain");
+    assert_eq!(rejected.kind, "final_guard_blocked");
+}
+
 #[test]
 fn output_reserve_tracks_selected_route() {
     use zen_agent_context::context_planning::{

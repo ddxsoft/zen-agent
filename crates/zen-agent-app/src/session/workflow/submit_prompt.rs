@@ -170,6 +170,7 @@ pub struct PromptAssemblyTrace {
     pub reduction_skipped_stages: Vec<String>,
     pub reduction_degraded_reasons: Vec<String>,
     pub reduction_stage_remeasure_count: u32,
+    pub(crate) applied_reduction: crate::session::reduction::AppliedSubmitPromptReduction,
     pub reduction_final_estimated_input_units: Option<u32>,
 }
 
@@ -569,6 +570,7 @@ pub fn build_prompt_pressure_trace_for_messages(
         reduction_skipped_stages: Vec::new(),
         reduction_degraded_reasons: Vec::new(),
         reduction_stage_remeasure_count: 0,
+        applied_reduction: Default::default(),
         reduction_final_estimated_input_units: None,
     };
     apply_prompt_pressure_input(&mut trace, pressure_input);
@@ -1140,6 +1142,7 @@ fn prompt_trace_from_assembly_plan(
         reduction_skipped_stages: Vec::new(),
         reduction_degraded_reasons: Vec::new(),
         reduction_stage_remeasure_count: 0,
+        applied_reduction: Default::default(),
         reduction_final_estimated_input_units: None,
     }
 }

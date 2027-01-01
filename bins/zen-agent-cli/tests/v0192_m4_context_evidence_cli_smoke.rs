@@ -190,6 +190,19 @@ fn human_output_uses_unknown_and_omits_fake_context_stage_values() {
     evidence.budget.as_mut().unwrap().final_guard_state = None;
     evidence.budget.as_mut().unwrap().final_guard_reason = None;
     evidence.budget.as_mut().unwrap().provider_call_allowed = None;
+    evidence
+        .budget
+        .as_mut()
+        .unwrap()
+        .effective_estimated_input_units = 0;
+    evidence.budget.as_mut().unwrap().hard_input_limit_units = 0;
+    let reduction = evidence.reduction.as_mut().unwrap();
+    reduction.final_guard_evaluation = "not_evaluated".to_owned();
+    reduction.final_guard_state = None;
+    reduction.final_guard_reason = None;
+    reduction.provider_call_allowed = None;
+    reduction.effective_units_before = 0;
+    reduction.effective_units_after = 0;
     evidence.calibration.as_mut().unwrap().evaluation = "not_evaluated".to_owned();
     evidence.calibration.as_mut().unwrap().state = None;
     evidence.calibration.as_mut().unwrap().provider_id = None;
@@ -200,9 +213,17 @@ fn human_output_uses_unknown_and_omits_fake_context_stage_values() {
     let rendered = zen_agent_cli::format_diagnostics(&snapshot);
     assert!(rendered.contains("reason=unknown"));
     assert!(rendered.contains("state=future_attempt reason=future_reason"));
-    assert!(rendered.contains("guard=not_evaluated"));
+    assert!(rendered.contains("effective_input=unknown hard_limit=unknown guard=not_evaluated"));
+    assert!(rendered.contains("units=unknown/unknown"));
     assert!(rendered.contains("calibration: evaluation=not_evaluated\n"));
     assert!(!rendered.contains("route=-/-"));
+
+    let evidence = snapshot.context_control_evidence_v2.as_mut().unwrap();
+    let reduction = evidence.reduction.as_mut().unwrap();
+    reduction.apply_mode.clear();
+    reduction.final_guard_evaluation = "evaluated".to_owned();
+    reduction.effective_units_after = 5402;
+    assert!(zen_agent_cli::format_diagnostics(&snapshot).contains("units=unknown/5402"));
 }
 
 #[test]
