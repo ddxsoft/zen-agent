@@ -385,24 +385,20 @@ fn trim_candidate(
     estimator: &dyn ContextUnitEstimator,
     fits: impl Fn(&str, u32) -> bool,
 ) -> Result<Option<(String, u32)>, ContextPlanningError> {
-    if matches!(
-        candidate.trim_strategy,
-        ContextTrimStrategy::RejectIfOversized | ContextTrimStrategy::DropUnusedToolsThenReject
-    ) {
-        return Ok(None);
-    }
-    // Old callers can still request line trimming for Skill. Only the
-    // single or numbered index sections have independent line items.
-    if candidate.source == ContextSourceKind::Skill {
-        let id = candidate.id.as_str();
-        let numbered_index = id
-            .strip_prefix("section:skill_index:")
-            .is_some_and(|suffix| {
-                suffix.len() >= 4 && suffix.bytes().all(|byte| byte.is_ascii_digit())
-            });
-        if id != "section:skill_index" && !numbered_index {
+    let keep_tail = match candidate.trim_strategy {
+        ContextTrimStrategy::OldestFrameFirst => true,
+        ContextTrimStrategy::StructuredTrim
+        | ContextTrimStrategy::TailOrItemTrim
+        | ContextTrimStrategy::LowestValueFirst => false,
+        ContextTrimStrategy::RejectIfOversized | ContextTrimStrategy::DropUnusedToolsThenReject => {
             return Ok(None);
         }
+    };
+    // Legacy callers can still request line trimming for indivisible skills.
+    if candidate.source == ContextSourceKind::Skill
+        && !crate::prompt_sections::is_skill_index_section(candidate.id.as_str())
+    {
+        return Ok(None);
     }
     // The ratio is >= 1, so floor(ceil(raw * ratio) / ratio) recovers
     // the exact raw total unless saturated. Subtracting two rounded costs
@@ -427,39 +423,47 @@ fn trim_candidate(
     } else {
         0
     };
-    for content in smaller_complete_representations(&candidate.content, candidate.trim_strategy) {
+    // A cut follows a complete line, never the final byte. This preserves
+    // CRLF, blank lines and an unterminated last line without rebuilding text.
+    let text = candidate.content.as_str();
+    let mut cuts = text
+        .match_indices('\n')
+        .map(|(offset, _)| offset + 1)
+        .filter(|&cut| cut < text.len())
+        .collect::<Vec<_>>();
+    if !keep_tail {
+        cuts.reverse();
+    }
+
+    // Search from longest to shortest. For unknown estimators probe in that
+    // exact order. A monotonic estimate lets us bisect the remaining range.
+    let monotonic = estimator.is_monotonic_for_trimming();
+    let mut search = 0..cuts.len();
+    let mut best = None;
+    while !search.is_empty() {
+        let index = if monotonic {
+            search.start + search.len() / 2
+        } else {
+            search.start
+        };
+        let cut = cuts[index];
+        let content = if keep_tail {
+            &text[cut..]
+        } else {
+            &text[..cut]
+        };
         let raw_units = fixed_metadata_units
-            .checked_add(base.estimate_text(&content))
+            .checked_add(base.estimate_text(content))
             .ok_or(ContextPlanningError::ArithmeticOverflow)?;
         let estimated_units = estimator.effective_units(raw_units);
-        if fits(&content, estimated_units) {
-            return Ok(Some((content, estimated_units)));
+        if fits(content, estimated_units) {
+            best = Some((content, estimated_units));
+            search.end = index;
+        } else {
+            search.start = index + 1;
         }
     }
-    Ok(None)
-}
-
-fn smaller_complete_representations(content: &str, strategy: ContextTrimStrategy) -> Vec<String> {
-    let items = content.split_inclusive('\n').collect::<Vec<_>>();
-    if items.len() < 2 {
-        return Vec::new();
-    }
-    match strategy {
-        ContextTrimStrategy::OldestFrameFirst => (1..items.len())
-            .map(|start| items[start..].concat())
-            .filter(|value| !value.is_empty())
-            .collect(),
-        ContextTrimStrategy::StructuredTrim
-        | ContextTrimStrategy::TailOrItemTrim
-        | ContextTrimStrategy::LowestValueFirst => (1..items.len())
-            .rev()
-            .map(|end| items[..end].concat())
-            .filter(|value| !value.is_empty())
-            .collect(),
-        ContextTrimStrategy::RejectIfOversized | ContextTrimStrategy::DropUnusedToolsThenReject => {
-            Vec::new()
-        }
-    }
+    Ok(best.map(|(content, units)| (content.to_owned(), units)))
 }
 
 fn is_structured_message_source(source: ContextSourceKind) -> bool {

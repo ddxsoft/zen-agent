@@ -222,6 +222,16 @@ pub fn skill_attachment_ordinal(id: &str) -> Option<usize> {
     id.strip_prefix("section:skill:attachment:")?.parse().ok()
 }
 
+/// Only single or numbered skill indexes contain independently trimmable lines.
+pub(crate) fn is_skill_index_section(id: &str) -> bool {
+    id == "section:skill_index"
+        || id
+            .strip_prefix("section:skill_index:")
+            .is_some_and(|suffix| {
+                suffix.len() >= 4 && suffix.bytes().all(|byte| byte.is_ascii_digit())
+            })
+}
+
 /// Text alone has no trusted attachment boundaries. Treat the entire body
 /// as a single unit, including any lists or headings inside a skill.
 pub fn split_skill_section_blocks(content: &str) -> Option<(&str, Vec<&str>)> {

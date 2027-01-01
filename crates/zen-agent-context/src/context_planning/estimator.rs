@@ -13,6 +13,14 @@ pub trait ContextUnitEstimator: Send + Sync {
     fn revision(&self) -> u16;
     fn estimate_text(&self, text: &str) -> u32;
     fn upper_bound_for_bytes(&self, utf8_bytes: usize) -> u32;
+
+    /// Opt in only if shortening a prefix or suffix cannot increase its
+    /// estimated cost, including fixed metadata and any calibration.
+    #[doc(hidden)]
+    fn is_monotonic_for_trimming(&self) -> bool {
+        false
+    }
+
     /// The reusable seed stores uncalibrated costs. Preserve invalid inputs
     /// for planner validation rather than replacing them with a fresh count.
     #[doc(hidden)]
@@ -115,6 +123,10 @@ impl ContextUnitEstimator for CharFallbackContextUnitEstimator {
         1
     }
 
+    fn is_monotonic_for_trimming(&self) -> bool {
+        true
+    }
+
     fn estimate_text(&self, text: &str) -> u32 {
         let chars = u32::try_from(text.chars().count()).unwrap_or(u32::MAX);
         chars.saturating_add(3) / 4
@@ -154,6 +166,10 @@ where
 {
     fn revision(&self) -> u16 {
         self.inner.revision()
+    }
+
+    fn is_monotonic_for_trimming(&self) -> bool {
+        self.inner.is_monotonic_for_trimming()
     }
 
     fn estimate_text(&self, text: &str) -> u32 {

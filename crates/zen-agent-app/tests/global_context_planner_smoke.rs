@@ -1,3 +1,13 @@
+#[path = "support/context_trim_allocations.rs"]
+mod context_trim_allocations;
+
+use zen_agent_context::context_planning::{
+    estimator::{
+        CalibratedContextUnitEstimator, CharFallbackContextUnitEstimator, ContextUnitEstimate,
+        ContextUnitEstimator,
+    },
+    planner::plan_context_with_estimator,
+};
 use zen_agent_domain::{
     ContextBudgetEnvelope, ContextCandidate, ContextCandidateId, ContextDecisionKind,
     ContextDecisionReason, ContextOrigin, ContextPlanningError, ContextSectionPriority,
@@ -321,6 +331,193 @@ fn planner_protects_candidate_capacity_even_when_required_total_is_below_hard_li
             candidate_capacity_units: 2,
         })
     );
+}
+
+// Keep the old eager algorithm strictly on short, synthetic fixtures.
+fn reference_trims(text: &str, strategy: ContextTrimStrategy) -> Vec<String> {
+    use ContextTrimStrategy::*;
+    let lines: Vec<_> = text.split_inclusive('\n').collect();
+    assert!(lines.len() <= 8);
+    match strategy {
+        OldestFrameFirst => (1..lines.len()).map(|i| lines[i..].concat()).collect(),
+        StructuredTrim | TailOrItemTrim | LowestValueFirst => (1..lines.len())
+            .rev()
+            .map(|i| lines[..i].concat())
+            .collect(),
+        RejectIfOversized | DropUnusedToolsThenReject => vec![],
+    }
+}
+
+struct NonMonotonic;
+
+impl ContextUnitEstimator for NonMonotonic {
+    fn revision(&self) -> u16 {
+        1
+    }
+
+    fn estimate_text(&self, text: &str) -> u32 {
+        if text.len() == 8 {
+            1
+        } else {
+            text.len() as u32
+        }
+    }
+
+    fn upper_bound_for_bytes(&self, bytes: usize) -> u32 {
+        bytes as u32
+    }
+
+    fn estimate_request(
+        &self,
+        _: &zen_agent_domain::ChatCompletionRequest,
+        _: u32,
+    ) -> ContextUnitEstimate {
+        unreachable!("the planner only measures text")
+    }
+}
+
+fn compare_short_trims() {
+    use ContextTrimStrategy::*;
+    let base = CharFallbackContextUnitEstimator;
+    let custom = CalibratedContextUnitEstimator::new(NonMonotonic, 1_500);
+    for strategy in [
+        OldestFrameFirst,
+        StructuredTrim,
+        TailOrItemTrim,
+        LowestValueFirst,
+        RejectIfOversized,
+        DropUnusedToolsThenReject,
+    ] {
+        for text in [
+            "\n\n甲\r\n尾",
+            "中\r\n\n文\n",
+            "one line\n",
+            "a\nb\nc\nd\ne\n",
+        ] {
+            let trims = reference_trims(text, strategy);
+            for estimator in [&base as &dyn ContextUnitEstimator, &custom] {
+                let item = candidate("trim", text, ContextSourceKind::Memory, false, strategy);
+                let before = estimator.estimate_text(text);
+                for cap in 0..before {
+                    let expected = trims.iter().find(|s| estimator.estimate_text(s) <= cap);
+                    let mut item = item.clone();
+                    item.estimated_units = before;
+                    let actual = plan_context_with_estimator(
+                        GlobalBudgetPlanInput {
+                            envelope: envelope(cap, 0),
+                            candidates: vec![item],
+                        },
+                        estimator,
+                    )
+                    .unwrap();
+                    let after = expected.map_or(0, |s| estimator.estimate_text(s));
+                    let kind = if expected.is_some() {
+                        ContextDecisionKind::Trimmed
+                    } else {
+                        ContextDecisionKind::Dropped
+                    };
+                    assert_eq!(
+                        actual.selected.first().map(|s| &s.rendered_content),
+                        expected
+                    );
+                    assert_eq!(actual.estimated_input_units, after);
+                    assert_eq!(actual.decisions.len(), 1);
+                    let decision = &actual.decisions[0];
+                    assert_eq!(
+                        (decision.kind, decision.reason),
+                        (kind, ContextDecisionReason::BudgetExhausted)
+                    );
+                    assert_eq!(
+                        (decision.before_units, decision.after_units),
+                        (before, after)
+                    );
+                }
+            }
+        }
+    }
+}
+
+fn compare_fixed_costs() {
+    use zen_agent_context::prompt_sections::LOADED_SKILL_BLOCKS_HEADER as HEADER;
+    use ContextTrimStrategy::*;
+
+    // One raw unit of tool metadata must survive all three trims, before calibration.
+    let estimator = CalibratedContextUnitEstimator::new(CharFallbackContextUnitEstimator, 1_500);
+    let mut tool = candidate(
+        "tool",
+        "aaaa\nbbbb\ncccc\ndddd",
+        ContextSourceKind::Replay,
+        false,
+        OldestFrameFirst,
+    );
+    tool.estimated_units = estimator.effective_units(tool.estimated_units + 1);
+    tool.max_rendered_bytes = Some(14);
+    tool.max_units = Some(6);
+    let actual = plan_context_with_estimator(
+        GlobalBudgetPlanInput {
+            envelope: envelope(3, 0),
+            candidates: vec![tool],
+        },
+        &estimator,
+    )
+    .unwrap();
+    assert_eq!(actual.selected[0].rendered_content, "dddd");
+    assert_eq!(
+        actual
+            .decisions
+            .iter()
+            .map(|d| (d.before_units, d.after_units))
+            .collect::<Vec<_>>(),
+        [(9, 8), (8, 6), (6, 3)]
+    );
+
+    // A legacy skill body is indivisible. A later attachment inherits the shared header.
+    let skill =
+        |id: &str, body: &str| candidate(id, body, ContextSourceKind::Skill, false, TailOrItemTrim);
+    let legacy = skill("section:skill", &format!("{HEADER}- body\n- keep whole\n"));
+    let next = skill("section:skill:attachment:00000001", "- next\n");
+    let expected = format!("{HEADER}{}", next.content);
+    let units = CharFallbackContextUnitEstimator.estimate_text(&expected);
+    let actual = plan(vec![legacy, next], units, 0).unwrap();
+    assert_eq!(actual.selected.len(), 1);
+    assert_eq!(actual.selected[0].rendered_content, expected);
+    assert_eq!(actual.remaining_units, 0);
+}
+
+fn trim_peak(lines: usize) -> u64 {
+    let row = format!("{}\n", "x".repeat(99));
+    let item = candidate(
+        "long",
+        &row.repeat(lines),
+        ContextSourceKind::Memory,
+        false,
+        ContextTrimStrategy::LowestValueFirst,
+    );
+    // Fixed 100-byte output. Allocate the input outside the measured interval.
+    let input = GlobalBudgetPlanInput {
+        envelope: envelope(25, 0),
+        candidates: vec![item],
+    };
+    let start = std::time::Instant::now();
+    let (actual, peak) =
+        context_trim_allocations::peak_growth(|| zen_agent_app::plan_context(input).unwrap());
+    let elapsed = start.elapsed();
+    assert_eq!(actual.selected[0].rendered_content, row);
+    let rss = context_trim_allocations::process_peak_bytes();
+    println!("lines={lines} planner_peak_growth_bytes={peak} elapsed={elapsed:?} process_peak_bytes={rss:?}");
+    peak
+}
+
+#[test]
+fn lazy_trim_matches_reference() {
+    compare_short_trims();
+    compare_fixed_costs();
+    // Stop before allocating gigabytes if eager candidate materialization returns.
+    let guard = trim_peak(128);
+    assert!(guard < 128 * 100, "eager trim allocations: {guard} bytes");
+    let [small, medium, large] = [1_000, 5_000, 10_000].map(trim_peak);
+    assert!(small > 0 && medium > 0);
+    assert!(u128::from(large) * 2 <= u128::from(medium) * 5);
 }
 
 fn optional_candidate(id: &str, units: u32, priority: ContextSectionPriority) -> ContextCandidate {
