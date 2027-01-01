@@ -25,7 +25,7 @@ use crate::app::services::model_chat_request::{
 };
 use crate::session::{
     cancellation::{TurnExecutionContext, TurnPhase, TurnTerminalOutcome},
-    context_evidence::{final_guard_evidence, project_for_provider_attempt},
+    context_evidence::{blocked_attempt_evidence, project_for_provider_attempt},
     context_planning::{
         candidate::ContextPlanningSeed,
         estimator::{CharFallbackContextUnitEstimator, ContextUnitEstimator},
@@ -461,8 +461,8 @@ impl ModelCompletionReliabilityService {
                         Some(ProviderAttemptPreparationError::FinalGuard {
                             state,
                             reason,
-                            decision,
-                        }) => Some((*state, *reason, *decision)),
+                            measured,
+                        }) => Some((*state, *reason, measured.as_deref())),
                         Some(ProviderAttemptPreparationError::Envelope) => Some((
                             exhausted,
                             FinalGuardReason::EnvelopeInvalid.canonical_name(),
@@ -476,11 +476,9 @@ impl ModelCompletionReliabilityService {
                         ) => Some((exhausted, over_limit, None)),
                         _ => None,
                     };
-                    if let Some((state, reason, decision)) = blocked_guard {
+                    if let Some((state, reason, measured)) = blocked_guard {
                         let reduction = input.context_evidence_base.reduction;
-                        let measurement = decision.map(|value| {
-                            (value.estimated_input_units, value.hard_input_limit_units)
-                        });
+                        let decision = measured.map(|value| value.guard);
                         let guard = ContextFinalGuardEvaluatedPayload {
                             task_id: input.executing_task.task_id.0.to_string(),
                             model_call_id: attempt.identity.model_call_id.clone(),
@@ -491,8 +489,9 @@ impl ModelCompletionReliabilityService {
                             reason: reason.to_owned(),
                             // Existing readers require numbers. V2 distinguishes a
                             // budget-construction failure from an evaluated refusal.
-                            estimated_input_units: measurement.map_or(0, |(units, _)| units),
-                            hard_input_limit_units: measurement.map_or(0, |(_, limit)| limit),
+                            estimated_input_units: decision.map_or(0, |d| d.estimated_input_units),
+                            hard_input_limit_units: decision
+                                .map_or(0, |d| d.hard_input_limit_units),
                             remaining_reducible_stage_count: decision
                                 .map_or(reduction.remaining_reducible_stage_count, |d| {
                                     d.remaining_reducible_stage_count
@@ -500,11 +499,8 @@ impl ModelCompletionReliabilityService {
                             degraded_stage_count: decision
                                 .map_or(reduction.degraded_stage_count, |d| d.degraded_stage_count),
                             provider_call_allowed: false,
-                            context_control_evidence_v2: Some(final_guard_evidence(
-                                state,
-                                reason,
-                                false,
-                                measurement,
+                            context_control_evidence_v2: Some(blocked_attempt_evidence(
+                                state, reason, measured,
                             )),
                             context_evidence_projection_degraded_reason: None,
                         };

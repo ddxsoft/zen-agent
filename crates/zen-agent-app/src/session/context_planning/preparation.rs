@@ -347,6 +347,15 @@ impl PreparedProviderAttempt {
     }
 }
 
+/// Non-content evidence for a request rejected after final measurement.
+#[derive(Debug)]
+pub(crate) struct RejectedAttemptMeasurement {
+    pub guard: FinalGuardDecision,
+    pub envelope: ContextBudgetEnvelope,
+    pub raw_input_units: u32,
+    pub output_limit: Option<u32>,
+}
+
 #[derive(Debug)]
 pub(crate) enum ProviderAttemptPreparationError {
     Projection,
@@ -360,7 +369,7 @@ pub(crate) enum ProviderAttemptPreparationError {
     FinalGuard {
         state: &'static str,
         reason: &'static str,
-        decision: Option<FinalGuardDecision>,
+        measured: Option<Box<RejectedAttemptMeasurement>>,
     },
 }
 
@@ -369,7 +378,7 @@ impl ProviderAttemptPreparationError {
         Self::FinalGuard {
             state: FinalGuardState::ContextExhausted.canonical_name(),
             reason: zen_agent_domain::FinalGuardReason::FinalHardLimitExceeded.canonical_name(),
-            decision: None,
+            measured: None,
         }
     }
 
@@ -981,10 +990,15 @@ pub(crate) async fn prepare_provider_attempt(
             .as_ref()
             .filter(|_| input.mode == ContextPlanningRuntimeMode::Planned)
             .and_then(|plan| replans.tighten(&mut seed.candidates, plan, guard_decision))
-            .ok_or(ProviderAttemptPreparationError::FinalGuard {
+            .ok_or_else(|| ProviderAttemptPreparationError::FinalGuard {
                 state: guard_decision.state.canonical_name(),
                 reason: guard_decision.reason.canonical_name(),
-                decision: Some(guard_decision),
+                measured: Some(Box::new(RejectedAttemptMeasurement {
+                    guard: guard_decision,
+                    envelope: envelope.clone(),
+                    raw_input_units: raw.total_input_units,
+                    output_limit: budget.output_limit,
+                })),
             })?;
         let planned = plan_render_and_trace(
             &seed,
@@ -1263,12 +1277,23 @@ mod t5_context_orchestration_tests {
         .err()
         .expect("the empty tool array exceeds the fixed budget");
         let ProviderAttemptPreparationError::FinalGuard {
-            decision: Some(guard),
+            measured: Some(measured),
             ..
         } = error.downcast::<ProviderAttemptPreparationError>().unwrap()
         else {
             panic!("expected a measured final guard error");
         };
+        let budget = crate::session::context_evidence::blocked_attempt_evidence(
+            measured.guard.state.canonical_name(),
+            measured.guard.reason.canonical_name(),
+            Some(&measured),
+        )
+        .budget
+        .unwrap();
+        assert_eq!(budget.output_limit_units, Some(2_048));
+        assert_eq!(budget.output_reserve_units, Some(2_048));
+        assert_eq!(budget.estimator_revision, Some(1));
+        let guard = measured.guard;
         assert_eq!(
             (guard.estimated_input_units, guard.hard_input_limit_units),
             (5_402, 5_401)

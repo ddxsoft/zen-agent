@@ -231,6 +231,8 @@ fn oversized_evidence() -> ContextControlEvidenceWireV2 {
             estimator_revision: Some(1),
             provider_window_units: Some(8000),
             output_reserve_units: Some(1000),
+            output_reserve_source: None,
+            output_limit_units: None,
             protocol_overhead_units: Some(256),
             hard_input_limit_units: Some(6278),
             raw_estimated_input_units: Some(640),

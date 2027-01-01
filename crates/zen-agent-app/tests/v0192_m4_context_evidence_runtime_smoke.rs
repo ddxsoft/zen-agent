@@ -72,6 +72,17 @@ impl ChatModelPort for FallbackEvidenceModel {
         }
     }
 
+    fn effective_output_limit(
+        &self,
+        fallback: Option<usize>,
+        requested: Option<u32>,
+    ) -> Result<Option<u32>> {
+        Ok(match fallback {
+            None => requested,
+            Some(_) => Some(requested.unwrap_or(1_024).min(1_024)),
+        })
+    }
+
     fn reliability_policy(&self) -> ModelReliabilityPolicy {
         ModelReliabilityPolicy {
             transient_recovery_enabled: true,
@@ -91,7 +102,7 @@ impl ChatModelPort for FallbackEvidenceModel {
             "fallback-evidence-model",
             true,
             false,
-            Some(8_000),
+            None,
             Duration::from_secs(1),
             Duration::from_secs(1),
         )]
@@ -168,6 +179,21 @@ async fn runtime_events_dual_write_one_route_specific_v2_projection_per_attempt(
             .context_control_evidence_v2
             .as_ref()
             .expect("attempt V2");
+        // The same reserve can be a conservative default or a known limit.
+        let budget = serde_json::to_value(evidence.budget.as_ref().expect("budget section"))?;
+        assert_eq!(budget["output_reserve_units"], 1_024);
+        if start.is_fallback {
+            assert_eq!(
+                budget["degraded_reason"],
+                "provider_window_missing_fallback"
+            );
+            assert_eq!(budget["output_reserve_source"], "effective_limit");
+            assert_eq!(budget["output_limit_units"], 1_024);
+        } else {
+            assert!(budget["degraded_reason"].is_null());
+            assert_eq!(budget["output_reserve_source"], "unknown_limit_default");
+            assert!(budget.get("output_limit_units").is_none());
+        }
         let calibration = evidence.calibration.as_ref().expect("calibration section");
         assert_eq!(calibration.evaluation.as_deref(), Some("evaluated"));
         assert_eq!(

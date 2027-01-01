@@ -13,7 +13,7 @@ use zen_agent_ports::ModelRouteDescriptor;
 use crate::{
     app::calibration_rollout::{AttemptCalibration, ResolvedAttemptCalibration},
     session::{
-        context_planning::preparation::PreparedProviderAttempt,
+        context_planning::preparation::{PreparedProviderAttempt, RejectedAttemptMeasurement},
         workflow::submit_prompt::PromptAssemblyTrace,
     },
 };
@@ -265,7 +265,7 @@ pub(crate) fn source_from_prompt_trace(trace: &PromptAssemblyTrace) -> ContextEv
             raw_estimated_input_units: trace.current_estimated_input_units,
             effective_estimated_input_units: trace.current_estimated_input_units,
             pressure_state,
-            degraded_reason: None,
+            degraded_reason: envelope.and_then(|value| value.degraded_reason),
             final_guard: FinalGuardEvaluation::NotEvaluated,
         }),
         assembly: AssemblyEvidenceSource(AssemblyEvidence {
@@ -335,6 +335,7 @@ pub(crate) fn for_provider_attempt(
     evidence.budget.estimator_revision = planning.raw_estimate.estimator_revision;
     evidence.budget.provider_window_units = planning.envelope.provider_window_units;
     evidence.budget.output_reserve_units = planning.envelope.output_reserve_units;
+    evidence.budget.degraded_reason = planning.envelope.degraded_reason;
     evidence.budget.protocol_overhead_units = planning.envelope.protocol_overhead_units;
     evidence.budget.hard_input_limit_units = planning.envelope.hard_input_limit_units;
     evidence.budget.raw_estimated_input_units = planning.raw_estimate.total_input_units;
@@ -501,6 +502,33 @@ pub(crate) fn final_guard_evidence(
     }
 }
 
+pub(crate) fn blocked_attempt_evidence(
+    state: &str,
+    reason: &str,
+    measured: Option<&RejectedAttemptMeasurement>,
+) -> zen_agent_domain::ContextControlEvidenceWireV2 {
+    let totals = measured.map(|m| {
+        (
+            m.guard.estimated_input_units,
+            m.guard.hard_input_limit_units,
+        )
+    });
+    let mut evidence = final_guard_evidence(state, reason, false, totals);
+    if let (Some(budget), Some(measured)) = (&mut evidence.budget, measured) {
+        let envelope = &measured.envelope;
+        budget.estimator_revision = Some(envelope.estimator_revision);
+        budget.provider_window_units = Some(envelope.provider_window_units);
+        budget.protocol_overhead_units = Some(envelope.protocol_overhead_units);
+        budget.output_reserve_units = Some(envelope.output_reserve_units);
+        budget.degraded_reason = envelope
+            .degraded_reason
+            .map(|r| r.canonical_name().to_owned());
+        budget.raw_estimated_input_units = Some(measured.raw_input_units);
+        budget.record_output_limit(measured.output_limit);
+    }
+    evidence
+}
+
 pub(crate) fn project_for_provider_attempt(
     base: Option<&ContextControlEvidenceV2>,
     route: &ModelRouteDescriptor,
@@ -514,8 +542,19 @@ pub(crate) fn project_for_provider_attempt(
             degraded_reason: None,
         };
     };
-    match for_provider_attempt(base, route, planning, calibration, configured_mode) {
-        Ok(evidence) => zen_agent_domain::project_context_evidence_outcome(&evidence),
+    let projection = for_provider_attempt(base, route, planning, calibration, configured_mode)
+        .and_then(|value| {
+            zen_agent_domain::ContextControlEvidenceWireV2::try_for_provider_attempt(
+                &value,
+                planning.output_limit(),
+            )
+            .map_err(Into::into)
+        });
+    match projection {
+        Ok(evidence) => zen_agent_domain::ContextEvidenceProjectionOutcome {
+            evidence: Some(evidence),
+            degraded_reason: None,
+        },
         Err(error) => {
             eprintln!("M4 context evidence attempt projection diagnostic: {error:#}");
             zen_agent_domain::ContextEvidenceProjectionOutcome {

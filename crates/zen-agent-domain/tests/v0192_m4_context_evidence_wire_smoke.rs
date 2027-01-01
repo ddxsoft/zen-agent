@@ -179,6 +179,32 @@ fn persisted_wire_is_independent_bounded_and_sanitized() {
         ContextEvidenceProjectionErrorKind::SectionTooLarge
     );
 
+    let mut budget = BudgetEvidenceWire {
+        output_reserve_units: Some(512),
+        ..Default::default()
+    };
+    let old = serde_json::to_value(&budget).unwrap();
+    assert!(old.get("output_reserve_source").is_none());
+    assert!(old.get("output_limit_units").is_none());
+    budget.record_output_limit(Some(128));
+    assert_eq!(budget.output_limit_units, Some(128));
+    assert_eq!(
+        budget.output_reserve_source.as_deref(),
+        Some("minimum_reserve")
+    );
+    budget.output_reserve_source = Some("inconsistent".to_owned());
+    let sanitized = sanitize_and_validate_wire_v2(ContextControlEvidenceWireV2 {
+        schema_revision: 2,
+        budget: Some(budget),
+        ..Default::default()
+    })
+    .unwrap()
+    .budget
+    .unwrap();
+    assert_eq!(sanitized.output_reserve_units, Some(512));
+    assert_eq!(sanitized.output_reserve_source, None);
+    assert_eq!(sanitized.output_limit_units, None);
+
     let partial_evaluation = ContextControlEvidenceWireV2 {
         schema_revision: 2,
         budget: Some(BudgetEvidenceWire {
@@ -413,6 +439,8 @@ fn root_byte_budget_rejects_combined_sections_over_8192_bytes_fail_closed() {
             estimator_revision: Some(1),
             provider_window_units: Some(8000),
             output_reserve_units: Some(1000),
+            output_reserve_source: None,
+            output_limit_units: None,
             protocol_overhead_units: Some(256),
             hard_input_limit_units: Some(6278),
             raw_estimated_input_units: Some(640),

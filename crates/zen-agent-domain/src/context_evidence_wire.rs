@@ -23,22 +23,46 @@ pub struct ContextControlEvidenceWireV2 {
 }
 
 macro_rules! wire_struct {
-    ($name:ident { $($field:ident : $ty:ty),* $(,)? }) => {
+    ($name:ident { $($(#[$attr:meta])* $field:ident : $ty:ty),* $(,)? }) => {
         #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
         #[serde(default)]
-        pub struct $name { $(pub $field: $ty,)* }
+        pub struct $name { $($(#[$attr])* pub $field: $ty,)* }
     };
 }
 
 wire_struct!(BudgetEvidenceWire {
     section_schema_revision: Option<u16>, estimator_revision: Option<u16>,
     provider_window_units: Option<u32>, output_reserve_units: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    output_reserve_source: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    output_limit_units: Option<u32>,
     protocol_overhead_units: Option<u32>, hard_input_limit_units: Option<u32>,
     raw_estimated_input_units: Option<u32>, effective_estimated_input_units: Option<u32>,
     pressure_state: Option<String>, degraded_reason: Option<String>,
     final_guard_evaluation: Option<String>, final_guard_state: Option<String>,
     final_guard_reason: Option<String>, provider_call_allowed: Option<bool>
 });
+
+impl BudgetEvidenceWire {
+    /// Only an actual attempt can distinguish an unknown limit from a known
+    /// cap of the same size. Historical events do not have this information.
+    pub fn record_output_limit(&mut self, limit: Option<u32>) {
+        self.output_limit_units = limit;
+        self.output_reserve_source = self.reserve_basis().map(str::to_owned);
+    }
+
+    fn reserve_basis(&self) -> Option<&'static str> {
+        match (self.output_reserve_units?, self.output_limit_units) {
+            (0, _) | (_, Some(0)) => None,
+            (_, None) => Some("unknown_limit_default"),
+            (reserve, Some(cap)) if reserve > cap => Some("minimum_reserve"),
+            (reserve, Some(cap)) if reserve == cap => Some("effective_limit"),
+            _ => None,
+        }
+    }
+}
+
 wire_struct!(ContextDecisionReasonCountWire { reason: Option<String>, count: Option<u32> });
 wire_struct!(AssemblyEvidenceWire {
     section_schema_revision: Option<u16>, request_source: Option<String>,
@@ -467,6 +491,24 @@ fn truncate_utf8(value: &str, max_bytes: usize) -> (String, bool) {
 pub fn try_project_context_evidence(
     value: &ContextControlEvidenceV2,
 ) -> Result<ContextControlEvidenceWireV2, ContextEvidenceProjectionError> {
+    project_with_budget(value, project_budget_wire(&value.budget))
+}
+
+impl ContextControlEvidenceWireV2 {
+    pub fn try_for_provider_attempt(
+        value: &ContextControlEvidenceV2,
+        limit: Option<u32>,
+    ) -> Result<Self, ContextEvidenceProjectionError> {
+        let mut budget = project_budget_wire(&value.budget);
+        budget.record_output_limit(limit);
+        project_with_budget(value, budget)
+    }
+}
+
+fn project_with_budget(
+    value: &ContextControlEvidenceV2,
+    budget: BudgetEvidenceWire,
+) -> Result<ContextControlEvidenceWireV2, ContextEvidenceProjectionError> {
     if value.schema_revision != CONTEXT_CONTROL_EVIDENCE_SCHEMA_REVISION {
         return Err(InvalidRevision.into());
     }
@@ -475,7 +517,7 @@ pub fn try_project_context_evidence(
         .map_err(|_| ContextEvidenceProjectionError::from(InvalidRange))?;
     let wire = ContextControlEvidenceWireV2 {
         schema_revision: value.schema_revision,
-        budget: Some(project_budget_wire(&value.budget)),
+        budget: Some(budget),
         assembly: Some(project_assembly_wire(&value.assembly)),
         reduction: Some(project_reduction_wire(&value.reduction)),
         frontier: Some(project_frontier_wire(&value.frontier)),
@@ -511,6 +553,8 @@ fn project_budget_wire(budget: &crate::BudgetEvidence) -> BudgetEvidenceWire {
         estimator_revision: Some(budget.estimator_revision),
         provider_window_units: Some(budget.provider_window_units),
         output_reserve_units: Some(budget.output_reserve_units),
+        output_reserve_source: None,
+        output_limit_units: None,
         protocol_overhead_units: Some(budget.protocol_overhead_units),
         hard_input_limit_units: Some(budget.hard_input_limit_units),
         raw_estimated_input_units: Some(budget.raw_estimated_input_units),
@@ -807,6 +851,13 @@ pub fn sanitize_and_validate_wire_v2(
     if let Some(section) = &mut value.budget {
         revision!(section);
         sanitize_option(&mut section.pressure_state, false)?;
+        // A missing or inconsistent marker must not create a provider limit.
+        if section.output_reserve_source.is_none()
+            || section.output_reserve_source.as_deref() != section.reserve_basis()
+        {
+            section.output_reserve_source = None;
+            section.output_limit_units = None;
+        }
         sanitize_option(&mut section.degraded_reason, false)?;
         sanitize_option(&mut section.final_guard_evaluation, false)?;
         sanitize_option(&mut section.final_guard_state, false)?;
