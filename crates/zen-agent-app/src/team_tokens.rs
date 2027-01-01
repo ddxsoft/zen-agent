@@ -102,6 +102,18 @@ impl TeamBudgetChatModel {
         }
     }
 
+    fn route_output_cap(&self, fallback: Option<usize>, requested: u32) -> Result<u32> {
+        let cap = requested.min(self.max_output_tokens);
+        ensure!(cap > 0, "team.tokens.invalid_output_cap");
+        let effective = self
+            .model
+            .effective_output_limit(fallback, Some(cap))?
+            .unwrap_or(cap)
+            .min(cap);
+        ensure!(effective > 0, "team.tokens.invalid_output_cap");
+        Ok(effective)
+    }
+
     async fn reserve(
         &self,
         request: &ChatCompletionRequest,
@@ -112,7 +124,6 @@ impl TeamBudgetChatModel {
             .token_owner
             .filter(|u| !u.0.is_nil())
             .context("team.tokens.owner_required")?;
-        ensure!(self.max_output_tokens > 0, "team.tokens.invalid_output_cap");
         ensure!(
             self.model.supports_bounded_attempts(),
             "team.tokens.bounded_provider_required"
@@ -157,12 +168,21 @@ impl TeamBudgetChatModel {
         attempt: &ModelAttemptContext,
         dispatch: &mut ModelDispatch<'_>,
     ) -> Result<UnsentModelReservation> {
-        let cap = dispatch.max_output_tokens.unwrap_or(self.max_output_tokens);
+        let requested = dispatch.max_output_tokens.unwrap_or(self.max_output_tokens);
         ensure!(
-            (1..=self.max_output_tokens).contains(&cap),
+            (1..=self.max_output_tokens).contains(&requested),
             "team.tokens.invalid_output_cap"
         );
+        // The planner has already intersected the route and Team limits.
+        // Direct calls reach the same decision here, before the quota hold.
+        let cap = match dispatch.frozen_output_limit {
+            Some(limit) => limit
+                .filter(|cap| (1..=requested).contains(cap))
+                .context("team.tokens.invalid_output_cap")?,
+            None => self.route_output_cap(attempt.fallback_route_index, requested)?,
+        };
         dispatch.max_output_tokens = Some(cap);
+        dispatch.frozen_output_limit = Some(Some(cap));
         self.reserve(request, attempt, cap).await?;
         let mut unsent = UnsentModelReservation {
             ledger: self.ledger.clone(),
@@ -259,6 +279,15 @@ struct MeteredStream {
 
 #[async_trait]
 impl ChatModelPort for TeamBudgetChatModel {
+    fn effective_output_limit(
+        &self,
+        fallback: Option<usize>,
+        requested: Option<u32>,
+    ) -> Result<Option<u32>> {
+        self.route_output_cap(fallback, requested.unwrap_or(self.max_output_tokens))
+            .map(Some)
+    }
+
     fn supports_bounded_attempts(&self) -> bool {
         self.model.supports_bounded_attempts()
     }
@@ -340,6 +369,20 @@ impl ChatModelPort for TeamBudgetChatModel {
                 Err(error)
             }
         }
+    }
+
+    async fn stream_bounded_attempt(
+        &self,
+        request: ChatCompletionRequest,
+        attempt: &ModelAttemptContext,
+        max_output_tokens: u32,
+    ) -> Result<ChatModelStream> {
+        let dispatch = ModelDispatch {
+            max_output_tokens: Some(max_output_tokens),
+            ..Default::default()
+        };
+        self.stream_attempt_with_dispatch(request, attempt, dispatch)
+            .await
     }
 
     async fn stream_attempt(

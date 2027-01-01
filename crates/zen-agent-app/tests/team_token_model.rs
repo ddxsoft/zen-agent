@@ -17,6 +17,19 @@ struct Provider {
 }
 #[async_trait]
 impl ChatModelPort for Provider {
+    fn effective_output_limit(
+        &self,
+        fallback: Option<usize>,
+        requested: Option<u32>,
+    ) -> Result<Option<u32>> {
+        let limit = match fallback {
+            None => 32,
+            Some(0) => 16,
+            Some(_) => anyhow::bail!("unavailable route"),
+        };
+        Ok(Some(requested.unwrap_or(limit).min(limit)))
+    }
+
     fn supports_bounded_attempts(&self) -> bool {
         true
     }
@@ -95,6 +108,12 @@ fn attempt(owner: Option<UserId>, id: &str) -> ModelAttemptContext {
     attempt.token_owner = owner;
     attempt
 }
+fn request_reservation(output_tokens: u64) -> Result<u64> {
+    let input = request();
+    let bytes = serde_json::to_vec(&(&input.messages, &input.tools))?.len() as u64;
+    Ok(bytes.div_ceil(3) + 16 * (input.messages.len() as u64 + 1) + output_tokens)
+}
+
 fn request() -> ChatCompletionRequest {
     ChatCompletionRequest {
         messages: vec![ModelMessage::user("hello")],
@@ -142,6 +161,23 @@ async fn child_dispatch_guard_runs_after_team_admission_and_can_block_the_send()
     let provider = Arc::new(Provider::default());
     let model = TeamBudgetChatModel::new(provider.clone(), store.clone(), 32);
     let checks = AtomicUsize::new(0);
+
+    let invalid = model
+        .complete_attempt_with_dispatch(
+            request(),
+            &attempt(Some(owner), "invalid-frozen-cap"),
+            ModelDispatch {
+                max_output_tokens: Some(8),
+                frozen_output_limit: Some(Some(32)),
+                ..Default::default()
+            },
+        )
+        .await;
+    assert_eq!(
+        invalid.unwrap_err().to_string(),
+        "team.tokens.invalid_output_cap"
+    );
+    assert_eq!(usage(&store, owner).await?.reserved_tokens, 0);
 
     let denied = model
         .complete_authorized_bounded_attempt(
@@ -214,7 +250,12 @@ async fn dropping_child_authorization_releases_the_unsent_team_reservation() -> 
 async fn model_attempts_settle_once_and_unknown_sends_keep_reservations() -> Result<()> {
     let (store, owner) = fixture().await?;
     let provider = Arc::new(Provider::default());
-    let model = TeamBudgetChatModel::new(provider.clone(), store.clone(), 32);
+    let model = TeamBudgetChatModel::new(provider.clone(), store.clone(), 64);
+    assert_eq!(model.effective_output_limit(None, None)?, Some(32));
+    assert_eq!(model.effective_output_limit(Some(0), None)?, Some(16));
+    assert_eq!(model.effective_output_limit(None, Some(8))?, Some(8));
+    assert!(model.effective_output_limit(Some(1), None).is_err());
+    assert!(model.effective_output_limit(None, Some(0)).is_err());
     let first = attempt(Some(owner), "first");
     model.complete_attempt_with_usage(request(), &first).await?;
     assert!(model
@@ -238,7 +279,7 @@ async fn model_attempts_settle_once_and_unknown_sends_keep_reservations() -> Res
         .complete_attempt_with_usage(request(), &unknown)
         .await?;
     let before_failure = usage(&store, owner).await?.reserved_tokens;
-    assert!(before_failure > 32);
+    assert_eq!(before_failure, request_reservation(32)?);
     provider.mode.store(2, Ordering::SeqCst);
     model
         .complete_attempt_with_usage(request(), &attempt(Some(owner), "failed-send"))
@@ -259,9 +300,9 @@ async fn model_attempts_settle_once_and_unknown_sends_keep_reservations() -> Res
 async fn streaming_usage_settles_final_total_and_drop_keeps_reservation() -> Result<()> {
     let (store, owner) = fixture().await?;
     let provider = Arc::new(Provider::default());
-    let model = TeamBudgetChatModel::new(provider.clone(), store.clone(), 32);
+    let model = TeamBudgetChatModel::new(provider.clone(), store.clone(), 64);
     let mut stream = model
-        .stream_attempt(request(), &attempt(Some(owner), "stream"))
+        .stream_bounded_attempt(request(), &attempt(Some(owner), "stream"), 64)
         .await?;
     while let Some(event) = stream.next().await {
         event?;
@@ -279,7 +320,7 @@ async fn streaming_usage_settles_final_total_and_drop_keeps_reservation() -> Res
         .await?;
     drop(pending);
     let retained = usage(&store, owner).await?.reserved_tokens;
-    assert!(retained > 32);
+    assert_eq!(retained, request_reservation(32)?);
     provider.mode.store(6, Ordering::SeqCst);
     let mut unknown = model
         .stream_attempt(request(), &attempt(Some(owner), "unknown-final-usage"))
