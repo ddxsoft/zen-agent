@@ -43,12 +43,32 @@ pub(crate) fn project_provider_tool_request(
         }
     }
 
+    // A retired tool can have a canonical name equal to a current wire name.
+    // Check both sides of every exchange against the full catalog and history
+    // before the planner uses these names to identify active schemas.
+    let mut history_owners = HashMap::new();
     for message in &mut request.messages {
-        for call in &mut message.tool_calls {
-            call.tool_name = projection.wire_for_history(&call.tool_name);
-        }
-        if let Some(tool_name) = message.tool_name.as_mut() {
-            *tool_name = projection.wire_for_history(tool_name);
+        for name in message
+            .tool_calls
+            .iter_mut()
+            .map(|call| &mut call.tool_name)
+            .chain(&mut message.tool_name)
+        {
+            let wire = projection.wire_for_history(name);
+            let owner = history_owners.entry(wire.clone()).or_insert_with(|| {
+                let resolved = projection.resolve_returned_name(&wire);
+                if resolved.disposition == ToolNameResolutionDisposition::WireExact {
+                    resolved.canonical_or_raw_name
+                } else {
+                    name.clone()
+                }
+            });
+            if owner != name {
+                return Err(anyhow!(
+                    "provider_tool_name_projection_failed: ambiguous history name"
+                ));
+            }
+            *name = wire;
         }
     }
 

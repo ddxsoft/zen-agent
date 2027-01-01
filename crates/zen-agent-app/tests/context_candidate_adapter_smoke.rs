@@ -5,7 +5,8 @@ use async_trait::async_trait;
 use zen_agent_adapters::{CompositeToolRegistry, ToolRegistrySource};
 use zen_agent_app::{
     compose_prompt_sections_contract_for_test, compose_prompt_sections_for_test,
-    prepare_provider_attempt_for_test, ProviderAttemptPreparationTestInput, RuntimeTestBuilder,
+    prepare_provider_attempt_for_test, project_legacy_provider_request_for_test,
+    ProviderAttemptPreparationTestInput, RuntimeTestBuilder,
 };
 use zen_agent_domain::{
     ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult, ContextPlanningRuntimeMode,
@@ -43,6 +44,43 @@ fn shared_section_normalization_preserves_legacy_render_and_metadata_contracts()
 
 const KEPT: &str = "native.fs.list";
 const DROPPED: &str = "native.echo";
+
+#[test]
+fn history_wire_names_cannot_shadow_other_tools() -> Result<()> {
+    let policy = EffectiveToolNamePolicy::ProviderSafeV1;
+    let current = "native.echo";
+    let alias =
+        ToolNameProjectionSnapshot::build(policy, &[current.into()])?.wire_for_history(current);
+    let tool = |name: &str| ToolSpec::native(name, "test", ToolInputSchema::object(vec![]));
+    let exchange = |id: &str, name: &str| {
+        [
+            ModelMessage::assistant_tool_calls(vec![ModelToolCall {
+                tool_call_id: id.into(),
+                tool_name: name.into(),
+                arguments_json: "{}".into(),
+            }]),
+            ModelMessage::tool(id, Some(name.into()), "result"),
+        ]
+    };
+    let project = |messages: &[ModelMessage], tools: &[ToolSpec]| {
+        project_legacy_provider_request_for_test(messages, tools, policy)
+    };
+    let retired = exchange("old", &alias);
+    assert!(project(&retired, &[tool(current)]).is_err());
+    assert!(project(&retired[1..], &[tool(current)]).is_err());
+    let mut history = retired.to_vec();
+    history.extend(exchange("earlier", current));
+    assert!(project(&history, &[]).is_err());
+
+    let both = project(&retired, &[tool(current), tool(&alias)])?;
+    let replay = both.projection.wire_for_history(&alias);
+    assert_ne!(replay, alias);
+    assert_eq!(
+        both.request.messages.last().unwrap().tool_name.as_ref(),
+        Some(&replay)
+    );
+    Ok(())
+}
 
 #[derive(Clone, Default)]
 struct ToolSubsetFixture {
