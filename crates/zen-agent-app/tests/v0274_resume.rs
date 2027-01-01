@@ -17,6 +17,11 @@ async fn a_restored_parent_publishes_one_report_using_only_child_evidence_tools(
 }
 
 #[tokio::test]
+async fn rejected_research_repair_keeps_original_failure() -> Result<()> {
+    run_children(Scenario::ResumeRepairRejected).await
+}
+
+#[tokio::test]
 async fn a_restored_parent_cannot_dispatch_after_a_model_route_change() -> Result<()> {
     run_children(Scenario::ResumeRouteChanged).await
 }

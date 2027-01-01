@@ -20,6 +20,7 @@ use crate::{
         context_planning::{
             candidate::disabled_seed_for_messages, estimator::CharFallbackContextUnitEstimator,
         },
+        workflow::submit_prompt::bind_workspace_budget,
     },
     ZenAgentApp,
 };
@@ -240,8 +241,12 @@ impl RuntimeArchitecture {
         turn: &TurnExecutionContext,
     ) -> Result<SubmitPromptResult> {
         let messages = vec![ModelMessage::user(task.input_text.clone())];
-        let context_planning_seed =
+        let mut context_planning_seed =
             disabled_seed_for_messages(&messages, &CharFallbackContextUnitEstimator);
+        bind_workspace_budget(
+            &mut context_planning_seed,
+            self.options().context_budget_policy_override.as_ref(),
+        );
         ModelTurnLoopService::execute_model_turn_loop(
             self,
             ModelTurnLoopInput {
@@ -256,6 +261,7 @@ impl RuntimeArchitecture {
                 max_model_tool_turns: zen_agent_domain::ResearchBudget::PARENT.model_steps as usize,
                 unknown_or_invisible_reject_count: 0,
                 context_planning_seed,
+                // Resume skips recall. The final guard supplies the measured budget.
                 context_evidence_base: Default::default(),
             },
             &mut Vec::new(),

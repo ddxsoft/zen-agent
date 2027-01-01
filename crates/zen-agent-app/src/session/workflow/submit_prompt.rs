@@ -470,6 +470,24 @@ fn resolve_prompt_pressure_calibration(
     })
 }
 
+/// Assembly may already be clamped to the primary route. Only the workspace
+/// ceiling carries over when a later attempt resolves its own provider window.
+pub(crate) fn bind_workspace_budget(
+    seed: &mut ContextPlanningSeed,
+    workspace: Option<&zen_agent_domain::ContextBudgetPolicyOverride>,
+) {
+    let input = &mut seed.envelope_input;
+    input.policy_max_context_units = workspace.and_then(|policy| policy.max_context_units);
+    if let Some(policy) = workspace {
+        if let Some(warn) = policy.warn_context_percent {
+            input.compaction_trigger_percent = warn;
+        }
+        if let Some(critical) = policy.critical_context_percent {
+            input.hard_limit_percent = critical;
+        }
+    }
+}
+
 fn resolve_prompt_context_policy(
     pressure_input: &PromptPressureInput,
 ) -> ResolvedContextBudgetPolicy {
@@ -974,11 +992,15 @@ fn assemble_replay_messages_with_trace_and_sections(
         trace.degraded_reason = Some("context_budget_envelope_invalid".to_owned());
     }
     apply_submit_prompt_reduction_shadow(&mut trace);
-    let context_planning_seed = seed_from_prompt_sections_and_messages(
+    let mut context_planning_seed = seed_from_prompt_sections_and_messages(
         &composed.rendered_sections,
         &messages,
         &effective_policy,
         &CharFallbackContextUnitEstimator,
+    );
+    bind_workspace_budget(
+        &mut context_planning_seed,
+        pressure_input.workspace_override.as_ref(),
     );
     Ok((messages, trace, composed.snapshots, context_planning_seed))
 }

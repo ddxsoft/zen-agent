@@ -14,6 +14,7 @@ use crate::{
     app::calibration_rollout::{AttemptCalibration, ResolvedAttemptCalibration},
     session::{
         context_planning::preparation::{PreparedProviderAttempt, RejectedAttemptMeasurement},
+        reduction::guard::FinalGuardDecision,
         workflow::submit_prompt::PromptAssemblyTrace,
     },
 };
@@ -507,15 +508,30 @@ pub(crate) fn blocked_attempt_evidence(
     reason: &str,
     measured: Option<&RejectedAttemptMeasurement>,
 ) -> zen_agent_domain::ContextControlEvidenceWireV2 {
-    let totals = measured.map(|m| {
-        (
-            m.guard.estimated_input_units,
-            m.guard.hard_input_limit_units,
-        )
-    });
-    let mut evidence = final_guard_evidence(state, reason, false, totals);
-    if let (Some(budget), Some(measured)) = (&mut evidence.budget, measured) {
-        let envelope = &measured.envelope;
+    let Some(measured) = measured else {
+        return final_guard_evidence(state, reason, false, None);
+    };
+    measured_guard_evidence(
+        measured.guard,
+        &measured.envelope,
+        measured.raw_input_units,
+        measured.output_limit,
+    )
+}
+
+fn measured_guard_evidence(
+    guard: FinalGuardDecision,
+    envelope: &zen_agent_domain::ContextBudgetEnvelope,
+    raw_input_units: u32,
+    output_limit: Option<u32>,
+) -> zen_agent_domain::ContextControlEvidenceWireV2 {
+    let mut evidence = final_guard_evidence(
+        guard.state.canonical_name(),
+        guard.reason.canonical_name(),
+        guard.state == FinalGuardState::Safe,
+        Some((guard.estimated_input_units, guard.hard_input_limit_units)),
+    );
+    if let Some(budget) = &mut evidence.budget {
         budget.estimator_revision = Some(envelope.estimator_revision);
         budget.provider_window_units = Some(envelope.provider_window_units);
         budget.protocol_overhead_units = Some(envelope.protocol_overhead_units);
@@ -523,8 +539,8 @@ pub(crate) fn blocked_attempt_evidence(
         budget.degraded_reason = envelope
             .degraded_reason
             .map(|r| r.canonical_name().to_owned());
-        budget.raw_estimated_input_units = Some(measured.raw_input_units);
-        budget.record_output_limit(measured.output_limit);
+        budget.raw_estimated_input_units = Some(raw_input_units);
+        budget.record_output_limit(output_limit);
     }
     evidence
 }
@@ -537,8 +553,15 @@ pub(crate) fn project_for_provider_attempt(
     configured_mode: zen_agent_domain::CalibrationRolloutMode,
 ) -> zen_agent_domain::ContextEvidenceProjectionOutcome {
     let Some(base) = base else {
+        // A resumed turn may have no assembly or recall trace. Its final
+        // provider request still has an independently measured guard decision.
         return zen_agent_domain::ContextEvidenceProjectionOutcome {
-            evidence: None,
+            evidence: Some(measured_guard_evidence(
+                planning.guard_decision,
+                &planning.envelope,
+                planning.raw_estimate.total_input_units,
+                planning.output_limit(),
+            )),
             degraded_reason: None,
         };
     };

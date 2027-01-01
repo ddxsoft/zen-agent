@@ -527,7 +527,7 @@ impl ModelTurnLoopService {
                             let seed = refresh_seed_for_messages(
                                 &context_planning_seed, &messages, &CharFallbackContextUnitEstimator,
                             );
-                            if let Ok(repaired) = Self::prepare_and_execute_model_completion(
+                            match Self::prepare_and_execute_model_completion(
                                 runtime,
                                 &turn_context,
                                 &session,
@@ -542,11 +542,31 @@ impl ModelTurnLoopService {
                             )
                             .await
                             {
-                                if let ChatCompletionOutcome::FinalAssistantMessage { assistant_message } = repaired.completion.outcome {
-                                    verified = runtime.verify_research_report(
-                                        &session, &executing_task, &turn_context, &assistant_message.content,
-                                    ).await.unwrap_or_else(|| Err(zen_agent_domain::RetrievalError::new("research.state_unavailable")));
+                                Ok(repaired) => {
+                                    if let ChatCompletionOutcome::FinalAssistantMessage {
+                                        assistant_message,
+                                    } = repaired.completion.outcome
+                                    {
+                                        verified = runtime
+                                            .verify_research_report(
+                                                &session,
+                                                &executing_task,
+                                                &turn_context,
+                                                &assistant_message.content,
+                                            )
+                                            .await
+                                            .unwrap_or_else(|| {
+                                                Err(zen_agent_domain::RetrievalError::new(
+                                                    "research.state_unavailable",
+                                                ))
+                                            });
+                                    }
                                 }
+                                // A rejected repair can already have persisted the failed task.
+                                Err(error) if turn_context.has_terminal_winner() => {
+                                    return Err(error)
+                                }
+                                Err(_) => {}
                             }
                         }
                         turn_context.checkpoint()?;

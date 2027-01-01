@@ -40,6 +40,7 @@ pub(super) enum Scenario {
     ParentMetadataOnly,
     ParentDefersMerge,
     ParentResumes,
+    ResumeRepairRejected,
     ResumeRouteChanged,
     ResumeEndpointChanged,
     ForegroundEndpointChanged,
@@ -51,7 +52,14 @@ impl Scenario {
     }
 
     fn parent_defers_merge(self) -> bool {
-        matches!(self, Self::ParentDefersMerge | Self::ParentResumes | Self::ResumeRouteChanged | Self::ResumeEndpointChanged)
+        matches!(
+            self,
+            Self::ParentDefersMerge
+                | Self::ParentResumes
+                | Self::ResumeRepairRejected
+                | Self::ResumeRouteChanged
+                | Self::ResumeEndpointChanged
+        )
     }
 
     fn parent_evidence(self) -> bool {
@@ -64,6 +72,7 @@ struct ParentEvidenceSignal {
     ready: tokio::sync::Notify,
     evidence_id: OnceLock<String>,
     route_changed: AtomicBool,
+    reject_repair: AtomicBool,
 }
 
 #[derive(Clone)]
@@ -169,7 +178,7 @@ impl ChatModelPort for ResearchModel {
         requested: Option<u32>,
     ) -> Result<Option<u32>> {
         Ok(match self.0 {
-            Scenario::Verified => Some(requested.unwrap_or(256).min(256)),
+            Scenario::Verified | Scenario::ParentResumes => Some(requested.unwrap_or(256).min(256)),
             _ => requested,
         })
     }
@@ -181,7 +190,11 @@ impl ChatModelPort for ResearchModel {
         EffectiveToolNamePolicy::ProviderSafeV1
     }
     fn max_context_units(&self) -> Option<u32> {
-        Some(32768)
+        if self.1.reject_repair.load(Ordering::SeqCst) {
+            Some(256)
+        } else {
+            Some(32768)
+        }
     }
     fn model_label(&self) -> String {
         if self.0 == Scenario::ResumeRouteChanged && self.1.route_changed.load(Ordering::SeqCst) {
@@ -222,7 +235,10 @@ impl ChatModelPort for ResearchModel {
             .content
             .starts_with("Parallel research:");
         let outcome = if request.messages[0].content.starts_with("Resume parallel research:") {
-            assert!(self.0 == Scenario::ParentResumes);
+            assert!(matches!(
+                self.0,
+                Scenario::ParentResumes | Scenario::ResumeRepairRejected
+            ));
             assert_eq!(
                 zen_agent_ports::current_model_route_scope().and_then(|scope| scope.profile_id).as_deref(),
                 Some("requested-profile"),
@@ -235,6 +251,11 @@ impl ChatModelPort for ResearchModel {
             expected.sort_unstable();
             assert_eq!(names, expected);
             match outputs.as_slice() {
+                [] if self.0 == Scenario::ResumeRepairRejected => {
+                    // Only the citation repair sees a window too small for the reply.
+                    self.1.reject_repair.store(true, Ordering::SeqCst);
+                    text(json!({}))
+                }
                 [] => {
                     // Outlive the short initial lease. The configured renewal interval is
                     // longer, so a delayed first heartbeat would lose this assignment.
@@ -797,7 +818,14 @@ pub(super) async fn run_children(scenario: Scenario) -> Result<()> {
     let builder = if scenario == Scenario::BlockedHook {
         builder.with_tool_interceptor(Arc::new(BlockChildWeb))
     } else if scenario == Scenario::ParentResumes {
-        builder.with_hook_lifecycle_observer(hook.clone())
+        builder
+            .with_context_budget_policy(zen_agent_domain::ContextBudgetPolicy {
+                max_context_units: Some(24_576),
+                warn_context_percent: 65,
+                critical_context_percent: 85,
+                ..zen_agent_domain::ContextBudgetPolicy::legacy_default()
+            })
+            .with_hook_lifecycle_observer(hook.clone())
     } else {
         builder
     };
@@ -1076,6 +1104,7 @@ pub(super) async fn run_children(scenario: Scenario) -> Result<()> {
                 | Scenario::ParentMetadataOnly
                 | Scenario::ParentDefersMerge
                 | Scenario::ParentResumes
+                | Scenario::ResumeRepairRejected
                 | Scenario::ResumeRouteChanged
                 | Scenario::ForegroundEndpointChanged
                 | Scenario::ResumeEndpointChanged
@@ -1154,11 +1183,51 @@ pub(super) async fn run_children(scenario: Scenario) -> Result<()> {
                 assert_eq!(http.request_count(), 4);
                 return Ok(());
             }
+            if scenario == Scenario::ResumeRepairRejected {
+                let task_id = resume.task_id.0.to_string();
+                let error = app
+                    .execute_research_resume(resume, CancellationToken::new())
+                    .await
+                    .expect_err("a rejected repair cannot publish a report");
+                assert_eq!(error.to_string(), "envelope_invalid");
+                let failed: i64 = sqlx::query_scalar(
+                    "SELECT COUNT(*) FROM runtime_events WHERE event_kind='TaskStateChanged'
+                     AND json_extract(payload_json,'$.task_id')=?
+                     AND json_extract(payload_json,'$.to_state')='FAILED'",
+                )
+                .bind(task_id)
+                .fetch_one(&mut db)
+                .await?;
+                assert_eq!(failed, 1);
+                return Ok(());
+            }
             hook.armed.store(true, Ordering::SeqCst);
             let result = app.execute_research_resume(resume.clone(), CancellationToken::new()).await?;
             assert!(hook.finished.load(Ordering::SeqCst), "completion hook was dropped");
             assert!(result.assistant_text.contains(QUOTE), "{}", result.assistant_text);
             assert!(result.assistant_text.contains("## Sources"));
+            let guards: Vec<String> = sqlx::query_scalar(
+                "SELECT payload_json FROM runtime_events WHERE session_id=?
+                 AND event_kind='ContextFinalGuardEvaluated' AND json_extract(payload_json,'$.task_id')=?",
+            )
+            .bind(&result.session_id)
+            .bind(&result.task_id)
+            .fetch_all(&mut db)
+            .await?;
+            assert!(guards.len() >= 2, "resume includes a tool exchange");
+            for guard in guards {
+                let guard: Value = serde_json::from_str(&guard)?;
+                // Workspace window and percentages apply to every resumed send.
+                assert_eq!(guard["hard_input_limit_units"], 20_326);
+                let evidence = &guard["context_control_evidence_v2"];
+                assert_eq!(evidence["budget"]["output_limit_units"], 256);
+                assert_eq!(evidence["budget"]["output_reserve_units"], 512);
+                assert_eq!(
+                    evidence["budget"]["output_reserve_source"],
+                    "minimum_reserve"
+                );
+                assert!(evidence["recall"].is_null());
+            }
             let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM runtime_events WHERE session_id=?
                 AND event_kind='AssistantTurnCompleted' AND json_extract(payload_json,'$.task_id')=?")
                 .bind(&result.session_id).bind(&result.task_id).fetch_one(&mut db).await?;

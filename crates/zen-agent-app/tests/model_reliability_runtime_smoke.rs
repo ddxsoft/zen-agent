@@ -1260,6 +1260,8 @@ async fn compacted_fallback_reprojects_only_retained_tools_and_history() -> Resu
     let guard: zen_agent_domain::ContextFinalGuardEvaluatedPayload =
         serde_json::from_str(&guard.payload_json)?;
     assert_eq!(guard.model, "fallback-model-0");
+    // The primary's 8,000-unit window is not a workspace limit.
+    assert_eq!(guard.hard_input_limit_units, 8_078);
     assert_eq!(
         guard.estimated_input_units,
         zen_agent_app::estimate_request_units_for_test(fallback, 128).total_input_units
