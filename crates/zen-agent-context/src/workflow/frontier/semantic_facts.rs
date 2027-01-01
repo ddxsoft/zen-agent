@@ -382,10 +382,7 @@ fn project_event(
                 // Long arbitrary conversation is not a durable fact. Explicit
                 // constraints/decisions are never clipped: fold's hard limits
                 // reject an oversized candidate and keep the original history.
-                let lower = text.to_ascii_lowercase();
-                let explicit_goal = ["current_task_goal", "goal:", "goal：", "目标:", "目标："]
-                    .iter()
-                    .any(|marker| lower.contains(marker));
+                let explicit_goal = is_explicit_goal(text);
                 if explicit_goal && super::fold::contains_secret_like(text) {
                     return Err(SemanticFactProjectionError::UnsafeConstraint);
                 }
@@ -675,10 +672,32 @@ pub fn transcript_has_constraint(messages: &[zen_agent_domain::ModelMessage]) ->
         .iter()
         .take(messages.len().saturating_sub(1))
         .filter(|message| message.role == zen_agent_domain::ModelMessageRole::User)
-        .any(|message| is_constraint_quote(&message.content))
+        .any(|message| is_protected_instruction(&message.content))
 }
 
-pub(crate) fn is_constraint_quote(text: &str) -> bool {
+fn is_explicit_goal(text: &str) -> bool {
+    text.lines().any(|line| {
+        let label = line
+            .trim_start()
+            .trim_start_matches("- ")
+            .trim_start_matches("user: ");
+        label
+            .split_once([':', '：', '='])
+            .is_some_and(|(key, value)| {
+                !value.trim().is_empty()
+                    && matches!(
+                        key.trim().to_ascii_lowercase().as_str(),
+                        "current_task_goal" | "goal" | "目标" | "当前目标"
+                    )
+            })
+    })
+}
+
+pub(crate) fn is_protected_instruction(text: &str) -> bool {
+    is_constraint_quote(text) || is_explicit_goal(text)
+}
+
+fn is_constraint_quote(text: &str) -> bool {
     let lower = text
         .split_whitespace()
         .collect::<Vec<_>>()

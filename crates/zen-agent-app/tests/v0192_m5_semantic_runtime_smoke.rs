@@ -604,3 +604,86 @@ fn temp_database_url(name: &str) -> String {
     ));
     format!("sqlite://{}", path.to_string_lossy().replace('\\', "/"))
 }
+
+#[tokio::test]
+async fn review_budget_retries_the_deterministic_frontier_before_dispatch() -> Result<()> {
+    use zen_agent_domain::{ContextFinalGuardEvaluatedPayload, ContextReductionPolicy};
+    use zen_agent_ports::ContextProjectionStorePort;
+    let mut padding = 0;
+    for semantic in [false, true] {
+        let url = temp_database_url("budget-between");
+        let calls = Arc::new(AtomicUsize::new(0));
+        let app = RuntimeTestBuilder::sqlite()
+            .with_database_url(url.clone())
+            .with_context_budget_policy(ContextBudgetPolicy {
+                max_context_units: Some(16000),
+                ..Default::default()
+            })
+            .with_context_reduction_policy(ContextReductionPolicy {
+                global_context_planner_enabled: false,
+                global_context_planner_shadow_enabled: false,
+                composable_reduction_pipeline_enabled: false,
+                ..Default::default()
+            })
+            .with_frontier_release_default(FrontierRuntimeMode::Bounded)
+            .with_semantic_fold_runtime_config(config("default", !semantic))
+            .with_semantic_renderer(Arc::new(RecordingRenderer {
+                calls: calls.clone(),
+                outcome: Outcome::Safe,
+            }))
+            .build_memory_aware()
+            .await?;
+        let session = app.session().start_session().await?.session_id;
+        seed_long_history(&url, &session, 14).await?;
+        let sid = zen_agent_domain::SessionId(Uuid::parse_str(&session)?);
+        let store = SqliteRuntimeStateStore::connect(&url).await?;
+        let current = format!("current-user{}", "x".repeat(padding));
+        let result = app
+            .session()
+            .submit_prompt(session.clone(), current.clone())
+            .await;
+        assert_eq!(calls.load(Ordering::SeqCst), usize::from(semantic));
+        let events = app.session().list_runtime_events_after(session, 0).await?;
+        let guard: ContextFinalGuardEvaluatedPayload = serde_json::from_str(
+            &events
+                .iter()
+                .rev()
+                .find(|e| e.event_kind == "ContextFinalGuardEvaluated")
+                .unwrap()
+                .payload_json,
+        )?;
+        assert!(
+            guard.provider_call_allowed,
+            "deterministic candidate was skipped ({semantic})"
+        );
+        assert_eq!(result?.task_lifecycle_state, "COMPLETED");
+        let record = store
+            .get_latest_session_projection(&sid)
+            .await?
+            .expect("deterministic CAS");
+        assert!(!record
+            .compressed_transcript
+            .contains("semantic_fold_summary.v1"));
+        assert!(app
+            .captured_messages_for_test()
+            .iter()
+            .any(|m| m.content.contains(&record.compressed_transcript)));
+        assert!(app
+            .captured_messages_for_test()
+            .iter()
+            .any(|m| m.content == current));
+        let frontier = guard.context_control_evidence_v2.unwrap().frontier.unwrap();
+        assert_eq!(frontier.cas_count, Some(1));
+        let margin = guard.hard_input_limit_units - guard.estimated_input_units;
+        if semantic {
+            assert!(margin < 20);
+            let fold = frontier.semantic_fold.unwrap();
+            assert_eq!(fold.attempt_state.as_deref(), Some("fell_back"));
+            assert_eq!(fold.fallback_reason.as_deref(), Some("final_guard_blocked"));
+        } else {
+            // Leave less than the cost of even one extra V1 citation.
+            padding = (margin - 8) as usize * 4;
+        }
+    }
+    Ok(())
+}

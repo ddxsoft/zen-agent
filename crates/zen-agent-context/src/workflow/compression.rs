@@ -700,6 +700,18 @@ mod tests {
     use super::*;
     use zen_agent_domain::RuntimeEventId;
 
+    #[test]
+    fn review_budget_retry_keeps_explicit_goals_without_pinning_generic_dialogue() {
+        let messages = [
+            ModelMessage::user(format!("current_task_goal: {}", "x".repeat(500))),
+            ModelMessage::assistant("prior answer"),
+            ModelMessage::user(format!("Example of a goal: {}", "y".repeat(500))),
+            ModelMessage::assistant("other answer"),
+            ModelMessage::user("current"),
+        ];
+        assert_eq!(reactive_retry_removals(&messages), vec![2..4]);
+    }
+
     fn summarizer_request_for_test() -> CompactionSummarizerRequest {
         CompactionSummarizerRequest {
             layer: zen_agent_domain::CompressionLayer::Microcompact,

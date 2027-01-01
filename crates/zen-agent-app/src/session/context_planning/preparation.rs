@@ -628,7 +628,7 @@ fn refresh_plan_measurement(
 /// Keep the route envelope immutable. A retry spends only the previous
 /// selection's units, reduced by the measured excess down to its required floor.
 #[derive(Default)]
-struct LocalReplans {
+pub(crate) struct LocalReplans {
     passes: u8,
     previous: Option<(usize, u32)>,
 }
@@ -795,6 +795,17 @@ pub(crate) async fn prepare_provider_attempt(
     input: ProviderAttemptPreparationInput<'_>,
     reduction: &dyn ProviderAttemptReductionPort,
 ) -> Result<PreparedProviderAttempt> {
+    prepare_with_replans(input, reduction, &mut LocalReplans::default()).await
+}
+
+pub(crate) async fn prepare_with_replans(
+    input: ProviderAttemptPreparationInput<'_>,
+    reduction: &dyn ProviderAttemptReductionPort,
+    replans: &mut LocalReplans,
+) -> Result<PreparedProviderAttempt> {
+    // The two tightening passes are shared by all variants of a dispatch.
+    // Monotonic progress is local to one candidate set.
+    replans.previous = None;
     // No approved model-specific tokenizer is registered. Shadow calibration
     // only records a comparison and cannot affect selection or the guard.
     let raw_estimator = CharFallbackContextUnitEstimator;
@@ -931,7 +942,6 @@ pub(crate) async fn prepare_provider_attempt(
     };
     let (remaining_reducible_stage_count, degraded_stage_count) =
         stage_counts.unwrap_or_else(|| reduction.stage_counts());
-    let mut replans = LocalReplans::default();
     loop {
         let removed = check_tool_exchanges(&mut projected.request.messages, input.active_turn)?;
         if live_repair.is_some_and(|live| !projected.request.messages.ends_with(live)) {

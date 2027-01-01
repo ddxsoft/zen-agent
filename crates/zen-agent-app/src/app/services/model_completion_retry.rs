@@ -30,7 +30,7 @@ use crate::session::{
         candidate::ContextPlanningSeed,
         estimator::{CharFallbackContextUnitEstimator, ContextUnitEstimator},
         preparation::{
-            prepare_provider_attempt, ActiveTurn, PreparedProviderAttempt,
+            prepare_provider_attempt, prepare_with_replans, ActiveTurn, LocalReplans, PreparedProviderAttempt,
             ProviderAttemptPreparationError, ProviderAttemptPreparationInput,
         },
     },
@@ -420,12 +420,14 @@ impl ModelCompletionReliabilityService {
                 // The trace budget lacks route-specific output, protocol,
                 // tool names, schemas and calibration. Only the actual prepared
                 // request can authorize a durable frontier replacement.
-                if let Some(pending) = input.context_evidence_base.pending_frontier.take() {
-                    if pending.committed.get().is_none() {
+                let pending = input.context_evidence_base.pending_frontier.take();
+                let mut replans = LocalReplans::default();
+                if let Some(pending) = pending.as_ref().filter(|p| p.resolution.get().is_none()) {
+                    for (index, choice) in pending.choices.iter().enumerate() {
                         let mut messages = input.messages.clone();
                         let mut seed = input.context_planning_seed.clone();
-                        pending.apply(&mut messages, &mut seed)?;
-                        let proposed = Box::pin(prepare_provider_attempt(
+                        pending.apply(choice, &mut messages, &mut seed)?;
+                        let proposed = Box::pin(prepare_with_replans(
                             ProviderAttemptPreparationInput {
                                 active_turn: input.active_turn,
                                 research_prompt,
@@ -440,48 +442,69 @@ impl ModelCompletionReliabilityService {
                                 calibration: calibration.attempt,
                             },
                             &input.context_evidence_base.reduction,
+                            &mut replans,
                         ))
                         .await;
-                        if let Ok(prepared) = proposed {
-                            if prepared.guard_decision.state == FinalGuardState::Safe {
+                        let control = &mut input.context_evidence_base.control;
+                        let reason = match proposed {
+                            Ok(prepared) if prepared.guard_decision.state == FinalGuardState::Safe
+                                && pending.preserves_tail(choice, &prepared.request, &prepared.tool_name_projection) => {
                                 input.turn_context.checkpoint()?;
                                 let committed = Box::pin(pending.commit(
-                                    runtime.attempt_projection_store(),
-                                    input.context_evidence_base.control.as_mut(),
-                                    &prepared.request,
-                                    &prepared.tool_name_projection,
-                                ))
-                                .await?;
-                                if committed {
-                                    let _ = pending.committed.set(true);
-                                    input.messages = messages;
-                                    input.context_planning_seed = seed;
-                                    return Ok((prepared, calibration));
+                                    choice, runtime.attempt_projection_store(), control.as_mut(),
+                                )).await?;
+                                if !committed {
+                                    // A stale CAS invalidates both variants.
+                                    break;
                                 }
+                                let _ = pending.resolution.set((Some(index), control.as_ref().map(|c| c.frontier.clone())));
+                                input.messages = messages;
+                                input.context_planning_seed = seed;
+                                return Ok((prepared, calibration));
+                            }
+                            Err(error) if matches!(error.downcast_ref::<ProviderAttemptPreparationError>(),
+                                Some(ProviderAttemptPreparationError::FinalGuard {..}
+                                    | ProviderAttemptPreparationError::RequiredSkillOverBudget
+                                    | ProviderAttemptPreparationError::RequiredKnowledgeOverBudget
+                                    | ProviderAttemptPreparationError::Envelope
+                                    | ProviderAttemptPreparationError::Planning(_))) =>
+                                zen_agent_domain::SemanticFoldFallbackReason::FinalGuardBlocked,
+                            _ => zen_agent_domain::SemanticFoldFallbackReason::CandidateInvalid,
+                        };
+                        if index + 1 < pending.choices.len() {
+                            if let Some(zen_agent_domain::SemanticFoldEvaluation::Evaluated {
+                                attempt_state, fallback_reason, summary_bytes, summary_units, ..
+                            }) = control.as_mut().map(|c| &mut c.frontier.semantic_fold) {
+                                *attempt_state = zen_agent_domain::SemanticFoldAttemptState::FellBack;
+                                *fallback_reason = Some(reason);
+                                *summary_bytes = None;
+                                *summary_units = None;
                             }
                         }
-                        let _ = pending.committed.set(false);
                     }
+                    let _ = pending.resolution.set((None, input.context_evidence_base.control.as_ref().map(|c| c.frontier.clone())));
                 }
                 // CAS failure or a non-fitting proposal leaves the original
                 // input and seed intact. Always remeasure before dispatch.
-                let prepared = prepare_provider_attempt(
-                    ProviderAttemptPreparationInput {
-                        active_turn: input.active_turn,
-                        research_prompt,
-                        seed: &input.context_planning_seed,
-                        legacy_messages: &input.messages,
-                        canonical_tools: &input.tools,
-                        route: &route,
-                        output_limit,
-                        tool_name_policy,
-                        mode: input.context_planning_seed.mode,
-                        pipeline_enabled: input.context_planning_seed.pipeline_enabled,
-                        calibration: calibration.attempt,
-                    },
-                    &input.context_evidence_base.reduction,
-                )
-                .await?;
+                let original = ProviderAttemptPreparationInput {
+                    active_turn: input.active_turn,
+                    research_prompt,
+                    seed: &input.context_planning_seed,
+                    legacy_messages: &input.messages,
+                    canonical_tools: &input.tools,
+                    route: &route,
+                    output_limit,
+                    tool_name_policy,
+                    mode: input.context_planning_seed.mode,
+                    pipeline_enabled: input.context_planning_seed.pipeline_enabled,
+                    calibration: calibration.attempt,
+                };
+                let reduction = &input.context_evidence_base.reduction;
+                let prepared = if pending.is_some() {
+                    Box::pin(prepare_with_replans(original, reduction, &mut replans)).await?
+                } else {
+                    prepare_provider_attempt(original, reduction).await?
+                };
                 Ok::<_, anyhow::Error>((prepared, calibration))
             }
             .await;

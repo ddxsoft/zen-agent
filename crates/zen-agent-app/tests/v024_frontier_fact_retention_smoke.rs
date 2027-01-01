@@ -456,10 +456,12 @@ fn rejected_constraint_exhausts_a_tiny_budget_without_advancing_replay() -> Resu
 #[test]
 fn transcript_summarizer_cannot_bypass_a_rejected_constraint() -> Result<()> {
     in_runtime(|| async {
-        const CONTROL: &str = "current_task_goal: maintain the synthetic fixture";
+        const CONTROL: &str = "completed_steps: maintain the synthetic fixture";
         const SENSITIVE: &str = "current_task_goal: never log token = PRIVATE_SENTINEL";
         for (input, deterministic) in [
             (CONTROL, false),
+            ("current_task_goal: preserve the original target", false),
+            ("current_task_goal: preserve the original target", true),
             ("only change task-runner.rs", false),
             (SENSITIVE, false),
             ("不要在日志中输出 password", true),
@@ -1460,6 +1462,65 @@ fn fold_preserves_authorized_facts() -> Result<()> {
         assert_eq!(unauthorized_refs, 0);
         assert!(store.get_latest_session_projection(&sid).await?.as_ref() == Some(&next));
         assert!(store.get_latest_compaction_checkpoint(&sid).await? == checkpoint);
+        Ok(())
+    })
+}
+
+#[test]
+fn review_budget_refused_first_fold_keeps_the_explicit_goal() -> Result<()> {
+    in_runtime(|| async {
+        let goal = format!("current_task_goal: {} complete-goal", "x".repeat(14_000));
+        let (dir, store) = constraint_store().await?;
+        let model = CaptureModel::with_padding(12_000);
+        let app = constraint_scene(
+            dir.path(),
+            store.clone(),
+            model.clone(),
+            16_000,
+            Default::default(),
+        )
+        .await?;
+        let sid = SessionId(uuid::Uuid::parse_str(
+            &app.session().start_session().await?.session_id,
+        )?);
+        submit_completed(&app, &sid, &goal).await?;
+        drop(app);
+        let app = constraint_scene(
+            dir.path(),
+            store.clone(),
+            model.clone(),
+            2600,
+            Default::default(),
+        )
+        .await?;
+        let result = app
+            .session()
+            .submit_prompt(sid.0.to_string(), RECENT.into())
+            .await;
+        assert!(
+            !result.is_ok_and(|turn| turn.task_lifecycle_state == "COMPLETED"),
+            "planned replay dropped the goal"
+        );
+        assert_eq!(model.raw_requests.lock().unwrap().len(), 1);
+        assert!(store.get_latest_session_projection(&sid).await?.is_none());
+        assert!(store
+            .get_latest_compaction_checkpoint(&sid)
+            .await?
+            .is_none());
+        let events = app
+            .session()
+            .list_runtime_events_after(sid.0.to_string(), 0)
+            .await?;
+        let guard: zen_agent_domain::ContextFinalGuardEvaluatedPayload = serde_json::from_str(
+            &events
+                .iter()
+                .rev()
+                .find(|e| e.event_kind == "ContextFinalGuardEvaluated")
+                .unwrap()
+                .payload_json,
+        )?;
+        assert_eq!(guard.state, "context_exhausted");
+        assert!(!guard.provider_call_allowed);
         Ok(())
     })
 }

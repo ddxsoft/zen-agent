@@ -506,8 +506,19 @@ impl ModelTurnLoopService {
                 )
             };
             if let Some(pending) = context_evidence_base.pending_frontier.take() {
-                if pending.committed.get() == Some(&true) {
-                    pending.apply(&mut messages, &mut context_planning_seed)?;
+                if let Some((selected, frontier)) = pending.resolution.get() {
+                    if let Some(index) = selected {
+                        pending.apply(
+                            &pending.choices[*index],
+                            &mut messages,
+                            &mut context_planning_seed,
+                        )?;
+                    }
+                    if let (Some(control), Some(frontier)) =
+                        (&mut context_evidence_base.control, frontier)
+                    {
+                        control.frontier.clone_from(frontier);
+                    }
                 }
             }
             let visible_tool_names = Some(tool_name_projection.callable_canonical_names());

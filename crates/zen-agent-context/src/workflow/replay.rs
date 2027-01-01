@@ -772,7 +772,7 @@ where
                     || ["\n- assistant: ", "\n- tool: ", "\n- user: "]
                         .iter()
                         .any(|label| item.text.contains(label)))
-                && super::frontier::is_constraint_quote(&item.text)
+                && super::frontier::is_protected_instruction(&item.text)
         }) {
         zen_agent_core::ContextCompressionDecision {
             compressed_block: None,

@@ -427,7 +427,7 @@ pub(crate) fn candidates_from_messages(
                 // A fold may also fail for size or coverage. Keep every explicit
                 // instruction intact while allowing unrelated history to trim.
                 let constraint = message.role == ModelMessageRole::User
-                    && crate::workflow::frontier::is_constraint_quote(&message.content);
+                    && crate::workflow::frontier::is_protected_instruction(&message.content);
                 (
                     ContextSectionPriority::Low,
                     constraint,
