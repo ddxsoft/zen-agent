@@ -3130,7 +3130,7 @@ mod provider_accounting {
     struct Model {
         cap: AtomicU32,
         output_limit: Option<u32>,
-        limit_queries: AtomicU32,
+        limit_queries: Mutex<Vec<Option<u32>>>,
         window: Option<u32>,
         model: Option<&'static str>,
         answer: Option<&'static str>,
@@ -3144,7 +3144,7 @@ mod provider_accounting {
             requested: Option<u32>,
         ) -> Result<Option<u32>> {
             assert!(fallback.is_none());
-            self.limit_queries.fetch_add(1, Ordering::SeqCst);
+            self.limit_queries.lock().unwrap().push(requested);
             Ok(requested.into_iter().chain(self.output_limit).min())
         }
 
@@ -3281,7 +3281,13 @@ mod provider_accounting {
             )
             .await;
             let attempt = store.get_latest_llm_compaction_attempt(&id).await?;
-            assert_eq!(provider.limit_queries.load(Ordering::SeqCst), 1);
+            // Only an admitted send confirms the frozen 16 after planning with 32.
+            let expected: &[Option<u32>] = if provider.cap.load(Ordering::SeqCst) == 0 {
+                &[Some(32)]
+            } else {
+                &[Some(32), Some(16)]
+            };
+            assert_eq!(*provider.limit_queries.lock().unwrap(), expected);
             evidence.push((
                 output.is_ok(),
                 provider.cap.load(Ordering::SeqCst),

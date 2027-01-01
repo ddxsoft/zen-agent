@@ -1249,10 +1249,9 @@ async fn fallback_selects_a_request_scoped_route_without_mutating_primary_metada
     assert_eq!(observed.len(), 4);
     assert_eq!(observed[3].fallback_route_index, Some(0));
     assert_eq!(observed[3].route.route_id, "fallback-0");
-    assert_eq!(
-        *model.limit_queries.lock().unwrap(),
-        [None, None, None, Some(0)]
-    );
+    // Plan once, then confirm the same route after admission on every send.
+    let queries = [None, None, None, Some(0)].map(|route| [route, route]);
+    assert_eq!(*model.limit_queries.lock().unwrap(), queries.as_flattened());
     let events = service
         .session()
         .list_runtime_events_after(started.session_id, 0)
