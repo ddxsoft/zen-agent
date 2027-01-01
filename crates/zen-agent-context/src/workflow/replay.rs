@@ -47,6 +47,12 @@ pub struct SessionPromptContext {
     pub compression_reason: Option<String>,
 }
 
+// The section budget recognizes this framing in every runtime mode. The
+// persisted value itself remains canonical V1 JSON without the prefix.
+fn render_frontier_block(encoded: &str) -> String {
+    format!("ZEN_AGENT_DETERMINISTIC_FRONTIER_V1\n{encoded}")
+}
+
 pub async fn prepare_bounded_submit_frontier(
     mode: FrontierRuntimeMode,
     session_id: &SessionId,
@@ -320,10 +326,7 @@ async fn load_frozen_prompt_context(
                         *source_event_count,
                     ),
                     ReplayProjectionPayload::DeterministicFrontierJson(payload) => (
-                        format!(
-                            "ZEN_AGENT_DETERMINISTIC_FRONTIER_V1\n{}",
-                            serde_json::to_string(payload)?
-                        ),
+                        render_frontier_block(&serde_json::to_string(payload)?),
                         payload.source_first_sequence_no,
                         payload.source_event_count,
                     ),
@@ -721,7 +724,8 @@ where
                     .unwrap_or(projection.through_sequence_no),
             };
 
-            let checkpoint = if projection.compression_reason == "deterministic_frontier_v1" {
+            let frontier = projection.compression_reason == "deterministic_frontier_v1";
+            let checkpoint = if frontier {
                 if !super::replay_projection::projection_is_readable(
                     &projection,
                     latest_sequence_no,
@@ -748,7 +752,11 @@ where
             return Ok(SessionPromptContext {
                 frontier_policy: None,
                 frontier_invocation: None,
-                compressed_block: Some(projection.compressed_transcript),
+                compressed_block: Some(if frontier {
+                    render_frontier_block(&projection.compressed_transcript)
+                } else {
+                    projection.compressed_transcript
+                }),
                 checkpoint_block: checkpoint.as_ref().map(render_checkpoint_block),
                 checkpoint_layer: checkpoint
                     .as_ref()

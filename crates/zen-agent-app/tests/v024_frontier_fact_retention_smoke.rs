@@ -618,6 +618,87 @@ fn compression_budget(bytes: Option<usize>, units: Option<u32>) -> ContextBudget
 }
 
 #[test]
+fn rollback_preserves_validated_frontier_under_section_caps() -> Result<()> {
+    in_runtime(|| async {
+        let rule = "only change task-runner.rs";
+        for (mode, cap) in [
+            (Mode::Legacy, Some(32)),
+            (Mode::Shadow, Some(32)),
+            (Mode::LegacyPlanned, Some(32)),
+            (Mode::LegacyPlanned, None),
+        ] {
+            let (dir, store) = constraint_store().await?;
+            let writer = constraint_scene(
+                dir.path(),
+                store.clone(),
+                CaptureModel::with_padding(12_000),
+                9_000,
+                Default::default(),
+            )
+            .await?;
+            let session = writer.session().start_session().await?;
+            let sid = SessionId(uuid::Uuid::parse_str(&session.session_id)?);
+            submit_completed(&writer, &sid, rule).await?;
+            submit_completed(&writer, &sid, "continue the review").await?;
+            let projection = store.get_latest_session_projection(&sid).await?.unwrap();
+            let checkpoint = store.get_latest_compaction_checkpoint(&sid).await?.unwrap();
+            zen_agent_domain::FrontierProjectionPayloadV1::validate_checkpoint(
+                &projection,
+                &checkpoint,
+            )?;
+            assert!(projection.compressed_transcript.contains(rule));
+            drop(writer);
+
+            let model = CaptureModel::default();
+            let reader = build_scene_with_budget(
+                dir.path(),
+                store.clone(),
+                model.clone(),
+                mode,
+                compression_budget(cap, None),
+            )
+            .await?;
+            let result = reader
+                .session()
+                .submit_prompt(session.session_id.clone(), RECENT.into())
+                .await;
+            let tag = format!("{mode:?} cap={cap:?}");
+            if result.is_ok_and(|r| r.task_lifecycle_state == "COMPLETED") {
+                assert_eq!(model.raw_requests.lock().unwrap().len(), 1, "{tag}");
+                assert!(model.last_request_contains(RECENT), "{tag} current");
+                assert!(
+                    model.last_request_contains(&projection.compressed_transcript),
+                    "{tag} discarded a validated projection"
+                );
+            } else {
+                assert!(cap.is_some(), "{tag} rejected ordinary rollback");
+                assert!(model.raw_requests.lock().unwrap().is_empty(), "{tag}");
+                let events = reader
+                    .session()
+                    .list_runtime_events_after(session.session_id, 0)
+                    .await?;
+                let guard: zen_agent_domain::ContextFinalGuardEvaluatedPayload =
+                    serde_json::from_str(
+                        &events
+                            .iter()
+                            .rev()
+                            .find(|e| e.event_kind == "ContextFinalGuardEvaluated")
+                            .unwrap()
+                            .payload_json,
+                    )?;
+                assert!(
+                    guard.state == "context_exhausted" && !guard.provider_call_allowed,
+                    "{tag}"
+                );
+            }
+            assert!(store.get_latest_session_projection(&sid).await? == Some(projection));
+            assert!(store.get_latest_compaction_checkpoint(&sid).await? == Some(checkpoint));
+        }
+        Ok(())
+    })
+}
+
+#[test]
 fn planned_legacy_projection_caps_exhaust_context_before_provider_dispatch() -> Result<()> {
     in_runtime(|| async {
         let mut unguarded = Vec::new();
@@ -1649,14 +1730,19 @@ fn long_turns_survive_fold_and_restart() -> Result<()> {
     in_runtime(|| async {
         for turns in [10, 50, 100] {
             for max in [9000, 12000] {
-                long_session(turns, max).await?;
+                long_session(turns, max, None).await?;
             }
         }
         Ok(())
     })
 }
 
-async fn long_session(turns: usize, max: u32) -> Result<()> {
+#[test]
+fn correcting_a_rule_keeps_its_sibling_goal_after_restart() -> Result<()> {
+    in_runtime(|| async { long_session(10, 12000, Some("目标：复核附录")).await })
+}
+
+async fn long_session(turns: usize, max: u32, sibling_goal: Option<&str>) -> Result<()> {
     use zen_agent_domain::{FrontierProjectionPayloadV1, ToolCallCompletedPayload};
     use zen_agent_ports::{ExpectedFrontier, FrontierCommitCommand, FrontierCommitOutcome};
     let (dir, mut store) = constraint_store().await?;
@@ -1724,7 +1810,10 @@ async fn long_session(turns: usize, max: u32) -> Result<()> {
         seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
         let input = match turn {
             1 => "goal: check report".into(),
-            2 => OLD.into(),
+            2 => match sibling_goal {
+                Some(goal) => format!("{goal}\n{OLD}"),
+                None => OLD.into(),
+            },
             3 => OTHER.into(),
             t if t == mid => format!("correct constraint #{rule_seq}: {NEW}"),
             t if t == mid + 2 => "inspect the missing source".into(),
@@ -1970,6 +2059,9 @@ async fn long_session(turns: usize, max: u32) -> Result<()> {
             if refused {
                 assert!(has("retain the appendix"), "{tag} replay_tail");
             }
+            if let Some(goal) = sibling_goal.filter(|_| turn >= 2) {
+                assert!(has(goal), "{tag} sibling_goal_lost");
+            }
             if turn >= 2 && !has(if turn < mid { OLD } else { NEW }) {
                 lost += 1;
             }
@@ -2013,6 +2105,9 @@ async fn long_session(turns: usize, max: u32) -> Result<()> {
             .all(|s| !model.auxiliary_contains(s)),
         "{tag} disclosure"
     );
+    if let Some(goal) = sibling_goal {
+        assert!(!model.auxiliary_contains(goal), "{tag} goal_disclosure");
+    }
     let (unauthorized, writes) =
         check_long_session_access(&app, &store, &sid, &model, hard_limit, &tag).await?;
     println!("{tag} hard_limit={hard_limit} peak={peak} rollbacks={rollbacks} failed_folded={failed_folded} calls={calls} commits={commits} rejected={rejected} recovered={recovered} conflicts={conflicts} effects={effects} lost={lost} false_completions={false_completions} repeated={} unauthorized={unauthorized} writes={writes}", effects-1);
