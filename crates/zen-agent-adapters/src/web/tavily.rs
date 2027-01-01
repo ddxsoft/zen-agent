@@ -52,17 +52,29 @@ impl WebRetrievalPort for TavilyWebRetrieval {
         self.extract_inner(request, None).await
     }
 
-    async fn search_authorized(&self, request: WebSearchRequest, authorize: WebDispatchAuthorization<'_>) -> Result<WebSearchResult> {
+    async fn search_authorized(
+        &self,
+        request: WebSearchRequest,
+        authorize: WebDispatchAuthorization<'_>,
+    ) -> Result<WebSearchResult> {
         self.search_inner(request, Some(authorize)).await
     }
 
-    async fn extract_authorized(&self, request: WebExtractRequest, authorize: WebDispatchAuthorization<'_>) -> Result<WebExtractResult> {
+    async fn extract_authorized(
+        &self,
+        request: WebExtractRequest,
+        authorize: WebDispatchAuthorization<'_>,
+    ) -> Result<WebExtractResult> {
         self.extract_inner(request, Some(authorize)).await
     }
 }
 
 impl TavilyWebRetrieval {
-    async fn search_inner(&self, request: WebSearchRequest, authorize: Option<WebDispatchAuthorization<'_>>) -> Result<WebSearchResult> {
+    async fn search_inner(
+        &self,
+        request: WebSearchRequest,
+        authorize: Option<WebDispatchAuthorization<'_>>,
+    ) -> Result<WebSearchResult> {
         let input = if authorize.is_some() {
             request.input.normalized_for_delegation()?
         } else {
@@ -83,7 +95,11 @@ impl TavilyWebRetrieval {
             .await?;
         normalize_search_response(&input, response, OffsetDateTime::now_utc(), "tavily")
     }
-    async fn extract_inner(&self, request: WebExtractRequest, authorize: Option<WebDispatchAuthorization<'_>>) -> Result<WebExtractResult> {
+    async fn extract_inner(
+        &self,
+        request: WebExtractRequest,
+        authorize: Option<WebDispatchAuthorization<'_>>,
+    ) -> Result<WebExtractResult> {
         let mut input = request.input.normalized()?;
         if input.extract_depth == ExtractDepth::Advanced
             && !self.transport.config.profile().allow_advanced

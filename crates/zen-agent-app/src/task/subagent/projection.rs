@@ -8,7 +8,10 @@ use zen_agent_domain::{
     ModelMessage, ModelToolCall, SessionRecord, SubagentPreset, SubagentResourceLimit, TaskId,
     TaskRecord, SUBAGENT_READONLY_TOOLS,
 };
-use zen_agent_ports::{CreateDelegatedPlan, DelegatedExecutionLimits, DelegatedPlanReceipt, DelegationParent, ResearchResultEvidenceRequest};
+use zen_agent_ports::{
+    CreateDelegatedPlan, DelegatedExecutionLimits, DelegatedPlanReceipt, DelegationParent,
+    ResearchResultEvidenceRequest,
+};
 
 use crate::{
     app::{
@@ -98,14 +101,19 @@ impl Wait {
 
         if matches!(self.mode, WaitMode::Changes) {
             let after = self.after_cursor.unwrap_or_default();
-            let changes = store.wait_subagents(parent, &self.child_ids, after, hold).await?;
+            let changes = store
+                .wait_subagents(parent, &self.child_ids, after, hold)
+                .await?;
             let next = changes.last().map_or(after, |change| change.cursor);
-            return Ok(json!({"timed_out":changes.is_empty(), "changes":changes, "next_cursor":next}));
+            return Ok(
+                json!({"timed_out":changes.is_empty(), "changes":changes, "next_cursor":next}),
+            );
         }
 
         let ids = &self.child_ids;
         ensure!(
-            self.after_cursor.is_none() && (1..=4).contains(&ids.len())
+            self.after_cursor.is_none()
+                && (1..=4).contains(&ids.len())
                 && ids.iter().enumerate().all(|(i, id)| !ids[..i].contains(id)),
             "subagent.invalid_arguments"
         );
@@ -116,16 +124,23 @@ impl Wait {
             let list = store.list_subagents(parent).await?;
             let mut children = Vec::with_capacity(ids.len());
             for id in ids {
-                let child = list.children.iter().find(|c| &c.child_id == id)
+                let child = list
+                    .children
+                    .iter()
+                    .find(|c| &c.child_id == id)
                     .context("subagent.not_found_or_forbidden")?;
                 children.push(child);
             }
-            let done = children.iter().all(|c| matches!(c.state, Completed | Failed | Canceled | Unknown));
+            let done = children
+                .iter()
+                .all(|c| matches!(c.state, Completed | Failed | Canceled | Unknown));
             let left = deadline.saturating_duration_since(tokio::time::Instant::now());
             if done || left.is_zero() {
                 return Ok(json!({"all_terminal":done, "timed_out":!done, "children":children}));
             }
-            store.wait_subagents(parent, ids, list.next_cursor, left).await?;
+            store
+                .wait_subagents(parent, ids, list.next_cursor, left)
+                .await?;
         }
     }
 }
@@ -179,7 +194,11 @@ fn approved_spawn(
     next_cursor: i64,
     snapshot: Option<&zen_agent_ports::SubagentList>,
 ) -> Value {
-    match snapshot.and_then(|list| list.children.iter().find(|child| &child.child_id == child_id)) {
+    match snapshot.and_then(|list| {
+        list.children
+            .iter()
+            .find(|child| &child.child_id == child_id)
+    }) {
         Some(child) => json!({"child_id":child_id, "state":child.state, "next_cursor":next_cursor}),
         // UNKNOWN is a durable terminal state. A failed poll cannot establish one.
         None => json!({
@@ -217,7 +236,11 @@ impl RuntimeArchitecture {
         ))
     }
 
-    fn subagent_message(task: &TaskRecord, call: ModelToolCall, response: Result<Value>) -> ModelMessage {
+    fn subagent_message(
+        task: &TaskRecord,
+        call: ModelToolCall,
+        response: Result<Value>,
+    ) -> ModelMessage {
         let response = response.unwrap_or_else(|error| {
             let reason = error.to_string();
             if reason.len() <= 64
@@ -252,7 +275,10 @@ impl RuntimeArchitecture {
             "subagent.not_found_or_forbidden"
         );
         let (parent, evidence_parent, preset) = if let Some(lease) = turn.research_resume() {
-            ensure!(crate::task::subagent::resume::resume_tool(&call.tool_name), "subagent.not_found_or_forbidden");
+            ensure!(
+                crate::task::subagent::resume::resume_tool(&call.tool_name),
+                "subagent.not_found_or_forbidden"
+            );
             let key = crate::retrieval::research_run::run_key_for_turn(session, task, Some(turn));
             self.check_research_resume(&key).await?;
             let original = self.research_resume_parent(lease, session).await?;
@@ -264,11 +290,16 @@ impl RuntimeArchitecture {
             };
             (original, recipient, SubagentPreset::WebResearch)
         } else {
-            let parent = self.active_subagent_parent(session, turn).await?
+            let parent = self
+                .active_subagent_parent(session, turn)
+                .await?
                 .filter(|parent| parent.task_id == task.task_id)
                 .context("subagent.not_found_or_forbidden")?;
-            let preset = self.task_graph_store().active_subagent_parent_preset(&parent, OffsetDateTime::now_utc())
-                .await?.context("subagent.not_found_or_forbidden")?;
+            let preset = self
+                .task_graph_store()
+                .active_subagent_parent_preset(&parent, OffsetDateTime::now_utc())
+                .await?
+                .context("subagent.not_found_or_forbidden")?;
             (parent.clone(), parent, preset)
         };
         ensure!(
@@ -277,11 +308,21 @@ impl RuntimeArchitecture {
             "subagent.not_found_or_forbidden"
         );
         let config = &self.options().subagents;
-        let deadline = if preset==SubagentPreset::WebResearch {
+        let deadline = if preset == SubagentPreset::WebResearch {
             task.created_at + time::Duration::minutes(30)
-        } else { task.created_at + time::Duration::seconds(config.child_wall_clock_secs as i64) };
-        ensure!(deadline > OffsetDateTime::now_utc(), "subagent.parent_deadline");
-        Ok(SubagentScope { parent, evidence_parent, preset, deadline })
+        } else {
+            task.created_at + time::Duration::seconds(config.child_wall_clock_secs as i64)
+        };
+        ensure!(
+            deadline > OffsetDateTime::now_utc(),
+            "subagent.parent_deadline"
+        );
+        Ok(SubagentScope {
+            parent,
+            evidence_parent,
+            preset,
+            deadline,
+        })
     }
 
     pub(crate) async fn execute_subagent_spawns(
@@ -298,15 +339,28 @@ impl RuntimeArchitecture {
         for call in calls {
             turn.checkpoint()?;
             let draft = async {
-                ensure!(call.tool_name == "native.agent.spawn", "subagent.not_found_or_forbidden");
-                let scope = self.authorize_subagent_tool(session, task, turn, &call, visible_names).await?;
+                ensure!(
+                    call.tool_name == "native.agent.spawn",
+                    "subagent.not_found_or_forbidden"
+                );
+                let scope = self
+                    .authorize_subagent_tool(session, task, turn, &call, visible_names)
+                    .await?;
                 let input = parse_spawn(&call.arguments_json)?;
                 ensure!(input.preset == scope.preset, "subagent.invalid_preset");
-                let pending = self.begin_spawn(
-                    scope.parent.clone(), scope.deadline, input, &call, turn, visible_names,
-                ).await?;
+                let pending = self
+                    .begin_spawn(
+                        scope.parent.clone(),
+                        scope.deadline,
+                        input,
+                        &call,
+                        turn,
+                        visible_names,
+                    )
+                    .await?;
                 Ok((scope, pending))
-            }.await;
+            }
+            .await;
             drafts.push((call, draft));
         }
         let mut decisions = Vec::with_capacity(drafts.len());
@@ -328,23 +382,30 @@ impl RuntimeArchitecture {
         // Earlier approvals may already be running while later ones await review.
         // Refresh once for this turn, retaining each approval's original cursor.
         let snapshot = if let Some(parent) = approved_parent {
-            let store = self.options().subagent_runs.as_ref().context("subagent.unavailable")?;
+            let store = self
+                .options()
+                .subagent_runs
+                .as_ref()
+                .context("subagent.unavailable")?;
             let list = store.list_subagents(&parent).await;
             turn.checkpoint()?;
             list.ok()
         } else {
             None
         };
-        Ok(decisions.into_iter().map(|(call, decision)| {
-            let response = decision.map(|receipt| {
+        Ok(decisions
+            .into_iter()
+            .map(|(call, decision)| {
+                let response = decision.map(|receipt| {
                 if let Some(child_id) = receipt.child_id {
                     approved_spawn(&child_id, receipt.next_cursor, snapshot.as_ref())
                 } else {
                     json!({"reason_code":receipt.reason_code, "next_cursor":receipt.next_cursor})
                 }
             });
-            Self::subagent_message(task, call, response)
-        }).collect())
+                Self::subagent_message(task, call, response)
+            })
+            .collect())
     }
 
     async fn call_subagent_tool(
@@ -355,9 +416,19 @@ impl RuntimeArchitecture {
         call: &ModelToolCall,
         visible_names: &[String],
     ) -> Result<Value> {
-        let SubagentScope { parent, evidence_parent, deadline, .. } =
-            self.authorize_subagent_tool(session, task, turn, call, visible_names).await?;
-        let store = self.options().subagent_runs.as_ref().context("subagent.unavailable")?;
+        let SubagentScope {
+            parent,
+            evidence_parent,
+            deadline,
+            ..
+        } = self
+            .authorize_subagent_tool(session, task, turn, call, visible_names)
+            .await?;
+        let store = self
+            .options()
+            .subagent_runs
+            .as_ref()
+            .context("subagent.unavailable")?;
         let config = &self.options().subagents;
         let remaining =
             Duration::try_from(deadline - OffsetDateTime::now_utc()).unwrap_or_default();
@@ -373,10 +444,14 @@ impl RuntimeArchitecture {
                 let input: Wait = parse(&call.arguments_json)?;
                 let hold_ms = config.wait_hold_secs * 1000;
                 let timeout = input.timeout_ms.unwrap_or(hold_ms).min(hold_ms);
-                let response = input.execute_until_cancelled(
-                    store.as_ref(), &parent, remaining.min(Duration::from_millis(timeout)),
-                    turn.cancellation_token(),
-                ).await?;
+                let response = input
+                    .execute_until_cancelled(
+                        store.as_ref(),
+                        &parent,
+                        remaining.min(Duration::from_millis(timeout)),
+                        turn.cancellation_token(),
+                    )
+                    .await?;
                 #[cfg(feature = "test-support")]
                 tracing::info!(target: "zen_agent::subagents", event = "subagent.wait.test",
                     parent_id = %parent.task_id.0, arguments = %call.arguments_json,
@@ -396,16 +471,18 @@ impl RuntimeArchitecture {
                 tracing::info!(target: "zen_agent::subagents", event = "subagent.result.projected",
                     parent_id = %parent.task_id.0, child_id = %input.child_id.0, offset = page.offset);
                 if page.result.preset == SubagentPreset::WebResearch {
-                    let evidence = store.project_research_result_evidence(
-                        &evidence_parent,
-                        &input.child_id,
-                        ResearchResultEvidenceRequest {
-                            offset: input.evidence_offset,
-                            limit: input.evidence_limit.unwrap_or(1),
-                            result_tool_call_id: &call.tool_call_id,
-                            now: OffsetDateTime::now_utc(),
-                        },
-                    ).await?;
+                    let evidence = store
+                        .project_research_result_evidence(
+                            &evidence_parent,
+                            &input.child_id,
+                            ResearchResultEvidenceRequest {
+                                offset: input.evidence_offset,
+                                limit: input.evidence_limit.unwrap_or(1),
+                                result_tool_call_id: &call.tool_call_id,
+                                now: OffsetDateTime::now_utc(),
+                            },
+                        )
+                        .await?;
                     json!({"untrusted_result": page, "pages": evidence.pages,
                         "child_id": evidence.child_id, "generation": evidence.generation,
                         "result_ref": evidence.result_ref, "next_evidence_offset": evidence.next_evidence_offset})
@@ -448,22 +525,34 @@ impl RuntimeArchitecture {
         );
         let child_input_tokens = input_tokens.min(MAX_CHILD_INPUT_TOKENS_PER_STEP);
         let config = &self.options().subagents;
-        let is_research=input.preset==SubagentPreset::WebResearch;
-        let parent_steps: u32 = if is_research { zen_agent_domain::ResearchBudget::PARENT.model_steps } else { self
-            .options()
-            .max_model_tool_turns
-            .unwrap_or(8)
-            .max(1)
-            .try_into()? };
-        let child_steps = if is_research { zen_agent_domain::ResearchBudget::CHILD.model_steps } else { config.child_model_steps.min(parent_steps) };
+        let is_research = input.preset == SubagentPreset::WebResearch;
+        let parent_steps: u32 = if is_research {
+            zen_agent_domain::ResearchBudget::PARENT.model_steps
+        } else {
+            self.options()
+                .max_model_tool_turns
+                .unwrap_or(8)
+                .max(1)
+                .try_into()?
+        };
+        let child_steps = if is_research {
+            zen_agent_domain::ResearchBudget::CHILD.model_steps
+        } else {
+            config.child_model_steps.min(parent_steps)
+        };
         let model = self.chat_model();
         model.validate_resume_route().await?;
         let fallback = if route == model.primary_route() {
             None
         } else {
             ensure!(!is_research, "subagent.model_route_unavailable");
-            Some(model.fallback_routes().iter().position(|entry| *entry == route)
-                .context("subagent.model_route_unavailable")?)
+            Some(
+                model
+                    .fallback_routes()
+                    .iter()
+                    .position(|entry| *entry == route)
+                    .context("subagent.model_route_unavailable")?,
+            )
         };
         let fingerprint = model.delegated_route_fingerprint(fallback)?;
         turn.check_spawn_route(&route, fingerprint.as_deref())?;
@@ -475,21 +564,35 @@ impl RuntimeArchitecture {
         if let Some(scope) = zen_agent_ports::current_model_route_scope() {
             model_route["delegated_scope"] = serde_json::to_value(scope)?;
         }
-        let allowed:&[&str]=if is_research{&zen_agent_domain::SUBAGENT_WEB_RESEARCH_TOOLS}else{&SUBAGENT_READONLY_TOOLS};
-        let allowed_tools = allowed.iter().copied()
+        let allowed: &[&str] = if is_research {
+            &zen_agent_domain::SUBAGENT_WEB_RESEARCH_TOOLS
+        } else {
+            &SUBAGENT_READONLY_TOOLS
+        };
+        let allowed_tools = allowed
+            .iter()
+            .copied()
             .filter(|name| visible_names.iter().any(|visible| visible == name))
             .map(str::to_owned)
             .collect();
         let deadline_us = (deadline.unix_timestamp_nanos() / 1000).try_into()?;
         let expires = deadline.min(now + time::Duration::seconds(300));
-        let research=if is_research{
-            ensure!(route==self.chat_model().primary_route(),"subagent.model_route_unavailable");
-            let mut scope=self.parallel_scope_for_route(&route, fingerprint.as_deref()).await?;
-            scope.include_domains=input.include_domains;
-            scope.exclude_domains=input.exclude_domains;
+        let research = if is_research {
+            ensure!(
+                route == self.chat_model().primary_route(),
+                "subagent.model_route_unavailable"
+            );
+            let mut scope = self
+                .parallel_scope_for_route(&route, fingerprint.as_deref())
+                .await?;
+            scope.include_domains = input.include_domains;
+            scope.exclude_domains = input.exclude_domains;
             Some(scope.normalized()?)
-        }else{
-            ensure!(input.include_domains.is_empty() && input.exclude_domains.is_empty(),"subagent.invalid_arguments");
+        } else {
+            ensure!(
+                input.include_domains.is_empty() && input.exclude_domains.is_empty(),
+                "subagent.invalid_arguments"
+            );
             None
         };
         let request = CreateDelegatedPlan {
@@ -522,7 +625,9 @@ impl RuntimeArchitecture {
             research,
         };
         turn.checkpoint()?;
-        self.task_graph_store().create_delegated_plan_atomically(request).await
+        self.task_graph_store()
+            .create_delegated_plan_atomically(request)
+            .await
     }
 
     async fn finish_spawn(
@@ -575,8 +680,12 @@ mod tests {
             json!({"mode":"changes","after_cursor":list.next_cursor}),
         ] {
             let response = parse::<Wait>(&args.to_string())?
-                .execute(&store, parent, Duration::ZERO).await?;
-            assert_eq!(response, json!({"changes":[],"next_cursor":list.next_cursor,"timed_out":true}));
+                .execute(&store, parent, Duration::ZERO)
+                .await?;
+            assert_eq!(
+                response,
+                json!({"changes":[],"next_cursor":list.next_cursor,"timed_out":true})
+            );
         }
         assert!(parse::<Wait>(r#"{"after_cursor":null}"#).is_err());
         assert!(parse::<Wait>(r#"{"mode":"unknown"}"#).is_err());
@@ -587,12 +696,17 @@ mod tests {
             json!({"mode":"all_terminal","child_ids":[id],"after_cursor":0}),
         ] {
             let err = parse::<Wait>(&args.to_string())?
-                .execute(&store, parent, Duration::ZERO).await.unwrap_err();
+                .execute(&store, parent, Duration::ZERO)
+                .await
+                .unwrap_err();
             assert_eq!(err.to_string(), "subagent.invalid_arguments");
         }
         let foreign = fixture::seed_parent(&mut db, create.now).await?;
         let input = parse::<Wait>(&json!({"mode":"all_terminal","child_ids":[id]}).to_string())?;
-        let err = input.execute(&store, &foreign.parent, Duration::ZERO).await.unwrap_err();
+        let err = input
+            .execute(&store, &foreign.parent, Duration::ZERO)
+            .await
+            .unwrap_err();
         assert_eq!(err.to_string(), "subagent.not_found_or_forbidden");
         Ok(())
     }
@@ -603,19 +717,30 @@ mod tests {
         let (_temp, store, _db, create) = fixture::active_parent().await?;
         fixture::approve_children(&store, &create, 2).await?;
         let claim = || ClaimChild {
-            worker: uuid::Uuid::new_v4(), now: create.now, max_running: 2, lease_secs: 30,
+            worker: uuid::Uuid::new_v4(),
+            now: create.now,
+            max_running: 2,
+            lease_secs: 30,
         };
         let first = store.claim_child(claim()).await?.context("first child")?;
         let second = store.claim_child(claim()).await?.context("second child")?;
         let parent = &create.parent;
-        let input = parse::<Wait>(&json!({
-            "mode":"all_terminal","child_ids":[second.child_id,first.child_id]
-        }).to_string())?;
+        let input = parse::<Wait>(
+            &json!({
+                "mode":"all_terminal","child_ids":[second.child_id,first.child_id]
+            })
+            .to_string(),
+        )?;
         let finish = async {
-            store.finish_child(&first, ChildTerminal::Failed, create.now).await?;
-            let subset = parse::<Wait>(&json!({
-                "mode":"all_terminal","child_ids":[first.child_id]
-            }).to_string())?;
+            store
+                .finish_child(&first, ChildTerminal::Failed, create.now)
+                .await?;
+            let subset = parse::<Wait>(
+                &json!({
+                    "mode":"all_terminal","child_ids":[first.child_id]
+                })
+                .to_string(),
+            )?;
             let one = subset.execute(&store, parent, Duration::ZERO).await?;
             assert_eq!(one["all_terminal"], true);
             assert_eq!(one["children"].as_array().unwrap().len(), 1);
@@ -624,15 +749,27 @@ mod tests {
             assert_eq!(partial["children"][1]["state"], "FAILED");
             assert_eq!(partial["children"][0]["state"], "RUNNING");
             assert_eq!(partial["all_terminal"], false);
-            let expired = input.execute(&store, parent, Duration::from_millis(30)).await?;
+            let expired = input
+                .execute(&store, parent, Duration::from_millis(30))
+                .await?;
             assert_eq!(expired, partial);
-            store.finish_child(&second, ChildTerminal::Completed {
-                summary: "done".into(), body: "report".into(), sources: vec![], gaps: vec![],
-            }, create.now).await?;
+            store
+                .finish_child(
+                    &second,
+                    ChildTerminal::Completed {
+                        summary: "done".into(),
+                        body: "report".into(),
+                        sources: vec![],
+                        gaps: vec![],
+                    },
+                    create.now,
+                )
+                .await?;
             Ok::<_, anyhow::Error>(())
         };
         let (done, ()) = tokio::try_join!(
-            input.execute(&store, parent, Duration::from_secs(5)), finish
+            input.execute(&store, parent, Duration::from_secs(5)),
+            finish
         )?;
         assert_eq!(done["all_terminal"], true);
         assert_eq!(done["timed_out"], false);
@@ -652,46 +789,74 @@ mod tests {
         fixture::approve_children(&store, &create, 2).await?;
         let parent = &create.parent;
         let claim = ClaimChild {
-            worker: uuid::Uuid::new_v4(), now: create.now, max_running: 2, lease_secs: 30,
+            worker: uuid::Uuid::new_v4(),
+            now: create.now,
+            max_running: 2,
+            lease_secs: 30,
         };
         let first = store.claim_child(claim.clone()).await?.context("first")?;
         let second = store.claim_child(claim).await?.context("second")?;
-        store.commit_dispatch(DispatchIntent {
-            lease: first.clone(), step: 1, now: create.now,
-            resources: SubagentResourceLimit { model_steps: 1, input_tokens: 1000, output_tokens: 250 },
-        }).await?;
+        store
+            .commit_dispatch(DispatchIntent {
+                lease: first.clone(),
+                step: 1,
+                now: create.now,
+                resources: SubagentResourceLimit {
+                    model_steps: 1,
+                    input_tokens: 1000,
+                    output_tokens: 250,
+                },
+            })
+            .await?;
         let ids = [first.child_id.clone(), second.child_id.clone()];
         let all = parse::<Wait>(&json!({"mode":"all_terminal","child_ids":ids}).to_string())?;
         let before = store.list_subagents(parent).await?;
         let cancel = tokio_util::sync::CancellationToken::new();
-        let pending = all.execute_until_cancelled(&store, parent, Duration::from_secs(60), cancel.clone());
+        let pending =
+            all.execute_until_cancelled(&store, parent, Duration::from_secs(60), cancel.clone());
         tokio::pin!(pending);
         assert!(futures::poll!(&mut pending).is_pending());
         cancel.cancel();
         assert_eq!(pending.await.unwrap_err().to_string(), "turn.cancelled");
-        let timeout = all.execute(&store, parent, Duration::from_millis(30)).await?;
+        let timeout = all
+            .execute(&store, parent, Duration::from_millis(30))
+            .await?;
         assert_eq!(timeout["timed_out"], true);
         assert_eq!(timeout["children"].as_array().unwrap().len(), 2);
         let events = async {
             // Commit before subscribing: the snapshot cursor must replay this event.
-            store.cancel_subagent(parent, &second.child_id, create.now).await?;
+            store
+                .cancel_subagent(parent, &second.child_id, create.now)
+                .await?;
             let changes = |after: i64| Wait {
-                mode: WaitMode::Changes, child_ids: ids.to_vec(),
-                after_cursor: Some(after), timeout_ms: None,
+                mode: WaitMode::Changes,
+                child_ids: ids.to_vec(),
+                after_cursor: Some(after),
+                timeout_ms: None,
             };
-            let partial = changes(before.next_cursor).execute(&store, parent, Duration::ZERO).await?;
+            let partial = changes(before.next_cursor)
+                .execute(&store, parent, Duration::ZERO)
+                .await?;
             assert_eq!(partial["changes"][0]["state"], "CANCELLING");
             let cursor = partial["next_cursor"].as_i64().context("cursor")?;
-            store.reconcile_children(create.now + time::Duration::seconds(1), true, false, true).await?;
-            let end = changes(cursor).execute(&store, parent, Duration::ZERO).await?;
+            store
+                .reconcile_children(create.now + time::Duration::seconds(1), true, false, true)
+                .await?;
+            let end = changes(cursor)
+                .execute(&store, parent, Duration::ZERO)
+                .await?;
             assert_eq!(end["changes"].as_array().unwrap().len(), 2);
             Ok::<_, anyhow::Error>(())
         };
-        let (end, ()) = tokio::try_join!(all.execute(&store, parent, Duration::from_secs(5)), events)?;
+        let (end, ()) =
+            tokio::try_join!(all.execute(&store, parent, Duration::from_secs(5)), events)?;
         assert_eq!(end["all_terminal"], true);
         assert_eq!(end["children"][0]["state"], "UNKNOWN");
         assert_eq!(end["children"][1]["state"], "CANCELED");
-        assert_eq!(store.list_subagents(parent).await?.used_slots, before.used_slots);
+        assert_eq!(
+            store.list_subagents(parent).await?.used_slots,
+            before.used_slots
+        );
         Ok(())
     }
 
@@ -700,7 +865,8 @@ mod tests {
         let text = "\u{1f980}".repeat(SubagentPreset::MAX_CONTEXT_CHARS);
         let raw = json!({
             "preset":"readonly", "title":"review", "task":"inspect", "context":text,
-        }).to_string();
+        })
+        .to_string();
         let escaped = raw.replace('\u{1f980}', r"\uD83E\uDD80");
         assert_eq!(parse_spawn(&raw).unwrap().context, text);
         assert_eq!(parse_spawn(&escaped).unwrap().context, text);
@@ -711,7 +877,11 @@ mod tests {
     #[test]
     fn snapshot_unavailable_does_not_imply_terminal_unknown() {
         let id = TaskId(uuid::Uuid::new_v4());
-        let mut list = SubagentList { children: vec![], used_slots: 1, next_cursor: 10 };
+        let mut list = SubagentList {
+            children: vec![],
+            used_slots: 1,
+            next_cursor: 10,
+        };
         for snapshot in [None, Some(&list)] {
             let output = approved_spawn(&id, 7, snapshot);
             assert_eq!(output["child_id"], json!(id));

@@ -411,8 +411,7 @@ fn parse_profile_name_path(
 ) -> Result<zen_agent_domain::ProviderProfileName, WorkbenchApiError> {
     let Path(raw) = path.map_err(|_| WorkbenchApiError::invalid_input())?;
     validate_provider_field(&raw)?;
-    zen_agent_domain::ProviderProfileName::new(raw)
-        .map_err(|_| WorkbenchApiError::invalid_input())
+    zen_agent_domain::ProviderProfileName::new(raw).map_err(|_| WorkbenchApiError::invalid_input())
 }
 
 pub(crate) async fn upsert_provider_profile(
@@ -727,8 +726,10 @@ mod tests {
             else {
                 return Err(WorkbenchProviderControlError::NotFound);
             };
-            let previous_profile_name =
-                std::mem::replace(&mut guard.active_profile_name, Some(profile_name.to_owned()));
+            let previous_profile_name = std::mem::replace(
+                &mut guard.active_profile_name,
+                Some(profile_name.to_owned()),
+            );
             guard.active_model = profile.active_model;
             let status = self.status(&guard);
             Ok(WorkbenchProviderProfileSwitch {
@@ -900,13 +901,8 @@ mod tests {
     #[tokio::test]
     async fn provider_endpoints_return_503_when_port_not_configured_and_capability_is_false() {
         let (router, _app, _state) = fixture().await;
-        let (status, _, capabilities) = call(
-            &router,
-            Method::GET,
-            "/api/workbench/v1/capabilities",
-            None,
-        )
-        .await;
+        let (status, _, capabilities) =
+            call(&router, Method::GET, "/api/workbench/v1/capabilities", None).await;
         assert_eq!(status, StatusCode::OK, "{capabilities}");
         assert_eq!(capabilities["features"]["provider_control"], false);
         assert_eq!(capabilities["features"]["provider_config_write"], false);
@@ -942,13 +938,8 @@ mod tests {
         let port = MockProviderControl::new();
         let router = router_with_mock(port).await;
 
-        let (status, _, capabilities) = call(
-            &router,
-            Method::GET,
-            "/api/workbench/v1/capabilities",
-            None,
-        )
-        .await;
+        let (status, _, capabilities) =
+            call(&router, Method::GET, "/api/workbench/v1/capabilities", None).await;
         assert_eq!(status, StatusCode::OK, "{capabilities}");
         assert_eq!(capabilities["features"]["provider_control"], true);
 
@@ -1115,13 +1106,8 @@ mod tests {
     async fn provider_profile_upsert_delete_test_enforce_revision_and_redact_secret() {
         let router = router_with_mock(MockProviderControl::new()).await;
 
-        let (status, _, capabilities) = call(
-            &router,
-            Method::GET,
-            "/api/workbench/v1/capabilities",
-            None,
-        )
-        .await;
+        let (status, _, capabilities) =
+            call(&router, Method::GET, "/api/workbench/v1/capabilities", None).await;
         assert_eq!(status, StatusCode::OK, "{capabilities}");
         assert_eq!(capabilities["features"]["provider_config_write"], true);
 

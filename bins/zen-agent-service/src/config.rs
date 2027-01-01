@@ -688,8 +688,12 @@ pub fn default_background_scheduler_tick_interval_ms() -> u64 {
 pub fn default_scheduler_config() -> ResolvedSchedulerConfig {
     ResolvedSchedulerConfig {
         maintenance: ResolvedSchedulerWorkerConfig {
-            enabled: true, interval_ms: 1_000, batch_limit: 10, max_concurrency: 1,
-            lease_ttl_ms: 30_000, execution_timeout_ms: 300_000,
+            enabled: true,
+            interval_ms: 1_000,
+            batch_limit: 10,
+            max_concurrency: 1,
+            lease_ttl_ms: 30_000,
+            execution_timeout_ms: 300_000,
         },
         enabled: true,
         holder_id: format!("zen-agent-service:{}", Uuid::new_v4()),
@@ -1067,9 +1071,17 @@ fn resolve_service_config_from_profile(
         100,
     )?)?;
 
-    let auth = profile.as_ref().and_then(|p| p.auth.as_ref()).ok_or_else(||anyhow!("auth.mode must explicitly select team_enforced or local_dev_single_user"))?;
-    if auth.mode==zen_agent_core::AuthMode::LocalDevSingleUser {
-        anyhow::ensure!(bind_address.ip().is_loopback(),"local_dev_single_user requires loopback");
+    let auth = profile
+        .as_ref()
+        .and_then(|p| p.auth.as_ref())
+        .ok_or_else(|| {
+            anyhow!("auth.mode must explicitly select team_enforced or local_dev_single_user")
+        })?;
+    if auth.mode == zen_agent_core::AuthMode::LocalDevSingleUser {
+        anyhow::ensure!(
+            bind_address.ip().is_loopback(),
+            "local_dev_single_user requires loopback"
+        );
     }
     if let Some(feishu) = profile.as_ref().and_then(|p| p.feishu.as_ref()) {
         for reference in [&feishu.app_secret_ref, &feishu.verification_token_ref]
@@ -1087,7 +1099,10 @@ fn resolve_service_config_from_profile(
             secret.len() >= 32 && secret.bytes().all(|b| b.is_ascii_graphic()),
             "auth.channel_bridge_secret_ref must resolve to at least 32 visible ASCII bytes"
         );
-        anyhow::ensure!(bind_address.ip().is_loopback(),"team service requires loopback and a protected transport proxy");
+        anyhow::ensure!(
+            bind_address.ip().is_loopback(),
+            "team service requires loopback and a protected transport proxy"
+        );
     }
     let mobile_http = resolve_mobile_http(
         profile.as_ref().and_then(|p| p.mobile_http.as_ref()),
@@ -1098,9 +1113,7 @@ fn resolve_service_config_from_profile(
         .and_then(|p| p.auth.as_ref())
         .is_some_and(|auth| auth.mode == zen_agent_core::AuthMode::TeamEnforced);
     let local_workbench = resolve_local_workbench(
-        profile
-            .as_ref()
-            .and_then(|p| p.local_workbench.as_ref()),
+        profile.as_ref().and_then(|p| p.local_workbench.as_ref()),
         team_enforced,
         bind_address,
         mobile_http.as_ref().map(|mobile| mobile.listen_address),
@@ -1112,7 +1125,10 @@ fn resolve_service_config_from_profile(
         mobile_http,
         local_workbench,
         web_retrieval: profile.as_ref().and_then(|p| p.web_retrieval.clone()),
-        subagents: profile.as_ref().and_then(|p| p.subagents.clone()).unwrap_or_default(),
+        subagents: profile
+            .as_ref()
+            .and_then(|p| p.subagents.clone())
+            .unwrap_or_default(),
         bind_address,
         database_url,
         profile_dir,
@@ -1225,7 +1241,13 @@ fn resolve_scheduler_config(
     let automation_profile = profile.map(|value| &value.stewardship.automations);
     let retry_profile = profile.map(|value| &value.retry);
     let mut resolved = ResolvedSchedulerConfig {
-        maintenance: resolve_scheduler_worker("ZEN_AGENT_SCHEDULER_MAINTENANCE", profile.map(|value| &value.maintenance), &defaults.maintenance, None, None)?,
+        maintenance: resolve_scheduler_worker(
+            "ZEN_AGENT_SCHEDULER_MAINTENANCE",
+            profile.map(|value| &value.maintenance),
+            &defaults.maintenance,
+            None,
+            None,
+        )?,
         enabled: resolve_bool(
             "ZEN_AGENT_SCHEDULER_ENABLED",
             profile.and_then(|value| value.enabled),
@@ -2472,8 +2494,8 @@ mod local_workbench_config_tests {
         for raw in ["0.0.0.0:8787", "192.168.1.5:8787"] {
             let mut config = valid_workbench_config();
             config.listen_address = raw.to_owned();
-            let error =
-                resolve_local_workbench(Some(&config), false, bind, None, &profile_dir).unwrap_err();
+            let error = resolve_local_workbench(Some(&config), false, bind, None, &profile_dir)
+                .unwrap_err();
             assert!(
                 error
                     .to_string()
@@ -2516,8 +2538,8 @@ mod local_workbench_config_tests {
                 allowed_origins: vec![origin.clone()],
                 ..valid_workbench_config()
             };
-            let error =
-                resolve_local_workbench(Some(&config), false, bind, None, &profile_dir).unwrap_err();
+            let error = resolve_local_workbench(Some(&config), false, bind, None, &profile_dir)
+                .unwrap_err();
             assert!(
                 error
                     .to_string()
@@ -2560,8 +2582,8 @@ mod local_workbench_config_tests {
             ]
         );
         for config in [empty_origins, too_many, wildcard, with_path, remote_http] {
-            let error =
-                resolve_local_workbench(Some(&config), false, bind, None, &profile_dir).unwrap_err();
+            let error = resolve_local_workbench(Some(&config), false, bind, None, &profile_dir)
+                .unwrap_err();
             assert!(
                 error
                     .to_string()
@@ -2573,8 +2595,8 @@ mod local_workbench_config_tests {
         for limit in [0, 17] {
             let mut config = valid_workbench_config();
             config.max_sse_connections = limit;
-            let error =
-                resolve_local_workbench(Some(&config), false, bind, None, &profile_dir).unwrap_err();
+            let error = resolve_local_workbench(Some(&config), false, bind, None, &profile_dir)
+                .unwrap_err();
             assert!(
                 error.to_string().contains("workbench.invalid_sse_limit"),
                 "unexpected error for limit {limit}: {error}"
@@ -2657,15 +2679,10 @@ mod local_workbench_config_tests {
                 static_dir: Some("./workbench-web".to_owned()),
                 max_sse_connections: 8,
             };
-            let resolved_static = resolve_local_workbench(
-                Some(&static_only),
-                false,
-                bind,
-                None,
-                &profile_dir,
-            )
-            .unwrap()
-            .expect("resolved static workbench config");
+            let resolved_static =
+                resolve_local_workbench(Some(&static_only), false, bind, None, &profile_dir)
+                    .unwrap()
+                    .expect("resolved static workbench config");
             assert!(resolved_static.allowed_origins.is_empty());
             assert_eq!(
                 resolved_static.static_dir,

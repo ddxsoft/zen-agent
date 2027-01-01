@@ -47,10 +47,11 @@ impl RuntimeServices {
             )
             .with_session_workspace(options.session_workspace.clone()),
         );
-        let knowledge_runtime = options
-            .knowledge
-            .clone()
-            .unwrap_or_else(|| Arc::new(crate::ReloadableKnowledgeRuntime::new(crate::RuntimeKnowledgeDeps::empty())));
+        let knowledge_runtime = options.knowledge.clone().unwrap_or_else(|| {
+            Arc::new(crate::ReloadableKnowledgeRuntime::new(
+                crate::RuntimeKnowledgeDeps::empty(),
+            ))
+        });
         if options.team_enforced || options.team_feishu.is_some() {
             let mut knowledge_deps = knowledge_runtime.snapshot();
             knowledge_deps.registry = match options.team_knowledge_store.clone() {
@@ -380,15 +381,13 @@ impl RuntimeServices {
         let session_skill_metrics = crate::SessionSkillMetricsInspector::new(
             service_ports.session_skills.operations_store.clone(),
         );
-        let ops_metrics = Arc::new(
-            crate::app::services::ops_metrics::OpsMetricsService::new(
-                crate::app::services::ops_metrics::OpsMetricsServiceDeps {
-                    sessions: repos.core.sessions.clone(),
-                    runtime_events: repos.core.runtime_events.clone(),
-                    program_runs: options.program_run_store.clone(),
-                },
-            ),
-        );
+        let ops_metrics = Arc::new(crate::app::services::ops_metrics::OpsMetricsService::new(
+            crate::app::services::ops_metrics::OpsMetricsServiceDeps {
+                sessions: repos.core.sessions.clone(),
+                runtime_events: repos.core.runtime_events.clone(),
+                program_runs: options.program_run_store.clone(),
+            },
+        ));
 
         Self {
             session,

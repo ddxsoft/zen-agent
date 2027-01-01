@@ -168,7 +168,9 @@ impl CredentialPoolPort for EphemeralProbeCredentialPool {
         request: CredentialLookupRequest,
     ) -> Result<ResolvedCredentialSecret> {
         if request.credential_ref.as_str() == WORKBENCH_WEB_SEARCH_CREDENTIAL_REF {
-            return Ok(ResolvedCredentialSecret::new(self.secret.as_str().to_owned()));
+            return Ok(ResolvedCredentialSecret::new(
+                self.secret.as_str().to_owned(),
+            ));
         }
         anyhow::bail!("web.credential_missing")
     }
@@ -288,7 +290,10 @@ impl ServiceWorkbenchWebSearchControl {
         Ok(profile)
     }
 
-    async fn reload_runtime(&self, stored: Option<&StoredWorkbenchWebSearchConfig>) -> Result<bool> {
+    async fn reload_runtime(
+        &self,
+        stored: Option<&StoredWorkbenchWebSearchConfig>,
+    ) -> Result<bool> {
         let _guard = self.reload_lock.lock().await;
         let Some(stored) = stored else {
             return Ok(false);
@@ -547,7 +552,8 @@ impl WorkbenchWebSearchControlPort for ServiceWorkbenchWebSearchControl {
             Arc::new(EphemeralProbeCredentialPool { secret });
         let client = TavilyWebRetrieval::new_with_endpoint(config, probe_creds, &endpoint)
             .map_err(|error| WorkbenchWebSearchControlError::InvalidInput(error.to_string()))?;
-        let deadline = OffsetDateTime::now_utc() + time::Duration::seconds(TEST_PROBE_TIMEOUT_SECS as i64);
+        let deadline =
+            OffsetDateTime::now_utc() + time::Duration::seconds(TEST_PROBE_TIMEOUT_SECS as i64);
         let probe_request = WebSearchRequest {
             input: WebSearchInput {
                 query: "zen-agent connectivity check".to_owned(),
@@ -583,15 +589,15 @@ impl WorkbenchWebSearchControlPort for ServiceWorkbenchWebSearchControl {
                     .map(|e| e.reason_code().to_owned())
                     .unwrap_or_else(|| "web.provider_unavailable".to_owned());
                 let (status, message) = match reason_code.as_str() {
-                    "web.credential_rejected" => (
-                        "auth_failed",
-                        "Web search API key was rejected by provider",
-                    ),
-                    "web.rate_limited" => ("rate_limited", "Web search provider rate limited probe"),
-                    "web.provider_quota_exhausted" => (
-                        "quota_exhausted",
-                        "Web search provider quota is exhausted",
-                    ),
+                    "web.credential_rejected" => {
+                        ("auth_failed", "Web search API key was rejected by provider")
+                    }
+                    "web.rate_limited" => {
+                        ("rate_limited", "Web search provider rate limited probe")
+                    }
+                    "web.provider_quota_exhausted" => {
+                        ("quota_exhausted", "Web search provider quota is exhausted")
+                    }
                     "web.timeout" => ("timeout", "Web search probe timed out"),
                     _ => ("unreachable", "Web search connectivity check failed"),
                 };
@@ -794,10 +800,16 @@ mod tests {
                 blocked_domains: Vec::new(),
             })
             .await;
-        assert!(matches!(conflict, Err(WorkbenchWebSearchControlError::Conflict(_))));
+        assert!(matches!(
+            conflict,
+            Err(WorkbenchWebSearchControlError::Conflict(_))
+        ));
 
         // Hot-reloaded runtime is active and saved credential pool resolves LocalEncryptedStore + Provider scope.
-        assert!(web_runtime.snapshot().is_some(), "web runtime should be active");
+        assert!(
+            web_runtime.snapshot().is_some(),
+            "web runtime should be active"
+        );
         let saved_stored = store
             .get_workbench_web_search_config()
             .await?
@@ -867,7 +879,10 @@ mod tests {
             .test_config(WorkbenchWebSearchTestRequest::default())
             .await
             .unwrap();
-        assert!(saved_probe.ok, "saved secret probe should pass: {saved_probe:?}");
+        assert!(
+            saved_probe.ok,
+            "saved secret probe should pass: {saved_probe:?}"
+        );
 
         // Disabling detaches the runtime immediately.
         let disabled = control

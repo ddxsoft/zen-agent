@@ -71,8 +71,10 @@ mod tests {
             .collect::<Vec<_>>();
         assert_eq!(attached_names, vec!["universal", "reviewer"]);
         assert_eq!(skipped.len(), 1);
-        let payload =
-            PromptExecutionWorkflow::skill_context_skipped_payload("task-1".to_owned(), &skipped[0]);
+        let payload = PromptExecutionWorkflow::skill_context_skipped_payload(
+            "task-1".to_owned(),
+            &skipped[0],
+        );
         assert_eq!(payload.task_id, "task-1");
         assert_eq!(payload.skill_name, "planner");
         assert_eq!(payload.reason_code, "skill.stage_inactive");

@@ -1481,10 +1481,7 @@ async fn on_demand_recall_validation_failure_explains_contract_without_echoing_i
     for scope in ["task", "session", "profile", "token=private-scope"] {
         let mut input = on_demand_recall_input("token=private-query");
         input.scopes = vec![scope.to_owned()];
-        let projection = service
-            .memory()
-            .recall_memory_on_demand(input)
-            .await?;
+        let projection = service.memory().recall_memory_on_demand(input).await?;
         assert_eq!(projection.state, "degraded");
         assert_eq!(projection.reason, "validation_failed");
         assert_eq!(

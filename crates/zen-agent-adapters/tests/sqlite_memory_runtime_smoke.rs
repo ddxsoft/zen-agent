@@ -280,16 +280,14 @@ async fn raw_recall_lexical_channels_enforce_scope_and_exclude_scope_boost() -> 
 
 #[tokio::test]
 async fn memory_external_scope_isolates_all_recall_channels_and_listing() -> Result<()> {
-    let store = SqliteRuntimeStateStore::connect(&temp_sqlite_database_url("external-scope"))
-        .await?;
+    let store =
+        SqliteRuntimeStateStore::connect(&temp_sqlite_database_url("external-scope")).await?;
     let mut unscoped = make_workspace_memory("default", "scope signal", "scope signal shared body");
     unscoped.authority_level = zen_agent_domain::MemoryAuthorityLevel::AdvisoryPreference;
-    let mut project_a =
-        make_workspace_memory("default", "scope alpha", "scope signal shared body");
+    let mut project_a = make_workspace_memory("default", "scope alpha", "scope signal shared body");
     project_a.authority_level = zen_agent_domain::MemoryAuthorityLevel::VerifiedSnapshot;
     project_a.external_scope = Some("project:a".to_owned());
-    let mut project_b =
-        make_workspace_memory("default", "scope beta", "scope signal shared body");
+    let mut project_b = make_workspace_memory("default", "scope beta", "scope signal shared body");
     project_b.authority_level = zen_agent_domain::MemoryAuthorityLevel::VerifiedSnapshot;
     project_b.external_scope = Some("project:b".to_owned());
     for memory in [&unscoped, &project_a, &project_b] {
@@ -320,9 +318,7 @@ async fn memory_external_scope_isolates_all_recall_channels_and_listing() -> Res
         .await?;
     assert_eq!(unscoped_listed.len(), 1);
     assert_eq!(unscoped_listed[0].memory_id, unscoped.memory_id);
-    let default_listed = store
-        .list_memories_for_context("default", None)
-        .await?;
+    let default_listed = store.list_memories_for_context("default", None).await?;
     assert_eq!(default_listed.len(), 1);
     assert_eq!(default_listed[0].memory_id, unscoped.memory_id);
 
@@ -338,7 +334,10 @@ async fn memory_external_scope_isolates_all_recall_channels_and_listing() -> Res
         .map(|hit| hit.identity.0 .0.to_string())
         .collect();
     keyword_ids.sort();
-    let mut expected_ids = vec![unscoped.memory_id.0.to_string(), project_a.memory_id.0.to_string()];
+    let mut expected_ids = vec![
+        unscoped.memory_id.0.to_string(),
+        project_a.memory_id.0.to_string(),
+    ];
     expected_ids.sort();
     assert_eq!(keyword_ids, expected_ids);
     let scoped_fts = store.load_fts_recall_channel(scoped_request).await?;
@@ -382,10 +381,7 @@ async fn memory_external_scope_isolates_all_recall_channels_and_listing() -> Res
         .collect();
     resolved_ids.sort();
     assert_eq!(resolved_ids, expected_ids);
-    assert_eq!(
-        store.count_memories_for_recall(&unscoped_query).await?,
-        1
-    );
+    assert_eq!(store.count_memories_for_recall(&unscoped_query).await?, 1);
     assert_eq!(store.count_memories_for_recall(&scoped_query).await?, 2);
 
     store
@@ -417,8 +413,8 @@ async fn memory_external_scope_isolates_all_recall_channels_and_listing() -> Res
 
 #[tokio::test]
 async fn memory_title_prefix_working_query_excludes_external_scoped_records() -> Result<()> {
-    let store = SqliteRuntimeStateStore::connect(&temp_sqlite_database_url("working-scope"))
-        .await?;
+    let store =
+        SqliteRuntimeStateStore::connect(&temp_sqlite_database_url("working-scope")).await?;
     let unscoped = make_user_memory("wm:unscoped", "shared preference");
     let mut scoped = make_user_memory("wm:scoped", "project preference");
     scoped.external_scope = Some("project:a".to_owned());
@@ -946,9 +942,16 @@ async fn sqlite_maintenance_scheduler_requeues_incomplete_fts_backfill() -> Resu
         .run_due_maintenance_jobs_once(OffsetDateTime::UNIX_EPOCH)
         .await?;
     assert_eq!(successful, 0, "an incomplete index is not a successful job");
-    let segment = store.get_maintenance_job(&job.maintenance_job_id).await?.unwrap();
+    let segment = store
+        .get_maintenance_job(&job.maintenance_job_id)
+        .await?
+        .unwrap();
     assert_eq!(segment.lifecycle_state.as_str(), "CONTINUED");
-    assert_eq!(serde_json::from_str::<serde_json::Value>(segment.output_json.as_deref().unwrap())?["ready"], false);
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(segment.output_json.as_deref().unwrap())?
+            ["ready"],
+        false
+    );
 
     let runnable = store
         .list_runnable_maintenance_jobs(OffsetDateTime::UNIX_EPOCH, 10)
@@ -2457,7 +2460,10 @@ fn local_vector_query_context() -> zen_agent_domain::MemoryVectorQueryContext {
 #[tokio::test]
 async fn m3_t22_sqlite_batch_lookup_and_working_memory_pushdown_benchmark() -> Result<()> {
     let temp = tempfile::tempdir()?;
-    let url = format!("sqlite://{}", temp.path().join("t22_bench.sqlite").display());
+    let url = format!(
+        "sqlite://{}",
+        temp.path().join("t22_bench.sqlite").display()
+    );
     let store = SqliteRuntimeStateStore::connect(&url).await?;
     let session_id = SessionId(Uuid::new_v4());
     let base = OffsetDateTime::UNIX_EPOCH;
@@ -2495,7 +2501,12 @@ async fn m3_t22_sqlite_batch_lookup_and_working_memory_pushdown_benchmark() -> R
         "workspace scope must be excluded".to_string(),
         base + time::Duration::seconds(40),
     );
-    for r in [&wm_match_old, &wm_match_new, &wm_wildcard_trap, &wm_ws_same_prefix] {
+    for r in [
+        &wm_match_old,
+        &wm_match_new,
+        &wm_wildcard_trap,
+        &wm_ws_same_prefix,
+    ] {
         store.create_memory(r.clone()).await?;
     }
 

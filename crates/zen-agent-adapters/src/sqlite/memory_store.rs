@@ -126,13 +126,12 @@ impl MemoryStorePort for SqliteRuntimeStateStore {
     async fn delete_memory(&self, memory_id: &MemoryId) -> Result<bool> {
         const LOCAL_OWNER_ID: &str = "00000000-0000-0000-0000-000000000000";
         let mut tx = self.pool.begin().await?;
-        let exists: Option<i64> = sqlx::query_scalar(
-            "SELECT 1 FROM memories WHERE memory_id = ?1 AND owner_id = ?2",
-        )
-        .bind(memory_id.0.to_string())
-        .bind(LOCAL_OWNER_ID)
-        .fetch_optional(&mut *tx)
-        .await?;
+        let exists: Option<i64> =
+            sqlx::query_scalar("SELECT 1 FROM memories WHERE memory_id = ?1 AND owner_id = ?2")
+                .bind(memory_id.0.to_string())
+                .bind(LOCAL_OWNER_ID)
+                .fetch_optional(&mut *tx)
+                .await?;
         if exists.is_none() {
             tx.rollback().await?;
             return Ok(false);
@@ -187,8 +186,11 @@ impl MemoryStorePort for SqliteRuntimeStateStore {
     }
 
     async fn get_memories_by_ids(&self, memory_ids: &[MemoryId]) -> Result<Vec<MemoryRecord>> {
-        self.get_memories_by_ids_for_owner(&zen_agent_domain::UserId::local_single_user(), memory_ids)
-            .await
+        self.get_memories_by_ids_for_owner(
+            &zen_agent_domain::UserId::local_single_user(),
+            memory_ids,
+        )
+        .await
     }
 
     async fn get_memories_by_ids_for_owner(
@@ -3117,8 +3119,8 @@ mod v0304_memory_tests {
     }
 
     #[tokio::test]
-    async fn sqlite_delete_memory_atomically_cleans_children_fts_and_main_under_fk_on(
-    ) -> Result<()> {
+    async fn sqlite_delete_memory_atomically_cleans_children_fts_and_main_under_fk_on() -> Result<()>
+    {
         let dir = tempfile::tempdir()?;
         let url = format!(
             "sqlite://{}",
@@ -3188,11 +3190,12 @@ mod v0304_memory_tests {
             "memory_importance_records",
             "memory_fts_v2",
         ] {
-            let remaining: i64 =
-                sqlx::query_scalar(&format!("SELECT COUNT(*) FROM {table} WHERE memory_id = ?1"))
-                    .bind(&memory_id)
-                    .fetch_one(&store.pool)
-                    .await?;
+            let remaining: i64 = sqlx::query_scalar(&format!(
+                "SELECT COUNT(*) FROM {table} WHERE memory_id = ?1"
+            ))
+            .bind(&memory_id)
+            .fetch_one(&store.pool)
+            .await?;
             assert_eq!(remaining, 0, "{table} must be empty after delete_memory");
         }
         let fts_hits_after: i64 = sqlx::query_scalar(

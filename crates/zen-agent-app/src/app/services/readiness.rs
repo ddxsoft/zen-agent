@@ -513,7 +513,10 @@ fn build_knowledge_readiness_check(
 
 #[cfg(test)]
 impl ReadinessService {
-    pub(crate) fn with_session_reader_for_test(&self, reader: Arc<dyn ReadinessSessionReader>) -> Self {
+    pub(crate) fn with_session_reader_for_test(
+        &self,
+        reader: Arc<dyn ReadinessSessionReader>,
+    ) -> Self {
         let mut deps = self.deps.clone();
         deps.session_reader = reader;
         Self::new(deps)

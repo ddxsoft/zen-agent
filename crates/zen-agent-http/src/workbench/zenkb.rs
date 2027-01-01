@@ -118,9 +118,7 @@ impl WorkbenchZenKbControlError {
         match self {
             Self::InvalidInput(_) => WorkbenchApiError::invalid_input(),
             Self::Conflict(message) => WorkbenchApiError::conflict(message),
-            Self::Forbidden => {
-                WorkbenchApiError::forbidden("ZenKB configuration is not available")
-            }
+            Self::Forbidden => WorkbenchApiError::forbidden("ZenKB configuration is not available"),
             Self::Unavailable(_) => WorkbenchApiError::unavailable(),
         }
     }
@@ -202,7 +200,10 @@ fn validate_base_url(raw: &str, allow_empty: bool) -> Result<String, WorkbenchAp
     Ok(trimmed.to_owned())
 }
 
-fn validate_secret(raw: Option<String>, clear_secret: bool) -> Result<Option<String>, WorkbenchApiError> {
+fn validate_secret(
+    raw: Option<String>,
+    clear_secret: bool,
+) -> Result<Option<String>, WorkbenchApiError> {
     match raw {
         Some(value) => {
             if clear_secret
@@ -283,7 +284,8 @@ pub(crate) async fn update_config(
             return Err(WorkbenchApiError::invalid_input());
         }
         if body.enabled {
-            let parsed = uuid::Uuid::parse_str(id).map_err(|_| WorkbenchApiError::invalid_input())?;
+            let parsed =
+                uuid::Uuid::parse_str(id).map_err(|_| WorkbenchApiError::invalid_input())?;
             if parsed.is_nil() {
                 return Err(WorkbenchApiError::invalid_input());
             }
@@ -291,8 +293,8 @@ pub(crate) async fn update_config(
     }
     let expected_instance_id = match body.expected_instance_id {
         Some(ref raw) if !raw.trim().is_empty() => {
-            let parsed =
-                uuid::Uuid::parse_str(raw.trim()).map_err(|_| WorkbenchApiError::invalid_input())?;
+            let parsed = uuid::Uuid::parse_str(raw.trim())
+                .map_err(|_| WorkbenchApiError::invalid_input())?;
             if parsed.is_nil() {
                 return Err(WorkbenchApiError::invalid_input());
             }
@@ -557,13 +559,8 @@ mod tests {
         let (_router, _app, state) = fixture().await;
         let router = router(state.with_zenkb_control(MockZenKbControl::new()));
 
-        let (status, _, capabilities) = call(
-            &router,
-            Method::GET,
-            "/api/workbench/v1/capabilities",
-            None,
-        )
-        .await;
+        let (status, _, capabilities) =
+            call(&router, Method::GET, "/api/workbench/v1/capabilities", None).await;
         assert_eq!(status, StatusCode::OK, "{capabilities}");
         assert_eq!(capabilities["features"]["zenkb_config"], true);
 

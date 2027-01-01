@@ -66,9 +66,7 @@ impl From<sqlx::Error> for ProviderProfileMutationError {
 }
 
 impl SqliteRuntimeStateStore {
-    pub async fn list_provider_profiles_with_meta(
-        &self,
-    ) -> Result<Vec<ProviderProfileRecordMeta>> {
+    pub async fn list_provider_profiles_with_meta(&self) -> Result<Vec<ProviderProfileRecordMeta>> {
         let rows = sqlx::query(
             r#"
             SELECT profile_id, profile_name, provider, api_format, auth_source, credential_ref,
@@ -142,48 +140,47 @@ impl SqliteRuntimeStateStore {
         .fetch_optional(&mut *tx)
         .await?;
 
-        let (profile_id, is_active, created_at, next_revision, secret_hint) =
-            if let Some(row) = existing {
-                let current_revision = i64_to_u64(row.get::<i64, _>("revision"), "revision")?;
-                if expected_revision != Some(current_revision) {
-                    return Err(ProviderProfileMutationError::RevisionConflict {
-                        current_revision,
-                    });
-                }
-                let preserved_id = row.get::<String, _>("profile_id");
-                let is_active = row.get::<i64, _>("is_active") == 1;
-                let created_at = row.get::<String, _>("created_at");
-                let existing_hint = row.get::<Option<String>, _>("secret_hint");
-                let secret_hint = match secret_hint_update {
-                    Some(next) => next,
-                    None => existing_hint,
-                };
-                (
-                    preserved_id,
-                    is_active,
-                    created_at,
-                    current_revision.saturating_add(1),
-                    secret_hint,
-                )
-            } else {
-                if expected_revision.is_some_and(|rev| rev != 0) {
-                    return Err(ProviderProfileMutationError::RevisionConflict {
-                        current_revision: 0,
-                    });
-                }
-                let active_count: i64 =
-                    sqlx::query_scalar("SELECT COUNT(*) FROM provider_profiles WHERE is_active = 1")
-                        .fetch_one(&mut *tx)
-                        .await?;
-                let secret_hint = secret_hint_update.flatten();
-                (
-                    profile.profile_id.0.to_string(),
-                    active_count == 0,
-                    format_timestamp(profile.created_at)?,
-                    1_u64,
-                    secret_hint,
-                )
+        let (profile_id, is_active, created_at, next_revision, secret_hint) = if let Some(row) =
+            existing
+        {
+            let current_revision = i64_to_u64(row.get::<i64, _>("revision"), "revision")?;
+            if expected_revision != Some(current_revision) {
+                return Err(ProviderProfileMutationError::RevisionConflict { current_revision });
+            }
+            let preserved_id = row.get::<String, _>("profile_id");
+            let is_active = row.get::<i64, _>("is_active") == 1;
+            let created_at = row.get::<String, _>("created_at");
+            let existing_hint = row.get::<Option<String>, _>("secret_hint");
+            let secret_hint = match secret_hint_update {
+                Some(next) => next,
+                None => existing_hint,
             };
+            (
+                preserved_id,
+                is_active,
+                created_at,
+                current_revision.saturating_add(1),
+                secret_hint,
+            )
+        } else {
+            if expected_revision.is_some_and(|rev| rev != 0) {
+                return Err(ProviderProfileMutationError::RevisionConflict {
+                    current_revision: 0,
+                });
+            }
+            let active_count: i64 =
+                sqlx::query_scalar("SELECT COUNT(*) FROM provider_profiles WHERE is_active = 1")
+                    .fetch_one(&mut *tx)
+                    .await?;
+            let secret_hint = secret_hint_update.flatten();
+            (
+                profile.profile_id.0.to_string(),
+                active_count == 0,
+                format_timestamp(profile.created_at)?,
+                1_u64,
+                secret_hint,
+            )
+        };
 
         let now = OffsetDateTime::now_utc();
         let updated_at = format_timestamp(now)?;
@@ -387,7 +384,12 @@ async fn query_provider_profiles_readonly(
     pool.close().await;
     let rows = match result {
         Ok(rows) => rows,
-        Err(error) if error.to_string().to_ascii_lowercase().contains("no such table") => {
+        Err(error)
+            if error
+                .to_string()
+                .to_ascii_lowercase()
+                .contains("no such table") =>
+        {
             return Ok(Vec::new())
         }
         Err(error) => return Err(error.into()),
@@ -395,9 +397,7 @@ async fn query_provider_profiles_readonly(
     rows.into_iter().map(map_provider_profile_row).collect()
 }
 
-pub async fn read_provider_profiles_readonly(
-    database_url: &str,
-) -> Result<Vec<ProviderProfile>> {
+pub async fn read_provider_profiles_readonly(database_url: &str) -> Result<Vec<ProviderProfile>> {
     query_provider_profiles_readonly(database_url, false).await
 }
 
@@ -724,7 +724,9 @@ fn parse_readiness_state(value: &str) -> Result<ProviderProfileReadinessState> {
     }
 }
 
-fn map_provider_profile_meta_row(row: sqlx::sqlite::SqliteRow) -> Result<ProviderProfileRecordMeta> {
+fn map_provider_profile_meta_row(
+    row: sqlx::sqlite::SqliteRow,
+) -> Result<ProviderProfileRecordMeta> {
     let is_active = row.get::<i64, _>("is_active") == 1;
     let revision = i64_to_u64(row.get::<i64, _>("revision"), "revision")?;
     let secret_hint = row.get::<Option<String>, _>("secret_hint");

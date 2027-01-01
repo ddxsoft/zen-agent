@@ -146,12 +146,11 @@ fn grant_json(
                 .as_deref()
                 .is_some_and(|scope| grant.is_active_for(now, &server.config_digest, scope)),
             zen_agent_domain::McpToolRiskClass::WriteExternal
-            | zen_agent_domain::McpToolRiskClass::VcsMutation => server
-                .network_scope
-                .as_deref()
-                .is_some_and(|origin| {
+            | zen_agent_domain::McpToolRiskClass::VcsMutation => {
+                server.network_scope.as_deref().is_some_and(|origin| {
                     grant.is_active_for_remote(now, &server.config_digest, origin)
-                }),
+                })
+            }
             zen_agent_domain::McpToolRiskClass::ReadOnly
             | zen_agent_domain::McpToolRiskClass::Unknown => false,
         };
@@ -411,8 +410,8 @@ mod tests {
         McpOperatorConfigInput, RuntimeBuilder,
     };
     use zen_agent_domain::{
-        BackendGeneration, BackendHealth, BackendKind, CapabilitySet, McpServerId,
-        McpToolGrant, McpToolRiskClass, SandboxAttestation,
+        BackendGeneration, BackendHealth, BackendKind, CapabilitySet, McpServerId, McpToolGrant,
+        McpToolRiskClass, SandboxAttestation,
     };
     use zen_agent_ports::{ExternalSourceTrustPolicyStorePort, McpToolGrantStorePort};
 
@@ -474,10 +473,7 @@ mod tests {
         let workspace = dir.path().join("workspace");
         std::fs::create_dir_all(workspace.join("docs/out")).unwrap();
         let database = dir.path().join("runtime.sqlite3");
-        let database_url = format!(
-            "sqlite://{}",
-            database.to_string_lossy().replace('\\', "/")
-        );
+        let database_url = format!("sqlite://{}", database.to_string_lossy().replace('\\', "/"));
         let store = SqliteRuntimeStateStore::connect_v0200_fenced(
             &database,
             zen_agent_domain::ApprovalTtlPolicy::new(600, 28_800, 86_400).unwrap(),
@@ -554,9 +550,8 @@ mod tests {
         let value = if bytes.is_empty() {
             Value::Null
         } else {
-            serde_json::from_slice(&bytes).unwrap_or_else(|_| {
-                Value::String(String::from_utf8_lossy(&bytes).into_owned())
-            })
+            serde_json::from_slice(&bytes)
+                .unwrap_or_else(|_| Value::String(String::from_utf8_lossy(&bytes).into_owned()))
         };
         (status, headers, value)
     }
@@ -566,13 +561,8 @@ mod tests {
         let (ready, app, _state) = super::super::test_support::fixture().await;
         let native_health = backend_health(BackendKind::WindowsNative);
         assert!(!app.supports_mcp_write().await, "no bridge is not ready");
-        let (status, _, body) = call(
-            &ready,
-            Method::GET,
-            "/api/workbench/v1/capabilities",
-            None,
-        )
-        .await;
+        let (status, _, body) =
+            call(&ready, Method::GET, "/api/workbench/v1/capabilities", None).await;
         assert_eq!(status, 200, "{body}");
         assert_eq!(body["features"]["mcp_write"], false, "{body}");
 
@@ -682,13 +672,8 @@ mod tests {
         assert_eq!(status, 405, "{body}");
         assert_eq!(body["error"], "workbench.method_not_allowed");
 
-        let (status, _, body) = call(
-            router,
-            Method::GET,
-            "/api/workbench/v1/mcp/servers",
-            None,
-        )
-        .await;
+        let (status, _, body) =
+            call(router, Method::GET, "/api/workbench/v1/mcp/servers", None).await;
         assert_eq!(status, 200, "{body}");
         assert_eq!(body["schema_version"], "zen.workbench/v1");
         let items = body["items"].as_array().expect("servers");
@@ -708,7 +693,10 @@ mod tests {
         let rendered = body.to_string();
         assert!(!rendered.contains("ghp_displaysecret"), "{rendered}");
         assert!(!rendered.contains("MCP_WRITER_TOKEN"), "{rendered}");
-        assert!(!rendered.contains("credential.mcp.writer.secret"), "{rendered}");
+        assert!(
+            !rendered.contains("credential.mcp.writer.secret"),
+            "{rendered}"
+        );
         assert!(
             !rendered.contains(&fixture.workspace.to_string_lossy().replace('\\', "/")),
             "raw workspace path leaked: {rendered}"
@@ -777,7 +765,10 @@ mod tests {
         assert_eq!(grant["is_active"], true);
         let rendered = body.to_string();
         assert!(!rendered.contains("MCP_WRITER_TOKEN"), "{rendered}");
-        assert!(!rendered.contains("credential.mcp.writer.secret"), "{rendered}");
+        assert!(
+            !rendered.contains("credential.mcp.writer.secret"),
+            "{rendered}"
+        );
         assert!(
             !rendered.contains(&fixture.workspace.to_string_lossy().replace('\\', "/")),
             "raw workspace path leaked: {rendered}"
@@ -843,15 +834,13 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn mcp_check_and_revoke_routes_enforce_validation_concurrency_and_partial_active_grants() {
+    async fn mcp_check_and_revoke_routes_enforce_validation_concurrency_and_partial_active_grants()
+    {
         let dir = tempfile::tempdir().unwrap();
         let workspace = dir.path().join("workspace");
         std::fs::create_dir_all(workspace.join("docs/out")).unwrap();
         let database = dir.path().join("runtime.sqlite3");
-        let database_url = format!(
-            "sqlite://{}",
-            database.to_string_lossy().replace('\\', "/")
-        );
+        let database_url = format!("sqlite://{}", database.to_string_lossy().replace('\\', "/"));
         let store = SqliteRuntimeStateStore::connect_v0200_fenced(
             &database,
             zen_agent_domain::ApprovalTtlPolicy::new(600, 28_800, 86_400).unwrap(),
@@ -1077,18 +1066,19 @@ mod tests {
         assert!(body["check"]["checked_at"].is_string(), "{body}");
         assert!(body["grants"].is_array(), "{body}");
         assert!(
-            !state.in_flight_mcp_checks.lock().unwrap().contains("writer"),
+            !state
+                .in_flight_mcp_checks
+                .lock()
+                .unwrap()
+                .contains("writer"),
             "in_flight guard must be released after check"
         );
 
         // Symmetric RAII guard: acquiring for an in-flight revoke blocks check & revoke with 409 and releases on drop
         {
-            let _op_guard = super::InFlightMcpServerOpGuard::acquire(
-                &state,
-                "writer",
-                "in-flight revoke",
-            )
-            .expect("acquire symmetric op guard");
+            let _op_guard =
+                super::InFlightMcpServerOpGuard::acquire(&state, "writer", "in-flight revoke")
+                    .expect("acquire symmetric op guard");
             let (status, _, body) = call(
                 &router,
                 Method::POST,
@@ -1110,7 +1100,11 @@ mod tests {
             assert_eq!(body["error"], "workbench.conflict");
         }
         assert!(
-            !state.in_flight_mcp_checks.lock().unwrap().contains("writer"),
+            !state
+                .in_flight_mcp_checks
+                .lock()
+                .unwrap()
+                .contains("writer"),
             "symmetric RAII guard must release on drop"
         );
     }

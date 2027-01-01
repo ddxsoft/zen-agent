@@ -2,7 +2,10 @@ use anyhow::{Context, Result};
 use serde_json::{json, Value};
 use sqlx::{Connection, SqliteConnection};
 use std::{
-    sync::{atomic::{AtomicBool, Ordering}, Arc, OnceLock},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, OnceLock,
+    },
     time::Duration,
 };
 use tokio_util::sync::CancellationToken;
@@ -17,9 +20,9 @@ use zen_agent_domain::{
     ModelMessageRole, ModelToolCall, SubagentState, ToolNameProjectionSnapshot,
 };
 use zen_agent_ports::{
-    ChatCompletionWithUsage, ChatModelPort, ChildLease, ClaimChild, ClaimResearchResume, DelegationParent,
-    ModelAttemptContext, ResearchResultEvidenceRequest, ResearchRunStorePort, ReviewDelegatedPlan,
-    SubagentRunStorePort,
+    ChatCompletionWithUsage, ChatModelPort, ChildLease, ClaimChild, ClaimResearchResume,
+    DelegationParent, ModelAttemptContext, ResearchResultEvidenceRequest, ResearchRunStorePort,
+    ReviewDelegatedPlan, SubagentRunStorePort,
 };
 
 #[path = "v0221_runtime.rs"]
@@ -205,8 +208,13 @@ impl ChatModelPort for ResearchModel {
     }
 
     fn research_route_fingerprint(&self) -> Result<Option<String>> {
-        let replaced = matches!(self.0, Scenario::ResumeEndpointChanged | Scenario::ForegroundEndpointChanged) && self.1.route_changed.load(Ordering::SeqCst);
-        Ok(Some(if replaced { "endpoint-b" } else { "endpoint-a" }.into()))
+        let replaced = matches!(
+            self.0,
+            Scenario::ResumeEndpointChanged | Scenario::ForegroundEndpointChanged
+        ) && self.1.route_changed.load(Ordering::SeqCst);
+        Ok(Some(
+            if replaced { "endpoint-b" } else { "endpoint-a" }.into(),
+        ))
     }
 
     async fn complete(&self, _: ChatCompletionRequest) -> Result<ChatCompletionResult> {
@@ -234,17 +242,26 @@ impl ChatModelPort for ResearchModel {
         let parent = request.messages[0]
             .content
             .starts_with("Parallel research:");
-        let outcome = if request.messages[0].content.starts_with("Resume parallel research:") {
+        let outcome = if request.messages[0]
+            .content
+            .starts_with("Resume parallel research:")
+        {
             assert!(matches!(
                 self.0,
                 Scenario::ParentResumes | Scenario::ResumeRepairRejected
             ));
             assert_eq!(
-                zen_agent_ports::current_model_route_scope().and_then(|scope| scope.profile_id).as_deref(),
+                zen_agent_ports::current_model_route_scope()
+                    .and_then(|scope| scope.profile_id)
+                    .as_deref(),
                 Some("requested-profile"),
                 "resume must retain the foreground profile even outside its task-local scope"
             );
-            let mut names: Vec<&str> = request.tools.iter().map(|spec| spec.name.as_str()).collect();
+            let mut names: Vec<&str> = request
+                .tools
+                .iter()
+                .map(|spec| spec.name.as_str())
+                .collect();
             names.sort_unstable();
             let allowed = [wire("native.agent.list"), wire("native.agent.result")];
             let mut expected = allowed.iter().map(String::as_str).collect::<Vec<_>>();
@@ -265,23 +282,36 @@ impl ChatModelPort for ResearchModel {
                     }
                 }
                 [listing] => {
-                    let child = listing["children"][0]["child_id"].as_str().context("missing resumed child")?;
+                    let child = listing["children"][0]["child_id"]
+                        .as_str()
+                        .context("missing resumed child")?;
                     ChatCompletionOutcome::ToolCalls {
-                        tool_calls: vec![tool("resume-result", "native.agent.result", json!({"child_id":child}))],
+                        tool_calls: vec![tool(
+                            "resume-result",
+                            "native.agent.result",
+                            json!({"child_id":child}),
+                        )],
                     }
                 }
                 [_, result] => {
                     let page = &result["pages"][0];
-                    assert!(page["content"].as_str().context("missing resume evidence")?.starts_with(QUOTE));
-                    text(json!({"claims":[{"claim_id":"time","text":"The source uses Beijing time.",
+                    assert!(page["content"]
+                        .as_str()
+                        .context("missing resume evidence")?
+                        .starts_with(QUOTE));
+                    text(
+                        json!({"claims":[{"claim_id":"time","text":"The source uses Beijing time.",
                         "citations":[{"evidence_id":page["evidence_id"],"start_byte":0,"end_byte":QUOTE.len(),"quote":QUOTE}]}],
-                        "conflicts":[],"gaps":[]}))
+                        "conflicts":[],"gaps":[]}),
+                    )
                 }
                 _ => anyhow::bail!("unplanned resume call"),
             }
         } else if parent {
-            assert!(!(self.0 == Scenario::ForegroundEndpointChanged && !outputs.is_empty()),
-                "a changed endpoint received the foreground research context");
+            assert!(
+                !(self.0 == Scenario::ForegroundEndpointChanged && !outputs.is_empty()),
+                "a changed endpoint received the foreground research context"
+            );
             if outputs.is_empty() {
                 ChatCompletionOutcome::ToolCalls { tool_calls: ["first", "second"].into_iter().map(|id|
                     tool(id, "native.agent.spawn", json!({
@@ -296,14 +326,19 @@ impl ChatModelPort for ResearchModel {
                     2
                 );
                 if self.0 == Scenario::Verified {
-                    let ids: Vec<_> = request.messages.iter()
-                        .filter_map(|m| m.tool_call_id.as_deref()).collect();
+                    let ids: Vec<_> = request
+                        .messages
+                        .iter()
+                        .filter_map(|m| m.tool_call_id.as_deref())
+                        .collect();
                     assert_eq!(ids, ["first", "second"]);
                     assert_eq!(outputs[1]["state"], "RUNNING");
                     // The operator approved the second plan first. The model must
                     // still receive both receipts in the original tool-call order.
-                    assert!(outputs[0]["next_cursor"].as_i64().unwrap()
-                        > outputs[1]["next_cursor"].as_i64().unwrap());
+                    assert!(
+                        outputs[0]["next_cursor"].as_i64().unwrap()
+                            > outputs[1]["next_cursor"].as_i64().unwrap()
+                    );
                 }
                 let gap = if self.0.parent_defers_merge() {
                     "PREMATURE_PARENT_DRAFT"
@@ -749,11 +784,13 @@ impl zen_agent_ports::HookLifecycleObserverPort for SlowResumeHook {
             tokio::time::sleep(Duration::from_millis(1100)).await;
             self.finished.store(true, Ordering::SeqCst);
         }
-        Ok(zen_agent_ports::HookLifecycleObservationSnapshot::from_audit_events(
-            request.lifecycle_event,
-            vec![],
-            0,
-        ))
+        Ok(
+            zen_agent_ports::HookLifecycleObservationSnapshot::from_audit_events(
+                request.lifecycle_event,
+                vec![],
+                0,
+            ),
+        )
     }
 }
 
@@ -847,17 +884,20 @@ pub(super) async fn run_children(scenario: Scenario) -> Result<()> {
     let workers = async {
         let mut db = SqliteConnection::connect(&database).await?;
         let mut leases = Vec::new();
-        let mut plans = tokio::time::timeout(Duration::from_secs(8), async {
-            loop {
-                let ids: Vec<String> = sqlx::query_scalar(
+        let mut plans =
+            tokio::time::timeout(Duration::from_secs(8), async {
+                loop {
+                    let ids: Vec<String> = sqlx::query_scalar(
                     "SELECT plan_id FROM delegated_task_plans WHERE state='drafted' ORDER BY rowid"
                 ).fetch_all(&mut db).await?;
-                if ids.len() == 2 {
-                    break Ok::<_, sqlx::Error>(ids);
+                    if ids.len() == 2 {
+                        break Ok::<_, sqlx::Error>(ids);
+                    }
+                    tokio::time::sleep(Duration::from_millis(20)).await;
                 }
-                tokio::time::sleep(Duration::from_millis(20)).await;
-            }
-        }).await.context("both plans must be visible before the first review")??;
+            })
+            .await
+            .context("both plans must be visible before the first review")??;
         if scenario == Scenario::ForegroundEndpointChanged {
             evidence_ready.route_changed.store(true, Ordering::SeqCst);
         }
@@ -933,18 +973,27 @@ pub(super) async fn run_children(scenario: Scenario) -> Result<()> {
             zen_agent_ports::ModelRouteScope {
                 session_id: Some(session.clone()),
                 project_id: None,
-                profile_id: scenario.parent_defers_merge().then(|| "requested-profile".to_owned()),
+                profile_id: scenario
+                    .parent_defers_merge()
+                    .then(|| "requested-profile".to_owned()),
             },
             sessions.submit_prompt_from_ingress(parent_input, ingress),
         ),
         workers
     );
     if scenario == Scenario::ForegroundEndpointChanged {
-        assert!(outcome.is_err(), "changed route must fail before the second call");
+        assert!(
+            outcome.is_err(),
+            "changed route must fail before the second call"
+        );
         assert!(evidence_ready.route_changed.load(Ordering::SeqCst));
         let mut db = SqliteConnection::connect(&database).await?;
-        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM task_events
-            WHERE event_kind='subagent.dispatch.committed'").fetch_one(&mut db).await?;
+        let count: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM task_events
+            WHERE event_kind='subagent.dispatch.committed'",
+        )
+        .fetch_one(&mut db)
+        .await?;
         assert_eq!(count, 1, "only the first parent attempt may be charged");
         assert_eq!(http.request_count(), 0);
         return Ok(());
@@ -952,7 +1001,10 @@ pub(super) async fn run_children(scenario: Scenario) -> Result<()> {
     let (parent, children) = outcome?;
     let (mut db, leases) = children;
     if scenario.parent_defers_merge() {
-        assert_eq!(parent.assistant_text, "Waiting for approved research tasks to finish.");
+        assert_eq!(
+            parent.assistant_text,
+            "Waiting for approved research tasks to finish."
+        );
     }
     if scenario == Scenario::ParentCitesChild {
         assert!(
@@ -982,17 +1034,34 @@ pub(super) async fn run_children(scenario: Scenario) -> Result<()> {
             turn_id: uuid::Uuid::parse_str(&parent.turn_id)?,
             owner_id: uuid::Uuid::nil(),
         };
-        store.reconcile_children(time::OffsetDateTime::now_utc(), true, true, false).await?;
-        let (state, reason): (String, Option<String>) = sqlx::query_as(
-            "SELECT state, close_reason FROM delegation_roots WHERE root_task_id=?",
-        ).bind(&parent.task_id).fetch_one(&mut db).await?;
-        assert_eq!((state.as_str(), reason.as_deref()), ("CLOSED", Some("subagent.merge_completed")));
+        store
+            .reconcile_children(time::OffsetDateTime::now_utc(), true, true, false)
+            .await?;
+        let (state, reason): (String, Option<String>) =
+            sqlx::query_as("SELECT state, close_reason FROM delegation_roots WHERE root_task_id=?")
+                .bind(&parent.task_id)
+                .fetch_one(&mut db)
+                .await?;
+        assert_eq!(
+            (state.as_str(), reason.as_deref()),
+            ("CLOSED", Some("subagent.merge_completed"))
+        );
         let children = store.list_subagents(&scope).await?.children;
         assert_eq!(children.len(), 2);
         let child = &children[0].child_id;
-        assert!(store.read_subagent_result(&scope, child, 0, 4096).await?.body.contains(QUOTE));
-        let other_turn = DelegationParent { turn_id: uuid::Uuid::new_v4(), ..scope };
-        assert!(store.read_subagent_result(&other_turn, child, 0, 4096).await.is_err());
+        assert!(store
+            .read_subagent_result(&scope, child, 0, 4096)
+            .await?
+            .body
+            .contains(QUOTE));
+        let other_turn = DelegationParent {
+            turn_id: uuid::Uuid::new_v4(),
+            ..scope
+        };
+        assert!(store
+            .read_subagent_result(&other_turn, child, 0, 4096)
+            .await
+            .is_err());
     } else if scenario == Scenario::ParentMetadataOnly {
         assert!(
             !parent.assistant_text.contains(QUOTE),
@@ -1163,22 +1232,39 @@ pub(super) async fn run_children(scenario: Scenario) -> Result<()> {
     if scenario.parent_defers_merge() {
         let now = time::OffsetDateTime::now_utc();
         store.reconcile_children(now, true, true, false).await?;
-        let requests: Vec<String> = sqlx::query_scalar("SELECT state FROM subagent_resume_requests WHERE root_task_id=?")
-            .bind(&parent.task_id).fetch_all(&mut db).await?;
+        let requests: Vec<String> =
+            sqlx::query_scalar("SELECT state FROM subagent_resume_requests WHERE root_task_id=?")
+                .bind(&parent.task_id)
+                .fetch_all(&mut db)
+                .await?;
         assert_eq!(requests, ["PENDING"]);
         if scenario != Scenario::ParentDefersMerge {
-            let resume = store.claim_research_resume(ClaimResearchResume {
-                worker: uuid::Uuid::new_v4(), now: time::OffsetDateTime::now_utc(), lease_secs: 2,
-            }).await?.context("missing resume lease")?;
-            if matches!(scenario, Scenario::ResumeRouteChanged | Scenario::ResumeEndpointChanged) {
+            let resume = store
+                .claim_research_resume(ClaimResearchResume {
+                    worker: uuid::Uuid::new_v4(),
+                    now: time::OffsetDateTime::now_utc(),
+                    lease_secs: 2,
+                })
+                .await?
+                .context("missing resume lease")?;
+            if matches!(
+                scenario,
+                Scenario::ResumeRouteChanged | Scenario::ResumeEndpointChanged
+            ) {
                 evidence_ready.route_changed.store(true, Ordering::SeqCst);
                 let task_id = resume.task_id.0.to_string();
-                let error = app.execute_research_resume(resume, CancellationToken::new()).await
+                let error = app
+                    .execute_research_resume(resume, CancellationToken::new())
+                    .await
                     .expect_err("a replacement route cannot resume the original research");
                 assert_eq!(error.to_string(), "subagent.research_scope_changed");
-                let dispatches: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM task_events
-                    WHERE task_id=? AND event_kind='subagent.dispatch.committed'")
-                    .bind(task_id).fetch_one(&mut db).await?;
+                let dispatches: i64 = sqlx::query_scalar(
+                    "SELECT COUNT(*) FROM task_events
+                    WHERE task_id=? AND event_kind='subagent.dispatch.committed'",
+                )
+                .bind(task_id)
+                .fetch_one(&mut db)
+                .await?;
                 assert_eq!(dispatches, 0);
                 assert_eq!(http.request_count(), 4);
                 return Ok(());
@@ -1202,9 +1288,18 @@ pub(super) async fn run_children(scenario: Scenario) -> Result<()> {
                 return Ok(());
             }
             hook.armed.store(true, Ordering::SeqCst);
-            let result = app.execute_research_resume(resume.clone(), CancellationToken::new()).await?;
-            assert!(hook.finished.load(Ordering::SeqCst), "completion hook was dropped");
-            assert!(result.assistant_text.contains(QUOTE), "{}", result.assistant_text);
+            let result = app
+                .execute_research_resume(resume.clone(), CancellationToken::new())
+                .await?;
+            assert!(
+                hook.finished.load(Ordering::SeqCst),
+                "completion hook was dropped"
+            );
+            assert!(
+                result.assistant_text.contains(QUOTE),
+                "{}",
+                result.assistant_text
+            );
             assert!(result.assistant_text.contains("## Sources"));
             let guards: Vec<String> = sqlx::query_scalar(
                 "SELECT payload_json FROM runtime_events WHERE session_id=?
@@ -1232,11 +1327,19 @@ pub(super) async fn run_children(scenario: Scenario) -> Result<()> {
                 AND event_kind='AssistantTurnCompleted' AND json_extract(payload_json,'$.task_id')=?")
                 .bind(&result.session_id).bind(&result.task_id).fetch_one(&mut db).await?;
             assert_eq!(count, 1);
-            let state: String = sqlx::query_scalar("SELECT state FROM subagent_resume_requests WHERE resume_task_id=?")
-                .bind(&result.task_id).fetch_one(&mut db).await?;
+            let state: String = sqlx::query_scalar(
+                "SELECT state FROM subagent_resume_requests WHERE resume_task_id=?",
+            )
+            .bind(&result.task_id)
+            .fetch_one(&mut db)
+            .await?;
             assert_eq!(state, "COMPLETED");
-            let spawned: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM delegated_task_plans WHERE parent_task_id=?")
-                .bind(&result.task_id).fetch_one(&mut db).await?;
+            let spawned: i64 = sqlx::query_scalar(
+                "SELECT COUNT(*) FROM delegated_task_plans WHERE parent_task_id=?",
+            )
+            .bind(&result.task_id)
+            .fetch_one(&mut db)
+            .await?;
             assert_eq!(spawned, 0);
         }
     }

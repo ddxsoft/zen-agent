@@ -72,7 +72,9 @@ impl KnowledgeService {
         let runtime = self.deps.runtime.snapshot();
         let operator = operator_or_not_found(&runtime, Some(backend_id.clone()))?;
         let scope = self.operator_scope(&runtime, operator)?;
-        let descriptor = self.visible_descriptor(&runtime, &scope, &backend_id).await?;
+        let descriptor = self
+            .visible_descriptor(&runtime, &scope, &backend_id)
+            .await?;
         let latest_check = operator
             .check_store
             .latest(&backend_id)
@@ -94,7 +96,8 @@ impl KnowledgeService {
         let runtime = self.deps.runtime.snapshot();
         let operator = operator_or_not_found(&runtime, Some(backend_id.clone()))?;
         let scope = self.operator_scope(&runtime, operator)?;
-        self.visible_descriptor(&runtime, &scope, &backend_id).await?;
+        self.visible_descriptor(&runtime, &scope, &backend_id)
+            .await?;
         let probe = operator
             .checker
             .check_backend(&scope, &backend_id)

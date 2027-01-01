@@ -771,8 +771,10 @@ impl ModelCompletionReliabilityService {
             if skill_resolution.is_some() {
                 selected_skill_slots = prepared.selected_skill_slots(&input.context_planning_seed);
             }
-            let result =
-                await_model_completion(&input.turn_context, runtime.model_cancellation_safety(), async {
+            let result = await_model_completion(
+                &input.turn_context,
+                runtime.model_cancellation_safety(),
+                async {
                     debug_assert_eq!(guard_state, FinalGuardState::Safe);
                     // Any advertised tool can require approval. Capture the target of
                     // the attempt itself, including retries on a fallback provider.
@@ -855,7 +857,8 @@ impl ModelCompletionReliabilityService {
                         .await?;
                     }
                     input.turn_context.record_interaction_model_route(
-                        &route, attempt.approved_route_fingerprint.as_deref(),
+                        &route,
+                        attempt.approved_route_fingerprint.as_deref(),
                     );
                     return Ok(accepted);
                 }
@@ -942,7 +945,8 @@ impl ModelCompletionReliabilityService {
                             };
                             if accepts_result(&attempt.identity, &accepted.identity) {
                                 input.turn_context.record_interaction_model_route(
-                                    &route, attempt.approved_route_fingerprint.as_deref(),
+                                    &route,
+                                    attempt.approved_route_fingerprint.as_deref(),
                                 );
                                 return Ok(accepted);
                             }

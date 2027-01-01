@@ -114,10 +114,7 @@ fn bytes_limit() -> usize {
 /// port 0, non-http(s) schemes, and non-loopback plain HTTP.
 pub fn normalize_workbench_zenkb_endpoint(raw: &str) -> Result<Url> {
     let trimmed = raw.trim();
-    if trimmed.is_empty()
-        || trimmed != raw
-        || trimmed.contains(['\\', '?', '#'])
-    {
+    if trimmed.is_empty() || trimmed != raw || trimmed.contains(['\\', '?', '#']) {
         bail!("knowledge.endpoint_rejected");
     }
     let authority_and_path = trimmed

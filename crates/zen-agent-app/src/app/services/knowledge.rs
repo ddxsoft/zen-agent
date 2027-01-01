@@ -990,12 +990,8 @@ mod tests {
             registry.clone(),
             Arc::new(AllowHits),
         ));
-        let runtime = crate::RuntimeKnowledgeDeps::new(
-            registry,
-            coordinator,
-            allowed_backend_ids,
-        )
-        .expect("runtime knowledge deps");
+        let runtime = crate::RuntimeKnowledgeDeps::new(registry, coordinator, allowed_backend_ids)
+            .expect("runtime knowledge deps");
         KnowledgeService::new(KnowledgeServiceDeps {
             sessions: Arc::new(StaticSessionReader { record }),
             runtime: Arc::new(ReloadableKnowledgeRuntime::new(runtime)),
@@ -1381,12 +1377,8 @@ mod tests {
             Arc::new(AllowHits),
         ));
         runtime.replace(
-            crate::RuntimeKnowledgeDeps::new(
-                next_registry,
-                next_coordinator,
-                vec![hot_id.clone()],
-            )
-            .unwrap(),
+            crate::RuntimeKnowledgeDeps::new(next_registry, next_coordinator, vec![hot_id.clone()])
+                .unwrap(),
         );
 
         let scope2 = svc

@@ -485,8 +485,7 @@ impl SharedProviderControl {
                 active_model: profile.active_model.clone(),
                 base_url: profile.base_url.clone(),
                 model_count: profile.allowed_models.len(),
-                latest_check_status: latest_check
-                    .map(|check| check.status.as_str().to_owned()),
+                latest_check_status: latest_check.map(|check| check.status.as_str().to_owned()),
                 revision: meta.revision,
                 api_format: profile.api_format.as_str().to_owned(),
                 default_model: profile.default_model.clone(),
@@ -599,7 +598,9 @@ impl SharedProviderControl {
                 );
                 ProviderControlError::Internal(error)
             })?
-            .ok_or_else(|| ProviderControlError::NotFound("provider profile not found".to_owned()))?;
+            .ok_or_else(|| {
+                ProviderControlError::NotFound("provider profile not found".to_owned())
+            })?;
         self.install_model(next_model, next_status.clone())?;
         tracing::info!(
             provider = %next_status.provider,
@@ -778,7 +779,11 @@ impl SharedProviderControl {
 
         let saved_meta = match self
             .provider_profiles
-            .upsert_provider_profile_checked(profile, input.expected_revision, secret_hint_update.clone())
+            .upsert_provider_profile_checked(
+                profile,
+                input.expected_revision,
+                secret_hint_update.clone(),
+            )
             .await
         {
             Ok(meta) => meta,
@@ -796,9 +801,9 @@ impl SharedProviderControl {
                     }
                 }
                 return Err(match error {
-                    zen_agent_adapters::ProviderProfileMutationError::RevisionConflict { .. } => {
-                        ProviderControlError::Conflict(error.to_string())
-                    }
+                    zen_agent_adapters::ProviderProfileMutationError::RevisionConflict {
+                        ..
+                    } => ProviderControlError::Conflict(error.to_string()),
                     zen_agent_adapters::ProviderProfileMutationError::InvalidInput(msg) => {
                         ProviderControlError::InvalidInput(msg)
                     }
@@ -846,9 +851,7 @@ impl SharedProviderControl {
             &active_status,
             runtime_impl,
             active_meta.map(|p| p.profile_name.as_str().to_owned()),
-            latest_check
-                .as_ref()
-                .map(|c| c.status.as_str().to_owned()),
+            latest_check.as_ref().map(|c| c.status.as_str().to_owned()),
         );
         let profile_view = SharedProviderProfileView {
             profile_name: saved_meta.profile.profile_name.as_str().to_owned(),
@@ -940,7 +943,9 @@ impl SharedProviderControl {
             .get_provider_profile_by_name(&parsed)
             .await
             .map_err(ProviderControlError::Internal)?
-            .ok_or_else(|| ProviderControlError::NotFound("provider profile not found".to_owned()))?;
+            .ok_or_else(|| {
+                ProviderControlError::NotFound("provider profile not found".to_owned())
+            })?;
         let runner = ProviderCheckRunnerImpl::new((*self.credential_env_keys).clone())
             .with_optional_secret_backend(self.secret_backend.clone());
         let run_input = zen_agent_app::ProviderCheckRunInput {

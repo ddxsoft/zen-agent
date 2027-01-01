@@ -214,11 +214,13 @@ impl ZenAgentTaiyiDriverFactory {
                 .to_credential_pool()
                 .map_err(|error| LlmError::unsupported(error.to_string()))?,
         };
-        credential_from_pool(pool, self.credential_store.as_ref()).map(|credential| match credential {
-            ProviderCredential::BearerToken { token } => Some(token),
-            ProviderCredential::ApiKeyHeader { value, .. } => Some(value),
-            ProviderCredential::None => None,
-        })
+        credential_from_pool(pool, self.credential_store.as_ref()).map(
+            |credential| match credential {
+                ProviderCredential::BearerToken { token } => Some(token),
+                ProviderCredential::ApiKeyHeader { value, .. } => Some(value),
+                ProviderCredential::None => None,
+            },
+        )
     }
 }
 

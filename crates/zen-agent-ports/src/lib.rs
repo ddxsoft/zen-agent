@@ -70,8 +70,8 @@ mod skill_package_state_store;
 mod skill_package_writer;
 mod skill_registry_store;
 mod stewardship_store;
-mod task_delegation_plan_store;
 mod subagent_run_store;
+mod task_delegation_plan_store;
 mod task_event_store;
 mod task_graph_store;
 mod task_store;
@@ -314,15 +314,15 @@ pub use stewardship_store::{
     ScheduledAutomationLeaseRenewRequest, ScheduledAutomationRecoveryRequest,
     ScheduledAutomationRecoverySummary, StewardshipStorePort,
 };
+pub use subagent_run_store::{
+    ChildLease, ChildTerminal, ClaimChild, ClaimResearchResume, DispatchCommit, DispatchIntent,
+    NewResearchRoot, ResearchCredentialCheck, ResearchResultEvidence, ResearchResultEvidencePage,
+    ResearchResultEvidenceRequest, ResearchResumeLease, SubagentChange, SubagentList,
+    SubagentResultPage, SubagentRunStorePort, SubagentSnapshot,
+};
 pub use task_delegation_plan_store::{
     CreateDelegatedPlan, DelegatedExecutionLimits, DelegatedPlanReceipt, DelegationParent,
     ReviewDelegatedPlan, TaskDelegationPlanStorePort,
-};
-pub use subagent_run_store::{
-    ResearchResultEvidence, ResearchResultEvidencePage, ResearchResultEvidenceRequest,
-    ClaimResearchResume, ResearchResumeLease,
-    SubagentChange, SubagentList, SubagentResultPage, SubagentSnapshot,
-    ChildLease, ChildTerminal, ClaimChild, DispatchCommit, DispatchIntent, NewResearchRoot, ResearchCredentialCheck, SubagentRunStorePort,
 };
 pub use task_event_store::TaskEventStorePort;
 pub use task_graph_store::TaskGraphStorePort;

@@ -41,26 +41,44 @@ impl ToolService {
         call: &zen_agent_domain::ModelToolCall,
     ) -> Result<String> {
         use crate::app::tool_hooks::{PreToolUseHookInput, PreToolUseOutcome};
-        self.authorize_execution_context(session, task, Some(turn)).await?;
-        let spec = self.resolve_registered_tool(session, &call.tool_name, Some(turn)).await?
-            .filter(|spec| spec.source == ToolSource::StaticBuiltin && spec.availability == zen_agent_domain::ToolAvailability::Available)
+        self.authorize_execution_context(session, task, Some(turn))
+            .await?;
+        let spec = self
+            .resolve_registered_tool(session, &call.tool_name, Some(turn))
+            .await?
+            .filter(|spec| {
+                spec.source == ToolSource::StaticBuiltin
+                    && spec.availability == zen_agent_domain::ToolAvailability::Available
+            })
             .ok_or_else(|| anyhow!("interaction.tool_unavailable"))?;
-        let outcome = self.deps.tool_hooks.run_pre_tool_use(PreToolUseHookInput {
-            session_id: session.session_id.0.to_string(),
-            task_id: task.task_id.0.to_string(),
-            tool_name: call.tool_name.clone(),
-            input_json: call.arguments_json.clone(),
-            permission_level: spec.permission_level.clone(),
-            plan_mode: self.session_plan_mode(&session.session_id).await?,
-        }).await?;
+        let outcome = self
+            .deps
+            .tool_hooks
+            .run_pre_tool_use(PreToolUseHookInput {
+                session_id: session.session_id.0.to_string(),
+                task_id: task.task_id.0.to_string(),
+                tool_name: call.tool_name.clone(),
+                input_json: call.arguments_json.clone(),
+                permission_level: spec.permission_level.clone(),
+                plan_mode: self.session_plan_mode(&session.session_id).await?,
+            })
+            .await?;
         let PreToolUseOutcome::Proceed { input_json, .. } = outcome else {
             anyhow::bail!("interaction.tool_blocked");
         };
         let request = zen_agent_domain::ToolPolicyRequest::for_tool(
-            session.workspace_id.clone(), session.session_id.0.to_string(), task.task_id.0.to_string(), call.tool_name.clone(), 1,
-        ).with_registered_tool(&spec);
+            session.workspace_id.clone(),
+            session.session_id.0.to_string(),
+            task.task_id.0.to_string(),
+            call.tool_name.clone(),
+            1,
+        )
+        .with_registered_tool(&spec);
         let decision = self.deps.policy.evaluate_tool_request(request).await?;
-        anyhow::ensure!(decision.outcome == PolicyDecisionOutcome::Allow, "interaction.tool_blocked");
+        anyhow::ensure!(
+            decision.outcome == PolicyDecisionOutcome::Allow,
+            "interaction.tool_blocked"
+        );
         turn.checkpoint()?;
         Ok(input_json)
     }
@@ -330,7 +348,11 @@ impl ToolService {
             },
         )?;
         let shell_options = shell_async_execution_options(&tool_prompt.input_json)?;
-        let execpolicy_digest = self.deps.execpolicy.as_deref().map(|policy| policy.digest());
+        let execpolicy_digest = self
+            .deps
+            .execpolicy
+            .as_deref()
+            .map(|policy| policy.digest());
         let approval_command = shell_approval_display_command(
             &tool_prompt.input_json,
             prepared.execpolicy_family.as_deref(),
@@ -441,7 +463,9 @@ impl ToolService {
         approval_source: zen_agent_domain::ApprovalSource,
     ) -> Result<ToolCallExecutionOutcome> {
         anyhow::ensure!(
-            !tool_prompt.requested_tool_name.starts_with(zen_agent_domain::SUBAGENT_PARENT_TOOL_PREFIX),
+            !tool_prompt
+                .requested_tool_name
+                .starts_with(zen_agent_domain::SUBAGENT_PARENT_TOOL_PREFIX),
             "subagent.not_found_or_forbidden"
         );
         anyhow::ensure!(
@@ -587,11 +611,8 @@ impl ToolService {
                                         output_json,
                                     ),
                                     next_sequence_no,
-                                    pending_task_transitions: vec![
-                                        self.mark_tool_requested_without_runtime_event(
-                                            executing_task,
-                                        ),
-                                    ],
+                                    pending_task_transitions: vec![self
+                                        .mark_tool_requested_without_runtime_event(executing_task)],
                                     recommended_task_transition: Some(
                                         TaskTransitionRecommendation::tool_execution_finished(),
                                     ),
@@ -1145,7 +1166,9 @@ impl ToolService {
             {
                 if let (Some(turn), Some(revision)) = (
                     turn_context.as_ref(),
-                    self.deps.policy.web_research_policy_revision(&policy_decision),
+                    self.deps
+                        .policy
+                        .web_research_policy_revision(&policy_decision),
                 ) {
                     let context = ToolExecutionContext {
                         workspace_id: session.workspace_id.clone(),
@@ -1156,10 +1179,12 @@ impl ToolService {
                         sandbox_profile: zen_agent_domain::SandboxProfile::web_retrieval(),
                     };
                     let tool_call_id = zen_agent_domain::ToolCallId(
-                        tool_prompt.provider_tool_call_id.as_ref().map_or_else(
-                            uuid::Uuid::new_v4,
-                            |id| uuid::Uuid::new_v5(&executing_task.task_id.0, id.as_bytes()),
-                        ),
+                        tool_prompt
+                            .provider_tool_call_id
+                            .as_ref()
+                            .map_or_else(uuid::Uuid::new_v4, |id| {
+                                uuid::Uuid::new_v5(&executing_task.task_id.0, id.as_bytes())
+                            }),
                     );
                     if let Ok(research) = self
                         .deps
@@ -1197,8 +1222,12 @@ impl ToolService {
                             Err(error) => {
                                 let fallback = error.downcast::<crate::retrieval::research_dispatch::WebResearchApprovalFallback>()?;
                                 next_sequence_no = fallback.next_sequence_no;
-                                self.authorize_execution_context(&session, &executing_task, Some(turn))
-                                    .await?;
+                                self.authorize_execution_context(
+                                    &session,
+                                    &executing_task,
+                                    Some(turn),
+                                )
+                                .await?;
                             }
                         }
                     }

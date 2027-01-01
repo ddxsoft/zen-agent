@@ -294,12 +294,6 @@ pub fn estimate_messages_units_for_test(messages: &[zen_agent_domain::ModelMessa
 
 pub use app::composition::boundaries::model::load_model_loop_events_from_store_for_test;
 pub use app::composition::{RuntimeArchitectureSnapshot, RuntimeOptionsSnapshot};
-pub use app::runtime::{ExecPolicyFamilySummary, ExecPolicyInspectionSummary};
-pub use app::workspace_readonly_browser::{
-    ListWorkspaceFilesInput, ReadWorkspaceFileInput, SearchWorkspaceFilesInput,
-    WorkspaceBrowserError, WorkspaceFileEntry, WorkspaceFileList, WorkspaceFileSearchMatch,
-    WorkspaceFileSearchResult, WorkspaceFileSlice, WORKSPACE_FILE_CONTENT_TRUST,
-};
 #[cfg(any(test, feature = "test-support"))]
 #[doc(hidden)]
 pub use app::constrained_process_descriptor::{
@@ -318,16 +312,13 @@ pub use app::program_async_manager::{
     AsyncWakeupNotice, ClosureProgramAutoResumeHook, ProgramAutoResumeHook,
     ProgramAutoResumeRequest,
 };
-pub use app::shell_async_manager::{
-    ShellCancelOutcome, ShellHandleSummary, ShellProgressLine, ShellRunTerminal,
-    ShellWakeupNotice,
-};
 pub use app::recall_rollout::{
     resolve_recall_runtime_decision, RecallProductionPath, RecallRuntimeDecision,
     RecallRuntimeDecisionReason, RECALL_PROMOTION_CORPUS_DIGEST, RECALL_PROMOTION_POLICY_DIGEST,
     RECALL_PROMOTION_RESULT_DIGEST,
 };
 pub use app::runtime::ZenAgentApp;
+pub use app::runtime::{ExecPolicyFamilySummary, ExecPolicyInspectionSummary};
 pub use app::runtime_builder::{
     KnowledgeOperatorCatalogInput, KnowledgeOperatorSourceInput, KnowledgePromptRetrievalOverrides,
     ReloadableKnowledgeRuntime, ReloadableWebRetrievalRuntime, RuntimeBuilder,
@@ -342,6 +333,9 @@ pub use app::services::knowledge::{
 };
 pub use app::services::memory::{HybridRecallGateDecision, HybridRecallTriageEvidenceInput};
 pub use app::services::model_loop_context::ensure_tool_loop_active_chain as ensure_tool_loop_active_chain_for_test;
+pub use app::shell_async_manager::{
+    ShellCancelOutcome, ShellHandleSummary, ShellProgressLine, ShellRunTerminal, ShellWakeupNotice,
+};
 #[cfg(any(test, feature = "test-support"))]
 pub use app::test_support::{
     build_skill_package_catalog_service_for_test, combined_system_message_content,
@@ -361,6 +355,11 @@ pub use app::wiring::{
     build_sqlite_zen_agent_app_with_session_tool_budget,
     build_sqlite_zen_agent_app_with_workspace_root, ConfiguredSqliteZenAgentApp,
     ConfiguredSqliteZenAgentAppWithCatalog, SqliteZenAgentApp,
+};
+pub use app::workspace_readonly_browser::{
+    ListWorkspaceFilesInput, ReadWorkspaceFileInput, SearchWorkspaceFilesInput,
+    WorkspaceBrowserError, WorkspaceFileEntry, WorkspaceFileList, WorkspaceFileSearchMatch,
+    WorkspaceFileSearchResult, WorkspaceFileSlice, WORKSPACE_FILE_CONTENT_TRUST,
 };
 pub use autonomy::api::{AutonomyDecisionRequest, GrantDelegationScopeRequest};
 pub use autonomy::snapshot::{
@@ -442,10 +441,6 @@ pub use extensions::skill_authoring_dry_run::{
 };
 pub use extensions::skill_authoring_service::{SkillAuthoringCreateError, SkillAuthoringService};
 pub use extensions::skill_authoring_template::render_skill_package_template;
-pub use extensions::skill_eval_runner::{
-    run_skill_eval_live_with_model, LiveSkillEvalOptions, DEFAULT_LIVE_EVAL_MAX_CASES,
-    MAX_LIVE_EVAL_CASES,
-};
 pub use extensions::skill_daily_plan::{
     build_focused_skill_daily_plan, build_recommended_skill_daily_plan,
     validate_preview_skill_daily_plan_request, PreviewSkillDailyPlanRequest,
@@ -460,6 +455,10 @@ pub use extensions::skill_daily_plan_projection::{
 };
 pub use extensions::skill_daily_plan_service::{
     focused_plan_from_catalog, recommended_plan_from_snapshot, SkillDailyPlanError,
+};
+pub use extensions::skill_eval_runner::{
+    run_skill_eval_live_with_model, LiveSkillEvalOptions, DEFAULT_LIVE_EVAL_MAX_CASES,
+    MAX_LIVE_EVAL_CASES,
 };
 pub use knowledge::{
     normalize_knowledge_hits, KnowledgeAggregateDiagnostics, KnowledgeBackendDiagnostic,
@@ -671,10 +670,9 @@ pub use service_shell::{
 };
 pub use session::api::{
     AdmitSubmitPromptProbe, AdmittedPromptSubmission, CancelTurnInput, CancelTurnOutcome,
-    CancelTurnResult, InterruptSessionResult, LocalWorkbenchAuthProof,
-    LocalWorkbenchTokenVerifier, ResumeSessionResult,
-    StartSessionInput, SubmitPromptDispatchMode, SubmitPromptInput, SubmitPromptResult,
-    TrustedIngressContext,
+    CancelTurnResult, InterruptSessionResult, LocalWorkbenchAuthProof, LocalWorkbenchTokenVerifier,
+    ResumeSessionResult, StartSessionInput, SubmitPromptDispatchMode, SubmitPromptInput,
+    SubmitPromptResult, TrustedIngressContext,
 };
 #[doc(hidden)]
 pub use session::context_evidence::semantic_fold_evaluation_from_execution_result as semantic_fold_evaluation_from_execution_result_for_test;

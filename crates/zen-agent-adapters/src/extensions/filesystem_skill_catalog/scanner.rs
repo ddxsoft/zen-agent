@@ -220,8 +220,10 @@ impl FilesystemSkillCatalog {
 
         if relative_path.chars().any(char::is_control)
             || relative_path.contains('\\')
-            || (matches!(kind, SkillLinkedFileKind::Reference | SkillLinkedFileKind::Template)
-                && !zen_agent_domain::is_valid_skill_reference_path(&relative_path))
+            || (matches!(
+                kind,
+                SkillLinkedFileKind::Reference | SkillLinkedFileKind::Template
+            ) && !zen_agent_domain::is_valid_skill_reference_path(&relative_path))
         {
             scan_state = SkillLinkedFileScanState::Block;
             reasons.push("unsafe linked file path".to_owned());
@@ -240,9 +242,8 @@ impl FilesystemSkillCatalog {
                     match serde_json::from_str::<serde_json::Value>(content) {
                         Err(_) => {
                             scan_state = SkillLinkedFileScanState::Block;
-                            reasons.push(format!(
-                                "invalid JSON schema/example file: {relative_path}"
-                            ));
+                            reasons
+                                .push(format!("invalid JSON schema/example file: {relative_path}"));
                         }
                         Ok(value) if Self::json_value_contains_prompt_injection(&value) => {
                             scan_state = SkillLinkedFileScanState::Block;
@@ -427,14 +428,14 @@ impl FilesystemSkillCatalog {
                 Vec::new()
             }
         };
-        let exclusive_group = match Self::normalize_exclusive_group(frontmatter.exclusive_group.clone())
-        {
-            Ok(group) => group,
-            Err(reason) => {
-                condition_issues.push(reason.to_owned());
-                None
-            }
-        };
+        let exclusive_group =
+            match Self::normalize_exclusive_group(frontmatter.exclusive_group.clone()) {
+                Ok(group) => group,
+                Err(reason) => {
+                    condition_issues.push(reason.to_owned());
+                    None
+                }
+            };
         let mut invalid_required_reference = false;
         let mut required_references = Vec::new();
         for value in &frontmatter.required_references {
@@ -487,7 +488,8 @@ impl FilesystemSkillCatalog {
         }
         if invalid_required_reference {
             scan.verdict = SkillPackageScanVerdict::Block;
-            scan.reasons.push("invalid required reference path".to_owned());
+            scan.reasons
+                .push("invalid required reference path".to_owned());
         }
         if !condition_issues.is_empty() {
             scan.verdict = SkillPackageScanVerdict::Block;
@@ -506,7 +508,8 @@ impl FilesystemSkillCatalog {
             });
             if !satisfied {
                 scan.verdict = Self::stronger_verdict(scan.verdict, SkillPackageScanVerdict::Block);
-                scan.reasons.push(format!("missing required reference: {req}"));
+                scan.reasons
+                    .push(format!("missing required reference: {req}"));
             }
         }
         if !required_references.is_empty() {
@@ -819,7 +822,10 @@ mod allowlist_tests {
 }
 
 // Hash the exact bytes inspected by the catalog, in ordinal path order.
-fn package_manifest_sha256(main: &[u8], linked_files: &[SkillLinkedFileDescriptor]) -> Option<String> {
+fn package_manifest_sha256(
+    main: &[u8],
+    linked_files: &[SkillLinkedFileDescriptor],
+) -> Option<String> {
     use std::fmt::Write as _;
 
     let mut entries = vec![("SKILL.md", format!("{:x}", Sha256::digest(main)))];

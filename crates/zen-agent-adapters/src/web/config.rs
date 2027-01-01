@@ -10,7 +10,9 @@ pub fn normalize_workbench_web_search_endpoint(raw: &str) -> Result<String> {
     if trimmed.is_empty()
         || trimmed != raw
         || trimmed.len() > 2048
-        || trimmed.chars().any(|ch| ch.is_control() || ch.is_whitespace())
+        || trimmed
+            .chars()
+            .any(|ch| ch.is_control() || ch.is_whitespace())
         || trimmed.contains(['\\', '?', '#'])
     {
         bail!("web.endpoint_rejected");

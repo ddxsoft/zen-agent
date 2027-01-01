@@ -152,9 +152,7 @@ impl SqliteRuntimeStateStore {
         Ok(next)
     }
 
-    pub async fn get_workbench_skills_config(
-        &self,
-    ) -> Result<Option<StoredWorkbenchSkillsConfig>> {
+    pub async fn get_workbench_skills_config(&self) -> Result<Option<StoredWorkbenchSkillsConfig>> {
         let row = sqlx::query(
             r#"
             SELECT revision, extra_dirs_json, auto_refresh_catalog,
@@ -234,8 +232,7 @@ impl SqliteRuntimeStateStore {
         .bind(server_id)
         .fetch_optional(&self.pool)
         .await?;
-        parse_revision(existing, "workbench_mcp_config_revisions")
-            .map_err(|err| anyhow!("{err:?}"))
+        parse_revision(existing, "workbench_mcp_config_revisions").map_err(|err| anyhow!("{err:?}"))
     }
 
     pub async fn bump_workbench_mcp_config_revision_checked(
@@ -313,11 +310,13 @@ fn parse_revision(
 
 fn map_web_search_row(row: sqlx::sqlite::SqliteRow) -> Result<StoredWorkbenchWebSearchConfig> {
     let revision_raw = row.get::<i64, _>("revision");
-    let revision = u64::try_from(revision_raw)
-        .map_err(|_| anyhow!("workbench_web_search_config revision out of range: {revision_raw}"))?;
+    let revision = u64::try_from(revision_raw).map_err(|_| {
+        anyhow!("workbench_web_search_config revision out of range: {revision_raw}")
+    })?;
     let max_results_raw = row.get::<i64, _>("max_results");
-    let max_results = usize::try_from(max_results_raw)
-        .map_err(|_| anyhow!("workbench_web_search_config max_results out of range: {max_results_raw}"))?;
+    let max_results = usize::try_from(max_results_raw).map_err(|_| {
+        anyhow!("workbench_web_search_config max_results out of range: {max_results_raw}")
+    })?;
     Ok(StoredWorkbenchWebSearchConfig {
         revision,
         enabled: row.get::<i64, _>("enabled") != 0,
@@ -362,7 +361,11 @@ mod tests {
             .await
             .unwrap();
 
-        assert!(store.get_workbench_web_search_config().await.unwrap().is_none());
+        assert!(store
+            .get_workbench_web_search_config()
+            .await
+            .unwrap()
+            .is_none());
 
         let cfg = StoredWorkbenchWebSearchConfig {
             enabled: true,
@@ -443,9 +446,7 @@ mod tests {
         assert_eq!(rev1.extra_dirs, vec!["custom-skills"]);
 
         assert!(matches!(
-            store
-                .upsert_workbench_skills_config_checked(0, cfg)
-                .await,
+            store.upsert_workbench_skills_config_checked(0, cfg).await,
             Err(ProviderProfileMutationError::RevisionConflict {
                 current_revision: 1
             })
@@ -471,7 +472,10 @@ mod tests {
             .unwrap();
 
         assert_eq!(
-            store.get_workbench_mcp_config_revision("docs").await.unwrap(),
+            store
+                .get_workbench_mcp_config_revision("docs")
+                .await
+                .unwrap(),
             0
         );
         assert!(matches!(
@@ -488,7 +492,10 @@ mod tests {
             .unwrap();
         assert_eq!(rev1, 1);
         assert_eq!(
-            store.get_workbench_mcp_config_revision("docs").await.unwrap(),
+            store
+                .get_workbench_mcp_config_revision("docs")
+                .await
+                .unwrap(),
             1
         );
         assert!(matches!(
@@ -504,7 +511,10 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(
-            store.get_workbench_mcp_config_revision("docs").await.unwrap(),
+            store
+                .get_workbench_mcp_config_revision("docs")
+                .await
+                .unwrap(),
             0
         );
     }

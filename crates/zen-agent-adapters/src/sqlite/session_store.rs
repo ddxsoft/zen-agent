@@ -444,9 +444,11 @@ pub(crate) fn format_timestamp(value: OffsetDateTime) -> Result<String> {
 
 // Lease predicates rely on the same lexical and chronological order.
 pub(super) fn format_lease_timestamp(value: OffsetDateTime) -> Result<String> {
-    Ok(value.to_offset(time::UtcOffset::UTC).format(time::macros::format_description!(
-        "[year]-[month]-[day]T[hour]:[minute]:[second].[subsecond digits:9]Z"
-    ))?)
+    Ok(value
+        .to_offset(time::UtcOffset::UTC)
+        .format(time::macros::format_description!(
+            "[year]-[month]-[day]T[hour]:[minute]:[second].[subsecond digits:9]Z"
+        ))?)
 }
 
 pub(crate) fn parse_timestamp(value: &str) -> Result<OffsetDateTime> {

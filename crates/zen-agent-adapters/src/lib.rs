@@ -13,9 +13,9 @@ mod dependency_preparation;
 #[cfg(feature = "core-runtime")]
 mod encrypted_secret_backend;
 #[cfg(feature = "core-runtime")]
-mod extensions;
-#[cfg(feature = "core-runtime")]
 mod execpolicy_config;
+#[cfg(feature = "core-runtime")]
+mod extensions;
 #[cfg(feature = "core-runtime")]
 pub use execpolicy_config::{load_execpolicy, LoadedExecPolicy, EXECPOLICY_FILE_NAME};
 #[cfg(feature = "core-runtime")]
@@ -153,8 +153,8 @@ pub use knowledge::{
     FilesystemKnowledgeBackendChecker, FilesystemKnowledgeRetriever,
     KnowledgeBackendCheckRegistration, KnowledgeBackendRegistration, KnowledgeConfigLoadReport,
     KnowledgeConfigSourceEvidence, ParsedZenKbConfigs, StaticKnowledgeBackendChecker,
-    StaticKnowledgeBackendRegistry, TeamKnowledgeRegistry, ValidatedZenKbConfig,
-    ZenKbCapabilities, ZenKbCapabilityState, ZenKbCitation, ZenKbCollection, ZenKbCollectionPage,
+    StaticKnowledgeBackendRegistry, TeamKnowledgeRegistry, ValidatedZenKbConfig, ZenKbCapabilities,
+    ZenKbCapabilityState, ZenKbCitation, ZenKbCollection, ZenKbCollectionPage,
     ZenKbCollectionState, ZenKbErrorCode, ZenKbErrorDetail, ZenKbErrorEnvelope,
     ZenKbKnowledgeBackendChecker, ZenKbKnowledgeRetriever, ZenKbLocator, ZenKbNeighbor,
     ZenKbProbeTransport, ZenKbProfileAuthorizations, ZenKbRankingMethod, ZenKbResolveResponse,
@@ -234,15 +234,15 @@ pub use program_config::{
     ProgramSchemaValidationReport,
 };
 #[cfg(feature = "core-runtime")]
+pub use program_output_artifact_store::{
+    LocalProgramOutputArtifactStore, DEFAULT_PROGRAM_OUTPUT_ARTIFACT_TTL_SECS,
+    MAX_PROGRAM_OUTPUT_ARTIFACT_BYTES, MAX_PROGRAM_OUTPUT_READ_BYTES, PROGRAM_OUTPUT_DISPLAY_DIR,
+    RUNTIME_OUTPUTS_DIR,
+};
+#[cfg(feature = "core-runtime")]
 pub use program_secret_store::{
     program_secret_account_key, redact_sensitive_bytes, ProtectedProgramSecretResolver,
     PROGRAM_SECRET_ACCOUNT_PREFIX,
-};
-#[cfg(feature = "core-runtime")]
-pub use program_output_artifact_store::{
-    LocalProgramOutputArtifactStore, DEFAULT_PROGRAM_OUTPUT_ARTIFACT_TTL_SECS,
-    MAX_PROGRAM_OUTPUT_ARTIFACT_BYTES, MAX_PROGRAM_OUTPUT_READ_BYTES,
-    PROGRAM_OUTPUT_DISPLAY_DIR, RUNTIME_OUTPUTS_DIR,
 };
 #[cfg(feature = "core-runtime")]
 pub fn is_symlink_or_reparse_metadata(meta: &std::fs::Metadata) -> bool {
@@ -262,14 +262,15 @@ pub fn open_readonly_file_nofollow(path: &std::path::Path) -> std::io::Result<st
 #[cfg(feature = "core-runtime")]
 pub use sandbox::docker::{
     activate_prepared_docker_one_shot, activate_prepared_docker_process_session,
-    bounded_snapshot_digest, build_docker_create_invocation, build_docker_invocation, build_docker_start_invocation,
-    collect_successful_docker_lease, copy_bounded_snapshot_inputs, create_verified_docker_canary,
-    docker_adapter_supported_controls, docker_container_is_absent, drive_one_shot_attached,
-    inspect_docker_service_root_policy, measure_snapshot_tree, parse_docker_canary_identity,
-    parse_docker_create_discovery_ids, parse_docker_discovery_ids, parse_docker_image_identity,
-    parse_docker_info_storage_driver, parse_docker_reconcile_observation,
-    parse_docker_version_identity, prepare_stopped_docker_container, reconcile_docker_artifact,
-    reconcile_docker_startup, reject_hostile_docker_environment, terminate_attached_docker_session,
+    bounded_snapshot_digest, build_docker_create_invocation, build_docker_invocation,
+    build_docker_start_invocation, collect_successful_docker_lease, copy_bounded_snapshot_inputs,
+    create_verified_docker_canary, docker_adapter_supported_controls, docker_container_is_absent,
+    drive_one_shot_attached, inspect_docker_service_root_policy, measure_snapshot_tree,
+    parse_docker_canary_identity, parse_docker_create_discovery_ids, parse_docker_discovery_ids,
+    parse_docker_image_identity, parse_docker_info_storage_driver,
+    parse_docker_reconcile_observation, parse_docker_version_identity,
+    prepare_stopped_docker_container, reconcile_docker_artifact, reconcile_docker_startup,
+    reject_hostile_docker_environment, terminate_attached_docker_session,
     terminate_prepared_docker_lease, verify_cli_authority, verify_cli_file_identity,
     verify_docker_prepared_inspect, verify_local_endpoint_identity,
     DockerActivationEnvironmentProvider, DockerArtifactState, DockerAttachedProcess,
@@ -288,13 +289,13 @@ pub use sandbox::docker::{
 #[cfg(feature = "core-runtime")]
 pub use sqlite::{
     create_v0192_deauthorized_rollback_copy, migrate_approval_authority_v0200,
-    read_active_provider_profile_readonly, read_provider_profiles_readonly,
-    ApprovalMigrationKind, ApprovalMigrationOutcome, FtsReadinessCounters,
-    ProviderProfileMutationError, ProviderProfileRecordMeta, RevocationNotice,
-    RuntimeEventNotice, SessionSummaryMeta, SqliteApprovalAuthorityStore, SqliteFrontierFaultPoint,
-    SqliteRuntimeStateStore, SqliteWebResultCache, StoredWorkbenchSkillsConfig,
-    StoredWorkbenchWebSearchConfig, StoredWorkbenchZenKbConfig, StoredZenKbRetrievalConfig, TeamOpenGateIssue, TeamOpenGateReport, WebCacheScope,
-    WebCacheStats, WebCacheValue,
+    read_active_provider_profile_readonly, read_provider_profiles_readonly, ApprovalMigrationKind,
+    ApprovalMigrationOutcome, FtsReadinessCounters, ProviderProfileMutationError,
+    ProviderProfileRecordMeta, RevocationNotice, RuntimeEventNotice, SessionSummaryMeta,
+    SqliteApprovalAuthorityStore, SqliteFrontierFaultPoint, SqliteRuntimeStateStore,
+    SqliteWebResultCache, StoredWorkbenchSkillsConfig, StoredWorkbenchWebSearchConfig,
+    StoredWorkbenchZenKbConfig, StoredZenKbRetrievalConfig, TeamOpenGateIssue, TeamOpenGateReport,
+    WebCacheScope, WebCacheStats, WebCacheValue,
 };
 #[cfg(feature = "core-runtime")]
 pub use tools::{
@@ -312,7 +313,6 @@ pub use tools::{
     shell_cancel_input_schema, shell_cancel_tool, shell_output_read_input_schema,
     shell_output_read_tool, shell_poll_input_schema, shell_poll_tool, shell_run_input_schema,
     BuiltinToolOutputCompactor, CompositeToolRegistry, LegacyCompatToolRegistry,
-    MAX_POLL_BATCH_HANDLES,
     LegacyToolCompatibilityExecutor, LocalPluginExecutableToolExecutor,
     LocalSkillExecutableToolExecutor, McpMutationPreview, McpToolExecutor, McpToolMetadataMaps,
     NativeAndLegacyToolExecutor, NativeFsEditApplyContext, NativeFsEditInput,
@@ -320,8 +320,8 @@ pub use tools::{
     NativeGitShowInput, NativeGitStatusInput, NativeToolExecutor, ParsedNativeFsPatch,
     PathSafetyClassification, ReadonlyGitPrivateDirectory, ReadonlyGitQueryRecord,
     ReloadableMcpToolMetadata, ShellCommandClassification, StaticNativeToolRegistry,
-    StaticToolRegistry, StubToolExecutor,
-    ToolRegistrySource, READONLY_GIT_EXECUTION_VIEW_BYTES,
+    StaticToolRegistry, StubToolExecutor, ToolRegistrySource, MAX_POLL_BATCH_HANDLES,
+    READONLY_GIT_EXECUTION_VIEW_BYTES,
 };
 
 #[cfg(feature = "core-runtime")]

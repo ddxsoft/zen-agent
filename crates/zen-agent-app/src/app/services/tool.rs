@@ -95,8 +95,7 @@ pub(crate) struct ToolServiceDeps {
     /// Task 10 subscribes progress/interrupt observers for managed writes.
     pub program_observer_hub: Arc<zen_agent_adapters::ProgramExecutionObserverHub>,
     /// Pool of promoted asynchronous managed-program handles (v0.30.2 §2).
-    pub program_async_manager:
-        Arc<crate::app::program_async_manager::ProgramAsyncRunManager>,
+    pub program_async_manager: Arc<crate::app::program_async_manager::ProgramAsyncRunManager>,
     /// Pool of promoted background shell handles (v0.31.2 §3.1), shared with
     /// `RuntimeArchitecture` and `SessionService` and consumed by the shell
     /// continuation dispatcher on the async promotion path.
@@ -134,9 +133,8 @@ impl ToolService {
         zen_agent_ports::ToolExecutionResult,
         Option<zen_agent_domain::BrokeredOutputCandidateEvidence>,
     )> {
-        let session_id = zen_agent_domain::SessionId(
-            uuid::Uuid::parse_str(continuation.plan().session_id())?,
-        );
+        let session_id =
+            zen_agent_domain::SessionId(uuid::Uuid::parse_str(continuation.plan().session_id())?);
         let mut next_sequence_no = 0i64;
         self.execute_scoped_process_continuation(
             tool_spec,
@@ -184,8 +182,7 @@ impl ToolService {
                 .unwrap_or("mcp.tool.grant_stale")
         );
         anyhow::ensure!(
-            resolution.mcp_grant_binding_digest.as_deref()
-                == Some(expected_grant_binding_digest),
+            resolution.mcp_grant_binding_digest.as_deref() == Some(expected_grant_binding_digest),
             "mcp.tool.grant_stale"
         );
         if let Some(expected_approval_binding_digest) = expected_approval_binding_digest {
@@ -299,8 +296,14 @@ impl ToolService {
             .await
     }
 
-    pub(crate) async fn session_plan_mode(&self, session: &zen_agent_domain::SessionId) -> Result<bool> {
-        self.deps.interactions.plan_mode(session, self.deps.plan_mode.default_enabled()).await
+    pub(crate) async fn session_plan_mode(
+        &self,
+        session: &zen_agent_domain::SessionId,
+    ) -> Result<bool> {
+        self.deps
+            .interactions
+            .plan_mode(session, self.deps.plan_mode.default_enabled())
+            .await
     }
 
     pub(crate) fn new(deps: ToolServiceDeps) -> Self {
@@ -459,7 +462,11 @@ impl ToolRuntime for ToolService {
             // Re-verify Plan Mode and PreToolUse hooks before executing approved continuations so
             // entering Plan Mode while an approval is pending cannot be bypassed.
             let resolved_perm = self
-                .resolve_registered_tool(&input.session, &input.tool_name, Some(&input.turn_context))
+                .resolve_registered_tool(
+                    &input.session,
+                    &input.tool_name,
+                    Some(&input.turn_context),
+                )
                 .await?
                 .map(|tool| {
                     if matches!(

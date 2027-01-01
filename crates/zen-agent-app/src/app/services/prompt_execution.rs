@@ -201,13 +201,21 @@ impl PromptExecutionEngine {
         } else {
             self.resolve_prepared_submit_branch(&prompt_text, PromptExecutionMode::Normal)
         };
-        let subagent_preset = prepared_session.ingress.subagent_preset_for(session.owner_id)?;
+        let subagent_preset = prepared_session
+            .ingress
+            .subagent_preset_for(session.owner_id)?;
         if subagent_preset.is_some() {
-            anyhow::ensure!(matches!(branch, PreparedTaskSubmitBranch::Model), "subagent.foreground_required");
+            anyhow::ensure!(
+                matches!(branch, PreparedTaskSubmitBranch::Model),
+                "subagent.foreground_required"
+            );
             executor.ensure_subagents_available()?;
         }
-        let parallel_research=subagent_preset==Some(zen_agent_domain::SubagentPreset::WebResearch);
-        if parallel_research { executor.ensure_parallel_research_available()?; }
+        let parallel_research =
+            subagent_preset == Some(zen_agent_domain::SubagentPreset::WebResearch);
+        if parallel_research {
+            executor.ensure_parallel_research_available()?;
+        }
         let reserved_foreground = if matches!(branch, PreparedTaskSubmitBranch::Background { .. }) {
             None
         } else {
@@ -245,9 +253,15 @@ impl PromptExecutionEngine {
                     .await?
             };
             let research = matches!(branch, PreparedTaskSubmitBranch::Model)
-                && crate::retrieval::research_run::explicitly_selected(&skill_names, &skill_resolution);
+                && crate::retrieval::research_run::explicitly_selected(
+                    &skill_names,
+                    &skill_resolution,
+                );
             if research {
-                anyhow::ensure!(subagent_preset!=Some(zen_agent_domain::SubagentPreset::Readonly), "subagent.readonly_research_conflict");
+                anyhow::ensure!(
+                    subagent_preset != Some(zen_agent_domain::SubagentPreset::Readonly),
+                    "subagent.readonly_research_conflict"
+                );
                 executor.ensure_research_workflow_available()?;
             }
             let prompt_context = executor
@@ -302,7 +316,9 @@ impl PromptExecutionEngine {
                 })
                 .await?;
             if parallel_research {
-                executor.start_parallel_research_root(&session,&planned_task).await?;
+                executor
+                    .start_parallel_research_root(&session, &planned_task)
+                    .await?;
             } else if research {
                 executor.start_research_run(&session, &planned_task).await?;
             }

@@ -91,7 +91,10 @@ fn safe_model_terminal_message(category: &str) -> &'static str {
 pub fn format_runtime_event_line(event: &client::RuntimeEventSnapshot) -> String {
     if event.event_type == "subagent.spawn.requested" {
         if let Ok(payload) = event.parse_subagent_review() {
-            if let Some(plan) = payload["plan_id"].as_str().and_then(|id| uuid::Uuid::parse_str(id).ok()) {
+            if let Some(plan) = payload["plan_id"]
+                .as_str()
+                .and_then(|id| uuid::Uuid::parse_str(id).ok())
+            {
                 let preview = &payload["operator_preview"];
                 let preset = match preview["preset"].as_str() {
                     Some("readonly") => "readonly",
@@ -103,11 +106,18 @@ pub fn format_runtime_event_line(event: &client::RuntimeEventSnapshot) -> String
                     zen_agent_presentation::redact_conversation_stream_text(&text).0
                 };
                 let list = |value: &serde_json::Value| {
-                    value.as_array().into_iter().flatten()
-                        .filter_map(|v| v.as_str()).map(clean).collect::<Vec<_>>().join(",")
+                    value
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|v| v.as_str())
+                        .map(clean)
+                        .collect::<Vec<_>>()
+                        .join(",")
                 };
                 let title = clean(preview["title"].as_str().unwrap_or_default());
-                let mut details = format!("delegation plan {plan} awaits review ({preset}): {title}");
+                let mut details =
+                    format!("delegation plan {plan} awaits review ({preset}): {title}");
                 if let Some(summary) = preview["task_summary"].as_str() {
                     details.push_str(&format!(" [task={:?}]", clean(summary)));
                 }
@@ -119,13 +129,16 @@ pub fn format_runtime_event_line(event: &client::RuntimeEventSnapshot) -> String
                     details.push_str(&format!(" [tools={tools}]"));
                 }
                 if preset == "web_research" {
-                    let provider = clean(preview["research_provider"].as_str().unwrap_or("unknown"));
+                    let provider =
+                        clean(preview["research_provider"].as_str().unwrap_or("unknown"));
                     let research = &preview["research"];
                     let include = list(&research["include_domains"]);
                     let exclude = list(&research["exclude_domains"]);
                     let include = if include.is_empty() { "all" } else { &include };
                     let exclude = if exclude.is_empty() { "none" } else { &exclude };
-                    details.push_str(&format!(" [web={provider}, include={include}, exclude={exclude}]"));
+                    details.push_str(&format!(
+                        " [web={provider}, include={include}, exclude={exclude}]"
+                    ));
                     if let Some(advanced) = research["allow_advanced"].as_bool() {
                         details.push_str(&format!(" [advanced={advanced}]"));
                     }
@@ -133,18 +146,27 @@ pub fn format_runtime_event_line(event: &client::RuntimeEventSnapshot) -> String
                     if !outbound.is_empty() {
                         details.push_str(&format!(" [outbound={outbound}]"));
                     }
-                    for field in ["web_units", "search_batches", "extract_batches", "continuations"] {
+                    for field in [
+                        "web_units",
+                        "search_batches",
+                        "extract_batches",
+                        "continuations",
+                    ] {
                         if let Some(value) = preview["research_budget"][field].as_u64() {
                             details.push_str(&format!(" [{field}={value}]"));
                         }
                     }
                 }
-                let expires = preview["expires_at_us"].as_i64().or_else(|| payload["expires_at_us"].as_i64());
+                let expires = preview["expires_at_us"]
+                    .as_i64()
+                    .or_else(|| payload["expires_at_us"].as_i64());
                 for (label, micros) in [
                     ("approval_expires", expires),
                     ("parent_deadline", preview["parent_deadline_us"].as_i64()),
                 ] {
-                    if let Some(at) = micros.and_then(|t| time::OffsetDateTime::from_unix_timestamp_nanos(i128::from(t) * 1000).ok()) {
+                    if let Some(at) = micros.and_then(|t| {
+                        time::OffsetDateTime::from_unix_timestamp_nanos(i128::from(t) * 1000).ok()
+                    }) {
                         details.push_str(&format!(" [{label}={at}]"));
                     }
                 }
@@ -161,7 +183,9 @@ pub fn format_runtime_event_line(event: &client::RuntimeEventSnapshot) -> String
                     preview["limit"]["input_tokens"].as_u64(),
                     preview["limit"]["output_tokens"].as_u64(),
                 ) {
-                    details.push_str(&format!(" [steps={steps}, input<={input}, output<={output}]"));
+                    details.push_str(&format!(
+                        " [steps={steps}, input<={input}, output<={output}]"
+                    ));
                 }
                 return format_runtime_event_prefix(event, &details);
             }
@@ -4980,11 +5004,15 @@ pub fn program_runs_json_data(snapshot: &client::ProgramRunListSnapshot) -> serd
     serde_json::json!({ "runs": runs })
 }
 
-pub fn format_program_runs_json(snapshot: &client::ProgramRunListSnapshot) -> anyhow::Result<String> {
+pub fn format_program_runs_json(
+    snapshot: &client::ProgramRunListSnapshot,
+) -> anyhow::Result<String> {
     crate::output::success_envelope(program_runs_json_data(snapshot))
 }
 
-pub fn format_program_digest_refresh(report: &crate::program_ops::ProgramDigestRefreshReport) -> String {
+pub fn format_program_digest_refresh(
+    report: &crate::program_ops::ProgramDigestRefreshReport,
+) -> String {
     format!(
         "program: {} changed={} old_sha256={} new_sha256={}\nnotice: {}\n",
         report.program_id,
@@ -5085,11 +5113,7 @@ pub fn format_skill_eval_report(report: &zen_agent_domain::SkillEvalReport) -> S
     };
     let mut output = format!(
         "skill_eval: schema_version={} mode={} skill={} version={} generated_at={}\n",
-        report.schema_version,
-        mode,
-        report.skill.name,
-        report.skill.version,
-        report.generated_at
+        report.schema_version, mode, report.skill.name, report.skill.version, report.generated_at
     );
     if let Some(manifest) = report.skill.manifest_sha256.as_deref() {
         output.push_str(&format!("manifest_sha256: {manifest}\n"));
@@ -5300,7 +5324,10 @@ mod ops_metrics_output_tests {
             "provider-a",
             "model-x",
         ] {
-            assert!(rendered.contains(expected), "missing `{expected}` in:\n{rendered}");
+            assert!(
+                rendered.contains(expected),
+                "missing `{expected}` in:\n{rendered}"
+            );
         }
         assert!(!rendered.to_ascii_lowercase().contains("prompt"));
         assert!(!rendered.contains("password"));
@@ -5509,9 +5536,9 @@ mod execpolicy_inspect_output_tests {
         assert_eq!(value["data"]["argument_matching"], "exact");
         assert_eq!(value["data"]["diagnostic"], serde_json::Value::Null);
         let families = value["data"]["families"].as_array().expect("families");
-        assert!(families.iter().any(|row| {
-            row["family"] == "custom_docs_read" && row["executable"] == "pandoc"
-        }));
+        assert!(families
+            .iter()
+            .any(|row| { row["family"] == "custom_docs_read" && row["executable"] == "pandoc" }));
 
         let mut failed = zen_agent_domain::ExecPolicy::disabled();
         failed.enabled = false;
@@ -5524,8 +5551,7 @@ mod execpolicy_inspect_output_tests {
         let human = format_execpolicy_inspect(&failed);
         assert!(human.contains("enabled=false"));
         assert!(human.contains("diagnostic: execpolicy.config_invalid"));
-        let json =
-            format_execpolicy_inspect_json(&failed).expect("failed json");
+        let json = format_execpolicy_inspect_json(&failed).expect("failed json");
         let value: serde_json::Value = serde_json::from_str(&json).expect("envelope");
         assert_eq!(value["data"]["enabled"], false);
         assert_eq!(value["data"]["diagnostic"], "execpolicy.config_invalid");

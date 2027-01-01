@@ -434,11 +434,19 @@ impl ModelChatRequestService {
             let failure = ModelChatAttemptFailure {
                 source: error,
                 evidence: ModelOutputEvidence {
-                    visible_text_units: if buffer_assistant_output { 0 } else { assistant_text.chars().count() },
+                    visible_text_units: if buffer_assistant_output {
+                        0
+                    } else {
+                        assistant_text.chars().count()
+                    },
                     completed_tool_calls: tool_calls.len(),
                     incomplete_tool_fragment: active_tool_call_id.is_some(),
                 },
-                partial_text: if buffer_assistant_output { String::new() } else { assistant_text },
+                partial_text: if buffer_assistant_output {
+                    String::new()
+                } else {
+                    assistant_text
+                },
                 completed_tool_calls: tool_calls,
             };
             return Err(failure.into());

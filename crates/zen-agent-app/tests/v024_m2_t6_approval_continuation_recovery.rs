@@ -7,8 +7,8 @@ use zen_agent_adapters::{
     migrate_approval_authority_v0200, SqliteApprovalAuthorityStore, SqliteRuntimeStateStore,
 };
 use zen_agent_domain::{
-    canonical_json_digest, ApprovalPresentationV1, ApprovalRequestLifecycle,
-    ApprovalScope, ApprovalTtlPolicy, ApproverRoute, BackendKind, ConsumePolicyToolCommand,
+    canonical_json_digest, ApprovalPresentationV1, ApprovalRequestLifecycle, ApprovalScope,
+    ApprovalTtlPolicy, ApproverRoute, BackendKind, ConsumePolicyToolCommand,
     ContinuationFencingState, ExecutionIdentity, ExecutionOrigin, PolicyDecision,
     PolicyDecisionOutcome, PolicyToolReplayInput, ProjectId, ProjectRole, RiskClass,
     ScopedApprovalRequestId, ScopedApprovalRequestRecord, SealedToolBinding, SecurityDigest,
@@ -381,7 +381,8 @@ async fn policy_tool_revocation_rebinding_input_mutation_duplicate_and_ambiguous
     };
     store.create_workspace(&workspace).await?;
 
-    let owner_actor = zen_agent_domain::ActorContext::from_verified(&owner, ExecutionOrigin::RemoteHttp);
+    let owner_actor =
+        zen_agent_domain::ActorContext::from_verified(&owner, ExecutionOrigin::RemoteHttp);
     let maint_actor =
         zen_agent_domain::ActorContext::from_verified(&maintainer, ExecutionOrigin::RemoteHttp);
 
@@ -405,7 +406,10 @@ async fn policy_tool_revocation_rebinding_input_mutation_duplicate_and_ambiguous
         })
         .await?;
 
-    let make_req = |task: &TaskRecord, input_json: &str, rev: &str| -> Result<(ScopedApprovalRequestRecord, PolicyToolReplayInput)> {
+    let make_req = |task: &TaskRecord,
+                    input_json: &str,
+                    rev: &str|
+     -> Result<(ScopedApprovalRequestRecord, PolicyToolReplayInput)> {
         let plan_digest = digest('d');
         let desc_digest = digest('e');
         let request = ScopedApprovalRequestRecord {
@@ -532,7 +536,9 @@ async fn policy_tool_revocation_rebinding_input_mutation_duplicate_and_ambiguous
         .await?;
     let (req_a, bind_a) = make_req(&task_a, &input_json, &policy_rev)?;
     assert!(matches!(
-        authority.create_policy_tool_request(req_a.clone(), bind_a).await?,
+        authority
+            .create_policy_tool_request(req_a.clone(), bind_a)
+            .await?,
         CreateScopedApprovalOutcome::Created(_)
     ));
     let DecideScopedApprovalOutcome::Resolved(approved_a) = authority
@@ -654,7 +660,9 @@ async fn policy_tool_revocation_rebinding_input_mutation_duplicate_and_ambiguous
     {
         *session_id = session_bc.session_id.0.to_string();
     }
-    authority.create_policy_tool_request(req_b.clone(), bind_b.clone()).await?;
+    authority
+        .create_policy_tool_request(req_b.clone(), bind_b.clone())
+        .await?;
     let DecideScopedApprovalOutcome::Resolved(approved_b) = authority
         .decide_scoped_request(DecideScopedApprovalCommand {
             trust_binding: None,
@@ -719,7 +727,9 @@ async fn policy_tool_revocation_rebinding_input_mutation_duplicate_and_ambiguous
     {
         *session_id = session_bc.session_id.0.to_string();
     }
-    authority.create_policy_tool_request(req_c.clone(), bind_c).await?;
+    authority
+        .create_policy_tool_request(req_c.clone(), bind_c)
+        .await?;
     let DecideScopedApprovalOutcome::Resolved(approved_c) = authority
         .decide_scoped_request(DecideScopedApprovalCommand {
             trust_binding: None,
@@ -785,20 +795,21 @@ async fn policy_tool_revocation_rebinding_input_mutation_duplicate_and_ambiguous
 
 #[test]
 fn magic_fields_and_in_memory_continuation_are_retired_while_approval_migration_stays_active() {
-    let domain_policy = include_str!("../../zen-agent-domain/src/policy_tool_approval.rs")
-        .replace("\r\n", "\n");
-    let handoff = include_str!("../src/app/policy_tool_approval_handoff.rs")
-        .replace("\r\n", "\n");
-    let session_tools = include_str!("../src/app/services/tool/container_dispatcher/session_tools.rs")
-        .replace("\r\n", "\n");
-    let workspace_tools = include_str!("../src/app/services/tool/container_dispatcher/workspace_tools.rs")
-        .replace("\r\n", "\n");
-    let repository_tools = include_str!("../src/app/services/tool/container_dispatcher/repository_tools.rs")
-        .replace("\r\n", "\n");
+    let domain_policy =
+        include_str!("../../zen-agent-domain/src/policy_tool_approval.rs").replace("\r\n", "\n");
+    let handoff = include_str!("../src/app/policy_tool_approval_handoff.rs").replace("\r\n", "\n");
+    let session_tools =
+        include_str!("../src/app/services/tool/container_dispatcher/session_tools.rs")
+            .replace("\r\n", "\n");
+    let workspace_tools =
+        include_str!("../src/app/services/tool/container_dispatcher/workspace_tools.rs")
+            .replace("\r\n", "\n");
+    let repository_tools =
+        include_str!("../src/app/services/tool/container_dispatcher/repository_tools.rs")
+            .replace("\r\n", "\n");
     let repo_publish = include_str!("../../zen-agent-adapters/src/sqlite/repository_publish.rs")
         .replace("\r\n", "\n");
-    let scoped = include_str!("../src/app/scoped_approval_handoff.rs")
-        .replace("\r\n", "\n");
+    let scoped = include_str!("../src/app/scoped_approval_handoff.rs").replace("\r\n", "\n");
     let migration = include_str!("../../zen-agent-adapters/src/sqlite/approval_migration.rs")
         .replace("\r\n", "\n");
 

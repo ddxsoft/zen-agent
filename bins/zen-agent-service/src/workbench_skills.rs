@@ -15,7 +15,8 @@ use zen_agent_http::workbench::skills_config::{
     WorkbenchSkillsControlError, WorkbenchSkillsControlPort,
 };
 
-const CONTROLLED_HOME_SKILL_ROOTS: &[&str] = &[".zen-agent", ".agents", ".dsh", ".codex", ".claude"];
+const CONTROLLED_HOME_SKILL_ROOTS: &[&str] =
+    &[".zen-agent", ".agents", ".dsh", ".codex", ".claude"];
 
 fn strip_verbatim_prefix(path: &Path) -> PathBuf {
     let raw = path.to_string_lossy();
@@ -119,7 +120,10 @@ pub fn allowed_skill_roots(
     roots
 }
 
-fn expand_home_prefix(raw: &str, home_dir: Option<&Path>) -> Result<PathBuf, WorkbenchSkillsControlError> {
+fn expand_home_prefix(
+    raw: &str,
+    home_dir: Option<&Path>,
+) -> Result<PathBuf, WorkbenchSkillsControlError> {
     if raw == "~" || raw == "~/" || raw == r"~\" {
         return Err(WorkbenchSkillsControlError::InvalidInput(
             "bare home directory is not allowed".to_owned(),
@@ -223,7 +227,9 @@ pub fn validate_and_resolve_extra_dir(
     }
 
     let canon_existing = existing.canonicalize().map_err(|_| {
-        WorkbenchSkillsControlError::InvalidInput("skill directory cannot be canonicalized".to_owned())
+        WorkbenchSkillsControlError::InvalidInput(
+            "skill directory cannot be canonicalized".to_owned(),
+        )
     })?;
     let mut resolved = canon_existing.clone();
     for seg in missing_tail.into_iter().rev() {
@@ -274,7 +280,9 @@ pub fn validate_and_resolve_extra_dir(
                 }
             }
         }
-    } else if let Ok(rel) = strip_verbatim_prefix(&candidate).strip_prefix(strip_verbatim_prefix(&matched_canon)) {
+    } else if let Ok(rel) =
+        strip_verbatim_prefix(&candidate).strip_prefix(strip_verbatim_prefix(&matched_canon))
+    {
         let mut probe = matched_canon.clone();
         for comp in rel.components() {
             if let Component::Normal(seg) = comp {
@@ -423,7 +431,9 @@ impl ServiceWorkbenchSkillsControl {
 
 #[async_trait]
 impl WorkbenchSkillsControlPort for ServiceWorkbenchSkillsControl {
-    async fn get_config(&self) -> Result<WorkbenchSkillsConfigSnapshot, WorkbenchSkillsControlError> {
+    async fn get_config(
+        &self,
+    ) -> Result<WorkbenchSkillsConfigSnapshot, WorkbenchSkillsControlError> {
         self.ensure_personal()?;
         let stored = self
             .store
@@ -546,10 +556,8 @@ mod tests {
         let db_path = profile_dir.join("runtime.sqlite3");
         let ttl = ApprovalTtlPolicy::new(600, 28_800, 86_400)?;
         let store = SqliteRuntimeStateStore::connect_v0200_fenced(&db_path, ttl).await?;
-        let catalog = FilesystemSkillCatalog::new(
-            profile_dir.join("skills"),
-            workspace_dir.join("skills"),
-        );
+        let catalog =
+            FilesystemSkillCatalog::new(profile_dir.join("skills"), workspace_dir.join("skills"));
         let control = ServiceWorkbenchSkillsControl::new(
             false,
             profile_dir.clone(),
@@ -610,7 +618,10 @@ mod tests {
         assert!(!saved.config.allowed_roots.is_empty());
 
         assert!(catalog.get_skill_package("ws-extra-skill").await?.is_some());
-        assert!(catalog.get_skill_package("home-agent-skill").await?.is_some());
+        assert!(catalog
+            .get_skill_package("home-agent-skill")
+            .await?
+            .is_some());
 
         // Stale revision fails with Conflict.
         let conflict = control
@@ -621,7 +632,10 @@ mod tests {
                 default_workspace_skills: Vec::new(),
             })
             .await;
-        assert!(matches!(conflict, Err(WorkbenchSkillsControlError::Conflict(_))));
+        assert!(matches!(
+            conflict,
+            Err(WorkbenchSkillsControlError::Conflict(_))
+        ));
 
         // Clearing extra_dirs removes discovered skills immediately.
         let cleared = control
@@ -635,7 +649,10 @@ mod tests {
             .unwrap();
         assert_eq!(cleared.revision, 2);
         assert!(catalog.get_skill_package("ws-extra-skill").await?.is_none());
-        assert!(catalog.get_skill_package("home-agent-skill").await?.is_none());
+        assert!(catalog
+            .get_skill_package("home-agent-skill")
+            .await?
+            .is_none());
 
         Ok(())
     }
@@ -654,13 +671,12 @@ mod tests {
         std::os::unix::fs::symlink(&outside_dir, &link)?;
 
         let allowed = allowed_skill_roots(&profile_dir, &workspace_dir, None);
-        let err = validate_and_resolve_extra_dir(
-            &link.to_string_lossy(),
-            &workspace_dir,
-            None,
-            &allowed,
-        );
-        assert!(matches!(err, Err(WorkbenchSkillsControlError::InvalidInput(_))));
+        let err =
+            validate_and_resolve_extra_dir(&link.to_string_lossy(), &workspace_dir, None, &allowed);
+        assert!(matches!(
+            err,
+            Err(WorkbenchSkillsControlError::InvalidInput(_))
+        ));
         Ok(())
     }
 
@@ -688,13 +704,12 @@ mod tests {
             return Ok(());
         }
         let allowed = allowed_skill_roots(&profile_dir, &workspace_dir, None);
-        let err = validate_and_resolve_extra_dir(
-            &link.to_string_lossy(),
-            &workspace_dir,
-            None,
-            &allowed,
-        );
-        assert!(matches!(err, Err(WorkbenchSkillsControlError::InvalidInput(_))));
+        let err =
+            validate_and_resolve_extra_dir(&link.to_string_lossy(), &workspace_dir, None, &allowed);
+        assert!(matches!(
+            err,
+            Err(WorkbenchSkillsControlError::InvalidInput(_))
+        ));
         Ok(())
     }
 }

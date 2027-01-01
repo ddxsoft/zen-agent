@@ -157,15 +157,46 @@ async fn submit_prompt_executes_model_requested_tool_before_final_answer() -> Re
     assert!(event_types.contains(&"ToolCallCompleted"));
     assert!(event_types.contains(&"BudgetCharged"));
     assert!(event_types.contains(&"AssistantTurnCompleted"));
-    for event in ["UserPromptSubmitted", "ToolCallRequested", "ToolCallStarted", "ToolCallCompleted", "AssistantTurnCompleted"] {
-        assert_eq!(event_types.iter().filter(|kind| **kind == event).count(), 1, "duplicate or missing {event}");
+    for event in [
+        "UserPromptSubmitted",
+        "ToolCallRequested",
+        "ToolCallStarted",
+        "ToolCallCompleted",
+        "AssistantTurnCompleted",
+    ] {
+        assert_eq!(
+            event_types.iter().filter(|kind| **kind == event).count(),
+            1,
+            "duplicate or missing {event}"
+        );
     }
-    assert_eq!(event_types.iter().filter(|kind| **kind == "ModelCallStarted").count(), 2);
-    assert_eq!(event_types.iter().filter(|kind| **kind == "ModelCallCompleted").count(), 2);
-    let tool_order = ["ToolCallRequested", "ToolCallStarted", "ToolCallCompleted", "AssistantTurnCompleted"]
-        .map(|event| event_types.iter().position(|kind| *kind == event).unwrap());
+    assert_eq!(
+        event_types
+            .iter()
+            .filter(|kind| **kind == "ModelCallStarted")
+            .count(),
+        2
+    );
+    assert_eq!(
+        event_types
+            .iter()
+            .filter(|kind| **kind == "ModelCallCompleted")
+            .count(),
+        2
+    );
+    let tool_order = [
+        "ToolCallRequested",
+        "ToolCallStarted",
+        "ToolCallCompleted",
+        "AssistantTurnCompleted",
+    ]
+    .map(|event| event_types.iter().position(|kind| *kind == event).unwrap());
     assert!(tool_order.windows(2).all(|pair| pair[0] < pair[1]));
-    let task = service.task().get_task(reply.task_id.clone()).await?.expect("completed task must remain queryable");
+    let task = service
+        .task()
+        .get_task(reply.task_id.clone())
+        .await?
+        .expect("completed task must remain queryable");
     assert_eq!(task.task_id, reply.task_id);
     assert_eq!(task.session_id, started.session_id);
     assert_eq!(task.lifecycle_state, "COMPLETED");
@@ -2581,7 +2612,10 @@ async fn mcp_stdio_without_process_bridge_cannot_use_the_generic_executor() -> R
         )
         .await
         .expect_err("stdio requires the sandbox process bridge");
-    assert!(error.to_string().contains("sandbox.backend_unavailable"), "{error:#}");
+    assert!(
+        error.to_string().contains("sandbox.backend_unavailable"),
+        "{error:#}"
+    );
     Ok(())
 }
 

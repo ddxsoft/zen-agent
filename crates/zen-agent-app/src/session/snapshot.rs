@@ -895,7 +895,10 @@ mod t5_wire_snapshot_tests {
         );
         let resolved =
             resolve_latest_context_control_evidence(&[valid_with_semantic]).expect("resolved");
-        assert_eq!(resolved.source, EvidenceAuthoritySource::MixedSectionFallback);
+        assert_eq!(
+            resolved.source,
+            EvidenceAuthoritySource::MixedSectionFallback
+        );
         assert_eq!(resolved.degraded_reason, None);
         let reduction = resolved.evidence.reduction.expect("reduction");
         assert_eq!(reduction.applied_stages, vec!["microcompact", "unknown"]);

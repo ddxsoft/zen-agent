@@ -206,7 +206,9 @@ pub fn load_mcp_server_configs_from_dir(path: &Path) -> Result<McpConfigLoadRepo
 pub fn load_mcp_server_config_file(path: &Path) -> Result<McpServerConfig> {
     let meta = fs::symlink_metadata(path)?;
     if crate::is_symlink_or_reparse_metadata(&meta) || !meta.is_file() {
-        return Err(anyhow!("mcp config path must be a regular non-symlink file"));
+        return Err(anyhow!(
+            "mcp config path must be a regular non-symlink file"
+        ));
     }
     parse_and_validate_mcp_server_toml(&fs::read_to_string(path)?)
 }
@@ -932,17 +934,18 @@ pub fn render_and_validate_mcp_server_toml(config: &McpServerConfig) -> Result<S
             env_key: &def.env_key,
         })
         .collect();
-    let oauth = config
-        .oauth_registration
-        .as_ref()
-        .map(|o| SerializableMcpOAuthRegistrationConfig {
-            issuer: &o.issuer,
-            client_id: &o.client_id,
-            scopes: &o.scopes,
-            audience: o.audience.as_deref(),
-            resource: o.resource.as_deref(),
-            grant_policy: &o.grant_policy,
-        });
+    let oauth =
+        config
+            .oauth_registration
+            .as_ref()
+            .map(|o| SerializableMcpOAuthRegistrationConfig {
+                issuer: &o.issuer,
+                client_id: &o.client_id,
+                scopes: &o.scopes,
+                audience: o.audience.as_deref(),
+                resource: o.resource.as_deref(),
+                grant_policy: &o.grant_policy,
+            });
     let empty_vec = Vec::new();
     let serializable = SerializableMcpServerConfig {
         server_id: &config.server_id,
@@ -1073,7 +1076,10 @@ mod workbench_render_tests {
         let rw_toml = render_and_validate_mcp_server_toml(&rw).unwrap();
         let rw_parsed = parse_and_validate_mcp_server_toml(&rw_toml).unwrap();
         assert!(!rw_parsed.read_only);
-        assert_eq!(rw_parsed.mutation_risk_class.as_deref(), Some("write_workspace"));
+        assert_eq!(
+            rw_parsed.mutation_risk_class.as_deref(),
+            Some("write_workspace")
+        );
         assert_eq!(rw_parsed.mutation_scope.as_deref(), Some("src"));
 
         // Missing mutation_scope must be rejected.

@@ -468,9 +468,7 @@ fn contains_url_userinfo(value: &str) -> bool {
     while let Some(relative) = value[search..].find("://") {
         let after_scheme = search + relative + 3;
         let rest = &value[after_scheme..];
-        let authority_end = rest
-            .find(['/', '?', '#', ' ', '"'])
-            .unwrap_or(rest.len());
+        let authority_end = rest.find(['/', '?', '#', ' ', '"']).unwrap_or(rest.len());
         let authority = &rest[..authority_end];
         if let Some((userinfo, _)) = authority.rsplit_once('@') {
             if userinfo.contains(':') {
@@ -496,7 +494,8 @@ fn animation_cli_envelope(parsed: &serde_json::Value) -> Option<String> {
     // so cap every field while keeping small driver fields intact.
     // Optional truncation/stderr fields are omitted when empty/false so small
     // envelopes stay compact under default reduction policy.
-    let (data, data_truncated) = capped_envelope_value(envelope.get("data"), ENVELOPE_FIELD_CAP_BYTES);
+    let (data, data_truncated) =
+        capped_envelope_value(envelope.get("data"), ENVELOPE_FIELD_CAP_BYTES);
     let (context, context_truncated) =
         capped_envelope_value(envelope.get("context"), ENVELOPE_METADATA_CAP_BYTES);
     let (first_blocker, blocker_truncated) =
@@ -597,7 +596,10 @@ fn fixed_program_result_envelope(
             let suffix = "... [truncated]";
             let head_cap = FIXED_PROGRAM_STREAM_CAP_BYTES.saturating_sub(suffix.len());
             let capped = format!("{}{}", truncate_utf8_bytes(text, head_cap), suffix);
-            out.insert("stdout_prefix".to_owned(), serde_json::Value::String(capped));
+            out.insert(
+                "stdout_prefix".to_owned(),
+                serde_json::Value::String(capped),
+            );
             changed = true;
         }
     }
@@ -1410,10 +1412,7 @@ fn skill_reference_result_envelope(
         let mid = lo + (hi - lo) / 2;
         let candidate = truncate_utf8_bytes(full_content, mid);
         let candidate_len = candidate.len();
-        out.insert(
-            "content".to_owned(),
-            serde_json::Value::String(candidate),
-        );
+        out.insert("content".to_owned(), serde_json::Value::String(candidate));
         out.insert(
             "returned_bytes".to_owned(),
             serde_json::json!(candidate_len),
@@ -1486,10 +1485,7 @@ fn attach_shell_preserved_fields_to_json(
 
 fn compact_shell_offload_result(parsed: &serde_json::Value, budget: usize) -> String {
     let mut kept = serde_json::Map::new();
-    kept.insert(
-        "summary_kind".to_owned(),
-        json!("shell_output_artifacts"),
-    );
+    kept.insert("summary_kind".to_owned(), json!("shell_output_artifacts"));
     for key in [
         "exit_code",
         "content_trust",
@@ -2467,7 +2463,10 @@ mod tests {
         )?
         .projected_output_json;
         let projected: serde_json::Value = serde_json::from_str(&projected)?;
-        assert_eq!(projected["summary_kind"], serde_json::json!("animation_cli_envelope"));
+        assert_eq!(
+            projected["summary_kind"],
+            serde_json::json!("animation_cli_envelope")
+        );
         assert_eq!(projected["stdout_truncated"], serde_json::json!(true));
         assert_eq!(projected["metadata_truncated"], serde_json::json!(true));
         for key in ["context", "first_blocker", "error", "next_actions"] {
@@ -2672,7 +2671,10 @@ mod tests {
             },
         )?;
         let projected: serde_json::Value = serde_json::from_str(&res.projected_output_json)?;
-        assert_eq!(projected["contract_kind"], serde_json::json!("fixed_program_result/v1"));
+        assert_eq!(
+            projected["contract_kind"],
+            serde_json::json!("fixed_program_result/v1")
+        );
         assert_eq!(projected["next_read"], serde_json::json!("pipeline status"));
         assert_eq!(projected["redacted_secret_count"], serde_json::json!(1));
         assert!(projected["stdout_prefix"].as_str().unwrap().len() <= 2048);
@@ -2735,7 +2737,10 @@ mod tests {
         assert_eq!(projected["contract_kind"], "skill_reference/v1");
         assert_eq!(projected["truncated"], true);
         let content = projected["content"].as_str().unwrap();
-        assert_eq!(projected["returned_bytes"].as_u64().unwrap() as usize, content.len());
+        assert_eq!(
+            projected["returned_bytes"].as_u64().unwrap() as usize,
+            content.len()
+        );
         assert!(content.chars().all(|c| c == '字'));
         Ok(())
     }
@@ -2970,7 +2975,8 @@ mod tests {
     }
 
     #[test]
-    fn fixed_program_poll_batch_preserves_envelope_and_content_trust_under_tight_budget() -> Result<()> {
+    fn fixed_program_poll_batch_preserves_envelope_and_content_trust_under_tight_budget(
+    ) -> Result<()> {
         let mut progress = Vec::new();
         for index in 0..40 {
             progress.push(serde_json::json!(format!("progress-line-{index:02}")));
@@ -3041,7 +3047,11 @@ mod tests {
         let tail = projected["running"][0]["progress_tail"]
             .as_array()
             .expect("batch running progress tail array");
-        assert_eq!(tail.len(), 20, "batch progress tails keep only the newest lines");
+        assert_eq!(
+            tail.len(),
+            20,
+            "batch progress tails keep only the newest lines"
+        );
         assert_eq!(tail[19], serde_json::json!("progress-line-39"));
         Ok(())
     }
@@ -3134,8 +3144,7 @@ mod tests {
         assert!(res.projected_output_json.len() < finished.len());
         let projected: serde_json::Value = serde_json::from_str(&res.projected_output_json)?;
         assert_eq!(
-            projected["handle_id"],
-            observed["handle_id"],
+            projected["handle_id"], observed["handle_id"],
             "the poll handle_id must survive an over-budget terminal squeeze"
         );
         assert_eq!(projected["outcome"], serde_json::json!("finished"));
@@ -3143,7 +3152,10 @@ mod tests {
             projected["result"]["contract_kind"],
             serde_json::json!("fixed_program_result/v1")
         );
-        assert_eq!(projected["result"]["outcome"], serde_json::json!("succeeded"));
+        assert_eq!(
+            projected["result"]["outcome"],
+            serde_json::json!("succeeded")
+        );
         assert_eq!(
             projected["result"]["run_id"],
             serde_json::json!("run_async_7")
@@ -3251,10 +3263,7 @@ mod v0303_tests {
             reduce_tool_output_projection("native.program.run", &original_text, &policy)?;
         let value: serde_json::Value = serde_json::from_str(&compacted)?;
         assert_eq!(value["stop_directive"]["must_stop"], true);
-        assert_eq!(
-            value["stop_directive"]["prohibit_write_suggestions"],
-            true
-        );
+        assert_eq!(value["stop_directive"]["prohibit_write_suggestions"], true);
         assert_eq!(value["stop_directive"]["category"], "blocker_stop");
         assert_eq!(value["content_trust"], "untrusted_external_tool_output");
         assert!(compacted.len() < original_text.len());
@@ -3317,9 +3326,7 @@ mod mcp_compactor_tests {
         ] {
             assert!(contains_secret_like_value(value), "{value}");
         }
-        assert!(!contains_secret_like_value(
-            "https://host/path?page=2&sp=1"
-        ));
+        assert!(!contains_secret_like_value("https://host/path?page=2&sp=1"));
     }
 }
 
@@ -3830,7 +3837,10 @@ mod shell_async_control_compaction_tests {
         );
         assert_eq!(running[1]["cwd_relative"], "pkg");
         if let Some(running_tail) = running[0].get("progress_tail").and_then(|v| v.as_array()) {
-            assert!(running_tail.len() < 8, "running progress_tail must be trimmed");
+            assert!(
+                running_tail.len() < 8,
+                "running progress_tail must be trimmed"
+            );
         }
 
         // 3. Cancel envelope with an oversized optional error field.
@@ -4054,8 +4064,8 @@ mod shell_async_control_compaction_tests {
     }
 
     #[test]
-    fn shell_async_strip_order_preserves_error_and_throttled_over_empty_fields_and_preview() -> Result<()>
-    {
+    fn shell_async_strip_order_preserves_error_and_throttled_over_empty_fields_and_preview(
+    ) -> Result<()> {
         // Non-batch failed shell_poll/v1: empty stdout/stderr & verbose
         // command_preview must be stripped BEFORE `error`.
         let failed = serde_json::json!({

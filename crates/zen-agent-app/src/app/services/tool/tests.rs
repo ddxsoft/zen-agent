@@ -60,7 +60,8 @@ fn duplicate_shell_guard_only_matches_completed_successful_command() {
 #[test]
 fn duplicate_shell_guard_binds_normalized_cwd_relative() {
     let now = OffsetDateTime::now_utc();
-    let succeeded = |input_json: &str| ToolCallRecord {
+    let succeeded = |input_json: &str| {
+        ToolCallRecord {
         tool_call_id: ToolCallId(Uuid::new_v4()),
         task_id: TaskId(Uuid::new_v4()),
         session_id: zen_agent_domain::SessionId(Uuid::new_v4()),
@@ -73,6 +74,7 @@ fn duplicate_shell_guard_binds_normalized_cwd_relative() {
         ),
         created_at: now,
         updated_at: now,
+    }
     };
     let root = succeeded(r#"{"command":"ls"}"#);
     assert!(find_successful_shell_duplicate(
@@ -80,11 +82,10 @@ fn duplicate_shell_guard_binds_normalized_cwd_relative() {
         r#"{"command":"ls","cwd_relative":"."}"#
     )
     .is_some());
-    assert!(find_successful_shell_duplicate(
-        &[root],
-        r#"{"command":"ls","cwd_relative":"pkg"}"#
-    )
-    .is_none());
+    assert!(
+        find_successful_shell_duplicate(&[root], r#"{"command":"ls","cwd_relative":"pkg"}"#)
+            .is_none()
+    );
     let sub = succeeded(r#"{"command":"ls","cwd_relative":"./pkg//sub/"}"#);
     assert!(find_successful_shell_duplicate(
         &[sub.clone()],
@@ -360,10 +361,10 @@ async fn admit_fixed_program_enforces_visibility_session_reuse_and_audit_events(
         StaticToolRegistry, StubChatModel,
     };
     use zen_agent_domain::{
-        ApprovalScope, BackendGeneration, DelegatedTaskScope, ExecutionOrigin,
-        PersonalBudgetLimit, ProgramContractSpec, ProgramEnvelopeMode, ProgramOutcome,
-        ProgramRegistration, ProgramRegistrySnapshot, ProgramSubcommandClass, RuntimeEventKind,
-        SecurityDigest, SubagentPreset, SUBAGENT_READONLY_TOOLS,
+        ApprovalScope, BackendGeneration, DelegatedTaskScope, ExecutionOrigin, PersonalBudgetLimit,
+        ProgramContractSpec, ProgramEnvelopeMode, ProgramOutcome, ProgramRegistration,
+        ProgramRegistrySnapshot, ProgramSubcommandClass, RuntimeEventKind, SecurityDigest,
+        SubagentPreset, SUBAGENT_READONLY_TOOLS,
     };
     use zen_agent_ports::{
         ApprovalAuthorityStorePort, ApprovalDecision, DecideScopedApprovalCommand,
@@ -679,7 +680,9 @@ async fn admit_fixed_program_enforces_visibility_session_reuse_and_audit_events(
             redaction_marker: "[REDACTED]".to_owned(),
         })
         .await?;
-    assert!(!subagent_tools.iter().any(|t| t.name == "native.program.run"));
+    assert!(!subagent_tools
+        .iter()
+        .any(|t| t.name == "native.program.run"));
 
     // 2. First read call -> Waiting approval, then operator approves with Session scope.
     let prompt1 = crate::task::workflow::tool_calls::ParsedToolPrompt {
@@ -688,7 +691,14 @@ async fn admit_fixed_program_enforces_visibility_session_reuse_and_audit_events(
         provider_tool_call_id: Some("call-1".to_owned()),
     };
     let admission1 = tool_service
-        .admit_fixed_program(&session, &task1, &prompt1, "tool_prompt", "FIXED_PROGRAM", 1)
+        .admit_fixed_program(
+            &session,
+            &task1,
+            &prompt1,
+            "tool_prompt",
+            "FIXED_PROGRAM",
+            1,
+        )
         .await?;
     let snap1 = match admission1 {
         crate::app::scoped_approval_handoff::ScopedApprovalAdmission::Waiting(snap) => snap,
@@ -755,7 +765,14 @@ async fn admit_fixed_program_enforces_visibility_session_reuse_and_audit_events(
         provider_tool_call_id: Some("call-2".to_owned()),
     };
     let admission2 = tool_service
-        .admit_fixed_program(&session, &task2, &prompt2, "tool_prompt", "FIXED_PROGRAM", 1)
+        .admit_fixed_program(
+            &session,
+            &task2,
+            &prompt2,
+            "tool_prompt",
+            "FIXED_PROGRAM",
+            1,
+        )
         .await?;
     let continuation2 = match admission2 {
         crate::app::scoped_approval_handoff::ScopedApprovalAdmission::Reusable(cont) => cont,
@@ -790,7 +807,14 @@ async fn admit_fixed_program_enforces_visibility_session_reuse_and_audit_events(
         provider_tool_call_id: Some("call-3".to_owned()),
     };
     let admission3 = tool_service
-        .admit_fixed_program(&session, &task2, &prompt3, "tool_prompt", "FIXED_PROGRAM", 1)
+        .admit_fixed_program(
+            &session,
+            &task2,
+            &prompt3,
+            "tool_prompt",
+            "FIXED_PROGRAM",
+            1,
+        )
         .await?;
     assert!(matches!(
         admission3,
@@ -987,7 +1011,7 @@ async fn fixed_program_continuation_emits_finished_event_when_one_shot_execution
         StaticToolRegistry, StubChatModel,
     };
     use zen_agent_domain::{
-        ApprovalTtlPolicy, ApprovalScope, BackendGeneration, ExecutionOrigin, PersonalBudgetLimit,
+        ApprovalScope, ApprovalTtlPolicy, BackendGeneration, ExecutionOrigin, PersonalBudgetLimit,
         ProgramContractSpec, ProgramRegistration, ProgramRegistrySnapshot, ProgramSubcommandClass,
         RuntimeEventKind, SecurityDigest, SessionLifecycleState, SessionRecord, TaskId,
         TaskLifecycleState, TaskRecord,
@@ -1235,7 +1259,11 @@ async fn fixed_program_continuation_emits_finished_event_when_one_shot_execution
         .filter(|e| e.event_kind == RuntimeEventKind::ProgramRunFinished)
         .collect();
     assert_eq!(started.len(), 1);
-    assert_eq!(finished.len(), 1, "ProgramRunFinished must be emitted on error");
+    assert_eq!(
+        finished.len(),
+        1,
+        "ProgramRunFinished must be emitted on error"
+    );
     let finished_json: serde_json::Value = serde_json::from_str(&finished[0].payload_json)?;
     assert_eq!(finished_json["outcome"], "failed");
     assert!(finished_json["exit_code"].is_null());
@@ -1246,10 +1274,8 @@ async fn fixed_program_continuation_emits_finished_event_when_one_shot_execution
 #[tokio::test]
 async fn mcp_grant_replay_verification_fails_closed_on_drift_and_expiry() -> anyhow::Result<()> {
     use zen_agent_ports::McpToolGrantStorePort;
-    let workspace = std::env::temp_dir().join(format!(
-        "zen-agent-mcp-replay-{}",
-        uuid::Uuid::new_v4()
-    ));
+    let workspace =
+        std::env::temp_dir().join(format!("zen-agent-mcp-replay-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(workspace.join("docs/out"))?;
     let config = crate::McpOperatorConfigInput {
         server_id: "writer".to_owned(),
@@ -1357,7 +1383,10 @@ async fn mcp_grant_replay_verification_fails_closed_on_drift_and_expiry() -> any
         )
         .await
         .expect_err("changed arguments must fail replay binding verification");
-    assert!(error.to_string().contains("mcp.tool.grant_stale"), "{error}");
+    assert!(
+        error.to_string().contains("mcp.tool.grant_stale"),
+        "{error}"
+    );
 
     let mut restricted = serde_json::to_value(&grant)?;
     restricted["approval_mode"] = serde_json::json!("single_use");
@@ -1376,7 +1405,10 @@ async fn mcp_grant_replay_verification_fails_closed_on_drift_and_expiry() -> any
         )
         .await
         .expect_err("single_use must invalidate an earlier once_or_session approval");
-    assert!(error.to_string().contains("mcp.tool.grant_stale"), "{error}");
+    assert!(
+        error.to_string().contains("mcp.tool.grant_stale"),
+        "{error}"
+    );
 
     let single = tool_service
         .resolve_mcp_mutation_grant_resolution("mcp.writer.write_doc", input)
@@ -1401,7 +1433,10 @@ async fn mcp_grant_replay_verification_fails_closed_on_drift_and_expiry() -> any
             replay?;
         } else {
             let error = replay.expect_err("single_use must reject Session even with fresh digests");
-            assert!(error.to_string().contains("mcp.tool.grant_stale"), "{error}");
+            assert!(
+                error.to_string().contains("mcp.tool.grant_stale"),
+                "{error}"
+            );
         }
     }
 
@@ -1421,7 +1456,10 @@ async fn mcp_grant_replay_verification_fails_closed_on_drift_and_expiry() -> any
         )
         .await
         .expect_err("changed config digest must fail replay grant verification");
-    assert!(error.to_string().contains("mcp.tool.grant_stale"), "{error}");
+    assert!(
+        error.to_string().contains("mcp.tool.grant_stale"),
+        "{error}"
+    );
 
     let expired = zen_agent_domain::McpToolGrant::mutation(
         zen_agent_domain::McpServerId::new("writer")?,
@@ -1454,6 +1492,9 @@ async fn mcp_grant_replay_verification_fails_closed_on_drift_and_expiry() -> any
         )
         .await
         .expect_err("expired grant must fail replay verification");
-    assert!(error.to_string().contains("mcp.tool.grant_expired"), "{error}");
+    assert!(
+        error.to_string().contains("mcp.tool.grant_expired"),
+        "{error}"
+    );
     Ok(())
 }

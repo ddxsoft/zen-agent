@@ -38,7 +38,9 @@ async fn within_initial_lease<T>(
     let now = i64::try_from(OffsetDateTime::now_utc().unix_timestamp_nanos() / 1000)?;
     ensure!(until_us > now, "subagent.stale_lease");
     let remaining = std::time::Duration::from_micros((until_us - now) as u64);
-    tokio::time::timeout(remaining, setup).await.context("subagent.stale_lease")?
+    tokio::time::timeout(remaining, setup)
+        .await
+        .context("subagent.stale_lease")?
 }
 
 impl ZenAgentApp {
@@ -128,7 +130,8 @@ impl RuntimeArchitecture {
         let (session, task, key) = within_initial_lease(
             lease.lease_until_us,
             self.prepare_research_resume(lease, turn),
-        ).await?;
+        )
+        .await?;
         let route_scope = zen_agent_ports::ModelRouteScope {
             session_id: Some(session.session_id.0.to_string()),
             project_id: session.project_id.map(|id| id.0.to_string()),
@@ -186,8 +189,16 @@ impl RuntimeArchitecture {
         use tokio::time::{interval, timeout, Duration, MissedTickBehavior};
 
         let config = &self.options().subagents;
-        let store = self.options().subagent_runs.as_ref().context("subagent.disabled")?;
-        let mut until = key.resume_lease.as_ref().context("subagent.stale_lease")?.lease_until_us;
+        let store = self
+            .options()
+            .subagent_runs
+            .as_ref()
+            .context("subagent.disabled")?;
+        let mut until = key
+            .resume_lease
+            .as_ref()
+            .context("subagent.stale_lease")?
+            .lease_until_us;
         // Renew immediately after setup, then heartbeat only while the model loop runs.
         let mut ticks = interval(Duration::from_secs(config.lease_renew_secs));
         ticks.set_missed_tick_behavior(MissedTickBehavior::Delay);
@@ -198,9 +209,13 @@ impl RuntimeArchitecture {
             // Bound both the wait and the transaction by the current lease.
             until = timeout(remaining, async {
                 ticks.tick().await;
-                store.renew_research_resume(
-                    key, OffsetDateTime::now_utc(), config.lease_secs.try_into()?,
-                ).await
+                store
+                    .renew_research_resume(
+                        key,
+                        OffsetDateTime::now_utc(),
+                        config.lease_secs.try_into()?,
+                    )
+                    .await
             })
             .await
             .context("subagent.stale_lease")??

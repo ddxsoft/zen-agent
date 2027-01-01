@@ -759,11 +759,7 @@ impl RuntimeBuilder {
         let gate = Arc::new(crate::sandbox_execution::EffectAdmissionGate::new());
         gate.mark_startup_complete_after_empty_recovery();
         let bridge = Arc::new(
-            crate::app::sandbox_process_bridge::SandboxProcessBridge::new(
-                authority,
-                runtime,
-                gate,
-            ),
+            crate::app::sandbox_process_bridge::SandboxProcessBridge::new(authority, runtime, gate),
         );
         self.test_overrides.sandbox_process_bridge = Some(bridge);
         Ok(self)
@@ -1731,9 +1727,7 @@ impl RuntimeBuilder {
                 .mcp_operator_config_catalog_shared
                 .unwrap_or_else(|| {
                     Arc::new(std::sync::RwLock::new(
-                        self.config
-                            .mcp_operator_config_catalog
-                            .unwrap_or_default(),
+                        self.config.mcp_operator_config_catalog.unwrap_or_default(),
                     ))
                 }),
             mcp_tool_metadata: self.config.mcp_tool_metadata,
@@ -1940,13 +1934,15 @@ async fn bootstrap_native_local_sandbox(
     profile_dir: std::path::PathBuf,
     program_secret_resolver: Option<Arc<dyn zen_agent_ports::SecretResolutionPort>>,
 ) -> anyhow::Result<RuntimeOptions> {
-    let program_registry: Arc<dyn zen_agent_ports::ProgramRegistryPort> =
-        match runtime_options.program_registry.clone() {
-            Some(existing) => existing,
-            None => {
-                let toml_path = profile_dir.join("programs.toml");
-                let limits = zen_agent_adapters::ProgramRegistryLimits::from(&native_cfg);
-                let snapshot = zen_agent_adapters::load_program_registry_from_toml(&toml_path, limits)
+    let program_registry: Arc<dyn zen_agent_ports::ProgramRegistryPort> = match runtime_options
+        .program_registry
+        .clone()
+    {
+        Some(existing) => existing,
+        None => {
+            let toml_path = profile_dir.join("programs.toml");
+            let limits = zen_agent_adapters::ProgramRegistryLimits::from(&native_cfg);
+            let snapshot = zen_agent_adapters::load_program_registry_from_toml(&toml_path, limits)
                     .unwrap_or_else(|err| {
                         tracing::warn!(error = %err, "failed to load programs.toml; using empty registry");
                         zen_agent_domain::ProgramRegistrySnapshot {
@@ -1962,11 +1958,11 @@ async fn bootstrap_native_local_sandbox(
                             }],
                         }
                     });
-                let reg = Arc::new(zen_agent_adapters::InMemoryProgramRegistry::new(snapshot));
-                runtime_options.program_registry = Some(reg.clone());
-                reg
-            }
-        };
+            let reg = Arc::new(zen_agent_adapters::InMemoryProgramRegistry::new(snapshot));
+            runtime_options.program_registry = Some(reg.clone());
+            reg
+        }
+    };
     // The `v0.28.0` trust-policy revision follows the resolved `programs.toml`
     // registry plus the approval TTL policy: any configuration change rotates it
     // and therefore invalidates every grant issued under the old revision. An
@@ -2054,8 +2050,8 @@ async fn bootstrap_native_local_sandbox(
             }
         }
     }
-    let secret_resolver = program_secret_resolver
-        .unwrap_or_else(|| default_program_secret_resolver(&profile_dir));
+    let secret_resolver =
+        program_secret_resolver.unwrap_or_else(|| default_program_secret_resolver(&profile_dir));
     // One hub is shared by the sandbox runtime and the tool service so approved
     // continuations can observe the exact executions this runtime dispatches.
     let program_observer_hub = runtime_options.program_observer_hub.clone();
@@ -2225,8 +2221,7 @@ where
         Some(mcp_client) => {
             if let Some(metadata) = runtime_options.mcp_tool_metadata.clone() {
                 NativeAndLegacyToolExecutor::for_p4_m3_with_mcp_client_and_reloadable_metadata(
-                    mcp_client,
-                    metadata,
+                    mcp_client, metadata,
                 )
             } else {
                 NativeAndLegacyToolExecutor::for_p4_m3_with_mcp_client_and_transport_result_bound_and_timeout_maps(
@@ -2593,7 +2588,9 @@ where
     )
     .await?;
     if let Some(run_store) = &retrieval_state.run_store {
-        run_store.clean_research_evidence(time::OffsetDateTime::now_utc()).await?;
+        run_store
+            .clean_research_evidence(time::OffsetDateTime::now_utc())
+            .await?;
         let cleanup_store = Arc::downgrade(run_store);
         tokio::spawn(async move {
             let mut ticks = tokio::time::interval(std::time::Duration::from_secs(3600));
@@ -2601,9 +2598,18 @@ where
             ticks.tick().await;
             loop {
                 ticks.tick().await;
-                let Some(store) = cleanup_store.upgrade() else { break };
-                if store.clean_research_evidence(time::OffsetDateTime::now_utc()).await.is_err() {
-                    tracing::warn!(reason_code = "research.state_unavailable", "research evidence cleanup failed");
+                let Some(store) = cleanup_store.upgrade() else {
+                    break;
+                };
+                if store
+                    .clean_research_evidence(time::OffsetDateTime::now_utc())
+                    .await
+                    .is_err()
+                {
+                    tracing::warn!(
+                        reason_code = "research.state_unavailable",
+                        "research evidence cleanup failed"
+                    );
                 }
             }
         });
@@ -2744,12 +2750,13 @@ async fn emit_startup_program_run_unknown_events(
             };
             match serde_json::to_string(&link) {
                 Ok(link_json) => {
-                    if let Err(error) = zen_agent_ports::ProgramRunStorePort::update_prior_link_recovery(
-                        store,
-                        &record.run_id,
-                        &link_json,
-                    )
-                    .await
+                    if let Err(error) =
+                        zen_agent_ports::ProgramRunStorePort::update_prior_link_recovery(
+                            store,
+                            &record.run_id,
+                            &link_json,
+                        )
+                        .await
                     {
                         tracing::warn!(
                             run_id = %record.run_id,
@@ -2927,12 +2934,12 @@ pub(crate) struct StorageRepos {
 impl StorageRepos {
     pub(crate) fn from_sqlite_store(store: &SqliteRuntimeStateStore) -> Self {
         let shared = Arc::new(store.clone());
-        let legacy_history = Arc::new(
-            zen_agent_adapters::SqliteLegacyApprovalHistory::from_store(store),
-        );
+        let legacy_history = Arc::new(zen_agent_adapters::SqliteLegacyApprovalHistory::from_store(
+            store,
+        ));
         let approvals: Arc<dyn LegacyApprovalHistoryReader> = legacy_history.clone();
-        let remembered_approval_revoker:
-            Arc<dyn zen_agent_ports::RememberedApprovalRevokerPort> = legacy_history;
+        let remembered_approval_revoker: Arc<dyn zen_agent_ports::RememberedApprovalRevokerPort> =
+            legacy_history;
         Self {
             core: CoreRuntimeRepos {
                 sessions: shared.clone(),
@@ -3844,7 +3851,8 @@ mod program_run_startup_audit_tests {
                         program_output_offload_max_bytes: 16 * 1024 * 1024,
                         trusted_session_eligible: false,
                         async_wakeup: zen_agent_domain::ProgramAsyncWakeupMode::NotifyOnly,
-                        max_auto_resume_per_session: zen_agent_domain::DEFAULT_MAX_AUTO_RESUME_PER_SESSION,
+                        max_auto_resume_per_session:
+                            zen_agent_domain::DEFAULT_MAX_AUTO_RESUME_PER_SESSION,
                         write_lock_scope: zen_agent_domain::ProgramWriteLockScope::Program,
                         write_lock_arg_flags: Vec::new(),
                         max_concurrent_writes: zen_agent_domain::DEFAULT_MAX_CONCURRENT_WRITES,
@@ -3914,7 +3922,9 @@ mod reloadable_web_retrieval_tests {
     use async_trait::async_trait;
     use zen_agent_adapters::{LocalCredentialPool, ValidatedWebConfig};
     use zen_agent_core::WebRetrievalProfileConfig;
-    use zen_agent_domain::{WebExtractRequest, WebExtractResult, WebSearchRequest, WebSearchResult};
+    use zen_agent_domain::{
+        WebExtractRequest, WebExtractResult, WebSearchRequest, WebSearchResult,
+    };
     use zen_agent_ports::WebRetrievalPort;
 
     struct DummyWebPort;
@@ -3952,7 +3962,10 @@ mod reloadable_web_retrieval_tests {
 
         runtime.replace(Some(deps));
         let active = runtime.snapshot().expect("runtime should be attached");
-        assert_eq!(active.config.profile().credential_ref, "provider.web_search.test");
+        assert_eq!(
+            active.config.profile().credential_ref,
+            "provider.web_search.test"
+        );
         let overrides = active
             .search_policy_overrides
             .expect("policy overrides should be retained");
@@ -3963,4 +3976,3 @@ mod reloadable_web_retrieval_tests {
         assert!(runtime.snapshot().is_none());
     }
 }
-

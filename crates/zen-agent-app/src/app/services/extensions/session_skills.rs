@@ -141,11 +141,12 @@ impl ExtensionService {
                     &current.package.conditions.stages,
                 )
             {
-                resolution
-                    .skipped
-                    .push(crate::session::workflow::skill_context::stage_inactive_skipped(
-                        &skill_name, source,
-                    ));
+                resolution.skipped.push(
+                    crate::session::workflow::skill_context::stage_inactive_skipped(
+                        &skill_name,
+                        source,
+                    ),
+                );
                 seen.insert(skill_name);
                 continue;
             }
@@ -159,10 +160,11 @@ impl ExtensionService {
                             && tool.availability == zen_agent_domain::ToolAvailability::Available
                     })
                 });
-                let blocks = crate::extensions::skill_prompt_renderer::skill_context_blocks_for_tools(
-                    &current.package,
-                    has_read_ref,
-                );
+                let blocks =
+                    crate::extensions::skill_prompt_renderer::skill_context_blocks_for_tools(
+                        &current.package,
+                        has_read_ref,
+                    );
                 resolution.attached.push(
                     crate::session::workflow::skill_attachment::ResolvedSkillAttachment {
                         skill_name: skill_name.clone(),

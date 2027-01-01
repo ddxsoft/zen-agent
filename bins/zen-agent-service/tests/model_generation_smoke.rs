@@ -34,15 +34,19 @@ async fn research_binds_the_selected_profile_even_when_model_names_match() -> an
         model.clear_scoped_model("profile:selected")?;
         assert!(model.validate_resume_route().await.is_err());
         Ok(())
-    }).await
+    })
+    .await
 }
 
 #[tokio::test]
-async fn final_dispatch_rejects_same_name_endpoint_switched_during_authorization() -> anyhow::Result<()> {
+async fn final_dispatch_rejects_same_name_endpoint_switched_during_authorization(
+) -> anyhow::Result<()> {
     let config = ResolvedChatModelConfig::stub_default();
     let stub = ConfiguredChatModel::Stub(StubChatModel);
     let model = SwitchableChatModel::new(
-        stub.clone(), config.provider_status(), config.reliability().clone(),
+        stub.clone(),
+        config.provider_status(),
+        config.reliability().clone(),
     );
     let scope = zen_agent_ports::ModelRouteScope {
         profile_id: Some("selected".into()),
@@ -52,7 +56,8 @@ async fn final_dispatch_rejects_same_name_endpoint_switched_during_authorization
         let mut status = config.provider_status();
         status.base_url = Some("https://original.example.org".into());
         model.set_scoped_model("profile:selected", stub.clone(), status.clone())?;
-        let mut attempt = ModelAttemptContext::for_route("turn", "call", 1, 0, None, &model.primary_route());
+        let mut attempt =
+            ModelAttemptContext::for_route("turn", "call", 1, 0, None, &model.primary_route());
         attempt.approved_route_fingerprint = model.research_route_fingerprint()?;
         let authorize = async {
             status.base_url = Some("https://replacement.example.org".into());
@@ -60,13 +65,22 @@ async fn final_dispatch_rejects_same_name_endpoint_switched_during_authorization
             assert_eq!(model.primary_route(), attempt.route);
             Ok(())
         };
-        let error = model.complete_authorized_bounded_attempt(
-            ChatCompletionRequest { messages: vec![ModelMessage::user("synthetic")], tools: vec![] },
-            &attempt, 64, Box::pin(authorize),
-        ).await.unwrap_err();
+        let error = model
+            .complete_authorized_bounded_attempt(
+                ChatCompletionRequest {
+                    messages: vec![ModelMessage::user("synthetic")],
+                    tools: vec![],
+                },
+                &attempt,
+                64,
+                Box::pin(authorize),
+            )
+            .await
+            .unwrap_err();
         assert_eq!(error.to_string(), "subagent.model_route_unavailable");
         Ok(())
-    }).await
+    })
+    .await
 }
 
 #[tokio::test]

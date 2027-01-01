@@ -137,7 +137,10 @@ async fn proposal_becomes_stale_if_stage_conditions_change() -> Result<()> {
             .await?;
         assert_eq!(result.posture(), "stale");
         assert_eq!(result.state().active().len(), 1);
-        assert_eq!(result.state().active()[0].stable_skill_name(), "skill.first");
+        assert_eq!(
+            result.state().active()[0].stable_skill_name(),
+            "skill.first"
+        );
     }
     Ok(())
 }

@@ -117,9 +117,7 @@ impl FilesystemSkillCatalog {
         self
     }
 
-    pub(crate) fn scan_directory_package_at(
-        package_dir: &Path,
-    ) -> Result<SkillPackageDescriptor> {
+    pub(crate) fn scan_directory_package_at(package_dir: &Path) -> Result<SkillPackageDescriptor> {
         let entry_name = package_dir
             .file_name()
             .and_then(|name| name.to_str())
@@ -426,7 +424,10 @@ impl ExtensionCatalogPort for FilesystemSkillCatalog {
                 let budget = &mut SkillScanBudget::default();
                 let mut extras = Vec::with_capacity(extra_dirs.len());
                 for (index, dir) in extra_dirs.iter().enumerate() {
-                    extras.push((format!("extra:{index}"), fingerprint_skill_root(dir, budget)?));
+                    extras.push((
+                        format!("extra:{index}"),
+                        fingerprint_skill_root(dir, budget)?,
+                    ));
                 }
                 Ok::<_, anyhow::Error>((
                     fingerprint_skill_root(&workspace_dir, budget)?,
@@ -535,9 +536,7 @@ impl ExtensionCatalogPort for FilesystemSkillCatalog {
                 ));
             }
             if !requested_canonical.is_file() {
-                return Err(anyhow!(
-                    "skill.view.blocked: target is not a regular file"
-                ));
+                return Err(anyhow!("skill.view.blocked: target is not a regular file"));
             }
             Self::read_bounded_file(
                 &skill_name,
@@ -664,7 +663,11 @@ mod extra_dirs_tests {
         .unwrap();
 
         let catalog = FilesystemSkillCatalog::new(profile_dir, workspace_dir);
-        assert!(catalog.get_skill_package("hot-extra").await.unwrap().is_none());
+        assert!(catalog
+            .get_skill_package("hot-extra")
+            .await
+            .unwrap()
+            .is_none());
 
         catalog.set_extra_dirs(vec![extra_dir.clone()]);
         assert_eq!(catalog.extra_dirs(), vec![extra_dir]);
@@ -682,6 +685,10 @@ mod extra_dirs_tests {
 
         catalog.set_extra_dirs(Vec::new());
         assert!(catalog.extra_dirs().is_empty());
-        assert!(catalog.get_skill_package("hot-extra").await.unwrap().is_none());
+        assert!(catalog
+            .get_skill_package("hot-extra")
+            .await
+            .unwrap()
+            .is_none());
     }
 }

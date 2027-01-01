@@ -24,11 +24,11 @@ pub(crate) mod program_service;
 #[cfg(test)]
 mod sandbox_process_bridge_tests;
 pub(crate) mod scoped_approval_handoff;
+pub(crate) mod services;
 pub(crate) mod shell_async_manager;
 #[cfg(test)]
 mod shell_async_wiring_tests;
 pub(crate) mod shell_output_offload;
-pub(crate) mod services;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_builders;
 #[cfg(any(test, feature = "test-support"))]

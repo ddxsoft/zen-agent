@@ -348,9 +348,9 @@ pub use chat_model::{ConfiguredChatModel, SwitchableChatModel};
 pub use diagnostics_ecosystem_mappers::map_context_control_evidence_v2;
 #[allow(unused_imports)]
 use diagnostics_ecosystem_mappers::*;
+pub(crate) use ecosystem_event_mappers::credential_pool_from_config;
 #[allow(unused_imports)]
 use ecosystem_event_mappers::*;
-pub(crate) use ecosystem_event_mappers::credential_pool_from_config;
 #[allow(unused_imports)]
 use mappers::*;
 #[allow(unused_imports)]
@@ -779,7 +779,12 @@ impl ControlPlaneGrpc {
         let subagents = self.subagents.clone();
         let research_enabled = subagents.enabled && subagents.research_enabled;
         store
-            .reconcile_children(time::OffsetDateTime::now_utc(), subagents.enabled, research_enabled, true)
+            .reconcile_children(
+                time::OffsetDateTime::now_utc(),
+                subagents.enabled,
+                research_enabled,
+                true,
+            )
             .await?;
         Ok(if !subagents.enabled {
             None
@@ -856,7 +861,15 @@ impl ControlPlaneGrpc {
                         }
                     }
                 }
-                if let Err(error) = store.reconcile_children(time::OffsetDateTime::now_utc(), false, research_enabled, false).await {
+                if let Err(error) = store
+                    .reconcile_children(
+                        time::OffsetDateTime::now_utc(),
+                        false,
+                        research_enabled,
+                        false,
+                    )
+                    .await
+                {
                     tracing::warn!(%error, "delegated child shutdown reconciliation failed");
                 }
                 while active.join_next().await.is_some() {}
@@ -983,7 +996,9 @@ impl ControlPlaneGrpc {
             config.chat_model.reliability().clone(),
         );
         let shared_secret_backend: Arc<dyn crate::secret_backend::DynProtectedSecretBackend> =
-            Arc::new(crate::secret_backend::build_for_profile_dir(&config.profile_dir)?);
+            Arc::new(crate::secret_backend::build_for_profile_dir(
+                &config.profile_dir,
+            )?);
         let cred_env_map = provider_credential_env_keys(config);
         let _ = provider_state.set_scoped_model(
             "profile:default",
@@ -1151,12 +1166,7 @@ impl ControlPlaneGrpc {
                 tool_execution_timeout_secs_by_server_id: mcp_operator_config_catalog
                     .configs
                     .iter()
-                    .map(|config| {
-                        (
-                            config.server_id.clone(),
-                            config.tool_execution_timeout_secs,
-                        )
-                    })
+                    .map(|config| (config.server_id.clone(), config.tool_execution_timeout_secs))
                     .collect::<BTreeMap<_, _>>(),
             },
         );
@@ -1166,11 +1176,10 @@ impl ControlPlaneGrpc {
         let mcp_oauth_token_store = Arc::new(McpOAuthProtectedTokenStore::new(
             crate::secret_backend::build_for_profile_dir(&config.profile_dir)?,
         ));
-        let program_secret_resolver = Arc::new(
-            zen_agent_adapters::ProtectedProgramSecretResolver::new(
+        let program_secret_resolver =
+            Arc::new(zen_agent_adapters::ProtectedProgramSecretResolver::new(
                 crate::secret_backend::build_for_profile_dir(&config.profile_dir)?,
-            ),
-        );
+            ));
         let mcp_oauth_workflow = Arc::new(McpOAuthHttpClient::new(5, 10, 65536)?);
         let credential_pool = Arc::new(McpOAuthCredentialPool::new(
             Arc::new(credential_pool_from_config(config, &mcp_report.configs)?),
@@ -1214,8 +1223,9 @@ impl ControlPlaneGrpc {
             credential_pool.clone(),
             Arc::new(provider_profiles.clone()),
         )?;
-        let knowledge_runtime =
-            Arc::new(zen_agent_app::ReloadableKnowledgeRuntime::new(knowledge_deps));
+        let knowledge_runtime = Arc::new(zen_agent_app::ReloadableKnowledgeRuntime::new(
+            knowledge_deps,
+        ));
         #[cfg(feature = "edition-personal")]
         if !team_ingress.team_enforced() {
             if let Err(error) = crate::workbench_zenkb::restore_workbench_zenkb_on_startup(
@@ -1388,21 +1398,29 @@ impl ControlPlaneGrpc {
                 });
         }
         let has_retrieval_fixture = retrieval_fixture.is_some();
-        let web_retrieval = retrieval_fixture.as_ref().and_then(|(deps, _)| deps.clone()).or(web_retrieval);
-        let web_result_cache = web_retrieval.as_ref().and_then(zen_agent_app::RuntimeWebRetrievalDeps::web_result_cache);
-        let web_retrieval_runtime =
-            Arc::new(zen_agent_app::ReloadableWebRetrievalRuntime::new(web_retrieval));
-        app_builder = app_builder.with_reloadable_web_retrieval_runtime(web_retrieval_runtime.clone());
+        let web_retrieval = retrieval_fixture
+            .as_ref()
+            .and_then(|(deps, _)| deps.clone())
+            .or(web_retrieval);
+        let web_result_cache = web_retrieval
+            .as_ref()
+            .and_then(zen_agent_app::RuntimeWebRetrievalDeps::web_result_cache);
+        let web_retrieval_runtime = Arc::new(zen_agent_app::ReloadableWebRetrievalRuntime::new(
+            web_retrieval,
+        ));
+        app_builder =
+            app_builder.with_reloadable_web_retrieval_runtime(web_retrieval_runtime.clone());
         #[cfg(feature = "edition-personal")]
         if !team_ingress.team_enforced() && !has_retrieval_fixture {
-            if let Err(error) = crate::workbench_web_search::restore_workbench_web_search_on_startup(
-                &provider_profiles,
-                shared_secret_backend.clone(),
-                credential_pool.clone(),
-                web_retrieval_runtime.clone(),
-                config.web_retrieval.clone(),
-            )
-            .await
+            if let Err(error) =
+                crate::workbench_web_search::restore_workbench_web_search_on_startup(
+                    &provider_profiles,
+                    shared_secret_backend.clone(),
+                    credential_pool.clone(),
+                    web_retrieval_runtime.clone(),
+                    config.web_retrieval.clone(),
+                )
+                .await
             {
                 tracing::warn!(
                     reason = %error,

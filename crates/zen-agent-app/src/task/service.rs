@@ -729,7 +729,8 @@ where
         child_task_id: String,
         note: String,
     ) -> Result<TaskGraphDiagnosticsSnapshot> {
-        self.cancel_child_task_with_local_operator(child_task_id, note, None).await
+        self.cancel_child_task_with_local_operator(child_task_id, note, None)
+            .await
     }
 
     pub async fn cancel_child_task_with_local_operator(
@@ -744,7 +745,13 @@ where
             .get_task_graph_edge_by_child(&parsed_child_task_id)
             .await?
             .ok_or_else(|| anyhow!("child task graph edge not found: {}", child_task_id))?;
-        self.cancel_graph_child(&incoming_edge.parent_task_id, &parsed_child_task_id, note, ingress).await?;
+        self.cancel_graph_child(
+            &incoming_edge.parent_task_id,
+            &parsed_child_task_id,
+            note,
+            ingress,
+        )
+        .await?;
         self.inspect_task_graph_diagnostics(incoming_edge.parent_task_id.0.to_string())
             .await
     }
@@ -754,7 +761,8 @@ where
         child_task_id: String,
         note: String,
     ) -> Result<TaskGraphDiagnosticsSnapshot> {
-        self.cancel_child_task_with_local_operator(child_task_id, note, None).await
+        self.cancel_child_task_with_local_operator(child_task_id, note, None)
+            .await
     }
 
     pub async fn cancel_task_graph_for_test(
@@ -762,7 +770,8 @@ where
         root_task_id: String,
         note: String,
     ) -> Result<TaskGraphDiagnosticsSnapshot> {
-        self.cancel_task_graph_with_local_operator(root_task_id, note, None).await
+        self.cancel_task_graph_with_local_operator(root_task_id, note, None)
+            .await
     }
 
     pub async fn cancel_task_graph_with_local_operator(
@@ -796,7 +805,8 @@ where
                 &child.task_id,
                 format!("graph cancel: {note}"),
                 ingress,
-            ).await?;
+            )
+            .await?;
         }
         self.inspect_task_graph_diagnostics(root_task_id.0.to_string())
             .await
@@ -810,8 +820,13 @@ where
         ingress: Option<&TrustedIngressContext>,
     ) -> Result<()> {
         if self.task.is_internal_subagent_task(child).await? {
-            anyhow::ensure!(ingress.is_some_and(TrustedIngressContext::allows_history), "subagent.not_found_or_forbidden");
-            self.runtime.cancel_local_graph_subagent(parent, child).await?;
+            anyhow::ensure!(
+                ingress.is_some_and(TrustedIngressContext::allows_history),
+                "subagent.not_found_or_forbidden"
+            );
+            self.runtime
+                .cancel_local_graph_subagent(parent, child)
+                .await?;
         } else {
             self.cancel_task(child.0.to_string(), note).await?;
         }
@@ -823,7 +838,8 @@ where
         root_task_id: String,
         note: String,
     ) -> Result<TaskGraphDiagnosticsSnapshot> {
-        self.cancel_task_graph_with_local_operator(root_task_id, note, None).await
+        self.cancel_task_graph_with_local_operator(root_task_id, note, None)
+            .await
     }
 
     pub async fn reject_delegated_task_plan(

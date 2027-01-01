@@ -83,7 +83,10 @@ struct ActiveTurnEntry {
     request_results: Mutex<HashMap<String, CancelTurnResult>>,
     actor: OnceLock<zen_agent_domain::ActorContext>,
     local_workbench: OnceLock<()>,
-    interaction: OnceLock<(zen_agent_domain::ExecutionOrigin, Vec<zen_agent_domain::InteractionKind>)>,
+    interaction: OnceLock<(
+        zen_agent_domain::ExecutionOrigin,
+        Vec<zen_agent_domain::InteractionKind>,
+    )>,
     interaction_claim: OnceLock<zen_agent_ports::InteractionClaim>,
     interaction_claim_closed: AtomicBool,
     interaction_approval_replay: Mutex<Option<InteractionApprovalReplay>>,
@@ -209,9 +212,15 @@ impl TurnExecutionContext {
         session: &zen_agent_domain::SessionRecord,
         actor: Option<zen_agent_domain::ActorContext>,
     ) -> Result<()> {
-        anyhow::ensure!(self.session_id() == session.session_id.0.to_string(), "subagent.session_mismatch");
+        anyhow::ensure!(
+            self.session_id() == session.session_id.0.to_string(),
+            "subagent.session_mismatch"
+        );
         if let Some(actor) = actor {
-            anyhow::ensure!(actor.user_id() == session.owner_id, "subagent.owner_mismatch");
+            anyhow::ensure!(
+                actor.user_id() == session.owner_id,
+                "subagent.owner_mismatch"
+            );
             let _ = self.entry.actor.set(actor);
             let _ = self.entry.project_id.set(session.project_id);
         }
@@ -222,16 +231,25 @@ impl TurnExecutionContext {
         &self,
         research: crate::retrieval::research_run::DelegatedResearch,
     ) -> Result<()> {
-        self.entry.delegated_research.set(research)
+        self.entry
+            .delegated_research
+            .set(research)
             .map_err(|_| anyhow!("subagent.research_already_bound"))
     }
 
-    pub(crate) fn delegated_research(&self) -> Option<&crate::retrieval::research_run::DelegatedResearch> {
+    pub(crate) fn delegated_research(
+        &self,
+    ) -> Option<&crate::retrieval::research_run::DelegatedResearch> {
         self.entry.delegated_research.get()
     }
 
-    pub(crate) fn bind_research_resume(&self, lease: zen_agent_ports::ResearchResumeLease) -> Result<()> {
-        self.entry.research_resume.set(lease)
+    pub(crate) fn bind_research_resume(
+        &self,
+        lease: zen_agent_ports::ResearchResumeLease,
+    ) -> Result<()> {
+        self.entry
+            .research_resume
+            .set(lease)
             .map_err(|_| anyhow!("subagent.resume_conflict"))
     }
 
@@ -243,15 +261,23 @@ impl TurnExecutionContext {
         &self,
         evidence: crate::retrieval::research_evidence::VisibleEvidence,
     ) -> Result<()> {
-        *self.entry.research_visible_evidence.lock().map_err(|_| anyhow!("research.state_unavailable"))? = evidence;
+        *self
+            .entry
+            .research_visible_evidence
+            .lock()
+            .map_err(|_| anyhow!("research.state_unavailable"))? = evidence;
         Ok(())
     }
 
     pub(crate) fn research_visible_evidence(
         &self,
     ) -> Result<crate::retrieval::research_evidence::VisibleEvidence> {
-        Ok(self.entry.research_visible_evidence.lock()
-            .map_err(|_| anyhow!("research.state_unavailable"))?.clone())
+        Ok(self
+            .entry
+            .research_visible_evidence
+            .lock()
+            .map_err(|_| anyhow!("research.state_unavailable"))?
+            .clone())
     }
 
     pub(crate) async fn bind_history_ingress(
@@ -259,7 +285,8 @@ impl TurnExecutionContext {
         session: &zen_agent_domain::SessionRecord,
         ingress: &crate::session::api::TrustedIngressContext,
     ) {
-        self.bind_history_ingress_inner(session, ingress, None).await;
+        self.bind_history_ingress_inner(session, ingress, None)
+            .await;
     }
 
     pub(crate) async fn bind_history_ingress_with_sessions(
@@ -282,7 +309,10 @@ impl TurnExecutionContext {
             return;
         }
         if let Some(origin) = ingress.origin() {
-            self.bind_interactions(origin, ingress.interaction_capabilities(session.owner_id).to_vec());
+            self.bind_interactions(
+                origin,
+                ingress.interaction_capabilities(session.owner_id).to_vec(),
+            );
         }
         if ingress.is_local_workbench() {
             let _ = self.entry.local_workbench.set(());
@@ -341,13 +371,22 @@ impl TurnExecutionContext {
         }
     }
 
-    pub(crate) fn bind_interactions(&self, origin: zen_agent_domain::ExecutionOrigin, capabilities: Vec<zen_agent_domain::InteractionKind>) {
+    pub(crate) fn bind_interactions(
+        &self,
+        origin: zen_agent_domain::ExecutionOrigin,
+        capabilities: Vec<zen_agent_domain::InteractionKind>,
+    ) {
         if !capabilities.is_empty() {
             let _ = self.entry.interaction.set((origin, capabilities));
         }
     }
 
-    pub(crate) fn interactions(&self) -> Option<&(zen_agent_domain::ExecutionOrigin, Vec<zen_agent_domain::InteractionKind>)> {
+    pub(crate) fn interactions(
+        &self,
+    ) -> Option<&(
+        zen_agent_domain::ExecutionOrigin,
+        Vec<zen_agent_domain::InteractionKind>,
+    )> {
         self.entry.interaction.get()
     }
 
@@ -363,12 +402,22 @@ impl TurnExecutionContext {
         let _ = self.entry.interaction_claim.set(claim);
     }
 
-    pub(crate) fn record_interaction_model_route(&self, route: &zen_agent_ports::ModelRouteDescriptor, fingerprint: Option<&str>) {
-        *self.entry.interaction_model_route.lock().unwrap() = Some((route.clone(), fingerprint.map(str::to_owned)));
+    pub(crate) fn record_interaction_model_route(
+        &self,
+        route: &zen_agent_ports::ModelRouteDescriptor,
+        fingerprint: Option<&str>,
+    ) {
+        *self.entry.interaction_model_route.lock().unwrap() =
+            Some((route.clone(), fingerprint.map(str::to_owned)));
     }
 
     pub(crate) fn interaction_model_route(&self) -> Option<zen_agent_ports::ModelRouteDescriptor> {
-        self.entry.interaction_model_route.lock().unwrap().as_ref().map(|(route, _)| route.clone())
+        self.entry
+            .interaction_model_route
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(|(route, _)| route.clone())
     }
 
     pub(crate) fn interaction_model_binding(
@@ -397,11 +446,14 @@ impl TurnExecutionContext {
     }
 
     pub(crate) fn active_interaction_claim(&self) -> Option<&zen_agent_ports::InteractionClaim> {
-        self.interaction_claim().filter(|_| !self.entry.interaction_claim_closed.load(Ordering::Acquire))
+        self.interaction_claim()
+            .filter(|_| !self.entry.interaction_claim_closed.load(Ordering::Acquire))
     }
 
     pub(crate) fn close_interaction_claim(&self) {
-        self.entry.interaction_claim_closed.store(true, Ordering::Release);
+        self.entry
+            .interaction_claim_closed
+            .store(true, Ordering::Release);
     }
 
     pub(crate) fn save_interaction_approval_replay(&self, replay: InteractionApprovalReplay) {
@@ -409,7 +461,11 @@ impl TurnExecutionContext {
     }
 
     pub(crate) fn take_interaction_approval_replay(&self) -> Option<InteractionApprovalReplay> {
-        self.entry.interaction_approval_replay.lock().unwrap().take()
+        self.entry
+            .interaction_approval_replay
+            .lock()
+            .unwrap()
+            .take()
     }
     pub(crate) fn history_grant(&self) -> Option<&crate::history::access::HistoryTurnGrant> {
         self.entry.history_grant.get()
@@ -1038,8 +1094,14 @@ mod tests {
         let registry = TurnCancellationRegistry::new(2);
         let turn = registry.register(key(1), task_id(1)).unwrap();
         let route = zen_agent_ports::ModelRouteDescriptor::from_provider_status(
-            "primary", "cloud", "same-model", true, true, Some(4096),
-            std::time::Duration::from_secs(30), std::time::Duration::from_secs(30),
+            "primary",
+            "cloud",
+            "same-model",
+            true,
+            true,
+            Some(4096),
+            std::time::Duration::from_secs(30),
+            std::time::Duration::from_secs(30),
         );
         turn.record_interaction_model_route(&route, Some("endpoint-a"));
         assert!(turn.check_spawn_route(&route, Some("endpoint-a")).is_ok());
@@ -1279,9 +1341,8 @@ mod tests {
         )
         .unwrap();
         let mut session_two = session.clone();
-        session_two.session_id = zen_agent_domain::SessionId(
-            Uuid::parse_str(&key_for_session(2).session_id).unwrap(),
-        );
+        session_two.session_id =
+            zen_agent_domain::SessionId(Uuid::parse_str(&key_for_session(2).session_id).unwrap());
         control.bind_history_ingress(&session_two, &plain).await;
         assert!(!control.is_local_workbench());
     }

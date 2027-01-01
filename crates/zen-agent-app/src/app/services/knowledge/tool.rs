@@ -212,7 +212,9 @@ impl KnowledgeService {
         let deadline = deadline.min(OffsetDateTime::now_utc() + time::Duration::seconds(5));
         tokio::time::timeout(tool_remaining(deadline)?, async {
             let scope = self.tool_scope(context).await?;
-            let d = self.tool_descriptor(&runtime, &scope, &reference.backend_id).await?;
+            let d = self
+                .tool_descriptor(&runtime, &scope, &reference.backend_id)
+                .await?;
             if !tool_backend_supported(&d) {
                 return Err(tool_error("knowledge.backend_unsupported"));
             }

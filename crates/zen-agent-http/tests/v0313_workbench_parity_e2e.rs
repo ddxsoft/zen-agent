@@ -167,8 +167,10 @@ impl WorkbenchProviderControlPort for MockProviderControl {
         else {
             return Err(WorkbenchProviderControlError::NotFound);
         };
-        let previous_profile_name =
-            std::mem::replace(&mut guard.active_profile_name, Some(profile_name.to_owned()));
+        let previous_profile_name = std::mem::replace(
+            &mut guard.active_profile_name,
+            Some(profile_name.to_owned()),
+        );
         guard.active_model = profile.active_model;
         let status = self.status(&guard);
         Ok(WorkbenchProviderProfileSwitch {
@@ -248,8 +250,7 @@ impl Fixture {
         )
         .with_provider_control(MockProviderControl::new())
         .with_session_context_read(enabled);
-        let app_router = router(state.clone())
-            .into_make_service_with_connect_info::<SocketAddr>();
+        let app_router = router(state.clone()).into_make_service_with_connect_info::<SocketAddr>();
         let shutdown = state.shutdown_token();
         let server = tokio::spawn(async move {
             axum::serve(listener, app_router)
@@ -344,9 +345,7 @@ impl Fixture {
 async fn e2e_workbench_provider_models_and_profile_hot_switch() -> Result<()> {
     let fixture = Fixture::new().await?;
 
-    let (status, capabilities) = fixture
-        .get("/api/workbench/v1/capabilities", &[])
-        .await?;
+    let (status, capabilities) = fixture.get("/api/workbench/v1/capabilities", &[]).await?;
     assert_eq!(status, StatusCode::OK, "{capabilities}");
     for feature in [
         "fixed_program",
@@ -369,7 +368,10 @@ async fn e2e_workbench_provider_models_and_profile_hot_switch() -> Result<()> {
     assert_eq!(body["schema_version"], "zen.workbench/v1");
     assert_eq!(body["status"]["active_model"], "model-a");
     assert_eq!(body["status"]["active_profile_name"], "default");
-    assert_eq!(body["status"]["base_url_redacted"], "https://api.example/v1");
+    assert_eq!(
+        body["status"]["base_url_redacted"],
+        "https://api.example/v1"
+    );
     assert_eq!(body["status"]["latest_check_status"], "passed");
     let rendered = body.to_string();
     for forbidden in [
@@ -511,7 +513,10 @@ async fn e2e_workbench_readonly_files_security_slicing_and_search() -> Result<()
     let search_path = format!("/api/workbench/v1/sessions/{session_id}/files/search");
 
     let (status, list) = fixture
-        .get(&files_path, &[("path", "."), ("depth", "4"), ("limit", "500")])
+        .get(
+            &files_path,
+            &[("path", "."), ("depth", "4"), ("limit", "500")],
+        )
         .await?;
     assert_eq!(status, StatusCode::OK, "{list}");
     assert_eq!(list["schema_version"], "zen.workbench/v1");
@@ -522,13 +527,7 @@ async fn e2e_workbench_readonly_files_security_slicing_and_search() -> Result<()
         .iter()
         .filter_map(|entry| entry["path"].as_str())
         .collect();
-    for expected in [
-        "src",
-        "src/main.rs",
-        "docs",
-        "docs/cn.txt",
-        "blob.bin",
-    ] {
+    for expected in ["src", "src/main.rs", "docs", "docs/cn.txt", "blob.bin"] {
         assert!(paths.contains(&expected), "missing {expected}: {paths:?}");
     }
     for excluded in [
@@ -542,7 +541,9 @@ async fn e2e_workbench_readonly_files_security_slicing_and_search() -> Result<()
         ".zen-agent/runtime-outputs",
     ] {
         assert!(
-            !paths.iter().any(|path| *path == excluded || path.starts_with(&format!("{excluded}/"))),
+            !paths
+                .iter()
+                .any(|path| *path == excluded || path.starts_with(&format!("{excluded}/"))),
             "{excluded} leaked: {paths:?}"
         );
     }
@@ -556,10 +557,16 @@ async fn e2e_workbench_readonly_files_security_slicing_and_search() -> Result<()
         assert!(!path.starts_with('/') && !path.contains('\\') && !path.contains(':'));
     }
     let (_, limited_once) = fixture
-        .get(&files_path, &[("path", "."), ("depth", "4"), ("limit", "2")])
+        .get(
+            &files_path,
+            &[("path", "."), ("depth", "4"), ("limit", "2")],
+        )
         .await?;
     let (_, limited_twice) = fixture
-        .get(&files_path, &[("path", "."), ("depth", "4"), ("limit", "2")])
+        .get(
+            &files_path,
+            &[("path", "."), ("depth", "4"), ("limit", "2")],
+        )
         .await?;
     assert_eq!(limited_once["truncated"], true);
     assert_eq!(limited_once["entries"], limited_twice["entries"]);
@@ -573,7 +580,11 @@ async fn e2e_workbench_readonly_files_security_slicing_and_search() -> Result<()
     let (status, sliced) = fixture
         .get(
             &content_path,
-            &[("path", "docs/cn.txt"), ("offset_bytes", "1"), ("limit_bytes", "2")],
+            &[
+                ("path", "docs/cn.txt"),
+                ("offset_bytes", "1"),
+                ("limit_bytes", "2"),
+            ],
         )
         .await?;
     assert_eq!(status, StatusCode::OK, "{sliced}");
@@ -609,7 +620,11 @@ async fn e2e_workbench_readonly_files_security_slicing_and_search() -> Result<()
     let (status, binary) = fixture
         .get(
             &content_path,
-            &[("path", "blob.bin"), ("offset_bytes", "100"), ("limit_bytes", "16")],
+            &[
+                ("path", "blob.bin"),
+                ("offset_bytes", "100"),
+                ("limit_bytes", "16"),
+            ],
         )
         .await?;
     assert_eq!(status, StatusCode::OK, "{binary}");
@@ -617,9 +632,7 @@ async fn e2e_workbench_readonly_files_security_slicing_and_search() -> Result<()
     assert!(binary["content"].is_null());
     assert_eq!(binary["eof"], true);
 
-    let (status, search) = fixture
-        .get(&search_path, &[("q", "foo(bar).*")])
-        .await?;
+    let (status, search) = fixture.get(&search_path, &[("q", "foo(bar).*")]).await?;
     assert_eq!(status, StatusCode::OK, "{search}");
     assert_eq!(search["schema_version"], "zen.workbench/v1");
     assert_eq!(search["content_trust"], "untrusted_workspace_content");
@@ -628,9 +641,7 @@ async fn e2e_workbench_readonly_files_security_slicing_and_search() -> Result<()
     assert_eq!(matches[0]["path"], "src/main.rs");
     assert_eq!(matches[0]["line_number"], 2);
 
-    let (status, unicode) = fixture
-        .get(&search_path, &[("q", "straße")])
-        .await?;
+    let (status, unicode) = fixture.get(&search_path, &[("q", "straße")]).await?;
     assert_eq!(status, StatusCode::OK, "{unicode}");
     let unicode_matches = unicode["matches"].as_array().expect("matches");
     assert_eq!(unicode_matches.len(), 1, "{unicode_matches:?}");
@@ -660,9 +671,7 @@ async fn e2e_workbench_readonly_files_security_slicing_and_search() -> Result<()
         ".zen-agent/programs.toml",
         ".zen-agent/runtime/workbench.json",
     ] {
-        let (status, body) = fixture
-            .get(&content_path, &[("path", sensitive)])
-            .await?;
+        let (status, body) = fixture.get(&content_path, &[("path", sensitive)]).await?;
         assert_eq!(status, StatusCode::FORBIDDEN, "{sensitive}: {body}");
         assert_eq!(body["error"], "workbench.sensitive_path_denied");
     }
@@ -674,8 +683,14 @@ async fn e2e_workbench_readonly_files_security_slicing_and_search() -> Result<()
     for (path, query) in [
         (files_path.as_str(), vec![("limit", "1"), ("limit", "2")]),
         (files_path.as_str(), vec![("unknown", "1")]),
-        (content_path.as_str(), vec![("path", "docs/cn.txt"), ("path", "src/main.rs")]),
-        (content_path.as_str(), vec![("path", "docs/cn.txt"), ("limit_bytes", "0")]),
+        (
+            content_path.as_str(),
+            vec![("path", "docs/cn.txt"), ("path", "src/main.rs")],
+        ),
+        (
+            content_path.as_str(),
+            vec![("path", "docs/cn.txt"), ("limit_bytes", "0")],
+        ),
         (search_path.as_str(), vec![("q", "a"), ("q", "b")]),
         (search_path.as_str(), vec![("q", "a"), ("limit", "101")]),
         (search_path.as_str(), vec![("path", ".")]),
@@ -725,8 +740,14 @@ async fn e2e_workbench_memories_authority_scope_and_fk_safe_delete() -> Result<(
         .context("demo memory id")?
         .to_owned();
     assert_eq!(demo["item"]["authority_level"], "verified_snapshot");
-    assert!(!demo["item"]["created_at"].as_str().unwrap_or_default().is_empty());
-    assert!(!demo["item"]["updated_at"].as_str().unwrap_or_default().is_empty());
+    assert!(!demo["item"]["created_at"]
+        .as_str()
+        .unwrap_or_default()
+        .is_empty());
+    assert!(!demo["item"]["updated_at"]
+        .as_str()
+        .unwrap_or_default()
+        .is_empty());
 
     let (status, other) = fixture
         .request(
@@ -769,15 +790,17 @@ async fn e2e_workbench_memories_authority_scope_and_fk_safe_delete() -> Result<(
         .await?;
     assert_eq!(status, StatusCode::OK, "{list}");
     let items = list["items"].as_array().expect("items");
-    assert!(items.iter().any(|item| item["memory_id"] == demo_id.as_str()));
+    assert!(items
+        .iter()
+        .any(|item| item["memory_id"] == demo_id.as_str()));
     assert!(
-        !items.iter().any(|item| item["external_scope"] == "project:other"),
+        !items
+            .iter()
+            .any(|item| item["external_scope"] == "project:other"),
         "{items:?}"
     );
 
-    let (status, body) = fixture
-        .get(memories_path, &[("scope", "SESSION")])
-        .await?;
+    let (status, body) = fixture.get(memories_path, &[("scope", "SESSION")]).await?;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
     assert_eq!(body["error"], "workbench.invalid_input");
 
@@ -849,9 +872,18 @@ async fn e2e_workbench_memories_authority_scope_and_fk_safe_delete() -> Result<(
             .fetch_one(&pool)
             .await
     };
-    assert_eq!(child_count(pool.clone(), "memory_vector_index", demo_id.clone()).await?, 1);
-    assert_eq!(child_count(pool.clone(), "memory_importance_records", demo_id.clone()).await?, 1);
-    assert_eq!(child_count(pool.clone(), "memory_fts_v2", demo_id.clone()).await?, 1);
+    assert_eq!(
+        child_count(pool.clone(), "memory_vector_index", demo_id.clone()).await?,
+        1
+    );
+    assert_eq!(
+        child_count(pool.clone(), "memory_importance_records", demo_id.clone()).await?,
+        1
+    );
+    assert_eq!(
+        child_count(pool.clone(), "memory_fts_v2", demo_id.clone()).await?,
+        1
+    );
 
     let (status, deleted) = fixture
         .request(

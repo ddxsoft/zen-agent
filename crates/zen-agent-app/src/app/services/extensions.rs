@@ -10,51 +10,6 @@ use std::{
     time::Instant,
 };
 
-use anyhow::{anyhow, ensure, Result};
-use async_trait::async_trait;
-use sha2::{Digest, Sha256};
-use time::OffsetDateTime;
-use uuid::Uuid;
-use zen_agent_adapters::{
-    verify_signed_mcp_registry_index, LocalDependencyPreparationInspector,
-    McpRegistryVerificationStatus,
-};
-use zen_agent_domain::{
-    CredentialScope, DependencyPreparationDeclaration, DependencyPreparationProposal,
-    DependencyPreparationReasonCode, DependencyPreparationReviewDecision,
-    DependencyPreparationSnapshot, DependencyReadinessState, ExecutableSourceLifecycleAction,
-    ExecutableSourceLifecycleEvidence, ExecutableSourceLifecycleReasonCode,
-    ExecutableSourceLifecycleSnapshot, ExternalSourceId, ExternalSourceKind, InstallReviewDecision,
-    LocalExecutableSourceSnapshot, ManagedRuntimeKind, McpAuthorizationLifecycleSnapshot,
-    McpCatalogSnapshot, McpConnectionState, McpOperatorOAuthRegistrationSummary,
-    McpOperatorReasonCode, McpOperatorServerRuntimeState, McpReadinessReasonCode,
-    McpRegistryCandidate, McpRegistryCandidateId, McpRegistryCandidateState, McpRegistryDraft,
-    McpRegistryDraftInput, McpServerCheckEvidence, McpServerEnabledOverride, McpServerId,
-    McpServerOperatorSnapshot, McpToolGrant, RemoteCatalogEntryManifestSnapshot,
-    RemoteRegistryRefreshEvidence,
-    RuntimeBootstrapEvidence, RuntimeCacheCleanupEvidence, RuntimeCacheEntrySnapshot,
-    RuntimeCacheLifecycleReasonCode, RuntimeCachePruneProposal, RuntimeEventKind,
-    RuntimeResolutionEvidence, RuntimeResolutionState, SessionRecord, SessionSkillAttachment,
-    SessionSkillIdentityValue, SessionSkillMutationEventPayload, SessionSkillReasonCode,
-    SkillAuthoringDiagnostics, SkillDiscoveryEventPayload, SkillPackageRuntimeState,
-    SkillPackageStateRecord, SkillProposalEventPayload, SkillRecommendationPosture,
-    SourceTransport, ToolSpec, WorkspaceId,
-};
-use zen_agent_ports::{
-    ExecutableSourceLifecycleQuery, ExecutableSourceLifecycleStorePort, ExtensionCatalogPort,
-    ExternalSourceTrustPolicyStorePort, McpAuthorizationStorePort, McpClientPort,
-    McpCompareAndSwapDraftOutcome, McpCompareAndSwapDraftRequest, McpConfigStorePort,
-    McpInitializeRequest, McpListResourcesRequest, McpListToolsRequest,
-    McpOAuthDeviceAuthorizationStorePort, McpOperatorStorePort, McpReadResourceRequest,
-    McpRegistryStorePort, McpToolGrantStorePort, RemoteRegistryCatalogPort,
-    RemoteRegistryEvidenceStorePort, RemoteRegistryRefreshRequest, RemoteRegistryReviewStorePort,
-    RemoteRegistryStagedProposalQuery, RuntimeBootstrapPort, RuntimeBootstrapRequest,
-    RuntimeCacheCleanupApplyRequest, RuntimeCacheLifecycleInspectRequest,
-    RuntimeCacheLifecycleListRequest, RuntimeCacheLifecyclePort,
-    RuntimeCacheLifecycleVerifyRequest, RuntimeCachePruneProposalRequest, RuntimeResolveRequest,
-    RuntimeResolverPort, SkillPackageStateStorePort, SkillRegistryStorePort, ToolRegistryPort,
-    ToolSpecQuery, MCP_STDIO_SESSION_CONTEXT_REQUIRED,
-};
 use crate::{
     app::contracts::{
         McpCatalogRegistryReader, ReadinessExtensionReader, SessionRuntimeReader,
@@ -191,6 +146,50 @@ use crate::{
     },
     session::workflow::skill_context::SkillIndexEntry,
     shared::time::format_rfc3339,
+};
+use anyhow::{anyhow, ensure, Result};
+use async_trait::async_trait;
+use sha2::{Digest, Sha256};
+use time::OffsetDateTime;
+use uuid::Uuid;
+use zen_agent_adapters::{
+    verify_signed_mcp_registry_index, LocalDependencyPreparationInspector,
+    McpRegistryVerificationStatus,
+};
+use zen_agent_domain::{
+    CredentialScope, DependencyPreparationDeclaration, DependencyPreparationProposal,
+    DependencyPreparationReasonCode, DependencyPreparationReviewDecision,
+    DependencyPreparationSnapshot, DependencyReadinessState, ExecutableSourceLifecycleAction,
+    ExecutableSourceLifecycleEvidence, ExecutableSourceLifecycleReasonCode,
+    ExecutableSourceLifecycleSnapshot, ExternalSourceId, ExternalSourceKind, InstallReviewDecision,
+    LocalExecutableSourceSnapshot, ManagedRuntimeKind, McpAuthorizationLifecycleSnapshot,
+    McpCatalogSnapshot, McpConnectionState, McpOperatorOAuthRegistrationSummary,
+    McpOperatorReasonCode, McpOperatorServerRuntimeState, McpReadinessReasonCode,
+    McpRegistryCandidate, McpRegistryCandidateId, McpRegistryCandidateState, McpRegistryDraft,
+    McpRegistryDraftInput, McpServerCheckEvidence, McpServerEnabledOverride, McpServerId,
+    McpServerOperatorSnapshot, McpToolGrant, RemoteCatalogEntryManifestSnapshot,
+    RemoteRegistryRefreshEvidence, RuntimeBootstrapEvidence, RuntimeCacheCleanupEvidence,
+    RuntimeCacheEntrySnapshot, RuntimeCacheLifecycleReasonCode, RuntimeCachePruneProposal,
+    RuntimeEventKind, RuntimeResolutionEvidence, RuntimeResolutionState, SessionRecord,
+    SessionSkillAttachment, SessionSkillIdentityValue, SessionSkillMutationEventPayload,
+    SessionSkillReasonCode, SkillAuthoringDiagnostics, SkillDiscoveryEventPayload,
+    SkillPackageRuntimeState, SkillPackageStateRecord, SkillProposalEventPayload,
+    SkillRecommendationPosture, SourceTransport, ToolSpec, WorkspaceId,
+};
+use zen_agent_ports::{
+    ExecutableSourceLifecycleQuery, ExecutableSourceLifecycleStorePort, ExtensionCatalogPort,
+    ExternalSourceTrustPolicyStorePort, McpAuthorizationStorePort, McpClientPort,
+    McpCompareAndSwapDraftOutcome, McpCompareAndSwapDraftRequest, McpConfigStorePort,
+    McpInitializeRequest, McpListResourcesRequest, McpListToolsRequest,
+    McpOAuthDeviceAuthorizationStorePort, McpOperatorStorePort, McpReadResourceRequest,
+    McpRegistryStorePort, McpToolGrantStorePort, RemoteRegistryCatalogPort,
+    RemoteRegistryEvidenceStorePort, RemoteRegistryRefreshRequest, RemoteRegistryReviewStorePort,
+    RemoteRegistryStagedProposalQuery, RuntimeBootstrapPort, RuntimeBootstrapRequest,
+    RuntimeCacheCleanupApplyRequest, RuntimeCacheLifecycleInspectRequest,
+    RuntimeCacheLifecycleListRequest, RuntimeCacheLifecyclePort,
+    RuntimeCacheLifecycleVerifyRequest, RuntimeCachePruneProposalRequest, RuntimeResolveRequest,
+    RuntimeResolverPort, SkillPackageStateStorePort, SkillRegistryStorePort, ToolRegistryPort,
+    ToolSpecQuery, MCP_STDIO_SESSION_CONTEXT_REQUIRED,
 };
 
 const MAX_SKILL_PACKAGE_VIEW_BYTES: u64 = 16_384;
@@ -343,8 +342,10 @@ impl ExtensionService {
         let Ok(packages) = self.deps.catalog.list_skill_packages().await else {
             return Vec::new();
         };
-        let packages =
-            crate::session::workflow::skill_context::retain_packages_for_stage(packages, active_stage);
+        let packages = crate::session::workflow::skill_context::retain_packages_for_stage(
+            packages,
+            active_stage,
+        );
         let Ok(disabled_skill_names) = self
             .deps
             .package_state

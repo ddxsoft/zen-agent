@@ -84,7 +84,12 @@ impl RetrievalRuntime {
         let input = parse_retrieval_input(name, input)?;
         if let RetrievalToolInput::WebSearch(search) = &input {
             if search.search_provider.is_some()
-                || deps.config.profile().search_routing.as_ref().is_some_and(|routing| routing.uses_brave())
+                || deps
+                    .config
+                    .profile()
+                    .search_routing
+                    .as_ref()
+                    .is_some_and(|routing| routing.uses_brave())
             {
                 return Err(RetrievalError::new("web.approval_required"));
             }

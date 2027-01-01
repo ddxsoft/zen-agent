@@ -592,10 +592,8 @@ fn memory_recall_isolates_external_scopes_and_includes_unscoped_preferences() ->
                         .map(|citation| citation.memory_id.clone())
                         .collect();
                     scoped_ids.sort();
-                    let mut expected_a = vec![
-                        unscoped.memory_id.clone(),
-                        project_a.memory_id.clone(),
-                    ];
+                    let mut expected_a =
+                        vec![unscoped.memory_id.clone(), project_a.memory_id.clone()];
                     expected_a.sort();
                     assert_eq!(scoped_ids, expected_a);
                     assert!(!scoped_ids.contains(&project_b.memory_id));
@@ -611,10 +609,8 @@ fn memory_recall_isolates_external_scopes_and_includes_unscoped_preferences() ->
                     assert!(!unscoped_ids.contains(&project_b.memory_id));
 
                     let other_project = recall(Some("project:b".into())).await?;
-                    let mut expected_b = vec![
-                        unscoped.memory_id.clone(),
-                        project_b.memory_id.clone(),
-                    ];
+                    let mut expected_b =
+                        vec![unscoped.memory_id.clone(), project_b.memory_id.clone()];
                     expected_b.sort();
                     let mut other_ids: Vec<String> = other_project
                         .citations
@@ -748,7 +744,8 @@ fn memory_domain_has_no_runtime_architecture_pass_through_forwarders() -> Result
     let stewardship_boundary =
         std::fs::read_to_string(manifest_dir.join("src/app/boundaries/stewardship.rs"))?;
     assert!(
-        !stewardship_boundary.contains("RuntimeArchitecture::link_memory_evidence_chunk_to_goal_memory"),
+        !stewardship_boundary
+            .contains("RuntimeArchitecture::link_memory_evidence_chunk_to_goal_memory"),
         "stewardship boundary must call memory_service() directly"
     );
 

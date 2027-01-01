@@ -58,10 +58,7 @@ pub async fn embed_user_request(
         }
     }
     settle(ledger, &id, None).await?;
-    let (batch, tokens) = match embedding
-        .embed_with_usage(request, deadline, cancel)
-        .await
-    {
+    let (batch, tokens) = match embedding.embed_with_usage(request, deadline, cancel).await {
         Ok(value) => value,
         Err(error) => {
             if is_unbilled_provider_error(&error) {
@@ -149,7 +146,11 @@ impl TeamBudgetChatModel {
             now: time::OffsetDateTime::now_utc(),
         };
         let reservation = match &attempt.token_task_id {
-            Some(task) => self.ledger.reserve_user_tokens_for_task(command, task).await?,
+            Some(task) => {
+                self.ledger
+                    .reserve_user_tokens_for_task(command, task)
+                    .await?
+            }
             None => self.ledger.reserve_user_tokens(command).await?,
         };
         match reservation {
@@ -240,10 +241,16 @@ impl UnsentModelReservation {
 
 impl Drop for UnsentModelReservation {
     fn drop(&mut self) {
-        if let (Some(attempt), Ok(handle)) = (self.attempt_id.take(), tokio::runtime::Handle::try_current()) {
+        if let (Some(attempt), Ok(handle)) = (
+            self.attempt_id.take(),
+            tokio::runtime::Handle::try_current(),
+        ) {
             let ledger = self.ledger.clone();
             handle.spawn(async move {
-                if let Err(error) = ledger.release_user_tokens(&attempt, "provider_error_unbilled").await {
+                if let Err(error) = ledger
+                    .release_user_tokens(&attempt, "provider_error_unbilled")
+                    .await
+                {
                     tracing::warn!(%error, "unsent model reservation release failed");
                 }
             });

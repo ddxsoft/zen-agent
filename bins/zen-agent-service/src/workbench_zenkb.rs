@@ -6,10 +6,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use crate::secret_backend::DynProtectedSecretBackend;
 use anyhow::{anyhow, Result};
 use async_trait::async_trait;
 use uuid::Uuid;
-use crate::secret_backend::DynProtectedSecretBackend;
 use zen_agent_adapters::{
     load_knowledge_backend_configs_with_dependencies, normalize_workbench_zenkb_endpoint,
     ProviderProfileMutationError, SqliteRuntimeStateStore, StaticKnowledgeBackendRegistry,
@@ -17,9 +17,8 @@ use zen_agent_adapters::{
     ZenKbKnowledgeBackendChecker, ZenKbKnowledgeRetriever, ZenKbProbeTransport,
 };
 use zen_agent_app::{
-    KnowledgeOperatorCatalogInput, KnowledgeOperatorSourceInput,
-    KnowledgePromptRetrievalOverrides, ReloadableKnowledgeRuntime, RuntimeKnowledgeDeps,
-    RuntimeKnowledgeOperatorDeps,
+    KnowledgeOperatorCatalogInput, KnowledgeOperatorSourceInput, KnowledgePromptRetrievalOverrides,
+    ReloadableKnowledgeRuntime, RuntimeKnowledgeDeps, RuntimeKnowledgeOperatorDeps,
 };
 use zen_agent_domain::{
     CredentialKind, CredentialReference, CredentialScope, CredentialSource, CredentialState,
@@ -393,15 +392,19 @@ impl ServiceWorkbenchZenKbControl {
 
         let workbench_id = KnowledgeBackendId::new(WORKBENCH_ZENKB_BACKEND_ID)?;
         let mut authorizations = report.zenkb_authorizations;
-        let mut workbench_checker: Option<(KnowledgeBackendId, Arc<dyn KnowledgeBackendCheckPort>)> =
-            None;
+        let mut workbench_checker: Option<(
+            KnowledgeBackendId,
+            Arc<dyn KnowledgeBackendCheckPort>,
+        )> = None;
         let mut workbench_attached = false;
         let mut prompt_overrides = None;
 
         if let Some(cfg) = active_cfg {
             prompt_overrides = Some(KnowledgePromptRetrievalOverrides {
                 top_k: Some(cfg.retrieval.top_k.clamp(1, 20)),
-                timeout_ms: Some(i64::try_from(cfg.retrieval.timeout_ms.clamp(100, 60_000)).unwrap_or(10_000)),
+                timeout_ms: Some(
+                    i64::try_from(cfg.retrieval.timeout_ms.clamp(100, 60_000)).unwrap_or(10_000),
+                ),
                 score_threshold: Some(cfg.retrieval.score_threshold.clamp(0.0, 1.0)),
                 include_citations: Some(cfg.retrieval.include_citations),
             });
@@ -418,7 +421,8 @@ impl ServiceWorkbenchZenKbControl {
                         .filter_map(|id| Uuid::parse_str(id).ok())
                         .filter(|id| !id.is_nil())
                         .collect();
-                    let unique_collections: BTreeSet<Uuid> = collection_ids.iter().copied().collect();
+                    let unique_collections: BTreeSet<Uuid> =
+                        collection_ids.iter().copied().collect();
                     if !collection_ids.is_empty()
                         && unique_collections.len() == collection_ids.len()
                     {
@@ -543,10 +547,11 @@ impl ServiceWorkbenchZenKbControl {
             registry.clone(),
             Arc::new(crate::config::ConfiguredKnowledgeHitPolicy { authorizations }),
         ));
-        let checker: Arc<dyn KnowledgeBackendCheckPort> = Arc::new(CompositeKnowledgeBackendChecker {
-            workbench: workbench_checker,
-            static_checker: report.checker,
-        });
+        let checker: Arc<dyn KnowledgeBackendCheckPort> =
+            Arc::new(CompositeKnowledgeBackendChecker {
+                workbench: workbench_checker,
+                static_checker: report.checker,
+            });
         let catalog = KnowledgeOperatorCatalogInput {
             sources,
             validation_errors: report.validation_errors,
@@ -648,7 +653,9 @@ impl WorkbenchZenKbControlPort for ServiceWorkbenchZenKbControl {
             .unwrap_or_default();
 
         // Discover instance_id and resolved addresses when enabling ZenKB.
-        if request.enabled && !request.base_url.trim().is_empty() && !request.default_kb_ids.is_empty()
+        if request.enabled
+            && !request.base_url.trim().is_empty()
+            && !request.default_kb_ids.is_empty()
         {
             let token = self
                 .resolve_effective_bearer_token(
@@ -792,9 +799,7 @@ impl WorkbenchZenKbControlPort for ServiceWorkbenchZenKbControl {
             .map_err(|error| WorkbenchZenKbControlError::Unavailable(error.to_string()))?
             .unwrap_or_else(Self::default_stored_config);
 
-        let base_url = request
-            .base_url
-            .unwrap_or_else(|| stored.base_url.clone());
+        let base_url = request.base_url.unwrap_or_else(|| stored.base_url.clone());
         if base_url.trim().is_empty() {
             return Err(WorkbenchZenKbControlError::InvalidInput(
                 "ZenKB base_url is not configured".to_owned(),
@@ -803,9 +808,7 @@ impl WorkbenchZenKbControlPort for ServiceWorkbenchZenKbControl {
         let auth_mode = request
             .auth_mode
             .unwrap_or_else(|| stored.auth_mode.clone());
-        let api_key_env = request
-            .api_key_env
-            .or_else(|| stored.api_key_env.clone());
+        let api_key_env = request.api_key_env.or_else(|| stored.api_key_env.clone());
         let timeout_ms = request
             .timeout_ms
             .unwrap_or(stored.retrieval.timeout_ms)
@@ -820,13 +823,9 @@ impl WorkbenchZenKbControlPort for ServiceWorkbenchZenKbControl {
             .map_err(|error| WorkbenchZenKbControlError::Unavailable(error.to_string()))?;
 
         let started = Instant::now();
-        let probe = ZenKbProbeTransport::new(
-            &base_url,
-            None,
-            token,
-            Duration::from_millis(timeout_ms),
-        )
-        .map_err(|error| WorkbenchZenKbControlError::InvalidInput(error.to_string()))?;
+        let probe =
+            ZenKbProbeTransport::new(&base_url, None, token, Duration::from_millis(timeout_ms))
+                .map_err(|error| WorkbenchZenKbControlError::InvalidInput(error.to_string()))?;
 
         match probe.list_collections().await {
             Ok((caps, collections, _ips)) => {
@@ -895,11 +894,7 @@ impl WorkbenchZenKbControlPort for ServiceWorkbenchZenKbControl {
             ));
         }
         let token = self
-            .resolve_effective_bearer_token(
-                &stored.auth_mode,
-                stored.api_key_env.as_deref(),
-                None,
-            )
+            .resolve_effective_bearer_token(&stored.auth_mode, stored.api_key_env.as_deref(), None)
             .await
             .map_err(|error| WorkbenchZenKbControlError::Unavailable(error.to_string()))?;
         let probe = ZenKbProbeTransport::new(
@@ -1239,7 +1234,10 @@ mod tests {
         // Collections endpoint uses stored secret.
         let collections = control.list_collections().await.expect("list collections");
         assert_eq!(collections.collections.len(), 1);
-        assert_eq!(collections.collections[0].id, mock.collection_id.to_string());
+        assert_eq!(
+            collections.collections[0].id,
+            mock.collection_id.to_string()
+        );
 
         // Live knowledge search immediately queries the mock ZenKB server.
         let search = app
@@ -1255,7 +1253,10 @@ mod tests {
             .await
             .expect("live knowledge search");
         assert_eq!(search.hits.len(), 1);
-        assert!(search.hits[0].excerpt.as_str().contains("Hot-reloaded ZenKB answer"));
+        assert!(search.hits[0]
+            .excerpt
+            .as_str()
+            .contains("Hot-reloaded ZenKB answer"));
 
         // Disabling detaches zenkb-workbench immediately.
         let disabled = control
@@ -1275,7 +1276,11 @@ mod tests {
             .expect("disable");
         assert_eq!(disabled.revision, 2);
         assert_eq!(disabled.hot_reloaded, Some(false));
-        assert!(app.list_knowledge_backends_for_operator().await?.backends.is_empty());
+        assert!(app
+            .list_knowledge_backends_for_operator()
+            .await?
+            .backends
+            .is_empty());
 
         server_task.abort();
         Ok(())

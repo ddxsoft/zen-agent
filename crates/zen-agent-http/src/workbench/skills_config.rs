@@ -61,7 +61,9 @@ impl WorkbenchSkillsControlError {
 
 #[axum::async_trait]
 pub trait WorkbenchSkillsControlPort: Send + Sync {
-    async fn get_config(&self) -> Result<WorkbenchSkillsConfigSnapshot, WorkbenchSkillsControlError>;
+    async fn get_config(
+        &self,
+    ) -> Result<WorkbenchSkillsConfigSnapshot, WorkbenchSkillsControlError>;
 
     async fn update_config(
         &self,
@@ -264,13 +266,8 @@ mod tests {
         let (_router, _app, state) = fixture().await;
         let router = router(state.with_skills_control(MockSkillsControl::new()));
 
-        let (status, _, capabilities) = call(
-            &router,
-            Method::GET,
-            "/api/workbench/v1/capabilities",
-            None,
-        )
-        .await;
+        let (status, _, capabilities) =
+            call(&router, Method::GET, "/api/workbench/v1/capabilities", None).await;
         assert_eq!(status, StatusCode::OK, "{capabilities}");
         assert_eq!(capabilities["features"]["skills_config_write"], true);
 

@@ -136,9 +136,16 @@ async fn active_stage(state: &WorkbenchState, session_id: &str) -> Option<String
 
 fn session_is_busy(latest_task_lifecycle_state: Option<&str>) -> bool {
     use TaskLifecycleState::*;
-    [Queued, Planned, Executing, WaitingTool, WaitingApproval, WaitingInteraction]
-        .iter()
-        .any(|state| Some(state.as_str()) == latest_task_lifecycle_state)
+    [
+        Queued,
+        Planned,
+        Executing,
+        WaitingTool,
+        WaitingApproval,
+        WaitingInteraction,
+    ]
+    .iter()
+    .any(|state| Some(state.as_str()) == latest_task_lifecycle_state)
 }
 
 struct ActiveTurnGuard {
@@ -719,17 +726,14 @@ mod tests {
     #[tokio::test]
     async fn capabilities_reports_personal_workbench_v1_flags() {
         let (router, _app, _state) = fixture().await;
-        let (status, _, body) = call(
-            &router,
-            Method::GET,
-            "/api/workbench/v1/capabilities",
-            None,
-        )
-        .await;
+        let (status, _, body) =
+            call(&router, Method::GET, "/api/workbench/v1/capabilities", None).await;
         assert_eq!(status, 200, "{body}");
         assert_eq!(body["schema_version"], "zen.workbench/v1");
         assert_eq!(body["edition"], "personal");
-        assert!(body["workspace_id"].as_str().is_some_and(|id| !id.is_empty()));
+        assert!(body["workspace_id"]
+            .as_str()
+            .is_some_and(|id| !id.is_empty()));
         assert_eq!(body["listen_address"], "127.0.0.1:54321");
         for feature in [
             "fixed_program",
@@ -751,7 +755,13 @@ mod tests {
         let (router, _app, _state) = fixture().await;
         let session_id = create_session(&router).await;
 
-        let (status, _, list) = call(&router, Method::GET, "/api/workbench/v1/sessions?limit=50", None).await;
+        let (status, _, list) = call(
+            &router,
+            Method::GET,
+            "/api/workbench/v1/sessions?limit=50",
+            None,
+        )
+        .await;
         assert_eq!(status, 200, "{list}");
         assert_eq!(list["schema_version"], "zen.workbench/v1");
         let items = list["items"].as_array().expect("items");
@@ -761,7 +771,9 @@ mod tests {
             .expect("created session in list");
         assert_eq!(item["title"], "workbench");
         assert_eq!(item["plan_mode"], false);
-        assert!(item["runtime_event_count"].as_u64().is_some_and(|count| count >= 1));
+        assert!(item["runtime_event_count"]
+            .as_u64()
+            .is_some_and(|count| count >= 1));
 
         let (status, _, detail) = call(
             &router,
@@ -803,11 +815,9 @@ mod tests {
         assert_eq!(status, 200, "{transcript}");
         assert_eq!(transcript["session_id"], session_id.as_str());
         assert!(transcript["items"].is_array());
-        assert!(
-            transcript["runtime_event_count"]
-                .as_u64()
-                .is_some_and(|count| count >= 1)
-        );
+        assert!(transcript["runtime_event_count"]
+            .as_u64()
+            .is_some_and(|count| count >= 1));
     }
 
     #[tokio::test]
@@ -967,9 +977,7 @@ mod tests {
         let (status, _, mismatch) = call(
             &router,
             Method::POST,
-            &format!(
-                "/api/workbench/v1/sessions/{other_session}/turns/{turn_id}/cancel"
-            ),
+            &format!("/api/workbench/v1/sessions/{other_session}/turns/{turn_id}/cancel"),
             Some(&json!({})),
         )
         .await;
@@ -1079,7 +1087,10 @@ mod tests {
                 .list_runtime_events_after(session_id.clone(), 0)
                 .await
                 .expect("runtime events");
-            if events.iter().any(|event| event.event_kind == "TurnCancelled") {
+            if events
+                .iter()
+                .any(|event| event.event_kind == "TurnCancelled")
+            {
                 assert!(
                     !events
                         .iter()
@@ -1117,12 +1128,9 @@ mod tests {
         )
         .await;
         assert_eq!(status, 202, "{accepted}");
-        tokio::time::timeout(
-            std::time::Duration::from_secs(5),
-            model.entered.notified(),
-        )
-        .await
-        .expect("model should start");
+        tokio::time::timeout(std::time::Duration::from_secs(5), model.entered.notified())
+            .await
+            .expect("model should start");
         let started = tokio::time::Instant::now();
         tokio::time::timeout(
             std::time::Duration::from_secs(8),

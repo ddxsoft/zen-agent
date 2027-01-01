@@ -348,7 +348,8 @@ fn read_runtime_pid(path: &Path) -> Result<Option<(u32, RuntimeFileIdentity)>> {
     #[cfg(not(unix))]
     let identity = RuntimeFileIdentity;
     let mut bytes = Zeroizing::new(Vec::new());
-    file.take(MAX_RUNTIME_FILE_BYTES + 1).read_to_end(&mut bytes)?;
+    file.take(MAX_RUNTIME_FILE_BYTES + 1)
+        .read_to_end(&mut bytes)?;
     if bytes.len() as u64 > MAX_RUNTIME_FILE_BYTES {
         return Err(anyhow!("workbench.runtime_file_too_large"));
     }
@@ -386,8 +387,7 @@ mod tests {
             "http://127.0.0.1:5173".to_owned(),
             "tauri://localhost".to_owned(),
         ];
-        let guard =
-            WorkbenchRuntimeGuard::write(&profile, 4242, listen, &origins, true, &token)?;
+        let guard = WorkbenchRuntimeGuard::write(&profile, 4242, listen, &origins, true, &token)?;
         let path = profile.join("runtime").join("workbench.json");
         assert_eq!(guard.path(), path);
         let document: Value = serde_json::from_slice(&std::fs::read(&path)?)?;
@@ -443,7 +443,9 @@ mod tests {
         let error = WorkbenchRuntimeGuard::write(&profile, 7, listen, &origins, false, &token)
             .err()
             .expect("oversized runtime document must fail");
-        assert!(error.to_string().contains("workbench.runtime_file_too_large"));
+        assert!(error
+            .to_string()
+            .contains("workbench.runtime_file_too_large"));
         let runtime = profile.join("runtime");
         assert_eq!(std::fs::read_dir(&runtime)?.count(), 0);
         Ok(())
@@ -507,14 +509,21 @@ mod tests {
         std::fs::create_dir_all(&profile_link)?;
         std::fs::create_dir_all(&outside)?;
         symlink(&outside, profile_link.join("runtime"))?;
-        assert!(WorkbenchRuntimeGuard::write(&profile_link, 1, listen, &[], false, &token).is_err());
+        assert!(
+            WorkbenchRuntimeGuard::write(&profile_link, 1, listen, &[], false, &token).is_err()
+        );
 
         let profile_target = temp.path().join("profile-target");
         std::fs::create_dir_all(profile_target.join("runtime"))?;
         let target = outside.join("target.json");
         std::fs::write(&target, "original")?;
-        symlink(&target, profile_target.join("runtime").join("workbench.json"))?;
-        assert!(WorkbenchRuntimeGuard::write(&profile_target, 2, listen, &[], false, &token).is_err());
+        symlink(
+            &target,
+            profile_target.join("runtime").join("workbench.json"),
+        )?;
+        assert!(
+            WorkbenchRuntimeGuard::write(&profile_target, 2, listen, &[], false, &token).is_err()
+        );
         assert_eq!(std::fs::read_to_string(&target)?, "original");
         Ok(())
     }
@@ -769,7 +778,9 @@ mod provider_control_tests {
     use serde_json::json;
     use zen_agent_adapters::{SqliteRuntimeStateStore, StubChatModel};
     use zen_agent_domain::ApprovalTtlPolicy;
-    use zen_agent_http::workbench::providers::{WorkbenchProviderControlError, WorkbenchProviderControlPort};
+    use zen_agent_http::workbench::providers::{
+        WorkbenchProviderControlError, WorkbenchProviderControlPort,
+    };
     use zen_agent_ports::ProviderProfileStorePort;
 
     use super::ServiceWorkbenchProviderControl;
@@ -802,7 +813,11 @@ mod provider_control_tests {
     async fn shared_control_with_profiles(
         profiles: Vec<serde_json::Value>,
         team_enforced: bool,
-    ) -> (tempfile::TempDir, SharedProviderControl, SqliteRuntimeStateStore) {
+    ) -> (
+        tempfile::TempDir,
+        SharedProviderControl,
+        SqliteRuntimeStateStore,
+    ) {
         let dir = tempfile::tempdir().expect("tempdir");
         let database = dir.path().join("runtime.sqlite3");
         let ttl = ApprovalTtlPolicy::new(600, 28_800, 86_400).expect("ttl");
@@ -848,7 +863,10 @@ mod provider_control_tests {
         assert_eq!(models.active_model, "stub");
         assert_eq!(models.models.len(), 2);
 
-        let switched = adapter.switch_model("stub-alt").await.expect("switch model");
+        let switched = adapter
+            .switch_model("stub-alt")
+            .await
+            .expect("switch model");
         assert_eq!(switched.previous_model, "stub");
         assert_eq!(switched.status.active_model, "stub-alt");
         assert_eq!(
@@ -1076,7 +1094,10 @@ mod provider_control_tests {
         .await;
         let adapter = ServiceWorkbenchProviderControl::new(control);
 
-        let status = adapter.get_provider_status().await.expect("provider status");
+        let status = adapter
+            .get_provider_status()
+            .await
+            .expect("provider status");
         assert_eq!(
             status.base_url_redacted.as_deref(),
             Some("https://api.example/v1")
@@ -1104,11 +1125,9 @@ mod provider_control_tests {
 
     #[tokio::test]
     async fn service_provider_control_rejects_team_enforced() {
-        let (_dir, control, _store) = shared_control_with_profiles(
-            vec![stub_profile("default", "stub", &["stub"])],
-            true,
-        )
-        .await;
+        let (_dir, control, _store) =
+            shared_control_with_profiles(vec![stub_profile("default", "stub", &["stub"])], true)
+                .await;
         let adapter = ServiceWorkbenchProviderControl::new(control);
         let error = adapter
             .get_provider_status()
@@ -1207,11 +1226,9 @@ mod provider_control_tests {
             WorkbenchProviderModel, WorkbenchProviderProfileUpsertRequest,
         };
 
-        let (_dir, control, store) = shared_control_with_profiles(
-            vec![stub_profile("default", "stub", &["stub"])],
-            false,
-        )
-        .await;
+        let (_dir, control, store) =
+            shared_control_with_profiles(vec![stub_profile("default", "stub", &["stub"])], false)
+                .await;
         let secrets = Arc::new(zen_agent_adapters::InMemoryProtectedSecretBackend::default());
         let control = control.with_secret_backend(secrets.clone());
         let adapter = ServiceWorkbenchProviderControl::new(control.clone());
@@ -1245,7 +1262,10 @@ mod provider_control_tests {
         assert_eq!(created.profile.revision, 1);
         assert!(created.profile.has_secret);
         assert_eq!(created.profile.secret_hint.as_deref(), Some("sk-...9876"));
-        assert!(!created.hot_reloaded, "non-active profile should not hot-reload active model");
+        assert!(
+            !created.hot_reloaded,
+            "non-active profile should not hot-reload active model"
+        );
         let created_json = serde_json::to_string(&created).expect("serialize");
         assert!(!created_json.contains(raw_secret));
         let account = crate::workbench_zenkb::provider_secret_account("custom-openai");
@@ -1280,7 +1300,10 @@ mod provider_control_tests {
             )
             .await
             .expect_err("stale revision must conflict");
-        assert!(matches!(conflict, WorkbenchProviderControlError::Conflict(_)));
+        assert!(matches!(
+            conflict,
+            WorkbenchProviderControlError::Conflict(_)
+        ));
 
         // Update active stub profile hot-reloads and clears secret.
         let updated_default = adapter
@@ -1362,14 +1385,20 @@ mod provider_control_tests {
             .delete_provider_profile("default", 3)
             .await
             .expect_err("cannot delete active");
-        assert!(matches!(active_del, WorkbenchProviderControlError::Conflict(_)));
+        assert!(matches!(
+            active_del,
+            WorkbenchProviderControlError::Conflict(_)
+        ));
 
         // Deleting non-active profile with wrong revision returns Conflict.
         let bad_del = adapter
             .delete_provider_profile("custom-openai", 99)
             .await
             .expect_err("wrong rev must conflict");
-        assert!(matches!(bad_del, WorkbenchProviderControlError::Conflict(_)));
+        assert!(matches!(
+            bad_del,
+            WorkbenchProviderControlError::Conflict(_)
+        ));
 
         // Deleting non-active profile removes DB row and secret.
         let deleted = adapter

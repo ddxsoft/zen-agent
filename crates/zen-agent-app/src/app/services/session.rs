@@ -352,10 +352,17 @@ impl SessionService {
 
     async fn public_session_record(&self, session_id: &SessionId) -> Result<SessionRecord> {
         anyhow::ensure!(
-            !self.deps.sessions.is_internal_subagent_session(session_id).await?,
+            !self
+                .deps
+                .sessions
+                .is_internal_subagent_session(session_id)
+                .await?,
             "session not found"
         );
-        self.deps.sessions.get_session(session_id).await?
+        self.deps
+            .sessions
+            .get_session(session_id)
+            .await?
             .ok_or_else(|| anyhow!("session not found"))
     }
 
@@ -365,7 +372,11 @@ impl SessionService {
         ingress: crate::session::api::TrustedIngressContext,
     ) -> Result<crate::session::api::TrustedIngressContext> {
         anyhow::ensure!(
-            !self.deps.sessions.is_internal_subagent_session(session_id).await?,
+            !self
+                .deps
+                .sessions
+                .is_internal_subagent_session(session_id)
+                .await?,
             "session not found"
         );
         let session = self

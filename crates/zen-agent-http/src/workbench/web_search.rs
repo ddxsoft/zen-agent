@@ -459,13 +459,8 @@ mod tests {
         let (_router, _app, state) = fixture().await;
         let router = router(state.with_web_search_control(MockWebSearchControl::new()));
 
-        let (status, _, capabilities) = call(
-            &router,
-            Method::GET,
-            "/api/workbench/v1/capabilities",
-            None,
-        )
-        .await;
+        let (status, _, capabilities) =
+            call(&router, Method::GET, "/api/workbench/v1/capabilities", None).await;
         assert_eq!(status, StatusCode::OK, "{capabilities}");
         assert_eq!(capabilities["features"]["web_search_config"], true);
 

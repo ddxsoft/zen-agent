@@ -337,37 +337,64 @@ impl ModelCompletionRetryRuntimePort for RuntimeArchitecture {
             .retrieval_state
             .as_ref()
             .and_then(|state| state.run_store.as_ref());
-        if let Some(run) = ResearchRun::load(store, run_key_for_turn(session, task, Some(turn))).await? {
+        if let Some(run) =
+            ResearchRun::load(store, run_key_for_turn(session, task, Some(turn))).await?
+        {
             let maximum = if run.usage.root_task_id.is_some() {
                 zen_agent_domain::ResearchBudget::PARENT.model_steps as usize
-            } else { zen_agent_ports::RESEARCH_MAX_MODEL_STEPS as usize };
+            } else {
+                zen_agent_ports::RESEARCH_MAX_MODEL_STEPS as usize
+            };
             let runtime_maximum = self
                 .options
                 .max_model_tool_turns
                 .unwrap_or(MAX_MODEL_TOOL_TURNS)
                 .max(1);
             let maximum = maximum.min(runtime_maximum);
-            anyhow::ensure!((run.usage.model_steps_used as usize) < maximum, "research.round_limit");
-            let step = run.store.advance_research_model_step(&run.key, time::OffsetDateTime::now_utc()).await?;
+            anyhow::ensure!(
+                (run.usage.model_steps_used as usize) < maximum,
+                "research.round_limit"
+            );
+            let step = run
+                .store
+                .advance_research_model_step(&run.key, time::OffsetDateTime::now_utc())
+                .await?;
             if step as usize >= maximum {
                 tools.clear();
             } else {
-                tools.retain(|tool| allowed_tool(&tool.name) || (run.usage.root_task_id.is_some() &&
-                    matches!(tool.name.as_str(),"native.agent.spawn"|"native.agent.list"|"native.agent.wait"|"native.agent.result"|"native.agent.cancel")));
+                tools.retain(|tool| {
+                    allowed_tool(&tool.name)
+                        || (run.usage.root_task_id.is_some()
+                            && matches!(
+                                tool.name.as_str(),
+                                "native.agent.spawn"
+                                    | "native.agent.list"
+                                    | "native.agent.wait"
+                                    | "native.agent.result"
+                                    | "native.agent.cancel"
+                            ))
+                });
                 if run.usage.root_task_id.is_some() {
-                    for tool in tools.iter_mut().filter(|tool|tool.name=="native.agent.spawn") {
+                    for tool in tools
+                        .iter_mut()
+                        .filter(|tool| tool.name == "native.agent.spawn")
+                    {
                         use zen_agent_domain::SubagentPreset;
-                        tool.description="Propose a bounded public web research child. Requires user approval.".into();
-                        tool.input_schema=zen_agent_domain::ToolInputSchema::from_json_schema(serde_json::json!({
-                           "type":"object","additionalProperties":false,
-                           "properties":{"title":{"type":"string","maxLength":SubagentPreset::MAX_TITLE_CHARS},
-                             "task":{"type":"string","maxLength":SubagentPreset::MAX_TASK_CHARS},
-                             "context":{"type":"string","maxLength":SubagentPreset::MAX_CONTEXT_CHARS},
-                             "preset":{"type":"string","enum":["web_research"]},
-                             "include_domains":{"type":"array","maxItems":20,"items":{"type":"string"}},
-                             "exclude_domains":{"type":"array","maxItems":20,"items":{"type":"string"}}},
-                           "required":["title","task","preset"]
-                        }))?;
+                        tool.description =
+                            "Propose a bounded public web research child. Requires user approval."
+                                .into();
+                        tool.input_schema = zen_agent_domain::ToolInputSchema::from_json_schema(
+                            serde_json::json!({
+                               "type":"object","additionalProperties":false,
+                               "properties":{"title":{"type":"string","maxLength":SubagentPreset::MAX_TITLE_CHARS},
+                                 "task":{"type":"string","maxLength":SubagentPreset::MAX_TASK_CHARS},
+                                 "context":{"type":"string","maxLength":SubagentPreset::MAX_CONTEXT_CHARS},
+                                 "preset":{"type":"string","enum":["web_research"]},
+                                 "include_domains":{"type":"array","maxItems":20,"items":{"type":"string"}},
+                                 "exclude_domains":{"type":"array","maxItems":20,"items":{"type":"string"}}},
+                               "required":["title","task","preset"]
+                            }),
+                        )?;
                     }
                 }
             }
@@ -415,7 +442,10 @@ impl ModelCompletionRetryRuntimePort for RuntimeArchitecture {
         self.adapters.chat_model.reliability_policy()
     }
 
-    fn delegated_route_fingerprint(&self, fallback: Option<usize>) -> anyhow::Result<Option<String>> {
+    fn delegated_route_fingerprint(
+        &self,
+        fallback: Option<usize>,
+    ) -> anyhow::Result<Option<String>> {
         self.chat_model().delegated_route_fingerprint(fallback)
     }
 
@@ -520,9 +550,16 @@ impl ModelCompletionRetryRuntimePort for RuntimeArchitecture {
             turn.checkpoint()?;
             turn.set_research_visible_evidence(collect_visible_evidence(request))?;
         }
-        if let Some(run)=research.as_ref().filter(|run|run.usage.root_task_id.is_some()) {
+        if let Some(run) = research
+            .as_ref()
+            .filter(|run| run.usage.root_task_id.is_some())
+        {
             self.ensure_parallel_research_qualified()?;
-            let prompt = if run.key.resume_lease.is_some() { PARALLEL_RESUME_PROMPT } else { PARALLEL_PARENT_PROMPT };
+            let prompt = if run.key.resume_lease.is_some() {
+                PARALLEL_RESUME_PROMPT
+            } else {
+                PARALLEL_PARENT_PROMPT
+            };
             // The retry service has already measured this exact prompt.
             anyhow::ensure!(
                 request.messages.first().is_some_and(|message| message.role
@@ -551,8 +588,10 @@ impl ModelCompletionRetryRuntimePort for RuntimeArchitecture {
             bounded_output_tokens = Some(cap);
             let fingerprint = self.chat_model().research_route_fingerprint()?;
             if attempt.approved_route_fingerprint.is_some() {
-                anyhow::ensure!(attempt.approved_route_fingerprint == fingerprint,
-                    "subagent.model_route_unavailable");
+                anyhow::ensure!(
+                    attempt.approved_route_fingerprint == fingerprint,
+                    "subagent.model_route_unavailable"
+                );
             }
             owned_attempt.approved_route_fingerprint = fingerprint.clone();
             authorize_bounded_dispatch = Some(Box::pin(async move {
@@ -1039,24 +1078,42 @@ impl ModelTurnLoopRuntimePort for RuntimeArchitecture {
         task: &TaskRecord,
         turn: &crate::session::cancellation::TurnExecutionContext,
         draft: &str,
-    ) -> Option<std::result::Result<crate::retrieval::research_evidence::VerifiedResearchReport, zen_agent_domain::RetrievalError>> {
-        use crate::retrieval::{research_evidence, research_run::{run_key_for_turn, store_error, ResearchRun}};
-        let store = self.options.retrieval_state.as_ref().and_then(|state| state.run_store.as_ref());
-        let run = match ResearchRun::load(store, run_key_for_turn(session, task, Some(turn))).await {
+    ) -> Option<
+        std::result::Result<
+            crate::retrieval::research_evidence::VerifiedResearchReport,
+            zen_agent_domain::RetrievalError,
+        >,
+    > {
+        use crate::retrieval::{
+            research_evidence,
+            research_run::{run_key_for_turn, store_error, ResearchRun},
+        };
+        let store = self
+            .options
+            .retrieval_state
+            .as_ref()
+            .and_then(|state| state.run_store.as_ref());
+        let run = match ResearchRun::load(store, run_key_for_turn(session, task, Some(turn))).await
+        {
             Ok(Some(run)) => run,
             Ok(None) => return None,
             Err(error) => return Some(Err(error)),
         };
         let verified = async {
-            self.tool_service().authorize_execution_context(session, task, Some(turn))
-                .await.map_err(|_| zen_agent_domain::RetrievalError::new("research.source_out_of_scope"))?;
+            self.tool_service()
+                .authorize_execution_context(session, task, Some(turn))
+                .await
+                .map_err(|_| {
+                    zen_agent_domain::RetrievalError::new("research.source_out_of_scope")
+                })?;
             turn.checkpoint().map_err(store_error)?;
             let visible = turn.research_visible_evidence().map_err(store_error)?;
             let parent = if run.usage.root_task_id.is_some() && run.key.child_authority.is_none() {
                 Some(zen_agent_ports::DelegationParent {
                     task_id: task.task_id.clone(),
                     session_id: session.session_id.clone(),
-                    turn_id: uuid::Uuid::parse_str(&task.turn_id).map_err(|error| store_error(error.into()))?,
+                    turn_id: uuid::Uuid::parse_str(&task.turn_id)
+                        .map_err(|error| store_error(error.into()))?,
                     owner_id: session.owner_id.0,
                 })
             } else {
@@ -1064,17 +1121,34 @@ impl ModelTurnLoopRuntimePort for RuntimeArchitecture {
             };
             let parent_evidence = self.options().subagent_runs.as_deref().zip(parent.as_ref());
             let waiting_for_children = match parent_evidence {
-                Some((store, parent)) if run.usage.root_task_id.as_deref() == Some(run.key.task_id.as_str()) => {
-                    let active = self.turn_cancellations.context(&run.key.session_id, &run.key.turn_id)
-                        .map_err(store_error)?.ok_or_else(|| zen_agent_domain::RetrievalError::new("research.state_unavailable"))?;
-                    active.history_lease().ensure_context(turn).map_err(store_error)?;
+                Some((store, parent))
+                    if run.usage.root_task_id.as_deref() == Some(run.key.task_id.as_str()) =>
+                {
+                    let active = self
+                        .turn_cancellations
+                        .context(&run.key.session_id, &run.key.turn_id)
+                        .map_err(store_error)?
+                        .ok_or_else(|| {
+                            zen_agent_domain::RetrievalError::new("research.state_unavailable")
+                        })?;
+                    active
+                        .history_lease()
+                        .ensure_context(turn)
+                        .map_err(store_error)?;
                     let now = time::OffsetDateTime::now_utc();
-                    store.seal_research_root(&parent.task_id, now)
-                        .await.map_err(store_error)?;
+                    store
+                        .seal_research_root(&parent.task_id, now)
+                        .await
+                        .map_err(store_error)?;
                     let children = store.list_subagents(parent).await.map_err(store_error)?;
                     !children.children.is_empty()
-                        && !store.claim_foreground_research_merge(parent, time::OffsetDateTime::now_utc())
-                            .await.map_err(store_error)?
+                        && !store
+                            .claim_foreground_research_merge(
+                                parent,
+                                time::OffsetDateTime::now_utc(),
+                            )
+                            .await
+                            .map_err(store_error)?
                 }
                 _ => false,
             };
@@ -1087,15 +1161,28 @@ impl ModelTurnLoopRuntimePort for RuntimeArchitecture {
                 }
             } else {
                 research_evidence::verify_report(
-                    &run, self.repos.core.tool_calls.as_ref(), &visible, draft, parent_evidence,
-                ).await?
+                    &run,
+                    self.repos.core.tool_calls.as_ref(),
+                    &visible,
+                    draft,
+                    parent_evidence,
+                )
+                .await?
             };
             turn.checkpoint().map_err(store_error)?;
-            run.store.finish_research_run(&run.key, time::OffsetDateTime::now_utc()).await.map_err(store_error)?;
-            self.tool_service().authorize_execution_context(session, task, Some(turn))
-                .await.map_err(|_| zen_agent_domain::RetrievalError::new("research.source_out_of_scope"))?;
+            run.store
+                .finish_research_run(&run.key, time::OffsetDateTime::now_utc())
+                .await
+                .map_err(store_error)?;
+            self.tool_service()
+                .authorize_execution_context(session, task, Some(turn))
+                .await
+                .map_err(|_| {
+                    zen_agent_domain::RetrievalError::new("research.source_out_of_scope")
+                })?;
             Ok(report)
-        }.await;
+        }
+        .await;
         Some(verified)
     }
 }
@@ -1161,12 +1248,23 @@ impl ModelLoopContextRuntimePort for RuntimeArchitecture {
         session: &SessionRecord,
         task: &TaskRecord,
     ) -> anyhow::Result<bool> {
-        let Some(store) = self.options.retrieval_state.as_ref().and_then(|state| state.run_store.as_ref()) else {
+        let Some(store) = self
+            .options
+            .retrieval_state
+            .as_ref()
+            .and_then(|state| state.run_store.as_ref())
+        else {
             return Ok(true);
         };
-        let turn = self.turn_cancellations.context(&session.session_id.0.to_string(), &task.turn_id)?;
+        let turn = self
+            .turn_cancellations
+            .context(&session.session_id.0.to_string(), &task.turn_id)?;
         let run = store
-            .get_research_run(&crate::retrieval::research_run::run_key_for_turn(session, task, turn.as_ref()))
+            .get_research_run(&crate::retrieval::research_run::run_key_for_turn(
+                session,
+                task,
+                turn.as_ref(),
+            ))
             .await?;
         Ok(run.is_none_or(|usage| usage.root_task_id.is_none()))
     }
@@ -1367,24 +1465,44 @@ impl ModelLoopContextRuntimePort for RuntimeArchitecture {
 
 #[async_trait]
 impl PromptSubmitExecutor for RuntimeArchitecture {
-    fn ensure_parallel_research_available(&self)->anyhow::Result<()> {
+    fn ensure_parallel_research_available(&self) -> anyhow::Result<()> {
         self.ensure_parallel_research_qualified()
     }
 
-    async fn start_parallel_research_root(&self,session:&SessionRecord, task:&TaskRecord)->anyhow::Result<()> {
-        let scope=self.parallel_research_scope().await?;
-        let now=time::OffsetDateTime::now_utc();
-        let store=self.options().subagent_runs.as_ref().ok_or_else(||anyhow!("subagent.disabled"))?;
-        store.open_research_root(zen_agent_ports::NewResearchRoot{
-            model_profile_id: zen_agent_ports::current_model_route_scope().and_then(|s| s.profile_id),
-            parent:zen_agent_ports::DelegationParent{task_id:task.task_id.clone(),session_id:session.session_id.clone(),
-                owner_id:session.owner_id.0,turn_id:Uuid::parse_str(&task.turn_id)?},
-            workspace_id:session.workspace_id.clone(), project_id:session.project_id.map(|p|p.0.to_string()),
-            policy_digest:self.subagent_policy_revision().into(),web_config_digest:scope.web_config_digest,
-            research_digest:scope.research_digest,deadline_us:((now+time::Duration::minutes(30)).unix_timestamp_nanos()/1000).try_into()?,
-            parent_limit:self.parallel_parent_limit()?,now,
-        }).await?;
-        self.start_research_run(session,task).await
+    async fn start_parallel_research_root(
+        &self,
+        session: &SessionRecord,
+        task: &TaskRecord,
+    ) -> anyhow::Result<()> {
+        let scope = self.parallel_research_scope().await?;
+        let now = time::OffsetDateTime::now_utc();
+        let store = self
+            .options()
+            .subagent_runs
+            .as_ref()
+            .ok_or_else(|| anyhow!("subagent.disabled"))?;
+        store
+            .open_research_root(zen_agent_ports::NewResearchRoot {
+                model_profile_id: zen_agent_ports::current_model_route_scope()
+                    .and_then(|s| s.profile_id),
+                parent: zen_agent_ports::DelegationParent {
+                    task_id: task.task_id.clone(),
+                    session_id: session.session_id.clone(),
+                    owner_id: session.owner_id.0,
+                    turn_id: Uuid::parse_str(&task.turn_id)?,
+                },
+                workspace_id: session.workspace_id.clone(),
+                project_id: session.project_id.map(|p| p.0.to_string()),
+                policy_digest: self.subagent_policy_revision().into(),
+                web_config_digest: scope.web_config_digest,
+                research_digest: scope.research_digest,
+                deadline_us: ((now + time::Duration::minutes(30)).unix_timestamp_nanos() / 1000)
+                    .try_into()?,
+                parent_limit: self.parallel_parent_limit()?,
+                now,
+            })
+            .await?;
+        self.start_research_run(session, task).await
     }
     fn ensure_subagents_available(&self) -> anyhow::Result<()> {
         anyhow::ensure!(
@@ -1403,7 +1521,10 @@ impl PromptSubmitExecutor for RuntimeArchitecture {
             "research.workflow_disabled"
         );
         anyhow::ensure!(
-            self.options.retrieval_state.as_ref().is_some_and(|state| state.run_store.is_some()),
+            self.options
+                .retrieval_state
+                .as_ref()
+                .is_some_and(|state| state.run_store.is_some()),
             "research.state_unavailable"
         );
         Ok(())
@@ -1414,14 +1535,18 @@ impl PromptSubmitExecutor for RuntimeArchitecture {
         session: &SessionRecord,
         task: &TaskRecord,
     ) -> anyhow::Result<()> {
-        let store = self.options.retrieval_state
+        let store = self
+            .options
+            .retrieval_state
             .as_ref()
             .and_then(|state| state.run_store.as_ref())
             .ok_or_else(|| anyhow!("research.state_unavailable"))?;
-        store.start_research_run(
-            &crate::retrieval::research_run::run_key(session, task),
-            time::OffsetDateTime::now_utc(),
-        ).await
+        store
+            .start_research_run(
+                &crate::retrieval::research_run::run_key(session, task),
+                time::OffsetDateTime::now_utc(),
+            )
+            .await
     }
 
     fn register_foreground_turn(
@@ -1947,10 +2072,9 @@ impl PromptSubmitExecutor for RuntimeArchitecture {
             if let Some(block) =
                 crate::app::program_async_manager::render_wakeup_notices_context(&notices)
             {
-                let insert_at = if messages
-                    .first()
-                    .is_some_and(|message| message.role == zen_agent_domain::ModelMessageRole::System)
-                {
+                let insert_at = if messages.first().is_some_and(|message| {
+                    message.role == zen_agent_domain::ModelMessageRole::System
+                }) {
                     1
                 } else {
                     0
@@ -1970,10 +2094,9 @@ impl PromptSubmitExecutor for RuntimeArchitecture {
             if let Some(block) =
                 crate::app::shell_async_manager::render_shell_wakeup_notices_context(&notices)
             {
-                let insert_at = if messages
-                    .first()
-                    .is_some_and(|message| message.role == zen_agent_domain::ModelMessageRole::System)
-                {
+                let insert_at = if messages.first().is_some_and(|message| {
+                    message.role == zen_agent_domain::ModelMessageRole::System
+                }) {
                     1
                 } else {
                     0

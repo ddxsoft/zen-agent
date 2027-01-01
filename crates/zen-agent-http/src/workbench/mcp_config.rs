@@ -221,16 +221,17 @@ fn validate_env_name(raw: &str) -> Result<String, WorkbenchApiError> {
     Ok(trimmed.to_owned())
 }
 
-fn validate_string_list(values: Vec<String>, max_items: usize, max_len: usize) -> Result<Vec<String>, WorkbenchApiError> {
+fn validate_string_list(
+    values: Vec<String>,
+    max_items: usize,
+    max_len: usize,
+) -> Result<Vec<String>, WorkbenchApiError> {
     if values.len() > max_items {
         return Err(WorkbenchApiError::invalid_input());
     }
     let mut out = Vec::with_capacity(values.len());
     for value in values {
-        if value.trim().is_empty()
-            || value.len() > max_len
-            || value.chars().any(char::is_control)
-        {
+        if value.trim().is_empty() || value.len() > max_len || value.chars().any(char::is_control) {
             return Err(WorkbenchApiError::invalid_input());
         }
         if !out.contains(&value) {
@@ -277,9 +278,7 @@ fn validate_header_envs(
     Ok(out)
 }
 
-fn parse_expected_revision_query(
-    params: Vec<(String, String)>,
-) -> Result<u64, WorkbenchApiError> {
+fn parse_expected_revision_query(params: Vec<(String, String)>) -> Result<u64, WorkbenchApiError> {
     let mut seen = HashSet::new();
     let mut map = HashMap::new();
     for (k, v) in params {
@@ -449,7 +448,9 @@ pub(crate) async fn upsert_config(
     }
     let header_envs = validate_header_envs(body.header_envs)?;
     if let Some(ref cmd) = body.command {
-        if cmd.trim().is_empty() || cmd.len() > MAX_COMMAND_BYTES || cmd.chars().any(char::is_control)
+        if cmd.trim().is_empty()
+            || cmd.len() > MAX_COMMAND_BYTES
+            || cmd.chars().any(char::is_control)
         {
             return Err(WorkbenchApiError::invalid_input());
         }
@@ -699,7 +700,11 @@ mod tests {
     async fn mcp_config_endpoints_return_503_when_port_missing() {
         let (router, _app, _state) = fixture().await;
         for (method, path, body) in [
-            (Method::GET, "/api/workbench/v1/mcp/servers/docs/config", None),
+            (
+                Method::GET,
+                "/api/workbench/v1/mcp/servers/docs/config",
+                None,
+            ),
             (
                 Method::PUT,
                 "/api/workbench/v1/mcp/servers/docs/config",

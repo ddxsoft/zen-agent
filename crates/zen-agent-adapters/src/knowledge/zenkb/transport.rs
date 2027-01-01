@@ -296,7 +296,10 @@ impl ZenKbTransport {
         }
         Ok(())
     }
-    async fn authorized_client(&self, budget: RequestBudget) -> Result<(Client, Option<HeaderValue>)> {
+    async fn authorized_client(
+        &self,
+        budget: RequestBudget,
+    ) -> Result<(Client, Option<HeaderValue>)> {
         self.check_authorization(budget).await?;
         let authorization = if self.config.allow_unauthenticated_workbench {
             None
@@ -551,7 +554,8 @@ impl ZenKbProbeTransport {
                 if addresses.is_empty() {
                     return Err(failure(Kind::BackendUnavailable));
                 }
-                let ips: BTreeSet<std::net::IpAddr> = addresses.iter().map(SocketAddr::ip).collect();
+                let ips: BTreeSet<std::net::IpAddr> =
+                    addresses.iter().map(SocketAddr::ip).collect();
                 if ips.iter().any(|ip| {
                     ip.is_unspecified()
                         || ip.is_multicast()
@@ -650,7 +654,11 @@ impl ZenKbProbeTransport {
 
     pub async fn list_collections(
         &self,
-    ) -> Result<(ZenKbCapabilities, Vec<ZenKbCollection>, Vec<std::net::IpAddr>)> {
+    ) -> Result<(
+        ZenKbCapabilities,
+        Vec<ZenKbCollection>,
+        Vec<std::net::IpAddr>,
+    )> {
         let budget = RequestBudget::new(
             OffsetDateTime::now_utc()
                 + time::Duration::try_from(self.timeout).unwrap_or(time::Duration::seconds(10)),
@@ -672,13 +680,7 @@ impl ZenKbProbeTransport {
                         query.push(("cursor".to_owned(), c));
                     }
                     let page: ZenKbCollectionPage = self
-                        .get_json(
-                            &client,
-                            auth.as_ref(),
-                            "collections",
-                            Some(&query),
-                            budget,
-                        )
+                        .get_json(&client, auth.as_ref(), "collections", Some(&query), budget)
                         .await?;
                     if items.len().saturating_add(page.items.len()) > 200 {
                         return Err(failure(Kind::ResponseLimit));

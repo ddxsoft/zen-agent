@@ -835,17 +835,30 @@ async fn memory_deposition_and_recall_tool_diagnostics_are_service_owned() -> Re
     assert!(!rendered.contains("Decision: use concise plans"));
     assert!(!rendered.contains("raw-diagnostic-secret"));
     assert!(!rendered.contains("provider response"));
-    let completed = diagnostics.runtime_events.iter().find(|event| {
-        event.event_kind == "ToolCallCompleted" && event.payload_json.contains("memory.recall_on_demand")
-    }).expect("recall completion");
+    let completed = diagnostics
+        .runtime_events
+        .iter()
+        .find(|event| {
+            event.event_kind == "ToolCallCompleted"
+                && event.payload_json.contains("memory.recall_on_demand")
+        })
+        .expect("recall completion");
     let payload: zen_agent_domain::ToolCallCompletedPayload =
         serde_json::from_str(&completed.payload_json)?;
     assert_eq!(payload.output_json, "{}");
     assert!(payload.output_projection_json.is_none());
-    let page = service.session().inspect_session(
-        diagnostics.session.session_id.clone(), completed.sequence_no, 100,
-    ).await?;
-    assert!(page.runtime_events.iter().any(|event| event.event_kind == "AssistantTurnCompleted"));
+    let page = service
+        .session()
+        .inspect_session(
+            diagnostics.session.session_id.clone(),
+            completed.sequence_no,
+            100,
+        )
+        .await?;
+    assert!(page
+        .runtime_events
+        .iter()
+        .any(|event| event.event_kind == "AssistantTurnCompleted"));
     assert!(!format!("{page:?}").contains("Decision: use concise plans"));
     let original = service
         .session()

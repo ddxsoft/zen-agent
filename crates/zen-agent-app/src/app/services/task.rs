@@ -168,7 +168,12 @@ impl TaskService {
 
     pub(crate) async fn is_internal_subagent_task(&self, task_id: &TaskId) -> Result<bool> {
         match self.deps.tasks.get_task(task_id).await? {
-            Some(task) => self.deps.sessions.is_internal_subagent_session(&task.session_id).await,
+            Some(task) => {
+                self.deps
+                    .sessions
+                    .is_internal_subagent_session(&task.session_id)
+                    .await
+            }
             None => Ok(false),
         }
     }
@@ -680,16 +685,19 @@ impl TaskCommands for TaskService {
         let created = self
             .deps
             .tasks
-            .create_prompt_task_with_preset(TaskRecord {
-                task_id: reserved_task_id.unwrap_or_else(|| TaskId(Uuid::new_v4())),
-                session_id: session.session_id.clone(),
-                turn_id: turn_id.clone(),
-                workspace_id: session.workspace_id.clone(),
-                input_text: prompt_text.clone(),
-                lifecycle_state: TaskLifecycleState::Queued,
-                created_at: now,
-                updated_at: now,
-            }, subagent_preset)
+            .create_prompt_task_with_preset(
+                TaskRecord {
+                    task_id: reserved_task_id.unwrap_or_else(|| TaskId(Uuid::new_v4())),
+                    session_id: session.session_id.clone(),
+                    turn_id: turn_id.clone(),
+                    workspace_id: session.workspace_id.clone(),
+                    input_text: prompt_text.clone(),
+                    lifecycle_state: TaskLifecycleState::Queued,
+                    created_at: now,
+                    updated_at: now,
+                },
+                subagent_preset,
+            )
             .await;
         let task = match created {
             Ok(task) => task,

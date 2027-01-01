@@ -10,11 +10,11 @@ use zen_agent_core::ContextCompressionPolicy;
 use zen_agent_domain::{
     AssistantTurnCompletedPayload, ChatCompletionOutcome, ChatCompletionRequest,
     ChatCompletionResult, CompactionCheckpointRecord, CompressionLayer, FrontierRuntimeMode,
-    LlmCompactionAttemptState, LlmCompactionBreakerPolicy,
-    LlmCompactionBreakerReason, LlmCompactionBreakerRecord, LlmCompactionBreakerState,
-    LlmCompactionMode, LlmCompactionPolicy, MemoryDepositionCandidate, MemoryDepositionKind,
-    MemoryDepositionPolicy, MemoryDepositionSource, MemoryDepositionState, MemoryId, MemoryScope,
-    ModelMessage, NormalizedProviderError, RuntimeEventId, RuntimeEventKind, RuntimeEventRecord,
+    LlmCompactionAttemptState, LlmCompactionBreakerPolicy, LlmCompactionBreakerReason,
+    LlmCompactionBreakerRecord, LlmCompactionBreakerState, LlmCompactionMode, LlmCompactionPolicy,
+    MemoryDepositionCandidate, MemoryDepositionKind, MemoryDepositionPolicy,
+    MemoryDepositionSource, MemoryDepositionState, MemoryId, MemoryScope, ModelMessage,
+    NormalizedProviderError, RuntimeEventId, RuntimeEventKind, RuntimeEventRecord,
     SessionContextProjectionRecord, SessionId, SessionLifecycleState, SessionRecord,
     ToolCallCompletedPayload, ToolOutputContextProjectionRecord, UserPromptSubmittedPayload,
 };

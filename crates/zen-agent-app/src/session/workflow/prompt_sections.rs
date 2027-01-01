@@ -395,8 +395,7 @@ fn render_tool_rule_context(memories: &[MemoryRecord]) -> String {
         return String::new();
     }
 
-    let mut rendered =
-        format!("\n\nWORKSPACE TOOL RULES\n{MEMORY_PROMPT_CONFLICT_GUARDRAIL}\n");
+    let mut rendered = format!("\n\nWORKSPACE TOOL RULES\n{MEMORY_PROMPT_CONFLICT_GUARDRAIL}\n");
     for memory in memories {
         rendered.push_str(&format!(
             "- {} {} MEMORY | {}: {}\n",

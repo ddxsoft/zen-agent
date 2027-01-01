@@ -122,7 +122,8 @@ impl RetrievalRuntime {
             WebSearchProvider::Brave => {
                 #[cfg(feature = "web-test-fixture")]
                 {
-                    deps.brave_search_fixture.as_deref()
+                    deps.brave_search_fixture
+                        .as_deref()
                         .ok_or_else(|| RetrievalError::new("web.provider_qualification_required"))?
                 }
                 #[cfg(not(feature = "web-test-fixture"))]
@@ -142,7 +143,10 @@ impl RetrievalRuntime {
         let scope = web_cache_scope(session);
         let mut cache = match provider {
             WebSearchProvider::Tavily => {
-                let keys = children.iter().map(|child| search_key(deps, child)).collect();
+                let keys = children
+                    .iter()
+                    .map(|child| search_key(deps, child))
+                    .collect();
                 CacheBatch::load(deps, scope, keys, search_ttl(deps, input)).await
             }
             WebSearchProvider::Brave => CacheBatch::without_storage(scope, children.len()),
@@ -197,22 +201,33 @@ impl RetrievalRuntime {
                                 .acquire(&context.session_id, deadline, cancel)
                                 .await?;
                             super::guard::ensure_active(deadline, cancel)?;
-                            let request = WebSearchRequest { input: child_input, deadline };
+                            let request = WebSearchRequest {
+                                input: child_input,
+                                deadline,
+                            };
                             let result = if let Some(delegated) = delegated {
-                                let (run, call_id) = run.ok_or_else(|| RetrievalError::new("research.state_unavailable"))?;
-                                port.search_authorized(request, Box::pin(async {
-                                    delegated.verify_web_configuration(deps).await?;
-                                    reservation.ensure_dispatch_available()?;
-                                    run.commit_part(call_id, index as u8, deadline, cancel).await?;
-                                    reservation.mark_dispatched();
-                                    child_charged = cost;
-                                    charged.fetch_add(cost, Ordering::Relaxed);
-                                    Ok(())
-                                })).await
+                                let (run, call_id) = run.ok_or_else(|| {
+                                    RetrievalError::new("research.state_unavailable")
+                                })?;
+                                port.search_authorized(
+                                    request,
+                                    Box::pin(async {
+                                        delegated.verify_web_configuration(deps).await?;
+                                        reservation.ensure_dispatch_available()?;
+                                        run.commit_part(call_id, index as u8, deadline, cancel)
+                                            .await?;
+                                        reservation.mark_dispatched();
+                                        child_charged = cost;
+                                        charged.fetch_add(cost, Ordering::Relaxed);
+                                        Ok(())
+                                    }),
+                                )
+                                .await
                             } else {
                                 if let Some((run, call_id)) = run {
                                     reservation.ensure_dispatch_available()?;
-                                    run.commit_part(call_id, index as u8, deadline, cancel).await?;
+                                    run.commit_part(call_id, index as u8, deadline, cancel)
+                                        .await?;
                                     reservation.mark_dispatched();
                                 } else {
                                     reservation.commit_dispatch()?;
@@ -221,12 +236,16 @@ impl RetrievalRuntime {
                                 charged.fetch_add(cost, Ordering::Relaxed);
                                 port.search(request).await
                             };
-                            reservation.settle_search_result(result).map_err(safe_error)?
+                            reservation
+                                .settle_search_result(result)
+                                .map_err(safe_error)?
                         };
                         if let Some(delegated) = delegated {
                             result.items.retain(|item| delegated.permits_url(&item.url));
                         }
-                        guard.web_search_for_provider(result, deadline, cancel, provider).await
+                        guard
+                            .web_search_for_provider(result, deadline, cancel, provider)
+                            .await
                     }
                     .await;
                     (result, child_charged)
@@ -314,17 +333,26 @@ impl RetrievalRuntime {
                 .acquire(&context.session_id, deadline, cancel)
                 .await?;
             super::guard::ensure_active(deadline, cancel)?;
-            let request = WebExtractRequest { input: cache.misses.clone(), deadline };
+            let request = WebExtractRequest {
+                input: cache.misses.clone(),
+                deadline,
+            };
             result = if let Some(delegated) = delegated {
-                let (run, call_id) = run.ok_or_else(|| RetrievalError::new("research.state_unavailable"))?;
-                deps.port.extract_authorized(request, Box::pin(async {
-                    delegated.verify_web_configuration(deps).await?;
-                    reservation.ensure_dispatch_available()?;
-                    run.commit_part(call_id, 0, deadline, cancel).await?;
-                    reservation.mark_dispatched();
-                    charged.fetch_add(cost, Ordering::Relaxed);
-                    Ok(())
-                })).await
+                let (run, call_id) =
+                    run.ok_or_else(|| RetrievalError::new("research.state_unavailable"))?;
+                deps.port
+                    .extract_authorized(
+                        request,
+                        Box::pin(async {
+                            delegated.verify_web_configuration(deps).await?;
+                            reservation.ensure_dispatch_available()?;
+                            run.commit_part(call_id, 0, deadline, cancel).await?;
+                            reservation.mark_dispatched();
+                            charged.fetch_add(cost, Ordering::Relaxed);
+                            Ok(())
+                        }),
+                    )
+                    .await
             } else {
                 if let Some((run, call_id)) = run {
                     reservation.ensure_dispatch_available()?;
@@ -335,7 +363,8 @@ impl RetrievalRuntime {
                 }
                 charged.fetch_add(cost, Ordering::Relaxed);
                 deps.port.extract(request).await
-            }.map_err(safe_error)?;
+            }
+            .map_err(safe_error)?;
             reservation.settle_reported(result.usage.provider_reported_credits)?;
         }
         let result = cache.merge(result);
@@ -353,10 +382,22 @@ impl RetrievalRuntime {
         // The adapter keys pages by the requested URL, so this is an identity check
         // against the cache-miss set: pages merged from cache must never become evidence.
         let paid_urls = if run.is_some() {
-            result.pages.iter().filter(|page| cache.misses.urls.contains(&page.url))
-                .map(|page| page.url.clone()).collect::<Vec<_>>()
-        } else { Vec::new() };
-        let evidence_id = run.filter(|_| result.pages.first().is_some_and(|page| paid_urls.contains(&page.url)))
+            result
+                .pages
+                .iter()
+                .filter(|page| cache.misses.urls.contains(&page.url))
+                .map(|page| page.url.clone())
+                .collect::<Vec<_>>()
+        } else {
+            Vec::new()
+        };
+        let evidence_id = run
+            .filter(|_| {
+                result
+                    .pages
+                    .first()
+                    .is_some_and(|page| paid_urls.contains(&page.url))
+            })
             .map(|(_, call_id)| super::research_evidence::evidence_id(call_id));
         let projection = self.project_guarded_extract(
             context,
@@ -371,10 +412,13 @@ impl RetrievalRuntime {
             cache.usage(),
             evidence_id.as_deref(),
         )?;
-        if let (Some((run, call_id)), Some(snapshot_id)) = (run, projection["snapshot_id"].as_str()) {
-            if let Err(error) = run.store.stage_research_extract_sources(
-                &run.key, call_id, snapshot_id, &paid_urls,
-            ).await {
+        if let (Some((run, call_id)), Some(snapshot_id)) = (run, projection["snapshot_id"].as_str())
+        {
+            if let Err(error) = run
+                .store
+                .stage_research_extract_sources(&run.key, call_id, snapshot_id, &paid_urls)
+                .await
+            {
                 let scope = super::snapshots::RetrievalScope::from_context(context)?;
                 self.snapshots.revoke_issued(&scope, snapshot_id);
                 return Err(super::research_run::store_error(error));
@@ -636,7 +680,13 @@ impl RetrievalToolRuntime for RetrievalRuntime {
                             .record_research_extract_snapshot(&run.key, tool_call_id, snapshot_id)
                             .await
                             .map_err(super::research_run::store_error)?;
-                        super::research_evidence::index_delivered(&run, tool_call_id, snapshot_id, &value).await?;
+                        super::research_evidence::index_delivered(
+                            &run,
+                            tool_call_id,
+                            snapshot_id,
+                            &value,
+                        )
+                        .await?;
                     }
                 }
                 _ => {}
@@ -742,7 +792,9 @@ impl RetrievalToolRuntime for RetrievalRuntime {
                 .unwrap();
         let web_snapshot = self.web.snapshot();
         let web = match web_snapshot.as_ref() {
-            Some(deps) => super::search_routing::admit(deps, &probe, &input).await.is_ok(),
+            Some(deps) => super::search_routing::admit(deps, &probe, &input)
+                .await
+                .is_ok(),
             None => false,
         };
         let knowledge = self.knowledge.tool_available(root, context).await;
@@ -849,7 +901,11 @@ impl RetrievalToolRuntime for RetrievalRuntime {
         let run = self.research_run(session, task, turn).await?;
         let run_call = run.as_ref().map(|run| (run, tool_call_id));
         let delegated = turn.and_then(|turn| turn.delegated_research());
-        if delegated.is_some() && run.as_ref().is_none_or(|run| run.key.child_authority.is_none()) {
+        if delegated.is_some()
+            && run
+                .as_ref()
+                .is_none_or(|run| run.key.child_authority.is_none())
+        {
             return Err(RetrievalError::new("research.state_unavailable").into());
         }
         let cancel = turn.map(|t| t.cancellation_token()).unwrap_or_default();
@@ -942,20 +998,30 @@ impl RetrievalToolRuntime for RetrievalRuntime {
                         }
                     }
                     let admitted = if delegated.is_some() {
-                        super::admission::WebAdmission::new(Some(deps.config.profile().clone()), deps.credentials.clone())
-                            .check_delegated(&request.context, &input).await
+                        super::admission::WebAdmission::new(
+                            Some(deps.config.profile().clone()),
+                            deps.credentials.clone(),
+                        )
+                        .check_delegated(&request.context, &input)
+                        .await
                     } else {
                         super::search_routing::admit(deps, &request.context, &input).await
-                    }.map_err(|error| {
-                            if binding.and_then(|binding| binding.search_route.as_ref()).is_some() {
-                                RetrievalError::new("web.approval_changed")
-                            } else {
-                                error
-                            }
-                        })?;
+                    }
+                    .map_err(|error| {
+                        if binding
+                            .and_then(|binding| binding.search_route.as_ref())
+                            .is_some()
+                        {
+                            RetrievalError::new("web.approval_changed")
+                        } else {
+                            error
+                        }
+                    })?;
                     if let Some(delegated) = delegated {
-                        if binding.is_some() || admitted.search_provider() != WebSearchProvider::Tavily
-                            || admitted.evidence().0 != delegated.scope.web_config_digest {
+                        if binding.is_some()
+                            || admitted.search_provider() != WebSearchProvider::Tavily
+                            || admitted.evidence().0 != delegated.scope.web_config_digest
+                        {
                             return Err(RetrievalError::new("web.approval_changed"));
                         }
                     } else {

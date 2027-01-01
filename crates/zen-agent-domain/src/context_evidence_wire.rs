@@ -713,9 +713,7 @@ fn project_recall_wire(recall: &crate::RecallEvidence) -> RecallEvidenceWire {
         origin: Some(
             match recall.origin {
                 crate::RecallEvidenceOrigin::ActualExecution => "actual_execution",
-                crate::RecallEvidenceOrigin::LegacyProjectionUnknown => {
-                    "legacy_projection_unknown"
-                }
+                crate::RecallEvidenceOrigin::LegacyProjectionUnknown => "legacy_projection_unknown",
             }
             .into(),
         ),

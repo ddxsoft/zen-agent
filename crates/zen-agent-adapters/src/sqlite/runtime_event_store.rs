@@ -56,7 +56,8 @@ impl SqliteRuntimeStateStore {
         session: &SessionId,
         limit: usize,
     ) -> Result<Vec<RuntimeEventRecord>> {
-        self.list_team_session_transcript_page(owner, session, None, limit, true).await
+        self.list_team_session_transcript_page(owner, session, None, limit, true)
+            .await
     }
 
     async fn list_team_session_transcript_page(
@@ -191,7 +192,8 @@ impl RuntimeEventStorePort for SqliteRuntimeStateStore {
         before_seq: Option<i64>,
         limit: usize,
     ) -> Result<Vec<RuntimeEventRecord>> {
-        self.list_team_session_transcript_page(owner, session, before_seq, limit, false).await
+        self.list_team_session_transcript_page(owner, session, before_seq, limit, false)
+            .await
     }
 
     async fn get_latest_submitted_skill_turn(
@@ -358,10 +360,8 @@ impl RuntimeEventStorePort for SqliteRuntimeStateStore {
                 Err(error) if attempt < MAX_SEQUENCE_RETRIES && is_sequence_race(&error) => {
                     attempt += 1;
                     let _ = tx.rollback().await;
-                    tokio::time::sleep(std::time::Duration::from_millis(
-                        1u64 << attempt.min(6),
-                    ))
-                    .await;
+                    tokio::time::sleep(std::time::Duration::from_millis(1u64 << attempt.min(6)))
+                        .await;
                 }
                 Err(error) => return Err(error),
             }
@@ -814,7 +814,8 @@ fn is_sequence_race(error: &anyhow::Error) -> bool {
 }
 
 /// Allocate the next sequence inside the caller's transaction.
-pub(super) async fn append_runtime_event_on(    connection: &mut sqlx::SqliteConnection,
+pub(super) async fn append_runtime_event_on(
+    connection: &mut sqlx::SqliteConnection,
     mut event: RuntimeEventRecord,
 ) -> Result<RuntimeEventRecord> {
     let max_sequence: Option<i64> = sqlx::query_scalar(

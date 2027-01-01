@@ -51,9 +51,7 @@ pub use readonly_git::{
     query_native_git_status, NativeGitDiffInput, NativeGitLogInput, NativeGitShowInput,
     NativeGitStatusInput, ReadonlyGitQueryRecord,
 };
-pub use readonly_git_staging::{
-    ReadonlyGitPrivateDirectory, READONLY_GIT_EXECUTION_VIEW_BYTES,
-};
+pub use readonly_git_staging::{ReadonlyGitPrivateDirectory, READONLY_GIT_EXECUTION_VIEW_BYTES};
 pub use registry::{
     fixed_program_tools, local_plugin_executable_registry_source_from_snapshot,
     local_skill_executable_registry_source_from_snapshot, shell_cancel_tool,

@@ -244,7 +244,8 @@ pub trait ChatModelPort: Send + Sync {
         authorize: ModelDispatchAuthorization<'_>,
     ) -> Result<ChatCompletionWithUsage> {
         authorize.await?;
-        self.complete_bounded_attempt(request, attempt, max_output_tokens).await
+        self.complete_bounded_attempt(request, attempt, max_output_tokens)
+            .await
     }
 
     async fn stream_bounded_attempt(
@@ -427,8 +428,10 @@ pub trait ChatModelPort: Send + Sync {
     /// Switchable providers bind research to the effective endpoint and credential reference.
     /// Never return raw URLs, environment contents or credentials.
     fn delegated_route_fingerprint(&self, fallback: Option<usize>) -> Result<Option<String>> {
-        anyhow::ensure!(fallback.is_none() || self.research_route_fingerprint()?.is_none(),
-            "subagent.model_route_unavailable");
+        anyhow::ensure!(
+            fallback.is_none() || self.research_route_fingerprint()?.is_none(),
+            "subagent.model_route_unavailable"
+        );
         self.research_route_fingerprint()
     }
 

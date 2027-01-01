@@ -316,7 +316,9 @@ fn map_request(model: &str, request: &ChatCompletionRequest) -> Result<Value> {
     while let Some(message) = source.next() {
         if message.role == ModelMessageRole::Tool {
             let mut content = vec![map_tool_result(message)];
-            while let Some(result) = source.next_if(|message| message.role == ModelMessageRole::Tool) {
+            while let Some(result) =
+                source.next_if(|message| message.role == ModelMessageRole::Tool)
+            {
                 content.push(map_tool_result(result));
             }
             messages.push(json!({"role": "user", "content": content}));

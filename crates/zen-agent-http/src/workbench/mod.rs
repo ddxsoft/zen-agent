@@ -34,10 +34,10 @@ pub mod sessions;
 pub mod skills;
 pub mod skills_config;
 pub mod static_assets;
-pub mod web_search;
-pub mod zenkb;
 #[cfg(test)]
 pub(crate) mod test_support;
+pub mod web_search;
+pub mod zenkb;
 
 /// Authoritative list of operations
 /// exposed under `/api/workbench/v1/*`. Verified 1:1 against
@@ -50,7 +50,10 @@ pub const WORKBENCH_V1_OPERATIONS: &[(&str, &str)] = &[
     ("GET", "/api/workbench/v1/sessions/:id/context"),
     ("GET", "/api/workbench/v1/sessions/:id/transcript"),
     ("POST", "/api/workbench/v1/sessions/:id/turns"),
-    ("POST", "/api/workbench/v1/sessions/:id/turns/:turn_id/cancel"),
+    (
+        "POST",
+        "/api/workbench/v1/sessions/:id/turns/:turn_id/cancel",
+    ),
     ("POST", "/api/workbench/v1/sessions/:id/interrupt"),
     ("PUT", "/api/workbench/v1/sessions/:id/plan-mode"),
     ("GET", "/api/workbench/v1/sessions/:id/events"),
@@ -60,26 +63,41 @@ pub const WORKBENCH_V1_OPERATIONS: &[(&str, &str)] = &[
     ("DELETE", "/api/workbench/v1/approvals/remembered/:id"),
     ("POST", "/api/workbench/v1/approvals/:approval_id/respond"),
     ("GET", "/api/workbench/v1/sessions/:id/interaction"),
-    ("POST", "/api/workbench/v1/sessions/:id/interaction/:interaction_id/resolve"),
+    (
+        "POST",
+        "/api/workbench/v1/sessions/:id/interaction/:interaction_id/resolve",
+    ),
     ("GET", "/api/workbench/v1/skills/catalog"),
     ("GET", "/api/workbench/v1/sessions/:id/skills"),
     ("POST", "/api/workbench/v1/sessions/:id/skills/prepare"),
     ("POST", "/api/workbench/v1/sessions/:id/skills/confirm"),
     ("PUT", "/api/workbench/v1/sessions/:id/skills/stage"),
-    ("DELETE", "/api/workbench/v1/sessions/:id/skills/:skill_name"),
+    (
+        "DELETE",
+        "/api/workbench/v1/sessions/:id/skills/:skill_name",
+    ),
     ("GET", "/api/workbench/v1/mcp/servers"),
     ("GET", "/api/workbench/v1/mcp/servers/:server_id/config"),
     ("PUT", "/api/workbench/v1/mcp/servers/:server_id/config"),
     ("DELETE", "/api/workbench/v1/mcp/servers/:server_id/config"),
     ("POST", "/api/workbench/v1/mcp/servers/:server_id/check"),
     ("DELETE", "/api/workbench/v1/mcp/servers/:server_id/grants"),
-    ("DELETE", "/api/workbench/v1/mcp/servers/:server_id/grants/:tool_name"),
+    (
+        "DELETE",
+        "/api/workbench/v1/mcp/servers/:server_id/grants/:tool_name",
+    ),
     ("GET", "/api/workbench/v1/mcp/grants"),
     ("GET", "/api/workbench/v1/programs"),
     ("GET", "/api/workbench/v1/programs/runs"),
     ("GET", "/api/workbench/v1/sessions/:id/shell-runs"),
-    ("POST", "/api/workbench/v1/sessions/:id/shell-runs/:handle_id/cancel"),
-    ("GET", "/api/workbench/v1/sessions/:id/output-artifacts/:artifact_id"),
+    (
+        "POST",
+        "/api/workbench/v1/sessions/:id/shell-runs/:handle_id/cancel",
+    ),
+    (
+        "GET",
+        "/api/workbench/v1/sessions/:id/output-artifacts/:artifact_id",
+    ),
     ("GET", "/api/workbench/v1/ops/metrics"),
     ("GET", "/api/workbench/v1/ops/execpolicy"),
     ("GET", "/api/workbench/v1/provider/status"),
@@ -87,8 +105,14 @@ pub const WORKBENCH_V1_OPERATIONS: &[(&str, &str)] = &[
     ("PUT", "/api/workbench/v1/provider/model"),
     ("GET", "/api/workbench/v1/provider/profiles"),
     ("PUT", "/api/workbench/v1/provider/profiles/:profile_name"),
-    ("DELETE", "/api/workbench/v1/provider/profiles/:profile_name"),
-    ("POST", "/api/workbench/v1/provider/profiles/:profile_name/test"),
+    (
+        "DELETE",
+        "/api/workbench/v1/provider/profiles/:profile_name",
+    ),
+    (
+        "POST",
+        "/api/workbench/v1/provider/profiles/:profile_name/test",
+    ),
     ("PUT", "/api/workbench/v1/provider/profile"),
     ("GET", "/api/workbench/v1/config/zenkb"),
     ("PUT", "/api/workbench/v1/config/zenkb"),
@@ -209,10 +233,7 @@ impl WorkbenchState {
         self
     }
 
-    pub fn with_zenkb_control(
-        mut self,
-        port: Arc<dyn zenkb::WorkbenchZenKbControlPort>,
-    ) -> Self {
+    pub fn with_zenkb_control(mut self, port: Arc<dyn zenkb::WorkbenchZenKbControlPort>) -> Self {
         self.zenkb_control = Some(port);
         self
     }
@@ -335,7 +356,10 @@ impl WorkbenchState {
 
 pub fn router(state: WorkbenchState) -> Router {
     let api_router = Router::<WorkbenchState>::new()
-        .route("/api/workbench/v1/capabilities", get(sessions::capabilities))
+        .route(
+            "/api/workbench/v1/capabilities",
+            get(sessions::capabilities),
+        )
         .route(
             "/api/workbench/v1/sessions",
             get(sessions::list).post(sessions::create),
@@ -397,10 +421,7 @@ pub fn router(state: WorkbenchState) -> Router {
             "/api/workbench/v1/sessions/:id/interaction/:interaction_id/resolve",
             post(approvals::resolve_interaction),
         )
-        .route(
-            "/api/workbench/v1/skills/catalog",
-            get(skills::catalog),
-        )
+        .route("/api/workbench/v1/skills/catalog", get(skills::catalog))
         .route(
             "/api/workbench/v1/sessions/:id/skills",
             get(skills::list_session_skills),
@@ -421,10 +442,7 @@ pub fn router(state: WorkbenchState) -> Router {
             "/api/workbench/v1/sessions/:id/skills/:skill_name",
             delete(skills::detach_skill),
         )
-        .route(
-            "/api/workbench/v1/mcp/servers",
-            get(mcp::list_servers),
-        )
+        .route("/api/workbench/v1/mcp/servers", get(mcp::list_servers))
         .route(
             "/api/workbench/v1/mcp/servers/:server_id/config",
             get(mcp_config::get_config)
@@ -443,10 +461,7 @@ pub fn router(state: WorkbenchState) -> Router {
             "/api/workbench/v1/mcp/servers/:server_id/grants/:tool_name",
             delete(mcp::revoke_tool_grant),
         )
-        .route(
-            "/api/workbench/v1/mcp/grants",
-            get(mcp::list_grants),
-        )
+        .route("/api/workbench/v1/mcp/grants", get(mcp::list_grants))
         .route("/api/workbench/v1/programs", get(ops::list_programs))
         .route(
             "/api/workbench/v1/programs/runs",
@@ -465,10 +480,7 @@ pub fn router(state: WorkbenchState) -> Router {
             get(ops::read_output_artifact),
         )
         .route("/api/workbench/v1/ops/metrics", get(ops::ops_metrics))
-        .route(
-            "/api/workbench/v1/ops/execpolicy",
-            get(ops::ops_execpolicy),
-        )
+        .route("/api/workbench/v1/ops/execpolicy", get(ops::ops_execpolicy))
         .route(
             "/api/workbench/v1/provider/status",
             get(providers::provider_status),
@@ -552,7 +564,10 @@ pub fn router(state: WorkbenchState) -> Router {
             .route("/api/", any(error::not_found))
             .route("/api/*rest", any(error::not_found))
             .method_not_allowed_fallback(error::method_not_allowed)
-            .layer(middleware::from_fn_with_state(state.clone(), auth::authorize));
+            .layer(middleware::from_fn_with_state(
+                state.clone(),
+                auth::authorize,
+            ));
         let static_router = Router::<WorkbenchState>::new()
             .route("/", any(static_assets::serve_static))
             .route("/*path", any(static_assets::serve_static));
@@ -561,7 +576,10 @@ pub fn router(state: WorkbenchState) -> Router {
         api_router
             .fallback(error::not_found)
             .method_not_allowed_fallback(error::method_not_allowed)
-            .layer(middleware::from_fn_with_state(state.clone(), auth::authorize))
+            .layer(middleware::from_fn_with_state(
+                state.clone(),
+                auth::authorize,
+            ))
             .with_state(state)
     }
 }

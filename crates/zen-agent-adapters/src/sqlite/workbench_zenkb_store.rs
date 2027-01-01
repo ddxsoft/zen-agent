@@ -48,9 +48,7 @@ pub struct StoredWorkbenchZenKbConfig {
 }
 
 impl SqliteRuntimeStateStore {
-    pub async fn get_workbench_zenkb_config(
-        &self,
-    ) -> Result<Option<StoredWorkbenchZenKbConfig>> {
+    pub async fn get_workbench_zenkb_config(&self) -> Result<Option<StoredWorkbenchZenKbConfig>> {
         let row = sqlx::query(
             r#"
             SELECT revision, enabled, base_url, auth_mode, api_key_env, secret_hint,
@@ -84,8 +82,9 @@ impl SqliteRuntimeStateStore {
                 .await?;
 
         let current_revision = match existing {
-            Some(rev) => u64::try_from(rev)
-                .map_err(|_| ProviderProfileMutationError::Storage(anyhow!("revision out of range: {rev}")))?,
+            Some(rev) => u64::try_from(rev).map_err(|_| {
+                ProviderProfileMutationError::Storage(anyhow!("revision out of range: {rev}"))
+            })?,
             None => 0,
         };
         if current_revision != expected_revision {

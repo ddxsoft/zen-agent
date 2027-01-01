@@ -589,8 +589,13 @@ impl ChatModelPort for SwitchableChatModel {
     }
 
     async fn validate_resume_route(&self) -> Result<()> {
-        if let Some(profile) = zen_agent_ports::current_model_route_scope().and_then(|scope| scope.profile_id) {
-            anyhow::ensure!(self.has_scoped_model(&format!("profile:{profile}")), "interaction.model_profile_unavailable");
+        if let Some(profile) =
+            zen_agent_ports::current_model_route_scope().and_then(|scope| scope.profile_id)
+        {
+            anyhow::ensure!(
+                self.has_scoped_model(&format!("profile:{profile}")),
+                "interaction.model_profile_unavailable"
+            );
         }
         Ok(())
     }
@@ -630,8 +635,10 @@ impl ChatModelPort for SwitchableChatModel {
     }
 
     fn fallback_tool_name_policy(&self, index: usize) -> EffectiveToolNamePolicy {
-        self.reliability.fallback_routes.get(index)
-            .map_or_else(|| self.tool_name_policy(), |status| status.effective_tool_name_policy)
+        self.reliability.fallback_routes.get(index).map_or_else(
+            || self.tool_name_policy(),
+            |status| status.effective_tool_name_policy,
+        )
     }
 
     fn provider_label(&self) -> String {
@@ -770,7 +777,9 @@ pub(super) fn build_chat_model_from_provider_status_with_secret(
                         .ok()
                         .map(|value| value.trim().to_owned())
                         .filter(|value| !value.is_empty())
-                        .ok_or_else(|| anyhow::anyhow!("missing api key env value for {api_key_env}"))?
+                        .ok_or_else(|| {
+                            anyhow::anyhow!("missing api key env value for {api_key_env}")
+                        })?
                 }
             };
             Ok(ConfiguredChatModel::OpenAiCompatible(
@@ -855,8 +864,11 @@ pub(super) fn build_taiyi_chat_model_from_provider_status_with_secret(
         overrides.insert(key.clone(), secret);
         (
             Some(key),
-            Some(Arc::new(zen_agent_llm_bridge::factory::OverrideCredentialStore::new(overrides))
-                as Arc<dyn zen_agent_llm_bridge::factory::CredentialStore>),
+            Some(
+                Arc::new(zen_agent_llm_bridge::factory::OverrideCredentialStore::new(
+                    overrides,
+                )) as Arc<dyn zen_agent_llm_bridge::factory::CredentialStore>,
+            ),
         )
     } else {
         let credential_env_names = status.api_key_env.clone().into_iter().collect::<Vec<_>>();

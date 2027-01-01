@@ -12,22 +12,21 @@ use zen_agent_adapters::{
     is_symlink_or_reparse_metadata, load_mcp_server_config_file, load_mcp_server_configs_from_dir,
     render_and_validate_mcp_server_toml, McpClientRouter, McpConfigLoadReport,
     McpCredentialDefinition, McpHeaderBinding, McpHttpClient, McpHttpServerConfig,
-    McpOAuthCredentialPool, McpOAuthCredentialSource,
-    McpOutboundPolicy, McpRoute, McpServerConfig, McpSseClient, McpSseServerConfig,
-    McpToolMetadataMaps, ProviderProfileMutationError, ReloadableMcpToolMetadata,
-    SqliteRuntimeStateStore,
+    McpOAuthCredentialPool, McpOAuthCredentialSource, McpOutboundPolicy, McpRoute, McpServerConfig,
+    McpSseClient, McpSseServerConfig, McpToolMetadataMaps, ProviderProfileMutationError,
+    ReloadableMcpToolMetadata, SqliteRuntimeStateStore,
 };
 use zen_agent_app::{
     digest_mcp_config, McpOperatorConfigCatalogInput, McpOperatorConfigErrorInput,
     McpOperatorConfigInput, McpOperatorOAuthRegistrationSummary, ZenAgentApp,
 };
 use zen_agent_domain::{CredentialReference, McpServerId, SourceTransport};
-use zen_agent_ports::{McpClientPort, McpOAuthTokenStorePort};
 use zen_agent_http::workbench::mcp_config::{
     WorkbenchMcpConfigControlError, WorkbenchMcpConfigControlPort, WorkbenchMcpHeaderEnvBinding,
     WorkbenchMcpServerConfigDeleteOutcome, WorkbenchMcpServerConfigSnapshot,
     WorkbenchMcpServerConfigUpsertRequest, WorkbenchMcpServerConfigView,
 };
+use zen_agent_ports::{McpClientPort, McpOAuthTokenStorePort};
 
 use crate::config::ResolvedServiceConfig;
 use crate::grpc::credential_pool_from_config;
@@ -134,12 +133,7 @@ pub(crate) fn build_mcp_tool_metadata_maps(
         tool_execution_timeout_secs_by_server_id: catalog
             .configs
             .iter()
-            .map(|config| {
-                (
-                    config.server_id.clone(),
-                    config.tool_execution_timeout_secs,
-                )
-            })
+            .map(|config| (config.server_id.clone(), config.tool_execution_timeout_secs))
             .collect::<BTreeMap<_, _>>(),
     }
 }
@@ -224,11 +218,11 @@ fn strip_verbatim_prefix(path: &Path) -> PathBuf {
 
 fn ensure_not_symlink(path: &Path) -> Result<(), WorkbenchMcpConfigControlError> {
     match std::fs::symlink_metadata(path) {
-        Ok(meta) if is_symlink_or_reparse_metadata(&meta) => Err(
-            WorkbenchMcpConfigControlError::InvalidInput(
+        Ok(meta) if is_symlink_or_reparse_metadata(&meta) => {
+            Err(WorkbenchMcpConfigControlError::InvalidInput(
                 "MCP config path must not be a symlink or reparse point".to_owned(),
-            ),
-        ),
+            ))
+        }
         Ok(_) => Ok(()),
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(err) => Err(WorkbenchMcpConfigControlError::Unavailable(err.to_string())),
@@ -520,11 +514,8 @@ impl ServiceWorkbenchMcpConfigControl {
             Arc::new(self.store.clone()),
             Arc::new(self.store.clone()),
         )?);
-        let routes = build_mcp_http_sse_routes(
-            &report,
-            credential_pool,
-            McpOutboundPolicy::default(),
-        )?;
+        let routes =
+            build_mcp_http_sse_routes(&report, credential_pool, McpOutboundPolicy::default())?;
         self.mcp_client_router.replace_routes(routes)?;
         self.mcp_tool_metadata.replace(metadata);
         *self
@@ -837,7 +828,10 @@ mod tests {
         let saved_ro = control.upsert_config("fs-ro", ro.clone()).await.unwrap();
         assert_eq!(saved_ro.revision, 1);
         assert_eq!(saved_ro.hot_reloaded, Some(true));
-        let toml_path = workspace_dir.join(".zen-agent").join("mcp").join("fs-ro.toml");
+        let toml_path = workspace_dir
+            .join(".zen-agent")
+            .join("mcp")
+            .join("fs-ro.toml");
         assert!(toml_path.exists());
         assert!(catalog
             .read()
@@ -856,7 +850,10 @@ mod tests {
 
         // 2. Stale revision returns Conflict.
         let conflict = control.upsert_config("fs-ro", ro).await;
-        assert!(matches!(conflict, Err(WorkbenchMcpConfigControlError::Conflict(_))));
+        assert!(matches!(
+            conflict,
+            Err(WorkbenchMcpConfigControlError::Conflict(_))
+        ));
 
         // 3. Governed read_only = false stdio write server missing mutation_scope fails without creating file.
         let mut bad_rw = base_upsert("stdio");
