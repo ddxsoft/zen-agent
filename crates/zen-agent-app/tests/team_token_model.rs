@@ -213,6 +213,40 @@ async fn child_dispatch_guard_runs_after_team_admission_and_can_block_the_send()
 }
 
 #[tokio::test]
+async fn direct_provider_refuses_stale_limits_before_team_dispatch() -> Result<()> {
+    let (store, owner) = fixture().await?;
+    let provider = Arc::new(Provider::default());
+    let model = TeamBudgetChatModel::new(provider.clone(), store.clone(), 64);
+    for streaming in [false, true] {
+        let attempt = attempt(Some(owner), if streaming { "stream" } else { "complete" });
+        let dispatch = ModelDispatch {
+            max_output_tokens: Some(64),
+            frozen_output_limit: Some(Some(64)),
+            on_dispatch: Some(Box::pin(async { anyhow::bail!("stale limit confirmed") })),
+            ..Default::default()
+        };
+        let error = if streaming {
+            model
+                .stream_attempt_with_dispatch(request(), &attempt, dispatch)
+                .await
+                .err()
+        } else {
+            model
+                .complete_attempt_with_dispatch(request(), &attempt, dispatch)
+                .await
+                .err()
+        };
+        assert_eq!(
+            error.unwrap().to_string(),
+            "subagent.model_route_unavailable"
+        );
+        assert_eq!(provider.calls.load(Ordering::SeqCst), 0);
+        assert_eq!(usage(&store, owner).await?.reserved_tokens, 0);
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn dropping_child_authorization_releases_the_unsent_team_reservation() -> Result<()> {
     let (store, owner) = fixture().await?;
     let provider = Arc::new(Provider::default());

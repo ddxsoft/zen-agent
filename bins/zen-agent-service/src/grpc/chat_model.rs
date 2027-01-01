@@ -230,14 +230,8 @@ impl SwitchableChatModel {
                 "team.tokens.bounded_provider_required"
             );
         }
-        if let Some(expected) = dispatch.frozen_output_limit {
-            anyhow::ensure!(
-                model.effective_output_limit(None, dispatch.max_output_tokens)? == expected,
-                "subagent.model_route_unavailable"
-            );
-        }
         // Only this adapter may be used after recording attachment evidence.
-        dispatch.confirm().await?;
+        dispatch.confirm_for(&model, None).await?;
         Ok(model)
     }
 

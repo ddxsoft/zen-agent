@@ -182,6 +182,22 @@ impl ModelDispatch<'_> {
         Ok(())
     }
 
+    /// Check the selected adapter after authorization and before recording a send.
+    /// A routed adapter passes None once it has resolved its concrete provider.
+    pub async fn confirm_for<M: ChatModelPort + ?Sized>(
+        &mut self,
+        model: &M,
+        fallback: Option<usize>,
+    ) -> Result<()> {
+        if let Some(expected) = self.frozen_output_limit {
+            anyhow::ensure!(
+                model.effective_output_limit(fallback, self.max_output_tokens)? == expected,
+                "subagent.model_route_unavailable"
+            );
+        }
+        self.confirm().await
+    }
+
     pub async fn confirm(&mut self) -> Result<()> {
         if let Some(record) = self.on_dispatch.take() {
             record.await?;
@@ -299,13 +315,17 @@ pub trait ChatModelPort: Send + Sync {
                     cap,
                     Box::pin(async move {
                         dispatch.authorize().await?;
-                        dispatch.confirm().await
+                        dispatch
+                            .confirm_for(self, attempt.fallback_route_index)
+                            .await
                     }),
                 )
                 .await;
         }
         dispatch.authorize().await?;
-        dispatch.confirm().await?;
+        dispatch
+            .confirm_for(self, attempt.fallback_route_index)
+            .await?;
         self.complete_attempt_with_usage(request, attempt).await
     }
 
@@ -316,7 +336,9 @@ pub trait ChatModelPort: Send + Sync {
         mut dispatch: ModelDispatch<'_>,
     ) -> Result<ChatModelStream> {
         dispatch.authorize().await?;
-        dispatch.confirm().await?;
+        dispatch
+            .confirm_for(self, attempt.fallback_route_index)
+            .await?;
         match dispatch.max_output_tokens {
             Some(cap) => self.stream_bounded_attempt(request, attempt, cap).await,
             None => self.stream_attempt(request, attempt).await,
