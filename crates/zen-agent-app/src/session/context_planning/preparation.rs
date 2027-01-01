@@ -156,6 +156,85 @@ fn calibration_estimator(
     ))
 }
 
+// Check the raw seed before either initial selection or a route change.
+// A rebound request can only lose history. Its protected sections and the
+// skill slots pinned at dispatch must still fit at the new route's price.
+fn check_required_section_caps(
+    seed: &ContextPlanningSeed,
+    mode: ContextPlanningRuntimeMode,
+    estimator: &dyn ContextUnitEstimator,
+) -> Result<()> {
+    let mut skill_text = String::new();
+    let mut skill_limit = None;
+    let mut skill_bytes = 0_usize;
+    for block in seed.candidates.iter().filter(|block| block.required) {
+        if block.source == ContextSourceKind::Skill {
+            // The first retained attachment already carries the shared header.
+            skill_bytes = skill_bytes.saturating_add(block.rendered_bytes);
+            if block
+                .max_rendered_bytes
+                .is_some_and(|cap| skill_bytes > cap)
+            {
+                return Err(ProviderAttemptPreparationError::RequiredSkillOverBudget.into());
+            }
+            if let Some(limit) = block.max_units {
+                skill_text.push_str(&block.content);
+                skill_limit = Some(limit);
+            }
+            continue;
+        }
+        let over_unit_cap = block
+            .max_units
+            .is_some_and(|cap| estimator.effective_units(block.estimated_units) > cap);
+        if over_unit_cap
+            || block
+                .max_rendered_bytes
+                .is_some_and(|cap| block.rendered_bytes > cap)
+        {
+            match block.source {
+                ContextSourceKind::Knowledge => {
+                    return Err(ProviderAttemptPreparationError::RequiredKnowledgeOverBudget.into());
+                }
+                ContextSourceKind::SessionProjection
+                    if mode == ContextPlanningRuntimeMode::Planned =>
+                {
+                    return Err(
+                        ProviderAttemptPreparationError::protected_budget_exhausted().into(),
+                    );
+                }
+                ContextSourceKind::System
+                    if mode == ContextPlanningRuntimeMode::Planned && over_unit_cap =>
+                {
+                    return Err(ProviderAttemptPreparationError::Planning(
+                        ContextPlanningError::InvalidRequiredCandidate {
+                            candidate_id: block.id.clone(),
+                            reason: zen_agent_domain::ContextDecisionReason::ExplicitUnitCap
+                                .canonical_name()
+                                .to_owned(),
+                        },
+                    )
+                    .into());
+                }
+                _ => {}
+            }
+        }
+    }
+    if skill_limit.is_some_and(|cap| estimator.estimate_text(&skill_text) > cap) {
+        return Err(ProviderAttemptPreparationError::RequiredSkillOverBudget.into());
+    }
+    Ok(())
+}
+
+fn planning_estimator(
+    calibration: AttemptCalibration,
+    calibrated: Option<&CalibratedContextUnitEstimator<CharFallbackContextUnitEstimator>>,
+) -> &dyn ContextUnitEstimator {
+    match (calibrated, calibration) {
+        (Some(estimator), AttemptCalibration::Production { .. }) => estimator,
+        _ => &CharFallbackContextUnitEstimator,
+    }
+}
+
 fn final_estimates(
     raw: ContextUnitEstimate,
     calibration: AttemptCalibration,
@@ -187,7 +266,10 @@ impl PreparedProviderAttempt {
         output_limit: Option<u32>,
         calibration: AttemptCalibration,
     ) -> Result<()> {
-        let (estimate, _, _) = final_estimates(self.raw_estimate, calibration);
+        let calibrated = calibration_estimator(calibration);
+        let estimator = planning_estimator(calibration, calibrated.as_ref());
+        check_required_section_caps(seed, self.request_source, estimator)?;
+        let estimate = estimator.effective_request(self.raw_estimate);
         let budget = AttemptBudgetInputs::new(seed, route, output_limit, estimate, calibration);
         self.envelope = budget.resolve_provider_request_envelope()?;
         self.budget = budget;
@@ -262,6 +344,13 @@ pub(crate) enum ProviderAttemptPreparationError {
 }
 
 impl ProviderAttemptPreparationError {
+    fn protected_budget_exhausted() -> Self {
+        Self::FinalGuard {
+            state: FinalGuardState::ContextExhausted.canonical_name(),
+            reason: zen_agent_domain::FinalGuardReason::FinalHardLimitExceeded.canonical_name(),
+        }
+    }
+
     fn is_protected_budget_failure(&self, seed: &ContextPlanningSeed) -> bool {
         use zen_agent_domain::ContextDecisionReason;
         match self {
@@ -498,27 +587,8 @@ pub(crate) async fn prepare_provider_attempt(
     // only records a comparison and cannot affect selection or the guard.
     let raw_estimator = CharFallbackContextUnitEstimator;
     let calibrated_estimator = calibration_estimator(input.calibration);
-    let estimator: &dyn ContextUnitEstimator = match (&calibrated_estimator, input.calibration) {
-        (Some(calibrated), AttemptCalibration::Production { .. }) => calibrated,
-        _ => &raw_estimator,
-    };
-    // Legacy and shadow modes also send the pre-planner messages. Enforce
-    // section caps against the original protected block in every mode.
-    let required_knowledge =
-        input.seed.candidates.iter().filter(|candidate| {
-            candidate.source == ContextSourceKind::Knowledge && candidate.required
-        });
-    for block in required_knowledge.clone() {
-        if block
-            .max_units
-            .is_some_and(|cap| estimator.effective_units(block.estimated_units) > cap)
-            || block
-                .max_rendered_bytes
-                .is_some_and(|cap| block.rendered_bytes > cap)
-        {
-            return Err(ProviderAttemptPreparationError::RequiredKnowledgeOverBudget.into());
-        }
-    }
+    let estimator = planning_estimator(input.calibration, calibrated_estimator.as_ref());
+    check_required_section_caps(input.seed, input.mode, estimator)?;
     let unprojected = build_legacy_model_request(input.legacy_messages, input.canonical_tools);
     let projected = prepare_provider_tool_request(unprojected, input.tool_name_policy)
         .map_err(|_| ProviderAttemptPreparationError::Projection)?;
@@ -623,11 +693,7 @@ pub(crate) async fn prepare_provider_attempt(
                         return ProviderAttemptPreparationError::RequiredSkillOverBudget;
                     }
                     if error.is_protected_budget_failure(&seed) {
-                        ProviderAttemptPreparationError::FinalGuard {
-                            state: FinalGuardState::ContextExhausted.canonical_name(),
-                            reason: zen_agent_domain::FinalGuardReason::FinalHardLimitExceeded
-                                .canonical_name(),
-                        }
+                        ProviderAttemptPreparationError::protected_budget_exhausted()
                     } else {
                         error
                     }
@@ -653,7 +719,11 @@ pub(crate) async fn prepare_provider_attempt(
     if live_repair.is_some_and(|live| !request.messages.ends_with(live)) {
         return Err(ProviderAttemptPreparationError::Projection.into());
     }
-    for block in required_knowledge {
+    for block in
+        input.seed.candidates.iter().filter(|candidate| {
+            candidate.source == ContextSourceKind::Knowledge && candidate.required
+        })
+    {
         if !request.messages.iter().any(|message| {
             message.role == ModelMessageRole::System && message.content.contains(&block.content)
         }) {
@@ -886,6 +956,90 @@ mod t5_context_orchestration_tests {
                 }
             }
             println!("group={group} synthetic=1 valid_usage=0 underestimation_rate=unknown p95_relative_error=unknown");
+        }
+    }
+
+    #[tokio::test]
+    async fn reduced_route_rechecks_required_section_caps_without_restoring_history() {
+        use zen_agent_context::prompt_sections::LOADED_SKILL_BLOCKS_HEADER as HEADER;
+        use zen_agent_domain::ContextSourceKind::{Knowledge, SessionProjection, Skill, System};
+
+        let messages = [
+            ModelMessage::system(format!(
+                "{HEADER}{}",
+                "x".repeat(400 - HEADER.chars().count())
+            )),
+            ModelMessage::assistant("removed history"),
+            ModelMessage::user("ask"),
+        ];
+        let mode = ContextPlanningRuntimeMode::Planned;
+        let route = test_route(7_000);
+        for (source, reason) in [
+            (Knowledge, "knowledge.required_context_exceeds_budget"),
+            (Skill, "skill.required_context_exceeds_budget"),
+            (SessionProjection, "final_guard_blocked"),
+            (System, "planning_failed"),
+        ] {
+            let mut seed = make_seed(&messages, mode, false);
+            let content = messages[0].content.as_str();
+            let blocks = if source == Skill {
+                vec![&content[..200], &content[200..]]
+            } else {
+                vec![content]
+            };
+            for (index, text) in blocks.into_iter().enumerate() {
+                let mut block =
+                    super::candidate_from_system_note(text, &CharFallbackContextUnitEstimator);
+                block.id =
+                    zen_agent_domain::ContextCandidateId::new(format!("section:block:{index}"))
+                        .unwrap();
+                block.source = source;
+                block.max_units = Some(120);
+                seed.candidates.push(block);
+            }
+            let mut attempt = prepare_provider_attempt(
+                ProviderAttemptPreparationInput {
+                    active_turn: super::ActiveTurn::Prompt,
+                    seed: &seed,
+                    legacy_messages: &messages,
+                    canonical_tools: &[],
+                    route: &test_route(8_000),
+                    output_limit: None,
+                    tool_name_policy: EffectiveToolNamePolicy::ProviderSafeV1,
+                    mode,
+                    pipeline_enabled: false,
+                    calibration: AttemptCalibration::Cold {
+                        reason: CalibrationRuntimeDecisionReason::MissingState,
+                    },
+                },
+                &AppliedSubmitPromptReduction,
+            )
+            .await
+            .unwrap();
+            attempt.request.messages.remove(1);
+            attempt.remeasure();
+            let reduced = attempt.request.clone();
+            let mut rebind = |calibration| attempt.rebind_route(&seed, &route, None, calibration);
+            rebind(AttemptCalibration::Shadow {
+                effective_ratio_millis: 1_500,
+            })
+            .unwrap();
+            rebind(AttemptCalibration::Production {
+                effective_ratio_millis: 1_200,
+            })
+            .unwrap();
+            let error = rebind(AttemptCalibration::Production {
+                effective_ratio_millis: 1_500,
+            })
+            .expect_err("a 100-unit required block now costs 150, exceeding its 120-unit cap");
+            assert_eq!(
+                error
+                    .downcast_ref::<super::ProviderAttemptPreparationError>()
+                    .unwrap()
+                    .kind(),
+                reason
+            );
+            assert!(attempt.request == reduced);
         }
     }
 
