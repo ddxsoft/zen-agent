@@ -637,13 +637,6 @@ impl ModelCompletionReliabilityService {
                 }
             };
             let calibration_mode = runtime.calibration_rollout_mode();
-            let context_evidence_projection = project_for_provider_attempt(
-                input.context_evidence_base.control.as_ref(),
-                &route,
-                &prepared,
-                &calibration,
-                calibration_mode,
-            );
             let mut metrics = context_attempt::metrics(
                 &route,
                 runtime.attempt_budget_digest(),
@@ -678,7 +671,7 @@ impl ModelCompletionReliabilityService {
             });
             metrics.locally_blocked =
                 prepared.guard_decision.state != FinalGuardState::Safe || insufficient_reduction;
-            context_attempt::measure(
+            let reused_range = context_attempt::measure(
                 &mut metrics,
                 &input.session.session_id,
                 &input.context_evidence_base,
@@ -687,6 +680,14 @@ impl ModelCompletionReliabilityService {
                 ratio,
                 before,
                 state.prompt_compaction_used,
+            );
+            let context_evidence_projection = project_for_provider_attempt(
+                input.context_evidence_base.control.as_ref(),
+                &route,
+                &prepared,
+                &calibration,
+                calibration_mode,
+                reused_range,
             );
             Self::record_attempt_model_call_started(
                 runtime,

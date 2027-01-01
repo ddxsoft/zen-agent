@@ -122,7 +122,11 @@ impl AttemptEvidenceBase {
         self.pending_frontier = trace.pending_frontier.clone();
         self.reduction = trace.applied_reduction;
         if let Some(control) = &mut self.control {
-            control.reduction = reduction_from_trace(trace);
+            // A tool recheck has its own policy and fold/CAS decisions, even
+            // when it retains the same checkpoint in the rendered request.
+            let source = source_from_prompt_trace(trace);
+            control.reduction = source.reduction.0;
+            control.frontier = source.frontier.0;
         }
     }
 }
@@ -571,6 +575,7 @@ pub(crate) fn project_for_provider_attempt(
     planning: &PreparedProviderAttempt,
     calibration: &ResolvedAttemptCalibration,
     configured_mode: zen_agent_domain::CalibrationRolloutMode,
+    reused_range: Option<zen_agent_domain::SourceSequenceRange>,
 ) -> zen_agent_domain::ContextEvidenceProjectionOutcome {
     let Some(base) = base else {
         // A resumed turn may have no assembly or recall trace. Its final
@@ -586,7 +591,18 @@ pub(crate) fn project_for_provider_attempt(
         };
     };
     let projection = for_provider_attempt(base, route, planning, calibration, configured_mode)
-        .and_then(|value| {
+        .and_then(|mut value| {
+            // Only restore provenance verified against this final request.
+            // Keep it local to this attempt so another retry can drop it.
+            if value.reduction.invocation == zen_agent_domain::ReductionInvocationKind::ToolLoopRecheck
+                && value.frontier.cas_count == 0
+            {
+                if let Some(range) = reused_range {
+                    value.frontier.source_sequence_start = Some(range.start);
+                    value.frontier.source_sequence_end = Some(range.end);
+                    value.frontier.projection_through_sequence_no = Some(range.end);
+                }
+            }
             zen_agent_domain::ContextControlEvidenceWireV2::try_for_provider_attempt(
                 &value,
                 planning.output_limit(),

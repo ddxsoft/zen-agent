@@ -1268,6 +1268,103 @@ fn v024_t11_constraints_and_tool_fact_survive_fold() -> Result<()> {
 }
 
 #[test]
+fn tool_recheck_refreshes_frontier_without_repeating_fold() -> Result<()> {
+    in_runtime(|| async {
+        let (dir, store) = constraint_store().await?;
+        let model = CaptureModel::with_padding(12_000);
+        let app = constraint_scene(
+            dir.path(),
+            store.clone(),
+            model.clone(),
+            9_000,
+            Default::default(),
+        )
+        .await?;
+        let session = app.session().start_session().await?;
+        let sid = SessionId(uuid::Uuid::parse_str(&session.session_id)?);
+        submit_completed(&app, &sid, "only change src/test.rs").await?;
+        submit_completed(&app, &sid, "SEED_TOOL_P314").await?;
+        let events = app
+            .session()
+            .list_runtime_events_after(session.session_id.clone(), 0)
+            .await?;
+        let payloads = |kind: &str| {
+            events
+                .iter()
+                .filter(|e| e.event_kind == kind)
+                .map(|e| serde_json::from_str::<Value>(&e.payload_json))
+                .collect::<serde_json::Result<Vec<_>>>()
+        };
+        let starts = payloads("ModelCallStarted")?;
+        let guards = payloads("ContextFinalGuardEvaluated")?;
+        assert_eq!(guards.len(), 3);
+        assert_eq!(starts.len(), 3);
+        let wire = "context_control_evidence_v2";
+        let metrics = "context_attempt_metrics_v1";
+        for (s, g) in starts.iter().zip(&guards) {
+            assert_eq!(s[wire], g[wire]);
+            assert_eq!(s[metrics], g[metrics]);
+        }
+        let report = zen_agent_domain::aggregate_context_attempts(
+            "default",
+            events.iter().map(|e| {
+                (
+                    zen_agent_domain::ContextAttemptEvent {
+                        session_id: &session.session_id,
+                        sequence_no: e.sequence_no,
+                        kind: &e.event_kind,
+                        payload_json: &e.payload_json,
+                    },
+                    true,
+                )
+            }),
+        );
+        assert_eq!(report.unclassified_attempts, 0);
+        assert!(report.groups.iter().any(|g| {
+            g.key.invocation == "submit_prompt" && g.key.semantic_fold_mode == "canary"
+        }));
+        assert!(report.groups.iter().any(|g| {
+            g.key.invocation == "tool_loop_recheck"
+                && g.key.effective_frontier_mode == "bounded"
+                && g.key.semantic_fold_mode == "not_evaluated"
+                && g.reused == 1
+        }));
+        let first = &guards[1][wire]["frontier"];
+        let next = &guards[2][wire]["frontier"];
+        assert_eq!(first["semantic_fold"]["evaluation"], "evaluated");
+        assert_eq!(first["cas_count"], 1);
+        assert_eq!(
+            guards[2][wire]["reduction"]["invocation"],
+            "tool_loop_recheck"
+        );
+        assert_eq!(next["effective_mode"], "bounded");
+        assert!(next.get("semantic_fold").is_none(), "recheck {next}");
+        assert_eq!(guards[2][metrics]["semantic_fold_evaluated"], false);
+        assert_eq!(next["cas_count"], 0);
+        assert_eq!(next["cas_outcome"], "not_attempted");
+        assert_eq!(next["selection"], "pre_frontier");
+        let projection = store.get_latest_session_projection(&sid).await?.unwrap();
+        let requests = model.raw_requests.lock().unwrap();
+        for (request, evidence) in requests[1..].iter().zip([first, next]) {
+            assert!(request
+                .messages
+                .iter()
+                .any(|m| m.content.contains(&projection.compressed_transcript)));
+            assert_eq!(
+                evidence["projection_through_sequence_no"],
+                projection.through_sequence_no
+            );
+            assert_eq!(
+                evidence["source_sequence_end"],
+                projection.through_sequence_no
+            );
+        }
+        assert_eq!(guards[2][metrics]["projection_reused"], true);
+        Ok(())
+    })
+}
+
+#[test]
 fn fold_preserves_authorized_facts() -> Result<()> {
     use zen_agent_domain::{
         FrontierFactSection, FrontierFactSeed, FrontierFactSourceKind, SourceSequenceRange,

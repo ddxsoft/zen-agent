@@ -18,7 +18,8 @@ use zen_agent_context::{
 use zen_agent_domain::{
     ConstraintCoverage, ContextAttemptMetricsV1 as Metrics, ContextDecisionKind,
     ContextPlanningRuntimeMode, ContextReductionPolicy, FrontierProjectionPayloadV1 as Projection,
-    ModelMessage, ModelMessageRole, RuntimeEventKind, SessionId, UserPromptSubmittedPayload,
+    ModelMessage, ModelMessageRole, RuntimeEventKind, SessionId, SourceSequenceRange,
+    UserPromptSubmittedPayload,
 };
 use zen_agent_ports::ModelRouteDescriptor;
 
@@ -241,10 +242,10 @@ impl AttemptBaseline {
         session: &SessionId,
         messages: &[ModelMessage],
         committed: Option<i64>,
-    ) -> Option<(ConstraintCoverage, bool)> {
+    ) -> Option<(ConstraintCoverage, Option<SourceSequenceRange>)> {
         let required = self.required.as_ref()?;
         let mut verified = BTreeSet::new();
-        let mut reused = false;
+        let mut reused = None;
         let mut found = false;
         for m in messages {
             if m.role == ModelMessageRole::User && is_constraint_quote(&m.content) {
@@ -271,10 +272,16 @@ impl AttemptBaseline {
                     return None;
                 }
                 let digest: [u8; 32] = Sha256::digest(format!("{MARKER}\n{raw}").as_bytes()).into();
-                reused = Some(digest) == self.projection;
-                if !reused
-                    && (committed != Some(p.source_last_sequence_no)
-                        || self.committed != Some(digest))
+                if Some(digest) == self.projection {
+                    reused = Some(
+                        SourceSequenceRange::new(
+                            p.source_first_sequence_no,
+                            p.source_last_sequence_no,
+                        )
+                        .ok()?,
+                    );
+                } else if committed != Some(p.source_last_sequence_no)
+                    || self.committed != Some(digest)
                 {
                     return None;
                 }
@@ -434,7 +441,8 @@ pub(crate) fn measure(
     r: u32,
     before: Option<u32>,
     reactive: bool,
-) {
+) -> Option<SourceSequenceRange> {
+    let mut reused_range = None;
     m.applied_ratio_millis = Some(r);
     m.semantic_fold_evaluated = base.control.as_ref().map(|c| {
         matches!(
@@ -454,7 +462,8 @@ pub(crate) fn measure(
                 .and_then(|c| c.frontier.projection_through_sequence_no);
             if let Some((coverage, reused)) = b.coverage(session, &p.request.messages, committed) {
                 m.constraint_coverage = Some(coverage);
-                m.projection_reused = Some(reused);
+                m.projection_reused = Some(reused.is_some());
+                reused_range = reused;
             }
         }
     }
@@ -483,6 +492,7 @@ pub(crate) fn measure(
             }
         }
     }
+    reused_range
 }
 
 pub(crate) fn encode_route(
