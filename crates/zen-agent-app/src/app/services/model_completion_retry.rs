@@ -52,7 +52,7 @@ fn bounded_model_failure_message(category: &str) -> &'static str {
     }
 }
 
-#[derive(Clone, serde::Serialize)]
+#[derive(serde::Serialize)]
 struct RetryMeasurement {
     #[serde(flatten)]
     payload: ReactiveRetryAttemptRecordedPayload,
@@ -203,7 +203,7 @@ pub(crate) trait ModelCompletionRetryRuntimePort: Sync {
         session: &SessionRecord,
         executing_task: &TaskRecord,
         next_sequence_no: &mut i64,
-        pending_dispatch: Option<PendingDispatchEvidence<'_>>,
+        pending_dispatch: PendingDispatchEvidence<'_>,
         metadata: &ChatModelCapabilityMetadata,
         prepared: &PreparedProviderAttempt,
         attempt: &ModelAttemptContext,
@@ -368,6 +368,14 @@ impl ModelCompletionReliabilityService {
         loop {
             input.turn_context.checkpoint()?;
             let mut attempt = state.next_attempt(&input, &route);
+            // Bind the reduction to the actual next attempt, even if its new
+            // budget prevents dispatch. Later transport retries have their own IDs.
+            if let Some(retry) = &mut pending_compaction {
+                retry
+                    .payload
+                    .retry_attempt_id
+                    .clone_from(&attempt.identity.attempt_id);
+            }
             let preparation = async {
                 // A retry, including a new client generation, stays bound to its
                 // original target. Only explicit fallback selects a new endpoint.
@@ -391,6 +399,7 @@ impl ModelCompletionReliabilityService {
                     .await;
                 let tool_name_policy = runtime.model_tool_name_policy(attempt.fallback_route_index);
                 if let Some(mut prepared) = reduced_attempt.take() {
+                    let renamed = prepared.tool_name_projection.policy() != tool_name_policy;
                     reproject_reduced_tools(&mut prepared, &input, tool_name_policy)?;
                     prepared.rebind_route(
                         &input.context_planning_seed,
@@ -398,6 +407,12 @@ impl ModelCompletionReliabilityService {
                         output_limit,
                         calibration.attempt,
                     )?;
+                    if let Some(retry) = &mut pending_compaction {
+                        retry.payload.input_units_after = prepared.estimate.total_input_units;
+                        if renamed {
+                            retry.input_bytes_after = request_bytes(&prepared.request)?;
+                        }
+                    }
                     return Ok((prepared, calibration));
                 }
                 let prepared = prepare_provider_attempt(
@@ -508,6 +523,7 @@ impl ModelCompletionReliabilityService {
                         next_sequence_no,
                         task_events,
                         reason,
+                        pending_compaction.take(),
                     )
                     .await?;
                     return Err(anyhow!(reason));
@@ -562,27 +578,42 @@ impl ModelCompletionReliabilityService {
                     })?,
                 )
                 .await?;
-            if !provider_call_allowed {
-                let reason = guard_reason.canonical_name();
-                let normalized = NormalizedProviderError::prompt_too_long(reason);
-                Self::converge_failed_model_completion(
+            let insufficient_reduction = pending_compaction.as_ref().is_some_and(|retry| {
+                u64::from(retry.payload.input_units_after) * 5
+                    > u64::from(retry.payload.input_units_before) * 4
+            });
+            if !provider_call_allowed || insufficient_reduction {
+                let reason = if !provider_call_allowed {
+                    guard_reason.canonical_name()
+                } else {
+                    "insufficient_reduction"
+                };
+                Self::converge_local_preparation_failure(
                     runtime,
                     &input,
                     next_sequence_no,
                     task_events,
-                    &normalized,
-                    &attempt,
-                    RecoveryDisposition::Fail,
-                    ModelOutputEvidence::empty(),
-                    None,
-                    state.total_attempts,
-                    &policy,
+                    reason,
+                    pending_compaction.take(),
                 )
                 .await?;
                 return Err(anyhow!(reason));
             }
+            if let Some(retry) = &pending_compaction {
+                Self::record_reactive_retry_attempt(
+                    runtime,
+                    &input.session,
+                    next_sequence_no,
+                    retry,
+                )
+                .await?;
+            }
             let mut dispatched = false;
-            if input.skill_resolution.is_some() {
+            let skill_resolution = input
+                .skill_resolution
+                .as_ref()
+                .filter(|resolution| !resolution.attached.is_empty());
+            if skill_resolution.is_some() {
                 selected_skill_slots = prepared.selected_skill_slots(&input.context_planning_seed);
             }
             let result =
@@ -607,23 +638,18 @@ impl ModelCompletionReliabilityService {
                         );
                     }
                     input.turn_context.checkpoint()?;
-                    let skills = input
-                        .skill_resolution
-                        .as_ref()
-                        .filter(|resolution| !resolution.attached.is_empty())
-                        .map(|resolution| PendingSkillDecision {
-                            resolution,
-                            slots: selected_skill_slots.as_slice(),
-                            recorded: &mut dispatched,
-                        });
-                    let pending = (skills.is_some() || pending_rebuild.is_some()).then_some(
-                        PendingDispatchEvidence {
-                            session: &input.session,
-                            task: &input.executing_task,
-                            rebuilt: pending_rebuild.take(),
-                            skills,
-                        },
-                    );
+                    let skills = skill_resolution.map(|resolution| PendingSkillDecision {
+                        resolution,
+                        slots: selected_skill_slots.as_slice(),
+                    });
+                    let pending = PendingDispatchEvidence {
+                        session: &input.session,
+                        task: &input.executing_task,
+                        turn: &input.turn_context,
+                        rebuilt: pending_rebuild.take(),
+                        skills,
+                        recorded: &mut dispatched,
+                    };
                     runtime
                         .execute_model_completion_request(
                             &input.session,
@@ -642,7 +668,7 @@ impl ModelCompletionReliabilityService {
 
             // A rejected route can still fall back. Only an authorized send
             // fixes this turn's selection, including a provider error reply.
-            if dispatched {
+            if dispatched && skill_resolution.is_some() {
                 input.skill_resolution = None;
                 input
                     .context_planning_seed
@@ -669,7 +695,7 @@ impl ModelCompletionReliabilityService {
                             runtime,
                             &input.session,
                             next_sequence_no,
-                            prepared.result("succeeded"),
+                            &prepared.result("succeeded"),
                         )
                         .await?;
                     }
@@ -680,15 +706,6 @@ impl ModelCompletionReliabilityService {
                 }
                 Err(error) => {
                     input.turn_context.checkpoint()?;
-                    if let Some(prepared) = pending_compaction.take() {
-                        Self::record_reactive_retry_attempt(
-                            runtime,
-                            &input.session,
-                            next_sequence_no,
-                            prepared.result("failed"),
-                        )
-                        .await?;
-                    }
                     let normalized =
                         ModelCompletionRetryOrchestrator::normalize_provider_error(&error);
                     let evidence = error
@@ -706,6 +723,34 @@ impl ModelCompletionReliabilityService {
                         && state.prompt_compaction_used
                     {
                         disposition = RecoveryDisposition::Fail;
+                    }
+                    // A local refusal cannot fail a provider request that never
+                    // left the process. Keep ordinary transient route recovery.
+                    if !dispatched
+                        && (state.prompt_compaction_used
+                            || approved_route.is_some()
+                            || input.turn_context.interaction_claim().is_some()
+                            || disposition == RecoveryDisposition::Fail)
+                    {
+                        Self::converge_local_preparation_failure(
+                            runtime,
+                            &input,
+                            next_sequence_no,
+                            task_events,
+                            "dispatch_rejected",
+                            pending_compaction.take(),
+                        )
+                        .await?;
+                        return Err(error);
+                    }
+                    if let Some(retry) = pending_compaction.take() {
+                        Self::record_reactive_retry_attempt(
+                            runtime,
+                            &input.session,
+                            next_sequence_no,
+                            &retry.result("failed"),
+                        )
+                        .await?;
                     }
                     Self::record_attempt_provider_error_classified(
                         runtime,
@@ -759,19 +804,19 @@ impl ModelCompletionReliabilityService {
                             .await?;
                             input.turn_context.checkpoint()?;
                             if let Some(measurement) = measurement {
-                                Self::record_reactive_retry_attempt(
-                                    runtime,
-                                    &input.session,
-                                    next_sequence_no,
-                                    measurement.clone(),
-                                )
-                                .await?;
                                 if measurement.payload.result_state == "prepared" {
                                     state.prompt_compaction_used = true;
                                     pending_compaction = Some(measurement);
                                     reduced_attempt = Some(prepared);
                                     continue;
                                 }
+                                Self::record_reactive_retry_attempt(
+                                    runtime,
+                                    &input.session,
+                                    next_sequence_no,
+                                    &measurement,
+                                )
+                                .await?;
                             }
                             Self::converge_failed_model_completion(
                                 runtime,
@@ -1160,7 +1205,7 @@ impl ModelCompletionReliabilityService {
         runtime: &R,
         session: &SessionRecord,
         next_sequence_no: &mut i64,
-        payload: RetryMeasurement,
+        payload: &RetryMeasurement,
     ) -> Result<()>
     where
         R: ModelCompletionRetryRuntimePort + ?Sized,
@@ -1170,7 +1215,7 @@ impl ModelCompletionReliabilityService {
                 &session.session_id,
                 next_sequence_no,
                 RuntimeEventKind::ReactiveRetryAttemptRecorded,
-                serde_json::to_string(&payload)?,
+                serde_json::to_string(payload)?,
             )
             .await
     }
@@ -1223,7 +1268,8 @@ impl ModelCompletionReliabilityService {
         input: &ModelCompletionRetryInput,
         next_sequence_no: &mut i64,
         task_events: &mut Vec<TaskEventRecord>,
-        reason: &str,
+        reason: &'static str,
+        pending_compaction: Option<RetryMeasurement>,
     ) -> Result<()>
     where
         R: ModelCompletionRetryRuntimePort + ?Sized,
@@ -1233,6 +1279,16 @@ impl ModelCompletionReliabilityService {
             .try_claim_terminal(TurnTerminalOutcome::Failed)
         {
             return Err(anyhow!("turn.terminal_lost"));
+        }
+        if let Some(mut retry) = pending_compaction {
+            retry.reason = reason;
+            Self::record_reactive_retry_attempt(
+                runtime,
+                &input.session,
+                next_sequence_no,
+                &retry.result("exhausted"),
+            )
+            .await?;
         }
         let previous_state = input.executing_task.lifecycle_state.as_str().to_owned();
         let updated = runtime
@@ -1440,10 +1496,13 @@ impl ModelCompletionReliabilityService {
                 }
             }
         }
+        if result_state == "prepared" {
+            prepared.record_compacted_history(&removed);
+        }
         Ok(Some(RetryMeasurement {
             payload: ReactiveRetryAttemptRecordedPayload {
                 task_id: input.executing_task.task_id.0.to_string(),
-                retry_attempt_id: uuid::Uuid::new_v4().to_string(),
+                retry_attempt_id: attempt.identity.attempt_id.clone(),
                 trigger_error: "prompt_too_long".to_owned(),
                 before_checkpoint_id: None,
                 after_checkpoint_id: None,

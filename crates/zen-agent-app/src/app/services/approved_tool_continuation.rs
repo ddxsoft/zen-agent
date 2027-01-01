@@ -482,6 +482,7 @@ mod tests {
         route_changed: std::sync::Arc<std::sync::atomic::AtomicBool>,
         route_id_changed: std::sync::Arc<std::sync::atomic::AtomicBool>,
         profile_revoked: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        revoke_at_dispatch: std::sync::Arc<std::sync::atomic::AtomicBool>,
         profiled_requests: std::sync::Arc<std::sync::atomic::AtomicUsize>,
     }
 
@@ -523,6 +524,23 @@ mod tests {
                 );
             }
             Ok(())
+        }
+
+        async fn complete_attempt_with_dispatch(
+            &self,
+            request: zen_agent_domain::ChatCompletionRequest,
+            attempt: &zen_agent_ports::ModelAttemptContext,
+            mut dispatch: zen_agent_ports::ModelDispatch<'_>,
+        ) -> Result<zen_agent_ports::ChatCompletionWithUsage> {
+            use std::sync::atomic::Ordering;
+            dispatch.authorize().await?;
+            if self.revoke_at_dispatch.swap(false, Ordering::SeqCst) {
+                self.profile_revoked.store(true, Ordering::SeqCst);
+            }
+            dispatch
+                .confirm_for(self, attempt.fallback_route_index)
+                .await?;
+            self.complete_attempt_with_usage(request, attempt).await
         }
 
         async fn complete(
@@ -665,6 +683,63 @@ mod tests {
             "approval.model_route_unavailable",
         )
         .await
+    }
+
+    #[tokio::test]
+    async fn approval_rechecks_profile_after_admission_before_dispatch() -> Result<()> {
+        use std::sync::atomic::Ordering;
+        let model = ApprovalModel::default();
+        let app = crate::RuntimeTestBuilder::sqlite()
+            .build_app_with_chat_model(model.clone())
+            .await?;
+        let session = app.session().start_session().await?;
+        let pending = zen_agent_ports::with_model_route_scope(
+            zen_agent_ports::ModelRouteScope {
+                session_id: Some(session.session_id.clone()),
+                project_id: None,
+                profile_id: Some("profile-A".to_owned()),
+            },
+            app.session().submit_prompt(
+                session.session_id.clone(),
+                "please request approval to echo hello".into(),
+            ),
+        )
+        .await?;
+        assert_eq!(model.requests.load(Ordering::SeqCst), 1);
+        model.revoke_at_dispatch.store(true, Ordering::SeqCst);
+        let result = app
+            .task()
+            .respond_approval(
+                pending.approval_request_id.expect("pending approval"),
+                "approve".into(),
+                "once".into(),
+            )
+            .await;
+        assert!(model.profile_revoked.load(Ordering::SeqCst));
+        assert_eq!(
+            model.requests.load(Ordering::SeqCst),
+            1,
+            "no send after revocation"
+        );
+        assert!(result
+            .unwrap_err()
+            .chain()
+            .any(|cause| cause.to_string() == "interaction.model_profile_unavailable"));
+        let events = app
+            .session()
+            .list_runtime_events_after(session.session_id, 0)
+            .await?;
+        assert!(!events
+            .iter()
+            .any(|event| event.event_kind == "ProviderErrorClassified"));
+        assert_eq!(
+            events
+                .iter()
+                .filter(|event| event.event_kind == "ToolCallCompleted")
+                .count(),
+            1
+        );
+        Ok(())
     }
 
     #[tokio::test]

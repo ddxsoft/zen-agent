@@ -1210,6 +1210,106 @@ async fn retry_stops_when_required_or_insufficient_or_rejected_again() -> Result
 #[path = "support/retry_history.rs"]
 mod retry_history;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RetryFault {
+    InvalidEnvelope,
+    HardLimit,
+    Revoked,
+    TimeoutThenOverflow,
+}
+
+#[tokio::test]
+async fn attempt_snapshot_survives_recovery() -> Result<()> {
+    use RetryFault::*;
+    for fault in [InvalidEnvelope, HardLimit, Revoked, TimeoutThenOverflow] {
+        let model = PromptTooLongThenSuccessChatModel {
+            request_tools_first: true,
+            fail_at: 1,
+            reject_retry: true,
+            retry_fault: Some(fault),
+            ..Default::default()
+        };
+        let (service, id) = retry_history::start(model.clone()).await?;
+        let result = service
+            .session()
+            .submit_prompt(id.clone(), "current input".to_owned())
+            .await;
+        assert!(result.is_err(), "{fault:?}");
+        let events = service.session().list_runtime_events_after(id, 0).await?;
+        let payloads = |kind: &str| {
+            events
+                .iter()
+                .filter(|event| event.event_kind == kind)
+                .map(|event| serde_json::from_str::<serde_json::Value>(&event.payload_json))
+                .collect::<serde_json::Result<Vec<_>>>()
+        };
+        let guards = payloads("ContextFinalGuardEvaluated")?;
+        let retry = payloads("ReactiveRetryAttemptRecorded")?;
+        let requests = model.requests();
+        let rebuilt = fault == TimeoutThenOverflow;
+        assert_eq!(requests.len(), if rebuilt { 4 } else { 2 }, "{fault:?}");
+        assert_eq!(payloads("ToolCallCompleted")?.len(), 2);
+        assert_eq!(
+            payloads("ProviderClientRebuilt")?.len(),
+            usize::from(rebuilt)
+        );
+        assert_eq!(
+            retry.last().context("retry outcome")?["result_state"],
+            if rebuilt { "failed" } else { "exhausted" },
+            "{fault:?}"
+        );
+        assert_eq!(guards.len(), if rebuilt { 4 } else { 3 });
+        assert!(retry
+            .iter()
+            .all(|r| r["retry_attempt_id"] == guards[2]["attempt_id"]));
+        assert_eq!(
+            payloads("ProviderErrorClassified")?.len(),
+            requests.len() - 1
+        );
+        if rebuilt {
+            assert!(requests[2] == requests[3]);
+            let starts = payloads("ModelCallStarted")?;
+            let removed = requests[1].messages.len() - requests[2].messages.len();
+            assert!(removed > 0);
+            assert_eq!(starts.len(), requests.len());
+            let selected = starts[1]["global_planner_selected_candidate_count"]
+                .as_u64()
+                .context("selection before retry")?;
+            for (event, guard) in starts[2..].iter().zip(&guards[2..]) {
+                assert_eq!(event["attempt_id"], guard["attempt_id"]);
+                assert_eq!(
+                    event["global_planner_rendered_input_units"],
+                    guard["estimated_input_units"]
+                );
+                assert_eq!(
+                    event["global_planner_selected_candidate_count"],
+                    selected - removed as u64
+                );
+                assert_eq!(
+                    event["global_planner_candidate_count"],
+                    starts[1]["global_planner_candidate_count"]
+                );
+            }
+            assert_eq!(retry.len(), 2);
+            assert_eq!(retry[0]["result_state"], "prepared");
+            assert_ne!(guards[2]["attempt_id"], guards[3]["attempt_id"]);
+        } else {
+            assert!(payloads("AssistantTurnFailed")?.is_empty());
+            assert_eq!(guards[2]["provider_call_allowed"], fault == Revoked);
+            if fault == HardLimit {
+                let estimate = guards[2]["estimated_input_units"]
+                    .as_u64()
+                    .context("units")?;
+                let limit = guards[2]["hard_input_limit_units"]
+                    .as_u64()
+                    .context("limit")?;
+                assert!(estimate > limit);
+            }
+        }
+    }
+    Ok(())
+}
+
 #[tokio::test]
 async fn answer_repair_cannot_reclassify_the_live_turn_as_history() -> Result<()> {
     let model = PromptTooLongThenSuccessChatModel {
@@ -2076,6 +2176,8 @@ struct PromptTooLongThenSuccessChatModel {
     fail_at: usize,
     unfinished_at: Option<usize>,
     reject_retry: bool,
+    retry_fault: Option<RetryFault>,
+    retry_limit_checks: Arc<AtomicUsize>,
     request_tools_first: bool,
     summary_calls: Arc<AtomicUsize>,
     block_summary: Option<Arc<tokio::sync::Notify>>,
@@ -2113,6 +2215,11 @@ impl ChatModelPort for PromptTooLongThenSuccessChatModel {
                 },
             });
         }
+        if self.retry_fault == Some(RetryFault::TimeoutThenOverflow)
+            && call_index == self.fail_at + 1
+        {
+            return Err(NormalizedProviderError::timeout("retry timeout").into());
+        }
         if call_index == self.fail_at || self.reject_retry && call_index > self.fail_at {
             return Err(NormalizedProviderError::prompt_too_long(
                 "maximum context length exceeded",
@@ -2138,6 +2245,26 @@ impl ChatModelPort for PromptTooLongThenSuccessChatModel {
 
     fn model_label(&self) -> String {
         "stub-retry-model".to_owned()
+    }
+
+    fn effective_output_limit(
+        &self,
+        _fallback: Option<usize>,
+        requested: Option<u32>,
+    ) -> Result<Option<u32>> {
+        if self.calls.load(Ordering::SeqCst) > self.fail_at {
+            match self.retry_fault {
+                Some(RetryFault::InvalidEnvelope) => return Ok(Some(0)),
+                Some(RetryFault::HardLimit) => return Ok(Some(7_300)),
+                Some(RetryFault::Revoked)
+                    if self.retry_limit_checks.fetch_add(1, Ordering::SeqCst) > 0 =>
+                {
+                    anyhow::bail!("subagent.model_route_unavailable")
+                }
+                _ => {}
+            }
+        }
+        Ok(requested)
     }
 
     fn cancellation_safety(&self) -> zen_agent_ports::ExecutionCancellationSafety {
@@ -2196,7 +2323,11 @@ impl ChatModelPort for PromptTooLongThenSuccessChatModel {
     }
 
     fn max_context_units(&self) -> Option<u32> {
-        Some(1_000_000)
+        Some(if self.retry_fault.is_some() {
+            8_000
+        } else {
+            1_000_000
+        })
     }
 }
 

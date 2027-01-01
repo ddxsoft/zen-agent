@@ -25,6 +25,8 @@ use crate::{
 pub(crate) struct PendingDispatchEvidence<'a> {
     pub session: &'a SessionRecord,
     pub task: &'a TaskRecord,
+    pub turn: &'a crate::session::cancellation::TurnExecutionContext,
+    pub recorded: &'a mut bool,
     pub rebuilt: Option<zen_agent_domain::ProviderClientRebuiltPayload>,
     pub skills: Option<PendingSkillDecision<'a>>,
 }
@@ -32,7 +34,6 @@ pub(crate) struct PendingDispatchEvidence<'a> {
 pub(crate) struct PendingSkillDecision<'a> {
     pub resolution: &'a SkillAttachmentResolution,
     pub slots: &'a [usize],
-    pub recorded: &'a mut bool,
 }
 
 pub(crate) struct ModelChatRequestInput<'a> {
@@ -45,7 +46,7 @@ pub(crate) struct ModelChatRequestInput<'a> {
     pub buffer_assistant_output: bool,
     pub bounded_output_tokens: Option<u32>,
     pub authorize_bounded_dispatch: Option<ModelDispatchAuthorization<'a>>,
-    pub pending_dispatch: Option<PendingDispatchEvidence<'a>>,
+    pub pending_dispatch: PendingDispatchEvidence<'a>,
 }
 
 #[derive(Debug)]
@@ -167,10 +168,9 @@ fn dispatch_evidence<'a>(
     runtime: &'a impl ModelChatRequestRuntimePort,
     attempt: &'a ModelAttemptContext,
     next_sequence_no: &'a mut i64,
-    pending: Option<PendingDispatchEvidence<'a>>,
-) -> Option<ModelDispatchAuthorization<'a>> {
-    let decision = pending?;
-    Some(runtime.record_dispatch_evidence(decision, attempt, next_sequence_no))
+    decision: PendingDispatchEvidence<'a>,
+) -> ModelDispatchAuthorization<'a> {
+    runtime.record_dispatch_evidence(decision, attempt, next_sequence_no)
 }
 
 fn validated_completed_tool_call(tool_call: ModelToolCall) -> Option<ModelToolCall> {
@@ -220,12 +220,12 @@ impl ModelChatRequestService {
                 max_output_tokens: input.bounded_output_tokens,
                 frozen_output_limit: Some(input.prepared.output_limit()),
                 authorize: input.authorize_bounded_dispatch,
-                on_dispatch: dispatch_evidence(
+                on_dispatch: Some(dispatch_evidence(
                     runtime,
                     &input.attempt,
                     next_sequence_no,
                     input.pending_dispatch,
-                ),
+                )),
             };
             let completed = runtime
                 .complete_model_request(input.prepared.request.clone(), &input.attempt, dispatch)
@@ -263,7 +263,12 @@ impl ModelChatRequestService {
             max_output_tokens: None,
             frozen_output_limit: Some(prepared.output_limit()),
             authorize: authorize_bounded_dispatch,
-            on_dispatch: dispatch_evidence(runtime, &attempt, next_sequence_no, pending_dispatch),
+            on_dispatch: Some(dispatch_evidence(
+                runtime,
+                &attempt,
+                next_sequence_no,
+                pending_dispatch,
+            )),
         };
         let tool_name_projection = &prepared.tool_name_projection;
         let mut stream = runtime
@@ -373,7 +378,9 @@ impl ModelChatRequestService {
                         tool_calls: ready_tool_calls,
                     } => {
                         tool_calls.extend(
-                            ready_tool_calls.into_iter().filter_map(validated_completed_tool_call),
+                            ready_tool_calls
+                                .into_iter()
+                                .filter_map(validated_completed_tool_call),
                         );
                     }
                     ChatModelStreamEvent::Usage {

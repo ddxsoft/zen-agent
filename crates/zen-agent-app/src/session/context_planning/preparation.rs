@@ -307,6 +307,20 @@ impl PreparedProviderAttempt {
         slots
     }
 
+    /// The mask refers to the original wire messages, before an optional
+    /// summary is inserted. A transport retry cannot select old history again.
+    pub(crate) fn record_compacted_history(&mut self, removed: &[bool]) {
+        if self.request_source == ContextPlanningRuntimeMode::Planned {
+            discard_history(
+                &mut self.shadow_trace,
+                &self.envelope,
+                removed,
+                zen_agent_domain::ContextDecisionReason::BudgetExhausted,
+            );
+            refresh_plan_measurement(&mut self.shadow_trace, self.estimate, &self.envelope);
+        }
+    }
+
     /// Remeasure in place. The request already contains provider-visible tool
     /// names and selected sections, so rebuilding from the seed would be lossy.
     pub(crate) fn remeasure(&mut self) {
@@ -535,6 +549,33 @@ fn remove_from_plan(
     }
 }
 
+/// The renderer emits selected tail messages after any system sections.
+/// Keep the original IDs when a later check removes parts of that tail.
+fn discard_history(
+    trace: &mut ContextPlanningShadowTrace,
+    envelope: &ContextBudgetEnvelope,
+    removed: &[bool],
+    reason: zen_agent_domain::ContextDecisionReason,
+) {
+    let Some(plan) = &mut trace.plan else {
+        return;
+    };
+    if !removed.contains(&true) {
+        return;
+    }
+    let message_count = plan
+        .selected
+        .iter()
+        .filter(|item| item.candidate_id.as_str().starts_with("message:"))
+        .count();
+    let mut tail = removed
+        .iter()
+        .skip(removed.len().saturating_sub(message_count));
+    remove_from_plan(plan, envelope, reason, |item| {
+        item.candidate_id.as_str().starts_with("message:") && tail.next().copied().unwrap_or(true)
+    });
+}
+
 /// Later passes only see the survivors. Preserve the most recent decision for
 /// each original ID, including those no longer eligible for reconsideration.
 fn carry_plan_decisions(
@@ -703,7 +744,7 @@ fn check_tool_exchanges(
 
     let active = active_turn.start(messages)?;
     let mut index = 0;
-    let mut keep = vec![true; messages.len()];
+    let mut removed = vec![false; messages.len()];
     while index < messages.len() {
         let message = &messages[index];
         if message.role != Tool && message.tool_calls.is_empty() {
@@ -731,12 +772,12 @@ fn check_tool_exchanges(
             if start >= active {
                 return Err(ProviderAttemptPreparationError::Projection.into());
             }
-            keep[start..index].fill(false);
+            removed[start..index].fill(true);
         }
     }
-    let mut retained = keep.iter().copied();
-    messages.retain(|_| retained.next().unwrap_or(false));
-    Ok(keep)
+    let mut dropped = removed.iter().copied();
+    messages.retain(|_| !dropped.next().unwrap_or(true));
+    Ok(removed)
 }
 
 pub(crate) async fn prepare_provider_attempt(
@@ -881,7 +922,7 @@ pub(crate) async fn prepare_provider_attempt(
         stage_counts.unwrap_or_else(|| reduction.stage_counts());
     let mut replans = LocalReplans::default();
     loop {
-        let retained = check_tool_exchanges(&mut projected.request.messages, input.active_turn)?;
+        let removed = check_tool_exchanges(&mut projected.request.messages, input.active_turn)?;
         if live_repair.is_some_and(|live| !projected.request.messages.ends_with(live)) {
             return Err(ProviderAttemptPreparationError::Projection.into());
         }
@@ -902,26 +943,12 @@ pub(crate) async fn prepare_provider_attempt(
         let (estimate, raw_estimate, calibration_effective_estimate) =
             final_estimates(raw, input.calibration);
         if input.mode == ContextPlanningRuntimeMode::Planned {
-            if retained.contains(&false) {
-                if let Some(plan) = &mut shadow_trace.plan {
-                    // Tail messages are rendered after the leading system sections.
-                    let count = plan
-                        .selected
-                        .iter()
-                        .filter(|item| item.candidate_id.as_str().starts_with("message:"))
-                        .count();
-                    let mut tail = retained.iter().skip(retained.len().saturating_sub(count));
-                    remove_from_plan(
-                        plan,
-                        &envelope,
-                        zen_agent_domain::ContextDecisionReason::MinimumAllocationUnsatisfied,
-                        |item| {
-                            item.candidate_id.as_str().starts_with("message:")
-                                && !tail.next().copied().unwrap_or(false)
-                        },
-                    );
-                }
-            }
+            discard_history(
+                &mut shadow_trace,
+                &envelope,
+                &removed,
+                zen_agent_domain::ContextDecisionReason::MinimumAllocationUnsatisfied,
+            );
             refresh_plan_measurement(&mut shadow_trace, estimate, &envelope);
         }
         let guard_decision = evaluate_final_hard_limit(FinalGuardInput {
