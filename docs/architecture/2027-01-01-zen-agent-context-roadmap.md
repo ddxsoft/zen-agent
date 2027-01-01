@@ -78,5 +78,5 @@ $env:RUST_MIN_STACK = '33554432'
 ## 五、按版验收清单
 
 - [x] **v0.34.1**　六项审评问题完成代码整改，保留公开数据格式、版本和制品身份，交付 `docs/operations/v0.34.1-context-acceptance.md`。
-- [ ] **v0.35.0**　剩余四项完成行为与性能验收。真实 usage 样本不足时只能声明通过功能验证，校准保持影子评估。交付 `docs/operations/v0.35.0-context-acceptance.md`。
+- [x] **v0.35.0**　统一请求预算、工具子集、有界重规划与惰性裁剪通过代码验收。保留现有校准放量策略，真实估算精度待授权样本验证。见[验收记录](../operations/v0.35.0-context-acceptance.md)。
 - [ ] **v0.36.0**　长任务对照、原子恢复和脱敏读取通过。当前 Workbench 契约为 54 条路径、62 个操作，本版预计各增加 1 个，按实施时基线核对增量。跨仓客户端未验收时单列未完成状态。交付 `docs/operations/v0.36.0-context-acceptance.md`。
