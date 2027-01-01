@@ -39,7 +39,7 @@ pub mod zenkb;
 #[cfg(test)]
 pub(crate) mod test_support;
 
-/// Authoritative single source of truth for all 54 paths / 62 operations
+/// Authoritative list of operations
 /// exposed under `/api/workbench/v1/*`. Verified 1:1 against
 /// `docs/contracts/workbench-v1.openapi.json` by `workbench_openapi_parity_test`.
 pub const WORKBENCH_V1_OPERATIONS: &[(&str, &str)] = &[

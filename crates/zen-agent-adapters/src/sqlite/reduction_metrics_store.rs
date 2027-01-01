@@ -62,7 +62,8 @@ impl ReductionMetricsStorePort for SqliteRuntimeStateStore {
                         session_id: r.try_get("session_id")?,
                         sequence_no: r.try_get("sequence_no")?,
                         kind: r.try_get("event_kind")?,
-                        payload_json: r.try_get::<Option<&str>, _>("payload")?
+                        payload_json: r
+                            .try_get::<Option<&str>, _>("payload")?
                             .ok_or_else(|| anyhow!("invalid or oversized attempt cohort"))?,
                     },
                     (window.start_unix_secs..window.end_unix_secs).contains(&at),

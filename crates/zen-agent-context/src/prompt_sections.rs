@@ -127,7 +127,9 @@ impl PromptSection {
                     // Legacy item bodies are unescaped. After the first user
                     // line, apparent role labels may still be part of that input.
                     .and_then(|body| body.split_once("\n- user: "))
-                    .is_some_and(|(_, text)| crate::workflow::frontier::is_protected_instruction(text)))
+                    .is_some_and(|(_, text)| {
+                        crate::workflow::frontier::is_protected_instruction(text)
+                    }))
     }
 }
 

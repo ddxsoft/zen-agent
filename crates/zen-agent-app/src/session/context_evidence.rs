@@ -594,7 +594,8 @@ pub(crate) fn project_for_provider_attempt(
         .and_then(|mut value| {
             // Only restore provenance verified against this final request.
             // Keep it local to this attempt so another retry can drop it.
-            if value.reduction.invocation == zen_agent_domain::ReductionInvocationKind::ToolLoopRecheck
+            if value.reduction.invocation
+                == zen_agent_domain::ReductionInvocationKind::ToolLoopRecheck
                 && value.frontier.cas_count == 0
             {
                 if let Some(range) = reused_range {

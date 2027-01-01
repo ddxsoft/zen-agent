@@ -1302,7 +1302,10 @@ async fn retry_stops_when_required_or_insufficient_or_rejected_again() -> Result
             if reject_retry { 2 } else { 1 }
         );
         if expected_state == Some("exhausted") {
-            let events = service.session().list_runtime_events_after(id.clone(), 0).await?;
+            let events = service
+                .session()
+                .list_runtime_events_after(id.clone(), 0)
+                .await?;
             // The first reduction was insufficient before allocating a retry.
             // Preserve the guard of the dispatched overflow without inventing another.
             let guards: Vec<_> = events
@@ -1311,10 +1314,16 @@ async fn retry_stops_when_required_or_insufficient_or_rejected_again() -> Result
                 .collect();
             assert_eq!(guards.len(), model.requests().len());
             let guard: serde_json::Value = serde_json::from_str(
-                &guards.last().context("dispatched overflow guard")?.payload_json,
+                &guards
+                    .last()
+                    .context("dispatched overflow guard")?
+                    .payload_json,
             )?;
             assert_eq!(guard["provider_call_allowed"], true);
-            assert_eq!(guard["context_attempt_metrics_v1"]["locally_blocked"], false);
+            assert_eq!(
+                guard["context_attempt_metrics_v1"]["locally_blocked"],
+                false
+            );
         }
         let diagnostics = service.session().inspect_session(id, 0, 64).await?;
         assert_eq!(diagnostics.latest_retry_state.as_deref(), expected_state);

@@ -24,15 +24,16 @@ use crate::app::services::model_chat_request::{
     ModelChatAttemptFailure, PendingDispatchEvidence, PendingSkillDecision,
 };
 use crate::session::{
-    context_attempt,
     cancellation::{TurnExecutionContext, TurnPhase, TurnTerminalOutcome},
+    context_attempt,
     context_evidence::{blocked_attempt_evidence, project_for_provider_attempt},
     context_planning::{
         candidate::ContextPlanningSeed,
         estimator::{CharFallbackContextUnitEstimator, ContextUnitEstimator},
         preparation::{
-            prepare_provider_attempt, prepare_with_replans, ActiveTurn, LocalReplans, PreparedProviderAttempt,
-            ProviderAttemptPreparationError, ProviderAttemptPreparationInput,
+            prepare_provider_attempt, prepare_with_replans, ActiveTurn, LocalReplans,
+            PreparedProviderAttempt, ProviderAttemptPreparationError,
+            ProviderAttemptPreparationInput,
         },
     },
     workflow::{
@@ -1827,7 +1828,11 @@ async fn review_guard_failure_supersedes_success_without_dispatch() -> Result<()
             })
         }
 
-        fn effective_output_limit(&self, _: Option<usize>, requested: Option<u32>) -> Result<Option<u32>> {
+        fn effective_output_limit(
+            &self,
+            _: Option<usize>,
+            requested: Option<u32>,
+        ) -> Result<Option<u32>> {
             if let Some(error) = self.0.lock().unwrap().take() {
                 return Err(error.into());
             }
@@ -1836,21 +1841,43 @@ async fn review_guard_failure_supersedes_success_without_dispatch() -> Result<()
     }
 
     // Inject typed failures at the first fallible operation inside preparation.
-    for error in [ProviderAttemptPreparationError::Render, ProviderAttemptPreparationError::Reduction] {
+    for error in [
+        ProviderAttemptPreparationError::Render,
+        ProviderAttemptPreparationError::Reduction,
+    ] {
         let model = Fault::default();
-        let app = crate::RuntimeTestBuilder::sqlite().build_app_with_chat_model(model.clone()).await?;
+        let app = crate::RuntimeTestBuilder::sqlite()
+            .build_app_with_chat_model(model.clone())
+            .await?;
         let id = app.session().start_session().await?.session_id;
-        app.session().submit_prompt(id.clone(), "first".into()).await?;
+        app.session()
+            .submit_prompt(id.clone(), "first".into())
+            .await?;
         let kind = error.kind();
         *model.0.lock().unwrap() = Some(error);
-        let result = app.session().submit_prompt(id.clone(), "second".into()).await;
+        let result = app
+            .session()
+            .submit_prompt(id.clone(), "second".into())
+            .await;
         assert!(result.err().is_some_and(|e| e.to_string().contains(kind)));
         let events = app.session().list_runtime_events_after(id, 0).await?;
-        assert_eq!(events.iter().filter(|e| e.event_kind == "ModelCallStarted").count(), 1);
-        let guards: Vec<_> = events.iter().filter(|e| e.event_kind == "ContextFinalGuardEvaluated").collect();
+        assert_eq!(
+            events
+                .iter()
+                .filter(|e| e.event_kind == "ModelCallStarted")
+                .count(),
+            1
+        );
+        let guards: Vec<_> = events
+            .iter()
+            .filter(|e| e.event_kind == "ContextFinalGuardEvaluated")
+            .collect();
         assert_eq!(guards.len(), 2);
         let g: serde_json::Value = serde_json::from_str(&guards[1].payload_json)?;
-        assert_eq!(g["context_control_evidence_v2"]["budget"]["final_guard_evaluation"], "not_evaluated");
+        assert_eq!(
+            g["context_control_evidence_v2"]["budget"]["final_guard_evaluation"],
+            "not_evaluated"
+        );
         assert_eq!(g["provider_call_allowed"], false);
         assert_eq!(g["context_attempt_metrics_v1"]["locally_blocked"], true);
     }
