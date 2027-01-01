@@ -1211,6 +1211,43 @@ async fn retry_stops_when_required_or_insufficient_or_rejected_again() -> Result
 mod retry_history;
 
 #[tokio::test]
+async fn answer_repair_cannot_reclassify_the_live_turn_as_history() -> Result<()> {
+    let model = PromptTooLongThenSuccessChatModel {
+        request_tools_first: true,
+        unfinished_at: Some(1),
+        fail_at: 2,
+        ..Default::default()
+    };
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_frontier_release_default(FrontierRuntimeMode::Legacy)
+        .build_app_with_chat_model(model.clone())
+        .await?;
+    let id = service.session().start_session().await?.session_id;
+    let prompt = "Which of these items is the most useful? ".repeat(300);
+    let result = service
+        .session()
+        .submit_prompt(id.clone(), prompt.clone())
+        .await;
+    let requests = model.requests();
+    // An unfinished assistant reply triggers one synthetic user message.
+    // With no older turns, overflow cannot safely be retried.
+    assert_eq!(requests.len(), 3);
+    assert!(result.is_err());
+    let repair = &requests[2].messages;
+    assert!(repair.iter().any(|message| message.content == prompt));
+    assert_eq!(repair.iter().filter(|m| m.tool_call_id.is_some()).count(), 2);
+    let events = service.session().list_runtime_events_after(id, 0).await?;
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| event.event_kind == "ToolCallCompleted")
+            .count(),
+        2
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn retry_keeps_active_tool_batch_without_replaying_tools() -> Result<()> {
     let model = PromptTooLongThenSuccessChatModel {
         request_tools_first: true,
@@ -2034,6 +2071,7 @@ struct PromptTooLongThenSuccessChatModel {
     calls: Arc<AtomicUsize>,
     requests: Arc<Mutex<Vec<ChatCompletionRequest>>>,
     fail_at: usize,
+    unfinished_at: Option<usize>,
     reject_retry: bool,
     request_tools_first: bool,
     summary_calls: Arc<AtomicUsize>,
@@ -2080,7 +2118,11 @@ impl ChatModelPort for PromptTooLongThenSuccessChatModel {
         }
         Ok(ChatCompletionResult {
             outcome: ChatCompletionOutcome::FinalAssistantMessage {
-                assistant_message: ModelMessage::assistant("retry succeeded"),
+                assistant_message: ModelMessage::assistant(if self.unfinished_at == Some(call_index) {
+                    "I'll explain..."
+                } else {
+                    "retry succeeded"
+                }),
             },
         })
     }

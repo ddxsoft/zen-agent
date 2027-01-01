@@ -218,6 +218,7 @@ pub async fn prepare_provider_attempt_for_test(
     seed.pipeline_enabled = input.pipeline_enabled;
     let result = crate::session::context_planning::preparation::prepare_provider_attempt(
         crate::session::context_planning::preparation::ProviderAttemptPreparationInput {
+            active_turn: crate::session::context_planning::preparation::ActiveTurn::Prompt,
             seed: &seed,
             legacy_messages: &input.messages,
             canonical_tools: &input.tools,

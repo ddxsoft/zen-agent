@@ -2155,6 +2155,7 @@ impl PromptSubmitExecutor for RuntimeArchitecture {
         let completed = ModelCompletionReliabilityService::execute(
             self,
             ModelCompletionRetryInput {
+                active_turn: crate::session::context_planning::preparation::ActiveTurn::Prompt,
                 skill_resolution: Some(input.skill_resolution),
                 turn_context: input.turn_context,
                 session: input.session,

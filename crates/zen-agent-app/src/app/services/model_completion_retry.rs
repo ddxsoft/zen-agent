@@ -29,8 +29,8 @@ use crate::session::{
         envelope::resolve_provider_request_envelope,
         estimator::{CharFallbackContextUnitEstimator, ContextUnitEstimator},
         preparation::{
-            prepare_provider_attempt, PreparedProviderAttempt, ProviderAttemptPreparationError,
-            ProviderAttemptPreparationInput,
+            prepare_provider_attempt, ActiveTurn, PreparedProviderAttempt,
+            ProviderAttemptPreparationError, ProviderAttemptPreparationInput,
         },
         trace::ContextPlanningShadowTrace,
     },
@@ -69,6 +69,7 @@ impl RetryMeasurement {
 }
 
 pub(crate) struct ModelCompletionRetryInput {
+    pub active_turn: ActiveTurn,
     /// Present only on submission, consumed on the first actual dispatch.
     pub skill_resolution: Option<SkillAttachmentResolution>,
     pub turn_context: TurnExecutionContext,
@@ -360,6 +361,7 @@ impl ModelCompletionReliabilityService {
                     .await;
                 prepare_provider_attempt(
                     ProviderAttemptPreparationInput {
+                        active_turn: input.active_turn,
                         seed: &input.context_planning_seed,
                         legacy_messages: &input.messages,
                         canonical_tools: &input.tools,
@@ -1304,7 +1306,9 @@ impl ModelCompletionReliabilityService {
         calibration: crate::AttemptCalibration,
         allow_summary: bool,
     ) -> Result<Option<RetryMeasurement>> {
-        let ranges = reactive_retry_removals(&prepared.request.messages);
+        let active = input.active_turn.start(&prepared.request.messages)?;
+        let mut ranges = reactive_retry_removals(&prepared.request.messages);
+        ranges.retain(|range| range.end <= active);
         if ranges.is_empty() {
             return Ok(None);
         }

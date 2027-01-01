@@ -36,7 +36,32 @@ Do not call toolset or namespace prefixes as tool names (example: do not call `n
 call a full name such as `native_fs_list__<digest>` if listed). Do not invent names. \
 The runtime will not auto-rename tool calls.";
 
+/// The app can append one synthetic User message for an answer or citation
+/// repair. Its source is known to the caller, never inferred from user text.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ActiveTurn {
+    Prompt,
+    AnswerRepair,
+}
+
+impl ActiveTurn {
+    pub(crate) fn start(self, messages: &[ModelMessage]) -> Result<usize> {
+        let mut users = messages
+            .iter()
+            .enumerate()
+            .rev()
+            .filter_map(|(i, message)| (message.role == ModelMessageRole::User).then_some(i));
+        match self {
+            Self::Prompt => Ok(users.next().unwrap_or(0)),
+            Self::AnswerRepair => users
+                .nth(1)
+                .ok_or_else(|| ProviderAttemptPreparationError::Projection.into()),
+        }
+    }
+}
+
 pub(crate) struct ProviderAttemptPreparationInput<'a> {
+    pub active_turn: ActiveTurn,
     pub seed: &'a ContextPlanningSeed,
     pub legacy_messages: &'a [ModelMessage],
     pub canonical_tools: &'a [ToolSpec],
@@ -368,10 +393,10 @@ fn plan_render_and_trace(
 /// The planner can trim individual historical messages. At the final boundary
 /// keep whole exchanges only. Never hide a missing result in the active turn:
 /// asking again without it could repeat an operation that already ran.
-fn check_tool_exchanges(messages: &mut Vec<ModelMessage>) -> Result<()> {
-    use zen_agent_domain::ModelMessageRole::{Assistant, Tool, User};
+fn check_tool_exchanges(messages: &mut Vec<ModelMessage>, active_turn: ActiveTurn) -> Result<()> {
+    use zen_agent_domain::ModelMessageRole::{Assistant, Tool};
 
-    let active = messages.iter().rposition(|m| m.role == User).unwrap_or(0);
+    let active = active_turn.start(messages)?;
     let mut index = 0;
     let mut keep = vec![true; messages.len()];
     while index < messages.len() {
@@ -445,12 +470,35 @@ pub(crate) async fn prepare_provider_attempt(
         .map_err(|_| ProviderAttemptPreparationError::Projection)?;
     let legacy_request = projected.request;
     let legacy_estimate = raw_estimator.estimate_request(&legacy_request, 128);
-    let seed = provider_seed(
+    let mut seed = provider_seed(
         input.seed,
         input.legacy_messages,
         &legacy_request,
         &raw_estimator,
     )?;
+    // Pin the whole live exchange, including every tool batch before the
+    // synthetic user. Keep message IDs and source kinds stable for rendering.
+    let live_repair = if input.active_turn == ActiveTurn::AnswerRepair {
+        let start = input.active_turn.start(&seed.tail_messages)?;
+        let live = &seed.tail_messages[start..];
+        let mut candidates = seed
+            .candidates
+            .iter_mut()
+            .rev()
+            .filter(|candidate| candidate.id.as_str().starts_with("message:"));
+        for message in live.iter().rev() {
+            let candidate = candidates
+                .next()
+                .filter(|candidate| candidate.content == message.content)
+                .ok_or(ProviderAttemptPreparationError::Projection)?;
+            candidate.required = true;
+            candidate.min_units = candidate.estimated_units;
+            candidate.trim_strategy = zen_agent_domain::ContextTrimStrategy::RejectIfOversized;
+        }
+        Some(live)
+    } else {
+        None
+    };
     let envelope =
         resolve_provider_request_envelope(&seed, input.route, &legacy_request, &raw_estimator)
             .map_err(|_| ProviderAttemptPreparationError::Envelope)?;
@@ -557,7 +605,10 @@ pub(crate) async fn prepare_provider_attempt(
             }
         };
 
-    check_tool_exchanges(&mut request.messages)?;
+    check_tool_exchanges(&mut request.messages, input.active_turn)?;
+    if live_repair.is_some_and(|live| !request.messages.ends_with(live)) {
+        return Err(ProviderAttemptPreparationError::Projection.into());
+    }
     for block in required_knowledge {
         if !request.messages.iter().any(|message| {
             message.role == ModelMessageRole::System && message.content.contains(&block.content)
@@ -673,6 +724,7 @@ mod t5_context_orchestration_tests {
         let mode = ContextPlanningRuntimeMode::Legacy;
         let attempt = prepare_provider_attempt(
             ProviderAttemptPreparationInput {
+                active_turn: super::ActiveTurn::Prompt,
                 seed: &make_seed(&messages, mode, false),
                 legacy_messages: &messages,
                 canonical_tools: &[test_tool()],
@@ -715,6 +767,7 @@ mod t5_context_orchestration_tests {
         let mode = ContextPlanningRuntimeMode::Legacy;
         let attempt = prepare_provider_attempt(
             ProviderAttemptPreparationInput {
+                active_turn: super::ActiveTurn::Prompt,
                 seed: &make_seed(&messages, mode, false),
                 legacy_messages: &messages,
                 canonical_tools: &[test_tool()],
@@ -750,6 +803,7 @@ mod t5_context_orchestration_tests {
         let legacy_seed = make_seed(&messages, ContextPlanningRuntimeMode::Legacy, false);
         let legacy = prepare_provider_attempt(
             ProviderAttemptPreparationInput {
+                active_turn: super::ActiveTurn::Prompt,
                 seed: &legacy_seed,
                 legacy_messages: &messages,
                 canonical_tools: &tools,
@@ -767,6 +821,7 @@ mod t5_context_orchestration_tests {
         let shadow_seed = make_seed(&messages, ContextPlanningRuntimeMode::Shadow, false);
         let shadow = prepare_provider_attempt(
             ProviderAttemptPreparationInput {
+                active_turn: super::ActiveTurn::Prompt,
                 seed: &shadow_seed,
                 legacy_messages: &messages,
                 canonical_tools: &tools,
@@ -784,6 +839,7 @@ mod t5_context_orchestration_tests {
         let planned_seed = make_seed(&messages, ContextPlanningRuntimeMode::Planned, true);
         let planned = prepare_provider_attempt(
             ProviderAttemptPreparationInput {
+                active_turn: super::ActiveTurn::Prompt,
                 seed: &planned_seed,
                 legacy_messages: &messages,
                 canonical_tools: &tools,
@@ -878,6 +934,7 @@ mod t5_context_orchestration_tests {
             seed.candidates.push(projection);
             let result = prepare_provider_attempt(
                 ProviderAttemptPreparationInput {
+                    active_turn: super::ActiveTurn::Prompt,
                     seed: &seed,
                     legacy_messages: &messages,
                     canonical_tools: &[],

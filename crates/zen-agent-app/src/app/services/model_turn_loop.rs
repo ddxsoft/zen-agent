@@ -39,6 +39,7 @@ use crate::{
         context_planning::{
             candidate::{refresh_seed_for_messages, ContextPlanningSeed},
             estimator::CharFallbackContextUnitEstimator,
+            preparation::ActiveTurn,
         },
     },
 };
@@ -431,6 +432,7 @@ impl ModelTurnLoopService {
                             &mut next_sequence_no,
                             metadata,
                             tools,
+                            ActiveTurn::Prompt,
                             &context_planning_seed,
                             &context_evidence_base,
                         )
@@ -451,6 +453,7 @@ impl ModelTurnLoopService {
                             task_events,
                             &mut next_sequence_no,
                             prompt_mode,
+                            ActiveTurn::Prompt,
                             &context_planning_seed,
                             &context_evidence_base,
                         )
@@ -472,6 +475,7 @@ impl ModelTurnLoopService {
                     task_events,
                     &mut next_sequence_no,
                     prompt_mode,
+                    ActiveTurn::Prompt,
                     &context_planning_seed,
                     &context_evidence_base,
                 )
@@ -512,7 +516,7 @@ impl ModelTurnLoopService {
                             if let Ok(repaired) = Self::prepare_and_execute_model_completion(
                                 runtime, &turn_context, &session, &executing_task, &messages,
                                 task_events, &mut next_sequence_no, PromptExecutionMode::DraftOnlyNoTools,
-                                &seed, &context_evidence_base,
+                                ActiveTurn::AnswerRepair, &seed, &context_evidence_base,
                             ).await {
                                 if let ChatCompletionOutcome::FinalAssistantMessage { assistant_message } = repaired.completion.outcome {
                                     verified = runtime.verify_research_report(
@@ -572,6 +576,7 @@ impl ModelTurnLoopService {
                             task_events,
                             &mut next_sequence_no,
                             PromptExecutionMode::DraftOnlyNoTools,
+                            ActiveTurn::AnswerRepair,
                             &context_planning_seed,
                             &context_evidence_base,
                         )
@@ -664,6 +669,7 @@ impl ModelTurnLoopService {
         task_events: &mut Vec<TaskEventRecord>,
         next_sequence_no: &mut i64,
         prompt_mode: PromptExecutionMode,
+        active_turn: ActiveTurn,
         context_planning_seed: &ContextPlanningSeed,
         context_evidence_base: &Option<zen_agent_domain::ContextControlEvidenceV2>,
     ) -> Result<AcceptedModelAttempt>
@@ -692,6 +698,7 @@ impl ModelTurnLoopService {
             next_sequence_no,
             outcome.metadata,
             outcome.tools,
+            active_turn,
             context_planning_seed,
             context_evidence_base,
         )
@@ -708,6 +715,7 @@ impl ModelTurnLoopService {
         next_sequence_no: &mut i64,
         metadata: ChatModelCapabilityMetadata,
         tools: Vec<ToolSpec>,
+        active_turn: ActiveTurn,
         context_planning_seed: &ContextPlanningSeed,
         context_evidence_base: &Option<zen_agent_domain::ContextControlEvidenceV2>,
     ) -> Result<AcceptedModelAttempt>
@@ -717,6 +725,7 @@ impl ModelTurnLoopService {
         ModelCompletionReliabilityService::execute(
             runtime,
             ModelCompletionRetryInput {
+                active_turn,
                 skill_resolution: None,
                 turn_context: turn_context.clone(),
                 session: session.clone(),
