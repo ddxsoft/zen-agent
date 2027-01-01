@@ -754,22 +754,70 @@ async fn review_atomic_requires_migrated_prefix_before_commit() -> Result<()> {
         value: legacy.compressed_transcript,
         source_range: SourceSequenceRange::new(1, 4)?,
     });
-    let body = serde_json::to_string(&payload)?;
-    next.candidate_checkpoint.evidence.output_bytes = body.len();
-    next.candidate_checkpoint.evidence.output_units = body.len().div_ceil(4);
-    next.candidate_projection.compressed_transcript = body;
+    let with_prefix = |mut command: FrontierCommitCommand| -> Result<FrontierCommitCommand> {
+        let mut next_payload: FrontierProjectionPayloadV1 =
+            serde_json::from_str(&command.candidate_projection.compressed_transcript)?;
+        next_payload
+            .summary
+            .durable_references
+            .clone_from(&payload.summary.durable_references);
+        let body = serde_json::to_string(&next_payload)?;
+        command.candidate_checkpoint.evidence.output_bytes = body.len();
+        command.candidate_checkpoint.evidence.output_units = body.len().div_ceil(4);
+        command.candidate_projection.compressed_transcript = body;
+        Ok(command)
+    };
+    next = with_prefix(next)?;
     assert!(matches!(
         store
             .compare_and_advance_session_frontier(next.clone())
             .await?,
         FrontierCommitOutcome::Advanced { .. }
     ));
+    let id = &next.candidate_projection.projection_id;
+    let pool = sqlx::SqlitePool::connect(&url).await?;
+    sqlx::query("UPDATE compaction_checkpoints SET source_sequence_start=1")
+        .execute(&pool)
+        .await?;
     let reopened = SqliteRuntimeStateStore::connect(&url).await?;
+    let successor = review_next(&next.candidate_projection);
+    let valid = with_prefix(successor.clone())?;
+    assert!(reopened
+        .get_frontier_checkpoint_by_projection_id(id)
+        .await
+        .is_err());
+    assert!(reopened
+        .compare_and_advance_session_frontier(valid.clone())
+        .await
+        .is_err());
+    assert_eq!(projection_and_checkpoint_counts(&url).await?, (1, 1));
+    sqlx::query("UPDATE compaction_checkpoints SET source_sequence_start=5")
+        .execute(&pool)
+        .await?;
+    assert!(matches!(
+        reopened
+            .compare_and_advance_session_frontier(successor)
+            .await?,
+        FrontierCommitOutcome::Rejected { .. }
+    ));
+    assert!(matches!(
+        reopened.compare_and_advance_session_frontier(valid).await?,
+        FrontierCommitOutcome::Advanced { .. }
+    ));
+    // The projection row now holds the successor. Historical checkpoint lookup
+    // must still resolve the migration by its original projection ID.
     assert!(
         reopened
-            .get_frontier_checkpoint_by_projection_id(&next.candidate_projection.projection_id)
+            .get_frontier_checkpoint_by_projection_id(id)
             .await?
             == Some(next.candidate_checkpoint)
     );
+    let (empty, _) = seeded_store("forged-prefix").await?;
+    assert!(matches!(
+        empty
+            .compare_and_advance_session_frontier(with_prefix(review_initial())?)
+            .await?,
+        FrontierCommitOutcome::Rejected { .. }
+    ));
     Ok(())
 }

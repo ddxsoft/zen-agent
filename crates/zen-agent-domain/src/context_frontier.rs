@@ -448,6 +448,13 @@ impl FrontierProjectionPayloadV1 {
                 key != "semantic_fold_summary.v1",
                 "invalid frontier index section"
             );
+            if key == "legacy_projection_baseline" {
+                anyhow::ensure!(
+                    section == FrontierFactSection::DurableReferences
+                        && fact.source_range.start == record.source_first_sequence_no,
+                    "invalid legacy prefix"
+                );
+            }
             if key == "runtime_history" {
                 let range = fact.source_range;
                 anyhow::ensure!(
@@ -492,6 +499,13 @@ impl FrontierProjectionPayloadV1 {
         format!("quoted.constraints.userpromptsubmitted.{digest:x}")
     }
 
+    pub fn legacy_prefix(&self) -> Option<&FrontierFact> {
+        self.summary
+            .durable_references
+            .iter()
+            .find(|fact| fact.stable_key == "legacy_projection_baseline")
+    }
+
     pub fn validate_checkpoint(
         record: &crate::SessionContextProjectionRecord,
         checkpoint: &crate::CompactionCheckpointRecord,
@@ -499,6 +513,12 @@ impl FrontierProjectionPayloadV1 {
         checkpoint.validate()?;
         let e = &checkpoint.evidence;
         let payload = Self::decode_record(record)?;
+        if let Some(prefix) = payload.legacy_prefix() {
+            anyhow::ensure!(
+                prefix.source_range.end < e.source_sequence_start,
+                "legacy prefix overlaps deterministic checkpoint"
+            );
+        }
         if let Some(index) = payload
             .summary
             .durable_references

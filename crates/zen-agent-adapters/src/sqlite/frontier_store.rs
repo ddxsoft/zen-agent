@@ -451,10 +451,14 @@ fn validate_coverage(
     {
         return Err(FrontierCommitRejectionReason::CheckpointDeltaMismatch);
     }
+    let payload = FrontierProjectionPayloadV1::decode_record(candidate)
+        .map_err(|_| FrontierCommitRejectionReason::CoverageMismatch)?;
     if let Some(previous) =
         current.filter(|v| v.record.compression_reason != "deterministic_frontier_v1")
     {
-        let prefix = legacy_prefix(candidate, expected_delta_start)
+        let prefix = payload
+            .legacy_prefix()
+            .filter(|fact| fact.source_range.end == previous_frontier)
             .ok_or(FrontierCommitRejectionReason::CoverageMismatch)?;
         // The fold normalizes legacy line endings, trimming each line. Do
         // not let a stale plan silently substitute a different legacy body.
@@ -467,6 +471,12 @@ fn validate_coverage(
             .collect::<Vec<_>>()
             .join(" ");
         if prefix.value != original {
+            return Err(FrontierCommitRejectionReason::CoverageMismatch);
+        }
+    } else if let Some(previous) = current {
+        let previous_payload = FrontierProjectionPayloadV1::decode_record(&previous.record)
+            .map_err(|_| FrontierCommitRejectionReason::CoverageMismatch)?;
+        if previous_payload.legacy_prefix() != payload.legacy_prefix() {
             return Err(FrontierCommitRejectionReason::CoverageMismatch);
         }
     }
@@ -673,18 +683,6 @@ async fn insert_repair_evidence(
     Ok(())
 }
 
-fn legacy_prefix(
-    record: &zen_agent_domain::SessionContextProjectionRecord,
-    delta_start: i64,
-) -> Option<zen_agent_domain::FrontierFact> {
-    let payload = FrontierProjectionPayloadV1::decode_record(record).ok()?;
-    payload.summary.durable_references.into_iter().find(|fact| {
-        fact.stable_key == "legacy_projection_baseline"
-            && fact.source_range.start == record.source_first_sequence_no
-            && fact.source_range.end == delta_start - 1
-    })
-}
-
 async fn load_checkpoint(
     connection: &mut sqlx::SqliteConnection,
     projection_id: &SessionContextProjectionId,
@@ -725,31 +723,35 @@ async fn load_checkpoint(
             .bind(e.source_sequence_end)
             .fetch_optional(&mut *connection)
             .await?;
-            // The sole non-initial base without a deterministic predecessor
-            // is an exact migrated legacy prefix recorded inside this V1.
-            if prior.is_none() && e.source_sequence_start != 1 {
-                let fetched;
-                let record = if let Some(current) = current {
-                    current
-                } else {
-                    let row = sqlx::query(
-                        "SELECT * FROM session_context_projections WHERE projection_id = ?1",
-                    )
-                    .bind(projection_id.0.to_string())
-                    .fetch_optional(&mut *connection)
-                    .await?
+            // Historical checkpoints outlive their projection rows. Never
+            // substitute another projection when looking up a historical ID.
+            let fetched;
+            let record = if current.is_some() {
+                current
+            } else {
+                fetched = sqlx::query(
+                    "SELECT * FROM session_context_projections WHERE projection_id = ?1",
+                )
+                .bind(projection_id.0.to_string())
+                .fetch_optional(&mut *connection)
+                .await?
+                .map(super::context_projection_store::map_projection_envelope_row)
+                .transpose()
+                .context(zen_agent_ports::UnreadableSessionProjection)?
+                .map(zen_agent_domain::SessionContextProjectionRecord::from);
+                fetched.as_ref()
+            };
+            if let Some(record) = record {
+                let payload = FrontierProjectionPayloadV1::decode_record(record)
                     .context(zen_agent_ports::UnreadableSessionProjection)?;
-                    fetched = super::context_projection_store::map_projection_envelope_row(row)
-                        .context(zen_agent_ports::UnreadableSessionProjection)?
-                        .into();
-                    &fetched
-                };
-                if legacy_prefix(record, e.source_sequence_start).is_none() {
+                let prefix_end = payload
+                    .legacy_prefix()
+                    .map_or(0, |fact| fact.source_range.end);
+                if prefix_end >= e.source_sequence_start
+                    || prior.unwrap_or(prefix_end) != e.source_sequence_start - 1
+                {
                     anyhow::bail!(zen_agent_ports::UnreadableSessionProjection);
                 }
-            }
-            if prior.is_some_and(|end| end != e.source_sequence_start - 1) {
-                anyhow::bail!(zen_agent_ports::UnreadableSessionProjection);
             }
             Ok(Some(checkpoint))
         }
