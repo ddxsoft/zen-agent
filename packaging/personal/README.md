@@ -61,6 +61,7 @@ python3 packaging/personal/init-personal-workspace.py --root-dir .
 ```bash
 python3 packaging/personal/build-release-bundle.py \
   --bin-dir target/release \
-  --out-dir dist \
-  --version 0.25.0
+  --out-dir dist
 ```
+
+默认版本为 `0.36.0`。使用同一标签构建三个二进制文件，打包时沿用脚本默认值，归档名为 `zen-personal-0.36.0-<os>-<arch>` 加对应扩展名。

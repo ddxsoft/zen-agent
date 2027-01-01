@@ -1,6 +1,10 @@
 # Zen Agent 操作指南
 
-当前源码版本为 `0.34.0`。服务端和客户端应从同一提交构建。个人版现支持 Docker 隔离的 stdio MCP 写工具（需配置可写子目录并运行 `zen mcp check <server_id>`）、默认 TLS 与 Origin 绑定的远端 `http`/`sse` MCP 写工具（严格 `Once`-only 审批）、Local Web Workbench 同源静态托管与受控 MCP 运维（`zen workbench open`），以及子智能体 `native.agent.wait` 的 `all_terminal` 终态等待模式。[v0.34.0 发布收尾](2026-12-30-zen-agent-v0.34.0-release-closure.md) · [stdio MCP 写治理](../superpowers/specs/2026-12-23-v0.32.0-mcp-stdio-write-governance-design.md) · [远端 MCP 写治理](../superpowers/specs/2026-12-27-v0.34.0-remote-mcp-write-governance-and-workbench-controls-design.md)
+当前源码版本为 `0.36.0`。请从同一标签构建服务端、CLI 和 ACP。参见 [v0.36.0 发布记录](2027-01-01-zen-agent-v0.36.0-release-closure.md) 与[上下文验收记录](v0.36.0-context-acceptance.md)。
+
+个人版 Workbench 在 `features.session_context_read` 为 `true` 时，可通过经认证的 `GET /api/workbench/v1/sessions/{id}/context` 读取最近一次请求的脱敏统计。没有可靠数据时按未知处理，不沿用上一次成功值。设置环境变量 `ZEN_AGENT_DISABLE_WORKBENCH_SESSION_CONTEXT` 并重启个人版服务即可关闭该入口。团队版不提供此接口。
+
+个人版还支持 Docker 隔离的 stdio MCP 写工具（需配置可写子目录并运行 `zen mcp check <server_id>`）、默认 TLS 与 Origin 绑定的远端 `http`/`sse` MCP 写工具（严格 `Once`-only 审批）、Local Web Workbench 同源静态托管与受控 MCP 运维（`zen workbench open`），以及子智能体 `native.agent.wait` 的 `all_terminal` 终态等待模式。[v0.34.0 发布收尾](2026-12-30-zen-agent-v0.34.0-release-closure.md) · [stdio MCP 写治理](../superpowers/specs/2026-12-23-v0.32.0-mcp-stdio-write-governance-design.md) · [远端 MCP 写治理](../superpowers/specs/2026-12-27-v0.34.0-remote-mcp-write-governance-and-workbench-controls-design.md)
 
 写工具的 Linux 工作负载包（含清单和依赖）须在 1 MiB 以内。若检查返回 `mcp.stdio.snapshot_too_large`，请移除调试符号及无关文件，更新清单中的文件摘要后重试。该限制独立于单次工具调用的输入输出额度。
 

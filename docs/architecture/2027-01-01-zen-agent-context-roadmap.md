@@ -79,4 +79,4 @@ $env:RUST_MIN_STACK = '33554432'
 
 - [x] **v0.34.1**　六项审评问题完成代码整改，保留公开数据格式、版本和制品身份，交付 `docs/operations/v0.34.1-context-acceptance.md`。
 - [x] **v0.35.0**　统一请求预算、工具子集、有界重规划与惰性裁剪通过代码验收。保留现有校准放量策略，真实估算精度待授权样本验证。见[验收记录](../operations/v0.35.0-context-acceptance.md)。
-- [x] **v0.36.0**　长会话对照、原子恢复、脱敏检查及独立 Workbench 客户端通过代码验收。两仓契约从 54 条路径、62 个操作增至 55 条路径、63 个操作。测试边界、Windows 格式检查例外及本地提交见[验收记录](../operations/v0.36.0-context-acceptance.md)。尚未发布。
+- [x] **v0.36.0**　长会话对照、原子恢复、脱敏检查及独立 Workbench 客户端通过代码验收。两仓契约从 54 条路径、62 个操作增至 55 条路径、63 个操作。测试边界、Windows 格式检查例外及本地提交见[验收记录](../operations/v0.36.0-context-acceptance.md)。三个阶段随 v0.36.0 统一发行，见[发布记录](../operations/2027-01-01-zen-agent-v0.36.0-release-closure.md)。
