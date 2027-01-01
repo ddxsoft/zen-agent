@@ -116,6 +116,14 @@ impl DeterministicFoldSummaryV1 {
             let mut previous_key: Option<&str> = None;
             for fact in section {
                 fact.validate()?;
+                // Old V1 summaries omit this reminder. When present, accept
+                // only the derived text and current source span in risks.
+                if fact.stable_key == Self::REVIEW
+                    && (!std::ptr::eq(section, self.errors_and_risks.as_slice())
+                        || self.constraint_review().as_ref() != Some(fact))
+                {
+                    return Err(FrontierContractError::InvalidFact);
+                }
                 if previous_key.is_some_and(|previous| previous >= fact.stable_key.as_str()) {
                     return Err(FrontierContractError::InvalidFact);
                 }
@@ -160,6 +168,37 @@ impl DeterministicFoldSummaryV1 {
             .chain(&self.errors_and_risks)
             .map(|fact| fact.stable_key.as_str())
             .collect()
+    }
+
+    const REVIEW: &'static str = "derived.constraint_review.v1";
+
+    fn constraint_review(&self) -> Option<FrontierFact> {
+        if self.possible_constraint_conflicts().is_empty() {
+            return None;
+        }
+        Some(FrontierFact {
+            stable_key: Self::REVIEW.to_owned(),
+            value: "If user constraints conflict, ask for clarification before acting.".to_owned(),
+            source_range: SourceSequenceRange {
+                start: self
+                    .user_constraints()
+                    .map(|f| f.source_range.start)
+                    .min()?,
+                end: self.user_constraints().map(|f| f.source_range.end).max()?,
+            },
+        })
+    }
+
+    /// Refresh only after applying corrections. A conditional reminder uses
+    /// the normal projection budget and carries no authority to change rules.
+    pub fn refresh_constraint_review(&mut self) {
+        self.errors_and_risks
+            .retain(|f| f.stable_key != Self::REVIEW);
+        if let Some(review) = self.constraint_review() {
+            self.errors_and_risks.push(review);
+            self.errors_and_risks
+                .sort_by(|a, b| a.stable_key.cmp(&b.stable_key));
+        }
     }
 
     pub fn user_constraints(&self) -> impl Iterator<Item = &FrontierFact> {

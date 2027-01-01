@@ -476,6 +476,7 @@ fn merge_summaries(
         }
         section_mut(&mut output, section).extend(facts.into_values());
     }
+    output.refresh_constraint_review();
     output
 }
 

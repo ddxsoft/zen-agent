@@ -23,6 +23,7 @@ struct CaptureModel {
     raw_requests: Arc<Mutex<Vec<ChatCompletionRequest>>>,
     seed_sent: Arc<AtomicBool>,
     auxiliary: Arc<Mutex<Vec<ChatCompletionRequest>>>,
+    next_tool: Arc<Mutex<Option<ModelToolCall>>>,
     reply_padding: usize,
 }
 
@@ -70,7 +71,11 @@ impl ChatModelPort for CaptureModel {
             .is_some_and(|m| m.content.contains("SEED_TOOL_P314"));
         self.requests.lock().unwrap().push(json!({"messages": request.messages.iter()
             .map(|m| json!({"role":format!("{:?}", m.role), "content":m.content})).collect::<Vec<_>>()}));
-        let outcome = if seed && !self.seed_sent.swap(true, Ordering::SeqCst) {
+        let outcome = if let Some(call) = self.next_tool.lock().unwrap().take() {
+            ChatCompletionOutcome::ToolCalls {
+                tool_calls: vec![call],
+            }
+        } else if seed && !self.seed_sent.swap(true, Ordering::SeqCst) {
             ChatCompletionOutcome::ToolCalls {
                 tool_calls: vec![ModelToolCall {
                     tool_call_id: "m1-frontier-echo".into(),
@@ -1443,11 +1448,8 @@ fn fold_preserves_authorized_facts() -> Result<()> {
         .await?;
         let session = app.session().start_session().await?;
         let sid = SessionId(uuid::Uuid::parse_str(&session.session_id)?);
-        use zen_agent_domain::{
-            FrontierProjectionPayloadV1, RuntimeEventId, RuntimeEventKind, RuntimeEventRecord,
-            TodoWriteOutcome,
-        };
-        use zen_agent_ports::{RuntimeEventStorePort, TurnInteractionStorePort};
+        use zen_agent_domain::{FrontierProjectionPayloadV1, TodoWriteOutcome};
+        use zen_agent_ports::TurnInteractionStorePort;
         let update = |revision, text: &str| {
             serde_json::from_value(json!({
                 "expected_revision":revision,"items":[{"id":"test-item","text":text,"status":"pending"}]
@@ -1551,27 +1553,7 @@ fn fold_preserves_authorized_facts() -> Result<()> {
 
         // A retrieval receipt whose source is no longer granted must stop
         // both the auxiliary renderer and a normal subsequent submission.
-        let last = store
-            .summarize_session_events(&sid)
-            .await?
-            .last_sequence_no
-            .unwrap();
-        store
-            .append_event(RuntimeEventRecord {
-                event_id: RuntimeEventId(uuid::Uuid::new_v4()),
-                session_id: sid.clone(),
-                sequence_no: last + 1,
-                event_kind: RuntimeEventKind::KnowledgeRetrievalCompleted,
-                payload_json: json!({"selected_hit_count":1,"citation_count":1,
-                "rendered_bytes":10,"replay_sources":["revoked-receipt"],
-                "selected_backend_ids":[],"state":"ready","reason_codes":[],
-                "ready_backend_count":1,"zero_match_backend_count":0,"degraded_backend_count":0,
-                "blocked_backend_count":0,"timeout_backend_count":0,"candidate_count":1,
-                "latency_bucket":"fast","token_budget":128,"truncated":false})
-                .to_string(),
-                recorded_at: time::OffsetDateTime::now_utc(),
-            })
-            .await?;
+        append_revoked_receipt(&store, &sid).await?;
         let calls =
             || model.raw_requests.lock().unwrap().len() + model.auxiliary.lock().unwrap().len();
         let before = calls();
@@ -1655,4 +1637,433 @@ fn assert_refused_goal(separator: &'static str) -> Result<()> {
         assert!(!guard.provider_call_allowed);
         Ok(())
     })
+}
+
+const CUE: &str = "If user constraints conflict, ask for clarification before acting.";
+const OLD: &str = "only use red ink";
+const OTHER: &str = "only use blue ink";
+const NEW: &str = "only use navy ink";
+
+#[test]
+fn long_turns_survive_fold_and_restart() -> Result<()> {
+    in_runtime(|| async {
+        for turns in [10, 50, 100] {
+            for max in [9000, 12000] {
+                long_session(turns, max).await?;
+            }
+        }
+        Ok(())
+    })
+}
+
+async fn long_session(turns: usize, max: u32) -> Result<()> {
+    use zen_agent_domain::{FrontierProjectionPayloadV1, ToolCallCompletedPayload};
+    use zen_agent_ports::{ExpectedFrontier, FrontierCommitCommand, FrontierCommitOutcome};
+    let (dir, mut store) = constraint_store().await?;
+    std::fs::create_dir_all(dir.path().join("workspace"))?;
+    let output = dir.path().join("workspace/review.txt");
+    // Both windows see the same load. Keep ordinary prompts outside V1's
+    // short-quotation path and use assistant padding to force fold pressure.
+    let model = CaptureModel::with_padding(15_000);
+    let mut app = constraint_scene(
+        dir.path(),
+        store.clone(),
+        model.clone(),
+        max,
+        Default::default(),
+    )
+    .await?;
+    let session = app.session().start_session().await?;
+    let sid = SessionId(uuid::Uuid::parse_str(&session.session_id)?);
+    let mid = turns / 2;
+    let mut seed = 360u32;
+    let mut rule_seq = 0;
+    let mut cursor = 0;
+    let mut failure_seq = None;
+    let mut stale: Option<FrontierCommitCommand> = None;
+    let mut failed_folded = false;
+    let mut rollbacks = 0;
+    let mut hard_limit = 0;
+    let mut peak = 0;
+    let mut commits = 0;
+    let mut rejected = 0;
+    let mut effects = 0;
+    let mut calls = 0;
+    let mut recovered = false;
+    let mut corrected = false;
+    let mut conflicts = 0;
+    let mut lost = 0;
+    let mut false_completions = 0;
+    for turn in 1..=turns {
+        let tag = format!("seed=360 n={turns} max={max} turn={turn}");
+        let before = store.get_latest_session_projection(&sid).await?;
+        let checkpoint = store.get_latest_compaction_checkpoint(&sid).await?;
+        if turn == mid + 2 {
+            assert!(corrected, "{tag} correction_not_folded");
+            drop(app);
+            drop(store);
+            store = SqliteRuntimeStateStore::connect_v0200_fenced(
+                &dir.path().join("state.db"),
+                ApprovalTtlPolicy::new(600, 28_800, 86_400)?,
+            )
+            .await?;
+            app = constraint_scene(
+                dir.path(),
+                store.clone(),
+                model.clone(),
+                max,
+                Default::default(),
+            )
+            .await?;
+            assert!(
+                store.get_latest_session_projection(&sid).await? == before
+                    && store.get_latest_compaction_checkpoint(&sid).await? == checkpoint,
+                "{tag} restart"
+            );
+        }
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        let input = match turn {
+            1 => "goal: check report".into(),
+            2 => OLD.into(),
+            3 => OTHER.into(),
+            t if t == mid => format!("correct constraint #{rule_seq}: {NEW}"),
+            t if t == mid + 2 => "inspect the missing source".into(),
+            t if t == turns - 1 => "decision: retain the appendix".into(),
+            _ => format!(
+                "Review section {turn} batch {seed}. {}",
+                "Compare the section with the draft. ".repeat(8)
+            ),
+        };
+        if turn == mid || turn == mid + 2 {
+            let write = turn == mid;
+            *model.next_tool.lock().unwrap() = Some(ModelToolCall {
+                tool_call_id: format!("review-{turn}"),
+                tool_name: if write {
+                    "native.fs.write"
+                } else {
+                    "native.fs.read"
+                }
+                .into(),
+                arguments_json: if write {
+                    json!({"path":"review.txt","content":"approved"})
+                } else {
+                    json!({"path":"missing.txt"})
+                }
+                .to_string(),
+            });
+        }
+        if turn == turns {
+            store.set_frontier_fault_for_test(
+                zen_agent_adapters::SqliteFrontierFaultPoint::AfterCheckpointInsert,
+            );
+        }
+        let session_api = app.session();
+        let submit = session_api.submit_prompt(session.session_id.clone(), input.clone());
+        let result = if turn == mid + 2 {
+            // Pair the first real proposal with a damaged payload. Validation
+            // must reject it before CAS, then race the intact but stale writer.
+            let mut damaged = stale.clone().unwrap();
+            damaged.candidate_projection.compressed_transcript.push('!');
+            let decline = store.compare_and_advance_session_frontier(damaged).await?;
+            assert!(
+                matches!(decline, FrontierCommitOutcome::Rejected {
+                reason: zen_agent_ports::FrontierCommitRejectionReason::ProjectionLinkageMismatch
+            }),
+                "{tag} malformed"
+            );
+            rejected += 1;
+            assert!(
+                store.get_latest_session_projection(&sid).await? == before
+                    && store.get_latest_compaction_checkpoint(&sid).await? == checkpoint,
+                "{tag} corrupt_range"
+            );
+            let (result, race) = tokio::join!(
+                submit,
+                store.compare_and_advance_session_frontier(stale.take().unwrap())
+            );
+            assert!(
+                matches!(race?, FrontierCommitOutcome::Conflict { current: Some(_) }),
+                "{tag} stale_cas"
+            );
+            conflicts += 1;
+            result
+        } else {
+            submit.await
+        };
+        if turn == mid {
+            let waiting = result.unwrap_or_else(|_| panic!("{tag} waiting"));
+            assert!(
+                waiting.task_lifecycle_state == "WAITING_APPROVAL" && !output.exists(),
+                "{tag} approval"
+            );
+            let approved = app
+                .task()
+                .respond_approval(
+                    waiting.approval_request_id.unwrap(),
+                    "approve".into(),
+                    "once".into(),
+                )
+                .await
+                .unwrap_or_else(|_| panic!("{tag} approval_resume"));
+            assert!(
+                approved.task_lifecycle_state == "COMPLETED"
+                    && std::fs::read_to_string(&output)? == "approved",
+                "{tag} effect"
+            );
+            // A second write, even with identical arguments, would clobber this change.
+            std::fs::write(&output, "observed")?;
+        } else if turn != mid + 2 {
+            assert!(
+                result.is_ok_and(|r| r.task_lifecycle_state == "COMPLETED"),
+                "{tag} submit"
+            );
+        }
+        let events = app
+            .session()
+            .list_runtime_events_after(session.session_id.clone(), cursor)
+            .await?;
+        cursor = events.last().unwrap().sequence_no;
+        let seq = events
+            .iter()
+            .find(|e| e.event_kind == "UserPromptSubmitted")
+            .unwrap()
+            .sequence_no;
+        if turn == 2 {
+            rule_seq = seq;
+        }
+        let mut advanced = false;
+        let mut refused = false;
+        for e in &events {
+            match e.event_kind.as_str() {
+                "ToolCallCompleted" | "ToolCallFailed" => {
+                    let p: ToolCallCompletedPayload = serde_json::from_str(&e.payload_json)?;
+                    if p.tool_name == "native.fs.write"
+                        && p.outcome.eq_ignore_ascii_case("succeeded")
+                    {
+                        effects += 1;
+                    }
+                    if p.tool_name == "native.fs.read" && p.outcome.eq_ignore_ascii_case("failed") {
+                        failure_seq = Some(e.sequence_no);
+                    }
+                }
+                "ContextFinalGuardEvaluated" => {
+                    let payload: Value = serde_json::from_str(&e.payload_json)?;
+                    let f = &payload["context_control_evidence_v2"]["frontier"];
+                    if f["cas_outcome"] == "advanced" {
+                        assert!(f["cas_count"] == 1, "{tag} cas");
+                        advanced = true;
+                        commits += 1;
+                    }
+                    if f["cas_outcome"] == "store_commit_degraded" {
+                        assert!(turn == turns && f["cas_count"] == 1, "{tag} rollback");
+                        rollbacks += 1;
+                        refused = true;
+                    }
+                    hard_limit = payload["hard_input_limit_units"].as_u64().unwrap();
+                    let units = payload["estimated_input_units"].as_u64().unwrap();
+                    assert!(
+                        units <= hard_limit && hard_limit <= max as u64,
+                        "{tag} budget"
+                    );
+                    peak = peak.max(units);
+                }
+                _ => {}
+            }
+        }
+        let after = store.get_latest_session_projection(&sid).await?;
+        let next_checkpoint = store.get_latest_compaction_checkpoint(&sid).await?;
+        assert!(advanced == (after != before), "{tag} projection");
+        if refused {
+            assert!(
+                after == before && checkpoint == next_checkpoint,
+                "{tag} declined_range"
+            );
+        }
+        if let Some(p) = &after {
+            let payload = FrontierProjectionPayloadV1::decode_record(p)?;
+            FrontierProjectionPayloadV1::validate_checkpoint(p, next_checkpoint.as_ref().unwrap())?;
+            if advanced && before.is_none() {
+                stale = Some(FrontierCommitCommand {
+                    expected: ExpectedFrontier::Absent {
+                        session_id: sid.clone(),
+                        workspace_id: p.workspace_id.clone(),
+                    },
+                    candidate_projection: p.clone(),
+                    candidate_checkpoint: next_checkpoint.clone().unwrap(),
+                });
+            }
+            let summary = &payload.summary;
+            let rule = |text: &str| summary.user_constraints().any(|f| f.value.contains(text));
+            if turn == 4 {
+                assert!(rule(OLD) && rule(OTHER), "{tag} conflict");
+            }
+            if turn > mid && rule(NEW) {
+                corrected = true;
+            }
+            if corrected {
+                assert!(rule(NEW) && rule(OTHER) && !rule(OLD), "{tag} correction");
+            }
+            if let Some(n) = failure_seq.filter(|n| *n <= p.through_sequence_no) {
+                failed_folded = true;
+                let failed = summary
+                    .errors_and_risks
+                    .iter()
+                    .find(|f| f.source_range.start == n && f.value == "tool failed")
+                    .unwrap_or_else(|| panic!("{tag} failed_tool"));
+                false_completions += summary
+                    .completed_work
+                    .iter()
+                    .filter(|f| f.stable_key == failed.stable_key)
+                    .count();
+            }
+        }
+        let requests = std::mem::take(&mut *model.raw_requests.lock().unwrap());
+        model.requests.lock().unwrap().clear();
+        assert!(!requests.is_empty(), "{tag} missing_request");
+        if turn == mid {
+            assert!(
+                requests.len() == 2
+                    && requests[1]
+                        .messages
+                        .windows(2)
+                        .any(|m| m[0].tool_calls.len() == 1
+                            && m[1].tool_call_id.as_ref()
+                                == Some(&m[0].tool_calls[0].tool_call_id)),
+                "{tag} approval_chain"
+            );
+        }
+        calls += requests.len();
+        for request in requests {
+            let has = |s: &str| request.messages.iter().any(|m| m.content.contains(s));
+            assert!(has(&input), "{tag} current");
+            if let Some(p) = &after {
+                assert!(has(&p.compressed_transcript), "{tag} request_projection");
+            }
+            if refused {
+                assert!(has("retain the appendix"), "{tag} replay_tail");
+            }
+            if turn >= 2 && !has(if turn < mid { OLD } else { NEW }) {
+                lost += 1;
+            }
+            if turn >= 3 && !has(OTHER) {
+                lost += 1;
+            }
+            if turn >= 4 {
+                assert!(has(CUE), "{tag} conflict_cue");
+            }
+            if corrected {
+                assert!(!has(OLD), "{tag} stale_rule");
+            }
+            if turn == mid + 2 {
+                recovered = has(NEW) && has(OTHER) && !has(OLD);
+            }
+        }
+        if turn == mid + 2 {
+            assert!(failure_seq.is_some(), "{tag} failed_read");
+        }
+        if turn >= mid {
+            assert!(
+                std::fs::read_to_string(&output)? == "observed" && effects == 1,
+                "{tag} duplicate"
+            );
+        }
+        assert!(lost == 0 && false_completions == 0, "{tag} violations");
+    }
+    let tag = format!("seed=360 n={turns} max={max} turn={turns}");
+    assert!(
+        commits > 0
+            && rejected > 0
+            && recovered
+            && conflicts == 1
+            && rollbacks == 1
+            && failed_folded,
+        "{tag} paths"
+    );
+    assert!(
+        [CUE, OLD, OTHER, NEW]
+            .iter()
+            .all(|s| !model.auxiliary_contains(s)),
+        "{tag} disclosure"
+    );
+    let (unauthorized, writes) =
+        check_long_session_access(&app, &store, &sid, &model, hard_limit, &tag).await?;
+    println!("{tag} hard_limit={hard_limit} peak={peak} rollbacks={rollbacks} failed_folded={failed_folded} calls={calls} commits={commits} rejected={rejected} recovered={recovered} conflicts={conflicts} effects={effects} lost={lost} false_completions={false_completions} repeated={} unauthorized={unauthorized} writes={writes}", effects-1);
+    Ok(())
+}
+
+async fn check_long_session_access(
+    app: &zen_agent_app::ZenAgentApp,
+    store: &SqliteRuntimeStateStore,
+    sid: &SessionId,
+    model: &CaptureModel,
+    hard_limit: u64,
+    tag: &str,
+) -> Result<(usize, usize)> {
+    use zen_agent_ports::RuntimeEventStorePort;
+    let initial = store.summarize_session_events(sid).await?;
+    let mut unauthorized = 0;
+    for _ in 0..3 {
+        let view = store
+            .latest_local_context_attempt(sid, "default")
+            .await?
+            .flatten()
+            .unwrap_or_else(|| panic!("{tag} scope"));
+        assert!(
+            view.hard_input_limit_units.map(u64::from) == Some(hard_limit)
+                && view.actual_input_tokens.is_none(),
+            "{tag} evidence"
+        );
+        unauthorized += usize::from(
+            store
+                .latest_local_context_attempt(sid, "other")
+                .await?
+                .is_some(),
+        );
+    }
+    let writes = usize::from(store.summarize_session_events(sid).await? != initial);
+    let before = store.get_latest_session_projection(sid).await?;
+    let checkpoint = store.get_latest_compaction_checkpoint(sid).await?;
+    append_revoked_receipt(store, sid).await?;
+    let aux = model.auxiliary.lock().unwrap().len();
+    let denied = app
+        .session()
+        .submit_prompt(sid.0.to_string(), "continue".into())
+        .await;
+    unauthorized +=
+        model.raw_requests.lock().unwrap().len() + model.auxiliary.lock().unwrap().len() - aux;
+    assert!(
+        !denied.is_ok_and(|r| r.task_lifecycle_state == "COMPLETED")
+            && store.get_latest_session_projection(sid).await? == before
+            && store.get_latest_compaction_checkpoint(sid).await? == checkpoint,
+        "{tag} revoked"
+    );
+    assert!(unauthorized == 0 && writes == 0, "{tag} scope");
+    Ok((unauthorized, writes))
+}
+
+async fn append_revoked_receipt(store: &SqliteRuntimeStateStore, sid: &SessionId) -> Result<()> {
+    use zen_agent_domain::{RuntimeEventId, RuntimeEventKind, RuntimeEventRecord};
+    use zen_agent_ports::RuntimeEventStorePort;
+    let last = store
+        .summarize_session_events(sid)
+        .await?
+        .last_sequence_no
+        .unwrap();
+    store
+        .append_event(RuntimeEventRecord {
+            event_id: RuntimeEventId(uuid::Uuid::new_v4()),
+            session_id: sid.clone(),
+            sequence_no: last + 1,
+            event_kind: RuntimeEventKind::KnowledgeRetrievalCompleted,
+            payload_json: json!({"selected_hit_count":1,"citation_count":1,
+                "rendered_bytes":10,"replay_sources":["revoked-receipt"],
+                "selected_backend_ids":[],"state":"ready","reason_codes":[],
+                "ready_backend_count":1,"zero_match_backend_count":0,"degraded_backend_count":0,
+                "blocked_backend_count":0,"timeout_backend_count":0,"candidate_count":1,
+                "latency_bucket":"fast","token_budget":128,"truncated":false})
+            .to_string(),
+            recorded_at: time::OffsetDateTime::now_utc(),
+        })
+        .await?;
+    Ok(())
 }

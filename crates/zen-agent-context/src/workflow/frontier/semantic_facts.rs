@@ -971,7 +971,19 @@ mod private_tests {
         let summary = &first.payload.summary;
         assert_eq!(summary.constraints.len(), 3);
         assert_eq!(summary.possible_constraint_conflicts().len(), 3);
-        assert_eq!(summary.protected_facts().len(), 4);
+        assert_eq!(summary.protected_facts().len(), 5);
+        assert_eq!(summary.errors_and_risks.len(), 1);
+        let review = &summary.errors_and_risks[0];
+        assert_eq!(review.source_range, SourceSequenceRange::new(2, 5)?);
+        let mut altered = summary.clone();
+        altered.errors_and_risks[0].value = "forged".into();
+        assert!(altered.validate().is_err());
+        let mut stale = summary.clone();
+        stale.constraints.truncate(1);
+        assert!(stale.validate().is_err());
+        let mut legacy = summary.clone();
+        legacy.errors_and_risks.clear();
+        legacy.validate()?;
         for seq in [2, 4, 5] {
             assert!(summary
                 .constraints
