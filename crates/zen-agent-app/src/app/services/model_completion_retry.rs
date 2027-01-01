@@ -553,27 +553,34 @@ impl ModelCompletionReliabilityService {
                                     )
                                     .await?;
                             }
-                            Some((exhausted, over_limit, None))
+                            (exhausted, over_limit, None)
                         }
                         Some(ProviderAttemptPreparationError::FinalGuard {
                             state,
                             reason,
                             measured,
-                        }) => Some((*state, *reason, measured.as_deref())),
-                        Some(ProviderAttemptPreparationError::Envelope) => Some((
+                        }) => (*state, *reason, measured.as_deref()),
+                        Some(ProviderAttemptPreparationError::Envelope) => (
                             exhausted,
                             FinalGuardReason::EnvelopeInvalid.canonical_name(),
                             None,
-                        )),
+                        ),
                         Some(
                             ProviderAttemptPreparationError::RequiredKnowledgeOverBudget
                             | ProviderAttemptPreparationError::Planning(
                                 zen_agent_domain::ContextPlanningError::CriticalInputExceedsBudget { .. },
                             ),
-                        ) => Some((exhausted, over_limit, None)),
-                        _ => None,
+                        ) => (exhausted, over_limit, None),
+                        // An allocated attempt must supersede an earlier success.
+                        // No guard decision or model dispatch occurred here.
+                        _ => (
+                            exhausted,
+                            FinalGuardReason::PipelineIncompleteAtProviderBoundary.canonical_name(),
+                            None,
+                        ),
                     };
-                    if let Some((state, reason, measured)) = blocked_guard {
+                    {
+                        let (state, reason, measured) = blocked_guard;
                         let reduction = input.context_evidence_base.reduction;
                         let decision = measured.map(|value| value.guard);
                         let guard = ContextFinalGuardEvaluatedPayload {
@@ -1800,4 +1807,51 @@ impl ModelCompletionRetryOrchestrator {
             model_label: Some(route.model.clone()),
         })
     }
+}
+
+#[tokio::test]
+async fn review_guard_failure_supersedes_success_without_dispatch() -> Result<()> {
+    use std::sync::{Arc, Mutex};
+
+    #[derive(Clone, Default)]
+    struct Fault(Arc<Mutex<Option<ProviderAttemptPreparationError>>>);
+
+    #[async_trait]
+    impl zen_agent_ports::ChatModelPort for Fault {
+        async fn complete(&self, _: ChatCompletionRequest) -> Result<ChatCompletionResult> {
+            Ok(ChatCompletionResult {
+                outcome: ChatCompletionOutcome::FinalAssistantMessage {
+                    assistant_message: ModelMessage::assistant("ok"),
+                },
+            })
+        }
+
+        fn effective_output_limit(&self, _: Option<usize>, requested: Option<u32>) -> Result<Option<u32>> {
+            if let Some(error) = self.0.lock().unwrap().take() {
+                return Err(error.into());
+            }
+            Ok(requested)
+        }
+    }
+
+    // Inject typed failures at the first fallible operation inside preparation.
+    for error in [ProviderAttemptPreparationError::Render, ProviderAttemptPreparationError::Reduction] {
+        let model = Fault::default();
+        let app = crate::RuntimeTestBuilder::sqlite().build_app_with_chat_model(model.clone()).await?;
+        let id = app.session().start_session().await?.session_id;
+        app.session().submit_prompt(id.clone(), "first".into()).await?;
+        let kind = error.kind();
+        *model.0.lock().unwrap() = Some(error);
+        let result = app.session().submit_prompt(id.clone(), "second".into()).await;
+        assert!(result.err().is_some_and(|e| e.to_string().contains(kind)));
+        let events = app.session().list_runtime_events_after(id, 0).await?;
+        assert_eq!(events.iter().filter(|e| e.event_kind == "ModelCallStarted").count(), 1);
+        let guards: Vec<_> = events.iter().filter(|e| e.event_kind == "ContextFinalGuardEvaluated").collect();
+        assert_eq!(guards.len(), 2);
+        let g: serde_json::Value = serde_json::from_str(&guards[1].payload_json)?;
+        assert_eq!(g["context_control_evidence_v2"]["budget"]["final_guard_evaluation"], "not_evaluated");
+        assert_eq!(g["provider_call_allowed"], false);
+        assert_eq!(g["context_attempt_metrics_v1"]["locally_blocked"], true);
+    }
+    Ok(())
 }

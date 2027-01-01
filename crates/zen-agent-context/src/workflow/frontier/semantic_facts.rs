@@ -353,6 +353,55 @@ fn project_work_event(
     }))
 }
 
+#[derive(Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SafeGuard<'a> {
+    state: &'a str,
+    reason: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    estimated_input_units: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    hard_input_limit_units: Option<u32>,
+}
+
+/// Only exclude the canonical, single-event guard from user rule counts.
+#[doc(hidden)]
+pub fn is_verified_guard_fact(f: &zen_agent_domain::FrontierFact) -> bool {
+    if f.stable_key != "shareable.constraints.contextfinalguardevaluated"
+        || f.source_range.start != f.source_range.end
+        || f.source_range.start < 1
+    {
+        return false;
+    }
+    let Ok(g) = serde_json::from_str::<SafeGuard>(&f.value) else {
+        return false;
+    };
+    if serde_json::to_string(&g).ok().as_ref() != Some(&f.value) {
+        return false;
+    }
+    match (
+        g.state,
+        g.reason,
+        g.estimated_input_units,
+        g.hard_input_limit_units,
+    ) {
+        ("safe", "within_hard_limit", Some(n), Some(limit)) => limit > 0 && n <= limit,
+        ("continue_reduction", "reduction_still_available", Some(n), Some(limit))
+        | ("context_exhausted", "final_hard_limit_exceeded", Some(n), Some(limit)) => {
+            limit > 0 && n > limit
+        }
+        (
+            "context_exhausted",
+            "envelope_invalid"
+            | "pipeline_incomplete_at_provider_boundary"
+            | "final_hard_limit_exceeded",
+            None,
+            None,
+        ) => true,
+        _ => false,
+    }
+}
+
 fn project_event(
     event: &RuntimeEventRecord,
 ) -> Result<
@@ -632,15 +681,6 @@ fn project_event(
                     | "pipeline_incomplete_at_provider_boundary"
             ) {
                 return Ok(None);
-            }
-            #[derive(Serialize)]
-            struct SafeGuard<'a> {
-                state: &'a str,
-                reason: &'a str,
-                #[serde(skip_serializing_if = "Option::is_none")]
-                estimated_input_units: Option<u32>,
-                #[serde(skip_serializing_if = "Option::is_none")]
-                hard_input_limit_units: Option<u32>,
             }
             let evaluated =
                 payload.hard_input_limit_units > 0 && payload.reason != "envelope_invalid";

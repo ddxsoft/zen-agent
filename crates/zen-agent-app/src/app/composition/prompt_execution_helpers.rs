@@ -455,6 +455,7 @@ impl RuntimeArchitecture {
                 &session.session_id,
                 &snapshot.session_prompt_context,
                 &snapshot.messages,
+                Some(prompt_text),
                 resolved_policy,
             ));
         let applied_reduction = crate::session::reduction::reduce_submit_prompt_messages(

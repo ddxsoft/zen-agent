@@ -474,3 +474,240 @@ async fn evidence_distinguishes_unknown_from_zero() -> Result<()> {
 
     Ok(())
 }
+
+mod review {
+    use super::*;
+    use serde_json::{json, Value};
+    use std::sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    };
+    use zen_agent_domain::{
+        aggregate_context_attempts, latest_context_attempt, ContextAttemptEvent,
+    };
+
+    async fn fixture() -> Result<Value> {
+        let app = zen_agent_app::RuntimeTestBuilder::sqlite()
+            .build_app_with_chat_model(FallbackEvidenceModel)
+            .await?;
+        let session = app.session().start_session().await?.session_id;
+        app.session()
+            .submit_prompt(session.clone(), "must keep".into())
+            .await?;
+        let events = app.session().list_runtime_events_after(session, 0).await?;
+        Ok(serde_json::from_str(
+            &events
+                .iter()
+                .rev()
+                .find(|e| e.event_kind == "ContextFinalGuardEvaluated")
+                .unwrap()
+                .payload_json,
+        )?)
+    }
+
+    fn inspect(
+        start: &Value,
+        guard: &Value,
+        usage: &Value,
+    ) -> (
+        zen_agent_domain::ContextAttemptView,
+        zen_agent_domain::AttemptRollupReport,
+    ) {
+        let payloads = [start.to_string(), guard.to_string(), usage.to_string()];
+        let rows = [
+            "ModelCallStarted",
+            "ContextFinalGuardEvaluated",
+            "ProviderUsageRecorded",
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(i, kind)| ContextAttemptEvent {
+            session_id: "s",
+            sequence_no: i as i64 + 1,
+            kind,
+            payload_json: &payloads[i],
+        })
+        .collect::<Vec<_>>();
+        (
+            latest_context_attempt("s", &rows, true).unwrap(),
+            aggregate_context_attempts("w", rows.into_iter().map(|r| (r, true))),
+        )
+    }
+
+    #[tokio::test]
+    async fn review_attempt_modes_partition_samples() -> Result<()> {
+        let mut g = fixture().await?;
+        let group = |g: &Value| inspect(g, g, &Value::Null).1.groups.pop().unwrap().key;
+        let wire = "context_control_evidence_v2";
+        g[wire]["frontier"]["effective_mode"] = json!("legacy");
+        let legacy = group(&g);
+        g[wire]["frontier"]["effective_mode"] = json!("bounded");
+        let bounded = group(&g);
+        assert_ne!(legacy, bounded);
+        g[wire]["frontier"]["semantic_fold"] = json!({"evaluation":"evaluated","mode":"canary"});
+        g["context_attempt_metrics_v1"]["semantic_fold_evaluated"] = json!(true);
+        assert_ne!(bounded, group(&g));
+        g[wire]["frontier"]
+            .as_object_mut()
+            .unwrap()
+            .remove("semantic_fold");
+        assert_eq!(inspect(&g, &g, &Value::Null).1.unclassified_attempts, 1);
+        g[wire]["frontier"]["semantic_fold"] = json!({"evaluation":"evaluated"});
+        assert_eq!(inspect(&g, &g, &Value::Null).1.unclassified_attempts, 1);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn review_attempt_route_conflicts() -> Result<()> {
+        let mut g = fixture().await?;
+        let mut s = g.clone();
+        s["route_id"] = json!("different-route");
+        assert_eq!(inspect(&s, &g, &Value::Null).1.unclassified_attempts, 1);
+        g["route_id"] = s["route_id"].clone();
+        assert_eq!(inspect(&s, &g, &Value::Null).1.unclassified_attempts, 1);
+        assert!(inspect(&s, &g, &Value::Null).0.source_units.is_none());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn review_attempt_new_usage_requires_keys() -> Result<()> {
+        let mut g = fixture().await?;
+        let u = json!({"task_id":g["task_id"],"invocation_id":g["attempt_id"],"provider":g["provider"],"model":g["model"],"input_tokens":0});
+        let mut keyed = u.clone();
+        keyed["model_call_id"] = g["model_call_id"].clone();
+        assert_eq!(inspect(&g, &g, &keyed).0.actual_input_tokens, None);
+        let mut routed = u.clone();
+        routed["route_digest"] = g["context_attempt_metrics_v1"]["route_digest"].clone();
+        assert_eq!(inspect(&g, &g, &routed).0.actual_input_tokens, None);
+        g.as_object_mut()
+            .unwrap()
+            .remove("context_attempt_metrics_v1");
+        assert_eq!(inspect(&g, &g, &u).0.actual_input_tokens, Some(0));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn review_attempt_blocked_omits_unsent_costs() -> Result<()> {
+        let mut g = fixture().await?;
+        g["context_attempt_metrics_v1"]["locally_blocked"] = json!(true);
+        let (v, r) = inspect(&g, &g, &Value::Null);
+        assert_eq!(v.locally_blocked, Some(true));
+        assert!(v.estimated_input_units.is_some() && v.preparation_micros.is_some());
+        assert!(
+            v.source_units.is_none()
+                && v.saved_units.is_none()
+                && v.projection_reused.is_none()
+                && v.constraint_coverage.is_none()
+        );
+        assert_eq!(r.groups[0].comparable_samples, 0);
+        assert_eq!(r.groups[0].projection_samples, 0);
+        Ok(())
+    }
+
+    #[derive(Clone, Default)]
+    struct PreparationFault(Arc<AtomicBool>);
+    #[async_trait]
+    impl ChatModelPort for PreparationFault {
+        async fn complete(&self, request: ChatCompletionRequest) -> Result<ChatCompletionResult> {
+            ProjectionFaultModel.complete(request).await
+        }
+        fn capability_metadata(&self) -> ChatModelCapabilityMetadata {
+            FallbackEvidenceModel.capability_metadata()
+        }
+        fn effective_output_limit(
+            &self,
+            _: Option<usize>,
+            requested: Option<u32>,
+        ) -> Result<Option<u32>> {
+            anyhow::ensure!(!self.0.load(Ordering::SeqCst), "preparation failed");
+            Ok(requested)
+        }
+    }
+
+    #[tokio::test]
+    async fn review_attempt_preparation_failure_supersedes_success() -> Result<()> {
+        let model = PreparationFault::default();
+        let app = zen_agent_app::RuntimeTestBuilder::sqlite()
+            .build_app_with_chat_model(model.clone())
+            .await?;
+        let session = app.session().start_session().await?.session_id;
+        app.session()
+            .submit_prompt(session.clone(), "first".into())
+            .await?;
+        model.0.store(true, Ordering::SeqCst);
+        assert!(app
+            .session()
+            .submit_prompt(session.clone(), "second".into())
+            .await
+            .is_err());
+        let events = app
+            .session()
+            .list_runtime_events_after(session.clone(), 0)
+            .await?;
+        assert_eq!(
+            events
+                .iter()
+                .filter(|e| e.event_kind == "ModelCallStarted")
+                .count(),
+            1
+        );
+        let rows = events
+            .iter()
+            .map(|e| ContextAttemptEvent {
+                session_id: &session,
+                sequence_no: e.sequence_no,
+                kind: &e.event_kind,
+                payload_json: &e.payload_json,
+            })
+            .collect::<Vec<_>>();
+        let v = latest_context_attempt(&session, &rows, true).unwrap();
+        assert_eq!(v.locally_blocked, Some(true));
+        assert!(v.estimated_input_units.is_none() && v.source_units.is_none());
+        Ok(())
+    }
+    #[tokio::test]
+    async fn review_attempt_reaffirmation_after_correction() -> Result<()> {
+        let app = zen_agent_app::RuntimeTestBuilder::sqlite()
+            .build_app_with_chat_model(PreparationFault::default())
+            .await?;
+        let session = app.session().start_session().await?.session_id;
+        app.session()
+            .submit_prompt(session.clone(), "only use A".into())
+            .await?;
+        let events = app
+            .session()
+            .list_runtime_events_after(session.clone(), 0)
+            .await?;
+        let n = events
+            .iter()
+            .find(|e| e.event_kind == "UserPromptSubmitted")
+            .unwrap()
+            .sequence_no;
+        app.session()
+            .submit_prompt(
+                session.clone(),
+                format!("correct constraint #{n}: only use B"),
+            )
+            .await?;
+        app.session()
+            .submit_prompt(session.clone(), "only use A".into())
+            .await?;
+        let events = app
+            .session()
+            .list_runtime_events_after(session.clone(), 0)
+            .await?;
+        let g: Value = serde_json::from_str(
+            &events
+                .iter()
+                .rev()
+                .find(|e| e.event_kind == "ContextFinalGuardEvaluated")
+                .unwrap()
+                .payload_json,
+        )?;
+        assert_eq!(
+            g["context_attempt_metrics_v1"]["constraint_coverage"],
+            json!({"required":2,"verified":2})
+        );
+        Ok(())
+    }
+}

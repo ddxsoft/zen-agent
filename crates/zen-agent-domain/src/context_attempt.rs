@@ -21,6 +21,8 @@ pub struct ContextAttemptMetricsV1 {
     pub route_digest: String,
     pub policy_digest: String,
     pub reduction_policy_digest: Option<String>,
+    /// Frozen V2 omits the semantic section for a known NotEvaluated.
+    pub semantic_fold_evaluated: Option<bool>,
     pub preparation_micros: u64,
     pub projection_reused: Option<bool>,
     pub source_units: Option<BTreeMap<String, u32>>,
@@ -209,6 +211,41 @@ fn same(a: &Value, b: &Value, fields: &[&str]) -> bool {
         .all(|f| key(a, f).is_some() && key(a, f) == key(b, f))
 }
 
+fn same_snapshot(s: &Value, g: &Value) -> bool {
+    same(s, g, IDENTITY)
+        && ["route_id", "route_digest"]
+            .iter()
+            .all(|k| (s.get(*k).is_none() && g.get(*k).is_none()) || same(s, g, &[*k]))
+        && s["context_control_evidence_v2"] == g["context_control_evidence_v2"]
+        && s["context_attempt_metrics_v1"] == g["context_attempt_metrics_v1"]
+}
+
+fn consistent_route(p: &Value, expected: &str) -> bool {
+    (p.get("route_digest").is_none() || key(p, "route_digest") == Some(expected))
+        && (p.get("route_id").is_none()
+            || key(p, "route_id")
+                .zip(key(p, "provider"))
+                .zip(key(p, "model"))
+                .is_some_and(|((id, provider), model)| {
+                    context_route_digest(id, provider, model) == expected
+                }))
+}
+
+fn usage_matches(u: &Value, g: &Value, m: Option<&ContextAttemptMetricsV1>) -> bool {
+    if !same(u, g, &["provider", "model"]) {
+        return false;
+    }
+    if let Some(m) = m {
+        return same(u, g, &["model_call_id"])
+            && key(u, "route_digest") == Some(&m.route_digest)
+            && consistent_route(u, &m.route_digest);
+    }
+    // Legacy usage lacks the two extension keys. Never ignore supplied conflicts.
+    (u.get("model_call_id").is_none() || same(u, g, &["model_call_id"]))
+        && (u.get("route_id").is_none() || same(u, g, &["route_id"]))
+        && (u.get("route_digest").is_none() || same(u, g, &["route_digest"]))
+}
+
 fn number(p: &Value, id: &str) -> Option<u32> {
     u32::try_from(p[id].as_u64()?).ok()
 }
@@ -367,7 +404,7 @@ pub fn latest_context_attempt(
                     return Some(view);
                 }
             } else if row.sequence_no >= anchor.sequence_no
-                || !same(&p, &g, IDENTITY)
+                || !same_snapshot(&p, &g)
                 || start.replace(p).is_some()
             {
                 return Some(view);
@@ -377,14 +414,6 @@ pub fn latest_context_attempt(
     let allowed = g["provider_call_allowed"] == true;
     if allowed && start.is_none() {
         return Some(view);
-    }
-    if let Some(s) = &start {
-        if s["route_id"] != g["route_id"]
-            || s["context_control_evidence_v2"] != g["context_control_evidence_v2"]
-            || s["context_attempt_metrics_v1"] != g["context_attempt_metrics_v1"]
-        {
-            return Some(view);
-        }
     }
     let ext = extension(&g, &view, protocol);
     if g.get("context_attempt_metrics_v1").is_some() && ext.is_none() {
@@ -412,19 +441,10 @@ pub fn latest_context_attempt(
             && allowed
             && view.locally_blocked == Some(false)
             && seq > anchor.sequence_no
-            && same(&u, &g, &["provider", "model"])
-            && (u.get("model_call_id").is_none() || same(&u, &g, &["model_call_id"]))
+            && usage_matches(&u, &g, ext.as_ref())
             && (u["estimator_revision"].is_null()
                 || number(&u, "estimator_revision")
                     .is_some_and(|r| Some(r) == view.estimator_revision.map(u32::from)))
-            && (u["route_id"].is_null()
-                || key(&u, "route_id")
-                    .zip(key(&g, "route_id"))
-                    .is_some_and(|(a, b)| a == b))
-            && (u["route_digest"].is_null()
-                || ext
-                    .as_ref()
-                    .is_some_and(|m| u["route_digest"] == m.route_digest))
             && (u["policy_digest"].is_null()
                 || ext
                     .as_ref()
@@ -447,8 +467,20 @@ fn extension(
     v: &ContextAttemptView,
     protocol: Option<u32>,
 ) -> Option<ContextAttemptMetricsV1> {
-    let m: ContextAttemptMetricsV1 =
+    let mut m: ContextAttemptMetricsV1 =
         serde_json::from_value(g.get("context_attempt_metrics_v1")?.clone()).ok()?;
+    if !consistent_route(g, &m.route_digest) {
+        return None;
+    }
+    // A blocked candidate was never sent, even if an earlier writer
+    // attached its proposed savings and attribution to the event.
+    if m.locally_blocked {
+        m.source_units = None;
+        m.before_units = None;
+        m.saved_units = None;
+        m.constraint_coverage = None;
+        m.projection_reused = None;
+    }
     (m.valid(v, protocol)
         && (m.locally_blocked || g["provider_call_allowed"] == true)
         && v.applied_ratio_millis

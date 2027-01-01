@@ -243,6 +243,7 @@ impl ModelLoopContextService {
             &session.session_id,
             &frontier_context,
             &messages,
+            None,
             &reduction_policy,
         ));
         let mut applied_reduction = crate::session::reduction::reduce_tool_loop_recheck_messages(

@@ -21,7 +21,8 @@ pub(crate) use semantic_facts::is_protected_instruction;
 pub use semantic_facts::project_semantic_fact_seeds;
 #[doc(hidden)]
 pub use semantic_facts::{
-    correction_target, is_constraint_quote, transcript_has_constraint, SemanticFactProjectionError,
+    correction_target, is_constraint_quote, is_verified_guard_fact, transcript_has_constraint,
+    SemanticFactProjectionError,
 };
 #[doc(hidden)]
 pub use validation::{

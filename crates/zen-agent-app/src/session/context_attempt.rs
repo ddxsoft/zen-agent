@@ -13,7 +13,7 @@ use zen_agent_context::{
         candidate::{message_origins, source_render_rank, ContextPlanningSeed},
         estimator::{CharFallbackContextUnitEstimator, ContextUnitEstimator},
     },
-    workflow::frontier::{correction_target, is_constraint_quote},
+    workflow::frontier::{correction_target, is_constraint_quote, is_verified_guard_fact},
 };
 use zen_agent_domain::{
     ConstraintCoverage, ContextAttemptMetricsV1 as Metrics, ContextDecisionKind,
@@ -50,7 +50,7 @@ fn projection_keys(session: &SessionId, p: &Projection) -> Option<BTreeMap<Strin
     }
     let mut keys = BTreeMap::new();
     for f in &p.summary.constraints {
-        if f.stable_key == "shareable.constraints.contextfinalguardevaluated" {
+        if is_verified_guard_fact(f) {
             continue;
         }
         if f.source_range.start != f.source_range.end
@@ -81,7 +81,7 @@ fn quote(s: &str) -> Option<String> {
 fn required(
     session: &SessionId,
     context: &SessionPromptContext,
-    messages: &[ModelMessage],
+    current_input: Option<&str>,
 ) -> Option<BTreeSet<String>> {
     if context.projection_source == "degraded" {
         return None;
@@ -114,7 +114,6 @@ fn required(
     {
         return None;
     }
-    let mut observed = BTreeSet::new();
     let mut prior = context.through_sequence_no.unwrap_or_default();
     for e in &context.replay_events {
         if e.session_id != *session || e.sequence_no <= prior {
@@ -131,25 +130,18 @@ fn required(
                 rules.retain(|_, n| *n != target);
             }
             let key = Projection::constraint_key(session, &value);
-            observed.insert(key.clone());
             rules.insert(key, prior);
         }
     }
-    // A new input may not yet have an event in the frozen replay.
-    for m in messages
-        .iter()
-        .filter(|m| m.role == ModelMessageRole::User && is_constraint_quote(&m.content))
-    {
-        let value = quote(&m.content)?;
-        let key = Projection::constraint_key(session, &value);
-        if !observed.contains(&key) {
-            if let Some(target) =
-                correction_target(&value).filter(|n| *n <= context.latest_sequence_no)
-            {
-                rules.retain(|_, n| *n != target);
-            }
-            rules.insert(key, i64::MAX);
+    // Replaying old User messages would reinstate corrected constraints.
+    // Only the current submission is additional to the frozen replay.
+    if let Some(text) = current_input.filter(|s| is_constraint_quote(s)) {
+        let value = quote(text)?;
+        if let Some(target) = correction_target(&value).filter(|n| *n <= context.latest_sequence_no)
+        {
+            rules.retain(|_, n| *n != target);
         }
+        rules.insert(Projection::constraint_key(session, &value), i64::MAX);
     }
     Some(rules.into_keys().collect())
 }
@@ -159,6 +151,7 @@ impl AttemptBaseline {
         session: &SessionId,
         context: &SessionPromptContext,
         messages: &[ModelMessage],
+        current_input: Option<&str>,
         policy: &ContextReductionPolicy,
     ) -> Self {
         let mut names = BTreeMap::<String, u32>::new();
@@ -185,7 +178,7 @@ impl AttemptBaseline {
                 .compressed_block
                 .as_ref()
                 .map(|s| Sha256::digest(s.as_bytes()).into()),
-            required: required(session, context, messages),
+            required: required(session, context, current_input),
             policy: format!(
                 "{:x}",
                 Sha256::digest(serde_json::to_vec(policy).unwrap_or_default())
@@ -419,6 +412,7 @@ pub(crate) fn metrics(
         ),
         policy_digest,
         reduction_policy_digest: None,
+        semantic_fold_evaluated: None,
         preparation_micros: u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX),
         projection_reused: None,
         source_units: None,
@@ -442,18 +436,26 @@ pub(crate) fn measure(
     reactive: bool,
 ) {
     m.applied_ratio_millis = Some(r);
-    m.source_units = sources(p, seed, r);
-    m.before_units = before;
-    m.saved_units = before.map(|n| i64::from(n) - i64::from(p.estimate.total_input_units));
-    if let Some(b) = &base.baseline {
-        m.reduction_policy_digest = Some(b.policy.clone());
-        let committed = base
-            .control
-            .as_ref()
-            .and_then(|c| c.frontier.projection_through_sequence_no);
-        if let Some((coverage, reused)) = b.coverage(session, &p.request.messages, committed) {
-            m.constraint_coverage = Some(coverage);
-            m.projection_reused = Some(reused);
+    m.semantic_fold_evaluated = base.control.as_ref().map(|c| {
+        matches!(
+            c.frontier.semantic_fold,
+            zen_agent_domain::SemanticFoldEvaluation::Evaluated { .. }
+        )
+    });
+    m.reduction_policy_digest = base.baseline.as_ref().map(|b| b.policy.clone());
+    if !m.locally_blocked {
+        m.source_units = sources(p, seed, r);
+        m.before_units = before;
+        m.saved_units = before.map(|n| i64::from(n) - i64::from(p.estimate.total_input_units));
+        if let Some(b) = &base.baseline {
+            let committed = base
+                .control
+                .as_ref()
+                .and_then(|c| c.frontier.projection_through_sequence_no);
+            if let Some((coverage, reused)) = b.coverage(session, &p.request.messages, committed) {
+                m.constraint_coverage = Some(coverage);
+                m.projection_reused = Some(reused);
+            }
         }
     }
     m.drop_reasons.clone_from(&base.drops);
@@ -522,4 +524,27 @@ pub(crate) fn encode(
         context_attempt_metrics_v1: metrics,
     })
     .or_else(|_| serde_json::to_string(payload))
+}
+
+#[test]
+fn review_guard_fact_requires_canonical_shape_and_single_source() {
+    use zen_agent_domain::{DeterministicFoldSummaryV1, FrontierFact, SourceSequenceRange};
+    let session = SessionId(uuid::Uuid::new_v4());
+    let mut p = Projection {
+        schema_version: 1,
+        source_first_sequence_no: 1,
+        source_last_sequence_no: 2,
+        source_event_count: 2,
+        summary: DeterministicFoldSummaryV1::empty(),
+    };
+    p.summary.constraints.push(FrontierFact {
+        stable_key: "shareable.constraints.contextfinalguardevaluated".into(),
+        value: "{}".into(),
+        source_range: SourceSequenceRange::new(1, 1).unwrap(),
+    });
+    assert!(projection_keys(&session, &p).is_none());
+    p.summary.constraints[0].value=r#"{"state":"safe","reason":"within_hard_limit","estimated_input_units":1,"hard_input_limit_units":2}"#.into();
+    assert!(projection_keys(&session, &p).unwrap().is_empty());
+    p.summary.constraints[0].source_range.end = 2;
+    assert!(projection_keys(&session, &p).is_none());
 }

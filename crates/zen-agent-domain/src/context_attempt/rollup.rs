@@ -9,6 +9,8 @@ pub struct AttemptGroupKey {
     pub policy_source: String,
     pub invocation: String,
     pub request_source: String,
+    pub effective_frontier_mode: String,
+    pub semantic_fold_mode: String,
     pub estimator_revision: u16,
     pub calibration_revision: u16,
     pub ratio_millis: u32,
@@ -101,7 +103,22 @@ fn group(
             })
             .map(str::to_owned)
     };
+    let frontier = &wire["frontier"];
+    let effective_frontier_mode = key(frontier, "effective_mode")
+        .filter(|mode| matches!(*mode, "legacy" | "shadow" | "bounded"))?
+        .to_owned();
+    let semantic_fold_mode = match (m.semantic_fold_evaluated?, frontier.get("semantic_fold")) {
+        (false, None) => "not_evaluated".to_owned(),
+        (true, Some(fold)) if fold["evaluation"] == "evaluated" => {
+            crate::SemanticFoldRuntimeMode::parse_canonical(key(fold, "mode")?)?
+                .as_str()
+                .to_owned()
+        }
+        _ => return None,
+    };
     Some(AttemptGroupKey {
+        effective_frontier_mode,
+        semantic_fold_mode,
         workspace_id: workspace.into(),
         route_digest: m.route_digest.clone(),
         budget_digest: m.policy_digest.clone(),
@@ -153,12 +170,7 @@ impl Task {
                 let [(start, s)] = starts.get(id)?.as_slice() else {
                     return None;
                 };
-                if start >= seq
-                    || guards.get(id) != Some(&1)
-                    || !same(g, s, IDENTITY)
-                    || s["context_control_evidence_v2"] != g["context_control_evidence_v2"]
-                    || s["context_attempt_metrics_v1"] != g["context_attempt_metrics_v1"]
-                {
+                if start >= seq || guards.get(id) != Some(&1) || !same_snapshot(s, g) {
                     return None;
                 }
                 let (view, protocol) = project(g);
