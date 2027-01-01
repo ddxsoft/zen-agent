@@ -6,7 +6,7 @@ use zen_agent_app::{
 use zen_agent_domain::{
     CalibrationKey, CalibrationObservation, CalibrationPolicyV1, CalibrationRolloutPolicy,
     ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult, ModelCallStartedPayload,
-    ModelMessage,
+    ModelMessage, ProviderUsageRecordedPayload,
 };
 use zen_agent_ports::{
     CalibrationStorePort, ChatCompletionWithUsage, ChatModelCapabilityMetadata, ChatModelPort,
@@ -136,6 +136,23 @@ async fn threshold_observation_affects_only_the_next_provider_call() -> anyhow::
         .map(|event| serde_json::from_str::<ModelCallStartedPayload>(&event.payload_json))
         .collect::<Result<Vec<_>, _>>()?;
     assert_eq!(calls.len(), 2);
+    let samples = events
+        .iter()
+        .filter(|event| event.event_kind == "ProviderUsageRecorded")
+        .map(|event| serde_json::from_str::<ProviderUsageRecordedPayload>(&event.payload_json))
+        .collect::<Result<Vec<_>, _>>()?;
+    assert_eq!(samples.len(), 2);
+    for (sample, call) in samples.iter().zip(&calls) {
+        assert_eq!(
+            sample.invocation_id.as_deref(),
+            Some(call.attempt_id.as_str())
+        );
+        assert_eq!(sample.estimator_revision, Some(key.estimator_revision));
+        assert_eq!(
+            sample.estimated_input_units.unwrap() + 128,
+            call.calibration_raw_estimated_input_units.unwrap()
+        );
+    }
     assert_eq!(
         calls[0].calibration_reason.as_deref(),
         Some("under_sample_floor")

@@ -438,6 +438,7 @@ impl ModelCompletionRetryRuntimePort for RuntimeArchitecture {
         {
             Err(_) => crate::CalibrationBucketStatus::ReadFailed,
             Ok(None) => crate::CalibrationBucketStatus::Missing,
+            Ok(Some(state)) if state.key != key => crate::CalibrationBucketStatus::ReadFailed,
             Ok(Some(state)) if state.policy_revision != policy.policy_revision => {
                 crate::CalibrationBucketStatus::PolicyRevisionMismatch
             }
@@ -558,12 +559,10 @@ impl ModelCompletionRetryRuntimePort for RuntimeArchitecture {
                 task_id: executing_task.task_id.0.to_string(),
                 turn_id: executing_task.turn_id.clone(),
                 metadata: metadata.clone(),
-                request: request.clone(),
+                prepared,
                 attempt: owned_attempt,
-                tool_name_projection: prepared.tool_name_projection.clone(),
                 buffer_assistant_output,
                 bounded_output_tokens,
-                frozen_output_limit: prepared.output_limit(),
                 authorize_bounded_dispatch,
                 pending_dispatch,
             },

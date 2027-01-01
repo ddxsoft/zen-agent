@@ -15,7 +15,7 @@ use zen_agent_ports::{
 use crate::{
     channel::workflow::stream::{ChannelStreamSupervisorOutcome, ChannelStreamSupervisorSession},
     session::{
-        context_planning::estimator::{CharFallbackContextUnitEstimator, ContextUnitEstimator},
+        context_planning::preparation::PreparedProviderAttempt,
         workflow::{
             prompt_execution::PromptExecutionWorkflow, skill_attachment::SkillAttachmentResolution,
         },
@@ -40,12 +40,10 @@ pub(crate) struct ModelChatRequestInput<'a> {
     pub task_id: String,
     pub turn_id: String,
     pub metadata: ChatModelCapabilityMetadata,
-    pub request: ChatCompletionRequest,
+    pub prepared: &'a PreparedProviderAttempt,
     pub attempt: ModelAttemptContext,
-    pub tool_name_projection: ToolNameProjectionSnapshot,
     pub buffer_assistant_output: bool,
     pub bounded_output_tokens: Option<u32>,
-    pub frozen_output_limit: Option<u32>,
     pub authorize_bounded_dispatch: Option<ModelDispatchAuthorization<'a>>,
     pub pending_dispatch: Option<PendingDispatchEvidence<'a>>,
 }
@@ -210,13 +208,15 @@ impl ModelChatRequestService {
             tool_calls_unsupported_reason: input.metadata.tool_calls_unsupported_reason.clone(),
             max_context_units: input.attempt.route.max_context_units,
         };
-        let request_estimate = CharFallbackContextUnitEstimator.estimate_request(&input.request, 0);
+        // Match the usage sample to the final request, before calibration and
+        // without the local protocol reserve. Retries may have reduced it.
+        let raw = input.prepared.raw_estimate;
         let calibration_estimate = ProviderUsageEstimateEvidence {
             provider_id: effective_metadata.provider.clone(),
             model_id: effective_metadata.model.clone(),
-            estimator_revision: request_estimate.estimator_revision,
+            estimator_revision: raw.estimator_revision,
             invocation_id: input.attempt.identity.attempt_id.clone(),
-            estimated_input_units: request_estimate.total_input_units,
+            estimated_input_units: raw.message_units.saturating_add(raw.tool_schema_units),
         };
         if input.bounded_output_tokens.is_some()
             || !input.attempt.route.supports_streaming
@@ -224,7 +224,7 @@ impl ModelChatRequestService {
         {
             let dispatch = ModelDispatch {
                 max_output_tokens: input.bounded_output_tokens,
-                frozen_output_limit: Some(input.frozen_output_limit),
+                frozen_output_limit: Some(input.prepared.output_limit()),
                 authorize: input.authorize_bounded_dispatch,
                 on_dispatch: dispatch_evidence(
                     runtime,
@@ -234,7 +234,7 @@ impl ModelChatRequestService {
                 ),
             };
             let completed = runtime
-                .complete_model_request(input.request, &input.attempt, dispatch)
+                .complete_model_request(input.prepared.request.clone(), &input.attempt, dispatch)
                 .await?;
             if let Some(usage) = completed.usage {
                 runtime
@@ -259,22 +259,21 @@ impl ModelChatRequestService {
             attempt,
             turn_id,
             metadata: _,
-            request,
-            tool_name_projection,
+            prepared,
             buffer_assistant_output,
             bounded_output_tokens: _,
-            frozen_output_limit,
             authorize_bounded_dispatch,
             pending_dispatch,
         } = input;
         let dispatch = ModelDispatch {
             max_output_tokens: None,
-            frozen_output_limit: Some(frozen_output_limit),
+            frozen_output_limit: Some(prepared.output_limit()),
             authorize: authorize_bounded_dispatch,
             on_dispatch: dispatch_evidence(runtime, &attempt, next_sequence_no, pending_dispatch),
         };
+        let tool_name_projection = &prepared.tool_name_projection;
         let mut stream = runtime
-            .stream_model_request(request, &attempt, dispatch)
+            .stream_model_request(prepared.request.clone(), &attempt, dispatch)
             .await?;
         let mut channel_stream_supervisor = if buffer_assistant_output {
             None
@@ -368,7 +367,7 @@ impl ModelChatRequestService {
                             active_tool_call_id = None;
                             active_tool_call_arguments.clear();
                             if let Some(tool_call) = validated_completed_tool_call(
-                                &tool_name_projection,
+                                tool_name_projection,
                                 ModelToolCall {
                                     tool_call_id: id,
                                     tool_name,
@@ -383,7 +382,7 @@ impl ModelChatRequestService {
                         tool_calls: ready_tool_calls,
                     } => {
                         tool_calls.extend(ready_tool_calls.into_iter().filter_map(|tool_call| {
-                            validated_completed_tool_call(&tool_name_projection, tool_call)
+                            validated_completed_tool_call(tool_name_projection, tool_call)
                         }));
                     }
                     ChatModelStreamEvent::Usage {

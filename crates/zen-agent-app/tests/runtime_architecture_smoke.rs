@@ -10182,8 +10182,14 @@ fn context_planning_preparation_owns_shared_plan_render_and_shadow_assembly() {
     let retry = std::fs::read_to_string(root.join("app/services/model_completion_retry.rs"))
         .expect("retry source");
 
+    let dispatch = std::fs::read_to_string(root.join("app/services/model_chat_request.rs"))
+        .expect("dispatch source");
+    assert!(
+        !dispatch.contains(".estimate_request("),
+        "usage calibration must reuse the prepared request instead of estimating it at dispatch"
+    );
     for owned_call in [
-        "plan_context(",
+        "plan_context_with_estimator(",
         "render_context_plan(",
         "resolve_provider_request_envelope(",
         "evaluate_final_hard_limit(",
@@ -10199,6 +10205,7 @@ fn context_planning_preparation_owns_shared_plan_render_and_shadow_assembly() {
     assert!(!retry.contains("fn build_model_completion_request("));
     for owned_call in [
         "plan_context(",
+        "plan_context_with_estimator(",
         "render_context_plan(",
         "resolve_provider_request_envelope(",
         "evaluate_final_hard_limit(",
