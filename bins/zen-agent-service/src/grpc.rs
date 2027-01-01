@@ -409,6 +409,26 @@ pub struct ControlPlaneGrpc {
 struct RetrievalFixtureChatModel(Arc<dyn ChatModelPort>);
 #[tonic::async_trait]
 impl ChatModelPort for RetrievalFixtureChatModel {
+    fn effective_output_limit(
+        &self,
+        fallback: Option<usize>,
+        requested: Option<u32>,
+    ) -> Result<Option<u32>> {
+        self.0.effective_output_limit(fallback, requested)
+    }
+
+    fn delegated_route_fingerprint(&self, fallback: Option<usize>) -> Result<Option<String>> {
+        self.0.delegated_route_fingerprint(fallback)
+    }
+
+    fn research_route_fingerprint(&self) -> Result<Option<String>> {
+        self.0.research_route_fingerprint()
+    }
+
+    async fn validate_resume_route(&self) -> Result<()> {
+        self.0.validate_resume_route().await
+    }
+
     async fn complete_attempt_with_dispatch(
         &self,
         request: ChatCompletionRequest,

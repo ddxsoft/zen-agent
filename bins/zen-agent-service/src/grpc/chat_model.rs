@@ -230,6 +230,12 @@ impl SwitchableChatModel {
                 "team.tokens.bounded_provider_required"
             );
         }
+        if let Some(expected) = dispatch.frozen_output_limit {
+            anyhow::ensure!(
+                model.effective_output_limit(None, dispatch.max_output_tokens)? == expected,
+                "subagent.model_route_unavailable"
+            );
+        }
         // Only this adapter may be used after recording attachment evidence.
         dispatch.confirm().await?;
         Ok(model)
@@ -284,6 +290,19 @@ impl SwitchableChatModel {
 
 #[tonic::async_trait]
 impl ChatModelPort for ConfiguredChatModel {
+    fn effective_output_limit(
+        &self,
+        fallback: Option<usize>,
+        requested: Option<u32>,
+    ) -> Result<Option<u32>> {
+        match self {
+            Self::Stub(m) => m.effective_output_limit(fallback, requested),
+            Self::OpenAiCompatible(m) => m.effective_output_limit(fallback, requested),
+            Self::AnthropicCompatible(m) => m.effective_output_limit(fallback, requested),
+            Self::Taiyi(m) => m.effective_output_limit(fallback, requested),
+        }
+    }
+
     fn cancellation_safety(&self) -> ExecutionCancellationSafety {
         match self {
             Self::Stub(m) => m.cancellation_safety(),
@@ -394,6 +413,43 @@ impl ConfiguredChatModel {
 
 #[tonic::async_trait]
 impl ChatModelPort for SwitchableChatModel {
+    fn effective_output_limit(
+        &self,
+        fallback: Option<usize>,
+        requested: Option<u32>,
+    ) -> Result<Option<u32>> {
+        let Some(index) = fallback else {
+            return self
+                .dispatch_entry()?
+                .model
+                .effective_output_limit(None, requested);
+        };
+        // Match model_for_attempt's explicit profile gate without creating a
+        // fallback HTTP client or loading credentials during planning.
+        if let Some(id) = zen_agent_ports::current_model_route_scope().and_then(|s| s.profile_id) {
+            anyhow::ensure!(
+                self.has_scoped_model(&format!("profile:{id}")),
+                "subagent.model_route_unavailable"
+            );
+        }
+        let status = self
+            .reliability
+            .fallback_routes
+            .get(index)
+            .ok_or_else(|| anyhow::anyhow!("subagent.model_route_unavailable"))?;
+        let format = parse_provider_api_format(&status.api_format)?;
+        let configured = if should_use_taiyi_provider_impl()? && format != ProviderApiFormat::Stub {
+            crate::config::single_request_output_tokens()?
+        } else {
+            None
+        };
+        Ok(zen_agent_llm_bridge::model::request_output_limit(
+            configured,
+            requested,
+            format == ProviderApiFormat::AnthropicCompatible,
+        ))
+    }
+
     fn cancellation_safety(&self) -> ExecutionCancellationSafety {
         // This query has no attempt index, so it must also be safe for fallback dispatch.
         if !self.fallbacks_cooperative {

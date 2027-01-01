@@ -116,6 +116,14 @@ impl OpenAiCompatibleChatModel {
 
 #[async_trait]
 impl ChatModelPort for OpenAiCompatibleChatModel {
+    fn effective_output_limit(
+        &self,
+        _fallback: Option<usize>,
+        requested: Option<u32>,
+    ) -> Result<Option<u32>> {
+        Ok(requested.or(self.max_output_tokens))
+    }
+
     fn supports_bounded_attempts(&self) -> bool {
         true
     }

@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use taiyi_llm_catalog::{CapabilityRequirement, CapabilityValidation, ModelCatalog};
-use taiyi_llm_config::LlmProfileRouteConfig;
+use taiyi_llm_config::{LlmProfileRouteConfig, LlmProviderKind};
 use taiyi_llm_core::LlmDriver;
 use taiyi_llm_reliable::{
     CredentialStore, FallbackRevertPolicy, LlmFallbackPolicy, LlmRoute, ReliableLlmDriverBuilder,
@@ -36,12 +36,27 @@ impl SingleRequestLimits {
     }
 }
 
+/// Also used to plan a configured fallback before its client is constructed.
+/// Anthropic supplies a default only when no max_tokens value was requested.
+pub fn request_output_limit(
+    configured: Option<u32>,
+    requested: Option<u32>,
+    anthropic: bool,
+) -> Option<u32> {
+    configured
+        .into_iter()
+        .chain(requested)
+        .min()
+        .or_else(|| anthropic.then_some(1024))
+}
+
 // Keep the factory's resolved credential store and operator policy with the
 // authorized adapter. A retry gets fresh drivers, including suppression state.
 struct DriverConfig {
     factory: ZenAgentTaiyiDriverFactory,
     routes: Vec<LlmRoute>,
     policy: LlmFallbackPolicy,
+    anthropic: bool,
 }
 
 #[derive(Clone)]
@@ -77,6 +92,27 @@ impl TaiyiChatModel {
 
     pub fn request_timeout_ms(&self) -> u64 {
         self.request_timeout_ms
+    }
+
+    fn output_limit(&self, requested: Option<u32>) -> Option<u32> {
+        request_output_limit(
+            self.max_output_tokens,
+            requested,
+            self.driver_config
+                .as_ref()
+                .is_some_and(|config| config.anthropic),
+        )
+    }
+
+    fn bounded(&self, requested: u32) -> anyhow::Result<Self> {
+        anyhow::ensure!(requested > 0, "team.tokens.invalid_output_cap");
+        let mut bounded = self.clone();
+        bounded.driver = self
+            .bounded_driver
+            .clone()
+            .ok_or_else(|| anyhow::anyhow!("team.tokens.bounded_provider_required"))?;
+        bounded.max_output_tokens = self.output_limit(Some(requested));
+        Ok(bounded)
     }
 
     pub fn from_runtime_projection(
@@ -149,6 +185,10 @@ impl TaiyiChatModel {
             policy.max_attempts_per_route = 1;
         }
         let timeout_ms = timeout_ms.max(1);
+        let anthropic = projection.config.providers.iter().any(|provider| {
+            provider.id == routes[0].provider_id
+                && matches!(provider.kind, LlmProviderKind::Anthropic)
+        });
         let mut factory = ZenAgentTaiyiDriverFactory::new(projection.config.providers)
             .with_anthropic_versions(projection.provider_api_versions)
             .with_timeout_ms(timeout_ms);
@@ -160,6 +200,7 @@ impl TaiyiChatModel {
                 factory,
                 routes,
                 policy,
+                anthropic,
             }),
             metadata,
             timeout_ms,
@@ -340,6 +381,14 @@ impl TaiyiChatModelMetadata {
 
 #[async_trait]
 impl ChatModelPort for TaiyiChatModel {
+    fn effective_output_limit(
+        &self,
+        _fallback: Option<usize>,
+        requested: Option<u32>,
+    ) -> anyhow::Result<Option<u32>> {
+        Ok(self.output_limit(requested))
+    }
+
     fn supports_bounded_attempts(&self) -> bool {
         self.bounded_driver.is_some()
     }
@@ -350,17 +399,9 @@ impl ChatModelPort for TaiyiChatModel {
         attempt: &ModelAttemptContext,
         max_output_tokens: u32,
     ) -> anyhow::Result<ChatCompletionWithUsage> {
-        anyhow::ensure!(max_output_tokens > 0, "team.tokens.invalid_output_cap");
-        let mut bounded = self.clone();
-        bounded.driver = self
-            .bounded_driver
-            .clone()
-            .ok_or_else(|| anyhow::anyhow!("team.tokens.bounded_provider_required"))?;
-        bounded.max_output_tokens = Some(
-            self.max_output_tokens
-                .map_or(max_output_tokens, |n| n.min(max_output_tokens)),
-        );
-        bounded.complete_attempt_with_usage(request, attempt).await
+        self.bounded(max_output_tokens)?
+            .complete_attempt_with_usage(request, attempt)
+            .await
     }
 
     async fn stream_bounded_attempt(
@@ -369,17 +410,7 @@ impl ChatModelPort for TaiyiChatModel {
         _attempt: &ModelAttemptContext,
         max_output_tokens: u32,
     ) -> anyhow::Result<ChatModelStream> {
-        anyhow::ensure!(max_output_tokens > 0, "team.tokens.invalid_output_cap");
-        let mut bounded = self.clone();
-        bounded.driver = self
-            .bounded_driver
-            .clone()
-            .ok_or_else(|| anyhow::anyhow!("team.tokens.bounded_provider_required"))?;
-        bounded.max_output_tokens = Some(
-            self.max_output_tokens
-                .map_or(max_output_tokens, |n| n.min(max_output_tokens)),
-        );
-        bounded.stream(request).await
+        self.bounded(max_output_tokens)?.stream(request).await
     }
 
     async fn complete(

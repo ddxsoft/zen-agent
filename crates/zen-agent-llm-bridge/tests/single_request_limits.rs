@@ -97,13 +97,31 @@ async fn one_request_success_enforces_provider_output_token_cap() -> Result<()> 
         projection,
         TaiyiChatModelMetadata::new("test", "test-model"),
         2000,
-        Some(SingleRequestLimits::new(1024)?),
+        Some(SingleRequestLimits::new(2048)?),
     )?;
+    assert_eq!(model.effective_output_limit(None, Some(512))?, Some(512));
+    assert_eq!(model.effective_output_limit(None, Some(4096))?, Some(2048));
     model.complete(request()).await?;
     let sent = primary.requests().await;
     assert_eq!(sent.len(), 1);
     let body: serde_json::Value = serde_json::from_slice(&sent[0].body)?;
-    assert_eq!(body["max_tokens"], 1024);
+    assert_eq!(
+        body["max_tokens"],
+        model.effective_output_limit(None, None)?.unwrap()
+    );
+    Ok(())
+}
+
+#[test]
+fn anthropic_default_yields_to_an_explicit_request() -> Result<()> {
+    let mut route = status("http://localhost".into(), "http://localhost".into());
+    route.api_format = ProviderApiFormat::AnthropicCompatible;
+    let model = TaiyiChatModel::from_runtime_projection(
+        provider_status_to_runtime_config(&route)?,
+        TaiyiChatModelMetadata::new("test", "test-model"),
+    )?;
+    assert_eq!(model.effective_output_limit(None, None)?, Some(1024));
+    assert_eq!(model.effective_output_limit(None, Some(2048))?, Some(2048));
     Ok(())
 }
 
@@ -133,6 +151,8 @@ async fn team_bounded_attempt_uses_one_send_and_the_reserved_output_cap() -> Res
         2000,
     )?;
     assert!(model.supports_bounded_attempts());
+    assert_eq!(model.effective_output_limit(None, None)?, None);
+    assert_eq!(model.effective_output_limit(None, Some(17))?, Some(17));
     let route = zen_agent_ports::ModelRouteDescriptor::from_metadata(model.capability_metadata());
     let first = zen_agent_ports::ModelAttemptContext::for_route("turn", "call", 1, 1, None, &route);
     assert!(model
