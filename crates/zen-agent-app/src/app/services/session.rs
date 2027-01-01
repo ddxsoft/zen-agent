@@ -27,7 +27,10 @@ use crate::{
         scoped_approval_handoff::ScopedApprovalHandoff,
     },
     build_bootstrap_workspace,
-    memory::workflow::retrieval::CapturedMessagesPort,
+    memory::{
+        diagnostics::{diagnostic_recall_citations, diagnostic_recall_text},
+        workflow::retrieval::CapturedMessagesPort,
+    },
     session::{
         api::{InterruptSessionResult, ResumeSessionResult, StartSessionInput},
         session_skill_state::SessionSkillStateService,
@@ -675,9 +678,24 @@ fn diagnostic_event_page(
             ProgramRunProgress => &["line_redacted"],
             _ => &[],
         };
-        if !hidden.is_empty() {
+        if !hidden.is_empty() || event.event_kind == ContextSignalEmitted {
             let mut payload: serde_json::Map<String, serde_json::Value> =
                 serde_json::from_str(&payload_json)?;
+            if event.event_kind == ContextSignalEmitted {
+                // Older signals included the prompt terms in both the note
+                // and summary. Project only the recall fields so unrelated
+                // evidence and newer event fields survive inspection.
+                for field in ["note", "memory_recall_summary"] {
+                    if let Some(serde_json::Value::String(text)) = payload.get_mut(field) {
+                        *text = diagnostic_recall_text(text);
+                    }
+                }
+                if let Some(value) = payload.get_mut("memory_recall_citations") {
+                    let citations: Vec<zen_agent_domain::MemoryRecallCitationPayload> =
+                        serde_json::from_value(value.take()).unwrap_or_default();
+                    *value = serde_json::to_value(diagnostic_recall_citations(&citations))?;
+                }
+            }
             for &field in hidden {
                 if let Some(value) = payload.get_mut(field).filter(|v| !v.is_null()) {
                     *value = if field == "output_json" {

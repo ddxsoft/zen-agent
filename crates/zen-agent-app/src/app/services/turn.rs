@@ -5,9 +5,8 @@ use zen_agent_core::ContextCompressionPolicy;
 use zen_agent_domain::{
     AssistantThinkingDeltaPayload, ContextSignalEmittedPayload, LlmCompactionBreakerPolicy,
     LlmCompactionPolicy, MemoryEvidenceChunk, MemoryEvidenceQuery, MemoryEvidenceRetrievalScope,
-    MemoryRecallCitationPayload, MemoryRuntimeState, ModelCallStartedPayload,
-    PromptGuardVerdictRecordedPayload, ProviderCostEstimatedPayload,
-    ProviderErrorClassifiedPayload, ProviderUsageRecordedPayload,
+    MemoryRuntimeState, ModelCallStartedPayload, PromptGuardVerdictRecordedPayload,
+    ProviderCostEstimatedPayload, ProviderErrorClassifiedPayload, ProviderUsageRecordedPayload,
     ReactiveRetryAttemptRecordedPayload, RuntimeEventKind, RuntimeEventRecord, SessionId,
     SessionRecord, ToolCallCompletedPayload,
 };
@@ -27,6 +26,9 @@ use crate::app::{
     core_types::{PromptContextSourceData, PromptContextSourceRequest, ProviderCostEstimator},
 };
 use crate::mcp::diagnostics::build_mcp_tool_invoke_outcome_from_tool_output;
+use crate::memory::diagnostics::{
+    diagnostic_recall_citations, diagnostic_recall_label, diagnostic_recall_text,
+};
 use crate::readiness::{
     snapshot::ReadinessCheckSnapshot,
     workflow::{
@@ -675,14 +677,15 @@ impl PromptContextDiagnosticsReader for TurnService {
         let latest_memory_recall_summary = latest_context
             .as_ref()
             .and_then(|payload| {
-                payload.memory_recall_summary.clone().or_else(|| {
-                    parse_note_token(&payload.note, "memory_recall_summary=").map(str::to_owned)
-                })
+                payload
+                    .memory_recall_summary
+                    .as_deref()
+                    .or_else(|| parse_note_token(&payload.note, "memory_recall_summary="))
             })
-            .map(|summary| sanitize_diagnostic_note(&summary));
+            .map(|summary| diagnostic_recall_label(&diagnostic_recall_text(summary)));
         let memory_recall_citations = latest_context
             .as_ref()
-            .map(|payload| sanitize_memory_recall_citations(&payload.memory_recall_citations))
+            .map(|payload| diagnostic_recall_citations(&payload.memory_recall_citations))
             .unwrap_or_default();
         let profile_context_state = latest_context
             .as_ref()
@@ -1252,31 +1255,6 @@ fn build_latest_replay_rebuild_source(recovery_projection_state: Option<&str>) -
         .map(|state| format!("latest_replay_rebuild_source: projection={state}"))
 }
 
-fn sanitize_memory_recall_citations(
-    citations: &[MemoryRecallCitationPayload],
-) -> Vec<MemoryRecallCitationPayload> {
-    citations
-        .iter()
-        .map(|citation| MemoryRecallCitationPayload {
-            memory_id: sanitize_diagnostic_note(&citation.memory_id),
-            scope: sanitize_diagnostic_note(&citation.scope),
-            score: citation.score,
-            reason: sanitize_diagnostic_note(&citation.reason),
-            matched_terms: citation
-                .matched_terms
-                .iter()
-                .map(|term| sanitize_diagnostic_note(term))
-                .collect(),
-            title: sanitize_diagnostic_note(&citation.title),
-            updated_at: sanitize_diagnostic_note(&citation.updated_at),
-            degraded_reason: citation
-                .degraded_reason
-                .as_ref()
-                .map(|reason| sanitize_diagnostic_note(reason)),
-        })
-        .collect()
-}
-
 fn parse_note_token<'a>(note: &'a str, key: &str) -> Option<&'a str> {
     note.split_whitespace()
         .find_map(|part| part.strip_prefix(key))
@@ -1299,22 +1277,6 @@ fn option_u64_label(value: Option<u64>) -> String {
     value
         .map(|value| value.to_string())
         .unwrap_or_else(|| "unknown".to_owned())
-}
-
-fn sanitize_diagnostic_note(value: &str) -> String {
-    value
-        .chars()
-        .map(|ch| {
-            if ch.is_ascii_graphic() || ch == ' ' {
-                ch
-            } else {
-                ' '
-            }
-        })
-        .collect::<String>()
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
 }
 
 fn build_readiness_recovery_note(

@@ -17,6 +17,7 @@ use crate::{
         ProviderCostEstimate,
     },
     channel::snapshot::ChannelPromptEvidenceSnapshot,
+    memory::diagnostics::{diagnostic_recall_citations, diagnostic_recall_text},
     session::workflow::{
         prompt_sanitization::sanitize_diagnostic_note,
         skill_attachment::{ResolvedSkillAttachment, SkippedSkillAttachment},
@@ -525,7 +526,7 @@ impl PromptExecutionWorkflow {
             estimator_revision: trace.estimator_revision,
             budget_envelope: trace.budget_envelope.clone(),
             max_context_units: trace.max_context_units,
-            note: sanitize_diagnostic_note(&note),
+            note: sanitize_diagnostic_note(&diagnostic_recall_text(&note)),
             pressure_source: trace.pressure_source.clone(),
             pressure_source_legacy_alias: trace.pressure_source_legacy_alias.clone(),
             calibration_source: trace.calibration_source.clone(),
@@ -533,8 +534,11 @@ impl PromptExecutionWorkflow {
             context_policy_source: trace.context_policy_source.clone(),
             provider_window_clamped: trace.provider_window_clamped,
             unsafe_provider_window_override: trace.unsafe_provider_window_override,
-            memory_recall_summary: trace.memory_recall_summary.clone(),
-            memory_recall_citations: trace.memory_recall_citations.clone(),
+            memory_recall_summary: trace
+                .memory_recall_summary
+                .as_deref()
+                .map(diagnostic_recall_text),
+            memory_recall_citations: diagnostic_recall_citations(&trace.memory_recall_citations),
             memory_recall_adapter_path: trace.memory_recall_adapter_path.clone(),
             memory_recall_candidate_count: trace.memory_recall_candidate_count,
             memory_recall_scored_count: trace.memory_recall_scored_count,
@@ -625,9 +629,10 @@ impl PromptExecutionWorkflow {
                 .map(|payload| payload.unsafe_provider_window_override)
                 .unwrap_or(false),
             memory_recall_summary: latest_context
-                .and_then(|payload| payload.memory_recall_summary.clone()),
+                .and_then(|payload| payload.memory_recall_summary.as_deref())
+                .map(diagnostic_recall_text),
             memory_recall_citations: latest_context
-                .map(|payload| payload.memory_recall_citations.clone())
+                .map(|payload| diagnostic_recall_citations(&payload.memory_recall_citations))
                 .unwrap_or_default(),
             memory_recall_adapter_path: latest_context
                 .and_then(|payload| payload.memory_recall_adapter_path.clone()),

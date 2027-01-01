@@ -5335,6 +5335,115 @@ async fn inspect_session_reports_latest_streaming_cursor_and_event_type() -> Res
 }
 
 #[tokio::test]
+async fn memory_recall_diagnostics_omit_private_titles_and_query_terms() -> Result<()> {
+    use sqlx::Connection;
+
+    let url = temp_db_url("private-recall");
+    let app = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .with_database_url(&url)
+        .build_memory_aware()
+        .await?;
+    let sid = app.session().start_session().await?.session_id;
+    let title = "PrivateTitleFixture";
+    let query = "zenprivatemarker";
+    let body = format!("PrivateBodyFixture {query}");
+    let memory = app
+        .memory()
+        .remember_user_memory(title.into(), body.clone())
+        .await?;
+    let messages = app
+        .submit_prompt_and_capture_messages(sid.clone(), query.into())
+        .await?;
+    assert!(zen_agent_app::combined_system_message_content(&messages).contains(&body));
+    assert!(messages
+        .last()
+        .is_some_and(|message| message.content == query));
+
+    let mut db = sqlx::SqliteConnection::connect(&url).await?;
+    let latest = "SELECT sequence_no, payload_json FROM runtime_events
+                  WHERE session_id=? AND event_kind='ContextSignalEmitted'
+                  ORDER BY sequence_no DESC LIMIT 1";
+    let (seq, raw): (i64, String) = sqlx::query_as(latest).bind(&sid).fetch_one(&mut db).await?;
+    let mut signal: ContextSignalEmittedPayload = serde_json::from_str(&raw)?;
+    assert_eq!(signal.memory_recall_citations.len(), 1);
+    let citation = &mut signal.memory_recall_citations[0];
+    assert_eq!(citation.memory_id, memory.memory_id);
+    assert_eq!(citation.scope, "USER");
+    assert!(citation.score > 0);
+    let score = citation.score;
+    let is_private = |text: &str| {
+        [query, title, "PrivateBodyFixture", "terms="]
+            .iter()
+            .any(|marker| text.contains(marker))
+    };
+    assert!(!is_private(&raw), "new context event retained recall text");
+    let view = app.session().inspect_session(sid.clone(), 0, 64).await?;
+    assert!(!is_private(&format!("{view:?}")));
+
+    // Recreate both legacy encodings in the fixture. Inspection must only
+    // redact the returned page and aggregate, never rewrite the journal.
+    citation.title = title.into();
+    citation.matched_terms = vec![query.into()];
+    let summary = format!("results=1,scope=USER,score={score},terms={query}|other");
+    signal.note = format!(
+        "memory_recall=ok memory_recall_count=1 memory_recall_summary={summary} profile_context=ok"
+    );
+    for structured in [false, true] {
+        signal.memory_recall_summary = structured.then(|| summary.clone());
+        let original = serde_json::to_string(&signal)?;
+        sqlx::query(
+            "UPDATE runtime_events SET payload_json=? WHERE session_id=? AND sequence_no=?",
+        )
+        .bind(&original)
+        .bind(&sid)
+        .bind(seq)
+        .execute(&mut db)
+        .await?;
+        let view = app
+            .session()
+            .inspect_session(sid.clone(), seq - 1, 1)
+            .await?;
+        assert_eq!(view.runtime_events[0].sequence_no, seq);
+        assert!(
+            !is_private(&format!("{view:?}")),
+            "legacy recall text in diagnostics"
+        );
+        assert_eq!(view.memory_recall_count, Some(1));
+        assert_eq!(view.memory_recall_citations[0].memory_id, memory.memory_id);
+        assert_eq!(view.memory_recall_citations[0].score, score);
+        assert!(view
+            .latest_memory_recall_summary
+            .as_deref()
+            .unwrap()
+            .contains("scope=USER"));
+        let page: ContextSignalEmittedPayload =
+            serde_json::from_str(&view.runtime_events[0].payload_json)?;
+        assert_eq!(page.memory_recall_citations, view.memory_recall_citations);
+        assert!(page.note.contains("profile_context=ok"));
+        let (_, stored): (i64, String) =
+            sqlx::query_as(latest).bind(&sid).fetch_one(&mut db).await?;
+        assert!(stored == original, "inspection changed the original event");
+    }
+
+    app.memory()
+        .attempt_session_memory_write_for_test(
+            sid.clone(),
+            signal.task_id,
+            "post-turn".into(),
+            "note".into(),
+        )
+        .await?;
+    let (next, copied): (i64, String) =
+        sqlx::query_as(latest).bind(&sid).fetch_one(&mut db).await?;
+    assert!(next > seq && copied.contains("memory_write=ok"));
+    assert!(
+        !is_private(&copied),
+        "memory write copied private recall text"
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn memory_write_failure_is_visible_in_diagnostics_without_blocking_turn() -> Result<()> {
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
         .build_memory_write_failing()

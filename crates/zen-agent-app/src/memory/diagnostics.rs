@@ -179,6 +179,56 @@ pub(crate) fn render_memory_recall_summary(
     Some(sanitize_diagnostic_note(&summary))
 }
 
+// A match can be the entire user prompt. Keep the full citation for recall
+// consumers, but never copy its free text into context diagnostics.
+pub(crate) fn diagnostic_recall_citations(
+    citations: &[MemoryRecallCitationPayload],
+) -> Vec<MemoryRecallCitationPayload> {
+    citations
+        .iter()
+        .map(|citation| MemoryRecallCitationPayload {
+            memory_id: diagnostic_recall_label(&citation.memory_id),
+            scope: diagnostic_recall_label(&citation.scope),
+            score: citation.score,
+            reason: diagnostic_recall_label(&citation.reason),
+            matched_terms: Vec::new(),
+            title: String::new(),
+            updated_at: diagnostic_recall_label(&citation.updated_at),
+            degraded_reason: citation
+                .degraded_reason
+                .as_deref()
+                .map(diagnostic_recall_label),
+        })
+        .collect()
+}
+
+pub(crate) fn diagnostic_recall_label(value: &str) -> String {
+    value
+        .split(|ch: char| !ch.is_ascii_graphic())
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+// The summary also appears as one whitespace-delimited token in recovery
+// notes. Drop the whole compacted term list, including any delimiters inside
+// it. A degradation reason is already recorded in the structured metadata.
+pub(crate) fn diagnostic_recall_text(value: &str) -> String {
+    if !value.contains("terms=") {
+        return value.to_owned();
+    }
+    value
+        .split_whitespace()
+        .filter_map(|token| {
+            if token.starts_with("terms=") || token.starts_with("memory_recall_summary=terms=") {
+                return None;
+            }
+            Some(token.split_once(",terms=").map_or(token, |(safe, _)| safe))
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 pub(crate) fn render_memory_recall_score_breakdown(
     result: Option<&MemoryRecallResult>,
 ) -> Option<String> {
