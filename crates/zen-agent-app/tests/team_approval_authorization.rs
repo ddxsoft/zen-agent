@@ -272,6 +272,7 @@ enum EarlierHistory {
     Frontier,
     RestartWithFrontier,
     CorruptedWhileWaiting,
+    CheckpointCorruptedWhileWaiting,
 }
 
 async fn seed_approval_frontier(
@@ -307,31 +308,59 @@ async fn seed_approval_frontier(
             .await?;
     }
     let mut summary = DeterministicFoldSummaryV1::empty();
+    let value = format!(
+        "User quotation: {}",
+        serde_json::to_string("only edit EARLY_A")?
+    );
     summary.constraints.push(FrontierFact {
-        stable_key: "quoted.constraints.earlier".into(),
-        value: "User quotation: only edit EARLY_A".into(),
+        stable_key: FrontierProjectionPayloadV1::constraint_key(&session.session_id, &value),
+        value,
         source_range: SourceSequenceRange::new(first, first)?,
     });
     let payload = FrontierProjectionPayloadV1 {
         schema_version: FRONTIER_SUMMARY_SCHEMA_VERSION,
-        source_first_sequence_no: first,
+        source_first_sequence_no: 1,
         source_last_sequence_no: sequence,
-        source_event_count: 2,
+        source_event_count: usize::try_from(sequence)?,
         summary,
     };
-    payload.validate()?;
-    store
-        .upsert_latest_session_projection(SessionContextProjectionRecord::new_for_compression(
-            session.session_id.clone(),
-            session.workspace_id.clone(),
-            first,
-            sequence,
-            2,
-            "deterministic_frontier_v1".into(),
-            serde_json::to_string(&payload)?,
-            OffsetDateTime::now_utc(),
-        ))
-        .await
+    let projection = SessionContextProjectionRecord::new_for_compression(
+        session.session_id.clone(),
+        session.workspace_id.clone(),
+        1,
+        sequence,
+        payload.source_event_count,
+        "deterministic_frontier_v1".into(),
+        serde_json::to_string(&payload)?,
+        OffsetDateTime::now_utc(),
+    );
+    let checkpoint = CompactionCheckpointRecord::new(
+        session.session_id.clone(),
+        CompressionLayer::PromptReplay,
+        "deterministic_frontier_v1",
+        1,
+        sequence,
+        4096,
+        projection.compressed_transcript.len(),
+        1024,
+        projection.compressed_transcript.chars().count().div_ceil(4),
+        "frontier_summary_v1",
+        "folded_contiguous_prefix",
+        Some(projection.projection_id.0.to_string()),
+        None,
+    )?;
+    let result = store
+        .compare_and_advance_session_frontier(FrontierCommitCommand {
+            expected: ExpectedFrontier::Absent {
+                session_id: session.session_id.clone(),
+                workspace_id: session.workspace_id.clone(),
+            },
+            candidate_projection: projection.clone(),
+            candidate_checkpoint: checkpoint,
+        })
+        .await?;
+    assert!(matches!(result, FrontierCommitOutcome::Advanced { .. }));
+    Ok(projection)
 }
 
 async fn resume_ordinary_approval(
@@ -422,17 +451,22 @@ async fn resume_with_history(
         drop(app);
         app = open().await?;
     }
-    if history == EarlierHistory::CorruptedWhileWaiting {
+    if matches!(
+        history,
+        EarlierHistory::CorruptedWhileWaiting | EarlierHistory::CheckpointCorruptedWhileWaiting
+    ) {
         let pool = sqlx::SqlitePool::connect_with(
             sqlx::sqlite::SqliteConnectOptions::new().filename(&migrated.database_path),
         )
         .await?;
-        let changed = sqlx::query(
-            "UPDATE session_context_projections SET compressed_transcript='{}' WHERE session_id=?",
-        )
-        .bind(session.session_id.0.to_string())
-        .execute(&pool)
-        .await?;
+        let statement = match history {
+            EarlierHistory::CorruptedWhileWaiting => "UPDATE session_context_projections SET compressed_transcript='{}' WHERE session_id=?",
+            _ => "UPDATE compaction_checkpoints SET output_bytes='bad' WHERE session_id=? AND trigger_reason='deterministic_frontier_v1'",
+        };
+        let changed = sqlx::query(statement)
+            .bind(session.session_id.0.to_string())
+            .execute(&pool)
+            .await?;
         assert_eq!(changed.rows_affected(), 1);
         pool.close().await;
     }
@@ -505,7 +539,10 @@ async fn resume_with_history(
                 "lost protected projection on request {index}"
             );
         }
-        if history == EarlierHistory::CorruptedWhileWaiting {
+        if matches!(
+            history,
+            EarlierHistory::CorruptedWhileWaiting | EarlierHistory::CheckpointCorruptedWhileWaiting
+        ) {
             assert_eq!(requests.len(), 1);
             assert!(approved.is_err());
             drop(requests);
@@ -600,6 +637,12 @@ async fn approval_frontier_rejects_damaged_projection() -> Result<()> {
         Revocation::None,
         Some(100_000),
         EarlierHistory::CorruptedWhileWaiting,
+    )
+    .await?;
+    resume_with_history(
+        Revocation::None,
+        Some(100_000),
+        EarlierHistory::CheckpointCorruptedWhileWaiting,
     )
     .await?;
     Ok(())

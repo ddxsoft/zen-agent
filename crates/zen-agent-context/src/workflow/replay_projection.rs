@@ -44,7 +44,7 @@ pub fn decode_replay_projection(
                         envelope.source_last_sequence_no - source_first_sequence_no + 1
                     )
                     .ok()
-                        == Some(source_event_count),
+                    .is_some_and(|span| source_event_count <= span),
                 "invalid legacy projection"
             );
             Ok(ReplayProjectionDecodeStatus::Decoded {

@@ -72,7 +72,7 @@ impl ContextProjectionStorePort for SqliteRuntimeStateStore {
     ) -> Result<SessionContextProjectionRecord> {
         projection.validate()?;
 
-        sqlx::query(
+        let written = sqlx::query(
             r#"
             INSERT INTO session_context_projections (
                 projection_id,
@@ -100,6 +100,9 @@ impl ContextProjectionStorePort for SqliteRuntimeStateStore {
                 compressed_transcript = excluded.compressed_transcript,
                 payload_encoding = excluded.payload_encoding,
                 updated_at = excluded.updated_at
+            WHERE session_context_projections.payload_encoding = 'legacy_transcript_v0190'
+              AND session_context_projections.compression_reason <> 'deterministic_frontier_v1'
+              AND session_context_projections.workspace_id = excluded.workspace_id
             "#,
         )
         .bind(projection.projection_id.0.to_string())
@@ -123,6 +126,9 @@ impl ContextProjectionStorePort for SqliteRuntimeStateStore {
         .execute(&self.pool)
         .await?;
 
+        // A bounded writer may have won since the legacy absence check.
+        // Do not report success or allow a detached legacy checkpoint.
+        anyhow::ensure!(written.rows_affected() == 1, "session projection changed");
         Ok(projection)
     }
 
@@ -325,7 +331,9 @@ impl ContextProjectionStorePort for SqliteRuntimeStateStore {
         .fetch_optional(&self.pool)
         .await?;
 
-        row.map(map_compaction_checkpoint_row).transpose()
+        row.map(map_compaction_checkpoint_row)
+            .transpose()
+            .context(UnreadableSessionProjection)
     }
 
     async fn upsert_llm_compaction_breaker(
@@ -580,7 +588,8 @@ pub(super) fn map_projection_envelope_row(
     };
     envelope.validate_metadata()?;
     anyhow::ensure!(
-        (envelope.payload_encoding == SessionProjectionPayloadEncoding::DeterministicFrontierJsonV1)
+        (envelope.payload_encoding
+            == SessionProjectionPayloadEncoding::DeterministicFrontierJsonV1)
             == (envelope.compression_reason == "deterministic_frontier_v1"),
         "projection encoding mismatch"
     );
@@ -608,29 +617,29 @@ fn map_tool_output_projection_row(
 pub(super) fn map_compaction_checkpoint_row(
     row: sqlx::sqlite::SqliteRow,
 ) -> Result<CompactionCheckpointRecord> {
-    let input_bytes: i64 = row.get("input_bytes");
-    let output_bytes: i64 = row.get("output_bytes");
-    let input_units: i64 = row.get("input_units");
-    let output_units: i64 = row.get("output_units");
+    let input_bytes: i64 = row.try_get("input_bytes")?;
+    let output_bytes: i64 = row.try_get("output_bytes")?;
+    let input_units: i64 = row.try_get("input_units")?;
+    let output_units: i64 = row.try_get("output_units")?;
     let record = CompactionCheckpointRecord {
         evidence: CompactionCheckpointEvidence {
             checkpoint_id: CompactionCheckpointId(Uuid::parse_str(
-                row.get::<&str, _>("checkpoint_id"),
+                row.try_get::<&str, _>("checkpoint_id")?,
             )?),
-            session_id: SessionId(Uuid::parse_str(row.get::<&str, _>("session_id"))?),
-            layer: parse_compression_layer(row.get::<&str, _>("layer"))?,
-            trigger_reason: row.get("trigger_reason"),
-            source_sequence_start: row.get("source_sequence_start"),
-            source_sequence_end: row.get("source_sequence_end"),
+            session_id: SessionId(Uuid::parse_str(row.try_get::<&str, _>("session_id")?)?),
+            layer: parse_compression_layer(row.try_get::<&str, _>("layer")?)?,
+            trigger_reason: row.try_get("trigger_reason")?,
+            source_sequence_start: row.try_get("source_sequence_start")?,
+            source_sequence_end: row.try_get("source_sequence_end")?,
             input_bytes: usize::try_from(input_bytes)?,
             output_bytes: usize::try_from(output_bytes)?,
             input_units: usize::try_from(input_units)?,
             output_units: usize::try_from(output_units)?,
-            retention_policy: row.get("retention_policy"),
-            dropped_policy: row.get("dropped_policy"),
-            source_projection_id: row.get("source_projection_id"),
-            retry_attempt_id: row.get("retry_attempt_id"),
-            created_at: parse_timestamp(row.get::<&str, _>("created_at"))?,
+            retention_policy: row.try_get("retention_policy")?,
+            dropped_policy: row.try_get("dropped_policy")?,
+            source_projection_id: row.try_get("source_projection_id")?,
+            retry_attempt_id: row.try_get("retry_attempt_id")?,
+            created_at: parse_timestamp(row.try_get::<&str, _>("created_at")?)?,
         },
     };
     record.validate()?;

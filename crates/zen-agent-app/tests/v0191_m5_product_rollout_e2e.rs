@@ -480,3 +480,56 @@ fn temp_database_url(name: &str) -> String {
     let path = std::env::temp_dir().join(format!("zen-agent-m5-{name}-{}.sqlite3", Uuid::new_v4()));
     format!("sqlite://{}", path.to_string_lossy().replace('\\', "/"))
 }
+
+#[tokio::test]
+async fn sparse_legacy_transcript_remains_readable_without_promotion() -> Result<()> {
+    let url = temp_database_url("sparse");
+    let app = RuntimeTestBuilder::sqlite()
+        .with_database_url(url.clone())
+        .with_frontier_release_default(FrontierRuntimeMode::Bounded)
+        .build_memory_aware()
+        .await?;
+    let started = app.session().start_session().await?;
+    let sid = SessionId(Uuid::parse_str(&started.session_id)?);
+    let store = SqliteRuntimeStateStore::connect(&url).await?;
+    for (seq, kind, payload) in [
+        (
+            2,
+            RuntimeEventKind::UserPromptSubmitted,
+            serde_json::json!({"prompt_text":"only edit sparse_file","turn_id":"before"}),
+        ),
+        (
+            3,
+            RuntimeEventKind::SessionInterrupted,
+            serde_json::json!({}),
+        ),
+        (
+            4,
+            RuntimeEventKind::AssistantTurnCompleted,
+            serde_json::json!({"turn_id":"before","task_id":"early","assistant_text":"ok"}),
+        ),
+    ] {
+        store
+            .append_event(RuntimeEventRecord {
+                event_id: RuntimeEventId(Uuid::new_v4()),
+                session_id: sid.clone(),
+                sequence_no: seq,
+                event_kind: kind,
+                payload_json: payload.to_string(),
+                recorded_at: fixed_time(seq),
+            })
+            .await?;
+    }
+    let old=store.upsert_latest_session_projection(zen_agent_domain::SessionContextProjectionRecord::new_for_compression(
+        sid.clone(),started.workspace_id,2,4,2,"threshold_exceeded".into(),"COMPRESSED CONTEXT\nEarlier transcript context:\n- user: only edit sparse_file\n- assistant: ok\n".into(),fixed_time(4))).await?;
+    seed_long_history(&url, &started.session_id, 14).await?;
+    let evidence = submit_frontier::submit(&app, &started.session_id, "current-user").await?;
+    assert_eq!(evidence.cas_count, Some(0));
+    assert!(app
+        .captured_messages_for_test()
+        .iter()
+        .any(|m| m.content.contains("only edit sparse_file")));
+    assert!(store.get_latest_session_projection(&sid).await? == Some(old));
+    assert!(store.get_frontier_store_breaker(&sid).await?.is_none());
+    Ok(())
+}

@@ -42,6 +42,7 @@ async fn same_frontier_repair_preserves_identity_coverage_and_checkpoint_linkage
         .await?
         .expect("projection");
     assert_eq!(after, repaired);
+    zen_agent_domain::FrontierProjectionPayloadV1::validate_checkpoint(&after, &checkpoint_before)?;
     assert_eq!(
         store
             .get_frontier_checkpoint_by_projection_id(&after.projection_id)
@@ -222,7 +223,6 @@ fn repaired_projection(
     committed: &SessionContextProjectionRecord,
 ) -> SessionContextProjectionRecord {
     let mut repaired = committed.clone();
-    repaired.compressed_transcript = "{\"repaired\":true}".to_owned();
     repaired.updated_at = fixed_time(20);
     repaired
 }
@@ -317,4 +317,21 @@ fn temp_sqlite_database_url(name: &str) -> String {
     let mut path = std::env::temp_dir();
     path.push(format!("zen-agent-{name}-{}.sqlite3", Uuid::new_v4()));
     format!("sqlite://{}", path.to_string_lossy().replace('\\', "/"))
+}
+
+#[tokio::test]
+async fn review_atomic_repair_requires_checkpoint_consistency() -> Result<()> {
+    let (store, url, committed) = committed_fixture("bad-repair").await?;
+    corrupt_payload(&url).await?;
+    let mut invalid = repaired_projection(&committed);
+    invalid.compressed_transcript = "{}".into();
+    let before = counts(&url).await?;
+    assert!(matches!(
+        store
+            .compare_and_repair_session_projection(repair_command(&committed, invalid, 309))
+            .await?,
+        ProjectionRepairOutcome::Rejected { .. }
+    ));
+    assert_eq!(counts(&url).await?, before);
+    Ok(())
 }

@@ -448,6 +448,14 @@ impl FrontierProjectionPayloadV1 {
                 key != "semantic_fold_summary.v1",
                 "invalid frontier index section"
             );
+            if key == "runtime_history" {
+                let range = fact.source_range;
+                anyhow::ensure!(
+                    section == FrontierFactSection::DurableReferences
+                        && fact.value == format!("durable events {}..{}", range.start, range.end),
+                    "invalid runtime history reference"
+                );
+            }
             if key.starts_with("quoted.constraints.userpromptsubmitted.") {
                 // Pre-session V1 used a content digest only. Keep it intact;
                 // correction authority still requires the session-bound key.

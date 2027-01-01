@@ -82,13 +82,14 @@ impl SqliteRuntimeStateStore {
         if let Some(stored) = &current {
             let record = &stored.record;
             if record.compression_reason == "deterministic_frontier_v1" {
-                let checkpoint = load_checkpoint(&mut transaction, &record.projection_id)
-                    .await?
-                    .ok_or_else(|| anyhow::anyhow!("missing frontier checkpoint"))?;
+                let checkpoint =
+                    load_checkpoint(&mut transaction, &record.projection_id, Some(record))
+                        .await?
+                        .ok_or_else(|| anyhow::anyhow!("missing frontier checkpoint"))?;
                 FrontierProjectionPayloadV1::validate_checkpoint(record, &checkpoint)?;
             }
         }
-        if load_checkpoint(&mut transaction, &candidate.projection_id)
+        if load_checkpoint(&mut transaction, &candidate.projection_id, None)
             .await?
             .is_some()
         {
@@ -197,6 +198,16 @@ impl SqliteRuntimeStateStore {
             transaction.rollback().await?;
             return Ok(ProjectionRepairOutcome::Rejected { reason });
         }
+        let checkpoint =
+            load_checkpoint(&mut transaction, &repaired.projection_id, Some(repaired)).await?;
+        if checkpoint.as_ref().is_none_or(|checkpoint| {
+            FrontierProjectionPayloadV1::validate_checkpoint(repaired, checkpoint).is_err()
+        }) {
+            transaction.rollback().await?;
+            return Ok(ProjectionRepairOutcome::Rejected {
+                reason: ProjectionRepairRejectionReason::EvidenceMismatch,
+            });
+        }
         let ExpectedFrontier::Present {
             session_id,
             workspace_id,
@@ -247,7 +258,7 @@ impl SqliteRuntimeStateStore {
         &self,
         projection_id: &SessionContextProjectionId,
     ) -> Result<Option<CompactionCheckpointRecord>> {
-        load_checkpoint(&mut *self.pool.acquire().await?, projection_id).await
+        load_checkpoint(&mut *self.pool.acquire().await?, projection_id, None).await
     }
 
     pub(crate) async fn load_frontier_store_breaker(
@@ -265,22 +276,26 @@ impl SqliteRuntimeStateStore {
         .await?;
         row.map(|row| {
             let record = FrontierStoreBreakerRecord {
-                session_id: SessionId(uuid::Uuid::parse_str(row.get::<&str, _>("session_id"))?),
-                state: parse_frontier_breaker_state(row.get::<&str, _>("state"))?,
+                session_id: SessionId(uuid::Uuid::parse_str(
+                    row.try_get::<&str, _>("session_id")?,
+                )?),
+                state: parse_frontier_breaker_state(row.try_get::<&str, _>("state")?)?,
                 reason: row
-                    .get::<Option<&str>, _>("reason")
+                    .try_get::<Option<&str>, _>("reason")?
                     .map(parse_frontier_failure_kind)
                     .transpose()?,
-                consecutive_failures: u32::try_from(row.get::<i64, _>("consecutive_failures"))?,
+                consecutive_failures: u32::try_from(
+                    row.try_get::<i64, _>("consecutive_failures")?,
+                )?,
                 opened_at: row
-                    .get::<Option<&str>, _>("opened_at")
+                    .try_get::<Option<&str>, _>("opened_at")?
                     .map(parse_timestamp)
                     .transpose()?,
                 half_open_probe_started_at: row
-                    .get::<Option<&str>, _>("half_open_probe_started_at")
+                    .try_get::<Option<&str>, _>("half_open_probe_started_at")?
                     .map(parse_timestamp)
                     .transpose()?,
-                updated_at: parse_timestamp(row.get::<&str, _>("updated_at"))?,
+                updated_at: parse_timestamp(row.try_get::<&str, _>("updated_at")?)?,
             };
             record.validate()?;
             Ok(record)
@@ -435,6 +450,25 @@ fn validate_coverage(
         || checkpoint.source_sequence_end != candidate.through_sequence_no
     {
         return Err(FrontierCommitRejectionReason::CheckpointDeltaMismatch);
+    }
+    if let Some(previous) =
+        current.filter(|v| v.record.compression_reason != "deterministic_frontier_v1")
+    {
+        let prefix = legacy_prefix(candidate, expected_delta_start)
+            .ok_or(FrontierCommitRejectionReason::CoverageMismatch)?;
+        // The fold normalizes legacy line endings, trimming each line. Do
+        // not let a stale plan silently substitute a different legacy body.
+        let original = previous
+            .record
+            .compressed_transcript
+            .split(['\r', '\n'])
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ");
+        if prefix.value != original {
+            return Err(FrontierCommitRejectionReason::CoverageMismatch);
+        }
     }
     let delta_count = checkpoint
         .source_sequence_end
@@ -639,9 +673,22 @@ async fn insert_repair_evidence(
     Ok(())
 }
 
+fn legacy_prefix(
+    record: &zen_agent_domain::SessionContextProjectionRecord,
+    delta_start: i64,
+) -> Option<zen_agent_domain::FrontierFact> {
+    let payload = FrontierProjectionPayloadV1::decode_record(record).ok()?;
+    payload.summary.durable_references.into_iter().find(|fact| {
+        fact.stable_key == "legacy_projection_baseline"
+            && fact.source_range.start == record.source_first_sequence_no
+            && fact.source_range.end == delta_start - 1
+    })
+}
+
 async fn load_checkpoint(
     connection: &mut sqlx::SqliteConnection,
     projection_id: &SessionContextProjectionId,
+    current: Option<&zen_agent_domain::SessionContextProjectionRecord>,
 ) -> Result<Option<CompactionCheckpointRecord>> {
     let rows = sqlx::query(
         r#"
@@ -676,8 +723,31 @@ async fn load_checkpoint(
             )
             .bind(e.session_id.0.to_string())
             .bind(e.source_sequence_end)
-            .fetch_optional(connection)
+            .fetch_optional(&mut *connection)
             .await?;
+            // The sole non-initial base without a deterministic predecessor
+            // is an exact migrated legacy prefix recorded inside this V1.
+            if prior.is_none() && e.source_sequence_start != 1 {
+                let fetched;
+                let record = if let Some(current) = current {
+                    current
+                } else {
+                    let row = sqlx::query(
+                        "SELECT * FROM session_context_projections WHERE projection_id = ?1",
+                    )
+                    .bind(projection_id.0.to_string())
+                    .fetch_optional(&mut *connection)
+                    .await?
+                    .context(zen_agent_ports::UnreadableSessionProjection)?;
+                    fetched = super::context_projection_store::map_projection_envelope_row(row)
+                        .context(zen_agent_ports::UnreadableSessionProjection)?
+                        .into();
+                    &fetched
+                };
+                if legacy_prefix(record, e.source_sequence_start).is_none() {
+                    anyhow::bail!(zen_agent_ports::UnreadableSessionProjection);
+                }
+            }
             if prior.is_some_and(|end| end != e.source_sequence_start - 1) {
                 anyhow::bail!(zen_agent_ports::UnreadableSessionProjection);
             }

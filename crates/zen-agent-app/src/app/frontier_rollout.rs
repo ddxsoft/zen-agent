@@ -364,6 +364,21 @@ pub(crate) async fn apply_frontier_rollout_to_messages(
             .source_first_sequence_no
             .zip(trace.projection_through_sequence_no);
     }
+    // Legacy counts transcript items, not intervening control events.
+    // Preserve the loaded text without promoting a sparse range to a V1 fact.
+    if let ReplayProjectionDecodeStatus::Decoded {
+        token,
+        payload: ReplayProjectionPayload::LegacyTranscript(_),
+        source_first_sequence_no,
+        source_event_count,
+    } = &prepared.projection
+    {
+        if usize::try_from(token.through_sequence_no - source_first_sequence_no + 1).ok()
+            != Some(*source_event_count)
+        {
+            return Ok(());
+        }
+    }
     // During a tool loop the active prompt and *all* of its exchanges are
     // still needed. The durable checkpoint must honor the same boundary.
     let protected_start = messages
