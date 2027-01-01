@@ -36,7 +36,8 @@ use crate::{
             model_call_start::ModelCallStartRuntimePort,
             model_chat_request::{
                 ModelChatRequestEventRecorderPort, ModelChatRequestInput,
-                ModelChatRequestRuntimePort, ModelChatRequestService, PendingSkillDecision,
+                ModelChatRequestRuntimePort, ModelChatRequestService, PendingDispatchEvidence,
+                PendingSkillDecision,
             },
             model_completion_retry::{
                 ModelCompletionReliabilityService, ModelCompletionRetryInput,
@@ -98,18 +99,17 @@ impl ModelChatRequestRuntimePort for RuntimeArchitecture {
         self.adapters.chat_model.supports_streaming()
     }
 
-    async fn record_dispatched_skills(
+    async fn record_dispatch_evidence(
         &self,
-        decision: PendingSkillDecision<'_>,
+        decision: PendingDispatchEvidence<'_>,
         attempt: &ModelAttemptContext,
         next_sequence_no: &mut i64,
     ) -> anyhow::Result<()> {
-        let PendingSkillDecision {
+        let PendingDispatchEvidence {
             session,
             task,
-            resolution,
-            slots,
-            recorded,
+            skills,
+            rebuilt,
         } = decision;
         let turn = self
             .turn_cancellations
@@ -128,9 +128,31 @@ impl ModelChatRequestRuntimePort for RuntimeArchitecture {
                     == attempt.approved_route_fingerprint,
             "subagent.model_route_unavailable"
         );
-        self.record_submit_skill_context(session, task, resolution, next_sequence_no, Some(slots))
+        if let Some(payload) = rebuilt {
+            ModelCompletionReliabilityService::record_provider_client_rebuilt(
+                self,
+                session,
+                next_sequence_no,
+                payload,
+            )
             .await?;
-        *recorded = true;
+        }
+        if let Some(PendingSkillDecision {
+            resolution,
+            slots,
+            recorded,
+        }) = skills
+        {
+            self.record_submit_skill_context(
+                session,
+                task,
+                resolution,
+                next_sequence_no,
+                Some(slots),
+            )
+            .await?;
+            *recorded = true;
+        }
         Ok(())
     }
 
@@ -423,7 +445,7 @@ impl ModelCompletionRetryRuntimePort for RuntimeArchitecture {
         session: &SessionRecord,
         executing_task: &TaskRecord,
         next_sequence_no: &mut i64,
-        skill_decision: Option<(&SkillAttachmentResolution, &[usize], &mut bool)>,
+        pending_dispatch: Option<PendingDispatchEvidence<'_>>,
         metadata: &ChatModelCapabilityMetadata,
         request: ChatCompletionRequest,
         tool_name_projection: &ToolNameProjectionSnapshot,
@@ -508,15 +530,6 @@ impl ModelCompletionRetryRuntimePort for RuntimeArchitecture {
             });
         owned_attempt.token_owner = Some(session.owner_id);
         owned_attempt.token_task_id = Some(executing_task.task_id.clone());
-        let pending_skills = skill_decision
-            .filter(|(resolution, _, _)| !resolution.attached.is_empty())
-            .map(|(resolution, slots, recorded)| PendingSkillDecision {
-                session,
-                task: executing_task,
-                resolution,
-                slots,
-                recorded,
-            });
         let result = ModelChatRequestService::execute_chat_model_request(
             self,
             ModelChatRequestInput {
@@ -530,7 +543,7 @@ impl ModelCompletionRetryRuntimePort for RuntimeArchitecture {
                 buffer_assistant_output,
                 bounded_output_tokens,
                 authorize_bounded_dispatch,
-                pending_skills,
+                pending_dispatch,
             },
             next_sequence_no,
         )

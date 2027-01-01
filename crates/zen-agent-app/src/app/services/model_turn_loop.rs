@@ -514,10 +514,20 @@ impl ModelTurnLoopService {
                                 &context_planning_seed, &messages, &CharFallbackContextUnitEstimator,
                             );
                             if let Ok(repaired) = Self::prepare_and_execute_model_completion(
-                                runtime, &turn_context, &session, &executing_task, &messages,
-                                task_events, &mut next_sequence_no, PromptExecutionMode::DraftOnlyNoTools,
-                                ActiveTurn::AnswerRepair, &seed, &context_evidence_base,
-                            ).await {
+                                runtime,
+                                &turn_context,
+                                &session,
+                                &executing_task,
+                                &messages,
+                                task_events,
+                                &mut next_sequence_no,
+                                PromptExecutionMode::DraftOnlyNoTools,
+                                ActiveTurn::AnswerRepair,
+                                &seed,
+                                &context_evidence_base,
+                            )
+                            .await
+                            {
                                 if let ChatCompletionOutcome::FinalAssistantMessage { assistant_message } = repaired.completion.outcome {
                                     verified = runtime.verify_research_report(
                                         &session, &executing_task, &turn_context, &assistant_message.content,

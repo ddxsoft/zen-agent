@@ -20,7 +20,9 @@ use zen_agent_ports::{
 use super::provider_tool_names::decode_provider_tool_result;
 
 use crate::app::services::model_assistant_completion::AssistantTerminalOutcome;
-use crate::app::services::model_chat_request::ModelChatAttemptFailure;
+use crate::app::services::model_chat_request::{
+    ModelChatAttemptFailure, PendingDispatchEvidence, PendingSkillDecision,
+};
 use crate::session::{
     cancellation::{TurnExecutionContext, TurnPhase, TurnTerminalOutcome},
     context_evidence::project_for_provider_attempt,
@@ -185,7 +187,7 @@ pub(crate) trait ModelCompletionRetryRuntimePort: Sync {
         session: &SessionRecord,
         executing_task: &TaskRecord,
         next_sequence_no: &mut i64,
-        skill_decision: Option<(&SkillAttachmentResolution, &[usize], &mut bool)>,
+        pending_dispatch: Option<PendingDispatchEvidence<'_>>,
         metadata: &ChatModelCapabilityMetadata,
         request: ChatCompletionRequest,
         tool_name_projection: &ToolNameProjectionSnapshot,
@@ -343,6 +345,7 @@ impl ModelCompletionReliabilityService {
             fallback_routes.clear();
         }
         let mut pending_compaction: Option<RetryMeasurement> = None;
+        let mut pending_rebuild = None;
         let mut reduced_attempt: Option<ReducedAttempt> = None;
         let mut selected_skill_slots = Vec::new();
 
@@ -548,14 +551,29 @@ impl ModelCompletionReliabilityService {
                             runtime.delegated_route_fingerprint(attempt.fallback_route_index)?;
                     }
                     input.turn_context.checkpoint()?;
+                    let skills = input
+                        .skill_resolution
+                        .as_ref()
+                        .filter(|resolution| !resolution.attached.is_empty())
+                        .map(|resolution| PendingSkillDecision {
+                            resolution,
+                            slots: selected_skill_slots.as_slice(),
+                            recorded: &mut dispatched,
+                        });
+                    let pending = (skills.is_some() || pending_rebuild.is_some()).then_some(
+                        PendingDispatchEvidence {
+                            session: &input.session,
+                            task: &input.executing_task,
+                            rebuilt: pending_rebuild.take(),
+                            skills,
+                        },
+                    );
                     runtime
                         .execute_model_completion_request(
                             &input.session,
                             &input.executing_task,
                             next_sequence_no,
-                            input.skill_resolution.as_ref().map(|value| {
-                                (value, selected_skill_slots.as_slice(), &mut dispatched)
-                            }),
+                            pending,
                             &input.metadata,
                             // M4 provider invariant: only a Safe prepared request crosses the boundary.
                             prepared.request.clone(),
@@ -730,17 +748,14 @@ impl ModelCompletionReliabilityService {
                             if disposition == RecoveryDisposition::RebuildThenRetry {
                                 let old_generation = state.provider_generation;
                                 state.provider_generation += 1;
-                                Self::record_provider_client_rebuilt(
-                                    runtime,
-                                    &input.session,
-                                    &input.executing_task,
-                                    next_sequence_no,
-                                    &state.model_call_id,
+                                // This is an intent until the selected adapter confirms dispatch.
+                                pending_rebuild = Some(ProviderClientRebuiltPayload {
+                                    task_id: input.executing_task.task_id.0.to_string(),
+                                    model_call_id: state.model_call_id.clone(),
                                     old_generation,
-                                    state.provider_generation,
-                                    &normalized.category,
-                                )
-                                .await?;
+                                    new_generation: state.provider_generation,
+                                    reason: normalized.category.clone(),
+                                });
                             }
                             let delay_ms = deterministic_retry_delay_ms(
                                 &policy,
@@ -1047,16 +1062,11 @@ impl ModelCompletionReliabilityService {
             .await
     }
 
-    #[allow(clippy::too_many_arguments)]
-    async fn record_provider_client_rebuilt<R>(
+    pub(crate) async fn record_provider_client_rebuilt<R>(
         runtime: &R,
         session: &SessionRecord,
-        executing_task: &TaskRecord,
         next_sequence_no: &mut i64,
-        model_call_id: &str,
-        old_generation: u32,
-        new_generation: u32,
-        reason: &str,
+        payload: ProviderClientRebuiltPayload,
     ) -> Result<()>
     where
         R: ModelCompletionRetryRuntimePort + ?Sized,
@@ -1066,13 +1076,7 @@ impl ModelCompletionReliabilityService {
                 &session.session_id,
                 next_sequence_no,
                 RuntimeEventKind::ProviderClientRebuilt,
-                serde_json::to_string(&ProviderClientRebuiltPayload {
-                    task_id: executing_task.task_id.0.to_string(),
-                    model_call_id: model_call_id.to_owned(),
-                    old_generation,
-                    new_generation,
-                    reason: reason.to_owned(),
-                })?,
+                serde_json::to_string(&payload)?,
             )
             .await
     }

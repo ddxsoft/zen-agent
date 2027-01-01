@@ -17,6 +17,7 @@ use zen_agent_ports::{
 
 #[derive(Clone, Default)]
 struct RetryScriptModel {
+    withdraw_after_timeouts: bool,
     attempts: Arc<Mutex<Vec<ModelAttemptContext>>>,
     calls: Arc<Mutex<u32>>,
 }
@@ -707,6 +708,13 @@ impl RetryScriptModel {
 
 #[async_trait]
 impl ChatModelPort for RetryScriptModel {
+    fn delegated_route_fingerprint(&self, _: Option<usize>) -> Result<Option<String>> {
+        if self.withdraw_after_timeouts && *self.calls.lock().expect("calls lock") >= 2 {
+            anyhow::bail!("subagent.model_route_unavailable");
+        }
+        Ok(None)
+    }
+
     async fn complete(&self, _request: ChatCompletionRequest) -> Result<ChatCompletionResult> {
         self.next_result()
     }
@@ -750,6 +758,30 @@ impl ChatModelPort for RetryScriptModel {
             fallback_enabled: false,
         }
     }
+}
+
+#[tokio::test]
+async fn rejected_rebuild_does_not_report_a_fresh_client() -> Result<()> {
+    let model = RetryScriptModel {
+        withdraw_after_timeouts: true,
+        ..Default::default()
+    };
+    let calls = model.calls.clone();
+    let service = zen_agent_app::RuntimeTestBuilder::sqlite()
+        .build_app_with_chat_model(model)
+        .await?;
+    let id = service.session().start_session().await?.session_id;
+    assert!(service
+        .session()
+        .submit_prompt(id.clone(), "hello".to_owned())
+        .await
+        .is_err());
+    assert_eq!(*calls.lock().expect("calls lock"), 2);
+    let events = service.session().list_runtime_events_after(id, 0).await?;
+    assert!(!events
+        .iter()
+        .any(|event| event.event_kind == "ProviderClientRebuilt"));
+    Ok(())
 }
 
 #[tokio::test]
@@ -811,9 +843,9 @@ async fn retry_attempts_each_record_exactly_one_final_guard_decision() -> Result
             "ModelRetryScheduled",
             "ModelCallStarted",
             "ProviderErrorClassified",
-            "ProviderClientRebuilt",
             "ModelRetryScheduled",
             "ModelCallStarted",
+            "ProviderClientRebuilt",
             "ModelCallCompleted",
         ]
     );

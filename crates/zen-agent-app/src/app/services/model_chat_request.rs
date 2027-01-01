@@ -22,9 +22,14 @@ use crate::{
     },
 };
 
-pub(crate) struct PendingSkillDecision<'a> {
+pub(crate) struct PendingDispatchEvidence<'a> {
     pub session: &'a SessionRecord,
     pub task: &'a TaskRecord,
+    pub rebuilt: Option<zen_agent_domain::ProviderClientRebuiltPayload>,
+    pub skills: Option<PendingSkillDecision<'a>>,
+}
+
+pub(crate) struct PendingSkillDecision<'a> {
     pub resolution: &'a SkillAttachmentResolution,
     pub slots: &'a [usize],
     pub recorded: &'a mut bool,
@@ -41,7 +46,7 @@ pub(crate) struct ModelChatRequestInput<'a> {
     pub buffer_assistant_output: bool,
     pub bounded_output_tokens: Option<u32>,
     pub authorize_bounded_dispatch: Option<ModelDispatchAuthorization<'a>>,
-    pub pending_skills: Option<PendingSkillDecision<'a>>,
+    pub pending_dispatch: Option<PendingDispatchEvidence<'a>>,
 }
 
 #[derive(Debug)]
@@ -75,9 +80,9 @@ impl std::error::Error for ModelChatAttemptFailure {
 pub(crate) trait ModelChatRequestRuntimePort: Sync {
     fn model_supports_streaming(&self) -> bool;
 
-    async fn record_dispatched_skills(
+    async fn record_dispatch_evidence(
         &self,
-        decision: PendingSkillDecision<'_>,
+        decision: PendingDispatchEvidence<'_>,
         attempt: &ModelAttemptContext,
         next_sequence_no: &mut i64,
     ) -> Result<()>;
@@ -163,10 +168,10 @@ fn dispatch_evidence<'a>(
     runtime: &'a impl ModelChatRequestRuntimePort,
     attempt: &'a ModelAttemptContext,
     next_sequence_no: &'a mut i64,
-    pending: Option<PendingSkillDecision<'a>>,
+    pending: Option<PendingDispatchEvidence<'a>>,
 ) -> Option<ModelDispatchAuthorization<'a>> {
     let decision = pending?;
-    Some(runtime.record_dispatched_skills(decision, attempt, next_sequence_no))
+    Some(runtime.record_dispatch_evidence(decision, attempt, next_sequence_no))
 }
 
 fn validated_completed_tool_call(
@@ -223,7 +228,7 @@ impl ModelChatRequestService {
                     runtime,
                     &input.attempt,
                     next_sequence_no,
-                    input.pending_skills,
+                    input.pending_dispatch,
                 ),
             };
             let completed = runtime
@@ -257,12 +262,12 @@ impl ModelChatRequestService {
             buffer_assistant_output,
             bounded_output_tokens: _,
             authorize_bounded_dispatch,
-            pending_skills,
+            pending_dispatch,
         } = input;
         let dispatch = ModelDispatch {
             max_output_tokens: None,
             authorize: authorize_bounded_dispatch,
-            on_dispatch: dispatch_evidence(runtime, &attempt, next_sequence_no, pending_skills),
+            on_dispatch: dispatch_evidence(runtime, &attempt, next_sequence_no, pending_dispatch),
         };
         let mut stream = runtime
             .stream_model_request(request, &attempt, dispatch)

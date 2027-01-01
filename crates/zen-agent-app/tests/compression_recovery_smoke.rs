@@ -1235,7 +1235,10 @@ async fn answer_repair_cannot_reclassify_the_live_turn_as_history() -> Result<()
     assert!(result.is_err());
     let repair = &requests[2].messages;
     assert!(repair.iter().any(|message| message.content == prompt));
-    assert_eq!(repair.iter().filter(|m| m.tool_call_id.is_some()).count(), 2);
+    assert_eq!(
+        repair.iter().filter(|m| m.tool_call_id.is_some()).count(),
+        2
+    );
     let events = service.session().list_runtime_events_after(id, 0).await?;
     assert_eq!(
         events
@@ -2118,11 +2121,13 @@ impl ChatModelPort for PromptTooLongThenSuccessChatModel {
         }
         Ok(ChatCompletionResult {
             outcome: ChatCompletionOutcome::FinalAssistantMessage {
-                assistant_message: ModelMessage::assistant(if self.unfinished_at == Some(call_index) {
-                    "I'll explain..."
-                } else {
-                    "retry succeeded"
-                }),
+                assistant_message: ModelMessage::assistant(
+                    if self.unfinished_at == Some(call_index) {
+                        "I'll explain..."
+                    } else {
+                        "retry succeeded"
+                    },
+                ),
             },
         })
     }
