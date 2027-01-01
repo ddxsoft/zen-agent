@@ -95,3 +95,4 @@ Branch: master, continuing in place.
 M1 Task 1 complete (7b991fa3..6fda4d0d). Frozen route limits, Team and delegated reservations, summaries and dispatch verified. Review approved after direct-provider validation. Keep scope-specific tool reprojection for Task 3.
 M1 Task 2 complete (52618da9..2fe2251f). The planner, guard and usage all use one measurement. Rebinding checks protected section caps. Review approved. Five synthetic groups, no real usage, unchanged rollout.
 M2 Task 3 complete (8f73f38e..6895ce83). Tool execution follows the final wire snapshot. Reprojection after fallback, stream recovery and history collisions verified. Review approved.
+M2 Task 4 complete (afbd3c8d, 16cfb895). Bound local replans and retain guard measurements and stage counts by attempt. Confirmed one final dispatch. Incremental review approved.
