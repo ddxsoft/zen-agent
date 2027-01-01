@@ -135,6 +135,41 @@ fn validate_frontier_candidate_with_estimator(
             input.draft,
         ));
     }
+    let expected_system = input
+        .draft
+        .candidate_messages
+        .iter()
+        .filter(|message| message.role == ModelMessageRole::System)
+        .map(|message| message.content.as_str())
+        .collect::<String>();
+    let block = format!(
+        "ZEN_AGENT_DETERMINISTIC_FRONTIER_V1\n{}",
+        input.draft.encoded_projection
+    );
+    let original = &input.draft.candidate_messages;
+    if expected_system != rendered_system
+        || !original
+            .iter()
+            .any(|m| m.role == ModelMessageRole::System && m.content == block)
+        || rendered_system
+            .matches("ZEN_AGENT_DETERMINISTIC_FRONTIER_V1\n")
+            .count()
+            != 1
+        || serde_json::to_string(&input.draft.projection_payload)? != input.draft.encoded_projection
+        || original
+            .iter()
+            .filter(|m| m.role != ModelMessageRole::System)
+            .ne(rendered
+                .messages
+                .iter()
+                .filter(|m| m.role != ModelMessageRole::System))
+        || !complete_exchanges(original)
+    {
+        return Ok(FrontierCandidateValidationDecision::Terminal(
+            FrontierTerminalReason::ProtectedMessageLost,
+            input.draft,
+        ));
+    }
     let before_units = estimator
         .estimate_request(input.before_request, input.envelope.protocol_overhead_units)
         .total_input_units;
@@ -148,12 +183,54 @@ fn validate_frontier_candidate_with_estimator(
             input.draft,
         ));
     }
-    input.draft.candidate_messages = rendered.messages;
+    // Keep separate system blocks so that the real provider planner can
+    // still identify skills. The render above must be lossless.
     input.draft.evidence.before_request_units = before_units;
     input.draft.evidence.after_request_bytes = Some(after_bytes);
     input.draft.evidence.after_request_units = Some(after_units);
     input.draft.validate()?;
     Ok(FrontierCandidateValidationDecision::Valid(input.draft))
+}
+
+fn complete_exchanges(messages: &[ModelMessage]) -> bool {
+    let mut pending = std::collections::HashMap::new();
+    for message in messages {
+        if message.role == ModelMessageRole::Tool {
+            if !message.tool_calls.is_empty() {
+                return false;
+            }
+            let Some(name) = message
+                .tool_call_id
+                .as_deref()
+                .and_then(|id| pending.remove(id))
+            else {
+                return false;
+            };
+            if message
+                .tool_name
+                .as_deref()
+                .is_some_and(|actual| actual != name)
+            {
+                return false;
+            }
+        } else {
+            if !pending.is_empty() {
+                return false;
+            }
+            for call in &message.tool_calls {
+                let id = call.tool_call_id.as_str();
+                if message.role != ModelMessageRole::Assistant
+                    || id.trim().is_empty()
+                    || id.len() > 256
+                    || id.chars().any(char::is_control)
+                    || pending.insert(id, call.tool_name.as_str()).is_some()
+                {
+                    return false;
+                }
+            }
+        }
+    }
+    pending.is_empty()
 }
 
 fn protected_messages_are_subsequence(
@@ -300,6 +377,57 @@ mod private_tests {
             panic!("fixture must produce candidate");
         };
         Ok((candidate, envelope))
+    }
+
+    #[test]
+    fn unframed_live_batch_must_be_complete_and_ordered() -> Result<()> {
+        let (mut draft, envelope) = validated_draft_fixture()?;
+        let call = ModelMessage::assistant_tool_calls(vec![ModelToolCall {
+            tool_call_id: "live".into(),
+            tool_name: "lookup".into(),
+            arguments_json: "{}".into(),
+        }]);
+        let result = ModelMessage::tool("live", Some("lookup".into()), "ok");
+        draft
+            .candidate_messages
+            .extend([call.clone(), result.clone()]);
+        let before = ChatCompletionRequest {
+            messages: draft.candidate_messages.clone(),
+            tools: vec![],
+        };
+        let validate = |draft| {
+            validate_frontier_candidate(FrontierCandidateValidationInput {
+                draft,
+                before_request: &before,
+                envelope: &envelope,
+                context_policy: &ContextBudgetPolicy::legacy_default(),
+                protected_messages: &[],
+                required_system_fragments: &[],
+                keep_recent_target_units: 1000,
+            })
+        };
+        assert!(matches!(
+            validate(draft.clone())?,
+            FrontierCandidateValidationDecision::Valid(_)
+        ));
+        draft.candidate_messages.pop();
+        assert!(matches!(
+            validate(draft.clone())?,
+            FrontierCandidateValidationDecision::Terminal(
+                FrontierTerminalReason::ProtectedMessageLost,
+                _
+            )
+        ));
+        draft.candidate_messages.pop();
+        draft.candidate_messages.extend([result, call]);
+        assert!(matches!(
+            validate(draft)?,
+            FrontierCandidateValidationDecision::Terminal(
+                FrontierTerminalReason::ProtectedMessageLost,
+                _
+            )
+        ));
+        Ok(())
     }
 
     #[test]

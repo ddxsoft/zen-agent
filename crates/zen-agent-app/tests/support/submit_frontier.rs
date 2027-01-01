@@ -1,6 +1,6 @@
 use anyhow::Result;
 use zen_agent_app::MemoryAwareZenAgentApp;
-use zen_agent_domain::{ContextSignalEmittedPayload, FrontierEvidenceWire};
+use zen_agent_domain::{ContextFinalGuardEvaluatedPayload, FrontierEvidenceWire};
 
 /// Observe the committed frontier at the actual submit boundary. An inspection
 /// cannot advance the cursor or invoke the semantic renderer.
@@ -18,10 +18,10 @@ pub async fn submit(
     let signal = events
         .iter()
         .rev()
-        .find(|event| event.event_kind == "ContextSignalEmitted")
-        .expect("submitted context signal");
+        .find(|event| event.event_kind == "ContextFinalGuardEvaluated")
+        .expect("submitted final guard");
     Ok(
-        serde_json::from_str::<ContextSignalEmittedPayload>(&signal.payload_json)?
+        serde_json::from_str::<ContextFinalGuardEvaluatedPayload>(&signal.payload_json)?
             .context_control_evidence_v2
             .and_then(|evidence| evidence.frontier)
             .expect("frontier evidence"),

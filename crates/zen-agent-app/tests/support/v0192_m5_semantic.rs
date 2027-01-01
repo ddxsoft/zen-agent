@@ -75,8 +75,7 @@ impl SemanticRendererPort for TestRenderer {
                 outcome: match outcome {
                     TestOutcome::Safe => SemanticRenderPortOutcome::Output(SemanticRenderOutput {
                         schema_revision: 1,
-                        summary: "preserve the accepted decision [fact:shareable.goal.primary]"
-                            .to_owned(),
+                        summary: "References [fact:shareable.goal.primary]".to_owned(),
                     }),
                     TestOutcome::Output(summary) => {
                         SemanticRenderPortOutcome::Output(SemanticRenderOutput {
@@ -270,6 +269,23 @@ pub fn fixture() -> Result<(
     FrontierSemanticRebuildContextForTest,
     Vec<FrontierFactSeed>,
 )> {
+    let facts = vec![FrontierFactSeed {
+        section: FrontierFactSection::Goal,
+        stable_key: "shareable.goal.primary".to_owned(),
+        value: "deliver the canary".to_owned(),
+        source_range: SourceSequenceRange::new(1, 4)?,
+        source_kind: FrontierFactSourceKind::RuntimeEventProjection,
+    }];
+    fixture_with_facts(facts)
+}
+
+pub fn fixture_with_facts(
+    facts: Vec<FrontierFactSeed>,
+) -> Result<(
+    FrontierCandidateDraft,
+    FrontierSemanticRebuildContextForTest,
+    Vec<FrontierFactSeed>,
+)> {
     let messages = vec![
         ModelMessage::user("old-1"),
         ModelMessage::assistant("old-2"),
@@ -300,13 +316,6 @@ pub fn fixture() -> Result<(
             message_span: Some(MessageIndexSpan::new(8, 9)?),
         },
     ];
-    let facts = vec![FrontierFactSeed {
-        section: FrontierFactSection::Goal,
-        stable_key: "shareable.goal.primary".to_owned(),
-        value: "deliver the canary".to_owned(),
-        source_range: SourceSequenceRange::new(1, 4)?,
-        source_kind: FrontierFactSourceKind::RuntimeEventProjection,
-    }];
     let before_request = ChatCompletionRequest {
         messages: messages.clone(),
         tools: Vec::new(),

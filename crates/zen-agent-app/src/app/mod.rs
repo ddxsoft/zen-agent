@@ -4,7 +4,7 @@ pub(crate) mod composition;
 mod context_signal;
 pub(crate) mod contracts;
 pub(crate) mod core_types;
-mod frontier_rollout;
+pub(crate) mod frontier_rollout;
 pub(crate) mod recall_rollout;
 pub mod runtime;
 pub mod runtime_builder;

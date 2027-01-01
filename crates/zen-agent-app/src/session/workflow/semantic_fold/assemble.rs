@@ -93,64 +93,24 @@ pub fn assemble_semantic_candidate(
             SemanticFoldFallbackReason::OutputOversize,
         ));
     }
-    if !retains_all_markers(input, &summary) {
+    if !retains_all_markers(input, &summary)
+        || super::extract_semantic_render_input(
+            rebuild.selected_range,
+            rebuild.selected_facts(),
+            &semantic_policy,
+        )
+        .as_ref()
+            != Ok(input)
+    {
         return Ok(fallback(
             deterministic,
             SemanticFoldFallbackReason::CandidateInvalid,
         ));
     }
 
-    // A generated citation marker is not a replacement for its grounded body.
-    // Reuse the validated deterministic delta, with its original keys/ranges;
-    // the existing base is still merged by fold. These seeds are projections,
-    // not newly trusted user instructions or newly shareable semantic input.
-    let summary_facts = &deterministic.projection_payload.summary;
-    let mut retained = [
-        (FrontierFactSection::Goal, &summary_facts.goal),
-        (FrontierFactSection::Constraints, &summary_facts.constraints),
-        (FrontierFactSection::Decisions, &summary_facts.decisions),
-        (
-            FrontierFactSection::CompletedWork,
-            &summary_facts.completed_work,
-        ),
-        (
-            FrontierFactSection::RemainingWork,
-            &summary_facts.remaining_work,
-        ),
-        (
-            FrontierFactSection::MaterialToolOutcomes,
-            &summary_facts.material_tool_outcomes,
-        ),
-        (
-            FrontierFactSection::ErrorsAndRisks,
-            &summary_facts.errors_and_risks,
-        ),
-        (
-            FrontierFactSection::DurableReferences,
-            &summary_facts.durable_references,
-        ),
-    ]
-    .into_iter()
-    .flat_map(|(section, facts)| {
-        facts.iter().filter_map(move |fact| {
-            (fact.source_range.start >= rebuild.selected_range.start
-                && fact.source_range.end <= rebuild.selected_range.end)
-                .then(|| FrontierFactSeed {
-                    section,
-                    stable_key: fact.stable_key.clone(),
-                    value: fact.value.clone(),
-                    source_range: fact.source_range,
-                    source_kind: if fact.stable_key.starts_with("shareable.") {
-                        FrontierFactSourceKind::RuntimeEventProjection
-                    } else if section == FrontierFactSection::MaterialToolOutcomes {
-                        FrontierFactSourceKind::MaterialToolOutcome
-                    } else {
-                        FrontierFactSourceKind::LegacyProjection
-                    },
-                })
-        })
-    })
-    .collect::<Vec<_>>();
+    // Replay the frozen seeds, including transitions that are no longer
+    // visible as individual facts in the merged deterministic projection.
+    let mut retained = rebuild.selected_facts().to_vec();
     retained.push(FrontierFactSeed {
         section: FrontierFactSection::DurableReferences,
         stable_key: "semantic_fold_summary.v1".into(),
@@ -303,7 +263,8 @@ fn authority_is_intact(
     rebuild: &FrontierSemanticRebuildContext,
     deterministic: &FrontierCandidateDraft,
 ) -> bool {
-    deterministic.validate().is_ok()
+    rebuild.verifies(deterministic)
+        && deterministic.validate().is_ok()
         && deterministic_draft_digest(deterministic)
             .is_ok_and(|digest| digest == rebuild.deterministic_draft_digest_sha256)
         && deterministic.base == rebuild.base
@@ -322,7 +283,13 @@ fn accepted_authority_matches(
     deterministic: &FrontierCandidateDraft,
     candidate: &FrontierCandidateDraft,
 ) -> bool {
-    candidate.base == deterministic.base
+    let mut payload = candidate.projection_payload.clone();
+    payload
+        .summary
+        .durable_references
+        .retain(|fact| fact.stable_key != "semantic_fold_summary.v1");
+    payload == deterministic.projection_payload
+        && candidate.base == deterministic.base
         && candidate.base == rebuild.base
         && candidate.checkpoint_delta == deterministic.checkpoint_delta
         && candidate.evidence.selected_range == deterministic.evidence.selected_range
@@ -352,22 +319,36 @@ fn retains_all_markers(input: &SemanticRenderInput, summary: &str) -> bool {
         input.material_outcomes.as_slice(),
         input.errors_and_risks.as_slice(),
     ];
-    input
+    let expected = input
         .goal
         .iter()
-        .all(|fact| contains_marker(summary, &fact.stable_key))
-        && fact_sections
-            .into_iter()
-            .flatten()
-            .all(|fact| contains_marker(summary, &fact.stable_key))
-        && input
-            .durable_references
-            .iter()
-            .all(|reference| contains_marker(summary, &reference.stable_key))
-}
-
-fn contains_marker(summary: &str, stable_key: &str) -> bool {
-    summary.contains(&format!("[fact:{stable_key}]"))
+        .chain(fact_sections.into_iter().flatten())
+        .map(|fact| fact.stable_key.as_str())
+        .chain(
+            input
+                .durable_references
+                .iter()
+                .map(|reference| reference.stable_key.as_str()),
+        )
+        .collect::<std::collections::BTreeSet<_>>();
+    // A ranked index may reorder authorized citations. All assertions and
+    // source ranges remain exclusively in the deterministic sections.
+    let Some(citations) = summary.strip_prefix("References ") else {
+        return false;
+    };
+    let mut seen = std::collections::BTreeSet::new();
+    for token in citations.split_whitespace() {
+        let Some(key) = token
+            .strip_prefix("[fact:")
+            .and_then(|s| s.strip_suffix(']'))
+        else {
+            return false;
+        };
+        if !expected.contains(key) || !seen.insert(key) {
+            return false;
+        }
+    }
+    !seen.is_empty() && seen == expected
 }
 
 fn is_payload_shaped(value: &str) -> bool {

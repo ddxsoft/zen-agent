@@ -314,6 +314,10 @@ impl ModelChatRequestRuntimePort for RuntimeArchitecture {
 
 #[async_trait]
 impl ModelCompletionRetryRuntimePort for RuntimeArchitecture {
+    fn attempt_projection_store(&self) -> &dyn ContextProjectionStorePort {
+        self.context_projection_store()
+    }
+
     async fn prepare_research_model_step(
         &self,
         session: &SessionRecord,
@@ -1848,6 +1852,14 @@ impl PromptSubmitExecutor for RuntimeArchitecture {
         &self,
         input: PreparedInlinePromptSubmit,
     ) -> anyhow::Result<PreparedModelPromptContext> {
+        // A new submission may reuse both compressed and uncompressed
+        // results. Verify grants before any auxiliary renderer sees history.
+        self.revalidate_replay_history(
+            &input.session,
+            &input.turn_context,
+            input.prompt_context.latest_sequence_no,
+        )
+        .await?;
         let pressure_input = self.prompt_pressure_input(
             &input.session,
             &input.prompt_context.replay_events,

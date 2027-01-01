@@ -91,6 +91,10 @@ pub(crate) async fn execute_semantic_fold_with_owner(
     registry: &mut SemanticAttemptRegistry,
     token_owner: Option<zen_agent_domain::UserId>,
 ) -> Result<SemanticFoldExecutionResult> {
+    anyhow::ensure!(
+        rebuild.verifies(&deterministic) && rebuild.base.session_workspace().1 == workspace_id,
+        "frontier authority mismatch"
+    );
     let fallback = |reason, state, outbound, telemetry, call_count| SemanticFoldExecutionResult {
         selected_draft: deterministic.clone(),
         attempt_state: state,
@@ -117,6 +121,15 @@ pub(crate) async fn execute_semantic_fold_with_owner(
             0,
         ));
     };
+    if facts != rebuild.selected_facts() {
+        return Ok(fallback(
+            SemanticFoldFallbackReason::CandidateInvalid,
+            SemanticFoldAttemptState::NotEvaluated,
+            None,
+            None,
+            0,
+        ));
+    }
     let route = renderer.route();
     let allowlisted = config.route_allowlist.iter().find(|allowed| {
         allowed.route_id == route.route_id

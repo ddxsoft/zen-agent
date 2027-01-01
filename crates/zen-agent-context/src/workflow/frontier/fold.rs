@@ -75,6 +75,11 @@ fn fold_frontier_summary_with_estimator(
 
     let mut base =
         normalize_projection_input(&input.base_identity, input.base, input.policy, estimator)?;
+    // Renderer citations describe one selected range only. A later transition
+    // can supersede their referents, so never merge an old citation index.
+    base.summary
+        .durable_references
+        .retain(|fact| fact.stable_key != "semantic_fold_summary.v1");
     let delta_summary = merge_fact_seeds(
         input.facts,
         input.selected_range,

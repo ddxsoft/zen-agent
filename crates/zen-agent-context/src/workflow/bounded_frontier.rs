@@ -180,9 +180,10 @@ impl FrontierCandidateRegistry {
         if candidate.protected_digest.trim().is_empty() {
             return Err(anyhow!("frontier protected digest must not be blank"));
         }
+        let mut remaining = candidate.messages.iter();
         if protected_messages
             .iter()
-            .any(|protected| !candidate.messages.contains(protected))
+            .any(|protected| !remaining.by_ref().any(|message| message == protected))
         {
             return Err(anyhow!("frontier candidate dropped protected messages"));
         }

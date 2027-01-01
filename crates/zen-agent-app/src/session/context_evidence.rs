@@ -84,6 +84,8 @@ pub(crate) struct ContextEvidenceSource {
 /// counts remain available even when optional diagnostics cannot be built.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct AttemptEvidenceBase {
+    pub(crate) pending_frontier:
+        Option<std::sync::Arc<crate::app::frontier_rollout::PendingFrontier>>,
     pub control: Option<ContextControlEvidenceV2>,
     pub reduction: crate::session::reduction::AppliedSubmitPromptReduction,
 }
@@ -95,11 +97,13 @@ impl AttemptEvidenceBase {
         trace.context_evidence_source = Some(source);
         Self {
             control,
+            pending_frontier: trace.pending_frontier.take(),
             reduction: trace.applied_reduction,
         }
     }
 
     pub(crate) fn replace_reduction(&mut self, trace: &PromptAssemblyTrace) {
+        self.pending_frontier = trace.pending_frontier.clone();
         self.reduction = trace.applied_reduction;
         if let Some(control) = &mut self.control {
             control.reduction = reduction_from_trace(trace);

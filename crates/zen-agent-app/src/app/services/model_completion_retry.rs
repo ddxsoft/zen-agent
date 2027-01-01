@@ -167,6 +167,8 @@ fn accepts_result(active: &ModelAttemptIdentity, returned: &ModelAttemptIdentity
 
 #[async_trait]
 pub(crate) trait ModelCompletionRetryRuntimePort: Sync {
+    fn attempt_projection_store(&self) -> &dyn zen_agent_ports::ContextProjectionStorePort;
+
     async fn prepare_research_model_step(
         &self,
         session: &SessionRecord,
@@ -415,6 +417,54 @@ impl ModelCompletionReliabilityService {
                     }
                     return Ok((prepared, calibration));
                 }
+                // The trace budget lacks route-specific output, protocol,
+                // tool names, schemas and calibration. Only the actual prepared
+                // request can authorize a durable frontier replacement.
+                if let Some(pending) = input.context_evidence_base.pending_frontier.take() {
+                    if pending.committed.get().is_none() {
+                        let mut messages = input.messages.clone();
+                        let mut seed = input.context_planning_seed.clone();
+                        pending.apply(&mut messages, &mut seed)?;
+                        let proposed = Box::pin(prepare_provider_attempt(
+                            ProviderAttemptPreparationInput {
+                                active_turn: input.active_turn,
+                                research_prompt,
+                                seed: &seed,
+                                legacy_messages: &messages,
+                                canonical_tools: &input.tools,
+                                route: &route,
+                                output_limit,
+                                tool_name_policy,
+                                mode: seed.mode,
+                                pipeline_enabled: seed.pipeline_enabled,
+                                calibration: calibration.attempt,
+                            },
+                            &input.context_evidence_base.reduction,
+                        ))
+                        .await;
+                        if let Ok(prepared) = proposed {
+                            if prepared.guard_decision.state == FinalGuardState::Safe {
+                                input.turn_context.checkpoint()?;
+                                let committed = Box::pin(pending.commit(
+                                    runtime.attempt_projection_store(),
+                                    input.context_evidence_base.control.as_mut(),
+                                    &prepared.request,
+                                    &prepared.tool_name_projection,
+                                ))
+                                .await?;
+                                if committed {
+                                    let _ = pending.committed.set(true);
+                                    input.messages = messages;
+                                    input.context_planning_seed = seed;
+                                    return Ok((prepared, calibration));
+                                }
+                            }
+                        }
+                        let _ = pending.committed.set(false);
+                    }
+                }
+                // CAS failure or a non-fitting proposal leaves the original
+                // input and seed intact. Always remeasure before dispatch.
                 let prepared = prepare_provider_attempt(
                     ProviderAttemptPreparationInput {
                         active_turn: input.active_turn,

@@ -78,7 +78,7 @@ async fn submit_prompt_product_path_uses_one_semantic_call_before_frontier_cas()
     );
     assert!(messages.iter().any(|message| {
         message.content.contains("semantic_fold_summary.v1")
-            && message.content.contains("preserve the accepted decision")
+            && message.content.contains("References [fact:")
     }));
     assert_eq!(
         messages
@@ -158,7 +158,7 @@ fn semantic_summary(input: &SemanticRenderInput) -> String {
             .map(|reference| reference.stable_key.as_str()),
     );
     format!(
-        "{} preserve the accepted decision",
+        "References {}",
         stable_keys
             .into_iter()
             .map(|key| format!("[fact:{key}]"))

@@ -1062,7 +1062,7 @@ fn v024_t12_semantic_success_keeps_grounded_fact_body() -> Result<()> {
         &input,
         zen_agent_domain::SemanticRenderOutput {
             schema_revision: 1,
-            summary: "accepted [fact:shareable.goal.primary]".into(),
+            summary: "References [fact:shareable.goal.primary]".into(),
         },
     )?;
     let zen_agent_app::SemanticCandidateAssemblyForTest::Accepted(candidate) = result else {
@@ -1263,4 +1263,203 @@ fn v024_t11_constraints_and_tool_fact_survive_fold() -> Result<()> {
         })?
         .join()
         .expect("frontier observer panicked")
+}
+
+#[test]
+fn fold_preserves_authorized_facts() -> Result<()> {
+    use zen_agent_domain::{
+        FrontierFactSection, FrontierFactSeed, FrontierFactSourceKind, SourceSequenceRange,
+    };
+    let (draft, rebuild, facts) = semantic_support::fixture_with_facts(vec![
+        FrontierFactSeed {
+            section: FrontierFactSection::Constraints,
+            stable_key: "shareable.rule".into(),
+            value: "synthetic guard".into(),
+            source_range: SourceSequenceRange::new(1, 1)?,
+            source_kind: FrontierFactSourceKind::RuntimeEventProjection,
+        },
+        FrontierFactSeed {
+            section: FrontierFactSection::RemainingWork,
+            stable_key: "shareable.pending".into(),
+            value: "synthetic pending".into(),
+            source_range: SourceSequenceRange::new(2, 2)?,
+            source_kind: FrontierFactSourceKind::RuntimeEventProjection,
+        },
+    ])?;
+    let input = zen_agent_app::extract_semantic_render_input_for_test(
+        rebuild.selected_range,
+        &facts,
+        &zen_agent_domain::SemanticFoldPolicy::v0192_canary(),
+    )
+    .unwrap();
+    for summary in [
+        "References [fact:shareable.pending]",
+        "References [fact:shareable.rule] [fact:shareable.pending] [fact:invented]",
+        "References [fact:shareable.rule] [fact:shareable.pending] all pending work completed",
+        "References [fact:shareable.rule] [fact:shareable.pending] [fact:shareable.rule]",
+    ] {
+        let result = zen_agent_app::assemble_semantic_candidate_for_test(
+            &rebuild,
+            draft.clone(),
+            &input,
+            zen_agent_domain::SemanticRenderOutput {
+                schema_revision: 1,
+                summary: summary.into(),
+            },
+        )?;
+        assert!(
+            matches!(result, zen_agent_app::SemanticCandidateAssemblyForTest::Fallback {
+            deterministic, ..
+        } if deterministic == draft),
+            "unverified summary reached the selected projection"
+        );
+    }
+
+    let result = zen_agent_app::assemble_semantic_candidate_for_test(
+        &rebuild,
+        draft.clone(),
+        &input,
+        zen_agent_domain::SemanticRenderOutput {
+            schema_revision: 1,
+            summary: "References [fact:shareable.pending] [fact:shareable.rule]".into(),
+        },
+    )?;
+    let zen_agent_app::SemanticCandidateAssemblyForTest::Accepted(selected) = result else {
+        panic!("authorized citations were rejected");
+    };
+    assert!(
+        selected.projection_payload.summary.protected_facts()
+            == draft.projection_payload.summary.protected_facts()
+    );
+    in_runtime(|| async {
+        let (dir, store) = constraint_store().await?;
+        let model = CaptureModel::with_padding(12_000);
+        let app = constraint_scene(
+            dir.path(),
+            store.clone(),
+            model.clone(),
+            9_000,
+            Default::default(),
+        )
+        .await?;
+        let session = app.session().start_session().await?;
+        let sid = SessionId(uuid::Uuid::parse_str(&session.session_id)?);
+        use zen_agent_domain::{
+            FrontierProjectionPayloadV1, RuntimeEventId, RuntimeEventKind, RuntimeEventRecord,
+            TodoWriteOutcome,
+        };
+        use zen_agent_ports::{RuntimeEventStorePort, TurnInteractionStorePort};
+        let update = |revision, text: &str| {
+            serde_json::from_value(json!({
+                "expected_revision":revision,"items":[{"id":"test-item","text":text,"status":"pending"}]
+            }))
+        };
+        assert!(matches!(
+            store
+                .write_execution_todo(&sid, update(0, "original")?, false)
+                .await?,
+            TodoWriteOutcome::Updated(_)
+        ));
+        let goal = format!("current_task_goal: {} complete_goal", "x".repeat(300));
+        submit_completed(&app, &sid, &goal).await?;
+        submit_completed(&app, &sid, "only change src/test.rs").await?;
+        let first = store
+            .get_latest_session_projection(&sid)
+            .await?
+            .expect("validated fold");
+        assert!(first.compressed_transcript.contains("complete_goal"));
+        submit_completed(&app, &sid, "SEED_TOOL_P314").await?;
+        let next = store
+            .get_latest_session_projection(&sid)
+            .await?
+            .expect("next fold");
+        assert!(next.through_sequence_no > first.through_sequence_no);
+        assert!(next
+            .compressed_transcript
+            .contains("only change src/test.rs"));
+        let prior: FrontierProjectionPayloadV1 =
+            serde_json::from_str(&first.compressed_transcript)?;
+        let after: FrontierProjectionPayloadV1 = serde_json::from_str(&next.compressed_transcript)?;
+        let required_keys = prior.summary.unresolved_keys();
+        let visible_keys = after.summary.unresolved_keys();
+        assert!(required_keys.iter().any(|k| k.starts_with("todo.item.")));
+        assert!(required_keys.is_subset(&visible_keys));
+        let incorrectly_completed = after
+            .summary
+            .completed_work
+            .iter()
+            .filter(|f| required_keys.contains(f.stable_key.as_str()))
+            .count();
+        assert_eq!(incorrectly_completed, 0);
+        assert!(model.last_request_contains("complete_goal"));
+        assert!(model.last_request_contains(FACT));
+        {
+            let requests = model.raw_requests.lock().unwrap();
+            let messages = &requests.last().unwrap().messages;
+            let system = messages
+                .iter()
+                .filter(|m| m.role == ModelMessageRole::System)
+                .map(|m| m.content.as_str())
+                .collect::<String>();
+            assert_eq!(
+                system
+                    .matches("ZEN_AGENT_DETERMINISTIC_FRONTIER_V1")
+                    .count(),
+                1
+            );
+            assert!(system.contains(&next.compressed_transcript));
+            assert!(!system.contains(&first.compressed_transcript));
+            assert!(messages.windows(2).any(|pair| pair[0].tool_calls.len() == 1
+                && pair[1].tool_call_id.as_ref() == Some(&pair[0].tool_calls[0].tool_call_id)));
+        }
+        let checkpoint = store.get_latest_compaction_checkpoint(&sid).await?;
+        assert!(matches!(
+            store
+                .write_execution_todo(&sid, update(1, "changed")?, false)
+                .await?,
+            TodoWriteOutcome::Updated(_)
+        ));
+        submit_completed(&app, &sid, RECENT).await?;
+        assert!(model.last_request_contains("SEED_TOOL_P314"));
+        assert!(model.last_request_contains(RECENT));
+        assert!(store.get_latest_session_projection(&sid).await?.as_ref() == Some(&next));
+        assert!(store.get_latest_compaction_checkpoint(&sid).await? == checkpoint);
+
+        // A retrieval receipt whose source is no longer granted must stop
+        // both the auxiliary renderer and a normal subsequent submission.
+        let last = store
+            .summarize_session_events(&sid)
+            .await?
+            .last_sequence_no
+            .unwrap();
+        store
+            .append_event(RuntimeEventRecord {
+                event_id: RuntimeEventId(uuid::Uuid::new_v4()),
+                session_id: sid.clone(),
+                sequence_no: last + 1,
+                event_kind: RuntimeEventKind::KnowledgeRetrievalCompleted,
+                payload_json: json!({"selected_hit_count":1,"citation_count":1,
+                "rendered_bytes":10,"replay_sources":["revoked-receipt"],
+                "selected_backend_ids":[],"state":"ready","reason_codes":[],
+                "ready_backend_count":1,"zero_match_backend_count":0,"degraded_backend_count":0,
+                "blocked_backend_count":0,"timeout_backend_count":0,"candidate_count":1,
+                "latency_bucket":"fast","token_budget":128,"truncated":false})
+                .to_string(),
+                recorded_at: time::OffsetDateTime::now_utc(),
+            })
+            .await?;
+        let calls =
+            || model.raw_requests.lock().unwrap().len() + model.auxiliary.lock().unwrap().len();
+        let before = calls();
+        let result = app
+            .session()
+            .submit_prompt(session.session_id, "continue".into())
+            .await;
+        assert!(!result.is_ok_and(|turn| turn.task_lifecycle_state == "COMPLETED"));
+        let unauthorized_refs = calls() - before;
+        assert_eq!(unauthorized_refs, 0);
+        assert!(store.get_latest_session_projection(&sid).await?.as_ref() == Some(&next));
+        assert!(store.get_latest_compaction_checkpoint(&sid).await? == checkpoint);
+        Ok(())
+    })
 }

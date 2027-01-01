@@ -505,6 +505,11 @@ impl ModelTurnLoopService {
                     accepted.tool_name_projection,
                 )
             };
+            if let Some(pending) = context_evidence_base.pending_frontier.take() {
+                if pending.committed.get() == Some(&true) {
+                    pending.apply(&mut messages, &mut context_planning_seed)?;
+                }
+            }
             let visible_tool_names = Some(tool_name_projection.callable_canonical_names());
             let provider_callable_tool_names = Some(tool_name_projection.callable_wire_names());
             reduction_request_tools = request_tools;

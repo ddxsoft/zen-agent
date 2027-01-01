@@ -51,6 +51,36 @@ pub struct FrontierSemanticRebuildContext {
     pub required_system_fragments: Vec<String>,
     pub remaining_replay_units: u32,
     pub deterministic_draft_digest_sha256: String,
+    // Frozen before folding. A semantic renderer cannot introduce new seeds.
+    selected_facts: Vec<FrontierFactSeed>,
+}
+
+impl FrontierSemanticRebuildContext {
+    pub fn selected_facts(&self) -> &[FrontierFactSeed] {
+        &self.selected_facts
+    }
+
+    pub fn verifies(&self, draft: &FrontierCandidateDraft) -> bool {
+        let Ok(fold) = fold_frontier_summary(FrontierFoldInput {
+            base_identity: self.base.clone(),
+            base: self.projection.clone(),
+            selected_range: self.selected_range,
+            selected_event_count: self.selected_event_count,
+            facts: self.selected_facts.clone(),
+            policy: self.frontier_policy,
+        }) else {
+            return false;
+        };
+        fold.payload == draft.projection_payload
+            && fold.encoded_projection == draft.encoded_projection
+            && self.before_request.messages == self.source_messages
+            && replace_selected_prefix(
+                &self.source_messages,
+                self.selected_message_span,
+                &fold.encoded_projection,
+            )
+            .is_ok_and(|messages| messages == draft.candidate_messages)
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -153,6 +183,18 @@ fn plan_with_replay(
         {
             return Err(super::SemanticFactProjectionError::InvalidRange.into());
         }
+        let range = selected.selected_range;
+        let mut covered = events
+            .iter()
+            .filter(|e| (range.start..=range.end).contains(&e.sequence_no));
+        if !(range.start..=range.end).all(|n| {
+            covered
+                .next()
+                .is_some_and(|e| e.sequence_no == n && super::semantic_facts::valid_fact_event(e))
+        }) || covered.next().is_some()
+        {
+            return Err(super::SemanticFactProjectionError::InvalidRange.into());
+        }
         *seeds = super::project_semantic_fact_seeds(events, selected.selected_range)?;
         validate_fact_alignment(input.frames, seeds)?;
         seeds.as_slice()
@@ -173,7 +215,7 @@ fn plan_with_replay(
         base: input.projection.clone(),
         selected_range: selected.selected_range,
         selected_event_count,
-        facts,
+        facts: facts.clone(),
         policy: input.frontier_policy,
     }) {
         Ok(fold) => fold,
@@ -275,6 +317,7 @@ fn plan_with_replay(
                     required_system_fragments,
                     remaining_replay_units: selected.remaining_replay_units,
                     deterministic_draft_digest_sha256: digest,
+                    selected_facts: facts,
                 }),
             })
         }
@@ -310,19 +353,14 @@ fn protected_content(
     selected_frame_count: usize,
     selected_span: zen_agent_domain::MessageIndexSpan,
 ) -> Result<(Vec<ModelMessage>, Vec<String>)> {
-    let mut protected_indexes = vec![false; messages.len()];
+    // Production can supply only one frame. Every message outside that
+    // frame, including an unframed live tool exchange, remains mandatory.
     for frame in frames.iter().skip(selected_frame_count) {
-        if frame.is_frontier_eligible() && !frame.coverage.is_invocation_local() {
-            continue;
-        }
-        let Some(span) = frame.message_span else {
-            continue;
-        };
-        if span.end_exclusive > messages.len() {
-            return Err(anyhow!("frontier protected message span out of bounds"));
-        }
-        for protected in &mut protected_indexes[span.start..span.end_exclusive] {
-            *protected = true;
+        if frame
+            .message_span
+            .is_some_and(|span| span.start < selected_span.end_exclusive)
+        {
+            return Err(anyhow!("frontier overlaps retained messages"));
         }
     }
     let mut protected_messages = Vec::new();
@@ -331,7 +369,7 @@ fn protected_content(
         let outside_selected = index < selected_span.start || index >= selected_span.end_exclusive;
         if matches!(message.role, zen_agent_domain::ModelMessageRole::System) && outside_selected {
             required_system_fragments.push(message.content.clone());
-        } else if protected_indexes[index]
+        } else if outside_selected
             && !matches!(message.role, zen_agent_domain::ModelMessageRole::System)
         {
             protected_messages.push(message.clone());

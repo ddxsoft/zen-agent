@@ -535,7 +535,7 @@ impl SemanticRendererPort for ControlledRenderer {
         Ok(SemanticRenderPortResult {
             outcome: SemanticRenderPortOutcome::Output(SemanticRenderOutput {
                 schema_revision: 1,
-                summary: "preserve the accepted decision [fact:shareable.goal.primary]".into(),
+                summary: "References [fact:shareable.goal.primary]".into(),
             }),
             usage: Some(NormalizedProviderUsage {
                 input_tokens: Some(40),

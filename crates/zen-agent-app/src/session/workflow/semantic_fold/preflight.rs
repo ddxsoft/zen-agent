@@ -12,7 +12,7 @@ use zen_agent_domain::{
 };
 use zen_agent_ports::ModelRouteDescriptor;
 
-const SEMANTIC_SYSTEM_CONTRACT: &str = "Output only one outer JSON object with exactly schema_revision and summary. The summary value MUST be one plain-text JSON string. For every stable_key in the input, preserve its corresponding fact or reference and include the exact marker [fact:<stable_key>] in summary. Start summary with the first input marker and include every remaining marker in the same string. Never put { or } inside summary and never make summary an object or array. Correct: {\"schema_revision\":1,\"summary\":\"[fact:example.key] plain-text fact or reference\"}. Wrong: {\"schema_revision\":1,\"summary\":{\"example.key\":\"fact\"}}. Replace example.key with every input stable_key. Do not call tools.";
+const SEMANTIC_SYSTEM_CONTRACT: &str = "Output only one outer JSON object with exactly schema_revision and summary. The summary value MUST be one plain-text JSON string. For every stable_key in the input, include its exact marker [fact:<stable_key>] once. Start summary with References then list only these markers separated by spaces in order of relevance. No prose. Never put { or } inside summary and never make summary an object or array. Correct: {\"schema_revision\":1,\"summary\":\"References [fact:example.key]\"}. Wrong: {\"schema_revision\":1,\"summary\":{\"example.key\":\"fact\"}}. Replace example.key with every input stable_key. Do not call tools.";
 
 #[derive(Debug, Clone)]
 pub struct PreparedSemanticRequest {
@@ -168,7 +168,7 @@ mod tests {
         assert!(system.contains("summary value MUST be one plain-text JSON string"));
         assert!(system.contains("Never put { or } inside summary"));
         assert!(system.contains(
-            r#"Correct: {"schema_revision":1,"summary":"[fact:example.key] plain-text fact or reference"}. Wrong: {"schema_revision":1,"summary":{"example.key":"fact"}}."#
+            r#"Correct: {"schema_revision":1,"summary":"References [fact:example.key]"}. Wrong: {"schema_revision":1,"summary":{"example.key":"fact"}}."#
         ));
     }
 

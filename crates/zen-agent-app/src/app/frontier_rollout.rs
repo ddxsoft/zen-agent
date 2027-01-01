@@ -181,6 +181,12 @@ pub(crate) async fn apply_frontier_rollout_to_messages(
             "frontier rollout requires a resolved budget envelope"
         ));
     };
+    if trace.checkpoint_source_range.is_none() {
+        // The assembly signal precedes CAS and describes only the loaded base.
+        trace.checkpoint_source_range = session_context
+            .source_first_sequence_no
+            .zip(trace.projection_through_sequence_no);
+    }
     // During a tool loop the active prompt and *all* of its exchanges are
     // still needed. The durable checkpoint must honor the same boundary.
     let protected_start = messages
@@ -219,7 +225,28 @@ pub(crate) async fn apply_frontier_rollout_to_messages(
         return Ok(());
     }
 
-    let historical = &messages[1..protected_start];
+    let previous = match &projection {
+        FrontierProjectionInput::DeterministicV1(payload) => Some(format!(
+            "ZEN_AGENT_DETERMINISTIC_FRONTIER_V1\n{}",
+            serde_json::to_string(payload)?
+        )),
+        FrontierProjectionInput::LegacyTranscript(value) => Some(value.clone()),
+        FrontierProjectionInput::Absent => None,
+    };
+    let mut source = messages.clone();
+    if let Some(block) = &previous {
+        if source[0].content.matches(block).count() != 1 {
+            return Ok(());
+        }
+        source[0].content = source[0].content.replacen(block, "", 1);
+    }
+    if source[1..protected_start]
+        .iter()
+        .any(|m| m.role == zen_agent_domain::ModelMessageRole::System)
+    {
+        return Ok(());
+    }
+    let historical = &source[1..protected_start];
     let estimator = CharFallbackContextUnitEstimator;
     let estimated_units = estimator
         .estimate_request(
@@ -239,14 +266,14 @@ pub(crate) async fn apply_frontier_rollout_to_messages(
         message_span: Some(MessageIndexSpan::new(1, protected_start)?),
     }];
     let before_request = ChatCompletionRequest {
-        messages: messages.clone(),
+        messages: source.clone(),
         tools: Vec::new(),
     };
     let plan = FrontierPlanInput {
         base,
         projection,
         frames: &frames,
-        messages,
+        messages: &source,
         fact_seeds: &[],
         before_request: &before_request,
         envelope: &envelope,
@@ -266,7 +293,12 @@ pub(crate) async fn apply_frontier_rollout_to_messages(
         Err(error) => return Err(error),
     };
     let zen_agent_domain::FrontierPlanDecision::Candidate(deterministic) = planned.decision else {
-        tracing::debug!(decision = ?planned.decision, "frontier planning did not produce a candidate");
+        if let zen_agent_domain::FrontierPlanDecision::Terminal { reason, .. } = planned.decision {
+            anyhow::ensure!(
+                reason != zen_agent_domain::FrontierTerminalReason::ProtectedMessageLost,
+                "frontier protected message lost"
+            );
+        }
         return Ok(());
     };
     let identity = FrontierMaterializationIdentity {
@@ -321,70 +353,170 @@ pub(crate) async fn apply_frontier_rollout_to_messages(
         observed_at: identity.observed_at,
     };
     let protected = messages[protected_start..].to_vec();
-    let mut candidates = FrontierCandidateRegistry::default();
-    candidates.register(
-        ValidatedFrontierCandidate {
-            attempt: attempt.clone(),
-            messages: draft.candidate_messages,
-            durable_range: draft.checkpoint_delta.source_range,
-            protected_digest: "planner_validated_protected_content_v1".to_owned(),
-        },
-        &protected,
-    )?;
-
-    let mut invocation = ReplayInvocationLoadContext::new(prepared.snapshot);
-    let mut recompute = NoConflictRecompute;
-    let decision = run_mode_aware_frontier(
-        resolved.effective_mode,
-        store,
-        &mut invocation,
-        &mut recompute,
-        &zen_agent_domain::FrontierStoreBreakerPolicy::default(),
-        true,
-        attempt,
-    )
-    .await?;
-    let Some(decision) = decision else {
-        // Shadow deliberately stops at the write barrier after full planning.
+    if resolved.effective_mode == FrontierRuntimeMode::Shadow {
         trace.frontier_selection = "shadow".to_owned();
         return Ok(());
-    };
-    let selected = select_frontier_messages(&decision, &candidates, messages, None)?;
-    if selected.selection != FrontierMessageSelection::PreFrontier {
-        trace.checkpoint_source_range =
-            Some((candidate_source_range.start, candidate_source_range.end));
     }
-    *messages = selected.messages;
-    trace.frontier_selection = selected.selection.as_str().to_owned();
-    trace.frontier_cas_count = match decision {
-        crate::session::workflow::frontier_commit::FrontierCommitCoordinatorDecision::Advanced {
-            evidence,
-            ..
-        }
-        | crate::session::workflow::frontier_commit::FrontierCommitCoordinatorDecision::Rejected {
-            evidence,
-            ..
-        }
-        | crate::session::workflow::frontier_commit::FrontierCommitCoordinatorDecision::ConflictExhausted {
-            evidence,
-            ..
-        }
-        | crate::session::workflow::frontier_commit::FrontierCommitCoordinatorDecision::NoCandidateAfterRecompute {
-            evidence,
-        }
-        | crate::session::workflow::frontier_commit::FrontierCommitCoordinatorDecision::BreakerOpen {
-            evidence,
-            ..
-        }
-        | crate::session::workflow::frontier_commit::FrontierCommitCoordinatorDecision::StoreReadDegraded {
-            evidence,
-        }
-        | crate::session::workflow::frontier_commit::FrontierCommitCoordinatorDecision::StoreCommitDegraded {
-            evidence,
-            ..
-        } => evidence.attempt_count,
-    };
+    trace.pending_frontier = Some(std::sync::Arc::new(PendingFrontier {
+        snapshot: prepared.snapshot,
+        attempt,
+        original: messages.clone(),
+        previous,
+        proposed: draft.candidate_messages,
+        protected,
+        range: candidate_source_range,
+        committed: std::sync::OnceLock::new(),
+    }));
     Ok(())
+}
+
+/// Never serialize the invocation's messages or checkpoint into diagnostics.
+#[derive(PartialEq, Eq)]
+pub(crate) struct PendingFrontier {
+    snapshot: zen_agent_domain::ReplayLoadSnapshot,
+    attempt: FrontierCommitAttempt,
+    original: Vec<zen_agent_domain::ModelMessage>,
+    previous: Option<String>,
+    proposed: Vec<zen_agent_domain::ModelMessage>,
+    protected: Vec<zen_agent_domain::ModelMessage>,
+    range: SourceSequenceRange,
+    pub(crate) committed: std::sync::OnceLock<bool>,
+}
+
+impl std::fmt::Debug for PendingFrontier {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PendingFrontier").finish_non_exhaustive()
+    }
+}
+
+impl PendingFrontier {
+    pub(crate) fn apply(
+        &self,
+        messages: &mut Vec<zen_agent_domain::ModelMessage>,
+        seed: &mut crate::session::context_planning::candidate::ContextPlanningSeed,
+    ) -> Result<()> {
+        // Wakeups can be inserted immediately after the first system message.
+        let extra = messages
+            .len()
+            .checked_sub(self.original.len())
+            .ok_or_else(|| anyhow!("frontier input changed"))?;
+        anyhow::ensure!(
+            messages[0] == self.original[0]
+                && messages[1 + extra..] == self.original[1..]
+                && messages[1..1 + extra]
+                    .iter()
+                    .all(|m| m.role == zen_agent_domain::ModelMessageRole::System),
+            "frontier input changed"
+        );
+        let mut next = self.proposed.clone();
+        next.splice(1..1, messages[1..1 + extra].iter().cloned());
+        if let Some(previous) = &self.previous {
+            // Keep the identity and required status of skill sections while
+            // replacing only the frozen compression block.
+            seed.candidates.retain(|c| {
+                !(c.id.as_str() == "section:compression" && c.content.trim() == previous.trim())
+            });
+            if let Some(system) = seed.tail_messages.first_mut() {
+                system.content = system.content.replacen(previous, "", 1);
+            }
+        }
+        *messages = next;
+        *seed = crate::session::context_planning::candidate::refresh_seed_for_messages(
+            seed,
+            messages,
+            &CharFallbackContextUnitEstimator,
+        );
+        Ok(())
+    }
+
+    pub(crate) async fn commit(
+        &self,
+        store: &dyn ContextProjectionStorePort,
+        control: Option<&mut zen_agent_domain::ContextControlEvidenceV2>,
+        rendered: &ChatCompletionRequest,
+        projection: &zen_agent_domain::ToolNameProjectionSnapshot,
+    ) -> Result<bool> {
+        use crate::session::workflow::frontier_commit::FrontierCommitCoordinatorDecision as Decision;
+        use zen_agent_domain::{FrontierCasOutcome as Cas, ModelMessageRole};
+        let marker = &self.proposed[1].content;
+        let system = rendered
+            .messages
+            .iter()
+            .filter(|m| m.role == ModelMessageRole::System)
+            .map(|m| m.content.as_str())
+            .collect::<String>();
+        let mut protected = self.protected.clone();
+        for m in &mut protected {
+            for name in m
+                .tool_calls
+                .iter_mut()
+                .map(|call| &mut call.tool_name)
+                .chain(&mut m.tool_name)
+            {
+                *name = projection.wire_for_history(name);
+            }
+        }
+        anyhow::ensure!(
+            system.contains(marker)
+                && system
+                    .matches("ZEN_AGENT_DETERMINISTIC_FRONTIER_V1\n")
+                    .count()
+                    == 1
+                && rendered.messages.ends_with(&protected),
+            "frontier protected message lost"
+        );
+        let mut candidates = FrontierCandidateRegistry::default();
+        candidates.register(
+            ValidatedFrontierCandidate {
+                attempt: self.attempt.clone(),
+                messages: self.proposed.clone(),
+                durable_range: self.range,
+                protected_digest: "planner_validated_protected_content_v1".to_owned(),
+            },
+            &self.protected,
+        )?;
+        let mut invocation = ReplayInvocationLoadContext::new(self.snapshot);
+        let mut recompute = NoConflictRecompute;
+        let decision = run_mode_aware_frontier(
+            FrontierRuntimeMode::Bounded,
+            store,
+            &mut invocation,
+            &mut recompute,
+            &zen_agent_domain::FrontierStoreBreakerPolicy::default(),
+            true,
+            self.attempt.clone(),
+        )
+        .await?
+        .ok_or_else(|| anyhow!("missing frontier decision"))?;
+        let selected = select_frontier_messages(&decision, &candidates, &self.original, None)?;
+        let committed = selected.selection != FrontierMessageSelection::PreFrontier;
+        if let Some(control) = control {
+            let (cas, evidence) = match decision {
+                Decision::Advanced { evidence, .. } => (Cas::Advanced, evidence),
+                Decision::Rejected { evidence, .. } => (Cas::Rejected, evidence),
+                Decision::ConflictExhausted { evidence, .. } => (Cas::ConflictExhausted, evidence),
+                Decision::NoCandidateAfterRecompute { evidence } => {
+                    (Cas::NoCandidateAfterRecompute, evidence)
+                }
+                Decision::BreakerOpen { evidence, .. } => (Cas::BreakerOpen, evidence),
+                Decision::StoreReadDegraded { evidence } => (Cas::StoreReadDegraded, evidence),
+                Decision::StoreCommitDegraded { evidence, .. } => {
+                    (Cas::StoreCommitDegraded, evidence)
+                }
+            };
+            let frontier = &mut control.frontier;
+            frontier.cas_count = evidence.attempt_count;
+            frontier.cas_outcome = cas;
+            frontier.selection = selected.selection;
+            if committed {
+                frontier.source_sequence_start = Some(self.range.start);
+                frontier.source_sequence_end = Some(self.range.end);
+                frontier.projection_through_sequence_no = Some(self.range.end);
+                frontier.skip_reason = None;
+            }
+        }
+        Ok(committed)
+    }
 }
 
 fn projection_inputs(

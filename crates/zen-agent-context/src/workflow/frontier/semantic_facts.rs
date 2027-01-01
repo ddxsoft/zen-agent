@@ -29,6 +29,36 @@ impl fmt::Display for SemanticFactProjectionError {
 
 impl Error for SemanticFactProjectionError {}
 
+// Extraction alone can ignore unreadable records. Replacing their source
+// history requires proof that none of the fact-bearing records was lost.
+pub(super) fn valid_fact_event(event: &RuntimeEventRecord) -> bool {
+    use RuntimeEventKind::*;
+    let payload = &event.payload_json;
+    match event.event_kind {
+        UserPromptSubmitted => serde_json::from_str::<UserPromptSubmittedPayload>(payload).is_ok(),
+        TaskStateChanged => serde_json::from_str::<TaskStateChangedPayload>(payload).is_ok(),
+        ToolCallCompleted | ToolCallFailed => {
+            serde_json::from_str::<ToolCallCompletedPayload>(payload).is_ok()
+        }
+        AssistantTurnCompleted => {
+            serde_json::from_str::<AssistantTurnCompletedPayload>(payload).is_ok()
+        }
+        AssistantTurnFailed => serde_json::from_str::<AssistantTurnFailedPayload>(payload).is_ok(),
+        AssistantTurnInterrupted => {
+            serde_json::from_str::<AssistantTurnInterruptedPayload>(payload).is_ok()
+        }
+        ModelCallCompleted => serde_json::from_str::<ModelCallCompletedPayload>(payload).is_ok(),
+        KnowledgeRetrievalCompleted => {
+            serde_json::from_str::<KnowledgeRetrievalCompletedPayload>(payload).is_ok()
+        }
+        ApprovalResolved => serde_json::from_str::<ApprovalResolvedPayload>(payload).is_ok(),
+        ContextFinalGuardEvaluated => {
+            serde_json::from_str::<ContextFinalGuardEvaluatedPayload>(payload).is_ok()
+        }
+        _ => true,
+    }
+}
+
 pub fn project_semantic_fact_seeds(
     events: &[RuntimeEventRecord],
     selected_range: SourceSequenceRange,
@@ -352,7 +382,14 @@ fn project_event(
                 // Long arbitrary conversation is not a durable fact. Explicit
                 // constraints/decisions are never clipped: fold's hard limits
                 // reject an oversized candidate and keep the original history.
-                if text.chars().count() > 256 {
+                let lower = text.to_ascii_lowercase();
+                let explicit_goal = ["current_task_goal", "goal:", "goal：", "目标:", "目标："]
+                    .iter()
+                    .any(|marker| lower.contains(marker));
+                if explicit_goal && super::fold::contains_secret_like(text) {
+                    return Err(SemanticFactProjectionError::UnsafeConstraint);
+                }
+                if !explicit_goal && text.chars().count() > 256 {
                     return Ok(None);
                 }
                 FrontierFactSection::Goal

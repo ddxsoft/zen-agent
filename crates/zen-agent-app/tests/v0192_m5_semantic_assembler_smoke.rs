@@ -22,7 +22,7 @@ fn trusted_assembler_rebuilds_only_the_summary_and_preserves_authority() -> Resu
         &semantic_input(rebuild.selected_range),
         SemanticRenderOutput {
             schema_revision: 1,
-            summary: "  preserve the accepted decision [fact:goal] [fact:reference]  ".into(),
+            summary: "  References [fact:shareable.goal] [fact:shareable.reference]  ".into(),
         },
     )?;
     let SemanticCandidateAssemblyForTest::Accepted(candidate) = result else {
@@ -44,7 +44,7 @@ fn trusted_assembler_rebuilds_only_the_summary_and_preserves_authority() -> Resu
     );
     assert_eq!(
         candidate.projection_payload.summary.durable_references[0].value,
-        "preserve the accepted decision [fact:goal] [fact:reference]"
+        "References [fact:shareable.goal] [fact:shareable.reference]"
     );
     assert!(candidate
         .candidate_messages
@@ -66,7 +66,7 @@ fn missing_required_fact_marker_returns_exact_deterministic_draft() -> Result<()
         &semantic_input(rebuild.selected_range),
         SemanticRenderOutput {
             schema_revision: 1,
-            summary: "preserve the accepted decision [fact:goal]".into(),
+            summary: "References [fact:shareable.goal]".into(),
         },
     )?
     else {
@@ -167,7 +167,7 @@ fn semantic_input(source_range: SourceSequenceRange) -> SemanticRenderInput {
         schema_revision: 1,
         source_range,
         goal: Some(SanitizedFactSeed {
-            stable_key: "goal".into(),
+            stable_key: "shareable.goal".into(),
             value: "deterministic goal".into(),
         }),
         constraints: vec![],
@@ -177,7 +177,7 @@ fn semantic_input(source_range: SourceSequenceRange) -> SemanticRenderInput {
         material_outcomes: vec![],
         errors_and_risks: vec![],
         durable_references: vec![SanitizedReferenceSeed {
-            stable_key: "reference".into(),
+            stable_key: "shareable.reference".into(),
             reference: "docs/decision.md".into(),
         }],
     }
@@ -217,13 +217,22 @@ fn fixture() -> Result<(
             message_span: Some(MessageIndexSpan::new(8, 9)?),
         },
     ];
-    let facts = vec![FrontierFactSeed {
-        section: FrontierFactSection::Goal,
-        stable_key: "goal".into(),
-        value: "deterministic goal".into(),
-        source_range: SourceSequenceRange::new(1, 4)?,
-        source_kind: FrontierFactSourceKind::AssistantMessage,
-    }];
+    let facts = vec![
+        FrontierFactSeed {
+            section: FrontierFactSection::Goal,
+            stable_key: "shareable.goal".into(),
+            value: "deterministic goal".into(),
+            source_range: SourceSequenceRange::new(1, 4)?,
+            source_kind: FrontierFactSourceKind::RuntimeEventProjection,
+        },
+        FrontierFactSeed {
+            section: FrontierFactSection::DurableReferences,
+            stable_key: "shareable.reference".into(),
+            value: "docs/decision.md".into(),
+            source_range: SourceSequenceRange::new(1, 4)?,
+            source_kind: FrontierFactSourceKind::RuntimeEventProjection,
+        },
+    ];
     let before_request = ChatCompletionRequest {
         messages: messages.clone(),
         tools: vec![],
