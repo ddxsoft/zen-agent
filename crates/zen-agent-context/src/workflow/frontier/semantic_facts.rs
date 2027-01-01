@@ -60,6 +60,10 @@ pub fn project_semantic_fact_seeds(
         {
             return Err(SemanticFactProjectionError::InvalidRange);
         }
+        if event.event_kind == RuntimeEventKind::ExecutionTodoChanged {
+            project_todo_snapshot(event, &mut transitions)?;
+            continue;
+        }
         if let Some(seed) = project_work_event(event)? {
             transitions.push(seed);
         }
@@ -143,10 +147,89 @@ pub(super) fn correction_target(value: &str) -> Option<i64> {
         .strip_prefix("correct constraint #")
         .or_else(|| text.strip_prefix("更正约束 #"))?;
     let (number, replacement) = body.split_once([':', '：'])?;
-    if !number.bytes().all(|b| b.is_ascii_digit()) || !is_constraint_quote(replacement) {
+    if text.chars().any(char::is_control)
+        || !number.bytes().all(|b| b.is_ascii_digit())
+        || number.starts_with('0')
+    {
+        return None;
+    }
+    let directive = replacement.trim();
+    if directive.contains([
+        '?', '？', '"', '\'', '“', '”', '‘', '’', '「', '」', '\x60', ':', '：',
+    ]) || directive
+        .trim_end_matches(['。', '.'])
+        .ends_with(['吗', '么', '呢'])
+        || ![
+            "只改", "只能", "禁止", "不得", "必须", "不要", "仅限", "must ", "never ", "only ",
+            "do not ",
+        ]
+        .iter()
+        .any(|marker| {
+            directive
+                .strip_prefix(marker)
+                .is_some_and(|rest| rest.chars().any(char::is_alphanumeric))
+        })
+    {
         return None;
     }
     number.parse().ok()
+}
+
+pub(super) const TODO_REVISION: &str = "todo.checkpoint";
+pub(super) const TODO_ITEM: &str = "todo.item.";
+
+// A non-shareable opaque reference binds the item to its session and snapshot.
+// Keep the text fingerprint separate so reusing an ID cannot close unrelated work.
+fn project_todo_snapshot(
+    event: &RuntimeEventRecord,
+    seeds: &mut Vec<FrontierFactSeed>,
+) -> Result<(), SemanticFactProjectionError> {
+    use zen_agent_domain::{ExecutionTodo, ExecutionTodoStatus, TodoWriteInput};
+    let unsafe_snapshot = SemanticFactProjectionError::UnsafeConstraint;
+    let snapshot: ExecutionTodo =
+        serde_json::from_str(&event.payload_json).map_err(|_| unsafe_snapshot)?;
+    let write = TodoWriteInput {
+        expected_revision: snapshot.revision.checked_sub(1).ok_or(unsafe_snapshot)?,
+        items: snapshot.items,
+    };
+    write.validate().map_err(|_| unsafe_snapshot)?;
+    let mut push = |section, stable_key, value| {
+        seeds.push(FrontierFactSeed {
+            section,
+            stable_key,
+            value,
+            source_kind: FrontierFactSourceKind::RuntimeEventProjection,
+            source_range: SourceSequenceRange {
+                start: event.sequence_no,
+                end: event.sequence_no,
+            },
+        })
+    };
+    push(
+        FrontierFactSection::DurableReferences,
+        TODO_REVISION.to_owned(),
+        snapshot.revision.to_string(),
+    );
+    for item in write.items {
+        let id = Sha256::new()
+            .chain_update(event.session_id.0.as_bytes())
+            .chain_update(item.id.as_bytes())
+            .finalize();
+        let fingerprint = Sha256::new()
+            .chain_update(id)
+            .chain_update(item.text.as_bytes())
+            .finalize();
+        let section = match item.status {
+            ExecutionTodoStatus::Completed => FrontierFactSection::CompletedWork,
+            _ => FrontierFactSection::RemainingWork,
+        };
+        push(
+            section,
+            format!("{TODO_ITEM}{id:x}"),
+            format!("{} {fingerprint:x}", item.status.as_str()),
+        );
+    }
+    Ok(())
 }
 
 // The digest identifies the work item, never its state. Keep transitions until
@@ -181,7 +264,11 @@ fn project_work_event(
                 payload.task_id,
                 None,
                 section,
-                canonical_value([("to_state", state)])?,
+                if section == CompletedWork && payload.reason == "assistant reply persisted" {
+                    payload.reason
+                } else {
+                    canonical_value([("to_state", state)])?
+                },
             )
         }
         RuntimeEventKind::ToolCallCompleted | RuntimeEventKind::ToolCallFailed => {
@@ -189,6 +276,14 @@ fn project_work_event(
             else {
                 return Ok(None);
             };
+            // A conflict/rejection is still a successful todo.write invocation.
+            // Only the committed ExecutionTodoChanged snapshot is authoritative.
+            if payload.tool_name == "todo.write"
+                && event.event_kind == RuntimeEventKind::ToolCallCompleted
+                && payload.outcome.eq_ignore_ascii_case("succeeded")
+            {
+                return Ok(None);
+            }
             let success = event.event_kind == RuntimeEventKind::ToolCallCompleted
                 && payload.outcome.eq_ignore_ascii_case("succeeded");
             if !success
@@ -292,6 +387,9 @@ fn project_event(
             else {
                 return Ok(None);
             };
+            if payload.tool_name == "todo.write" {
+                return Ok(None);
+            }
             let Some(projection) = payload.output_projection_json.as_deref() else {
                 return Ok(None);
             };
@@ -577,7 +675,11 @@ fn quoted_fact(
     if text.trim().is_empty() || super::fold::contains_secret_like(text) {
         return Ok(None);
     }
-    let mut quote = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut quote = if section == FrontierFactSection::Constraints {
+        text.to_owned()
+    } else {
+        text.split_whitespace().collect::<Vec<_>>().join(" ")
+    };
     if bounded_excerpt && quote.chars().count() > 256 {
         quote = quote.chars().take(256).collect::<String>() + " [excerpt]";
     }
@@ -918,6 +1020,179 @@ mod private_tests {
         forged.value = "only edit B".into();
         input.facts.push(forged);
         assert!(fold_frontier_summary(input).is_err());
+    }
+
+    #[test]
+    fn effective_review_reaffirmed_rule_is_not_resurrected() -> anyhow::Result<()> {
+        let events = [
+            "only edit A",
+            "only edit A",
+            "correct constraint #2: only edit B",
+        ]
+        .iter()
+        .enumerate()
+        .map(|(i, text)| {
+            event(
+                i as i64 + 1,
+                RuntimeEventKind::UserPromptSubmitted,
+                json!({"prompt_text":text}),
+            )
+        })
+        .collect::<Vec<_>>();
+        let full = fold_frontier_summary(replay(&events, None, 3))?;
+        assert_eq!(full.payload.summary.constraints.len(), 1);
+        let first = fold_frontier_summary(replay(&events, None, 1))?;
+        let split = fold_frontier_summary(replay(&events, Some(first.payload), 3))?;
+        assert!(split.payload == full.payload);
+        Ok(())
+    }
+
+    #[test]
+    fn effective_review_only_directives_can_replace() -> anyhow::Result<()> {
+        for text in [
+            "correct constraint #1: should I only edit B?",
+            "correct constraint #1: only edit B?",
+            "correct constraint #1: \"only edit B\"",
+            "correct constraint #1: example: only edit B",
+            "correct constraint #1: only edit B\nas an example",
+            "更正约束 #1：只能改 B 吗？",
+            "更正约束 #1：例如只能改 B",
+            "更正约束 #1：“只能改 B”",
+            "更正约束 #1：\n只能改 B",
+        ] {
+            let events = ["only edit A", text]
+                .iter()
+                .enumerate()
+                .map(|(i, text)| {
+                    event(
+                        i as i64 + 1,
+                        RuntimeEventKind::UserPromptSubmitted,
+                        json!({"prompt_text":text}),
+                    )
+                })
+                .collect::<Vec<_>>();
+            let folded = fold_frontier_summary(replay(&events, None, 2))?;
+            assert!(folded
+                .payload
+                .summary
+                .constraints
+                .iter()
+                .any(|f| f.source_range.start == 1));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn effective_review_separate_tasks_keep_completions() -> anyhow::Result<()> {
+        let task = |n, id, state, reason| {
+            event(
+                n,
+                RuntimeEventKind::TaskStateChanged,
+                json!({"task_id":id,"from_state":"EXECUTING","to_state":state,"reason":reason}),
+            )
+        };
+        let events = [
+            task(1, "a", "COMPLETED", "verified research report persisted"),
+            task(2, "b", "COMPLETED", "tool result persisted"),
+            task(3, "c", "EXECUTING", "start"),
+            task(4, "c", "COMPLETED", "assistant reply persisted"),
+        ];
+        let first = fold_frontier_summary(replay(&events, None, 1))?;
+        let folded = fold_frontier_summary(replay(&events, Some(first.payload), 4))?;
+        assert_eq!(folded.payload.summary.completed_work.len(), 2);
+        assert!(folded
+            .payload
+            .summary
+            .completed_work
+            .iter()
+            .all(|f| f.source_range.start < 3));
+        assert!(folded.payload.summary.remaining_work.is_empty());
+        assert!(folded.payload == fold_frontier_summary(replay(&events, None, 4))?.payload);
+        Ok(())
+    }
+
+    #[test]
+    fn effective_review_todos_are_resolved_only_by_matching_commits() -> anyhow::Result<()> {
+        use RuntimeEventKind::*;
+        let events = [
+            event(
+                1,
+                ExecutionTodoChanged,
+                json!({"revision":1,"items":[
+                    {"id":"item_a","text":"PRIVATE_BODY","status":"pending"},
+                    {"id":"item_b","text":"PRIVATE_BODY","status":"in_progress"}
+                ]}),
+            ),
+            event(
+                2,
+                ToolCallCompleted,
+                json!({"task_id":"x","tool_call_id":"y","tool_name":"todo.write","outcome":"SUCCEEDED","output_json":"PRIVATE_CONFLICT"}),
+            ),
+            event(
+                3,
+                TaskStateChanged,
+                json!({"task_id":"x","from_state":"EXECUTING","to_state":"COMPLETED","reason":"assistant reply persisted"}),
+            ),
+            event(
+                4,
+                ExecutionTodoChanged,
+                json!({"revision":2,"items":[{"id":"item_a","text":"PRIVATE_BODY","status":"completed"}]}),
+            ),
+        ];
+        let first = fold_frontier_summary(replay(&events, None, 3))?;
+        assert_eq!(first.payload.summary.remaining_work.len(), 2);
+        assert!(first.payload.summary.completed_work.is_empty());
+        let next = fold_frontier_summary(replay(&events, Some(first.payload), 4))?;
+        assert!(next.payload == fold_frontier_summary(replay(&events, None, 4))?.payload);
+        let summary = &next.payload.summary;
+        assert_eq!(summary.remaining_work.len(), 1);
+        assert_eq!(summary.completed_work.len(), 1);
+        assert_ne!(
+            summary.remaining_work[0].stable_key,
+            summary.completed_work[0].stable_key
+        );
+        assert_eq!(summary.remaining_work[0].source_range.start, 1);
+        assert_eq!(summary.completed_work[0].source_range.start, 4);
+        assert!(!next.encoded_projection.contains("PRIVATE"));
+        assert!(!next.encoded_projection.contains("item_a"));
+        assert!(!summary.remaining_work[0]
+            .stable_key
+            .starts_with("shareable."));
+        Ok(())
+    }
+
+    #[test]
+    fn effective_review_todo_conflicting_snapshots_cannot_close_work() -> anyhow::Result<()> {
+        let snapshot = |n, revision, text, status| {
+            event(
+                n,
+                RuntimeEventKind::ExecutionTodoChanged,
+                json!({"revision":revision,"items":[{"id":"a","text":text,"status":status}]}),
+            )
+        };
+        for (revision, text) in [(1, "same"), (2, "same"), (3, "different")] {
+            let events = [
+                snapshot(1, 2, "same", "pending"),
+                snapshot(2, revision, text, "completed"),
+            ];
+            let first = fold_frontier_summary(replay(&events, None, 1))?;
+            assert!(fold_frontier_summary(replay(&events, Some(first.payload), 2)).is_err());
+            assert!(fold_frontier_summary(replay(&events, None, 2)).is_err());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn effective_review_todo_invalid_snapshot_is_not_ignored() {
+        let item = json!({"id":"duplicate","text":"item","status":"pending"});
+        let events = [event(
+            1,
+            RuntimeEventKind::ExecutionTodoChanged,
+            json!({"revision":1,"items":[item,item]}),
+        )];
+        assert!(
+            project_semantic_fact_seeds(&events, SourceSequenceRange::new(1, 1).unwrap()).is_err()
+        );
     }
 
     #[test]

@@ -223,7 +223,14 @@ fn merge_fact_seeds(
     use super::semantic_facts::{constraint_key, correction_target};
     use FrontierFactSection::{CompletedWork, Constraints, ErrorsAndRisks, RemainingWork};
     let mut merged = BTreeMap::<(FrontierFactSection, String), FrontierFact>::new();
-    facts.sort_by_key(|seed| (seed.source_range.end, seed.source_range.start));
+    // The checkpoint must precede its items even if callers reorder the seeds.
+    facts.sort_by_key(|seed| {
+        (
+            seed.source_range.end,
+            seed.source_range.start,
+            seed.stable_key != super::semantic_facts::TODO_REVISION,
+        )
+    });
     for seed in facts {
         seed.validate().map_err(|_| schema_error())?;
         if seed.source_range.start < selected_range.start
@@ -257,6 +264,10 @@ fn merge_fact_seeds(
             && stable_key == constraint_key(session, &value)
             && seed.source_range.start == seed.source_range.end
         {
+            // A reaffirmation supersedes the old copy immediately, even if
+            // a later correction also removes this new copy from the delta.
+            base.constraints
+                .retain(|fact| fact.stable_key != stable_key);
             if let Some(target) = correction_target(&value).filter(|&n| n < seed.source_range.start)
             {
                 let matches = |fact: &FrontierFact| {
@@ -268,7 +279,10 @@ fn merge_fact_seeds(
                 merged.retain(|(section, _), fact| *section != Constraints || !matches(fact));
             }
         }
-        let key = (seed.section, stable_key.to_owned());
+        if stable_key.starts_with("todo.") {
+            validate_todo_transition(base, &mut merged, &seed)?;
+        }
+        let mut key = (seed.section, stable_key.to_owned());
         if seed.source_kind == FrontierFactSourceKind::RuntimeEventProjection
             && stable_key.starts_with("shareable.work.")
         {
@@ -287,14 +301,16 @@ fn merge_fact_seeds(
                     merged.remove(&pending);
                 }
             }
-            // Every completed prompt creates this generic lifecycle snapshot.
-            // Keep the latest, retaining its identity for a possible later failure.
-            if seed.section == CompletedWork && stable_key.starts_with("shareable.work.task.") {
-                base.completed_work
-                    .retain(|fact| !fact.stable_key.starts_with("shareable.work.task."));
-                merged.retain(|(section, key), _| {
-                    *section != CompletedWork || !key.starts_with("shareable.work.task.")
-                });
+            // A normal reply closes just this task. Its receipt is not
+            // evidence of completing user work, and can be coalesced.
+            if seed.section == CompletedWork
+                && stable_key.starts_with("shareable.work.task.")
+                && value == "assistant reply persisted"
+            {
+                key = (
+                    FrontierFactSection::DurableReferences,
+                    "shareable.latest_reply".to_owned(),
+                );
             }
         }
         let candidate = FrontierFact {
@@ -321,6 +337,75 @@ fn merge_fact_seeds(
     }
     summary.validate().map_err(|_| schema_error())?;
     Ok(summary)
+}
+
+fn validate_todo_transition(
+    base: &mut DeterministicFoldSummaryV1,
+    merged: &mut BTreeMap<(FrontierFactSection, String), FrontierFact>,
+    seed: &FrontierFactSeed,
+) -> Result<(), FrontierFoldError> {
+    use super::semantic_facts::{TODO_ITEM, TODO_REVISION};
+    use FrontierFactSection::{CompletedWork, DurableReferences, RemainingWork};
+    if seed.source_kind != FrontierFactSourceKind::RuntimeEventProjection
+        || seed.source_range.start != seed.source_range.end
+    {
+        return Err(schema_error());
+    }
+    let checkpoint = merged.get(&(DurableReferences, TODO_REVISION.to_owned()));
+    if seed.stable_key == TODO_REVISION {
+        let revision = seed.value.parse::<u64>().map_err(|_| schema_error())?;
+        if revision == 0 || seed.section != DurableReferences {
+            return Err(schema_error());
+        }
+        if let Some(old) = checkpoint.or_else(|| {
+            base.durable_references
+                .iter()
+                .find(|f| f.stable_key == TODO_REVISION)
+        }) {
+            if old.source_range.end >= seed.source_range.start
+                || old.value.parse::<u64>().ok().and_then(|r| r.checked_add(1)) != Some(revision)
+            {
+                return Err(schema_error());
+            }
+        }
+        return Ok(());
+    }
+    if !seed.stable_key.starts_with(TODO_ITEM)
+        || checkpoint.is_none_or(|c| c.source_range != seed.source_range)
+    {
+        return Err(schema_error());
+    }
+    let (state, fingerprint) = seed.value.split_once(' ').ok_or_else(schema_error)?;
+    if !matches!(
+        (seed.section, state),
+        (CompletedWork, "completed") | (RemainingWork, "pending" | "in_progress")
+    ) {
+        return Err(schema_error());
+    }
+    let mut known = false;
+    for section in [RemainingWork, CompletedWork] {
+        let facts = section_mut(base, section);
+        let previous = merged
+            .remove(&(section, seed.stable_key.clone()))
+            .or_else(|| {
+                facts
+                    .iter()
+                    .position(|fact| fact.stable_key == seed.stable_key)
+                    .map(|index| facts.remove(index))
+            });
+        if let Some(old) = previous {
+            if old.source_range.end >= seed.source_range.start
+                || old.value.split_once(' ').map(|(_, hash)| hash) != Some(fingerprint)
+            {
+                return Err(schema_error());
+            }
+            known = true;
+        }
+    }
+    if !known && seed.section == CompletedWork {
+        return Err(schema_error());
+    }
+    Ok(())
 }
 
 fn normalize_existing_summary(
