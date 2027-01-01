@@ -243,7 +243,7 @@ impl ToolService {
                 input_json: if model_tool_call.tool_name.starts_with("mcp.")
                     || model_tool_call.tool_name.starts_with("mcp__")
                 {
-                    super::mcp_stored_input(&model_tool_call.arguments_json)
+                    Self::mcp_stored_input(&model_tool_call.arguments_json)
                 } else {
                     model_tool_call.arguments_json
                 },

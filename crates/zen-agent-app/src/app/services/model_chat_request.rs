@@ -5,7 +5,7 @@ use zen_agent_domain::{
     ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult, ChatModelStreamEvent,
     ModelMessage, ModelOutputEvidence, ModelToolCall, NormalizedProviderError,
     ProviderUsageEstimateEvidence, RuntimeEventKind, SessionId, SessionRecord, TaskRecord,
-    ToolNameProjectionSnapshot, ToolNameResolutionDisposition,
+    ToolNameResolutionDisposition,
 };
 use zen_agent_ports::{
     ChatCompletionWithUsage, ChatModelCapabilityMetadata, ChatModelStream, ModelAttemptContext,
@@ -173,20 +173,14 @@ fn dispatch_evidence<'a>(
     Some(runtime.record_dispatch_evidence(decision, attempt, next_sequence_no))
 }
 
-fn validated_completed_tool_call(
-    projection: &ToolNameProjectionSnapshot,
-    mut tool_call: ModelToolCall,
-) -> Option<ModelToolCall> {
+fn validated_completed_tool_call(tool_call: ModelToolCall) -> Option<ModelToolCall> {
     if !serde_json::from_str::<serde_json::Value>(&tool_call.arguments_json)
         .is_ok_and(|value| value.is_object())
     {
         return None;
     }
-    let resolution = projection.resolve_returned_name(&tool_call.tool_name);
-    if resolution.disposition == ToolNameResolutionDisposition::Unresolved {
-        return None;
-    }
-    tool_call.tool_name = resolution.canonical_or_raw_name;
+    // Leave names on the wire until the accepted response is decoded once.
+    // A canonical name can itself be another tool's wire name.
     Some(tool_call)
 }
 
@@ -366,14 +360,11 @@ impl ModelChatRequestService {
                             let arguments_json = active_tool_call_arguments.clone();
                             active_tool_call_id = None;
                             active_tool_call_arguments.clear();
-                            if let Some(tool_call) = validated_completed_tool_call(
-                                tool_name_projection,
-                                ModelToolCall {
-                                    tool_call_id: id,
-                                    tool_name,
-                                    arguments_json,
-                                },
-                            ) {
+                            if let Some(tool_call) = validated_completed_tool_call(ModelToolCall {
+                                tool_call_id: id,
+                                tool_name,
+                                arguments_json,
+                            }) {
                                 tool_calls.push(tool_call);
                             }
                         }
@@ -381,9 +372,9 @@ impl ModelChatRequestService {
                     ChatModelStreamEvent::ToolCallsReady {
                         tool_calls: ready_tool_calls,
                     } => {
-                        tool_calls.extend(ready_tool_calls.into_iter().filter_map(|tool_call| {
-                            validated_completed_tool_call(tool_name_projection, tool_call)
-                        }));
+                        tool_calls.extend(
+                            ready_tool_calls.into_iter().filter_map(validated_completed_tool_call),
+                        );
                     }
                     ChatModelStreamEvent::Usage {
                         input_tokens,
@@ -420,6 +411,13 @@ impl ModelChatRequestService {
             None => Ok(()),
         };
         if let Err(error) = stream_result {
+            // Only a complete, advertised call can justify accepting a broken stream.
+            tool_calls.retain(|call| {
+                tool_name_projection
+                    .resolve_returned_name(&call.tool_name)
+                    .disposition
+                    == ToolNameResolutionDisposition::WireExact
+            });
             if let Some(supervisor) = channel_stream_supervisor.take() {
                 let _ = runtime.abandon_channel_stream_supervisor(supervisor).await;
             }

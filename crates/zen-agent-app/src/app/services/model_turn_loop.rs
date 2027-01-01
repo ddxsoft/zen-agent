@@ -238,7 +238,7 @@ impl ModelTurnLoopService {
             }, tool_name_policy)?;
             if !send_tools {
                 request.request.tools.clear();
-                request.canonical_tools.clear();
+                request = request.into_rendered_subset()?;
             }
             if research {
                 turn.set_research_visible_evidence(crate::retrieval::research_evidence::collect_visible_evidence(&request.request))?;
@@ -419,7 +419,7 @@ impl ModelTurnLoopService {
                             session: session.clone(),
                             executing_task: executing_task.clone(),
                             messages: messages.clone(),
-                            request_tools: reduction_request_tools.clone(),
+                            request_tools: std::mem::take(&mut reduction_request_tools),
                         },
                         &mut next_sequence_no,
                     )
@@ -504,14 +504,9 @@ impl ModelTurnLoopService {
                     accepted.tool_name_projection,
                 )
             };
-            let visible_tool_names = Some(
-                request_tools
-                    .iter()
-                    .map(|tool| tool.name.clone())
-                    .collect::<Vec<_>>(),
-            );
+            let visible_tool_names = Some(tool_name_projection.callable_canonical_names());
             let provider_callable_tool_names = Some(tool_name_projection.callable_wire_names());
-            reduction_request_tools = request_tools.clone();
+            reduction_request_tools = request_tools;
 
             #[cfg(feature = "test-support")]
             tracing::info!(target: "zen_agent::subagents", event = "subagent.parent_turn.test",

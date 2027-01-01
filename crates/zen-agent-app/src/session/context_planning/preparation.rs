@@ -269,11 +269,13 @@ impl PreparedProviderAttempt {
         let calibrated = calibration_estimator(calibration);
         let estimator = planning_estimator(calibration, calibrated.as_ref());
         check_required_section_caps(seed, self.request_source, estimator)?;
-        let estimate = estimator.effective_request(self.raw_estimate);
+        let raw = CharFallbackContextUnitEstimator
+            .estimate_request(&self.request, self.envelope.protocol_overhead_units);
+        let estimate = estimator.effective_request(raw);
         let budget = AttemptBudgetInputs::new(seed, route, output_limit, estimate, calibration);
         self.envelope = budget.resolve_provider_request_envelope()?;
         self.budget = budget;
-        self.remeasure();
+        self.apply_measurement(raw);
         Ok(())
     }
 
@@ -305,6 +307,10 @@ impl PreparedProviderAttempt {
     pub(crate) fn remeasure(&mut self) {
         let raw = CharFallbackContextUnitEstimator
             .estimate_request(&self.request, self.envelope.protocol_overhead_units);
+        self.apply_measurement(raw);
+    }
+
+    fn apply_measurement(&mut self, raw: ContextUnitEstimate) {
         (
             self.estimate,
             self.raw_estimate,
@@ -590,7 +596,7 @@ pub(crate) async fn prepare_provider_attempt(
     let estimator = planning_estimator(input.calibration, calibrated_estimator.as_ref());
     check_required_section_caps(input.seed, input.mode, estimator)?;
     let unprojected = build_legacy_model_request(input.legacy_messages, input.canonical_tools);
-    let projected = prepare_provider_tool_request(unprojected, input.tool_name_policy)
+    let mut projected = prepare_provider_tool_request(unprojected, input.tool_name_policy)
         .map_err(|_| ProviderAttemptPreparationError::Projection)?;
     let legacy_request = projected.request;
     let legacy_estimate = estimator.estimate_request(&legacy_request, 128);
@@ -730,7 +736,11 @@ pub(crate) async fn prepare_provider_attempt(
             return Err(ProviderAttemptPreparationError::RequiredKnowledgeMissing.into());
         }
     }
-    let raw = raw_estimator.estimate_request(&request, envelope.protocol_overhead_units);
+    projected.request = request;
+    let projected = projected
+        .into_rendered_subset()
+        .map_err(|_| ProviderAttemptPreparationError::Projection)?;
+    let raw = raw_estimator.estimate_request(&projected.request, envelope.protocol_overhead_units);
     let (estimate, raw_estimate, calibration_effective_estimate) =
         final_estimates(raw, input.calibration);
     let guard_decision = evaluate_final_hard_limit(FinalGuardInput {
@@ -749,7 +759,7 @@ pub(crate) async fn prepare_provider_attempt(
 
     Ok(PreparedProviderAttempt {
         budget,
-        request,
+        request: projected.request,
         canonical_tools: projected.canonical_tools,
         tool_name_projection: projected.projection,
         request_source: input.mode,

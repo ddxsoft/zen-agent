@@ -56,15 +56,15 @@ use super::admission_gate::{
     McpMutationExecutionAuditContext,
 };
 
-fn mcp_stored_input(input_json: &str) -> String {
-    // Invisible tools can have malformed arguments. Never fall back to storing the payload.
-    let digest = zen_agent_adapters::build_mcp_mutation_preview(input_json)
-        .ok()
-        .map(|preview| preview.input_digest);
-    serde_json::json!({ "input_digest": digest }).to_string()
-}
-
 impl ToolService {
+    pub(in crate::app::services) fn mcp_stored_input(input_json: &str) -> String {
+        // Invisible tools can have malformed arguments. Never fall back to storing the payload.
+        let digest = zen_agent_adapters::build_mcp_mutation_preview(input_json)
+            .ok()
+            .map(|preview| preview.input_digest);
+        serde_json::json!({ "input_digest": digest }).to_string()
+    }
+
     pub(crate) async fn execute_delegated_research_tool(
         &self,
         turn: &TurnExecutionContext,
@@ -609,7 +609,7 @@ impl ToolService {
         // Keep the mutation payload separate for grant verification and execution only.
         let (stored_input, mutation_input) = if is_mcp_mutation_tool(&tool_spec) {
             (
-                mcp_stored_input(&tool_prompt.input_json),
+                Self::mcp_stored_input(&tool_prompt.input_json),
                 Some(tool_prompt.input_json),
             )
         } else {

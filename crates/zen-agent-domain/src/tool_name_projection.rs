@@ -1,4 +1,7 @@
-use std::collections::HashSet;
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 
 use anyhow::{anyhow, Result};
 use serde::{Deserialize, Serialize};
@@ -79,7 +82,8 @@ pub struct ToolNameMapping {
 pub struct ToolNameProjectionSnapshot {
     policy: EffectiveToolNamePolicy,
     algorithm_version: String,
-    mappings: Vec<ToolNameMapping>,
+    mappings: Arc<[ToolNameMapping]>,
+    history_mappings: Option<Arc<[ToolNameMapping]>>,
     projection_digest: String,
 }
 
@@ -150,13 +154,45 @@ impl ToolNameProjectionSnapshot {
         Ok(Self {
             policy,
             algorithm_version,
-            mappings,
+            mappings: mappings.into(),
+            history_mappings: None,
             projection_digest,
         })
     }
 
     pub fn policy(&self) -> EffectiveToolNamePolicy {
         self.policy
+    }
+
+    /// Freeze exactly the tools advertised on this request, in provider order.
+    /// A second restriction cannot restore a mapping retained only for replay.
+    pub fn restrict_to_wire_names(&self, names: &[String]) -> Result<Self> {
+        let mut restricted = self.clone();
+        restricted
+            .history_mappings
+            .get_or_insert_with(|| self.mappings.clone());
+        if names
+            .iter()
+            .eq(self.mappings.iter().map(|mapping| &mapping.wire_name))
+        {
+            return Ok(restricted);
+        }
+        let mut by_wire = self
+            .mappings
+            .iter()
+            .map(|mapping| (mapping.wire_name.as_str(), mapping))
+            .collect::<HashMap<_, _>>();
+        let mut mappings = Vec::with_capacity(names.len());
+        for name in names {
+            let mapping = by_wire
+                .remove(name.as_str())
+                .ok_or_else(|| projection_error("unknown or duplicate request tool"))?;
+            mappings.push(mapping.clone());
+        }
+        restricted.projection_digest =
+            compute_projection_digest(&self.algorithm_version, &mappings);
+        restricted.mappings = mappings.into();
+        Ok(restricted)
     }
 
     pub fn wire_for_canonical(&self, canonical_name: &str) -> Option<&str> {
@@ -168,8 +204,12 @@ impl ToolNameProjectionSnapshot {
 
     /// Encode prior tools without granting them a place in the current tool catalog.
     pub fn wire_for_history(&self, name: &str) -> String {
-        if let Some(wire) = self.wire_for_canonical(name) {
-            return wire.to_owned();
+        let catalog = self.history_mappings.as_ref().unwrap_or(&self.mappings);
+        if let Some(mapping) = catalog
+            .iter()
+            .find(|mapping| mapping.canonical_name == name)
+        {
+            return mapping.wire_name.clone();
         }
         if self.policy == EffectiveToolNamePolicy::ProviderSafeV1
             && !is_valid_provider_safe_wire_name(name)
@@ -190,13 +230,10 @@ impl ToolNameProjectionSnapshot {
                 disposition: ToolNameResolutionDisposition::WireExact,
             };
         }
-        if let Some(mapping) = self
-            .mappings
-            .iter()
-            .find(|mapping| mapping.canonical_name == returned_name)
-        {
+        // Canonical lookup remains available on the original catalog only.
+        if self.history_mappings.is_none() && self.wire_for_canonical(returned_name).is_some() {
             return ToolNameResolution {
-                canonical_or_raw_name: mapping.canonical_name.clone(),
+                canonical_or_raw_name: returned_name.to_owned(),
                 disposition: ToolNameResolutionDisposition::CanonicalExact,
             };
         }
@@ -211,6 +248,44 @@ impl ToolNameProjectionSnapshot {
             .iter()
             .map(|mapping| mapping.wire_name.clone())
             .collect()
+    }
+
+    pub fn callable_canonical_names(&self) -> Vec<String> {
+        self.mappings
+            .iter()
+            .map(|mapping| mapping.canonical_name.clone())
+            .collect()
+    }
+
+    /// Rejected calls still need paired history. Never let their display label
+    /// select a real schema, including one that was dropped from this request.
+    pub fn rejected_tool_label(&self, name: &str) -> String {
+        if name.trim().is_empty() {
+            return String::new();
+        }
+        let catalog = self.history_mappings.as_ref().unwrap_or(&self.mappings);
+        let taken = |label: &str| {
+            catalog
+                .iter()
+                .any(|mapping| mapping.canonical_name == label || mapping.wire_name == label)
+        };
+        // Known namespace prefixes can still receive exact-name suggestions.
+        if name.bytes().all(|byte| byte.is_ascii_alphanumeric())
+            && !taken(name)
+            && self.mappings.iter().any(|mapping| {
+                mapping
+                    .wire_name
+                    .strip_prefix(name)
+                    .is_some_and(|suffix| suffix.starts_with(['.', '_']))
+            })
+        {
+            return name.to_owned();
+        }
+        let mut label = "unavailable_tool".to_owned();
+        while taken(&label) {
+            label.push('_');
+        }
+        label
     }
 
     pub fn algorithm_version(&self) -> &str {
