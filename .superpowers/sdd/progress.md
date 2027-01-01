@@ -107,3 +107,5 @@ Checklist: .superpowers/sdd/ctx360/todos.md
 M1 T01: in progress.
 M1 T01 implementation 1333d480. Review requires fixes for split replay after same-key repetition, independent completion evidence, and ambiguous corrections. Also cover ExecutionTodoChanged in the task state. Investigate explicit long goals in T02.
 M1 T01 approved (1333d480, 6ac3898d). Domain 7 and Frontier 45 passed. Same-key split replay, ambiguity and independent status regressions resolved. T02 will verify protected facts plus retained tail on rejection.
+M1 T02 implementation 4094fd0b. Review requires a deterministic fallback on the final provider budget boundary and explicit long goal protection when a first fold declines. Actual guard is now the observation point for completed CAS.
+M1 T02 approved (4094fd0b, ed61e401, 2339d457). Enforced final guard before CAS and fallback to validated deterministic candidate. Verified ordinary submit authorization, long and multi-line goals, sealed tail, rollback and compatibility. M1 done. M2 T03 starts from this reviewed base.
