@@ -266,13 +266,9 @@ fn validate_candidate(
         return Some("rendered_bytes_mismatch");
     }
     let content_units = estimator.estimate_text(&candidate.content);
-    if (structured_message && candidate.estimated_units < content_units)
-        || (!structured_message
-            && if candidate.required {
-                candidate.estimated_units != content_units
-            } else {
-                candidate.estimated_units < content_units
-            })
+    // Only structured messages have a fixed cost outside rendered content.
+    if candidate.estimated_units < content_units
+        || (!structured_message && candidate.estimated_units != content_units)
     {
         return Some("estimated_units_mismatch");
     }
@@ -408,18 +404,34 @@ fn trim_candidate(
             return Ok(None);
         }
     }
+    // The ratio is >= 1, so floor(ceil(raw * ratio) / ratio) recovers
+    // the exact raw total unless saturated. Subtracting two rounded costs
+    // would change the metadata charge when a trimmed line changes parity.
+    let (base, total) = match estimator.calibration() {
+        Some((base, ratio @ 1_000..)) => {
+            let total = (u64::from(candidate.estimated_units) * 1_000 / u64::from(ratio)) as u32;
+            if candidate.estimated_units == u32::MAX
+                || estimator.effective_units(total) != candidate.estimated_units
+            {
+                return Err(ContextPlanningError::ArithmeticOverflow);
+            }
+            (base, total)
+        }
+        Some(_) => return Err(ContextPlanningError::ArithmeticOverflow),
+        None => (estimator, candidate.estimated_units),
+    };
     let fixed_metadata_units = if is_structured_message_source(candidate.source) {
-        candidate
-            .estimated_units
-            .checked_sub(estimator.estimate_text(&candidate.content))
+        total
+            .checked_sub(base.estimate_text(&candidate.content))
             .ok_or(ContextPlanningError::ArithmeticOverflow)?
     } else {
         0
     };
     for content in smaller_complete_representations(&candidate.content, candidate.trim_strategy) {
-        let estimated_units = fixed_metadata_units
-            .checked_add(estimator.estimate_text(&content))
+        let raw_units = fixed_metadata_units
+            .checked_add(base.estimate_text(&content))
             .ok_or(ContextPlanningError::ArithmeticOverflow)?;
+        let estimated_units = estimator.effective_units(raw_units);
         if fits(&content, estimated_units) {
             return Ok(Some((content, estimated_units)));
         }

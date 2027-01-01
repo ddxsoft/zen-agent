@@ -7,8 +7,8 @@ use zen_agent_domain::{
 };
 
 use super::{
-    candidate::{candidates_from_messages, source_render_rank},
-    estimator::{CharFallbackContextUnitEstimator, ContextUnitEstimate, ContextUnitEstimator},
+    candidate::{message_origins, source_render_rank},
+    estimator::{ContextUnitEstimate, ContextUnitEstimator},
 };
 
 pub fn render_context_plan(
@@ -30,24 +30,9 @@ pub fn render_context_plan(
             ))
     });
 
-    let message_candidates =
-        candidates_from_messages(tail_messages, &CharFallbackContextUnitEstimator);
-    let message_origins = message_candidates
-        .iter()
-        .map(|candidate| {
-            let source_item_id = candidate
-                .origin
-                .source_item_id
-                .as_deref()
-                .context("message candidate origin is missing")?;
-            let index = source_item_id
-                .strip_prefix("message-index:")
-                .context("message candidate origin has an invalid prefix")?
-                .parse::<usize>()
-                .context("message candidate origin has an invalid index")?;
-            Ok((candidate.id.as_str(), (candidate.source, index)))
-        })
-        .collect::<Result<BTreeMap<_, _>>>()?;
+    let message_origins = message_origins(tail_messages)
+        .map(|(index, source, id)| (id, (source, index)))
+        .collect::<BTreeMap<_, _>>();
 
     let mut tools_by_name = BTreeMap::new();
     for tool in tools {
@@ -67,7 +52,7 @@ pub fn render_context_plan(
         }
         if id.starts_with("message:") {
             let (expected_source, index) = message_origins
-                .get(id)
+                .get(&item.candidate_id)
                 .copied()
                 .with_context(|| format!("message candidate origin `{id}` is missing or stale"))?;
             if expected_source != item.source {
@@ -126,6 +111,9 @@ pub fn remeasure_context_plan(
     envelope: &ContextBudgetEnvelope,
     estimator: &dyn ContextUnitEstimator,
 ) -> ContextPlanRemeasurement {
+    // Planning rounds individual sections, messages and one-tool arrays.
+    // Rendering joins sections and serializes a single tool array (even []);
+    // the guard uses the two aggregate costs of that actual request.
     let estimate = estimator.estimate_request(request, envelope.protocol_overhead_units);
     ContextPlanRemeasurement {
         planned_input_units: plan.estimated_input_units,
@@ -139,10 +127,8 @@ pub fn remeasure_context_plan(
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        remeasure_context_plan, render_context_plan, CharFallbackContextUnitEstimator,
-        ContextUnitEstimator,
-    };
+    use super::{remeasure_context_plan, render_context_plan, ContextUnitEstimator};
+    use crate::context_planning::estimator::CharFallbackContextUnitEstimator;
     use zen_agent_domain::{
         ChatCompletionRequest, ContextBudgetEnvelope, ContextCandidateId, ContextSourceKind,
         ModelMessage, ModelToolCall, PlannedContextItem, PromptAssemblyPlan, ToolInputSchema,

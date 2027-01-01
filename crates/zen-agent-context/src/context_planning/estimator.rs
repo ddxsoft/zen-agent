@@ -13,6 +13,33 @@ pub trait ContextUnitEstimator: Send + Sync {
     fn revision(&self) -> u16;
     fn estimate_text(&self, text: &str) -> u32;
     fn upper_bound_for_bytes(&self, utf8_bytes: usize) -> u32;
+    /// The reusable seed stores uncalibrated costs. Preserve invalid inputs
+    /// for planner validation rather than replacing them with a fresh count.
+    #[doc(hidden)]
+    fn effective_units(&self, raw_units: u32) -> u32 {
+        raw_units
+    }
+
+    /// A calibrated candidate can be trimmed exactly only before rounding.
+    #[doc(hidden)]
+    fn calibration(&self) -> Option<(&dyn ContextUnitEstimator, u32)> {
+        None
+    }
+
+    #[doc(hidden)]
+    fn effective_request(&self, raw: ContextUnitEstimate) -> ContextUnitEstimate {
+        let message_units = self.effective_units(raw.message_units);
+        let tool_schema_units = self.effective_units(raw.tool_schema_units);
+        ContextUnitEstimate {
+            message_units,
+            tool_schema_units,
+            total_input_units: message_units
+                .saturating_add(tool_schema_units)
+                .saturating_add(raw.protocol_overhead_units),
+            ..raw
+        }
+    }
+
     fn estimate_request(
         &self,
         request: &ChatCompletionRequest,
@@ -130,14 +157,19 @@ where
     }
 
     fn estimate_text(&self, text: &str) -> u32 {
-        scale_units_ceil(self.inner.estimate_text(text), self.effective_ratio_millis)
+        self.effective_units(self.inner.estimate_text(text))
     }
 
     fn upper_bound_for_bytes(&self, utf8_bytes: usize) -> u32 {
-        scale_units_ceil(
-            self.inner.upper_bound_for_bytes(utf8_bytes),
-            self.effective_ratio_millis,
-        )
+        self.effective_units(self.inner.upper_bound_for_bytes(utf8_bytes))
+    }
+
+    fn effective_units(&self, raw_units: u32) -> u32 {
+        scale_units_ceil(raw_units, self.effective_ratio_millis)
+    }
+
+    fn calibration(&self) -> Option<(&dyn ContextUnitEstimator, u32)> {
+        Some((&self.inner, self.effective_ratio_millis))
     }
 
     fn estimate_request(
@@ -145,19 +177,10 @@ where
         request: &ChatCompletionRequest,
         protocol_overhead_units: u32,
     ) -> ContextUnitEstimate {
-        let raw = self.inner.estimate_request(request, 0);
-        let message_units = scale_units_ceil(raw.message_units, self.effective_ratio_millis);
-        let tool_schema_units =
-            scale_units_ceil(raw.tool_schema_units, self.effective_ratio_millis);
-        ContextUnitEstimate {
-            estimator_revision: raw.estimator_revision,
-            message_units,
-            tool_schema_units,
-            protocol_overhead_units,
-            total_input_units: message_units
-                .saturating_add(tool_schema_units)
-                .saturating_add(protocol_overhead_units),
-        }
+        self.effective_request(
+            self.inner
+                .estimate_request(request, protocol_overhead_units),
+        )
     }
 }
 

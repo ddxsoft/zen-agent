@@ -18,10 +18,10 @@ use super::{
     },
     envelope::provider_request_budget_input,
     estimator::{
-        calibrate_optional_candidate_units, CalibratedContextUnitEstimator,
-        CharFallbackContextUnitEstimator, ContextUnitEstimate, ContextUnitEstimator,
+        CalibratedContextUnitEstimator, CharFallbackContextUnitEstimator, ContextUnitEstimate,
+        ContextUnitEstimator,
     },
-    planner::plan_context,
+    planner::plan_context_with_estimator,
     renderer::{remeasure_context_plan, render_context_plan},
     trace::ContextPlanningShadowTrace,
 };
@@ -157,18 +157,15 @@ fn calibration_estimator(
 }
 
 fn final_estimates(
-    request: &ChatCompletionRequest,
-    envelope: &ContextBudgetEnvelope,
+    raw: ContextUnitEstimate,
     calibration: AttemptCalibration,
 ) -> (
     ContextUnitEstimate,
     ContextUnitEstimate,
     ContextUnitEstimate,
 ) {
-    let overhead = envelope.protocol_overhead_units;
-    let raw = CharFallbackContextUnitEstimator.estimate_request(request, overhead);
     let effective = calibration_estimator(calibration)
-        .map(|estimator| estimator.estimate_request(request, overhead))
+        .map(|estimator| estimator.effective_request(raw))
         .unwrap_or(raw);
     let estimate = match calibration {
         AttemptCalibration::Production { .. } => effective,
@@ -190,8 +187,8 @@ impl PreparedProviderAttempt {
         output_limit: Option<u32>,
         calibration: AttemptCalibration,
     ) -> Result<()> {
-        let budget =
-            AttemptBudgetInputs::new(seed, route, output_limit, self.raw_estimate, calibration);
+        let (estimate, _, _) = final_estimates(self.raw_estimate, calibration);
+        let budget = AttemptBudgetInputs::new(seed, route, output_limit, estimate, calibration);
         self.envelope = budget.resolve_provider_request_envelope()?;
         self.budget = budget;
         self.remeasure();
@@ -224,11 +221,13 @@ impl PreparedProviderAttempt {
     /// Remeasure in place. The request already contains provider-visible tool
     /// names and selected sections, so rebuilding from the seed would be lossy.
     pub(crate) fn remeasure(&mut self) {
+        let raw = CharFallbackContextUnitEstimator
+            .estimate_request(&self.request, self.envelope.protocol_overhead_units);
         (
             self.estimate,
             self.raw_estimate,
             self.calibration_effective_estimate,
-        ) = final_estimates(&self.request, &self.envelope, self.budget.calibration);
+        ) = final_estimates(raw, self.budget.calibration);
         self.guard_decision = evaluate_final_hard_limit(FinalGuardInput {
             estimate: &self.estimate,
             envelope: &self.envelope,
@@ -408,7 +407,6 @@ struct PlannedRenderOutput {
 
 fn plan_render_and_trace(
     seed: &ContextPlanningSeed,
-    candidates: Vec<zen_agent_domain::ContextCandidate>,
     envelope: &ContextBudgetEnvelope,
     legacy_request: &ChatCompletionRequest,
     legacy_input_units: u32,
@@ -416,10 +414,13 @@ fn plan_render_and_trace(
     estimator: &dyn ContextUnitEstimator,
 ) -> std::result::Result<PlannedRenderOutput, ProviderAttemptPreparationError> {
     let planning_started = Instant::now();
-    let plan = plan_context(GlobalBudgetPlanInput {
-        envelope: envelope.clone(),
-        candidates,
-    })
+    let plan = plan_context_with_estimator(
+        GlobalBudgetPlanInput {
+            envelope: envelope.clone(),
+            candidates: seed.candidates.clone(),
+        },
+        estimator,
+    )
     .map_err(ProviderAttemptPreparationError::Planning)?;
     let request = render_context_plan(&plan, &seed.tail_messages, &legacy_request.tools)
         .map_err(|_| ProviderAttemptPreparationError::Render)?;
@@ -493,6 +494,14 @@ pub(crate) async fn prepare_provider_attempt(
     input: ProviderAttemptPreparationInput<'_>,
     reduction: &dyn ProviderAttemptReductionPort,
 ) -> Result<PreparedProviderAttempt> {
+    // No approved model-specific tokenizer is registered. Shadow calibration
+    // only records a comparison and cannot affect selection or the guard.
+    let raw_estimator = CharFallbackContextUnitEstimator;
+    let calibrated_estimator = calibration_estimator(input.calibration);
+    let estimator: &dyn ContextUnitEstimator = match (&calibrated_estimator, input.calibration) {
+        (Some(calibrated), AttemptCalibration::Production { .. }) => calibrated,
+        _ => &raw_estimator,
+    };
     // Legacy and shadow modes also send the pre-planner messages. Enforce
     // section caps against the original protected block in every mode.
     let required_knowledge =
@@ -502,7 +511,7 @@ pub(crate) async fn prepare_provider_attempt(
     for block in required_knowledge.clone() {
         if block
             .max_units
-            .is_some_and(|cap| block.estimated_units > cap)
+            .is_some_and(|cap| estimator.effective_units(block.estimated_units) > cap)
             || block
                 .max_rendered_bytes
                 .is_some_and(|cap| block.rendered_bytes > cap)
@@ -510,26 +519,16 @@ pub(crate) async fn prepare_provider_attempt(
             return Err(ProviderAttemptPreparationError::RequiredKnowledgeOverBudget.into());
         }
     }
-    let raw_estimator = CharFallbackContextUnitEstimator;
-    let calibrated_estimator = calibration_estimator(input.calibration);
-    let production_calibration = matches!(input.calibration, AttemptCalibration::Production { .. });
-    let estimator: &dyn ContextUnitEstimator = if production_calibration {
-        calibrated_estimator
-            .as_ref()
-            .expect("production calibration has a ratio")
-    } else {
-        &raw_estimator
-    };
     let unprojected = build_legacy_model_request(input.legacy_messages, input.canonical_tools);
     let projected = prepare_provider_tool_request(unprojected, input.tool_name_policy)
         .map_err(|_| ProviderAttemptPreparationError::Projection)?;
     let legacy_request = projected.request;
-    let legacy_estimate = raw_estimator.estimate_request(&legacy_request, 128);
+    let legacy_estimate = estimator.estimate_request(&legacy_request, 128);
     let mut seed = provider_seed(
         input.seed,
         input.legacy_messages,
         &legacy_request,
-        &raw_estimator,
+        estimator,
     )?;
     // Pin the whole live exchange, including every tool batch before the
     // synthetic user. Keep message IDs and source kinds stable for rendering.
@@ -579,12 +578,11 @@ pub(crate) async fn prepare_provider_attempt(
                     .collect::<Vec<_>>();
                 let shadow_trace = match plan_render_and_trace(
                     &seed,
-                    seed.candidates.clone(),
                     &envelope,
                     &legacy_request,
                     legacy_estimate.total_input_units,
                     &all_candidate_ids,
-                    &raw_estimator,
+                    estimator,
                 ) {
                     Ok(output) => output.shadow_trace,
                     Err(ProviderAttemptPreparationError::Planning(error)) => {
@@ -605,22 +603,8 @@ pub(crate) async fn prepare_provider_attempt(
                     .iter()
                     .map(|candidate| candidate.id.clone())
                     .collect::<Vec<_>>();
-                let mut planning_candidates = seed.candidates.clone();
-                if let AttemptCalibration::Production {
-                    effective_ratio_millis: ratio,
-                } = input.calibration
-                {
-                    for candidate in &mut planning_candidates {
-                        candidate.estimated_units = calibrate_optional_candidate_units(
-                            candidate.estimated_units,
-                            candidate.required,
-                            ratio,
-                        );
-                    }
-                }
                 let planned = plan_render_and_trace(
                     &seed,
-                    planning_candidates,
                     &envelope,
                     &legacy_request,
                     legacy_estimate.total_input_units,
@@ -676,8 +660,9 @@ pub(crate) async fn prepare_provider_attempt(
             return Err(ProviderAttemptPreparationError::RequiredKnowledgeMissing.into());
         }
     }
+    let raw = raw_estimator.estimate_request(&request, envelope.protocol_overhead_units);
     let (estimate, raw_estimate, calibration_effective_estimate) =
-        final_estimates(&request, &envelope, input.calibration);
+        final_estimates(raw, input.calibration);
     let guard_decision = evaluate_final_hard_limit(FinalGuardInput {
         estimate: &estimate,
         envelope: &envelope,
@@ -761,6 +746,179 @@ mod t5_context_orchestration_tests {
 
     fn test_tool() -> ToolSpec {
         ToolSpec::native("native.echo", "echo", ToolInputSchema::object(Vec::new()))
+    }
+
+    #[tokio::test]
+    async fn estimator_revision_applied_once() {
+        use super::{candidate_from_system_note, ContextUnitEstimator};
+        use zen_agent_domain::{
+            ContextCandidateId, ContextSourceKind, ContextTrimStrategy, ModelToolCall,
+        };
+
+        let raw = CharFallbackContextUnitEstimator;
+        let mode = ContextPlanningRuntimeMode::Planned;
+        let cold = AttemptCalibration::Cold {
+            reason: CalibrationRuntimeDecisionReason::MissingState,
+        };
+        let production = AttemptCalibration::Production {
+            effective_ratio_millis: 1_500,
+        };
+        let shadow = AttemptCalibration::Shadow {
+            effective_ratio_millis: 1_500,
+        };
+        for (group, text) in [
+            ("zh", "中文上下文".repeat(80)),
+            ("en", "context ".repeat(50)),
+            ("code", "let x=1;".repeat(50)),
+            ("json", format!(r#"{{"id":"{}"}}"#, "a".repeat(391))),
+            ("tools", "tool".repeat(100)),
+        ] {
+            assert_eq!(raw.estimate_text(&text), 100);
+            let section_text = format!("{}\n{}", text.chars().take(399).collect::<String>(), text);
+            let mut messages = vec![
+                ModelMessage::system(&section_text),
+                ModelMessage::assistant(&text),
+                ModelMessage::user(&text),
+            ];
+            let mut tools = vec![];
+            if group == "tools" {
+                tools.push(test_tool());
+                let calls = (0..8)
+                    .map(|n| ModelToolCall {
+                        tool_call_id: format!("id-{n}"),
+                        tool_name: tools[0].name.clone(),
+                        arguments_json: "{}".into(),
+                    })
+                    .collect();
+                messages.push(ModelMessage::assistant_tool_calls(calls));
+                messages.extend((0..8).map(|n| ModelMessage::tool(format!("id-{n}"), None, "ok")));
+            }
+            let mut seed = make_seed(&messages, mode, false);
+            let mut section = candidate_from_system_note(&section_text, &raw);
+            section.id = ContextCandidateId::new("section:memory").unwrap();
+            section.source = ContextSourceKind::Memory;
+            section.required = false;
+            section.trim_strategy = ContextTrimStrategy::LowestValueFirst;
+            section.min_units = 0;
+            section.max_units = Some(150);
+            seed.candidates.push(section);
+            for (calibration, units) in [(cold, 100), (production, 150), (shadow, 100)] {
+                let mut attempt = prepare_provider_attempt(
+                    ProviderAttemptPreparationInput {
+                        active_turn: super::ActiveTurn::Prompt,
+                        seed: &seed,
+                        legacy_messages: &messages,
+                        canonical_tools: &tools,
+                        route: &test_route(8_000),
+                        output_limit: None,
+                        tool_name_policy: EffectiveToolNamePolicy::ProviderSafeV1,
+                        mode,
+                        pipeline_enabled: false,
+                        calibration,
+                    },
+                    &AppliedSubmitPromptReduction,
+                )
+                .await
+                .unwrap();
+                let plan = attempt.shadow_trace.plan.as_ref().unwrap();
+                for source in [
+                    ContextSourceKind::CurrentUser,
+                    ContextSourceKind::Replay,
+                    ContextSourceKind::Memory,
+                ] {
+                    let item = plan
+                        .selected
+                        .iter()
+                        .find(|item| item.source == source)
+                        .unwrap();
+                    assert_eq!(item.selected_units, units, "{group} {source:?}");
+                }
+                let measured = raw.estimate_request(&attempt.request, 128);
+                assert_eq!(attempt.raw_estimate, measured);
+                assert_eq!(
+                    attempt.envelope.estimator_revision,
+                    measured.estimator_revision
+                );
+                let scale = |value: u32| {
+                    if calibration == cold {
+                        value
+                    } else {
+                        (3 * value).div_ceil(2)
+                    }
+                };
+                let effective = attempt.calibration_effective_estimate;
+                assert_eq!(effective.message_units, scale(measured.message_units));
+                assert_eq!(
+                    effective.tool_schema_units,
+                    scale(measured.tool_schema_units)
+                );
+                assert_eq!(effective.protocol_overhead_units, 128);
+                let expected = if calibration == production {
+                    effective
+                } else {
+                    measured
+                };
+                assert_eq!(attempt.estimate, expected);
+                assert_eq!(
+                    attempt
+                        .shadow_trace
+                        .remeasurement
+                        .as_ref()
+                        .unwrap()
+                        .estimate,
+                    expected
+                );
+                if group == "tools" {
+                    let schema = plan
+                        .selected
+                        .iter()
+                        .find(|item| item.source == ContextSourceKind::ToolSchema)
+                        .unwrap();
+                    assert_eq!(schema.selected_units, expected.tool_schema_units);
+                }
+                attempt.remeasure();
+                assert_eq!(attempt.estimate, expected);
+                if calibration == production {
+                    attempt
+                        .rebind_route(&seed, &test_route(7_000), None, cold)
+                        .unwrap();
+                    assert_eq!(attempt.estimate, measured);
+                }
+            }
+            println!("group={group} synthetic=1 valid_usage=0 underestimation_rate=unknown p95_relative_error=unknown");
+        }
+    }
+
+    #[test]
+    fn trimmed_tool_metadata_is_counted_before_rounding() {
+        let estimator =
+            super::CalibratedContextUnitEstimator::new(CharFallbackContextUnitEstimator, 1_500);
+        let messages = [
+            ModelMessage::tool("id", None, "aaa\nbbbbcccc"),
+            ModelMessage::user("ask"),
+        ];
+        let seed = make_seed(&messages, ContextPlanningRuntimeMode::Planned, false);
+        let mut refreshed = super::refresh_seed_for_messages(&seed, &messages, &estimator);
+        let request = super::build_legacy_model_request(&messages, &[]);
+        let envelope = super::super::envelope::resolve_provider_request_envelope(
+            &refreshed,
+            &test_route(8_000),
+            &request,
+            &estimator,
+        )
+        .unwrap();
+        // 3 text + 1 ID becomes 2 text + 1 ID. Rounding the difference
+        // separately would charge 4 instead of ceil(3 * 1.5) = 5.
+        refreshed.candidates[0].max_units = Some(5);
+        let plan = super::plan_context_with_estimator(
+            super::GlobalBudgetPlanInput {
+                envelope,
+                candidates: refreshed.candidates,
+            },
+            &estimator,
+        )
+        .unwrap();
+        assert_eq!(plan.selected[0].selected_units, 5);
     }
 
     #[tokio::test]
@@ -957,15 +1115,7 @@ mod t5_context_orchestration_tests {
             &estimator,
         )
         .unwrap();
-        let result = super::plan_render_and_trace(
-            &seed,
-            seed.candidates.clone(),
-            &envelope,
-            &request,
-            0,
-            &[],
-            &estimator,
-        );
+        let result = super::plan_render_and_trace(&seed, &envelope, &request, 0, &[], &estimator);
         assert!(matches!(
             result,
             Err(super::ProviderAttemptPreparationError::Planning(

@@ -94,11 +94,21 @@ pub fn refresh_seed_for_messages(
 ) -> ContextPlanningSeed {
     let previous_system = concatenated_system_content(&seed.tail_messages);
     let current_system = concatenated_system_content(messages);
+    // Only retained sections came from the raw seed. New sections, messages
+    // and schemas are measured directly by this attempt's estimator.
+    let retained_section = |original: &ContextCandidate| {
+        let mut section = original.clone();
+        section.estimated_units = estimator.effective_units(original.estimated_units);
+        if original.required && original.min_units == original.estimated_units {
+            section.min_units = section.estimated_units;
+        }
+        section
+    };
     let mut candidates = if previous_system == current_system {
         seed.candidates
             .iter()
             .filter(|candidate| candidate.id.as_str().starts_with("section:"))
-            .cloned()
+            .map(retained_section)
             .collect::<Vec<_>>()
     } else if messages.first().is_some_and(|message| {
         message.role == ModelMessageRole::System && Some(message) == seed.tail_messages.first()
@@ -117,7 +127,7 @@ pub fn refresh_seed_for_messages(
                 candidate.id.as_str().starts_with("section:")
                     && candidate.id.as_str() != "section:system-additions"
             })
-            .cloned()
+            .map(retained_section)
             .collect::<Vec<_>>();
         let additions = concatenated_system_content(&messages[1..]);
         if !additions.is_empty() {
@@ -377,10 +387,9 @@ pub fn active_tool_schema_names(messages: &[ModelMessage]) -> BTreeSet<String> {
     names
 }
 
-pub(crate) fn candidates_from_messages(
+pub(crate) fn message_origins(
     messages: &[ModelMessage],
-    estimator: &dyn ContextUnitEstimator,
-) -> Vec<ContextCandidate> {
+) -> impl Iterator<Item = (usize, ContextSourceKind, ContextCandidateId)> + '_ {
     let active_start = active_tool_chain_start(messages);
     let current_user_index = messages[..active_start]
         .iter()
@@ -390,31 +399,36 @@ pub(crate) fn candidates_from_messages(
         .iter()
         .enumerate()
         .filter(|(_, message)| !matches!(message.role, ModelMessageRole::System))
-        .map(|(index, message)| {
-            let (source, id_prefix, priority, required, trim_strategy) = if index >= active_start {
+        .map(move |(index, _)| {
+            let (source, prefix) = if index >= active_start {
                 (
                     ContextSourceKind::ActiveToolChain,
                     "message:active-tool-chain:",
-                    ContextSectionPriority::Critical,
-                    true,
-                    ContextTrimStrategy::RejectIfOversized,
                 )
             } else if Some(index) == current_user_index {
-                (
-                    ContextSourceKind::CurrentUser,
-                    "message:current-user:",
-                    ContextSectionPriority::Critical,
-                    true,
-                    ContextTrimStrategy::RejectIfOversized,
-                )
+                (ContextSourceKind::CurrentUser, "message:current-user:")
             } else {
+                (ContextSourceKind::Replay, "message:replay:")
+            };
+            let id = ContextCandidateId::new(format!("{prefix}{index:06}"))
+                .expect("stable message candidate IDs are nonblank");
+            (index, source, id)
+        })
+}
+
+pub(crate) fn candidates_from_messages(
+    messages: &[ModelMessage],
+    estimator: &dyn ContextUnitEstimator,
+) -> Vec<ContextCandidate> {
+    message_origins(messages)
+        .map(|(index, source, id)| {
+            let message = &messages[index];
+            let (priority, required, trim_strategy) = if source == ContextSourceKind::Replay {
                 // A fold may also fail for size or coverage. Keep every explicit
                 // instruction intact while allowing unrelated history to trim.
                 let constraint = message.role == ModelMessageRole::User
                     && crate::workflow::frontier::is_constraint_quote(&message.content);
                 (
-                    ContextSourceKind::Replay,
-                    "message:replay:",
                     ContextSectionPriority::Low,
                     constraint,
                     if constraint {
@@ -422,6 +436,12 @@ pub(crate) fn candidates_from_messages(
                     } else {
                         ContextTrimStrategy::OldestFrameFirst
                     },
+                )
+            } else {
+                (
+                    ContextSectionPriority::Critical,
+                    true,
+                    ContextTrimStrategy::RejectIfOversized,
                 )
             };
             let source_item_id = format!("message-index:{index:06}");
@@ -431,8 +451,7 @@ pub(crate) fn candidates_from_messages(
             };
             let estimated_units = estimator.estimate_request(&request, 0).message_units;
             ContextCandidate {
-                id: ContextCandidateId::new(format!("{id_prefix}{index:06}"))
-                    .expect("stable message candidate IDs are nonblank"),
+                id,
                 source,
                 content: message.content.clone(),
                 estimated_units,
