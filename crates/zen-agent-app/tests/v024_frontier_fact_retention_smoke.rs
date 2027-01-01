@@ -1762,7 +1762,10 @@ async fn long_session(turns: usize, max: u32) -> Result<()> {
         let result = if turn == mid + 2 {
             // Pair the first real proposal with a damaged payload. Validation
             // must reject it before CAS, then race the intact but stale writer.
-            let mut damaged = stale.clone().unwrap();
+            let original = stale
+                .take()
+                .unwrap_or_else(|| panic!("{tag} missing_proposal"));
+            let mut damaged = original.clone();
             damaged.candidate_projection.compressed_transcript.push('!');
             let decline = store.compare_and_advance_session_frontier(damaged).await?;
             assert!(
@@ -1777,10 +1780,8 @@ async fn long_session(turns: usize, max: u32) -> Result<()> {
                     && store.get_latest_compaction_checkpoint(&sid).await? == checkpoint,
                 "{tag} corrupt_range"
             );
-            let (result, race) = tokio::join!(
-                submit,
-                store.compare_and_advance_session_frontier(stale.take().unwrap())
-            );
+            let (result, race) =
+                tokio::join!(submit, store.compare_and_advance_session_frontier(original));
             assert!(
                 matches!(race?, FrontierCommitOutcome::Conflict { current: Some(_) }),
                 "{tag} stale_cas"
@@ -1799,7 +1800,9 @@ async fn long_session(turns: usize, max: u32) -> Result<()> {
             let approved = app
                 .task()
                 .respond_approval(
-                    waiting.approval_request_id.unwrap(),
+                    waiting
+                        .approval_request_id
+                        .unwrap_or_else(|| panic!("{tag} approval_id")),
                     "approve".into(),
                     "once".into(),
                 )
@@ -1812,7 +1815,9 @@ async fn long_session(turns: usize, max: u32) -> Result<()> {
             );
             // A second write, even with identical arguments, would clobber this change.
             std::fs::write(&output, "observed")?;
-        } else if turn != mid + 2 {
+        } else if turn == mid + 2 {
+            assert!(result.is_err(), "{tag} expected_read_error");
+        } else {
             assert!(
                 result.is_ok_and(|r| r.task_lifecycle_state == "COMPLETED"),
                 "{tag} submit"
@@ -1822,11 +1827,14 @@ async fn long_session(turns: usize, max: u32) -> Result<()> {
             .session()
             .list_runtime_events_after(session.session_id.clone(), cursor)
             .await?;
-        cursor = events.last().unwrap().sequence_no;
+        cursor = events
+            .last()
+            .unwrap_or_else(|| panic!("{tag} missing_events"))
+            .sequence_no;
         let seq = events
             .iter()
             .find(|e| e.event_kind == "UserPromptSubmitted")
-            .unwrap()
+            .unwrap_or_else(|| panic!("{tag} missing_submit"))
             .sequence_no;
         if turn == 2 {
             rule_seq = seq;
@@ -1843,6 +1851,15 @@ async fn long_session(turns: usize, max: u32) -> Result<()> {
                         effects += 1;
                     }
                     if p.tool_name == "native.fs.read" && p.outcome.eq_ignore_ascii_case("failed") {
+                        let task = app
+                            .task()
+                            .get_task(p.task_id)
+                            .await
+                            .unwrap_or_else(|_| panic!("{tag} read_task_lookup"));
+                        assert!(
+                            task.is_some_and(|t| t.lifecycle_state == "FAILED"),
+                            "{tag} read_task_state"
+                        );
                         failure_seq = Some(e.sequence_no);
                     }
                 }
@@ -1859,8 +1876,12 @@ async fn long_session(turns: usize, max: u32) -> Result<()> {
                         rollbacks += 1;
                         refused = true;
                     }
-                    hard_limit = payload["hard_input_limit_units"].as_u64().unwrap();
-                    let units = payload["estimated_input_units"].as_u64().unwrap();
+                    hard_limit = payload["hard_input_limit_units"]
+                        .as_u64()
+                        .unwrap_or_else(|| panic!("{tag} missing_limit"));
+                    let units = payload["estimated_input_units"]
+                        .as_u64()
+                        .unwrap_or_else(|| panic!("{tag} missing_estimate"));
                     assert!(
                         units <= hard_limit && hard_limit <= max as u64,
                         "{tag} budget"
@@ -1881,7 +1902,12 @@ async fn long_session(turns: usize, max: u32) -> Result<()> {
         }
         if let Some(p) = &after {
             let payload = FrontierProjectionPayloadV1::decode_record(p)?;
-            FrontierProjectionPayloadV1::validate_checkpoint(p, next_checkpoint.as_ref().unwrap())?;
+            FrontierProjectionPayloadV1::validate_checkpoint(
+                p,
+                next_checkpoint
+                    .as_ref()
+                    .unwrap_or_else(|| panic!("{tag} missing_checkpoint")),
+            )?;
             if advanced && before.is_none() {
                 stale = Some(FrontierCommitCommand {
                     expected: ExpectedFrontier::Absent {
@@ -1889,7 +1915,9 @@ async fn long_session(turns: usize, max: u32) -> Result<()> {
                         workspace_id: p.workspace_id.clone(),
                     },
                     candidate_projection: p.clone(),
-                    candidate_checkpoint: next_checkpoint.clone().unwrap(),
+                    candidate_checkpoint: next_checkpoint
+                        .clone()
+                        .unwrap_or_else(|| panic!("{tag} missing_checkpoint")),
                 });
             }
             let summary = &payload.summary;
