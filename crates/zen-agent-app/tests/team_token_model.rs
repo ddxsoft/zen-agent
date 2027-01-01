@@ -12,11 +12,17 @@ use zen_agent_ports::*;
 
 #[derive(Clone, Default)]
 struct Provider {
+    window: Option<u32>,
+    skill_requests: Arc<AtomicUsize>,
     calls: Arc<AtomicUsize>,
     mode: Arc<AtomicUsize>,
 }
 #[async_trait]
 impl ChatModelPort for Provider {
+    fn max_context_units(&self) -> Option<u32> {
+        self.window
+    }
+
     fn effective_output_limit(
         &self,
         fallback: Option<usize>,
@@ -38,12 +44,20 @@ impl ChatModelPort for Provider {
     }
     async fn complete_bounded_attempt(
         &self,
-        _: ChatCompletionRequest,
+        request: ChatCompletionRequest,
         _: &ModelAttemptContext,
         cap: u32,
     ) -> Result<ChatCompletionWithUsage> {
         assert_eq!(cap, 32);
         self.calls.fetch_add(1, Ordering::SeqCst);
+        if request.messages.iter().any(|message| {
+            message.role == ModelMessageRole::System
+                && message.content.contains(
+                    "Prefer approved, budget-safe actions and surface blockers explicitly.",
+                )
+        }) {
+            self.skill_requests.fetch_add(1, Ordering::SeqCst);
+        }
         let mode = self.mode.load(Ordering::SeqCst);
         if mode == 2 {
             anyhow::bail!("sent then transport failed");
@@ -390,8 +404,17 @@ async fn exhausted_quota_prevents_provider_send_in_real_runtime() -> Result<()> 
     )?);
     workspace.ensure_default(&actor).await?;
     let session = workspace.create_session(&actor, None, None).await?;
-    let provider = Provider::default();
+    // Isolate quota admission from the small-window skill budget. The first
+    // dispatch must have room for the entire skill alongside Team schemas.
+    let provider = Provider {
+        window: Some(16_000),
+        ..Provider::default()
+    };
     let app = zen_agent_app::RuntimeBuilder::sqlite_defaults()
+        .with_context_budget_policy(ContextBudgetPolicy {
+            max_context_units: provider.window,
+            ..ContextBudgetPolicy::legacy_default()
+        })
         .with_team_enforced(true)
         .with_team_model_max_output_tokens(32)
         .with_team_risk_policy_path(
@@ -469,6 +492,7 @@ async fn exhausted_quota_prevents_provider_send_in_real_runtime() -> Result<()> 
     .bind(session.session_id.0.to_string())
     .fetch_all(&pool)
     .await?;
+    assert_eq!(provider.skill_requests.load(Ordering::SeqCst), 1);
     assert_eq!(attached, vec![first.task_id]);
     Ok(())
 }
