@@ -47,6 +47,7 @@ pub const WORKBENCH_V1_OPERATIONS: &[(&str, &str)] = &[
     ("GET", "/api/workbench/v1/sessions"),
     ("POST", "/api/workbench/v1/sessions"),
     ("GET", "/api/workbench/v1/sessions/:id"),
+    ("GET", "/api/workbench/v1/sessions/:id/context"),
     ("GET", "/api/workbench/v1/sessions/:id/transcript"),
     ("POST", "/api/workbench/v1/sessions/:id/turns"),
     ("POST", "/api/workbench/v1/sessions/:id/turns/:turn_id/cancel"),
@@ -134,6 +135,7 @@ impl Drop for TrackedAbortGuard {
 #[derive(Clone)]
 pub struct WorkbenchState {
     pub(crate) app: ZenAgentApp,
+    pub(crate) session_context_read: bool,
     pub(crate) listen_address: SocketAddr,
     pub(crate) allowed_origins: Vec<String>,
     pub(crate) static_dir: Option<PathBuf>,
@@ -167,6 +169,7 @@ impl WorkbenchState {
         let sse_permits = config.max_sse_connections.max(1);
         Self {
             app,
+            session_context_read: true,
             listen_address: config.listen_address,
             allowed_origins: config.allowed_origins,
             static_dir: config.static_dir,
@@ -186,6 +189,11 @@ impl WorkbenchState {
             skills_control: None,
             mcp_config_control: None,
         }
+    }
+
+    pub fn with_session_context_read(mut self, enabled: bool) -> Self {
+        self.session_context_read = enabled;
+        self
     }
 
     pub fn with_event_notifier(mut self, notifier: WorkbenchEventNotifier) -> Self {
@@ -333,6 +341,10 @@ pub fn router(state: WorkbenchState) -> Router {
             get(sessions::list).post(sessions::create),
         )
         .route("/api/workbench/v1/sessions/:id", get(sessions::get))
+        .route(
+            "/api/workbench/v1/sessions/:id/context",
+            get(sessions::context),
+        )
         .route(
             "/api/workbench/v1/sessions/:id/transcript",
             get(sessions::transcript),

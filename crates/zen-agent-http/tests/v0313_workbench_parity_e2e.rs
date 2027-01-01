@@ -213,17 +213,23 @@ struct Fixture {
 
 impl Fixture {
     async fn new() -> Result<Self> {
+        Self::build(None, true).await
+    }
+
+    async fn build(model: Option<ContextModel>, enabled: bool) -> Result<Self> {
         let dir = tempfile::tempdir()?;
         let workspace = dir.path().join("workspace");
         std::fs::create_dir_all(&workspace)?;
         let db_path = dir.path().join("db/runtime.sqlite3");
         std::fs::create_dir_all(db_path.parent().expect("db parent"))?;
         let db_url = format!("sqlite://{}", db_path.to_string_lossy().replace('\\', "/"));
-        let app = RuntimeTestBuilder::sqlite()
+        let builder = RuntimeTestBuilder::sqlite()
             .with_database_url(db_url)
-            .with_workspace_root(workspace.clone())
-            .build_app()
-            .await?;
+            .with_workspace_root(workspace.clone());
+        let app = match model {
+            Some(model) => builder.build_app_with_chat_model(model).await?,
+            None => builder.build_app().await?,
+        };
         let listener = TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], 0))).await?;
         let addr = listener.local_addr()?;
         let state = WorkbenchState::new(
@@ -240,7 +246,8 @@ impl Fixture {
             },
             TOKEN,
         )
-        .with_provider_control(MockProviderControl::new());
+        .with_provider_control(MockProviderControl::new())
+        .with_session_context_read(enabled);
         let app_router = router(state.clone())
             .into_make_service_with_connect_info::<SocketAddr>();
         let shutdown = state.shutdown_token();
@@ -928,4 +935,326 @@ async fn e2e_workbench_memories_authority_scope_and_fk_safe_delete() -> Result<(
 
     fixture.stop().await?;
     Ok(())
+}
+
+#[derive(Clone, Default)]
+struct ContextModel(Arc<Mutex<Vec<zen_agent_domain::ChatCompletionRequest>>>);
+
+#[async_trait::async_trait]
+impl zen_agent_ports::ChatModelPort for ContextModel {
+    async fn complete(
+        &self,
+        request: zen_agent_domain::ChatCompletionRequest,
+    ) -> Result<zen_agent_domain::ChatCompletionResult> {
+        self.0.lock().unwrap().push(request);
+        Ok(zen_agent_domain::ChatCompletionResult {
+            outcome: zen_agent_domain::ChatCompletionOutcome::FinalAssistantMessage {
+                assistant_message: zen_agent_domain::ModelMessage::assistant("ok"),
+            },
+        })
+    }
+
+    async fn complete_attempt_with_usage(
+        &self,
+        request: zen_agent_domain::ChatCompletionRequest,
+        _: &zen_agent_ports::ModelAttemptContext,
+    ) -> Result<zen_agent_ports::ChatCompletionWithUsage> {
+        Ok(zen_agent_ports::ChatCompletionWithUsage {
+            completion: self.complete(request).await?,
+            usage: Some(zen_agent_ports::NormalizedProviderUsage {
+                input_tokens: Some(0),
+                output_tokens: None,
+                total_tokens: None,
+            }),
+        })
+    }
+
+    fn capability_metadata(&self) -> zen_agent_ports::ChatModelCapabilityMetadata {
+        zen_agent_ports::ChatModelCapabilityMetadata {
+            provider: "test".into(),
+            model: "context".into(),
+            streaming_state: "unsupported".into(),
+            streaming_unsupported_reason: Some("test".into()),
+            tool_calls_state: "supported".into(),
+            tool_calls_unsupported_reason: None,
+            max_context_units: Some(8000),
+        }
+    }
+}
+
+async fn inspect_context(f: &Fixture, id: &str, status: StatusCode) -> Result<Value> {
+    let response = f
+        .client
+        .get(f.url(&format!("/api/workbench/v1/sessions/{id}/context")))
+        .header("origin", ALLOWED_ORIGIN)
+        .bearer_auth(TOKEN)
+        .send()
+        .await?;
+    assert_eq!(response.status(), status);
+    assert_eq!(response.headers()["cache-control"], "no-store");
+    let text = response.text().await?;
+    assert!(!text.contains("PRIVATE_SENTINEL"));
+    let body: Value = serde_json::from_str(&text)?;
+    if status == StatusCode::OK {
+        assert_eq!(body.as_object().unwrap().len(), 8);
+    } else {
+        assert_eq!(body["error"], "workbench.not_found");
+        assert!(!text.contains("units"));
+    }
+    Ok(body)
+}
+
+#[tokio::test]
+async fn session_context_is_read_only() -> Result<()> {
+    use sqlx::{Connection, SqliteConnection};
+    use StatusCode as S;
+    let model = ContextModel::default();
+    let fixture = Fixture::build(Some(model.clone()), true).await?;
+    let id = fixture.create_session().await?;
+    let empty = inspect_context(&fixture, &id, S::OK).await?;
+    assert_eq!(
+        empty,
+        json!({
+            "state":"unavailable","estimated_input_units":null,"actual_input_tokens":null,
+            "hard_input_limit_units":null,"source_units":null,"drop_reasons":[],
+            "saved_units":null,"constraint_coverage":null
+        })
+    );
+    let caps = "/api/workbench/v1/capabilities";
+    assert_eq!(
+        fixture.get(caps, &[]).await?.1["features"]["session_context_read"],
+        true
+    );
+    inspect_context(&fixture, &uuid::Uuid::new_v4().to_string(), S::NOT_FOUND).await?;
+    inspect_context(&fixture, "invalid", S::NOT_FOUND).await?;
+
+    let mut db = SqliteConnection::connect_with(
+        &sqlx::sqlite::SqliteConnectOptions::new().filename(&fixture.db_path),
+    )
+    .await?;
+    let control = fixture.create_session().await?;
+    for session in [&control, &id] {
+        fixture
+            .app
+            .session()
+            .submit_prompt(session.clone(), "must keep PRIVATE_SENTINEL".into())
+            .await?;
+    }
+    for (origin, auth, expected) in [
+        (ALLOWED_ORIGIN, false, S::UNAUTHORIZED),
+        ("https://untrusted.invalid", true, S::FORBIDDEN),
+    ] {
+        let mut req = fixture
+            .client
+            .get(fixture.url(&format!("/api/workbench/v1/sessions/{id}/context")))
+            .header("origin", origin);
+        if auth {
+            req = req.bearer_auth(TOKEN);
+        }
+        let resp = req.send().await?;
+        assert_eq!(resp.status(), expected);
+        assert_eq!(resp.headers()["cache-control"], "no-store");
+        assert!(!resp.text().await?.contains("units"));
+    }
+    // A dedicated observer detects any commits by another connection, even UPDATEs.
+    let before: i64 = sqlx::query_scalar("PRAGMA data_version")
+        .fetch_one(&mut db)
+        .await?;
+    for _ in 0..3 {
+        let body = inspect_context(&fixture, &id, S::OK).await?;
+        assert_eq!(body["state"], "available");
+        assert_eq!(body["actual_input_tokens"], 0);
+        assert!(body["estimated_input_units"].as_u64().unwrap() > 0);
+        assert!(body["hard_input_limit_units"].is_u64());
+        assert!(body["source_units"]["current_user"].is_u64());
+        assert!(body["drop_reasons"].is_array());
+        assert!(body["saved_units"].is_i64());
+        assert_eq!(
+            body["constraint_coverage"],
+            json!({"required":1,"verified":1})
+        );
+    }
+    let after: i64 = sqlx::query_scalar("PRAGMA data_version")
+        .fetch_one(&mut db)
+        .await?;
+    assert_eq!(before, after);
+    for session in [&control, &id] {
+        fixture
+            .app
+            .session()
+            .submit_prompt(session.clone(), "continue".into())
+            .await?;
+    }
+    {
+        let requests = model.0.lock().unwrap();
+        assert_eq!(requests.len(), 4);
+        assert!(
+            requests[2] == requests[3],
+            "inspection changed the next model request"
+        );
+    }
+
+    for change in [
+        "owner_id='other'",
+        "workspace_id='other'",
+        "project_id='other'",
+        "session_kind='subagent'",
+        "governance_stop_required=1",
+    ] {
+        sqlx::query(&format!("UPDATE sessions SET {change} WHERE session_id=?"))
+            .bind(&control)
+            .execute(&mut db)
+            .await?;
+        inspect_context(&fixture, &control, S::NOT_FOUND).await?;
+        sqlx::query("UPDATE sessions SET (owner_id, workspace_id, project_id, session_kind, governance_stop_required) =
+            (SELECT owner_id,workspace_id,project_id,session_kind,governance_stop_required FROM sessions WHERE session_id=?) WHERE session_id=?")
+            .bind(&id).bind(&control).execute(&mut db).await?;
+    }
+    sqlx::query("UPDATE runtime_events SET payload_json=json_set(payload_json,
+        '$.context_attempt_metrics_v1.before_units',
+        (SELECT json_extract(payload_json,'$.estimated_input_units')-1 FROM runtime_events
+        WHERE session_id=?1 AND event_kind='ContextFinalGuardEvaluated' ORDER BY sequence_no DESC LIMIT 1),
+        '$.context_attempt_metrics_v1.saved_units',-1,
+        '$.context_attempt_metrics_v1.drop_reasons.history_removed',2)
+        WHERE session_id=?1 AND event_kind IN ('ModelCallStarted','ContextFinalGuardEvaluated')")
+        .bind(&id).execute(&mut db).await?;
+    let complete = inspect_context(&fixture, &id, S::OK).await?;
+    assert_eq!(complete["state"], "available");
+    assert_eq!(complete["saved_units"], -1);
+    assert!(complete["drop_reasons"]
+        .as_array()
+        .unwrap()
+        .contains(&json!({"reason":"history_removed","count":2})));
+
+    // A duplicate before a long unrelated tail cannot be filtered out by task or sequence.
+    sqlx::query(
+        "WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<4096)
+        INSERT INTO runtime_events
+        SELECT 'older-'||i, ?1, -i, 'ProviderUsageRecorded',
+               json_object('invocation_id','other-'||i), '2026-01-01T00:00:00Z' FROM n",
+    )
+    .bind(&id)
+    .execute(&mut db)
+    .await?;
+    let duplicate: String = sqlx::query_scalar(
+        "SELECT payload_json FROM runtime_events WHERE session_id=?
+        AND event_kind='ProviderUsageRecorded' ORDER BY sequence_no DESC LIMIT 1",
+    )
+    .bind(&id)
+    .fetch_one(&mut db)
+    .await?;
+    let replace_old_usage =
+        "UPDATE runtime_events SET payload_json=? WHERE session_id=? AND sequence_no=-4096";
+    sqlx::query(replace_old_usage)
+        .bind(&duplicate)
+        .bind(&id)
+        .execute(&mut db)
+        .await?;
+    let doubled = inspect_context(&fixture, &id, S::OK).await?;
+    assert!(doubled["actual_input_tokens"].is_null());
+    assert_eq!(doubled["source_units"], complete["source_units"]);
+    // SQLite selects the first duplicate object member, serde_json the last.
+    // A conflicting invocation key must not hide a second matching usage.
+    let conflict = duplicate.replacen('{', r#"{"invocation_id":"other","#, 1);
+    sqlx::query(replace_old_usage)
+        .bind(conflict)
+        .bind(&id)
+        .execute(&mut db)
+        .await?;
+    assert!(inspect_context(&fixture, &id, S::OK).await?["actual_input_tokens"].is_null());
+    sqlx::query(replace_old_usage)
+        .bind("{}")
+        .bind(&id)
+        .execute(&mut db)
+        .await?;
+    assert_eq!(inspect_context(&fixture, &id, S::OK).await?, complete);
+
+    // Corrupt extensions cannot smuggle data through either key set.
+    for field in ["source_units", "drop_reasons"] {
+        let path = format!("$.context_attempt_metrics_v1.{field}.PRIVATE_SENTINEL");
+        sqlx::query("UPDATE runtime_events SET payload_json=json_set(payload_json,?1,1)
+            WHERE session_id=?2 AND event_kind IN ('ModelCallStarted','ContextFinalGuardEvaluated')")
+            .bind(&path).bind(&id).execute(&mut db).await?;
+        let invalid = inspect_context(&fixture, &id, S::OK).await?;
+        assert!(invalid["source_units"].is_null() && invalid["actual_input_tokens"].is_null());
+        assert_eq!(invalid["drop_reasons"], json!([]));
+        sqlx::query("UPDATE runtime_events SET payload_json=json_remove(payload_json,?1)
+            WHERE session_id=?2 AND event_kind IN ('ModelCallStarted','ContextFinalGuardEvaluated')")
+            .bind(&path).bind(&id).execute(&mut db).await?;
+    }
+    assert_eq!(inspect_context(&fixture, &id, S::OK).await?, complete);
+    // A matching key in another task still invalidates provider attribution.
+    sqlx::query("UPDATE runtime_events SET payload_json=json_set(payload_json,'$.task_id','other','$.invocation_id',
+        (SELECT json_extract(payload_json,'$.attempt_id') FROM runtime_events WHERE session_id=?1
+        AND event_kind='ContextFinalGuardEvaluated' ORDER BY sequence_no DESC LIMIT 1))
+        WHERE session_id=?1 AND event_kind='ProviderUsageRecorded' AND sequence_no =
+        (SELECT min(sequence_no) FROM runtime_events WHERE session_id=?1 AND event_kind='ProviderUsageRecorded')")
+        .bind(&id).execute(&mut db).await?;
+    let ambiguous = inspect_context(&fixture, &id, S::OK).await?;
+    assert_eq!(ambiguous["state"], "partial");
+    assert!(ambiguous["actual_input_tokens"].is_null());
+
+    for payload in ["{", &"x".repeat(131073)] {
+        sqlx::query("UPDATE runtime_events SET payload_json=? WHERE session_id=? AND event_kind='ProviderUsageRecorded'
+            AND sequence_no=(SELECT min(sequence_no) FROM runtime_events WHERE session_id=? AND event_kind='ProviderUsageRecorded')")
+            .bind(payload).bind(&id).bind(&id).execute(&mut db).await?;
+        assert!(inspect_context(&fixture, &id, S::OK).await?["actual_input_tokens"].is_null());
+    }
+    for (kind, payload, expected) in [
+        (
+            "ContextFinalGuardEvaluated",
+            r#"{"hard_input_limit_units":5401,"estimated_input_units":5401,"private":"PRIVATE_SENTINEL"}"#,
+            "partial",
+        ),
+        (
+            "ContextFinalGuardEvaluated",
+            r#"{"hard_input_limit_units":8,"estimated_input_units":10,"provider_call_allowed":false}"#,
+            "partial",
+        ),
+        ("ModelCallStarted", "{}", "unavailable"),
+        ("ContextFinalGuardEvaluated", "{", "unavailable"),
+        (
+            "ContextFinalGuardEvaluated",
+            &"x".repeat(131073),
+            "unavailable",
+        ),
+    ] {
+        sqlx::query(
+            "INSERT INTO runtime_events SELECT ?,session_id,max(sequence_no)+1,?,?,recorded_at
+            FROM runtime_events WHERE session_id=?",
+        )
+        .bind(uuid::Uuid::new_v4().to_string())
+        .bind(kind)
+        .bind(payload)
+        .bind(&id)
+        .execute(&mut db)
+        .await?;
+        let body = inspect_context(&fixture, &id, S::OK).await?;
+        assert_eq!(body["state"], expected);
+        if expected == "unavailable" {
+            assert_eq!(body, empty);
+        } else {
+            let guard: Value = serde_json::from_str(payload)?;
+            assert_eq!(
+                body["estimated_input_units"],
+                guard["estimated_input_units"]
+            );
+            assert!(body["source_units"].is_null() && body["actual_input_tokens"].is_null());
+        }
+    }
+    // Rebuilding the startup index over historical malformed and oversized rows
+    // must succeed, just as appending them on a fresh schema did.
+    sqlx::query("REINDEX idx_runtime_context_attempt")
+        .execute(&mut db)
+        .await?;
+    assert_eq!(inspect_context(&fixture, &id, S::OK).await?, empty);
+    db.close().await?;
+    fixture.stop().await?;
+    let off = Fixture::build(None, false).await?;
+    assert_eq!(
+        off.get(caps, &[]).await?.1["features"]["session_context_read"],
+        false
+    );
+    inspect_context(&off, &off.create_session().await?, S::NOT_FOUND).await?;
+    off.stop().await
 }

@@ -1989,6 +1989,9 @@ where
                 },
                 token.as_str(),
             )
+            .with_session_context_read(
+                std::env::var_os("ZEN_AGENT_DISABLE_WORKBENCH_SESSION_CONTEXT").is_none(),
+            )
             .with_event_notifier(Arc::new(move || {
                 provider_profiles_for_workbench.subscribe_runtime_events()
             }))

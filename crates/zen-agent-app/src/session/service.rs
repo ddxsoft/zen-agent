@@ -174,6 +174,18 @@ impl<'a, C: ?Sized> SessionAppService<'a, C> {
         self.session.queries().get_session(session_id).await
     }
 
+    /// Only Local Workbench can inspect recorded attempts. Absence of a
+    /// session and absence of evidence in an authorized session are distinct.
+    pub async fn local_context_attempt(
+        &self,
+        session_id: &zen_agent_domain::SessionId,
+        ingress: &crate::session::api::TrustedIngressContext,
+    ) -> Result<Option<Option<zen_agent_domain::ContextAttemptView>>> {
+        self.session
+            .local_context_attempt(session_id, ingress)
+            .await
+    }
+
     pub async fn submit_prompt(
         &self,
         session_id: String,

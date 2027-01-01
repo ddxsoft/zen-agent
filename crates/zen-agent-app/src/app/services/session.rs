@@ -314,6 +314,23 @@ impl SessionService {
         self.deps.sessions.get_session(session_id).await
     }
 
+    pub(crate) async fn local_context_attempt(
+        &self,
+        session_id: &SessionId,
+        ingress: &crate::session::api::TrustedIngressContext,
+    ) -> Result<Option<Option<zen_agent_domain::ContextAttemptView>>> {
+        if !ingress.is_local_workbench()
+            || self.team_store.is_some()
+            || self.session_workspace.is_some()
+        {
+            return Ok(None);
+        }
+        self.deps
+            .runtime_events
+            .latest_local_context_attempt(session_id, &build_bootstrap_workspace().0)
+            .await
+    }
+
     pub(crate) async fn local_readiness_record(
         &self,
         session_id: &SessionId,

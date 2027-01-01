@@ -97,6 +97,7 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
     .execute(pool)
     .await?;
 
+    super::runtime_event_store::index_context_attempts(pool).await?;
     super::history_schema::apply(pool).await?;
     super::knowledge_feedback_schema::apply(pool).await?;
     super::web_research_grant_store::apply_schema(pool).await?;

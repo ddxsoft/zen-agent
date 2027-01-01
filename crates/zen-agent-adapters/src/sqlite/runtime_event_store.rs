@@ -13,6 +13,42 @@ use zen_agent_ports::{
 use super::session_store::parse_timestamp;
 use super::SqliteRuntimeStateStore;
 
+// Shared verbatim by the partial expression index and the lookup. A corrupt
+// payload might hide a duplicate. Index it under an impossible key so reads
+// include it without decoding oversized bodies or scanning prior attempts.
+// Removing a key must leave no second member: SQLite and serde_json prefer
+// different occurrences of a duplicate key. Missing legacy keys remain NULL.
+const ATTEMPT_KINDS: &str =
+    "event_kind IN ('ModelCallStarted','ContextFinalGuardEvaluated','ProviderUsageRecorded')";
+const ATTEMPT_KEY: &str = r#"CASE
+    WHEN length(CAST(payload_json AS BLOB)) > 131072 THEN ''
+    WHEN NOT json_valid(payload_json) THEN ''
+    WHEN event_kind='ProviderUsageRecorded' THEN CASE
+        WHEN json_type(json_remove(payload_json,'$.invocation_id'),'$.invocation_id') IS NOT NULL THEN ''
+        ELSE nullif(substr(json_extract(payload_json,'$.invocation_id'),1,513),'')
+    END
+    WHEN json_type(json_remove(payload_json,'$.attempt_id'),'$.attempt_id') IS NOT NULL THEN ''
+    ELSE nullif(substr(json_extract(payload_json,'$.attempt_id'),1,513),'')
+END"#;
+
+pub(super) async fn index_context_attempts(pool: &sqlx::SqlitePool) -> Result<()> {
+    // A long tail of non-model events (or no attempts) needs no table scan.
+    sqlx::query(
+        "CREATE INDEX IF NOT EXISTS idx_runtime_context_anchor
+         ON runtime_events(session_id, sequence_no)
+         WHERE event_kind IN ('ModelCallStarted','ContextFinalGuardEvaluated')",
+    )
+    .execute(pool)
+    .await?;
+    sqlx::query(&format!(
+        "CREATE INDEX IF NOT EXISTS idx_runtime_context_attempt
+         ON runtime_events(session_id, {ATTEMPT_KEY}) WHERE {ATTEMPT_KINDS}"
+    ))
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
 impl SqliteRuntimeStateStore {
     pub async fn list_team_session_live_events(
         &self,
@@ -39,6 +75,95 @@ impl SqliteRuntimeStateStore {
 
 #[async_trait]
 impl RuntimeEventStorePort for SqliteRuntimeStateStore {
+    async fn latest_local_context_attempt(
+        &self,
+        session: &SessionId,
+        workspace: &str,
+    ) -> Result<Option<Option<zen_agent_domain::ContextAttemptView>>> {
+        use zen_agent_domain::{latest_context_attempt, ContextAttemptEvent, UserId};
+
+        let session = session.0.to_string();
+        let mut tx = self.read_pool.begin().await?;
+        let through: Option<i64> = sqlx::query_scalar(
+            "SELECT coalesce((SELECT max(sequence_no) FROM runtime_events WHERE session_id=?1),0)
+             FROM sessions WHERE session_id=?1 AND owner_id=?2 AND workspace_id=?3
+             AND project_id IS NULL AND session_kind='user' AND governance_stop_required=0",
+        )
+        .bind(&session)
+        .bind(UserId::local_single_user().0.to_string())
+        .bind(workspace)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let Some(through) = through else {
+            return Ok(None);
+        };
+
+        // Select before parsing. A malformed, blocked or still-starting attempt
+        // must supersede any previously completed attempt.
+        let anchor: Option<(i64, String, Option<String>)> = sqlx::query_as(
+            "SELECT sequence_no,event_kind,
+             CASE WHEN length(CAST(payload_json AS BLOB))<=131072 THEN payload_json END
+             FROM runtime_events INDEXED BY idx_runtime_context_anchor
+             WHERE session_id=?1 AND sequence_no<=?2 AND event_kind IN ('ModelCallStarted','ContextFinalGuardEvaluated')
+             ORDER BY sequence_no DESC LIMIT 1",
+        )
+        .bind(&session)
+        .bind(through)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let Some((seq, kind, Some(payload))) = anchor else {
+            return Ok(Some(None));
+        };
+        if kind == "ModelCallStarted" {
+            return Ok(Some(None));
+        }
+        let parsed = serde_json::from_str::<serde_json::Value>(&payload).ok();
+        let key = parsed
+            .as_ref()
+            .and_then(|p| p["attempt_id"].as_str())
+            .filter(|s| !s.trim().is_empty() && s.len() <= 512 && !s.contains('\0'));
+
+        // Retain a duplicate usage so the domain can discard provider tokens
+        // while preserving verified source counts. A fourth row makes this a
+        // truncated search. Never prefilter on task or route.
+        let candidates: Vec<(i64, String, Option<String>)> = if let Some(key) = key {
+            sqlx::query_as(&format!(
+                "SELECT sequence_no,event_kind,
+                 CASE WHEN length(CAST(payload_json AS BLOB))<=131072 AND ({ATTEMPT_KEY})<>''
+                      THEN payload_json END
+                 FROM runtime_events INDEXED BY idx_runtime_context_attempt
+                 WHERE session_id=?1 AND sequence_no<=?2 AND (sequence_no<>?3 OR ({ATTEMPT_KEY})='')
+                 AND {ATTEMPT_KINDS} AND ({ATTEMPT_KEY}) IN (?4,'') LIMIT 4"
+            ))
+            .bind(&session)
+            .bind(through)
+            .bind(seq)
+            .bind(key)
+            .fetch_all(&mut *tx)
+            .await?
+        } else {
+            Vec::new()
+        };
+        tx.commit().await?;
+        let mut rows = vec![ContextAttemptEvent {
+            session_id: &session,
+            sequence_no: seq,
+            kind: &kind,
+            payload_json: &payload,
+        }];
+        rows.extend(candidates.iter().map(|(n, k, p)| ContextAttemptEvent {
+            session_id: &session,
+            sequence_no: *n,
+            kind: k,
+            payload_json: p.as_deref().unwrap_or(""),
+        }));
+        Ok(Some(latest_context_attempt(
+            &session,
+            &rows,
+            key.is_some() && candidates.len() < 4,
+        )))
+    }
+
     async fn list_session_events_for_owner(
         &self,
         owner: &zen_agent_domain::UserId,

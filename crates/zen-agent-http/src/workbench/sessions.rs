@@ -166,6 +166,10 @@ fn path_or_invalid<T>(path: Result<Path<T>, PathRejection>) -> Result<Path<T>, W
     path.map_err(|_| WorkbenchApiError::invalid_input())
 }
 
+fn require_session_value<T>(session: Option<T>) -> Result<T, WorkbenchApiError> {
+    session.ok_or_else(WorkbenchApiError::not_found)
+}
+
 pub(crate) async fn require_session(
     state: &WorkbenchState,
     session_id: &str,
@@ -176,9 +180,63 @@ pub(crate) async fn require_session(
         .session()
         .get_session(uuid.to_string())
         .await
-        .map_err(map_app_error)?
-        .ok_or_else(WorkbenchApiError::not_found)?;
-    Ok((uuid, snapshot))
+        .map_err(map_app_error)?;
+    Ok((uuid, require_session_value(snapshot)?))
+}
+
+// Explicit allowlist. The internal view also carries revisions, timing,
+// calibration and task details outside the Workbench contract.
+#[derive(serde::Serialize)]
+pub(crate) struct SessionContext {
+    state: &'static str,
+    estimated_input_units: Option<u32>,
+    actual_input_tokens: Option<u32>,
+    hard_input_limit_units: Option<u32>,
+    source_units: Option<std::collections::BTreeMap<String, u32>>,
+    drop_reasons: Vec<zen_agent_domain::ContextDropCount>,
+    saved_units: Option<i64>,
+    constraint_coverage: Option<zen_agent_domain::ConstraintCoverage>,
+}
+
+pub(crate) async fn context(
+    State(state): State<WorkbenchState>,
+    Extension(ingress): Extension<TrustedIngressContext>,
+    path: Result<Path<String>, PathRejection>,
+    query: Result<Query<Vec<(String, String)>>, QueryRejection>,
+) -> Result<Json<SessionContext>, WorkbenchApiError> {
+    if !state.session_context_read {
+        return Err(WorkbenchApiError::not_found());
+    }
+    let Path(id) = path_or_invalid(path)?;
+    let Query(params) = query_or_invalid(query)?;
+    if !params.is_empty() {
+        return Err(WorkbenchApiError::invalid_input());
+    }
+    let session = SessionId(parse_session_id(&id)?);
+    let attempt = require_session_value(
+        state
+            .app
+            .session()
+            .local_context_attempt(&session, &ingress)
+            .await
+            .map_err(|_| WorkbenchApiError::unavailable())?,
+    )?;
+    let state = match &attempt {
+        Some(view) if view.is_complete() => "available",
+        Some(_) => "partial",
+        None => "unavailable",
+    };
+    let view = attempt.unwrap_or_default();
+    Ok(Json(SessionContext {
+        state,
+        estimated_input_units: view.estimated_input_units,
+        actual_input_tokens: view.actual_input_tokens,
+        hard_input_limit_units: view.hard_input_limit_units,
+        source_units: view.source_units,
+        drop_reasons: view.drop_reasons,
+        saved_units: view.saved_units,
+        constraint_coverage: view.constraint_coverage,
+    }))
 }
 
 pub(crate) async fn capabilities(State(state): State<WorkbenchState>) -> Json<Value> {
@@ -192,6 +250,7 @@ pub(crate) async fn capabilities(State(state): State<WorkbenchState>) -> Json<Va
         "workspace_id": build_bootstrap_workspace().0,
         "listen_address": state.listen_address.to_string(),
         "features": {
+            "session_context_read": state.session_context_read,
             "fixed_program": true,
             "execpolicy": true,
             "output_artifacts": true,

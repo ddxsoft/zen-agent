@@ -1,6 +1,6 @@
 //! Contract-parity test ensuring `docs/contracts/workbench-v1.openapi.json`
 //! stays 1:1 synchronized with `zen_agent_http::workbench::WORKBENCH_V1_OPERATIONS`
-//! (54 distinct paths / 62 `(method, path)` operations) and documents the
+//! (55 distinct paths / 63 `(method, path)` operations) and documents the
 //! canonical error envelope, SSE event envelope, stop_directive categories,
 //! and wakeup_disposition values.
 
@@ -67,10 +67,18 @@ fn workbench_openapi_matches_router_operations_1_to_1() {
         .map(|(_, path)| (*path).to_owned())
         .collect();
 
-    assert_eq!(router_paths.len(), 54, "expected 54 distinct workbench paths");
-    assert_eq!(router_ops.len(), 62, "expected 62 workbench operations");
-    assert_eq!(spec_paths.len(), 54, "OpenAPI must define 54 distinct paths");
-    assert_eq!(spec_ops.len(), 62, "OpenAPI must define 62 operations");
+    assert_eq!(
+        router_paths.len(),
+        55,
+        "expected 55 distinct workbench paths"
+    );
+    assert_eq!(router_ops.len(), 63, "expected 63 workbench operations");
+    assert_eq!(
+        spec_paths.len(),
+        55,
+        "OpenAPI must define 55 distinct paths"
+    );
+    assert_eq!(spec_ops.len(), 63, "OpenAPI must define 63 operations");
     assert_eq!(
         spec_ops, router_ops,
         "OpenAPI operations drifted from WORKBENCH_V1_OPERATIONS"
@@ -113,6 +121,25 @@ fn workbench_openapi_matches_router_operations_1_to_1() {
     let cap_features = schemas["CapabilitiesResponse"]["properties"]["features"]["properties"]
         .as_object()
         .expect("CapabilitiesResponse.features.properties");
+    assert_eq!(cap_features["session_context_read"]["type"], "boolean");
+    assert!(paths.contains_key("/api/workbench/v1/sessions/{id}/context"));
+    let context = &schemas["SessionContext"];
+    assert_eq!(context["additionalProperties"], false);
+    assert_eq!(context["required"].as_array().unwrap().len(), 8);
+    assert_eq!(context["properties"].as_object().unwrap().len(), 8);
+    let reasons = &context["properties"]["drop_reasons"]["items"]["properties"]["reason"]["enum"];
+    assert!(reasons
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|reason| { zen_agent_domain::context_drop_reason(reason.as_str().unwrap()) }));
+    assert_eq!(
+        context["properties"]["source_units"]["propertyNames"]["enum"]
+            .as_array()
+            .unwrap()
+            .len(),
+        12
+    );
     assert!(cap_features.contains_key("mcp_remote_write"));
     assert!(cap_features.contains_key("mcp_controls"));
     assert!(cap_features.contains_key("provider_config_write"));

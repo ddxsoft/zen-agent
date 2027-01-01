@@ -47,6 +47,16 @@ pub struct SkillTurnEvidencePage {
 
 #[async_trait]
 pub trait RuntimeEventStorePort: Send + Sync {
+    /// Outer None denies access. Inner None means an authorized session without
+    /// usable evidence. Check Personal ownership in the same snapshot as the read.
+    async fn latest_local_context_attempt(
+        &self,
+        _session: &SessionId,
+        _workspace: &str,
+    ) -> Result<Option<Option<zen_agent_domain::ContextAttemptView>>> {
+        Ok(None)
+    }
+
     async fn list_session_events_for_owner(
         &self,
         _owner: &zen_agent_domain::UserId,
