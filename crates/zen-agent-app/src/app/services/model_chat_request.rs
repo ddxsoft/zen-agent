@@ -223,6 +223,7 @@ impl ModelChatRequestService {
         {
             let dispatch = ModelDispatch {
                 max_output_tokens: input.bounded_output_tokens,
+                frozen_output_limit: None,
                 authorize: input.authorize_bounded_dispatch,
                 on_dispatch: dispatch_evidence(
                     runtime,
@@ -266,6 +267,7 @@ impl ModelChatRequestService {
         } = input;
         let dispatch = ModelDispatch {
             max_output_tokens: None,
+            frozen_output_limit: None,
             authorize: authorize_bounded_dispatch,
             on_dispatch: dispatch_evidence(runtime, &attempt, next_sequence_no, pending_dispatch),
         };

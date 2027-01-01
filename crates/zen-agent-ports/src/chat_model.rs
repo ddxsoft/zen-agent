@@ -166,7 +166,10 @@ pub type ModelDispatchAuthorization<'a> =
 /// Only publish evidence after the final adapter has accepted the route.
 #[derive(Default)]
 pub struct ModelDispatch<'a> {
+    /// An explicit single-send constraint, independent of the adapter's defaults.
     pub max_output_tokens: Option<u32>,
+    /// None for unplanned callers. Some(None) freezes an unknown provider cap.
+    pub frozen_output_limit: Option<Option<u32>>,
     pub authorize: Option<ModelDispatchAuthorization<'a>>,
     pub on_dispatch: Option<ModelDispatchAuthorization<'a>>,
 }
@@ -190,6 +193,16 @@ impl ModelDispatch<'_> {
 #[async_trait]
 pub trait ChatModelPort: Send + Sync {
     async fn complete(&self, request: ChatCompletionRequest) -> Result<ChatCompletionResult>;
+
+    /// Effective cap for this route, including any requested single-send limit.
+    /// An unknown default is not a provider limit. Route lookup failures propagate.
+    fn effective_output_limit(
+        &self,
+        _fallback: Option<usize>,
+        requested: Option<u32>,
+    ) -> Result<Option<u32>> {
+        Ok(requested)
+    }
 
     /// True only when bounded methods send exactly once, with the supplied cap.
     /// SDK retries and fallback must be disabled on this path.
