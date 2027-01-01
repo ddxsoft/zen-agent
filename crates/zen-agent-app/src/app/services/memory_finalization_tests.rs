@@ -6,6 +6,28 @@ use zen_agent_domain::*;
 use zen_agent_ports::*;
 
 #[test]
+fn legacy_recall_tool_diagnostics_drop_query_terms() {
+    let output = serde_json::json!({
+        "state": "ok", "reason": "matched", "adapter_path": "fts",
+        "summary": "results=1,scope=workspace,score=8,terms=private_query|another_word",
+        "citations": [{
+            "memory_id": "fixture", "scope": "workspace", "score": 8, "reason": "matched",
+            "title": "private_title", "matched_terms": ["private_query"], "updated_at": "2027"
+        }],
+        "rendered_chars": 10, "candidate_count": 1, "scored_count": 1,
+        "post_min_score_count": 1, "selected_count": 1
+    })
+    .to_string();
+    let projected = project_recall_tool_diagnostics(&output).expect("legacy recall diagnostics");
+    assert_eq!(projected.citation_count, 1);
+    assert_eq!(
+        projected.summary.as_deref(),
+        Some("results=1,scope=workspace,score=8")
+    );
+    assert!(output.contains("private_query"));
+}
+
+#[test]
 fn v024_t23_model_tool_diagnostics_are_metadata_only() {
     let text=serde_json::json!({"state":"ok","reason":"matched","content_trust":"untrusted_recalled_data",
         "entries":[{"excerpt":"DO_NOT_EXPOSE"}],"citations":[{"memory_id":"fixture"}],

@@ -13,8 +13,9 @@ use crate::{
     app::contracts::{MemoryEvidenceDiagnosticsProjection, SessionMemoryPromptDiagnosticsInput},
     memory::{
         diagnostics::{
-            MemoryDepositionDiagnosticsSnapshot, MemoryDepositionHygieneSnapshot,
-            MemoryOperatorDiagnosticsProjection, MemoryRecallToolDiagnosticsSnapshot,
+            diagnostic_recall_text, MemoryDepositionDiagnosticsSnapshot,
+            MemoryDepositionHygieneSnapshot, MemoryOperatorDiagnosticsProjection,
+            MemoryRecallToolDiagnosticsSnapshot,
         },
         workflow::on_demand_recall::MemoryOnDemandRecallProjection,
     },
@@ -430,7 +431,7 @@ pub(super) fn project_recall_tool_diagnostics(
             state: projection.state,
             reason: projection.reason,
             citation_count: projection.citations.len() as u32,
-            summary: projection.summary,
+            summary: projection.summary.as_deref().map(diagnostic_recall_text),
             rendered_chars: projection.rendered_chars,
             diagnostics_degraded_reason: None,
             adapter_path: projection.adapter_path,
