@@ -20,6 +20,12 @@ pub enum ConfiguredChatModel {
     Taiyi(TaiyiChatModel),
 }
 
+struct PrimaryEntry {
+    model: ConfiguredChatModel,
+    status: ResolvedProviderStatus,
+    scope_key: Option<String>,
+}
+
 #[derive(Debug, Clone)]
 pub struct SwitchableChatModel {
     pub(super) inner: Arc<RwLock<ConfiguredChatModel>>,
@@ -82,9 +88,7 @@ impl SwitchableChatModel {
             .unwrap_or(false)
     }
 
-    fn resolve_scoped_entry(
-        &self,
-    ) -> Result<Option<(ConfiguredChatModel, ResolvedProviderStatus)>> {
+    fn resolve_scoped_entry(&self) -> Result<Option<PrimaryEntry>> {
         let Some(scope) = zen_agent_ports::current_model_route_scope() else {
             return Ok(None);
         };
@@ -107,20 +111,24 @@ impl SwitchableChatModel {
                 .map(|id| format!("project:{id}")),
         ];
         for key in candidates.into_iter().flatten() {
-            if let Some(entry) = routes.get(&key) {
-                return Ok(Some(entry.clone()));
+            if let Some((model, status)) = routes.get(&key) {
+                return Ok(Some(PrimaryEntry {
+                    model: model.clone(),
+                    status: status.clone(),
+                    scope_key: Some(key),
+                }));
             }
         }
         Ok(None)
     }
 
     fn resolve_scoped_model(&self) -> Result<Option<ConfiguredChatModel>> {
-        Ok(self.resolve_scoped_entry()?.map(|(model, _)| model))
+        Ok(self.resolve_scoped_entry()?.map(|entry| entry.model))
     }
 
     fn effective_status(&self) -> ResolvedProviderStatus {
-        if let Ok(Some((_, scoped_status))) = self.resolve_scoped_entry() {
-            return scoped_status;
+        if let Ok(Some(entry)) = self.resolve_scoped_entry() {
+            return entry.status;
         }
         self.status
             .read()
@@ -149,14 +157,20 @@ impl SwitchableChatModel {
             })
     }
 
-    fn fingerprint(status: &ResolvedProviderStatus) -> Result<String> {
+    fn fingerprint(status: &ResolvedProviderStatus, scope_key: Option<&str>) -> Result<String> {
         use sha2::{Digest, Sha256};
-        let binding = serde_json::to_vec(&(
+        let endpoint = (
             &status.base_url,
             &status.api_format,
             &status.api_version,
             &status.api_key_env,
-        ))?;
+        );
+        // Explicit profiles are checked separately. Bind implicit overrides to
+        // their actual source, even if the global endpoint has identical labels.
+        let binding = match scope_key {
+            Some(key) if !key.starts_with("profile:") => serde_json::to_vec(&(key, endpoint))?,
+            _ => serde_json::to_vec(&endpoint)?,
+        };
         Ok(format!("{:x}", Sha256::digest(binding)))
     }
 
@@ -176,18 +190,30 @@ impl SwitchableChatModel {
 
     // A scoped entry is already a pair under one lock. Never silently fall
     // through to a session or global model after an explicit profile disappears.
-    fn dispatch_entry(&self) -> Result<(ConfiguredChatModel, ResolvedProviderStatus)> {
+    fn dispatch_entry(&self) -> Result<PrimaryEntry> {
+        let scoped = self.resolve_scoped_entry()?;
         if let Some(id) = zen_agent_ports::current_model_route_scope().and_then(|s| s.profile_id) {
-            return self.scoped_routes.read().ok()
-                .and_then(|routes| routes.get(&format!("profile:{id}")).cloned())
+            let expected = format!("profile:{id}");
+            return scoped
+                .filter(|entry| entry.scope_key.as_ref() == Some(&expected))
                 .ok_or_else(|| anyhow::anyhow!("subagent.model_route_unavailable"));
         }
-        if let Some(entry) = self.resolve_scoped_entry()? {
+        if let Some(entry) = scoped {
             return Ok(entry);
         }
-        let model = self.inner.read().map_err(|_| anyhow::anyhow!("subagent.model_route_unavailable"))?;
-        let status = self.status.read().map_err(|_| anyhow::anyhow!("subagent.model_route_unavailable"))?;
-        Ok((model.clone(), status.clone()))
+        let model = self
+            .inner
+            .read()
+            .map_err(|_| anyhow::anyhow!("subagent.model_route_unavailable"))?;
+        let status = self
+            .status
+            .read()
+            .map_err(|_| anyhow::anyhow!("subagent.model_route_unavailable"))?;
+        Ok(PrimaryEntry {
+            model: model.clone(),
+            status: status.clone(),
+            scope_key: None,
+        })
     }
 
     async fn admit_dispatch(
@@ -204,57 +230,55 @@ impl SwitchableChatModel {
                 "team.tokens.bounded_provider_required"
             );
         }
-        // Only this clone may be used after recording attachment evidence.
+        // Only this adapter may be used after recording attachment evidence.
         dispatch.confirm().await?;
         Ok(model)
     }
 
     fn model_for_attempt(&self, attempt: &ModelAttemptContext) -> Result<ConfiguredChatModel> {
-        // Authorizations may await quota or storage. Compare the actual target
-        // after those awaits and send through this exact clone.
-        if let Some(expected) = &attempt.approved_route_fingerprint {
-            if let Some(index) = attempt.fallback_route_index {
-                if let Some(id) = zen_agent_ports::current_model_route_scope().and_then(|s| s.profile_id) {
-                    anyhow::ensure!(self.has_scoped_model(&format!("profile:{id}")),
-                        "subagent.model_route_unavailable");
-                }
-                let status = self.reliability.fallback_routes.get(index)
-                    .ok_or_else(|| anyhow::anyhow!("subagent.model_route_unavailable"))?;
-                anyhow::ensure!(Self::fingerprint(status)? == *expected
-                    && provider_status_route(format!("fallback-{index}"), status) == attempt.route,
-                    "subagent.model_route_unavailable");
-                return build_chat_model_from_provider_status(status);
-            }
-            let (model, status) = self.dispatch_entry()?;
-            anyhow::ensure!(Self::fingerprint(&status)? == *expected
-                && self.primary_descriptor(status) == attempt.route, "subagent.model_route_unavailable");
-            return Ok(model);
-        }
-        if attempt.fallback_route_index.is_none() {
-            if let Some(scoped) = self.resolve_scoped_model()? {
-                return Ok(scoped);
-            }
-        }
         if let Some(index) = attempt.fallback_route_index {
-            let status = self
-                .reliability
-                .fallback_routes
-                .get(index)
-                .ok_or_else(|| anyhow::anyhow!("unknown fallback route index {index}"))?;
+            let approved = attempt.approved_route_fingerprint.as_ref();
+            let status = self.reliability.fallback_routes.get(index).ok_or_else(|| {
+                if approved.is_some() {
+                    anyhow::anyhow!("subagent.model_route_unavailable")
+                } else {
+                    anyhow::anyhow!("unknown fallback route index {index}")
+                }
+            })?;
+            if let Some(expected) = approved {
+                if let Some(id) =
+                    zen_agent_ports::current_model_route_scope().and_then(|s| s.profile_id)
+                {
+                    anyhow::ensure!(
+                        self.has_scoped_model(&format!("profile:{id}")),
+                        "subagent.model_route_unavailable"
+                    );
+                }
+                anyhow::ensure!(
+                    Self::fingerprint(status, None)? == *expected
+                        && provider_status_route(format!("fallback-{index}"), status)
+                            == attempt.route,
+                    "subagent.model_route_unavailable"
+                );
+            }
             return build_chat_model_from_provider_status(status);
         }
-        if attempt.provider_generation > 0 {
-            let status = self
-                .status
-                .read()
-                .map_err(|_| anyhow::anyhow!("switchable chat model status lock poisoned"))?
-                .clone();
-            return build_chat_model_from_provider_status(&status);
+
+        // Authorizations may await quota or storage. Validate this snapshot
+        // after those awaits, then rebuild only from the same bound adapter.
+        let entry = self.dispatch_entry()?;
+        if let Some(expected) = &attempt.approved_route_fingerprint {
+            anyhow::ensure!(
+                Self::fingerprint(&entry.status, entry.scope_key.as_deref())? == *expected
+                    && self.primary_descriptor(entry.status) == attempt.route,
+                "subagent.model_route_unavailable"
+            );
         }
-        self.inner
-            .read()
-            .map_err(|_| anyhow::anyhow!("switchable chat model lock poisoned"))
-            .map(|model| model.clone())
+        // Auxiliary summaries start at generation one without a preceding retry.
+        if attempt.identity.attempt_no > 1 && attempt.provider_generation > 0 {
+            return entry.model.rebuild_client();
+        }
+        Ok(entry.model)
     }
 }
 
@@ -347,6 +371,17 @@ impl ChatModelPort for ConfiguredChatModel {
 }
 
 impl ConfiguredChatModel {
+    fn rebuild_client(self) -> Result<Self> {
+        match self {
+            Self::Stub(model) => Ok(Self::Stub(model)),
+            Self::OpenAiCompatible(model) => model.rebuild_client().map(Self::OpenAiCompatible),
+            Self::AnthropicCompatible(model) => {
+                model.rebuild_client().map(Self::AnthropicCompatible)
+            }
+            Self::Taiyi(model) => model.rebuild_client().map(Self::Taiyi),
+        }
+    }
+
     pub fn implementation_label(&self) -> &'static str {
         match self {
             Self::Stub(_) => "stub",
@@ -365,7 +400,7 @@ impl ChatModelPort for SwitchableChatModel {
             return ExecutionCancellationSafety::Unbounded;
         }
         self.dispatch_entry()
-            .map(|(model, _)| model.cancellation_safety())
+            .map(|entry| entry.model.cancellation_safety())
             .unwrap_or(ExecutionCancellationSafety::Unbounded)
     }
 
@@ -515,12 +550,16 @@ impl ChatModelPort for SwitchableChatModel {
     }
 
     fn delegated_route_fingerprint(&self, fallback: Option<usize>) -> Result<Option<String>> {
-        let status = match fallback {
-            Some(index) => self.reliability.fallback_routes.get(index).cloned()
-                .ok_or_else(|| anyhow::anyhow!("subagent.model_route_unavailable"))?,
-            None => self.dispatch_entry()?.1,
-        };
-        Self::fingerprint(&status).map(Some)
+        if let Some(index) = fallback {
+            let status = self
+                .reliability
+                .fallback_routes
+                .get(index)
+                .ok_or_else(|| anyhow::anyhow!("subagent.model_route_unavailable"))?;
+            return Self::fingerprint(status, None).map(Some);
+        }
+        let entry = self.dispatch_entry()?;
+        Self::fingerprint(&entry.status, entry.scope_key.as_deref()).map(Some)
     }
 
     fn primary_route(&self) -> ModelRouteDescriptor {
@@ -1377,6 +1416,9 @@ pub(super) fn map_model_descriptor(model: ResolvedModelEntry) -> ModelDescriptor
         tool_calls_unsupported_reason: model.tool_calls_unsupported_reason,
     }
 }
+
+#[cfg(test)]
+mod rebuild_tests;
 
 #[cfg(test)]
 mod tests {

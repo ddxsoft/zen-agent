@@ -36,10 +36,19 @@ impl SingleRequestLimits {
     }
 }
 
+// Keep the factory's resolved credential store and operator policy with the
+// authorized adapter. A retry gets fresh drivers, including suppression state.
+struct DriverConfig {
+    factory: ZenAgentTaiyiDriverFactory,
+    routes: Vec<LlmRoute>,
+    policy: LlmFallbackPolicy,
+}
+
 #[derive(Clone)]
 pub struct TaiyiChatModel {
     driver: Arc<dyn LlmDriver>,
     bounded_driver: Option<Arc<dyn LlmDriver>>,
+    driver_config: Option<Arc<DriverConfig>>,
     metadata: TaiyiChatModelMetadata,
     request_timeout_ms: u64,
     max_output_tokens: Option<u32>,
@@ -59,6 +68,7 @@ impl TaiyiChatModel {
         Self {
             driver,
             bounded_driver: None,
+            driver_config: None,
             metadata,
             request_timeout_ms: crate::factory::DEFAULT_TIMEOUT_MS,
             max_output_tokens: None,
@@ -145,10 +155,41 @@ impl TaiyiChatModel {
         if let Some(store) = credential_store {
             factory = factory.with_shared_credential_store(store);
         }
+        Self::build_drivers(
+            Arc::new(DriverConfig {
+                factory,
+                routes,
+                policy,
+            }),
+            metadata,
+            timeout_ms,
+            limits.map(|value| value.max_output_tokens),
+        )
+    }
+
+    /// Recreate the runtime drivers using this model's authorized configuration.
+    pub fn rebuild_client(self) -> anyhow::Result<Self> {
+        let config = self
+            .driver_config
+            .ok_or_else(|| anyhow::anyhow!("cannot rebuild an externally supplied taiyi driver"))?;
+        Self::build_drivers(
+            config,
+            self.metadata,
+            self.request_timeout_ms,
+            self.max_output_tokens,
+        )
+    }
+
+    fn build_drivers(
+        config: Arc<DriverConfig>,
+        metadata: TaiyiChatModelMetadata,
+        request_timeout_ms: u64,
+        max_output_tokens: Option<u32>,
+    ) -> anyhow::Result<Self> {
         // Team attempts use one route and one SDK attempt. Outer runtime retry
         // and fallback remain responsible for generating a fresh budget attempt.
-        let bounded = ReliableLlmDriverBuilder::new(factory.clone())
-            .routes(vec![routes[0].clone()])
+        let bounded = ReliableLlmDriverBuilder::new(config.factory.clone())
+            .routes(vec![config.routes[0].clone()])
             .policy(LlmFallbackPolicy {
                 max_attempts_per_route: 1,
                 suppress_ttl_ms: 0,
@@ -156,17 +197,18 @@ impl TaiyiChatModel {
                 ..Default::default()
             })
             .build()?;
-        let reliable = ReliableLlmDriverBuilder::new(factory)
-            .routes(routes)
-            .policy(policy)
+        let reliable = ReliableLlmDriverBuilder::new(config.factory.clone())
+            .routes(config.routes.clone())
+            .policy(config.policy.clone())
             .build()?;
 
         Ok(Self {
             driver: Arc::new(reliable),
             bounded_driver: Some(Arc::new(bounded)),
+            driver_config: Some(config),
             metadata,
-            request_timeout_ms: timeout_ms,
-            max_output_tokens: limits.map(|value| value.max_output_tokens),
+            request_timeout_ms,
+            max_output_tokens,
         })
     }
 

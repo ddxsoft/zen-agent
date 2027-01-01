@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use async_trait::async_trait;
 use reqwest::StatusCode;
 use serde::Deserialize;
@@ -21,6 +21,7 @@ use zen_agent_ports::{
 #[derive(Debug, Clone)]
 pub struct OpenAiCompatibleChatModel {
     client: reqwest::Client,
+    timeout: Duration,
     base_url: String,
     model: String,
     api_key: String,
@@ -34,18 +35,20 @@ impl OpenAiCompatibleChatModel {
         api_key: String,
         timeout: Duration,
     ) -> Result<Self> {
-        let client = reqwest::Client::builder()
-            .timeout(timeout)
-            .build()
-            .context("failed to build reqwest client")?;
-
         Ok(Self {
-            client,
+            client: super::http_client(timeout)?,
+            timeout,
             base_url: base_url.trim_end_matches('/').to_owned(),
             model,
             api_key,
             max_output_tokens: None,
         })
+    }
+
+    /// Start a new connection pool without resolving credentials again.
+    pub fn rebuild_client(mut self) -> Result<Self> {
+        self.client = super::http_client(self.timeout)?;
+        Ok(self)
     }
 
     fn endpoint(&self) -> String {

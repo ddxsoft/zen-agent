@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use async_trait::async_trait;
 use reqwest::StatusCode;
 use serde::Deserialize;
@@ -24,6 +24,7 @@ const MAX_PROVIDER_ERROR_BODY_BYTES: usize = 4096;
 #[derive(Debug, Clone)]
 pub struct AnthropicCompatibleChatModel {
     client: reqwest::Client,
+    timeout: Duration,
     base_url: String,
     model: String,
     api_key: String,
@@ -42,19 +43,21 @@ impl AnthropicCompatibleChatModel {
         if api_key.trim().is_empty() {
             return Err(NormalizedProviderError::auth_missing("api_key").into());
         }
-        let client = reqwest::Client::builder()
-            .timeout(timeout)
-            .build()
-            .context("failed to build reqwest client")?;
-
         Ok(Self {
-            client,
+            client: super::http_client(timeout)?,
+            timeout,
             base_url: base_url.trim_end_matches('/').to_owned(),
             model,
             api_key,
             api_version,
             max_output_tokens: None,
         })
+    }
+
+    /// Start a new connection pool without resolving credentials again.
+    pub fn rebuild_client(mut self) -> Result<Self> {
+        self.client = super::http_client(self.timeout)?;
+        Ok(self)
     }
 
     fn endpoint(&self) -> String {
