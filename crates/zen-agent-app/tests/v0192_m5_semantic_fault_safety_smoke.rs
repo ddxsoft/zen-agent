@@ -36,10 +36,13 @@ async fn preflight_kill_switch_route_policy_guard_and_unsafe_inputs_never_dispat
         "workspace-m5",
         SemanticFoldFallbackReason::Disabled,
     ));
+    // Keep the sealed workspace intact to exercise the policy gate itself.
+    let mut not_allowlisted = config(false);
+    not_allowlisted.workspace_allowlist = vec!["workspace-other".to_owned()];
     cases.push((
-        config(false),
+        not_allowlisted,
         TestRenderer::new(TestOutcome::Safe),
-        "workspace-other",
+        "workspace-m5",
         SemanticFoldFallbackReason::WorkspaceNotAllowlisted,
     ));
     let mut wrong_route = TestRenderer::new(TestOutcome::Safe);
@@ -99,6 +102,25 @@ async fn preflight_kill_switch_route_policy_guard_and_unsafe_inputs_never_dispat
         assert_eq!(serde_json::to_vec(&result.selected_draft)?, expected);
     }
 
+    // A caller with a different workspace cannot even select the fallback.
+    let (draft, rebuild, facts) = fixture()?;
+    let renderer = TestRenderer::new(TestOutcome::Safe);
+    let mismatch = execute_semantic_fold_for_test(
+        &config(false),
+        Some(&renderer),
+        &SemanticTestStore::new(StoreMode::Normal),
+        None,
+        "workspace-other",
+        "mismatched-authority",
+        &rebuild,
+        draft,
+        &facts,
+        &mut SemanticAttemptRegistry::default(),
+    )
+    .await;
+    assert!(matches!(mismatch, Err(e) if e.to_string().contains("frontier authority mismatch")));
+    assert_eq!(renderer.calls.load(Ordering::SeqCst), 0);
+
     for unsafe_value in [
         "contact alice@example.invalid",
         "CONFIDENTIAL internal roadmap",
@@ -110,6 +132,24 @@ async fn preflight_kill_switch_route_policy_guard_and_unsafe_inputs_never_dispat
         if unsafe_value.starts_with('{') {
             facts[0].source_kind = zen_agent_domain::FrontierFactSourceKind::AssistantMessage;
         }
+        assert!(matches!(
+            extract_semantic_render_input_for_test(
+                rebuild.selected_range,
+                &facts,
+                &zen_agent_domain::SemanticFoldPolicy::v0192_canary(),
+            ),
+            Err(SemanticFoldFallbackReason::ClassificationDenied)
+        ));
+        // Sealed facts cannot be exchanged after planning. Personal or
+        // confidential facts can be retained locally but never dispatched.
+        // A credential is already refused by the deterministic planner.
+        let credential = unsafe_value.starts_with("authorization:");
+        let (deterministic, rebuild, facts) = if credential {
+            assert!(support::fixture_with_facts(facts.clone()).is_err());
+            (deterministic, rebuild, facts)
+        } else {
+            support::fixture_with_facts(facts)?
+        };
         let renderer = TestRenderer::new(TestOutcome::Safe);
         let result = execute_semantic_fold_for_test(
             &config(false),
@@ -124,16 +164,22 @@ async fn preflight_kill_switch_route_policy_guard_and_unsafe_inputs_never_dispat
             &mut SemanticAttemptRegistry::default(),
         )
         .await?;
-        assert_eq!(
-            renderer.calls.load(Ordering::SeqCst),
-            0,
-            "unsafe input dispatched: {unsafe_value}"
-        );
-        assert_eq!(
-            result.attempt_state,
-            SemanticFoldAttemptState::PreflightDenied
-        );
-        assert_eq!(result.selected_draft, deterministic);
+        assert_eq!(renderer.calls.load(Ordering::SeqCst), 0);
+        assert_eq!(result.semantic_provider_call_count, 0);
+        let (state, reason) = if credential {
+            (
+                SemanticFoldAttemptState::NotEvaluated,
+                SemanticFoldFallbackReason::CandidateInvalid,
+            )
+        } else {
+            (
+                SemanticFoldAttemptState::PreflightDenied,
+                SemanticFoldFallbackReason::ClassificationDenied,
+            )
+        };
+        assert_eq!(result.attempt_state, state);
+        assert_eq!(result.fallback_reason, Some(reason));
+        assert!(result.selected_draft == deterministic, "draft changed");
     }
     Ok(())
 }

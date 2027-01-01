@@ -24,11 +24,22 @@ async fn pre_m4_runtime_rows_migrate_without_context_evidence_schema_or_rewrite(
         sqlx::query(statement).execute(&pool).await?;
     }
     let before = sqlx::query_scalar::<_, String>(
-        "SELECT group_concat(payload_json, char(10)) FROM runtime_events ORDER BY sequence_no",
+        "SELECT group_concat(payload_json, char(10)) FROM (SELECT payload_json FROM runtime_events ORDER BY sequence_no)",
     )
     .fetch_one(&pool)
     .await?;
-    drop(pool);
+    pool.close().await;
+
+    // This pre-M4 fixture predates owner binding. Use the explicit Personal
+    // upgrade; the same unowned rows must still be refused by Team.
+    let denied = SqliteRuntimeStateStore::prepare_session_ownership(&path, false)
+        .await
+        .expect_err("unowned history cannot be adopted by Team");
+    assert!(denied.to_string().contains("team.migration_required"));
+    assert_eq!(
+        SqliteRuntimeStateStore::prepare_session_ownership(&path, true).await?,
+        1
+    );
 
     let store = SqliteRuntimeStateStore::connect(&db_url).await?;
     let session_id = SessionId(Uuid::parse_str("00000000-0000-0000-0000-000000000019")?);
@@ -43,11 +54,26 @@ async fn pre_m4_runtime_rows_migrate_without_context_evidence_schema_or_rewrite(
     assert!(events
         .iter()
         .all(|event| !event.payload_json.contains("context_control_evidence_v2")));
+    let attempt = store
+        .latest_local_context_attempt(&session_id, "legacy-workspace")
+        .await?
+        .expect("original workspace retained")
+        .expect("legacy guard is readable");
+    assert_eq!(attempt.estimated_input_units, Some(810));
+    assert_eq!(attempt.hard_input_limit_units, Some(6278));
+    assert!(attempt.actual_input_tokens.is_none());
+    assert!(attempt.source_units.is_none());
+    assert!(attempt.saved_units.is_none());
+    assert!(attempt.constraint_coverage.is_none());
+    assert!(store
+        .latest_local_context_attempt(&session_id, "wrong-workspace")
+        .await?
+        .is_none());
     drop(store);
 
     let pool = sqlx::SqlitePool::connect(&db_url).await?;
     let after = sqlx::query_scalar::<_, String>(
-        "SELECT group_concat(payload_json, char(10)) FROM runtime_events ORDER BY sequence_no",
+        "SELECT group_concat(payload_json, char(10)) FROM (SELECT payload_json FROM runtime_events ORDER BY sequence_no)",
     )
     .fetch_one(&pool)
     .await?;
