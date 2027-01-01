@@ -99,3 +99,11 @@ M2 Task 4 complete (afbd3c8d, 16cfb895). Bound local replans and retain guard me
 M2 Task 5 complete (cee32c64, 47fa753b). Reauthorize at dispatch, bind retry evidence to the measured request, preserve Shadow and fail closed if evidence is lost. Incremental review approved.
 M3 Task 6 complete (c84ca6e6). Borrow slices at complete boundaries. All 414 comparisons and 14 planner tests passed. Peak temporary heap growth was 1.991x from 5k to 10k lines. Review approved.
 Integration complete (fb50d997, 24d0e798). Recorded the effective output reserve source for each attempt. Fixed route changes, resumed workspace budgets and preservation of terminal errors after review. Seven focused checks and both edition builds passed. Calibration rollout and v0.34.0 release metadata remain unchanged.
+
+# v0.36.0 long-task retention and inspection
+Plan: docs/superpowers/plans/2027-01-01-v0.36.0-context-retention-evidence.md
+Working in place on master. Base 00f382df. Client T07 approved separately at ../zen-workbench on master, base 10b49d8. Local commits only. Do not publish, push or change public version / package identity.
+Checklist: .superpowers/sdd/ctx360/todos.md
+M1 T01: in progress.
+M1 T01 implementation 1333d480. Review requires fixes for split replay after same-key repetition, independent completion evidence, and ambiguous corrections. Also cover ExecutionTodoChanged in the task state. Investigate explicit long goals in T02.
+M1 T01 approved (1333d480, 6ac3898d). Domain 7 and Frontier 45 passed. Same-key split replay, ambiguity and independent status regressions resolved. T02 will verify protected facts plus retained tail on rejection.
