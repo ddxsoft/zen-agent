@@ -135,14 +135,14 @@ async fn send(
         messages: vec![ModelMessage::user("test")],
         tools: vec![],
     };
-    let result = match cap {
-        Some(cap) => {
-            model
-                .complete_bounded_attempt(request, &attempt, cap)
-                .await?
-        }
-        None => model.complete_attempt_with_usage(request, &attempt).await?,
+    let dispatch = ModelDispatch {
+        max_output_tokens: cap,
+        frozen_output_limit: Some(model.effective_output_limit(None, cap)?),
+        ..Default::default()
     };
+    let result = model
+        .complete_attempt_with_dispatch(request, &attempt, dispatch)
+        .await?;
     match result.completion.outcome {
         ChatCompletionOutcome::FinalAssistantMessage { assistant_message } => {
             Ok(assistant_message.content)
@@ -171,6 +171,8 @@ async fn bound_primary_rebuild_replaces_only_the_retry_connection() -> Result<()
         primary_status(&url),
         Default::default(),
     );
+    let global_limit = model.effective_output_limit(None, None)?;
+    assert_eq!(global_limit, None);
     check(&model).await?;
 
     let mut status = primary_status(&url);
@@ -194,7 +196,24 @@ async fn bound_primary_rebuild_replaces_only_the_retry_connection() -> Result<()
         profile_id: Some("selected".into()),
         ..Default::default()
     };
-    zen_agent_ports::with_model_route_scope(scope, check(&model)).await?;
+    zen_agent_ports::with_model_route_scope(scope, async {
+        assert_eq!(model.effective_output_limit(None, None)?, Some(1024));
+        assert_eq!(model.effective_output_limit(None, Some(2048))?, Some(2048));
+        // The binding is current, but the budget belongs to the global adapter.
+        let attempt = bound_attempt(&model, 1, 0)?;
+        let mut stale = ModelDispatch {
+            frozen_output_limit: Some(global_limit),
+            on_dispatch: Some(Box::pin(async { panic!("confirmed a stale output limit") })),
+            ..Default::default()
+        };
+        let refused = model.admit_dispatch(&attempt, &mut stale).await.err();
+        assert_eq!(
+            refused.unwrap().to_string(),
+            "subagent.model_route_unavailable"
+        );
+        check(&model).await
+    })
+    .await?;
     server.abort();
     Ok(())
 }

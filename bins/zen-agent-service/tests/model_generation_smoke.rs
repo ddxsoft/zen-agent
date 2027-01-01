@@ -75,6 +75,13 @@ async fn missing_profile_blocks_fallback_before_dispatch_evidence() -> anyhow::R
     let stub = ConfiguredChatModel::Stub(StubChatModel);
     let mut reliability = config.reliability().clone();
     reliability.fallback_routes.push(config.provider_status());
+    let mut fallback = config.provider_status();
+    fallback.provider = "anthropic".into();
+    fallback.api_format = "anthropic_compatible".into();
+    fallback.api_version = Some("2023-06-01".into());
+    fallback.base_url = Some("http://localhost".into());
+    fallback.api_key_env = Some("ZEN_TEST_MISSING_FALLBACK_KEY".into());
+    reliability.fallback_routes.push(fallback);
     let model = SwitchableChatModel::new(stub.clone(), config.provider_status(), reliability);
     let scope = zen_agent_ports::ModelRouteScope {
         profile_id: Some("selected".into()),
@@ -82,10 +89,23 @@ async fn missing_profile_blocks_fallback_before_dispatch_evidence() -> anyhow::R
     };
     zen_agent_ports::with_model_route_scope(scope, async {
         model.set_scoped_model("profile:selected", stub, config.provider_status())?;
+        assert_eq!(model.effective_output_limit(None, None)?, None);
+        let cap = zen_agent_service::config::single_request_output_tokens()?;
+        assert_eq!(
+            model.effective_output_limit(Some(1), None)?,
+            Some(cap.unwrap_or(1024))
+        );
+        assert_eq!(
+            model.effective_output_limit(Some(1), Some(64))?,
+            Some(cap.unwrap_or(64).min(64))
+        );
+        assert!(model.effective_output_limit(Some(2), None).is_err());
         let route = model.fallback_routes().remove(0);
         let mut attempt = ModelAttemptContext::for_route("turn", "call", 1, 1, Some(0), &route);
         attempt.approved_route_fingerprint = model.delegated_route_fingerprint(Some(0))?;
         model.clear_scoped_model("profile:selected")?;
+        assert!(model.effective_output_limit(None, None).is_err());
+        assert!(model.effective_output_limit(Some(0), None).is_err());
         let request = ChatCompletionRequest {
             messages: vec![ModelMessage::user("synthetic")],
             tools: vec![],
