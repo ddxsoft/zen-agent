@@ -341,7 +341,9 @@ impl PreparedProviderAttempt {
             remaining_reducible_stage_count: self.guard_decision.remaining_reducible_stage_count,
             degraded_stage_count: self.guard_decision.degraded_stage_count,
         });
-        refresh_plan_measurement(&mut self.shadow_trace, self.estimate, &self.envelope);
+        if self.request_source == ContextPlanningRuntimeMode::Planned {
+            refresh_plan_measurement(&mut self.shadow_trace, self.estimate, &self.envelope);
+        }
     }
 }
 
@@ -1686,6 +1688,8 @@ mod t5_context_orchestration_tests {
     async fn shadow_and_planned_share_common_planning_and_preserve_mode_semantics() {
         let messages = vec![
             ModelMessage::system("system"),
+            ModelMessage::user("old question"),
+            ModelMessage::assistant("old answer".repeat(20)),
             ModelMessage::user("hello context orchestration"),
         ];
         let tools = vec![test_tool()];
@@ -1772,6 +1776,19 @@ mod t5_context_orchestration_tests {
                 .remeasurement
                 .as_ref()
                 .map(|r| r.rendered_input_units)
+        );
+        // Retrying the actual request must not rewrite the alternate render.
+        let mut shadow = shadow;
+        let diagnostic = shadow.shadow_trace.remeasurement.as_ref().unwrap().estimate;
+        let before = shadow.estimate.total_input_units;
+        shadow.request.messages.drain(1..3);
+        shadow
+            .rebind_route(&shadow_seed, &route, None, cold)
+            .unwrap();
+        assert!(shadow.estimate.total_input_units < before);
+        assert_eq!(
+            shadow.shadow_trace.remeasurement.as_ref().unwrap().estimate,
+            diagnostic
         );
     }
 

@@ -1219,6 +1219,53 @@ enum RetryFault {
 }
 
 #[tokio::test]
+async fn retry_diagnostic_failure_still_fails_and_quarantines_the_turn() -> Result<()> {
+    let model = PromptTooLongThenSuccessChatModel {
+        request_tools_first: true,
+        fail_at: 1,
+        retry_fault: Some(RetryFault::InvalidEnvelope),
+        ..Default::default()
+    };
+    let (app, id, url) = retry_history::start_with_database(model.clone()).await?;
+    let session = app.session();
+    let pool = sqlx::SqlitePool::connect(&url).await?;
+    sqlx::query(
+        "CREATE TRIGGER fail_retry_evidence BEFORE INSERT ON runtime_events
+         WHEN NEW.event_kind = 'ReactiveRetryAttemptRecorded'
+         BEGIN SELECT RAISE(ABORT, 'fixture.retry_evidence'); END",
+    )
+    .execute(&pool)
+    .await?;
+    let error = session
+        .submit_prompt(id.clone(), "current input".to_owned())
+        .await
+        .unwrap_err();
+    assert!(
+        format!("{error:#}").contains("fixture.retry_evidence"),
+        "{error:#}"
+    );
+    let state: String = sqlx::query_scalar(
+        "SELECT lifecycle_state FROM tasks WHERE session_id = ? AND lifecycle_state != 'COMPLETED'",
+    )
+    .bind(&id)
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(state, "FAILED");
+    let events = session.list_runtime_events_after(id.clone(), 0).await?;
+    assert!(events.iter().any(|event| {
+        event.event_kind == "TaskStateChanged"
+            && event.payload_json.contains(r#""to_state":"FAILED""#)
+    }));
+    let next = session
+        .submit_prompt(id, "next".to_owned())
+        .await
+        .unwrap_err();
+    assert_eq!(next.to_string(), "prompt.session_quarantined");
+    assert_eq!(model.requests().len(), 2);
+    Ok(())
+}
+
+#[tokio::test]
 async fn attempt_snapshot_survives_recovery() -> Result<()> {
     use RetryFault::*;
     for fault in [InvalidEnvelope, HardLimit, Revoked, TimeoutThenOverflow] {

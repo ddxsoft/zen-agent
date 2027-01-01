@@ -15,6 +15,14 @@ pub async fn start<M>(model: M) -> Result<(ZenAgentApp, String)>
 where
     M: ChatModelPort + Clone + 'static,
 {
+    let (app, id, _) = start_with_database(model).await?;
+    Ok((app, id))
+}
+
+pub async fn start_with_database<M>(model: M) -> Result<(ZenAgentApp, String, String)>
+where
+    M: ChatModelPort + Clone + 'static,
+{
     let runtime = RuntimeTestBuilder::sqlite()
         .with_frontier_release_default(FrontierRuntimeMode::Legacy)
         .build_with_chat_model(model)
@@ -58,5 +66,5 @@ where
             })
             .await?;
     }
-    Ok((runtime.app, started.session_id))
+    Ok((runtime.app, started.session_id, runtime.database_url))
 }

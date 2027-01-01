@@ -1280,7 +1280,34 @@ impl ModelCompletionReliabilityService {
         {
             return Err(anyhow!("turn.terminal_lost"));
         }
-        if let Some(mut retry) = pending_compaction {
+        Self::persist_failed_task(
+            runtime,
+            input,
+            next_sequence_no,
+            task_events,
+            reason,
+            pending_compaction,
+        )
+        .await
+        .inspect_err(|_| runtime.quarantine_completion_retry_turn(&input.turn_context))
+    }
+
+    async fn persist_failed_task<R: ModelCompletionRetryRuntimePort + ?Sized>(
+        runtime: &R,
+        input: &ModelCompletionRetryInput,
+        next_sequence_no: &mut i64,
+        task_events: &mut Vec<TaskEventRecord>,
+        reason: &'static str,
+        pending_compaction: Option<RetryMeasurement>,
+    ) -> Result<()> {
+        // Claiming the terminal outcome prevents outer cleanup. Persist the
+        // task first, then keep the state event even if retry evidence fails.
+        let previous_state = input.executing_task.lifecycle_state.as_str().to_owned();
+        let updated = runtime
+            .transition_task_failed(input.executing_task.clone(), reason)
+            .await?
+            .ok_or_else(|| anyhow!("model completion task transition missing"))?;
+        let evidence = if let Some(mut retry) = pending_compaction {
             retry.reason = reason;
             Self::record_reactive_retry_attempt(
                 runtime,
@@ -1288,13 +1315,10 @@ impl ModelCompletionReliabilityService {
                 next_sequence_no,
                 &retry.result("exhausted"),
             )
-            .await?;
-        }
-        let previous_state = input.executing_task.lifecycle_state.as_str().to_owned();
-        let updated = runtime
-            .transition_task_failed(input.executing_task.clone(), reason)
-            .await?
-            .ok_or_else(|| anyhow!("model completion task transition missing"))?;
+            .await
+        } else {
+            Ok(())
+        };
         runtime
             .append_completion_retry_runtime_event(
                 &input.session.session_id,
@@ -1308,6 +1332,7 @@ impl ModelCompletionReliabilityService {
                 })?,
             )
             .await?;
+        evidence?;
         *task_events = runtime.reload_task_events(&updated.task_id).await?;
         runtime.persist_completion_retry_terminal(
             &input.turn_context,
@@ -1378,29 +1403,15 @@ impl ModelCompletionReliabilityService {
             )
             .await?;
 
-        let previous_state = input.executing_task.lifecycle_state.as_str().to_owned();
-        let updated = runtime
-            .transition_task_failed(input.executing_task.clone(), "model completion failed")
-            .await?
-            .ok_or_else(|| anyhow!("model completion task transition missing"))?;
-        runtime
-            .append_completion_retry_runtime_event(
-                &input.session.session_id,
-                next_sequence_no,
-                RuntimeEventKind::TaskStateChanged,
-                serde_json::to_string(&TaskStateChangedPayload {
-                    task_id: updated.task_id.0.to_string(),
-                    from_state: previous_state,
-                    to_state: updated.lifecycle_state.as_str().to_owned(),
-                    reason: "model completion failed".to_owned(),
-                })?,
-            )
-            .await?;
-        *task_events = runtime.reload_task_events(&updated.task_id).await?;
-        runtime.persist_completion_retry_terminal(
-            &input.turn_context,
-            (*next_sequence_no - 1).try_into().unwrap_or_default(),
+        Self::persist_failed_task(
+            runtime,
+            input,
+            next_sequence_no,
+            task_events,
+            "model completion failed",
+            None,
         )
+        .await
     }
 
     async fn prepare_reactive_retry_compaction<R: ModelCompletionRetryRuntimePort + ?Sized>(
