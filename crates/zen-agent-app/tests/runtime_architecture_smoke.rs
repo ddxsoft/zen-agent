@@ -10179,6 +10179,7 @@ fn context_planning_preparation_owns_shared_plan_render_and_shadow_assembly() {
     let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src");
     let preparation = std::fs::read_to_string(root.join("session/context_planning/preparation.rs"))
         .expect("preparation source");
+    let preparation = preparation.split("#[cfg(test)]").next().unwrap();
     let retry = std::fs::read_to_string(root.join("app/services/model_completion_retry.rs"))
         .expect("retry source");
 
@@ -10206,6 +10207,7 @@ fn context_planning_preparation_owns_shared_plan_render_and_shadow_assembly() {
     for owned_call in [
         "plan_context(",
         "plan_context_with_estimator(",
+        "plan_render_and_trace(",
         "render_context_plan(",
         "resolve_provider_request_envelope(",
         "evaluate_final_hard_limit(",

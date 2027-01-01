@@ -11,6 +11,7 @@ use zen_agent_domain::{
 
 #[derive(Debug, Clone)]
 pub(crate) struct ParsedContextEvidenceEvent {
+    attempt_id: Option<String>,
     pub legacy: zen_agent_domain::LegacyContextEvidenceFlat,
     pub persisted_v2: zen_agent_domain::PersistedWireEvidenceV2,
     pub degraded_reason: Option<zen_agent_domain::EvidenceProjectionDegradedReason>,
@@ -208,6 +209,23 @@ pub(crate) fn parse_context_evidence_event(
     let mut persisted_v2 = parse_persisted_wire_v2(nested);
     if let PersistedWireEvidenceV2::Valid(wire) = &mut persisted_v2 {
         normalize_unknown_reasons(wire);
+        // Earlier V2 guards sometimes omitted one of the measured fields.
+        // Only the flat guard in this very event can fill that gap.
+        if event.event_kind == RuntimeEventKind::ContextFinalGuardEvaluated {
+            if let (Some(budget), Some(flat)) = (&mut wire.budget, &legacy.budget) {
+                if budget.final_guard_evaluation.as_deref() == Some("evaluated")
+                    && budget.provider_call_allowed == flat.provider_call_allowed
+                {
+                    budget.hard_input_limit_units = budget
+                        .hard_input_limit_units
+                        .filter(|limit| *limit > 0)
+                        .or(flat.hard_input_limit_units);
+                    budget.effective_estimated_input_units = budget
+                        .effective_estimated_input_units
+                        .or(flat.effective_estimated_input_units);
+                }
+            }
+        }
     }
     let degraded_reason = match value.get("context_evidence_projection_degraded_reason") {
         None | Some(serde_json::Value::Null) => None,
@@ -229,6 +247,11 @@ pub(crate) fn parse_context_evidence_event(
         );
     }
     Some(ParsedContextEvidenceEvent {
+        attempt_id: value
+            .get("attempt_id")
+            .and_then(serde_json::Value::as_str)
+            .filter(|id| !id.is_empty())
+            .map(str::to_owned),
         legacy,
         persisted_v2,
         degraded_reason,
@@ -308,6 +331,30 @@ pub(crate) fn resolve_latest_context_control_evidence(
     if parsed.is_empty() {
         return None;
     }
+    // A local refusal may be the only record of an attempt. Health and
+    // calibration data from a preceding success do not describe it.
+    let refused = parsed.last().filter(|(event, item)| {
+        event.event_kind == RuntimeEventKind::ContextFinalGuardEvaluated
+            && item.legacy.budget.as_ref().is_some_and(|budget| {
+                budget.provider_call_allowed == Some(false)
+                    || budget.final_guard_evaluation.as_deref() == Some("not_evaluated")
+            })
+    });
+    if let Some((_, guard)) = refused {
+        let mut legacy = guard.legacy.clone();
+        if let Some(id) = &guard.attempt_id {
+            if let Some((_, start)) = parsed.iter().rev().find(|(event, item)| {
+                event.event_kind == RuntimeEventKind::ModelCallStarted
+                    && item.attempt_id.as_ref() == Some(id)
+            }) {
+                legacy.assembly = start.legacy.assembly.clone();
+                legacy.calibration = start.legacy.calibration.clone();
+            }
+        }
+        let mut resolved = reconcile_context_evidence(guard.persisted_v2.clone(), legacy);
+        resolved.degraded_reason = guard.degraded_reason.or(resolved.degraded_reason);
+        return Some(resolved);
+    }
     let mut legacy = LegacyContextEvidenceFlat::default();
     for (_, item) in &parsed {
         merge_legacy(&mut legacy, item.legacy.clone());
@@ -353,19 +400,6 @@ pub(crate) fn resolve_latest_context_control_evidence(
                 .filter(|item| is_context(item.0))
                 .find(degraded)
         });
-    // A failed preparation can be the latest attempt's only event. An older
-    // successful request must not supply budget numbers for this refusal.
-    let selected = parsed
-        .last()
-        .filter(|(event, item)| {
-            event.event_kind == RuntimeEventKind::ContextFinalGuardEvaluated
-                && !matches!(item.persisted_v2, PersistedWireEvidenceV2::Valid(_))
-                && item.legacy.budget.as_ref().is_some_and(|budget| {
-                    budget.provider_call_allowed == Some(false)
-                        || budget.final_guard_evaluation.as_deref() == Some("not_evaluated")
-                })
-        })
-        .or(selected);
     let persisted = selected
         .map(|(_, item)| item.persisted_v2.clone())
         .unwrap_or(PersistedWireEvidenceV2::Missing);
@@ -734,6 +768,15 @@ mod t5_wire_snapshot_tests {
                 }
             }),
         );
+        let old_start = make_event(
+            RuntimeEventKind::ModelCallStarted,
+            json!({
+                "attempt_id": "first",
+                "global_planner_candidate_count": 7,
+                "calibration_production_path": "calibrated",
+                "calibration_effective_estimated_input_units": 200
+            }),
+        );
         let unavailable = make_event(
             RuntimeEventKind::ContextFinalGuardEvaluated,
             json!({
@@ -744,8 +787,14 @@ mod t5_wire_snapshot_tests {
                 "provider_call_allowed": false
             }),
         );
-        let resolved =
-            resolve_latest_context_control_evidence(&[previous.clone(), unavailable]).unwrap();
+        let resolved = resolve_latest_context_control_evidence(&[
+            old_start.clone(),
+            previous.clone(),
+            unavailable,
+        ])
+        .unwrap();
+        assert!(resolved.evidence.calibration.is_none());
+        assert!(resolved.evidence.assembly.is_none());
         let budget = resolved.evidence.budget.unwrap();
         assert_eq!(
             budget.final_guard_evaluation.as_deref(),
@@ -772,6 +821,28 @@ mod t5_wire_snapshot_tests {
                 "context_control_evidence_v2": {"schema_revision": 999}
             }),
         );
+        let mut partial = measured.clone();
+        let mut payload: serde_json::Value = serde_json::from_str(&partial.payload_json).unwrap();
+        payload["attempt_id"] = json!("second");
+        payload["context_control_evidence_v2"] = json!({
+            "schema_revision": 2,
+            "budget": {
+                "final_guard_evaluation": "evaluated",
+                "final_guard_state": "context_exhausted",
+                "final_guard_reason": "final_hard_limit_exceeded",
+                "provider_call_allowed": false,
+                "effective_estimated_input_units": 5402
+            }
+        });
+        partial.payload_json = payload.to_string();
+        let exact = resolve_latest_context_control_evidence(&[old_start, partial]).unwrap();
+        assert!(exact.evidence.calibration.is_none());
+        assert!(exact.evidence.assembly.is_none());
+        assert_eq!(
+            exact.evidence.budget.unwrap().hard_input_limit_units,
+            Some(5401)
+        );
+
         let resolved = resolve_latest_context_control_evidence(&[previous, measured]).unwrap();
         assert_eq!(
             resolved.degraded_reason,

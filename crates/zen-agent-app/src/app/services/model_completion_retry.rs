@@ -993,7 +993,7 @@ impl ModelCompletionReliabilityService {
         let shadow_trace = &prepared.shadow_trace;
         payload.global_planner_shadow_state = shadow_trace.state.canonical_name().to_owned();
         payload.global_planner_shadow_reason = shadow_trace.reason.clone();
-        payload.global_planner_candidate_count = shadow_trace.selected_candidate_count;
+        payload.global_planner_candidate_count = shadow_trace.decision_count;
         payload.global_planner_decision_count = shadow_trace.decision_count;
         payload.global_planner_estimated_input_units = shadow_trace.shadow_estimated_input_units;
         payload.global_planner_rendered_input_units = shadow_trace

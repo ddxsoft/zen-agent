@@ -327,14 +327,7 @@ impl PreparedProviderAttempt {
             remaining_reducible_stage_count: self.guard_decision.remaining_reducible_stage_count,
             degraded_stage_count: self.guard_decision.degraded_stage_count,
         });
-        if let Some(measurement) = &mut self.shadow_trace.remeasurement {
-            let total = self.estimate.total_input_units;
-            measurement.estimate = self.estimate;
-            measurement.rendered_input_units = total;
-            measurement.drift_units = i64::from(total) - i64::from(measurement.planned_input_units);
-            measurement.exceeds_soft_trigger = total > self.envelope.soft_trigger_units;
-            measurement.exceeds_hard_input_limit = total > self.envelope.hard_input_limit_units;
-        }
+        refresh_plan_measurement(&mut self.shadow_trace, self.estimate, &self.envelope);
     }
 }
 
@@ -507,6 +500,79 @@ struct PlannedRenderOutput {
     shadow_trace: ContextPlanningShadowTrace,
 }
 
+/// Keep the final plan and its drop decisions aligned with the rendered
+/// request. A protocol note or partial historical exchange is not a survivor.
+fn remove_from_plan(
+    plan: &mut PromptAssemblyPlan,
+    envelope: &ContextBudgetEnvelope,
+    reason: zen_agent_domain::ContextDecisionReason,
+    mut remove: impl FnMut(&zen_agent_domain::PlannedContextItem) -> bool,
+) {
+    let mut dropped = std::collections::BTreeMap::new();
+    plan.selected.retain(|item| {
+        if !remove(item) {
+            return true;
+        }
+        plan.estimated_input_units -= item.selected_units;
+        plan.remaining_units += item.selected_units;
+        dropped.insert(item.candidate_id.clone(), item.selected_units);
+        false
+    });
+    if !dropped.is_empty() {
+        plan.decisions
+            .retain(|d| !dropped.contains_key(&d.candidate_id));
+        plan.decisions
+            .extend(dropped.into_iter().map(|(candidate_id, before_units)| {
+                zen_agent_domain::ContextCandidateDecision {
+                    candidate_id,
+                    kind: zen_agent_domain::ContextDecisionKind::Dropped,
+                    reason,
+                    before_units,
+                    after_units: 0,
+                }
+            }));
+        plan.requires_reduction = plan.estimated_input_units > envelope.soft_trigger_units;
+    }
+}
+
+/// Later passes only see the survivors. Preserve the most recent decision for
+/// each original ID, including those no longer eligible for reconsideration.
+fn carry_plan_decisions(
+    previous: ContextPlanningShadowTrace,
+    next: &mut ContextPlanningShadowTrace,
+) {
+    if let (Some(old), Some(plan)) = (previous.plan, &mut next.plan) {
+        let mut decisions = std::collections::BTreeMap::new();
+        for decision in old.decisions.into_iter().chain(plan.decisions.drain(..)) {
+            decisions.insert(decision.candidate_id.clone(), decision);
+        }
+        plan.decisions = decisions.into_values().collect();
+    }
+    if let Some(elapsed) = previous.planning_latency_micros {
+        next.planning_latency_micros =
+            Some(elapsed.saturating_add(next.planning_latency_micros.unwrap_or_default()));
+    }
+}
+
+fn refresh_plan_measurement(
+    trace: &mut ContextPlanningShadowTrace,
+    estimate: ContextUnitEstimate,
+    envelope: &ContextBudgetEnvelope,
+) {
+    if let (Some(plan), Some(measurement)) = (&trace.plan, &mut trace.remeasurement) {
+        let total = estimate.total_input_units;
+        trace.shadow_estimated_input_units = Some(plan.estimated_input_units);
+        trace.selected_candidate_count = u32::try_from(plan.selected.len()).unwrap_or(u32::MAX);
+        measurement.planned_input_units = plan.estimated_input_units;
+        measurement.estimate = estimate;
+        measurement.rendered_input_units = total;
+        measurement.drift_units = i64::from(total) - i64::from(measurement.planned_input_units);
+        measurement.exceeds_soft_trigger = total > envelope.soft_trigger_units;
+        measurement.exceeds_hard_input_limit = total > envelope.hard_input_limit_units;
+        trace.requires_reduction = plan.requires_reduction || measurement.exceeds_hard_input_limit;
+    }
+}
+
 /// Keep the route envelope immutable. A retry spends only the previous
 /// selection's units, reduced by the measured excess down to its required floor.
 #[derive(Default)]
@@ -521,24 +587,15 @@ impl LocalReplans {
         candidates: &mut Vec<ContextCandidate>,
         plan: &PromptAssemblyPlan,
         guard: FinalGuardDecision,
-        retained_messages: &[bool],
     ) -> Option<u32> {
         let used = guard.estimated_input_units;
         let excess = used.checked_sub(guard.hard_input_limit_units)?;
         if excess == 0 || self.passes >= 2 {
             return None;
         }
-        // The renderer places the system messages first. Walk the tail
-        // backwards so a filtered exchange can never be selected again.
-        let mut retained = retained_messages.iter().rev();
         let selected = plan
             .selected
             .iter()
-            .rev()
-            .filter(|item| {
-                !item.candidate_id.as_str().starts_with("message:")
-                    || retained.next().copied().unwrap_or(false)
-            })
             .map(|item| (&item.candidate_id, item))
             .collect::<std::collections::BTreeMap<_, _>>();
         if self
@@ -599,18 +656,12 @@ fn plan_render_and_trace(
             .iter()
             .any(|item| item.source == ContextSourceKind::ToolSchema)
     {
-        if let Some(index) = plan
-            .selected
-            .iter()
-            .position(|item| item.candidate_id.as_str() == "section:tool-use-exact-name-note")
-        {
-            let note = plan.selected.remove(index);
-            plan.decisions
-                .retain(|decision| decision.candidate_id != note.candidate_id);
-            plan.estimated_input_units -= note.selected_units;
-            plan.remaining_units += note.selected_units;
-            plan.requires_reduction = plan.estimated_input_units > envelope.soft_trigger_units;
-        }
+        remove_from_plan(
+            &mut plan,
+            envelope,
+            zen_agent_domain::ContextDecisionReason::BudgetExhausted,
+            |item| item.candidate_id.as_str() == "section:tool-use-exact-name-note",
+        );
     }
     let mut request = render_context_plan(&plan, &seed.tail_messages, &legacy_request.tools)
         .map_err(|_| ProviderAttemptPreparationError::Render)?;
@@ -627,6 +678,8 @@ fn plan_render_and_trace(
         all_candidate_ids,
         envelope,
     );
+    // Untrimmed optional items have no separate decision in the planner.
+    shadow_trace.decision_count = u32::try_from(all_candidate_ids.len()).unwrap_or(u32::MAX);
     shadow_trace.planning_latency_micros = Some(
         u64::try_from(planning_started.elapsed().as_micros())
             .unwrap_or(u64::MAX)
@@ -848,6 +901,29 @@ pub(crate) async fn prepare_provider_attempt(
             raw_estimator.estimate_request(&projected.request, envelope.protocol_overhead_units);
         let (estimate, raw_estimate, calibration_effective_estimate) =
             final_estimates(raw, input.calibration);
+        if input.mode == ContextPlanningRuntimeMode::Planned {
+            if retained.contains(&false) {
+                if let Some(plan) = &mut shadow_trace.plan {
+                    // Tail messages are rendered after the leading system sections.
+                    let count = plan
+                        .selected
+                        .iter()
+                        .filter(|item| item.candidate_id.as_str().starts_with("message:"))
+                        .count();
+                    let mut tail = retained.iter().skip(retained.len().saturating_sub(count));
+                    remove_from_plan(
+                        plan,
+                        &envelope,
+                        zen_agent_domain::ContextDecisionReason::MinimumAllocationUnsatisfied,
+                        |item| {
+                            item.candidate_id.as_str().starts_with("message:")
+                                && !tail.next().copied().unwrap_or(false)
+                        },
+                    );
+                }
+            }
+            refresh_plan_measurement(&mut shadow_trace, estimate, &envelope);
+        }
         let guard_decision = evaluate_final_hard_limit(FinalGuardInput {
             estimate: &estimate,
             envelope: &envelope,
@@ -875,7 +951,7 @@ pub(crate) async fn prepare_provider_attempt(
             .plan
             .as_ref()
             .filter(|_| input.mode == ContextPlanningRuntimeMode::Planned)
-            .and_then(|plan| replans.tighten(&mut seed.candidates, plan, guard_decision, &retained))
+            .and_then(|plan| replans.tighten(&mut seed.candidates, plan, guard_decision))
             .ok_or(ProviderAttemptPreparationError::FinalGuard {
                 state: guard_decision.state.canonical_name(),
                 reason: guard_decision.reason.canonical_name(),
@@ -894,7 +970,9 @@ pub(crate) async fn prepare_provider_attempt(
             input.research_prompt,
         )?;
         projected.request = planned.request;
-        shadow_trace = planned.shadow_trace;
+        let mut next = planned.shadow_trace;
+        carry_plan_decisions(shadow_trace, &mut next);
+        shadow_trace = next;
     }
 }
 
@@ -950,6 +1028,94 @@ mod t5_context_orchestration_tests {
 
     fn test_tool() -> ToolSpec {
         ToolSpec::native("native.echo", "echo", ToolInputSchema::object(Vec::new()))
+    }
+
+    #[tokio::test]
+    async fn a_recovered_plan_dispatches_only_the_final_request() -> anyhow::Result<()> {
+        use crate::app::services::model_completion_retry::{
+            ModelCompletionReliabilityService, ModelCompletionRetryInput,
+        };
+        use crate::session::cancellation::TurnKey;
+        use zen_agent_domain::{SessionId, TaskId, TaskLifecycleState, TaskRecord};
+
+        let app = crate::RuntimeTestBuilder::sqlite()
+            .build_memory_aware_with_max_context_units(Some(7_026))
+            .await?;
+        let runtime = app.architecture();
+        let started = app.session().start_session().await?;
+        let session_id = SessionId(uuid::Uuid::parse_str(&started.session_id)?);
+        let session = runtime
+            .feedback_sessions()
+            .get_session(&session_id)
+            .await?
+            .unwrap();
+        let mut sequence = app
+            .session()
+            .list_runtime_events_after(started.session_id.clone(), 0)
+            .await?
+            .last()
+            .map_or(1, |event| event.sequence_no + 1);
+        let now = time::OffsetDateTime::now_utc();
+        let current = ModelMessage::user("x".repeat(5_272 * 4));
+        let messages = vec![ModelMessage::assistant("old"), current.clone()];
+        let task = TaskRecord {
+            task_id: TaskId(uuid::Uuid::new_v4()),
+            session_id,
+            turn_id: uuid::Uuid::new_v4().to_string(),
+            workspace_id: session.workspace_id.clone(),
+            input_text: current.content.clone(),
+            lifecycle_state: TaskLifecycleState::Executing,
+            created_at: now,
+            updated_at: now,
+        };
+        let turn = runtime.turn_cancellations.register(
+            TurnKey {
+                session_id: started.session_id.clone(),
+                turn_id: task.turn_id.clone(),
+            },
+            task.task_id.0.to_string(),
+        )?;
+        let input = ModelCompletionRetryInput {
+            active_turn: super::ActiveTurn::Prompt,
+            skill_resolution: None,
+            turn_context: turn.clone(),
+            session,
+            executing_task: task,
+            context_planning_seed: make_seed(&messages, ContextPlanningRuntimeMode::Planned, true),
+            messages,
+            metadata: runtime.chat_model().capability_metadata(),
+            tools: vec![],
+            context_evidence_base: Default::default(),
+        };
+        let result = ModelCompletionReliabilityService::execute(
+            runtime,
+            input,
+            &mut Vec::new(),
+            &mut sequence,
+        )
+        .await;
+        runtime.turn_cancellations.abandon(&turn);
+        let accepted = result?;
+        let requests = app.captured_requests_for_test();
+        assert_eq!(requests.len(), 1);
+        assert!(requests[0].messages == [current]);
+        let events = app
+            .session()
+            .list_runtime_events_after(started.session_id, 0)
+            .await?;
+        let mut guards = events
+            .iter()
+            .filter(|e| e.event_kind == "ContextFinalGuardEvaluated");
+        let guard: zen_agent_domain::ContextFinalGuardEvaluatedPayload =
+            serde_json::from_str(&guards.next().unwrap().payload_json)?;
+        assert!(guards.next().is_none());
+        assert_eq!(guard.attempt_id, accepted.identity.attempt_id);
+        assert!(guard.provider_call_allowed);
+        assert_eq!(
+            (guard.estimated_input_units, guard.hard_input_limit_units),
+            (5_401, 5_401)
+        );
+        Ok(())
     }
 
     #[tokio::test]
@@ -1013,6 +1179,20 @@ mod t5_context_orchestration_tests {
         assert_eq!(attempt.guard_decision.remaining_reducible_stage_count, 2);
         assert_eq!(attempt.guard_decision.degraded_stage_count, 1);
         assert_eq!(attempt.estimate.total_input_units, 5_399);
+        let plan = attempt.shadow_trace.plan.as_ref().unwrap();
+        let dropped = plan
+            .decisions
+            .iter()
+            .filter(|d| d.kind == zen_agent_domain::ContextDecisionKind::Dropped)
+            .map(|d| &d.candidate_id)
+            .collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(plan.selected.len(), 2);
+        assert_eq!(
+            dropped.len(),
+            2,
+            "both rounds must report their discarded history"
+        );
+        assert_eq!(attempt.shadow_trace.decision_count, 4);
         attempt
             .rebind_route(&seed, &route, Some(2_048), calibration)
             .unwrap();
@@ -1095,23 +1275,14 @@ mod t5_context_orchestration_tests {
         )
         .unwrap();
         let mut retries = LocalReplans::default();
-        assert_eq!(
-            retries.tighten(&mut candidates, &plan, guard, &[true; 2]),
-            Some(1)
-        );
-        assert_eq!(
-            retries.tighten(&mut candidates, &plan, guard, &[true; 2]),
-            None
-        );
+        assert_eq!(retries.tighten(&mut candidates, &plan, guard), Some(1));
+        assert_eq!(retries.tighten(&mut candidates, &plan, guard), None);
         assert_eq!(retries.passes, 1);
         let mut retries = LocalReplans::default();
         for (excess, expected) in [(3, Some(1)), (2, Some(1)), (1, None)] {
             let mut improving = guard;
             improving.estimated_input_units = guard.hard_input_limit_units + excess;
-            assert_eq!(
-                retries.tighten(&mut candidates, &plan, improving, &[true; 2]),
-                expected
-            );
+            assert_eq!(retries.tighten(&mut candidates, &plan, improving), expected);
         }
         assert_eq!(1 + retries.passes, 3);
     }
@@ -1394,27 +1565,30 @@ mod t5_context_orchestration_tests {
             ModelMessage::assistant("previous answer"),
             ModelMessage::user("current prompt"),
         ];
-        let mode = ContextPlanningRuntimeMode::Legacy;
-        let attempt = prepare_provider_attempt(
-            ProviderAttemptPreparationInput {
-                active_turn: super::ActiveTurn::Prompt,
-                research_prompt: None,
-                seed: &make_seed(&messages, mode, false),
-                legacy_messages: &messages,
-                canonical_tools: &[test_tool()],
-                route: &test_route(8_000),
-                output_limit: None,
-                tool_name_policy: EffectiveToolNamePolicy::ProviderSafeV1,
-                mode,
-                pipeline_enabled: false,
-                calibration: AttemptCalibration::Cold {
-                    reason: CalibrationRuntimeDecisionReason::MissingState,
+        let messages = messages.as_slice();
+        let prepare = |mode| async move {
+            prepare_provider_attempt(
+                ProviderAttemptPreparationInput {
+                    active_turn: super::ActiveTurn::Prompt,
+                    research_prompt: None,
+                    seed: &make_seed(messages, mode, false),
+                    legacy_messages: messages,
+                    canonical_tools: &[test_tool()],
+                    route: &test_route(8_000),
+                    output_limit: None,
+                    tool_name_policy: EffectiveToolNamePolicy::ProviderSafeV1,
+                    mode,
+                    pipeline_enabled: false,
+                    calibration: AttemptCalibration::Cold {
+                        reason: CalibrationRuntimeDecisionReason::MissingState,
+                    },
                 },
-            },
-            &AppliedSubmitPromptReduction::default(),
-        )
-        .await
-        .expect("safe provider history");
+                &AppliedSubmitPromptReduction::default(),
+            )
+            .await
+            .expect("safe provider history")
+        };
+        let attempt = prepare(ContextPlanningRuntimeMode::Legacy).await;
         let visible: Vec<_> = attempt
             .request
             .messages
@@ -1427,6 +1601,22 @@ mod t5_context_orchestration_tests {
         assert_eq!(visible[2].tool_call_id.as_deref(), Some("kept"));
         assert_eq!(visible[3].content, "previous answer");
         assert_eq!(visible[4].content, "current prompt");
+
+        let planned = prepare(ContextPlanningRuntimeMode::Planned).await;
+        let trace = &planned.shadow_trace;
+        assert_eq!(
+            trace.remeasurement.as_ref().unwrap().estimate,
+            planned.estimate
+        );
+        let plan = trace.plan.as_ref().unwrap();
+        assert_eq!(trace.selected_candidate_count as usize, plan.selected.len());
+        assert_eq!(
+            plan.selected
+                .iter()
+                .filter(|item| item.candidate_id.as_str().starts_with("message:"))
+                .count(),
+            visible.len()
+        );
     }
 
     #[tokio::test]
@@ -1672,7 +1862,9 @@ mod t5_context_orchestration_tests {
             .next()
             .expect("code before mode match");
         assert!(
-            !before_mode_match.contains("plan_context("),
+            !before_mode_match.contains("plan_context(")
+                && !before_mode_match.contains("plan_context_with_estimator(")
+                && !before_mode_match.contains("plan_render_and_trace("),
             "Legacy mode must not pay for unconditional plan_context before mode dispatch"
         );
     }

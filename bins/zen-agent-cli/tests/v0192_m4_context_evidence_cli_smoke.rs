@@ -223,7 +223,12 @@ fn human_output_uses_unknown_and_omits_fake_context_stage_values() {
     reduction.apply_mode.clear();
     reduction.final_guard_evaluation = "evaluated".to_owned();
     reduction.effective_units_after = 5402;
-    assert!(zen_agent_cli::format_diagnostics(&snapshot).contains("units=unknown/5402"));
+    let budget = evidence.budget.as_mut().unwrap();
+    budget.final_guard_evaluation = "evaluated".to_owned();
+    budget.effective_estimated_input_units = 200;
+    let rendered = zen_agent_cli::format_diagnostics(&snapshot);
+    assert!(rendered.contains("units=unknown/5402"));
+    assert!(rendered.contains("effective_input=200 hard_limit=unknown"));
 }
 
 #[test]

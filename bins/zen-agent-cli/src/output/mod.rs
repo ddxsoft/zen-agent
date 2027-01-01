@@ -850,7 +850,8 @@ fn append_context_evidence_v2(
             "  budget: pressure={} effective_input={} hard_limit={} guard={}{}",
             evidence_label_or(&section.pressure_state, "unknown"),
             context_unit_label(section.effective_estimated_input_units, evaluated),
-            context_unit_label(section.hard_input_limit_units, evaluated),
+            // Every valid envelope has a strictly positive hard limit.
+            context_unit_label(section.hard_input_limit_units, false),
             format_context_guard(
                 &section.final_guard_evaluation,
                 section.final_guard_state.as_deref(),
