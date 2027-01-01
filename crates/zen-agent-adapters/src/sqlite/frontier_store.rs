@@ -1,9 +1,9 @@
-use anyhow::Result;
+use anyhow::{Context, Result};
 use std::sync::atomic::Ordering;
 use zen_agent_domain::{
-    CompactionCheckpointRecord, CompressionLayer, FrontierStoreBreakerRecord,
-    FrontierStoreBreakerState, FrontierStoreFailureEvidence, FrontierStoreFailureKind,
-    SessionContextProjectionId, SessionId,
+    CompactionCheckpointRecord, CompressionLayer, FrontierProjectionPayloadV1,
+    FrontierStoreBreakerRecord, FrontierStoreBreakerState, FrontierStoreFailureEvidence,
+    FrontierStoreFailureKind, SessionContextProjectionId, SessionId,
 };
 use zen_agent_ports::{
     ExpectedFrontier, FrontierCommitCommand, FrontierCommitOutcome, FrontierCommitRejectionReason,
@@ -31,6 +31,7 @@ pub enum SqliteFrontierFaultPoint {
 #[derive(Debug)]
 struct StoredFrontier {
     token: SessionProjectionRowToken,
+    record: zen_agent_domain::SessionContextProjectionRecord,
     source_first_sequence_no: i64,
     source_last_sequence_no: i64,
     source_event_count: usize,
@@ -64,6 +65,36 @@ impl SqliteRuntimeStateStore {
             transaction.rollback().await?;
             return Ok(FrontierCommitOutcome::Conflict {
                 current: current.map(|value| value.token),
+            });
+        }
+        let workspace = sqlx::query_scalar::<_, String>(
+            "SELECT workspace_id FROM sessions WHERE session_id = ?1",
+        )
+        .bind(candidate.session_id.0.to_string())
+        .fetch_optional(&mut *transaction)
+        .await?;
+        if workspace.as_ref() != Some(&candidate.workspace_id) {
+            transaction.rollback().await?;
+            return Ok(FrontierCommitOutcome::Rejected {
+                reason: FrontierCommitRejectionReason::IdentityMismatch,
+            });
+        }
+        if let Some(stored) = &current {
+            let record = &stored.record;
+            if record.compression_reason == "deterministic_frontier_v1" {
+                let checkpoint = load_checkpoint(&mut transaction, &record.projection_id)
+                    .await?
+                    .ok_or_else(|| anyhow::anyhow!("missing frontier checkpoint"))?;
+                FrontierProjectionPayloadV1::validate_checkpoint(record, &checkpoint)?;
+            }
+        }
+        if load_checkpoint(&mut transaction, &candidate.projection_id)
+            .await?
+            .is_some()
+        {
+            transaction.rollback().await?;
+            return Ok(FrontierCommitOutcome::Rejected {
+                reason: FrontierCommitRejectionReason::ProjectionLinkageMismatch,
             });
         }
         if let Err(reason) = validate_coverage(&command, current.as_ref()) {
@@ -216,30 +247,7 @@ impl SqliteRuntimeStateStore {
         &self,
         projection_id: &SessionContextProjectionId,
     ) -> Result<Option<CompactionCheckpointRecord>> {
-        let rows = sqlx::query(
-            r#"
-            SELECT checkpoint_id, session_id, layer, trigger_reason,
-                   source_sequence_start, source_sequence_end,
-                   input_bytes, output_bytes, input_units, output_units,
-                   retention_policy, dropped_policy, source_projection_id,
-                   retry_attempt_id, created_at
-            FROM compaction_checkpoints
-            WHERE source_projection_id = ?1
-              AND layer = 'prompt_replay'
-              AND trigger_reason = 'deterministic_frontier_v1'
-            LIMIT 2
-            "#,
-        )
-        .bind(projection_id.0.to_string())
-        .fetch_all(&self.pool)
-        .await?;
-        match rows.len() {
-            0 => Ok(None),
-            1 => Ok(Some(map_compaction_checkpoint_row(
-                rows.into_iter().next().expect("one checkpoint row"),
-            )?)),
-            _ => anyhow::bail!("multiple deterministic frontier checkpoints for projection"),
-        }
+        load_checkpoint(&mut *self.pool.acquire().await?, projection_id).await
     }
 
     pub(crate) async fn load_frontier_store_breaker(
@@ -400,11 +408,7 @@ fn validate_frontier_commit_command(
     {
         return Err(FrontierCommitRejectionReason::InvalidCheckpointKind);
     }
-    if checkpoint.evidence.session_id != candidate.session_id
-        || checkpoint.evidence.source_sequence_end != candidate.through_sequence_no
-        || checkpoint.evidence.source_projection_id.as_deref()
-            != Some(candidate.projection_id.0.to_string().as_str())
-    {
+    if FrontierProjectionPayloadV1::validate_checkpoint(candidate, checkpoint).is_err() {
         return Err(FrontierCommitRejectionReason::ProjectionLinkageMismatch);
     }
     Ok(())
@@ -537,30 +541,24 @@ async fn load_stored_frontier(
     transaction: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     session_id: &SessionId,
 ) -> Result<Option<StoredFrontier>> {
-    use sqlx::Row;
     let row = sqlx::query(
         r#"SELECT projection_id, session_id, workspace_id, through_sequence_no,
                   source_first_sequence_no, source_last_sequence_no,
-                  source_event_count, created_at
+                  source_event_count, compression_reason, compressed_transcript, payload_encoding, created_at, updated_at
            FROM session_context_projections WHERE session_id = ?1"#,
     )
     .bind(session_id.0.to_string())
     .fetch_optional(&mut **transaction)
     .await?;
     row.map(|row| {
+        let envelope = super::context_projection_store::map_projection_envelope_row(row)?;
         let stored = StoredFrontier {
-            token: SessionProjectionRowToken {
-                projection_id: SessionContextProjectionId(uuid::Uuid::parse_str(
-                    row.get::<&str, _>("projection_id"),
-                )?),
-                session_id: SessionId(uuid::Uuid::parse_str(row.get::<&str, _>("session_id"))?),
-                workspace_id: row.get("workspace_id"),
-                through_sequence_no: row.get("through_sequence_no"),
-            },
-            source_first_sequence_no: row.get("source_first_sequence_no"),
-            source_last_sequence_no: row.get("source_last_sequence_no"),
-            source_event_count: usize::try_from(row.get::<i64, _>("source_event_count"))?,
-            created_at: parse_timestamp(row.get::<&str, _>("created_at"))?,
+            token: envelope.token.clone(),
+            source_first_sequence_no: envelope.source_first_sequence_no,
+            source_last_sequence_no: envelope.source_last_sequence_no,
+            source_event_count: envelope.source_event_count,
+            created_at: envelope.created_at,
+            record: envelope.into(),
         };
         let count = stored
             .source_last_sequence_no
@@ -639,4 +637,52 @@ async fn insert_repair_evidence(
     .execute(&mut **transaction)
     .await?;
     Ok(())
+}
+
+async fn load_checkpoint(
+    connection: &mut sqlx::SqliteConnection,
+    projection_id: &SessionContextProjectionId,
+) -> Result<Option<CompactionCheckpointRecord>> {
+    let rows = sqlx::query(
+        r#"
+            SELECT checkpoint_id, session_id, layer, trigger_reason,
+                   source_sequence_start, source_sequence_end,
+                   input_bytes, output_bytes, input_units, output_units,
+                   retention_policy, dropped_policy, source_projection_id,
+                   retry_attempt_id, created_at
+            FROM compaction_checkpoints
+            WHERE source_projection_id = ?1
+              AND layer = 'prompt_replay'
+              AND trigger_reason = 'deterministic_frontier_v1'
+            LIMIT 2
+            "#,
+    )
+    .bind(projection_id.0.to_string())
+    .fetch_all(&mut *connection)
+    .await?;
+    match rows.len() {
+        0 => Ok(None),
+        1 => {
+            let checkpoint =
+                map_compaction_checkpoint_row(rows.into_iter().next().expect("one checkpoint row"))
+                    .context(zen_agent_ports::UnreadableSessionProjection)?;
+            let e = &checkpoint.evidence;
+            let prior = sqlx::query_scalar::<_, i64>(
+                "SELECT source_sequence_end FROM compaction_checkpoints
+                 WHERE session_id = ?1 AND layer = 'prompt_replay'
+                   AND trigger_reason = 'deterministic_frontier_v1'
+                   AND source_sequence_end < ?2
+                 ORDER BY source_sequence_end DESC LIMIT 1",
+            )
+            .bind(e.session_id.0.to_string())
+            .bind(e.source_sequence_end)
+            .fetch_optional(connection)
+            .await?;
+            if prior.is_some_and(|end| end != e.source_sequence_start - 1) {
+                anyhow::bail!(zen_agent_ports::UnreadableSessionProjection);
+            }
+            Ok(Some(checkpoint))
+        }
+        _ => anyhow::bail!(zen_agent_ports::UnreadableSessionProjection),
+    }
 }

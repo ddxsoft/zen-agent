@@ -1,4 +1,4 @@
-use anyhow::Result;
+use anyhow::{Context, Result};
 use zen_agent_domain::{FrontierProjectionPayloadV1, SessionContextProjectionRecord};
 use zen_agent_ports::{
     SessionProjectionPayloadEncoding, SessionProjectionRowEnvelope, SessionProjectionRowToken,
@@ -34,9 +34,19 @@ pub fn decode_replay_projection(
     envelope.validate_metadata()?;
     let source_first_sequence_no = envelope.source_first_sequence_no;
     let source_event_count = envelope.source_event_count;
-    let token = envelope.token;
+    let token = envelope.token.clone();
     match envelope.payload_encoding {
         SessionProjectionPayloadEncoding::LegacyTranscriptV0190 => {
+            anyhow::ensure!(
+                envelope.compression_reason != "deterministic_frontier_v1"
+                    && !envelope.encoded_payload.trim().is_empty()
+                    && usize::try_from(
+                        envelope.source_last_sequence_no - source_first_sequence_no + 1
+                    )
+                    .ok()
+                        == Some(source_event_count),
+                "invalid legacy projection"
+            );
             Ok(ReplayProjectionDecodeStatus::Decoded {
                 token,
                 payload: ReplayProjectionPayload::LegacyTranscript(envelope.encoded_payload),
@@ -45,16 +55,18 @@ pub fn decode_replay_projection(
             })
         }
         SessionProjectionPayloadEncoding::DeterministicFrontierJsonV1 => {
-            let payload = match decode_frontier_payload(
-                &envelope.encoded_payload,
-                source_first_sequence_no,
-                token.through_sequence_no,
-                source_event_count,
-            ) {
-                Ok(payload) => payload,
-                Err(reason_code) => {
-                    return Ok(ReplayProjectionDecodeStatus::Quarantined { token, reason_code });
-                }
+            let record = SessionContextProjectionRecord::from(envelope);
+            let Ok(payload) = FrontierProjectionPayloadV1::decode_record(&record) else {
+                let reason_code = if serde_json::from_str::<FrontierProjectionPayloadV1>(
+                    &record.compressed_transcript,
+                )
+                .is_err()
+                {
+                    "projection_payload_decode_failed"
+                } else {
+                    "projection_payload_validation_failed"
+                };
+                return Ok(ReplayProjectionDecodeStatus::Quarantined { token, reason_code });
             };
             Ok(ReplayProjectionDecodeStatus::Decoded {
                 token,
@@ -72,31 +84,21 @@ pub fn projection_is_readable(record: &SessionContextProjectionRecord, high_wate
     record.through_sequence_no <= high_water
         && record.validate().is_ok()
         && (record.compression_reason != "deterministic_frontier_v1"
-            || decode_frontier_payload(
-                &record.compressed_transcript,
-                record.source_first_sequence_no,
-                record.through_sequence_no,
-                record.source_event_count,
-            )
-            .is_ok())
+            || FrontierProjectionPayloadV1::decode_record(record).is_ok())
 }
 
-fn decode_frontier_payload(
-    encoded: &str,
-    first: i64,
-    last: i64,
-    count: usize,
-) -> Result<FrontierProjectionPayloadV1, &'static str> {
-    let payload = serde_json::from_str::<FrontierProjectionPayloadV1>(encoded)
-        .map_err(|_| "projection_payload_decode_failed")?;
-    if payload.validate().is_err()
-        || payload.source_first_sequence_no != first
-        || payload.source_last_sequence_no != last
-        || payload.source_event_count != count
-    {
-        return Err("projection_payload_validation_failed");
-    }
-    Ok(payload)
+pub async fn linked_frontier_checkpoint<P: zen_agent_ports::ContextProjectionStorePort + ?Sized>(
+    store: &P,
+    record: &SessionContextProjectionRecord,
+) -> Result<zen_agent_domain::CompactionCheckpointRecord> {
+    use zen_agent_ports::UnreadableSessionProjection;
+    let checkpoint = store
+        .get_frontier_checkpoint_by_projection_id(&record.projection_id)
+        .await?
+        .context(UnreadableSessionProjection)?;
+    FrontierProjectionPayloadV1::validate_checkpoint(record, &checkpoint)
+        .context(UnreadableSessionProjection)?;
+    Ok(checkpoint)
 }
 
 #[cfg(test)]
@@ -128,7 +130,13 @@ mod tests {
             source_first_sequence_no: 1,
             source_last_sequence_no: 8,
             source_event_count: 8,
-            compression_reason: "threshold_exceeded".to_owned(),
+            compression_reason: match encoding {
+                SessionProjectionPayloadEncoding::LegacyTranscriptV0190 => "threshold_exceeded",
+                SessionProjectionPayloadEncoding::DeterministicFrontierJsonV1 => {
+                    "deterministic_frontier_v1"
+                }
+            }
+            .to_owned(),
             payload_encoding: encoding,
             encoded_payload: payload.to_owned(),
             created_at: OffsetDateTime::UNIX_EPOCH,

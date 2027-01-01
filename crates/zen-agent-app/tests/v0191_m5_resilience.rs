@@ -254,6 +254,20 @@ mod resilience_fixture {
         identity: u128,
     ) -> FrontierCommitCommand {
         let projection_id = SessionContextProjectionId(Uuid::from_u128(identity));
+        let mut summary = zen_agent_domain::DeterministicFoldSummaryV1::empty();
+        summary.goal.push(zen_agent_domain::FrontierFact {
+            stable_key: "goal".into(),
+            value: "progress".into(),
+            source_range: zen_agent_domain::SourceSequenceRange::new(1, frontier).unwrap(),
+        });
+        let encoded = serde_json::to_string(&zen_agent_domain::FrontierProjectionPayloadV1 {
+            schema_version: 1,
+            source_first_sequence_no: 1,
+            source_last_sequence_no: frontier,
+            source_event_count: frontier as usize,
+            summary,
+        })
+        .unwrap();
         FrontierCommitCommand {
             expected,
             candidate_projection: SessionContextProjectionRecord {
@@ -265,7 +279,7 @@ mod resilience_fixture {
                 source_last_sequence_no: frontier,
                 source_event_count: frontier as usize,
                 compression_reason: "deterministic_frontier_v1".to_owned(),
-                compressed_transcript: format!("{{\"frontier\":{frontier}}}"),
+                compressed_transcript: encoded.clone(),
                 created_at: fixed_time(frontier),
                 updated_at: fixed_time(frontier),
             },
@@ -277,10 +291,10 @@ mod resilience_fixture {
                     trigger_reason: "deterministic_frontier_v1".to_owned(),
                     source_sequence_start: delta_start,
                     source_sequence_end: frontier,
-                    input_bytes: 100,
-                    output_bytes: 50,
-                    input_units: 25,
-                    output_units: 10,
+                    input_bytes: 4096,
+                    output_bytes: encoded.len(),
+                    input_units: 1024,
+                    output_units: encoded.len().div_ceil(4),
                     retention_policy: "frontier_summary_v1".to_owned(),
                     dropped_policy: "folded_contiguous_prefix".to_owned(),
                     created_at: fixed_time(frontier),

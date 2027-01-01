@@ -241,6 +241,95 @@ async fn corrupt_current_coverage_is_degraded_without_any_write() -> Result<()> 
     Ok(())
 }
 
+#[tokio::test]
+async fn invalid_fold_never_advances_checkpoint() -> Result<()> {
+    let (a, url) = seeded_store("invalid-fold").await?;
+    let b = SqliteRuntimeStateStore::connect(&url).await?;
+    let session = fixed_session_id();
+    let absent = ExpectedFrontier::Absent {
+        session_id: session.clone(),
+        workspace_id: "workspace-m3".into(),
+    };
+    let present = |p: &SessionContextProjectionRecord| ExpectedFrontier::Present {
+        session_id: session.clone(),
+        workspace_id: p.workspace_id.clone(),
+        projection_id: p.projection_id.clone(),
+        through_sequence_no: p.through_sequence_no,
+    };
+    a.compare_and_advance_session_frontier(command(absent, 1, 2, 70))
+        .await?;
+    let old = a.get_latest_session_projection(&session).await?.unwrap();
+    assert_eq!(
+        b.get_latest_session_projection(&session).await?,
+        Some(old.clone())
+    );
+    let winner = command(present(&old), 3, 4, 71);
+    let winning_projection = winner.candidate_projection.clone();
+    let winning_checkpoint = winner.candidate_checkpoint.clone();
+    assert!(matches!(
+        a.compare_and_advance_session_frontier(winner).await?,
+        FrontierCommitOutcome::Advanced { .. }
+    ));
+    assert!(matches!(
+        b.compare_and_advance_session_frontier(command(present(&old), 3, 6, 72))
+            .await?,
+        FrontierCommitOutcome::Conflict { .. }
+    ));
+    let next = command(present(&winning_projection), 5, 6, 73);
+    b.set_frontier_fault_for_test(SqliteFrontierFaultPoint::AfterCheckpointInsert);
+    assert!(b
+        .compare_and_advance_session_frontier(next.clone())
+        .await
+        .is_err());
+    b.set_frontier_fault_for_test(SqliteFrontierFaultPoint::None);
+    for body in ["legacy transcript", "{broken", "{}"] {
+        let mut invalid = next.clone();
+        invalid.candidate_projection.compressed_transcript = body.into();
+        invalid.candidate_checkpoint.evidence.output_bytes = body.len();
+        assert!(matches!(
+            b.compare_and_advance_session_frontier(invalid).await?,
+            FrontierCommitOutcome::Rejected { .. }
+        ));
+    }
+    let mut invalid = next.clone();
+    invalid.candidate_checkpoint.evidence.output_bytes += 1;
+    assert!(matches!(
+        b.compare_and_advance_session_frontier(invalid).await?,
+        FrontierCommitOutcome::Rejected { .. }
+    ));
+    drop(a);
+    drop(b);
+    let reopened = SqliteRuntimeStateStore::connect(&url).await?;
+    let reopened_projection = reopened
+        .get_latest_session_projection(&session)
+        .await?
+        .unwrap();
+    let reopened_checkpoint = reopened
+        .get_frontier_checkpoint_by_projection_id(&winning_projection.projection_id)
+        .await?
+        .unwrap();
+    assert_eq!(reopened_projection, winning_projection);
+    assert_eq!(reopened_checkpoint, winning_checkpoint);
+    assert_eq!(projection_and_checkpoint_counts(&url).await?, (1, 2));
+    let pool = sqlx::SqlitePool::connect(&url).await?;
+    sqlx::query(
+        "UPDATE compaction_checkpoints SET source_sequence_start = 4 WHERE source_sequence_end = 4",
+    )
+    .execute(&pool)
+    .await?;
+    assert!(reopened
+        .compare_and_advance_session_frontier(next.clone())
+        .await
+        .is_err());
+    sqlx::query("UPDATE compaction_checkpoints SET source_sequence_start = 3, output_bytes = output_bytes + 1 WHERE source_sequence_end = 4").execute(&pool).await?;
+    assert!(reopened
+        .compare_and_advance_session_frontier(next)
+        .await
+        .is_err());
+    assert_eq!(projection_and_checkpoint_counts(&url).await?, (1, 2));
+    Ok(())
+}
+
 async fn seeded_store(name: &str) -> Result<(SqliteRuntimeStateStore, String)> {
     let db_url = temp_sqlite_database_url(name);
     let store = SqliteRuntimeStateStore::connect(&db_url).await?;
@@ -271,6 +360,20 @@ fn command(
     identity: u128,
 ) -> FrontierCommitCommand {
     let projection_id = SessionContextProjectionId(Uuid::from_u128(identity));
+    let mut summary = zen_agent_domain::DeterministicFoldSummaryV1::empty();
+    summary.goal.push(zen_agent_domain::FrontierFact {
+        stable_key: "goal".into(),
+        value: "progress".into(),
+        source_range: zen_agent_domain::SourceSequenceRange::new(1, frontier).unwrap(),
+    });
+    let encoded = serde_json::to_string(&zen_agent_domain::FrontierProjectionPayloadV1 {
+        schema_version: 1,
+        source_first_sequence_no: 1,
+        source_last_sequence_no: frontier,
+        source_event_count: frontier as usize,
+        summary,
+    })
+    .unwrap();
     FrontierCommitCommand {
         expected,
         candidate_projection: SessionContextProjectionRecord {
@@ -282,7 +385,7 @@ fn command(
             source_last_sequence_no: frontier,
             source_event_count: frontier as usize,
             compression_reason: "deterministic_frontier_v1".to_owned(),
-            compressed_transcript: format!("{{\"frontier\":{frontier}}}"),
+            compressed_transcript: encoded.clone(),
             created_at: fixed_time(frontier),
             updated_at: fixed_time(frontier),
         },
@@ -294,10 +397,10 @@ fn command(
                 trigger_reason: "deterministic_frontier_v1".to_owned(),
                 source_sequence_start: delta_start,
                 source_sequence_end: frontier,
-                input_bytes: 100,
-                output_bytes: 50,
-                input_units: 25,
-                output_units: 10,
+                input_bytes: 4096,
+                output_bytes: encoded.len(),
+                input_units: 1024,
+                output_units: encoded.len().div_ceil(4),
                 retention_policy: "retain_frontier".to_owned(),
                 dropped_policy: "drop_folded_delta".to_owned(),
                 created_at: fixed_time(frontier),
@@ -369,4 +472,97 @@ fn temp_sqlite_database_url(name: &str) -> String {
 }
 fn sqlite_url_from_path(path: PathBuf) -> String {
     format!("sqlite://{}", path.to_string_lossy().replace('\\', "/"))
+}
+
+#[tokio::test]
+async fn previous_v1_constraints_reload_but_same_length_substitutions_fail() -> Result<()> {
+    use sha2::{Digest, Sha256};
+    use zen_agent_domain::{FrontierFact, FrontierProjectionPayloadV1, SourceSequenceRange};
+    let (store, url) = seeded_store("older-v1").await?;
+    let mut first = command(
+        ExpectedFrontier::Absent {
+            session_id: fixed_session_id(),
+            workspace_id: "workspace-m3".to_owned(),
+        },
+        1,
+        4,
+        89,
+    );
+    let mut payload: FrontierProjectionPayloadV1 =
+        serde_json::from_str(&first.candidate_projection.compressed_transcript)?;
+    let value = "prior rule";
+    payload.summary.constraints.push(FrontierFact {
+        stable_key: format!(
+            "quoted.constraints.userpromptsubmitted.{:x}",
+            Sha256::digest(value.as_bytes())
+        ),
+        value: value.into(),
+        source_range: SourceSequenceRange::new(2, 2)?,
+    });
+    let body = serde_json::to_string(&payload)?;
+    first.candidate_checkpoint.evidence.output_bytes = body.len();
+    first.candidate_checkpoint.evidence.output_units = body.len().div_ceil(4);
+    first.candidate_projection.compressed_transcript = body;
+    assert!(matches!(
+        store.compare_and_advance_session_frontier(first).await?,
+        FrontierCommitOutcome::Advanced { .. }
+    ));
+    drop(store);
+    let store = SqliteRuntimeStateStore::connect(&url).await?;
+    let mut row = store
+        .get_latest_session_projection(&fixed_session_id())
+        .await?
+        .unwrap();
+    let checkpoint = store
+        .get_frontier_checkpoint_by_projection_id(&row.projection_id)
+        .await?
+        .unwrap();
+    FrontierProjectionPayloadV1::validate_checkpoint(&row, &checkpoint)?;
+    assert!(FrontierProjectionPayloadV1::decode_record(&row)? == payload);
+    row.compressed_transcript = row.compressed_transcript.replace(value, "other rule");
+    assert!(FrontierProjectionPayloadV1::decode_record(&row).is_err());
+    Ok(())
+}
+
+#[tokio::test]
+async fn altered_semantic_index_cannot_pass_by_length_alone() -> Result<()> {
+    use zen_agent_domain::{FrontierFact, FrontierProjectionPayloadV1, SourceSequenceRange};
+    let (store, _) = seeded_store("altered-index").await?;
+    let mut first = command(
+        ExpectedFrontier::Absent {
+            session_id: fixed_session_id(),
+            workspace_id: "workspace-m3".to_owned(),
+        },
+        1,
+        4,
+        96,
+    );
+    let mut payload: FrontierProjectionPayloadV1 =
+        serde_json::from_str(&first.candidate_projection.compressed_transcript)?;
+    payload.summary.goal[0].stable_key = "shareable.goal.primary".into();
+    payload.summary.durable_references.push(FrontierFact {
+        stable_key: "semantic_fold_summary.v1".into(),
+        value: "References [fact:shareable.goal.primary]".into(),
+        source_range: SourceSequenceRange::new(1, 4)?,
+    });
+    let body = serde_json::to_string(&payload)?;
+    first.candidate_checkpoint.evidence.output_bytes = body.len();
+    first.candidate_checkpoint.evidence.output_units = body.len().div_ceil(4);
+    for invalid in [
+        body.replace("References", "Fake prose"),
+        body.replace("primary]", "unknown]"),
+    ] {
+        let mut changed = first.clone();
+        changed.candidate_projection.compressed_transcript = invalid;
+        assert!(matches!(
+            store.compare_and_advance_session_frontier(changed).await?,
+            FrontierCommitOutcome::Rejected { .. }
+        ));
+    }
+    first.candidate_projection.compressed_transcript = body;
+    assert!(matches!(
+        store.compare_and_advance_session_frontier(first).await?,
+        FrontierCommitOutcome::Advanced { .. }
+    ));
+    Ok(())
 }

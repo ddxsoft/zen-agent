@@ -18,6 +18,22 @@ use zen_agent_ports::{
     WorkspaceFrontierRuntimePolicyStorePort,
 };
 
+use crate::session::{
+    cancellation::TurnExecutionContext,
+    context_planning::{
+        candidate::ContextPlanningSeed,
+        preparation::{
+            prepare_with_replans, LocalReplans, PreparedProviderAttempt,
+            ProviderAttemptPreparationInput, ProviderAttemptReductionPort,
+        },
+    },
+    workflow::{
+        frontier::{fold_frontier_summary, project_semantic_fact_seeds, FrontierFoldInput},
+        replay_projection::{decode_replay_projection, linked_frontier_checkpoint},
+    },
+};
+use zen_agent_domain::{FrontierPlanDecision, ModelMessage, ModelMessageRole};
+
 use super::composition::{RuntimeArchitecture, RuntimeOptions};
 use crate::session::{
     context_planning::estimator::{CharFallbackContextUnitEstimator, ContextUnitEstimator},
@@ -99,17 +115,178 @@ pub(crate) async fn resolve_frontier_runtime_policy(
     })
 }
 
-struct NoConflictRecompute;
+pub(crate) struct FrontierGuard<'a> {
+    pub input: ProviderAttemptPreparationInput<'a>,
+    pub reduction: &'a dyn ProviderAttemptReductionPort,
+    pub replans: &'a mut LocalReplans,
+    pub turn: &'a TurnExecutionContext,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct FrontierDispatch {
+    pub messages: Vec<ModelMessage>,
+    pub seed: ContextPlanningSeed,
+}
+
+pub(crate) struct ReadyFrontier {
+    pub dispatch: FrontierDispatch,
+    pub prepared: PreparedProviderAttempt,
+}
+
+impl FrontierGuard<'_> {
+    pub async fn prepare(
+        &mut self,
+        pending: &PendingFrontier,
+        proposal: &[ModelMessage],
+    ) -> Result<Option<ReadyFrontier>> {
+        let mut messages = self.input.legacy_messages.to_vec();
+        let mut seed = self.input.seed.clone();
+        pending.apply(proposal, &mut messages, &mut seed)?;
+        let prepared = Box::pin(prepare_with_replans(
+            ProviderAttemptPreparationInput {
+                seed: &seed,
+                legacy_messages: &messages,
+                ..self.input
+            },
+            self.reduction,
+            self.replans,
+        ))
+        .await?;
+        if prepared.guard_decision.state != zen_agent_domain::FinalGuardState::Safe
+            || !pending.preserves_tail(proposal, &prepared.request, &prepared.tool_name_projection)
+        {
+            return Ok(None);
+        }
+        Ok(Some(ReadyFrontier {
+            dispatch: FrontierDispatch { messages, seed },
+            prepared,
+        }))
+    }
+}
+
+struct ConflictRecompute<'a, 'b> {
+    pending: &'a PendingFrontier,
+    store: &'a dyn ContextProjectionStorePort,
+    guard: &'a mut FrontierGuard<'b>,
+    candidates: &'a mut FrontierCandidateRegistry,
+    ready: Option<ReadyFrontier>,
+    range: SourceSequenceRange,
+    winner_only: bool,
+    blocked: Option<anyhow::Error>,
+}
 
 #[async_trait]
-impl FrontierConflictRecomputeStep for NoConflictRecompute {
+impl FrontierConflictRecomputeStep for ConflictRecompute<'_, '_> {
     async fn reload_and_recompute(
         &mut self,
-        _current: Option<SessionProjectionRowToken>,
-        _load_context: &mut ReplayInvocationLoadContext,
-        _recompute_ordinal: u8,
+        current: Option<SessionProjectionRowToken>,
+        _: &mut ReplayInvocationLoadContext,
+        _: u8,
     ) -> Result<Option<FrontierCommitAttempt>> {
-        Ok(None)
+        self.ready = None;
+        let Some(current) = current else {
+            return Ok(None);
+        };
+        let (session, workspace) = self.pending.base.session_workspace();
+        if current.session_id != *session
+            || current.workspace_id != workspace
+            || current.through_sequence_no < self.range.start
+            || current.through_sequence_no > self.range.end
+        {
+            return Ok(None);
+        }
+        let Some(row) = self
+            .store
+            .get_latest_session_projection_row_envelope(session)
+            .await?
+            .filter(|r| r.token == current)
+        else {
+            return Ok(None);
+        };
+        let record = zen_agent_domain::SessionContextProjectionRecord::from(row.clone());
+        let status = decode_replay_projection(Some(row))?;
+        let ReplayProjectionDecodeStatus::Decoded {
+            payload: ReplayProjectionPayload::DeterministicFrontierJson(ref winner),
+            ..
+        } = status
+        else {
+            return Ok(None);
+        };
+        let checkpoint = linked_frontier_checkpoint(self.store, &record).await?;
+        // Only the already loaded, authorized interval may participate. A
+        // competing writer must have preserved the same protected prefix.
+        let prefix =
+            SourceSequenceRange::new(self.pending.range.start, current.through_sequence_no)?;
+        let expected = fold_frontier_summary(FrontierFoldInput {
+            base_identity: self.pending.base.clone(),
+            base: self.pending.projection.clone(),
+            selected_range: prefix,
+            selected_event_count: usize::try_from(prefix.end - prefix.start + 1)?,
+            facts: project_semantic_fact_seeds(&self.pending.events, prefix)?,
+            policy: FrontierPlanningPolicy::v0191_default(),
+        });
+        let Ok(expected) = expected else {
+            return Ok(None);
+        };
+        if winner.source_first_sequence_no != expected.payload.source_first_sequence_no
+            || winner.summary.protected_facts() != expected.payload.summary.protected_facts()
+        {
+            return Ok(None);
+        }
+        let mut proposed = self
+            .pending
+            .choices
+            .last()
+            .expect("deterministic choice")
+            .proposed
+            .clone();
+        let mut next = None;
+        if prefix.end == self.range.end {
+            // Another writer covered the whole frozen target. Reuse its actual
+            // bytes after the same guard; there is no remaining CAS to issue.
+            proposed[1].content = format!(
+                "ZEN_AGENT_DETERMINISTIC_FRONTIER_V1\n{}",
+                record.compressed_transcript
+            );
+            self.range.start = checkpoint.evidence.source_sequence_start;
+        } else {
+            let Some(choice) = self.pending.suffix_choice(&status)? else {
+                return Ok(None);
+            };
+            proposed = choice.proposed;
+            self.range.start = choice
+                .attempt
+                .command
+                .candidate_checkpoint
+                .evidence
+                .source_sequence_start;
+            next = Some(choice.attempt);
+        }
+        match Box::pin(self.guard.prepare(self.pending, &proposed)).await {
+            Ok(Some(ready)) => self.ready = Some(ready),
+            Ok(None) => return Ok(None),
+            Err(error) => {
+                self.blocked = Some(error);
+                return Ok(None);
+            }
+        }
+        if let Err(error) = self.guard.turn.checkpoint() {
+            self.blocked = Some(error);
+            return Ok(None);
+        }
+        self.winner_only = next.is_none();
+        if let Some(attempt) = &next {
+            self.candidates.register(
+                ValidatedFrontierCandidate {
+                    attempt: attempt.clone(),
+                    messages: proposed,
+                    durable_range: self.range,
+                    protected_digest: "planner_validated_protected_content_v1".to_owned(),
+                },
+                &self.pending.protected,
+            )?;
+        }
+        Ok(next)
     }
 }
 
@@ -246,32 +423,15 @@ pub(crate) async fn apply_frontier_rollout_to_messages(
     {
         return Ok(());
     }
-    let historical = &source[1..protected_start];
-    let estimator = CharFallbackContextUnitEstimator;
-    let estimated_units = estimator
-        .estimate_request(
-            &ChatCompletionRequest {
-                messages: historical.to_vec(),
-                tools: Vec::new(),
-            },
-            0,
-        )
-        .total_input_units;
     let durable_range = SourceSequenceRange::new(expected_start, target)?;
-    let frames = vec![ReplayFrame {
-        coverage: ReplayFrameCoverage::durable_only(durable_range),
-        kind: ReplayFrameKind::CompletedTurn,
-        estimated_units,
-        protection: ReplayProtection::Foldable,
-        message_span: Some(MessageIndexSpan::new(1, protected_start)?),
-    }];
+    let frames = [historical_frame(&source, protected_start, durable_range)?];
     let before_request = ChatCompletionRequest {
         messages: source.clone(),
         tools: Vec::new(),
     };
     let plan = FrontierPlanInput {
-        base,
-        projection,
+        base: base.clone(),
+        projection: projection.clone(),
         frames: &frames,
         messages: &source,
         fact_seeds: &[],
@@ -301,19 +461,23 @@ pub(crate) async fn apply_frontier_rollout_to_messages(
         }
         return Ok(());
     };
-    let identity = FrontierMaterializationIdentity {
-        projection_id: SessionContextProjectionId(Uuid::new_v4()),
-        checkpoint_id: CompactionCheckpointId(Uuid::new_v4()),
-        observed_at: OffsetDateTime::now_utc(),
+    let identity = fresh_identity();
+    let candidate_source_range = deterministic.checkpoint_delta.source_range;
+    // Both alternatives describe one logical checkpoint. Check the persisted
+    // representation before the provider guard or any CAS.
+    let Ok(fallback) =
+        materialize_choice(deterministic.clone(), expected.clone(), identity.clone())
+    else {
+        return Ok(());
     };
-    let mut draft = deterministic.clone();
+    let mut choices = Vec::with_capacity(2);
     if resolved.effective_mode == FrontierRuntimeMode::Bounded {
         let rebuild = planned
             .rebuild
             .as_ref()
             .ok_or_else(|| anyhow!("semantic rebuild context missing for candidate"))?;
         let mut registry = SemanticAttemptRegistry::default();
-        let execution = execute_semantic_fold_with_owner(
+        let mut execution = execute_semantic_fold_with_owner(
             &semantic.config,
             semantic.renderer.as_deref(),
             store,
@@ -327,6 +491,19 @@ pub(crate) async fn apply_frontier_rollout_to_messages(
             semantic.token_owner,
         )
         .await?;
+        if execution.selected_draft != deterministic {
+            // E.g. reply receipts can coalesce into one key. Never persist a
+            // ranked index pointing at keys absent from the final payload.
+            match materialize_choice(execution.selected_draft.clone(), expected, identity) {
+                Ok(choice) => choices.push(choice),
+                Err(_) => {
+                    execution.selected_draft = deterministic;
+                    execution.attempt_state = SemanticFoldAttemptState::FellBack;
+                    execution.fallback_reason =
+                        Some(zen_agent_domain::SemanticFoldFallbackReason::CandidateInvalid);
+                }
+            }
+        }
         trace.semantic_fold_attempt_state = execution.attempt_state.as_str().to_owned();
         trace.semantic_fold_fallback_reason = execution
             .fallback_reason
@@ -336,36 +513,11 @@ pub(crate) async fn apply_frontier_rollout_to_messages(
             crate::session::context_evidence::semantic_fold_evaluation_from_execution_result(
                 &execution,
             );
-        draft = execution.selected_draft;
     } else {
         trace.semantic_fold_attempt_state =
             SemanticFoldAttemptState::NotEvaluated.as_str().to_owned();
     }
-    let candidate_source_range = draft.checkpoint_delta.source_range;
-    // Only distinct candidates are prepared. They are mutually exclusive
-    // alternatives for one logical checkpoint and one store attempt.
-    let mut drafts = Vec::with_capacity(2);
-    if draft != deterministic {
-        drafts.push(draft);
-    }
-    drafts.push(deterministic);
-    let mut choices = Vec::with_capacity(drafts.len());
-    for draft in drafts {
-        let materialized = materialize_frontier_candidate(draft.clone(), identity.clone())?;
-        let attempt = FrontierCommitAttempt {
-            command: FrontierCommitCommand {
-                expected: expected.clone(),
-                candidate_projection: materialized.projection,
-                candidate_checkpoint: materialized.checkpoint,
-            },
-            attempt_id: FrontierStoreAttemptId(Uuid::new_v4()),
-            observed_at: identity.observed_at,
-        };
-        choices.push(FrontierChoice {
-            attempt,
-            proposed: draft.candidate_messages,
-        });
-    }
+    choices.push(fallback);
     let protected = messages[protected_start..].to_vec();
     if resolved.effective_mode == FrontierRuntimeMode::Shadow {
         trace.frontier_selection = "shadow".to_owned();
@@ -373,6 +525,16 @@ pub(crate) async fn apply_frontier_rollout_to_messages(
     }
     trace.pending_frontier = Some(std::sync::Arc::new(PendingFrontier {
         snapshot: prepared.snapshot,
+        base,
+        projection,
+        envelope,
+        context_policy: context_policy.clone(),
+        events: session_context
+            .replay_events
+            .iter()
+            .filter(|event| event.sequence_no <= target)
+            .cloned()
+            .collect(),
         choices,
         original: messages.clone(),
         previous,
@@ -383,23 +545,89 @@ pub(crate) async fn apply_frontier_rollout_to_messages(
     Ok(())
 }
 
+fn historical_frame(
+    source: &[ModelMessage],
+    protected_start: usize,
+    durable_range: SourceSequenceRange,
+) -> Result<ReplayFrame> {
+    let historical = &source[1..protected_start];
+    let estimator = CharFallbackContextUnitEstimator;
+    let estimated_units = estimator
+        .estimate_request(
+            &ChatCompletionRequest {
+                messages: historical.to_vec(),
+                tools: Vec::new(),
+            },
+            0,
+        )
+        .total_input_units;
+    Ok(ReplayFrame {
+        coverage: ReplayFrameCoverage::durable_only(durable_range),
+        kind: ReplayFrameKind::CompletedTurn,
+        estimated_units,
+        protection: ReplayProtection::Foldable,
+        message_span: Some(MessageIndexSpan::new(1, protected_start)?),
+    })
+}
+
+fn fresh_identity() -> FrontierMaterializationIdentity {
+    FrontierMaterializationIdentity {
+        projection_id: SessionContextProjectionId(Uuid::new_v4()),
+        checkpoint_id: CompactionCheckpointId(Uuid::new_v4()),
+        observed_at: OffsetDateTime::now_utc(),
+    }
+}
+
+fn materialize_choice(
+    draft: zen_agent_domain::FrontierCandidateDraft,
+    expected: ExpectedFrontier,
+    identity: FrontierMaterializationIdentity,
+) -> Result<FrontierChoice> {
+    let observed_at = identity.observed_at;
+    let materialized = materialize_frontier_candidate(draft.clone(), identity)?;
+    zen_agent_domain::FrontierProjectionPayloadV1::validate_checkpoint(
+        &materialized.projection,
+        &materialized.checkpoint,
+    )?;
+    let attempt = FrontierCommitAttempt {
+        command: FrontierCommitCommand {
+            expected,
+            candidate_projection: materialized.projection,
+            candidate_checkpoint: materialized.checkpoint,
+        },
+        attempt_id: FrontierStoreAttemptId(Uuid::new_v4()),
+        observed_at,
+    };
+    Ok(FrontierChoice {
+        attempt,
+        proposed: draft.candidate_messages,
+    })
+}
+
 /// Never serialize the invocation's messages or checkpoint into diagnostics.
 #[derive(PartialEq, Eq)]
 pub(crate) struct PendingFrontier {
     snapshot: zen_agent_domain::ReplayLoadSnapshot,
+    base: FrontierBaseIdentity,
+    projection: FrontierProjectionInput,
+    events: Vec<zen_agent_domain::RuntimeEventRecord>,
+    envelope: zen_agent_domain::ContextBudgetEnvelope,
+    context_policy: zen_agent_domain::ContextBudgetPolicy,
     pub(crate) choices: Vec<FrontierChoice>,
     original: Vec<zen_agent_domain::ModelMessage>,
     previous: Option<String>,
     protected: Vec<zen_agent_domain::ModelMessage>,
     range: SourceSequenceRange,
-    pub(crate) resolution:
-        std::sync::OnceLock<(Option<usize>, Option<zen_agent_domain::FrontierEvidence>)>,
+    pub(crate) resolution: std::sync::OnceLock<(
+        Option<FrontierDispatch>,
+        Option<zen_agent_domain::FrontierEvidence>,
+    )>,
 }
 
 #[derive(PartialEq, Eq)]
 pub(crate) struct FrontierChoice {
     attempt: FrontierCommitAttempt,
-    proposed: Vec<zen_agent_domain::ModelMessage>,
+    pub(crate) proposed: Vec<zen_agent_domain::ModelMessage>,
 }
 
 impl std::fmt::Debug for PendingFrontier {
@@ -409,9 +637,73 @@ impl std::fmt::Debug for PendingFrontier {
 }
 
 impl PendingFrontier {
-    pub(crate) fn apply(
+    fn suffix_choice(
         &self,
-        choice: &FrontierChoice,
+        status: &ReplayProjectionDecodeStatus,
+    ) -> Result<Option<FrontierChoice>> {
+        let (session, workspace) = self.base.session_workspace();
+        let (base, projection, start, expected) =
+            projection_inputs(status, session.clone(), workspace.to_owned())?;
+        let range = SourceSequenceRange::new(start, self.range.end)?;
+        // Find the first remaining complete turn in the frozen message list.
+        // Never infer a boundary inside an assistant/tool exchange.
+        let mut users = self.events.iter().filter(|e| {
+            e.sequence_no >= start
+                && e.sequence_no <= range.end
+                && e.event_kind == zen_agent_domain::RuntimeEventKind::UserPromptSubmitted
+        });
+        let Some(first) = users.next() else {
+            return Ok(None);
+        };
+        let prompt: zen_agent_domain::UserPromptSubmittedPayload =
+            serde_json::from_str(&first.payload_json)?;
+        let end = self.original.len() - self.protected.len();
+        let Some((pos, msg)) = self.original[..end]
+            .iter()
+            .enumerate()
+            .rev()
+            .filter(|(_, m)| m.role == ModelMessageRole::User)
+            .nth(users.count())
+        else {
+            return Ok(None);
+        };
+        if msg.content != prompt.prompt_text {
+            return Ok(None);
+        }
+        let mut source = vec![self.choices[0].proposed[0].clone()];
+        source.extend_from_slice(&self.original[pos..]);
+        let protected_start = source.len() - self.protected.len();
+        let frames = [historical_frame(&source, protected_start, range)?];
+        let before_request = ChatCompletionRequest {
+            messages: source.clone(),
+            tools: Vec::new(),
+        };
+        let (plan, _) = plan_frontier_from_replay(
+            FrontierPlanInput {
+                base,
+                projection,
+                frames: &frames,
+                messages: &source,
+                fact_seeds: &[],
+                before_request: &before_request,
+                envelope: &self.envelope,
+                context_policy: &self.context_policy,
+                frontier_policy: FrontierPlanningPolicy::v0191_default(),
+            },
+            &self.events,
+        )?;
+        let FrontierPlanDecision::Candidate(draft) = plan.decision else {
+            return Ok(None);
+        };
+        if draft.checkpoint_delta.source_range != range {
+            return Ok(None);
+        }
+        Ok(Some(materialize_choice(draft, expected, fresh_identity())?))
+    }
+
+    fn apply(
+        &self,
+        proposal: &[ModelMessage],
         messages: &mut Vec<zen_agent_domain::ModelMessage>,
         seed: &mut crate::session::context_planning::candidate::ContextPlanningSeed,
     ) -> Result<()> {
@@ -428,7 +720,7 @@ impl PendingFrontier {
                     .all(|m| m.role == zen_agent_domain::ModelMessageRole::System),
             "frontier input changed"
         );
-        let mut next = choice.proposed.clone();
+        let mut next = proposal.to_vec();
         next.splice(1..1, messages[1..1 + extra].iter().cloned());
         if let Some(previous) = &self.previous {
             // Keep the identity and required status of skill sections while
@@ -449,14 +741,14 @@ impl PendingFrontier {
         Ok(())
     }
 
-    pub(crate) fn preserves_tail(
+    fn preserves_tail(
         &self,
-        choice: &FrontierChoice,
+        proposal: &[ModelMessage],
         rendered: &ChatCompletionRequest,
         projection: &zen_agent_domain::ToolNameProjectionSnapshot,
     ) -> bool {
         use zen_agent_domain::ModelMessageRole;
-        let marker = &choice.proposed[1].content;
+        let marker = &proposal[1].content;
         let system = rendered
             .messages
             .iter()
@@ -487,7 +779,9 @@ impl PendingFrontier {
         choice: &FrontierChoice,
         store: &dyn ContextProjectionStorePort,
         control: Option<&mut zen_agent_domain::ContextControlEvidenceV2>,
-    ) -> Result<bool> {
+        guard: &mut FrontierGuard<'_>,
+        ready: ReadyFrontier,
+    ) -> Result<Option<ReadyFrontier>> {
         use crate::session::workflow::frontier_commit::FrontierCommitCoordinatorDecision as Decision;
         use zen_agent_domain::FrontierCasOutcome as Cas;
         let mut candidates = FrontierCandidateRegistry::default();
@@ -501,7 +795,17 @@ impl PendingFrontier {
             &self.protected,
         )?;
         let mut invocation = ReplayInvocationLoadContext::new(self.snapshot);
-        let mut recompute = NoConflictRecompute;
+        guard.turn.checkpoint()?;
+        let mut recompute = ConflictRecompute {
+            pending: self,
+            store,
+            guard,
+            candidates: &mut candidates,
+            ready: Some(ready),
+            range: self.range,
+            winner_only: false,
+            blocked: None,
+        };
         let decision = run_mode_aware_frontier(
             FrontierRuntimeMode::Bounded,
             store,
@@ -513,34 +817,68 @@ impl PendingFrontier {
         )
         .await?
         .ok_or_else(|| anyhow!("missing frontier decision"))?;
+        let ConflictRecompute {
+            ready,
+            range,
+            winner_only,
+            blocked,
+            ..
+        } = recompute;
         let selected = select_frontier_messages(&decision, &candidates, &self.original, None)?;
         let committed = selected.selection != FrontierMessageSelection::PreFrontier;
+        let (cas, evidence) = match decision {
+            Decision::Advanced { evidence, .. } => (Cas::Advanced, evidence),
+            Decision::Rejected { evidence, .. } => (Cas::Rejected, evidence),
+            Decision::ConflictExhausted { evidence, .. } => (Cas::ConflictExhausted, evidence),
+            Decision::NoCandidateAfterRecompute { evidence } => {
+                (Cas::NoCandidateAfterRecompute, evidence)
+            }
+            Decision::BreakerOpen { evidence, .. } => (Cas::BreakerOpen, evidence),
+            Decision::StoreReadDegraded { evidence } => (Cas::StoreReadDegraded, evidence),
+            Decision::StoreCommitDegraded { evidence, .. } => (Cas::StoreCommitDegraded, evidence),
+        };
         if let Some(control) = control {
-            let (cas, evidence) = match decision {
-                Decision::Advanced { evidence, .. } => (Cas::Advanced, evidence),
-                Decision::Rejected { evidence, .. } => (Cas::Rejected, evidence),
-                Decision::ConflictExhausted { evidence, .. } => (Cas::ConflictExhausted, evidence),
-                Decision::NoCandidateAfterRecompute { evidence } => {
-                    (Cas::NoCandidateAfterRecompute, evidence)
-                }
-                Decision::BreakerOpen { evidence, .. } => (Cas::BreakerOpen, evidence),
-                Decision::StoreReadDegraded { evidence } => (Cas::StoreReadDegraded, evidence),
-                Decision::StoreCommitDegraded { evidence, .. } => {
-                    (Cas::StoreCommitDegraded, evidence)
-                }
-            };
             let frontier = &mut control.frontier;
+            if evidence.recompute_count > 0 {
+                if let zen_agent_domain::SemanticFoldEvaluation::Evaluated {
+                    attempt_state,
+                    fallback_reason,
+                    summary_bytes,
+                    summary_units,
+                    ..
+                } = &mut frontier.semantic_fold
+                {
+                    if *attempt_state == SemanticFoldAttemptState::Succeeded {
+                        *attempt_state = SemanticFoldAttemptState::FellBack;
+                        *fallback_reason =
+                            Some(zen_agent_domain::SemanticFoldFallbackReason::CandidateInvalid);
+                        *summary_bytes = None;
+                        *summary_units = None;
+                    }
+                }
+            }
             frontier.cas_count = evidence.attempt_count;
             frontier.cas_outcome = cas;
             frontier.selection = selected.selection;
-            if committed {
-                frontier.source_sequence_start = Some(self.range.start);
+            if committed || winner_only {
+                frontier.source_sequence_start = Some(range.start);
                 frontier.source_sequence_end = Some(self.range.end);
                 frontier.projection_through_sequence_no = Some(self.range.end);
                 frontier.skip_reason = None;
             }
         }
-        Ok(committed)
+        if let Some(error) = blocked {
+            return Err(error);
+        }
+        if committed || winner_only {
+            return Ok(ready);
+        }
+        // The frozen input can no longer be assumed current after a conflict.
+        anyhow::ensure!(
+            evidence.recompute_count == 0,
+            "frontier changed during preparation"
+        );
+        Ok(None)
     }
 }
 

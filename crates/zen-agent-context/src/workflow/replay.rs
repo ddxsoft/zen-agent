@@ -22,7 +22,8 @@ use super::{
         checkpoint_record_from_decision,
     },
     replay_projection::{
-        decode_replay_projection, ReplayProjectionDecodeStatus, ReplayProjectionPayload,
+        decode_replay_projection, linked_frontier_checkpoint, ReplayProjectionDecodeStatus,
+        ReplayProjectionPayload,
     },
     replay_window_loader::StoreReplayWindowLoader,
 };
@@ -82,6 +83,12 @@ async fn prepare_bounded_frontier(
     let row = projection_store
         .get_latest_session_projection_row_envelope(session_id)
         .await?;
+    if let Some(row) = row
+        .as_ref()
+        .filter(|row| row.compression_reason == "deterministic_frontier_v1")
+    {
+        linked_frontier_checkpoint(projection_store, &row.clone().into()).await?;
+    }
     let through = row.as_ref().map(|row| row.token.through_sequence_no);
     // Shadow renders the Legacy transcript. Keep the exact row decoded here
     // so a concurrent write cannot replace it between validation and rendering.
@@ -92,7 +99,10 @@ async fn prepare_bounded_frontier(
     };
     let projection = decode_replay_projection(row).context(UnreadableSessionProjection)?;
     let summary = event_store.summarize_session_events(session_id).await?;
-    if inspect && through.is_some_and(|end| end > summary.last_sequence_no.unwrap_or(0)) {
+    if through.is_some_and(|end| {
+        end > summary.last_sequence_no.unwrap_or(0)
+            || usize::try_from(end).map_or(true, |n| n > summary.event_count)
+    }) {
         anyhow::bail!(UnreadableSessionProjection);
     }
     let prepared =
@@ -668,6 +678,7 @@ where
     P: ContextProjectionStorePort + ?Sized,
 {
     let load_projection = || projection_store.get_latest_session_projection(session_id);
+    let inspect = matches!(source, LegacySource::Inspection { .. });
     let (persist_rebuild, through, stored) = match source {
         LegacySource::Submit => (true, None, load_projection().await),
         LegacySource::Through(end) => (false, Some(end), load_projection().await),
@@ -699,14 +710,6 @@ where
             if let Some(end) = through {
                 replay_events.retain(|event| event.sequence_no <= end);
             }
-            let checkpoint = projection_store
-                .get_latest_compaction_checkpoint(session_id)
-                .await
-                .ok()
-                .flatten()
-                .filter(|record| {
-                    through.is_none_or(|end| record.evidence.source_sequence_end <= end)
-                });
             // Prefer store summary MAX so submission never reuses a sequence that
             // was written outside the compressed/replay window (approval resumes).
             let latest_sequence_no = match through {
@@ -718,6 +721,30 @@ where
                     .unwrap_or(projection.through_sequence_no),
             };
 
+            let checkpoint = if projection.compression_reason == "deterministic_frontier_v1" {
+                if !super::replay_projection::projection_is_readable(
+                    &projection,
+                    latest_sequence_no,
+                ) {
+                    anyhow::bail!(UnreadableSessionProjection);
+                }
+                match linked_frontier_checkpoint(projection_store, &projection).await {
+                    Ok(checkpoint) => Some(checkpoint),
+                    Err(error) if inspect && error.is::<UnreadableSessionProjection>() => {
+                        return Ok(degraded_replay(None, latest_sequence_no, Vec::new()))
+                    }
+                    Err(error) => return Err(error),
+                }
+            } else {
+                projection_store
+                    .get_latest_compaction_checkpoint(session_id)
+                    .await
+                    .ok()
+                    .flatten()
+                    .filter(|record| {
+                        through.is_none_or(|end| record.evidence.source_sequence_end <= end)
+                    })
+            };
             return Ok(SessionPromptContext {
                 frontier_policy: None,
                 frontier_invocation: None,

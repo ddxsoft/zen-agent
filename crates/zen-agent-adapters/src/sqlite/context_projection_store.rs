@@ -142,6 +142,7 @@ impl ContextProjectionStorePort for SqliteRuntimeStateStore {
                 source_event_count,
                 compression_reason,
                 compressed_transcript,
+                payload_encoding,
                 created_at,
                 updated_at
             FROM session_context_projections
@@ -152,8 +153,9 @@ impl ContextProjectionStorePort for SqliteRuntimeStateStore {
         .fetch_optional(&self.pool)
         .await?;
 
-        row.map(map_projection_row)
+        row.map(map_projection_envelope_row)
             .transpose()
+            .map(|row| row.map(SessionContextProjectionRecord::from))
             .context(UnreadableSessionProjection)
     }
 
@@ -553,27 +555,7 @@ impl ContextProjectionStorePort for SqliteRuntimeStateStore {
     }
 }
 
-fn map_projection_row(row: sqlx::sqlite::SqliteRow) -> Result<SessionContextProjectionRecord> {
-    let through_sequence_no: i64 = row.try_get("through_sequence_no")?;
-    let source_event_count: i64 = row.try_get("source_event_count")?;
-    Ok(SessionContextProjectionRecord {
-        projection_id: SessionContextProjectionId(Uuid::parse_str(
-            row.try_get::<&str, _>("projection_id")?,
-        )?),
-        session_id: SessionId(Uuid::parse_str(row.try_get::<&str, _>("session_id")?)?),
-        workspace_id: row.try_get("workspace_id")?,
-        through_sequence_no,
-        source_first_sequence_no: row.try_get("source_first_sequence_no")?,
-        source_last_sequence_no: row.try_get("source_last_sequence_no")?,
-        source_event_count: usize::try_from(source_event_count)?,
-        compression_reason: row.try_get("compression_reason")?,
-        compressed_transcript: row.try_get("compressed_transcript")?,
-        created_at: parse_timestamp(row.try_get::<&str, _>("created_at")?)?,
-        updated_at: parse_timestamp(row.try_get::<&str, _>("updated_at")?)?,
-    })
-}
-
-fn map_projection_envelope_row(
+pub(super) fn map_projection_envelope_row(
     row: sqlx::sqlite::SqliteRow,
 ) -> Result<SessionProjectionRowEnvelope> {
     let envelope = SessionProjectionRowEnvelope {
@@ -597,6 +579,11 @@ fn map_projection_envelope_row(
         updated_at: parse_timestamp(row.try_get::<&str, _>("updated_at")?)?,
     };
     envelope.validate_metadata()?;
+    anyhow::ensure!(
+        (envelope.payload_encoding == SessionProjectionPayloadEncoding::DeterministicFrontierJsonV1)
+            == (envelope.compression_reason == "deterministic_frontier_v1"),
+        "projection encoding mismatch"
+    );
     Ok(envelope)
 }
 

@@ -687,3 +687,278 @@ async fn review_budget_retries_the_deterministic_frontier_before_dispatch() -> R
     }
     Ok(())
 }
+
+struct ConcurrentRenderer {
+    recorder: RecordingRenderer,
+    through: i64,
+    store: SqliteRuntimeStateStore,
+}
+
+#[async_trait]
+impl SemanticRendererPort for ConcurrentRenderer {
+    fn route(&self) -> ModelRouteDescriptor {
+        route()
+    }
+
+    async fn render(
+        &self,
+        request: ChatCompletionRequest,
+        route: &SemanticRouteIdentity,
+        attempt: &ModelAttemptContext,
+    ) -> Result<SemanticRenderPortResult> {
+        use zen_agent_domain::{
+            CompactionCheckpointRecord, CompressionLayer, DeterministicFoldSummaryV1, FrontierFact,
+            FrontierProjectionPayloadV1, SessionContextProjectionId,
+            SessionContextProjectionRecord,
+        };
+        use zen_agent_ports::{
+            ContextProjectionStorePort, ExpectedFrontier, FrontierCommitCommand,
+            FrontierCommitOutcome, SessionStorePort,
+        };
+        let session = self
+            .store
+            .list_sessions(zen_agent_ports::SessionListQuery {
+                limit: 1,
+                status_filter: None,
+            })
+            .await?
+            .pop()
+            .unwrap();
+        let through = self.through;
+        let id = SessionContextProjectionId(Uuid::new_v4());
+        let mut summary = DeterministicFoldSummaryV1::empty();
+        summary.durable_references.push(FrontierFact {
+            stable_key: "runtime_history".into(),
+            value: format!("durable events 1..{through}"),
+            source_range: SourceSequenceRange::new(1, through)?,
+        });
+        let body = serde_json::to_string(&FrontierProjectionPayloadV1 {
+            schema_version: 1,
+            source_first_sequence_no: 1,
+            source_last_sequence_no: through,
+            source_event_count: through as usize,
+            summary,
+        })?;
+        let checkpoint = CompactionCheckpointRecord::new(
+            session.session_id.clone(),
+            CompressionLayer::PromptReplay,
+            "deterministic_frontier_v1",
+            1,
+            through,
+            4096,
+            body.len(),
+            1024,
+            body.len().div_ceil(4),
+            "frontier_summary_v1",
+            "folded_contiguous_prefix",
+            Some(id.0.to_string()),
+            None,
+        )?;
+        let result = self
+            .store
+            .compare_and_advance_session_frontier(FrontierCommitCommand {
+                expected: ExpectedFrontier::Absent {
+                    session_id: session.session_id.clone(),
+                    workspace_id: session.workspace_id.clone(),
+                },
+                candidate_projection: SessionContextProjectionRecord {
+                    projection_id: id,
+                    session_id: session.session_id,
+                    workspace_id: session.workspace_id,
+                    through_sequence_no: through,
+                    source_first_sequence_no: 1,
+                    source_last_sequence_no: through,
+                    source_event_count: through as usize,
+                    compression_reason: "deterministic_frontier_v1".into(),
+                    compressed_transcript: body,
+                    created_at: checkpoint.evidence.created_at,
+                    updated_at: checkpoint.evidence.created_at,
+                },
+                candidate_checkpoint: checkpoint,
+            })
+            .await?;
+        assert!(matches!(result, FrontierCommitOutcome::Advanced { .. }));
+        self.recorder.render(request, route, attempt).await
+    }
+}
+
+#[tokio::test]
+async fn conflict_remeasures_frozen_suffix_without_second_renderer_call() -> Result<()> {
+    run_conflict(3).await
+}
+
+#[tokio::test]
+async fn conflict_reuses_winner_covering_entire_target_without_advancing() -> Result<()> {
+    run_conflict(29).await
+}
+
+async fn run_conflict(through: i64) -> Result<()> {
+    use zen_agent_ports::ContextProjectionStorePort;
+    let url = temp_database_url("conflict");
+    let store = SqliteRuntimeStateStore::connect(&url).await?;
+    let calls = Arc::new(AtomicUsize::new(0));
+    let renderer = Arc::new(ConcurrentRenderer {
+        through,
+        recorder: RecordingRenderer {
+            calls: calls.clone(),
+            outcome: Outcome::Safe,
+        },
+        store: store.clone(),
+    });
+    let app = RuntimeTestBuilder::sqlite()
+        .with_database_url(url.clone())
+        .with_frontier_release_default(FrontierRuntimeMode::Bounded)
+        .with_semantic_fold_runtime_config(config("default", false))
+        .with_semantic_renderer(renderer)
+        .build_memory_aware()
+        .await?;
+    let started = app.session().start_session().await?;
+    seed_long_history(&url, &started.session_id, 14).await?;
+    let evidence = submit_frontier::submit(&app, &started.session_id, "current-user").await?;
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    if through == 29 {
+        assert_eq!(evidence.cas_count, Some(1));
+        assert_eq!(evidence.selection.as_deref(), Some("pre_frontier"));
+        assert_eq!(
+            evidence
+                .source_sequence_start
+                .zip(evidence.source_sequence_end),
+            Some((1, 29))
+        );
+    } else {
+        assert_eq!(evidence.cas_count, Some(2));
+        assert_eq!(evidence.selection.as_deref(), Some("recomputed_committed"));
+        assert_eq!(
+            evidence
+                .source_sequence_start
+                .zip(evidence.source_sequence_end),
+            Some((4, 29))
+        );
+    }
+    let sid = zen_agent_domain::SessionId(Uuid::parse_str(&started.session_id)?);
+    let winner = store.get_latest_session_projection(&sid).await?.unwrap();
+    assert_eq!(winner.through_sequence_no, 29);
+    assert!(!winner
+        .compressed_transcript
+        .contains("semantic_fold_summary.v1"));
+    assert!(app
+        .captured_messages_for_test()
+        .iter()
+        .any(|m| m.content.contains(&winner.compressed_transcript)));
+    let checkpoint = store
+        .get_frontier_checkpoint_by_projection_id(&winner.projection_id)
+        .await?
+        .unwrap();
+    assert_eq!(
+        checkpoint.evidence.source_sequence_start,
+        if through == 29 { 1 } else { 4 }
+    );
+    assert_eq!(checkpoint.evidence.source_sequence_end, 29);
+    Ok(())
+}
+
+#[tokio::test]
+async fn mismatched_checkpoint_never_reaches_provider_or_rebuild_after_restart() -> Result<()> {
+    use zen_agent_ports::ContextProjectionStorePort;
+    let url = temp_database_url("mismatched");
+    let app = RuntimeTestBuilder::sqlite()
+        .with_database_url(url.clone())
+        .with_frontier_release_default(FrontierRuntimeMode::Bounded)
+        .build_memory_aware()
+        .await?;
+    let started = app.session().start_session().await?;
+    seed_long_history(&url, &started.session_id, 14).await?;
+    submit_frontier::submit(&app, &started.session_id, "current-user").await?;
+    drop(app);
+    let sid = zen_agent_domain::SessionId(Uuid::parse_str(&started.session_id)?);
+    let store = SqliteRuntimeStateStore::connect(&url).await?;
+    let row = store.get_latest_session_projection(&sid).await?.unwrap();
+    let pool = sqlx::SqlitePool::connect(&url).await?;
+    let changed=sqlx::query("UPDATE compaction_checkpoints SET output_bytes=output_bytes+1 WHERE source_projection_id=?1")
+        .bind(row.projection_id.0.to_string()).execute(&pool).await?;
+    assert_eq!(changed.rows_affected(), 1);
+    let before = store
+        .get_frontier_checkpoint_by_projection_id(&row.projection_id)
+        .await?;
+    for mode in [
+        FrontierRuntimeMode::Bounded,
+        FrontierRuntimeMode::Shadow,
+        FrontierRuntimeMode::Legacy,
+    ] {
+        let app = RuntimeTestBuilder::sqlite()
+            .with_database_url(url.clone())
+            .with_frontier_release_default(mode)
+            .build_memory_aware()
+            .await?;
+        let snapshot = app
+            .build_prompt_context_snapshot_for_test(started.session_id.clone(), "inspect")
+            .await?;
+        assert_eq!(snapshot.prompt_trace.frontier_cas_count, 0);
+        let _ = app
+            .submit_prompt_and_capture_messages(started.session_id.clone(), "after-restart".into())
+            .await;
+        assert!(app.captured_messages_for_test().is_empty());
+        assert!(store.get_latest_session_projection(&sid).await?.as_ref() == Some(&row));
+        assert!(
+            store
+                .get_frontier_checkpoint_by_projection_id(&row.projection_id)
+                .await?
+                == before
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn coalesced_reply_declines_stale_index_before_first_cas() -> Result<()> {
+    use zen_agent_ports::ContextProjectionStorePort;
+    let url = temp_database_url("coalesced");
+    let calls = Arc::new(AtomicUsize::new(0));
+    let app = RuntimeTestBuilder::sqlite()
+        .with_database_url(url.clone())
+        .with_frontier_release_default(FrontierRuntimeMode::Bounded)
+        .with_semantic_fold_runtime_config(config("default", false))
+        .with_semantic_renderer(Arc::new(RecordingRenderer {
+            calls: calls.clone(),
+            outcome: Outcome::Safe,
+        }))
+        .build_memory_aware()
+        .await?;
+    let started = app.session().start_session().await?;
+    let sid = zen_agent_domain::SessionId(Uuid::parse_str(&started.session_id)?);
+    seed_long_history(&url, &started.session_id, 14).await?;
+    let store = SqliteRuntimeStateStore::connect(&url).await?;
+    store
+        .append_event(RuntimeEventRecord {
+            session_id: sid.clone(),
+            event_id: RuntimeEventId(Uuid::new_v4()),
+            sequence_no: 30,
+            event_kind: RuntimeEventKind::TaskStateChanged,
+            payload_json: serde_json::to_string(&zen_agent_domain::TaskStateChangedPayload {
+                task_id: "task-13".into(),
+                from_state: "running".into(),
+                to_state: "completed".into(),
+                reason: "assistant reply persisted".into(),
+            })?,
+            recorded_at: time::OffsetDateTime::now_utc(),
+        })
+        .await?;
+    let evidence = submit_frontier::submit(&app, &started.session_id, "current-user").await?;
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert_eq!(evidence.cas_count, Some(1));
+    assert_eq!(evidence.selection.as_deref(), Some("committed"));
+    assert_eq!(
+        evidence.semantic_fold.unwrap().attempt_state.as_deref(),
+        Some("fell_back")
+    );
+    let row = store.get_latest_session_projection(&sid).await?.unwrap();
+    assert!(row.compressed_transcript.contains("shareable.latest_reply"));
+    assert!(!row
+        .compressed_transcript
+        .contains("semantic_fold_summary.v1"));
+    assert!(app
+        .captured_messages_for_test()
+        .iter()
+        .any(|m| m.content.contains(&row.compressed_transcript)));
+    Ok(())
+}

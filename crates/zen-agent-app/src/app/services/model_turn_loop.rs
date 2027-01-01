@@ -507,12 +507,9 @@ impl ModelTurnLoopService {
             };
             if let Some(pending) = context_evidence_base.pending_frontier.take() {
                 if let Some((selected, frontier)) = pending.resolution.get() {
-                    if let Some(index) = selected {
-                        pending.apply(
-                            &pending.choices[*index],
-                            &mut messages,
-                            &mut context_planning_seed,
-                        )?;
+                    if let Some(dispatch) = selected {
+                        messages.clone_from(&dispatch.messages);
+                        context_planning_seed.clone_from(&dispatch.seed);
                     }
                     if let (Some(control), Some(frontier)) =
                         (&mut context_evidence_base.control, frontier)

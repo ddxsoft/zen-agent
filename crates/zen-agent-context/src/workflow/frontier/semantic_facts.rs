@@ -162,11 +162,7 @@ pub fn project_semantic_fact_seeds(
 }
 
 pub(super) fn constraint_key(session: &zen_agent_domain::SessionId, value: &str) -> String {
-    let digest = Sha256::new()
-        .chain_update(session.0.as_bytes())
-        .chain_update(value.as_bytes())
-        .finalize();
-    format!("quoted.constraints.userpromptsubmitted.{digest:x}")
+    zen_agent_domain::FrontierProjectionPayloadV1::constraint_key(session, value)
 }
 
 // Only a complete, anchored user directive can name an earlier event. Ordinary

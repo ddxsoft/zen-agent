@@ -424,43 +424,44 @@ impl ModelCompletionReliabilityService {
                 let mut replans = LocalReplans::default();
                 if let Some(pending) = pending.as_ref().filter(|p| p.resolution.get().is_none()) {
                     for (index, choice) in pending.choices.iter().enumerate() {
-                        let mut messages = input.messages.clone();
-                        let mut seed = input.context_planning_seed.clone();
-                        pending.apply(choice, &mut messages, &mut seed)?;
-                        let proposed = Box::pin(prepare_with_replans(
-                            ProviderAttemptPreparationInput {
+                        let mut guard = crate::app::frontier_rollout::FrontierGuard {
+                            input: ProviderAttemptPreparationInput {
                                 active_turn: input.active_turn,
                                 research_prompt,
-                                seed: &seed,
-                                legacy_messages: &messages,
+                                seed: &input.context_planning_seed,
+                                legacy_messages: &input.messages,
                                 canonical_tools: &input.tools,
                                 route: &route,
                                 output_limit,
                                 tool_name_policy,
-                                mode: seed.mode,
-                                pipeline_enabled: seed.pipeline_enabled,
+                                mode: input.context_planning_seed.mode,
+                                pipeline_enabled: input.context_planning_seed.pipeline_enabled,
                                 calibration: calibration.attempt,
                             },
-                            &input.context_evidence_base.reduction,
-                            &mut replans,
-                        ))
-                        .await;
+                            reduction: &input.context_evidence_base.reduction,
+                            replans: &mut replans,
+                            turn: &input.turn_context,
+                        };
+                        let proposed = Box::pin(guard.prepare(pending, &choice.proposed)).await;
                         let control = &mut input.context_evidence_base.control;
                         let reason = match proposed {
-                            Ok(prepared) if prepared.guard_decision.state == FinalGuardState::Safe
-                                && pending.preserves_tail(choice, &prepared.request, &prepared.tool_name_projection) => {
-                                input.turn_context.checkpoint()?;
-                                let committed = Box::pin(pending.commit(
-                                    choice, runtime.attempt_projection_store(), control.as_mut(),
-                                )).await?;
-                                if !committed {
-                                    // A stale CAS invalidates both variants.
+                            Ok(Some(ready)) => {
+                                let Some(ready) = Box::pin(pending.commit(
+                                    choice,
+                                    runtime.attempt_projection_store(),
+                                    control.as_mut(),
+                                    &mut guard,
+                                    ready,
+                                )).await? else {
                                     break;
-                                }
-                                let _ = pending.resolution.set((Some(index), control.as_ref().map(|c| c.frontier.clone())));
-                                input.messages = messages;
-                                input.context_planning_seed = seed;
-                                return Ok((prepared, calibration));
+                                };
+                                let _ = pending.resolution.set((
+                                    Some(ready.dispatch.clone()),
+                                    control.as_ref().map(|c| c.frontier.clone()),
+                                ));
+                                input.messages = ready.dispatch.messages;
+                                input.context_planning_seed = ready.dispatch.seed;
+                                return Ok((ready.prepared, calibration));
                             }
                             Err(error) if matches!(error.downcast_ref::<ProviderAttemptPreparationError>(),
                                 Some(ProviderAttemptPreparationError::FinalGuard {..}

@@ -163,6 +163,21 @@ async fn committed_fixture(
 
 fn advance_command() -> FrontierCommitCommand {
     let projection_id = SessionContextProjectionId(Uuid::from_u128(10));
+    let frontier = 4;
+    let mut summary = zen_agent_domain::DeterministicFoldSummaryV1::empty();
+    summary.goal.push(zen_agent_domain::FrontierFact {
+        stable_key: "goal".into(),
+        value: "progress".into(),
+        source_range: zen_agent_domain::SourceSequenceRange::new(1, frontier).unwrap(),
+    });
+    let encoded = serde_json::to_string(&zen_agent_domain::FrontierProjectionPayloadV1 {
+        schema_version: 1,
+        source_first_sequence_no: 1,
+        source_last_sequence_no: frontier,
+        source_event_count: frontier as usize,
+        summary,
+    })
+    .unwrap();
     FrontierCommitCommand {
         expected: ExpectedFrontier::Absent {
             session_id: fixed_session_id(),
@@ -177,7 +192,7 @@ fn advance_command() -> FrontierCommitCommand {
             source_last_sequence_no: 4,
             source_event_count: 4,
             compression_reason: "deterministic_frontier_v1".to_owned(),
-            compressed_transcript: "{\"frontier\":4}".to_owned(),
+            compressed_transcript: encoded.clone(),
             created_at: fixed_time(4),
             updated_at: fixed_time(4),
         },
@@ -189,10 +204,10 @@ fn advance_command() -> FrontierCommitCommand {
                 trigger_reason: "deterministic_frontier_v1".to_owned(),
                 source_sequence_start: 1,
                 source_sequence_end: 4,
-                input_bytes: 100,
-                output_bytes: 50,
-                input_units: 25,
-                output_units: 10,
+                input_bytes: 4096,
+                output_bytes: encoded.len(),
+                input_units: 1024,
+                output_units: encoded.len().div_ceil(4),
                 retention_policy: "retain_frontier".to_owned(),
                 dropped_policy: "drop_folded_delta".to_owned(),
                 created_at: fixed_time(4),

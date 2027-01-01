@@ -393,6 +393,131 @@ pub struct FrontierProjectionPayloadV1 {
 }
 
 impl FrontierProjectionPayloadV1 {
+    /// Validate bytes and metadata together. Older, unkeyed facts remain
+    /// readable, but this check does not establish their provenance.
+    pub fn decode_record(record: &crate::SessionContextProjectionRecord) -> anyhow::Result<Self> {
+        use sha2::{Digest, Sha256};
+        record.validate()?;
+        let encoded = &record.compressed_transcript;
+        let payload: Self = serde_json::from_str(encoded)
+            .map_err(|_| anyhow::anyhow!("invalid frontier payload"))?;
+        payload.validate()?;
+        anyhow::ensure!(
+            record.compression_reason == "deterministic_frontier_v1"
+                && payload.source_first_sequence_no == record.source_first_sequence_no
+                && payload.source_last_sequence_no == record.through_sequence_no
+                && payload.source_event_count == record.source_event_count
+                && serde_json::to_string(&payload)? == *encoded,
+            "frontier payload mismatch"
+        );
+        let facts = payload.summary.protected_facts();
+        if let Some(index) = payload
+            .summary
+            .durable_references
+            .iter()
+            .find(|fact| fact.stable_key == "semantic_fold_summary.v1")
+        {
+            // Rebuild the set of admissible markers from this delta alone.
+            // Earlier summaries are neither evidence nor a source of prose.
+            let mut keys = facts
+                .values()
+                .filter(|fact| {
+                    fact.source_range.start >= index.source_range.start
+                        && (fact.stable_key == "runtime_history"
+                            || fact.stable_key.starts_with("shareable."))
+                })
+                .map(|fact| fact.stable_key.as_str())
+                .collect::<std::collections::BTreeSet<_>>();
+            let markers = index
+                .value
+                .strip_prefix("References ")
+                .ok_or_else(|| anyhow::anyhow!("invalid frontier index"))?;
+            anyhow::ensure!(
+                index.source_range.end == record.through_sequence_no
+                    && !keys.is_empty()
+                    && markers.split_whitespace().all(|token| token
+                        .strip_prefix("[fact:")
+                        .and_then(|s| s.strip_suffix(']'))
+                        .is_some_and(|key| keys.remove(key)))
+                    && keys.is_empty(),
+                "invalid frontier citations"
+            );
+        }
+        for ((section, key), fact) in facts {
+            anyhow::ensure!(
+                key != "semantic_fold_summary.v1",
+                "invalid frontier index section"
+            );
+            if key.starts_with("quoted.constraints.userpromptsubmitted.") {
+                // Pre-session V1 used a content digest only. Keep it intact;
+                // correction authority still requires the session-bound key.
+                let old_digest = Sha256::digest(fact.value.as_bytes());
+                anyhow::ensure!(
+                    section == FrontierFactSection::Constraints
+                        && (key == Self::constraint_key(&record.session_id, &fact.value)
+                            || key
+                                == format!(
+                                    "quoted.constraints.userpromptsubmitted.{old_digest:x}"
+                                )),
+                    "invalid constraint identity"
+                );
+            } else if (key.starts_with("quoted.") || key.starts_with("shareable."))
+                && !key.starts_with("shareable.work.")
+                && key.split('.').count() == 4
+            {
+                let hash = Sha256::digest(fact.value.as_bytes());
+                anyhow::ensure!(
+                    key.ends_with(&format!(".{hash:x}")),
+                    "invalid fact identity"
+                );
+            }
+        }
+        Ok(payload)
+    }
+
+    pub fn constraint_key(session: &SessionId, value: &str) -> String {
+        use sha2::{Digest, Sha256};
+        let digest = Sha256::new()
+            .chain_update(session.0.as_bytes())
+            .chain_update(value.as_bytes())
+            .finalize();
+        format!("quoted.constraints.userpromptsubmitted.{digest:x}")
+    }
+
+    pub fn validate_checkpoint(
+        record: &crate::SessionContextProjectionRecord,
+        checkpoint: &crate::CompactionCheckpointRecord,
+    ) -> anyhow::Result<()> {
+        checkpoint.validate()?;
+        let e = &checkpoint.evidence;
+        let payload = Self::decode_record(record)?;
+        if let Some(index) = payload
+            .summary
+            .durable_references
+            .iter()
+            .find(|fact| fact.stable_key == "semantic_fold_summary.v1")
+        {
+            anyhow::ensure!(
+                index.source_range.start == e.source_sequence_start,
+                "frontier index delta mismatch"
+            );
+        }
+        anyhow::ensure!(
+            e.session_id == record.session_id
+                && e.layer == crate::CompressionLayer::PromptReplay
+                && e.trigger_reason == "deterministic_frontier_v1"
+                && e.source_projection_id.as_deref()
+                    == Some(record.projection_id.0.to_string().as_str())
+                && e.source_sequence_start >= record.source_first_sequence_no
+                && e.source_sequence_end == record.through_sequence_no
+                && e.output_bytes == record.compressed_transcript.len()
+                && e.output_units == record.compressed_transcript.chars().count().div_ceil(4)
+                && e.retry_attempt_id.is_none(),
+            "frontier checkpoint mismatch"
+        );
+        Ok(())
+    }
+
     pub fn validate(&self) -> Result<(), FrontierContractError> {
         if self.schema_version != FRONTIER_SUMMARY_SCHEMA_VERSION {
             return Err(FrontierContractError::InvalidProjection);
