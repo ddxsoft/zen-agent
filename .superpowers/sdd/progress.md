@@ -86,3 +86,9 @@ M1 follow-ups 16bfcb6a..95871470 and 4c7a3ea2 isolate local readiness, memory an
 M2 Task 5 complete (76973d82, 5378526e, bc454485, 018800c6). Read-only diagnostics, frozen previews, actorless access and redacted copies reviewed. Verified projection and conversation fixes with focused regressions. M2 approved.
 M3 Task 6 complete (44e7ab63, fc113385, 915de434, 13050094, 32f3ac30). Measured reduction, retry safeguards and auxiliary accounting approved. Focused verification only.
 M3 Task 7 complete (2086c734, 3101797d, 89b900c0). Whole attachments, quota and routing admission, and recovery reviewed. Corrected the Windows default stack fixture. M3 approved.
+Integration complete through 99d8042d. Answer repairs preserve the live exchange, client rebuilds use the original binding, and recall diagnostics hide titles and prompt terms. See docs/operations/v0.34.1-context-acceptance.md. No release, tag, package or push.
+
+# v0.35.0 context management
+
+Plan: docs/superpowers/plans/2027-01-01-v0.35.0-context-attempt-budget.md
+Branch: master, continuing in place.

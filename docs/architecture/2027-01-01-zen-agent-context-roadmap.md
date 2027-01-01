@@ -2,7 +2,7 @@
 
 2027-01-01 · 代码基线 `9dadc3c8` · [审评报告](2027-01-01-zen-agent-context-injection-and-compression-review.md) · [v0.34.0 发布记录](../operations/2026-12-30-zen-agent-v0.34.0-release-closure.md)
 
-三阶段共 **9 个里程碑、20 个开发任务**，其中 19 个在本仓库，1 个在独立的 `zen-workbench` 仓库。实施进度见 [v0.34.1 验收记录](../operations/v0.34.1-context-acceptance.md)。
+三阶段共 **9 个里程碑、20 个开发任务**，其中 19 个在本仓库，1 个在独立的 `zen-workbench` 仓库。实施进度见 [v0.34.1 验收记录](../operations/v0.34.1-context-acceptance.md) 和 [v0.35.0 验收记录](../operations/v0.35.0-context-acceptance.md)。
 
 **交付安排。** v0.34.1 仅用于跟踪第一阶段整改。代码完成并验证后直接进入 v0.35.0，保留 v0.34.0 现有版本号、制品身份和打包默认值。v0.34.1 不单独打标签、打包或发布。以下发行流程适用于后续经确认的发布，双发行版编译检查仍用于每阶段回归。
 
@@ -77,6 +77,6 @@ $env:RUST_MIN_STACK = '33554432'
 
 ## 五、按版验收清单
 
-- [ ] **v0.34.1**　六项审评问题关闭，补丁版无破坏性接口或数据迁移，交付 `docs/operations/v0.34.1-context-acceptance.md`。
+- [x] **v0.34.1**　六项审评问题完成代码整改，保留公开数据格式、版本和制品身份，交付 `docs/operations/v0.34.1-context-acceptance.md`。
 - [ ] **v0.35.0**　剩余四项完成行为与性能验收。真实 usage 样本不足时只能声明通过功能验证，校准保持影子评估。交付 `docs/operations/v0.35.0-context-acceptance.md`。
 - [ ] **v0.36.0**　长任务对照、原子恢复和脱敏读取通过。当前 Workbench 契约为 54 条路径、62 个操作，本版预计各增加 1 个，按实施时基线核对增量。跨仓客户端未验收时单列未完成状态。交付 `docs/operations/v0.36.0-context-acceptance.md`。
