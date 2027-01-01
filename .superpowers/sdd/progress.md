@@ -93,3 +93,4 @@ Integration complete through 99d8042d. Answer repairs preserve the live exchange
 Plan: docs/superpowers/plans/2027-01-01-v0.35.0-context-attempt-budget.md
 Branch: master, continuing in place.
 M1 Task 1 complete (7b991fa3..6fda4d0d). Frozen route limits, Team and delegated reservations, summaries and dispatch verified. Review approved after direct-provider validation. Keep scope-specific tool reprojection for Task 3.
+M1 Task 2 complete (52618da9..2fe2251f). The planner, guard and usage all use one measurement. Rebinding checks protected section caps. Review approved. Five synthetic groups, no real usage, unchanged rollout.
