@@ -97,3 +97,4 @@ M1 Task 2 complete (52618da9..2fe2251f). The planner, guard and usage all use on
 M2 Task 3 complete (8f73f38e..6895ce83). Tool execution follows the final wire snapshot. Reprojection after fallback, stream recovery and history collisions verified. Review approved.
 M2 Task 4 complete (afbd3c8d, 16cfb895). Bound local replans and retain guard measurements and stage counts by attempt. Confirmed one final dispatch. Incremental review approved.
 M2 Task 5 complete (cee32c64, 47fa753b). Reauthorize at dispatch, bind retry evidence to the measured request, preserve Shadow and fail closed if evidence is lost. Incremental review approved.
+M3 Task 6 complete (c84ca6e6). Borrow slices at complete boundaries. All 414 comparisons and 14 planner tests passed. Peak temporary heap growth was 1.991x from 5k to 10k lines. Review approved.
