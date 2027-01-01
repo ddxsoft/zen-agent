@@ -13,7 +13,9 @@ use zen_agent_context::{
         candidate::{message_origins, source_render_rank, ContextPlanningSeed},
         estimator::{CharFallbackContextUnitEstimator, ContextUnitEstimator},
     },
-    workflow::frontier::{correction_target, is_constraint_quote, is_verified_guard_fact},
+    workflow::frontier::{
+        can_correct_constraint, correction_target, is_constraint_quote, is_verified_guard_fact,
+    },
 };
 use zen_agent_domain::{
     ConstraintCoverage, ContextAttemptMetricsV1 as Metrics, ContextDecisionKind,
@@ -44,7 +46,7 @@ impl std::fmt::Debug for AttemptBaseline {
 
 const MARKER: &str = "ZEN_AGENT_DETERMINISTIC_FRONTIER_V1";
 
-fn projection_keys(session: &SessionId, p: &Projection) -> Option<BTreeMap<String, i64>> {
+fn projection_keys(session: &SessionId, p: &Projection) -> Option<BTreeMap<String, Option<i64>>> {
     p.validate().ok()?;
     if p.source_first_sequence_no != 1 || p.legacy_prefix().is_some() {
         return None;
@@ -63,7 +65,10 @@ fn projection_keys(session: &SessionId, p: &Projection) -> Option<BTreeMap<Strin
         if !is_constraint_quote(&raw)
             || quote(&raw)? != f.value
             || keys
-                .insert(f.stable_key.clone(), f.source_range.start)
+                .insert(
+                    f.stable_key.clone(),
+                    can_correct_constraint(&f.value).then_some(f.source_range.start),
+                )
                 .is_some()
         {
             return None;
@@ -128,10 +133,10 @@ fn required(
         if is_constraint_quote(&p.prompt_text) {
             let value = quote(&p.prompt_text)?;
             if let Some(target) = correction_target(&value).filter(|n| *n < prior) {
-                rules.retain(|_, n| *n != target);
+                rules.retain(|_, n| *n != Some(target));
             }
             let key = Projection::constraint_key(session, &value);
-            rules.insert(key, prior);
+            rules.insert(key, can_correct_constraint(&value).then_some(prior));
         }
     }
     // Replaying old User messages would reinstate corrected constraints.
@@ -140,9 +145,9 @@ fn required(
         let value = quote(text)?;
         if let Some(target) = correction_target(&value).filter(|n| *n <= context.latest_sequence_no)
         {
-            rules.retain(|_, n| *n != target);
+            rules.retain(|_, n| *n != Some(target));
         }
-        rules.insert(Projection::constraint_key(session, &value), i64::MAX);
+        rules.insert(Projection::constraint_key(session, &value), None);
     }
     Some(rules.into_keys().collect())
 }

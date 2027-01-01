@@ -275,13 +275,7 @@ fn merge_fact_seeds(
                 .retain(|fact| fact.stable_key != stable_key);
             if let Some(target) = correction_target(&value).filter(|&n| n < seed.source_range.start)
             {
-                let matches = |fact: &FrontierFact| {
-                    fact.source_range.start == target
-                        && fact.source_range.end == target
-                        && fact.stable_key == constraint_key(session, &fact.value)
-                };
-                base.constraints.retain(|fact| !matches(fact));
-                merged.retain(|(section, _), fact| *section != Constraints || !matches(fact));
+                apply_correction(base, &mut merged, session, target);
             }
         }
         if stable_key.starts_with("todo.") {
@@ -342,6 +336,50 @@ fn merge_fact_seeds(
     }
     summary.validate().map_err(|_| schema_error())?;
     Ok(summary)
+}
+
+fn apply_correction(
+    base: &mut DeterministicFoldSummaryV1,
+    merged: &mut BTreeMap<(FrontierFactSection, String), FrontierFact>,
+    session: &zen_agent_domain::SessionId,
+    target: i64,
+) {
+    use FrontierFactSection::Constraints;
+    let mut targets = base
+        .constraints
+        .iter()
+        .chain(
+            merged
+                .iter()
+                .filter_map(|((section, _), fact)| (*section == Constraints).then_some(fact)),
+        )
+        .filter(|fact| fact.source_range.start == target && fact.source_range.end == target);
+    let (Some(old), None) = (targets.next(), targets.next()) else {
+        return;
+    };
+    if old.stable_key != super::semantic_facts::constraint_key(session, &old.value) {
+        return;
+    }
+    let Some(siblings) = super::semantic_facts::correction_remainder(&old.value) else {
+        return;
+    };
+    let source_range = old.source_range;
+    let old_key = old.stable_key.clone();
+    base.constraints.retain(|fact| fact.stable_key != old_key);
+    merged.remove(&(Constraints, old_key));
+    for (section, stable_key, value) in siblings {
+        let key = (section, stable_key.clone());
+        if merged.get(&key).is_none_or(|f| f.source_range.end < target) {
+            merged.insert(
+                key,
+                FrontierFact {
+                    stable_key,
+                    value,
+                    source_range,
+                },
+            );
+        }
+    }
 }
 
 fn validate_todo_transition(

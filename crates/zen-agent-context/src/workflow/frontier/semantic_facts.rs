@@ -165,6 +165,10 @@ pub(super) fn constraint_key(session: &zen_agent_domain::SessionId, value: &str)
     zen_agent_domain::FrontierProjectionPayloadV1::constraint_key(session, value)
 }
 
+const CONSTRAINT_MARKERS: &[&str] = &[
+    "只改", "只能", "禁止", "不得", "必须", "不要", "仅限", "must ", "never ", "only ", "do not ",
+];
+
 // Only a complete, anchored user directive can name an earlier event. Ordinary
 // prose mentioning a number or an assistant's quoted instructions cannot do so.
 pub fn correction_target(value: &str) -> Option<i64> {
@@ -185,12 +189,7 @@ pub fn correction_target(value: &str) -> Option<i64> {
     ]) || directive
         .trim_end_matches(['。', '.'])
         .ends_with(['吗', '么', '呢'])
-        || ![
-            "只改", "只能", "禁止", "不得", "必须", "不要", "仅限", "must ", "never ", "only ",
-            "do not ",
-        ]
-        .iter()
-        .any(|marker| {
+        || !CONSTRAINT_MARKERS.iter().any(|marker| {
             directive
                 .strip_prefix(marker)
                 .is_some_and(|rest| rest.chars().any(char::is_alphanumeric))
@@ -199,6 +198,70 @@ pub fn correction_target(value: &str) -> Option<i64> {
         return None;
     }
     number.parse().ok()
+}
+
+/// The reference names a message, not a clause. Accept one directive
+/// surrounded only by independently attributable, labeled user facts.
+pub fn can_correct_constraint(value: &str) -> bool {
+    correction_remainder(value).is_some()
+}
+
+pub(super) fn correction_remainder(
+    value: &str,
+) -> Option<Vec<(FrontierFactSection, String, String)>> {
+    let text: String = serde_json::from_str(value.strip_prefix("User quotation: ")?).ok()?;
+    let mut remainder = Vec::new();
+    let mut found = false;
+    for line in text.lines().map(str::trim).filter(|s| !s.is_empty()) {
+        if is_constraint_quote(line) {
+            let directive = if correction_target(value).is_some() {
+                line.split_once([':', '：'])?.1.trim()
+            } else {
+                line
+            };
+            let lower = directive.to_ascii_lowercase();
+
+            let body = CONSTRAINT_MARKERS
+                .iter()
+                .find_map(|prefix| lower.strip_prefix(prefix))?;
+            let body = body.trim_end_matches(['.', '。', '!', '！']);
+            if found
+                || body.trim().is_empty()
+                || is_constraint_quote(body)
+                || is_decision_quote(body)
+                || body.contains([':', '：', ';', '；', '。', '，', ',', '、', '?', '？', '\r'])
+                || [" and ", " or ", "并且", "同时", "以及", ". "]
+                    .iter()
+                    .any(|s| body.contains(s))
+            {
+                return None;
+            }
+            found = true;
+            continue;
+        }
+        let section = if is_explicit_goal(line) {
+            FrontierFactSection::Goal
+        } else if is_decision_quote(line) {
+            FrontierFactSection::Decisions
+        } else {
+            return None;
+        };
+        let (_, _, quote) = quoted_fact(
+            section,
+            FrontierFactSourceKind::UserMessage,
+            "User quotation",
+            line,
+            false,
+        )
+        .ok()??;
+        let key = format!(
+            "quoted.{}.userpromptsubmitted.{:x}",
+            section_name(section),
+            Sha256::digest(quote.as_bytes())
+        );
+        remainder.push((section, key, quote));
+    }
+    found.then_some(remainder)
 }
 
 pub(super) const TODO_REVISION: &str = "todo.checkpoint";
@@ -742,12 +805,9 @@ pub fn is_constraint_quote(text: &str) -> bool {
         .collect::<Vec<_>>()
         .join(" ")
         .to_ascii_lowercase();
-    [
-        "只改", "只能", "禁止", "不得", "必须", "不要", "仅限", "must ", "never ", "only ",
-        "do not ",
-    ]
-    .iter()
-    .any(|marker| lower.contains(marker))
+    CONSTRAINT_MARKERS
+        .iter()
+        .any(|marker| lower.contains(marker))
 }
 
 fn is_decision_quote(text: &str) -> bool {
@@ -1300,6 +1360,72 @@ mod private_tests {
         assert!(
             project_semantic_fact_seeds(&events, SourceSequenceRange::new(1, 1).unwrap()).is_err()
         );
+    }
+
+    #[test]
+    fn mixed_correction_keeps_independent_facts_across_v1_restart() -> anyhow::Result<()> {
+        let events = [
+            event(
+                1,
+                RuntimeEventKind::UserPromptSubmitted,
+                json!({"prompt_text":"目标：迁移支付模块\n必须使用 SQLite\n决定：保留版本号"}),
+            ),
+            event(
+                2,
+                RuntimeEventKind::UserPromptSubmitted,
+                json!({"prompt_text":"更正约束 #1：必须使用 PostgreSQL"}),
+            ),
+        ];
+        let mut old = fold_frontier_summary(replay(&events, None, 1))?.payload;
+        old.summary.goal.clear();
+        old.summary.decisions.clear();
+        let restored = serde_json::from_str(&serde_json::to_string(&old)?)?;
+        let full = fold_frontier_summary(replay(&events, None, 2))?;
+        let split = fold_frontier_summary(replay(&events, Some(restored), 2))?;
+        for result in [&full, &split] {
+            let summary = &result.payload.summary;
+            assert_eq!(summary.goal.len(), 1);
+            assert_eq!(summary.decisions.len(), 1);
+            assert_eq!(summary.goal[0].source_range.start, 1);
+            assert_eq!(summary.decisions[0].source_range.start, 1);
+            assert!(summary.goal[0].value.contains("迁移支付模块"));
+            assert!(summary.decisions[0].value.contains("保留版本号"));
+            assert_eq!(summary.constraints.len(), 1);
+            assert!(!result.encoded_projection.contains("SQLite"));
+        }
+        assert!(full.payload == split.payload);
+        Ok(())
+    }
+
+    #[test]
+    fn mixed_correction_does_not_revoke_ambiguous_sources() -> anyhow::Result<()> {
+        for prompt in [
+            "目标：迁移支付模块，必须使用 SQLite",
+            "必须使用 SQLite\n不要部署",
+            "only edit A and never deploy",
+            "Goal: migrate DB; must use SQLite",
+        ] {
+            let events = [
+                event(
+                    1,
+                    RuntimeEventKind::UserPromptSubmitted,
+                    json!({"prompt_text":prompt}),
+                ),
+                event(
+                    2,
+                    RuntimeEventKind::UserPromptSubmitted,
+                    json!({"prompt_text":"更正约束 #1：必须使用 PostgreSQL"}),
+                ),
+            ];
+            let full = fold_frontier_summary(replay(&events, None, 2))?;
+            let first = fold_frontier_summary(replay(&events, None, 1))?;
+            assert_eq!(full.payload.summary.constraints.len(), 2);
+            assert!(
+                fold_frontier_summary(replay(&events, Some(first.payload), 2))?.payload
+                    == full.payload
+            );
+        }
+        Ok(())
     }
 
     #[test]

@@ -666,6 +666,55 @@ mod review {
         Ok(())
     }
     #[tokio::test]
+    async fn review_attempt_mixed_correction_coverage() -> Result<()> {
+        for (prompt, count) in [
+            ("目标：迁移支付模块\n必须使用 SQLite", 1),
+            ("目标：迁移支付模块，必须使用 SQLite", 2),
+            ("必须使用 SQLite\n不要部署", 2),
+        ] {
+            let app = zen_agent_app::RuntimeTestBuilder::sqlite()
+                .build_app_with_chat_model(PreparationFault::default())
+                .await?;
+            let session = app.session().start_session().await?.session_id;
+            app.session()
+                .submit_prompt(session.clone(), prompt.into())
+                .await?;
+            let events = app
+                .session()
+                .list_runtime_events_after(session.clone(), 0)
+                .await?;
+            let n = events
+                .iter()
+                .find(|e| e.event_kind == "UserPromptSubmitted")
+                .unwrap()
+                .sequence_no;
+            for text in [
+                format!("更正约束 #{n}：必须使用 PostgreSQL"),
+                "continue".into(),
+            ] {
+                app.session().submit_prompt(session.clone(), text).await?;
+                let events = app
+                    .session()
+                    .list_runtime_events_after(session.clone(), 0)
+                    .await?;
+                let guard: Value = serde_json::from_str(
+                    &events
+                        .iter()
+                        .rev()
+                        .find(|e| e.event_kind == "ContextFinalGuardEvaluated")
+                        .unwrap()
+                        .payload_json,
+                )?;
+                assert_eq!(
+                    guard["context_attempt_metrics_v1"]["constraint_coverage"],
+                    json!({"required":count,"verified":count})
+                );
+            }
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn review_attempt_reaffirmation_after_correction() -> Result<()> {
         let app = zen_agent_app::RuntimeTestBuilder::sqlite()
             .build_app_with_chat_model(PreparationFault::default())
