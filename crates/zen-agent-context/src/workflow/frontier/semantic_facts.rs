@@ -676,7 +676,10 @@ pub fn transcript_has_constraint(messages: &[zen_agent_domain::ModelMessage]) ->
 }
 
 fn is_explicit_goal(text: &str) -> bool {
-    text.lines().any(|line| {
+    // After trimming trailing whitespace any non-final label has a body,
+    // even when blank lines separate the label from its value.
+    let lines = text.trim_end().lines().rev();
+    lines.enumerate().any(|(lines_after, line)| {
         let label = line
             .trim_start()
             .trim_start_matches("- ")
@@ -684,7 +687,7 @@ fn is_explicit_goal(text: &str) -> bool {
         label
             .split_once([':', '：', '='])
             .is_some_and(|(key, value)| {
-                !value.trim().is_empty()
+                (lines_after > 0 || !value.trim().is_empty())
                     && matches!(
                         key.trim().to_ascii_lowercase().as_str(),
                         "current_task_goal" | "goal" | "目标" | "当前目标"

@@ -1362,7 +1362,7 @@ fn fold_preserves_authorized_facts() -> Result<()> {
                 .await?,
             TodoWriteOutcome::Updated(_)
         ));
-        let goal = format!("current_task_goal: {} complete_goal", "x".repeat(300));
+        let goal = format!("current_task_goal:\n\n{} complete_goal", "x".repeat(300));
         submit_completed(&app, &sid, &goal).await?;
         submit_completed(&app, &sid, "only change src/test.rs").await?;
         let first = store
@@ -1468,8 +1468,18 @@ fn fold_preserves_authorized_facts() -> Result<()> {
 
 #[test]
 fn review_budget_refused_first_fold_keeps_the_explicit_goal() -> Result<()> {
-    in_runtime(|| async {
-        let goal = format!("current_task_goal: {} complete-goal", "x".repeat(14_000));
+    for separator in [" ", "\n\n"] {
+        assert_refused_goal(separator)?;
+    }
+    Ok(())
+}
+
+fn assert_refused_goal(separator: &'static str) -> Result<()> {
+    in_runtime(move || async move {
+        let goal = format!(
+            "current_task_goal:{separator}{} complete-goal",
+            "x".repeat(14_000)
+        );
         let (dir, store) = constraint_store().await?;
         let model = CaptureModel::with_padding(12_000);
         let app = constraint_scene(
