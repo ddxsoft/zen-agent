@@ -1,6 +1,74 @@
 use zen_agent_domain::ContextBudgetEnvelope;
 
 #[test]
+fn output_reserve_tracks_selected_route() {
+    use zen_agent_context::context_planning::{
+        candidate::disabled_seed_for_messages,
+        envelope::provider_request_budget_input,
+        estimator::{CharFallbackContextUnitEstimator, ContextUnitEstimator},
+    };
+    use zen_agent_domain::{
+        resolve_context_budget_envelope, ChatCompletionRequest, ContextBudgetEnvelopeError,
+    };
+    use zen_agent_ports::ModelRouteDescriptor;
+
+    let estimator = CharFallbackContextUnitEstimator;
+    let request = ChatCompletionRequest {
+        messages: vec![],
+        tools: vec![],
+    };
+    let resolve = |window, workspace, output: Option<u32>| {
+        let mut seed = disabled_seed_for_messages(&[], &estimator);
+        seed.envelope_input.policy_max_context_units = workspace;
+        let route = ModelRouteDescriptor::from_provider_status(
+            format!("route-{output:?}"),
+            "provider",
+            "model",
+            true,
+            true,
+            window,
+            Default::default(),
+            Default::default(),
+        );
+        resolve_context_budget_envelope(provider_request_budget_input(
+            &seed,
+            &route,
+            output,
+            estimator.estimate_request(&request, 0),
+        ))
+    };
+    let envelope = resolve(Some(8192), None, Some(2048)).unwrap();
+    assert_eq!(envelope.hard_input_limit_units, 5401);
+    assert_eq!(envelope.candidate_capacity_units, 5273);
+    assert_eq!(envelope.output_reserve_units, 2048);
+    for (used, expected) in [(5401, "safe"), (5402, "context_exhausted")] {
+        let guard = zen_agent_app::evaluate_final_hard_limit_for_test(used, envelope.clone(), 0, 0);
+        assert_eq!(guard.state, expected);
+    }
+    let smaller = resolve(Some(8192), Some(6000), Some(256)).unwrap();
+    assert_eq!(
+        (smaller.effective_window_units, smaller.output_reserve_units),
+        (6000, 512)
+    );
+    let default = resolve(Some(8192), None, None).unwrap();
+    assert_eq!(
+        (default.output_reserve_units, default.safety_margin_units),
+        (1024, 0)
+    );
+    let missing = resolve(None, None, Some(2048)).unwrap();
+    assert_eq!(missing.safety_margin_units, 800);
+    assert!(missing.degraded_reason.is_some());
+    assert_eq!(
+        resolve(Some(0), None, None),
+        Err(ContextBudgetEnvelopeError::ProviderWindowIsZero)
+    );
+    assert!(matches!(
+        resolve(Some(8192), Some(2000), Some(2048)),
+        Err(ContextBudgetEnvelopeError::OutputReserveExceedsWindow { .. })
+    ));
+}
+
+#[test]
 fn final_guard_units_only_matrix_is_deterministic() {
     let cases = [
         (99, 100, 0, 0, "safe", "within_hard_limit"),

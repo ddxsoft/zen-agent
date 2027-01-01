@@ -479,6 +479,8 @@ async fn shadow_on_off_preserves_guarded_legacy_request_bytes() -> Result<()> {
 #[derive(Clone)]
 struct FallbackScriptModel {
     attempts: Arc<Mutex<Vec<ModelAttemptContext>>>,
+    limit_queries: Arc<Mutex<Vec<Option<usize>>>>,
+    fallback_output_limit: Option<u32>,
     fallback_tool_capabilities: Vec<bool>,
     fallback_succeeds: bool,
     fallback_max_context_units: Option<u32>,
@@ -489,6 +491,8 @@ impl FallbackScriptModel {
     fn new(fallback_supports_tools: bool) -> Self {
         Self {
             attempts: Arc::new(Mutex::new(Vec::new())),
+            limit_queries: Default::default(),
+            fallback_output_limit: None,
             fallback_tool_capabilities: vec![fallback_supports_tools],
             fallback_succeeds: true,
             fallback_max_context_units: None,
@@ -506,6 +510,15 @@ impl FallbackScriptModel {
 
 #[async_trait]
 impl ChatModelPort for FallbackScriptModel {
+    fn effective_output_limit(
+        &self,
+        fallback: Option<usize>,
+        requested: Option<u32>,
+    ) -> Result<Option<u32>> {
+        self.limit_queries.lock().unwrap().push(fallback);
+        Ok(fallback.and(self.fallback_output_limit).or(requested))
+    }
+
     async fn complete(&self, _request: ChatCompletionRequest) -> Result<ChatCompletionResult> {
         unreachable!("attempt-aware completion should be used")
     }
@@ -710,9 +723,9 @@ impl RetryScriptModel {
 impl ChatModelPort for RetryScriptModel {
     fn delegated_route_fingerprint(&self, _: Option<usize>) -> Result<Option<String>> {
         if self.withdraw_after_timeouts && *self.calls.lock().expect("calls lock") >= 2 {
-            anyhow::bail!("subagent.model_route_unavailable");
+            return Ok(Some("replacement".to_owned()));
         }
-        Ok(None)
+        Ok(self.withdraw_after_timeouts.then(|| "original".to_owned()))
     }
 
     async fn complete(&self, _request: ChatCompletionRequest) -> Result<ChatCompletionResult> {
@@ -1104,7 +1117,8 @@ async fn retry_sequence_is_identical_after_a_successful_tool_result() -> Result<
 async fn invalid_fallback_after_compacted_retry_records_guard_and_fails_task() -> Result<()> {
     let mut model = FallbackScriptModel::new(true);
     model.compact_first = true;
-    model.fallback_max_context_units = Some(1_024);
+    model.fallback_max_context_units = Some(8_000);
+    model.fallback_output_limit = Some(8_000);
     let attempts = model.attempts.clone();
     let (service, id) = retry_history::start(model).await?;
     service
@@ -1216,7 +1230,9 @@ async fn fallback_route_rebuilds_envelope_plan_estimate_and_guard() -> Result<()
 
 #[tokio::test]
 async fn fallback_selects_a_request_scoped_route_without_mutating_primary_metadata() -> Result<()> {
-    let model = FallbackScriptModel::new(true);
+    let mut model = FallbackScriptModel::new(true);
+    model.fallback_max_context_units = Some(8_000);
+    model.fallback_output_limit = Some(2_048);
     let attempts = model.attempts.clone();
     let primary_before = model.capability_metadata();
     let service = zen_agent_app::RuntimeTestBuilder::sqlite()
@@ -1233,6 +1249,10 @@ async fn fallback_selects_a_request_scoped_route_without_mutating_primary_metada
     assert_eq!(observed.len(), 4);
     assert_eq!(observed[3].fallback_route_index, Some(0));
     assert_eq!(observed[3].route.route_id, "fallback-0");
+    assert_eq!(
+        *model.limit_queries.lock().unwrap(),
+        [None, None, None, Some(0)]
+    );
     let events = service
         .session()
         .list_runtime_events_after(started.session_id, 0)
@@ -1243,6 +1263,14 @@ async fn fallback_selects_a_request_scoped_route_without_mutating_primary_metada
         .collect::<Vec<_>>();
     assert_eq!(selected.len(), 1);
     assert!(selected[0].payload_json.contains("fallback-0"));
+    let guard = events
+        .iter()
+        .rev()
+        .find(|event| event.event_kind == "ContextFinalGuardEvaluated")
+        .expect("fallback guard");
+    let guard: zen_agent_domain::ContextFinalGuardEvaluatedPayload =
+        serde_json::from_str(&guard.payload_json)?;
+    assert_eq!(guard.hard_input_limit_units, 5_228);
     Ok(())
 }
 

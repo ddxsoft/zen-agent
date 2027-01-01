@@ -10,7 +10,9 @@ use zen_agent_domain::{
     LlmCompactionAttemptState, LlmCompactionBreakerPolicy, LlmCompactionBreakerReason,
     LlmCompactionMode, LlmCompactionPolicy, LlmCompactionValidationFailure, SessionId,
 };
-use zen_agent_ports::{ChatModelPort, ContextProjectionStorePort, ModelAttemptContext};
+use zen_agent_ports::{
+    ChatModelPort, ContextProjectionStorePort, ModelAttemptContext, ModelDispatch,
+};
 
 use crate::session::context_planning::estimator::{
     CharFallbackContextUnitEstimator, ContextUnitEstimator,
@@ -23,11 +25,27 @@ use crate::session::workflow::llm_compaction_breaker::{
     apply_llm_compaction_attempt, plan_llm_compaction_attempt, LlmCompactionAttemptDisposition,
 };
 
+type SummaryExecution<'a> = (
+    u32,
+    futures::future::BoxFuture<'a, Result<CompactionSummarizerResult>>,
+);
+
 #[async_trait]
 pub trait LlmCompactionSummarizer: Send + Sync {
     /// Preflight the request before taking a half-open probe or recording an attempt.
     fn context_window_units(&self) -> Option<u32> {
         None
+    }
+
+    /// Preflight before breaker admission. Poll the returned future only when
+    /// admitted, so the provider sees exactly the request measured here.
+    #[doc(hidden)]
+    fn prepare_summary(
+        &self,
+        request: CompactionSummarizerRequest,
+    ) -> Result<SummaryExecution<'_>> {
+        let (_, units) = summary_request(&request, self.context_window_units())?;
+        Ok((units, self.summarize(request)))
     }
 
     async fn summarize(
@@ -144,17 +162,27 @@ impl LlmCompactionSummarizer for OwnedChatModelLlmCompactionSummarizer {
         self.chat_model.primary_route().max_context_units
     }
 
+    fn prepare_summary(
+        &self,
+        request: CompactionSummarizerRequest,
+    ) -> Result<SummaryExecution<'_>> {
+        let summarizer = ChatModelLlmCompactionSummarizer {
+            chat_model: self.chat_model.as_ref(),
+            token_owner: self.token_owner,
+            retry: None,
+        };
+        let plan = summarizer.prepare(request)?;
+        Ok((
+            plan.estimated_input,
+            Box::pin(async move { summarizer.summarize_prepared(plan).await }),
+        ))
+    }
+
     async fn summarize(
         &self,
         request: CompactionSummarizerRequest,
     ) -> Result<CompactionSummarizerResult> {
-        ChatModelLlmCompactionSummarizer {
-            chat_model: self.chat_model.as_ref(),
-            token_owner: self.token_owner,
-            retry: None,
-        }
-        .summarize(request)
-        .await
+        self.prepare_summary(request)?.1.await
     }
 }
 
@@ -236,12 +264,67 @@ impl LlmCompactionSummarizer for ChatModelLlmCompactionSummarizer<'_> {
         self.chat_model.primary_route().max_context_units
     }
 
+    fn prepare_summary(
+        &self,
+        request: CompactionSummarizerRequest,
+    ) -> Result<SummaryExecution<'_>> {
+        let plan = self.prepare(request)?;
+        Ok((
+            plan.estimated_input,
+            Box::pin(self.summarize_prepared(plan)),
+        ))
+    }
+
     async fn summarize(
         &self,
         request: CompactionSummarizerRequest,
     ) -> Result<CompactionSummarizerResult> {
+        self.prepare_summary(request)?.1.await
+    }
+}
+
+struct PreparedSummary {
+    request: CompactionSummarizerRequest,
+    chat: zen_agent_domain::ChatCompletionRequest,
+    attempt: ModelAttemptContext,
+    estimated_input: u32,
+    bounded: bool,
+}
+
+impl ChatModelLlmCompactionSummarizer<'_> {
+    fn prepare(&self, mut request: CompactionSummarizerRequest) -> Result<PreparedSummary> {
+        request.validate()?;
+        let route = self.chat_model.primary_route();
+        let id = uuid::Uuid::new_v4().to_string();
+        let mut attempt =
+            ModelAttemptContext::for_route(&id, format!("compaction:{id}"), 1, 1, None, &route);
+        attempt.token_owner = self.token_owner;
+        attempt.approved_route_fingerprint = self.chat_model.delegated_route_fingerprint(None)?;
+        let bounded = self.chat_model.supports_bounded_attempts();
+        if bounded {
+            let requested = request.max_output_units;
+            request.max_output_units = self
+                .chat_model
+                .effective_output_limit(None, Some(requested))?
+                .filter(|cap| (1..=requested).contains(cap))
+                .ok_or_else(|| anyhow::anyhow!("compaction.invalid_output_limit"))?;
+        }
+        let (chat, estimated_input) = summary_request(&request, route.max_context_units)?;
+        Ok(PreparedSummary {
+            request,
+            chat,
+            attempt,
+            estimated_input,
+            bounded,
+        })
+    }
+
+    async fn summarize_prepared(
+        &self,
+        plan: PreparedSummary,
+    ) -> Result<CompactionSummarizerResult> {
         let authorized = AtomicBool::new(false);
-        self.summarize_once(request, &authorized)
+        self.summarize_once(plan, &authorized)
             .await
             .map_err(|error| {
                 // The service may still reject a changed target after authorization.
@@ -258,36 +341,38 @@ impl LlmCompactionSummarizer for ChatModelLlmCompactionSummarizer<'_> {
                 }
             })
     }
-}
 
-impl ChatModelLlmCompactionSummarizer<'_> {
     async fn summarize_once(
         &self,
-        request: CompactionSummarizerRequest,
+        plan: PreparedSummary,
         authorized: &AtomicBool,
     ) -> Result<CompactionSummarizerResult> {
-        request.validate()?;
-        let route = self.chat_model.primary_route();
-        let (chat, estimated_input) = summary_request(&request, route.max_context_units)?;
-        let id = uuid::Uuid::new_v4().to_string();
-        let mut attempt = zen_agent_ports::ModelAttemptContext::for_route(
-            &id,
-            format!("compaction:{id}"),
-            1,
-            1,
-            None,
-            &route,
-        );
-        attempt.token_owner = self.token_owner;
-        attempt.approved_route_fingerprint = self.chat_model.delegated_route_fingerprint(None)?;
+        let PreparedSummary {
+            request,
+            chat,
+            mut attempt,
+            estimated_input,
+            bounded,
+        } = plan;
+        let route = &attempt.route;
+        let mut dispatch = ModelDispatch {
+            max_output_tokens: Some(request.max_output_units),
+            frozen_output_limit: Some(Some(request.max_output_units)),
+            authorize: None,
+            on_dispatch: Some(Box::pin(async {
+                authorized.store(true, Ordering::Relaxed);
+                Ok(())
+            })),
+        };
         let response = if let Some(scope) = &self.retry {
             // Recheck after breaker admission. A route switch must not redirect
             // the removed history, even when both routes use the same model.
             anyhow::ensure!(
                 scope.original.fallback_route_index.is_none()
-                    && route == scope.original.route
+                    && *route == scope.original.route
                     && attempt.approved_route_fingerprint
                         == scope.original.approved_route_fingerprint
+                    && bounded
                     && self.chat_model.supports_bounded_attempts()
                     && self.chat_model.cancellation_safety()
                         == zen_agent_ports::ExecutionCancellationSafety::Cooperative,
@@ -304,32 +389,18 @@ impl ChatModelLlmCompactionSummarizer<'_> {
                 .ok()
                 .and_then(|mut guard| guard.take())
                 .ok_or_else(|| anyhow::anyhow!("compaction.authorization_unavailable"))?;
-            let dispatch = self.chat_model.complete_authorized_bounded_attempt(
-                chat,
-                &attempt,
-                request.max_output_units,
-                Box::pin(async move {
-                    authorize.await?;
-                    authorized.store(true, Ordering::Relaxed);
-                    Ok(())
-                }),
-            );
+            dispatch.authorize = Some(authorize);
+            let dispatch = self
+                .chat_model
+                .complete_attempt_with_dispatch(chat, &attempt, dispatch);
             tokio::select! {
                 biased;
                 _ = scope.turn.cancelled() => anyhow::bail!("turn.cancelled"),
                 response = tokio::time::timeout(scope.timeout, dispatch) => response??,
             }
-        } else if self.chat_model.supports_bounded_attempts() {
+        } else if bounded {
             self.chat_model
-                .complete_authorized_bounded_attempt(
-                    chat,
-                    &attempt,
-                    request.max_output_units,
-                    Box::pin(async move {
-                        authorized.store(true, Ordering::Relaxed);
-                        Ok(())
-                    }),
-                )
+                .complete_attempt_with_dispatch(chat, &attempt, dispatch)
                 .await?
         } else {
             // Older custom models only implement the original completion port.
@@ -371,8 +442,8 @@ impl ChatModelLlmCompactionSummarizer<'_> {
             dropped_noise_count: 1,
             input_units,
             output_units,
-            provider_label: Some(route.provider),
-            model_label: Some(route.model),
+            provider_label: Some(attempt.route.provider),
+            model_label: Some(attempt.route.model),
             fallback_reason: None,
             validation_failure: None,
             requested_tool_call,
@@ -466,8 +537,8 @@ where
     {
         return Ok(deterministic_output(input.deterministic_summary_text));
     }
-    let Ok((_, estimated_input)) =
-        summary_request(&input.summarizer_request, summarizer.context_window_units())
+    let Ok((estimated_input, execution)) =
+        summarizer.prepare_summary(input.summarizer_request.clone())
     else {
         return Ok(deterministic_output(input.deterministic_summary_text));
     };
@@ -501,7 +572,7 @@ where
         });
     }
 
-    let mut result = match summarizer.summarize(input.summarizer_request.clone()).await {
+    let mut result = match execution.await {
         Ok(result) => result,
         Err(error) if error.is::<NoProviderOutcome>() => {
             if plan.disposition == LlmCompactionAttemptDisposition::ProbeHalfOpen {

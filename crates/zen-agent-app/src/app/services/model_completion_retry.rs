@@ -28,7 +28,6 @@ use crate::session::{
     context_evidence::project_for_provider_attempt,
     context_planning::{
         candidate::ContextPlanningSeed,
-        envelope::resolve_provider_request_envelope,
         estimator::{CharFallbackContextUnitEstimator, ContextUnitEstimator},
         preparation::{
             prepare_provider_attempt, ActiveTurn, PreparedProviderAttempt,
@@ -93,57 +92,6 @@ pub(crate) struct AcceptedModelAttempt {
     pub tool_name_projection: ToolNameProjectionSnapshot,
 }
 
-enum ReducedAttempt {
-    SameRoute {
-        prepared: PreparedProviderAttempt,
-        calibration: ResolvedAttemptCalibration,
-        fingerprint: Option<String>,
-    },
-    Fallback(PreparedProviderAttempt),
-}
-
-impl ReducedAttempt {
-    async fn prepare<R: ModelCompletionRetryRuntimePort + ?Sized>(
-        self,
-        runtime: &R,
-        input: &ModelCompletionRetryInput,
-        attempt: &mut ModelAttemptContext,
-    ) -> Result<(PreparedProviderAttempt, ResolvedAttemptCalibration)> {
-        match self {
-            Self::SameRoute {
-                prepared,
-                calibration,
-                fingerprint,
-            } => {
-                attempt.approved_route_fingerprint = fingerprint;
-                Ok((prepared, calibration))
-            }
-            Self::Fallback(mut prepared) => {
-                // Resolve the new route against the reduced request only. All
-                // failures go through the new attempt's preparation handler.
-                prepared.envelope = resolve_provider_request_envelope(
-                    &input.context_planning_seed,
-                    &attempt.route,
-                    &prepared.request,
-                    &CharFallbackContextUnitEstimator,
-                )
-                .map_err(|_| ProviderAttemptPreparationError::Envelope)?;
-                let calibration = runtime
-                    .resolve_attempt_calibration(
-                        &input.session.workspace_id,
-                        &attempt.route,
-                        prepared.estimate.estimator_revision,
-                    )
-                    .await;
-                attempt.approved_route_fingerprint =
-                    runtime.delegated_route_fingerprint(attempt.fallback_route_index)?;
-                prepared.remeasure(calibration.attempt);
-                Ok((prepared, calibration))
-            }
-        }
-    }
-}
-
 fn accepts_result(active: &ModelAttemptIdentity, returned: &ModelAttemptIdentity) -> bool {
     active.turn_id == returned.turn_id
         && active.model_call_id == returned.model_call_id
@@ -163,7 +111,9 @@ pub(crate) trait ModelCompletionRetryRuntimePort: Sync {
 
     fn model_cancellation_safety(&self) -> ExecutionCancellationSafety;
 
-    fn model_tool_name_policy(&self) -> EffectiveToolNamePolicy;
+    fn model_tool_name_policy(&self, fallback: Option<usize>) -> EffectiveToolNamePolicy;
+
+    fn model_output_limit(&self, fallback: Option<usize>, parallel: bool) -> Result<Option<u32>>;
 
     fn model_reliability_policy(&self) -> ModelReliabilityPolicy;
 
@@ -189,8 +139,7 @@ pub(crate) trait ModelCompletionRetryRuntimePort: Sync {
         next_sequence_no: &mut i64,
         pending_dispatch: Option<PendingDispatchEvidence<'_>>,
         metadata: &ChatModelCapabilityMetadata,
-        request: ChatCompletionRequest,
-        tool_name_projection: &ToolNameProjectionSnapshot,
+        prepared: &PreparedProviderAttempt,
         attempt: &ModelAttemptContext,
     ) -> Result<ChatCompletionResult>;
 
@@ -346,15 +295,27 @@ impl ModelCompletionReliabilityService {
         }
         let mut pending_compaction: Option<RetryMeasurement> = None;
         let mut pending_rebuild = None;
-        let mut reduced_attempt: Option<ReducedAttempt> = None;
+        let mut reduced_attempt: Option<PreparedProviderAttempt> = None;
+        let mut route_fingerprint = None;
         let mut selected_skill_slots = Vec::new();
 
         loop {
             input.turn_context.checkpoint()?;
             let mut attempt = state.next_attempt(&input, &route);
-            let preparation = if let Some(reduced) = reduced_attempt.take() {
-                reduced.prepare(runtime, &input, &mut attempt).await
-            } else {
+            let preparation = async {
+                // A retry, including a new client generation, stays bound to its
+                // original target. Only explicit fallback selects a new endpoint.
+                if state.route_attempts == 1 {
+                    route_fingerprint = match &approved_route {
+                        Some(bound) => bound.fingerprint.clone(),
+                        None => {
+                            runtime.delegated_route_fingerprint(attempt.fallback_route_index)?
+                        }
+                    };
+                }
+                attempt.approved_route_fingerprint = route_fingerprint.clone();
+                let output_limit = runtime
+                    .model_output_limit(attempt.fallback_route_index, research_prompt.is_some())?;
                 let calibration = runtime
                     .resolve_attempt_calibration(
                         &input.session.workspace_id,
@@ -362,32 +323,42 @@ impl ModelCompletionReliabilityService {
                         CharFallbackContextUnitEstimator.revision(),
                     )
                     .await;
-                prepare_provider_attempt(
+                if let Some(mut prepared) = reduced_attempt.take() {
+                    prepared.rebind_route(
+                        &input.context_planning_seed,
+                        &route,
+                        output_limit,
+                        calibration.attempt,
+                    )?;
+                    return Ok((prepared, calibration));
+                }
+                let mut prepared = prepare_provider_attempt(
                     ProviderAttemptPreparationInput {
                         active_turn: input.active_turn,
                         seed: &input.context_planning_seed,
                         legacy_messages: &input.messages,
                         canonical_tools: &input.tools,
                         route: &route,
-                        tool_name_policy: runtime.model_tool_name_policy(),
+                        output_limit,
+                        tool_name_policy: runtime
+                            .model_tool_name_policy(attempt.fallback_route_index),
                         mode: input.context_planning_seed.mode,
                         pipeline_enabled: input.context_planning_seed.pipeline_enabled,
                         calibration: calibration.attempt,
                     },
                     &crate::session::reduction::AppliedSubmitPromptReduction,
                 )
-                .await
-                .map(|mut prepared| {
-                    if let Some(prompt) = research_prompt {
-                        prepared
-                            .request
-                            .messages
-                            .insert(0, ModelMessage::system(prompt));
-                        prepared.remeasure(calibration.attempt);
-                    }
-                    (prepared, calibration)
-                })
-            };
+                .await?;
+                if let Some(prompt) = research_prompt {
+                    prepared
+                        .request
+                        .messages
+                        .insert(0, ModelMessage::system(prompt));
+                    prepared.remeasure();
+                }
+                Ok::<_, anyhow::Error>((prepared, calibration))
+            }
+            .await;
             let (mut prepared, calibration) = match preparation {
                 Ok(value) => value,
                 Err(error) => {
@@ -543,12 +514,12 @@ impl ModelCompletionReliabilityService {
                                     == bound.fingerprint,
                             "approval.model_route_unavailable"
                         );
-                        // Carry the original binding through quota and authorization
-                        // awaits to the provider's final endpoint comparison.
-                        attempt.approved_route_fingerprint = bound.fingerprint.clone();
                     } else {
-                        attempt.approved_route_fingerprint =
-                            runtime.delegated_route_fingerprint(attempt.fallback_route_index)?;
+                        anyhow::ensure!(
+                            runtime.delegated_route_fingerprint(attempt.fallback_route_index)?
+                                == attempt.approved_route_fingerprint,
+                            "subagent.model_route_unavailable"
+                        );
                     }
                     input.turn_context.checkpoint()?;
                     let skills = input
@@ -576,8 +547,7 @@ impl ModelCompletionReliabilityService {
                             pending,
                             &input.metadata,
                             // M4 provider invariant: only a Safe prepared request crosses the boundary.
-                            prepared.request.clone(),
-                            &prepared.tool_name_projection,
+                            &prepared,
                             &attempt,
                         )
                         .await
@@ -696,7 +666,6 @@ impl ModelCompletionReliabilityService {
                                 &input,
                                 &attempt,
                                 &mut prepared,
-                                calibration.attempt,
                                 research_prompt.is_none() && approved_route.is_none(),
                             )
                             .await?;
@@ -712,11 +681,7 @@ impl ModelCompletionReliabilityService {
                                 if measurement.payload.result_state == "prepared" {
                                     state.prompt_compaction_used = true;
                                     pending_compaction = Some(measurement);
-                                    reduced_attempt = Some(ReducedAttempt::SameRoute {
-                                        prepared,
-                                        calibration,
-                                        fingerprint: attempt.approved_route_fingerprint,
-                                    });
+                                    reduced_attempt = Some(prepared);
                                     continue;
                                 }
                             }
@@ -739,11 +704,7 @@ impl ModelCompletionReliabilityService {
                         RecoveryDisposition::RetrySameProvider
                         | RecoveryDisposition::RebuildThenRetry => {
                             if state.prompt_compaction_used {
-                                reduced_attempt = Some(ReducedAttempt::SameRoute {
-                                    prepared,
-                                    calibration,
-                                    fingerprint: attempt.approved_route_fingerprint.clone(),
-                                });
+                                reduced_attempt = Some(prepared);
                             }
                             if disposition == RecoveryDisposition::RebuildThenRetry {
                                 let old_generation = state.provider_generation;
@@ -814,7 +775,7 @@ impl ModelCompletionReliabilityService {
                                 return Err(error);
                             };
                             if state.prompt_compaction_used {
-                                reduced_attempt = Some(ReducedAttempt::Fallback(prepared));
+                                reduced_attempt = Some(prepared);
                             }
                             Self::record_model_fallback_selected(
                                 runtime,
@@ -1307,7 +1268,6 @@ impl ModelCompletionReliabilityService {
         input: &ModelCompletionRetryInput,
         attempt: &ModelAttemptContext,
         prepared: &mut PreparedProviderAttempt,
-        calibration: crate::AttemptCalibration,
         allow_summary: bool,
     ) -> Result<Option<RetryMeasurement>> {
         let active = input.active_turn.start(&prepared.request.messages)?;
@@ -1334,7 +1294,7 @@ impl ModelCompletionReliabilityService {
                 .filter(|(_, removed)| !**removed)
                 .map(|(message, _)| message.clone())
                 .collect();
-            prepared.remeasure(calibration);
+            prepared.remeasure();
             if prepared.estimate.total_input_units <= target {
                 break;
             }
@@ -1382,12 +1342,12 @@ impl ModelCompletionReliabilityService {
                                 .request
                                 .messages
                                 .insert(index, ModelMessage::assistant(summary));
-                            prepared.remeasure(calibration);
+                            prepared.remeasure();
                             if prepared.estimate.total_input_units > target
                                 || prepared.guard_decision.state != FinalGuardState::Safe
                             {
                                 prepared.request.messages.remove(index);
-                                prepared.remeasure(calibration);
+                                prepared.remeasure();
                             } else {
                                 reason = "optional_replay_summarized";
                             }

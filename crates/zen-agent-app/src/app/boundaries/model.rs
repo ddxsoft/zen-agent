@@ -8,7 +8,7 @@ use zen_agent_domain::{
     ChatCompletionResult, CompressionLayer, HookLifecycleEvent, ReductionInvocation,
     ReductionOutcome, RuntimeEventKind, RuntimeEventRecord, SessionId, SessionLifecycleState,
     SessionRecord, TaskEventRecord, TaskId, TaskLifecycleState, TaskRecord,
-    ToolNameProjectionSnapshot, CHANNEL_DELIVERY_PURPOSE_TASK_COMPLETION_REPLY,
+    CHANNEL_DELIVERY_PURPOSE_TASK_COMPLETION_REPLY,
 };
 use zen_agent_ports::{
     ChatCompletionWithUsage, ChatModelCapabilityMetadata, ChatModelStream,
@@ -54,6 +54,7 @@ use crate::{
     channel::workflow::stream::{ChannelStreamSupervisorOutcome, ChannelStreamSupervisorSession},
     session::{
         api::SubmitPromptResult,
+        context_planning::preparation::PreparedProviderAttempt,
         reduction::guard::{apply_context_exhausted_trace, evaluate_context_guard},
         workflow::{
             llm_compaction_integration::{
@@ -372,8 +373,37 @@ impl ModelCompletionRetryRuntimePort for RuntimeArchitecture {
         self.adapters.chat_model.cancellation_safety()
     }
 
-    fn model_tool_name_policy(&self) -> zen_agent_domain::EffectiveToolNamePolicy {
-        self.adapters.chat_model.tool_name_policy()
+    fn model_tool_name_policy(
+        &self,
+        fallback: Option<usize>,
+    ) -> zen_agent_domain::EffectiveToolNamePolicy {
+        match fallback {
+            Some(index) => self.adapters.chat_model.fallback_tool_name_policy(index),
+            None => self.adapters.chat_model.tool_name_policy(),
+        }
+    }
+
+    fn model_output_limit(
+        &self,
+        fallback: Option<usize>,
+        parallel: bool,
+    ) -> anyhow::Result<Option<u32>> {
+        let requested = if parallel {
+            let limit = self.parallel_parent_limit()?;
+            Some(u32::try_from(
+                limit.output_tokens / u64::from(limit.model_steps),
+            )?)
+        } else {
+            None
+        };
+        let cap = self
+            .chat_model()
+            .effective_output_limit(fallback, requested)?;
+        anyhow::ensure!(
+            requested.is_none_or(|max| cap.is_some_and(|value| value <= max)),
+            "team.tokens.invalid_output_cap"
+        );
+        Ok(cap)
     }
 
     fn model_reliability_policy(&self) -> zen_agent_domain::ModelReliabilityPolicy {
@@ -447,11 +477,11 @@ impl ModelCompletionRetryRuntimePort for RuntimeArchitecture {
         next_sequence_no: &mut i64,
         pending_dispatch: Option<PendingDispatchEvidence<'_>>,
         metadata: &ChatModelCapabilityMetadata,
-        request: ChatCompletionRequest,
-        tool_name_projection: &ToolNameProjectionSnapshot,
+        prepared: &PreparedProviderAttempt,
         attempt: &ModelAttemptContext,
     ) -> anyhow::Result<ChatCompletionResult> {
         use crate::retrieval::{research_evidence::collect_visible_evidence, research_run::{ResearchRun, run_key_for_turn, PARALLEL_PARENT_PROMPT, PARALLEL_RESUME_PROMPT}};
+        let request = &prepared.request;
         let run_store = self.options.retrieval_state.as_ref().and_then(|state| state.run_store.as_ref());
         let turn = self.turn_cancellations.context(&session.session_id.0.to_string(), &executing_task.turn_id)?;
         let research = ResearchRun::load(run_store, run_key_for_turn(session, executing_task, turn.as_ref())).await?;
@@ -463,7 +493,7 @@ impl ModelCompletionRetryRuntimePort for RuntimeArchitecture {
             let turn = turn.as_ref()
                 .ok_or_else(|| anyhow!("research.state_unavailable"))?;
             turn.checkpoint()?;
-            turn.set_research_visible_evidence(collect_visible_evidence(&request))?;
+            turn.set_research_visible_evidence(collect_visible_evidence(request))?;
         }
         if let Some(run)=research.as_ref().filter(|run|run.usage.root_task_id.is_some()) {
             self.ensure_parallel_research_qualified()?;
@@ -483,9 +513,8 @@ impl ModelCompletionRetryRuntimePort for RuntimeArchitecture {
                 "subagent.model_input_limit");
             let input = u64::try_from(bytes.saturating_add(framing))?;
             let turn = turn.as_ref().ok_or_else(|| anyhow!("research.state_unavailable"))?;
-            let limit = self.parallel_parent_limit()?;
-            let cap = limit.output_tokens / u64::from(limit.model_steps);
-            bounded_output_tokens = Some(cap.try_into()?);
+            let cap = prepared.output_limit().context("team.tokens.invalid_output_cap")?;
+            bounded_output_tokens = Some(cap);
             let fingerprint = self.chat_model().research_route_fingerprint()?;
             if attempt.approved_route_fingerprint.is_some() {
                 anyhow::ensure!(attempt.approved_route_fingerprint == fingerprint,
@@ -503,7 +532,7 @@ impl ModelCompletionRetryRuntimePort for RuntimeArchitecture {
                     &run.key, &attempt.identity.attempt_id, time::OffsetDateTime::now_utc(),
                     self.subagent_policy_revision(), &scope,
                     zen_agent_domain::SubagentResourceLimit {
-                        model_steps: 1, input_tokens: input, output_tokens: cap,
+                        model_steps: 1, input_tokens: input, output_tokens: u64::from(cap),
                     },
                 ).await?.ok_or_else(|| anyhow!("research.state_unavailable"))?;
                 turn.checkpoint()
@@ -537,11 +566,12 @@ impl ModelCompletionRetryRuntimePort for RuntimeArchitecture {
                 task_id: executing_task.task_id.0.to_string(),
                 turn_id: executing_task.turn_id.clone(),
                 metadata: metadata.clone(),
-                request,
+                request: request.clone(),
                 attempt: owned_attempt,
-                tool_name_projection: tool_name_projection.clone(),
+                tool_name_projection: prepared.tool_name_projection.clone(),
                 buffer_assistant_output,
                 bounded_output_tokens,
+                frozen_output_limit: prepared.output_limit(),
                 authorize_bounded_dispatch,
                 pending_dispatch,
             },

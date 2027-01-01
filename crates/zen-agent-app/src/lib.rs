@@ -223,6 +223,7 @@ pub async fn prepare_provider_attempt_for_test(
             legacy_messages: &input.messages,
             canonical_tools: &input.tools,
             route: &input.route,
+            output_limit: None,
             tool_name_policy: input.tool_name_policy,
             mode: input.mode,
             pipeline_enabled: input.pipeline_enabled,

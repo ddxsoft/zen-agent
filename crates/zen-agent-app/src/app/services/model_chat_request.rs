@@ -45,6 +45,7 @@ pub(crate) struct ModelChatRequestInput<'a> {
     pub tool_name_projection: ToolNameProjectionSnapshot,
     pub buffer_assistant_output: bool,
     pub bounded_output_tokens: Option<u32>,
+    pub frozen_output_limit: Option<u32>,
     pub authorize_bounded_dispatch: Option<ModelDispatchAuthorization<'a>>,
     pub pending_dispatch: Option<PendingDispatchEvidence<'a>>,
 }
@@ -223,7 +224,7 @@ impl ModelChatRequestService {
         {
             let dispatch = ModelDispatch {
                 max_output_tokens: input.bounded_output_tokens,
-                frozen_output_limit: None,
+                frozen_output_limit: Some(input.frozen_output_limit),
                 authorize: input.authorize_bounded_dispatch,
                 on_dispatch: dispatch_evidence(
                     runtime,
@@ -262,12 +263,13 @@ impl ModelChatRequestService {
             tool_name_projection,
             buffer_assistant_output,
             bounded_output_tokens: _,
+            frozen_output_limit,
             authorize_bounded_dispatch,
             pending_dispatch,
         } = input;
         let dispatch = ModelDispatch {
             max_output_tokens: None,
-            frozen_output_limit: None,
+            frozen_output_limit: Some(frozen_output_limit),
             authorize: authorize_bounded_dispatch,
             on_dispatch: dispatch_evidence(runtime, &attempt, next_sequence_no, pending_dispatch),
         };

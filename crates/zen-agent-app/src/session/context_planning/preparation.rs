@@ -3,7 +3,8 @@ use std::{error::Error as StdError, fmt, time::Instant};
 use anyhow::Result;
 use async_trait::async_trait;
 use zen_agent_domain::{
-    ChatCompletionRequest, ContextBudgetEnvelope, ContextPlanningError,
+    resolve_context_budget_envelope, ChatCompletionRequest, ContextBudgetEnvelope,
+    ContextBudgetEnvelopeInput, ContextPlanningError,
     ContextPlanningPolicyNormalizationReason, ContextPlanningRuntimeMode, ContextPolicySource,
     ContextSourceKind, EffectiveToolNamePolicy, FinalGuardState, GlobalBudgetPlanInput,
     ModelMessage, ModelMessageRole, PromptAssemblyPlan, ToolNameProjectionSnapshot, ToolSpec,
@@ -15,7 +16,7 @@ use super::{
         active_tool_schema_names, candidate_from_system_note, candidates_from_tools,
         refresh_seed_for_messages, ContextPlanningSeed,
     },
-    envelope::resolve_provider_request_envelope,
+    envelope::provider_request_budget_input,
     estimator::{
         calibrate_optional_candidate_units, CalibratedContextUnitEstimator,
         CharFallbackContextUnitEstimator, ContextUnitEstimate, ContextUnitEstimator,
@@ -66,6 +67,7 @@ pub(crate) struct ProviderAttemptPreparationInput<'a> {
     pub legacy_messages: &'a [ModelMessage],
     pub canonical_tools: &'a [ToolSpec],
     pub route: &'a ModelRouteDescriptor,
+    pub output_limit: Option<u32>,
     pub tool_name_policy: EffectiveToolNamePolicy,
     pub mode: ContextPlanningRuntimeMode,
     pub pipeline_enabled: bool,
@@ -88,7 +90,40 @@ pub(crate) struct ProviderAttemptReductionResult {
     pub degraded_stage_count: u32,
 }
 
+/// Keep the actual limit distinct from a default or minimum reserve. Local
+/// reductions use the original route, policy, estimator revision and ratio.
+struct AttemptBudgetInputs {
+    envelope: ContextBudgetEnvelopeInput,
+    output_limit: Option<u32>,
+    calibration: AttemptCalibration,
+}
+
+impl AttemptBudgetInputs {
+    fn new(
+        seed: &ContextPlanningSeed,
+        route: &ModelRouteDescriptor,
+        output_limit: Option<u32>,
+        estimate: ContextUnitEstimate,
+        calibration: AttemptCalibration,
+    ) -> Self {
+        Self {
+            envelope: provider_request_budget_input(seed, route, output_limit, estimate),
+            output_limit,
+            calibration,
+        }
+    }
+
+    fn resolve_provider_request_envelope(&self) -> Result<ContextBudgetEnvelope> {
+        if self.output_limit == Some(0) {
+            return Err(ProviderAttemptPreparationError::Envelope.into());
+        }
+        resolve_context_budget_envelope(self.envelope.clone())
+            .map_err(|_| ProviderAttemptPreparationError::Envelope.into())
+    }
+}
+
 pub(crate) struct PreparedProviderAttempt {
+    budget: AttemptBudgetInputs,
     pub request: ChatCompletionRequest,
     pub canonical_tools: Vec<ToolSpec>,
     pub tool_name_projection: ToolNameProjectionSnapshot,
@@ -143,6 +178,26 @@ fn final_estimates(
 }
 
 impl PreparedProviderAttempt {
+    pub(crate) fn output_limit(&self) -> Option<u32> {
+        self.budget.output_limit
+    }
+
+    /// A fallback after provider compaction may only reuse the reduced request.
+    pub(crate) fn rebind_route(
+        &mut self,
+        seed: &ContextPlanningSeed,
+        route: &ModelRouteDescriptor,
+        output_limit: Option<u32>,
+        calibration: AttemptCalibration,
+    ) -> Result<()> {
+        let budget =
+            AttemptBudgetInputs::new(seed, route, output_limit, self.raw_estimate, calibration);
+        self.envelope = budget.resolve_provider_request_envelope()?;
+        self.budget = budget;
+        self.remeasure();
+        Ok(())
+    }
+
     pub(crate) fn selected_skill_slots(&self, seed: &ContextPlanningSeed) -> Vec<usize> {
         use zen_agent_context::prompt_sections::skill_attachment_ordinal;
         // Shadow only measures the alternate plan. The actual request uses
@@ -168,12 +223,12 @@ impl PreparedProviderAttempt {
 
     /// Remeasure in place. The request already contains provider-visible tool
     /// names and selected sections, so rebuilding from the seed would be lossy.
-    pub(crate) fn remeasure(&mut self, calibration: AttemptCalibration) {
+    pub(crate) fn remeasure(&mut self) {
         (
             self.estimate,
             self.raw_estimate,
             self.calibration_effective_estimate,
-        ) = final_estimates(&self.request, &self.envelope, calibration);
+        ) = final_estimates(&self.request, &self.envelope, self.budget.calibration);
         self.guard_decision = evaluate_final_hard_limit(FinalGuardInput {
             estimate: &self.estimate,
             envelope: &self.envelope,
@@ -499,9 +554,14 @@ pub(crate) async fn prepare_provider_attempt(
     } else {
         None
     };
-    let envelope =
-        resolve_provider_request_envelope(&seed, input.route, &legacy_request, &raw_estimator)
-            .map_err(|_| ProviderAttemptPreparationError::Envelope)?;
+    let budget = AttemptBudgetInputs::new(
+        &seed,
+        input.route,
+        input.output_limit,
+        legacy_estimate,
+        input.calibration,
+    );
+    let envelope = budget.resolve_provider_request_envelope()?;
 
     let (mut request, shadow_trace, remaining_reducible_stage_count, degraded_stage_count) =
         match input.mode {
@@ -633,6 +693,7 @@ pub(crate) async fn prepare_provider_attempt(
     }
 
     Ok(PreparedProviderAttempt {
+        budget,
         request,
         canonical_tools: projected.canonical_tools,
         tool_name_projection: projected.projection,
@@ -729,6 +790,7 @@ mod t5_context_orchestration_tests {
                 legacy_messages: &messages,
                 canonical_tools: &[test_tool()],
                 route: &test_route(8_000),
+                output_limit: None,
                 tool_name_policy: EffectiveToolNamePolicy::ProviderSafeV1,
                 mode,
                 pipeline_enabled: false,
@@ -772,6 +834,7 @@ mod t5_context_orchestration_tests {
                 legacy_messages: &messages,
                 canonical_tools: &[test_tool()],
                 route: &test_route(8_000),
+                output_limit: None,
                 tool_name_policy: EffectiveToolNamePolicy::ProviderSafeV1,
                 mode,
                 pipeline_enabled: false,
@@ -808,6 +871,7 @@ mod t5_context_orchestration_tests {
                 legacy_messages: &messages,
                 canonical_tools: &tools,
                 route: &route,
+                output_limit: None,
                 tool_name_policy: EffectiveToolNamePolicy::ProviderSafeV1,
                 mode: ContextPlanningRuntimeMode::Legacy,
                 pipeline_enabled: false,
@@ -826,6 +890,7 @@ mod t5_context_orchestration_tests {
                 legacy_messages: &messages,
                 canonical_tools: &tools,
                 route: &route,
+                output_limit: None,
                 tool_name_policy: EffectiveToolNamePolicy::ProviderSafeV1,
                 mode: ContextPlanningRuntimeMode::Shadow,
                 pipeline_enabled: false,
@@ -844,6 +909,7 @@ mod t5_context_orchestration_tests {
                 legacy_messages: &messages,
                 canonical_tools: &tools,
                 route: &route,
+                output_limit: None,
                 tool_name_policy: EffectiveToolNamePolicy::ProviderSafeV1,
                 mode: ContextPlanningRuntimeMode::Planned,
                 pipeline_enabled: true,
@@ -884,7 +950,7 @@ mod t5_context_orchestration_tests {
         let seed = make_seed(&messages, ContextPlanningRuntimeMode::Shadow, false);
         let request = super::build_legacy_model_request(&messages, &[]);
         let estimator = CharFallbackContextUnitEstimator;
-        let envelope = super::resolve_provider_request_envelope(
+        let envelope = super::super::envelope::resolve_provider_request_envelope(
             &seed,
             &test_route(2_600),
             &request,
@@ -939,6 +1005,7 @@ mod t5_context_orchestration_tests {
                     legacy_messages: &messages,
                     canonical_tools: &[],
                     route: &test_route(8_000),
+                    output_limit: None,
                     tool_name_policy: EffectiveToolNamePolicy::ProviderSafeV1,
                     mode,
                     pipeline_enabled: false,

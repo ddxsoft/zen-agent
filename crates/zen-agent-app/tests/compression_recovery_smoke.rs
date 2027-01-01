@@ -3129,6 +3129,8 @@ mod provider_accounting {
     #[derive(Default)]
     struct Model {
         cap: AtomicU32,
+        output_limit: Option<u32>,
+        limit_queries: AtomicU32,
         window: Option<u32>,
         model: Option<&'static str>,
         answer: Option<&'static str>,
@@ -3136,6 +3138,16 @@ mod provider_accounting {
 
     #[async_trait]
     impl ChatModelPort for Model {
+        fn effective_output_limit(
+            &self,
+            fallback: Option<usize>,
+            requested: Option<u32>,
+        ) -> Result<Option<u32>> {
+            assert!(fallback.is_none());
+            self.limit_queries.fetch_add(1, Ordering::SeqCst);
+            Ok(requested.into_iter().chain(self.output_limit).min())
+        }
+
         fn max_context_units(&self) -> Option<u32> {
             self.window
         }
@@ -3160,6 +3172,12 @@ mod provider_accounting {
         ) -> Result<ChatCompletionWithUsage> {
             assert_eq!(attempt.token_owner, Some(UserId::local_single_user()));
             assert!(request.tools.is_empty());
+            assert!(request
+                .messages
+                .last()
+                .unwrap()
+                .content
+                .contains(&format!("max_output_units={max_output_tokens}\n")));
             assert_eq!(self.cap.swap(max_output_tokens, Ordering::SeqCst), 0);
             Ok(ChatCompletionWithUsage {
                 completion: ChatCompletionResult {
@@ -3180,7 +3198,10 @@ mod provider_accounting {
 
     #[tokio::test]
     async fn auxiliary_summary_honors_limits_and_uses_provider_accounting() -> Result<()> {
-        let model = Arc::new(Model::default());
+        let model = Arc::new(Model {
+            output_limit: Some(16),
+            ..Default::default()
+        });
         let summarizer = OwnedChatModelLlmCompactionSummarizer::for_owner(
             model.clone(),
             UserId::local_single_user(),
@@ -3202,7 +3223,7 @@ mod provider_accounting {
         assert_eq!(model.cap.load(Ordering::SeqCst), 0);
         request.max_input_units = 1024;
         let result = summarizer.summarize(request).await?;
-        assert_eq!(model.cap.load(Ordering::SeqCst), 32);
+        assert_eq!(model.cap.load(Ordering::SeqCst), 16);
         assert_eq!((result.input_units, result.output_units), (243, 3));
         assert_eq!(result.provider_label.as_deref(), Some("configured"));
         assert_eq!(result.summary_text, "retained");
@@ -3222,12 +3243,14 @@ mod provider_accounting {
             (Some(128), "keep", "small", "unused"),
             (None, "password=fixture", "private", "unused"),
             (None, "keep", "bound", "api_key=fixture"),
-            (None, "keep", "task-runner", "retained"),
+            // The smaller provider cap fits this window. The policy's 32 would not.
+            (Some(240), "keep", "task-runner", "retained"),
         ] {
             let id = SessionId(Uuid::new_v4());
             create_session_for_compaction_test(&store, id.clone()).await?;
             let provider = Arc::new(Model {
                 window,
+                output_limit: Some(16),
                 model: Some(model),
                 answer: Some(answer),
                 ..Default::default()
@@ -3258,6 +3281,7 @@ mod provider_accounting {
             )
             .await;
             let attempt = store.get_latest_llm_compaction_attempt(&id).await?;
+            assert_eq!(provider.limit_queries.load(Ordering::SeqCst), 1);
             evidence.push((
                 output.is_ok(),
                 provider.cap.load(Ordering::SeqCst),
@@ -3279,7 +3303,7 @@ mod provider_accounting {
                 (true, 0, false, None),
                 (
                     true,
-                    32,
+                    16,
                     true,
                     Some((
                         243,
@@ -3288,7 +3312,7 @@ mod provider_accounting {
                         Some(LlmCompactionValidationFailure::UnsafeSecretLikeOutput)
                     ))
                 ),
-                (true, 32, true, Some((243, 3, None, None))),
+                (true, 16, true, Some((243, 3, None, None))),
             ]
         );
         Ok(())
