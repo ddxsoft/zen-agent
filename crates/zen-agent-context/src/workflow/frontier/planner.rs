@@ -147,6 +147,12 @@ fn plan_with_replay(
     };
 
     let seeds = if let Some((events, seeds)) = replay {
+        if events
+            .iter()
+            .any(|event| &event.session_id != input.base.session_workspace().0)
+        {
+            return Err(super::SemanticFactProjectionError::InvalidRange.into());
+        }
         *seeds = super::project_semantic_fact_seeds(events, selected.selected_range)?;
         validate_fact_alignment(input.frames, seeds)?;
         seeds.as_slice()
@@ -555,7 +561,7 @@ mod tests {
         let mut frames = [frame(1, 1, 0, 1, ReplayProtection::Foldable)?];
         let envelope = envelope();
         let context_policy = ContextBudgetPolicy::legacy_default();
-        let plan = |frames: &[ReplayFrame]| {
+        let plan = |frames: &[ReplayFrame], events: &[zen_agent_domain::RuntimeEventRecord]| {
             super::plan_frontier_from_replay(
                 FrontierPlanInput {
                     base: FrontierBaseIdentity::Absent {
@@ -572,10 +578,10 @@ mod tests {
                     context_policy: &context_policy,
                     frontier_policy: FrontierPlanningPolicy::v0191_default(),
                 },
-                &events,
+                events,
             )
         };
-        let (planned, seeds) = plan(&frames)?;
+        let (planned, seeds) = plan(&frames, &events)?;
         assert!(matches!(
             planned.decision,
             FrontierPlanDecision::Skipped {
@@ -585,7 +591,11 @@ mod tests {
         ));
         assert!(seeds.is_empty());
         frames[0].estimated_units = 301;
-        let error = plan(&frames)
+        let mut foreign = events.clone();
+        foreign[0].session_id = SessionId(Uuid::from_u128(3));
+        foreign[0].payload_json = serde_json::json!({"prompt_text":"never deploy"}).to_string();
+        assert!(plan(&frames, &foreign).is_err());
+        let error = plan(&frames, &events)
             .err()
             .expect("pressure must trigger projection");
         assert_eq!(

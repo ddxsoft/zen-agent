@@ -228,3 +228,54 @@ fn evidence_is_typed_and_contains_no_free_form_payload_fields() -> Result<()> {
     assert_eq!(identity.observed_at.unix_timestamp(), 1_800_000_000);
     Ok(())
 }
+
+#[test]
+fn facts_keep_authority_and_range() -> Result<()> {
+    let mut first_summary = summary()?;
+    first_summary
+        .constraints
+        .push(fact("workspace", "only src", 8, 8)?);
+    let replayed_summary: DeterministicFoldSummaryV1 =
+        serde_json::from_str(&serde_json::to_string(&first_summary)?)?;
+    assert_eq!(first_summary, replayed_summary);
+    assert_eq!(first_summary.schema_version, 1);
+    assert!(first_summary.validate().is_ok());
+    let mut unordered = replayed_summary.clone();
+    unordered.constraints.reverse();
+    assert!(unordered.validate().is_err());
+    let mut invalid = replayed_summary;
+    invalid.constraints[0].source_range.start = 3;
+    assert!(invalid.validate().is_err());
+
+    let out_of_bounds = FrontierProjectionPayloadV1 {
+        schema_version: 1,
+        source_first_sequence_no: 1,
+        source_last_sequence_no: 7,
+        source_event_count: 7,
+        summary: first_summary,
+    };
+    assert!(
+        out_of_bounds.validate().is_err(),
+        "sources must be inside the payload"
+    );
+
+    let mut claim = FrontierFactSeed {
+        section: FrontierFactSection::Constraints,
+        stable_key: "scope".into(),
+        value: "only docs".into(),
+        source_range: SourceSequenceRange::new(9, 9)?,
+        source_kind: FrontierFactSourceKind::UserMessage,
+    };
+    assert!(claim.validate().is_ok());
+    claim.source_kind = FrontierFactSourceKind::AssistantMessage;
+    assert!(
+        claim.validate().is_err(),
+        "assistant cannot change a user restriction"
+    );
+    claim.section = FrontierFactSection::CompletedWork;
+    assert!(
+        claim.validate().is_err(),
+        "intent is not completion evidence"
+    );
+    Ok(())
+}

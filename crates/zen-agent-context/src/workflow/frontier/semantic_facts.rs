@@ -36,14 +36,41 @@ pub fn project_semantic_fact_seeds(
     selected_range
         .validate()
         .map_err(|_| SemanticFactProjectionError::InvalidRange)?;
+    let mut ordered = BTreeMap::new();
+    for event in events
+        .iter()
+        .filter(|event| (selected_range.start..=selected_range.end).contains(&event.sequence_no))
+    {
+        if ordered
+            .insert(event.sequence_no, event)
+            .is_some_and(|old| old != event)
+        {
+            return Err(SemanticFactProjectionError::InvalidRange);
+        }
+    }
+    let mut transitions = Vec::new();
+    let mut repeated_constraints = Vec::new();
+    let mut has_corrections = false;
     let mut by_key = BTreeMap::<String, FrontierFactSeed>::new();
-    for event in events.iter().filter(|event| {
-        event.sequence_no >= selected_range.start && event.sequence_no <= selected_range.end
-    }) {
+    let mut session = None;
+    for event in ordered.into_values() {
+        if session
+            .replace(&event.session_id)
+            .is_some_and(|id| id != &event.session_id)
+        {
+            return Err(SemanticFactProjectionError::InvalidRange);
+        }
+        if let Some(seed) = project_work_event(event)? {
+            transitions.push(seed);
+        }
         if let Some((section, source_kind, value)) = project_event(event)? {
             // A lexical check is not permission to send private quotations to a
             // semantic renderer. Unknown quotations stay on the deterministic path.
-            let stable_key = if source_kind == FrontierFactSourceKind::RuntimeEventProjection {
+            let stable_key = if source_kind == FrontierFactSourceKind::UserMessage
+                && section == FrontierFactSection::Constraints
+            {
+                constraint_key(&event.session_id, &value)
+            } else if source_kind == FrontierFactSourceKind::RuntimeEventProjection {
                 let prefix = format!(
                     "shareable.{}.{}",
                     section_name(section),
@@ -72,15 +99,22 @@ pub fn project_semantic_fact_seeds(
                     .map_err(|_| SemanticFactProjectionError::InvalidRange)?,
                 source_kind,
             };
-            if by_key
-                .get(&stable_key)
-                .is_none_or(|old| old.source_range.end < seed.source_range.end)
-            {
-                by_key.insert(stable_key, seed);
+            let user_rule = section == FrontierFactSection::Constraints
+                && source_kind == FrontierFactSourceKind::UserMessage;
+            has_corrections |= user_rule && correction_target(&seed.value).is_some();
+            if let Some(previous) = by_key.insert(stable_key, seed) {
+                if user_rule {
+                    repeated_constraints.push(previous);
+                }
             }
         }
     }
-    let mut projected = by_key.into_values().collect::<Vec<_>>();
+    // A correction can refer to a rule that was repeated later in this range.
+    // Delay deduplication until all such references have been evaluated.
+    if has_corrections {
+        transitions.extend(repeated_constraints);
+    }
+    let mut projected = by_key.into_values().chain(transitions).collect::<Vec<_>>();
     projected.sort_by(|left, right| {
         left.source_range
             .start
@@ -91,6 +125,111 @@ pub fn project_semantic_fact_seeds(
         projected.push(runtime_history(selected_range));
     }
     Ok(projected)
+}
+
+pub(super) fn constraint_key(session: &zen_agent_domain::SessionId, value: &str) -> String {
+    let digest = Sha256::new()
+        .chain_update(session.0.as_bytes())
+        .chain_update(value.as_bytes())
+        .finalize();
+    format!("quoted.constraints.userpromptsubmitted.{digest:x}")
+}
+
+// Only a complete, anchored user directive can name an earlier event. Ordinary
+// prose mentioning a number or an assistant's quoted instructions cannot do so.
+pub(super) fn correction_target(value: &str) -> Option<i64> {
+    let text: String = serde_json::from_str(value.strip_prefix("User quotation: ")?).ok()?;
+    let body = text
+        .strip_prefix("correct constraint #")
+        .or_else(|| text.strip_prefix("更正约束 #"))?;
+    let (number, replacement) = body.split_once([':', '：'])?;
+    if !number.bytes().all(|b| b.is_ascii_digit()) || !is_constraint_quote(replacement) {
+        return None;
+    }
+    number.parse().ok()
+}
+
+// The digest identifies the work item, never its state. Keep transitions until
+// the fold sees the previous projection; otherwise a later retry can hide an error.
+fn project_work_event(
+    event: &RuntimeEventRecord,
+) -> Result<Option<FrontierFactSeed>, SemanticFactProjectionError> {
+    use FrontierFactSection::{CompletedWork, ErrorsAndRisks, RemainingWork};
+    let (kind, task, call, section, value) = match event.event_kind {
+        RuntimeEventKind::TaskStateChanged => {
+            let Ok(payload) = serde_json::from_str::<TaskStateChangedPayload>(&event.payload_json)
+            else {
+                return Ok(None);
+            };
+            let state = payload.to_state.to_ascii_lowercase();
+            let section = match state.as_str() {
+                "completed" => CompletedWork,
+                "failed" | "cancelled" | "canceled" => ErrorsAndRisks,
+                "pending"
+                | "running"
+                | "blocked"
+                | "planned"
+                | "queued"
+                | "executing"
+                | "waiting_tool"
+                | "waiting_approval"
+                | "waiting_interaction" => RemainingWork,
+                _ => return Ok(None),
+            };
+            (
+                "task",
+                payload.task_id,
+                None,
+                section,
+                canonical_value([("to_state", state)])?,
+            )
+        }
+        RuntimeEventKind::ToolCallCompleted | RuntimeEventKind::ToolCallFailed => {
+            let Ok(payload) = serde_json::from_str::<ToolCallCompletedPayload>(&event.payload_json)
+            else {
+                return Ok(None);
+            };
+            let success = event.event_kind == RuntimeEventKind::ToolCallCompleted
+                && payload.outcome.eq_ignore_ascii_case("succeeded");
+            if !success
+                && event.event_kind != RuntimeEventKind::ToolCallFailed
+                && !matches!(
+                    payload.outcome.to_ascii_lowercase().as_str(),
+                    "denied" | "rejected" | "failed"
+                )
+            {
+                return Ok(None);
+            }
+            let (section, value) = if success {
+                (CompletedWork, "tool succeeded")
+            } else {
+                (ErrorsAndRisks, "tool failed")
+            };
+            (
+                "tool",
+                payload.task_id,
+                Some(payload.tool_call_id),
+                section,
+                value.to_owned(),
+            )
+        }
+        _ => return Ok(None),
+    };
+    if task.trim().is_empty() || call.as_ref().is_some_and(|id| id.trim().is_empty()) {
+        return Err(SemanticFactProjectionError::InvalidRange);
+    }
+    let identity = serde_json::to_vec(&(&event.session_id, task, call))
+        .map_err(|_| SemanticFactProjectionError::SerializationFailed)?;
+    Ok(Some(FrontierFactSeed {
+        section,
+        stable_key: format!("shareable.work.{kind}.{:x}", Sha256::digest(identity)),
+        value,
+        source_range: SourceSequenceRange {
+            start: event.sequence_no,
+            end: event.sequence_no,
+        },
+        source_kind: FrontierFactSourceKind::RuntimeEventProjection,
+    }))
 }
 
 fn project_event(
@@ -186,34 +325,6 @@ fn project_event(
                 &excerpt,
                 true,
             )
-        }
-        RuntimeEventKind::TaskStateChanged => {
-            let Ok(payload) = serde_json::from_str::<TaskStateChangedPayload>(&event.payload_json)
-            else {
-                return Ok(None);
-            };
-            if !matches!(
-                payload.to_state.as_str(),
-                "pending"
-                    | "running"
-                    | "blocked"
-                    | "completed"
-                    | "failed"
-                    | "cancelled"
-                    | "canceled"
-            ) {
-                return Ok(None);
-            }
-            let section = if payload.to_state == "completed" {
-                FrontierFactSection::CompletedWork
-            } else {
-                FrontierFactSection::RemainingWork
-            };
-            Ok(Some((
-                section,
-                FrontierFactSourceKind::RuntimeEventProjection,
-                canonical_value([("to_state", payload.to_state)])?,
-            )))
         }
         RuntimeEventKind::ModelCallCompleted => {
             let Ok(payload) =
@@ -340,17 +451,25 @@ fn project_event(
             )
         }
         RuntimeEventKind::ApprovalResolved => {
-            let Ok(payload) = serde_json::from_str::<ApprovalResolvedPayload>(&event.payload_json)
+            let Ok(mut payload) =
+                serde_json::from_str::<ApprovalResolvedPayload>(&event.payload_json)
             else {
                 return Ok(None);
             };
+            payload.approval_state.make_ascii_lowercase();
+            payload.decision.make_ascii_lowercase();
             if !matches!(
-                payload.approval_state.as_str(),
-                "resolved" | "approved" | "rejected" | "expired"
-            ) || !matches!(
                 payload.decision.as_str(),
                 "approved" | "rejected" | "expired"
             ) {
+                return Ok(None);
+            }
+
+            if (!payload.session_id.is_empty()
+                && payload.session_id != event.session_id.0.to_string())
+                || (payload.approval_state != "resolved"
+                    && payload.approval_state != payload.decision)
+            {
                 return Ok(None);
             }
             #[derive(Serialize)]
@@ -574,12 +693,251 @@ mod private_tests {
     ) -> RuntimeEventRecord {
         RuntimeEventRecord {
             event_id: RuntimeEventId(Uuid::new_v4()),
-            session_id: SessionId(Uuid::new_v4()),
+            session_id: SessionId(Uuid::from_u128(1)),
             sequence_no,
             event_kind,
             payload_json: serde_json::to_string(&payload).unwrap(),
             recorded_at: OffsetDateTime::UNIX_EPOCH,
         }
+    }
+
+    use super::super::{fold_frontier_summary, FrontierFoldInput};
+    use zen_agent_domain::{
+        FrontierBaseIdentity, FrontierPlanningPolicy, FrontierProjectionInput,
+        FrontierProjectionPayloadV1, SessionContextProjectionId,
+    };
+
+    fn replay(
+        events: &[RuntimeEventRecord],
+        previous: Option<FrontierProjectionPayloadV1>,
+        end: i64,
+    ) -> FrontierFoldInput {
+        let session_id = SessionId(Uuid::from_u128(1));
+        let workspace_id = "test".to_owned();
+        let base_identity = match &previous {
+            Some(payload) => FrontierBaseIdentity::Present {
+                session_id,
+                workspace_id,
+                projection_id: SessionContextProjectionId(Uuid::nil()),
+                through_sequence_no: payload.source_last_sequence_no,
+                source_first_sequence_no: 1,
+                source_event_count: payload.source_event_count,
+            },
+            None => FrontierBaseIdentity::Absent {
+                session_id,
+                workspace_id,
+                bootstrap_start_sequence_no: 1,
+            },
+        };
+        let start = base_identity.next_sequence_no().unwrap();
+        let selected_range = SourceSequenceRange::new(start, end).unwrap();
+        FrontierFoldInput {
+            base_identity,
+            base: previous
+                .map(FrontierProjectionInput::DeterministicV1)
+                .unwrap_or(FrontierProjectionInput::Absent),
+            facts: project_semantic_fact_seeds(events, selected_range).unwrap(),
+            selected_range,
+            selected_event_count: (end - start + 1) as usize,
+            policy: FrontierPlanningPolicy::v0191_default(),
+        }
+    }
+
+    #[test]
+    fn effective_constraints_require_exact_live_user_reference() -> anyhow::Result<()> {
+        use RuntimeEventKind::*;
+        let mut events = vec![
+            event(1, UserPromptSubmitted, json!({"prompt_text":"only edit A"})),
+            event(
+                2,
+                UserPromptSubmitted,
+                json!({"prompt_text":"never deploy"}),
+            ),
+            event(
+                3,
+                AssistantTurnCompleted,
+                json!({"assistant_text":"decision: correct constraint #2: only edit D"}),
+            ),
+            event(
+                4,
+                UserPromptSubmitted,
+                json!({"prompt_text":"correct constraint #1: only edit B"}),
+            ),
+            event(
+                5,
+                UserPromptSubmitted,
+                json!({"prompt_text":"correct constraint #1: only edit C"}),
+            ),
+        ];
+        events.push(events[3].clone());
+        let first = fold_frontier_summary(replay(&events, None, 5))?;
+        let summary = &first.payload.summary;
+        assert_eq!(summary.constraints.len(), 3);
+        assert_eq!(summary.possible_constraint_conflicts().len(), 3);
+        assert_eq!(summary.protected_facts().len(), 4);
+        for seq in [2, 4, 5] {
+            assert!(summary
+                .constraints
+                .iter()
+                .any(|f| f.source_range.start == seq));
+        }
+        assert!(summary.completed_work.is_empty());
+        events.reverse();
+        assert_eq!(first, fold_frontier_summary(replay(&events, None, 5))?);
+        let base = fold_frontier_summary(replay(&events, None, 3))?;
+        let next = fold_frontier_summary(replay(&events, Some(base.payload), 4))?;
+        assert_eq!(next.payload.summary.constraints.len(), 2);
+        assert_eq!(
+            first.payload,
+            fold_frontier_summary(replay(&events, Some(next.payload), 5))?.payload
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn effective_work_closes_only_matching_earlier_items() -> anyhow::Result<()> {
+        use RuntimeEventKind::*;
+        let task = |n, id, state| {
+            event(
+                n,
+                TaskStateChanged,
+                json!({"task_id":id,"from_state":"EXECUTING","to_state":state,"reason":"test"}),
+            )
+        };
+        let tool = |n, kind, id, outcome| {
+            event(
+                n,
+                kind,
+                json!({"task_id":id,"tool_call_id":"call","tool_name":"tool","outcome":outcome,"output_json":"PRIVATE_NEVER_COPY"}),
+            )
+        };
+        let mut events = vec![
+            task(1, "a", "WAITING_APPROVAL"),
+            task(2, "b", "FAILED"),
+            tool(3, ToolCallFailed, "a", "FAILED"),
+            task(4, "a", "COMPLETED"),
+            tool(5, ToolCallCompleted, "b", "SUCCEEDED"),
+            tool(6, ToolCallCompleted, "a", "SUCCEEDED"),
+            tool(7, ToolCallCompleted, "a", "FAILED"),
+        ];
+        let base = fold_frontier_summary(replay(&events, None, 3))?;
+        assert_eq!(base.payload.summary.errors_and_risks.len(), 2);
+        assert_eq!(base.payload.summary.unresolved_keys().len(), 3);
+        assert_eq!(base.payload.summary.remaining_work.len(), 1);
+        assert!(base.payload.summary.completed_work.is_empty());
+        events.reverse();
+        let next = fold_frontier_summary(replay(&events, Some(base.payload), 5))?;
+        assert!(next.payload.summary.remaining_work.is_empty());
+        assert_eq!(next.payload.summary.errors_and_risks.len(), 2);
+        assert!(!next.encoded_projection.contains("PRIVATE_NEVER_COPY"));
+        let resolved = fold_frontier_summary(replay(&events, Some(next.payload), 6))?;
+        assert_eq!(resolved.payload.summary.errors_and_risks.len(), 1);
+        assert_eq!(
+            resolved.payload.summary.errors_and_risks[0]
+                .source_range
+                .start,
+            2
+        );
+        let final_fold = fold_frontier_summary(replay(&events, Some(resolved.payload), 7))?;
+        assert_eq!(final_fold.payload.summary.errors_and_risks.len(), 2);
+        assert!(final_fold
+            .payload
+            .summary
+            .completed_work
+            .iter()
+            .all(|f| f.source_range.start != 6));
+        assert_eq!(
+            final_fold.payload,
+            fold_frontier_summary(replay(&events, None, 7))?.payload
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn effective_confirmed_decisions_are_scoped_and_sanitized() {
+        let events = ["APPROVED", "REJECTED"].map(|decision| event(
+            if decision == "APPROVED" {1} else {2},
+            RuntimeEventKind::ApprovalResolved,
+            json!({"task_id":"PRIVATE_TASK","approval_request_id":"PRIVATE_REQUEST","approval_state":decision,"decision":decision,"note":"PRIVATE_NOTE"}),
+        ));
+        let facts =
+            project_semantic_fact_seeds(&events, SourceSequenceRange::new(1, 2).unwrap()).unwrap();
+        assert_eq!(facts.len(), 2);
+        assert!(facts
+            .iter()
+            .all(|f| f.section == FrontierFactSection::Decisions
+                && !f.value.contains("PRIVATE")
+                && !f.stable_key.contains("PRIVATE")));
+    }
+
+    #[test]
+    fn effective_correction_replay_preserves_intermediate_versions() -> anyhow::Result<()> {
+        let events = [
+            "only edit A",
+            "correct constraint #1: only edit B",
+            "更正约束 #2：只能改 C",
+            "correct constraint #1: only edit B",
+        ]
+        .iter()
+        .enumerate()
+        .map(|(i, text)| {
+            event(
+                i as i64 + 1,
+                RuntimeEventKind::UserPromptSubmitted,
+                json!({"prompt_text":text}),
+            )
+        })
+        .collect::<Vec<_>>();
+        let replayed = replay(&events, None, 4);
+        assert_eq!(
+            replayed.facts.len(),
+            4,
+            "correction dependencies must survive extraction"
+        );
+        let single = fold_frontier_summary(replayed)?;
+        let mut base = None;
+        for end in 1..=4 {
+            base = Some(fold_frontier_summary(replay(&events, base, end))?.payload);
+        }
+        let split = base.unwrap();
+        assert_eq!(single.payload.summary.constraints.len(), 2);
+        assert!(single.payload == split);
+        Ok(())
+    }
+
+    #[test]
+    fn effective_rejects_unverified_key_replacement() {
+        let events = [event(
+            1,
+            RuntimeEventKind::UserPromptSubmitted,
+            json!({"prompt_text":"only edit A"}),
+        )];
+        let mut input = replay(&events, None, 2);
+        let mut forged = input.facts[0].clone();
+        forged.source_range = SourceSequenceRange::new(2, 2).unwrap();
+        forged.value = "only edit B".into();
+        input.facts.push(forged);
+        assert!(fold_frontier_summary(input).is_err());
+    }
+
+    #[test]
+    fn effective_session_is_not_interchangeable() {
+        let mut events = [
+            event(
+                1,
+                RuntimeEventKind::UserPromptSubmitted,
+                json!({"prompt_text":"only edit A"}),
+            ),
+            event(
+                2,
+                RuntimeEventKind::UserPromptSubmitted,
+                json!({"prompt_text":"correct constraint #1: only edit B"}),
+            ),
+        ];
+        events[1].session_id = SessionId(Uuid::from_u128(2));
+        assert!(
+            project_semantic_fact_seeds(&events, SourceSequenceRange::new(1, 2).unwrap()).is_err()
+        );
     }
 
     #[test]
@@ -631,6 +989,8 @@ mod private_tests {
         assert_eq!(facts[3].section, FrontierFactSection::ErrorsAndRisks);
         assert_eq!(facts[4].section, FrontierFactSection::Decisions);
         assert_eq!(facts[5].section, FrontierFactSection::Constraints);
+        let projected = fold_frontier_summary(replay(&events, None, 6)).unwrap();
+        assert_eq!(projected.payload.summary.user_constraints().count(), 0);
         for (index, fact) in facts.iter().enumerate() {
             let sequence = index as i64 + 1;
             assert_eq!(

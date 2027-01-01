@@ -44,6 +44,14 @@ pub struct FrontierFactSeed {
 
 impl FrontierFactSeed {
     pub fn validate(&self) -> Result<(), FrontierContractError> {
+        if self.source_kind == FrontierFactSourceKind::AssistantMessage
+            && matches!(
+                self.section,
+                FrontierFactSection::Constraints | FrontierFactSection::CompletedWork
+            )
+        {
+            return Err(FrontierContractError::InvalidFact);
+        }
         validate_fact_fields(&self.stable_key, &self.value, self.source_range)
     }
 }
@@ -115,6 +123,63 @@ impl DeterministicFoldSummaryV1 {
             }
         }
         Ok(())
+    }
+
+    /// A borrowed, per-attempt index of grounded evidence. Generated prose
+    /// carries no independent authority and is never an expected source.
+    pub fn protected_facts(
+        &self,
+    ) -> std::collections::BTreeMap<(FrontierFactSection, &str), &FrontierFact> {
+        use FrontierFactSection::*;
+        [
+            Goal,
+            Constraints,
+            Decisions,
+            CompletedWork,
+            RemainingWork,
+            MaterialToolOutcomes,
+            ErrorsAndRisks,
+            DurableReferences,
+        ]
+        .into_iter()
+        .zip(self.sections())
+        .flat_map(|(section, facts)| {
+            facts
+                .iter()
+                .map(move |fact| ((section, fact.stable_key.as_str()), fact))
+        })
+        .filter(|((section, key), _)| {
+            !(*section == DurableReferences && *key == "semantic_fold_summary.v1")
+        })
+        .collect()
+    }
+
+    pub fn unresolved_keys(&self) -> std::collections::BTreeSet<&str> {
+        self.remaining_work
+            .iter()
+            .chain(&self.errors_and_risks)
+            .map(|fact| fact.stable_key.as_str())
+            .collect()
+    }
+
+    pub fn user_constraints(&self) -> impl Iterator<Item = &FrontierFact> {
+        self.constraints.iter().filter(|fact| {
+            fact.stable_key
+                .starts_with("quoted.constraints.userpromptsubmitted.")
+        })
+    }
+
+    /// Distinct surviving rules may conflict. Without a proven version
+    /// relation, report them for review without inferring a contradiction.
+    pub fn possible_constraint_conflicts(&self) -> std::collections::BTreeSet<&str> {
+        let mut keys = self
+            .user_constraints()
+            .map(|fact| fact.stable_key.as_str())
+            .collect::<std::collections::BTreeSet<_>>();
+        if keys.len() < 2 {
+            keys.clear();
+        }
+        keys
     }
 
     fn sections(&self) -> [&[FrontierFact]; 8] {
@@ -333,7 +398,10 @@ impl FrontierProjectionPayloadV1 {
             return Err(FrontierContractError::InvalidProjection);
         }
         self.summary.validate()?;
-        if self.summary.is_empty()
+        if self.summary.sections().into_iter().flatten().any(|fact| {
+            fact.source_range.start < self.source_first_sequence_no
+                || fact.source_range.end > self.source_last_sequence_no
+        }) || self.summary.is_empty()
             || self.source_event_count == 0
             || inclusive_event_count(
                 self.source_first_sequence_no,

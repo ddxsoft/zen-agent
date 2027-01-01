@@ -73,9 +73,14 @@ fn fold_frontier_summary_with_estimator(
         return Err(schema_error());
     }
 
-    let base =
+    let mut base =
         normalize_projection_input(&input.base_identity, input.base, input.policy, estimator)?;
-    let delta_summary = merge_fact_seeds(input.facts, input.selected_range)?;
+    let delta_summary = merge_fact_seeds(
+        input.facts,
+        input.selected_range,
+        &mut base.summary,
+        input.base_identity.session_workspace().0,
+    )?;
     let delta_json = serde_json::to_string(&delta_summary).map_err(|_| schema_error())?;
     let delta_units = estimator.estimate_text(&delta_json);
     if delta_json.len() > input.policy.max_fold_delta_bytes()
@@ -210,10 +215,15 @@ fn normalize_projection_input(
 }
 
 fn merge_fact_seeds(
-    facts: Vec<FrontierFactSeed>,
+    mut facts: Vec<FrontierFactSeed>,
     selected_range: SourceSequenceRange,
+    base: &mut DeterministicFoldSummaryV1,
+    session: &zen_agent_domain::SessionId,
 ) -> Result<DeterministicFoldSummaryV1, FrontierFoldError> {
+    use super::semantic_facts::{constraint_key, correction_target};
+    use FrontierFactSection::{CompletedWork, Constraints, ErrorsAndRisks, RemainingWork};
     let mut merged = BTreeMap::<(FrontierFactSection, String), FrontierFact>::new();
+    facts.sort_by_key(|seed| (seed.source_range.end, seed.source_range.start));
     for seed in facts {
         seed.validate().map_err(|_| schema_error())?;
         if seed.source_range.start < selected_range.start
@@ -236,7 +246,57 @@ fn merge_fact_seeds(
                 reason: FrontierSkipReason::SecretLikeContent,
             });
         }
+        if seed.section == Constraints
+            && stable_key.starts_with("quoted.constraints.userpromptsubmitted.")
+            && stable_key != constraint_key(session, &value)
+        {
+            return Err(schema_error());
+        }
+        if seed.section == Constraints
+            && seed.source_kind == FrontierFactSourceKind::UserMessage
+            && stable_key == constraint_key(session, &value)
+            && seed.source_range.start == seed.source_range.end
+        {
+            if let Some(target) = correction_target(&value).filter(|&n| n < seed.source_range.start)
+            {
+                let matches = |fact: &FrontierFact| {
+                    fact.source_range.start == target
+                        && fact.source_range.end == target
+                        && fact.stable_key == constraint_key(session, &fact.value)
+                };
+                base.constraints.retain(|fact| !matches(fact));
+                merged.retain(|(section, _), fact| *section != Constraints || !matches(fact));
+            }
+        }
         let key = (seed.section, stable_key.to_owned());
+        if seed.source_kind == FrontierFactSourceKind::RuntimeEventProjection
+            && stable_key.starts_with("shareable.work.")
+        {
+            let obsolete: &[FrontierFactSection] = match seed.section {
+                CompletedWork => &[RemainingWork, ErrorsAndRisks],
+                RemainingWork | ErrorsAndRisks => &[CompletedWork],
+                _ => return Err(schema_error()),
+            };
+            for &section in obsolete {
+                section_mut(base, section).retain(|fact| fact.stable_key != stable_key);
+                let pending = (section, stable_key.to_owned());
+                if merged
+                    .get(&pending)
+                    .is_some_and(|old| old.source_range.end < seed.source_range.start)
+                {
+                    merged.remove(&pending);
+                }
+            }
+            // Every completed prompt creates this generic lifecycle snapshot.
+            // Keep the latest, retaining its identity for a possible later failure.
+            if seed.section == CompletedWork && stable_key.starts_with("shareable.work.task.") {
+                base.completed_work
+                    .retain(|fact| !fact.stable_key.starts_with("shareable.work.task."));
+                merged.retain(|(section, key), _| {
+                    *section != CompletedWork || !key.starts_with("shareable.work.task.")
+                });
+            }
+        }
         let candidate = FrontierFact {
             stable_key: key.1.clone(),
             value,
