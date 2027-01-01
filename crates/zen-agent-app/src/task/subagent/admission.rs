@@ -75,13 +75,36 @@ impl RuntimeArchitecture {
         Ok(approved)
     }
 
-    pub(crate) fn parallel_parent_limit(&self)->Result<zen_agent_domain::SubagentResourceLimit>{
-        let input=u64::from(self.chat_model().primary_route().max_context_units
-            .filter(|n|*n>0).ok_or_else(||anyhow::anyhow!("subagent.model_limit_unavailable"))?);
-        let output=u64::from(self.options().team_model_max_output_tokens.unwrap_or(4096)).min(input);
-        let steps=zen_agent_domain::ResearchBudget::PARENT.model_steps;
-        Ok(zen_agent_domain::SubagentResourceLimit{model_steps:steps,input_tokens:input*u64::from(steps),
-            output_tokens:output*u64::from(steps)})
+    pub(crate) fn delegated_output_limit(
+        &self,
+        fallback: Option<usize>,
+        ceiling: u32,
+    ) -> Result<u32> {
+        let requested = self
+            .options()
+            .team_model_max_output_tokens
+            .unwrap_or(crate::team_tokens::DEFAULT_TEAM_MAX_OUTPUT_TOKENS)
+            .min(ceiling);
+        self.chat_model()
+            .effective_output_limit(fallback, Some(requested))?
+            .filter(|cap| (1..=requested).contains(cap))
+            .ok_or_else(|| anyhow::anyhow!("subagent.model_limit_unavailable"))
+    }
+
+    pub(crate) fn parallel_parent_limit(&self) -> Result<zen_agent_domain::SubagentResourceLimit> {
+        let input = self
+            .chat_model()
+            .primary_route()
+            .max_context_units
+            .filter(|n| *n > 0)
+            .ok_or_else(|| anyhow::anyhow!("subagent.model_limit_unavailable"))?;
+        let output = self.delegated_output_limit(None, input)?;
+        let steps = zen_agent_domain::ResearchBudget::PARENT.model_steps;
+        Ok(zen_agent_domain::SubagentResourceLimit {
+            model_steps: steps,
+            input_tokens: u64::from(input) * u64::from(steps),
+            output_tokens: u64::from(output) * u64::from(steps),
+        })
     }
 
     pub(crate) async fn active_subagent_parent(

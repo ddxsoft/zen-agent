@@ -437,18 +437,15 @@ impl RuntimeArchitecture {
         let route = turn
             .interaction_model_route()
             .context("subagent.model_route_unavailable")?;
-        let input_tokens = u64::from(
-            route
-                .max_context_units
-                .filter(|cap| *cap > 0)
-                .context("subagent.model_limit_unavailable")?,
-        );
+        let window = route
+            .max_context_units
+            .filter(|cap| *cap > 0)
+            .context("subagent.model_limit_unavailable")?;
+        let input_tokens = u64::from(window);
         ensure!(
             route.supports_tools && self.chat_model().supports_bounded_attempts(),
             "subagent.model_limit_unavailable"
         );
-        let output_tokens = u64::from(self.options().team_model_max_output_tokens.unwrap_or(4096))
-            .min(input_tokens);
         let child_input_tokens = input_tokens.min(MAX_CHILD_INPUT_TOKENS_PER_STEP);
         let config = &self.options().subagents;
         let is_research=input.preset==SubagentPreset::WebResearch;
@@ -470,6 +467,7 @@ impl RuntimeArchitecture {
         };
         let fingerprint = model.delegated_route_fingerprint(fallback)?;
         turn.check_spawn_route(&route, fingerprint.as_deref())?;
+        let output_tokens = u64::from(self.delegated_output_limit(fallback, window)?);
         let mut model_route = serde_json::to_value(&route)?;
         if let Some(value) = &fingerprint {
             model_route["approved_route_fingerprint"] = json!(value);

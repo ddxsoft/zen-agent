@@ -163,6 +163,17 @@ fn text(text: Value) -> ChatCompletionOutcome {
 
 #[async_trait::async_trait]
 impl ChatModelPort for ResearchModel {
+    fn effective_output_limit(
+        &self,
+        _: Option<usize>,
+        requested: Option<u32>,
+    ) -> Result<Option<u32>> {
+        Ok(match self.0 {
+            Scenario::Verified => Some(requested.unwrap_or(256).min(256)),
+            _ => requested,
+        })
+    }
+
     fn supports_bounded_attempts(&self) -> bool {
         true
     }
@@ -193,8 +204,14 @@ impl ChatModelPort for ResearchModel {
         &self,
         request: ChatCompletionRequest,
         _: &ModelAttemptContext,
-        _: u32,
+        output_limit: u32,
     ) -> Result<ChatCompletionWithUsage> {
+        if self.0 == Scenario::Verified {
+            assert_eq!(
+                output_limit, 256,
+                "parent and child must honor the same route cap"
+            );
+        }
         let outputs = request
             .messages
             .iter()
@@ -1000,6 +1017,15 @@ pub(super) async fn run_children(scenario: Scenario) -> Result<()> {
                 .await?;
         let steps: i64 = sqlx::query_scalar("SELECT consumed FROM subagent_budget_reservations WHERE child_task_id=? AND dimension='model_steps'")
             .bind(&child).fetch_one(&mut db).await?;
+        if scenario == Scenario::Verified {
+            let output: i64 = sqlx::query_scalar(
+                "SELECT consumed FROM subagent_budget_reservations WHERE child_task_id=? AND dimension='output_tokens'",
+            )
+            .bind(&child)
+            .fetch_one(&mut db)
+            .await?;
+            assert_eq!(output, steps * 256);
+        }
         if scenario == Scenario::Expired {
             assert_eq!(state, SubagentState::Canceled);
             assert_eq!(steps, 0);

@@ -388,22 +388,14 @@ impl ModelCompletionRetryRuntimePort for RuntimeArchitecture {
         fallback: Option<usize>,
         parallel: bool,
     ) -> anyhow::Result<Option<u32>> {
-        let requested = if parallel {
-            let limit = self.parallel_parent_limit()?;
-            Some(u32::try_from(
-                limit.output_tokens / u64::from(limit.model_steps),
-            )?)
-        } else {
-            None
-        };
-        let cap = self
-            .chat_model()
-            .effective_output_limit(fallback, requested)?;
-        anyhow::ensure!(
-            requested.is_none_or(|max| cap.is_some_and(|value| value <= max)),
-            "team.tokens.invalid_output_cap"
-        );
-        Ok(cap)
+        if !parallel {
+            return self.chat_model().effective_output_limit(fallback, None);
+        }
+        anyhow::ensure!(fallback.is_none(), "subagent.model_route_unavailable");
+        let limit = self.parallel_parent_limit()?;
+        Ok(Some(u32::try_from(
+            limit.output_tokens / u64::from(limit.model_steps),
+        )?))
     }
 
     fn model_reliability_policy(&self) -> zen_agent_domain::ModelReliabilityPolicy {

@@ -189,9 +189,16 @@ impl ModelTurnLoopService {
         anyhow::ensure!(runtime.subagent_policy_revision() == lease.policy_digest,
             "subagent.policy_changed");
         anyhow::ensure!(lease.limit.model_steps > 0, "subagent.invalid_reservation");
-        let input_bound = lease.limit.input_tokens / u64::from(lease.limit.model_steps);
-        let output_bound = lease.limit.output_tokens / u64::from(lease.limit.model_steps);
-        anyhow::ensure!(input_bound > 0 && output_bound > 0, "subagent.invalid_reservation");
+        let steps = u64::from(lease.limit.model_steps);
+        let input_ceiling = lease.limit.input_tokens / steps;
+        let output_ceiling = u32::try_from(lease.limit.output_tokens / steps)?;
+        anyhow::ensure!(
+            input_ceiling > 0 && output_ceiling > 0,
+            "subagent.invalid_reservation"
+        );
+        let window = route
+            .max_context_units
+            .ok_or_else(|| anyhow::anyhow!("subagent.model_limit_unavailable"))?;
         let (tools, system) = if research {
             use crate::retrieval::research_run::{run_key_for_turn, DelegatedResearch, PARALLEL_CHILD_PROMPT};
             let scope = runtime.check_delegated_research(store, lease).await?;
@@ -219,6 +226,11 @@ impl ModelTurnLoopService {
         for step in 1..=lease.limit.model_steps {
             turn.checkpoint()?;
             runtime.tool_service().authorize_execution_context(session, task, Some(turn)).await?;
+            // A restored lease can predate a tighter provider limit. Never grow its grant.
+            let cap = runtime.delegated_output_limit(fallback_index, output_ceiling)?;
+            let output_bound = u64::from(cap);
+            let input_bound = input_ceiling.min(u64::from(window.saturating_sub(cap)));
+            anyhow::ensure!(input_bound > 0, "subagent.model_input_limit");
             let send_tools = route.supports_tools && !repair && step < lease.limit.model_steps;
             let mut request = prepare_provider_tool_request(ChatCompletionRequest {
                 messages: messages.clone(),
@@ -281,9 +293,15 @@ impl ModelTurnLoopService {
                 turn.checkpoint()?;
                 Ok(())
             };
-            let result = model.complete_authorized_bounded_attempt(
-                request.request, &attempt, output_bound.try_into()?, Box::pin(authorize),
-            ).await?;
+            let dispatch = zen_agent_ports::ModelDispatch {
+                max_output_tokens: Some(cap),
+                frozen_output_limit: Some(Some(cap)),
+                authorize: Some(Box::pin(authorize)),
+                ..Default::default()
+            };
+            let result = model
+                .complete_attempt_with_dispatch(request.request, &attempt, dispatch)
+                .await?;
             turn.checkpoint()?;
             match decode_provider_tool_result(result.completion, &request.projection).outcome {
                 ChatCompletionOutcome::FinalAssistantMessage { assistant_message } => {
